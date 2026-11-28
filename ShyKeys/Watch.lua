@@ -98,6 +98,11 @@ local function Follow()
 	for _, entry in ipairs(watched) do
 		local made = entry.addon.db and entry.addon.db.keysMade
 		made = made and made[UnitGUID("player")]
+		-- (Once a session: the character's macros made here are known by its own file too, ns.Owned.)
+		if made and next(made) and not entry.owned then
+			entry.owned = true
+			ns.Owned(made, Before(entry.addon))
+		end
 		if made and next(made) and not Keys.Old(entry.addon) then
 			local before = Before(entry.addon)
 			for _, job in ipairs(Keys.Jobs(entry.jobs, entry.opts.build and (entry.opts.build()))) do

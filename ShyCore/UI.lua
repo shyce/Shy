@@ -5827,6 +5827,7 @@ local MENU = {
 	edge = 2,                         -- outline: a black line, then a steel one
 	rail = 22,                        -- dark rail down the left for icons and the check (wider for bigger icons)
 	foot = 20,
+	rowMost = 100,                    -- a right-clicked owner this tall at most is a row: the menu hangs from it
 }
 local menu   -- the one menu frame, created on first use
 
@@ -6135,8 +6136,23 @@ local function MenuPlace(opts)
 	if side == "cursor" then
 		local x, y = GetCursorPosition()
 		local scale = menu:GetEffectiveScale()
-		menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale + 2, y / scale - 2)
+		x, y = x / scale, y / scale
 		menu.gap:Hide()
+		-- Over a row you right-clicked: hung from it, its top on the row's top, from where you clicked. It
+		-- covers the row and moves with it. Past the screen's right edge it opens leftwards. (The menu wears
+		-- the row's scale, so the two measure alike.)
+		local left, top, right = at:GetLeft(), at:GetTop(), at:GetRight()
+		local tall = at:GetHeight() or 0
+		if left and top and right and tall > 0 and tall <= MENU.rowMost and x >= left and x <= right then
+			local edge = UIParent:GetRight() * UIParent:GetEffectiveScale() / scale
+			if x + menu:GetWidth() > edge then
+				menu:SetPoint("TOPRIGHT", at, "TOPLEFT", x - left, 0)
+			else
+				menu:SetPoint("TOPLEFT", at, "TOPLEFT", x - left, 0)
+			end
+			return
+		end
+		menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x + 2, y - 2)
 		return
 	end
 	local height, below = menu:GetHeight(), at:GetBottom() or 0
@@ -6178,22 +6194,84 @@ end
 --   over:Done()                     after a round of Lays: puts away the buttons not laid in it
 --   over:Clear()                    puts them all away
 --   over:Shown()                    the buttons on the screen
+--   over:Under(widget, area)        the one button of a pool made with `hover`, over the widget the mouse is on:
+--                                   called from the widget's OnEnter, so nothing has to be laid again as a list
+--                                   scrolls or a window moves
 -- opts: strata, level (where they stand; else just over the widget), click(widget, button, b) once a click
--- is done (sounds and what follows it), again() when a fight ends (lay them again).
+-- is done (sounds and what follows it), again() when a fight ends (lay them again), hover(widget) -> the
+-- attributes a button under the mouse has on that widget now, or nil for none (another table when they change).
+-- Such a button leaves with the mouse, and at once when its widget moves, goes or answers another table: it
+-- never stands on a row with another row's attributes. The widget is told the mouse came and went as before.
+-- While a mouse button is down it stays where it is, its attributes taken off once they no longer fit: the game
+-- lets a dragged thing go on what the mouse is over only while the button it was dragged from still stands.
 --
 -- The buttons are children of UIParent placed by coordinates, never parented or anchored to the widget:
 -- anything a protected frame is anchored to becomes protected, and our windows must stay free to move and
 -- hide in a fight. They are made, placed and hidden only out of combat, and hidden at PLAYER_REGEN_DISABLED
 -- (which fires just before lockdown); the widgets under them then do nothing until the fight is over.
+--
+-- Picking a thing up, or letting it go on something, is theirs too. The cursor changing makes the game show or
+-- hide the action bars' empty buttons inside that very call, and a call of ours leaves the bars' own state tainted
+-- until a reload: in a fight the game is then kept from its own bars. So no code of ours picks up or puts down.
+-- A drag from a button laid with these attributes, or something let go on it, is the game's secure code's:
+--   pick = kind, pick1, pick2   what a drag from it picks up
+--   drop = kind, drop1, drop2   what is done with a thing let go on it
+-- kind and its values as the game's secure handlers take them: "bagslot" (bag, slot), "bag" (inventory slot),
+-- "inventory" (slot), "item" (id), "spell" (id), "macro" (index), "merchant" (index), "petaction" (index),
+-- "action" (slot). With something already held, each puts it down there, as the game's own call does.
+--   UI.SecurePick(button)       a protected button of an addon's own picks up and takes by those attributes too
 do
 	local pools = {}
 	local Over = {}
 	Over.__index = Over
 
+	local PICK = {
+		header = nil,   -- the protected frame the snippets run against
+		OnDragStart = [[ local kind = self:GetAttribute("pick") if kind then return kind, self:GetAttribute("pick1"), self:GetAttribute("pick2") end ]],
+		OnReceiveDrag = [[ local kind = self:GetAttribute("drop") if kind then return kind, self:GetAttribute("drop1"), self:GetAttribute("drop2") end ]],
+	}
+	local picking = setmetatable({}, { __mode = "k" })   -- button -> true: wrapped
+
+	-- Once a button, out of a fight (it is protected). A script of its own for either is kept: it runs when the
+	-- attribute for it is unset.
+	function UI.SecurePick(button)
+		if picking[button] then return end
+		picking[button] = true
+		PICK.header = PICK.header or CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
+		for _, script in ipairs({ "OnDragStart", "OnReceiveDrag" }) do
+			SecureHandlerWrapScript(button, script, PICK.header, PICK[script])
+		end
+	end
+
 	local function Away(b)
 		b:Hide()
-		b.widget, b.attrs, b.at = nil, nil, nil
+		b.widget, b.attrs, b.at, b.left, b.foot, b.out, b.spent = nil, nil, nil, nil, nil, nil, nil
 	end
+
+	-- One that no longer fits its widget with the mouse still down: it does nothing more, and stays for the drag.
+	local function Spend(b)
+		if b.spent then return end
+		b.spent = true
+		for key in pairs(b.set) do b:SetAttribute(key, nil) end
+		wipe(b.set)
+	end
+
+	-- A button under the mouse whose widget moved under it (a list scrolled, a window dragged), went, or now
+	-- answers other attributes (the list filled again), or which the mouse left: away, once no mouse button is down.
+	local Stays = Shy.Clocked("frame: a secure button under the mouse", function(b)
+		local widget = b.widget
+		if not widget or InCombatLockdown() then return end
+		if not widget:IsVisible() then return Away(b) end
+		local left, foot = widget:GetLeft(), widget:GetBottom()
+		local stale = b.spent or issecretvalue(left) or issecretvalue(foot) or left ~= b.left or foot ~= b.foot
+			or b.pool.opts.hover(widget) ~= b.attrs
+		if not (stale or b.out) then return end
+		if not IsMouseButtonDown() then
+			Away(b)
+		elseif stale then
+			Spend(b)
+		end
+	end)
 
 	local function Button(pool, index)
 		local b = pool.buttons[index]
@@ -6201,7 +6279,7 @@ do
 		b = CreateFrame("Button", pool.prefix .. index, UIParent, "SecureActionButtonTemplate")
 		b:RegisterForClicks("AnyUp", "AnyDown")
 		b:Hide()
-		b.set = {}
+		b.set, b.pool = {}, pool
 		-- Hover and press go to the widget under it, for its look.
 		local function Tell(script)
 			return function(self)
@@ -6210,14 +6288,29 @@ do
 				if fn then fn(widget) end
 			end
 		end
-		b:SetScript("OnEnter", Tell("OnEnter"))
-		b:SetScript("OnLeave", Tell("OnLeave"))
+		local came, went = Tell("OnEnter"), Tell("OnLeave")
+		if pool.opts.hover then
+			-- (Left: put away by Stays, at once unless a drag from it is still on its way.)
+			b:SetScript("OnEnter", function(self)
+				self.out = nil
+				came(self)
+			end)
+			b:SetScript("OnLeave", function(self)
+				went(self)
+				self.out = true
+			end)
+			b:SetScript("OnUpdate", Stays)
+		else
+			b:SetScript("OnEnter", came)
+			b:SetScript("OnLeave", went)
+		end
 		b:HookScript("OnMouseDown", Tell("OnMouseDown"))
 		b:HookScript("OnMouseUp", Tell("OnMouseUp"))
 		b:SetScript("PostClick", function(self, button, down)
 			if down or not pool.opts.click then return end
 			pool.opts.click(self.widget, button, self)
 		end)
+		UI.SecurePick(b)
 		pool.buttons[index] = b
 		return b
 	end
@@ -6233,16 +6326,18 @@ do
 		end
 		self.used = self.used + 1
 		local b = Button(self, self.used)
-		if b.attrs ~= attrs then
+		if b.attrs ~= attrs or b.spent then
 			for key in pairs(b.set) do b:SetAttribute(key, nil) end
 			wipe(b.set)
 			for key, value in pairs(attrs) do
 				b:SetAttribute(key, value)
 				b.set[key] = true
 			end
+			-- (Only one that picks something up takes a drag: on the rest a press that slips is still a click.)
+			if attrs.pick then b:RegisterForDrag("LeftButton") else b:RegisterForDrag() end
 			b.attrs = attrs
 		end
-		b.widget = widget
+		b.widget, b.left, b.foot, b.out, b.spent = widget, left, foot, nil, nil
 		local scale = widget:GetEffectiveScale() / UIParent:GetEffectiveScale()
 		local strata = self.opts.strata or widget:GetFrameStrata()
 		local level = self.opts.level or (widget:GetFrameLevel() + 10)
@@ -6268,6 +6363,19 @@ do
 	function Over:Clear()
 		self.used = 0
 		self:Done()
+	end
+
+	function Over:Under(widget, area)
+		local attrs = self.opts.hover(widget)
+		local b = attrs and self:Lay(widget, attrs, area) or nil
+		if b or not IsMouseButtonDown() then
+			self:Done()
+		else
+			-- (A drag from the one that stands is still on its way: Stays puts it away when the mouse is let go.)
+			self.used = 0
+			for _, other in ipairs(self.buttons) do other.out = true end
+		end
+		return b
 	end
 
 	function Over:Shown()
@@ -7144,13 +7252,23 @@ end
 -- (icon: a picture beside the words in the open list, as UI.Menu's item.icon)
 -- opts.preview(value): the value the mouse is on in the open list, shown before it is picked; nil as the list
 -- closes (a pick has been set by then). label may be nil: the button alone, for a row that has the label itself.
+-- The small one, for a corner of the HUD (the floor you're on, at the minimap's foot):
+--   opts.small = true    shorter, and as wide as its words
+--   opts.bare = true     just its words until the mouse is on it or its list is open; then the whole control
+--   opts.side            where its list opens (UI.Menu's: "above" at a piece's foot)
+--   opts.foot            a last line under the list (UI.Menu's)
+--   opts.say(value, item) -> text, color   the words shown for the pick, in a meaning color (nil: the text's)
+local DROP = { tall = 24, small = 18, labelled = 22 }
 
 function UI.Dropdown(parent, label, items, get, set, opts)
 	opts = opts or {}
-	local width = opts.width or 260
+	local small = opts.small
+	local width = not small and (opts.width or 260) or nil
+	local tall = small and DROP.small or DROP.tall
+	local font = small and UI.TextFont(12) or GameFontHighlight
 
 	local f = CreateFrame("Frame", nil, parent)
-	f:SetSize(width, label and 46 or 24)
+	f:SetSize(width or 1, label and tall + DROP.labelled or tall)
 	if label then
 		f.label = UI.Text(f, label)
 		f.label:SetPoint("TOPLEFT")
@@ -7158,8 +7276,8 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 
 	local preview = opts.preview
 	local btn = UI.MenuButton(f, {
-		plate = true, width = width, height = 24, font = GameFontHighlight,
-		menu = { fit = true, font = GameFontHighlight, onHide = preview and function() preview(nil) end },
+		plate = true, width = width, height = tall, font = font,
+		menu = { fit = true, font = font, side = opts.side, foot = opts.foot, onHide = preview and function() preview(nil) end },
 		items = function()
 			local current, list = get(), {}
 			for i, item in ipairs(items) do
@@ -7176,23 +7294,43 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 		end,
 	})
 	btn:SetPoint("BOTTOMLEFT")
+	if small then
+		-- As wide as its words: the frame follows the button (measured again in another font too).
+		btn:HookScript("OnSizeChanged", function(self) f:SetWidth(self:GetWidth()) end)
+	end
+	if opts.bare then
+		btn:SetBare(true)
+		-- Bare, the caret alone says it opens: at rest it wears the words' ink, not the dim one.
+		local look = btn.OnLook
+		function btn:OnLook(s)
+			look(self, s)
+			if not (s.over or s.on) then Theme.Tint(self.caret, s.mark or C.text) end
+		end
+	end
 
 	local function ApplyFont(fs, item)
+		if small then return end
 		local base, size = GameFontHighlight:GetFont()
 		fs:SetFont(item and item.font or base, item and item.font and size + 2 or size, "")
 	end
 
 	function f:Refresh()
-		local current, found = get(), false
+		local current, found = get(), nil
 		for _, item in ipairs(items) do
-			if item.value == current then
-				found = true
-				btn:SetLabel(item.text)
-				ApplyFont(btn.text, item)
-			end
+			if item.value == current then found = item end
 		end
-		if not found then btn:SetLabel("") end   -- nothing picked, or the pick is no longer in the list
+		local text, color
+		if opts.say then
+			text, color = opts.say(current, found)
+		elseif found then
+			text = found.text
+		end
 		btn:SetChoices(#items > 0)   -- nothing to pick from: no caret, no empty menu
+		-- (nothing picked, or the pick is no longer in the list: no words)
+		btn:SetLabel(text or "")
+		if btn.shyPress.mark ~= color then btn:SetMark(color) end
+		ApplyFont(btn.text, found)
+		if small then self:SetWidth(btn:GetWidth()) end
 		SetDimmed(self, not IsEnabled(opts))
 		btn.dimmed = self.dimmed
 	end

@@ -2227,6 +2227,12 @@ function ns.CreateCard(parent, onResize)
 		shown, lines = ZONE.Shown(self, stop, title, lines, most)
 		if bare then lines = {} end
 		Say(row.title, shown .. level)
+		-- (Short of the gold for it: grey, and its menu says why.)
+		local short = stop.short ~= nil
+		if row.short ~= short then
+			row.short = short
+			UI.Ink(row.title, short and C.dim or C.text)
+		end
 		if most == 1 then
 			-- One line a stop: the first thing still to do there.
 			local open
@@ -3113,6 +3119,7 @@ function ns.TakeHint(stop)
 	if not (stop and stop.kind == "errand") or stop.urgent or stop.yours or R.Asked(stop.errand) then return nil end
 	if stop.route and stop.soon and R.errandLed ~= stop.errand then return nil end
 	if stop.taken then return "Back to my route" end
+	if stop.short then return stop.map and "Take me there anyway" or nil end
 	return stop.map and "Take me there" or "Do this now"
 end
 
@@ -3168,7 +3175,11 @@ local function StopMenu(root, stop)
 		-- An errand leads only when you take it. One you asked for has its own way back (stop.menu).
 		local take = ns.TakeHint(stop)
 		if take then
-			Row(root, take, stop.taken and "back" or "route", function() ns.TakeStop(stop) end)
+			local entry = Row(root, take, stop.taken and "back" or "route", function() ns.TakeStop(stop) end)
+			-- (Short of the gold for it: the way there still, and what's missing said before you walk it.)
+			if stop.short then
+				entry:SetSub(("You're %s short. You can't buy it there yet"):format(UI.Money(stop.short, false, 11)))
+			end
 		end
 		-- One click puts an errand away for good; the card's Errands menu brings it back.
 		if stop.kind == "errand" and R.CanHush(stop.errand) then

@@ -205,6 +205,9 @@ local function Find(lead)
 	-- The nearest who has something to teach: by their list, or for all anyone knows. `far`: one
 	-- across the sea who would do for the weapon asked for.
 	local at, due, far
+	-- (The nearest who teaches something you can't pay for yet: offered grey when nobody else is. needs: the gold
+	-- the row waits on, what's kept for the class trainer in it.)
+	local short, needs
 	local others = {}
 	for id in pairs(ids) do
 		local npc = D.Npc(id)
@@ -227,6 +230,9 @@ local function Find(lead)
 			local map, x, y, yards, dungeon = W.Nearest(npc.places)
 			local place = map and yards and not dungeon and { npc = npc, map = map, x = x, y = y, yards = yards } or nil
 			others[id] = { npc = npc, teaches = teaches, worth = worth, place = place }
+			if not worth and lists[id] and #teaches > 0 and place and (not short or yards < short.place.yards) then
+				short = { place = place, teaches = teaches, price = price }
+			end
 			if worth and place and (not at or yards < at.yards) then
 				at, due = place, teaches
 			elseif worth and map and not yards and (not far or (teaches and not far.sure)) then
@@ -234,6 +240,9 @@ local function Find(lead)
 				far = { npc = npc, map = map, sure = teaches ~= nil }
 			end
 		end
+	end
+	if not at and short then
+		at, due, needs = short.place, short.teaches, keep + short.price
 	end
 	if not at then
 		if not want or not far then return nil end
@@ -247,7 +256,7 @@ local function Find(lead)
 	end
 	-- Who of the masters standing there to speak to, and for what.
 	local spoken, aside = {}, nil
-	if due then spoken, aside = Speak(at, others, all) end
+	if due and not needs then spoken, aside = Speak(at, others, all) end
 	if #spoken > 0 then at = others[spoken[1].npc.id].place or at end
 	local cost = 0
 	if #spoken > 0 then
@@ -273,7 +282,11 @@ local function Find(lead)
 				spent, cost = spent + price, cost + skill.cost
 			end
 		end
-		if #kept == 0 then return nil end
+		-- Nothing the gold to spare pays for: the cheapest, grey, till it does.
+		if #kept == 0 then
+			kept[1] = due[1]
+			needs = keep + (due[1].cost > 0 and due[1].cost or UNSEEN)
+		end
 		due = kept
 		table.sort(due, function(a, b) return a.name < b.name end)
 	end
@@ -305,6 +318,8 @@ local function Find(lead)
 		with = #with > 0 and with or nil,
 		mark = "weapon",
 		first = passing or nil,
+		-- (Short of it: grey, and its menu says so. Route.lua.)
+		cost = needs,
 		hover = function()
 			local sections = {}
 			for _, each in ipairs(#spoken > 0 and spoken or { { due = due or {} } }) do

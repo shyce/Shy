@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffBags|r
 ## Notes: Every character's bags, bank and mail in one window you can search |cff888888/shy bags|r
 ## Author: Shyce Cream
-## Version: 5.2.19
-## X-Date: 2026-11-27
+## Version: 5.2.20
+## X-Date: 2026-11-28
 ## IconTexture: Interface\AddOns\ShyBags\Media\ShyBagsMarkColor
 ## Dependencies: ShyCore
 ## OptionalDeps: ShyGear
@@ -28,6 +28,7 @@ Grid.lua
 Rows.lua
 Views.lua
 Window.lua
+Professions.lua
 Bank.lua
 Vendor.lua
 BagBar.lua

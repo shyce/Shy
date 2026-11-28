@@ -20,8 +20,9 @@ local P = {}
 ns.Portrait = P
 
 -- Frame levels over the host frame: the well or the dial's face, the head on it, the picture and the ring over the
--- head, crowd control's cover over them (its button a level up), all under the marks (6) and the words (7).
-local LEVELS = { col = 2, head = 3, rim = 4, cover = 4, button = 5 }
+-- head, crowd control's cover over them (its button a level up, its shade and time two more), under the marks (6) and
+-- the words (7). The level's circle stands over the cover, so crowd control never hides it.
+local LEVELS = { col = 2, head = 3, rim = 4, cover = 4, button = 5, badge = 8 }
 local CROP = 0.08                                                -- the family's crop of an icon's picture
 local CIRCLE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"   -- the game's round mask, and a round swipe
 local SOLID = "Interface\\Buttons\\WHITE8X8"
@@ -475,17 +476,18 @@ end
 -- (ShyCore's DialSmall, drawn for it) on the round picture's lower edge, toward the frame's end, the level in its
 -- difficulty's color. Your frame and your target's only. -> whether the level shows there (the class line then leaves
 -- it out).
--- The number stands on the circle's middle to the pixel: measured, its digits' run and its height in whole screen pixels, and
--- the circle's middle laid on a pixel's edge or its middle as they ask, so the two share one middle exactly (the
--- ring isn't snapped to the grid: UI.Concentric). `shadow`: words over the world wear a drop shadow this far right and
--- down (UI.Words' world shadow); half of it is moved back, so the ink with its shadow is what is centred.
+-- The number stands on the circle's middle to the pixel. Across, the string's left edge is snapped once, from the
+-- exact sum of its digits' run, its outline's lead and half its shadow; the circle then follows the ink by what that
+-- snap moved it (the ring isn't snapped to the grid: UI.Concentric). Down, its height in whole screen pixels puts the
+-- circle's middle on a pixel's edge or its middle. `shadow`: words over the world wear a drop shadow this far right
+-- and down (UI.Words' world shadow); half of it is moved back, so the ink with its shadow is what is centred.
 local BADGE = { ring = 24, face = 29, x = 0.6, y = 0.62, font = 11, shadow = 0.8 }   -- circle, art, its middle off the ring's (of R)
 
 local function Badge(plate, box)
 	local badge = box.badge
 	if badge then return badge end
 	badge = CreateFrame("Frame", nil, plate.owner)
-	badge:SetFrameLevel(plate.owner:GetFrameLevel() + LEVELS.button)
+	badge:SetFrameLevel(plate.owner:GetFrameLevel() + LEVELS.badge)
 	badge:SetSize(BADGE.ring, BADGE.ring)
 	badge.dial = badge:CreateTexture(nil, "ARTWORK")
 	badge.dial:SetTexture(Shy.MEDIA .. "DialSmall")
@@ -503,6 +505,12 @@ function P.Level(plate)
 	local box = plate.portrait
 	local on = box ~= nil and box.ringed and box.col:IsShown() and plate.layout.texts.class ~= nil
 		and T.db.portrait.level and plate.unit ~= nil
+	on = on and true or false
+	-- (The cover's time keeps clear of the circle: Fit, once it may be moved.)
+	if box and box.leveled ~= on then
+		box.leveled = on
+		P.Cover(plate)
+	end
 	if not on then
 		if box and box.badge and box.badge:IsShown() then box.badge:Hide() end
 		return false
@@ -518,31 +526,51 @@ function P.Level(plate)
 	-- In whole screen pixels where the frame stands (a unit each where they can't be read).
 	local scale, factor = plate.owner:GetEffectiveScale(), PixelUtil.GetPixelToUIUnitFactor()
 	local per = (not issecretvalue(scale) and scale and scale > 0 and factor and factor > 0) and scale / factor or 1
-	-- Across, by the digits' own run (Theme.Run), begun where the outline lets them (Theme.Lead): the string's box runs
-	-- on past its last digit, and set by the box "24" stood two pixels left.
+	-- Across, by the digits' own run (Theme.Run): the string's box runs on past its last digit, and set by the box "24"
+	-- stood two pixels left. The outline grows the box right and down (half of it is Theme.Lead) but leaves the digits
+	-- at its top left: counted as an inset, "7" stood two pixels left and one high. So the run starts at the box's left,
+	-- and the height is the plain one.
 	local run = Theme.Run(word) or 0
 	local h = word:GetStringHeight()
 	if issecretvalue(h) or not h then h = 0 end
-	local wp, hp = math.floor(run * per + 0.5), math.floor(h * per + 0.5)
-	local leadp = math.floor(Theme.Lead(word) * per + 0.5)
+	local hp = math.floor((h - 2 * Theme.Lead(word)) * per + 0.5)
 	local half = BADGE.shadow / 2
+	local inkp = (run / 2 + half) * per   -- the string's left to its ink's middle
 	-- The ink's middle over the line's: its capitals' (UI.NameLift, less the family's own shadow allowance), with
 	-- half this shadow.
 	local liftp = math.floor((UI.NameLift(BADGE.font) - 0.5 + half) * per + 0.5)
-	local cx = (math.floor(x * per + 0.5) + (wp % 2) * 0.5) / per
+	-- The string's left on a whole pixel from the frame's near side, the circle's middle where its ink's middle lands.
+	local xp = math.floor(x * per + 0.5)
+	local cxp = mirrored and math.floor(xp + inkp + 0.5) - inkp or math.floor(xp - inkp + 0.5) + inkp
+	local cx = cxp / per
 	local cy = (math.floor(y * per + 0.5) + (hp % 2) * 0.5) / per
-	local key = cx .. ":" .. cy .. ":" .. wp .. ":" .. hp .. ":" .. leadp .. ":" .. tostring(mirrored)
+	local key = cx .. ":" .. cy .. ":" .. inkp .. ":" .. hp .. ":" .. tostring(mirrored)
 	if badge.at ~= key then
 		badge.at = key
 		badge:ClearAllPoints()
 		badge:SetPoint("CENTER", plate.owner, mirrored and "TOPRIGHT" or "TOPLEFT", mirrored and -cx or cx, -cy)
 		word:ClearAllPoints()
-		word:SetPoint("TOPLEFT", badge, "CENTER", (-wp / 2 - leadp - math.floor(half * per + 0.5)) / per, (hp / 2 + liftp) / per)
+		word:SetPoint("TOPLEFT", badge, "CENTER", -inkp / per, (hp / 2 + liftp) / per)
 	end
 	local c = badge.look:Worn() and GLASS or Theme.skin.metal
 	badge.dial:SetVertexColor(c[1], c[2], c[3])
 	if not badge:IsShown() then badge:Show() end
 	return true
+end
+
+-- A spot on the portrait's edge, `degrees` round from its side toward the bars (counter-clockwise, 90 its top): on the
+-- ring's middle when round, else where that way meets the square's edge (`round`: the ring only). Mirrored with the
+-- frame. -> its middle from the frame's top left (y down), or nil while there is no such portrait.
+function P.Spot(plate, degrees, round)
+	local box = plate.portrait
+	if not (box and box.side and box.col:IsShown()) then return nil end
+	if round and not (box.ringed and box.r) then return nil end
+	local rad = math.rad(degrees)
+	local dx, dy = math.cos(rad), math.sin(rad)
+	local half = box.side / 2
+	local along = box.ringed and box.r and (box.r + box.R) / 2 or half / math.max(math.abs(dx), math.abs(dy))
+	if L.MIRRORED[plate.kind] then dx = -dx end
+	return box.x + half + dx * along, box.top + half - dy * along
 end
 
 -- The ring's color asked again (a pet's mood changed).
@@ -604,7 +632,16 @@ local function Fit(box, owner)
 	end
 	parts.fade:SetHeight((ringed and 2 * box.r or side) * FADE)
 	parts.time:SetFontObject(UI.NameFont(math.max(9, math.floor(side * TIME + 0.5)), "OUTLINE"))
-	box.fitSide, box.fitX, box.fitTop, box.fitRinged = side, box.x, box.top, ringed
+	-- With the level's circle on the ring's foot, the time stands in the picture's middle, clear of it, and needs no shade.
+	local leveled = ringed and box.leveled == true
+	parts.time:ClearAllPoints()
+	if leveled then
+		parts.time:SetPoint("CENTER", icon, "CENTER", 0, 0)
+	else
+		parts.time:SetPoint("BOTTOM", icon, "BOTTOM", 0, 1)
+	end
+	parts.fade:SetShown(not leveled)
+	box.fitSide, box.fitX, box.fitTop, box.fitRinged, box.fitLeveled = side, box.x, box.top, ringed, leveled
 end
 
 local function MakeButton(button, plate)
@@ -641,8 +678,7 @@ local function MakeButton(button, plate)
 	parts.ring = ring
 	local time = UI.Words(over, UI.NameFont(11, "OUTLINE"), UI.colors.text, { world = true, justify = "CENTER" })
 	time:SetWordWrap(false)
-	time:SetPoint("BOTTOM", icon, "BOTTOM", 0, 1)
-	parts.time = time
+	parts.time = time   -- (seated by Fit)
 	button:SetIcon(icon)
 	button:SetDurationCooldown(cooldown)
 	button:SetDurationText(time)
@@ -667,6 +703,7 @@ local waiting, order = {}, {}   -- the plates whose cover waits for the fight to
 
 local function Fitted(box)
 	return box.fitSide == box.side and box.fitX == box.x and box.fitTop == box.top and box.fitRinged == box.ringed
+		and box.fitLeveled == (box.ringed and box.leveled == true)
 end
 
 -- Switched on, off, seated and told its unit only when that changed.

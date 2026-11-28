@@ -11,9 +11,14 @@
 -- cost, the next one open and the rest folded; what you know last, folded, where the game's filter lists it.
 -- Right, the lesson you picked: its picture, name and rank, Learn with its price and what it leaves you, what it
 -- needs ticked or crossed, and what it does in the game's own words.
--- The foot: your gold (a pet's training points), and Train all with its sum: everything ready that you can afford,
--- from the top, never spending more than you have. The game takes a purchase only from a click, so the click buys
--- them all; the button holds until the list shows them learned.
+-- The foot: your gold, and Train all with its sum: everything ready that you can afford, from the top, never
+-- spending more than you have. The game takes a purchase only from a click, so the click buys them all; the button
+-- holds until the list shows them learned.
+--
+-- A pet's lessons (Beast Training) are the game's to teach. Teaching one casts a spell, and the game casts it only
+-- from its own list and its own Train button: a lesson bought or picked from here is refused. So for a pet the
+-- game's window is left whole and dressed, regions only, and ours stands down. Nothing of it is moved, sized or
+-- picked from here; a row is dressed after the game fills it.
 --
 -- A first profession needs Blizzard's CONFIRM_PROFESSION popup, which reads the skill from Blizzard's window: it is
 -- selected there with ClassTrainer_SetSelection. Train all skips it.
@@ -55,7 +60,7 @@ local WORDS = {
 	caught = "Nothing new for you", none = "Nothing to learn here",
 	learn = "Learn", trainAll = "Train all %d", trainSome = "Train %d of %d", training = "Training",
 	needs = "Needs", does = "What it does", leaves = "leaves you %s", lack = "%s short",
-	noGold = "Not enough gold", noPoints = "Not enough training points", confirm = "You'll be asked to confirm a new profession.",
+	noGold = "Not enough gold", confirm = "You'll be asked to confirm a new profession.",
 	cantAny = "You can't afford any of it.",
 }
 
@@ -68,6 +73,7 @@ local groups = {}    -- ... in their groups, in the plan's order: { key, name, o
 local opened = {}    -- a group's key -> folded open (true) or shut (false) by you, this session
 local picked         -- the picked lesson's key
 local run            -- Train all in progress: { asked = { [key] = true }, at = when }
+local pet = false    -- a pet's lessons are open: the window is the game's own, dressed
 local Refresh, Stale, Draw
 
 local function Text(parent, font, color)
@@ -76,22 +82,9 @@ end
 
 -- Reading the trainer
 
+-- A pet's lessons, not yours.
 local function IsPet()
 	return C_Trainer.GetTrainerType() == Enum.TrainerType.Pet
-end
-
--- Gold, or a pet's training points.
-local function Budget(pet)
-	if pet then
-		local total, used = C_PetInfo.GetPetTrainingPoints()
-		return math.max(0, (total or 0) - (used or 0))
-	end
-	return GetMoney()
-end
-
-local function Sum(amount, pet)
-	if pet then return TRAINING_POINTS_ABBREV:format(tostring(amount)) end
-	return Shop.Money(amount)
 end
 
 -- A lesson by what it is, whatever place the trainer's list gives it after the next update.
@@ -131,8 +124,7 @@ end
 local function Read()
 	wipe(services)
 	wipe(groups)
-	local pet = IsPet()
-	local level = UnitLevel(pet and "pet" or "player")
+	local level = UnitLevel("player")
 	local full = select(2, GetProfessions()) ~= nil   -- both profession slots used
 	local by = {}
 	for index = 1, GetNumTrainerServices() do
@@ -221,7 +213,7 @@ end
 -- the ones still to buy.
 local function TrainAll()
 	if run then return end
-	local plan = PlanAll(Budget(IsPet()))
+	local plan = PlanAll(GetMoney())
 	if #plan == 0 then return end
 	run = { asked = {}, at = GetTime() }
 	table.sort(plan, function(a, b) return a.index > b.index end)
@@ -235,7 +227,7 @@ end
 
 local function LearnPicked()
 	local s = Find(picked)
-	if run or not s or not s.new or s.cost > Budget(IsPet()) then return end
+	if run or not s or not s.new or s.cost > GetMoney() then return end
 	Learn(s)
 end
 
@@ -339,7 +331,7 @@ local function Build()
 		id = "shyskin.trainer", title = WORDS.title, glyph = "book",
 		width = L.w, height = L.h, least = L.least,
 		frame = function() return ClassTrainerFrame end,
-		on = function() return M ~= nil and M.on == true end,
+		on = function() return M ~= nil and M.on == true and not pet end,
 		try = function(fn) Shop.Try(M, fn) end,
 		flow = function() if Stale then Stale() end end,
 		close = function() CloseTrainer() end,
@@ -400,7 +392,7 @@ local function Build()
 	own.none:SetPoint("TOPLEFT", 0, -4)
 	own.none:SetText(WORDS.none)
 
-	-- The foot: your gold (or a pet's points) at its left end, Train all at its right.
+	-- The foot: your gold at its left end, Train all at its right.
 	own.gold = Text(shell.foot, UI.NameFont(12), C.head)
 	own.gold:SetPoint("LEFT", WIN.button, 0)
 	own.train = UI.Button(shell.foot, "", 96, TrainAll)
@@ -433,7 +425,7 @@ end
 
 -- The band: who the trainer is, and pills: what is ready and its cost, what you are short of it, when the next
 -- lessons come, your skill at a profession's trainer; with nothing to say, where you are.
-local function DrawBand(pet, budget, wide)
+local function DrawBand(budget, wide)
 	local shell = own.shell
 	local role, place = desk:Meet("npc", visit)
 	local words = math.max(80, wide - shell.left - WIN.pad - 4)
@@ -441,8 +433,8 @@ local function DrawBand(pet, budget, wide)
 	local facts = {}
 	local ready = groups[1] and groups[1].key == "ready" and groups[1] or nil
 	if ready then
-		facts[#facts + 1] = { text = WORDS.readyPill:format(#ready.list) .. (ready.cost > 0 and (DOT .. Sum(ready.cost, pet)) or ""), tone = "hot" }
-		if ready.cost > budget then facts[#facts + 1] = { text = WORDS.short:format(Sum(ready.cost - budget, pet)), tone = "bad" } end
+		facts[#facts + 1] = { text = WORDS.readyPill:format(#ready.list) .. (ready.cost > 0 and (DOT .. Shop.Money(ready.cost)) or ""), tone = "hot" }
+		if ready.cost > budget then facts[#facts + 1] = { text = WORDS.short:format(Shop.Money(ready.cost - budget)), tone = "bad" } end
 	elseif #services > 0 then
 		facts[#facts + 1] = { text = WORDS.caught }
 	end
@@ -468,7 +460,7 @@ local function Open(group, gi)
 	return group.order < 90000 and (gi == 1 or (gi == 2 and groups[1].key == "ready"))
 end
 
-local function DrawRow(row, s, pet, budget)
+local function DrawRow(row, s, budget)
 	row.service = s
 	row.icon:SetTexture(s.texture)
 	row.icon:SetDesaturated(not s.new)
@@ -478,7 +470,7 @@ local function DrawRow(row, s, pet, budget)
 	UI.Ink(row.name, s.new and C.text or C.dim)
 	local known = s.kind == "used"
 	row.tick:SetShown(known)
-	row.cost:SetText((known or s.cost <= 0) and "" or Sum(s.cost, pet))
+	row.cost:SetText((known or s.cost <= 0) and "" or Shop.Money(s.cost))
 	UI.Ink(row.cost, s.new and (s.cost > budget and C.bad or C.head) or C.dim)
 	row.name:SetWidth(math.max(40, row:GetWidth() - 36 - row.cost:GetStringWidth() - 14))
 	local on = picked == Key(s)
@@ -491,7 +483,7 @@ local function DrawRow(row, s, pet, budget)
 end
 
 -- The plan: each group's head with how many it holds and what they cost, its lessons hanging under it while open.
-local function DrawList(pet, budget)
+local function DrawList(budget)
 	local stock = own.stock
 	local y, rowAt, line = 0, 0, 0
 	local width = L.list - 8
@@ -505,7 +497,7 @@ local function DrawList(pet, budget)
 		local ready, known = group.key == "ready", group.key == "known"
 		local badges = {}
 		if not known and group.cost > 0 then
-			badges[#badges + 1] = { text = Sum(group.cost, pet), color = (ready and group.cost > budget) and C.bad or C.dim }
+			badges[#badges + 1] = { text = Shop.Money(group.cost), color = (ready and group.cost > budget) and C.bad or C.dim }
 		end
 		badges[#badges + 1] = { text = tostring(#group.list), color = ready and C.hot or C.dim }
 		h:SetBadges(badges)
@@ -526,7 +518,7 @@ local function DrawList(pet, budget)
 				row:ClearAllPoints()
 				row:SetPoint("TOPLEFT", stock, "TOPLEFT", L.indent, -y)
 				row:SetWidth(width - L.indent)
-				DrawRow(row, s, pet, budget)
+				DrawRow(row, s, budget)
 				row.line = line
 				line = line + 1
 				row:Show()
@@ -549,7 +541,7 @@ end
 
 -- The lesson picked: its picture, name and rank; Learn with its price, and what it leaves you or how far short you
 -- are; what it needs, ticked or crossed; what it does, as the game's tooltip says it.
-local function DrawStage(pet, budget, width, room)
+local function DrawStage(budget, width, room)
 	local stage = own.stage
 	stage:SetSize(width, room)
 	local s = Find(picked)
@@ -575,10 +567,10 @@ local function DrawStage(pet, budget, width, room)
 	own.learn:SetShown(s.new)
 	own.left:SetShown(s.new and s.cost > 0)
 	if s.new then
-		own.learn:Say(s.cost > 0 and (WORDS.learn .. DOT .. Sum(s.cost, pet)) or WORDS.learn)
+		own.learn:Say(s.cost > 0 and (WORDS.learn .. DOT .. Shop.Money(s.cost)) or WORDS.learn)
 		own.learn:SetOff(short or run ~= nil)
-		own.learn.tip = short and { s.name, (pet and WORDS.noPoints or WORDS.noGold) .. "." } or Asks(s) and { s.name, WORDS.confirm } or nil
-		own.left:SetText(short and WORDS.lack:format(Sum(s.cost - budget, pet)) or WORDS.leaves:format(Sum(budget - s.cost, pet)))
+		own.learn.tip = short and { s.name, WORDS.noGold .. "." } or Asks(s) and { s.name, WORDS.confirm } or nil
+		own.left:SetText(short and WORDS.lack:format(Shop.Money(s.cost - budget)) or WORDS.leaves:format(Shop.Money(budget - s.cost)))
 		UI.Ink(own.left, short and C.bad or C.dim)
 	end
 	-- (Its name and rank keep clear of Learn and the line under it, whichever is wider.)
@@ -629,9 +621,9 @@ local function DrawStage(pet, budget, width, room)
 	own.plate:SetSize(width, math.max(1, tall))
 end
 
--- The foot: your gold or your pet's points, and Train all with its sum: everything ready, or what your gold covers.
-local function DrawFoot(pet, budget)
-	if pet then own.gold:SetText(TRAINING_POINTS:format(tostring(budget))) else own.gold:SetText(UI.Money(budget, nil, 12)) end
+-- The foot: your gold, and Train all with its sum: everything ready, or what your gold covers.
+local function DrawFoot(budget)
+	own.gold:SetText(UI.Money(budget, nil, 12))
 	local plan, total, all, sum = PlanAll(budget)
 	local train = own.train
 	train:SetShown(all > 0)
@@ -639,9 +631,9 @@ local function DrawFoot(pet, budget)
 	if run then
 		train.text:SetText(WORDS.training)
 	elseif #plan == all or #plan == 0 then
-		train.text:SetText(UI.MoneyFit(WORDS.trainAll:format(all) .. DOT .. Sum(sum, pet), train.text))
+		train.text:SetText(UI.MoneyFit(WORDS.trainAll:format(all) .. DOT .. Shop.Money(sum), train.text))
 	else
-		train.text:SetText(UI.MoneyFit(WORDS.trainSome:format(#plan, all) .. DOT .. Sum(total, pet), train.text))
+		train.text:SetText(UI.MoneyFit(WORDS.trainSome:format(#plan, all) .. DOT .. Shop.Money(total), train.text))
 	end
 	train:SetUsable(#plan > 0 and not run, #plan == 0 and WORDS.cantAny or nil)
 	local gold = own.gold:GetUnboundedStringWidth()
@@ -652,8 +644,7 @@ Draw = function()
 	local f = ClassTrainerFrame
 	Read()
 	Settle()
-	local pet = IsPet()
-	local budget = Budget(pet)
+	local budget = GetMoney()
 	-- The lesson picked: yours while it is still listed, else the first that is ready, else the first there is.
 	-- (The groups stand in the plan's order: Ready now leads when there is one.)
 	if not Find(picked) then
@@ -669,17 +660,17 @@ Draw = function()
 	-- beside it stands clear of ours.
 	Shop.Size(f, math.min(wide, L.w), f:GetHeight())
 
-	DrawBand(pet, budget, wide)
-	DrawList(pet, budget)
+	DrawBand(budget, wide)
+	DrawList(budget)
 	local width = math.floor(wide - 4 - own.stageX - L.right)
 	local room = tall - (UI.HEAD.window.line + UI.LINE) - WIN.band - WIN.foot - 6 - 2 * L.top
-	DrawStage(pet, budget, width, room)
-	DrawFoot(pet, budget)
+	DrawStage(budget, width, room)
+	DrawFoot(budget)
 	desk:Motion()
 end
 
 Refresh = function()
-	if not (M and M.on and own.box) then return end
+	if not (M and M.on and own.box) or pet then return end
 	if ClassTrainerFrame:IsShown() then Shop.Try(M, Draw) end
 end
 
@@ -692,17 +683,81 @@ local function EndVisit()
 	if desk and desk.motion then desk:Rest() end
 end
 
+-- A pet's lessons: the game's own window, dressed
+
+local ROW = { name = 12, small = 10, picked = 0.22, hot = 0.09, edge = 4 }
+
+-- The game's words in a font of the family's: on their own side, in `color` or the color the game gave them.
+local function Face(kit, text, font, color)
+	if not text then return end
+	local r, g, b, a = text:GetTextColor()
+	color = color or { r, g, b }
+	local side = text:GetJustifyH()
+	kit:Text(text, color)   -- first, so the kit keeps the game's color
+	kit:Justify(text, side)
+	kit:FontObject(text, font)
+	text:SetJustifyH(side)
+	text:SetTextColor(color[1], color[2], color[3], a)
+end
+
+-- A lesson in the game's list: its plate away for a hairline under it, your color where it is picked, a glow under
+-- the mouse, its picture trimmed, its words in the family's fonts. Once a row: they are pooled.
+local function DressRow(kit, row)
+	if not row.icon or kit:Has(row.icon) then return end
+	kit:Crop(row.icon, unpack(ICON))
+	kit:Hide(row:GetNormalTexture())
+	local r, g, b = Theme.Accent()
+	kit:Art(row.selectedTex, { r, g, b, ROW.picked }, { blend = "BLEND" })
+	kit:Art(row:GetHighlightTexture(), { C.hot[1], C.hot[2], C.hot[3], ROW.hot }, { blend = "BLEND" })
+	local line = ns.Hairline(kit, row, "under", "BORDER")
+	line:ClearAllPoints()
+	line:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", ROW.edge, 0)
+	line:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -ROW.edge, 0)
+	Face(kit, row.name, UI.NameFont(ROW.name), C.text)
+	Face(kit, row.nameSubText, UI.NameFont(ROW.small), C.dim)
+	Face(kit, row.subText, UI.NameFont(ROW.small), C.dim)
+	Face(kit, row.alternateCost, UI.NameFont(ROW.small))   -- the game colors it by what the pet can afford
+end
+
+-- The window, its list and its Train button in the family's make. The filter opens the game's own menu: a pick
+-- made in ours would run from here.
+local function Dress(kit)
+	local f = ClassTrainerFrame
+	ns.Window(kit, f)
+	kit:Hide(f.Inset.NineSlice)
+	kit:Hide(f.Inset.Bg)
+	kit:Hide(f.BG)
+	kit:Hide(ClassTrainerFrameMoneyBg)
+	ns.ScrollBar(kit, f.ScrollBar)
+	ns.Dropdown(kit, f.FilterDropdown)
+	ns.Button(kit, f.TrainButton, nil, nil, true)
+	kit:Hide(f.TrainButton.LeftSeparator)
+	kit:Hide(f.TrainButton.RightSeparator)
+	Face(kit, f.trainingPoints.text, UI.NameFont(ROW.name), C.head)
+	f.ScrollBox:ForEachFrame(function(row) DressRow(kit, row) end)
+end
+
+-- Whose lessons are open: a pet's are the game's to teach.
+local function Theirs()
+	return ClassTrainerFrame:IsShown() and IsPet()
+end
+
 -- The module
 
 local EVENTS = { "TRAINER_UPDATE", "TRAINER_CLOSED", "TRAINER_SERVICE_INFO_NAME_UPDATE", "TRAINER_DESCRIPTION_UPDATE", "PLAYER_MONEY",
-	"PLAYER_LEVEL_UP", "UNIT_PET_TRAINING_POINTS" }
+	"PLAYER_LEVEL_UP" }
 
 local function Hook()
 	hooksecurefunc("ClassTrainerFrame_Update", function()
 		if M.on then Stale() end
 	end)
+	-- (After the game has filled a row: a pet's list is dressed, never laid out.)
+	hooksecurefunc("ClassTrainerFrame_InitServiceButton", function(row)
+		if M.on and pet and row then DressRow(M.kit, row) end
+	end)
 	ClassTrainerFrame:HookScript("OnShow", function()
-		if not (M.on and desk) then return end
+		if Theirs() ~= pet then M:Refresh() end
+		if not (M.on and desk) or pet then return end
 		Shy.HUD.Update(own.box)
 		Shop.Try(M, function()
 			own.list:SetVerticalScroll(0)
@@ -710,7 +765,10 @@ local function Hook()
 		end)
 		Refresh()
 	end)
-	ClassTrainerFrame:HookScript("OnHide", EndVisit)
+	ClassTrainerFrame:HookScript("OnHide", function()
+		EndVisit()
+		if Theirs() ~= pet then M:Refresh() end
+	end)
 	local watch = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do watch:RegisterEvent(event) end
 	watch:SetScript("OnEvent", function(_, event)
@@ -725,8 +783,18 @@ end
 local function Paint(m, kit)
 	Shop.Try(m, function()
 		if not desk then Build() end
+		pet = Theirs()
+		if pet then
+			-- The game's window, whole again and as the game sized it.
+			Stop()
+			desk:Rest()
+			Shop.Refill(ClassTrainerFrame)
+			Shop.Unsize(ClassTrainerFrame)
+			Dress(kit)
+		else
+			Shop.Empty(kit, ClassTrainerFrame, own.box)
+		end
 		Shy.HUD.Update(own.box)
-		Shop.Empty(kit, ClassTrainerFrame, own.box)
 		ns.Claim("trainAll", true)
 		Refresh()
 	end)
@@ -734,6 +802,7 @@ end
 
 local function Clear(m)
 	if m.on then return end   -- a repaint: the layout stays
+	pet = false
 	Stop()
 	if desk then desk:Rest() end
 	Shop.Refill(ClassTrainerFrame)
@@ -748,7 +817,7 @@ M = ns.Module({
 	desc = "Trainers get a window you can resize. You see what you can learn now, what comes later and a Train all.",
 	group = "rebuilt",
 	words = "learn spells ranks",
-	Ready = function() return ClassTrainerFrame ~= nil and Shop ~= nil and WIN ~= nil end,
+	Ready = function() return ClassTrainerFrame ~= nil and Shop ~= nil and WIN ~= nil and ns.Window ~= nil end,
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,

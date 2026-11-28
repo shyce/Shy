@@ -430,6 +430,9 @@ local function Plan(lead)
 	return nil
 end
 
+-- (For a class's teleport, which is offered only when it beats the stone: Teleport.lua.)
+Hearth.Plan, Hearth.Minutes = Plan, Minutes
+
 -- Using it, as a route errand with nowhere to go (R.AddErrand), or nil.
 local function Use(lead)
 	local plan, saved, what, left = Plan(lead)

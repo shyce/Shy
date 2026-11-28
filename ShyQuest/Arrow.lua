@@ -271,20 +271,29 @@ local function Found(d, under, sign, color, words, ink)
 	return sign ~= nil
 end
 
+-- Its work found where you stand (target.among), but only once you're on its level: over a cave whose way
+-- in is still ahead, the arrow keeps pointing (ns.OnItsLevel).
+local function Among(t)
+	local among = t.among
+	if among and t.about and ns.OnItsLevel and not ns.OnItsLevel(t.about) then return nil end
+	return among
+end
+
 -- The emblem the target shows where the player stands, its color, and what the line under the name says
 -- of it: on the ground where what it asks for is found (among), that, in its kind's color, the line naming
 -- what is got from here and what other quests find here too (R.Found); arrived at the stop (yards, within
 -- ARRIVED), what the stop is for (Emblem), the line as it was. Nothing on the way.
 local function Here(yards)
-	if target.among then
+	local among = Among(target)
+	if among then
 		-- In a quest of several, the objective at hand: its shade, and the line in a light of it.
 		local leading = target.leading
 		local own = leading and leading.several and leading.shade
 		if own then
-			return ns.ToneSign(target.among), own, target.found or "Found around here",
+			return ns.ToneSign(among), own, target.found or "Found around here",
 				{ own[1] + (1 - own[1]) * 0.35, own[2] + (1 - own[2]) * 0.35, own[3] + (1 - own[3]) * 0.35 }
 		end
-		return ns.ToneSign(target.among), ns.ToneColor(target.among), target.found or "Found around here", C.good
+		return ns.ToneSign(among), ns.ToneColor(among), target.found or "Found around here", C.good
 	end
 	if target.sign and yards and yards <= ARRIVED then return target.sign, target.hue end
 	return nil
@@ -348,8 +357,8 @@ local function Write()
 	local yards = Yards()
 	Found(dial, sub, Here(yards))
 	-- On its ground, the creature it is got from in the circle, once the game has it.
-	if Face(dial, target.among and target.leading and target.leading.creature or nil) then dial.mark:Hide() end
-	if target.among then return end
+	if Face(dial, Among(target) and target.leading and target.leading.creature or nil) then dial.mark:Hide() end
+	if Among(target) then return end
 	local offText, offColor = JustOff()
 	if offText then
 		dial.yards:SetText(yards and Far(yards) or "?")
@@ -485,7 +494,7 @@ local function Step(d, elapsed, write)
 	end
 	local turn, heading
 	-- (Carried, there is nowhere to point from: the ride's sign has the dial.)
-	if not target.among and not carried and yards and yards > ARRIVED then
+	if not Among(target) and not carried and yards and yards > ARRIVED then
 		turn, heading = W.Heading(target.continent, target.north, target.west, d.keep, elapsed)
 	end
 	Aim(d, turn, heading, elapsed)
@@ -658,7 +667,7 @@ local function HeadWrite()
 	local there = sign ~= nil
 	-- On its ground, the creature it is got from stands in the circle in place of the emblem, once the game
 	-- has it: the ring in the objective's color is its one bezel, the weave behind it quiet steel.
-	local faced = Face(d, not label and target.among and target.leading and target.leading.creature or nil)
+	local faced = Face(d, not label and Among(target) and target.leading and target.leading.creature or nil)
 	d.mark:SetShown(there and not faced)
 	if there then
 		d.mark:SetTexCoord(unpack(ns.MarkPicture(sign)))
@@ -675,7 +684,7 @@ local function HeadWrite()
 		saying = Upper(Landing(said))
 		return
 	end
-	if target.among then
+	if Among(target) then
 		-- (In a quest of several: what the objective at hand is got from, in its color.)
 		local _, _, words, ink = Here(yards)
 		saying = Upper(words or target.found or "Found around here")
@@ -865,7 +874,8 @@ local function Lead()
 	if not (stop and stop.map and stop.x) then return stop, nil end
 	local continent, north, west = W.ToWorld(stop.map, stop.x, stop.y)
 	if stop.north then continent, north, west = stop.continent, stop.north, stop.west end
-	return stop, { map = stop.map, x = stop.x, y = stop.y, continent = continent, north = north, west = west, among = stop.among }
+	local among = stop.among and (not ns.OnItsLevel or ns.OnItsLevel(stop)) and stop.among or nil
+	return stop, { map = stop.map, x = stop.x, y = stop.y, continent = continent, north = north, west = west, among = among }
 end
 
 -- The hand turned toward `place` from where the player stands (nowhere to point on its ground or once

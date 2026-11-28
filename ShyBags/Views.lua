@@ -841,6 +841,7 @@ do
 	end
 
 	-- Picked out of its slot (still the item listed) and destroyed, or sold at a vendor. Nothing to drag to the world.
+	-- Never in a fight: a pickup of ours has the game show its action bars' empty buttons, which it may not do then.
 	local function Act()
 		local entry = Picked()
 		if not entry or C_Container.GetContainerItemID(entry.bag, entry.slot) ~= entry.id then return end
@@ -848,6 +849,7 @@ do
 			C_Container.UseContainerItem(entry.bag, entry.slot)
 			return
 		end
+		if InCombatLockdown() then return end
 		ClearCursor()
 		C_Container.PickupContainerItem(entry.bag, entry.slot)
 		local kind, id = GetCursorInfo()
@@ -896,12 +898,13 @@ do
 		end)
 	end
 
-	-- The head says what the key will do to the row picked.
+	-- The head says what the key will do to the row picked. Drop waits out a fight.
 	function wing.Head()
 		local entry = Picked()
 		local vendor = Vendor()
+		local fight = not vendor and InCombatLockdown()
 		plate.key:SetLabel(vendor and "Sell" or "Drop")
-		plate.key:SetUsable(entry ~= nil, "Nothing is safe to drop.")
+		plate.key:SetUsable(entry ~= nil and not fight, fight and "Not in a fight." or "Nothing is safe to drop.")
 		if entry then
 			plate.how:SetText(vendor and "Click a row, then Sell." or "Click a row, then Drop.")
 		end

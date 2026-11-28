@@ -76,6 +76,10 @@ T:Settings({
 
 	{ section = "Frames" },
 	{ key = "units.player", label = "Player", desc = "Your own health and power." },
+	{ key = "rest", label = "Resting zzz", sub = true, words = "rested xp inn city sleep logout",
+		enabled = function() return T.db.units.player end,
+		apply = function() if ns.Rest then ns.Rest.Update() end end,
+		desc = "A zzz floats over your frame in an inn or a city. Log out there and you build rested XP." },
 	{ key = "units.target", label = "Target", words = "combo points",
 		desc = "Whoever you have targeted, with your combo points along the top." },
 	{ key = "units.targettarget", label = "Target's target", words = "tot", desc = "Who your target is targeting, in a smaller frame beside it." },

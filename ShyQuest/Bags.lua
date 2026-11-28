@@ -81,10 +81,7 @@ end
 
 local function Sellable()
 	local shy = Shy_Bags()
-	for _, thing in ipairs(shy and shy:Cheapest() or {}) do
-		if (thing.value or 0) > 0 then return true end
-	end
-	return false
+	return shy ~= nil and shy:Sellable()
 end
 
 local function Coins(copper)

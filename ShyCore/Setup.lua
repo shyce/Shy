@@ -671,9 +671,6 @@ S.GAME = {
 	{ key = "weather", group = "Graphics", title = "Heavier weather", round = 12,
 		desc = "Rain and snow fall thicker when the zone has them.",
 		want = { weatherDensity = "3" } },
-	{ key = "fastLoading", group = "Fewer interruptions", title = "Shorter loading screens", round = 12,
-		desc = "Loading screens end sooner. Far-off parts of the world fill in as you play.",
-		want = { worldPreloadNonCritical = "0" } },
 }
 -- Columns of groups: three where the list has the width (the setup window, the /shy window), two where it is
 -- narrower. And the list's line spacing.
@@ -848,6 +845,22 @@ function S.Return(def)
 	for setting, index in pairs(def.flags or NONE) do
 		kept[setting .. ":" .. index] = nil
 		Flag(setting, index, false)
+	end
+end
+
+-- Settings this list switched once and doesn't offer now, each with the value it set. One still that way goes
+-- back to what you had. One you set yourself was never kept, so it stays yours.
+S.RETIRED = { worldPreloadNonCritical = "0" }
+
+function S.Retire()
+	local kept = Kept()
+	for setting, set in pairs(S.RETIRED) do
+		local was = kept[setting]
+		if was ~= nil then
+			if Same(C_CVar.GetCVar(setting), set) then C_CVar.SetCVar(setting, was) end
+			-- (Refused, in a fight: it stays kept, and the next login tries again.)
+			if not Same(C_CVar.GetCVar(setting), set) then kept[setting] = nil end
+		end
 	end
 end
 
@@ -1183,12 +1196,14 @@ local function Tile(parent, width, glyph, name, onClick, height, icon, tall)
 			UI.Ink(self.tag, tagColor or C.dim)
 		end
 		if self.tall then
-			-- (the chip stays beside the picture, inside the card: a word too long for it is cut short)
+			-- (the chip stays beside the picture, inside the card: a word too long for it is cut short. One that
+			-- fits keeps its own width, so the game never cuts it a pixel early.)
 			local room = self:GetWidth() - 2 * CARD.IN - CARD.WELL - 8
 			self.tag:SetWidth(0)
-			local chip = math.min(math.ceil(self.tag:GetStringWidth()) + 12, room)
-			self.tag:SetWidth(chip - 10)
 			self.tag:SetWordWrap(false)
+			local word = math.ceil(self.tag:GetStringWidth())
+			local chip = math.min(word + 14, room)
+			if word + 14 > room then self.tag:SetWidth(chip - 12) end
 			self.chip:SetShown(tag and true or false)
 			self.chip:SetWidth(chip)
 			UI.SetBorder(self.chip, tagColor or C.border)
@@ -3951,6 +3966,7 @@ end)
 
 Shy:On("SHY_LOGIN", function()
 	RepairDock()   -- again, past the chat windows' own load
+	S.Retire()
 	Proven()   -- (a character whose own files were deleted starts over)
 	local book, mine = Book(), Mine()
 	if next(book.chars, (next(book.chars))) then book.untouched = nil end   -- a second character exists

@@ -693,15 +693,8 @@ local function BuildSend(box)
 	own.attachHint:SetWordWrap(true)
 	for i = 1, ATTACHMENTS_MAX_SEND do
 		local b = SlotButton(sheet, L.slot)
+		-- (It draws the slot. The game's own button stands on it and takes the click, the drop and the hover: Theirs.)
 		b.index = i
-		b:SetScript("OnClick", function(self, button) ClickSendMailItemButton(self.index, button == "RightButton") end)
-		b:SetScript("OnReceiveDrag", function(self) ClickSendMailItemButton(self.index) end)
-		b:SetScript("OnEnter", function(self)
-			if not HasSendMailItem(self.index) then return end
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetSendMailItem(self.index)
-			GameTooltip:Show()
-		end)
 		own.sends[i] = b
 	end
 
@@ -1354,6 +1347,11 @@ local function Empty(kit)
 	f:EnableMouseWheel(false)
 end
 
+-- What you attach is picked up and let go by the game's own slots, each unseen on one of ours.
+local function Theirs()
+	for i, b in ipairs(own.sends) do Shop.Theirs(b, SendMailFrame.SendMailAttachments[i]) end
+end
+
 -- The module
 
 local EVENTS = { "MAIL_INBOX_UPDATE", "MAIL_SEND_INFO_UPDATE", "MAIL_SEND_SUCCESS", "MAIL_FAILED", "MAIL_SUCCESS", "CLOSE_INBOX_ITEM",
@@ -1417,6 +1415,7 @@ local function Paint(m, kit)
 		if not own.box then Build() end
 		Shy.HUD.Update(own.box)
 		Empty(kit)
+		Theirs()
 		Refresh()
 	end)
 end
@@ -1427,6 +1426,7 @@ local function Clear(m)
 	letter = nil
 	local f = Frame()
 	SetSendMailShowing(f:IsShown() and SendMailFrame:IsShown())
+	for _, b in ipairs(own.sends or {}) do Shop.Ours(b) end
 	Shop.BringBack(f)
 	if mouse ~= nil then
 		f:EnableMouse(mouse[1])

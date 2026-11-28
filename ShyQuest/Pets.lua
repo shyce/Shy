@@ -264,7 +264,6 @@ local function Trainer(lead)
 	-- Beast Training's window seen at the trainer: the pet's skills are learned there too.
 	local there = pet and pet.at and not Training()
 	if due and due.least > 0 then weighs[1] = due.least end
-	if due and Shy.Money() < due.least then due = nil end
 	if not due and not there and now.visited then return nil end
 	local at = ns.Train and ns.Train.Nearest and ns.Train.Nearest(PET_TRAINER, not hunter and DemonTrainers() or nil)
 	if not at then return nil end
@@ -282,6 +281,8 @@ local function Trainer(lead)
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "pet",
 		first = (due or there) and passing or nil,
+		-- (Short of the cheapest skill there: grey, and its menu says so. Route.lua.)
+		cost = due and due.least > 0 and due.least or nil,
 		hover = function()
 			local sections = {}
 			if due then

@@ -3562,6 +3562,9 @@ local function Errands(lead, route)
 	local stepTaken = R.StepTaken() ~= nil   -- (a step you took goes before what leads only for being worth it)
 	local levelling = ns.Levelling()
 	local order, count = {}, 0   -- stop -> the order found in; id -> true: found
+	-- (What each costs: gold that crosses one fits the errands again, so a grey row turns ready and back.)
+	local costs = ns.Weighed("errand costs")
+	local money = Shy.Money()
 	for _, id in ipairs(errandIds) do
 		-- pcall: one finder's error must not break the route. (Each timed on its own: the task manager names the slow one.)
 		local tick = debugprofilestop()
@@ -3582,6 +3585,17 @@ local function Errands(lead, route)
 		else
 			errandsFound = true
 			stop.kind, stop.errand, stop.actions = "errand", id, {}
+			-- Short of gold for it: still a row, grey, and its menu says so (Card.lua). It's never on the way, and it
+			-- never leads unless you take it.
+			stop.short = nil
+			if stop.cost and stop.cost > 0 then
+				costs[#costs + 1] = stop.cost
+				if money < stop.cost then
+					stop.short = stop.cost - money
+					stop.first, stop.urgent = nil, nil
+					stop.caption = "NOT ENOUGH GOLD  \194\183  CAN'T BUY YET"
+				end
+			end
 			if R.Asked(id) then
 				local menu = stop.menu
 				stop.menu = function(root)
@@ -3594,6 +3608,7 @@ local function Errands(lead, route)
 			end
 			local soon = stop.first == true
 			if held then soon = was[id] == true end
+			if stop.short then soon = false end
 			if soon then now[id] = true end
 			stop.soon = soon or nil
 			-- (What you took leads until it is done or no longer offered. What you asked for leads too, and what is

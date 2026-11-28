@@ -501,7 +501,8 @@ local function Linked(g)
 	return linked
 end
 Shy:On("SHY_TERRAIN", function(why)
-	if why ~= "found" then linked.stale = true end
+	-- (Taken for another floor where you stand: the links between places are the same.)
+	if why ~= "found" and why ~= "floor" then linked.stale = true end
 end)
 
 -- (One search at a time: what it reached, by what link and from where, in tables kept for it.)

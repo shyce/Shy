@@ -782,6 +782,13 @@ do
 			here.order, here.instance = Agree(a, b, north, west), instance
 			-- (Which of the two is north is the game's own way, the same on every map: kept once learned.)
 			here.north1 = here.order or here.north1
+			-- (Where they agree, the place said is UnitPosition's, as at every other frame. The vectors' differs by a
+			-- little, and what slides by it would hop there and back once a check.)
+			if here.order == 1 then
+				here.north, here.west = a, b
+			elseif here.order == 2 then
+				here.north, here.west = b, a
+			end
 			-- (A map that does not lie on its continent as one rectangle: where on it is the game's to say each time.)
 			local frame = Shy.MapFrame(map)
 			if frame and frame[4] ~= 0 and frame[5] ~= 0

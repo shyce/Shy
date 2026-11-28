@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.2.19" src="https://img.shields.io/badge/version-5.2.19-29b3ff"></a>
-  <img alt="released 27 Nov 2026" src="https://img.shields.io/badge/released-27_Nov_2026-4a5568">
-  <img alt="tests 39,192 passed" src="https://img.shields.io/badge/tests-39%2C192_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 5.2.20" src="https://img.shields.io/badge/version-5.2.20-29b3ff"></a>
+  <img alt="released 28 Nov 2026" src="https://img.shields.io/badge/released-28_Nov_2026-4a5568">
+  <img alt="tests 39,480 passed" src="https://img.shields.io/badge/tests-39%2C480_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -93,14 +93,26 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.2.19
+## What's new in 5.2.20
+
+### Added
+- **ShyBags:** Your bags show every character's professions and how far each has come. Hover a character's seat to see them too
+- **ShyFrames:** Your player frame has a Resting zzz switch. Turn it off if the sleepy floater isn't for you
+- **ShyFrames:** The game's sleepy zzz floats off your portrait when you rest in an inn or city. Your group crown and looter mark sit on the ring
+- **ShyQuest:** Your route restocks ammo for your bow or gun, and a hunter's pet food. Shops you can't afford show grey, and the card says how much you're short
+- **ShyQuest:** Your class's teleport shows up as a route step when it gets you there sooner than the hearthstone. A druid's Moonglade, a mage's cities
+- **ShySkin:** The minimap says which floor you're on where floors stack, like a cave under a hill. Pick another and your route follows
 
 ### Changed
-- **ShyDock:** Your target's target, focus and pet hang under your frames now. After an update, a card offers to move your console there
-- **ShyQuest:** Party lines from Shy start with ┬½ShyUI┬╗ now. If your group runs Shy too, they see it with the fox in color
+- **ShyCore:** Setup's game list drops Shorter loading screens, and gives it back if it set that. Build cards in an odd row sit centered, three over two
+- **ShyQuest:** The class quest row and the guide's places stop redoing their work on every update. The game runs a little lighter
 
 ### Fixed
-- **ShyQuest:** The route could trade the tram for a rough guess at the walk and stick with it. It keeps the known way until the real one is worked out
+- **ShyBags:** Moving bags or selling at a shop could leave your action bars blocked in a fight. The game does the picking up now
+- **ShyKeys:** A new character with a deleted one's name found its old macros and treated them as yours. They're recognized as ours now, and a job that got no key leaves your bars alone
+- **ShyQuest:** Numbers and letters on map pins could jitter as the map slid. They glide with the pin now
+- **ShySkin:** A restock at the shop said the bags were full of water when you'd stopped short. It counts what you really have now
+- **ShySkin:** Your hunter pet's trainer refused every lesson. The game's own window handles pets now, in our colors. Train all skips them
 
 [Every release](CHANGELOG.md)
 

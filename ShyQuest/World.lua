@@ -809,3 +809,118 @@ function W.MapName(map)
 	local info = map and C_Map.GetMapInfo(map)
 	return info and info.name or nil
 end
+
+-- Who you point at
+-- A creature you point at or target is near you. Where floors stand over each other, the floor its spawns
+-- round you stand on (Data/Levels.lua) is yours too: boars on the hill over a cave say you're on the hill.
+-- Read only where floors overlap (Shy.Way.Many), and once a creature: hovering the same one again does
+-- nothing. A kind's spawns are put in world yards the first time one is seen; its word is kept by square.
+local SIGHT = {
+	near = 45,               -- yards: spawns this near you count
+	own = 3,                 -- yards: a spawn's own entry in the floors' data, not a neighbor's
+	spawns = {},             -- [npc] = { continent, north, west, ... }, or false
+	kept = {},               -- [npc] = { continent, square, look, up }: its word where you last saw one
+	probe = {},              -- a place to ask W.Height of
+}
+
+local function Spawns(id)
+	local list = SIGHT.spawns[id]
+	if list == nil then
+		list = false
+		local npc = ns.Data.Npc(id)
+		if npc then
+			list = {}
+			for _, place in ipairs(ns.Data.Ground(npc)) do
+				local points = place.points
+				for at = 1, place.dungeon and 0 or #points - 1, 2 do
+					local continent, north, west = W.ToWorld(place.map, points[at], points[at + 1])
+					if continent then
+						local n = #list
+						list[n + 1], list[n + 2], list[n + 3] = continent, north, west
+					end
+				end
+			end
+		end
+		SIGHT.spawns[id] = list
+	end
+	return list
+end
+
+-- The level a spawn stands on, by its own entry; nil where none is that near.
+local LevelOfSpawn
+-- The level a spawn stands on where floors overlap (Data/Levels.lua, its own entry): 0 the ground, 1 under it,
+-- 2 a level up. nil where it stands on the only floor there.
+function W.SpawnLevel(continent, north, west)
+	local squares = KnownOf(continent)
+	return squares and LevelOfSpawn(squares, north, west) or nil
+end
+function LevelOfSpawn(squares, north, west)
+	local row, col = math.floor(north / SQUARE), math.floor(west / SQUARE)
+	local best, least = nil, SIGHT.own * SIGHT.own
+	for dr = -1, 1 do
+		for dc = -1, 1 do
+			local list = squares[(row + dr) * 1024 + col + dc]
+			for at = 1, list and #list or 0, 3 do
+				local far = (list[at] - north) ^ 2 + (list[at + 1] - west) ^ 2
+				if far <= least then best, least = list[at + 2], far end
+			end
+		end
+	end
+	return best
+end
+
+-- The level the creatures of that kind round you stand on, and how high the nearest stands. Nothing where
+-- they stand on more than one, or the data has none of them near.
+local function SightOf(id, continent, north, west)
+	local square = math.floor(north / SQUARE) * 1024 + math.floor(west / SQUARE)
+	local kept = SIGHT.kept[id]
+	if kept and kept.continent == continent and kept.square == square then return kept.look, kept.up end
+	local squares = KnownOf(continent)
+	local list = squares and Spawns(id)
+	local look, up, nearest, mixed = nil, nil, nil, false
+	local reach = SIGHT.near * SIGHT.near
+	for at = 1, list and #list or 0, 3 do
+		if list[at] == continent then
+			local n, w = list[at + 1], list[at + 2]
+			local far = (n - north) ^ 2 + (w - west) ^ 2
+			local level = far <= reach and LevelOfSpawn(squares, n, w)
+			if level and level ~= KNOWN_LOOKS.none then
+				mixed = mixed or (look ~= nil and level ~= look)
+				look = look or level
+				if not nearest or far < nearest then
+					local probe = SIGHT.probe
+					probe.continent, probe.north, probe.west = continent, n, w
+					nearest, up = far, (W.Height(probe, nil, level))
+				end
+			end
+		end
+	end
+	if mixed then look, up = nil, nil end
+	kept = kept or {}
+	SIGHT.kept[id] = kept
+	kept.continent, kept.square, kept.look, kept.up = continent, square, look, up
+	return look, up
+end
+
+local function Sighted(unit)
+	if not Shy.Way.Many() then return end
+	local guid = UnitGUID(unit)
+	if guid == nil or issecretvalue(guid) or guid == SIGHT.guid then return end
+	SIGHT.guid = guid
+	local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+	if kind ~= "Creature" then return end
+	id = tonumber(id)
+	local continent, north, west = Shy.Here(true)
+	if not continent then return end
+	local look, up = SightOf(id, continent, north, west)
+	local npc = look and ns.Data.Npc(id)
+	if npc then Shy.Way.Sighted(continent, north, west, look, up, npc.name) end
+end
+
+local sighting = CreateFrame("Frame")
+sighting:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+sighting:RegisterEvent("PLAYER_TARGET_CHANGED")
+sighting:SetScript("OnEvent", function(_, event)
+	Sighted(event == "PLAYER_TARGET_CHANGED" and "target" or "mouseover")
+end)
+W.Sighted = Sighted

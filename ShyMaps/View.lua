@@ -54,6 +54,7 @@ local LEVEL = 9100          -- above the game's map pins, which its canvas lays 
 local ZOOM_SPEED = 34       -- how fast the zoom eases to where it is going (most of the way in a tenth of a second)
 local PAN_SPEED = 12
 local WHEEL = 1.5           -- zoom a notch of the wheel
+View.WHEEL = WHEEL
 local DEEP_LEAST = 2.5      -- the deepest zoom, at least, times the whole map's size
 local GLIDE = 5             -- how fast a thrown map slows
 local CLICK = 20            -- a press that moves less than this (port units, squared) is a click

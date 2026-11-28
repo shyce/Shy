@@ -1,7 +1,7 @@
 -- The capitals' rooms and the caves on the terrain look: the minimap's own picture of each room (Data/Indoors.lua),
 -- laid over the ground where its building stands, turned as the building is. A city you are inside of
 -- (Ironforge's halls, the Undercity) shows its rooms under ground whenever it is in view; a cave (a mine, a den,
--- a barrow) once the view is close (CAVE: the same zoom for every cave, big or small), easing in over the hill. Indoors in any
+-- a barrow) only zoomed in all but all the way (CAVE: the last two notches), easing in over the hill. Indoors in any
 -- building or cave, the rooms of your floor round you take over: the rest of its rooms go, and a house's roof
 -- gives way to its rooms.
 --
@@ -31,9 +31,16 @@ local FADE = 0.3            -- seconds a room takes to come in or go as you go i
 local MARGIN = 0.5          -- a building is laid while within this share of the view past its edges
 local LAYER = "BORDER"      -- over the ground's pictures; a building's rooms by their floors' height, lowest first
 local KIND = { building = 0, city = 1, cave = 2 }   -- what a building is (its 7th field)
--- A cave shows its rooms under ground once the view is this close (port units a yard: about twice a zone's whole
--- map), whatever its size: a one-room den comes in with a town-sized cavern, and neither covers its zone from afar.
-local CAVE = { near = 0.2 }
+-- A cave shows its rooms under ground only in the map's last two notches of zoom, and never further out than `near`
+-- (port units a yard: about twice a zone's whole map), whatever its size: a one-room den comes in with a town-sized
+-- cavern, and neither covers the hill over it until you look closely.
+local CAVE = { near = 0.2, notches = 2, slack = 0.999 }
+
+-- Zoomed in to the map's last CAVE.notches notches (View.Deep: its deepest; View.WHEEL: a notch).
+local function Deep()
+	if not (View.Scale and View.Deep) then return true end
+	return View.Scale() >= View.Deep() / (View.WHEEL or 1.5) ^ (CAVE.notches - 1) * CAVE.slack
+end
 
 -- A building: { north, west, x's north, x's west, y's north, y's west, kind (KIND), room, room ... }, a room
 -- { x low, y low, x high, y high, floor low, floor high, under, bx, by, width, height, file, ... } in the
@@ -310,11 +317,12 @@ function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, n
 		for _, t in pairs(laid) do Paint(t, size) end
 	end
 	local wide, tall = (westL - westR) * MARGIN, (northT - northB) * MARGIN
+	local deep = Deep()
 	for _, b in ipairs(list) do
 		Ready(b)
 		local inView = b.nlo <= northT + tall and b.nhi >= northB - tall and b.wlo <= westL + wide and b.whi >= westR - wide
 		-- (A cave in view is laid again as it comes close enough to show, and as it goes.)
-		local close = inView and b[7] == KIND.cave and nearBy >= CAVE.near
+		local close = inView and b[7] == KIND.cave and nearBy >= CAVE.near and deep
 		local state = inView and (close and 2 or 1) or false
 		local was = seen[b] or false
 		if moved or swapped or state ~= was then

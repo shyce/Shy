@@ -444,7 +444,8 @@ function B.Tiles(parent, width, plan, opts)
 	opts = opts or {}
 	local spec = B.Class()
 	local builds = spec and spec.builds or {}
-	local per = opts.per or math.max(1, math.min(#builds, 4))
+	-- Rows as even as they go, four at most: five stand three over two, never four over one.
+	local per = opts.per or math.max(1, math.ceil(#builds / math.ceil(#builds / 4)))
 	local each = (width - (per - 1) * GAP) / per
 	local top = opts.caption and CAPTION or 0
 	local f = CreateFrame("Frame", nil, parent)
@@ -480,16 +481,20 @@ function B.Tiles(parent, width, plan, opts)
 		if role and tile.SetKind then tile:SetKind(role[1], role[2]) end
 		f.tiles[index] = tile
 	end
-	-- Cards stand as tall as the tallest one's words, a row of them a line (again as their catches change).
+	-- Cards stand as tall as the tallest one's words, a row of them a line (again as their catches change). A
+	-- short last row stands in the middle.
 	local function Lay()
 		local tall = TILE
 		for _, tile in ipairs(f.tiles) do
 			if tile.Fit then tall = math.max(tall, tile:Fit()) end
 		end
+		local last = #f.tiles - (math.ceil(#f.tiles / per) - 1) * per
 		for index, tile in ipairs(f.tiles) do
+			local row = math.floor((index - 1) / per)
+			local inset = row == math.ceil(#f.tiles / per) - 1 and math.floor((per - last) * (each + GAP) / 2) or 0
 			tile:SetHeight(tall)
 			tile:ClearAllPoints()
-			tile:SetPoint("TOPLEFT", ((index - 1) % per) * (each + GAP), -top - math.floor((index - 1) / per) * (tall + GAP))
+			tile:SetPoint("TOPLEFT", inset + ((index - 1) % per) * (each + GAP), -top - row * (tall + GAP))
 		end
 		f:SetHeight(top + math.ceil(#builds / per) * (tall + GAP) - GAP)
 	end

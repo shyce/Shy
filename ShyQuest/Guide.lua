@@ -3979,12 +3979,17 @@ end
 -- continent, north, west, tasks = what it has to kill or gather: { quest, objective } or
 -- { item, need } each, carried = it flies or hearths on from there, so the way to the next is
 -- not walked }; `count` of them at most. For whoever weighs travel ahead (Hearth.lua, Route.lua's
--- R.Passing).
+-- R.Passing). The list is kept until G.stamp moves (anything the guide reads may have changed): an errand
+-- fitted again after a kill asks it twice and judges no step. Callers must not change it.
+local placesKept = {}         -- count -> { stamp, guide, from, list }
 function G.Places(count)
 	local out = {}
 	local guide, main = G.current, G.active[1]
 	if not guide or not main or main.side then return out end
 	local from = main.first and Saved(guide).floor or main.step.index
+	local kept = placesKept[count]
+	if kept and kept.stamp == G.stamp and kept.guide == guide and kept.from == from then return kept.list end
+	placesKept[count] = { stamp = G.stamp, guide = guide, from = from, list = out }
 	for index = from, math.min(#guide.raw, from + count * 4) do
 		local step = Step(guide, index)
 		local state = Wanted(step) and not Side(step) and Evaluate(guide, step)

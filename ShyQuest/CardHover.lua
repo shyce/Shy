@@ -337,6 +337,23 @@ local function Said(content)
 	return said
 end
 
+-- What's under the ground says so on its hover, with the down mark its pin wears (Marks.lua): "Underground",
+-- and whether you're down there with it or have the way in to find. One row for a pin, the ground and a spawn.
+local UNDER_SEAT = { key = "shyquest-under", set = function(seat)
+	if not seat.art then
+		seat.art = seat:CreateTexture(nil, "ARTWORK")
+		seat.art:SetTexture(ns.UNDER_ART)
+		seat.art:SetSize(14, 14)
+		seat.art:SetPoint("CENTER")
+	end
+end }
+local function UnderRow()
+	local below = ns.Ground and ns.Ground.Below and ns.Ground.Below()
+	return { seat = UNDER_SEAT, text = below and "Underground, on your level" or "Underground. Find the way in first",
+		color = below and C.good or C.text }
+end
+CardHover.UnderRow = UnderRow
+
 -- The "Where" section, in words: what is found there where the hover hasn't named it already (`said`,
 -- Said's), else who or the zone; under it the zone, the way to it and the level it is on.
 local function Where(stop, said)
@@ -351,10 +368,11 @@ local function Where(stop, said)
 	local words = #found > 0 and table.concat(found, ", ") or who or zone or ""
 	local more = zone and way and (zone .. ", " .. way) or zone or way
 	if words == zone then more = way end
-	-- (And the level it is on, where that isn't the ground.)
-	local level = W.LevelWords(stop)
+	-- (And the level it is on, where that isn't the ground: under it, a row of its own with the down mark.)
+	local under = ns.Underground and ns.Underground(stop)
+	local level = not under and W.LevelWords(stop)
 	if level then more = more and (more .. ", " .. level) or level end
-	return { title = "Where", words = words, more = more }
+	return { title = "Where", words = words, more = more, rows = under and { UnderRow() } or nil }
 end
 
 -- The "Pays" section: turn-in XP, shown on the level bar.
@@ -953,6 +971,11 @@ function CardHover.Ground(hits)
 		end
 	end
 	if not content.title then return nil end
+	-- Under the ground: the strip says so, and a row at the top says whether you're down there.
+	if hits.under then
+		content.strip = content.strip:gsub(" here$", " underground")
+		table.insert(content.sections[1].rows, 1, UnderRow())
+	end
 	-- One quest: its name is the head, and its lines follow with no heading of their own. Several:
 	-- the head says how many, and each has its heading.
 	if #content.sections == 1 then
@@ -1238,6 +1261,10 @@ function CardHover.Spawn(spawn)
 	local icon = item and C_Item.GetItemIconByID(item) or nil
 	local creature = spawn.of == "n" and thing.id or nil
 	local body = {}
+	-- (Standing under the ground: said first, with the down mark.)
+	if spawn.north and spawn.continent and W.SpawnLevel and W.SpawnLevel(spawn.continent, spawn.north, spawn.west) == 1 then
+		body[#body + 1] = { rows = { UnderRow() } }
+	end
 	for _, list in ipairs(lists) do
 		if #list.rows > 0 then body[#body + 1] = list end
 	end

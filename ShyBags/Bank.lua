@@ -74,10 +74,6 @@ function Bank.Sockets()
 	return list
 end
 
-function Bank.Take(slot)
-	C_Container.PickupContainerItem(SOCKETS, slot)
-end
-
 function Bank.Next()
 	if not C_Bank.CanPurchaseBankTab(CHARACTER) then return nil end
 	local data = C_Bank.FetchNextPurchasableBankTabData(CHARACTER)

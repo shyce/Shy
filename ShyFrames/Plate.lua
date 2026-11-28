@@ -468,12 +468,16 @@ function Plate:Arrange()
 		texts.druid:SetPoint("CENTER", bars.power, "CENTER", 0, 0)
 	end
 	if ns.Portrait then ns.Portrait.Arrange(self, on, mirrored) end
+	if ns.Rest then ns.Rest.Seat(self) end
 	self.markBits = nil   -- laid out again whatever shows
 	self:ArrangeMarks()
 end
 
 local ON_COMBO = { raidTarget = L.COMBO.rise }   -- lifts the raid mark onto the combo riser
 local MARK_BITS = { raidTarget = 1, leader = 2, masterLooter = 4, readyCheck = 8, voice = 16 }
+-- Where on a round portrait's ring a mark sits (Portrait.Spot): the crown on its upper side toward the frame's end, as
+-- the level's circle is on its foot; the looter's mark beside it, toward the top.
+local ON_RING = { leader = 135, masterLooter = 103 }
 
 -- Laid out only when the marks shown, the combo riser or the width changed since the last time.
 function Plate:ArrangeMarks()
@@ -493,6 +497,14 @@ function Plate:ArrangeMarks()
 		if mark:IsShown() then present[id] = mark.aspect or 1 end
 	end
 	local spots = L.Marks(self.layout, self.width, present, nil, combo and ON_COMBO or nil)
+	-- On a round portrait the crown and the looter's mark sit on its ring, as the game's frames of old held them.
+	local spot = ns.Portrait and ns.Portrait.Spot
+	for id, degrees in pairs(spot and ON_RING or {}) do
+		local at = spots[id]
+		local x, y = nil, nil
+		if at then x, y = spot(self, degrees, true) end
+		if x then at[1], at[2] = x, y end
+	end
 	for id, spot in pairs(spots) do
 		local mark = m[id]
 		mark:ClearAllPoints()

@@ -82,6 +82,7 @@ local LEG = {
 	miniClearLow = 0,  -- a pin within this share of the minimap's range fades, to this much at its middle
 	miniYou = 10,  -- the minimap trail starts this far from its middle, clear of the player arrow
 	glide = 0.3,  -- seconds the leading pin takes to slide along the rim to where the trail now leaves
+	homeEvery = 0.2,  -- seconds a reading of whether the player is home on the lit ground is kept (ns.Home)
 }
 -- How a way over the ground is made smooth (Smoothed), for the whole way and (close) its beginning found up
 -- close: wiggle: yards a way may stray from its points and leave them out (the ground's ways step along a
@@ -384,17 +385,7 @@ local function NewPin(parent, size, mini)
 end
 
 -- A pin pool. Pins are taken in order of importance; the first is on top.
--- A frame's pictures, and its children's, off the screen's pixel grid: on the sliding plate a snapped one
--- moves a whole pixel at a time, where the trail beside it (Shy.Maps lines) glides.
-function ns.Unsnap(frame)
-	for _, region in ipairs({ frame:GetRegions() }) do
-		if region.SetSnapToPixelGrid then
-			region:SetSnapToPixelGrid(false)
-			region:SetTexelSnappingBias(0)
-		end
-	end
-	for _, child in ipairs({ frame:GetChildren() }) do ns.Unsnap(child) end
-end
+-- Every pin rides off the pixel grid (mark:Loosen), as the trail beside it does.
 local function Pool(parent, size, mini)
 	local pool = { used = 0 }
 	function pool:Next()
@@ -402,7 +393,7 @@ local function Pool(parent, size, mini)
 		local pin = self[self.used]
 		if not pin then
 			pin = NewPin(parent, size, mini)
-			ns.Unsnap(pin)
+			pin:Loosen()
 			pin.level = parent:GetFrameLevel() + 1 + math.max(0, PIN.levels - self.used)
 			pin:SetFrameLevel(pin.level)
 			self[self.used] = pin
@@ -1069,17 +1060,98 @@ local function Cut(count, head, tail)
 	if count > 1 then Ribbon(youPen, count, you.color) end
 end
 
+-- Whether the way from the player to a stop's place changes level ahead of them: into a cave or a mine, up or down a
+-- floor. Standing on a place's lit ground (Ground.Standing, a stop `among`) can be on the hill over its cave: there
+-- the ground says nothing of the way in, and both maps' trail still leads there (ns.Home, Inside). The way begins on
+-- the floor you're on (Shy.Way.Floor), so it knows. Read from the way the maps draw (its points' levels, way.look), from the
+-- stretch walked on: once down, the rest of it is on one level, and the ground is the direction again. A reading is
+-- kept LEG.homeEvery seconds for a stop (the minimap asks at every frame); one that turns lays both maps again, the
+-- frame after (the way may come in after they were laid).
+local turns = setmetatable({}, { __mode = "k" })   -- way -> the last of its points where the level changes (0: none)
+local function LastTurn(way)
+	local kept = turns[way]
+	if kept then return kept end
+	local look, last = way.look, 0
+	if look then
+		for i = 1, (way.n or 0) - 1 do
+			if (look[i] or 0) ~= (look[i + 1] or 0) then last = i end
+		end
+	end
+	turns[way] = last
+	return last
+end
+local ahead = setmetatable({}, { __mode = "k" })   -- stop -> { at = when read, on = whether it changes level ahead }
+local again = false
+local function Again()
+	if again then return end
+	again = true
+	C_Timer.After(0, function()
+		again = false
+		if ns.ApplyPins then ns.ApplyPins(true) end
+	end)
+end
+function ns.LevelAhead(stop)
+	if not (stop and stop.north and stop.continent == W.continent and W.Known()) then return false end
+	local kept, now = ahead[stop], GetTime()
+	if kept and now - kept.at < LEG.homeEvery then return kept.on end
+	local way, at = W.Way(stop.continent, stop.north, stop.west, W.Prefer(stop))
+	-- (A change of level at or past the stretch walked on, the one that ends at point `at`.)
+	local on = type(way) == "table" and type(at) == "number" and LastTurn(way) >= at - 1 or false
+	if not kept then
+		kept = {}
+		ahead[stop] = kept
+	end
+	local was = kept.on
+	kept.at, kept.on = now, on
+	if was ~= nil and was ~= on then Again() end
+	return on
+end
+
+-- Whether a stop's place is known to be under the ground (W.Level: a camp in a cave, a hall under a mountain), not
+-- only maybe: its pin wears the down mark. Read where the pins are laid, not by the frame.
+function ns.Underground(stop)
+	if not (stop and stop.north) then return false end
+	local level, maybe = W.Level(stop)
+	return level == "under" and not maybe
+end
+
+-- Whether the player is home: on foot on the lit ground, the stop led to `stop` found there, where the area is the
+-- direction and no trail is drawn. Not while the way to it changes level ahead (ns.LevelAhead). Nor while which
+-- floor you're on is a guess: the trail stays until you point at a creature or pick one.
+function ns.Home(stop)
+	local ground = ns.Ground
+	if ns.Carried() or not (ground and ground.Standing()) then return false end
+	return ns.OnItsLevel(stop)
+end
+-- Whether you're on the level a stop's work is on: your floor isn't a guess, and the way there stays on it.
+function ns.OnItsLevel(stop)
+	if select(2, Shy.Way.Floor()) == "guess" then return false end
+	return not ns.LevelAhead(stop)
+end
+-- (Your floor known, or another: both maps laid again, the frame after.)
+Shy:On("SHY_TERRAIN", function(why)
+	if why == "floor" then Again() end
+end)
+
+function you.Home()
+	return ns.Home(you.to and you.to.stop)
+end
+
 local function LayYou()
 	-- Carried (a flight, a ride): no way to walk. Its own line is drawn (Shy.Way.Flight, Shy.Way.Riding).
 	-- you.aloft: it was, when last laid (so the trail comes back on landing).
 	you.aloft = ns.Carried()
+	-- Already on the lit ground: the area is the direction, as on the minimap, and a line to a spot of it
+	-- says nothing, unless the way in changes level (ns.Home). you.home: it was, when last laid (so the trail
+	-- comes back on leaving it).
+	you.home = you.Home()
 	you.laid = nil
 	-- (Where the trail leads is said for a map that looks ahead along it: Shy.Maps.Lead.)
-	local led = not you.aloft and you.to and you.to.stop
+	local led = not you.aloft and not you.home and you.to and you.to.stop
 	if led and led.north then Maps.Lead(you, led.continent, led.north, led.west) else Maps.Lead(you) end
 	-- (A place someone suggested: the trail to it wears their class's color. Else the theme's.)
 	you.color = you.to and you.to.stop and you.to.stop.color or nil
-	if you.aloft then
+	if you.aloft or you.home then
 		Begin(youPen, 1)
 		Finish(youPen)
 		you.road = nil
@@ -1240,6 +1312,10 @@ end
 -- Whether the trail stands as it was laid: the player where they were, the same place led to and the same
 -- way there. (Asked on the map's timer, which would otherwise lay it all again five times a second.)
 function you.Still()
+	-- (Onto the lit ground or off it: laid again. On it there is none, and nothing more to ask.)
+	local home = you.Home()
+	if home ~= you.home then return false end
+	if home then return true end
 	local laid, to = you.laid, you.to
 	if not laid or laid.to ~= to or ns.Carried() then return false end
 	local position = shownMap and C_Map.GetPlayerMapPosition(shownMap, "player")
@@ -2393,14 +2469,15 @@ function ns.LapStart()
 end
 
 -- Whether a stop stands where a stop of the route does whose ground the player is on (stop.among,
--- Route.lua). There the minimap shows the ground's spawns as dots (Ground.ChooseMini). The pin and the trail
--- stay: the way may lead under ground, and the ground seen from above says nothing of that.
-local function Among(stop)
+-- Route.lua). That spot is only the nearest of the ground's, so the minimap shows no pin and no way
+-- there: it shows the ground, and its spawns as dots (Ground.ChooseMini). Not while the way there changes level
+-- ahead (ns.LevelAhead): over its cave, the pin and the trail still lead the way in.
+local function Inside(stop)
 	if not (stop and stop.north) then return false end
 	for _, each in ipairs(R.stops) do
 		if each.among and not each.urgent and (each.kind == "goal" or each.kind == "guide" or each.farm)
 			and each.north == stop.north and each.west == stop.west then
-			return true
+			return not ns.LevelAhead(stop)
 		end
 	end
 	return false
@@ -2464,6 +2541,7 @@ local function LayMap(zooming)
 		pin:Set(kind == "goal" and stop.mark == "buy" and "buy" or kind, lit, count, ns.StopTone(stop))
 		pin:SetMood(ns.StopMood(stop))
 		pin:SetLetter(ns.StopLetter(stop, kind))
+		pin:SetUnder(ns.Underground(stop))
 		local px, py = x * width / scale, y * height / scale
 		if wide then
 			px, py = Clear(way and among or taken, px, py, room * (1 + weight) / 2)
@@ -2516,6 +2594,10 @@ local function LayMap(zooming)
 				-- Objectives switched off (the map's filter): the route's places that are only objectives go,
 				-- all but the one led to, which the trail and the arrow still point at.
 				spots[index] = nil
+			elseif Inside(stop) then
+				-- On the ground of this place: its outline and its spawns are the picture, as on the minimap, and
+				-- no pin stands on it nor a line runs to or from it.
+				if pin.lit and not headed then headed = stop end
 			else
 				spots[index] = Place(stop, pin.x, pin.y, "step", pin.lit, pin.number, true)
 				if pin.lit and not heading then heading, headed, led = spots[index], stop, stop end
@@ -2541,9 +2623,13 @@ local function LayMap(zooming)
 		return ((a.x - b.x) * width / scale) ^ 2 + ((a.y - b.y) * height / scale) ^ 2 < (PIN.mapSize * PIN.together) ^ 2
 	end)
 	for _, group in ipairs(groups) do
-		local spot = Place(group.stop, group.at.x, group.at.y, group.kind, group.lit, group.at.count)
-		-- A chosen stop leads whatever else is lit.
-		if group.lit and (not heading or group.stop.chosen) then heading, headed, led = spot, group.stop, group.stop end
+		if Inside(group.stop) then
+			if group.lit and not headed then headed = group.stop end
+		else
+			local spot = Place(group.stop, group.at.x, group.at.y, group.kind, group.lit, group.at.count)
+			-- A chosen stop leads whatever else is lit.
+			if group.lit and (not heading or group.stop.chosen) then heading, headed, led = spot, group.stop, group.stop end
+		end
 	end
 	-- The leading stop always has a pin: if nothing above covers it, it gets its own lit mark, or
 	-- the trail runs to the game's marker for that quest (where the stop is on it: one that stands on
@@ -2553,7 +2639,7 @@ local function LayMap(zooming)
 	if not heading or pointed then
 		local lead = pointed or R.stops[1]
 		local x, y
-		if lead and lead.kind ~= "zone" and lead.north then x, y = PlaceOnMap(lead) end
+		if lead and lead.kind ~= "zone" and lead.north and not Inside(lead) then x, y = PlaceOnMap(lead) end
 		led = x and lead or nil
 		if x and lead.kind == "goal" and theirMarks[lead.actions[1].id] and not lead.stands then
 			heading = { x * width / scale, y * height / scale, 1, PIN.mapSize * LEG.rim }
@@ -2576,7 +2662,8 @@ local function LayMap(zooming)
 	-- step outside its gate). The trail runs to where the way there leaves the map.
 	if not you.to then
 		local lead = R.stops[1]
-		if not (away and away.north) and lead and lead.kind ~= "zone" and lead.kind ~= "fly" and lead.kind ~= "errand" and lead.north then
+		if not (away and away.north) and lead and lead.kind ~= "zone" and lead.kind ~= "fly" and lead.kind ~= "errand" and lead.north
+			and not Inside(lead) then
 			away = lead
 		end
 		if away and away.north and away.continent == W.continent then
@@ -3225,7 +3312,7 @@ local function LayMiniLines(to, shot, plate, north, west)
 	Begin(miniYou, ns.MiniUnit())
 	miniYou.anchor = plate
 	miniAt.short = false
-	if to and to.stop and to.on and not ns.Carried() then
+	if to and to.stop and to.on and not ns.Carried() and not ns.Home(to.stop) then
 		local count = miniAt.Trail(to, shot, north, west)
 		if count > 1 then Ribbon(miniYou, count, to.stop.color) end
 	end
@@ -3370,14 +3457,19 @@ local function PlaceMiniPins()
 	local facing = C_CVar.GetCVarBool("rotateMinimap") and GetPlayerFacing() or 0
 	local square = Shy.MinimapShape() == "SQUARE"
 	local sin, cos = math.sin(facing), math.cos(facing)
+	-- Already on the lit ground: the area is the direction. No ribbon is asked for, and none is kept. (Unless the
+	-- way in changes level: then it is laid as anywhere, ns.Home.)
 	-- Carried: no way to walk.
+	-- (Home: on the lit ground, unless the way in changes level: ns.Home.)
+	local home = ns.Home(miniHeading and miniHeading.stop)
 	local carried = ns.Carried() and true or false
-	if carried ~= miniAt.carried then miniAt.carried, miniAt.stale = carried, true end
+	if home ~= miniAt.home or carried ~= miniAt.carried then miniAt.home, miniAt.carried, miniAt.stale = home, carried, true end
+	if home then miniAt.way, miniAt.wayAt, miniAt.wayTo = nil, nil, nil end
 	-- (A way found, or found anew, while the player stands still is laid at once: ShyWay says nothing of it,
 	-- whoever draws the way asks for it again at every frame.)
 	-- (Standing where they stood, with a way laid: asked WAY_ASKS times a second, not at every frame.)
 	local trailTo = miniAt.wayTo
-	if not miniAt.stale and trailTo and miniHeading and miniHeading.stop == trailTo and trailTo.north then
+	if not home and not miniAt.stale and trailTo and miniHeading and miniHeading.stop == trailTo and trailTo.north then
 		local now = GetTime()
 		local still = north == miniAt.north and west == miniAt.west and miniAt.wayAt ~= "working"
 		if not still or now - (miniAt.wayAsked or 0) >= 1 / miniAt.WAY_ASKS then
@@ -3407,7 +3499,8 @@ local function PlaceMiniPins()
 	for _, pin in ipairs(miniPins) do
 		local stop = pin.stop
 		if stop then
-			local here = stop.continent == continent
+			-- (A pin on the spot of ground the player is on shows nothing, and no line runs to or from it.)
+			local here = stop.continent == continent and not pin.inside and not (home and pin == miniHeading)
 			local x, y, out = 0, 0, 0
 			if here then
 				-- From the player, as shares of the minimap's range.
@@ -3484,7 +3577,7 @@ local function LightMini()
 	if asked then
 		Ground.ChooseMini(asked, T.db.goals, miniView, true, asked == look.mini)
 	else
-		Ground.ChooseMini(on and look.miniHeaded or nil, on and T.db.goals, miniView, nil, nil, on and Among(look.miniHeaded))
+		Ground.ChooseMini(on and look.miniHeaded or nil, on and T.db.goals, miniView, nil, nil, on and Inside(look.miniHeaded))
 	end
 end
 
@@ -3509,12 +3602,14 @@ local function DrawMini()
 			Walkers(stop, lit, walkers)
 			local pin = miniPins:Next()
 			pin.stop, pin.next, pin.rim = stop, false, count and 0 or PIN.miniSize * LEG.rim * miniScale
+			pin.inside = Inside(stop)
 			-- (Shown, faded and placed afresh at the next placement: PlaceMiniPins sets only what changed.)
 			pin.shownAs, pin.alphaAs, pin.hold = nil, nil, nil
 			pin:SetScale(miniScale)
 			pin:Set(kind == "goal" and stop.mark == "buy" and "buy" or kind, lit, count, ns.StopTone(stop))
 			pin:SetMood(ns.StopMood(stop))
 			pin:SetLetter(ns.StopLetter(stop, kind))
+			pin:SetUnder(ns.Underground(stop))
 			pin.picked = Holds(stop, picked)
 			pin:SetPicked(pin.picked)
 			if pin.picked then pickedStop = stop end
@@ -3656,8 +3751,8 @@ T:Command("trail", nil, function()
 		tostring(lead and lead.kind), tostring(lead and (lead.title or lead.key))))
 	if lead and lead.north then
 		local level, up = W.Prefer(lead)
-		Add(("found here %s, spawns shown %s; led to level %s up %s; same world %s, known %s"):format(
-			tostring(lead.among ~= nil), tostring(Among(lead)),
+		Add(("found here %s, inside %s, level ahead %s, home %s; led to level %s up %s; same world %s, known %s"):format(
+			tostring(lead.among ~= nil), tostring(Inside(lead)), tostring(ns.LevelAhead(lead)), tostring(ns.Home(lead)),
 			tostring(level), tostring(up), tostring(lead.continent == W.continent), tostring(W.Known())))
 		local way, at = W.Way(lead.continent, lead.north, lead.west, level, up)
 		if type(way) == "table" then
@@ -3667,14 +3762,14 @@ T:Command("trail", nil, function()
 				if look ~= last then looks[#looks + 1] = i .. ":" .. tostring(look) end
 				last = look
 			end
-			Add(("way: %d points, walking toward %s, levels %s"):format(way.n, tostring(at), table.concat(looks, " ")))
+			Add(("way: %d points, walking toward %s, levels %s, last change at %d"):format(way.n, tostring(at), table.concat(looks, " "), LastTurn(way)))
 		else
 			Add("way: " .. tostring(way) .. " " .. tostring(at))
 		end
 	end
-	Add(("world map trail to %s (%s), minimap leads %s, its pin shown %s"):format(tostring(you.to and you.to.stop and you.to.stop.kind),
+	Add(("world map trail to %s (%s), minimap leads %s, its pin shown %s, inside %s"):format(tostring(you.to and you.to.stop and you.to.stop.kind),
 		you.to and (you.to.off and "off the map" or "on it") or "none", tostring(miniHeading and miniHeading.stop and miniHeading.stop.kind),
-		tostring(miniHeading and miniHeading.on)))
+		tostring(miniHeading and miniHeading.on), tostring(miniHeading and miniHeading.inside)))
 	for _, line in ipairs(say) do T:Print(line) end
 end)
 

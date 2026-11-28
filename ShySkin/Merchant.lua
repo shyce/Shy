@@ -112,7 +112,7 @@ local SELL = "sell"   -- the sheet as what to sell
 
 local M              -- the module
 local desk           -- our window (Shop.Desk)
-local own = { cards = {}, rows = {}, sellHeads = {}, sellRows = {} }   -- our frames, made once
+local own = { cards = {}, rows = {}, sellHeads = {}, sellRows = {}, yield = {} }   -- our frames, made once
 local visit = {}     -- this visit: mode, pick, count, find, orders, known, sold, repaired, selling, repairing, role, waiting
 local goods = {}     -- the vendor's items, as last read
 local Refresh, Stale, Draw
@@ -354,18 +354,6 @@ local function SplitStack(button, split)
 	end
 end
 
--- Something of yours let go of on the window is sold: Blizzard's own handlers, as on its window.
-local function Drop()
-	local drop = MerchantFrame:GetScript("OnReceiveDrag")
-	if drop then drop(MerchantFrame) end
-end
-
-local function Release()
-	if not GetCursorInfo() then return end
-	local up = MerchantFrame:GetScript("OnMouseUp")
-	if up then up(MerchantFrame) end
-end
-
 -- A good clicked is the foot's purchase; clicked again, it is let go.
 local function Pick(g)
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -391,7 +379,7 @@ local function RowClick(self, button)
 	elseif button == "RightButton" then
 		MerchantItemButton_OnClick(self, button)
 	elseif GetCursorInfo() then
-		Drop()
+		return   -- (held: the game's window sells it, Theirs)
 	elseif self.good then
 		Pick(self.good)
 	end
@@ -668,7 +656,6 @@ local function Row(i)
 	row = CreateFrame("Button", nil, own.stock)
 	row:SetHeight(L.row)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	row:RegisterForDrag("LeftButton")
 	-- Picked: your color washed in from the left. Under the mouse: a lighter row.
 	row.lit = row:CreateTexture(nil, "BACKGROUND")
 	row.lit:SetAllPoints()
@@ -716,20 +703,20 @@ local function Row(i)
 	row:SetScript("OnEnter", function(self)
 		self.hot:Show()
 		RowEnter(self)
+		-- A good is dragged off its row by the game's own code, never a pickup of ours: a secure button under the
+		-- mouse takes the drag, and hands the click back.
+		own.carry:Under(self, own.area)
 	end)
 	row:SetScript("OnLeave", function(self)
 		self.hot:Hide()
 		RowLeave()
 	end)
 	row:SetScript("OnClick", RowClick)
-	row:SetScript("OnDragStart", function(self)
-		if self.kind ~= "back" then MerchantItemButton_OnClick(self, "LeftButton") end
-	end)
-	row:SetScript("OnReceiveDrag", Drop)
 	row:SetScript("OnHide", function(self)
 		if self.hasStackSplit == 1 then StackSplitFrame:Hide() end
 	end)
 	own.rows[i] = row
+	own.yield[#own.yield + 1] = row
 	return row
 end
 
@@ -806,10 +793,15 @@ local function Build()
 		piece:HookScript("OnLeave", Leave)
 	end
 
-	-- Something of yours let go of on the ground between the rows is sold.
+	-- Something of yours let go of on a row or the ground between them is sold. The game's own window lies under
+	-- ours for that, and these give way to it while you hold something (Theirs).
 	shell.ground:EnableMouse(true)
-	shell.ground:SetScript("OnReceiveDrag", Drop)
-	shell.ground:SetScript("OnMouseUp", Release)
+	own.yield[#own.yield + 1] = shell.ground
+	-- (Nothing under the mouse while you hold something: what is let go on a row is the game's window's to sell.)
+	own.carry = UI.SecureOver("ShySkinVendorCarry", {
+		hover = function(row) return not GetCursorInfo() and row.carry or nil end,
+		click = function(row, button) RowClick(row, button) end,
+	})
 
 	-- The orders and the goods, scrolling between the strip and the foot. All of it hangs from one frame, which
 	-- rises into place as the window opens.
@@ -888,7 +880,8 @@ local function Wants()
 			if g.id == want.id then
 				g.stock = true
 				list[#list + 1] = { key = want.key, good = g, stock = true, why = want.title, missing = want.missing,
-					have = want.have, need = want.need, name = g.info.name, texture = g.info.texture, link = g.link }
+					have = want.have, need = want.need, held = C_Item.GetItemCount(g.id),
+					name = g.info.name, texture = g.info.texture, link = g.link }
 				break
 			end
 		end
@@ -908,7 +901,12 @@ local function ReadOrders()
 		if order then
 			list[i], kept[order.key] = order, true
 		elseif shown.missing > 0 then
-			shown.missing, shown.have, shown.good = 0, shown.need, nil
+			-- A quest's count is met. A restock stops asking before its goal, so it keeps what you really have.
+			local have = shown.need
+			if shown.stock and shown.held then
+				have = math.min(have, shown.have + C_Item.GetItemCount(shown.good.id) - shown.held)
+			end
+			shown.missing, shown.have, shown.good = 0, have, nil
 		end
 	end
 	for _, order in ipairs(now) do
@@ -1065,6 +1063,8 @@ local function FillGood(row, g)
 	local info = g.info
 	row.kind, row.good = "good", g
 	Fields(row, g)
+	-- What a drag off it picks up, by the game's own code (own.carry): the good, to set down in a bag.
+	if row.carried ~= g.index then row.carried, row.carry = g.index, { pick = "merchant", pick1 = g.index } end
 	row.icon:SetTexture(info.texture)
 	row.title:SetText(info.name or "")
 	Dress(row.title, row.slot, g.link)
@@ -1116,6 +1116,7 @@ end
 local function FillBack(row, index)
 	local name, texture, price, quantity, _, usable = GetBuybackItemInfo(index)
 	row.kind, row.good = "back", nil
+	row.carried, row.carry = nil, nil
 	row:SetID(index)
 	-- Rows are reused between the two lists, so every item field is reset.
 	row.price, row.extendedCost, row.showNonrefundablePrompt, row.count = price, nil, nil, quantity
@@ -1798,6 +1799,7 @@ local function Paint(m, kit)
 		if not desk then Build() end
 		Shy.HUD.Update(own.box)
 		Shop.Empty(kit, MerchantFrame, own.box)
+		Shop.Theirs(own.box, MerchantFrame, own.yield)
 		Refresh()
 	end)
 end
@@ -1805,6 +1807,7 @@ end
 local function Clear(m)
 	if m.on then return end   -- a repaint: the layout stays
 	if desk then desk:Rest() end
+	if own.box then Shop.Ours(own.box) end
 	Shop.Refill(MerchantFrame)
 	Shop.Unsize(MerchantFrame)
 	if own.box then Shy.HUD.Update(own.box) end

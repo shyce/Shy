@@ -110,14 +110,11 @@ local function Socket(index)
 	e.mark:SetSize(12, 12)
 	e.mark:SetPoint("CENTER")
 	local button = e.button
-	button:RegisterForDrag("LeftButton")
-	local function Take()
-		if e.bought then Bank.Take(e.index) end
-	end
-	button:SetScript("OnClick", Take)
-	button:SetScript("OnDragStart", Take)
-	button:SetScript("OnReceiveDrag", Take)
+	button.entry = e
 	button:SetScript("OnEnter", function(self)
+		-- A bag is dragged off its slot, and one let go on it is put in, by the game's own code: a secure button
+		-- under the mouse takes both (UI.SecureOver). No call of ours picks up or puts down.
+		P.carry:Under(self)
 		if e.icon:IsShown() then
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 			if GameTooltip:SetBagItem(SOCKETS, e.index) then GameTooltip:Show() else GameTooltip:Hide() end
@@ -140,6 +137,9 @@ end
 
 local function PaintSocket(e, socket)
 	-- index: its place among the bag slots, which is the bank tab it holds.
+	if e.index ~= socket.slot then
+		e.carry = { pick = "bagslot", pick1 = SOCKETS, pick2 = socket.slot, drop = "bagslot", drop1 = SOCKETS, drop2 = socket.slot }
+	end
 	e.index, e.bought, e.bag = socket.slot, socket.bought, FIRST + socket.slot - 1
 	local filled = socket.icon ~= nil
 	e.icon:SetTexture(socket.icon)
@@ -485,6 +485,10 @@ local function Build()
 
 	-- The bag slots, past a hairline, as the bag column stands past the bags.
 	P.sockets = {}
+	P.carry = UI.SecureOver("ShyBagsBankCarry", { hover = function(button)
+		local e = button.entry
+		return e.bought and e.carry or nil
+	end })
 	P.rule = win:CreateTexture(nil, "ARTWORK")
 	P.rule:SetWidth(1)
 	UI.Paint(P.rule, C.border, 0.9)

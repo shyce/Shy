@@ -260,6 +260,11 @@ local function LetterCell(texture, column, row)
 end
 local LETTER_DEEP = 0.24     -- the case, and so the letter: this much of the shade
 local LETTER_ON_MARK, LETTER_AT = 0.5, 0.36   -- on a mark: its size, and how far right and down of the plate's middle, in marks
+-- A place under the ground (a camp in a cave): a down mark at the plate's lower left, the letter's size, across from it.
+-- On a numbered pin, at its head's lower left (the head stands UNDER_HEAD marks over the plate's middle).
+local UNDER_ART = ns.MEDIA .. "Under"
+ns.UNDER_ART = UNDER_ART
+local UNDER_HEAD = 0.63
 
 function ns.CreateLetter(parent, size)
 	local disc = CreateFrame("Frame", nil, parent)
@@ -540,6 +545,18 @@ function ns.MarkSeat(kind, lead, inner, tone)
 	end }
 end
 
+-- A frame's pictures, and its children's, off the screen's pixel grid: on a sliding plate a snapped one
+-- moves a whole pixel at a time, where the trail beside it (Shy.Maps lines) glides.
+function ns.Unsnap(frame)
+	for _, region in ipairs({ frame:GetRegions() }) do
+		if region.SetSnapToPixelGrid then
+			region:SetSnapToPixelGrid(false)
+			region:SetTexelSnappingBias(0)
+		end
+	end
+	for _, child in ipairs({ frame:GetChildren() }) do ns.Unsnap(child) end
+end
+
 -- fixed: "small" or "large" picks the sheet, for a mark on a frame that can't be measured (a
 -- nameplate); otherwise the mark measures its on-screen size.
 -- tipped: the mark is on a map, so a pin's point is at the mark's middle with its head above.
@@ -584,6 +601,7 @@ function ns.CreateMark(parent, size, fixed, tipped)
 	local regions = { bloom, plate, face, bezel, glyphs[1], glyphs[2] }
 	local sheet, hovered, chosen, picked = nil, false, false, false
 	local numbered               -- ShyCore's numbered mark, while the mark is a pin with a number (step, zone)
+	local loose                  -- off the pixel grid (mark:Loosen): so is what it makes later
 
 	-- Use the sheet nearer the mark's current on-screen size.
 	local function Sheet()
@@ -657,6 +675,7 @@ function ns.CreateMark(parent, size, fixed, tipped)
 			if not numbered then
 				numbered = UI.NumberMark(mark, size, { tipped = tipped })
 				numbered:SetPoint("CENTER")
+				if loose then ns.Unsnap(numbered) end
 			end
 			numbered:Show()
 			numbered:Set(look.count, lit, MARK.route, MARK.graphite)
@@ -740,8 +759,42 @@ function ns.CreateMark(parent, size, fixed, tipped)
 			self.letter = ns.CreateLetter(self, LETTER_ON_MARK * size)
 			self.letter:SetPoint("CENTER", plate, "CENTER", LETTER_AT * size, -LETTER_AT * size)
 			self.letter:SetFrameLevel(self:GetFrameLevel() + 2)
+			if loose then ns.Unsnap(self.letter) end
 		end
 		self.letter:Set(one)
+	end
+
+	-- Whether what the mark stands for is under the ground: its down mark over the plate's lower left. Made the
+	-- first time it's wanted; set only when it changes.
+	function mark:SetUnder(on)
+		on = on and true or false
+		local headed = numbered ~= nil and numbered:IsShown()
+		if on == (self.underOn or false) and (not on or headed == self.underHeaded) then return end
+		self.underOn = on
+		if not self.under then
+			if not on then return end
+			local holder = CreateFrame("Frame", nil, self)
+			holder:SetSize(LETTER_ON_MARK * size, LETTER_ON_MARK * size)
+			holder:SetFrameLevel(self:GetFrameLevel() + 4)
+			local art = holder:CreateTexture(nil, "ARTWORK")
+			art:SetAllPoints()
+			art:SetTexture(UNDER_ART)
+			holder.art = art
+			if loose then ns.Unsnap(holder) end
+			self.under = holder
+		end
+		if on and headed ~= self.underHeaded then
+			self.underHeaded = headed
+			self.under:ClearAllPoints()
+			self.under:SetPoint("CENTER", plate, "CENTER", -LETTER_AT * size, ((headed and UNDER_HEAD or 0) - LETTER_AT) * size)
+		end
+		self.under:SetShown(on)
+	end
+
+	-- Off the pixel grid, the number and letter it makes later too: a mark riding a sliding plate (a map's pins).
+	function mark:Loosen()
+		loose = true
+		ns.Unsnap(self)
 	end
 
 	return mark

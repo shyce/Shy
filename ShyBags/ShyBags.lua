@@ -16,6 +16,7 @@
 --   :Room()         free, total ordinary slots (no key ring, quiver, soul bag or profession bag)
 --   :Cheapest(n)    up to n items that can be dropped or sold, cheapest first; each
 --                   { bag, slot, id, link, name, count, value = stack price in copper, junk }
+--   :Sellable()     whether any of those sells for something (nothing is copied: cheap to ask often)
 --   :MakeRoom(opts) opens the window with the cheapest lit and returns them. opts = { need = slots (1), why = text }.
 --                   Ends once `need` slots are free or the window closes; :MakeRoom(false) ends it.
 --   :Alts()         every other character of yours you can mail (this server and side): { name, full, class, level }
@@ -97,7 +98,7 @@ end
 -- Lifecycle
 
 local PARTS = { "Scan", "Mail", "Auctions", "Ledger", "Index", "Search", "Marks", "Room", "Order", "Takeover",
-	"Window", "Bank", "Vendor", "BagBar", "BankWindow", "AuctionWindow", "Sellout", "Gear", "Tooltip", "Check" }
+	"Window", "Professions", "Bank", "Vendor", "BagBar", "BankWindow", "AuctionWindow", "Sellout", "Gear", "Tooltip", "Check" }
 
 function T:OnLoad()
 	-- Migrates the old per-addon slot shape to Shy.Slot, once.

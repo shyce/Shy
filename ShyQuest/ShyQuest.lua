@@ -598,6 +598,8 @@ local STANDING_EVENTS = { UPDATE_FACTION = true, SKILL_LINES_CHANGED = true }
 local OTHER_EVENTS = {
 	"ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS",
 	"SUPER_TRACKING_CHANGED", "QUEST_POI_UPDATE", "QUEST_WATCH_LIST_CHANGED", "BAG_UPDATE_DELAYED",
+	-- The bags are read once a fight ends: a hunter's ammo changes them with every shot.
+	"PLAYER_REGEN_ENABLED",
 	-- A ghost is led back to its body (Death.lua).
 	"PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
 	-- Low-level quests tracked or not: gray ones come and go at their givers.
@@ -645,7 +647,12 @@ function T:OnLogin()
 	for event in pairs(STANDING_EVENTS) do events:RegisterEvent(event) end
 	local isLog = {}
 	for _, event in ipairs(LOG_EVENTS) do isLog[event] = true end
+	local bagsInFight = false   -- the bags changed in a fight: read when it ends
 	events:SetScript("OnEvent", function(_, event, ...)
+		if event == "PLAYER_REGEN_ENABLED" then
+			if not bagsInFight then return end
+			bagsInFight, event = false, "BAG_UPDATE_DELAYED"
+		end
 		ns.Route.Heard(event, ...)
 		-- What the player did or where they are is built at once; the rest (the log filling, the bags, the
 		-- ground's news) waits for the gap.
@@ -670,6 +677,12 @@ function T:OnLogin()
 			logPending = true
 			return
 		elseif event == "BAG_UPDATE_DELAYED" then
+			-- In a fight nothing the route shows waits on the bags, and a hunter's shots change them every second
+			-- or two. They are read once, as the fight ends.
+			if InCombatLockdown() then
+				bagsInFight = true
+				return
+			end
 			-- (Only what the quests or the guide read asks the guide again: loot of any other kind is the
 			-- errands', and only the route is built again for them.)
 			if not ns.Log.BagsChanged() then

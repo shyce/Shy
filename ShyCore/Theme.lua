@@ -2633,6 +2633,13 @@ function Theme.Letter(fs, opts)
 	return fs
 end
 
+-- Lettered now rather than the next frame, for whoever measures the words (a hover's title): an outlined title wears
+-- another font, wider than the plain one. Returns the font string.
+function Theme.LetterNow(fs)
+	Effect.Apply(fs)
+	return fs
+end
+
 -- Words held plain for a while, whatever the effect: found words on badges, where a shadow or outline would muddy
 -- the ink on them (UI.Marks). One effect serves a string's every word, so the whole string stands plain. on false:
 -- the effect again. False for a string that wears no effect (its owner sets its shadow itself).

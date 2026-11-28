@@ -15,6 +15,7 @@ local Made, Moved, Owns, Press = ns.Made, ns.Moved, ns.Owns, ns.Press
 local Pressable, Put, Remove, Restore = ns.Pressable, ns.Put, ns.Remove, ns.Restore
 local Seat, Several, Slots, Solid = ns.Seat, ns.Several, ns.Slots, ns.Solid
 local Spots, Standing, Theirs, watched = ns.Spots, ns.Standing, ns.Theirs, ns.watched
+local Owned = ns.Owned
 
 function Keys.Apply(addon, jobs, opts)
 	opts = opts or {}
@@ -31,6 +32,7 @@ function Keys.Apply(addon, jobs, opts)
 		rehomed = {}, homeless = 0 }
 	local pinned = before.pinned
 	if not before.theirs then before.theirs = Theirs(made) end   -- (your macros, before the first layout: never deleted here)
+	Owned(made, before)
 	local function Drop(name)
 		Remove(name, made, before)
 	end
@@ -127,6 +129,7 @@ function Keys.Apply(addon, jobs, opts)
 	end
 	-- Each other seated job's macro (or item), on the buttons of its seat.
 	local wants = {}         -- slot -> the job
+	local stood = {}         -- the jobs that got their buttons: job -> true
 	for _, job in ipairs(jobs) do
 		local seat = seats[job]
 		if seat and not pinned[job.name] then
@@ -164,6 +167,7 @@ function Keys.Apply(addon, jobs, opts)
 				end
 				made[job.name] = seat
 				result.at[job.name] = seat
+				stood[job] = true
 			else
 				result.left[#result.left + 1] = { job, why }
 			end
@@ -204,11 +208,11 @@ function Keys.Apply(addon, jobs, opts)
 	-- (a stance it passes through, the Bloodrage a Charge ends in), not what it would only fall back to.
 	-- Each button is remembered, and comes back when the keys are put back. An ability tidied once and put on a
 	-- bar again by you stays, and so do those of a key you moved: where those stand is yours.
+	-- Only for a job that got its button: one left without (its macro's name is yours, its key is kept) casts
+	-- nothing, and what it would have cast stays on your bars.
 	local tidy, done = {}, {}
-	for job in pairs(learns and seats or {}) do
-		if not pinned[job.name] then
-			for _, name in ipairs(Does(job, known, nil, true)) do tidy[name] = true end
-		end
+	for job in pairs(learns and stood or {}) do
+		for _, name in ipairs(Does(job, known, nil, true)) do tidy[name] = true end
 	end
 	for _, was in pairs(before.slots) do
 		local name = was and was[3] and C_Spell.GetSpellName(was[2])
@@ -217,8 +221,8 @@ function Keys.Apply(addon, jobs, opts)
 	-- The same for what the bags hold: a kind of item a key now uses (your water, once Drink has it) stands on that
 	-- key alone. (An item one of our jobs stands as is on a button the layout wants, or one you moved it to.)
 	local carried, used = {}, {}
-	for job in pairs(seats) do
-		if job.supply and not pinned[job.name] then
+	for job in pairs(stood) do
+		if job.supply then
 			for _, kind in ipairs(job.supply) do carried[kind] = true end
 		end
 	end
@@ -235,6 +239,25 @@ function Keys.Apply(addon, jobs, opts)
 			PickupAction(slot)
 			ClearCursor()
 			result.tidied = result.tidied + 1
+		end
+	end
+	-- One tidied for a job that stands on no key now (it left, or never got its button) comes back to its button,
+	-- while that is still free. (What a key you moved casts stays off: that key is where it stands.)
+	local moved = {}         -- what the keys you moved cast and use: a spell's name or a kind of item -> true
+	for job in pairs(seats) do
+		if pinned[job.name] then
+			for _, name in ipairs(learns and Does(job, known, nil, true) or EMPTY) do moved[name] = true end
+			for _, kind in ipairs(job.supply or EMPTY) do moved[kind] = true end
+		end
+	end
+	for slot, was in pairs(before.slots) do
+		if was and was[3] and not wants[slot] and not GetActionInfo(slot) then
+			local name = learns and was[1] == "spell" and C_Spell.GetSpellName(was[2])
+			local sort = was[1] == "item" and Kind(was[2])
+			if ((name and not tidy[name] and not moved[name]) or (sort and not carried[sort] and not moved[sort])) and Restore(slot, was) then
+				before.slots[slot] = nil
+				result.untidied = (result.untidied or 0) + 1
+			end
 		end
 	end
 	-- Nothing of yours disappears: what a job took a button from just now, and no key does, moves to a free button

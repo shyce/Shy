@@ -587,6 +587,14 @@ local function Slots(command, opts)
 	if page then return { (page - 1) * NUM_ACTIONBAR_BUTTONS + tonumber(button) } end
 end
 
+-- A macro's text as it was written. The game keeps macros in a file a line each, and one read back from it can
+-- end in a line's end that it wasn't written with: the same text then looks like another.
+local function Body(text)
+	if not text then return nil end
+	text = text:gsub("\r", "")
+	return (text:gsub("%s+$", ""))
+end
+
 -- A macro by that name: this character's (its index and text); with `any` true the account's too, after it;
 -- with "account" the account's alone (one made here that had no room among the character's).
 local function Find(name, any)
@@ -594,11 +602,11 @@ local function Find(name, any)
 	local base = Constants.MacroConsts.MAX_ACCOUNT_MACROS
 	for index = base + 1, any ~= "account" and base + own or 0 do
 		local found, _, text = GetMacroInfo(index)
-		if found == name then return index, text end
+		if found == name then return index, Body(text) end
 	end
 	for index = 1, any and account or 0 do
 		local found, _, text = GetMacroInfo(index)
-		if found == name then return index, text end
+		if found == name then return index, Body(text) end
 	end
 end
 
@@ -660,20 +668,41 @@ local function Where(name, before)
 	return before.account[name] and "account" or nil
 end
 
+-- The character's macros made here, by name, in the character's own file (ShyKeysCharDB). The game keeps that file
+-- and the character's macros in one place, under its name: a new character with the name of one that is gone finds
+-- both there. What we know of a character goes by who it is, so without this the macros made for the old one would
+-- be taken for yours, and the jobs by those names would never get a key.
+local function Ours()
+	ShyKeysCharDB = ShyKeysCharDB or {}
+	ShyKeysCharDB.macros = ShyKeysCharDB.macros or {}
+	return ShyKeysCharDB.macros
+end
+
 -- Every macro you have that wasn't made here, by name: the account's and the character's.
 local function Theirs(made)
 	local theirs = { account = {}, character = {} }
 	local account, own = GetNumMacros()
 	local base = Constants.MacroConsts.MAX_ACCOUNT_MACROS
+	local ours = Ours()
 	for index = 1, account do
 		local name = GetMacroInfo(index)
 		if name then theirs.account[name] = true end
 	end
 	for index = base + 1, base + own do
 		local name = GetMacroInfo(index)
-		if name and not made[name] then theirs.character[name] = true end
+		if name and not made[name] and not ours[name] then theirs.character[name] = true end
 	end
 	return theirs
+end
+
+-- The character's macros a layout made before that file was kept are written into it: each made here that stands
+-- among the character's and wasn't yours before the first layout.
+local function Owned(made, before)
+	local ours = Ours()
+	local theirs = before.theirs and before.theirs.character or EMPTY
+	for name in pairs(made) do
+		if not ours[name] and not before.account[name] and not theirs[name] and Find(name) then ours[name] = true end
+	end
 end
 
 -- A macro made here goes: deleted where it was made, unless one by that name there was yours before the first layout.
@@ -682,6 +711,7 @@ local function Remove(name, made, before)
 	local index = Find(name, where)
 	local yours = before.theirs and before.theirs[where or "character"][name]
 	if index and not yours then DeleteMacro(index) end
+	if not where and not yours then Ours()[name] = nil end
 	-- (a job that stood as its item or its spell: off the buttons it was put on, or you moved it to)
 	local item = before.last[name]
 	if item then
@@ -717,6 +747,7 @@ end
 -- to buy.
 -- A new macro is one of the character's while they have room, else one of the account's (before.account
 -- says so; never beside one of yours by that name there, which a look by name couldn't tell from it).
+-- One among the character's that was made here for a character of this name before (Ours) is this one's now.
 local function Macro(job, made, best, before)
 	local text = Keys.Text(job, best)
 	if not text then return nil, "name" end
@@ -724,13 +755,15 @@ local function Macro(job, made, best, before)
 	local index, old = Find(job.name, where)
 	if index then
 		if old == text then
-			made[job.name] = true
+			made[job.name] = made[job.name] or true
 			return index
 		end
-		if not made[job.name] then return nil, "yours" end
-		if job.supply and Lines(text) < Lines(old) then return index end
+		local left = not made[job.name] and not where and Ours()[job.name]
+		if not made[job.name] and not left then return nil, "yours" end
+		if job.supply and not left and Lines(text) < Lines(old) then return index end
 		EditMacro(index, job.name, ICON, text)
-		return (Find(job.name, where))
+		made[job.name] = made[job.name] or true
+		return (Find(job.name, where)), nil, left or nil
 	end
 	before.account[job.name] = nil
 	local account, own = GetNumMacros()
@@ -742,6 +775,9 @@ local function Macro(job, made, best, before)
 	end
 	CreateMacro(job.name, ICON, text, character)
 	made[job.name] = true
+	-- (No macro had the name there: one of yours that did is gone, and this one is ours.)
+	if before.theirs then before.theirs[character and "character" or "account"][job.name] = nil end
+	if character then Ours()[job.name] = true end
 	return (Find(job.name, Where(job.name, before))), nil, true
 end
 
@@ -808,4 +844,5 @@ ns.Mine, ns.NAMED, ns.Owns, ns.PAGES = Mine, NAMED, Owns, PAGES
 ns.Pick, ns.Race, ns.Ready, ns.Remove = Pick, Race, Ready, Remove
 ns.SOON, ns.SUPPLIES, ns.Slots, ns.Solid = SOON, SUPPLIES, Slots, Solid
 ns.Sort, ns.Theirs, ns.Where, ns.loading = Sort, Theirs, Where, loading
+ns.Owned = Owned
 ns.watched, ns.DB = watched, DB

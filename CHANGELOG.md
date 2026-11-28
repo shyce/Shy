@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.2.20 (28 Nov 2026)
+
+### Added
+- **ShyBags:** Your bags show every character's professions and how far each has come. Hover a character's seat to see them too
+- **ShyFrames:** Your player frame has a Resting zzz switch. Turn it off if the sleepy floater isn't for you
+- **ShyFrames:** The game's sleepy zzz floats off your portrait when you rest in an inn or city. Your group crown and looter mark sit on the ring
+- **ShyQuest:** Your route restocks ammo for your bow or gun, and a hunter's pet food. Shops you can't afford show grey, and the card says how much you're short
+- **ShyQuest:** Your class's teleport shows up as a route step when it gets you there sooner than the hearthstone. A druid's Moonglade, a mage's cities
+- **ShySkin:** The minimap says which floor you're on where floors stack, like a cave under a hill. Pick another and your route follows
+
+### Changed
+- **ShyCore:** Setup's game list drops Shorter loading screens, and gives it back if it set that. Build cards in an odd row sit centered, three over two
+- **ShyQuest:** The class quest row and the guide's places stop redoing their work on every update. The game runs a little lighter
+
+### Fixed
+- **ShyBags:** Moving bags or selling at a shop could leave your action bars blocked in a fight. The game does the picking up now
+- **ShyKeys:** A new character with a deleted one's name found its old macros and treated them as yours. They're recognized as ours now, and a job that got no key leaves your bars alone
+- **ShyQuest:** Numbers and letters on map pins could jitter as the map slid. They glide with the pin now
+- **ShySkin:** A restock at the shop said the bags were full of water when you'd stopped short. It counts what you really have now
+- **ShySkin:** Your hunter pet's trainer refused every lesson. The game's own window handles pets now, in our colors. Train all skips them
+
 ## 5.2.19 (27 Nov 2026)
 
 ### Changed

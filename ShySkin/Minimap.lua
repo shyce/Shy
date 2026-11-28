@@ -35,7 +35,7 @@ local STRIP_SEP = 5   -- either side of the hairline between the tools and the c
 local ZONE_IN = 6     -- the zone name's inset from the strip's left end
 local BUTTON = 16     -- a strip button's side (as the core's)
 local FLAG = 24       -- the mail flag's holder is 32 x 24 (MinimapIndicatorFrameTemplate.xml)
-local ON_MAP = 3      -- inset of the mail flag, zoom and coordinates from the map's corners
+local ON_MAP = 3      -- inset of the mail flag and zoom from the map's corners
 -- The strip's middle over the map, where every header's words stand (UI.HEAD_MID down from its top edge): its
 -- line's top stands MAP_DROP over the map, the header's top edge STRIP over that.
 local STRIP_MID = MAP_DROP + STRIP - UI.HEAD_MID
@@ -471,18 +471,13 @@ local function Place(cluster)
 	zoneButton:SetPoint("LEFT", map, "TOPLEFT", ZONE_IN, STRIP_MID)
 	zoneButton:SetPoint("RIGHT", lens and flags or (folded and row or tracking), "LEFT", -STRIP_SEP, 0)
 
-	-- On the map: tracking's lens, zoom (SeatZoom), coordinates, instance flag, dial.
+	-- On the map: tracking's lens, zoom (SeatZoom), which floor, instance flag, dial.
 	if lens then lens.Seat() end
 	SeatZoom()
-	-- Coordinates at the bottom's middle: the queue eye has the left corner, zoom the right.
-	local coords = container.PlayerCoords
-	Keep(coords)
-	coords:ClearAllPoints()
-	coords:SetPoint("BOTTOM", map, "BOTTOM", 0, ON_MAP)
-	-- Under everything laid on the map (the trail, pins, a flight's mark and its time), over the map itself:
-	-- the map's own level, where the game had it over all of them.
-	KeepLevel(coords)
-	coords:SetFrameLevel(map:GetFrameLevel())
+	-- The bottom's middle says which floor you're on where floors overlap (Floor.lua): the queue eye has the
+	-- left corner, zoom the right. The game's coordinates stand down for it (the world map has yours).
+	container.PlayerCoords:SetAlpha(0)
+	if ns.Floor then ns.Floor.Seat(true, container:GetScale()) end
 	-- The day and night dial in the top right corner, the instance flag beside it.
 	local dial = cluster.DielFrame
 	if dial then
@@ -528,6 +523,8 @@ end
 local function Unplace(cluster)
 	cluster.Tracking:SetAlpha(1)
 	cluster.Tracking:EnableMouse(true)
+	cluster.MinimapContainer.PlayerCoords:SetAlpha(1)
+	if ns.Floor then ns.Floor.Seat(false) end
 	if not placed then return end
 	placed = false
 	placing = true
@@ -704,7 +701,7 @@ ns.Module({
 
 	options = {
 		{ key = "square", label = "Square map", default = true,
-			desc = "The minimap is square, with your coordinates in its corner. A rotating minimap stays round." },
+			desc = "The minimap is square. A rotating minimap stays round." },
 	},
 
 	Hook = function(m)

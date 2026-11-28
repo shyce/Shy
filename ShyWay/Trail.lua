@@ -14,6 +14,7 @@
 --   it is rough (nothing was found floor by floor where it was asked, where the floors are known: just off
 --   a flight in a city, it ran through walls): asked again at every AGAIN yards until they are found;
 --   it leads to another place, or to another level or height of it (another trail, kept beside it);
+--   the player is taken to be on another level (picked, or told by a creature near them);
 --   what is left of it is well longer than the way from where the player stands now (asked from
 --   elsewhere and walked off at a shortcut, found while keeping to roads, a level since gained): looked
 --   at every SHORTER_EVERY seconds, from AGAIN yards off where it was asked.
@@ -230,8 +231,8 @@ function T.Trail(world, north, west, toNorth, toWest, level, up)
 	if way then
 		local at, off = Follow(trail, world, north, west)
 		trail.at = at
-		if not trail.asking and (Stale(trail, at, off, north, west) or Longer(trail, at, world, north, west, toNorth, toWest, level, up)) then
-			trail.asking = { north = north, west = west }
+		if not trail.asking and (trail.again or Stale(trail, at, off, north, west) or Longer(trail, at, world, north, west, toNorth, toWest, level, up)) then
+			trail.asking, trail.again = { north = north, west = west }, nil
 		end
 		if not trail.asking then return way, at end
 	elseif not trail.asking then
@@ -286,10 +287,22 @@ end
 
 -- Ways came to be known (SHY_TERRAIN): a trail that ended short of its place may reach it now, and is
 -- asked for its last yards once more.
-Shy:On("SHY_TERRAIN", function()
+-- You're taken to be on another level now (you picked one, or a creature said): every trail began on the old
+-- one, so each is asked again from where you stand. Its old line stays until the new one is found.
+local onLevel   -- the level you were on when the trails were asked (Shy.Way.Floor)
+Shy:On("SHY_TERRAIN", function(why)
+	local moved = false
+	if why == "floor" then
+		local look = T.Floor()
+		moved = look ~= nil and onLevel ~= nil and look ~= onLevel
+		if look ~= nil then onLevel = look end
+	end
 	for _, place in pairs(places) do
 		for _, trail in pairs(place) do
-			if type(trail) == "table" then trail.shortAsked, trail.lookedNorth = nil, nil end
+			if type(trail) == "table" then
+				trail.shortAsked, trail.lookedNorth = nil, nil
+				if moved then trail.again, trail.missed = true, nil end
+			end
 		end
 	end
 end)

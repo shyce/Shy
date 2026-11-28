@@ -36,6 +36,11 @@ Shy.Way = {
 	SetPace = Ignored,
 	Roads = function(...) return false end,
 	SetGuess = Ignored,
+	Floor = Nothing,
+	Level = Nothing,
+	Many = function(...) return false end,
+	Pick = Ignored,
+	Sighted = Ignored,
 	Mark = function(into)
 		into.tiles, into.inflates, into.floorMs, into.step = 0, 0, 0, 0
 		return into

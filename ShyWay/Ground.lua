@@ -4921,9 +4921,119 @@ function T.SetGuess(fn)
 	Tier.guess = fn
 end
 
+-- The game's word on the floors at a place (ids[1 .. count]): indoors, the ones under ground; out of doors,
+-- the others. Those first in ids. Returns how many, and whether the word said anything. It says nothing
+-- where every floor agrees with it, or out of doors over a hall Tier.PEAK yards or more under: the game
+-- calls a city inside a mountain out of doors. A hill over a mine is no such height, and stays the hill.
+function Tier.Heard(data, ground, ids, count)
+	local indoors = IsIndoors()
+	local kept = Tier.Indoors(ground, ids, count, indoors)
+	if kept == count then return count, false end
+	if not indoors then
+		for index = kept + 1, count do
+			local under = FloorHeight(data, ground, ids[index])
+			for top = 1, kept do
+				local high = FloorHeight(data, ground, ids[top])
+				if high and under and high - under >= Tier.PEAK then return count, false end
+			end
+		end
+	end
+	return kept, true
+end
+
+-- Onto the floor of that level among ids[1 .. count], the one nearest `height` (else the height of the floor
+-- they were on). Returns it, or nil where there is none of that level.
+function Tier.Seat(data, ground, ids, count, look, height)
+	local from = height or (rider.floor and FloorHeight(data, ground, rider.floor))
+	local best, least
+	for index = 1, count do
+		local id = ids[index]
+		if Tier.LookOf(ground, id) == look then
+			local high = FloorHeight(data, ground, id)
+			local off = (from and high) and math.abs(high - from) or 0
+			if not least or off < least then best, least = id, off end
+		end
+	end
+	if best then rider.floor, rider.choices = best, nil end
+	return best
+end
+
+-- How sure the floor someone is on is (rider.how), and what put them there:
+--   "walked"  walked onto it from a place with one floor, or a height told
+--   "flight"  landed by the flight master
+--   "seen"    a creature near them stands on it (T.Sighted; rider.by: its name)
+--   "game"    the game's indoors or out picked it from the floors there (Tier.Heard)
+--   "guess"   nothing above: what most things round them stand at, or the quickest
+-- Walking on keeps it. Walking through a wall of it (no step leads on) puts it in doubt again.
+-- Over a guess the game's word wins once it holds Tier.DOUBT looks in a row; over anything surer it
+-- doesn't: some caves the game calls out of doors. A creature's word wins over all but yours (T.Pick).
+Tier.DOUBT = 4                 -- looks (seconds) the game's word has to hold to put a guess right
+Tier.SIGHT_NEAR = 45           -- yards: a creature's word counts this near where it was seen
+Tier.floorsHere = {}
+Tier.sight = {}                -- the last creature's word: world, north, west, look, up, name, used
+
+-- After each look: which levels are at the spot, then your word, a creature's, the game's (Tier.Heard).
+function Tier.SettleFloor(world, north, west, data, ground)
+	local here = Tier.floorsHere
+	local count = FloorsAt(data, ground, north, west, here)
+	local onGround, under, above = false, false, false
+	for index = 1, count do
+		local look = Tier.LookOf(ground, here[index])
+		onGround, under, above = onGround or look == T.GROUND, under or look == T.UNDER, above or look == T.ABOVE
+	end
+	rider.hasGround, rider.hasUnder, rider.hasAbove = onGround, under, above
+	rider.many = (onGround and 1 or 0) + (under and 1 or 0) + (above and 1 or 0) > 1
+	if not rider.many then
+		-- (Out of the overlap: one floor, no question. What you picked was for back there.)
+		Tier.pick, rider.doubt = nil, 0
+		if rider.floor and count > 0 then rider.how, rider.by = "walked", nil end
+		return
+	end
+	local pick = Tier.pick
+	if pick ~= nil then
+		if not rider.floor or Tier.LookOf(ground, rider.floor) ~= pick then Tier.Seat(data, ground, here, count, pick) end
+		rider.doubt = 0
+		return
+	end
+	local sight = Tier.sight
+	if sight.used == false then
+		sight.used = true
+		if sight.world == world and (sight.north - north) ^ 2 + (sight.west - west) ^ 2 <= Tier.SIGHT_NEAR * Tier.SIGHT_NEAR
+			and (rider.floor and Tier.LookOf(ground, rider.floor) == sight.look or Tier.Seat(data, ground, here, count, sight.look, sight.up)) then
+			rider.how, rider.by, rider.choices, rider.doubt = "seen", sight.name, nil, 0
+			return
+		end
+	end
+	if rider.how ~= "guess" or not rider.floor or Tier.Inside() then
+		rider.doubt = 0
+		return
+	end
+	local kept, heard = Tier.Heard(data, ground, here, count)
+	local agrees = false
+	for index = 1, kept do agrees = agrees or here[index] == rider.floor end
+	if not heard or agrees then
+		rider.doubt = 0
+		return
+	end
+	rider.doubt = (rider.doubt or 0) + 1
+	if rider.doubt < Tier.DOUBT then return end
+	rider.doubt = 0
+	if Tier.Seat(data, ground, here, kept, Tier.LookOf(ground, here[1])) then rider.how = "game" end
+end
+
 -- Where someone is now (world, north, west) at a time (seconds): a lift is noticed here. up: the height they
--- stand at, where it is known (the game tells none: a test's walker does).
+-- stand at, where it is known (the game tells none: a test's walker does). SHY_TERRAIN "floor" when the
+-- level they are taken to be on changes, or how sure that is.
 function T.Saw(world, north, west, now, up)
+	local look = rider.floor and rider.ground and Tier.LookOf(rider.ground, rider.floor)
+	local how, many = rider.how, rider.many
+	local data = Tier.Follow(world, north, west, now, up)
+	if data and rider.ground then Tier.SettleFloor(world, north, west, data, rider.ground) else rider.many = false end
+	local after = rider.floor and rider.ground and Tier.LookOf(rider.ground, rider.floor)
+	if after ~= look or rider.how ~= how or rider.many ~= many then Tier.News("floor", world) end
+end
+
+function Tier.Follow(world, north, west, now, up)
 	local data = T.data.nodes[world]
 	local ground = GroundOf(world, data)
 	if not ground then
@@ -4956,6 +5066,7 @@ function T.Saw(world, north, west, now, up)
 		-- of several, it isn't known (nil, rider.choices): a way asked from here begins on whichever of them is
 		-- the quickest (Answer), and that is the one.
 		local first, best
+		local how = "walked"
 		if up then
 			-- (Of the floors at the spot itself, else of its cell's: a floor whose part of the cell isn't the spot.)
 			for index = 1, count do
@@ -4980,48 +5091,43 @@ function T.Saw(world, north, west, now, up)
 				local rank = height and (at and -math.abs(height - at) or height)
 				if rank and (not best or rank > best) then best, first = rank, seen[index] end
 			end
+			how = "flight"
 		elseif not fresh and stood[ground] then
 			local reach = NearFloors(ground, stood[ground], NEAR_STEPS)
 			for index = 1, count do
 				if not first and reach[seen[index]] then first = seen[index] end
 			end
+			how = rider.how or "guess"
 		end
-		-- (Still not known, of several: the height of what stands round them, where someone knows it
-		-- (T.SetGuess). The game's indoors is no word in a city it lets you ride in.)
-		local guess = not first and not up and Tier.guess and Tier.guess(world, north, west) or nil
-		if guess then
-			best = nil
-			for index = 1, count do
-				local height = FloorHeight(data, ground, seen[index])
-				if height and (not best or math.abs(height - guess) < best) then best, first = math.abs(height - guess), seen[index] end
-			end
-		end
+		-- (Still not known, of several: the game's word first, indoors or out (Tier.Heard). It's about you.
+		-- Where it leaves more than one, the height most of what stands round them is at (T.SetGuess) picks
+		-- among those. That's about the place: a cave full of wendigos says nothing of the hill over it.)
 		local choices = nil
 		if not first then
-			local indoors = IsIndoors()
-			local kept = Tier.Indoors(ground, seen, count, indoors)
-			-- (Out of doors by the game's word, on the one floor that isn't under ground, with another Tier.PEAK
-			-- yards or more under it: the game calls a city inside a mountain out of doors, and its word is none
-			-- between a hall and the peak a hundred yards over it. Not known: the way asked from here begins on
-			-- whichever is the quickest. A hill over a mine is no such height over it, and stays the hill.)
-			if kept == 1 and not indoors and count > 1 then
-				local top = FloorHeight(data, ground, seen[1])
-				for index = 2, count do
-					local under = FloorHeight(data, ground, seen[index])
-					if top and under and top - under >= Tier.PEAK then kept = count end
-				end
-			end
+			local kept, heard = Tier.Heard(data, ground, seen, count)
+			how = heard and "game" or "guess"
 			if kept == 1 then
 				first = seen[1]
 			else
-				choices = {}
-				for index = 1, kept do choices[seen[index]] = true end
+				local guess = not up and Tier.guess and Tier.guess(world, north, west) or nil
+				if guess then
+					best = nil
+					for index = 1, kept do
+						local height = FloorHeight(data, ground, seen[index])
+						if height and (not best or math.abs(height - guess) < best) then best, first = math.abs(height - guess), seen[index] end
+					end
+				end
+				if not first then
+					choices = {}
+					for index = 1, kept do choices[seen[index]] = true end
+				end
 			end
 		end
 		rider.world, rider.ground, rider.floor, rider.north, rider.west, rider.since, rider.choices = world, ground, first, north, west, now, choices
-		return
+		rider.how, rider.by, rider.doubt = how, nil, 0
+		return data
 	end
-	if (north - rider.north) ^ 2 + (west - rider.west) ^ 2 <= Ridden.STILL * Ridden.STILL then return end
+	if (north - rider.north) ^ 2 + (west - rider.west) ^ 2 <= Ridden.STILL * Ridden.STILL then return data end
 	-- The floor they are on now: one a few steps walked lead to from the one they stood on, the fewest (of a
 	-- ramp's turns over each other, the one they walk up, not the turn under it a step off its edge falls to),
 	-- of any floor of the cell they are in (someone on a bridge a yard off its edge's quarter-cells is on the
@@ -5070,15 +5176,77 @@ function T.Saw(world, north, west, now, up)
 			and T.Rode(world, rider.north, rider.west, north, west, now - rider.since) then
 			onto = highest
 		else
-			onto = nearest or highest
+			-- Through a wall of the floor they were taken for: it's in doubt now. The game's word picks
+			-- among the floors here first (Tier.Heard), then the one nearest the height they were at.
+			local kept, heard = Tier.Heard(data, ground, seen, count)
+			near, nearest = nil, nil
+			for index = 1, kept do
+				local up = FloorHeight(data, ground, seen[index])
+				if up and low and (not near or math.abs(up - low) < near) then near, nearest = math.abs(up - low), seen[index] end
+			end
+			onto = nearest or (kept < count and seen[1]) or highest
+			rider.how, rider.by, rider.doubt = heard and "game" or "guess", nil, 0
 		end
 	end
 	rider.floor, rider.north, rider.west, rider.since = onto or seen[1], north, west, now
+	return data
 end
 
 function T.Up(world)
 	if rider.world ~= world or not rider.floor then return nil end
 	return FloorHeight(T.data.nodes[world], rider.ground, rider.floor)
+end
+
+-- Where floors stand over each other where you are: the level you're taken to be on (nil: not known yet),
+-- how sure that is (rider.how, or "yours" while you picked it), what said so (a creature's name, for "seen"),
+-- then true for each level there is (ground, under, above). Nothing where there is one level.
+function T.Floor()
+	if not rider.many or not rider.ground then return nil end
+	local look = rider.floor and Tier.LookOf(rider.ground, rider.floor)
+	return look, Tier.pick ~= nil and "yours" or rider.how or "guess", rider.by, rider.hasGround, rider.hasUnder, rider.hasAbove
+end
+
+-- The level of the floor you're on (T.GROUND, T.UNDER, T.ABOVE), wherever you are, and how sure that is
+-- (as T.Floor); nil while it isn't known. (Cheap: asked by the maps whenever they lay what they show.)
+function T.Level()
+	if not rider.floor or not rider.ground then return nil end
+	return Tier.LookOf(rider.ground, rider.floor), Tier.pick ~= nil and "yours" or rider.how or "guess"
+end
+
+-- True where you stand has floors on more than one level. (Cheap: asked on every creature you point at.)
+function T.Many()
+	return rider.many == true
+end
+
+-- You say which level you're on (T.GROUND, T.UNDER, T.ABOVE), kept while floors stand over each other where
+-- you walk; nil: let it be worked out again. Looked at at once.
+function T.Pick(look)
+	if Tier.pick == look then return end
+	Tier.pick = look
+	-- (Let go: picked again as on a first look, not from where your last way began, which was your pick.)
+	if look == nil then
+		rider.floor = nil
+		if rider.ground then stood[rider.ground] = nil end
+	end
+	Tier.Again()
+	Tier.News("floor")
+end
+
+-- A creature you pointed at or picked stands on that level (and that high, where known), here. A word the
+-- same as the last one near the same place changes nothing.
+function T.Sighted(world, north, west, look, up, name)
+	local sight = Tier.sight
+	if sight.used ~= nil and sight.world == world and sight.look == look and rider.how == "seen"
+		and (sight.north - north) ^ 2 + (sight.west - west) ^ 2 <= Tier.SIGHT_NEAR * Tier.SIGHT_NEAR then
+		return
+	end
+	sight.world, sight.north, sight.west, sight.look, sight.up, sight.name, sight.used = world, north, west, look, up, name, false
+	Tier.Again()
+end
+
+-- Looked at again where you were last seen (a second ago at the most): what you said, or a creature, shows at once.
+function Tier.Again()
+	if rider.world and rider.north then T.Saw(rider.world, rider.north, rider.west, GetTime()) end
 end
 
 -- Each world's ground ------------------------------------------------------------------------------

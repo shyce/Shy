@@ -313,19 +313,64 @@ end
 --   across a zone's border the straight line crosses whatever divides the two (Valley of Trials is
 --   1,600 yards from the Crossroads, and a mountain range away).
 --   (A walk reckoned by its yards is as the character goes it, as R.Travel's are: Shy.Way.Paced.)
-local function Reach(map, x, y, yards)
-	local Paced = Shy.Way.Paced
-	if map == W.map then return Paced(yards / WALK) end
-	local town = Town(map)
+-- A trainer off this map is a journey to work out, and a class has dozens of trainers. So each one's
+-- seconds are kept until you move MOVED yards, change maps, learn a flight or ride at another pace. A fight
+-- and its loot build the route again where you stand, and that asks no journey. Only a settled answer is kept.
+local MOVED = 150            -- yards you move before a trainer's journey is worked out again
+local reached, reachedCount = {}, 0   -- "map:x:y" -> { stamp, north, west, seconds (false: none) }
+
+-- What the kept journeys hold for: the map you're on, the flights you know, your pace.
+local function Stamp()
+	local count = 0
+	for _ in pairs(Shy.Way.Flights()) do count = count + 1 end
+	return ("%s:%d:%s"):format(tostring(W.map), count, tostring((Shy.Way.Pace())))
+end
+
+-- The journey's seconds, or nil where the straight line says nothing; and whether asking again gives the same.
+local function Journey(map, x, y, town)
 	local _, north, west = W.ToWorld(map, x, y)
 	if not town or not town.city then
-		local _, known = W.Walked(W.continent, W.north, W.west, north, west)
-		return known and R.Travel(W.continent, W.north, W.west, north, west) or nil
+		local _, known, sure = W.Walked(W.continent, W.north, W.west, north, west)
+		if not known then return nil, sure end
+		local seconds, _, settled = R.Travel(W.continent, W.north, W.west, north, west)
+		return seconds, settled
 	end
-	if yards <= AT_GATES then return Paced(yards / WALK) end
 	local point = town.point
-	if not point then return R.Travel(W.continent, W.north, W.west, north, west) end
-	return R.Travel(W.continent, W.north, W.west, point.north, point.west) + Paced(W.Between(point.north, point.west, north, west) / WALK)
+	if not point then
+		local seconds, _, settled = R.Travel(W.continent, W.north, W.west, north, west)
+		return seconds, settled
+	end
+	local seconds, _, settled = R.Travel(W.continent, W.north, W.west, point.north, point.west)
+	return seconds + Shy.Way.Paced(W.Between(point.north, point.west, north, west) / WALK), settled
+end
+
+local function Reach(map, x, y, yards, stamp)
+	if map == W.map then return Shy.Way.Paced(yards / WALK) end
+	local town = Town(map)
+	if town and town.city and yards <= AT_GATES then return Shy.Way.Paced(yards / WALK) end
+	local key = ("%s:%s:%s"):format(map, x, y)
+	local kept = reached[key]
+	if kept and kept.stamp == stamp and W.Between(kept.north, kept.west, W.north, W.west) <= MOVED then
+		return kept.seconds or nil
+	end
+	local seconds, settled = Journey(map, x, y, town)
+	if settled then
+		if not kept then
+			if reachedCount >= 500 then
+				wipe(reached)
+				reachedCount = 0
+			end
+			reachedCount = reachedCount + 1
+		end
+		reached[key] = { stamp = stamp, north = W.north, west = W.west, seconds = seconds or false }
+	end
+	return seconds
+end
+if Shy.Memory then
+	Shy.Memory.Cache("Quest trainers: the way to each", function()
+		wipe(reached)
+		reachedCount = 0
+	end, function() return reachedCount end)
 end
 
 -- The trainer of the player's class soonest reached (Reach): { npc, map, x, y, yards, seconds, spells }. Where
@@ -337,6 +382,7 @@ end
 function Train.Nearest(title, ids, due)
 	title = title or Title()
 	local best, nearest = {}, {}     -- by whether it teaches every spell due
+	local stamp = Stamp()
 	for _, id in ipairs(ids or (title and D.Town(nil, title)) or {}) do
 		local npc = D.Npc(id)
 		local spells = due and {}
@@ -349,7 +395,7 @@ function Train.Nearest(title, ids, due)
 			if map and yards and not dungeon then
 				local at = { npc = npc, map = map, x = x, y = y, yards = yards, spells = spells }
 				if not nearest[all] or yards < nearest[all].yards then nearest[all] = at end
-				local seconds = Reach(map, x, y, yards)
+				local seconds = Reach(map, x, y, yards, stamp)
 				if seconds and (not best[all] or seconds < best[all].seconds) then
 					best[all] = { npc = npc, map = map, x = x, y = y, yards = yards, seconds = seconds, spells = spells }
 				end
@@ -378,9 +424,8 @@ local function Find(lead)
 		due.names[i] = (spell.rank and spell.rank ~= "") and ("%s (%s)"):format(spell.name, spell.rank) or spell.name
 		if due.cost then due.cost = spell.cost and due.cost + spell.cost or nil end
 	end
-	-- (The gold the row waits on: only crossing it brings the row or takes it away.)
+	-- (The gold the row waits on: short of it, the row is grey and says so, Route.lua.)
 	if due.cost and due.cost > 0 then weighs[1] = due.cost end
-	if due.cost and Shy.Money() < due.cost then return nil end
 	local busy = InCombatLockdown() or UnitOnTaxi("player") or UnitIsDeadOrGhost("player")
 	local passing = not busy and R.Passing("train", at.map, at.x, at.y, lead, nil, WORTH, true)
 	if not passing and at.yards > LISTED then return nil end
@@ -393,6 +438,7 @@ local function Find(lead)
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "train",
 		first = passing or nil,
+		cost = due.cost,
 		-- Hover content (CardHover.lua): each spell with icon and price, then the total.
 		hover = function()
 			local rows = {}

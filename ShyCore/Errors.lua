@@ -413,7 +413,8 @@ local function Told(lines, entry, number)
 	if entry.where then head = head .. ", " .. entry.where end
 	lines[#lines + 1] = number and (number .. ". " .. head) or head
 	lines[#lines + 1] = entry.message
-	if entry.stack and entry.stack ~= "" and entry.kind == "error" then
+	-- (A blocked call's stack is the path that made it. One with none is only the addon's name again.)
+	if entry.stack and entry.stack ~= "" and entry.kind ~= "warning" and entry.stack ~= "[" .. tostring(entry.addon) .. "]" then
 		lines[#lines + 1] = "Stack:"
 		lines[#lines + 1] = entry.stack
 	end

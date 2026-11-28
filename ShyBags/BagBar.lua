@@ -3,9 +3,9 @@
 -- changed by dragging one on or off its slot, and a click with something carried puts it in. Ordinary bags
 -- stand first; bags for one kind of thing (quiver, ammo pouch, soul, herb and enchanting bags) and the key
 -- ring stand past a steel rule, framed in their kind's color. The reagent slot stands there too, empty or not,
--- and lights while a reagent bag waits in your bags. A bag dropped on a worn one swaps in, even from inside
--- it. The default bag bar stands down (SetRolesets, as the unit frames do) while the setting says so, or is
--- restyled to match, or left alone.
+-- and lights while a reagent bag waits in your bags. A bag dropped on a worn one swaps in, even from inside the
+-- bag it replaces. The default bag bar stands down
+-- (SetRolesets, as the unit frames do) while the setting says so, or is restyled to match, or left alone.
 --   BagBar.Apply()      after a setting changes
 --   BagBar.Each(fn)     fn(entry) per slot: { button, kind = "bag" | "keys", inv, bag, filled, lit,
 --                       special (past the rule), color (its kind's) }
@@ -34,7 +34,6 @@ BagBar.SIZE, BagBar.GAP = SIZE, GAP
 local SEAM = 13                        -- across the rule, between the ordinary bags and the rest
 local CROP = 0.08                      -- trims an icon's dark rim, as on action buttons
 local KEYS_ICON = "Interface\\Icons\\INV_Misc_Key_05"
-local swap                 -- a bag swap halfway: { inv, bag, slot, id, at }
 
 -- A bag's family (the bitfield the game answers with its free slots) and the color of its kind: meaning
 -- colors, not the accent. Leather for arrows and shot, shadow for souls, green for herbs, arcane for
@@ -62,10 +61,12 @@ local KEYS_COLOR = { 0.84, 0.70, 0.40 }  -- brass
 -- stand in for them, so its tip would stay up. The column teaches it instead.
 local REAGENT_LESSON = "TutorialReagentBag"
 local CARRIED = { first = Enum.BagIndex.Backpack, last = Enum.BagIndex.Bag_4 }   -- the bags that hold items
+local swap                 -- a bag swap halfway: { inv, bag, slot, id, at }
 local SWAP_WAIT = 5        -- seconds a bag swap waits for its first move to land
 local SWAP_SAY = {
 	hover = "Drop to swap. What's in this bag moves into the new one.",
 	room = "make room outside the bag you're swapping out, then drop the new one again.",
+	fight = "that bag is inside the one you're swapping out. Drop it there again after the fight.",
 }
 
 local band, rule
@@ -241,7 +242,16 @@ local function CarriesReagentBag()
 	return false
 end
 
--- An empty slot an ordinary bag other than `skip` holds: bag, slot.
+-- The bag a bag you carry lies in (and what it is), or nil: the game can't put it in that one's place from inside it.
+local function Inside()
+	local loc = CursorHasItem() and C_Cursor.GetCursorItem()
+	if not (loc and loc:IsBagAndSlot()) then return nil end
+	local from, at = loc:GetBagAndSlot()
+	local id = C_Container.GetContainerItemID(from, at)
+	if BagItem(id) then return from, id end
+end
+
+-- The first free slot of a bag that holds anything, other than `skip`.
 local function FreeOutside(skip)
 	for bag = CARRIED.first, CARRIED.last do
 		local free, family = C_Container.GetContainerNumFreeSlots(bag)
@@ -253,15 +263,13 @@ local function FreeOutside(skip)
 	end
 end
 
--- A bag dropped on a worn one swaps them, and the game moves what the old one holds into the new. It can't
--- while the new bag sits in the old one, so that one is first set down in another bag (Settle takes it on).
-local function Drop(e)
-	local loc = CursorHasItem() and C_Cursor.GetCursorItem()
-	local from, at
-	if loc and loc:IsBagAndSlot() then from, at = loc:GetBagAndSlot() end
-	local id = from and C_Container.GetContainerItemID(from, at)
-	if not (e.filled and from == e.bag and BagItem(id)) then
-		PutItemInBag(e.inv)
+-- A bag dropped on the worn one it lies in. The game can't swap them from there, and no button of its own does it
+-- in two moves, so both are ours, out of a fight: the new bag is set down in another bag, and once it has landed
+-- there it is put on (Settle).
+local function Swap(e)
+	local _, id = Inside()
+	if InCombatLockdown() then
+		T:Print(SWAP_SAY.fight)
 		return
 	end
 	local bag, slot = FreeOutside(e.bag)
@@ -276,7 +284,7 @@ end
 -- Once the new bag has landed outside the old one, it is put on.
 local function Settle()
 	if not swap then return end
-	if GetTime() - swap.at > SWAP_WAIT or CursorHasItem() then
+	if GetTime() - swap.at > SWAP_WAIT or CursorHasItem() or InCombatLockdown() then
 		swap = nil
 		return
 	end
@@ -286,6 +294,27 @@ local function Settle()
 	swap = nil
 	C_Container.PickupContainerItem(s.bag, s.slot)
 	PutItemInBag(s.inv)
+end
+
+-- But for that swap, no code here picks a thing up or puts it down: the game tells its action bars inside such a
+-- call, and they keep the mark of ours (UI.SecureOver).
+--   * A bag is dragged off its slot by a secure button under the mouse (carry).
+--   * While you hold something, the game's own bag buttons stand on ours (Shy.Shop.Theirs): a click or a drop
+--     there is the game's own, to put the thing in that bag or swap the bag in. Only while the default bar is
+--     off the screen, where those buttons are free. Not on the bag the one you hold lies in: that slot is Swap's.
+local carry
+local function Hold()
+	if not band then return end
+	local carrying = CursorHasItem() == true and down == true and band:IsVisible()
+	local inside = carrying and Inside() or nil
+	for _, e in ipairs(entries) do
+		if carrying and e.button:IsShown() and e.bag ~= inside then
+			Shy.Shop.Theirs(e.button, e.source)
+		else
+			Shy.Shop.Ours(e.button)
+		end
+	end
+	if carrying then carry:Clear() end
 end
 
 local function KeysUp()
@@ -391,15 +420,14 @@ local function Enter(e)
 		GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
 		GameTooltip:SetInventoryItem("player", e.inv)
 		-- Carrying a bag over a worn one: what a drop does.
-		local loc = CursorHasItem() and C_Cursor.GetCursorItem()
-		local from, at
-		if loc and loc:IsBagAndSlot() then from, at = loc:GetBagAndSlot() end
-		if from and BagItem(C_Container.GetContainerItemID(from, at)) then
+		local from = Inside()
+		if from == e.bag or (from and down) then
 			GameTooltip:AddLine(SWAP_SAY.hover, C.alert[1], C.alert[2], C.alert[3], true)
 		end
 		GameTooltip:Show()
 		-- Its slots in the grid, empty ones too, stand out in its kind's color, or the accent's light.
 		ns.Window.Focus(e.bag, e.color or C.hot)
+		carry:Under(button)   -- (dragged off its slot by the game's own code)
 	elseif e.bag == REAGENTS then
 		UI.Tip(button, "Reagent bag slot", e.waiting and "Drag your reagent bag here." or "Only a reagent bag fits here.",
 			{ side = "RIGHT" })
@@ -428,11 +456,12 @@ local function ToggleKeys()
 	end
 end
 
+-- (With something held the game's own button takes the click where it stands on ours: Hold. Here it doesn't.)
 local function Click(e)
-	if e.kind == "keys" then
-		if CursorHasItem() then PutKeyInKeyRing() else ToggleKeys() end
-	elseif CursorHasItem() then
-		Drop(e)
+	if not CursorHasItem() then
+		if e.kind == "keys" then ToggleKeys() end
+	elseif e.kind == "bag" and e.filled and Inside() == e.bag then
+		Swap(e)
 	end
 end
 
@@ -473,17 +502,9 @@ local function Make(source)
 	button:SetScript("OnEnter", function() Enter(e) end)
 	button:SetScript("OnLeave", function() Leave(e) end)
 	button:SetScript("OnClick", function() Click(e) end)
-	if e.kind == "bag" then
-		button:RegisterForDrag("LeftButton")
-		button:SetScript("OnDragStart", function()
-			if e.filled then PickupBagFromSlot(e.inv) end
-		end)
-		button:SetScript("OnReceiveDrag", function() Drop(e) end)
-	else
-		button:SetScript("OnReceiveDrag", function()
-			if CursorHasItem() then PutKeyInKeyRing() end
-		end)
-	end
+	button:SetScript("OnReceiveDrag", function() Click(e) end)
+	button.entry = e
+	if e.kind == "bag" then e.carry = { pick = "bag", pick1 = e.inv } end
 	return e
 end
 
@@ -543,6 +564,15 @@ local function Build()
 		band.fade:Play()
 	end
 	band.OnRefresh = Relight
+	band:HookScript("OnShow", Hold)
+	band:HookScript("OnHide", Hold)
+	carry = UI.SecureOver("ShyBagsCarry", {
+		hover = function(button)
+			local e = button.entry
+			return e.filled and not CursorHasItem() and e.carry or nil
+		end,
+		click = function(button) Click(button.entry) end,
+	})
 	MakeRule()
 	for _, source in MainMenuBarBagManager:EnumerateBagButtons() do
 		if not (type(source.IsBackpack) == "function" and source:IsBackpack()) then entries[#entries + 1] = Make(source) end
@@ -572,6 +602,7 @@ function BagBar.Apply()
 		Repaint()
 		ns.Window.Refresh()
 	end
+	Hold()
 end
 
 -- Where the bag buttons are, as one choice: "window" is the column beside the items with the default bar
@@ -632,7 +663,7 @@ function BagBar.Init()
 	end)
 
 	local events = CreateFrame("Frame")
-	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "CVAR_UPDATE", "PLAYER_REGEN_ENABLED" }) do
+	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "CVAR_UPDATE", "PLAYER_REGEN_ENABLED", "CURSOR_CHANGED" }) do
 		events:RegisterEvent(event)
 	end
 	events:SetScript("OnEvent", function(_, event, arg)
@@ -641,8 +672,11 @@ function BagBar.Init()
 			local work = later
 			later = {}
 			for _, fn in pairs(work) do fn() end
+			Hold()   -- (the default bar may have stood down just now)
 		elseif event == "CVAR_UPDATE" then
 			if arg == "showKeyring" then Repaint() end
+		elseif event == "CURSOR_CHANGED" then
+			Hold()
 		else
 			Settle()
 			Repaint()

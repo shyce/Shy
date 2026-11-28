@@ -59,6 +59,7 @@ local SHAPE = {
 	-- found by its exact places
 }
 SHAPE.level = 1 - 1 / SHAPE.reach  -- its value one radius from the nearest spawn: where the outline runs
+SHAPE.lows = {}                    -- (Gather's: which of a list's spawns stand under the ground)
 -- How grounds, pointers and dots are drawn on the world map and the minimap.
 local DRAW = {
 	miniMost = 70,  -- pointers on the minimap
@@ -89,6 +90,12 @@ local DRAW = {
 	fillRow = 3,
 	miniFillRow = 6,  -- (the minimap's rows: a third fewer to lay than at 4, and as smooth at its size)
 	fillMost = 600,  -- rows at most down one ground, however far the map is zoomed in
+	-- Ground under the ground (a camp in a cave): seen through the hill, its edge dashed (screen pixels on and
+	-- off; the minimap's in its own units), its fill and glow this much of the ground's on top.
+	dash = 7, dashGap = 5, miniDash = 5, miniDashGap = 4,
+	dashMost = 240,  -- dashes round one outline at most: a longer one has longer dashes, never more of them
+	underFill = 0.5, underGlow = 0.4,
+	underGrey = { 0.6, 0.61, 0.64 },  -- what's under the ground wears this while you aren't down there (Ink)
 	breath = 2.4,
 	breathLow = 0.78,  -- the glow's slow pulse: seconds, lowest alpha
 	gleamLength = 90,
@@ -135,6 +142,7 @@ local ORDER = { "kill", "loot", "gather", "talk", "buy", "go", "escort", "farm",
 -- How a place serves a quest (Route.lua's GoalPlaces, and "start", "go", "find" here) to its kind,
 -- and the word for it where the kind's own doesn't say it.
 local HOW = ns.HOW
+local UNDER = 1        -- the level under the ground (Shy.Way.UNDER), as Data/Levels.lua writes it
 local WORD = { use = "Use", sells = "Buy", start = "Quest" }
 local FOUND = { how = "find" }
 -- What is done to an object (a pine cone, a chest, a totem): it stands where it is, so it is found at
@@ -750,13 +758,19 @@ local function Gather(set, lists, whats, map, room, away)
 					-- objective found only at such (what.pinned: Route.lua). A rare among a camp is its ground, as
 					-- the camp is: the stop's one mark says where to go.
 					local point = Still(what) or not ENEMY[what.how] or spread
+					-- (Which of them stand under the ground, looked up once for the pointers, the dots and the ground.)
+					local lows = SHAPE.lows
+					for i = 1, mine.n do
+						lows[i] = frame ~= nil and mine.north[i] ~= nil and W.SpawnLevel(frame.continent, mine.north[i], mine.west[i]) == UNDER
+						if lows[i] then set.anyUnder = true end
+					end
 					if point then
 						-- (Each pointer knows its row: what it says under the mouse.)
 						for i = 1, mine.n do
 							local n = spots.n + 1
 							spots.n = n
 							spots.x[n], spots.y[n], spots.kind[n], spots.north[n], spots.west[n] = mine.x[i], mine.y[i], kind, mine.north[i], mine.west[i]
-							spots.row[n], spots.what[n] = row, what
+							spots.row[n], spots.what[n], spots.under[n] = row, what, lows[i]
 						end
 					else
 						-- A camp's or a crowd's spawns, each a dot while the player stands on its ground (PlaceMini).
@@ -767,10 +781,13 @@ local function Gather(set, lists, whats, map, room, away)
 								dots.n = n
 								dots.north[n], dots.west[n], dots.kind[n] = mine.north[i], mine.west[i], kind
 								dots.x[n], dots.y[n], dots.shade[n], dots.what[n] = mine.x[i], mine.y[i], row.shade or false, what
+								dots.under[n] = lows[i]
 							end
 						end
 					end
 					-- Its spawns join their kind's ground. Not what has pointers: that is its pointers alone.
+					-- What stands under the ground (a camp in a cave) is a ground of its own, group.under: it's drawn
+					-- dashed and faint, seen through the hill over it.
 					if not point then
 						local group = groups[kind]
 						if not group then
@@ -778,8 +795,13 @@ local function Gather(set, lists, whats, map, room, away)
 							groups[kind] = group
 						end
 						for i = 1, mine.n do
-							group.n = group.n + 1
-							group.x[group.n], group.y[group.n] = mine.x[i], mine.y[i]
+							local into = group
+							if lows[i] then
+								into = group.under or { n = 0, x = {}, y = {} }
+								group.under = into
+							end
+							into.n = into.n + 1
+							into.x[into.n], into.y[into.n] = mine.x[i], mine.y[i]
 						end
 					end
 					if what.name and what.name ~= "" and not row.names[what.name] then
@@ -1152,8 +1174,8 @@ end
 
 function made.Make(stop, live, map, own, lists, names, whats, states)
 	local set = { own = 0, hidden = 0, names = {}, groups = {}, areas = {}, rows = {}, rowsBy = {}, blobs = {},
-		spots = { n = 0, x = {}, y = {}, kind = {}, north = {}, west = {}, row = {}, what = {} },
-		dots = { n = 0, x = {}, y = {}, north = {}, west = {}, kind = {}, shade = {}, what = {} } }
+		spots = { n = 0, x = {}, y = {}, kind = {}, north = {}, west = {}, row = {}, what = {}, under = {} },
+		dots = { n = 0, x = {}, y = {}, north = {}, west = {}, kind = {}, shade = {}, what = {}, under = {} } }
 	if stop then
 		set.names = names
 		-- Spawns kept on other maps are carried onto this one (a zone seen on its continent), on the world map
@@ -1199,6 +1221,7 @@ function made.Make(stop, live, map, own, lists, names, whats, states)
 				local shadow = { groups = {}, spots = set.spots, dots = set.dots, rows = set.rows, rowsBy = set.rowsBy }
 				local before = set.spots.n
 				local took = Gather(shadow, { places }, { what }, map, SHAPE.most, away)
+				set.anyUnder = set.anyUnder or shadow.anyUnder
 				set.own = set.own + took
 				set.hidden = set.hidden + took - (set.spots.n - before)
 			else
@@ -1218,6 +1241,13 @@ function made.Make(stop, live, map, own, lists, names, whats, states)
 				-- Each group's own, too: its outline is kept by it (Traced).
 				group.sig = ("%s%s%d:%.5f:%.5f"):format(which == 2 and "area " or "", kind, group.n, sx, sy)
 				sig[#sig + 1] = group.sig
+				local under = group.under
+				if under then
+					sx, sy = 0, 0
+					for i = 1, under.n do sx, sy = sx + under.x[i], sy + under.y[i] end
+					under.sig = ("under %s%d:%.5f:%.5f"):format(kind, under.n, sx, sy)
+					sig[#sig + 1] = under.sig
+				end
 			end
 		end
 	end
@@ -1265,10 +1295,14 @@ local function Shapes(set, width, height, radius, wait)
 		made = { fills = {} }
 		local whole = true
 		local xs, ys = {}, {}
-		local function Add(kind, loops)
+		local function Add(kind, loops, under)
 			if not loops then
 				whole = false
 				return
+			end
+			if under then
+				loops.under = true
+				for _, loop in ipairs(loops) do loop.under = true end
 			end
 			local into = made[kind] or {}
 			for _, loop in ipairs(loops) do into[#into + 1] = loop end
@@ -1277,9 +1311,13 @@ local function Shapes(set, width, height, radius, wait)
 			fills[#fills + 1] = loops
 			made.fills[kind] = fills
 		end
-		for kind, group in pairs(set.groups) do
-			for i = 1, group.n do xs[i], ys[i] = group.x[i] * width, group.y[i] * height end
-			Add(kind, Traced(("%s|%s|%s|%s"):format(group.sig or kind, width, height, radius), xs, ys, group.n, radius, wait))
+		for kind, top in pairs(set.groups) do
+			for _, group in ipairs({ top, top.under or false }) do
+				if group and group.n > 0 then
+					for i = 1, group.n do xs[i], ys[i] = group.x[i] * width, group.y[i] * height end
+					Add(kind, Traced(("%s|%s|%s|%s"):format(group.sig or kind, width, height, radius), xs, ys, group.n, radius, wait), group ~= top)
+				end
+			end
 		end
 		for kind, area in pairs(set.areas) do
 			for i = 1, area.n do xs[i], ys[i] = area.x[i] * width, area.y[i] * height end
@@ -1631,17 +1669,84 @@ local function Finish(...)
 	end
 end
 
+-- A dashed piece of outline, a to b: `on` long dashes `off` apart, `phase` along the pattern at a (so the
+-- dashes run on round the corners). Returns the phase at b. The dashes are counted before any is laid: dash k
+-- begins at k periods from the pattern's start, so no rounding can hold the walk in place.
+local function Dashes(pool, anchor, point, down, ax, ay, bx, by, thick, color, on, off, phase)
+	local length = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+	local period = on + off
+	if not (length > 0 and on > 0 and period > 0) then return phase end
+	local dx, dy = (bx - ax) / length, (by - ay) / length
+	local start = -(phase % period)
+	for k = 0, math.ceil((length - start) / period) do
+		local a = start + k * period
+		local b = math.min(a + on, length)
+		if a < 0 then a = 0 end
+		if b > a then Stroke(pool, anchor, point, down, ax + dx * a, ay + dy * a, ax + dx * b, ay + dy * b, thick, color, 1) end
+	end
+	return (phase + length) % period
+end
+Ground.Dashes = Dashes
+
+-- Whether you're down on the level under the ground, and sure of it (Shy.Way.Level): what is down there wears
+-- its colors then, and grey otherwise.
+local function Below()
+	local look, how = Shy.Way.Level()
+	return look == UNDER and how ~= "guess"
+end
+Ground.Below = Below
+
+-- While you're down there, a ground that has a part under the ground shows that part alone: what's on the surface
+-- over you is somewhere else. bury: whether that's so now (below, and the set has ground down there).
+local function Buried(under, bury)
+	return bury and not under
+end
+
+-- The color a ground, a pointer or a dot of `kind` is drawn in: grey for what's under the ground while you
+-- aren't down there (below: Below()'s); else shade (an objective's own), else its kind's.
+local function Ink(kind, under, shade, below)
+	if under and not below then return DRAW.underGrey end
+	return shade or KIND[kind].color
+end
+
+-- How much longer an outline's dashes and gaps are drawn so it has DRAW.dashMost dashes at the most: 1 for most.
+-- xs, ys: its points (n of them), each times `by`.
+local function DashStretch(xs, ys, n, by, period)
+	local around = 0
+	for i = 1, n do
+		local k = i % n + 1
+		around = around + math.sqrt((xs[k] - xs[i]) ^ 2 + (ys[k] - ys[i]) ^ 2)
+	end
+	return math.max(1, around * by / (period * DRAW.dashMost))
+end
+
 -- A region's outline from the sheet's pools: the glow (its strip empty outward) and the edge, both
 -- centred on each piece, and the gleam's lines when `gleam`.
 local WHITE = { 1, 1, 1 }
 local function Region(sheet, anchor, point, down, loop, color, edge, glow, unit, gleam)
 	local n = loop.n
-	local run = 0
+	local run, phase = 0, 0
+	local under = loop.under
+	local on, off
+	if under then
+		local stretch = 1
+		local around = 0
+		for i = 1, n do
+			local k = i % n + 1
+			around = around + math.sqrt((loop[k * 2 - 1] - loop[i * 2 - 1]) ^ 2 + (loop[k * 2] - loop[i * 2]) ^ 2)
+		end
+		stretch = math.max(1, around / ((DRAW.dash + DRAW.dashGap) * unit * DRAW.dashMost))
+		on, off = DRAW.dash * unit * stretch, DRAW.dashGap * unit * stretch
+	end
 	for i = 1, n do
 		local k = i % n + 1
 		local ax, ay, bx, by = loop[i * 2 - 1], loop[i * 2], loop[k * 2 - 1], loop[k * 2]
-		Stroke(sheet.glow, anchor, point, down, ax, ay, bx, by, glow * unit, color, 1)
-		Stroke(sheet.edge, anchor, point, down, ax, ay, bx, by, edge * unit, color, 1)
+		Stroke(sheet.glow, anchor, point, down, ax, ay, bx, by, glow * unit, color, under and DRAW.underGlow or 1)
+		if under then
+			phase = Dashes(sheet.edge, anchor, point, down, ax, ay, bx, by, edge * unit, color, on, off, phase)
+		else
+			Stroke(sheet.edge, anchor, point, down, ax, ay, bx, by, edge * unit, color, 1)
+		end
 		if gleam then
 			local line = Stroke(sheet.gleam, anchor, point, down, ax, ay, bx, by, DRAW.gleamWide * unit, WHITE, 0)
 			line:SetAlpha(0)   -- dark until the gleam reaches it (Gleam)
@@ -1664,7 +1769,7 @@ local function Fill(sheet, anchor, point, down, loops, color, pitch)
 		local y = (row + 0.5) * pitch
 		local n = Cross(loops, y, cuts)
 		for i = 1, n - 1, 2 do
-			Stroke(sheet.fill, anchor, point, down, cuts[i], y, cuts[i + 1], y, pitch, color, 1)
+			Stroke(sheet.fill, anchor, point, down, cuts[i], y, cuts[i + 1], y, pitch, color, loops.under and DRAW.underFill or 1)
 		end
 	end
 end
@@ -1710,14 +1815,18 @@ end
 
 -- Draw the regions. unit: one screen pixel, in the layer's units. grain: Grain's for the zoom.
 -- shade: one objective's ground of a quest of several, pointed at: drawn in its shade (Marks.lua).
-local function Regions(made, unit, kept, grain, shade)
+local function Regions(made, unit, kept, grain, shade, below, bury)
 	Begin(mapSheet.fill, mapSheet.edge, mapSheet.glow, mapSheet.gleam)
 	for _, kind in ipairs(ORDER) do
 		for _, loops in ipairs(made.fills[kind] or {}) do
-			Fill(mapSheet, mapLayer, "TOPLEFT", true, loops, shade or KIND[kind].color, grain)
+			if not Buried(loops.under, bury) then
+				Fill(mapSheet, mapLayer, "TOPLEFT", true, loops, Ink(kind, loops.under, shade, below), grain)
+			end
 		end
 		for _, loop in ipairs(made[kind] or {}) do
-			Region(mapSheet, mapLayer, "TOPLEFT", true, loop, shade or KIND[kind].color, DRAW.edge, DRAW.glow, unit, kept)
+			if not Buried(loop.under, bury) then
+				Region(mapSheet, mapLayer, "TOPLEFT", true, loop, Ink(kind, loop.under, shade, below), DRAW.edge, DRAW.glow, unit, kept)
+			end
 		end
 	end
 	Finish(mapSheet.fill, mapSheet.edge, mapSheet.glow, mapSheet.gleam)
@@ -1802,9 +1911,12 @@ function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
 	local grain = Grain(canvas)
 	kept = kept and true or false
 	shade = shade or false
-	if drawn.shapes ~= made or drawn.kept ~= kept or drawn.grain ~= grain or drawn.shade ~= shade then
-		drawn.shade = shade
-		Regions(made, unit, kept, grain, shade or nil)
+	local below = Below()
+	local bury = below and set.anyUnder == true
+	drawn.bury = bury
+	if drawn.shapes ~= made or drawn.kept ~= kept or drawn.grain ~= grain or drawn.shade ~= shade or drawn.below ~= below then
+		drawn.shade, drawn.below = shade, below
+		Regions(made, unit, kept, grain, shade or nil, below, bury)
 		drawn.unit = unit
 	elseif drawn.canvas ~= canvas and math.abs(unit / drawn.unit - 1) > DRAW.widthSlack then
 		-- (A zoom moves every frame: the outlines are told their width again only once it is off by more
@@ -1814,21 +1926,25 @@ function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
 	end
 	-- (A zoom only sizes the pointers and dots, which stand where they stood on the canvas: they are laid
 	-- again only once their size on screen is off by more than a hair, as the outlines' widths are.)
-	if drawn.set ~= set or drawn.width ~= width or not drawn.dotUnit or math.abs(unit / drawn.dotUnit - 1) > DRAW.widthSlack then
-		drawn.dotUnit = unit
+	if drawn.set ~= set or drawn.width ~= width or not drawn.dotUnit or math.abs(unit / drawn.dotUnit - 1) > DRAW.widthSlack
+		or drawn.dotsBelow ~= below then
+		drawn.dotUnit, drawn.dotsBelow = unit, below
 		-- A pointer for each of a few far apart; the other spawns are lit as their ground, and counted.
 		local spots = set.spots
 		mapSheet.used = 0
 		mapShown.n, mapShown.size = 0, DRAW.spot * unit
 		for i = 1, spots.n do
-			local x, y = spots.x[i] * width, spots.y[i] * height
-			Spot(Light(mapSheet), mapLayer, "TOPLEFT", x, -y, spots.kind[i], DRAW.spot * unit, 1, spots.row[i] and spots.row[i].shade)
-			Put(mapShown, x, y, spots, i)
+			if not Buried(spots.under[i], bury) then
+				local x, y = spots.x[i] * width, spots.y[i] * height
+				Spot(Light(mapSheet), mapLayer, "TOPLEFT", x, -y, spots.kind[i], DRAW.spot * unit, 1,
+					Ink(spots.kind[i], spots.under[i], spots.row[i] and spots.row[i].shade, below))
+				Put(mapShown, x, y, spots, i)
+			end
 		end
 		local quiet = set.hidden
 		for _, kind in ipairs(ORDER) do
 			local group = set.groups[kind]
-			if group then quiet = quiet + group.n - group.pointed end
+			if group then quiet = quiet + group.n - group.pointed + (group.under and group.under.n or 0) end
 		end
 		mapSheet.quiet = quiet
 		Douse(mapSheet)
@@ -1839,9 +1955,9 @@ function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
 		mapDots.n, mapDots.size = 0, DRAW.mapDot * unit
 		local every = math.max(1, math.ceil(dots.n / DRAW.mapDots))
 		for i = 1, dots.n, every do
-			if dots.x[i] then
+			if dots.x[i] and not Buried(dots.under[i], bury) then
 				local x, y = dots.x[i] * width, dots.y[i] * height
-				Dot(sheet, x, -y, dots.kind[i], 1, mapLayer, "TOPLEFT", DRAW.mapDot * unit, dots.shade[i])
+				Dot(sheet, x, -y, dots.kind[i], 1, mapLayer, "TOPLEFT", DRAW.mapDot * unit, Ink(dots.kind[i], dots.under[i], dots.shade[i] or nil, below))
 				Put(mapDots, x, y, dots, i)
 			end
 		end
@@ -1896,12 +2012,21 @@ end
 function Ground.Under(x, y)
 	local made, set = drawn.shapes, drawn.set
 	if not (made and set) then return nil end
-	return Kinds(set.rows, function(kind)
+	local under, top = false, false
+	local hits = Kinds(set.rows, function(kind)
+		local on = false
 		for _, loops in ipairs(made.fills[kind] or {}) do
-			if Covers(loops, x, y) then return true end
+			if not Buried(loops.under, drawn.bury) and Covers(loops, x, y) then
+				on = true
+				if loops.under then under = true else top = true end
+			end
 		end
+		if on then return true end
 		return Pointed(mapShown, kind, x, y, -1)
 	end)
+	-- (Under the ground where all of the ground the point is on is: the hover says so.)
+	if hits then hits.under = under and not top end
+	return hits
 end
 
 -- The spawn under a point of the world map (SpawnIn), x, y as for Ground.Under.
@@ -1998,8 +2123,8 @@ end
 
 local miniSheet
 -- .fresh: chosen again since it was last placed (PlaceMini).
-local mini = { n = 0, north = {}, west = {}, kind = {}, row = {}, what = {}, loops = {}, fills = {}, fresh = true,
-	dots = { n = 0, north = {}, west = {}, kind = {}, shade = {}, what = {} } }
+local mini = { n = 0, north = {}, west = {}, kind = {}, row = {}, what = {}, under = {}, loops = {}, fills = {}, fresh = true,
+	dots = { n = 0, north = {}, west = {}, kind = {}, shade = {}, what = {}, under = {} } }
 local miniShown = Shown()    -- the pointers placed on it, from its middle as shares of its range, y up
 local miniDots = Shown()     -- and the dots
 local miniContinent
@@ -2015,10 +2140,30 @@ local miniKept = false
 -- over: both answers for where the player stood at the last pulse are kept while they stand there and the
 -- ground chosen is the same (mini.chosen), KEPT seconds at most (an outline still being traced comes in under it).
 mini.chosen, mini.stood = 0, { KEPT = 0.5, NEAR = 40 }
+-- The minimap's fills and loops as they show now: all of them, or while you're down there with ground of the set
+-- under the ground, only those (Buried). Kept for the choice and the state they were made for.
+mini.kept = { fills = {}, loops = {} }
+function mini.Shown()
+	local kept, bury = mini.kept, Below() and mini.anyUnder == true
+	if kept.chosen ~= mini.chosen or kept.bury ~= bury then
+		kept.chosen, kept.bury = mini.chosen, bury
+		wipe(kept.fills)
+		wipe(kept.loops)
+		for _, fill in ipairs(mini.fills) do
+			if not Buried(fill.under, bury) then kept.fills[#kept.fills + 1] = fill end
+		end
+		for _, loop in ipairs(mini.loops) do
+			if not Buried(loop.under, bury) then kept.loops[#kept.loops + 1] = loop end
+		end
+	end
+	return kept.fills, kept.loops, bury
+end
+
 -- Whether the player is on it, and whether on it or beside it.
 function mini.Stands()
 	local north, west, beside, near = W.north, W.west, false, mini.stood.NEAR
-	for _, fill in ipairs(mini.fills) do
+	local shown = mini.Shown()
+	for _, fill in ipairs(shown) do
 		local loops = fill.loops
 		if Covers(loops, north, west) then return true, true end
 		if loops.top and west >= loops.top - near and west <= loops.bottom + near then beside = true end
@@ -2028,7 +2173,7 @@ function mini.Stands()
 	for step = 0, 7 do
 		local turn = step * math.pi / 4
 		local n, w = north + math.cos(turn) * near, west + math.sin(turn) * near
-		for _, fill in ipairs(mini.fills) do
+		for _, fill in ipairs(shown) do
 			if Covers(fill.loops, n, w) then return false, true end
 		end
 	end
@@ -2107,13 +2252,17 @@ function Ground.ChooseMini(...)
 end
 
 -- A group's loops on the minimap, in yards, kept by what they are of (Traced); nil while being traced.
-function laid.Loops(map, frame, kind, group, radius)
+function laid.Loops(map, frame, kind, group, radius, under)
 	local name = ("%s|mini|%s"):format(group.sig or kind, map)
 	local loops = traced[name]
 	if loops == nil then
 		local xs, ys = {}, {}
 		for i = 1, group.n do xs[i], ys[i] = ToWorld(frame, group.x[i] * UNITS, group.y[i] * UNITS) end
 		loops = Traced(name, xs, ys, group.n, radius, true)
+	end
+	if loops and under and not loops.under then
+		loops.under = true
+		for _, loop in ipairs(loops) do loop.under = true end
 	end
 	return loops
 end
@@ -2126,7 +2275,9 @@ function Ground.Warm(stop)
 	if not (stop and miniSheet and frame and frame.continent == W.continent) then return end
 	local set = Prepare(stop, true, W.map, true)
 	for _, kind in ipairs(ORDER) do
-		if set.groups[kind] then laid.Loops(W.map, frame, kind, set.groups[kind], SHAPE.radius) end
+		local group = set.groups[kind]
+		if group and group.n > 0 then laid.Loops(W.map, frame, kind, group, SHAPE.radius) end
+		if group and group.under then laid.Loops(W.map, frame, kind, group.under, SHAPE.radius, true) end
 		if set.areas[kind] then laid.Loops(W.map, frame, kind, set.areas[kind], frame.yards / BLOB.sample * BLOB.reach) end
 	end
 end
@@ -2152,19 +2303,22 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 	local map = W.map
 	local set = Prepare(stop, not asked, map, true)
 	mini.rows = set.rows         -- what each kind of this ground is for (Ground.UnderMini)
+	mini.anyUnder = set.anyUnder
 	-- The regions, in yards: the loops of each kind's spawns at the yard radius, and of the game's
 	-- areas hugging their samples. One still being traced is left out until it is done.
-	local function Take(kind, group, radius)
-		local loops = laid.Loops(map, frame, kind, group, radius)
+	local function Take(kind, group, radius, under)
+		local loops = laid.Loops(map, frame, kind, group, radius, under)
 		if not loops then return end
 		for _, loop in ipairs(loops) do
 			loop.kind = kind
 			mini.loops[#mini.loops + 1] = loop
 		end
-		mini.fills[#mini.fills + 1] = { loops = loops, kind = kind }
+		mini.fills[#mini.fills + 1] = { loops = loops, kind = kind, under = under }
 	end
 	for _, kind in ipairs(ORDER) do
-		if set.groups[kind] then Take(kind, set.groups[kind], SHAPE.radius) end
+		local group = set.groups[kind]
+		if group and group.n > 0 then Take(kind, group, SHAPE.radius) end
+		if group and group.under then Take(kind, group.under, SHAPE.radius, true) end
 		if set.areas[kind] then Take(kind, set.areas[kind], frame.yards / BLOB.sample * BLOB.reach) end
 	end
 	-- The pointers: the nearest of a few.
@@ -2175,14 +2329,14 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 		local north, west = spots.north[i], spots.west[i]
 		if north then
 			local far = (north - W.north) ^ 2 + (west - W.west) ^ 2
-			if far < near then found[#found + 1] = { far, north, west, spots.kind[i], spots.row[i], spots.what[i] } end
+			if far < near then found[#found + 1] = { far, north, west, spots.kind[i], spots.row[i], spots.what[i], spots.under[i] } end
 		end
 	end
 	if #found > DRAW.miniMost then table.sort(found, function(a, b) return a[1] < b[1] end) end
 	local n = math.min(#found, DRAW.miniMost)
 	for i = 1, n do
 		mini.north[i], mini.west[i], mini.kind[i], mini.row[i] = found[i][2], found[i][3], found[i][4], found[i][5]
-		mini.what[i] = found[i][6]
+		mini.what[i], mini.under[i] = found[i][6], found[i][7]
 	end
 	mini.n = n
 	-- The dots: the nearest of every spawn on the ground stood on, the few that have pointers elsewhere
@@ -2193,7 +2347,7 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 		if Still(mini.what[i]) then
 			still = still + 1
 			mini.north[still], mini.west[still], mini.kind[still] = mini.north[i], mini.west[i], mini.kind[i]
-			mini.row[still], mini.what[still] = mini.row[i], mini.what[i]
+			mini.row[still], mini.what[still], mini.under[still] = mini.row[i], mini.what[i], mini.under[i]
 		end
 	end
 	mini.n = still
@@ -2205,7 +2359,7 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 				local far = (north - W.north) ^ 2 + (west - W.west) ^ 2
 				if far < near then
 					local shade = dots.shade and dots.shade[i] or (dots.row and dots.row[i] and dots.row[i].shade)
-					found[#found + 1] = { far, north, west, dots.kind[i], shade or false, dots.what[i] }
+					found[#found + 1] = { far, north, west, dots.kind[i], shade or false, dots.what[i], dots.under[i] }
 				end
 			end
 		end
@@ -2215,7 +2369,7 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 	into.n = math.min(#found, DRAW.miniDots)
 	for i = 1, into.n do
 		into.north[i], into.west[i], into.kind[i], into.shade[i] = found[i][2], found[i][3], found[i][4], found[i][5]
-		into.what[i] = found[i][6]
+		into.what[i], into.under[i] = found[i][6], found[i][7]
 	end
 end
 
@@ -2569,7 +2723,8 @@ function placed.Holed(loops)
 end
 -- One fill triangle (a, b, c) from the pool: a texture of the box round it, its corners moved onto the
 -- three points (the fourth onto the third). The pool's row cache is told it holds no row now.
-function placed.Tri(pool, anchor, ax, ay, bx, by, cx, cy, color)
+function placed.Tri(pool, anchor, ax, ay, bx, by, cx, cy, color, alpha)
+	alpha = alpha or 1
 	local used = pool.used + 1
 	pool.used = used
 	local t = pool[used]
@@ -2592,9 +2747,9 @@ function placed.Tri(pool, anchor, ax, ay, bx, by, cx, cy, color)
 	t:SetVertexOffset(UPPER_RIGHT_VERTEX, cx - right, cy - top)
 	t:SetVertexOffset(LOWER_RIGHT_VERTEX, cx - right, cy - bottom)
 	t.ax, t.square = nil, false
-	if t.tint ~= color or t.tintAlpha ~= 1 then
-		t.tint, t.tintAlpha = color, 1
-		t:SetVertexColor(color[1], color[2], color[3], 1)
+	if t.tint ~= color or t.tintAlpha ~= alpha then
+		t.tint, t.tintAlpha = color, alpha
+		t:SetVertexColor(color[1], color[2], color[3], alpha)
 	end
 	if used > pool.shown then
 		pool.shown = used
@@ -2714,7 +2869,8 @@ function placed.RunJob()
 	while j.fi <= #j.fills do
 		local fill = j.fills[j.fi]
 		local loops = fill.loops
-		local color = KIND[fill.kind].color
+		local color = Ink(fill.kind, fill.under, nil, j.below)
+		local alpha = fill.under and DRAW.underFill or 1
 		if not loops.bands then
 			j.fi = j.fi + 1
 		elseif not j.row then
@@ -2730,7 +2886,7 @@ function placed.RunJob()
 						local ax, ay = At(loop[a * 2 - 1], loop[a * 2])
 						local bx, by = At(loop[b * 2 - 1], loop[b * 2])
 						local cx, cy = At(loop[c * 2 - 1], loop[c * 2])
-						placed.Tri(pool, hold, ax * radius, ay * radius, bx * radius, by * radius, cx * radius, cy * radius, color)
+						placed.Tri(pool, hold, ax * radius, ay * radius, bx * radius, by * radius, cx * radius, cy * radius, color, alpha)
 						drawn = drawn + 1
 					end
 				end
@@ -2749,7 +2905,7 @@ function placed.RunJob()
 						if b > n1 then b = n1 end
 						local ax, ay = At(a, y)
 						local bx, by = At(b, y)
-						Stroke(pool, hold, "CENTER", false, ax * radius, ay * radius, bx * radius, by * radius, DRAW.miniFillRow, color, 1)
+						Stroke(pool, hold, "CENTER", false, ax * radius, ay * radius, bx * radius, by * radius, DRAW.miniFillRow, color, alpha)
 						drawn = drawn + 1
 					end
 				end
@@ -2769,7 +2925,8 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 	local on = continent == miniContinent and reach ~= nil and reach > 0 and (mini.n > 0 or mini.dots.n > 0 or #mini.loops > 0)
 	local rim = ns.T.db.minimapRim ~= false
 	local shot = placed.shot
-	local same = on and shot.ok and not mini.fresh and shot.reach == reach and shot.radius == radius
+	local below = Below()
+	local same = on and shot.ok and not mini.fresh and shot.reach == reach and shot.radius == radius and shot.below == below
 		and shot.square == square and shot.rim == rim and shot.continent == continent
 		and math.abs(shot.sin - sin) < 0.004 and math.abs(shot.cos - cos) < 0.004
 		and (north - shot.north) ^ 2 + (west - shot.west) ^ 2 < placed.cover ^ 2
@@ -2792,6 +2949,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 	shot.gen = (shot.gen or 0) + 1
 	shot.north, shot.west, shot.reach, shot.radius = north, west, reach, radius
 	shot.sin, shot.cos, shot.square, shot.rim, shot.continent = sin, cos, square, rim, continent
+	shot.below = below
 	if placed.plate then placed.plate:SetPoint("CENTER", placed.clip, "CENTER", 0, 0) end
 	wipe(rimLines)
 	miniSheet.used, miniSheet.dots.used = 0, 0
@@ -2819,17 +2977,19 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 		local n0, n1 = north - cover, north + cover
 		-- The fill is laid over the next frames, MINI_JOB pieces a frame (placed.RunJob): one frame
 		-- laying every row of a new area was the hitch as the lead changed. The outline is laid now.
+		local shownFills, shownLoops, bury = mini.Shown()
 		local fills = {}
-		for i, fill in ipairs(mini.fills) do fills[i] = fill end
+		for i, fill in ipairs(shownFills) do fills[i] = fill end
 		placed.job = { fills = fills, fi = 1, At = At, pitch = pitch, cover = cover, west = west, n0 = n0, n1 = n1,
-			radius = radius, hold = hold }
+			radius = radius, hold = hold, below = below }
 		placed.RunJob()
 		local reach2 = cover * cover
-		for _, loop in ipairs(mini.loops) do
+		for _, loop in ipairs(shownLoops) do
 			local n = loop.n
-			local color = KIND[loop.kind].color
+			local color = Ink(loop.kind, loop.under, nil, below)
 			for i = 1, n do mx[i], my[i] = At(loop[i * 2 - 1], loop[i * 2]) end
-			local run = 0
+			local run, phase = 0, 0
+			local stretch = loop.under and DashStretch(mx, my, n, radius, DRAW.miniDash + DRAW.miniDashGap) or 1
 			for i = 1, n do
 				local k = i % n + 1
 				local nA, wA, nB, wB = loop[i * 2 - 1], loop[i * 2], loop[k * 2 - 1], loop[k * 2]
@@ -2842,7 +3002,12 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 					local ax, ay, bx, by_ = mx[i], my[i], mx[k], my[k]
 					local length = math.sqrt((bx - ax) ^ 2 + (by_ - ay) ^ 2)
 					-- (No glow under the edge on the minimap: a stroke fewer for each piece of every outline.)
-					Stroke(miniSheet.edge, placed.plate, "CENTER", false, ax * radius, ay * radius, bx * radius, by_ * radius, DRAW.miniEdge, color, 1)
+					if loop.under then
+						phase = Dashes(miniSheet.edge, placed.plate, "CENTER", false, ax * radius, ay * radius, bx * radius, by_ * radius,
+							DRAW.miniEdge, color, DRAW.miniDash * stretch, DRAW.miniDashGap * stretch, phase)
+					else
+						Stroke(miniSheet.edge, placed.plate, "CENTER", false, ax * radius, ay * radius, bx * radius, by_ * radius, DRAW.miniEdge, color, 1)
+					end
 					if miniKept then
 						local line = Stroke(miniSheet.gleam, placed.plate, "CENTER", false, ax * radius, ay * radius, bx * radius, by_ * radius,
 							DRAW.gleamWide * 0.8, WHITE, 0)
@@ -2857,16 +3022,16 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 				end
 			end
 		end
-		if rim and #mini.fills > 0 and miniSheet.rimEdge then
+		if rim and #shownFills > 0 and miniSheet.rimEdge then
 			local started = debugprofilestop()
 			local qn = math.floor(north * 4 + 0.5)
 			local qw = math.floor(west * 4 + 0.5)
 			local qr = math.floor(reach * 2 + 0.5)
 			local qs = math.floor(sin * 200 + 0.5)
 			local qc = math.floor(cos * 200 + 0.5)
-			local rimKey = qn .. ":" .. qw .. ":" .. qr .. ":" .. qs .. ":" .. qc .. ":" .. (square and 1 or 0)
+			local rimKey = qn .. ":" .. qw .. ":" .. qr .. ":" .. qs .. ":" .. qc .. ":" .. (square and 1 or 0) .. (bury and ":b" or "")
 			if placed.rimKey ~= rimKey or not placed.rimBands then
-				placed.rimKey, placed.rimBands = rimKey, Ground.Rims(mini.fills, north, west, reach, sin, cos, square)
+				placed.rimKey, placed.rimBands = rimKey, Ground.Rims(shownFills, north, west, reach, sin, cos, square)
 			end
 			Ground.LayRims(placed.rimBands, radius, square)
 			placed.rimUp = #rimLines > 0
@@ -2882,8 +3047,9 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 			local x, y = At(dots.north[i], dots.west[i])
 			local out = square and math.max(math.abs(x), math.abs(y)) or math.sqrt(x * x + y * y)
 			local show = math.max(0, math.min(1, (0.96 - out) / 0.08))
-			if show > 0 then
-				Dot(miniSheet.dots, x * radius, y * radius, dots.kind[i], show, placed.plate, "CENTER", nil, dots.shade[i])
+			if show > 0 and not Buried(dots.under[i], bury) then
+				Dot(miniSheet.dots, x * radius, y * radius, dots.kind[i], show, placed.plate, "CENTER", nil,
+					Ink(dots.kind[i], dots.under[i], dots.shade[i] or nil, below))
 				Put(miniDots, x, y, dots, i)
 			end
 		end
@@ -2892,10 +3058,11 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 			local x, y = east * cos + up * sin, -east * sin + up * cos
 			local out = square and math.max(math.abs(x), math.abs(y)) or math.sqrt(x * x + y * y)
 			local show = math.max(0, math.min(1, (0.96 - out) / 0.08))
-			if show > 0 then
+			if show > 0 and not Buried(mini.under[i], bury) then
 				local yards = math.sqrt(x * x + y * y) * reach
 				local fade = yards < DRAW.miniNear and (DRAW.miniNearAlpha + (1 - DRAW.miniNearAlpha) * yards / DRAW.miniNear) or 1
-				Spot(Light(miniSheet), placed.plate, "CENTER", x * radius, y * radius, mini.kind[i], DRAW.miniSpot, show * fade, mini.row[i] and mini.row[i].shade)
+				Spot(Light(miniSheet), placed.plate, "CENTER", x * radius, y * radius, mini.kind[i], DRAW.miniSpot, show * fade,
+					Ink(mini.kind[i], mini.under[i], mini.row[i] and mini.row[i].shade, below))
 				Put(miniShown, x, y, mini, i)
 			end
 		end
@@ -2933,12 +3100,20 @@ function Ground.UnderMini(x, y)
 	-- Back from the minimap to the world: PlaceMini's turn undone.
 	local east, up = x * placed.cos - y * placed.sin, x * placed.sin + y * placed.cos
 	local north, west = placed.north + up * placed.reach, placed.west - east * placed.reach
-	return Kinds(mini.rows, function(kind)
-		for _, fill in ipairs(mini.fills) do
-			if fill.kind == kind and Covers(fill.loops, north, west) then return true end
+	local under, top = false, false
+	local hits = Kinds(mini.rows, function(kind)
+		local on = false
+		for _, fill in ipairs((mini.Shown())) do
+			if fill.kind == kind and Covers(fill.loops, north, west) then
+				on = true
+				if fill.under then under = true else top = true end
+			end
 		end
+		if on then return true end
 		return Pointed(miniShown, kind, x, y, 1)
 	end)
+	if hits then hits.under = under and not top end
+	return hits
 end
 
 -- The spawn under a point of the minimap (SpawnIn), x, y as for Ground.UnderMini.

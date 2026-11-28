@@ -17,8 +17,10 @@
 --   Shop.Empty(kit, window, ours) / Shop.Refill(window)   -- a game window emptied for ours, and given back
 --   Shop.Veil(kit, window, ours) / Shop.Unveil(window)    -- the same for a window whose pieces need their parent (the
 --                                   -- auction house's): hidden where they stand, never moved
+--   Shop.Theirs(over, piece, yield) / Shop.Ours(over)   -- the game's own frame takes the mouse where a frame of ours
+--                                   -- stands, so the game picks a thing up or lets it go, never our code (see there)
 --   Shop.Size(window, w, h) / Shop.Unsize(window)
---   Shop.Desk(def)                  -- a window of ours in a game window's place for someone you deal with, in the
+--   Shop.Desk(def)                 -- a window of ours in a game window's place for someone you deal with, in the
 --                                   -- quest giver's window's make, with its opening (see there)
 --   Shop.Text(parent, font, color)  -- a one-line font string
 --   Shop.Upper(text)                -- upper case, A to Z only
@@ -99,6 +101,191 @@ end
 function Shop.IsAway(window, piece)
 	local attic = attics[window]
 	return attic ~= nil and attic.away[piece] ~= nil
+end
+
+-- Theirs: the game takes the mouse on a frame of ours
+--
+-- Picking a thing up or letting it go changes the cursor, and the game shows or hides the action bars' empty
+-- buttons inside that very call. Made from our code, the call leaves the bars' own state tainted until a reload,
+-- and in a fight the game is then kept from its own bars. So where a thing is picked up or let go, the game's own
+-- frame takes the mouse and its own code makes the call.
+--
+--   Shop.Theirs(over, piece)          a button of the game's stands on `over`, a frame of ours, unseen: every click,
+--                                     drag, drop and hover there is the game's. `over` is lit under the mouse and
+--                                     hears the hover (its OnEnter and OnLeave)
+--   Shop.Theirs(over, window, yield)  while something is held on the cursor, the game's window ours stands in lies
+--                                     under `over` and takes the mouse, and the frames of ours in `yield` (a list,
+--                                     read each time) take no clicks: let go there, the thing is the game's to deal with
+--   Shop.Ours(over)                   ours again: the piece where it was, as it was
+--
+-- A button stays put whatever the game tells it next (its SetPoint, Hide and SetShown are followed), and becomes a
+-- child of `over`: not for one whose own scripts ask for their parent. The window lies under ours only while
+-- something is held and stands where the game put it otherwise: nothing of its own is followed, and what the game
+-- reads of it (its width, for the panels beside it) stays the game's. A protected piece is moved out of a fight only.
+local THEIRS = { lift = 5 }             -- frame levels a button stands over ours
+local stands = setmetatable({}, weak)   -- piece -> { over, under, yield, was, lay } while it is theirs
+local stood = setmetatable({}, weak)    -- over -> its piece
+local followed = setmetatable({}, weak) -- button -> true: what the game tells it is followed
+local waiting = {}                      -- piece -> what to do once the fight ends ("seat", or the stand to put back)
+local theirs                            -- the frame that hears the cursor and the end of a fight
+
+-- Where a frame is anchored, to put it back: {} when the game won't say.
+local function Anchors(frame)
+	local points = {}
+	local n = frame:GetNumPoints()
+	if type(n) ~= "number" or issecretvalue(n) then return points end
+	for i = 1, n do
+		local point, to, toPoint, x, y = frame:GetPoint(i)
+		if type(point) ~= "string" or issecretvalue(point) or issecretvalue(x) or issecretvalue(y) then return {} end
+		points[i] = { point, to, toPoint, x, y }
+	end
+	return points
+end
+
+local function Anchor(frame, points)
+	frame:ClearAllPoints()
+	for _, point in ipairs(points) do frame:SetPoint(unpack(point, 1, 5)) end
+end
+
+local function Above(frame, piece)
+	local up = frame:GetParent()
+	while up do
+		if up == piece then return true end
+		up = up:GetParent()
+	end
+	return false
+end
+
+local function Busy(piece)
+	return piece:IsProtected() and InCombatLockdown()
+end
+
+-- A button on ours.
+local function Seat(piece)
+	local s = stands[piece]
+	if not s or s.under or s.seating then return end
+	if Busy(piece) then
+		waiting[piece] = "seat"
+		return
+	end
+	s.seating = true
+	if piece:GetParent() ~= s.over then piece:SetParent(s.over) end
+	piece:SetFrameLevel(s.over:GetFrameLevel() + THEIRS.lift)
+	piece:SetAlpha(0)
+	piece:ClearAllPoints()
+	piece:SetAllPoints(s.over)
+	if not piece:IsShown() then piece:Show() end
+	s.seating = false
+end
+
+-- The window under ours while something is held (s.lay: where the game had it), and back when it is let go.
+local function Lay(piece, s)
+	if Busy(piece) then return end
+	local held = GetCursorInfo() ~= nil
+	if held and not s.lay then
+		local lay = Anchors(piece)
+		-- (Placed nowhere the game will say, it couldn't be put back: left alone.)
+		if #lay > 0 then
+			s.lay = lay
+			piece:ClearAllPoints()
+			piece:SetAllPoints(s.over)
+		end
+	elseif not held and s.lay then
+		Anchor(piece, s.lay)
+		s.lay = nil
+	end
+	piece:EnableMouse(s.lay ~= nil or s.was.mouse)
+	for _, frame in ipairs(s.yield or {}) do frame:SetMouseClickEnabled(s.lay == nil) end
+end
+
+local function Back(piece, s)
+	if Busy(piece) then
+		waiting[piece] = s
+		return
+	end
+	local was = s.was
+	if s.under then
+		if s.lay then Anchor(piece, s.lay) end
+		piece:EnableMouse(was.mouse)
+		for _, frame in ipairs(s.yield or {}) do frame:SetMouseClickEnabled(true) end
+		return
+	end
+	if s.over.UnlockHighlight then s.over:UnlockHighlight() end
+	piece:SetParent(was.parent)
+	if piece:GetFrameStrata() ~= was.strata then piece:SetFrameStrata(was.strata) end
+	piece:SetFrameLevel(math.max(0, was.parent:GetFrameLevel() + was.level))
+	piece:SetAlpha(was.alpha)
+	Anchor(piece, was.points)   -- (with none the game would say, it waits unplaced: the game places its buttons again)
+end
+
+local function Follow(piece)
+	if followed[piece] then return end
+	followed[piece] = true
+	for _, method in ipairs({ "SetPoint", "Hide", "SetShown" }) do hooksecurefunc(piece, method, Seat) end
+	-- (The mouse is on the button, never on ours under it: ours is lit by hand and told.)
+	for script, light in pairs({ OnEnter = "LockHighlight", OnLeave = "UnlockHighlight" }) do
+		piece:HookScript(script, function(self)
+			local s = stands[self]
+			if not s then return end
+			if s.over[light] then s.over[light](s.over) end
+			local tell = s.over:GetScript(script)
+			if tell then tell(s.over) end
+		end)
+	end
+end
+
+local function Listen()
+	if theirs then return end
+	theirs = CreateFrame("Frame")
+	theirs:RegisterEvent("CURSOR_CHANGED")
+	theirs:RegisterEvent("PLAYER_REGEN_ENABLED")
+	theirs:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_REGEN_ENABLED" then
+			local todo = waiting
+			waiting = {}
+			for piece, what in pairs(todo) do
+				if what == "seat" then Seat(piece) else Back(piece, what) end
+			end
+		end
+		for piece, s in pairs(stands) do
+			if s.under then Lay(piece, s) end
+		end
+	end)
+end
+
+function Shop.Theirs(over, piece, yield)
+	local s = stands[piece]
+	if s and s.over == over then
+		s.yield = yield
+		if s.under then Lay(piece, s) end
+		return
+	end
+	if stood[over] then Shop.Ours(over) end
+	if s then Shop.Ours(s.over) end
+	local parent = piece:GetParent()
+	s = {
+		over = over, under = Above(over, piece), yield = yield,
+		was = {
+			parent = parent, level = piece:GetFrameLevel() - (parent and parent:GetFrameLevel() or 0), strata = piece:GetFrameStrata(),
+			alpha = piece:GetAlpha(), mouse = piece:IsMouseEnabled(), points = Anchors(piece),
+		},
+	}
+	stands[piece], stood[over], waiting[piece] = s, piece, nil
+	Listen()
+	if s.under then
+		Lay(piece, s)
+	else
+		Follow(piece)
+		Seat(piece)
+	end
+end
+
+function Shop.Ours(over)
+	local piece = stood[over]
+	if not piece then return end
+	local s = stands[piece]
+	stood[over], stands[piece], waiting[piece] = nil, nil, nil
+	Back(piece, s)
 end
 
 -- The window

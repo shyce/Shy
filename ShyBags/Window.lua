@@ -5,7 +5,7 @@
 -- The window is a Shy.HUD box hung by its top left corner: it grows right and down, kept on the screen.
 -- It follows Takeover.lua; if it fails to build, the default bags stay.
 --   Window.Look(guid)         show a character (nil: yourself); Window.Looked() returns c, guid, isMe
---   Window.Open(wing)         "mail", "auctions", "gold", "results", "room", "keys" or nil
+--   Window.Open(wing)         "mail", "auctions", "gold", "results", "room", "keys", "professions" or nil
 --   Window.Point(bag, slot)   light one slot alone while making room (nil: all of them)
 
 local ADDON, ns = ...
@@ -540,11 +540,15 @@ local function Seat(index)
 		if self.guid ~= Me() and c.bags and c.bags.at then
 			rows[#rows + 1] = { glyph = "clock", text = "Bags seen", right = ns.Ago(c.bags.at), color = C.dim, rightColor = C.dim }
 		end
+		local sections = {}
+		if #rows > 0 then sections[1] = { rows = rows } end
+		local trades = ns.Professions and ns.Professions.TipRows(c) or {}
+		if #trades > 0 then sections[#sections + 1] = { title = "Professions", rows = trades } end
 		local class = c.class and C_ClassColor.GetClassColor(c.class)
 		-- Out to the left of the rail, clear of the bags (on the right where the screen's edge leaves no room).
 		UI.Tip(self, Store.Name(c), nil, { side = "LEFT", note = c.class and LOCALIZED_CLASS_NAMES_MALE[c.class] or nil,
 			color = class and { class.r, class.g, class.b } or nil,
-			sections = #rows > 0 and { { rows = rows } } or nil,
+			sections = #sections > 0 and sections or nil,
 			hints = self.guid ~= Me() and { { "left", "Show bags" }, { "right", "Remove" } } or { { "left", "Show bags" } } })
 	end)
 	seat:SetScript("OnLeave", function(self)
@@ -1194,6 +1198,13 @@ function Window.Menu()
 	Go("Mailbox", "mail", MEDIA .. "DoorMail", mail or (c.mail and "empty" or "not scanned yet"))
 	Go("Auctions", "auctions", MEDIA .. "DoorAuctions", auctions or (c.auctions and "none" or "not scanned yet"))
 	Go("Gold", "gold", { atlas = "coin-gold" }, c.money and Coins(c.money) or nil)
+	if ns.Professions then
+		-- (Led by the shown character's first profession: its icon, name and rank.)
+		local trades = ns.Professions.Of(c)
+		local first = trades and trades[1]
+		Go("Professions", "professions", { first and first.icon, coords = { 0.08, 0.92, 0.08, 0.92 } },
+			first and (first.name .. " " .. first.rank) or (trades and "none" or "not seen yet"))
+	end
 	items[#items + 1] = {
 		text = "Search all characters", icon = { { "Interface\\Common\\UI-Searchbox-Icon", C.dim } },
 		click = function() Window.OpenSearch() end,
@@ -1524,7 +1535,7 @@ local function Build()
 	end)
 	P.menu:HookScript("OnEnter", function(self)
 		if UI.MenuOwner() == self then return end
-		UI.Tip(self, "Menu", "Clean up, sorting, the bank, the mailbox, your auctions, gold, search and options.", { side = "TOP" })
+		UI.Tip(self, "Menu", "Clean up, sorting, the bank, the mailbox, your auctions, gold, professions, search and options.", { side = "TOP" })
 	end)
 	P.menu:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	P.divide = Rule(win)

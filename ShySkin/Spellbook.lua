@@ -416,14 +416,6 @@ local function Link(self)
 	if link then ChatFrameUtil.InsertLink(link) end
 end
 
--- A drag the holder's code didn't take (a pet's spell, a flyout): the game's own pickup.
-local function Drag(self)
-	local item = self.item
-	if item and (item.kind == "pet" or item.kind == "command" or item.kind == "flyout") then
-		C_SpellBook.PickupSpellBookItem(item.slot, item.bank)
-	end
-end
-
 ---------------------------------------------------------------------------
 -- The click casting page
 ---------------------------------------------------------------------------
@@ -1044,7 +1036,8 @@ local function Cell(holder, i)
 	cell:SetScript("OnEnter", ShowSpell)
 	cell:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	cell.UpdateTooltip = ShowSpell
-	cell:SetScript("OnDragStart", Drag)
+	-- A spell is picked up by the holder's own secure code. A pet's spell and a flyout have no secure pickup, and
+	-- one made from here would leave the action bars tainted (Shop.Theirs): they aren't dragged from this book.
 	SecureHandlerWrapScript(cell, "OnDragStart", holder, DRAG)
 	holder:SetFrameRef("cell" .. i, cell)
 	return cell

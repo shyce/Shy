@@ -333,7 +333,6 @@ local function Train(lead)
 		due, cost = Due(now)
 		if #due > 0 then
 			if cost > 0 then weighs[1] = cost end
-			if cost > Shy.Money() then return nil end
 			title = #due == 1 and ("Train: " .. due[1].name) or ("Train: %d First Aid recipes"):format(#due)
 			why = cost > 0 and ("Costs " .. Coins(cost)) or nil
 		elseif next(T.db.aid.list) == nil and not now.potion then
@@ -357,6 +356,8 @@ local function Train(lead)
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "aid",
 		first = passing or nil,
+		-- (Short of it: grey, and its menu says so. Route.lua.)
+		cost = cost and cost > 0 and cost or nil,
 		hover = function()
 			local rows = {}
 			for i, each in ipairs(due or {}) do

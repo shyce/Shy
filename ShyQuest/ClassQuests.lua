@@ -96,6 +96,23 @@ function Class.Takes(id)
 	return T.db.classQuests.on == true and ns.char ~= nil and ns.Levelling() and Class.Ours(id)
 end
 
+-- The class quests that could be open: yours, not done, and of a level you've reached. Most levels have none, and
+-- then nothing else is asked (Class.Open). Made again when your level changes or a quest is taken, handed in or
+-- dropped (the events below).
+local candidates, candidatesFor
+local function Candidates()
+	local level = L.Level()
+	local key = tostring(Bit()) .. ":" .. level
+	if candidatesFor == key then return candidates end
+	candidates, candidatesFor = {}, key
+	stale = true
+	for _, id in ipairs(Mine()) do
+		local quest = Class.Ours(id) and D.Quest(id)
+		if quest and quest.minLevel <= level and not L.Done(id) then candidates[#candidates + 1] = id end
+	end
+	return candidates
+end
+
 -- What a quest teaches: the spell's name and icon, or nil.
 local function Teaches(id)
 	local offer = D.Offer(id)
@@ -131,6 +148,16 @@ local function Road()
 		road[#road + 1] = place
 	end
 	return road
+end
+
+-- Which road it is: the guide's steps it is made of, and those you're carried on from. (Where you stand is
+-- weighed apart: Class.Open's walk of MOVED yards.)
+local function RoadKey(road)
+	local parts = { tostring(W.continent) }
+	for i = 2, #road do
+		parts[i] = road[i].index .. (road[i].carried and "c" or "")
+	end
+	return table.concat(parts, ",")
 end
 
 local function Apart(a, b)
@@ -192,13 +219,12 @@ end
 
 -- The class quests you can take now, each at the giver that fits the road best, the best first:
 -- { quest, npc, map, x, y, cost (yards added), at (after which road place: 1 now), teaches }.
-local function Work()
+local function Work(road)
 	stale = false
 	open = {}
 	if not ns.char or not W.Known() or not W.north then return open end
-	local road = Road()
-	for _, id in ipairs(Mine()) do
-		local quest = Class.Ours(id) and D.Quest(id)
+	for _, id in ipairs(Candidates()) do
+		local quest = D.Quest(id)
 		if quest and not L.Has(id) and Takeable(quest) then
 			local takers, best = Takers(quest), nil
 			for _, token in ipairs(quest.starts) do
@@ -252,19 +278,26 @@ local function Work()
 	return open
 end
 
--- The class quests open now, as Work has them. (Worked out again when the guide's road changes, when what's on
--- offer changes (a giver's list read, low-level quests tracked or not: L.version), when your level is read anew (what's gray moves; the game has
--- the new level a frame after it says so), and after a walk of MOVED yards: the road begins where you stand.)
+-- The class quests open now, as Work has them. Worked out again when the road ahead is another (RoadKey), when
+-- what's on offer changes (a giver's list read, low-level quests tracked or not, a quest's item in the bags:
+-- L.version), when your level is read anew (what's gray moves; the game has the new level a frame after it says
+-- so), and after a walk of MOVED yards: the road begins where you stand. (Not at every route build: a kill and its
+-- loot build the route, and the road is the same.)
 local MOVED = 200
-local workedAt, workedStamp, workedOffers, workedLevel
+local workedAt, workedRoad, workedOffers, workedLevel
 function Class.Open()
-	local G = ns.Guide
+	if #Candidates() == 0 then
+		open = nil
+		return {}
+	end
+	local road = Road()
+	local key = RoadKey(road)
 	if not stale and workedAt and W.north and W.Between(workedAt[1], workedAt[2], W.north, W.west) > MOVED then stale = true end
-	if G and G.stamp ~= workedStamp then stale = true end
+	if key ~= workedRoad then stale = true end
 	if L.version ~= workedOffers or L.Level() ~= workedLevel then stale = true end
 	if stale then
-		Work()
-		workedAt, workedStamp = W.north and { W.north, W.west } or nil, G and G.stamp
+		Work(road)
+		workedAt, workedRoad = W.north and { W.north, W.west } or nil, key
 		workedOffers, workedLevel = L.version, L.Level()
 	end
 	return open or {}
@@ -375,7 +408,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "QUEST_ACCE
 	events:RegisterEvent(event)
 end
 events:SetScript("OnEvent", function()
-	stale = true
+	stale, candidatesFor = true, nil
 	if ns.char then ns.RefreshErrands() end
 end)
 -- A spell learned: one quest's lesson may be known now.

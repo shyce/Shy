@@ -29,7 +29,12 @@ ns.Feature({
 })
 
 -- Train all: everything you can afford, in the one click. The game takes a purchase only from a click.
+-- Never for a pet's lessons: the game teaches one only from its own Train button.
 local trainButton
+
+local function PetLessons()
+	return C_Trainer.GetTrainerType() == Enum.TrainerType.Pet
+end
 
 local function Available()
 	local count, cost = 0, 0
@@ -45,6 +50,7 @@ end
 
 -- From the top, as far as your gold goes; bought from the bottom up, so no skill's place moves under the rest.
 local function TrainAll()
+	if PetLessons() then return end
 	local plan, left = {}, GetMoney()
 	for i = 1, GetNumTrainerServices() do
 		local _, kind = GetTrainerServiceInfo(i)
@@ -67,7 +73,7 @@ end
 local function UpdateTrainButton()
 	if not trainButton then return end
 	local count, cost = Available()
-	local on = ns.Get("trainAll"):IsOn() and not SkinTrains()
+	local on = ns.Get("trainAll"):IsOn() and not SkinTrains() and not PetLessons()
 	trainButton:SetShown(on and count > 0)
 	trainButton.text:SetText(("Train all (%d)"):format(count))
 	trainButton.cost = cost

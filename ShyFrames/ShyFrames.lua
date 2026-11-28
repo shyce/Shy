@@ -24,6 +24,7 @@ local T = Shy:NewAddon(ADDON, {
 		-- By default the classic silhouette: heads in rings on you, your target, your pet and focus, faces on the party.
 		portrait = { pair = "head", small = "head", party = "face", style = "blizzard", ring = "steel", level = true },
 		mood = true,           -- a hunter's pet wears its mood on its frame (Mood.lua)
+		rest = true,           -- the game's zzz on your frame while you rest (Rest.lua)
 		hurtOnly = true,       -- your health's numbers show only once you're hurt (Plate:HurtOnly)
 		height = "game",       -- your frame and your target's: "game" (as tall as the game's) or "compact" (L.HEIGHTS)
 		-- The health's words: "smart" (what you'd read: your own health, what a friend is missing, an enemy's

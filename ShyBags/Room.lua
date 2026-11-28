@@ -553,6 +553,13 @@ function T:Cheapest(n)
 	return out
 end
 
+function T:Sellable()
+	for _, entry in ipairs(Room.List()) do
+		if (entry.value or 0) > 0 then return true end
+	end
+	return false
+end
+
 -- Returns {} and does nothing when `need` slots are already free.
 function T:MakeRoom(opts)
 	if opts == false then
@@ -618,6 +625,8 @@ function Room.Init()
 	events:RegisterEvent("PLAYER_LEVEL_UP")
 	events:RegisterEvent("MERCHANT_SHOW")
 	events:RegisterEvent("MERCHANT_CLOSED")
+	events:RegisterEvent("PLAYER_REGEN_DISABLED")
+	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:SetScript("OnEvent", function(_, event, bag)
 		if event == "BAG_UPDATE" then
 			-- That bag alone is read again when next asked (BAG_UPDATE_DELAYED does the rest).
@@ -633,8 +642,8 @@ function Room.Init()
 		elseif event == "BAG_CONTAINER_UPDATE" then
 			sized, stale = false, true
 			Recount()
-		elseif event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then
-			-- The wing's how-to line differs at a vendor.
+		elseif event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" or event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+			-- The wing's how-to line differs at a vendor, and its Drop key waits out a fight.
 			if state and ns.Window and Visible() then ns.Window.Refresh() end
 		elseif event ~= "GET_ITEM_INFO_RECEIVED" or unread > 0 then
 			-- GET_ITEM_INFO_RECEIVED fires for any item, so it only counts while a price is missing.

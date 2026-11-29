@@ -476,12 +476,8 @@ end
 -- (ShyCore's DialSmall, drawn for it) on the round picture's lower edge, toward the frame's end, the level in its
 -- difficulty's color. Your frame and your target's only. -> whether the level shows there (the class line then leaves
 -- it out).
--- The number stands on the circle's middle to the pixel. Across, the string's left edge is snapped once, from the
--- exact sum of its digits' run, its outline's lead and half its shadow; the circle then follows the ink by what that
--- snap moved it (the ring isn't snapped to the grid: UI.Concentric). Down, its height in whole screen pixels puts the
--- circle's middle on a pixel's edge or its middle. `shadow`: words over the world wear a drop shadow this far right
--- and down (UI.Words' world shadow); half of it is moved back, so the ink with its shadow is what is centred.
-local BADGE = { ring = 24, face = 29, x = 0.6, y = 0.62, font = 11, shadow = 0.8 }   -- circle, art, its middle off the ring's (of R)
+-- The number's ink stands on the circle's middle, whatever its digits (Theme.Centre).
+local BADGE = { ring = 24, face = 29, x = 0.6, y = 0.62, font = 11 }   -- circle, art, its middle off the ring's (of R)
 
 local function Badge(plate, box)
 	local badge = box.badge
@@ -497,6 +493,7 @@ local function Badge(plate, box)
 	badge.look = UI.LookRing(badge.dial, BADGE.ring)
 	badge.word = UI.Words(badge, UI.NameFont(BADGE.font, "OUTLINE"), UI.colors.text, { world = true, justify = "CENTER" })
 	badge.word:SetWordWrap(false)
+	Theme.Centre(badge.word, badge)
 	box.badge = badge
 	return badge
 end
@@ -523,34 +520,11 @@ function P.Level(plate)
 	local mirrored = L.MIRRORED[plate.kind] == true
 	local r = box.side / 2
 	local x, y = r - BADGE.x * r, r + BADGE.y * r
-	-- In whole screen pixels where the frame stands (a unit each where they can't be read).
-	local scale, factor = plate.owner:GetEffectiveScale(), PixelUtil.GetPixelToUIUnitFactor()
-	local per = (not issecretvalue(scale) and scale and scale > 0 and factor and factor > 0) and scale / factor or 1
-	-- Across, by the digits' own run (Theme.Run): the string's box runs on past its last digit, and set by the box "24"
-	-- stood two pixels left. The outline grows the box right and down (half of it is Theme.Lead) but leaves the digits
-	-- at its top left: counted as an inset, "7" stood two pixels left and one high. So the run starts at the box's left,
-	-- and the height is the plain one.
-	local run = Theme.Run(word) or 0
-	local h = word:GetStringHeight()
-	if issecretvalue(h) or not h then h = 0 end
-	local hp = math.floor((h - 2 * Theme.Lead(word)) * per + 0.5)
-	local half = BADGE.shadow / 2
-	local inkp = (run / 2 + half) * per   -- the string's left to its ink's middle
-	-- The ink's middle over the line's: its capitals' (UI.NameLift, less the family's own shadow allowance), with
-	-- half this shadow.
-	local liftp = math.floor((UI.NameLift(BADGE.font) - 0.5 + half) * per + 0.5)
-	-- The string's left on a whole pixel from the frame's near side, the circle's middle where its ink's middle lands.
-	local xp = math.floor(x * per + 0.5)
-	local cxp = mirrored and math.floor(xp + inkp + 0.5) - inkp or math.floor(xp - inkp + 0.5) + inkp
-	local cx = cxp / per
-	local cy = (math.floor(y * per + 0.5) + (hp % 2) * 0.5) / per
-	local key = cx .. ":" .. cy .. ":" .. inkp .. ":" .. hp .. ":" .. tostring(mirrored)
+	local key = x .. ":" .. y .. ":" .. tostring(mirrored)
 	if badge.at ~= key then
 		badge.at = key
 		badge:ClearAllPoints()
-		badge:SetPoint("CENTER", plate.owner, mirrored and "TOPRIGHT" or "TOPLEFT", mirrored and -cx or cx, -cy)
-		word:ClearAllPoints()
-		word:SetPoint("TOPLEFT", badge, "CENTER", -inkp / per, (hp / 2 + liftp) / per)
+		badge:SetPoint("CENTER", plate.owner, mirrored and "TOPRIGHT" or "TOPLEFT", mirrored and -x or x, -y)
 	end
 	local c = badge.look:Worn() and GLASS or Theme.skin.metal
 	badge.dial:SetVertexColor(c[1], c[2], c[3])

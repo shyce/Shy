@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.2.20" src="https://img.shields.io/badge/version-5.2.20-29b3ff"></a>
-  <img alt="released 28 Nov 2026" src="https://img.shields.io/badge/released-28_Nov_2026-4a5568">
-  <img alt="tests 39,480 passed" src="https://img.shields.io/badge/tests-39%2C480_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 5.2.21" src="https://img.shields.io/badge/version-5.2.21-29b3ff"></a>
+  <img alt="released 29 Nov 2026" src="https://img.shields.io/badge/released-29_Nov_2026-4a5568">
+  <img alt="tests 40,175 passed" src="https://img.shields.io/badge/tests-40%2C175_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -93,26 +93,40 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.2.20
+## What's new in 5.2.21
 
 ### Added
-- **ShyBags:** Your bags show every character's professions and how far each has come. Hover a character's seat to see them too
-- **ShyFrames:** Your player frame has a Resting zzz switch. Turn it off if the sleepy floater isn't for you
-- **ShyFrames:** The game's sleepy zzz floats off your portrait when you rest in an inn or city. Your group crown and looter mark sit on the ring
-- **ShyQuest:** Your route restocks ammo for your bow or gun, and a hunter's pet food. Shops you can't afford show grey, and the card says how much you're short
-- **ShyQuest:** Your class's teleport shows up as a route step when it gets you there sooner than the hearthstone. A druid's Moonglade, a mage's cities
-- **ShySkin:** The minimap says which floor you're on where floors stack, like a cave under a hill. Pick another and your route follows
+- **ShyBags:** Right-click a worn bag to empty it into your others. Then you can take it off. Bag slots wait out a fight
+- **ShyCore:** Esc closes the welcome and the send-off card, same as their ├ù does. The game's menu stays out of it
+- **ShyMaps:** Town services show on the world map with its places. Click one to go there next. Pick which ones in the map's menu
+- **ShyMaps:** Click a dock to see where its boats go, each stop numbered with how long it takes. Your route follows a boat stop by stop
+- **ShyMaps:** Click a rare on the map and it can lead you to each place it turns up. Land you haven't seen looks warmer, like the paper
+- **ShyQuest:** Search finds a quest by what its giver says. Quests worth doing anywhere, like your first mount, lead the list
+- **ShyWay:** The minimap's foot lets you pick how your route keeps to roads. Mobs 6 levels above you count as danger, 5 below in the other mode
 
 ### Changed
-- **ShyCore:** Setup's game list drops Shorter loading screens, and gives it back if it set that. Build cards in an odd row sit centered, three over two
-- **ShyQuest:** The class quest row and the guide's places stop redoing their work on every update. The game runs a little lighter
+- **ShyCore:** The ghost's walk back to the graveyard checks only when the game does. It stops polling as you run
+- **ShyCore:** The faded minimap and map stop re-reading every pin ten times a second. The game runs lighter while they hide
+- **ShyCore:** The away board's lines sit sharp and steady as they roll. The minimap hides under it too
+- **ShyMaps:** The quest log button on the menu bar opens your quest list on the map too, not just its key
+- **ShyMaps:** Rare marks are the game's rare sign, tinted by how their level stacks up against yours. Several places show a stack of signs
+- **ShyMaps:** Rare marks wear a fine ring you can see the land through. A rare with many places gets a stack of rings under it
+- **ShyMaps:** Friends on the map show up with their name and class color. Hover one to see why they aren't placed
+- **ShyMaps:** The dungeon journal shows what City of Dalaran's bosses look like. One more in Karazhan Crypts too
+- **ShyMaps:** Panning the map works the ground nearby out with less fuss. The game runs a little lighter
+- **ShyMaps:** A rare's menu says "Take me there" now, not "Lead me". The map and the button follow suit
+- **ShyQuest:** Your levelling guides are planned again. Camping 101 stops cutting in as a must-do, and a few Barrens and Hyjal legs run in a new order
+- **ShyQuest:** The map draws your way ahead by boat and flight, not as a swim round the coast. A new setting picks how many steps it shows
+- **ShyQuest:** Quest search opens lighter. It reads its names a little at a time and lets them go when you close it
 
 ### Fixed
-- **ShyBags:** Moving bags or selling at a shop could leave your action bars blocked in a fight. The game does the picking up now
-- **ShyKeys:** A new character with a deleted one's name found its old macros and treated them as yours. They're recognized as ours now, and a job that got no key leaves your bars alone
-- **ShyQuest:** Numbers and letters on map pins could jitter as the map slid. They glide with the pin now
-- **ShySkin:** A restock at the shop said the bags were full of water when you'd stopped short. It counts what you really have now
-- **ShySkin:** Your hunter pet's trainer refused every lesson. The game's own window handles pets now, in our colors. Train all skips them
+- **ShyCore:** Numbers sat a hair off the middle of their circles, depending on the font. They're centered by their ink now
+- **ShyMaps:** The floor numbers in the dungeon window sat a touch off their badges. They're centered now
+- **ShyQuest:** Your first mount's quest showed up before you'd learned Riding. It waits for the lesson now, and says so
+- **ShyQuest:** A few quests were missing from your log's help. The Prayer to Elune and the Darrowshire relic quest show up now
+- **ShySkin:** Dropping an item on the mail slot, the shop window or a spell page did nothing when the game's window wasn't under it. Ours takes the drop now
+- **ShyWay:** Long walks like Booty Bay to Light's Hope made the game stutter as you went. Your route remembers it's too far and stops redoing it
+- **ShyWay:** The longest walks, like Booty Bay to Light's Hope, gave up as too far. Your route works them out now
 
 [Every release](CHANGELOG.md)
 

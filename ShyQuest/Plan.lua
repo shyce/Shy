@@ -31,6 +31,18 @@
 --                                      and menu; a quest as live(entry) gives its stop now (none: left out this
 --                                      time); a place the player has reached leaves the route as it is asked
 --   Plan.Watch(fn)                     fn() whenever the route changes (Find draws it)
+--
+-- A tour is one stop that goes round several places of one map, a place at a time (a rare creature's places, from
+-- ShyMaps). Within TOUR.reach of the place it is at, that place is checked: its next place leads, and past the last
+-- the tour is over. Its card says which place it is at, and its menu goes on to the next or stops looking.
+--   Plan.Tour(place)                   place: { map, title, tour = { places = { x, y, ... } (0-9999, in the order
+--                                      gone to), npc (the creature looked for), walks (they run along its path) } }.
+--                                      One tour at a time: another ends the one before
+--   Plan.Touring() -> stop             the tour's stop (stop.tour.at: the place it is at), or nil
+--   Plan.TourNext()                    on to its next place; past the last, it ends
+--   Plan.TourEnd([why])                it leaves the route ("stopped" unless told: "found")
+-- Bus: SHY_ROUTE_TOUR (why, title, places, walks) as a tour starts ("start"), goes on ("next") or ends: "checked"
+-- (every place), "found", "stopped", "left" (its stop was taken off the route by hand).
 -- Kept per character (ns.char.plan).
 
 local ADDON, ns = ...
@@ -45,6 +57,7 @@ local ARRIVE = 8             -- yards from a stop at which it is reached
 -- and one within `near` of it is right by it (Order).
 local WAY = { detour = 150, near = 60 }
 local SAME = 3               -- map units (of 10000): two stops this near on one map are the same place
+local TOUR = { reach = 30 }  -- yards from a place of a tour at which it is checked: near enough to see who is there
 local watchers = {}
 -- Where you farm (ShyFarm): on its ground within `on` yards of a spawn of it, off it past `off` (the gap keeps the
 -- edge from flickering); `was` by item, what was said last (bus SHY_FARM_GROUND (item, on) when it changes).
@@ -134,7 +147,16 @@ end
 function Plan.Owner(stop)
 	return "plan:" .. tostring(stop.id)
 end
+local function Toured(why, stop)
+	Shy:Fire("SHY_ROUTE_TOUR", why, stop.title, #stop.tour.places / 2, stop.tour.walks or false)
+end
+
 local function Gone(stop)
+	-- (A tour taken off the route by any hand but its own: it is over, and whoever began it is told.)
+	if stop and stop.tour and not stop.tour.over then
+		stop.tour.over = "left"
+		Toured("left", stop)
+	end
 	if not (stop and ns.Arrow and ns.Arrow.Let) then return end
 	clearing = true   -- (the pin it takes with it is this stop's: nothing more goes for it)
 	ns.Arrow.Let(Plan.Owner(stop))
@@ -155,7 +177,7 @@ local function Put(place, at)
 	end
 	local stop = { id = plan.next or 1, title = place.title or "Waypoint", where = Where(place), map = place.map,
 		x = math.floor(place.x + 0.5), y = math.floor(place.y + 0.5), from = place.from or "find", mark = place.mark,
-		by = place.by, class = place.class, farm = place.farm, quest = place.quest, pickup = place.pickup }
+		by = place.by, class = place.class, farm = place.farm, quest = place.quest, pickup = place.pickup, tour = place.tour }
 	plan.next = stop.id + 1
 	table.insert(stops, math.max(1, math.min(at or 1, #stops + 1)), stop)
 	return stop
@@ -173,6 +195,49 @@ end
 -- (The newest leads: going there now is putting it on the route. Kept apart for what the callers mean.)
 function Plan.Go(place)
 	return Plan.Add(place)
+end
+
+function Plan.Touring()
+	for _, stop in ipairs(Plan.List()) do
+		if stop.tour then return stop end
+	end
+end
+
+-- The tour's stop moved to its next place. False at its last.
+local function TourMove(stop)
+	local tour = stop.tour
+	if tour.at * 2 >= #tour.places then return false end
+	tour.at = tour.at + 1
+	stop.x, stop.y = math.floor(tour.places[tour.at * 2 - 1] + 0.5), math.floor(tour.places[tour.at * 2] + 0.5)
+	stop.where = Where({ map = stop.map, x = stop.x, y = stop.y })
+	return true
+end
+
+function Plan.TourEnd(why)
+	local stop = Plan.Touring()
+	if not stop then return end
+	stop.tour.over = why or "stopped"
+	Plan.Remove(Plan.IndexOf(stop))
+	Toured(stop.tour.over, stop)
+end
+
+function Plan.TourNext()
+	local stop = Plan.Touring()
+	if not stop then return end
+	if not TourMove(stop) then return Plan.TourEnd("checked") end
+	Changed()
+	Toured("next", stop)
+end
+
+function Plan.Tour(place)
+	local tour = place and place.tour
+	if not (place and place.map and tour and tour.places and #tour.places >= 2) then return end
+	Plan.TourEnd()
+	local stop = Put({ map = place.map, x = tour.places[1], y = tour.places[2], title = place.title, from = "way",
+		tour = { places = tour.places, at = 1, npc = tour.npc, walks = tour.walks and true or nil } })
+	Changed()
+	Toured("start", stop)
+	return stop
 end
 
 function Plan.Pick(quest, place, pickup)
@@ -358,7 +423,18 @@ function Plan.Stops(live)
 	-- unless the route has no stop for it, when it is the place it was picked at: reached, it goes.)
 	if lead and not lead.farm and not (lead.quest and live and live(lead)) and W.Known() then
 		local continent, north, west = Placed(lead)
-		if continent == W.continent and W.Between(W.north, W.west, north, west) <= ARRIVE then
+		local yards = continent == W.continent and W.Between(W.north, W.west, north, west) or nil
+		if yards and lead.tour and yards <= TOUR.reach then
+			-- (A place of a tour is checked from where you can see it: its next place leads, or the tour is over.)
+			local on = TourMove(lead)
+			if not on then
+				lead.tour.over = "checked"
+				table.remove(stops, 1)
+				Gone(lead)
+			end
+			for _, fn in ipairs(watchers) do fn() end
+			Toured(on and "next" or "checked", lead)
+		elseif yards and yards <= ARRIVE then
 			table.remove(stops, 1)
 			if lead.from == "map" then ClearMapWaypoint() end
 			Gone(lead)
@@ -424,6 +500,16 @@ function Plan.Place(each, i, count)
 		stop.caption = ("SHARED WITH YOU  \194\183  %d OF %d"):format(i, count)
 		stop.lines = { each.where, "From " .. each.by }
 	end
+	-- A tour: which of its places this is, and what happens if nobody is there. (Its key is the place's: the maps
+	-- keep what they gathered for a stop by it, and this stop moves.)
+	local tour = each.tour
+	if tour then
+		local at, of = tour.at, #tour.places / 2
+		stop.key = stop.key .. ":" .. at
+		stop.caption = ((tour.walks and "ALONG ITS PATH" or "LOOKING FOR IT") .. "  \194\183  PLACE %d OF %d"):format(at, of)
+		stop.lines = { each.where, at < of and (tour.walks and "Not there? You're led on along its path."
+			or "Not there? Its next place leads.") or "The last place to look." }
+	end
 	stop.yards = continent and continent == W.continent and W.WalkTo(north, west) or nil
 	stop.click = function() ns.ShowOnMap(each.title, { { map = each.map, x = each.x, y = each.y } }, true) end
 	-- Where you farm (ShyFarm): an item, the ground of what you farm it from; a creature ("n" and its ID), its own.
@@ -456,7 +542,12 @@ function Plan.Place(each, i, count)
 	end
 	-- (By the route's own place for it: a quest with no stop now is left out of the numbers.)
 	stop.menu = function(root)
-		root:CreateButton("Remove from my route", function() Plan.Remove(Plan.IndexOf(each)) end)
+		if tour then
+			if tour.at * 2 < #tour.places then root:CreateButton("Next place", function() Plan.TourNext() end) end
+			root:CreateButton("Stop looking", function() Plan.TourEnd() end)
+		else
+			root:CreateButton("Remove from my route", function() Plan.Remove(Plan.IndexOf(each)) end)
+		end
 		if i > 1 then root:CreateButton("Go here first", function() Plan.Move(Plan.IndexOf(each), 1) end) end
 		if ns.Find then root:CreateButton("Plan my route", function() ns.Find.Toggle(true) end) end
 		root:CreateButton("Clear my route", function() Plan.Clear() end)

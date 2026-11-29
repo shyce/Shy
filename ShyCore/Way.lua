@@ -30,6 +30,7 @@ Shy.Way = {
 	Moves = function(...) return 0, nil, false, nil, 0, nil end,
 	Paths = Nothing,
 	SetPaths = Ignored,
+	PATHS = {},
 	-- (A runner's pace: who rides is ShyWay's to notice.)
 	Pace = function(...) return 7, false end,
 	Paced = function(seconds) return seconds end,
@@ -65,6 +66,9 @@ Shy.Way = {
 	Learn = Ignored,
 	Rides = Empty,
 	Stops = Empty,
+	Boats = Empty,
+	Legs = Empty,
+	Via = Empty,
 	RideSeconds = Nothing,
 
 	-- Trails
@@ -76,6 +80,9 @@ Shy.Way = {
 	-- Rides and flights
 	Riding = Nothing,
 	RideLeft = Nothing,
+	RideStops = Nothing,
+	RideNext = Nothing,
+	RideHalt = Nothing,
 	Landing = Nothing,
 	Flight = {
 		Now = Nothing,

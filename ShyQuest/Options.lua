@@ -161,16 +161,20 @@ T:Settings({
 	{ key = "pinSize", label = "Pin size", min = 0.7, max = 1.6, step = 0.1, settle = true, format = Percent, apply = Pins,
 		enabled = function() return T.db.mapPins or T.db.minimapPins end,
 		desc = "How big the pins are on the world map and minimap." },
+	{ key = "mapSteps", label = "Steps drawn ahead", min = 3, max = 10, step = 1, settle = true,
+		apply = function()
+			ns.LEGS.Steps()
+			Pins()
+		end,
+		enabled = function() return T.db.mapPins end,
+		desc = "How many of your next steps the world map draws the way to." },
+	{ note = "Working out the way to this many steps can cost you frames.", alert = true,
+		shown = function() return (T.db.mapSteps or 3) > 5 end },
 	{ label = "Paths", default = "high", words = "roads shortest route",
 		shown = function() return not Shy.Way.missing end,
-		items = {
-			{ value = "high", text = "Roads in higher zones" },
-			{ value = "auto", text = "Roads unless I outlevel it" },
-			{ value = "always", text = "Always roads" },
-			{ value = "never", text = "Shortest" },
-		},
+		items = Shy.Way.PATHS,
 		get = function() return Shy.Way.Paths() or "high" end, set = function(v) Shy.Way.SetPaths(v) end,
-		desc = "Keeps you on roads until you're near your step. Higher zones are ones where mobs off the road are 5 or more levels above you." },
+		desc = "Keeps you on roads until you're near your step. You can change it at the foot of your minimap too." },
 	{ key = "logMarks", label = "In the quest log",
 		desc = "Each quest in the map's quest log shows its mark and route number. Hover one to light up where to go." },
 	{ key = "logSort", label = "Quests in route order", sub = true, enabled = function() return T.db.logMarks end,
@@ -192,14 +196,14 @@ Shy:On("SHY_LOGIN", function()
 				{ value = "ready", text = "Any at my level, and those" },
 				{ value = "never", text = "None" },
 			},
-			desc = "Which dungeons' quests your guide sends you to. \"At my level\" follows the Group Finder's suggested levels." },
+			desc = "Which dungeons you're asked about as your guide comes to them. None joins your guide until you add it." },
 	}
 	for _, dungeon in ipairs(ns.Detours()) do
 		local tag = dungeon.short
 		local low, high = ns.DungeonRange(dungeon)
 		list[#list + 1] = { label = dungeon.name, sub = true, default = false, enabled = Planned,
 			words = "dungeon " .. tag, says = function() return low .. "-" .. high end,
-			desc = ("Your guide takes in the quests for %s."):format(dungeon.name),
+			desc = ("You're asked about %s when your guide comes to its quests."):format(dungeon.name),
 			get = function() return T.db.guide.dungeons[tag] == true end,
 			set = function(v)
 				T.db.guide.dungeons[tag] = v or nil

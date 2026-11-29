@@ -145,8 +145,9 @@
 --                                -- its ink the readable one on it); false lets either go
 --   Theme.HoldPlain(fs, on)     -- plain words whatever the effect, while on (found words on badges); false: a
 --                                -- string that wears no effect
---   Theme.Centre(fs, to, x, y), Theme.Lead(fs), Theme.Run(fs)  -- words on a point, or beginning where plain ones do,
---                                -- whatever they wear ("Where letters stand")
+--   Theme.Centre(fs, to, x, y, point)  -- UI.Centre: a number or a letter with its ink's middle on to's middle (a ring, a
+--                                -- mark), in any face, kept there as it changes ("Words on a point")
+--   Theme.Lead(fs), Theme.Run(fs)  -- where a string's letters begin and how long they run ("Where letters stand")
 -- A preset's `text` is a Theme.TEXTS key (none: the look's own) and `textStrength` 0 to 1 (none: 0).
 --
 -- "SHY_THEME" fires on every change of accent, opacity, look, gradient or font; "SHY_FONT" (key) after the words
@@ -733,6 +734,15 @@ Theme.TRAVEL = {
 	zeppelin = { 1.00, 0.44, 0.24 },   -- ember
 }
 Theme.TRAVEL.airboat, Theme.TRAVEL.tram, Theme.TRAVEL.portal = Theme.TRAVEL.flight, Theme.TRAVEL.flight, Theme.TRAVEL.flight
+
+-- Where a dock's boats go, told apart on the map: the first stop, the second, the third, each a color of its
+-- own that reads on the sea and the land, clear of the meaning colors; and the way home, faint.
+Theme.TRAVEL_STOPS = {
+	{ 0.36, 0.72, 1.00 },   -- sky
+	{ 0.80, 0.55, 1.00 },   -- lilac
+	{ 1.00, 0.60, 0.74 },   -- rose
+	home = { 0.70, 0.74, 0.82 },
+}
 
 function Theme.Travel(by)
 	local c = Theme.TRAVEL[by] or Theme.TRAVEL.flight
@@ -2701,11 +2711,10 @@ Shy:On("SHY_THEME", Effect.All)
 --   a box is wider than its letters' own run (their advances) by that room and by what the last letter leans past
 --   its advance (a slanted face: 3 or 4 pixels after a digit), which is all at its right end;
 --   so a string as wide as its words, set by its centre, stands its letters left of the point (1 to 2 pixels).
--- Words that must stand on a point are set from the left by their own run (Theme.Centre); an outlined line that must
--- begin where a plain one does is set its lead to the left (Theme.Lead).
+-- Words that must stand on a point are seated by their ink (Theme.Centre, below); an outlined line that must begin
+-- where a plain one does is set its lead to the left (Theme.Lead).
 --   Theme.Lead(fs) -> units             -- how far in from the string's left its letters begin, lettered as it is worn
 --   Theme.Run(fs) -> run, wide          -- how long its letters' run is, and the string itself; nil where it can't be told
---   Theme.Centre(fs, to, x, y)          -- the string placed with the middle of its letters' run on to's middle, (x, y) off
 Effect.rulers = setmetatable({}, { __mode = "k" })   -- a parent -> its hidden string, to measure with
 Effect.ROOM = 8   -- a centred string's box, wider than its words by this
 
@@ -2759,19 +2768,227 @@ function Theme.Run(fs)
 	return twice - once, once
 end
 
-function Theme.Centre(fs, to, x, y)
-	local run, wide = Theme.Run(fs)
-	fs:ClearAllPoints()
-	if not run then
-		-- (Words the game keeps to itself, or none: by the string's own middle.)
-		fs:SetWidth(0)
-		fs:SetJustifyH("CENTER")
-		fs:SetPoint("CENTER", to, "CENTER", x or 0, y or 0)
+-- Words on a point (a number in a ring, a letter on a mark): the one way, for any face at any size.
+--   Theme.Centre(fs, to, x, y, point, unasked)   -- the middle of its ink on to's middle (or its `point`), (x, y)
+--                                -- off, and kept there as its words or its font change (the string's own
+--                                -- setters are wrapped where it stands). unasked: a string on a nameplate, which
+--                                -- may not be asked its scale (the screen's is taken)
+-- Across, by the ink itself: the letters' run (Theme.Run's way) from where the game says the first letter's box
+-- begins (its own answer, asked of a string of ours set the same way; the outline's lead where it gives none),
+-- less the empty room the face leaves beside its first and last letters (Shy.Faces). Down, by the face's figures (all digits) or its
+-- capitals: the game centres a face's ascender and descender on the line, so their middle lies off the line's by
+-- the face's own measures. No shadow is counted: in a ring the ink is what is seen. Everything is asked of a ruler
+-- of ours, never of the string, so a string on a nameplate is seated too. Words the game keeps to itself are set by
+-- the string's middle, moved as a figure of that face would be.
+local Seat = {
+	seated = setmetatable({}, { __mode = "k" }),   -- font string -> { to, x, y, what it was last seated as }
+	kept = {}, count = 0, MOST = 600,              -- what was measured, by face, size, flags, scale and words
+	faces = {},                                    -- a font's file -> its measures (Shy.Faces), false for none
+	SLACK = 1,                                     -- units past the string's ends the game's answer may lie and be believed
+	STAND = "8",                                   -- measured for words that can't be read
+	WRAPPED = { "SetText", "SetFormattedText", "SetFont", "SetFontObject" },
+}
+
+function Seat.Clear()
+	Seat.kept, Seat.count = {}, 0
+end
+
+function Seat.Face(file)
+	local face = Seat.faces[file]
+	if face == nil then
+		if not Shy.Faces then return nil end
+		face = Shy.Faces[(file:lower():match("[^\\/]+$"))] or false
+		Seat.faces[file] = face
+	end
+	return face or nil
+end
+
+function Seat.Number(v)
+	return type(v) == "number" and not issecretvalue(v)
+end
+
+-- The ruler: a string of ours at the scale the words stand at, set from the left in a box wider than its words, as
+-- a seated string is.
+function Seat.Ruler(scale)
+	local ruler = Seat.ruler
+	if not ruler then
+		local frame = CreateFrame("Frame", nil, UIParent)
+		frame:SetSize(1, 1)
+		frame:SetPoint("BOTTOMLEFT")
+		frame:SetAlpha(0)
+		ruler = frame:CreateFontString(nil, "BACKGROUND")
+		ruler:SetPoint("BOTTOMLEFT")
+		ruler:SetJustifyH("LEFT")
+		ruler:SetWordWrap(false)
+		Seat.ruler, Seat.frame = ruler, frame
+		if Shy.Memory then Shy.Memory.Cache("letters seated", Seat.Clear, function() return Seat.count end) end
+	end
+	local base = UIParent:GetEffectiveScale()
+	local want = (Seat.Number(base) and base > 0) and scale / base or 1
+	if Seat.scaled ~= want then
+		Seat.scaled = want
+		Seat.frame:SetScale(want)
+	end
+	return ruler
+end
+
+-- Where the game stands these words in a string: { run, wide, left (the run's start in the string), mid (the line's
+-- middle over the string's), told (the game's own answer) }, or nil where it can't be measured.
+function Seat.Measure(file, size, flags, text, scale)
+	local key = file .. "\n" .. size .. "\n" .. flags .. "\n" .. scale .. "\n" .. text
+	local m = Seat.kept[key]
+	if m ~= nil then return m or nil end
+	if Seat.count >= Seat.MOST then Seat.Clear() end
+	Seat.count = Seat.count + 1
+	Seat.kept[key] = false
+	local ruler = Seat.Ruler(scale)
+	ruler:SetFont(file, size, flags)
+	ruler:SetWidth(0)
+	ruler:SetText(text)
+	local once, twice = ruler:GetUnboundedStringWidthForText(text), ruler:GetUnboundedStringWidthForText(text .. text)
+	if not Seat.Number(once) or not Seat.Number(twice) or twice <= once then
+		ruler:SetText("")
+		return nil
+	end
+	m = { run = twice - once, wide = once, left = 0, mid = 0, told = false }
+	ruler:SetWidth(m.wide + Effect.ROOM)
+	-- The game's own answer, for plain letters (a color or a picture in the words has no place of its own): where
+	-- the first one's box begins, and the line. Believed while the run fits in the string from there.
+	if not Seat.mute and not text:find("[|\128-\255]") and ruler.CalculateScreenAreaFromCharacterSpan then
+		local ok, areas = pcall(ruler.CalculateScreenAreaFromCharacterSpan, ruler, 1, 2)
+		if not ok then
+			Seat.mute = true   -- (said once, never asked again)
+			geterrorhandler()(areas)
+		elseif type(areas) == "table" and not issecretvalue(areas) then
+			local a, tall = areas[1], ruler:GetStringHeight()
+			if type(a) == "table" and Seat.Number(a.left) and Seat.Number(a.bottom) and Seat.Number(a.height) and Seat.Number(tall)
+				and a.height > 0 and a.left >= -Seat.SLACK and a.left <= m.wide - m.run + Seat.SLACK then
+				m.left, m.told = a.left, true
+				m.mid = a.bottom + a.height / 2 - tall / 2
+			end
+		end
+	end
+	if not m.told and flags:find("OUTLINE", 1, true) then
+		-- An outline's room: half of what it widens a string by.
+		local with = ruler:GetUnboundedStringWidthForText("0")
+		ruler:SetFont(file, size, Effect.Plain(flags))
+		local without = ruler:GetUnboundedStringWidthForText("0")
+		if Seat.Number(with) and Seat.Number(without) then m.left = max(0, (with - without) / 2) end
+	end
+	ruler:SetText("")   -- (nothing of anyone's words is left standing on it)
+	Seat.kept[key] = m
+	return m
+end
+
+-- A face's ink in its letters' boxes: how far right of the run's middle (by its first and last letters) and how
+-- far under the line's (by its figures or its capitals) its middle lies. `text` nil: figures that can't be read.
+function Seat.Ink(file, size, text)
+	local face = Seat.Face(file)
+	if not face then return 0, 0 end
+	local figures = not text or not text:find("%D")
+	local under = ((face.up - face.down) / 2 - (figures and face.fig or face.cap) / 2) * size / 1000
+	local across = 0
+	if text and not text:find("|", 1, true) then
+		local l, r = face.l[text:byte(1) - 32], face.r[text:byte(-1) - 32]
+		if l and r then across = (l - r) / 2 * size / 1000 end
+	end
+	return across, under
+end
+
+function Seat.Place(fs, s)
+	local text = fs:GetText()
+	local file, size, flags = fs:GetFont()
+	local read = text ~= nil and not issecretvalue(text)
+	if read and type(text) ~= "string" then text = tostring(text) end
+	if read and text == "" then return end
+	local fonted = type(file) == "string" and not issecretvalue(file) and Seat.Number(size) and size > 0
+	flags = (type(flags) == "string" and not issecretvalue(flags)) and flags or ""
+	local scale = not s.unasked and fs:GetEffectiveScale()
+	if not Seat.Number(scale) or scale <= 0 then scale = UIParent:GetEffectiveScale() end
+	scale = (Seat.Number(scale) and scale > 0) and floor(scale * 1000 + 0.5) / 1000 or 1
+	local to, x, y, point = s.to, s.x, s.y, s.point
+	if read and fonted and s.text == text and s.file == file and s.size == size and s.flags == flags and s.scale == scale
+		and s.at == to and s.ax == x and s.ay == y and s.on == point then
 		return
 	end
-	fs:SetJustifyH("LEFT")
-	fs:SetWidth(wide + Effect.ROOM)
-	fs:SetPoint("LEFT", to, "CENTER", (x or 0) - run / 2 - Theme.Lead(fs), y or 0)
+	s.text, s.file, s.size, s.flags, s.scale = read and text or nil, file, size, flags, scale
+	s.at, s.ax, s.ay, s.on = to, x, y, point
+	local m = fonted and Seat.Measure(file, size, flags, read and text or Seat.STAND, scale) or nil
+	local across, under = 0, 0
+	if fonted then across, under = Seat.Ink(file, size, read and text or nil) end
+	fs:ClearAllPoints()
+	if m and read then
+		fs:SetJustifyH("LEFT")
+		fs:SetWidth(m.wide + Effect.ROOM)
+		fs:SetPoint("LEFT", to, point, x - (m.left + m.run / 2 + across), y + under - m.mid)
+	else
+		-- (Words the game keeps to itself, or a font it does: by the string's own middle.)
+		fs:SetWidth(0)
+		fs:SetJustifyH("CENTER")
+		fs:SetPoint("CENTER", to, point, x + (m and m.wide / 2 - (m.left + m.run / 2) or 0), y + under - (m and m.mid or 0))
+	end
+end
+
+function Theme.Centre(fs, to, x, y, point, unasked)
+	local s = Seat.seated[fs]
+	if not s then
+		s = {}
+		Seat.seated[fs] = s
+		for _, name in ipairs(Seat.WRAPPED) do
+			local original = fs[name]
+			fs[name] = function(self, ...)
+				local a, b = original(self, ...)
+				Seat.Place(self, s)
+				return a, b
+			end
+		end
+	end
+	s.to, s.x, s.y, s.point, s.unasked = to, x or 0, y or 0, point or "CENTER", unasked
+	Seat.Place(fs, s)
+end
+
+-- A change of scale: every seated string measured again where it stands.
+function Seat.All()
+	for fs, s in pairs(Seat.seated) do
+		s.scale = nil
+		Seat.Place(fs, s)
+	end
+end
+Seat.watch = CreateFrame("Frame")
+Seat.watch:RegisterEvent("UI_SCALE_CHANGED")
+Seat.watch:RegisterEvent("DISPLAY_SIZE_CHANGED")
+Seat.watch:SetScript("OnEvent", Shy.Clocked("theme: words seated again", Seat.All))
+
+-- For finding faults: what the game says of each face's letters, and the ink a seated string counts on.
+function Theme.LettersTold()
+	local lines = { "face, size, flags, words: wide, run, left, mid (the game's own answer or not), ink across, ink under" }
+	local scale = UIParent:GetEffectiveScale()
+	scale = (Seat.Number(scale) and scale > 0) and floor(scale * 1000 + 0.5) / 1000 or 1
+	local files, seen = {}, {}
+	local function Add(file)
+		if type(file) == "string" and not seen[file] then
+			seen[file] = true
+			files[#files + 1] = file
+		end
+	end
+	Add(Shy.FONT_ROUNDED)
+	Add(Shy.FONT_TEXT)
+	for _, f in ipairs(Theme.FONTS) do Add(f.file) end
+	for _, file in ipairs(files) do
+		for _, size in ipairs({ 10, 12, 19 }) do
+			for _, flags in ipairs({ "", "OUTLINE" }) do
+				for _, text in ipairs({ "1", "8", "25", "A" }) do
+					local m = Seat.Measure(file, size, flags, text, scale)
+					local across, under = Seat.Ink(file, size, text)
+					lines[#lines + 1] = ("%s, %d, %s, %s: "):format(file:match("[^\\/]+$"), size, flags == "" and "plain" or flags, text)
+						.. (m and ("%.2f, %.2f, %.2f, %.2f (%s), %.2f, %.2f"):format(m.wide, m.run, m.left, m.mid,
+							m.told and "told" or "not told", across, under) or "not measured")
+				end
+			end
+		end
+	end
+	lines[#lines + 1] = ("scale %.3f, a pixel is %.4f units"):format(scale, PixelUtil.GetPixelToUIUnitFactor() / scale)
+	return table.concat(lines, "\n")
 end
 
 -- The rest of the core needs colors at file load, before saved settings and the class are known.

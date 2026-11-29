@@ -114,9 +114,14 @@ Shy.Hover = Hover
 Hover.pinning = false
 
 -- Cells of HoverGlyphs.tga, eight across, in sheet order.
-Hover.GLYPHS = { "kill", "loot", "talk", "go", "book", "bag", "up", "use", "fly", "home", "left", "right", "coin", "star", "clock", "note" }
+Hover.GLYPHS = { "kill", "loot", "talk", "go", "book", "bag", "up", "use", "fly", "home", "left", "right", "coin", "star", "clock", "note",
+	-- Places and the people in them (the finder's).
+	"inn", "repair", "mail", "bank", "auction", "stable", "profession", "trainers", "food", "reagents", "poisons", "ammo",
+	"trade", "spirit", "stone", "object", "zone", "dungeon", "gold", "key" }
 local CELL = {}
 for index, name in ipairs(Hover.GLYPHS) do CELL[name] = index - 1 end
+local ACROSS = 8
+local DOWN = math.ceil(#Hover.GLYPHS / ACROSS)   -- the sheets' rows
 
 local MEDIA = Shy.MEDIA
 local WIDTH, TIP_WIDTH = 262, 224   -- the widest a hover with a title and one without may grow
@@ -151,20 +156,20 @@ function Hover.Glyph(texture, name, size)
 		return
 	end
 	local cell = CELL[name] or CELL.note
-	local col, row = cell % 8, math.floor(cell / 8)
+	local col, row = cell % ACROSS, math.floor(cell / ACROSS)
 	texture:SetTexture(MEDIA .. (small and "HoverGlyphsSmall" or large and "HoverGlyphsLarge" or "HoverGlyphs"))
-	texture:SetTexCoord(col / 8, (col + 1) / 8, row / 2, (row + 1) / 2)
+	texture:SetTexCoord(col / ACROSS, (col + 1) / ACROSS, row / DOWN, (row + 1) / DOWN)
 end
 
 -- The same glyph written into a line of text, in a color. At the head of a hover's line it leads the
 -- row (Hover.Lead); on the game's own tooltip it stands before the words.
 function Hover.GlyphText(name, color, size)
 	local cell = CELL[name] or CELL.note
-	local col, row = cell % 8, math.floor(cell / 8)
+	local col, row = cell % ACROSS, math.floor(cell / ACROSS)
 	size = size or 12
 	local px = size <= SMALL_GLYPH and 24 or 32
 	return ("|T%s%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d:%d:%d:%d|t"):format(MEDIA, px == 24 and "HoverGlyphsSmall" or "HoverGlyphs",
-		size, size, px * 8, px * 2, col * px, (col + 1) * px, row * px, (row + 1) * px,
+		size, size, px * ACROSS, px * DOWN, col * px, (col + 1) * px, row * px, (row + 1) * px,
 		math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5), math.floor(color[3] * 255 + 0.5))
 end
 
@@ -1999,8 +2004,8 @@ local function Plate(f, about, wide)
 	end
 	plate.level:SetText(about.level or "")
 	UI.Ink(plate.level, (dead and DEAD_INK) or (danger and danger.color) or about.levelColor or GOLD)
-	-- (Its letters on the ring's middle, as they are worn in that ink: Theme.Centre.)
-	Theme.Centre(plate.level, plate.ring, 0, UI.TitleLift(PLATE.level))
+	-- (Its ink on the ring's middle, in whatever face it wears: Theme.Centre.)
+	Theme.Centre(plate.level, plate.ring)
 	local tab = danger and danger.tab
 	plate.tab:SetShown(tab ~= nil)
 	plate.tabEdge:SetShown(tab ~= nil)

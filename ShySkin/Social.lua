@@ -1327,7 +1327,7 @@ local function Tab(def)
 	badge:SetFrameLevel(tab:GetFrameLevel() + 8)
 	UI.Skin(badge, C.fill, C.hot)
 	badge.text = Text(badge, UI.NameFont(9), C.text)
-	badge.text:SetPoint("CENTER", 0, 0)
+	Shy.Theme.Centre(badge.text, badge)
 	tab.badge = badge
 	tab.def = def
 	tab:SetScript("OnClick", function(self)

@@ -51,7 +51,7 @@ local LAYER = {
 	dungeons = { words = "instance raid", desc = "Each dungeon's entrance and levels. Click one for its floors, bosses and loot." },
 	spirits = { words = "graveyard dead", desc = "Spirit healers in each zone. When you're dead, the nearest one lights up." },
 	places = { words = "towns landmarks", desc = "Towns, landmarks and other marked places." },
-	rares = { words = "rare elite spawn", desc = "Where rare creatures turn up in a zone, with their names and levels." },
+	rares = { words = "rare elite spawn", desc = "Where rare creatures turn up in a zone. Click one to see its places and be led to each." },
 	directions = { words = "guard gossip",
 		desc = "The place a guard points you to. The map opens on it, and a click has the arrow lead you there." },
 	links = { words = "doors caves entrances", desc = "Doors and paths into other maps. Click one to open that map." },

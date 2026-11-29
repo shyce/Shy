@@ -30,6 +30,8 @@
 --        opts.lead: the journey being followed; it is kept until another is clearly quicker (STAY)
 --        opts.by: { flight = false, boat = false, ... }: ways not to take
 --        opts.now: worked out on the spot (a test, a generator), never "working"
+--        opts.done: called once when a walk this journey waits on is known (Shy.Way.Ask's `done`): whoever
+--        asked asks again then, in that frame, and need not wait for the news, which comes a second apart
 --   T.Follow(journey), T.Following() -> journey        the journey the player follows now, as whoever leads them
 --                                                      says (one at a time; nil: none)
 --   T.Flights() -> { [node] = true }                   the flight points the character knows
@@ -46,8 +48,11 @@
 --                                                      quiet: no SHY_TERRAIN (many at once)
 --   T.Kept(ride, seconds [, aboard])                   a ride timed from its stop to where it lands (aboard: from
 --                                                      setting off); each the mean of the last few (Ride.lua times them)
---   T.Rides(), T.Stops()                               every ride ({ from, to, by, aboard, wait, whose, key, line })
---                                                      and every stop
+--   T.Rides(), T.Stops()                               every ride ({ from, to, by, aboard, wait, whose, key, line,
+--                                                      boat }) and every stop
+--   T.Boats(), T.Legs()                                every boat (the stops it calls at, in order) and every leg
+--                                                      of one (its way from a stop to the next)
+--   T.Via(ride) -> { stop, ... }                       the stops its boat calls at on the way
 --   T.RideSeconds(ride [, aboard]) -> seconds, sure    a ride as the character takes it, its wait in it (aboard: none)
 --
 -- How: the stops (every flight point, dock, zeppelin tower, airboat landing, tram door and portal) are a
@@ -96,12 +101,13 @@ function T.OnMap(map, x, y, opts)
 end
 
 function T.Here()
-	-- (Aboard a boat, a zeppelin or the tram: where it lands, Ride.lua.)
+	-- (Aboard a boat, a zeppelin or the tram: where you get off, else where it lands next, Ride.lua.)
 	local ride = T.Riding and T.Riding()
 	if ride then
-		if not ride.to then return nil end
-		local place = T.Place(ride.to.world, ride.to.north, ride.to.west, { up = ride.to.up, name = ride.to.name })
-		place.map, place.x, place.y, place.aboard = ride.to.map, ride.to.x, ride.to.y, ride.by
+		local to = ride.goal or ride.to
+		if not to then return nil end
+		local place = T.Place(to.world, to.north, to.west, { up = to.up, name = to.name })
+		place.map, place.x, place.y, place.aboard = to.map, to.x, to.y, ride.by
 		return place
 	end
 	if UnitOnTaxi("player") and Flight then
@@ -153,14 +159,50 @@ local function Made()
 			made.byNode[stop.node] = stop
 		end
 	end
+	made.boats, made.legs = {}, {}
+	for index, raw in ipairs(data.boats or {}) do
+		local boat = { by = raw[1], whose = raw[2] or "", calls = {}, index = index }
+		local lines = data.legs and data.legs[index] or {}
+		for k = 3, #raw - 2, 3 do
+			local n = #boat.calls + 1
+			boat.calls[n] = { stop = made.stops[raw[k]], halted = raw[k + 1], sailed = raw[k + 2], line = lines[n] }
+		end
+		made.boats[index] = boat
+	end
 	for index, raw in ipairs(data.rides) do
 		local from, to = made.stops[raw[1]], made.stops[raw[2]]
 		local ride = { from = from, to = to, by = raw[3], aboard = raw[4], wait = raw[5] or 0, whose = raw[6] or "",
-			key = raw[3] .. ":" .. from.id .. ">" .. to.id, line = data.lines and data.lines[index] or nil }
+			key = raw[3] .. ":" .. from.id .. ">" .. to.id, line = data.lines and data.lines[index] or nil,
+			boat = raw[7] and made.boats[raw[7]] or nil }
 		made.rides[#made.rides + 1] = ride
 		made.byKey[ride.key] = ride
 		local out = made.out[raw[1]]
 		out[#out + 1] = ride
+	end
+	-- Each boat's legs, from each stop it calls at to the next: the ride there where one is on that boat. With
+	-- no boats known, each ride with a line is a leg of its own.
+	for _, boat in ipairs(made.boats) do
+		local count = #boat.calls
+		boat.legs = {}
+		for n, call in ipairs(boat.calls) do
+			local nextCall = boat.calls[n % count + 1]
+			local leg = { from = call.stop, to = nextCall.stop, by = boat.by, whose = boat.whose, line = call.line,
+				boat = boat, call = n, aboard = call.sailed,
+				key = boat.by .. ":" .. call.stop.id .. ">" .. nextCall.stop.id .. "@" .. boat.index }
+			for _, ride in ipairs(made.out[call.stop.index]) do
+				if ride.boat == boat and ride.to == nextCall.stop then leg.ride = ride end
+			end
+			made.legs[#made.legs + 1] = leg
+			boat.legs[n] = leg
+		end
+	end
+	if #made.boats == 0 then
+		for _, ride in ipairs(made.rides) do
+			if ride.line then
+				made.legs[#made.legs + 1] = { from = ride.from, to = ride.to, by = ride.by, whose = ride.whose, line = ride.line,
+					aboard = ride.aboard, ride = ride, key = ride.key }
+			end
+		end
 	end
 	return made
 end
@@ -291,6 +333,39 @@ end
 function T.Stops()
 	local m = Made()
 	return m and m.stops or {}
+end
+
+-- Every boat, zeppelin and airboat ({ by, whose, calls = { { stop, halted, sailed, line }, ... }, legs, index }),
+-- the stops it calls at in the order it sails them; and every leg ({ from, to, by, whose, line, boat, call,
+-- aboard, ride, key }), a boat's way from one stop to the next (boat.legs[n] leaves from boat.calls[n]).
+function T.Boats()
+	local m = Made()
+	return m and m.boats or {}
+end
+
+function T.Legs()
+	local m = Made()
+	return m and m.legs or {}
+end
+
+-- The stops a ride's boat calls at on the way, after where it leaves and before where it lands: { stop, ... }
+-- (none for a boat that goes straight there).
+local NONE = {}
+function T.Via(ride)
+	local boat = ride and ride.boat
+	if not boat then return NONE end
+	local calls, count = boat.calls, #boat.calls
+	for n, call in ipairs(calls) do
+		if call.stop == ride.from then
+			local out = {}
+			for k = 1, count - 1 do
+				local stop = calls[(n + k - 1) % count + 1].stop
+				if stop == ride.to then return out end
+				out[#out + 1] = stop
+			end
+		end
+	end
+	return NONE
 end
 
 function T.Learn(node, quiet)
@@ -453,14 +528,14 @@ end
 
 -- Seconds over the ground from one place to another, as the character goes (T.Paced: ridden where they ride):
 -- seconds; or nil and "working"; or the least it can be and "far"; or nil (no way).
-local function Walk(from, to, now)
+local function Walk(from, to, now, done)
 	if from.world ~= to.world then return nil end
 	-- A walk from a stop starts at the stop's height (from.up). Where you stand has none.
 	local seconds, state, least
 	if now then
 		seconds, state, least = T.Seconds(from.world, from.north, from.west, to.north, to.west, to.level, to.up, from.up)
 	else
-		seconds, state, least = T.Ask(from.world, from.north, from.west, to.north, to.west, to.level, to.up, nil, from.up)
+		seconds, state, least = T.Ask(from.world, from.north, from.west, to.north, to.west, to.level, to.up, done, from.up)
 	end
 	if seconds then return T.Paced(seconds) end
 	if state == "far" then return least and T.Paced(least) or Straight(from, to) / RUN, "far" end
@@ -519,7 +594,7 @@ end
 
 local function Solve(from, goals, opts)
 	local g = Graph(opts and opts.by)
-	local now = opts and opts.now
+	local now, done = opts and opts.now, opts and opts.done
 	local stops = g and g.m.byWorld[from.world] or {}
 	local kept = Linked(g)
 	local frame, turn = GetTime(), T.worked or 0
@@ -661,7 +736,7 @@ local function Solve(from, goals, opts)
 				if link.open == frame and link.turn == turn then
 					state = "working"
 				else
-					seconds, state = Walk(link.from, link.to, now)
+					seconds, state = Walk(link.from, link.to, now, done)
 				end
 				if state == "working" then
 					open = true
@@ -750,7 +825,7 @@ local function Again(from, goal, journey, opts)
 			if index == 1 then leg.from = from end
 			if index == journey.n then leg.to = goal end
 			if index == 1 or index == journey.n then
-				local seconds, state = Walk(leg.from, leg.to, opts and opts.now)
+				local seconds, state = Walk(leg.from, leg.to, opts and opts.now, opts and opts.done)
 				if not seconds then return nil end
 				leg.seconds, leg.far = seconds, state == "far" or nil
 				if leg.far then least = true end
@@ -803,7 +878,7 @@ function T.Journey(from, to, opts)
 		local worth = math.max(seconds / GAIN, seconds + SPARE)
 		for index, place in ipairs(goals) do
 			if place.world == from.world and Straight(from, place) / RUN < worth then
-				local s, state = Walk(from, place, opts and opts.now)
+				local s, state = Walk(from, place, opts and opts.now, opts and opts.done)
 				if state == "working" then working = true end
 				if s and not state and (not walked or s < walked) then walked, which = s, index end
 			end

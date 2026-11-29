@@ -1117,17 +1117,32 @@ function Node.Show(row, stop, place, bare)
 	end
 end
 
--- A stop you put on your route yourself (a place of it, or a quest you picked): the row washed in your color
--- (the theme's accent) from the rail, fading out to the right.
+-- A stop that changes where you were being led: one you put on your route yourself (a place of it, or a quest you
+-- picked), or a ride on the way to one (stop.detour: Node.Detours). Its row alone is washed, in the route's own blue
+-- as its banner is (Run.lua), from the rail and fading out to the right: the rows under it, which wait their turn,
+-- stay as they were, so what changed and what didn't read apart at a glance.
 function Node.Mine(row, stop)
-	local mine = stop ~= nil and (stop.picked ~= nil or stop.kind == "way")
-	local said = mine and written.epoch or false
-	if row.mineSaid == said then return end
-	row.mineSaid = said
+	local mine = stop ~= nil and (stop.picked ~= nil or stop.kind == "way" or stop.detour == true)
+	if row.mineSaid == mine then return end
+	row.mineSaid = mine
 	row.mine:SetShown(mine)
 	if mine then
-		local r, g, b = Shy.Theme.Accent()
-		row.mine:SetGradient("HORIZONTAL", CreateColor(r, g, b, MINE.from), CreateColor(r, g, b, MINE.to))
+		local blue = ns.MARK.gem
+		row.mine:SetGradient("HORIZONTAL", CreateColor(blue[1], blue[2], blue[3], MINE.from), CreateColor(blue[1], blue[2], blue[3], MINE.to))
+	end
+end
+
+-- Marks the rides that are part of a detour: a flight or a crossing right before a stop of your route (or before
+-- another such ride). Asked as the card's stops are chosen, before any row is laid.
+function Node.Detours(stops)
+	local ahead = false
+	for i = #stops, 1, -1 do
+		local stop = stops[i]
+		if stop.kind == "fly" then
+			stop.detour = ahead or nil
+		else
+			ahead = stop.kind == "way" or stop.picked ~= nil
+		end
 	end
 end
 
@@ -1331,7 +1346,8 @@ function ns.CreateCard(parent, onResize)
 	-- a restart.)
 	card.style = UI.Segmented(card.controls, { "Zone", "Guide", "Dungeon" },
 		function()
-			if ns.Run and ns.Run.Doing() then return 3 end
+			-- (A quest chain followed stands in for your guide: Guide stays lit, and picking it again ends the chain.)
+			if ns.Run and ns.Run.Doing() then return ns.Chain and ns.Chain.Doing() and 2 or 3 end
 			return ns.Following() and 2 or 1
 		end,
 		function(index)
@@ -1866,7 +1882,8 @@ function ns.CreateCard(parent, onResize)
 	end
 
 	-- The card's color while it leads you somewhere off your guide's order (Head: self.tint): gold for a step you
-	-- took, ice blue for a place you sent yourself to. A wash over the whole card, so anyone can tell at a glance,
+	-- took. A wash over the whole card, so anyone can tell at a glance (a place you sent yourself to washes its
+	-- own rows alone: Node.Mine),
 	-- and the housing you see in it: the deck's column while the card is docked and on screen there (the deck shows
 	-- one tab at a time), else the card's own. Off it goes elsewhere.
 	function card:Gild()
@@ -1904,11 +1921,10 @@ function ns.CreateCard(parent, onResize)
 		else
 			self.count:SetText("")
 		end
-		-- (Gold for a step you took; ice blue, as its marks are, while a place of your route leads: a /way, a pin on
-		-- the map, a place found or shared. Only the card on screen: the options' sample shows no route.)
-		local heading = self.list ~= nil and R.Heading() or nil
+		-- (Gold for a step you took. A place of your route that leads washes only its own rows, in blue, with the
+		-- banner over them: Node.Mine, Run.Banner. The rest of the card is as it was.)
 		self.took = took
-		self.tint = took and C.alert or (heading and heading.kind == "way" and ns.MARK.gem) or nil
+		self.tint = took and C.alert or nil
 		self:Gild()
 		self.skip:ClearAllPoints()
 		self.count:ClearAllPoints()
@@ -2429,6 +2445,7 @@ function ns.CreateCard(parent, onResize)
 		-- (No more than there are rows for, with those the places ahead and the errands take.)
 		local shown = math.min(#stops, #self.rows - MAX_AHEAD - MAX_ERRANDS)
 		self.stops = stops
+		Node.Detours(stops)
 
 		local stop = stops[1]
 		-- Leading with the route's own first stop: a filter may put another in the lead, or none. GuideButtons.lua's

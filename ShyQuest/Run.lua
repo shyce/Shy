@@ -1,3 +1,5 @@
+-- (A quest chain followed is a run too, made by Chain.lua: Run.Begin, a guide with `chain` set, its own words on the
+-- banner and its color for the card's.)
 -- A dungeon run: every step you still need for one dungeon's quests, as a guide of its own that stands in
 -- for yours until they are done, whatever your place in it. It is made from your faction's guides: first
 -- the quests the dungeon's own wait on (each from the guide that takes it, and whatever those wait on in
@@ -197,6 +199,7 @@ local function Written(quest, has)
 	if not has.turnin then out[#out + 1] = { "turnin", Visit(ns.Route.Usable(quest.ends), { type = "turnin", quest = quest.id }) } end
 	return out
 end
+Run.Written = Written   -- (a quest chain's steps are written the same way: Chain.lua)
 
 -- The run's guide for a dungeon, or nil when its guides have no steps for it. `prefer`: the guide it stands
 -- in for, whose own copy of the dungeon's steps it takes.
@@ -377,8 +380,12 @@ end
 function Run.Guide(run)
 	local guide = made[run.short]
 	if guide == nil then
-		local dungeon = ns.Detour(run.short)
-		guide = dungeon and Make(dungeon, G.ByKey(run.back)) or false
+		local dungeon = not run.chain and ns.Detour(run.short)
+		if run.chain then
+			guide = ns.Chain and ns.Chain.Make(run.chain) or false
+		else
+			guide = dungeon and Make(dungeon, G.ByKey(run.back)) or false
+		end
 		if guide then G.Adopt(guide) end
 		made[run.short] = guide
 	end
@@ -393,30 +400,40 @@ function Run.Start(short)
 		T:Print(("you've done every quest for |cffffffff%s|r."):format(dungeon.name))
 		return
 	end
-	local state = ns.char.guide
-	local was = type(state.run) == "table" and state.run or nil
-	local back = was and was.back or state.key
-	local picked = was and was.picked or state.picked
-	local guide = Make(dungeon, G.ByKey(back))
+	local guide, zone = Run.Begin(short, function(back) return Make(dungeon, back) end)
 	if not guide then
 		T:Print(("your guides have no steps for |cffffffff%s|r."):format(dungeon.name))
 		return
 	end
+	T:Print(zone and ("showing every step for the quests of |cffffffff%s|r. The card goes back to your zone's quests once they're done.")
+		:format(dungeon.name)
+		or ("showing every step for the quests of |cffffffff%s|r. Your guide picks up where you left off once they're done.")
+		:format(dungeon.name))
+end
+
+-- A run begun, of any kind: make(the guide it stands in for) gives its guide (nil: there is none, and nothing
+-- changes); `chain`: what a quest chain's is made of again after a reload (Chain.lua). The guide it stands in for
+-- keeps its place; a run begun during another stands in for the same guide. Returns the guide, and whether it
+-- began in zone mode.
+function Run.Begin(short, make, chain)
+	local state = ns.char.guide
+	local was = type(state.run) == "table" and state.run or nil
+	local back = was and was.back or state.key
+	local picked = was and was.picked or state.picked
+	local guide = make(G.ByKey(back))
+	if not guide then return nil end
 	made[short] = guide
 	fresh = true
 	-- From zone mode the card follows the run, and goes back to zone mode when it ends (Run.Ended).
 	-- flipped: the run turned the guide on, for every character on the profile, and turns it off again.
 	local zone = (was and was.zone) or (not ns.Following()) or nil
 	local flipped = (was and was.flipped) or (zone and not T.db.guide.follow) or nil
-	state.run = { short = short, back = back, picked = picked, zone = zone, flipped = flipped }
+	state.run = { short = short, back = back, picked = picked, zone = zone, flipped = flipped, chain = chain }
 	if zone and not T.db.guide.follow then T.db.guide.follow = true end
 	G.Run(guide)
-	Shy:Fire("SHY_DUNGEON_RUN", dungeon.map)
+	Shy:Fire("SHY_DUNGEON_RUN", guide.map)
 	if zone and not was then ns.Apply() end
-	T:Print(zone and ("showing every step for the quests of |cffffffff%s|r. The card goes back to your zone's quests once they're done.")
-		:format(dungeon.name)
-		or ("showing every step for the quests of |cffffffff%s|r. Your guide picks up where you left off once they're done.")
-		:format(dungeon.name))
+	return guide, zone
 end
 
 -- A run over (Guide.lua's EndRun): one started from zone mode puts the card back in it. `kept`: a guide was picked
@@ -736,10 +753,23 @@ local function Journal()
 end
 
 local function Tip(banner)
-	local guide = G.current
+	local guide = banner.guide or G.current
+	if guide and guide.route then
+		-- Your route: its stops in order, and what the way back does.
+		local lines = UI.Lines()
+		lines:AddLine("Your route")
+		lines:AddLine(ns.Following() and "Your guide is on hold. It picks up where you left it once you've been there."
+			or "Your zone's quests come back once you've been there.", C.text[1], C.text[2], C.text[3], true)
+		lines:AddLine(" ")
+		for i, stop in ipairs(ns.Plan.List()) do
+			lines:AddDoubleLine(i .. ". " .. (stop.title or "A place"), stop.where or "", C.text[1], C.text[2], C.text[3], C.dim[1], C.dim[2], C.dim[3])
+		end
+		UI.Tip(banner, lines, { side = "TOP" })
+		return
+	end
 	if not (guide and guide.run) then return end
 	local lines = UI.Lines()
-	lines:AddLine("Dungeon run: " .. guide.title)
+	lines:AddLine((guide.chain and "Quest chain: " or "Dungeon run: ") .. guide.title)
 	local back = G.ByKey(ns.char.guide.run and ns.char.guide.run.back)
 	local says
 	if Run.Back() == "zone" then
@@ -759,7 +789,7 @@ local function Tip(banner)
 	UI.Tip(banner, lines, { side = "TOP", hints = { { "left", Run.BackWords() } } })
 end
 
--- The phase the run is in: its main live step's (1 to #PHASES), or nil.
+-- The phase the run is in: its main live step's (1 to #PHASES; a chain's: which of its quests), or nil.
 Phase = function(guide)
 	for _, entry in ipairs(G.active) do
 		if not entry.side then return guide.phases and guide.phases[entry.step.index] end
@@ -798,7 +828,7 @@ local function Create(card)
 	b.breathe = breathe
 	-- The words stand on the picture: lettered by the kit for that ground (UI.Letter), its ink, outline and shadow
 	-- what reads there; the accent's words and the link keep their own ink, a shadow under them at the least.
-	b.kicker = UI.Letter(UI.Text(b, "DUNGEON RUN", 10, true, Shy.Theme.Accent), { least = "shadow" })
+	b.kicker = UI.Letter(UI.Text(b, "", 10, true, Shy.Theme.Accent), { least = "shadow" })
 	b.kicker:SetPoint("LEFT", b.dot, "RIGHT", 5, 0)
 	b.title = UI.Letter(UI.Text(b, "", 18, true, C.head), { least = "shadow", ground = BANNER.ground })
 	b.title:SetPoint("TOPLEFT", BANNER.pad, -23)
@@ -815,14 +845,20 @@ local function Create(card)
 	b.count:SetWordWrap(false)
 	-- The run's phases along the foot (Getting ready, Pick up, Dungeon, Hand in): a bar and its word each, the one
 	-- you're in lit, those behind you half lit, those ahead dim. Laid across in Banner.
+	-- (A chain's are its quests, a bar each and no word: made as they are needed, Banner.)
 	b.phases = {}
-	for i, phase in ipairs(PHASES) do
-		local bar = b:CreateTexture(nil, "OVERLAY")
-		bar:SetHeight(BANNER.line)
-		local word = UI.Letter(UI.Text(b, phase[2]:upper(), 9, true, C.dim), { least = "shadow" })
-		word:SetWordWrap(false)
-		word:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 3)
-		b.phases[i] = { bar = bar, word = word }
+	function b.Phase(i)
+		local phase = b.phases[i]
+		if not phase then
+			local bar = b:CreateTexture(nil, "OVERLAY")
+			bar:SetHeight(BANNER.line)
+			local word = UI.Letter(UI.Text(b, "", 9, true, C.dim), { least = "shadow" })
+			word:SetWordWrap(false)
+			word:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 3)
+			phase = { bar = bar, word = word }
+			b.phases[i] = phase
+		end
+		return phase
 	end
 	-- The way back, at the top right: to the guide, or to zone mode when the run began there.
 	b.back = CreateFrame("Button", nil, b)
@@ -831,7 +867,10 @@ local function Create(card)
 	b.back:SetPoint("TOPRIGHT", -6, -5)
 	b.back:SetScript("OnEnter", function(self) UI.Ink(self.label, C.hot) end)
 	b.back:SetScript("OnLeave", function(self) UI.Ink(self.label, C.dim) end)
-	b.back:SetScript("OnClick", function() Run.Stop() end)
+	-- (Your route's way back clears it: what led before leads again.)
+	b.back:SetScript("OnClick", function()
+		if b.guide and b.guide.route then ns.Plan.Clear() else Run.Stop() end
+	end)
 	-- Beside it, the dungeon's bosses and loot (the maps' journal, where it is).
 	b.journal = CreateFrame("Button", nil, b)
 	b.journal.label = UI.Letter(UI.Text(b.journal, "Bosses and loot", 10, true, C.dim), { least = "shadow" })
@@ -845,7 +884,9 @@ local function Create(card)
 	end)
 	b:SetScript("OnEnter", function(self) Tip(self) end)
 	b:SetScript("OnLeave", function(self) UI.TipHide(self) end)
-	b:SetScript("OnClick", function() Run.Stop() end)
+	b:SetScript("OnClick", function()
+		if not (b.guide and b.guide.route) then Run.Stop() end
+	end)
 
 	-- The flourish of a run started: the banner fades in, and a band of light sweeps across its picture.
 	b:SetClipsChildren(true)
@@ -883,18 +924,32 @@ local function Flourish(b, guide, width)
 	PlaySound(SOUNDKIT.READY_CHECK)
 	if Shy.Notices and Shy.Notices.Voice then
 		Shy.Notices.Voice("shyquest-run", { priority = 5, hold = BANNER.notice, icon = "Interface\\AddOns\\ShyQuest\\Media\\ShyQuest",
-			title = guide.title, under = "Dungeon run" })
+			title = guide.title, under = guide.chain and "Quest chain" or "Dungeon run" })
 	end
 end
 
 -- Lays the banner at `y` on `host` (the card's body, where it scrolls with the lead; the card itself if none),
 -- `width` wide; `offset` is how far under the card's top the host's top stands. Card.lua asks as it lays its body
 -- out. Returns the height it takes, 0 when there is no run.
+-- Your route leading (Plan.lua: a place you sent yourself to, "Take me there"): the same banner in the route's own
+-- blue, the place that leads for its name, a bar for each stop, and the way back, which clears the route. One
+-- table, told anew at each layout: nothing is made for it.
+local routed = { route = true, chain = true, picture = false, quests = NONE, now = 1 }
+local function Routed()
+	local list = ns.Plan and ns.Plan.List() or NONE
+	local first = list[1]
+	if not first then return nil end
+	routed.theme = routed.theme or { color = ns.MARK.gem }
+	routed.title, routed.sub, routed.count = first.title or "Your route", first.where or "", #list
+	return routed
+end
+
 function Run.Banner(card, y, width, host, offset)
 	host, offset = host or card, offset or 0
-	local guide = G.current
+	-- (Your route leads ahead of a run, as it does ahead of your guide.)
+	local guide = Routed() or G.current
 	local b = card.runBanner
-	if not (guide and guide.run and ns.Following()) then
+	if not (guide and (guide.route or (guide.run and ns.Following()))) then
 		Dress(card, nil, width)
 		if b then
 			b:Hide()
@@ -906,41 +961,76 @@ function Run.Banner(card, y, width, host, offset)
 		local one = Picture(guide.map)
 		guide.picture = one and one.file > 0 and one.cut and one or false
 	end
-	Dress(card, guide, width, offset + y + BANNER.tall)
+	-- (The card itself is a run's to dress; your route leaves it its own, and the banner alone wears the blue.)
+	Dress(card, not guide.route and guide or nil, width, offset + y + BANNER.tall)
 	if not b then
 		b = Create(card)
 		card.runBanner = b
 	end
 	if b:GetParent() ~= host then b:SetParent(host) end
+	b.guide = guide
+	local own = guide.route and guide.theme.color or nil
+	if b.own ~= own then
+		b.own = own
+		if own then Theme.Scope(b, own[1], own[2], own[3]) else Theme.Scope(b) end
+	end
 	b:ClearAllPoints()
 	b:SetPoint("TOPLEFT", 0, -y)
 	b:SetPoint("TOPRIGHT", 0, -y)
 	b.title:SetText(guide.title)
-	local low, high = guide.low or 0, guide.high or 0
-	local levels = high > 0 and high ~= low and ("levels %d-%d"):format(low, high) or ("level %d"):format(low)
-	b.sub:SetText(guide.where and (guide.where .. "  \194\183  " .. levels) or levels)
-	local done, carried, quests = 0, 0, guide.quests or NONE
-	for _, id in ipairs(quests) do
-		local state = State(id)
-		if state == "done" then done = done + 1 elseif state == "carried" then carried = carried + 1 end
+	b.kicker:SetText(guide.route and "YOUR ROUTE" or guide.chain and "QUEST CHAIN" or "DUNGEON RUN")
+	-- (No picture behind it: a wash of the run's own color, fading across, in the shade's place.)
+	local wash = not guide.picture and guide.theme and guide.theme.color or nil
+	if b.wash ~= wash then
+		b.wash = wash
+		if wash then
+			b.shade:SetGradient("HORIZONTAL", CreateColor(wash[1], wash[2], wash[3], 0.30), CreateColor(wash[1], wash[2], wash[3], 0.03))
+		else
+			b.shade:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, BANNER.shade), CreateColor(0, 0, 0, 0.25))
+		end
 	end
-	b.count:SetText(carried > 0 and ("%d of %d done  \194\183  %d in log"):format(done, #quests, carried)
-		or ("%d of %d quests done"):format(done, #quests))
+	if guide.route then
+		-- (Where the place is, and how many stops your route has.)
+		b.sub:SetText(guide.sub)
+		b.count:SetText(guide.count == 1 and "1 stop" or (guide.count .. " stops"))
+	else
+		local low, high = guide.low or 0, guide.high or 0
+		local levels = high > 0 and high ~= low and ("levels %d-%d"):format(low, high) or ("level %d"):format(low)
+		b.sub:SetText(guide.where and (guide.where .. "  \194\183  " .. levels) or levels)
+		local done, carried, quests = 0, 0, guide.quests or NONE
+		for _, id in ipairs(quests) do
+			local state = State(id)
+			if state == "done" then done = done + 1 elseif state == "carried" then carried = carried + 1 end
+		end
+		b.count:SetText(carried > 0 and ("%d of %d done  \194\183  %d in log"):format(done, #quests, carried)
+			or ("%d of %d quests done"):format(done, #quests))
+	end
 	-- Where it is and its levels in the room the count leaves, cut short rather than run under it.
 	b.sub:SetWidth(math.max(40, width - BANNER.pad * 2 - b.count:GetStringWidth() - 10))
-	local now = Phase(guide) or 1
+	local now = guide.now or Phase(guide) or 1
+	-- (A dungeon's four phases, each with its word; a chain's quests or your route's stops, a bar each.)
+	local count = guide.chain and math.max(1, guide.count or 1) or #PHASES
 	-- (Laid across again only for a new width, painted again only for a new phase: the theme keeps what was worn.)
-	if b.laidWidth ~= width then
-		b.laidWidth = width
-		local each = (width - BANNER.pad * 2 - BANNER.phaseGap * (#PHASES - 1)) / #PHASES
-		for i, phase in ipairs(b.phases) do
+	local chained = guide.chain == true
+	if b.laidWidth ~= width or b.laidCount ~= count or b.laidChain ~= chained then
+		b.laidWidth, b.laidCount, b.laidChain, b.phase = width, count, chained, nil
+		local each = (width - BANNER.pad * 2 - BANNER.phaseGap * (count - 1)) / count
+		for i = 1, count do
+			local phase = b.Phase(i)
 			phase.bar:ClearAllPoints()
 			phase.bar:SetPoint("BOTTOMLEFT", BANNER.pad + (i - 1) * (each + BANNER.phaseGap), 8)
 			phase.bar:SetWidth(math.max(1, each))
+			phase.bar:Show()
+			phase.word:SetText(guide.chain and "" or PHASES[i][2]:upper())
+		end
+		for i = count + 1, #b.phases do
+			b.phases[i].bar:Hide()
+			b.phases[i].word:SetText("")
 		end
 	end
 	if b.phase ~= now then
-		for i, phase in ipairs(b.phases) do
+		for i = 1, count do
+			local phase = b.phases[i]
 			if i == now then
 				UI.Paint(phase.bar, Shy.Theme.Accent)
 				UI.Ink(phase.word, Shy.Theme.Accent)
@@ -954,13 +1044,13 @@ function Run.Banner(card, y, width, host, offset)
 		end
 	end
 	b.phase = now
-	b.back.label:SetText(Run.BackWords(true))
+	b.back.label:SetText(guide.route and (ns.Following() and "Back to guide" or "Back to zone") or Run.BackWords(true))
 	b.back:SetSize(b.back.label:GetStringWidth() + 8, 16)
-	b.journal:SetShown(Journal() ~= nil)
+	b.journal:SetShown(Journal() ~= nil and guide.map ~= nil)
 	b.journal:SetSize(b.journal.label:GetStringWidth() + 8, 16)
 	b:Show()
 	if not b.breathe:IsPlaying() then b.breathe:Play() end
-	if fresh then
+	if fresh and not guide.route then
 		fresh = false
 		Flourish(b, guide, width)
 	end
@@ -970,14 +1060,16 @@ end
 -- The card's caption for a step of the run (`index`): its phase and the dungeon ("PICK UP  ·  THE DEADMINES").
 function Run.Caption(guide, index)
 	if not (guide and guide.run) then return nil end
+	if guide.chain then return "QUEST CHAIN  \194\183  " .. (guide.title or guide.name):upper() end
 	local phase = PHASES[guide.phases and index and guide.phases[index] or 0]
 	return (phase and phase[1] or "DUNGEON RUN") .. "  \194\183  " .. (guide.title or guide.name):upper()
 end
 
--- Asking first. A dungeon's first step can be across the world. The first time one leads the guide, a small
--- window asks before you travel:
+-- Asking first. A dungeon is a mode of its own: its steps are no part of your guide until you say so. When the
+-- guide comes to a dungeon's quests (one the plan has for you: ticked, or at your level), a small window asks:
 --   Do it now        starts the run (Dungeon mode)
---   As I get there   its steps stay in the guide and lead only when you're near them (Guide.lua's Away)
+--   Add to my guide  its steps stay in the guide and lead only when you're near them (Guide.lua's Away); its
+--                    quests in the log and on offer nearby join the route too (ns.DungeonWaits)
 --   Later            puts it off for two hours, then asks again
 --   Skip it          drops its quests for good
 -- Closing it is Later. The answer is kept per dungeon and character (ns.char.asked: "along" or "skip").
@@ -998,12 +1090,53 @@ function ns.DungeonAlong(short)
 	return asked ~= nil and asked[short] == "along"
 end
 
--- The dungeon the guide's leading step is for, or nil. Never during a run.
+-- Where a dungeon's own steps begin in a guide, or nil: read once a guide.
+local firsts = setmetatable({}, { __mode = "k" })
+local function First(guide, short)
+	local known = firsts[guide]
+	if not known then
+		known = {}
+		firsts[guide] = known
+	end
+	local first = known[short]
+	if first == nil then
+		first = false
+		local mark = 'dungeon="' .. short .. '"'
+		for index, raw in ipairs(guide.raw) do
+			if (type(raw) ~= "string" or raw:find(mark, 1, true)) and Own(guide, index, short) then
+				first = index
+				break
+			end
+		end
+		known[short] = first
+	end
+	return first or nil
+end
+
+-- The dungeon to ask about now, or nil: one the plan has for you (ticked, or at your level: ns.DungeonOn) with
+-- quests left, not asked about yet, whose quests your guide has come to (its place is at or past the first of
+-- them). Its steps are no part of the guide until you add it, so none of them leads to say so. Never during a run.
 local function Leading()
 	local guide = G.current
 	if not guide or guide.run or not ns.Following() then return nil end
-	local entry = G.active[1]
-	return entry and ns.Detour(G.Dungeon(entry.step.index, entry.guide)) or nil
+	local at
+	for _, entry in ipairs(G.active) do
+		if not entry.guide and not entry.side then
+			at = entry.step.index
+			break
+		end
+	end
+	if not at then return nil end
+	local asked = Asked()
+	for _, dungeon in ipairs(ns.Detours()) do
+		local short = dungeon.short
+		-- (One you skipped is asked about again only once you put it back yourself.)
+		if (asked[short] == nil or asked[short] == "skip") and ns.DungeonOn(short) then
+			local first = First(guide, short)
+			if first and first <= at and Run.Left(dungeon) then return dungeon end
+		end
+	end
+	return nil
 end
 
 -- how: "now", "along", "skip", or "later" (also when closed).
@@ -1013,8 +1146,9 @@ local function Answer(how)
 	asking = nil
 	ask:Hide()
 	if how == "now" then
-		-- (If the run is stopped early, what's left waits until you're near it.)
-		Asked()[dungeon.short] = "along"
+		-- (Asked and answered. If the run is stopped early its steps are out of the guide again: the card's
+		-- Dungeon switch starts it anew.)
+		Asked()[dungeon.short] = "now"
 		Run.Start(dungeon.short)
 	elseif how == "along" then
 		Asked()[dungeon.short] = "along"
@@ -1069,7 +1203,7 @@ local function CreateAsk()
 		return row
 	end
 	ask.now = Choice("Do it now", "Drop what you're doing and go.", "now")
-	ask.along = Choice("As I get there", "Its steps come up when you're near.", "along")
+	ask.along = Choice("Add to my guide", "Its steps come up when you're near.", "along")
 	ask.later = Choice("Later", "Ask again in 2 hours.", "later")
 	ask.skip = Choice("Skip it", "Leave it out of your guide.", "skip")
 end

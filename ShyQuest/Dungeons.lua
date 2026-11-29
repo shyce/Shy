@@ -1,4 +1,5 @@
--- The dungeons step of character setup (Shy.Setup): which dungeons' quests join the guide.
+-- The dungeons step of character setup (Shy.Setup): which dungeons you are asked about as the guide comes to
+-- their quests. None joins the guide until you add it there (Run.lua's question) or run it (Dungeon mode).
 -- Three ways (T.db.guide.dungeonPlan):
 --   "ready"    at your level. Each dungeon's quests come in when you reach the levels the Group
 --              Finder suggests. The ones you tick come in at any level.
@@ -22,9 +23,9 @@ ns.Dungeons = Dungeons
 
 -- (Each way's line fits a tile's one line.)
 local WAYS = {
-	{ value = "ready", name = "At my level", glyph = "up", say = "Each one at its level, plus any you tick" },
-	{ value = "ticked", name = "The ones I pick", glyph = "star", say = "Only the ones you tick below" },
-	{ value = "never", name = "None", glyph = "go", say = "No dungeon quests in your guide" },
+	{ value = "ready", name = "At my level", glyph = "up", say = "Asked about each at its level, and any you tick" },
+	{ value = "ticked", name = "The ones I pick", glyph = "star", say = "Asked only about the ones you tick below" },
+	{ value = "never", name = "None", glyph = "go", say = "Never asked about a dungeon" },
 }
 local TILE_H, GAP, BREAK = 58, 8, 10   -- a way's tile (the immersion step's); between tiles and cards; ways to gallery
 local PER = 4                          -- cards to a row: 244 wide on the window's page, the picture 2:1

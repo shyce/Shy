@@ -1827,9 +1827,10 @@ local function Build()
 		-- (Not one sent for an item first, R.Needs: the loot may be that item, and the stop goes on. Nor one
 		-- that says what else is found on its ground, stop.also: that may be another quest's, gone since.)
 		if kept and (kept.needs or (kept.source and kept.source.needs) or (kept.also and #kept.also > 0)) then kept = nil end
-		-- (Zone mode leaves a dungeon quest's work to a guide or a dungeon run: only its hand-in is a stop. So does
-		-- any mode for a dungeon that is put off, ns.PutOff.)
-		local away = not entry.complete and ((zoneMode and quest ~= nil and quest.flags:find("d", 1, true) ~= nil) or ns.PutOff(id))
+		-- (A dungeon quest's work is left to its dungeon run: only its hand-in is a stop. With a guide too, until
+		-- you added that dungeon to it when asked, ns.DungeonWaits: two quests in the log led into the Hall of
+		-- Thanes "on your way" to a boat.)
+		local away = not entry.complete and ((zoneMode and quest ~= nil and quest.flags:find("d", 1, true) ~= nil) or ns.DungeonWaits(id, quest))
 		if away then
 			-- left out
 		elseif kept and kept.shape == shape then
@@ -1920,9 +1921,9 @@ local function Build()
 			local own = quest.classes ~= nil or nil
 			-- (Zone mode leaves out the gray quests to pick up too, but a class quest.)
 			local gray = not own and T.db.track == "zone" and not T.db.grayZone and L.Trivial(quest.level)
-			-- (Zone mode offers no dungeon quest: those are for a guide or a dungeon run. Nor is one of a dungeon
-			-- that is put off offered.)
-			local dungeon = (zoneMode and quest.flags:find("d", 1, true) ~= nil) or ns.PutOff(quest.id)
+			-- (No dungeon quest is offered: those are for a dungeon run, or a dungeon you added to your guide when
+			-- asked. Nor is one of a dungeon that is put off.)
+			local dungeon = (zoneMode and quest.flags:find("d", 1, true) ~= nil) or ns.DungeonWaits(quest.id, quest)
 				-- (Nor a PvP quest: a battleground's, or the arena's fought-over chest. A guide's own step still takes one.)
 				or quest.flags:find("p", 1, true) ~= nil
 			-- (A class quest its own row covers, this version or another town's, is taken from the row: ClassQuests.lua.)
@@ -3233,7 +3234,7 @@ local function WithJourneys(route)
 				journey = kept.journey
 			else
 				journey, state = Way.Journey(here, Way.Place(stop.continent, stop.north, stop.west, { level = level, up = up }),
-					{ lead = journeys[key] })
+					{ lead = journeys[key], done = ns.JourneyKnown })
 				-- (One still being worked out is the quickest known so far, not yet the journey: never kept, and
 				-- the route is built again once more is known, R.journeysOpen.)
 				if state == "working" then

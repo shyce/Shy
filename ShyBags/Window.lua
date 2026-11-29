@@ -1,11 +1,12 @@
 -- The bag window: a rail of characters on the left, the search box as the title, the bags, and a footer of counts
--- that open the wing (mail, auctions, gold, results, room, keys), the bank and your auctions, each a window of its
+-- that open the wing (mail, auctions, gold, results, room), the bank and your auctions, each a window of its
 -- own docked beside this one (BankWindow.lua, AuctionWindow.lua): on its right, or wherever the screen has room.
 -- Your own bags are live slots (Blizzard's item buttons, Tile.lua); other characters are drawn from the store.
+-- Your keys stand in the grid with them, a run of their own, while the key ring's slot has them up (BagBar.KeysShown).
 -- The window is a Shy.HUD box hung by its top left corner: it grows right and down, kept on the screen.
 -- It follows Takeover.lua; if it fails to build, the default bags stay.
 --   Window.Look(guid)         show a character (nil: yourself); Window.Looked() returns c, guid, isMe
---   Window.Open(wing)         "mail", "auctions", "gold", "results", "room", "keys", "professions" or nil
+--   Window.Open(wing)         "mail", "auctions", "gold", "results", "room", "professions" or nil
 --   Window.Point(bag, slot)   light one slot alone while making room (nil: all of them)
 
 local ADDON, ns = ...
@@ -278,6 +279,12 @@ local function DoorPins(isMe)
 	end
 end
 
+-- The room left, said one way on every foot and door: bags and bank, here and in the bank's own window.
+local function Room(free)
+	return free == 0 and "Full" or (free .. " free")
+end
+Window.Room = Room
+
 -- Each returns the long text, the short text, and whether it is urgent.
 -- At a banker the bank window is up for the visit: no door to it.
 local function BankFact(c)
@@ -292,7 +299,7 @@ local function BankFact(c)
 		end
 	end
 	if not any then return nil end
-	return free .. " free", "", false
+	return Room(free), "", false
 end
 
 local function MailFact(c)
@@ -362,11 +369,10 @@ local function Foot(isMe, c)
 		if slots == 0 then
 			count = "no bags saved"
 		elseif isMe then
-			count = free == 0 and "Full" or (free .. " free")
-			if longCount and free > 0 then of = " of " .. slots end
+			count = Room(free)
 		else
 			local age = c.bags and c.bags.at and ("seen " .. ns.Ago(c.bags.at)) or ""
-			if longCount then count, of = free .. " free", "  " .. age else count = age end
+			if longCount then count, of = Room(free), "  " .. age else count = age end
 		end
 		P.free:SetText(count)
 		P.of:SetText(of)
@@ -505,8 +511,7 @@ local function Seat(index)
 	-- The name font covers every alphabet; no shadow, which would shift the letters off centre.
 	seat.text = seat:CreateFontString(nil, "OVERLAY")
 	seat.text:SetFontObject(UI.NameFont(9))
-	seat.text:SetPoint("CENTER", seat, "CENTER", 0, 0)
-	seat.text:SetJustifyH("CENTER")
+	Shy.Theme.Centre(seat.text, seat)
 	seat.text:SetJustifyV("MIDDLE")
 	seat.text:SetShadowColor(0, 0, 0, 0)
 	-- Search hits on this character.
@@ -517,7 +522,7 @@ local function Seat(index)
 	UI.Tint(seat.badge, C.alert)
 	seat.hits = Rounded(seat, 8.5, C.onAlert)
 	seat.hits:SetDrawLayer("OVERLAY", 2)
-	seat.hits:SetPoint("CENTER", seat.badge, "CENTER", 0, 0)
+	Shy.Theme.Centre(seat.hits, seat.badge)
 	seat:SetScript("OnClick", function(self, button)
 		if button == "RightButton" then
 			UI.TipHide(self, true)
@@ -682,17 +687,6 @@ local function Shapes(slots, grid)
 	return list
 end
 
--- The key ring, while it is open.
-wings.keys = {
-	Show = function(_, _, _, rows)
-		P.keys.rows = rows
-		P.keys:SetBags({ Enum.BagIndex.Keyring })
-		local columns = P.keys:Shape()
-		local free, slots = P.keys:Room()
-		local keys = slots - free
-		return math.max(1, columns) * STEP - Tile.GAP, "Keys", keys .. (keys == 1 and " key" or " keys"), ""
-	end,
-}
 
 for name, wing in pairs(ns.Views.Wings) do wings[name] = wing end
 
@@ -994,6 +988,8 @@ end
 local function Carry()
 	local bags = {}
 	for bag = Enum.BagIndex.Backpack, Enum.BagIndex.ReagentBag do bags[#bags + 1] = bag end
+	-- Your keys, while they are up: the grid's last run.
+	if ns.BagBar and ns.BagBar.KeysShown() then bags[#bags + 1] = Enum.BagIndex.Keyring end
 	local order = ns.Order
 	P.live.prefer = Prefer()
 	P.live.sort = order and order.Key() or nil
@@ -1035,10 +1031,7 @@ function Window.Refresh()
 	local columns, rows = grid:Shape()
 	if columns == 0 then columns, rows = 4, 4 end
 
-	-- The key ring takes the wing while it is open.
 	local name = view.wing
-	local _, keysUp = Takeover.Visible()
-	if isMe and keysUp then name = "keys" end
 	local wing = name and wings[name]
 	local wingWidth
 	-- Shown before it is filled: a live grid only reads the bags once visible. (Filled once the bags are laid out:
@@ -1226,7 +1219,7 @@ end
 function Window.Owns(button)
 	if type(button) ~= "table" then return false end
 	local grid = Tile.Grid(button)
-	if grid ~= nil and (grid == P.live or grid == P.keys) then return true end
+	if grid ~= nil and grid == P.live then return true end
 	return Window.IsBank(button)
 end
 
@@ -1753,8 +1746,7 @@ local function Build()
 	-- The wing: a window of its own docked to the bags, as the bank's is. It opens on their right, or wherever the
 	-- screen has room, and can be dragged to any side of any window.
 	local function CloseWing()
-		local _, keysUp = Takeover.Visible()
-		if keysUp then Takeover.CloseKeys() else Window.Open(nil) end
+		Window.Open(nil)
 	end
 	P.wingBox = Shy.HUD.Create({
 		id = "shybags.wing",
@@ -1786,14 +1778,6 @@ local function Build()
 		Shy.HUD.Grip(P.wingBox, { over = P.wingWin, flow = function() Window.FlowWing() end, min = WING_MIN,
 			tip = "Drag to make it wider or taller." })
 	end
-
-	P.keys = Grid.New(P.wing, true)
-	P.keys:SetPoint("TOPLEFT")
-	P.keys.onChange = function()
-		if P.building then return end
-		Window.Refresh()
-	end
-	wings.keys.frame = P.keys
 
 	for name, wing in pairs(wings) do
 		if wing.Build then wing.Build(P.wing, name) end
@@ -1891,7 +1875,6 @@ function Window.Init()
 	-- Every slot has its button before the bags first open, and the key ring's keys theirs, seated out of a
 	-- fight: opened in one, the window is whole and only paints. (A fight can't make, move or retarget a slot.)
 	Carry()
-	if C_ActionBar.ShouldShowKeyring() == true then P.keys:SetBags({ Enum.BagIndex.Keyring }) end
 	Takeover.Set(T.db.window)
 end
 

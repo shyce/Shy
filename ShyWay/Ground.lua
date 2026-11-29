@@ -31,12 +31,15 @@
 --   Shy.Way.AskWay(world, north, west, toNorth, toWest [, reach [, level]])   -- the way itself, as asked above
 --   Shy.Way.AskWay(world, north, west, goals, nil [, reach [, level]])
 --   Shy.Way.AskWay(world, north, west, toNorth, toWest, reach, level, lead, up [, done])
+--        lead "nodes": led along as lead is (worked out however long, served first), but over the nodes alone:
+--        no beginning found floor by floor. For a line drawn too small to show it.
 --        -> way, or nil until it is known (nil, "far": not within the search's reach, not that there is none);
 --           then, while it is worked out anew from a few yards on, the
 --           way as it was last known and "working"; led along (lead) where the floors are known but
 --           nothing was found floor by floor from there, the way over nodes and "rough" (ask again on)
---        lead: the way the player is being led along now (the trail): never refused a search for want
---        of room, and never taken as too far for having been asked from many other places first; and,
+--        lead: the way the player is being led along now (the trail, a route's legs): never refused a search for
+--        want of room, never taken as too far for having been asked from many other places first, and worked
+--        out however long it is (LONG); and,
 --        asked for whole, begun floor by floor from where they stand (as far as a beginning was last
 --        asked for), not from their node's place, which may be up a cliff they stand at the foot of
 --        reach: only the first so many yards of it (way.cut is true where that stops short of the
@@ -63,9 +66,10 @@
 --        soon: as Ask (nil and "working" while it is worked out, a frame's share at a time); else on the spot
 --   Shy.Way.Moves()                                        -- yards a drop may be now, its spell; water walked, its spell
 --   Shy.Way.Paths(), Shy.Way.SetPaths(mode)                -- how this character's ways keep to the roads: "high" (as it
---                                                              -- comes: where what lives off them is 5 levels above them
---                                                              -- or more), "auto" (... is their level or higher), "always",
+--                                                              -- comes: where what lives off them is 6 levels above them
+--                                                              -- or more), "auto" (... is 5 under them or higher), "always",
 --                                                              -- "never" (the shortest); near the goal a way leaves them
+--   Shy.Way.PATHS                                          -- those, as offered: { value, text, says }
 --   Shy.Way.Roads()                                        -- false where ways don't keep to roads now, else the mode
 --   Shy.Way.Up(world)                                      -- the height (yards) of the floor the player is on, as
 --                                                              -- followed (T.Saw); nil while not known there
@@ -116,7 +120,10 @@ local SWUM, REACHED, LEAVES, BODY, ROUGH = 1, 2, 4, 8, 128
 local WALK = 7                 -- yards a second, the quickest anyone goes on foot
 local MOST = 30000             -- nodes one search looks at for a place it is asked from before the way is too far to work out
 local WORN = 4 * MOST          -- nodes a search looks at in all before a place it hasn't reached yet is too far as well
-local HELD = 160000            -- nodes kept in all the searches together
+-- The way someone is led along (lead: the trail, a route's legs) is worked out however long it is: more than the
+-- longest walk on either continent (Booty Bay to Light's Hope Chapel looks at some 134,000).
+local LONG = 200000
+local HELD = 400000            -- nodes kept in all the searches together at the most (two of the longest, and room): Tier.KEPT once let be
 local SEARCHES = 240           -- searches kept
 local IDLE = 60                -- seconds a search is unasked before it may make room for another
 local NOW = 1                  -- milliseconds a frame spent on answering at once what is asked in it
@@ -958,9 +965,9 @@ local function Known(search, node)
 	if have and have % 2 == 1 then return floor(have / KEPT) end
 end
 
--- Whether a search has more to do for the tier it is steered toward.
+-- Whether a search has more to do for the tier it is steered toward. (Not steered anywhere: nothing, until it is.)
 local function Wanted(search)
-	return not search.done and not search.far and not Known(search, search.toKey)
+	return search.toKey ~= nil and not search.done and not search.far and not Known(search, search.toKey)
 end
 
 -- Looks at up to `nodes` tiers more. (A tier is looked at by its key: a node's tier 0 by its number.)
@@ -972,6 +979,8 @@ local function Step(search, nodes)
 	local data, cost, heap = search.data, search.cost, search.heap
 	local toRow, toCol = search.toRow, search.toCol
 	local target = search.toKey
+	-- (How many nodes the place it is steered at may cost before it is too far: Steer.)
+	local reach = search.reach or MOST
 	local tierSpan, join, joined, window, many = Tier.SPAN, Tier.JOIN, data.joins ~= nil, Tier.WINDOW, data.tiered or 4
 	local roads, free, roadOff = search.roads, search.free, Tier.ROAD_OFF
 	-- (Kept to the roads: what a step onto a tier 0 costs, a byte a node by tile, Tier.TollTile.)
@@ -1239,9 +1248,12 @@ local function Step(search, nodes)
 				end
 			end
 			if node == target then break end
-			if search.spent + looked >= MOST then
+			if search.spent + looked >= reach then
 				search.far = true
-				search.farFrom[target] = true
+				-- (With the reach it was too far for: a walk led along from there has more.)
+				if target then search.farFrom[target] = reach end
+				-- (Led along, and its whole reach wasn't enough from here: nor is it from near here. Tier.Spent.)
+				if reach >= LONG then Tier.Spend(search, toRow, toCol) end
 				break
 			end
 		end
@@ -1259,11 +1271,49 @@ end
 -- (The heap is ranked anew where it stands: no new table for every place asked. A place too far is looked
 -- at no more, and the heap stays ranked for the place it was, search.ranked, which toRow and toCol name.)
 local seen = {}
+-- A walk led along that is too far even for its whole reach (LONG) is too far from near there as well: the search
+-- looks at the same ground from the goal out whichever of those places it is steered at. So where one gave up is
+-- kept, by its goal, apart from the search (which may be let go and begun again): asked from within AGAIN nodes of
+-- there, the answer is "far" with nothing looked at. Walked on past that, toward the goal or away, it is worked
+-- out anew. (Without it a search was begun anew at every node walked, 200,000 nodes each.)
+Tier.AGAIN = 30
+Tier.spent = { n = 0 }
+function Tier.Spend(search, row, col)
+	local spent = Tier.spent
+	local at = spent[search.key]
+	if not at then
+		-- (Seldom more than a few: the lot let go rather than grow.)
+		if spent.n >= 64 then
+			wipe(spent)
+			spent.n = 0
+		end
+		at = {}
+		spent[search.key], spent.n = at, spent.n + 1
+	end
+	at.row, at.col = row, col
+end
+-- (What can be walked changed, a lift, a fall, the roads kept to: nothing is too far for having been so before.)
+function Tier.Unspend()
+	wipe(Tier.spent)
+	Tier.spent.n = 0
+end
+function Tier.Spent(search, key)
+	local at = Tier.spent[search.key]
+	if not at then return false end
+	local _, row, col = Tier.Node(key)
+	return (row - at.row) ^ 2 + (col - at.col) ^ 2 <= Tier.AGAIN * Tier.AGAIN
+end
 local function Steer(search, key)
 	if search.toKey == key then return end
 	search.toKey = key
 	search.spent = 0
-	search.far = search.farFrom[key] or search.looked >= WORN
+	-- The reach is the asking's, not the search's: the way someone is led along (search.leading, set for that one
+	-- asking) is worked out however long, and anything else asked of the same search stays within MOST nodes a
+	-- place and WORN in all, as of any other. A place too far for the short reach isn't for the long one.
+	local led = search.leading
+	local short = search.farFrom[key]
+	search.reach = led and LONG or MOST
+	search.far = (short ~= nil and (not led or short >= LONG)) or search.looked >= (led and LONG or WORN) or (led and Tier.Spent(search, key)) or false
 	if search.far or search.ranked == key then return end
 	search.ranked = key
 	local _, row, col = Tier.Node(key)
@@ -1377,9 +1427,9 @@ local function Begin(data, key, goals, lead, level, world, on, up)
 	if lives and next(lives) == nil then lives = nil end
 	if roads and (lives or kept ~= "high") then
 		search.roads, search.free, search.real, search.realFor = roads, Tier.Free(data, goals), {}, {}
-		-- (search.me: the level from which what lives there is a danger: the character's own, or as it comes
-		-- ROAD_ABOVE over it.)
-		if lives then search.lives, search.me = lives, (UnitLevel("player") or 1) + (kept == "high" and Tier.ROAD_ABOVE or 0) end
+		-- (search.me: the level from which what lives there is a danger: ROAD_NEAR under the character's, or as it
+		-- comes ROAD_ABOVE over it. Never under 1: a 0 is nothing living there.)
+		if lives then search.lives, search.me = lives, max(1, (UnitLevel("player") or 1) + (kept == "high" and Tier.ROAD_ABOVE or -Tier.ROAD_NEAR)) end
 	end
 	local ground = world and Tier.GroundOf(world, data)
 	for index = 1, #goals, 2 do
@@ -1436,6 +1486,7 @@ local function SearchFor(world, a, b, lead, level, up)
 			if search.data == data then Drop(search) end
 		end
 		wipe(nowhere)
+		Tier.Unspend()
 	elseif hadDeep and hadDeep ~= data.deepFor then
 		-- (Only how deep a fall may be: a search every drop of whose was gone down, or not, as it would be now
 		-- (none, mostly: a loot of a feather where no cliff was) goes on as it was. Tier.Deep.)
@@ -1450,6 +1501,7 @@ local function SearchFor(world, a, b, lead, level, up)
 			end
 		end
 		wipe(nowhere)
+		Tier.Unspend()
 	end
 	if type(a) == "table" then
 		local search = byGoals[a]
@@ -1667,6 +1719,8 @@ Tier.newsFrom = {}
 function T.Work(ms)
 	local began = debugprofilestop()
 	local now, n, queue, Sooner = GetTime(), 0, Tier.queue, Tier.Sooner
+	-- (Emptied first: a step that failed last time left its searches here.)
+	wipe(queue)
 	-- (Someone waits to be told: nothing they may wait on is let rest.)
 	local resting = next(Tier.waiting) == nil
 	for search in pairs(pending) do
@@ -1707,9 +1761,14 @@ function T.Work(ms)
 	end
 	for index = 1, n do queue[index] = nil end
 	T.worked = (T.worked or 0) + 1
+	-- (Each part of a frame's work on its own clock: the monitor says which one runs past the budget.)
+	local laps = Tier.laps
+	local mark = debugprofilestop()
+	laps.searches:Lap(mark - began)
 	-- The searches up close still going, for the goal each was asked for last. (No SHY_TERRAIN when one is
 	-- done: it changes no seconds, only the line drawn, and whoever draws it asks again at the next frame.
 	-- Each SHY_TERRAIN has every listener work its route out anew.)
+	local closing = next(closePending) ~= nil
 	for job in pairs(closePending) do
 		local left = ms - (debugprofilestop() - began)
 		if left <= 0 then break end
@@ -1719,10 +1778,20 @@ function T.Work(ms)
 			Tier.settled = true
 		end
 	end
+	if closing then
+		local now = debugprofilestop()
+		laps.close:Lap(now - mark)
+		mark = now
+	end
 	-- Ways into and out of pockets (each changes seconds: SHY_TERRAIN when one is done).
-	if next(Pocket.pending) ~= nil and Pocket.Work(ms - (debugprofilestop() - began)) then
-		news = true
-		Tier.settled = true
+	if next(Pocket.pending) ~= nil then
+		if Pocket.Work(ms - (debugprofilestop() - began)) then
+			news = true
+			Tier.settled = true
+		end
+		local now = debugprofilestop()
+		laps.pockets:Lap(now - mark)
+		mark = now
 	end
 	stats.ms = stats.ms + (debugprofilestop() - began)
 	-- Whoever waits to be told is told what is known now (asked again: Tier.Wait); and so with nothing left
@@ -1734,6 +1803,9 @@ function T.Work(ms)
 		Tier.Tell(began + ms)
 		Tier.unfinished = Tier.settled or nil
 		more = next(pending) ~= nil or next(closePending) ~= nil or next(Pocket.pending) ~= nil
+		local now = debugprofilestop()
+		laps.told:Lap(now - mark)
+		mark = now
 	end
 	Tier.settled = nil
 	if Tier.unfinished then more = true end
@@ -1749,8 +1821,12 @@ function T.Work(ms)
 		end
 		wipe(Tier.newsFrom)
 		Tier.News("found", worlds == 1 and world or nil)
+		laps.news:Lap(debugprofilestop() - mark)
 	end
 end
+Tier.laps = { searches = Shy.Clock("ground: searches, a frame's share"), close = Shy.Clock("ground: ways up close, a frame's share"),
+	pockets = Shy.Clock("ground: ways into cut-off spots, a frame's share"), told = Shy.Clock("ground: those waiting, asked again"),
+	news = Shy.Clock("ground: the news told") }
 
 -- SHY_TERRAIN (why, world): what changed, and the world it is of (nil: any, or every). why: "found" (ways
 -- being worked out are known), "ground" (a world's ground came in), "moves" (a fall that can be slowed, water
@@ -1835,8 +1911,11 @@ driver:SetScript("OnUpdate", Shy.Clocked("ground: a frame's work", function()
 	local ms = math.min(budget, NOW + budget - spent)
 	if ms <= 0 then return end
 	local began = debugprofilestop()
+	-- (The frame's share held while it works: those asked again in it read what is known, with no search of
+	-- their own on top.)
+	spent = spent + ms
 	T.Work(ms)
-	spent = spent + debugprofilestop() - began
+	spent = spent - ms + debugprofilestop() - began
 end))
 Shy.Clock("ground: a frame's work").idle = true   -- (standing still, nothing should be worked out)
 
@@ -2139,14 +2218,15 @@ local BIT = { 1, 2, 4, 8, 16, 32, 64, 128 }
 -- floor) is never off one. Kept to them only where it's dangerous, a step off a road costs that only where
 -- something that would attack the character lives within reach (Tier.Safe), elsewhere the way is the shortest:
 -- as it comes ("high") something ROAD_ABOVE levels over them or more, land they have no business crossing;
--- asked for ("auto"), something of their level or higher. The seconds a way is said to
+-- asked for ("auto"), something ROAD_NEAR levels under them or higher. The seconds a way is said to
 -- take are those it takes (Tier.Real). T.data.roads[world] (ShyWay_Ground_<world>\Roads.lua): { col, row,
 -- cols, rows, tiles = { [n] = text }, levels = { Alliance = { [n] = text }, Horde = ... } }, tiles numbered as
 -- the nodes'; a road tile a bit a cell, row after row from the north-west, the lowest bit of a byte first;
 -- a levels tile a byte a node, row after row: the highest level of what attacks that side within reach
 -- (0: nothing; a tile left out: nothing anywhere in it).
 Tier.ROAD_OFF = 2.5
-Tier.ROAD_ABOVE = 5            -- levels over the character: what is this far above them or more is a danger as it comes ("high")
+Tier.ROAD_ABOVE = 6            -- levels over the character: what is this far above them or more is a danger as it comes ("high")
+Tier.ROAD_NEAR = 5             -- levels under the character: what is no further below them is a danger, asked for ("auto")
 Tier.ROAD_FREE = 250           -- yards round a goal (Close.GOAL's: what is that near is gone to floor by floor)
 Tier.ROAD_LEAST = 4            -- road cells of a node's 64, at the least, for a road to run through it
 Tier.chain = {}                -- (the keys of a way, Tier.Real)
@@ -5343,19 +5423,28 @@ function T.SetWater(on)
 end
 
 -- Shy.Way.Paths() -> how this character's ways keep to the roads (Roads, above): "high" (as it comes: where
--- what lives off them is too high for the character, the shortest elsewhere), "auto" (where it is their level
--- or higher), "always" or "never" (the shortest everywhere). Shy.Way.SetPaths(mode): so (ShyWayDB.roads, by
+-- what lives off them is too high for the character, the shortest elsewhere), "auto" (where it is 5 levels under
+-- theirs or higher), "always" or "never" (the shortest everywhere). Shy.Way.SetPaths(mode): so (ShyWayDB.roads, by
 -- character; nothing kept for as it comes). Shy.Way.Roads() -> false where they don't now, else "high", "auto"
 -- or "always". SHY_TERRAIN when it changes, and at a level gained while it goes by their level. Setup puts it
 -- back to as it comes.
+-- T.PATHS: the choices, as Settings and the minimap's foot offer them. says: what it does, under the list.
+T.PATHS = {
+	{ value = "high", text = "Roads past much higher mobs", says = "Roads near mobs " .. Tier.ROAD_ABOVE .. " or more levels above you. The shortest way elsewhere" },
+	{ value = "auto", text = "Roads past mobs near my level", says = "Roads near mobs " .. Tier.ROAD_NEAR .. " levels below you or higher. The shortest way elsewhere" },
+	{ value = "always", text = "Always roads", says = "Roads until you're near your step" },
+	{ value = "never", text = "Shortest way", says = "Straight there, roads or not" },
+}
+local MODES = {}
+for _, path in ipairs(T.PATHS) do MODES[path.value] = true end
 function T.Paths()
 	local kept, guid = T.Saved().roads, UnitGUID("player")
 	local mode = type(kept) == "table" and guid ~= nil and kept[guid] or nil
 	if mode == true then return "always" end
-	return (mode == "always" or mode == "auto" or mode == "never") and mode or "high"
+	return MODES[mode] and mode or "high"
 end
 function T.SetPaths(mode)
-	if mode ~= "always" and mode ~= "auto" and mode ~= "never" then mode = "high" end
+	if not MODES[mode] then mode = "high" end
 	if mode == T.Paths() then return end
 	local saved, guid = T.Saved(), UnitGUID("player")
 	if not guid then return end
@@ -5448,9 +5537,11 @@ function Pocket.AskWay(world, north, west, a, b, reach, level, lead, split, up)
 	if not search then return nil end
 	-- The way someone is led along now, from a place a search worn out by everyone else's asking hasn't
 	-- reached: that search is begun anew, so it is worked out rather than taken as too far.
-	if lead and search.looked >= WORN then
+	if lead and search.looked >= (search.lead and LONG or WORN) then
 		local _, _, node = From(search.data, north, west, world)
-		if node and not Known(search, node) and not search.farFrom[node] then
+		-- (Not where its whole reach was already too short, or near there: begun anew it would say the same.)
+		local short = node and search.farFrom[node]
+		if node and not Known(search, node) and not (short and short >= LONG) and not Tier.Spent(search, node) then
 			Drop(search)
 			stats.restarted = stats.restarted + 1
 			search = SearchFor(world, a, b, lead, asked, up)
@@ -5459,9 +5550,15 @@ function Pocket.AskWay(world, north, west, a, b, reach, level, lead, split, up)
 	end
 	stats.asked = stats.asked + 1
 	stats.by.ways = stats.by.ways + 1
-	-- (The way being led along: served first of what is left to work out, T.Work.)
-	if lead then search.lead = true end
+	-- (The way being led along: served first of what is left to work out, T.Work. Where it was last steered for
+	-- someone else it is steered anew, with the whole reach: what it gave up on as too far before is worked out now.)
+	if lead then
+		search.lead = true
+		if search.reach ~= LONG then search.toKey = nil end
+	end
+	search.leading = lead and true or nil
 	local seconds, state, _, node, out = Answer(search, north, west)
+	search.leading = nil
 	if seconds and reach then
 		search.nearReach = reach
 		local way, working = NearWay(search, node, north, west, reach, level)
@@ -5471,8 +5568,9 @@ function Pocket.AskWay(world, north, west, a, b, reach, level, lead, split, up)
 		-- (While the way up close is worked out, the way over nodes, for whoever shows something meanwhile.)
 		if working then return out and Pocket.Lead(out, WayOf(search, node, reach)) or Ahead(WayOf(search, node, reach), north, west), "working" end
 	end
-	-- The whole way someone is led along: its beginning floor by floor (Bend.Begun).
-	if seconds and lead and not reach and not out then
+	-- The whole way someone is led along: its beginning floor by floor (Bend.Begun). (Not one asked over the
+	-- nodes alone, lead "nodes": a line on a continent's map, where floor by floor shows nothing.)
+	if seconds and lead == true and not reach and not out then
 		local way, working = Bend.Begun(search, node, north, west, level)
 		if way then return way end
 		if working then return Ahead(WayOf(search, node), north, west), "working" end
@@ -5592,7 +5690,7 @@ end
 
 if Shy.Counters then
 local ROADS = { high = "kept to where mobs off them are " .. Tier.ROAD_ABOVE .. " levels above you or more",
-	auto = "kept to where mobs off them are your level or higher", always = "kept to", never = "not kept to" }
+	auto = "kept to where mobs off them are " .. Tier.ROAD_NEAR .. " levels below you or higher", always = "kept to", never = "not kept to" }
 local groundLabels = {}
 Shy.Counters("Ground", function(row)
 	local s = T.Stats()
@@ -5706,18 +5804,28 @@ function T.Rinse()
 		for _, field in ipairs(T.ROADS_KEPT) do Tier.Generation(roads, field) end
 		for _, lives in pairs(roads.levels or {}) do Tier.Generation(lives, "open") end
 	end
-	-- Searches grow as they are asked from farther on, past what was held when each was begun: over HELD
-	-- nodes in all, those asked longest ago go, as long as none of them was asked since the last rinse.
-	local held, now = 0, GetTime()
+	Tier.Trim()
+end
+-- Nodes the searches keep between them once they are let be: the working set. A long walk led along looks at more
+-- than that by itself, and is kept past it (up to HELD) for as long as it is asked for.
+Tier.KEPT = 160000
+function Tier.Held()
+	local held = 0
 	for _, search in pairs(searches) do held = held + search.looked end
-	while held > HELD do
-		local oldest
+	return held
+end
+-- Over KEPT nodes in all, searches nobody has asked for since the last rinse go, the biggest first: what put
+-- them over is a long walk or two, and the many small ones round where you are stay.
+function Tier.Trim()
+	local held, now = Tier.Held(), GetTime()
+	while held > Tier.KEPT do
+		local most
 		for _, search in pairs(searches) do
-			if not pending[search] and (not oldest or Tier.Sooner(oldest, search, true)) then oldest = search end
+			if not pending[search] and now - search.asked >= T.RINSE and (not most or search.looked > most.looked) then most = search end
 		end
-		if not oldest or now - oldest.asked < T.RINSE then break end
-		held = held - oldest.looked
-		Drop(oldest)
+		if not most then break end
+		held = held - most.looked
+		Drop(most)
 	end
 end
 -- Whether anything has been read or grown since the last rinse: a tile read anew or used again (it is in the
@@ -5747,8 +5855,10 @@ function Tier.Grown()
 	return false
 end
 Tier.Rinse = Shy.Clocked("ground: a rinse", T.Rinse)
+Tier.Trimmed = Shy.Clocked("ground: searches let go", Tier.Trim)
 C_Timer.NewTicker(T.RINSE, function()
-	if Tier.Grown() then Tier.Rinse() end
+	-- (Nothing read or grown, but a long walk's searches still held: those alone are looked at.)
+	if Tier.Grown() then Tier.Rinse() elseif Tier.Held() > Tier.KEPT then Tier.Trimmed() end
 end)
 
 -- The task manager: what the ground keeps, each cache with how to empty it and how big it is now, and what
@@ -5783,6 +5893,7 @@ end)
 Shy.Memory.Cache("Terrain: searches over nodes", function()
 	for _, search in pairs(searches) do Drop(search) end
 	wipe(nowhere)
+	Tier.Unspend()
 end, function() return count end)
 Shy.Memory.Cache("Terrain: searches up close", function()
 	wipe(jobs)

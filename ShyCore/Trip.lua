@@ -19,6 +19,7 @@
 --        ("about 1:23", "1:23", "landing", "1:05 so far"); nil with none
 --   spec.To() -> name                where it lands: the hover's title
 --   spec.unknown = { title, sub }    the hover while there is no countdown (optional)
+--   spec.Rows() -> rows              the hover's rows under it (optional; Shy.Hover's): a boat's stops
 --   spec.aboard = true              the player rides the thing (a flight, a boat): the line is drawn from
 --                                   where they stand, and where that is off the line (on a deck beside the
 --                                   ship's own path) it carries their offset, shed over the first TAPER
@@ -138,6 +139,8 @@ function Trip:Hover(holder)
 			content.sub = (said:gsub("^%l", string.upper))
 		end
 	end
+	local rows = spec.Rows and spec.Rows()
+	if rows then content.sections = { { rows = rows } } end
 	Shy.Hover.Show(holder, content, { side = holder.side, keep = false })
 end
 
@@ -389,17 +392,15 @@ function Trip:LayMap()
 	if not map or not map.frame:IsVisible() then return end
 	-- (The map shown by whatever draws it: the game, or ShyMaps' view.)
 	local shown = Maps.ShownMap()
-	local position = shown and C_Map.GetPlayerMapPosition(shown, "player")
-	local continent, world
-	if position then continent, world = C_Map.GetWorldPosFromMapPos(shown, position) end
+	-- (Where you are on it, past its edges too: the map shown may be the zone next to yours, with you still in sight.)
+	local x, y = Maps.You(shown, true)
+	local continent, north, west
+	if x then continent, north, west = Shy.Here() end
 	local line, first, last
-	if world then line, first, last = self.spec.Line(continent, world:GetXY()) end
+	if north then line, first, last = self.spec.Line(continent, north, west) end
 	local unit = Maps.MapScale()
 	local width, height = map.frame:GetWidth(), map.frame:GetHeight()
-	local x, y
-	if position then x, y = position:GetXY() end
-	-- (GetPlayerMapPosition gives 0, 0 for a map the player isn't on.)
-	if not line or not unit or width <= 0 or not x or (x <= 0 and y <= 0) then
+	if not line or not unit or width <= 0 then
 		Maps.Begin(map.pen, unit or 1)
 		Maps.Finish(map.pen)
 		if map.link then
@@ -441,7 +442,7 @@ function Trip:LayMap()
 	local count, lands = 0, true
 	-- (Aboard: the line from where the player stands, their offset from it shed over TAPER yards; the
 	-- offset on this map is from where they stand on the line to where the map has them.)
-	local pn, pw, offN = Offset(self, line, first, world:GetXY())
+	local pn, pw, offN = Offset(self, line, first, north, west)
 	local ox, oy, along = 0, 0, 0
 	if offN then
 		local sx, sy = Maps.ToMap(shown, line.continent, pn, pw)

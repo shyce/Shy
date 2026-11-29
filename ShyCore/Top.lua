@@ -1389,24 +1389,14 @@ local function SitGhost()
 	seatingGhost = false
 end
 
--- Shown while you are a ghost who can go back (CanPortGraveyard: not at the graveyard already), a little
--- past the head's point, on the middle of its plate (it follows the plate as it glides wider or narrower,
--- and the head wherever it is placed). The game shows its own button only as you release, if you can go
--- back then (and released at the graveyard, you can't), so ours asks the game itself: on the death events
--- and, while you are a ghost, every GHOST_EVERY seconds as you walk.
-local GHOST_EVERY = 1
+-- Shown while you are a ghost who can go back (CanPortGraveyard), a little past the head's point, on the
+-- middle of its plate (it follows the plate as it glides wider or narrower, and the head wherever it is
+-- placed). Asked on the events the game asks on for its own button (as you release, enter the world or
+-- come back to life), and again as you walk into another area.
 local ghostWatch = CreateFrame("Frame")
 local function Ghosted()
-	local ghost = UnitIsGhost("player")
-	own:SetShown(ghost and CanPortGraveyard())
+	own:SetShown(UnitIsGhost("player") and CanPortGraveyard())
 	SitGhost()
-	local since = 0
-	ghostWatch:SetScript("OnUpdate", ghost and function(_, elapsed)
-		since = since + elapsed
-		if since < GHOST_EVERY then return end
-		since = 0
-		own:SetShown(CanPortGraveyard())
-	end or nil)
 end
 
 -- On the head's plate.
@@ -1528,7 +1518,8 @@ local function Begin()
 	Shy:On("SHY_HEAD", function()
 		hooksecurefunc(GhostFrame, "SetPoint", SitGhost)
 		GhostFrame:HookScript("OnShow", SitGhost)
-		for _, event in ipairs({ "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_ENTERING_WORLD" }) do
+		for _, event in ipairs({ "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_ENTERING_WORLD",
+			"ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do
 			ghostWatch:RegisterEvent(event)
 		end
 		ghostWatch:SetScript("OnEvent", Ghosted)

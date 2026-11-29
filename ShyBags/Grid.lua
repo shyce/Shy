@@ -8,7 +8,8 @@
 --   grid.order(bags, sizes) returns every slot as { bag, slot } in layout order; grid.sort names that order.
 --     A special bag's slots (herbs, souls, arrows, the reagent bag...) are framed and welled in their kind's
 --     color (BagBar.Kind). With grid.apart they stand after the ordinary ones whatever the order, a run for
---     each kind on rows of its own under the kind's name; without it they stand in with the rest.
+--     each kind on rows of its own under the kind's name; without it they stand in with the rest. The key
+--     ring's keys are a run of their own either way, the last one: a key is never in with your items.
 --     The order is read only on Build, so slots don't move under the mouse; grid:Settled() is false once
 --     a fresh Build would lay them out differently.
 --   grid:Filter(test), grid:Room() (free, total), grid:Shape() (columns, rows), grid.onChange
@@ -123,16 +124,18 @@ end
 
 local function Fit(self, n)
 	local columns, rows
+	-- (The key ring's slots don't count toward how wide the bags are: its run only adds rows under them.)
+	local body = n - (self.sizes and self.sizes[KEYS] or 0)
 	if self.columns then
 		columns = self.columns
 	elseif self.rows then
 		columns = math.max(1, math.ceil(n / self.rows))
 	elseif self.prefer then
-		local least, most = Grid.Columns(n)
+		local least, most = Grid.Columns(body)
 		columns = math.max(least, math.min(most, self.prefer))
 	else
 		-- The title and footer need at least LEAST columns.
-		columns = math.max(LEAST, math.min(MOST, math.ceil(n / LEAST)))
+		columns = math.max(LEAST, math.min(MOST, math.ceil(body / LEAST)))
 	end
 	rows = self.rows or Down(self, n, columns)
 	return columns, rows
@@ -390,16 +393,14 @@ local function Seat(self)
 	return total, true
 end
 
--- Special bags (herbs, souls, arrows, the reagent bag...): by bag, their kind's color as the bag column
--- shows it, its name and its name for several (BagBar.Kind); an ordinary bag and the key ring have none.
+-- Special bags (herbs, souls, arrows, the reagent bag...) and the key ring: by bag, their kind's color as the
+-- bag column shows it, its name and its name for several (BagBar.Kind); an ordinary bag has none.
 -- A live grid only: a stored one can't be asked.
 local function Kinds(self)
 	local kind = ns.BagBar and ns.BagBar.Kind
 	local colors, names, many = {}, {}, {}
 	if not (self.live and kind) then return colors, names, many end
-	for _, bag in ipairs(self.bags or {}) do
-		if bag ~= KEYS then colors[bag], names[bag], many[bag] = kind(bag) end
-	end
+	for _, bag in ipairs(self.bags or {}) do colors[bag], names[bag], many[bag] = kind(bag) end
 	return colors, names, many
 end
 
@@ -412,13 +413,13 @@ local function Deep(color)
 	return deep[color]
 end
 
--- The slots in the runs they are laid out in, with grid.apart: the ordinary bags' first, then a run for each
--- kind of special bag in the order its first slot came, whatever the sort. Returns the list in that order
--- and its runs, the ordinary one first: { first, count, name, color }. Not apart, or no special bag: the
--- list as it came, and no runs. bagOf(entry) is an entry's bag.
+-- The slots in the runs they are laid out in: the ordinary bags' first, then with grid.apart a run for each
+-- kind of special bag in the order its first slot came, whatever the sort, and last the key ring's keys (apart
+-- or not). Returns the list in that order and its runs, the ordinary one first: { first, count, name, color }.
+-- Nothing to stand apart: the list as it came, and no runs. bagOf(entry) is an entry's bag.
 local function Runs(self, list, bagOf)
-	if not self.apart then return list end
 	local colors, names, many = Kinds(self)
+	if not self.apart then names = { [KEYS] = names[KEYS] } end
 	if next(names) == nil then return list end
 	local out, runs, byName = {}, {}, {}
 	for _, entry in ipairs(list) do
@@ -427,7 +428,7 @@ local function Runs(self, list, bagOf)
 		if name then
 			local run = byName[name]
 			if not run then
-				run = { list = {}, bags = {}, held = 0, name = name, many = many[bag], color = colors[bag] }
+				run = { list = {}, bags = {}, held = 0, name = name, many = many[bag], color = colors[bag], keys = bag == KEYS }
 				byName[name] = run
 				runs[#runs + 1] = run
 			end
@@ -441,6 +442,14 @@ local function Runs(self, list, bagOf)
 		end
 	end
 	if #runs == 0 then return list end
+	-- (The keys' run last, wherever a sort put its first key.)
+	for at, run in ipairs(runs) do
+		if run.keys and at < #runs then
+			table.remove(runs, at)
+			runs[#runs + 1] = run
+			break
+		end
+	end
 	local spans = { { first = 1, count = #out } }
 	for _, run in ipairs(runs) do
 		spans[#spans + 1] = { first = #out + 1, count = #run.list, name = run.held > 1 and run.many or run.name, color = run.color }
@@ -531,6 +540,12 @@ function Methods:Build()
 	if not self.bags then return end
 	local total, reseated = Seat(self)
 	if total == nil then return end
+	if self.pending and Frozen(self) then
+		-- A fight has work waiting (a bag more or fewer than the seats were made for, another order): the slots
+		-- stand as they were, painted afresh, and the rest is done once it ends.
+		if self:IsVisible() then self:Paint() end
+		return
+	end
 	local list, spans = Arrange(self)
 	local asked, told = Asked(self), Told(spans)
 	if reseated or self.pending or asked ~= self.laid or told ~= self.told or not SameOrder(self, list) then

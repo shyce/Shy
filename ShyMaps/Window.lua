@@ -22,6 +22,7 @@ local C = UI.colors
 
 local Window = {}
 ns.Window = Window
+local said                   -- the line beside the title (Window.Say)
 
 local KEY = "ShyMapsWindowKey"
 _G["BINDING_NAME_CLICK " .. KEY .. ":LeftButton"] = "Map window"
@@ -211,10 +212,28 @@ local function Make()
 	end)
 	box:HookScript("OnSizeChanged", function() Say("sized") end)
 	Shy.HUD.SetScale(box, T.db.windowScale or 1)
+	-- What is being worked out for the map, in the header after the title's own word (Window.Say). (The title's
+	-- region runs the header's whole width: after its right end the line stood over whatever is docked beside.)
+	box.said = UI.Text(box.head, "", 11, false, C.dim)
+	box.said:SetJustifyH("LEFT")
+	box.said:SetWordWrap(false)
+	Window.Say(said)
 	return box
 end
 
 function Window.Shown() return box ~= nil and box:IsShown() end
+
+-- A line beside the window's title: what is being worked out for the map ("Finding the way  1/3"). nil: none.
+-- (Kept for a window not made yet.)
+function Window.Say(words)
+	said = words
+	if not (box and box.said) then return end
+	local head = box.head
+	box.said:ClearAllPoints()
+	box.said:SetPoint("LEFT", head.title, "LEFT", head.title:GetStringWidth() + 12, 0)
+	box.said:SetPoint("RIGHT", head, "RIGHT", -(head.right or 0) - 12, 0)
+	box.said:SetText(words or "")
+end
 
 -- The quests' toggle in the map's corner, while there is one (the coordinates stand beside it: Controls.lua).
 function Window.Toggle() return box and box.questToggle or nil end
@@ -270,8 +289,22 @@ local function Key(name, after)
 end
 local key = Key(KEY, function(open) Window.Set(open or not Window.Shown()) end)
 local questKey = Key(QUEST_KEY, QuestKey)
+-- The menu bar's quest log button does as its key does: a secure button of ours lies over it while its key is ours
+-- (Bind), the game's button lit under the mouse.
+local questCover = Key(nil, QuestKey)
+questCover:SetScript("OnEnter", function(self)
+	local micro = rawget(_G, "QuestLogMicroButton")
+	if micro then micro:LockHighlight() end
+	UI.Tip(self, MicroButtonTooltipText(QUESTLOG_BUTTON, "TOGGLEQUESTLOG"))
+end)
+questCover:SetScript("OnLeave", function(self)
+	local micro = rawget(_G, "QuestLogMicroButton")
+	if micro then micro:UnlockHighlight() end
+	UI.TipHide(self)
+end)
 
 local armed = false
+local Cover                 -- (below: the cover over the menu bar's button)
 local function Arm()
 	if armed or InCombatLockdown() then return end
 	local map = rawget(_G, "WorldMapFrame")
@@ -279,7 +312,26 @@ local function Arm()
 	if type(close) ~= "table" then return end
 	key:SetAttribute("clickbutton", close)
 	questKey:SetAttribute("clickbutton", close)
+	questCover:SetAttribute("clickbutton", close)
 	armed = true
+	Cover(questCover.want)
+end
+
+-- Over the menu bar's button, the size of it, while the quest log's key is ours (out of a fight: it is secure).
+function Cover(on)
+	questCover.want = on
+	local micro = rawget(_G, "QuestLogMicroButton")
+	if not micro then return end
+	if on and armed then
+		questCover:ClearAllPoints()
+		questCover:SetAllPoints(micro)
+		questCover:SetFrameStrata(micro:GetFrameStrata())
+		questCover:SetFrameLevel(micro:GetFrameLevel() + 5)
+		questCover:Show()
+	else
+		questCover:Hide()
+		micro:UnlockHighlight()
+	end
 end
 
 -- The game's window opening (by its own buttons): ours closes.
@@ -339,7 +391,9 @@ local function Bind()
 	local on = T.db and T.db.on
 	local quest = Shy.addons.Quest
 	local maps = on and { GetBindingKey("TOGGLEWORLDMAP") } or {}
-	local log = (on and quest and quest.QuestList) and { GetBindingKey("TOGGLEQUESTLOG") } or {}
+	local ours = on and quest and quest.QuestList and true or false
+	local log = ours and { GetBindingKey("TOGGLEQUESTLOG") } or {}
+	Cover(ours)
 	local said = table.concat(maps, " ") .. "|" .. table.concat(log, " ")
 	if said == bound then return end
 	bound = said

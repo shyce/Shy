@@ -35,6 +35,7 @@
 --   UI.Body(window)         -- where a window's content stands: clear of its look's work round the edge, the window
 --                              that much bigger (UI.BodyFit(f, w, h) for one that sizes itself, UI.BodySize)
 --   UI.Close(parent, size, glyph, onClick)   -- the × button
+--   UI.Esc(frame, close)    -- Esc for a card that isn't a UI.Window: it does what its × does
 --
 -- Colors: UI.colors tables change in place with the theme. Color regions through
 --   UI.Paint(texture, color, alpha)   UI.Tint(texture, color, alpha)   UI.Ink(fontString, color, alpha)
@@ -2895,6 +2896,7 @@ function UI.Panel(f, opts)
 		-- Every region of the housing (not the content): the faded HUD's watch fades these alone.
 		local house = {}
 		f.shyHousing = house
+		Shy.Skin.NewHome()
 		local function House(region)
 			house[#house + 1] = region
 			return region
@@ -3375,6 +3377,7 @@ function UI.TitleFontMade(object)
 end
 
 UI.TitleFace, UI.Follow, UI.Letter = Theme.Face, Theme.Follow, Theme.Letter   -- (UI.Letter: the text effect)
+UI.Centre = Theme.Centre   -- a number or a letter on a ring's middle, by its ink
 
 -- A header's words (a title, a tab's name): the title font, shadowed as UI.Text's, in the head's ink unless told.
 -- Every header's words are made with this, at its UI.HEAD size, so they read the same wherever they stand.
@@ -5351,6 +5354,10 @@ function UI.Button(parent, text, width, onClick)
 		self.text:SetWordWrap(false)
 		self.text:SetJustifyH("CENTER")
 	end
+	-- (Sized after its words were set: they take the room it has now. Kept at the old room, words that fit were cut.)
+	b:HookScript("OnSizeChanged", function(self)
+		if self.shyLabel then self:SetLabel(self.shyLabel) end
+	end)
 	-- Its width is its place in a row: in a wider font its words are cut to it, never spilling past.
 	UI.KeyWords(b, function(self)
 		local room = self:GetWidth() - 12
@@ -6210,10 +6217,11 @@ end
 -- hide in a fight. They are made, placed and hidden only out of combat, and hidden at PLAYER_REGEN_DISABLED
 -- (which fires just before lockdown); the widgets under them then do nothing until the fight is over.
 --
--- Picking a thing up, or letting it go on something, is theirs too. The cursor changing makes the game show or
--- hide the action bars' empty buttons inside that very call, and a call of ours leaves the bars' own state tainted
--- until a reload: in a fight the game is then kept from its own bars. So no code of ours picks up or puts down.
--- A drag from a button laid with these attributes, or something let go on it, is the game's secure code's:
+-- Picking a thing up, or letting it go on something, can be theirs too. The cursor changing makes the game show or
+-- hide the action bars' empty buttons inside that very call, and a call of ours can leave the bars' own state
+-- tainted until a reload: in a fight the game is then kept from its own bars. A drag from a button laid with
+-- these attributes, or something let go on it, is the game's secure code's. It is a layer over a widget that
+-- still works by itself (these buttons are away in a fight, and a click on one picks nothing up):
 --   pick = kind, pick1, pick2   what a drag from it picks up
 --   drop = kind, drop1, drop2   what is done with a thing let go on it
 -- kind and its values as the game's secure handlers take them: "bagslot" (bag, slot), "bag" (inventory slot),
@@ -7787,7 +7795,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			Theme.Paint(badge.bg, C.alert)
 			badge.text = UI.Text(badge, "", 11, true, C.onAlert)
 			badge.text:SetShadowColor(0, 0, 0, 0)   -- no shadow under dark text on gold
-			badge.text:SetPoint("CENTER")
+			Theme.Centre(badge.text, badge)
 			t.badge = badge
 		end
 		local shown = (n or 0) > 0
@@ -9573,6 +9581,36 @@ do
 	end
 end
 
+-- Esc for a card that isn't a UI.Window (the welcome, the send-off): it goes the way its × does. A menu or a
+-- question open over it goes first. Every other key passes through to the game. Key propagation can't be changed
+-- in a fight, so there it doesn't listen and Esc is the game's.
+--   UI.Esc(frame, close) -> the frame that listens (frame.esc)   close(): what Esc does
+function UI.Esc(frame, close)
+	local keys = CreateFrame("Frame", nil, frame)
+	keys:SetAllPoints(frame)
+	keys:SetScript("OnKeyDown", function(self, key)
+		if key ~= "ESCAPE" then
+			self:SetPropagateKeyboardInput(true)
+			return
+		end
+		self:SetPropagateKeyboardInput(false)
+		if UI.MenuOwner() then
+			UI.CloseMenu()
+		elseif UI.ConfirmOf() then
+			UI.ConfirmClose()
+		else
+			close()
+		end
+	end)
+	keys:SetScript("OnShow", function(self) self:EnableKeyboard(not InCombatLockdown()) end)
+	keys:RegisterEvent("PLAYER_REGEN_DISABLED")
+	keys:RegisterEvent("PLAYER_REGEN_ENABLED")
+	keys:SetScript("OnEvent", function(self, event) self:EnableKeyboard(event == "PLAYER_REGEN_ENABLED") end)
+	keys:EnableKeyboard(not InCombatLockdown())
+	frame.esc = keys
+	return keys
+end
+
 -- Groups
 
 local Group = {}
@@ -10754,7 +10792,7 @@ function UI.Stepper(parent)
 				item.ring:SetSize(K.DOT - 3, K.DOT - 3)
 				item.ring:SetPoint("CENTER", item.dot)
 				item.num = UI.Text(item, "", 10, true, C.bg)
-				item.num:SetPoint("CENTER", item.dot)
+				Theme.Centre(item.num, item.dot)
 				item.check = item:CreateTexture(nil, "OVERLAY")
 				item.check:SetTexture(Shy.MEDIA .. "GlyphCheck")
 				item.check:SetSize(10, 10)

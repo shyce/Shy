@@ -74,6 +74,11 @@ function Bank.Sockets()
 	return list
 end
 
+-- One call for a bag slot: it picks its bag up, puts the bag you hold in, or swaps the two.
+function Bank.Take(slot)
+	C_Container.PickupContainerItem(SOCKETS, slot)
+end
+
 function Bank.Next()
 	if not C_Bank.CanPurchaseBankTab(CHARACTER) then return nil end
 	local data = C_Bank.FetchNextPurchasableBankTabData(CHARACTER)

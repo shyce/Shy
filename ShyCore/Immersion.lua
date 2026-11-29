@@ -584,12 +584,12 @@ local function Filtered(frame)
 end
 
 -- A piece's housing: every region in a frame's shyHousing, the frame's own and its children's, each
--- with its own alpha to go back to.
--- Gathered again at every look, since a piece can be repainted or drawn more while kept: a region's own
--- alpha (entry.own) is what it had when first seen.
--- Nothing is made while it walks (it runs ten times a second while the HUD is faded): the kit's regions are
--- gathered into one kept list, the children walked as the game hands them over.
+-- with its own alpha to go back to. A region's own alpha (entry.own) is what it had when first seen.
+-- The tree is walked once, and again only when some frame was given housing it didn't have (Skin.Homes): a
+-- kept minimap or map holds hundreds of pins, too many to walk ten times a second. The frames found with
+-- housing (entry.homes) are read again at every look, since a piece can be repainted or drawn more while kept.
 local skinned = {}
+local DEEP = 4   -- how far down a kept frame's children are looked through
 local function Take(entry, list)
 	for _, region in ipairs(list) do
 		if entry.own[region] == nil then
@@ -599,18 +599,39 @@ local function Take(entry, list)
 		if entry.own[region] then entry.house[#entry.house + 1] = region end
 	end
 end
-local Housing
-local function Children(entry, depth, ...)
-	for i = 1, select("#", ...) do
-		local child = select(i, ...)
-		if type(child) == "table" then Housing(child, entry, depth) end
+-- A frame's own housing into the entry's; whether it has any.
+local function Home(frame, entry)
+	local home = false
+	if type(frame.shyHousing) == "table" then
+		Take(entry, frame.shyHousing)
+		home = true
+	end
+	wipe(skinned)
+	local list = Shy.Skin.Housing(frame, skinned)
+	if #list > 0 then
+		Take(entry, list)
+		home = true
+	end
+	return home
+end
+local function Walk(frame, entry, depth)
+	if Home(frame, entry) then entry.homes[#entry.homes + 1] = frame end
+	if depth < DEEP and frame:GetNumChildren() > 0 then
+		local children = { frame:GetChildren() }
+		for i = 1, #children do Walk(children[i], entry, depth + 1) end
 	end
 end
-function Housing(frame, entry, depth)
-	if type(frame.shyHousing) == "table" then Take(entry, frame.shyHousing) end
-	wipe(skinned)
-	Take(entry, Shy.Skin.Housing(frame, skinned))
-	if depth < 4 then Children(entry, depth + 1, frame:GetChildren()) end
+local function Housing(frame, entry)
+	wipe(entry.house)
+	if entry.walked == Shy.Skin.Homes() then
+		for _, home in ipairs(entry.homes) do Home(home, entry) end
+		return
+	end
+	entry.walked = Shy.Skin.Homes()
+	wipe(entry.homes)
+	local from = debugprofilestop()
+	Walk(frame, entry, 0)
+	Shy.Clock("immersion: a kept frame's tree walked"):Lap(debugprofilestop() - from)
 end
 
 -- The housing of a kept frame, and a frame that is housing itself, at how much of the housing shows.
@@ -638,8 +659,8 @@ local function Keep(key, frame, housing)
 	local base = frame:GetAlpha()
 	if issecretvalue(base) then return end
 	local entry = { key = key, frame = frame, base = base, was = frame:IsIgnoringParentAlpha() == true, housing = housing,
-		house = {}, own = {} }
-	if not housing then Housing(frame, entry, 0) end
+		house = {}, own = {}, homes = {} }
+	if not housing then Housing(frame, entry) end
 	kept[frame] = entry
 	-- Its own alpha written meanwhile (by its owner, or the game) is folded in as the new base.
 	Follow(frame)
@@ -690,10 +711,7 @@ local function Muster()
 		else
 			-- Repainted or drawn more meanwhile: its housing is gathered again, and all of it set as the
 			-- watch wants it now, whatever was written to it since.
-			if not entry.housing then
-				wipe(entry.house)
-				Housing(frame, entry, 0)
-			end
+			if not entry.housing then Housing(frame, entry) end
 			Apply(entry)
 		end
 	end
@@ -1075,6 +1093,22 @@ Shy.Command("watch", nil, function()
 			entry.housing and "housing" or "content", tostring(name), frame:GetAlpha(), entry.base,
 			frame:IsIgnoringParentAlpha() and "lifted" or "not lifted", pieces[entry.key].level, #entry.house))
 	end
+end)
+
+-- /shy away: the away board now, as if you had been still a minute and a half. Anything you do brings the HUD back
+-- as ever. (For looking at the board. Not listed.)
+Shy.Command("away", nil, function()
+	if not Enabled() then
+		core:Print("away: turn on Fade HUD when idle first.")
+		return
+	end
+	if InCombatLockdown() then return end
+	local now = GetTime()
+	last = now - IDLE - AWAY
+	active = last
+	calm.on = false
+	driver:Show()
+	core:Print("away: keep the mouse still. Clear your target and close your windows.")
 end)
 
 -- The choices, for the setup window and the /shy window

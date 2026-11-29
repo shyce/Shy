@@ -540,8 +540,7 @@ local function Fill(m, id, def)
 	end
 	m.count:SetShown(def.count ~= nil)
 	m.count:SetText(def.count or "")
-	m.count:ClearAllPoints()
-	m.count:SetPoint("CENTER", 0, -11)
+	Theme.Centre(m.count, m.inside, 0, -11)
 	if def.seat then
 		local seat = m.seats[id]
 		if not seat then
@@ -583,8 +582,7 @@ local function Fill(m, id, def)
 		m.beam:Show()
 		-- (An emblem fills the face: the count stands on the ring at its lower right.)
 		if size ~= SIGN then
-			m.count:ClearAllPoints()
-			m.count:SetPoint("CENTER", COUNT_AT, -COUNT_AT)
+			Theme.Centre(m.count, m.inside, COUNT_AT, -COUNT_AT)
 		end
 	end
 	UI.Tint(m.glow, def.color or Theme.Accent)

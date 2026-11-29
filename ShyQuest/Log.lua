@@ -47,6 +47,8 @@ function L.ReadPlayer()
 end
 
 function L.Level() return me.level end
+-- Your side, race and class as one word: what is kept of whose quests are yours holds while it stays the same.
+function L.Who() return me.who end
 function L.Side() return me.side end
 
 -- Whether an NPC is friendly to the player's faction. Neutral NPCs have no side in the data.
@@ -837,6 +839,14 @@ local function Rules(quest, inHand, byData, out, gray)
 	if skill and Skill(skill.id) < math.max(1, skill.value) and not Miss(out, "skill", skill.id, math.max(1, skill.value)) then
 		return false
 	end
+	-- A spell it asks you to know first (your first mount's quest: Riding, taught by a trainer). Below zero, one it
+	-- is closed by once you know it: lost as a quest whose own lesson you have already (learned).
+	local spell = quest.spell
+	if spell and spell ~= 0 then
+		local known = C_SpellBook.IsSpellKnown(math.abs(spell)) == true
+		if spell > 0 and not known and not Miss(out, "spell", spell) then return false end
+		if spell < 0 and known and not Miss(out, "learned", nil, -spell) then return false end
+	end
 	if quest.minRep then
 		local standing = Standing(quest.minRep.id)
 		if (not standing or standing < quest.minRep.value) and not Miss(out, "rep", quest.minRep.id, quest.minRep.value) then
@@ -866,6 +876,7 @@ end
 --   unoffered (value: the giver who didn't list it)       level, maxLevel (value)        side, race, class (value)
 --   oneOf (value: the quests, any one), before, instead, past, led, crumb, parent, until, disabled (id: a quest)
 --   spec, giver                                           skill, rep, repMax (id, value)
+--   spell (id: the spell to know first)
 --   carry (value: the items, any one)                     learned (value: the spell it teaches, known already)
 function L.Missing(quest)
 	local out, held = {}, false

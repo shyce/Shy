@@ -693,8 +693,17 @@ local function BuildSend(box)
 	own.attachHint:SetWordWrap(true)
 	for i = 1, ATTACHMENTS_MAX_SEND do
 		local b = SlotButton(sheet, L.slot)
-		-- (It draws the slot. The game's own button stands on it and takes the click, the drop and the hover: Theirs.)
+		-- It draws the slot. The game's own button stands on it and takes the click, the drop and the hover (Theirs).
+		-- Should that one ever not be over it, the slot does the same by itself: it is never dead.
 		b.index = i
+		b:SetScript("OnClick", function(self, button) ClickSendMailItemButton(self.index, button == "RightButton") end)
+		b:SetScript("OnReceiveDrag", function(self) ClickSendMailItemButton(self.index) end)
+		b:SetScript("OnEnter", function(self)
+			if not HasSendMailItem(self.index) then return end
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetSendMailItem(self.index)
+			GameTooltip:Show()
+		end)
 		own.sends[i] = b
 	end
 

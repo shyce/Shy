@@ -445,7 +445,7 @@ function Shy.MinimapButton(def)
 	Theme.Paint(badge.bg, UI.colors.alert)
 	badge.text = UI.Text(badge, "", 11, true, UI.colors.onAlert)
 	badge.text:SetShadowColor(0, 0, 0, 0)   -- no shadow under dark text on gold
-	badge.text:SetPoint("CENTER", 0, 0)
+	Shy.Theme.Centre(badge.text, badge)
 	badge:Hide()
 
 	-- In the strip: the glyph bare on the header, the count after it. No plate: it rests quiet and
@@ -456,6 +456,7 @@ function Shy.MinimapButton(def)
 	plate:Hide()
 	-- The plate is housing: it fades with the HUD, as the strip's own plates do.
 	button.shyHousing = { plate.shyBg, plate.shyEdges[1], plate.shyEdges[2], plate.shyEdges[3], plate.shyEdges[4] }
+	Shy.Skin.NewHome()
 	local glyph = plate:CreateTexture(nil, "ARTWORK")
 	if type(def.glyph) == "function" then def.glyph(glyph, GLYPH) else glyph:SetTexture(def.glyph) end
 	glyph:SetSize(GLYPH, GLYPH)

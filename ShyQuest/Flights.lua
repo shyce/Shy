@@ -15,6 +15,9 @@ ns.Flights = Flights
 T.defaults.flights = { on = true }    -- flight masters as stops on the card
 
 local LISTED = 600           -- yards: a flight master this near gets a row though it is off the way
+-- Yards of walk a flight master is worth, off the way (R.Passing). unread: your flight points aren't known
+-- yet, so no flight is planned for you; one talk mends every journey after it. new: one point more.
+local WORTH = { unread = 900, new = 400 }
 local WORDS = {
 	unread = {
 		title = "Talk to the flight master: %s",
@@ -63,12 +66,13 @@ local function Find(lead)
 	local point, at, yards = Missing()
 	if not point then return nil end
 	local busy = InCombatLockdown() or UnitOnTaxi("player") or UnitIsDeadOrGhost("player")
-	local passing = not busy and R.Passing("flightpath", at.map, at.x, at.y, lead)
-	if not passing and yards > LISTED then return nil end
 	-- What the guide knows of this point: your flight points here not read yet (any flight master teaches
 	-- them all), surely new, or maybe yours already (cut off from the points your map reached).
 	local words = not Shy.Way.FlightsRead(W.continent) and WORDS.unread or Shy.Way.FlightNew(point.node) and WORDS.new
 		or WORDS.maybe
+	-- (Worth a walk off the way: it stood a row down the card, 270 yards off, with a 4,000 yard walk ahead.)
+	local passing = not busy and R.Passing("flightpath", at.map, at.x, at.y, lead, nil, words == WORDS.unread and WORTH.unread or WORTH.new)
+	if not passing and yards > LISTED then return nil end
 	return {
 		title = words.title:format(point.town),
 		lines = { at.npc.title and ("%s, %s"):format(at.npc.name, at.npc.title) or at.npc.name, words.line },

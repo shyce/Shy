@@ -2909,6 +2909,7 @@ local function Greeting()
 		end
 	end
 	local head = UI.Head(f, { size = "window", brand = "", close = Later })   -- (the family's name: the headline is under it)
+	UI.Esc(f, Later)
 	local body = UI.Body(f)
 	local inner = GREET.W - 2 * GREET.PAD
 	local y = GREET.TOP
@@ -3615,6 +3616,7 @@ function S.SendOff()
 		f:Hide()
 		local function Close() f:Hide() end
 		UI.Head(f, { size = "window", brand = "", close = Close })
+		UI.Esc(f, Close)
 		local body = UI.Body(f)
 		local inner = GREET.SENT - 2 * GREET.PAD
 		local y = GREET.TOP

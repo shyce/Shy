@@ -2045,8 +2045,6 @@ local function Mark(kind)
 	ui.mark:SetShown(mark ~= nil)
 	ui.glyph:SetShown(mark == nil)
 	ui.mark:SetText(mark or "")
-	-- Centred by its ink, not its advance: the "!" stands a little left of its own box.
-	ui.mark:SetPoint("CENTER", ui.ring, "CENTER", mark == "!" and 1 or 0, 0)
 	UI.Ink(ui.mark, color)
 	if W.mark then W.Mark(mark, color) end
 end
@@ -2403,7 +2401,7 @@ local function BuildPlaque(box)
 	ui.mark = Shadowed(plaque:CreateFontString(nil, "OVERLAY"))
 	UI.TitleFace(ui.mark, 19)
 	UI.Ink(ui.mark, C.alert)
-	ui.mark:SetPoint("CENTER", ring, "CENTER")
+	Theme.Centre(ui.mark, ring)   -- by its ink: the "!" stands left of its own box
 	ui.glyph = plaque:CreateTexture(nil, "OVERLAY")
 	ui.glyph:SetSize(15, 15)
 	ui.glyph:SetPoint("CENTER", ring, "CENTER", 0, 0)
@@ -2754,7 +2752,7 @@ function W.Shell(win)
 	shell.ring = ring
 	shell.mark = Shadowed(badge:CreateFontString(nil, "OVERLAY"))
 	UI.TitleFace(shell.mark, 15)
-	shell.mark:SetPoint("CENTER", ring, "CENTER")
+	Theme.Centre(shell.mark, ring)   -- by its ink: the "!" stands left of its own box
 	shell.glyph = badge:CreateTexture(nil, "OVERLAY")
 	shell.glyph:SetSize(12, 12)
 	shell.glyph:SetPoint("CENTER", ring, "CENTER")
@@ -2816,8 +2814,6 @@ function W.Shelled:Sign(mark, color, glyph)
 	self.mark:SetShown(mark ~= nil)
 	self.glyph:SetShown(mark == nil)
 	self.mark:SetText(mark or "")
-	-- Centred by its ink, not its advance: the "!" stands a little left of its own box.
-	self.mark:SetPoint("CENTER", self.ring, "CENTER", mark == "!" and 1 or 0, 0)
 	if mark then UI.Ink(self.mark, color) end
 	if glyph and glyph ~= self.glyphName then
 		self.glyphName = glyph

@@ -354,6 +354,20 @@ local function SplitStack(button, split)
 	end
 end
 
+-- Something of yours let go of on the window is sold. The game's own window lies under ours for that while you
+-- hold it (Theirs). Should a row or the ground get it all the same, the game's handlers are called from here, as
+-- on its window: it is never dead.
+local function Drop()
+	local drop = MerchantFrame:GetScript("OnReceiveDrag")
+	if drop then drop(MerchantFrame) end
+end
+
+local function Release()
+	if not GetCursorInfo() then return end
+	local up = MerchantFrame:GetScript("OnMouseUp")
+	if up then up(MerchantFrame) end
+end
+
 -- A good clicked is the foot's purchase; clicked again, it is let go.
 local function Pick(g)
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -379,7 +393,7 @@ local function RowClick(self, button)
 	elseif button == "RightButton" then
 		MerchantItemButton_OnClick(self, button)
 	elseif GetCursorInfo() then
-		return   -- (held: the game's window sells it, Theirs)
+		Drop()
 	elseif self.good then
 		Pick(self.good)
 	end
@@ -656,6 +670,7 @@ local function Row(i)
 	row = CreateFrame("Button", nil, own.stock)
 	row:SetHeight(L.row)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	row:RegisterForDrag("LeftButton")
 	-- Picked: your color washed in from the left. Under the mouse: a lighter row.
 	row.lit = row:CreateTexture(nil, "BACKGROUND")
 	row.lit:SetAllPoints()
@@ -703,8 +718,8 @@ local function Row(i)
 	row:SetScript("OnEnter", function(self)
 		self.hot:Show()
 		RowEnter(self)
-		-- A good is dragged off its row by the game's own code, never a pickup of ours: a secure button under the
-		-- mouse takes the drag, and hands the click back.
+		-- A good is dragged off its row by the game's own code: a secure button under the mouse takes the drag, and
+		-- hands the click back.
 		own.carry:Under(self, own.area)
 	end)
 	row:SetScript("OnLeave", function(self)
@@ -712,6 +727,11 @@ local function Row(i)
 		RowLeave()
 	end)
 	row:SetScript("OnClick", RowClick)
+	-- (With no such button over the row, the drag is the row's own, out of a fight.)
+	row:SetScript("OnDragStart", function(self)
+		if self.kind ~= "back" and not InCombatLockdown() then MerchantItemButton_OnClick(self, "LeftButton") end
+	end)
+	row:SetScript("OnReceiveDrag", Drop)
 	row:SetScript("OnHide", function(self)
 		if self.hasStackSplit == 1 then StackSplitFrame:Hide() end
 	end)
@@ -796,6 +816,8 @@ local function Build()
 	-- Something of yours let go of on a row or the ground between them is sold. The game's own window lies under
 	-- ours for that, and these give way to it while you hold something (Theirs).
 	shell.ground:EnableMouse(true)
+	shell.ground:SetScript("OnReceiveDrag", Drop)
+	shell.ground:SetScript("OnMouseUp", Release)
 	own.yield[#own.yield + 1] = shell.ground
 	-- (Nothing under the mouse while you hold something: what is let go on a row is the game's window's to sell.)
 	own.carry = UI.SecureOver("ShySkinVendorCarry", {

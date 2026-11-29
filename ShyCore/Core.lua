@@ -1153,16 +1153,35 @@ local function SafeCall(obj, method, ...)
 end
 
 -- Addon messages: one shared prefix, routed by suffix
+--
+-- The game answers every send (Enum.SendAddonMessageResult). It lets a prefix say a few messages at once and about
+-- one a second after that, and drops the rest; it sends none while a fight locks addons' messages, and none to
+-- someone offline. The prefix is the whole family's, so that allowance is too. Both sends hand the answer back:
+--   Shy.CommSaid(result) -> "sent" | "later" (dropped for now: say it again in a moment) | "lost" (it will never go);
+--                           with "later", why: "fast" (too many at once: say less) or "locked" (a fight's lockdown)
+--   Shy.commDeaf            the game took no prefix of ours (it keeps only so many): no copy is heard this session
+do
+	local Took = Enum.RegisterAddonMessagePrefixResult
+	local took = C_ChatInfo.RegisterAddonMessagePrefix(Shy.COMM_PREFIX)
+	Shy.commDeaf = took ~= Took.Success and took ~= Took.DuplicatePrefix
 
-C_ChatInfo.RegisterAddonMessagePrefix(Shy.COMM_PREFIX)
+	local Said = Enum.SendAddonMessageResult
+	local LATER = { [Said.AddonMessageThrottle] = "fast", [Said.ChannelThrottle] = "fast", [Said.AddOnMessageLockdown] = "locked" }
+	function Shy.CommSaid(result)
+		if result == Said.Success then return "sent" end
+		local why = LATER[result]
+		if why then return "later", why end
+		return "lost"
+	end
+end
 
 function Addon:SendComm(msg, channel, target)
-	C_ChatInfo.SendAddonMessage(Shy.COMM_PREFIX, self.suffix .. "\t" .. tostring(msg), channel, target)
+	return C_ChatInfo.SendAddonMessage(Shy.COMM_PREFIX, self.suffix .. "\t" .. tostring(msg), channel, target)
 end
 
 -- To a Battle.net friend's game account (any realm): heard there as OnBNComm.
 function Addon:SendBNComm(msg, gameAccountID)
-	C_BattleNet.SendGameData(gameAccountID, Shy.COMM_PREFIX, self.suffix .. "\t" .. tostring(msg))
+	return C_BattleNet.SendGameData(gameAccountID, Shy.COMM_PREFIX, self.suffix .. "\t" .. tostring(msg))
 end
 
 -- nil when solo and guildless.

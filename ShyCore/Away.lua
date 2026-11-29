@@ -29,6 +29,10 @@
 -- The rise is one choreography over the depth: the veil first, the floor rising into place, then the
 -- light along the line with a gleam running once along it, the figure out of the dark, the words last.
 -- Falling, the same in reverse, words first and the veil last.
+--
+-- The minimap's map and its blips are drawn by the game and take no alpha from above: with the HUD and the
+-- cluster at nothing they still showed through the veil. So the minimap is hidden halfway up, the way the
+-- game's own toggle hides it, and shown again as the board falls, only if it was hidden here.
 
 local Shy = Shy
 local UI, Theme, B, I, S = Shy.UI, Shy.Theme, Shy.Brand, Shy.Immersion, Shy.Setup
@@ -63,6 +67,7 @@ local STAGE_UP, STAGE_DOWN = 90, 110   -- the floor's wash fades in over the lin
 local SHADE_H, LIGHT_H = 32, 16        -- the darker band under the line; the line's light
 local GLOW_UP, GLOW_DOWN = 40, 24      -- its light on the world and the floor
 local GLEAM_W, GLEAM_H = 128, 16
+local MAP_GONE = 0.5       -- how far up the board is when the minimap goes (with the veil full and everything moving)
 local WHISPER_EVENTS = { CHAT_MSG_WHISPER = true, CHAT_MSG_WHISPER_INFORM = true, CHAT_MSG_BN_WHISPER = true,
 	CHAT_MSG_BN_WHISPER_INFORM = true }
 
@@ -74,6 +79,7 @@ local own                  -- the Tells window, when there is one
 local heard = {}           -- a window -> lines it took since the last sync
 local syncing = false
 local whispers = 0         -- whisper lines the board holds
+local mapHidden = false    -- the minimap hidden by the board, to be shown again
 
 local Board = {}
 I.board = Board
@@ -518,6 +524,11 @@ end
 -- as the board rises. Under them the game's statistics roll up like credits, the best first, then the game's
 -- groups, the most exciting first, each under its name in the accent. They fade in at the foot and out at the top,
 -- and start over once through. Read as the board comes up; a pool of rows a screen's worth deep carries the roll.
+--
+-- Every line is laid out once on one plate as the board comes up, each at a whole screen pixel, and only the plate
+-- moves, a whole pixel at a time. Text can't stand between pixels: rows moved apart by fractions stepped at
+-- different frames, a 1-unit hairline came out none, one or two pixels thick, and a row placed as it came in
+-- nudged the roll every few seconds.
 
 local STORY = {
 	X = 0.80,          -- the column's left edge, as a share of the width: clear of the figure
@@ -531,7 +542,7 @@ local STORY = {
 	ROW = 42,          -- a statistic's room
 	RULE = 150,        -- the caption's hairline
 	FADE = 56,         -- the roll fades over this at both ends
-	SPEED = 14,        -- units a second
+	SPEED = 14,        -- units a second, about: the roll moves a whole pixel every so many frames
 	STEPS = 24,        -- the figures count up in this many steps
 	HEADS = 4,
 	ICON = 26,         -- a figure's picture, at its left (Shy.Slot)
@@ -582,7 +593,7 @@ local GROUPS = {
 local RANK = {}
 for i, id in ipairs(GROUPS) do RANK[id] = i end
 
-local story = { rows = {}, entries = {}, heads = {}, at = 0, first = 1, room = 0 }
+local story = { rows = {}, entries = {}, heads = {}, at = 0, first = 1, last = 0, room = 0, px = 1, frames = 0, since = 0 }
 Board.story = story
 
 -- A statistic's value as the game words it (a count, a sum in coins, a name), or nil where there is none. A "most"
@@ -732,23 +743,30 @@ local function Count(depth)
 	end
 end
 
+local Snap   -- (a length in whole screen pixels: below)
+
+-- A row's pieces, each from the row's top by whole pixels: a piece placed off a line's height stood between
+-- pixels, and the game's rounding flipped it up and down a pixel as the roll moved.
+local function Pin(row)
+	row.value:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+	row.label:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -Snap(STORY.VALUE + 3))
+	row.cap:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -Snap(STORY.CAP - 14 - STORY.SMALL))
+	row.rule:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -Snap(STORY.CAP - 8 - 1))
+end
+
 local function RollRow()
-	local row = CreateFrame("Frame", nil, story.window)
+	local row = CreateFrame("Frame", nil, story.strip)
 	row:SetHeight(STORY.ROW)
 	row.cap = Words(row, STORY.SMALL, Theme.Accent)
 	row.cap:SetJustifyH("RIGHT")
-	row.cap:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 14)
 	row.rule = row:CreateTexture(nil, "ARTWORK")
 	row.rule:SetColorTexture(1, 1, 1, 1)
-	row.rule:SetSize(STORY.RULE, 1)
-	row.rule:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 8)
+	UI.BoxFit(row.rule, STORY.RULE, 1)   -- one whole pixel thick, wherever it stands
 	row.value = UI.Text(row, "", STORY.VALUE, true)
 	row.value:SetJustifyH("RIGHT")
-	row.value:SetPoint("TOPRIGHT", row, "TOPRIGHT")
 	row.label = Words(row, STORY.SMALL, C.dim)
 	row.label:SetJustifyH("RIGHT")
 	row.label:SetWordWrap(false)
-	row.label:SetPoint("TOPRIGHT", row.value, "BOTTOMRIGHT", 0, -3)
 	row:Hide()
 	return row
 end
@@ -769,7 +787,48 @@ local function Dress(row, e)
 	row:SetHeight(e.h)
 end
 
--- Each frame: the list a little further up, the rows on screen given what stands there now.
+function Snap(v)
+	local px = story.px
+	return math.floor(v / px + 0.5) * px
+end
+
+-- Every line laid out once on the plate as the board comes up, each on a whole pixel. Nothing on it moves again
+-- until the next rise: the plate alone moves. A line is shown only while it is in the window: moving the plate
+-- places again every shown line on it, and there are a few hundred.
+local function Lay()
+	local entries = story.entries
+	for i, e in ipairs(entries) do
+		local row = story.rows[i]
+		if not row then
+			row = RollRow()
+			story.rows[i] = row
+		end
+		row:SetWidth(story.width or 1)
+		row.rule:SetGradient("HORIZONTAL", story.from, story.to)
+		Dress(row, e)
+		Pin(row)
+		row:SetPoint("TOPRIGHT", story.strip, "TOPRIGHT", 0, -Snap(e.y))
+		row:Hide()
+	end
+	for i = #entries + 1, #story.rows do
+		local row = story.rows[i]
+		row:Hide()
+		row.entry = nil
+	end
+	story.first, story.last, story.top, story.y = 1, 0, nil, nil
+end
+
+-- The lines in the window put away: the roll back at its start.
+local function Rewind()
+	for i = story.first, story.last do
+		local row = story.rows[i]
+		if row then row:Hide() end
+	end
+	story.first, story.last, story.top, story.y = 1, 0, nil, nil
+end
+
+-- Each frame: the plate a little further up. Only once it has moved a whole pixel does anything change: the
+-- plate's place, the lines coming into the window and going out of it, and the fade of each by where it stands.
 local function Roll(_, elapsed)
 	local entries = story.entries
 	local n = #entries
@@ -778,38 +837,51 @@ local function Roll(_, elapsed)
 	if room <= 0 then return end
 	local last = entries[n]
 	local whole = last.y + last.h + room
-	story.at = story.at + elapsed * STORY.SPEED
+	-- A pixel every so many frames, the same count each time: by the clock, the steps fell 7, 7, 8 frames apart
+	-- and the roll looked to wobble. The count follows the frame rate, looked at each second, and changes only
+	-- once the rate has really moved. A stalled frame is one frame: the roll waits through it.
+	story.since = story.since + elapsed
+	if not story.every or story.since >= 1 then
+		story.since = 0
+		local fps = Plain(GetFramerate())
+		local ideal = (fps and fps > 0) and fps * story.px / STORY.SPEED or 3
+		if not story.every or math.abs(ideal - story.every) > 0.75 then story.every = max(1, math.floor(ideal + 0.5)) end
+	end
+	story.frames = story.frames + 1
+	if story.frames < story.every then return end
+	story.frames = 0
+	story.at = story.at + story.px
 	if story.at >= whole then
 		story.at = story.at % whole
-		story.first = 1
+		Rewind()
 	end
-	local top = room - story.at
-	while story.first < n and top + entries[story.first].y + entries[story.first].h < 0 do story.first = story.first + 1 end
-	local used = 0
-	for i = story.first, n do
+	-- The plate's top on a whole pixel of the screen, not of the window: the window's own top can stand between
+	-- two, and whole pixels from there flipped a pixel up and down with the rounding.
+	local want = room - story.at
+	local edge = story.window:GetTop()
+	local y = (edge and not issecretvalue(edge)) and Snap(edge - want) or -Snap(want)
+	if y == story.y then return end
+	story.y = y
+	local top = (edge and not issecretvalue(edge)) and (edge - y) or -y
+	story.top = top
+	story.strip:SetPoint("TOPRIGHT", story.window, "TOPRIGHT", 0, -top)
+	local rows = story.rows
+	-- Gone off the top.
+	while story.first <= story.last do
+		local e = entries[story.first]
+		if top + Snap(e.y) + e.h > 0 then break end
+		rows[story.first]:Hide()
+		story.first = story.first + 1
+	end
+	-- Come in at the foot.
+	while story.last < n and top + Snap(entries[story.last + 1].y) < room do
+		story.last = story.last + 1
+		rows[story.last]:Show()
+	end
+	for i = story.first, story.last do
 		local e = entries[i]
-		local y = top + e.y
-		if y >= room then break end
-		used = used + 1
-		local row = story.rows[used]
-		if not row then
-			row = RollRow()
-			story.rows[used] = row
-			row:SetWidth(story.width or 1)
-			row.rule:SetGradient("HORIZONTAL", story.from, story.to)
-		end
-		if row.entry ~= e then Dress(row, e) end
-		row:SetPoint("TOPRIGHT", story.window, "TOPRIGHT", 0, -y)
-		local middle = y + e.h / 2
-		row:SetAlpha(max(0, min(1, middle / STORY.FADE, (room - middle) / STORY.FADE)))
-		if not row:IsShown() then row:Show() end
-	end
-	for i = used + 1, #story.rows do
-		local row = story.rows[i]
-		if row:IsShown() then
-			row:Hide()
-			row.entry = nil
-		end
+		local middle = top + Snap(e.y) + e.h / 2
+		rows[i]:SetAlpha(max(0, min(1, middle / STORY.FADE, (room - middle) / STORY.FADE)))
 	end
 end
 
@@ -841,6 +913,9 @@ function BuildStory()
 	window:SetClipsChildren(true)
 	window:SetPoint("BOTTOMLEFT", column, "BOTTOMLEFT")
 	window:SetPoint("BOTTOMRIGHT", column, "BOTTOMRIGHT")
+	story.strip = CreateFrame("Frame", nil, window)
+	story.strip:SetSize(1, 1)
+	story.strip:SetPoint("TOPRIGHT", window, "TOPRIGHT")
 	window:SetScript("OnUpdate", Shy.Clocked("away: the roll", Roll))
 end
 
@@ -867,13 +942,23 @@ local function Tell()
 	story.window:SetPoint("TOPLEFT", story.frame, "TOPLEFT", 0, -below)
 	-- (Worked out, not measured: the floor's line it stands on is still rising.)
 	story.room = UIParent:GetHeight() - (EDGE - 8) - FOOT - CHAT_LIFT - below
+	local scale = story.window:GetEffectiveScale()
+	story.px = (not issecretvalue(scale) and scale and scale > 0) and PixelUtil.GetPixelToUIUnitFactor() / scale or 1
 	story.entries = Statistics()
-	story.at, story.first = 0, 1
-	for _, row in ipairs(story.rows) do
-		row:SetWidth(width)
-		row.rule:SetGradient("HORIZONTAL", story.from, story.to)
-		row:Hide()
-		row.entry = nil
+	story.at, story.frames, story.every = 0, 0, nil
+	Lay()
+end
+
+-- The minimap gone while the board is most of the way up, and back as it falls (see the header).
+local function Map(gone)
+	local map = rawget(_G, "Minimap")
+	if type(map) ~= "table" or (map.IsProtected and map:IsProtected() and InCombatLockdown()) then return end
+	if gone and not mapHidden and Shown(map) then
+		mapHidden = true
+		map:Hide()
+	elseif not gone and mapHidden then
+		mapHidden = false
+		map:Show()
 	end
 end
 
@@ -940,6 +1025,7 @@ function Board.Set(depth, now, since, came)
 	ui.stand:SetAlpha(f)
 	ui.stand:SetPoint("BOTTOM", ui.line, "TOP", ui.standX or 0, 2 - FIGURE_RISE * (1 - f))
 	ui.words:SetAlpha(Ease(0.5, 1, depth))
+	Map(depth >= MAP_GONE)
 	-- (The figures count up on the way up only.)
 	if depth >= lastDepth then Count(depth) end
 	lastDepth = depth
@@ -952,6 +1038,7 @@ end
 function Board.Drop()
 	up, lastDepth, current, source, own = false, 0, nil, nil, nil
 	wipe(heard)
+	Map(false)
 	if not board then return end
 	ui.gleam:SetAlpha(0)
 	board:Hide()

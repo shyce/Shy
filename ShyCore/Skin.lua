@@ -84,6 +84,7 @@
 --   slot:Dim(bool)                      -- not what is looked for: frame and quality faint
 --   Shy.Slot.Pin(host, anchor, corner)  -- a pin on a slot's corner (a quest's item, junk, an upgrade): pin:Set(kind)
 --   slot:Empty(empty)                   -- dim frame
+--   slot:SetShown(shown), :Show(), :Hide()  -- every piece, kept as set for when it shows
 --   slot:Bare(bare)                     -- no frame, well only
 --   slot:Steel(color)                   -- frame color override
 --   slot:Fresh(fresh)                   -- the "new item" line of light
@@ -1337,7 +1338,7 @@ end
 -- The mark color goes on a piece of its own when there is one (the shape's lip, an inked slot's tone; slot.lip
 -- wears it), else on the frame.
 local function Colors(slot)
-	local shape, mark, off = slot.shape, slot.mark, slot.off
+	local shape, mark, off = slot.shape, slot.mark, slot.off or slot.hidden
 	local style = StyleOf(slot)
 	-- A mark speaks first; a quality only on a slot that shows its frame.
 	local quality = not mark and not slot.bare and not off and slot.quality or nil
@@ -1613,6 +1614,16 @@ function SlotMixin:Count(fontString)
 	PlaceCount(self)
 end
 
+-- Shown or not, every piece of it (a row that wears a picture only sometimes), kept as it was set for when it shows.
+function SlotMixin:SetShown(shown)
+	local hidden = not shown
+	if (self.hidden or false) == hidden then return end
+	self.hidden = hidden
+	Colors(self)
+end
+function SlotMixin:Show() self:SetShown(true) end
+function SlotMixin:Hide() self:SetShown(false) end
+
 -- Called by Kit:Restore: hides every piece and removes the masks.
 function SlotMixin:Undress()
 	self.off = true
@@ -1758,6 +1769,13 @@ local HOUSE = { "fill", "edge", "strip", "gloss", "line" }
 -- Art an owner drew on a frame outside a kit, reported as housing (Skin.House): frame -> lists or functions.
 local housed = setmetatable({}, { __mode = "k" })
 
+-- How many times a frame was given housing it didn't have: a kit's new piece, an owner's report, a panel
+-- (Skin.NewHome). The watch walks its frames' trees again only when this moves; housing that grows on a frame
+-- it already knows it reads again at every look.
+local homes = 0
+function Skin.Homes() return homes end
+function Skin.NewHome() homes = homes + 1 end
+
 function Skin.House(frame, regions)
 	local list = housed[frame]
 	if not list then
@@ -1765,6 +1783,7 @@ function Skin.House(frame, regions)
 		housed[frame] = list
 	end
 	list[#list + 1] = regions
+	homes = homes + 1
 end
 
 -- `out`: a list to add them to (the immersion's watch gathers them ten times a second and keeps one list);
@@ -1835,6 +1854,7 @@ local function Own(kit, owner, key, build)
 	if not set then
 		set = build()
 		sets[key] = set
+		homes = homes + 1
 		for _, region in ipairs(set) do owned[region] = true end
 	end
 	kit.own[set] = true

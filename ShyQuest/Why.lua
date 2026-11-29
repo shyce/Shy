@@ -140,6 +140,10 @@ function Why.Say(reason)
 		return Said(words, "needs " .. (name and words or words:lower()), "book",
 			{ right = rank and ("you have %d"):format(rank) or "not learned" })
 	end
+	if what == "spell" then
+		local name = C_Spell.GetSpellName(id) or "a skill"
+		return Said("Learn " .. name .. " first", "learn " .. name .. " first", "book")
+	end
 	if what == "rep" then
 		local data = C_Reputation.GetFactionDataByID(id)
 		local words = ("%s with %s"):format(Standing(value), Faction(id))

@@ -1,17 +1,21 @@
 -- Rare creatures on a zone's map (ShyQuest's word on them: Shy.addons.Quest:Rares(map)). Nothing is written on the
--- map: a rare is a mark, the game's silver rare sign on a soft shadow in a fine ring of the color its level is
--- against yours; marks that would overlap stand side by side. One that turns up in three places or more is one mark,
--- at the place nearest their middle, a pile behind it and how many places at its corner; one that walks a path is a
--- mark on its path. Places nearer than NEAR (a share of the map) are one. A zone's map only: from afar they'd be a
--- scatter.
+-- map: a rare is a mark, the game's rare sign in the color its level is against yours; marks that would overlap
+-- stand side by side. One that turns up in three places or more is one mark, at the place nearest their middle, a
+-- pile of signs behind it and how many places at its corner; one that walks a path is a mark on its path. Places nearer than NEAR (a share of the map) are one. A zone's map only, and only while it is
+-- drawn near its whole size (AFAR): from afar they'd be a scatter.
 --
--- Rested on a moment (DWELL, a light gathering behind it meanwhile) or clicked, a rare is looked at alone
--- (View.Focus): the view glides to show every place it turns up and you, and the creature itself stands turning
+-- The mouse on a mark names its rare and lights it; nothing else happens until a click. Clicked, a rare is looked
+-- at alone (View.Focus): the view glides to show every place it turns up and you, and the creature itself stands turning
 -- beside them, on whichever side of the map leaves them the most room, its name and what to know under it.
 -- Everything else on the map fades. Copies of its mark fly out to each place it turns up and breathe a ring there;
 -- its path is drawn in the kill color, its dashes flowing the way it walks; a fine line of dashes runs from you to
--- the nearest of them. A click or the mouse off the map lets it go: the copies gather and the view glides back to
--- where it was (the wheel lets it go too, and zooms from where it is).
+-- the nearest of them. A click on the map lets it go: the copies gather and the view glides back to where it was
+-- (the wheel lets it go too, and zooms from where it is). It stays while the mouse is elsewhere.
+--
+-- Under the creature's words a button leads you to it (Hunt.lua): to each place it turns up, one after another, as a
+-- stop of your route. A mark's right click offers the same. That only starts it: from there your guide's card leads
+-- you on, the map shut. While you are led, each of its places is a mark of its own with its turn at its corner: the
+-- one you are led to lit, those checked pale.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -23,12 +27,18 @@ ns.Rares = Rares
 local K = {
 	ATLAS = "nameplates-icon-elite-silver",
 	MARK = 18,              -- a mark, units on screen
+	-- How a mark looks. sign: the rare sign's size, tinted its level's color (lift: how much of the white it keeps,
+	-- so the color reads bright on the land). pile: the signs behind one that stands for several places, each `step`
+	-- units further up and right, fainter. back: how dark the shade behind the number at its corner is, and its size.
+	LOOK = {
+		sign = 21, lift = 0.25,
+		pile = { step = 3.5, size = 0.9, alpha = 0.55, fade = 0.18 },
+		back = { alpha = 0.6, wide = 16, tall = 13 },
+	},
 	NEAR = 0.012,           -- places nearer than this share of the map are one
 	SPREAD = 3,             -- places from which they gather into one mark
-	DWELL = 0.35,           -- seconds a mark is rested on before its rare is looked at alone
-	AGAIN = 0.6,            -- seconds after one is let go before another is
-	FLY = 0.45,             -- seconds the copies take to fly out or back
-	SHOW = 0.35,            -- seconds the creature takes to come in or go
+	FLY = 0.25,             -- seconds the copies take to fly out or back
+	SHOW = 0.2,             -- seconds the creature takes to come in or go
 	SLIDE = 28,             -- units it comes in from its side
 	PULSE = 1.8,            -- seconds a place's ring takes to breathe out
 	LEAST = 0.2,            -- what is shown, at least this share of the map each way
@@ -47,7 +57,12 @@ local K = {
 	FLOW = 1.4,             -- dashes a second a lit path flows by
 	TRAIL = 0.8,            -- ... and the line from you
 	TRAIL_EVERY = 0.1,      -- seconds between looks at where you are, for the line from you
-	BACK = 0.8,             -- seconds at most the view takes gliding back before all else comes back in
+	BACK = 0.45,            -- seconds at most the view takes gliding back before all else comes back in
+	AFAR = { from = 0.65, to = 0.5 },   -- the map drawn smaller than `from` of its whole size, the marks fade: gone by `to`
+	STEP = 150,             -- yards between the places checked along the path of one that walks
+	LED = 0.55,             -- the light kept behind the place you are led to (as much of a mark under the mouse)
+	CHECKED = 0.45,         -- a place already checked, this plain
+	BUTTON = 24,            -- the buttons under the creature's words: their height
 }
 
 local marks, copies, lines = {}, {}, {}
@@ -57,10 +72,8 @@ local sheet                 -- the lit lines, on the lift
 local beacon                -- the light round you, on the lift
 local plate                 -- the creature, its name and what to know, over the map
 local catch                 -- over the map while a rare is looked at: a click or the wheel lets it go
-local rested                -- { mark, t }: the mark the mouse rests on
 local held                  -- the mark looked at alone
 local was                   -- the view before it: { map, x, y, zoom, following }
-local after = 0             -- no rare is looked at before this time (one was just let go)
 local fly = { t = 0, want = 0 }    -- the copies, how far out; `from`, the mark they fly from
 local show = { t = 0, want = 0 }   -- the creature, how far in
 local flow, pulse = 0, 0
@@ -69,6 +82,7 @@ local you                   -- { x, y }: where you stood when the line from you 
 local glide                 -- where the view goes once all else is out of sight (Aim's), while it waits
 local leaving               -- the view gliding back: until when all else waits to come back in
 local stale = false         -- the marks weren't stood at the zoom (hidden in a focus): stood as it ends
+local relay = false         -- who you are led to changed while one was looked at: the marks are laid again after
 
 -- The places a rare turns up, near ones as one: { x, y, ... } in shares of the map.
 local function Spots(points)
@@ -107,6 +121,13 @@ local function Color(rare)
 	return { c.r, c.g, c.b }
 end
 
+-- The rare sign in its level's color: its silver taken out, the color laid on, a little of the white kept.
+local function Paint(icon, color)
+	local lift = K.LOOK.lift
+	icon:SetDesaturated(true)
+	icon:SetVertexColor(color[1] + (1 - color[1]) * lift, color[2] + (1 - color[2]) * lift, color[3] + (1 - color[3]) * lift)
+end
+
 -- Each point a rare is found at (its places, or its path's), in shares: fn(x, y).
 local function Each(mark, fn)
 	if mark.path then
@@ -132,6 +153,48 @@ local function Yards(map, ax, ay, bx, by)
 	local wide, tall = C_Map.GetMapWorldSize(map)
 	if not (wide and wide > 0 and tall and tall > 0) then return nil end
 	return math.sqrt(((bx - ax) * wide) ^ 2 + ((by - ay) * tall) ^ 2)
+end
+
+-- Being led to one (Hunt.lua)
+
+-- The places to check for a rare ({ x, y, ... } shares of the map): each place it turns up; for one that walks, its
+-- path every STEP yards or so, and its far end. Also whether they run along a path.
+local function Checks(mark)
+	if not mark.path then return mark.spots, false end
+	local wide, tall = C_Map.GetMapWorldSize(View.Map())
+	if not (wide and wide > 0 and tall and tall > 0) then wide, tall = 1, 1 end
+	local out, gone, lx, ly = {}, math.huge, nil, nil
+	for _, stretch in ipairs(mark.path) do
+		for j = 1, #stretch - 1, 2 do
+			local x, y = stretch[j] / 9999, stretch[j + 1] / 9999
+			if lx then gone = gone + math.sqrt(((x - lx) * wide) ^ 2 + ((y - ly) * tall) ^ 2) end
+			lx, ly = x, y
+			if gone >= K.STEP then
+				out[#out + 1], out[#out + 2] = x, y
+				gone = 0
+			end
+		end
+	end
+	if lx and gone > K.STEP / 2 then out[#out + 1], out[#out + 2] = lx, ly end
+	return out, true
+end
+
+-- You being led to this mark's rare on the map shown: the hunt, or nil.
+local function Chased(mark)
+	local now = ns.Hunt and ns.Hunt.Now()
+	return now and mark and mark.rare and now.rare.id == mark.rare.id and now.map == View.Map() and now or nil
+end
+
+-- What leading you to it is called.
+local function Offer(mark)
+	if mark.path then return "Take me along its path" end
+	return #mark.spots > 2 and "Take me to each place" or "Take me there"
+end
+
+local function Begin(mark)
+	if not (ns.Hunt and mark and mark.rare) then return end
+	local places, walks = Checks(mark)
+	if not ns.Hunt.Start(mark.rare, View.Map(), places, walks) then T:Print("Nothing can take you there right now.") end
 end
 
 -- Where the view goes
@@ -357,6 +420,13 @@ local function Plate()
 	plate.hint = UI.Words(plate.words, UI.TextFont(10, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 	plate.hint:SetJustifyH("LEFT")
 	plate.hint:SetText("Click to go back")
+	-- (Leads you to it, then on to its next place; the other ends it. Over what takes the click that lets it go.)
+	plate.go = UI.Button(plate.words, "", 120, function()
+		if Chased(held) then ns.Hunt.Next() else Begin(held) end
+	end)
+	plate.stop = UI.Button(plate.words, "Stop", 60, function() ns.Hunt.Stop() end)
+	plate.go:Hide()
+	plate.stop:Hide()
 	plate:SetAlpha(0)
 	plate:Hide()
 	return plate
@@ -383,13 +453,30 @@ local function LayWords(wide)
 			row.glyph:SetVertexColor(text[1], text[2], text[3])
 		end
 	end
-	y = y + 5
+	y = y + 7
+	-- The buttons under what they act on, side by side across the words: one alone takes it all.
+	local go, stop = plate.go, plate.stop
+	if go:IsShown() or stop:IsShown() then
+		local both = go:IsShown() and stop:IsShown()
+		local each = both and (wide - 6) / 2 or wide
+		go:ClearAllPoints()
+		go:SetPoint("TOPLEFT", plate.words, "TOPLEFT", 0, -y)
+		go:SetSize(each, K.BUTTON)
+		stop:ClearAllPoints()
+		stop:SetPoint("TOPLEFT", plate.words, "TOPLEFT", both and each + 6 or 0, -y)
+		stop:SetSize(each, K.BUTTON)
+		-- (Their words once they have their size: a button cuts its words to the room it has as they are set.)
+		go:SetLabel(go.says)
+		stop:SetLabel("Stop")
+		y = y + K.BUTTON + 7
+	end
 	Put(plate.hint, 12)
 	plate.hint:SetTextColor(dim[1], dim[2], dim[3])
 	return y
 end
 
-local function LayPlate(mark, aim)
+-- again: the same rare, its words said anew (who you are led to changed): its model stays as it stands.
+local function LayPlate(mark, aim, again)
 	local rare = mark.rare
 	local color = Color(rare)
 	Plate()
@@ -400,9 +487,20 @@ local function LayPlate(mark, aim)
 	plate.name:SetTextColor(color[1], color[2], color[3])
 	plate.level:SetText(rare.level and (rare.level:gsub("^level", "Level")) or "Rare")
 	local places = #mark.spots / 2
-	Words(plate.rows[1], "go", mark.path and "Walks the path lit on the map"
+	local now = Chased(mark)
+	local leading
+	if now then
+		leading = now.walks and "Taking you along its path" or #now.places > 1
+			and ("Taking you to place %d of %d"):format(now.at, #now.places) or "Taking you there"
+	end
+	Words(plate.rows[1], "go", leading or mark.path and "Walks the path lit on the map"
 		or places > 1 and ("Turns up in %d places"):format(places) or nil)
 	Words(plate.rows[2], "clock", nil)
+	-- (No button where nothing can lead; led to its last place, there is no next.)
+	local can = ns.Hunt ~= nil and ns.Hunt.Can()
+	plate.go:SetShown(can and (not now or now.at < #now.places))
+	plate.go.says = now and "Next place" or Offer(mark)
+	plate.stop:SetShown(can and now ~= nil)
 	LayLines()
 	local stage = plate.stage
 	stage:ClearAllPoints()
@@ -437,7 +535,7 @@ local function LayPlate(mark, aim)
 	plate.floor:ClearAllPoints()
 	plate.floor:SetPoint("CENTER", stage, "BOTTOM", 0, 10)
 	plate.floor:SetSize(sw * 0.7, 22)
-	plate.model:Set({ display = rare.display, creature = rare.id })
+	if not again then plate.model:Set({ display = rare.display, creature = rare.id }) end
 end
 
 -- The creature where it is on its way in or out: faded, and slid from its side.
@@ -471,17 +569,12 @@ local function Copy(i)
 	copy = View.Pin("PIN_FRAME_LEVEL_AREA_POI", K.MARK)
 	copy:SetParent(View.Lift())
 	copy:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_AREA_POI"))
+	local look = K.LOOK
 	copy.icon:SetAtlas(K.ATLAS)
 	copy.icon:SetDrawLayer("ARTWORK", 2)
-	copy.shadow = copy:CreateTexture(nil, "BACKGROUND", nil, -8)
-	copy.shadow:SetTexture(K.GLOW)
-	copy.shadow:SetVertexColor(0, 0, 0, 0.75)
-	copy.shadow:SetPoint("CENTER")
-	copy.shadow:SetSize(K.MARK * 2.1, K.MARK * 2.1)
-	copy.ring = copy:CreateTexture(nil, "ARTWORK", nil, 1)
-	copy.ring:SetTexture(K.RING)
-	copy.ring:SetPoint("CENTER")
-	copy.ring:SetSize(K.MARK * 1.45, K.MARK * 1.45)
+	copy.icon:ClearAllPoints()
+	copy.icon:SetPoint("CENTER")
+	copy.icon:SetSize(look.sign, look.sign)
 	copy.breath = copy:CreateTexture(nil, "BORDER")
 	copy.breath:SetTexture(K.RING)
 	copy.breath:SetBlendMode("ADD")
@@ -532,8 +625,7 @@ end
 local function Let(back)
 	local mark = held
 	if not mark then return end
-	held, rested, glide = nil, nil, nil
-	after = GetTime() + K.AGAIN
+	held, glide = nil, nil
 	fly.want, show.want = 0, 0
 	if catch then catch:Hide() end
 	if sheet then LayLines() end
@@ -555,7 +647,7 @@ local function Look(mark)
 	local fit = View.Fit()
 	local x, y = View.Center()
 	was = { map = View.Map(), x = x, y = y, zoom = View.Scale() / fit, following = View.Following() }
-	held, rested, leaving = mark, nil, nil
+	held, leaving = mark, nil
 	mark.charge:SetAlpha(0)
 	-- (All else fades out first; the view moves once it is out of sight: Tick.)
 	View.Focus(true, aim.room)
@@ -567,7 +659,7 @@ local function Look(mark)
 		usedCopies = usedCopies + 1
 		local copy = Copy(usedCopies)
 		copy.tx, copy.ty = tx, ty
-		copy.ring:SetVertexColor(color[1], color[2], color[3], 0.95)
+		Paint(copy.icon, color)
 		UI.Tint(copy.breath, color, 1)
 	end
 	if mark.path then
@@ -586,83 +678,122 @@ end
 
 -- The marks
 
--- The light that gathers behind a mark as the mouse rests on it.
+-- The light behind a mark: all of it under the mouse, some behind the place you are led to.
 local function Charge(mark, f)
 	local e = Ease(math.max(0, math.min(1, f)))
 	mark.charge:SetSize(K.MARK * (1.3 + 1.7 * e), K.MARK * (1.3 + 1.7 * e))
 	mark.charge:SetAlpha(0.9 * e)
 end
 
-local function Rest(mark)
-	if held or not mark.rare then return end
-	rested = { mark = mark, t = 0 }
+-- A mark at rest: no light behind it, but the place you are led to keeps some.
+local function Calm(mark)
+	Charge(mark, mark.led and K.LED or 0)
 end
 
-local function Unrest(mark)
-	if rested and rested.mark == mark then
-		Charge(mark, 0)
-		rested = nil
-	end
+-- The mouse on a mark: it lights, and says who it is. A click looks at it; nothing comes of resting there.
+local function Name(mark)
+	local rare = mark.rare
+	if held or not rare then return end
+	Charge(mark, 1)
+	local hints = { { "left", "Look at it" } }
+	if ns.Hunt and ns.Hunt.Can() then hints[2] = { "right", "Take me there" } end
+	UI.Tip(mark, rare.name, rare.level and (rare.level:gsub("^level", "Level")) or "Rare", { side = "TOP", hints = hints })
+end
+
+-- A mark's right click: lead me to it, or, led already, on to its next place or no further.
+local function Menu(mark)
+	if not (mark.rare and ns.Hunt and ns.Hunt.Can()) then return Look(mark) end
+	UI.TipHide(mark, true)
+	UI.DropMenu(mark, function(root)
+		root:CreateTitle(mark.rare.name)
+		local now = Chased(mark)
+		if not now then
+			root:CreateButton(Offer(mark), function() Begin(mark) end)
+			return
+		end
+		if now.at < #now.places then root:CreateButton("Next place", function() ns.Hunt.Next() end) end
+		root:CreateButton("Stop looking", function() ns.Hunt.Stop() end)
+	end)
 end
 
 local function Mark(i)
 	local mark = marks[i]
 	if mark then return mark end
-	mark = View.Pin("PIN_FRAME_LEVEL_AREA_POI", K.MARK, function(self) Rest(self) end, function(self) Look(self) end)
-	mark:SetScript("OnLeave", function(self) Unrest(self) end)
+	mark = View.Pin("PIN_FRAME_LEVEL_AREA_POI", K.MARK, function(self) Name(self) end, function(self, button)
+		UI.TipHide(self, true)
+		if button == "RightButton" then Menu(self) else Look(self) end
+	end)
+	mark:SetScript("OnLeave", function(self)
+		UI.TipHide(self)
+		if self ~= held then Calm(self) end
+	end)
+	local look = K.LOOK
 	mark.icon:SetAtlas(K.ATLAS)
 	mark.icon:SetDrawLayer("ARTWORK", 2)
-	mark.shadow = mark:CreateTexture(nil, "BACKGROUND", nil, -8)
-	mark.shadow:SetTexture(K.GLOW)
-	mark.shadow:SetVertexColor(0, 0, 0, 0.7)
-	mark.shadow:SetPoint("CENTER")
-	mark.shadow:SetSize(K.MARK * 2.1, K.MARK * 2.1)
+	mark.icon:ClearAllPoints()
+	mark.icon:SetPoint("CENTER")
+	mark.icon:SetSize(look.sign, look.sign)
 	mark.charge = mark:CreateTexture(nil, "BACKGROUND", nil, -7)
 	mark.charge:SetTexture(K.GLOW)
 	mark.charge:SetBlendMode("ADD")
 	mark.charge:SetPoint("CENTER")
 	mark.charge:SetAlpha(0)
-	mark.ring = mark:CreateTexture(nil, "ARTWORK", nil, 1)
-	mark.ring:SetTexture(K.RING)
-	mark.ring:SetPoint("CENTER")
-	mark.ring:SetSize(K.MARK * 1.45, K.MARK * 1.45)
 	-- (A pile behind it and how many at its corner: a mark that stands for several places.)
 	mark.pile = {}
 	for k = 1, 2 do
 		local t = mark:CreateTexture(nil, "BORDER", nil, -k)
 		t:SetAtlas(K.ATLAS)
-		t:SetSize(K.MARK * 0.9, K.MARK * 0.9)
-		t:SetPoint("CENTER", mark, "CENTER", 3.5 * k, 3.5 * k)
-		t:SetDesaturated(true)
-		t:SetAlpha(0.6 - 0.18 * k)
+		t:SetSize(look.sign * look.pile.size, look.sign * look.pile.size)
+		t:SetPoint("CENTER", mark, "CENTER", look.pile.step * k, look.pile.step * k)
+		t:SetAlpha(look.pile.alpha - look.pile.fade * (k - 1))
 		mark.pile[k] = t
 	end
 	mark.countBack = mark:CreateTexture(nil, "OVERLAY", nil, 1)
 	mark.countBack:SetTexture(K.GLOW)
-	mark.countBack:SetVertexColor(0, 0, 0, 0.8)
-	mark.countBack:SetSize(20, 16)
+	mark.countBack:SetVertexColor(0, 0, 0, look.back.alpha)
+	mark.countBack:SetSize(look.back.wide, look.back.tall)
 	mark.countBack:SetPoint("CENTER", mark, "TOPRIGHT", 1, 0)
 	mark.count = UI.Words(mark, UI.NameFont(9, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 	mark.count:SetDrawLayer("OVERLAY", 2)
-	mark.count:SetPoint("CENTER", mark.countBack, "CENTER", 0, 0)
+	Shy.Theme.Centre(mark.count, mark.countBack)
 	marks[i] = mark
 	return mark
 end
 
-local function Put(rare, x, y, spots, spread)
+-- turn: its place in the order you are led to them (nil: you aren't, or it has one place); checked: you have been
+-- there; led: it is where you are led now.
+local function Put(rare, x, y, spots, spread, turn, checked, led)
 	usedMarks = usedMarks + 1
 	local mark = Mark(usedMarks)
 	mark.rare, mark.name, mark.x, mark.y, mark.sx, mark.sy = rare, rare.name, x, y, x, y
 	mark.spots, mark.spread, mark.path = spots, spread, nil
+	mark.turn, mark.checked, mark.led = turn, checked or nil, led or nil
 	local color = Color(rare)
-	mark.ring:SetVertexColor(color[1], color[2], color[3], 0.95)
 	UI.Tint(mark.charge, color, 1)
-	Charge(mark, 0)
-	for _, t in ipairs(mark.pile) do t:SetShown(spread) end
-	mark.count:SetText(spread and ("%d"):format(#spots / 2) or "")
-	mark.count:SetShown(spread)
-	mark.countBack:SetShown(spread)
+	Calm(mark)
+	for _, t in ipairs(mark.pile) do
+		t:SetShown(spread)
+		Paint(t, color)
+	end
+	local number = spread and #spots / 2 or turn
+	mark.count:SetText(number and ("%d"):format(number) or "")
+	mark.count:SetShown(number ~= nil)
+	mark.countBack:SetShown(number ~= nil)
+	-- (A place already checked: plain grey.)
+	if checked then
+		mark.icon:SetDesaturated(true)
+		mark.icon:SetVertexColor(1, 1, 1)
+	else
+		Paint(mark.icon, color)
+	end
 	return mark
+end
+
+-- How plainly the marks show at the zoom: all there from AFAR.from of the map's whole size, gone by AFAR.to.
+local function Plain()
+	local fit = View.Fit()
+	if not (fit and fit > 0) then return 1 end
+	return math.max(0, math.min(1, (View.Scale() / fit - K.AFAR.to) / (K.AFAR.from - K.AFAR.to)))
 end
 
 -- Marks that would overlap at this zoom stand side by side (as the docks do), then each is stood.
@@ -672,10 +803,16 @@ function Stand()
 	wipe(places)
 	for i = 1, usedMarks do places[2 * i - 1], places[2 * i] = marks[i].x, marks[i].y end
 	if w and ns.Travel and ns.Travel.Apart then ns.Travel.Apart(places, w, h, K.MARK * 1.25 * View.Grow() / View.Scale()) end
+	local plain = Plain()
 	for i = 1, usedMarks do
 		local mark = marks[i]
 		mark.sx, mark.sy = places[2 * i - 1], places[2 * i]
-		View.Stand(mark, mark.sx, mark.sy)
+		if plain > 0 then
+			View.Stand(mark, mark.sx, mark.sy)
+			mark:SetAlpha(plain * (mark.checked and K.CHECKED or 1))
+		else
+			mark:Hide()
+		end
 	end
 	Spread()
 end
@@ -683,7 +820,6 @@ end
 local function Lay()
 	Let(false)
 	if leaving then Unfocus() end
-	rested = nil
 	fly.t, fly.want, fly.from, show.t, show.want = 0, 0, nil, 0, 0
 	Present()
 	usedMarks, usedCopies = 0, 0
@@ -691,12 +827,20 @@ local function Lay()
 	local quest = Shy.addons.Quest
 	local info = map and C_Map.GetMapInfo(map)
 	if View.IsOpen() and T.db.rares and quest and quest.Rares and info and info.mapType == Enum.UIMapType.Zone then
+		local now = ns.Hunt and ns.Hunt.Now()
 		for _, rare in ipairs(quest:Rares(map)) do
+			local led = now and now.map == map and now.rare.id == rare.id and now or nil
 			if rare.path then
 				local first = rare.path[1]
 				local at = 2 * math.floor(#first / 4) + 1
-				local mark = Put(rare, first[at] / 9999, first[at + 1] / 9999, {}, false)
+				local mark = Put(rare, first[at] / 9999, first[at + 1] / 9999, {}, false, nil, false, led ~= nil)
 				mark.path = rare.path
+			elseif led and not led.walks then
+				-- (You are led to it: each place its own mark, in the order you go to them.)
+				local spots = Spots(rare.points)
+				for i, place in ipairs(led.places) do
+					Put(rare, place.x, place.y, spots, false, #led.places > 1 and i or nil, place.done, i == led.at)
+				end
 			else
 				local spots = Spots(rare.points)
 				if #spots / 2 >= K.SPREAD then
@@ -716,20 +860,13 @@ local function Lay()
 	if sheet then LayLines() end
 end
 
--- Every frame while the map is open: the mark rested on, the rare looked at let go once the mouse is off the
--- map, the copies and the creature on their way, the places breathing, the lines flowing, you followed.
+-- Every frame while the map is open: the copies and the creature on their way, the places breathing, the lines
+-- flowing, you followed.
 local function Tick(dt)
-	if rested and not held then
-		local mark = rested.mark
-		if mark:IsVisible() and mark:IsMouseOver() and GetTime() >= after then
-			rested.t = rested.t + dt
-			Charge(mark, rested.t / K.DWELL)
-			if rested.t >= K.DWELL then Look(mark) end
-		elseif not mark:IsMouseOver() then
-			Unrest(mark)
-		end
+	if relay and not held and not leaving then
+		relay = false
+		Lay()
 	end
-	if held and not (View.Port():IsMouseOver() or catch:IsMouseOver()) then Let(true) end
 	if glide and View.Clear() then
 		View.Glide(glide.x, glide.y, glide.k / View.Fit())
 		glide = nil
@@ -786,6 +923,8 @@ function Rares.Lines() return usedLines + (trail.on and held and 1 or 0) end
 function Rares.Plate() return plate end
 -- What is over the map while one is looked at, to take a click or the wheel.
 function Rares.Catch() return catch end
+-- A mark's right click, as the mouse gives it.
+function Rares.Menu(mark) Menu(mark) end
 
 local function Build()
 	local lift = View.Lift()
@@ -846,7 +985,6 @@ ns.Layer({
 	Close = function()
 		Let(false)
 		if leaving then Unfocus() end
-		rested = nil
 		fly.t, fly.want, fly.from, show.t, show.want = 0, 0, nil, 0, 0
 		Spread()
 		Present()
@@ -856,3 +994,16 @@ ns.Layer({
 ns.OnApply(function()
 	if View.IsOpen() then Lay() end
 end)
+
+-- Who you are led to changed: the marks say so. With one looked at, its words now and the marks once it is let go.
+if ns.Hunt then
+	ns.Hunt.Watch(function()
+		if not (sheet and View.IsOpen()) then return end
+		if held and plate and plate.rect then
+			LayPlate(held, { side = plate.side, rect = plate.rect }, true)
+			relay = true
+		else
+			Lay()
+		end
+	end)
+end

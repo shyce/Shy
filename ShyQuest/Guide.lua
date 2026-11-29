@@ -690,9 +690,12 @@ local function Wanted(step)
 			if command == "dungeon" then
 				local not_, name = element.args:match("^(!?)(%w+)")
 				if name then
-					-- One across the sea from the guide comes in only when ticked, never just for being at your level.
-					-- A run's own dungeon is in.
-					local on = step.run == name or (ns.DungeonOn(name) and (not step.far or ns.DungeonTicked(name)))
+					-- A run's own dungeon is in. Any other only once you added it to your guide when asked (Run.lua's
+					-- question): a dungeon is a mode of its own, and questing takes none in by itself. Which ones you
+					-- are asked about is the plan's (ns.DungeonOn): one across the sea from the guide only when
+					-- ticked, never just for being at your level. (Not added, the steps for when it isn't run stand.)
+					local on = step.run == name or (ns.DungeonOn(name) and (not step.far or ns.DungeonTicked(name))
+						and (ns.DungeonAlong == nil or ns.DungeonAlong(name)))
 					if on == (not_ == "!") then return false end
 					-- You said to do it as you get there: its step waits until you're near.
 					if on and not_ == "" and step.run ~= name and Away(step, name) then return false end
@@ -2702,7 +2705,9 @@ local function Scan(guide)
 		if not (W.Known() and here) or (here.map == W.map and here.continent == W.continent) then return false end
 		for earlier = index - 1, 1, -1 do
 			local before = Step(guide, earlier)
-			if Wanted(before) and not Side(before) then
+			-- (Not a dungeon's own step: one still to do, in for your level, never brought you to this flight
+			-- master. It kept "Fly to Stormwind" at Lakeshire's, with you in the Wetlands.)
+			if Wanted(before) and not Side(before) and not G.Dungeon(earlier, guide) then
 				local state = Evaluate(guide, before)
 				if state == "todo" then return false end
 				if Flies(before) then
@@ -2859,7 +2864,7 @@ function G.EndRun(say, kept)
 		ns.char.guides[Key(guide)] = nil
 		thawed[Key(guide)] = nil
 		if say then
-			T:Print(("|cffffffff%s|r are done. Back to your guide."):format(guide.name))
+			T:Print((guide.doneWords or "|cffffffff%s|r are done. Back to your guide."):format(guide.name))
 			G.Cheer(guide)
 		end
 	end
@@ -3058,7 +3063,8 @@ end
 -- Whether you stand where a "fly" step would take you already: within FLY.there yards of a flight point its words
 -- name (by its name or its zone, as FliesTo reads them). Got there another way (the stone, a boat, on foot), the
 -- flight is no step to take: the route would send you to its flight master to fly back where you are.
-local FLY = { there = 400 }
+-- brought: yards from the step before it within which a flight's own step is where you'd be anyway.
+local FLY = { there = 400, brought = 1000 }
 local function FlyThere(wanted)
 	wanted = strtrim(wanted or ""):lower()
 	if wanted == "" or not (Shy.Way.Stops and W.Known()) then return false end
@@ -3769,15 +3775,27 @@ function G.Describe(guide, step, parts, whole, ghosts)
 	-- A boat's step sits where you board the boat: on the end of the pier, at its height (the guide has the
 	-- spot it halts at, in the sea beside it). If you're already across the water, the step moves to where
 	-- the boat lands. You aren't sent to the far dock to sail back.
-	local far = view.north and W.continent and view.continent ~= W.continent
+	-- (A step ahead is come to from where the steps before it leave you, G.standing: after a boat to Darkshore,
+	-- the boat on from there is boarded in Darkshore, wherever you stand now.)
+	local standing = G.standing or W.continent
+	local far = view.north and standing and view.continent ~= standing
 	for _, line in ipairs(view.north and view.lines or NOTHING) do
 		local landing, boarding
-		if line.command == "zone" and line.can and not line.done then landing, boarding = G.RideInto(view, MapOf(strtrim(line.spec or ""))) end
-		local onto = (far and landing and landing.world == W.continent and landing) or (not far and boarding)
+		local zone = line.command == "zone" and line.can and not line.done and MapOf(strtrim(line.spec or ""))
+		if zone then landing, boarding = G.RideInto(view, zone) end
+		-- (Boarded here: where its boat sets you down, for the steps after it. G.Ahead.)
+		if not far and landing then view.lands = landing.world end
+		local onto = (far and landing and landing.world == standing and landing) or (not far and boarding)
 		if onto and onto.x then
-			-- (Boarded: on the step's own map still, a few yards from where the guide put it.)
+			-- (Boarded: on the step's own map still, a few yards from where the guide put it. Landed: on the
+			-- zone's map, where the landing is kept under another's.)
 			local x, y
-			if onto == boarding then x, y = W.ToMap(view.map, onto.world, onto.north, onto.west) end
+			if onto == boarding then
+				x, y = W.ToMap(view.map, onto.world, onto.north, onto.west)
+			elseif onto.map ~= zone then
+				x, y = W.ToMap(zone, onto.world, onto.north, onto.west)
+				if x then view.map = zone end
+			end
 			if x then
 				view.x, view.y = x, y
 			else
@@ -3799,12 +3817,19 @@ end
 -- Where the ride from a step's place lands on a map, then where it is boarded. nil if your side has no ride
 -- from there to that map.
 local RIDE_NEAR = 60         -- yards. A step this close to a ride's start belongs to that ride.
+-- Whether a ride's landing is on a zone's map: by where it lands. The map it is kept under may be another's
+-- that reaches as far (Auberdine's docks lie inside Felwood's map too, and are kept under that).
+function G.LandsOn(to, map)
+	if to.map == map then return true end
+	local x, y = W.ToMap(map, to.world, to.north, to.west)
+	return x ~= nil and x >= 0 and x <= UNITS and y >= 0 and y <= UNITS
+end
 function G.RideInto(view, map)
 	if not (map and Shy.Way.Rides) then return nil end
 	local side = (UnitFactionGroup("player") or ""):sub(1, 1)
 	for _, ride in ipairs(Shy.Way.Rides()) do
 		local from, to = ride.from, ride.to
-		if to.map == map and to.x and from.world == view.continent and (ride.whose == "" or side == "" or ride.whose:find(side, 1, true))
+		if to.x and G.LandsOn(to, map) and from.world == view.continent and (ride.whose == "" or side == "" or ride.whose:find(side, 1, true))
 			and (from.north - view.north) ^ 2 + (from.west - view.west) ^ 2 <= RIDE_NEAR * RIDE_NEAR then
 			return to, from
 		end
@@ -3924,25 +3949,66 @@ function G.Upcoming(count)
 	for i, view in ipairs(kept) do out[i] = view end
 	return out
 end
+-- Whether all a step still asks is a flight.
+function G.OnlyFlies(view)
+	local any = false
+	for _, line in ipairs(view.lines) do
+		if not line.done then
+			if line.command ~= "fly" then return false end
+			any = true
+		end
+	end
+	return any
+end
+
 function G.Ahead(count)
 	local out = {}
 	local guide, main = G.current, G.active[1]
 	if not guide or not main or main.side then return out end
+	-- Each step is seen from the continent the steps before it leave you on (G.standing): a boat's step takes you
+	-- to where it lands, any other is done where it is.
+	local standing = W.continent
+	local function Add(index)
+		G.standing = standing
+		local ok, view, state = pcall(G.View, index)
+		G.standing = nil
+		if not ok then error(view, 0) end
+		if not (view and state == "todo" and view.north and #view.lines > 0 and #out < count) then return end
+		-- A flight you aren't brought to is no place on the way. The guide flies on from the town its steps
+		-- before leave you in; come to from somewhere else, nobody walks there to board, and the way on is from
+		-- where you are. (The map drew a walk from the Wetlands to Lakeshire, to fly to Stormwind.)
+		-- (The first of them is come to from where you are, unless it is the step that leads: that one is the
+		-- route's to bring you to.)
+		local before = out[#out]
+		local c, n, w
+		if before then
+			c, n, w = before.continent, before.north, before.west
+		elseif not (index == main.step.index and not main.guide) and W.Known() then
+			c, n, w = W.continent, W.north, W.west
+		end
+		if n and G.OnlyFlies(view) and (c ~= view.continent or W.Between(n, w, view.north, view.west) > FLY.brought) then return end
+		out[#out + 1] = view
+		standing = view.lands or view.continent or standing
+	end
 	local from = main.step.index
+	-- (A step of an earlier guide leads, gone back for: its number is that guide's. This guide's way ahead begins
+	-- at its own place: the first of its steps that is live.)
+	if main.guide then
+		for _, entry in ipairs(G.active) do
+			if not entry.guide and not entry.side then
+				from = entry.step.index
+				break
+			end
+		end
+	end
 	if main.first then
 		-- Earlier steps (G.behind) first, then on from the place.
-		for _, entry in ipairs(G.behind) do
-			local view, state = G.View(entry.step.index)
-			if view and state == "todo" and view.north and #view.lines > 0 and #out < count then out[#out + 1] = view end
-		end
+		for _, entry in ipairs(G.behind) do Add(entry.step.index) end
 		from = Saved(guide).floor or from
 	end
 	for index = from, math.min(#guide.raw, from + 60) do
-		local view, state = G.View(index)
-		if view and state == "todo" and view.north and #view.lines > 0 then
-			out[#out + 1] = view
-			if #out >= count then break end
-		end
+		if #out >= count then break end
+		Add(index)
 	end
 	return out
 end

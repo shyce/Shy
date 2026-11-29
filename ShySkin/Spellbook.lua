@@ -416,6 +416,17 @@ local function Link(self)
 	if link then ChatFrameUtil.InsertLink(link) end
 end
 
+-- A drag the holder's code didn't take (a pet's spell, a command, a flyout): the game has no secure pickup for
+-- those, so it is ours. Out of a fight only: a pickup of ours has the game show its action bars' empty buttons,
+-- which it may not do for an addon in one.
+local function Drag(self)
+	local item = self.item
+	if InCombatLockdown() then return end
+	if item and (item.kind == "pet" or item.kind == "command" or item.kind == "flyout") then
+		C_SpellBook.PickupSpellBookItem(item.slot, item.bank)
+	end
+end
+
 ---------------------------------------------------------------------------
 -- The click casting page
 ---------------------------------------------------------------------------
@@ -1036,8 +1047,8 @@ local function Cell(holder, i)
 	cell:SetScript("OnEnter", ShowSpell)
 	cell:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	cell.UpdateTooltip = ShowSpell
-	-- A spell is picked up by the holder's own secure code. A pet's spell and a flyout have no secure pickup, and
-	-- one made from here would leave the action bars tainted (Shop.Theirs): they aren't dragged from this book.
+	-- A spell is picked up by the holder's own secure code. What that doesn't take is Drag's.
+	cell:SetScript("OnDragStart", Drag)
 	SecureHandlerWrapScript(cell, "OnDragStart", holder, DRAG)
 	holder:SetFrameRef("cell" .. i, cell)
 	return cell

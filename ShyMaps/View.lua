@@ -31,7 +31,8 @@
 --   View.Overlaid()       the view lies over the screen (the overlay), not in the window
 --   View.Faint()          the overlay's opacity, read again from the settings
 --   View.Size() -> art width, height    View.Cursor() -> x, y (shares of the art; nil off it)
---   View.ToPort(x, y) -> port units from its top left    View.PlayerAt(map) -> x, y
+--   View.ToPort(x, y) -> port units from its top left
+--   View.PlayerAt(map, loose) -> x, y   where you are on it; nil off it, or (loose) past its edges too
 --   View.Place(frame, x, y, size)   a frame on the canvas, `size` times its own size on screen at any zoom
 --   View.Glide(x, y, zoom)   View.Seek(zoom): to you, aiming at you until you're in the middle
 --   View.Leaning()        ... and stands ahead of you now: its middle is not where you are
@@ -67,7 +68,7 @@ local GROW = 0.25           -- a pin's extra size at the deepest zoom
 local MARKS_FADE = 0.3      -- seconds what stands on the map takes to fade out or back in
 local FOCUS = {             -- a focus (View.Focus)
 	CROWD = 0,              -- what else stands on the map fades to this (out of sight: nothing of it laid as the view moves)
-	FADE = 0.2,             -- seconds it takes to fade out or back in
+	FADE = 0.12,            -- seconds it takes to fade out or back in
 	DIM = 0.16,             -- the land, a shade darker all over
 	EDGE = 0.5,             -- ... and this much darker at the port's edges
 	REACH = 0.22,           -- ... the edges' shade reaching this share of the port in
@@ -534,12 +535,14 @@ function View.Ground(color)
 	end
 end
 
-function View.PlayerAt(on)
+-- Where you are on a map (shares of it); nil off it. loose: past its edges too, wherever it lies in the world you
+-- are in. The view shows the land round the map, so you may be in sight while the map shown is the zone next to
+-- yours: what is drawn where you are asks loosely, what goes by whether you are on the map does not.
+function View.PlayerAt(on, loose)
 	if not on then return nil end
-	local pos = C_Map.GetPlayerMapPosition(on, "player")
-	if not pos then return nil end
-	local x, y = pos:GetXY()
-	if not x or (x == 0 and y == 0) then return nil end
+	local x, y = Shy.Maps.You(on)
+	if not x then return nil end
+	if not loose and (x < 0 or x > 1 or y < 0 or y > 1) then return nil end
 	return x, y
 end
 
@@ -1827,10 +1830,15 @@ function View:GetCanvasZoomPercent() return View.Zoom() end
 function View:GetMapID() return map end
 function View:IsShown() return using and open end
 function View:GetPinFrameLevel(name) return View.Level(name) end
--- How far past the shown map's edges the view may show, in shares of the map: none on a map held to its art;
--- free (the terrain look's ground goes on), as far as its middle may stray and half the widest view more.
+-- How far past the shown map's edges the view may show at the zoom it is at, in shares of the map: none on a map
+-- held to its art; free (its ground goes on), as far as its middle may stray and half of what the window shows
+-- more, by the window's own shape (a wide one shows more to the sides than the map is wide).
 -- A line that leaves the map runs on that far, not to the map's edge.
-function View:GetBeyond() return Free() and FREE_REACH + 0.5 / FREE_LEAST or 0 end
+function View:GetBeyond()
+	if not (map and w and Free()) then return 0 end
+	local pw, ph = Room()
+	return FREE_REACH + math.max(pw / (w * s), ph / (h * s)) / 2
+end
 
 -- The game's map hands out its pin levels through a manager; the view answers the same, so code that
 -- lays a frame over the game's canvas lays it over the view by asking the one in use.

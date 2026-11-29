@@ -304,6 +304,7 @@ local CELL = { badge = 0, lit = 1, kill = 2, loot = 3, ring = 4, pin = 5, gather
 	talent = 33, reset = 34, escort = 35, sail = 36, escortLate = 37, escortDone = 38, tram = 39, pet = 40,
 	zeppelin = 41, skill = 42, dungeon = 43, find = 44, shut = 45, open = 46, bank = 47, mail = 48 }
 local BLOOM_SCALE = 1.6      -- the bloom's picture is shown this many times the mark's size (the media builder's)
+local FLAT_SHARE = 1.25      -- a flat mark's emblem, of the mark's size (it was drawn to sit inside the ring)
 local LIT_BEZEL, LIT_BLOOM = 0.45, 0.25   -- a lit plate's bezel and bloom: this far from its color toward white
 -- A lit white plate wears the accent: as functions, so it follows the theme as it changes.
 local Theme = Shy.Theme
@@ -601,6 +602,7 @@ function ns.CreateMark(parent, size, fixed, tipped)
 	local regions = { bloom, plate, face, bezel, glyphs[1], glyphs[2] }
 	local sheet, hovered, chosen, picked = nil, false, false, false
 	local numbered               -- ShyCore's numbered mark, while the mark is a pin with a number (step, zone)
+	local flat                   -- its emblem alone, in its color: no glass, no ring, no bloom (mark:SetFlat)
 	local loose                  -- off the pixel grid (mark:Loosen): so is what it makes later
 
 	-- Use the sheet nearer the mark's current on-screen size.
@@ -686,8 +688,19 @@ function ns.CreateMark(parent, size, fixed, tipped)
 			local mood = (kind == "pickup" or kind == "turnin") and MOOD[look.mood] or nil
 			if mood then faceColor, bezelColor, bloomColor, ink = MoodLayers(kind, mood, lit) end
 			local fade = mood and not lit and mood.alpha or 1
-			Plate(faceColor, bezelColor, bloomColor, fade)
-			Glyph(1, kind == "turnin" and CELL["?"] or look.glyph, ink, nil, nil, fade)
+			local cell = kind == "turnin" and CELL["?"] or look.glyph
+			if flat then
+				-- (The emblem in the color its plate would wear: gold for a quest, an objective's own, a mood's.)
+				plate:Hide()
+				face:Hide()
+				bezel:Hide()
+				bloom:Hide()
+				local tint = mood and mood.color or (kind == "turnin" or kind == "pickup") and MARK.gold or color or ink
+				Glyph(1, cell, lit and type(tint) == "table" and Lighter(tint, LIT_BEZEL) or tint, FLAT_SHARE, nil, fade)
+			else
+				Plate(faceColor, bezelColor, bloomColor, fade)
+				Glyph(1, cell, ink, nil, nil, fade)
+			end
 		end
 	end
 
@@ -730,6 +743,15 @@ function ns.CreateMark(parent, size, fixed, tipped)
 	end
 
 	-- A quest's mood (MOOD): "trivial" (too low to give XP), "aside" (you set it aside), or nil.
+	-- Its emblem alone, flat (a list's row: the plate is the map's), or the whole mark again.
+	function mark:SetFlat(on)
+		on = on and true or false
+		if on == flat then return end
+		flat = on
+		-- (Before its first Set it has nothing to draw: that Set draws it flat.)
+		if look.kind then Apply() end
+	end
+
 	function mark:SetMood(mood)
 		mood = MOOD[mood] and mood or nil
 		if mood == look.mood then return end

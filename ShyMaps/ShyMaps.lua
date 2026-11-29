@@ -18,8 +18,9 @@
 --   :Open(map)       the open map goes to `map`; closed, it opens there next time
 --   :MapMenu(root)   the map's menu while the view is in use (what shows on it), which the window's menu
 --                    button opens
---   :Friends()       every friend online: { name, level, className, class, zone, map, x, y, placed }, on `map`
---                    at x, y where they answered from, else at the middle of the zone the list gives
+--   :Friends()       every friend online: { name, level, className, class, zone, map, x, y, placed, says }, on `map`
+--                    at x, y where they answered from, else at the middle of the zone the list gives; says: why
+--                    one isn't placed, once that is known. Asking for them has them asked where they are for a while
 --   :ShareTargets()  every friend online as someone to share a place with (Shy.Way.Share): { label, class,
 --                    uses, to }
 --   :BarButton(key, { art, size, order, tip, text, hints, click, lit, made })
@@ -152,6 +153,11 @@ function T:WindowShown()
 	return ns.Window ~= nil and ns.Window.Shown()
 end
 
+-- A line beside the window's title: what is being worked out for the map (Shy.Maps.Say). nil: none.
+function T:Say(words)
+	if ns.Window then ns.Window.Say(words) end
+end
+
 -- Each layer's switch, as written in the settings and the map's menu. needs: the addon it shows nothing without.
 ns.SWITCHES = {
 	{ key = "zones", label = "Place names" },
@@ -170,8 +176,32 @@ ns.SWITCHES = {
 	{ key = "coords", label = "Coordinates" },
 }
 
+-- ShyQuest's town services the map draws as layers of its own (Places.lua leaves them out of the services).
+ns.OWN_SERVICES = { flight = true, spirit = true }
+
+-- The menu's places in order: the town (ShyQuest's services where "town" stands), then the world's, then the map
+-- itself and who is on it ("-" a divider).
+local MENU = { "flights", "town", "spirits", "rares", "dungeons", "travel", "places", "directions", "links", "-",
+	"zones", "routes", "friends", "guild", "notesOn", "coords" }
+
+-- ShyQuest's town services, each a switch: the lesser shops in a submenu of their own.
+local function Town(root)
+	local quest = Shy.addons.Quest
+	if not (quest and quest.ServiceKinds) then return end
+	local vendors
+	for _, one in ipairs(quest:ServiceKinds()) do
+		if not ns.OWN_SERVICES[one.kind] then
+			if one.vendor and not vendors then vendors = root:CreateButton("Vendors") end
+			local into = one.vendor and vendors or root
+			into:CreateCheckbox(one.label, function() return quest:ServiceOn(one.kind) end, function()
+				quest:SetServiceOn(one.kind, not quest:ServiceOn(one.kind))
+			end)
+		end
+	end
+end
+
 -- The map's one menu while the view is in use, on the window's menu button: ShyQuest's rows where it is
--- loaded, every layer, how unexplored ground looks, and the rest of the settings.
+-- loaded, every place in one list, the map's tools, how unexplored ground looks, and the rest of the settings.
 function T:MapMenu(root)
 	if not self:IsOn() then return end
 	root:CreateTitle("Show on the map")
@@ -180,18 +210,25 @@ function T:MapMenu(root)
 		quest:MapMenu(root)
 		root:CreateDivider()
 	end
-	-- The map's own tools that keep off the bar (Controls.lua, T:BarButton's `menu`): notes, sharing, the overlay.
-	local tools = ns.MenuTools and ns.MenuTools() or {}
-	for _, write in ipairs(tools) do write(root) end
-	if #tools > 0 then root:CreateDivider() end
-	for _, switch in ipairs(ns.SWITCHES) do
-		if not switch.needs or Shy.addons[switch.needs] then
+	local switches = {}
+	for _, switch in ipairs(ns.SWITCHES) do switches[switch.key] = switch end
+	for _, key in ipairs(MENU) do
+		local switch = switches[key]
+		if key == "-" then
+			root:CreateDivider()
+		elseif key == "town" then
+			Town(root)
+		elseif switch and (not switch.needs or Shy.addons[switch.needs]) then
 			root:CreateCheckbox(switch.label, function() return T.db[switch.key] == true end, function()
 				T.db[switch.key] = not T.db[switch.key]
 				ns.Apply()
 			end)
 		end
 	end
+	-- The map's own tools that keep off the bar (Controls.lua, T:BarButton's `menu`): notes, sharing, the overlay.
+	local tools = ns.MenuTools and ns.MenuTools() or {}
+	if #tools > 0 then root:CreateDivider() end
+	for _, write in ipairs(tools) do write(root) end
 	root:CreateDivider()
 	root:CreateTitle("Unexplored areas")
 	for _, item in ipairs({ { "faded", "Faded" }, { "clear", "As explored" }, { "hidden", "Hidden" } }) do

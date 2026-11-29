@@ -673,15 +673,7 @@ end
 function T:MapMenu(root)
 	Switch(root, "mapPins", "Quest pins", "Quest givers, turn-ins and your route's numbered stops.")
 	Switch(root, "goals", "Quest objectives", "A mark on each unfinished objective. Point at one to see where to look.")
-	if ns.KEPT then
-		local services = root:CreateButton("Town services")
-		for _, kind in ipairs(ns.SERVICES or {}) do
-			services:CreateCheckbox(ns.KEPT[kind], function() return T.db.services[kind] == true end, Safe(function()
-				T.db.services[kind] = not T.db.services[kind] or nil
-				ns.Apply()
-			end))
-		end
-	end
+	-- (Town services are listed with the map's own places: T:ServiceKinds.)
 	return true
 end
 
@@ -771,6 +763,7 @@ local UI = Shy.UI
 local LIST = {
 	wide = 300, tall = 560, least = { 240, 260 },
 	seam = 4,                                  -- between it and the map it is docked beside (Shy.HUD's)
+	strip = 34,                                -- the strip at the list's head that says what leads you off your guide
 	pad = 8, mark = 16, name = 12, small = 11, caps = 10,
 	row = 18, line = 14, heading = 22, apart = 6, gap = 4, most = 4,
 	after = 4,                                 -- room at a row's right, as its light's bar leaves room at its left (UI.ROW_INSET)
@@ -780,6 +773,7 @@ local LIST = {
 local list            -- the window, made when first asked for
 local ListHide        -- (it shut with the map: below)
 local listRows, listHeadings = {}, {}
+Rows.chain = {}       -- the quests of the chain followed, by ID (ListFill; ListPaint washes their rows)
 local listPage        -- the quest whose page the window shows (nil: the list)
 local listFilter      -- what the filter box asks for, lower case (nil: everything)
 
@@ -957,6 +951,23 @@ local function ListPaint(row, entry, wide, leading, aside)
 	row.id = id
 	row:SetWidth(wide)
 	row:SetAlpha(aside and LIST.aside or 1)
+	-- A quest that changed where you were being led wears that change's color, and no other row does: gold for a
+	-- quest of the chain you follow, blue for one you put on your route yourself. As on the card (Card.lua, Node.Mine).
+	local wash = Rows.chain[id] and ns.Chain.COLOR or (ns.Plan and ns.Plan.Picked(id) and ns.MARK.gem) or nil
+	if row.washed ~= wash then
+		row.washed = wash
+		if wash then
+			if not row.wash then
+				row.wash = row:CreateTexture(nil, "BACKGROUND")
+				row.wash:SetAllPoints()
+				row.wash:SetColorTexture(1, 1, 1, 1)
+			end
+			row.wash:SetGradient("HORIZONTAL", CreateColor(wash[1], wash[2], wash[3], 0.20), CreateColor(wash[1], wash[2], wash[3], 0.03))
+			row.wash:Show()
+		elseif row.wash then
+			row.wash:Hide()
+		end
+	end
 	RowPaint(row)
 	local place = PlaceOf(id)
 	if place then
@@ -1027,13 +1038,69 @@ end
 -- The groups the list shows: following a guide, the quests it uses (by the route's numbers), then those it has no
 -- use for, faded; else by zone, the zone you are in first, in a zone by the route's numbers, then as the log has
 -- them. Only what the filter asks for.
+-- What leads you off your guide now, said as the card's banner says it (Run.lua), so the two never disagree: your
+-- route (blue: a place you sent yourself to), else a quest chain followed (gold), else a dungeon's quests. Returns
+-- its words, its name, its color and its way back; nothing while your guide or your zone leads.
+local function ListMode()
+	local first = ns.Plan and ns.Plan.List()[1]
+	if first then
+		return "YOUR ROUTE", first.title or "", ns.MARK.gem, ns.Following() and "Back to guide" or "Back to zone", ns.Plan.Clear
+	end
+	local guide = ns.Guide and ns.Guide.current
+	if not (guide and guide.run and ns.Run) then return nil end
+	if guide.chain then return "QUEST CHAIN", guide.title, ns.Chain.COLOR, ns.Run.BackWords(true), ns.Chain.Stop end
+	return "DUNGEON RUN", guide.title, guide.theme and guide.theme.color or C.hot, ns.Run.BackWords(true), ns.Run.Stop
+end
+
+-- The two groups' names in Guide mode: your guide's quests and the rest; a chain followed stands in for your guide.
+local function ListGroups()
+	if ns.Chain and ns.Chain.Doing() then return "Your chain", "Not in your chain" end
+	return "Your guide", "Not in your guide"
+end
+
+-- The strip at the list's head while something leads you off your guide (ListMode): its words in its color, its
+-- name, and the way back at the right. Made when first needed.
+local function ListStrip(parent)
+	local strip = list.strip
+	if strip then return strip end
+	strip = CreateFrame("Frame", nil, parent)
+	strip:SetHeight(LIST.strip)
+	strip.wash = strip:CreateTexture(nil, "BACKGROUND")
+	strip.wash:SetAllPoints()
+	strip.wash:SetColorTexture(1, 1, 1, 1)
+	strip.bar = strip:CreateTexture(nil, "ARTWORK")
+	strip.bar:SetPoint("TOPLEFT")
+	strip.bar:SetPoint("BOTTOMLEFT")
+	strip.bar:SetWidth(2)
+	strip.bar:SetColorTexture(1, 1, 1, 1)
+	strip.kicker = UI.Text(strip, "", LIST.caps, true, C.text)
+	strip.kicker:SetPoint("TOPLEFT", 10, -5)
+	strip.kicker:SetWordWrap(false)
+	strip.title = UI.Text(strip, "", LIST.name, false, C.text)
+	strip.title:SetPoint("TOPLEFT", 10, -18)
+	strip.title:SetJustifyH("LEFT")
+	strip.title:SetWordWrap(false)
+	strip.back = CreateFrame("Button", nil, strip)
+	strip.back.label = UI.Text(strip.back, "", LIST.caps, true, C.dim)
+	strip.back.label:SetPoint("CENTER")
+	strip.back:SetPoint("TOPRIGHT", -4, -3)
+	strip.back:SetScript("OnEnter", function(self) UI.Ink(self.label, C.hot) end)
+	strip.back:SetScript("OnLeave", function(self) UI.Ink(self.label, C.dim) end)
+	strip.back:SetScript("OnClick", Safe(function(self)
+		if self.act then self.act() end
+	end))
+	list.strip = strip
+	return strip
+end
+
 local function ListZones()
 	local here = GetZoneText()
 	local order, by = {}, {}
 	local guided = ns.Following() and ns.Guide and ns.Guide.Uses
+	local mine, rest = ListGroups()
 	for index, entry in ipairs(L.order) do
 		local zone = entry.header or OTHER
-		if guided then zone = ns.Guide.Uses(entry.id) and "Your guide" or "Not in your guide" end
+		if guided then zone = ns.Guide.Uses(entry.id) and mine or rest end
 		if listFilter and not Matches(entry, listFilter) then zone = nil end
 		if zone then
 			if not by[zone] then
@@ -1045,7 +1112,7 @@ local function ListZones()
 		end
 	end
 	-- (The zone you are in first, or your guide's quests; the rest as the log has them.)
-	local first = guided and "Your guide" or here
+	local first = guided and mine or here
 	for i, zone in ipairs(order) do
 		if zone == first and i > 1 then
 			table.remove(order, i)
@@ -1068,6 +1135,35 @@ function ListFill()
 	local order, by = ListZones()
 	local y, r = 0, 0
 	local guided = ns.Following()
+	local _, rest = ListGroups()
+	-- What leads you off your guide, at the list's head; only what differs is set.
+	local kicker, title, color, backWords, back = ListMode()
+	if kicker then
+		local strip = ListStrip(area.content)
+		strip:ClearAllPoints()
+		strip:SetPoint("TOPLEFT", area.content, "TOPLEFT", 0, 0)
+		strip:SetWidth(wide)
+		if strip.color ~= color then
+			strip.color = color
+			strip.wash:SetGradient("HORIZONTAL", CreateColor(color[1], color[2], color[3], 0.26), CreateColor(color[1], color[2], color[3], 0.02))
+			strip.bar:SetVertexColor(color[1], color[2], color[3], 1)
+			strip.kicker:SetTextColor(color[1], color[2], color[3])
+		end
+		strip.kicker:SetText(kicker)
+		strip.back.label:SetText(backWords)
+		strip.back:SetSize(strip.back.label:GetStringWidth() + 8, 16)
+		strip.back.act = back
+		strip.title:SetWidth(wide - 20)
+		strip.title:SetText(title)
+		strip:Show()
+		y = LIST.strip + LIST.apart
+	elseif list.strip then
+		list.strip:Hide()
+	end
+	-- (The quests of a chain followed, and its color for their rows: ListPaint.)
+	local guide = ns.Guide and ns.Guide.current
+	wipe(Rows.chain)
+	for _, id in ipairs(guide and guide.chain and guide.quests or Rows.chain) do Rows.chain[id] = true end
 	for i, zone in ipairs(order) do
 		local h = ListHeading(area.content, i)
 		h:ClearAllPoints()
@@ -1083,7 +1179,7 @@ function ListFill()
 			listRows[r] = row
 			row:ClearAllPoints()
 			row:SetPoint("TOPLEFT", area.content, "TOPLEFT", 0, -y)
-			y = y + ListPaint(row, each.entry, wide, leading, guided and zone == "Not in your guide") + LIST.gap
+			y = y + ListPaint(row, each.entry, wide, leading, guided and zone == rest) + LIST.gap
 		end
 	end
 	for i = #order + 1, #listHeadings do listHeadings[i]:Hide() end
@@ -1324,12 +1420,13 @@ local function PageFill()
 			end
 		end
 	end
-	-- What it asks, in its own sentence; then its own words.
+	-- What it asks, in its own sentence; then its own words (one not in your log yet: as the server tells them).
 	local text = L.Text(id) or {}
+	local story = text.story or (ahead and D.Story(id))
 	if text.goal then y = PageWords(body, y + PAGE.after, 0, wide, text.goal, PAGE.text, C.text) end
-	if text.story then
+	if story then
 		y = PageHeading(body, y + PAGE.gap, wide, "Description")
-		y = PageWords(body, y, 0, wide, text.story, PAGE.text, C.dim)
+		y = PageWords(body, y, 0, wide, story, PAGE.text, C.dim)
 	end
 	-- What it gives.
 	local offer = D.Offer(id) or {}
@@ -1469,6 +1566,10 @@ local function ListMake()
 			ListHide()
 		end,
 	})
+	-- (A quest chain begun or ended: the list says so, as the card does. ListFill.)
+	Shy:On("SHY_QUEST_CHAIN", Safe(function()
+		if list and list:IsShown() and not listPage then ListFill() end
+	end))
 	local body = UI.Body(list)
 	-- The card's own switch, Zone or Guide: the list groups as the card leads (and switching here switches the card).
 	list.mode = UI.Segmented(body, { "Zone", "Guide" },

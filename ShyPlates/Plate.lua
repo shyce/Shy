@@ -455,8 +455,7 @@ end
 -- it the first time a ranked unit has the plate (Plate:Sealed).
 -- The face under the rim wears the level's color (UpdateSeal) and the level is white on it. Face, rim, dragon and
 -- skull share one middle (UI.Concentric: snapped to the pixel grid each by its own size, they can stand a pixel
--- apart). The level has no drop shadow, which lifts the digits off the middle, and stands L.SEAL_NUDGE right of it,
--- where the game's centring would put it left.
+-- apart). The level has no drop shadow, and its ink stands on the seal's middle (Theme.Centre).
 function Plate:BuildSeal()
 	local seal = CreateFrame("Frame", nil, self.root)
 	seal:SetFrameLevel(self.house:GetFrameLevel() + 5)
@@ -480,7 +479,7 @@ function Plate:Sealed()
 		seal.level:SetShadowOffset(0, 0)
 		seal.level:SetShadowColor(0, 0, 0, 0)
 		seal.level:SetTextColor(C.name[1], C.name[2], C.name[3])
-		seal.level:SetPoint("CENTER", L.SEAL_NUDGE, 0)
+		Theme.Centre(seal.level, seal, 0, 0, nil, true)
 		seal.skull = Glyph(seal, "skull", L.RANK)
 		seal.skull:SetPoint("CENTER")
 		UI.Concentric(seal.face, seal.ring, seal.dragon, seal.skull)

@@ -65,6 +65,7 @@ local function Continent(id)
 	end
 	return info and info.mapType == CONTINENT and info.mapID or nil
 end
+Steps.Continent = Continent
 
 -- The zone a world point is in, as the continent's own map has it (where a click on it would go), out of
 -- any cave or building; nil off its zones (the sea).

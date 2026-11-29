@@ -1,5 +1,7 @@
 -- Shows ways as they are found. While the ground is still working out any of the route's legs on
--- the world map (each drawn as a bow meanwhile), a small plate at the map's top turns its spinner.
+-- the world map, the map's window says so beside its title: the place whose way is being found and how
+-- many are found (Shy.Maps.Say). On the game's own map, whose title isn't ours, a small plate at the map's
+-- top turns its spinner. (The plate stood over the map's title, in a window that has one.)
 -- It names the place whose way is being found, then the next as each comes in, with how many are
 -- found. Once the last is in it shows a check for a moment and goes. A map opened with every way
 -- already known shows no plate.
@@ -92,6 +94,23 @@ local function Name(leg)
 	return ok and title or nil
 end
 
+local titled = 0            -- which word in the title is the last (a later one, or none, takes its place)
+
+-- In the map's window's title where it has one: true when said there.
+local function Titled(words, linger)
+	if not Maps.Say then return false end
+	titled = titled + 1
+	if not Maps.Say(words) then return false end
+	-- (All found: said a moment, then gone, unless something else was said since.)
+	if linger then
+		local mine = titled
+		C_Timer.After(LINGER, function()
+			if titled == mine then Maps.Say(nil) end
+		end)
+	end
+	return true
+end
+
 function Ways.Update(status)
 	local working, found, first = 0, 0, nil
 	for i = 1, status.n do
@@ -99,17 +118,27 @@ function Ways.Update(status)
 		if leg.state == "working" then
 			working = working + 1
 			first = first or leg
-		elseif leg.state ~= nil then
+		elseif leg.state ~= nil and leg.state ~= "held" then
+			-- (One not begun yet, waiting its turn, is not found.)
 			found = found + 1
 		end
 	end
 	-- Nothing being worked out, and nothing was since the plate last went: nothing to say.
 	if working == 0 and not active then return end
-	if not plate then Build() end
 	if status.n == 0 then
-		want = 0
+		Titled(nil)
+		want, active = 0, false
 		return
 	end
+	local name = first and (Name(first) or "Finding the way")
+	if Titled(first and ("Finding the way  %d/%d  \194\183  %s"):format(found, status.n, name) or "Ways found", working == 0) then
+		-- (Said in the title: no plate over the map.)
+		active = working > 0
+		want = 0
+		if holder then holder:Hide() end
+		return
+	end
+	if not plate then Build() end
 	if working > 0 then
 		active, doneAt, want = true, nil, 1
 	elseif not doneAt then

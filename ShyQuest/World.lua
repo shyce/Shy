@@ -232,8 +232,25 @@ end
 --   [1] = north, [2] = west, [3] = swum, ... }, a point wherever it turns) and the point of it the player
 --   walks toward. nil and "working" while the first is worked out; nil where the ground knows none.
 --   level, up: where the place has floors on more than one level, the one to lead to (W.Prefer).
+-- Whether the journey to a place is still being found (Route.lua: a stop of the route there says so,
+-- stop.finding). By the place, not the stop: the maps lead to stops of their own making that stand for it.
+function W.Finding(continent, north, west)
+	local R = ns.Route
+	local stops = R and R.stops
+	for i = 1, stops and #stops or 0 do
+		local stop = stops[i]
+		if stop.finding and stop.continent == continent and stop.north
+			and (stop.north - north) ^ 2 + (stop.west - west) ^ 2 < 4 then return true end
+	end
+	return false
+end
+
+-- (Not while the journey there is still being found: it may be flown or ridden to, and the walk is then
+-- nobody's way. Nothing is asked of the ground for it meanwhile. Asked, the walk was worked out before the
+-- journey, which waits behind the way led along; it was drawn whole, then swapped for the flight.)
 function W.Way(continent, north, west, level, up)
 	if continent ~= W.continent then return nil end
+	if W.Finding(continent, north, west) then return nil, "working" end
 	local fromNorth, fromWest = W.Here()
 	return Shy.Way.Trail(continent, fromNorth, fromWest, north, west, level, up)
 end

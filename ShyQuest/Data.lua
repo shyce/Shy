@@ -3,13 +3,15 @@
 --   quest   name ^ level ^ minLevel ^ maxLevel ^ side ^ classes ^ starts ^ ends
 --           ^ zone ^ flags ^ preSingle ^ preGroup ^ exclusive ^ next ^ parent
 --           ^ skill ^ minRep ^ maxRep ^ breadcrumbFor ^ goals ^ untilDone
---           ^ disabledBy ^ spec ^ trigger ^ breadcrumbs ^ xp ^ opens ^ needs
+--           ^ disabledBy ^ spec ^ trigger ^ breadcrumbs ^ xp ^ opens ^ needs ^ spell
 --   npc     name ^ minLevel ^ maxLevel ^ rank ^ side ^ places ^ title ^ gives ^ takes ^ ground ^ path
 --   object  name ^ places ^ gives ^ takes ^ ground ^ among
 --   item    name ^ sources ^ more ^ begins ^ trade ^ asks
 --   dungeon (dungeonInfo, five-player only)   short ^ low ^ high ^ map ^ places
 --   offer   money ^ items ^ choices ^ spell ^ says   (Data/Offers.lua: what a quest gives besides XP and
 --           what it asks for, as the server describes the quest; D.Offer)
+--   story   what its giver says, lines apart by "\n" (Data/Stories.lua, with the names of items only quests
+--           give: ns.data.given; D.Story)
 --
 --   side     quest: "" anyone, "A", "H", or race IDs ("1/3/95"). NPC: factions it is friendly to ("A", "H", "AH").
 --   starts   n<npc>, o<object>, i<item>          ends   n<npc>, o<object>
@@ -181,6 +183,8 @@ function D.Quest(id)
 			xp = Number(f[26]),
 			opens = Numbers(f[27]),
 			needs = Numbers(f[28]),
+			-- (The spell it asks you to know first; below zero, one it is closed by once you know it.)
+			spell = Number(f[29]),
 		}
 		-- A negative preGroup ID is strict: no exclusive quest can stand in for it.
 		for i, before in ipairs(quest.preGroup or {}) do
@@ -247,6 +251,12 @@ function D.Says(text)
 	text = text:gsub("%$[cC]", function() return (UnitClass("player") or ""):lower() end)
 	text = text:gsub("%$[rR]", function() return (UnitRace("player") or ""):lower() end)
 	return text
+end
+
+-- What a quest's giver says as it is offered, the player written in (Data/Stories.lua: the server's word), or nil.
+function D.Story(id)
+	local story = data.stories and data.stories[id]
+	return story and D.Says(story) or nil
 end
 
 function D.Npc(id)
@@ -602,6 +612,16 @@ function D.Names(kind)
 	end
 	return list
 end
+-- The lists let go of (whoever searches does, while nobody is searching: they are read again when next asked
+-- for), and how many names they hold now.
+function D.ForgetNames()
+	names = {}
+end
+function D.NamesKept()
+	local n = 0
+	for _, list in pairs(names) do n = n + #list end
+	return n
+end
 
 -- A record's name, without parsing the record.
 function D.Name(kind, id)
@@ -654,7 +674,9 @@ function D.Town(kind, title)
 	local key = title and ("t:" .. title) or kind
 	local list = town[key]
 	if not list then
-		if title then list = Numbers(data.trainers[title]) else list = Numbers(data.town[kind]) end
+		-- (A data set may carry no town at all.)
+		local from = title and data.trainers or data.town
+		list = from and Numbers(from[title or kind])
 		list = list or {}
 		local least, shops = SHOPS[kind], Shops()
 		if least ~= nil and not title and shops and next(shops) then

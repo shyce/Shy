@@ -1,9 +1,10 @@
--- Which floor you're on, at the minimap's foot. It shows only where floors stand over each other: a hill
--- over a cave, a hall under a mountain. The game's coordinates stand down for it (Minimap.lua).
--- A small dropdown: just the words until the mouse is on it. They're dim with a "?" while it's a guess,
--- and gold while it's yours. A click opens the floors there, why it's that sure under them. A pick holds
--- until you leave where floors overlap, and the way starts from it. Read when the floor changes
--- (SHY_TERRAIN "floor"), never by the frame.
+-- The minimap's foot: which floor you're on where floors stand over each other (a hill over a cave, a hall
+-- under a mountain), else how your ways keep to the roads. The game's coordinates stand down for it (Minimap.lua).
+-- Each is a small dropdown: just the words until the mouse is on it. The floor's are dim with a "?" while it's a
+-- guess, and gold while it's yours. A click opens the floors there, why it's that sure under them. A pick holds
+-- until you leave where floors overlap, and the way starts from it. The paths are the setting itself (Shy.Way.Paths).
+-- One fades into the other. Neither changes while the mouse is on it or its list is open: it catches up after.
+-- Read when the floor or the paths change (SHY_TERRAIN "floor", "roads"), never by the frame.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -16,11 +17,14 @@ local F = {
 	shade = 0.9,        -- the soft dark behind the words, so they read on snow too
 	inset = 3,          -- from the map's bottom edge (the zoom's and the eye's)
 	above = 10,         -- frame levels over the map
+	fade = 0.35,        -- seconds one takes to fade into the other
 	on = false,         -- the skin is on: the foot is ours
 	kinds = nil,        -- the floors listed (and whether "Work it out for me" is), so the list is made again only on a change
+	shown = nil,        -- the one at the foot now (it may still be fading in)
+	held = false,       -- a read came while one was in use: done once it's let go
 }
 ns.Floor = F
-local label
+local label, paths
 
 -- Why it's that sure, under the floors.
 local function Why()
@@ -42,31 +46,119 @@ local function Say(look)
 	return words, nil
 end
 
-local function Make()
-	label = UI.Dropdown(Minimap, nil, {}, function() return F.look end, function(value)
-		if value == F.auto then Shy.Way.Pick(nil) else Shy.Way.Pick(value) end
-	end, { small = true, bare = true, side = "above", foot = Why, say = Say })
-	local level = Minimap:GetFrameLevel() + F.above
-	label:SetFrameLevel(level)
-	label.button:SetFrameLevel(level + 1)
-	label.text = label.button.text
-	label.shade = label:CreateTexture(nil, "BACKGROUND")
-	label.shade:SetTexture(Shy.MEDIA .. "Glow")
-	label.shade:SetPoint("TOPLEFT", -F.pad, F.pad / 2)
-	label.shade:SetPoint("BOTTOMRIGHT", F.pad, -F.pad / 2)
-	label.shade:SetVertexColor(0, 0, 0, F.shade)
-	label:Hide()
-	F.label = label
+-- What the paths picked do, under their list.
+local function PathsDo()
+	local mode = Shy.Way.Paths()
+	for _, path in ipairs(Shy.Way.PATHS) do
+		if path.value == mode then return path.says end
+	end
 end
 
--- What it says: the floor, how sure in its ink. Hidden where there's one floor.
+-- The paths' words, in the dim ink: a setting, quieter than where you are.
+local function SayPaths(_, item)
+	return item and item.text or "Paths", C.dim
+end
+
+-- In use: the mouse on it or its list open. A read waits for it.
+local function Busy(drop)
+	if not (drop and drop:IsShown()) then return false end
+	return UI.MenuOwner() == drop.button or drop.button:IsMouseOver()
+end
+
+-- Fades the one at the foot in and the other out, each its own alpha, the gone one hidden. Only while it fades.
+local fader = CreateFrame("Frame")
+fader:Hide()
+fader:SetScript("OnUpdate", function(self, elapsed)
+	local step, going = elapsed / F.fade, false
+	for _, drop in ipairs(F.both) do
+		local goal = drop == F.shown and 1 or 0
+		local alpha = drop:GetAlpha()
+		if alpha < goal then alpha = math.min(goal, alpha + step) elseif alpha > goal then alpha = math.max(goal, alpha - step) end
+		drop:SetAlpha(alpha)
+		-- (Hidden only once it has faded out. One coming in starts at none too, and a first frame can take no time.)
+		if alpha == 0 and goal == 0 then drop:Hide() end
+		going = going or alpha ~= goal
+	end
+	if not going then self:Hide() end
+end)
+F.fader = fader
+
+-- Puts one at the foot (nil: neither). The one coming in stands over the one going, so it takes the mouse.
+local function Show(drop, now)
+	if F.shown == drop and not now then return end
+	F.shown = drop
+	local level = Minimap:GetFrameLevel() + F.above
+	for _, each in ipairs(F.both) do
+		local top = each == drop and 2 or 0
+		each:SetFrameLevel(level + top)
+		each.button:SetFrameLevel(level + top + 1)
+		if now then
+			each:SetAlpha(each == drop and 1 or 0)
+			each:SetShown(each == drop)
+		end
+	end
+	if now then
+		fader:Hide()
+		return
+	end
+	if drop and not drop:IsShown() then
+		drop:SetAlpha(0)
+		drop:Show()
+	end
+	fader:Show()
+end
+
+local function Foot(items, get, set, foot, say)
+	local drop = UI.Dropdown(Minimap, nil, items, get, set, { small = true, bare = true, side = "above", foot = foot, say = say,
+		-- (nil: the list closed. What waited for it is read now.)
+		preview = function(value) if value == nil and F.held then F.Read() end end })
+	drop.text = drop.button.text
+	drop.shade = drop:CreateTexture(nil, "BACKGROUND")
+	drop.shade:SetTexture(Shy.MEDIA .. "Glow")
+	drop.shade:SetPoint("TOPLEFT", -F.pad, F.pad / 2)
+	drop.shade:SetPoint("BOTTOMRIGHT", F.pad, -F.pad / 2)
+	drop.shade:SetVertexColor(0, 0, 0, F.shade)
+	drop.button:HookScript("OnLeave", function() if F.held then F.Read() end end)
+	drop:Hide()
+	return drop
+end
+
+local function Make()
+	label = Foot({}, function() return F.look end, function(value)
+		if value == F.auto then Shy.Way.Pick(nil) else Shy.Way.Pick(value) end
+	end, Why, Say)
+	paths = Foot(Shy.Way.PATHS, function() return Shy.Way.Paths() end, function(value)
+		Shy.Way.SetPaths(value)
+		Shy.Settings.Refresh()
+	end, PathsDo, SayPaths)
+	F.label, F.paths, F.both, F.choices = label, paths, { label, paths }, Shy.Way.PATHS
+end
+
+-- What it says: the floor, how sure in its ink, where there's more than one; else the paths (none without ShyWay).
 function F.Read()
 	if not label then return end
+	if Busy(label) or Busy(paths) then
+		F.held = true
+		return
+	end
+	F.held = false
 	local look, how, by, onGround, under, above = Shy.Way.Floor()
 	F.look, F.how, F.by = look, how, by
-	local on = F.on and how ~= nil
-	label:SetShown(on)
-	if not on then return end
+	if not F.on then
+		Show(nil, true)
+		return
+	end
+	if how == nil then
+		-- (The choices as ShyWay has them, should it have come after this list was made.)
+		if F.choices ~= Shy.Way.PATHS then
+			F.choices = Shy.Way.PATHS
+			paths:SetItems(F.choices)
+		end
+		paths:Refresh()
+		Show(not Shy.Way.missing and paths or nil)
+		return
+	end
+	Show(label)
 	local has = { [0] = onGround, under, above }
 	local kinds = ""
 	for level = 0, 2 do
@@ -92,13 +184,15 @@ function F.Seat(on, scale)
 	if on and not label then Make() end
 	if not label then return end
 	if on then
-		label:SetScale(1 / (scale or 1))
-		label:ClearAllPoints()
-		label:SetPoint("BOTTOM", Minimap, "BOTTOM", 0, F.inset)
+		for _, drop in ipairs(F.both) do
+			drop:SetScale(1 / (scale or 1))
+			drop:ClearAllPoints()
+			drop:SetPoint("BOTTOM", Minimap, "BOTTOM", 0, F.inset)
+		end
 	end
 	F.Read()
 end
 
 Shy:On("SHY_TERRAIN", function(why)
-	if why == "floor" then F.Read() end
+	if why == "floor" or why == "roads" then F.Read() end
 end)

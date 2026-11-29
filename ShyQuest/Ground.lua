@@ -70,9 +70,10 @@ local DRAW = {
 	miniFar = 80,  -- yards past the minimap's corner still chosen, for the steps until the next choice
 	miniNear = 25,  -- yards: a pointer this near the player fades, so the arrow stays clear
 	miniNearAlpha = 0,
-	-- A pointer's picture: the pin in it is half as high, with its point on the picture's middle.
-	spot = 22,
-	miniSpot = 22,
+	-- A pointer's picture: the pin fills it, its point at its foot (PIN). A mark to find at a glance, as tall as a
+	-- quest's pin on the map and a little less on the minimap.
+	spot = 32,
+	miniSpot = 28,
 	mapDot = 14,
 	mapDots = 400,  -- a spawn's picture cell on the world map, and the most shown
 	-- The edge line's thickness in screen pixels (the hairline runs along its middle, the shadow on the
@@ -1352,9 +1353,13 @@ local function Light(sheet)
 	sheet.used = sheet.used + 1
 	local light = sheet[sheet.used]
 	if not light then
-		light = { point = sheet:CreateTexture(nil, "ARTWORK") }
-		light.point:SetSnapToPixelGrid(false)
-		light.point:SetTexelSnappingBias(0)
+		-- (.base: the pin's dark glass under its color, for a pointer that is a pin.)
+		light = { point = sheet:CreateTexture(nil, "ARTWORK"), base = sheet:CreateTexture(nil, "ARTWORK", nil, -1) }
+		for _, piece in ipairs({ light.point, light.base }) do
+			piece:SetSnapToPixelGrid(false)
+			piece:SetTexelSnappingBias(0)
+		end
+		light.base:Hide()
 		sheet[sheet.used] = light
 	end
 	light.on = true
@@ -1367,47 +1372,69 @@ local function Douse(sheet)
 		local light = sheet[i]
 		if light.on ~= false then
 			light.point:Hide()
+			light.base:Hide()
 			light.on, light.shown = false, nil
 		end
 	end
 end
 
--- A pointer's picture by kind: the pin (Media\Spots), its point on the place and its head PIN_LIFT over it;
--- something to gather or use, the gather mark's own cog (Marks.lua's emblem), its middle on the place.
-local PIN = { art = ART, coords = { 0, 1, 0, 1 }, lift = true }
+-- A pointer's picture by kind (Media\Spots: the marks' own make, dark glass in a bezel of the kind's color with the
+-- kind's emblem). Two shapes, so what you looked for and what a quest sends you to never read alike:
+--   the pin    a teardrop: what a search found ("find")
+--   the spot   a diamond on its corner: where one creature or thing stands (someone to talk to, a lone enemy ...)
+-- Each is two pictures, one on the other: its dark glass, never tinted (base: its cell of the sheet's top row), and
+-- over it the bezel and the emblem in the kind's color (row: the sheet's row of them, a cell a kind). Its foot is
+-- on the place, `tip` down the picture, and its middle `head`. Something to gather or use, or to buy, is the mark's
+-- own emblem (Marks.lua), its middle on the place.
+local PIN = { art = ART, pin = true, lift = true, tip = 0.94, head = 0.345, cols = 8, rows = 4, base = 0, row = 1 }
+local SPOT = { art = ART, pin = true, lift = true, tip = 0.87, head = 0.46, cols = 8, rows = 4, base = 1, row = 2 }
 local POINTER = { gather = { art = ns.MARKS_SMALL, coords = ns.MarkPicture("gather"), lift = false },
-	buy = { art = ns.MARKS_SMALL, coords = ns.MarkPicture("buy"), lift = false } }
+	buy = { art = ns.MARKS_SMALL, coords = ns.MarkPicture("buy"), lift = false }, find = PIN }
 function Ground.Pointer(kind)
-	return POINTER[kind] or PIN
+	return POINTER[kind] or SPOT
 end
 
 -- Show a place's pointer in its kind's color (an objective of a quest of several: its shade), on the
--- place. The dark rim (the pin's) or the shadow (the cog's) is in the picture.
+-- place. The dark rim and the shadow are in the picture.
 local function Spot(light, parent, anchor, x, y, kind, size, alpha, shade)
-	local point = light.point
+	local point, base = light.point, light.base
 	local look = Ground.Pointer(kind)
-	if light.look ~= look then
-		light.look = look
+	local cell = look.pin and (SPAWN_CELL[kind] or SPAWN_CELL.go) or nil
+	if light.look ~= look or light.cell ~= cell then
+		light.look, light.cell = look, cell
 		point:SetTexture(look.art)
-		point:SetTexCoord(unpack(look.coords))
+		if cell then
+			point:SetTexCoord(cell / look.cols, (cell + 1) / look.cols, look.row / look.rows, (look.row + 1) / look.rows)
+			base:SetTexture(look.art)
+			base:SetTexCoord(look.base / look.cols, (look.base + 1) / look.cols, 0, 1 / look.rows)
+		else
+			point:SetTexCoord(unpack(look.coords))
+		end
+		light.shown = nil
 	end
 	-- (Laid every frame the player moves on the minimap: only what changed is set.)
 	local color = shade or KIND[kind].color
 	if light.color ~= color or light.alpha ~= alpha then
 		light.color, light.alpha = color, alpha
 		point:SetVertexColor(color[1], color[2], color[3], alpha)
+		base:SetVertexColor(1, 1, 1, alpha)
 	end
 	if light.size ~= size then
 		light.size = size
 		point:SetSize(size, size)
+		base:SetSize(size, size)
 	end
+	-- (Its foot on the place: its picture's middle that much over it.)
+	if cell then y = y + size * (look.tip - 0.5) end
 	if light.x ~= x or light.y ~= y or light.parent ~= parent or light.anchor ~= anchor then
 		light.x, light.y, light.parent, light.anchor = x, y, parent, anchor
 		point:SetPoint("CENTER", parent, anchor, x, y)
+		base:SetPoint("CENTER", parent, anchor, x, y)
 	end
 	if not light.shown then
 		light.shown = true
 		point:Show()
+		base:SetShown(cell ~= nil)
 	end
 end
 
@@ -1471,11 +1498,12 @@ local function DouseDots(dots)
 	end
 end
 
--- A pointer is a small thing to hit: a point is on one within PIN_REACH of the middle of its pin, which
--- stands PIN_LIFT over its place (shares of the picture's size); a cog's middle is on its place.
-local PIN_LIFT, PIN_REACH = 0.23, 0.45
+-- A point is on a pointer within PIN_REACH of its middle, which stands over its place by as much as its foot is
+-- under it (shares of the picture's size: each shape's own numbers); a cog's middle is on its place.
+local PIN_REACH = 0.33
 local function Lift(kind)
-	return Ground.Pointer(kind).lift and PIN_LIFT or 0
+	local look = Ground.Pointer(kind)
+	return look.lift and (look.tip - look.head) or 0
 end
 
 -- The pointers or dots a map shows now, for what is under the mouse: .n of them at .x, .y (their places,

@@ -55,7 +55,6 @@ L.CREST, L.CREST_GAP = 15, 2   -- a PvP flag's crest before a player's name (its
 -- (Theme.Deep at SEAL_DEEP), and the level stands on it in white.
 L.SEAL, L.SEAL_AT, L.SEAL_TEXT = 20, -6, 9
 L.SEAL_RIM, L.SEAL_FACE, L.SEAL_DEEP = MEDIA .. "Seal", MEDIA .. "SealFace", 90
-L.SEAL_NUDGE = 1     -- the level stands this far right of the seal's middle: the game sets centred digits that far left of it
 L.SEAT_GAP = 3
 
 function L.TagWidth(count)

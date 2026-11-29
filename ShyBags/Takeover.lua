@@ -22,7 +22,10 @@ local home = {}        -- frame -> its original parent
 local want, on = false, false
 local soft = false     -- opened from our own controls while Blizzard's bags are closed
 local visible, keys = false, false
-local last             -- the last bag call: "toggle", "close", "keys" or "sync"
+local last             -- the last bag call: "toggle", "close", "bag" (one bag closed), "keys" or "sync"
+local lastAt           -- the frame it came in (its time)
+local changed          -- the frame the bags you wear, or the bank's, last changed in
+local held = false     -- kept up while the game has its bags closed over such a change
 local listeners = {}
 local switches = {}
 local pending = false  -- Settle is due next frame
@@ -76,7 +79,7 @@ local function Apply()
 	end
 	on = should
 	if not on then
-		soft = false
+		soft, held = false, false
 		Tell(false, false)
 		ns.Own("window", false)
 	end
@@ -94,17 +97,23 @@ local function Settle()
 	-- One window for every bag: any toggle while it is up closes it.
 	if call == "toggle" and visible then
 		HideBags()
-		soft = false
-	elseif call == "close" then
-		soft = false
+		soft, held = false, false
+	elseif call == "bag" and lastAt == changed and visible then
+		-- A bag put on, taken off or swapped (the bank's too): the game closes its bags over the change, and
+		-- opens again only those it had up. That is no one closing the window, so it stays, and a bank visit
+		-- with it.
+		if not soft then soft, held = true, true end
+	elseif call == "close" or call == "bag" then
+		soft, held = false, false
 	end
 	local bags, ring = Shown()
+	if held and bags then soft, held = false, false end   -- (the game has its bags up again)
 	Tell(bags or soft, ring)
 	if want ~= on or OnGamepad() then Apply() end
 end
 
 local function Called(kind)
-	last = kind
+	last, lastAt = kind, GetTime()
 	if pending then return end
 	pending = true
 	C_Timer.After(0, Settle)
@@ -130,7 +139,7 @@ function Takeover.OnSwitch(fn) switches[#switches + 1] = fn end
 
 function Takeover.Open()
 	if not on or visible then return end
-	soft = true
+	soft, held = true, false
 	last = nil
 	Settle()
 end
@@ -141,7 +150,7 @@ function Takeover.Close()
 	for _, frame in ipairs(frames) do
 		if frame:IsShown() then frame:Hide() end
 	end
-	soft = false
+	soft, held = false, false
 	last = nil
 	Settle()
 end
@@ -177,7 +186,7 @@ function Takeover.Init()
 	hooksecurefunc("OpenBackpack", Sync)
 	hooksecurefunc("OpenAllBags", Sync)
 	hooksecurefunc("OpenAllBagsMatchingContext", Sync)
-	hooksecurefunc("CloseBag", function(id) Called(id == KEYS and "keys" or "close") end)
+	hooksecurefunc("CloseBag", function(id) Called(id == KEYS and "keys" or "bag") end)
 	hooksecurefunc("CloseBackpack", Closed)
 	-- With a frame argument it only closes bags that frame opened (mailbox, vendor).
 	hooksecurefunc("CloseAllBags", function(frame) Called(frame and "sync" or "close") end)
@@ -193,5 +202,9 @@ function Takeover.Init()
 
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")   -- mouse to gamepad and back
-	events:SetScript("OnEvent", function() Called("sync") end)
+	events:RegisterEvent("BAG_CLOSED")                          -- a bag left its slot
+	events:RegisterEvent("BAG_CONTAINER_UPDATE")                -- the bags in the slots changed
+	events:SetScript("OnEvent", function(_, event)
+		if event == "INPUT_DEVICE_INTERFACE_TRANSITION" then Called("sync") else changed = GetTime() end
+	end)
 end

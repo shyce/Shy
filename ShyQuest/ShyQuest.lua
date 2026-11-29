@@ -42,8 +42,11 @@ local T = Shy:NewAddon(ADDON, {
 		logMarks = true,               -- the map's quest log wears the marks and lights the map (LogRows.lua)
 		logSort = true,                -- ... and lists each zone's quests in the route's order
 		mapQuests = true,              -- your quests in a window docked beside ShyMaps' own map window (LogRows.lua, T:QuestList)
-		services = {},                 -- town services kept on the world map, by kind: inn, flight ... (Pins.lua; set in the finder)
+		services = {                   -- town services kept on the world map, by kind (Pins.lua; set in the finder). Off is false, so a default stays off
+			inn = true, flight = true, repair = true, mail = true, bank = true, auction = true, trainer = true,
+		},
 		pinSize = 1,
+		mapSteps = 3,                  -- how many of the route's next steps the world map draws the way to (Pins.lua, LEGS.Steps)
 		doors = {},                    -- dungeon entrances seen, by instance map: { map, x, y } (ns.NoteDoor)
 		shops = {},                    -- what an NPC showed, by NPC id: 0 no shop, 1 buys and sells, 2 repairs too (D.NoteShop)
 		drops = {},                    -- items a creature was shown not to drop, by NPC id: { [item] = true } (D.NoteDrop)
@@ -70,7 +73,7 @@ local T = Shy:NewAddon(ADDON, {
 			selfFound = false,         -- no AH: skip the steps that buy quest items
 			group = true,              -- include group quests (the card asks chat for help with one, and ShyGroup for a group)
 			dungeons = {},             -- dungeon detours enabled, by short name (Data/Dungeons.lua: RFC, WC, DM ...)
-			dungeonPlan = "ticked",    -- which dungeons' quests are in the guide: ticked | ready (any at your level too) | never
+			dungeonPlan = "ticked",    -- which dungeons you are asked about: ticked | ready (any at your level too) | never
 			xprate = 1,                -- the server's XP rate
 			nearby = true,             -- a turn-in or objective close by goes before the guide's step (Route.lua)
 			buttons = true,            -- use and target buttons for the current step (GuideButtons.lua)
@@ -739,15 +742,21 @@ function T:OnLogin()
 			-- Ways refined: the yards change, and the lines (each map lays its own again). What leads does
 			-- not: the stops are measured again, a few a pulse, and keep their order.
 			measured.north, measured.next = nil, nil
-			-- (The route was built on a journey not yet known, R.journeysOpen: built again as for a walk, what
-			-- leads kept, so its rides are the ones the journey has now.)
-			if ns.Route.journeysOpen and not stale then
-				Asked("a journey came to be known")
-				stale = true
-				ns.Route.held = true
-			end
+			ns.JourneyKnown()
 		end)
 	end)
+end
+
+-- The route was built on a journey not yet known (R.journeysOpen): built again as for a walk, what leads kept,
+-- so its rides are the ones the journey has now. Asked by the ground the moment a walk that journey waits on is
+-- known (Shy.Way.Journey's `done`), at the next pulse; and with the news of the ways, once that has settled.
+-- (On the news alone the card stood on a walk for three seconds and more before its flight came.)
+function ns.JourneyKnown()
+	if ns.Route.journeysOpen and not stale then
+		Asked("a journey came to be known")
+		stale = true
+		ns.Route.held = true
+	end
 end
 
 -- Applies every setting live: rebuilds the route and redraws.
@@ -805,6 +814,42 @@ function T:Go(map, x, y, title, shared)
 	plan.Go({ map = map, x = x * MAP_SHARE, y = y * MAP_SHARE, title = title, from = "way",
 		by = shared and shared.by, class = shared and shared.class })
 	return true
+end
+
+-- A tour: one stop of your route that goes round several places of a map, a place at a time (Plan.lua). The card
+-- leads to each: near a place it is checked and the next one leads; its menu goes on or stops looking.
+-- T:Tour(map, places, title [, opts])   places: { x, y, ... } shares of the map, in the order gone to; opts.npc: the
+--                          creature looked for; opts.walks: the places run along its path. False where the game
+--                          takes no waypoint on that map. One tour at a time
+-- T:Touring()              the tour on: { map, npc, title, at, walks, places = { { x, y, done }, ... } }, or nil
+-- T:TourNext()             on to its next place; past the last it ends
+-- T:TourEnd([why])         it leaves your route ("stopped" unless told: "found")
+-- Bus: SHY_ROUTE_TOUR (why, title, places, walks): "start", "next", "checked" (every place), "found", "stopped",
+-- "left" (its stop was taken off your route).
+function T:Tour(map, places, title, opts)
+	local plan = ns.Plan
+	if not (plan and ns.char and map and places and #places >= 2 and C_Map.CanSetUserWaypointOnMap(map)) then return false end
+	local units = {}
+	for i, share in ipairs(places) do units[i] = share * MAP_SHARE end
+	return plan.Tour({ map = map, title = title, tour = { places = units, npc = opts and opts.npc, walks = opts and opts.walks } }) ~= nil
+end
+
+function T:Touring()
+	local stop = ns.Plan and ns.char and ns.Plan.Touring()
+	if not stop then return nil end
+	local tour, places = stop.tour, {}
+	for i = 1, #tour.places / 2 do
+		places[i] = { x = tour.places[2 * i - 1] / MAP_SHARE, y = tour.places[2 * i] / MAP_SHARE, done = i < tour.at }
+	end
+	return { map = stop.map, npc = tour.npc, title = stop.title, at = tour.at, walks = tour.walks or false, places = places }
+end
+
+function T:TourNext()
+	if ns.Plan and ns.char then ns.Plan.TourNext() end
+end
+
+function T:TourEnd(why)
+	if ns.Plan and ns.char then ns.Plan.TourEnd(why) end
 end
 
 -- T:ItemSources(item)     where an item comes from, nearest first: { kind = "npc" | "object" | "vendor", id, name,
@@ -982,6 +1027,42 @@ end
 -- display (the look it wears, for a model) } }.
 function T:Rares(map)
 	return ns.Data and ns.Data.Rares and map and ns.Data.Rares(map) or {}
+end
+
+-- Town services, for the world map: ShyMaps draws them with its own places and lists their switches in its menu.
+-- T:ServiceKinds() -> { { kind, label, vendor } } in the menu's order; vendor: one of the lesser shops
+-- T:ServiceOn(kind), T:SetServiceOn(kind, on)
+-- T:Services(map) -> { { kind, name, what, x, y (shares), picture } } of the kinds switched on. Don't change it
+-- Bus: SHY_TOWN_SERVICES as the kinds switched on change (here, in the finder or on the map's menu).
+local VENDORS = { food = true, reagents = true, poisons = true, ammo = true, trade = true }
+function T:ServiceKinds()
+	local out = {}
+	for _, kind in ipairs(ns.SERVICES or {}) do
+		out[#out + 1] = { kind = kind, label = ns.KEPT and ns.KEPT[kind] or kind, vendor = VENDORS[kind] == true }
+	end
+	return out
+end
+
+function T:ServiceOn(kind) return T.db.services[kind] == true end
+
+-- (Off is false, not nil: the default would bring it back.)
+function T:SetServiceOn(kind, on)
+	T.db.services[kind] = on == true
+	ns.Apply()
+end
+
+function T:Services(map)
+	return ns.Services and map and ns.Services(map) or {}
+end
+
+-- T:Going(map, x, y) -> whether a place (shares) is a stop of your route; T:Ungo(map, x, y) takes it off.
+function T:Going(map, x, y)
+	return ns.Plan ~= nil and ns.char ~= nil and ns.Plan.Has(map, x * MAP_SHARE, y * MAP_SHARE) ~= nil
+end
+
+function T:Ungo(map, x, y)
+	local at = ns.Plan and ns.char and ns.Plan.Has(map, x * MAP_SHARE, y * MAP_SHARE)
+	if at then ns.Plan.Remove(at) end
 end
 
 function T:DungeonDoor(map)
@@ -1162,6 +1243,18 @@ function ns.PutOff(id)
 	if not (snoozed and next(snoozed)) then return false end
 	local short = ns.Guide.DungeonOf(id)
 	return short ~= nil and ns.Snoozed(short) ~= nil
+end
+
+-- Whether a dungeon quest's work waits for its dungeon. A dungeon is a mode of its own: questing never leads
+-- into one, nor offers its quests, until you say so. That is while its run is on (Dungeon mode), or once you
+-- added it to your guide when asked (ns.DungeonAlong). One that is put off waits too.
+function ns.DungeonWaits(id, quest)
+	if ns.PutOff(id) then return true end
+	if not (quest and quest.flags:find("d", 1, true)) then return false end
+	local short = ns.Guide.DungeonOf(id)
+	if not short then return true end
+	if ns.Run and ns.Run.Doing() == short then return false end
+	return not (ns.DungeonAlong and ns.DungeonAlong(short))
 end
 
 -- Whether a dungeon's steps belong in the guide right now.

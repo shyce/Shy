@@ -106,9 +106,11 @@ end
 -- Theirs: the game takes the mouse on a frame of ours
 --
 -- Picking a thing up or letting it go changes the cursor, and the game shows or hides the action bars' empty
--- buttons inside that very call. Made from our code, the call leaves the bars' own state tainted until a reload,
--- and in a fight the game is then kept from its own bars. So where a thing is picked up or let go, the game's own
--- frame takes the mouse and its own code makes the call.
+-- buttons inside that very call. Made from our code, the call can leave the bars' own state tainted until a
+-- reload, and in a fight the game is then kept from its own bars. So in a window of the game's that ours stands
+-- in, the game's own frame takes the mouse where a thing is picked up or let go, and its own code makes the call.
+-- This is a layer over ours, never the only way: the frame of ours under it keeps handlers that do the same by
+-- themselves, so nothing is dead where the game's frame is not over it.
 --
 --   Shop.Theirs(over, piece)          a button of the game's stands on `over`, a frame of ours, unseen: every click,
 --                                     drag, drop and hover there is the game's. `over` is lit under the mouse and
@@ -170,6 +172,9 @@ local function Seat(piece)
 	end
 	s.seating = true
 	if piece:GetParent() ~= s.over then piece:SetParent(s.over) end
+	-- (In ours' own layer, whatever layer the game gave it: under ours it would never get the mouse.)
+	local strata = s.over:GetFrameStrata()
+	if piece:GetFrameStrata() ~= strata then piece:SetFrameStrata(strata) end
 	piece:SetFrameLevel(s.over:GetFrameLevel() + THEIRS.lift)
 	piece:SetAlpha(0)
 	piece:ClearAllPoints()

@@ -149,6 +149,9 @@ local function Fill()
 	if ride then
 		label, _, share, said = T.RideLeft()
 		local look = T.RIDES[ride.by] or T.RIDES.boat
+		-- (Where you get off is further on: by way of the next stop.)
+		local via = T.RideNext and T.RideNext()
+		if label and via then label = label .. ", via " .. via.name end
 		face:Say(label or look.word, share or 0, said or "", look.sign or "flight", look.color)
 		return
 	end
@@ -216,6 +219,45 @@ local function Build()
 	Shy:On("SHY_HUD_LAYOUT", Again)
 	Again()
 end
+
+-- The head, as a boat halts at a stop (Shy.Way.RideHalt). Where you get off it lights, chimes once and says
+-- so. At a stop you stay aboard at, it says where the boat takes you next; with nowhere known to get off, the
+-- stop is yours to choose and it says both.
+local HALT = { id = "shyway-halt", priority = 15, off = 10, stay = 8 }   -- above the guide's arrow; seconds said
+local halted                 -- the halt said: its stop and whether you get off there
+
+local function Halt()
+	if not Shy.Notices then return end
+	local halt = T.RideHalt and T.RideHalt()
+	if halt and halted and halted.stop == halt.stop and halted.off == halt.off then return end
+	if not halt then
+		-- (Off where you get off, it stays its while; sailing on, the word to stay on goes.)
+		if halted and not halted.off then Shy.Notices.Voice(HALT.id, nil) end
+		halted = nil
+		return
+	end
+	halted = { stop = halt.stop, off = halt.off }
+	local ride = T.Riding()
+	local look = ride and T.RIDES[ride.by] or T.RIDES.boat
+	local voice = { priority = HALT.priority, color = look.color }
+	local here = halt.stop.name or ""
+	if halt.off then
+		voice.glyph, voice.color, voice.pulse, voice.hold = "alert", C.alert, true, HALT.off
+		voice.title, voice.under = "Get off here", here
+		PlaySound(SOUNDKIT.ALARM_CLOCK_WARNING_2, "Master")
+	else
+		local onward = halt.onward and halt.onward.name or ""
+		voice.glyph, voice.hold = "go", HALT.stay
+		if halt.goal then
+			voice.title, voice.under = "Stay aboard", "Your stop is " .. onward
+		else
+			voice.title, voice.under = here, "Get off, or stay on for " .. onward
+		end
+	end
+	Shy.Notices.Voice(HALT.id, voice)
+end
+
+Shy:On("SHY_RIDE", Halt)
 
 Shy:On("SHY_LOGIN", function()
 	for _, name in ipairs({ "Blizzard_UIPanels_Game", "Blizzard_FlightMap" }) do

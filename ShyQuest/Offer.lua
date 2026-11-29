@@ -257,7 +257,8 @@ local function ItemRow(each)
 	if not name then
 		asked[item] = true
 		C_Item.RequestLoadItemDataByID(item)
-		return { icon = C_Item.GetItemIconByID(item), text = ((D.Item(item) or {}).name or "") .. times, color = C.head, item = item }
+		local known = D.Name("items", item) or (ns.data.given and ns.data.given[item]) or ""
+		return { icon = C_Item.GetItemIconByID(item), text = known .. times, color = C.head, item = item }
 	end
 	local color = ITEM_QUALITY_COLORS[quality or 1] or ITEM_QUALITY_COLORS[1]
 	local row = { icon = icon, text = name .. times, color = { color.r, color.g, color.b }, item = item, link = link,

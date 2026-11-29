@@ -413,22 +413,23 @@ end
 
 -- Town services kept on the map
 -- Each kind switched on in T.db.services gets a small mark (the minimap tracking icon) at every such
--- NPC or object on the shown map. No click; they move aside for quest pins.
+-- NPC or object on the shown map, on its own place. A click puts one on your route, or takes it off.
 
 -- kind -> its minimap tracking type, the label under the name, and the game's own picture for it where the
--- tracking list has none (file); objects: the kind is objects, not people.
+-- tracking list has none (file: a small painted thing as the tracking icons are, never a square icon);
+-- objects: the kind is objects, not people.
 local SERVICES = {
 	inn = { "Innkeeper", "Innkeeper" }, flight = { "TaxiNode", "Flight master" }, repair = { "Repair", "Repairs" },
 	mail = { "Mailbox", "Mailbox", objects = true }, bank = { "Banker", "Banker" }, auction = { "Auctioneer", "Auctioneer" },
 	stable = { "Stablemaster", "Stable master" }, trainer = { "TrainerClass", "Class trainer" },
 	profession = { "TrainerProfession", "Profession trainer", file = "Interface\\Minimap\\Tracking\\Profession" },
-	spirit = { nil, "Spirit healer", file = "Interface\\Icons\\Spell_Holy_GuardianSpirit" },
-	stone = { nil, "Meeting stone", file = "Interface\\Icons\\Spell_Nature_AstralRecalGroup", objects = true },
+	spirit = { nil, "Spirit healer", file = ns.MEDIA .. "ServiceSpirit" },
+	stone = { nil, "Meeting stone", file = ns.MEDIA .. "ServiceStone", objects = true },
 	food = { "VenderFood", "Food and drink", file = "Interface\\Minimap\\Tracking\\Food" },
 	reagents = { "VendorReagent", "Reagents", file = "Interface\\Minimap\\Tracking\\Reagents" },
 	poisons = { "VendorPoison", "Poisons", file = "Interface\\Minimap\\Tracking\\Poisons" },
 	ammo = { "VendorAmmo", "Ammunition", file = "Interface\\Minimap\\Tracking\\Ammunition" },
-	trade = { nil, "Trade goods", file = "Interface\\Icons\\INV_Fabric_Linen_01" },
+	trade = { nil, "Trade goods", file = ns.MEDIA .. "ServiceTrade" },
 	-- (The finder's alone: not one to keep on the map.)
 	bags = { nil, "Bags", file = "Interface\\Icons\\INV_Misc_Bag_08" },
 }
@@ -437,6 +438,7 @@ ns.SERVICES = { "inn", "flight", "repair", "mail", "bank", "auction", "stable", 
 local SERVICE = {
 	size = 16,
 	most = 80,  -- marks on one map at most
+	near = 120, -- one NPC's spots nearer than this (map units) are one: where they stand and wander
 }
 
 local servicePins = { used = 0 }
@@ -460,9 +462,24 @@ end
 ns.ServicePicture = Picture
 
 -- Every NPC or object of the enabled kinds on `map` that is friendly to the player.
-local function ServicesOn(map)
-	local list = {}
+-- (Kept for the map last asked about while the switches and the shops known stay the same: a pan, a zoom or the
+-- map shown again asks nothing.)
+local gathered = {}
+function ns.ServiceSig()
 	local on = T.db.services
+	local sig = tostring(D.shopsVersion)
+	for _, kind in ipairs(ns.SERVICES) do
+		if on and on[kind] then sig = sig .. "," .. kind end
+	end
+	return sig
+end
+
+local function ServicesOn(map)
+	local on = T.db.services
+	local sig = ns.ServiceSig()
+	if gathered.map == map and gathered.sig == sig then return gathered.list end
+	local list = {}
+	gathered.map, gathered.sig, gathered.list, gathered.shares = map, sig, list, nil
 	for _, kind in ipairs(ns.SERVICES) do
 		if on and on[kind] then
 			local ids
@@ -476,11 +493,21 @@ local function ServicesOn(map)
 			for _, id in ipairs(ids) do
 				local thing = D.Thing(objects and "o" or "n", id)
 				if thing and (objects or L.Friendly(thing)) then
+					local kept = {}   -- this one's spots so far: x, y, ...
 					for _, place in ipairs(thing.places) do
 						if place.map == map and not place.dungeon then
 							for i = 1, #place.points, 2 do
-								if #list < SERVICE.most then
-									list[#list + 1] = { kind = kind, thing = thing, x = place.points[i], y = place.points[i + 1] }
+								local x, y = place.points[i], place.points[i + 1]
+								local near = false
+								for j = 1, #kept - 1, 2 do
+									if (kept[j] - x) ^ 2 + (kept[j + 1] - y) ^ 2 < SERVICE.near ^ 2 then
+										near = true
+										break
+									end
+								end
+								if not near and #list < SERVICE.most then
+									kept[#kept + 1], kept[#kept + 2] = x, y
+									list[#list + 1] = { kind = kind, thing = thing, x = x, y = y }
 								end
 							end
 						end
@@ -490,6 +517,32 @@ local function ServicesOn(map)
 		end
 	end
 	return list
+end
+
+-- The same for ShyMaps, which draws them where it draws the map: { { kind, name, what, x, y (shares), picture } }.
+function ns.Services(map)
+	local list = ServicesOn(map)
+	if gathered.shares then return gathered.shares end
+	local out = {}
+	for i, service in ipairs(list) do
+		out[i] = { kind = service.kind, name = service.thing.name, what = service.thing.title or SERVICES[service.kind][2],
+			x = service.x / UNITS, y = service.y / UNITS, picture = Picture(service.kind) }
+	end
+	gathered.shares = out
+	return out
+end
+
+-- The service's stop on your route, if it has one.
+local function ServiceStop(service)
+	return ns.Plan and ns.Plan.Has(service.map, service.x, service.y)
+end
+
+local function ServiceTip(pin)
+	local service = pin.service
+	if not service then return end
+	local hints = ns.Plan and { { "left", ServiceStop(service) and "Remove from my route" or "Go here next" } } or nil
+	UI.Tip(pin, service.thing.name, service.thing.title or SERVICES[service.kind][2],
+		{ side = "RIGHT", note = W.Yards(W.Distance(service.map, service.x, service.y)), hints = hints })
 end
 
 local function ServicePin(parent)
@@ -502,14 +555,22 @@ local function ServicePin(parent)
 		pin.picture = pin:CreateTexture(nil, "ARTWORK")
 		pin.picture:SetAllPoints()
 		pin:SetMouseMotionEnabled(true)
-		pin:SetMouseClickEnabled(false)
-		pin:SetScript("OnEnter", function(self)
-			local service = self.service
-			if not service then return end
-			UI.Tip(self, service.thing.name, service.thing.title or SERVICES[service.kind][2],
-				{ side = "RIGHT", note = W.Yards(W.Distance(service.map, service.x, service.y)) })
-		end)
+		pin:SetMouseClickEnabled(true)
+		pin:SetScript("OnEnter", ServiceTip)
 		pin:SetScript("OnLeave", function(self) UI.TipHide(self) end)
+		-- (Either button: there is nothing else to do with one.)
+		pin:SetScript("OnMouseUp", function(self)
+			local service = self.service
+			if not (service and ns.Plan) then return end
+			local at = ServiceStop(service)
+			if at then
+				ns.Plan.Remove(at)
+			else
+				ns.Plan.Go({ map = service.map, x = service.x, y = service.y, title = service.thing.name,
+					where = service.thing.title or SERVICES[service.kind][2] })
+			end
+			ServiceTip(self)
+		end)
 		servicePins[servicePins.used] = pin
 	end
 	return pin
@@ -539,7 +600,12 @@ local function WorldOnMap(map, continent, north, west, loose)
 	local _, position = C_Map.GetMapPosFromWorldPos(continent, CreateVector2D(north, west), map)
 	if not position then return nil end
 	local x, y = position:GetXY()
-	if loose or (x > 0.02 and x < 0.98 and y > 0.02 and y < 0.98) then return x, y end
+	if loose then return x, y end
+	-- (In sight: on the map, or as far past its edges as what draws it may show, Maps.Beyond. Held to the
+	-- map's own edges, a boat's arc and the walk on from where it lands went out in the middle of the window.)
+	local maps = Shy.Maps
+	local past = maps and maps.Beyond and maps.Beyond() or 0
+	if x > 0.02 - past and x < 0.98 + past and y > 0.02 - past and y < 0.98 + past then return x, y end
 end
 
 local function OnMap(map, zone)
@@ -631,20 +697,27 @@ local Pen, Begin, Finish, Segment = Maps.Pen, Maps.Begin, Maps.Finish, Maps.Segm
 --   reach: screen pixels; a line is under the mouse this near its edge.
 --   round: screen pixels; a way's turn is rounded off this far either side of it. arc: radians; the most
 --   of a turn one piece of its curve takes.
---   loose: how many times too broad or too fine on screen the map's lines may be while a zoom moves, the
---   pins hanging from their places meanwhile (LayMap); settle: seconds a zoom is still before all is laid as it should be.
+--   loose: how many times too broad or too fine on screen the map's lines may be and wait `settle` seconds
+--   of a zoom's rest to be laid as they should be; further off, `pause` seconds. Nothing is laid while a zoom
+--   moves: the pins hang from their places meanwhile (LayMap).
 --   budget: milliseconds of a frame spent laying legs; the rest are laid in the frames after (LayLegs).
 --   again: seconds before a leg not found within reach is asked again (Path).
 --   ahead: the legs that stand on the world map, the route's first with a line on it. (A leg is hundreds
 --   of pieces for the game to show at every opening and to draw at every frame: a long route's were most
 --   of both.)
 ns.LEGS = { reach = 6, near = 0.92, far = 0.62, wide = 3.6, fine = 2.4, later = 1.2, lit = 1.2, glow = 1.8, bend = 0.8, close = 30,
-	round = 8, arc = 0.2, loose = 2, settle = 0.5, budget = 4, ahead = 3, stub = 2, again = 3,
+	round = 8, arc = 0.2, loose = 2, settle = 0.5, pause = 0.15, budget = 4, ahead = 3, stub = 2, again = 30,
+	-- (ride: yards, straight, from which a leg is asked of the journey, which may ride: Path. Nearer, nothing
+	-- that is ridden beats the walk.)
+	ride = 1000,
+	-- (floorsAt: yards of ground to a unit of screen at which a leg's beginning is found floor by floor: a city's
+	-- map, or a zone's zoomed in. A zone's whole map is twice that and more: LEGS.floors.)
+	floorsAt = 2.5,
 	-- (afar: on a continent's map a zone's ground is lit only while the zone is at least this share of the
 	-- window across: Near, Shade.)
 	afar = 0.45,
 	ways = { n = 0 }, x = {}, y = {}, depth = {}, keep = {}, stack = {}, line = { x = {}, y = {}, depth = {} },
-	pens = {} }
+	pens = {}, heard = {}, asks = {} }
 
 -- A leg's color: that of what the place it leads to is for (ns.StopColor), so the route reads as the kinds
 -- of thing done along it; the explorer's ice blue where it only goes somewhere.
@@ -853,64 +926,199 @@ end
 -- ns.LEGS.ways: by leg, { path (Smoothed), map, x = {}, y = {} (fractions of it) }, or false: none known.
 
 -- The legs as last laid, in route order, for the map's status (Ways.lua): { n, [i] = { stop, number,
--- state } }, state "working" (its way being worked out: a bow meanwhile), "ground" (along it) or "none"
--- (the ground knows none: a bow). LEGS.leg: the one being laid, which Path tells its state.
+-- state } }, state "working" (its way being worked out: a bow meanwhile), "ground" (along it), "far" (too
+-- long a walk to work out now: a bow, asked again in a moment, not waited on) or "none" (the ground knows
+-- none: a bow). LEGS.leg: the one being laid, which Path tells its state.
 ns.LEGS.status = { n = 0 }
+ns.LEGS.none = {}            -- a walk of no legs: the route's lines stood down (LayMap)
 
--- The kept way from place a to place b ({ continent, north, west }), nil while unknown. Sets
--- ways.waiting while one is worked out (SHY_TERRAIN lays the map again).
--- The legs standing on the map ahead (the first LEGS.ahead of the route) are asked as the way led along, as the
--- trail is (Shy.Way's `lead`): your route's next places are walked next, and a search everyone else's asking has
--- worn out is begun anew for them rather than answered "far". A leg not found within reach is no leg without a
--- way: it is kept as unknown for LEGS.again seconds and asked again then (Retry), the map laid again for it.
+-- The way from place a to place b ({ continent, north, west }) as a leg is drawn: its kept way over the
+-- ground; or nil and the pieces of its journey, where it rides (LEGS.Pieces); or nil. Then how it stands:
+-- "ground", "ride", "none" (the ground knows no way: a bow), "far" (too long to work out now: a bow, asked
+-- again in a moment), "working" (being worked out) or "held" (not begun: another is being worked out).
+-- One question a leg. A far one (LEGS.ride yards, straight) is asked of the journey: the walk to a ride, the
+-- ride, the walk on, each walk then one of these in its turn. The walk all the way is only worked out where
+-- the journey says it is the way. (It was worked out first, the swim round the coast from Ironforge to
+-- Stormwind's docks, then its journey, and the line changed under you twice.) A near one is its walk.
+-- One at a time, each drawn once. While a way is being worked out the next is not begun (LEGS.hold, for one
+-- laying of the legs), and nothing is drawn of a leg until it is known whole: a leg that rides, once every
+-- walk of it is. (Drawn as they came in, the lines were laid again and again.) Sets ways.waiting meanwhile.
+-- The ground has no news for a way's beginning found floor by floor, so each leg waits to be told of its own
+-- (LEGS.Heard).
+-- Its beginning is found floor by floor only where the map shows the ground that closely (LEGS.floors: a
+-- city's halls and stairs); else over the ground's nodes alone, a tenth of the work. One kept so is asked
+-- again once the map shows more, and stands as it is until that is known.
+-- Each is asked as the way led along, as the trail is (Shy.Way's `lead`): your route's next places are walked
+-- next, and a search everyone else's asking has worn out is begun anew for them rather than answered "far". A
+-- leg not found within reach is no leg without a way: it is kept as unknown for LEGS.again seconds and asked
+-- again then (Retry), the map laid again for it.
 function ns.LEGS.Path(a, b)
 	local LEGS, terrain = ns.LEGS, Shy.Way
 	if not (a.north and b.north and a.continent and a.continent == b.continent) then return nil end
-	if W.Between(a.north, a.west, b.north, b.west) < LEGS.close then return nil end
+	local straight = W.Between(a.north, a.west, b.north, b.west)
+	if straight < LEGS.close then return nil end
 	local ways = LEGS.ways
 	local floor = math.floor
 	local key = ("%d:%d:%d>%d:%d"):format(a.continent, floor(a.north), floor(a.west), floor(b.north), floor(b.west))
 	local kept = ways[key]
-	local leg = LEGS.leg
+	-- (A walk of a leg that rides tells the leg only that it is still worked out: the leg's state is the ride's.)
+	local leg, piece = LEGS.leg, LEGS.riding
+	local own = not piece and leg or nil
 	if type(kept) == "number" then
 		if GetTime() < kept then
-			if leg then leg.state = "working" end
-			return nil
+			if own then own.state = "far" end
+			return nil, nil, "far"
 		end
 		ways[key], kept = nil, nil
 	end
-	if kept == nil then
-		local lead = LEGS.status.n < LEGS.ahead or nil
-		local way, state = terrain.AskWay(a.continent, a.north, a.west, b.north, b.west, nil, nil, lead)
-		if state == "working" then
-			ways.waiting = true
+	-- (Kept over the nodes alone, and the map shows more now: asked again, and it stands meanwhile.)
+	local stands
+	if kept and kept.coarse and LEGS.floors then stands, kept = kept, nil end
+	local waits
+	if kept == nil and LEGS.hold and LEGS.hold ~= key then
+		-- Another is being worked out: this one isn't begun.
+		if not stands then
+			if own then own.state = "held" end
+			return nil, nil, "held"
+		end
+		kept = stands
+	elseif kept == nil then
+		local rides
+		if LEGS.hold == key then
+			-- (Asked already in this laying, and still being worked out: not asked twice.)
+			waits = true
+		elseif not piece and straight >= LEGS.ride and terrain.Journey and terrain.Place then
+			-- (Told the moment a walk it waits on is known, LEGS.Heard: the ground's news comes a second apart,
+			-- and a journey of three walks took three seconds of waiting to a few frames of work.)
+			LEGS.asks.done = LEGS.Heard(key)
+			local journey, going = terrain.Journey(terrain.Place(a.continent, a.north, a.west, { up = a.up }),
+				terrain.Place(b.continent, b.north, b.west), LEGS.asks)
+			if going == "working" then
+				waits = true
+			else
+				LEGS.heard[key] = nil
+				for i = 1, journey and journey.n or 0 do
+					if journey[i].by ~= "walk" then
+						rides = journey
+						break
+					end
+				end
+			end
+		end
+		if rides then
+			kept = { rides = LEGS.Pieces(rides) }
+		elseif not waits then
+			local fine = LEGS.floors == true
+			local way, state = terrain.AskWay(a.continent, a.north, a.west, b.north, b.west, nil, nil, fine or "nodes", nil, LEGS.Heard(key))
+			if state == "working" then
+				waits = true
+			else
+				LEGS.heard[key] = nil
+				if not way and state == "far" then
+					ways[key] = GetTime() + LEGS.again
+					-- (Not being worked out: the map's plate doesn't wait on it, or it would turn for as long as the leg
+					-- stays out of the ground's reach.)
+					if own then own.state = "far" end
+					LEGS.Retry()
+					return nil, nil, "far"
+				end
+				kept = way and way.n >= 2 and { path = Smoothed({ north = {}, west = {} }, way, b.north, b.west), x = {}, y = {} } or false
+				-- (A leg is drawn from its smoothed points and their levels alone: the ground's way and what only a
+				-- trail walked along reads are let go.)
+				if kept then
+					kept.path.way, kept.path.first, kept.path.fall, kept.path.water = nil, nil, nil, nil
+					kept.coarse = not fine or nil
+				end
+			end
+		end
+		if waits then
+			ways.waiting, LEGS.hold = true, LEGS.laying and key or nil
 			if leg then leg.state = "working" end
-			return nil
+			if not stands then return nil, nil, "working" end
+			kept = stands
+		else
+			if ways.n >= 80 then
+				wipe(ways)
+				ways.n = 0
+			end
+			ways[key], ways.n = kept, ways.n + 1
 		end
-		if not way and state == "far" then
-			ways[key] = GetTime() + LEGS.again
-			if leg then leg.state = "working" end
-			LEGS.Retry()
-			return nil
-		end
-		if ways.n >= 80 then
-			wipe(ways)
-			ways.n = 0
-		end
-		kept = way and way.n >= 2 and { path = Smoothed({ north = {}, west = {} }, way, b.north, b.west), x = {}, y = {} } or false
-		-- (A leg is drawn from its smoothed points and their levels alone: the ground's way and what only a
-		-- trail walked along reads are let go.)
-		if kept then kept.path.way, kept.path.first, kept.path.fall, kept.path.water = nil, nil, nil, nil end
-		ways[key], ways.n = kept, ways.n + 1
 	end
-	if leg then leg.state = kept and "ground" or "none" end
-	if not kept then return nil end
+	if kept and kept.rides then
+		-- (Whole once each of its walks is known: asked in their turn, one at a time.)
+		if not kept.ready then
+			local ready = true
+			LEGS.riding = true
+			for i = 1, kept.rides.n do
+				local part = kept.rides[i]
+				if part.by == "walk" then
+					local _, _, how = LEGS.Path(part.a, part.b)
+					if how == "working" or how == "held" then
+						ready = false
+						break
+					end
+				end
+			end
+			LEGS.riding = piece
+			if not ready then
+				if own then own.state = "working" end
+				return nil, nil, "working"
+			end
+			kept.ready = true
+		end
+		if own then own.state = "ride" end
+		return nil, kept.rides, "ride"
+	end
+	local state = waits and "working" or kept and "ground" or "none"
+	if own then own.state = state end
+	if not kept then return nil, nil, state end
 	if kept.map ~= shownMap then
 		kept.map = shownMap
 		local path = kept.path
 		Maps.LineToMap(shownMap, a.continent, path.north, path.west, path.n, kept.x, kept.y)
 	end
-	return kept
+	return kept, nil, state
+end
+
+-- How many legs stand: one fewer than the steps the map draws the way to (the setting "Steps drawn ahead",
+-- T.db.mapSteps: the trail leads to the first, a leg to each after it). Read at login and when it is set.
+function ns.LEGS.Steps()
+	ns.LEGS.ahead = math.max(1, (T.db.mapSteps or 3) - 1)
+end
+
+-- What the ground calls once a leg's way is known (Shy.Way.AskWay's `done`): the legs are laid again in the
+-- map's next frame, once however many came in. One a leg: the ground keeps a function waiting for one way only.
+function ns.LEGS.Heard(key)
+	local LEGS = ns.LEGS
+	local heard = LEGS.heard[key]
+	if not heard then
+		heard = function()
+			LEGS.heard[key] = nil
+			LEGS.more = LEGS.more or GetTime()
+		end
+		LEGS.heard[key] = heard
+	end
+	return heard
+end
+
+-- A journey as the pieces a leg is drawn from: { n, [i] = { by, a, b (places: continent, north, west, up),
+-- flight (a flight's, as the pin VOYAGE.Flown asks for), sign (a crossing's, for its color) } }.
+function ns.LEGS.Pieces(journey)
+	local out = { n = journey.n }
+	for i = 1, journey.n do
+		local part = journey[i]
+		local from, to = part.from, part.to
+		local piece = { by = part.by,
+			a = { continent = from.world, north = from.north, west = from.west, up = from.up },
+			b = { continent = to.world, north = to.north, west = to.west, up = to.up } }
+		if part.by == "flight" and from.node and to.node then
+			piece.flight = { stop = { leg = "flight" .. from.node .. ">" .. to.node } }
+		end
+		local look = part.by ~= "walk" and Shy.Way.RIDES and Shy.Way.RIDES[part.by]
+		piece.sign = look and look.sign ~= "flight" and look.sign or nil
+		out[i] = piece
+	end
+	return out
 end
 
 -- A leg kept as unknown for now (Path): the map is laid again once LEGS.again seconds have passed, once however
@@ -960,8 +1168,13 @@ end
 -- as Flow's.
 function ns.LEGS.Draw(pen, a, b, ax, ay, bx, by, strength, wide, fine, fade, color, glow)
 	local LEGS = ns.LEGS
-	local kept = LEGS.Path(a, b)
-	if not kept then return Flow(pen, ax, ay, bx, by, strength, wide, fine, 1, fade, color) end
+	local kept, rides, state = LEGS.Path(a, b)
+	if rides then return LEGS.Ride(pen, rides, ax, ay, bx, by, strength, wide, fine, fade, color, glow) end
+	if not kept then
+		-- (Still to be known: nothing yet. It is drawn once, whole.)
+		if state == "working" or state == "held" then return end
+		return Flow(pen, ax, ay, bx, by, strength, wide, fine, 1, fade, color)
+	end
 	local xs, ys, depths = LEGS.x, LEGS.y, LEGS.depth
 	local width, height = layer:GetWidth(), layer:GetHeight()
 	local path = kept.path
@@ -1036,6 +1249,55 @@ function ns.LEGS.Draw(pen, a, b, ax, ay, bx, by, strength, wide, fine, fade, col
 	end
 end
 
+-- A leg that rides, drawn as its journey (LEGS.Pieces) from the first pin to the last: each walk over the
+-- ground, each ride as a crossing's arc, a flight as the line it is flown along. A piece with an end on no
+-- part of this map's world is left out.
+function ns.LEGS.Ride(pen, pieces, ax, ay, bx, by, strength, wide, fine, fade, color, glow)
+	local LEGS, look = ns.LEGS, ns.VOYAGE
+	local width, height = layer:GetWidth(), layer:GetHeight()
+	local least = pen.unit * pen.unit
+	-- (Rides by way of another continent, two boats through Auberdine: one arc from where the first leaves this
+	-- map's world to where the last comes back to it.)
+	local leftX, leftY, leftSign
+	LEGS.riding = true
+	for i = 1, pieces.n do
+		local piece = pieces[i]
+		local x1, y1, x2, y2 = ax, ay, bx, by
+		if i > 1 then
+			x1, y1 = WorldOnMap(shownMap, piece.a.continent, piece.a.north, piece.a.west, true)
+			if x1 then x1, y1 = x1 * width, y1 * height end
+		end
+		if i < pieces.n then
+			x2, y2 = WorldOnMap(shownMap, piece.b.continent, piece.b.north, piece.b.west, true)
+			if x2 then x2, y2 = x2 * width, y2 * height end
+		end
+		if piece.by == "walk" then
+			if x1 and x2 and (x2 - x1) ^ 2 + (y2 - y1) ^ 2 > least then
+				LEGS.Draw(pen, piece.a, piece.b, x1, y1, x2, y2, strength, wide, fine, fade, color, glow)
+			end
+		else
+			local flown = piece.flight and look.Flown(piece.flight)
+			if flown then
+				look.Line(pen, flown, strength)
+			elseif x1 and x2 then
+				look.Arc(pen, x1, y1, x2, y2, strength, piece.sign and ns.SignColor(piece.sign) or nil)
+			elseif x1 then
+				leftX, leftY, leftSign = x1, y1, piece.sign
+			elseif x2 and leftX then
+				look.Arc(pen, leftX, leftY, x2, y2, strength, leftSign and ns.SignColor(leftSign) or nil)
+				leftX = nil
+			end
+		end
+	end
+	LEGS.riding = nil
+end
+
+-- The way over the ground to a stop, as its trail is drawn on both maps (W.Way: none while the journey to the
+-- place is still being found).
+function ns.TrailWay(stop)
+	return W.Way(stop.continent, stop.north, stop.west, W.Prefer(stop))
+end
+
 -- Where a leg from route pin `from` sets out walking: where its flight or crossing lands, else its place.
 function ns.LEGS.Setout(from)
 	return from.stop and from.stop.land or from
@@ -1094,7 +1356,7 @@ function ns.LevelAhead(stop)
 	if not (stop and stop.north and stop.continent == W.continent and W.Known()) then return false end
 	local kept, now = ahead[stop], GetTime()
 	if kept and now - kept.at < LEG.homeEvery then return kept.on end
-	local way, at = W.Way(stop.continent, stop.north, stop.west, W.Prefer(stop))
+	local way, at = ns.TrailWay(stop)
 	-- (A change of level at or past the stretch walked on, the one that ends at point `at`.)
 	local on = type(way) == "table" and type(at) == "number" and LastTurn(way) >= at - 1 or false
 	if not kept then
@@ -1162,23 +1424,22 @@ local function LayYou()
 		return
 	end
 	local to = you.to
-	local position = to and shownMap and C_Map.GetPlayerMapPosition(shownMap, "player")
 	Begin(youPen, to and to.unit or 1)
 	-- (Only the piece into the road is drawn flat, at the road's own start: below.)
 	youPen.flat = nil
 	-- (Its strokes are found under the mouse: ns.LEGS.Hit.)
 	Maps.Tag(youPen, "you")
+	-- (Where you are on the map shown, past its edges too: it may be the zone next to yours, with you still in sight.)
 	local x, y
-	if position then x, y = position:GetXY() end
-	-- GetPlayerMapPosition gives 0, 0 for a map the player isn't on.
-	if x and (x > 0 or y > 0) then
+	if to and shownMap then x, y = Maps.You(shownMap, true) end
+	if x then
 		local width, height = layer:GetWidth(), layer:GetHeight()
 		local count, depth = 1, xs.depth
 		xs[1], ys[1] = x * width, y * height
 		local stop = to.stop
 		local way, at
 		-- (Into the cave a stop is in, not onto the hill over it: W.Prefer.)
-		if stop and stop.north and W.Known() then way, at = W.Way(stop.continent, stop.north, stop.west, W.Prefer(stop)) end
+		if stop and stop.north and W.Known() then way, at = ns.TrailWay(stop) end
 		local path = you.path
 		if way and (path.way ~= way or path.shown ~= shownMap) then
 			Smoothed(path, way, stop.north, stop.west)
@@ -1191,13 +1452,17 @@ local function LayYou()
 			end
 		end
 		if to.off then
-			-- To where the way leaves the map: each stretch in turn, the one that crosses the map's edge
-			-- cut there. With no way known, straight toward the place.
-			local lx, ly, edge = x, y, Maps.DEPTH.edge
+			-- To where the way leaves what the map's window may show: each stretch in turn, the one that crosses
+			-- that edge cut there (the map's own edge, or as far past it as the ground goes on: Maps.Beyond).
+			-- With no way known, straight toward the place. Standing on that edge yourself, nothing.
+			local lx, ly = x, y
+			local lo = Maps.DEPTH.edge - Maps.Beyond()
+			local hi = 1 - lo
 			local first, final = 1, 0
-			if way then
+			local within = lx >= lo and lx <= hi and ly >= lo and ly <= hi
+			if within and way then
 				first, final = Onward(path, at, W.Here()), path.n
-			elseif at ~= "working" and stop and stop.north then
+			elseif within and at ~= "working" and stop and stop.north then
 				local _, spot = C_Map.GetMapPosFromWorldPos(stop.continent, CreateVector2D(stop.north, stop.west), shownMap)
 				if spot then
 					-- (The place itself, kept before the path's first point.)
@@ -1209,8 +1474,8 @@ local function LayYou()
 				local fx, fy = path.rx[i], path.ry[i]
 				if not fx then break end
 				local share = 1
-				if fx < edge then share = math.min(share, (edge - lx) / (fx - lx)) elseif fx > 1 - edge then share = math.min(share, (1 - edge - lx) / (fx - lx)) end
-				if fy < edge then share = math.min(share, (edge - ly) / (fy - ly)) elseif fy > 1 - edge then share = math.min(share, (1 - edge - ly) / (fy - ly)) end
+				if fx < lo then share = math.min(share, (lo - lx) / (fx - lx)) elseif fx > hi then share = math.min(share, (hi - lx) / (fx - lx)) end
+				if fy < lo then share = math.min(share, (lo - ly) / (fy - ly)) elseif fy > hi then share = math.min(share, (hi - ly) / (fy - ly)) end
 				share = math.max(0, share)
 				count = count + 1
 				xs[count], ys[count], depth[count] = (lx + (fx - lx) * share) * width, (ly + (fy - ly) * share) * height, way and path.depth[i] or 0
@@ -1318,13 +1583,12 @@ function you.Still()
 	if home then return true end
 	local laid, to = you.laid, you.to
 	if not laid or laid.to ~= to or ns.Carried() then return false end
-	local position = shownMap and C_Map.GetPlayerMapPosition(shownMap, "player")
 	local x, y
-	if position then x, y = position:GetXY() end
+	if shownMap then x, y = Maps.You(shownMap, true) end
 	if x ~= laid.x or y ~= laid.y then return false end
 	local stop = to.stop
 	local way, at
-	if stop and stop.north and W.Known() then way, at = W.Way(stop.continent, stop.north, stop.west, W.Prefer(stop)) end
+	if stop and stop.north and W.Known() then way, at = ns.TrailWay(stop) end
 	return way == laid.way and at == laid.at
 end
 
@@ -1363,14 +1627,89 @@ do
 	end
 end
 
--- A crossing on the world map (a flight, a boat, a zeppelin): one solid arc in its sign's color (a
--- flight's teal, Marks.lua's ERRAND.travel, where it has none) from where it leaves to where it lands,
--- rising over the map, even in width where the walks taper; the walk on from where it lands is a leg as
--- any other.
+-- A crossing on the world map (a boat, a zeppelin): one solid arc in its sign's color from where it leaves to
+-- where it lands, rising over the map, even in width where the walks taper; the walk on from where it lands is a
+-- leg as any other. A flight is the line the game flies it along (VOYAGE.Flown), in the flight's teal (Marks.lua's
+-- ERRAND.travel): drawn wherever it runs on the shown map, whether its master's pin or its landing is on it or not.
 -- (On the addon's table: this file has no local to spare.)
 --   bow: the arc's rise as a share of its length; wide, fine: its thickness at either end; alpha, fade:
 --   its alpha at its start and, relative to that, at its end; least: no arc shorter than this, in pin sizes.
-ns.VOYAGE = { bow = 0.24, wide = 4.6, fine = 3.4, alpha = 0.95, fade = 0.8, least = 0.6 }
+--   past: how far past the map's edges a flight's line is still drawn, in shares of the map (the rest is out of
+--   sight whatever the zoom); kept: flights whose lines are kept.
+ns.VOYAGE = { bow = 0.24, wide = 4.6, fine = 3.4, alpha = 0.95, fade = 0.8, least = 0.6, past = 0.25, kept = 40,
+	flown = { n = 0 } }
+
+-- The line a route's flight is flown along (pin: the route pin it sets out from): the game's own paths between
+-- the two flight points, hop after hop over the points you know (Shy.Way.Flight.Route, .Path), with where each of
+-- its points is on the shown map (.x, .y: shares of it, past its edges too). nil for a pin that is no flight's, or
+-- a flight whose paths aren't known. Worked out once a flight and kept (forgotten as the map opens: a flight
+-- point learned changes the hops).
+function ns.VOYAGE.Flown(pin)
+	local stop = pin and pin.stop
+	local key = stop and stop.leg
+	if not key then return nil end
+	local flown = ns.VOYAGE.flown
+	local kept = flown[key]
+	if kept == nil then
+		local Flight = Shy.Way.Flight
+		local from, to = key:match("^flight(%d+)>(%d+)$")
+		local hops = from and Flight and Flight.Route and Flight.Route(tonumber(from), tonumber(to), Shy.Way.Flights())
+		local flat = hops and Flight.Path(hops)
+		kept = false
+		if flat and #flat >= 5 then
+			kept = { continent = flat[1], north = {}, west = {}, x = {}, y = {}, n = (#flat - 1) / 2 }
+			for i = 1, kept.n do kept.north[i], kept.west[i] = flat[i * 2], flat[i * 2 + 1] end
+		end
+		if flown.n >= ns.VOYAGE.kept then
+			wipe(flown)
+			flown.n = 0
+		end
+		flown[key], flown.n = kept, flown.n + 1
+	end
+	if not kept then return nil end
+	if kept.map ~= shownMap then
+		kept.map = shownMap
+		Maps.LineToMap(shownMap, kept.continent, kept.north, kept.west, kept.n, kept.x, kept.y)
+	end
+	return kept
+end
+
+-- A flight's line on the shown map: each stretch of it in or near view, thinned to the points that shape it at
+-- this zoom (LEGS.Simplify), even in width as an arc is.
+function ns.VOYAGE.Line(pen, line, strength, color)
+	local LEGS, look = ns.LEGS, ns.VOYAGE
+	local width, height = layer:GetWidth(), layer:GetHeight()
+	local xs, ys, depths, keep = LEGS.x, LEGS.y, LEGS.depth, LEGS.keep
+	-- (As far past the map's edges as what draws it may show, where that is further: Maps.Beyond.)
+	local past = math.max(look.past, Maps.Beyond())
+	local low, high = -past, 1 + past
+	local alpha = (strength or 1) * look.alpha
+	color = color or ns.ERRAND and ns.ERRAND.travel
+	local count = 0
+	local function Stretch()
+		if count >= 2 then
+			LEGS.Simplify(count, LEGS.bend * pen.unit)
+			local lx, ly = xs[1], ys[1]
+			for i = 2, count do
+				if keep[i] then
+					Segment(pen, lx, ly, xs[i], ys[i], look.wide, alpha, color)
+					lx, ly = xs[i], ys[i]
+				end
+			end
+		end
+		count = 0
+	end
+	for i = 1, line.n do
+		local x, y = line.x[i], line.y[i]
+		if x and x > low and x < high and y > low and y < high then
+			count = count + 1
+			xs[count], ys[count], depths[count] = x * width, y * height, 0
+		else
+			Stretch()
+		end
+	end
+	Stretch()
+end
 
 -- The arc from a to b, in the pen's units. strength: alpha, as a leg's. color: the crossing's (the
 -- flight's teal for none).
@@ -1419,6 +1758,14 @@ end
 function ns.VOYAGE.Leg(pen, from, to, a, b, strength, flow)
 	local land, lands, crosses = ns.VOYAGE.Ends(from, to)
 	local color = from.stop and from.stop.mark and ns.SignColor(from.stop.mark)
+	-- A flight: the line it is flown along, then the walk on from where it lands, where that is on this map.
+	local flown = lands and ns.VOYAGE.Flown(from)
+	if flown then
+		ns.VOYAGE.Line(pen, flown, strength, color)
+		if land and b then flow(land[1], land[2], b[1], b[2]) end
+		return
+	end
+	if not a then return end
 	if land then
 		ns.VOYAGE.Arc(pen, a[1], a[2], land[1], land[2], strength, color)
 		a = land
@@ -1708,6 +2055,20 @@ local function Ahead(most)
 			if ahead[i].step.index == lead.view.step.index then table.remove(ahead, i) end
 		end
 		table.insert(ahead, 1, lead.view)
+	end
+	-- (The guide's step the route leads to may be none of those: a step of an earlier guide gone back for. It
+	-- comes first of them, where the route has it. Left out, the pins either side of it were joined by a line
+	-- across the continent.)
+	for _, stop in ipairs(R.stops) do
+		if stop.kind == "guide" and not stop.side and stop.view then
+			local among = false
+			for _, view in ipairs(ahead) do among = among or view.step == stop.view.step end
+			if not among and stop.north then
+				table.insert(ahead, 1, setmetatable({ map = stop.map, x = stop.x, y = stop.y, continent = stop.continent, north = stop.north,
+					west = stop.west }, { __index = stop.view }))
+			end
+			break
+		end
 	end
 	for _, view in ipairs(ahead) do
 		local stop = aimed[view.step.index]
@@ -2239,7 +2600,7 @@ end
 -- player takes and seldom changes a leg; a leg is many pieces, each told where its corners are, so one laid
 -- again for nothing was most of the map's work, and most of what it left to collect.
 -- (LEGS.leg is the leg's entry in the map's status: asking for its way tells it the way's state.)
-function ns.LEGS.Kept(pen, turn, start, goal, a, b, scale, unit)
+function ns.LEGS.Kept(pen, turn, start, goal, a, b, scale, unit, path, rides, state)
 	local LEGS = ns.LEGS
 	local sig, was, n = pen.sigNext, pen.sig, 0
 	local function Put(value)
@@ -2252,8 +2613,9 @@ function ns.LEGS.Kept(pen, turn, start, goal, a, b, scale, unit)
 	Put(scale)
 	Put(unit)
 	Put(turn)
-	Put(a[1])
-	Put(a[2])
+	Put(a and a[1] or false)
+	Put(a and a[2] or false)
+	Put(ns.VOYAGE.Flown(start) or false)
 	Put(b and b[1] or false)
 	Put(b and b[2] or false)
 	Put(b and b[4] or false)
@@ -2262,7 +2624,8 @@ function ns.LEGS.Kept(pen, turn, start, goal, a, b, scale, unit)
 	Put(land and land.west or false)
 	Put(start.continent or false)
 	Put(goal.continent or false)
-	Put(LEGS.Path(LEGS.Setout(start), goal) or false)
+	-- (Its way, its journey, or how it stands: one still to be known is nothing yet, whichever way it waits.)
+	Put(path or rides or ((state == "working" or state == "held") and "wait") or state or false)
 	if b then
 		local color = LEGS.Color(goal.stands or Stands(goal))
 		Put(color[1])
@@ -2294,7 +2657,7 @@ end
 -- was laid on another map. Every leg is new on another map: laid at once, a turn of the map stuttered.
 local function LayLegs(shown, walk, spots, scale, unit, began)
 	local LEGS = ns.LEGS
-	LEGS.ways.waiting = false
+	LEGS.ways.waiting, LEGS.riding, LEGS.hold, LEGS.laying = false, nil, nil, true
 	local status, pens = LEGS.status, LEGS.pens
 	status.n = 0
 	local done = {}
@@ -2316,7 +2679,8 @@ local function LayLegs(shown, walk, spots, scale, unit, began)
 			pens[turn] = pen
 			pens.most = math.max(pens.most or 0, turn)
 		end
-		if a and not done[from * 1000 + to] then
+		-- (A flight is its own line wherever it runs on this map, its master's pin on the map or not.)
+		if (a or ns.VOYAGE.Flown(shown[from])) and not done[from * 1000 + to] then
 			done[from * 1000 + to] = true
 			looked = looked + 1
 			local start, goal = shown[from], shown[to]
@@ -2324,7 +2688,11 @@ local function LayLegs(shown, walk, spots, scale, unit, began)
 			local leg = pen.leg
 			leg.stop, leg.number, leg.state = goal.stands or Stands(goal), goal.number, nil
 			LEGS.leg = leg
-			if LEGS.Kept(pen, turn, start, goal, a, b, scale, unit) then
+			-- (The way to each of your next few steps is drawn whole, however many walks and rides it takes: a
+			-- flight and the walk on from where it lands are one step's. How many steps is yours to say,
+			-- LEGS.Steps. Nothing is asked of a leg past them: the loop ends before its way is asked for.)
+			local path, rides, state = LEGS.Path(LEGS.Setout(start), goal)
+			if LEGS.Kept(pen, turn, start, goal, a, b, scale, unit, path, rides, state) then
 				-- (As it was laid.)
 			elseif debugprofilestop() - began > LEGS.budget then
 				-- Its turn comes in a later frame: told it differs, so it is laid then.
@@ -2339,7 +2707,7 @@ local function LayLegs(shown, walk, spots, scale, unit, began)
 				-- (Its strokes are its turn's, found under the mouse: ns.LEGS.Hit.)
 				Maps.Tag(pen, turn)
 				-- A flight or a crossing is its arc, then the walk on from where it lands (ns.VOYAGE).
-				ns.VOYAGE.Leg(pen, start, goal, { a[1] * scale, a[2] * scale }, b and { b[1] * scale, b[2] * scale }, strength,
+				ns.VOYAGE.Leg(pen, start, goal, a and { a[1] * scale, a[2] * scale }, b and { b[1] * scale, b[2] * scale }, strength,
 					function(ax, ay, bx, by)
 						-- (No line between two pins too near each other for one.)
 						if (bx - ax) ^ 2 + (by - ay) ^ 2 >= room ^ 2 then
@@ -2354,7 +2722,8 @@ local function LayLegs(shown, walk, spots, scale, unit, began)
 			LEGS.leg = nil
 			-- (One with no line, its pins too near for one, is not one of the few: the next is looked at,
 			-- twice as many at most.)
-			if pen.sigCount == false or pen.lines.used > 0 then standing = standing + 1 end
+			-- (One still to be known is one of the few: nothing further is looked at in its place.)
+			if pen.sigCount == false or pen.lines.used > 0 or leg.state == "working" or leg.state == "held" then standing = standing + 1 end
 			if leg.state then
 				status.n = status.n + 1
 				status[status.n] = leg
@@ -2369,6 +2738,8 @@ local function LayLegs(shown, walk, spots, scale, unit, began)
 	end
 	-- (The rest from the next frame on, from this layout: LEGS.more is this frame's time, GetTime the frame's own.)
 	LEGS.more = coming > 0 and GetTime() or nil
+	-- (Held for this laying alone: whoever asks a way besides, a line's hover, is answered.)
+	LEGS.hold, LEGS.laying = nil, nil
 	if ns.Ways then ns.Ways.Update(status) end
 	laid.shown, laid.walk, laid.spots, laid.scale, laid.unit = shown, walk, spots, scale, unit
 	-- The pins have been laid again: a lit line's pin is lit anew (or its line is gone).
@@ -2376,7 +2747,7 @@ local function LayLegs(shown, walk, spots, scale, unit, began)
 	LayAsk()
 end
 
--- Town service marks (ServicesOn), each kept clear of everything in `taken`.
+-- Town service marks (ServicesOn), each on its own place: nothing moves as other marks come and go.
 -- A pin hung at cx, cy of the layer (its units, from its top left, y down), `weight` of a pin's size: from a point
 -- on the layer, so the zoom carries it there, on the pin layer at laid.size (a pin's size on screen against the
 -- map's window). Its hook is a region of the layer's own, made once a pin.
@@ -2394,12 +2765,18 @@ function laid.Hang(pin, cx, cy, weight)
 	pin.cx, pin.cy, pin.weight = cx, cy, weight
 end
 
-local function LayServices(taken, width, height, scale)
+-- Whether the map's layer is still the size it was laid at. (Within half a unit: the game works a size out from
+-- the screen's, and a zoom may leave it a hair off.)
+function laid.Sized(width, height)
+	return laid.width ~= nil and math.abs(laid.width - width) < 0.5 and math.abs(laid.height - height) < 0.5
+end
+
+local function LayServices(width, height)
 	servicePins.used = 0
-	local small = SERVICE.size * PIN.room
 	for _, service in ipairs(services) do
 		local picture = Picture(service.kind)
-		local pin = ServicePin(layer)
+		-- (On the pins' layer, which the zoom doesn't scale: laid.size is a pin's size there.)
+		local pin = ServicePin(laid.pins)
 		pin.service = service
 		if picture then
 			pin.picture:SetTexture(picture)
@@ -2410,9 +2787,8 @@ local function LayServices(taken, width, height, scale)
 			pin.picture:SetTexture(ns.MEDIA .. "Dot")
 			pin.picture:SetVertexColor(steel[1], steel[2], steel[3])
 		end
-		local px, py = Clear(taken, service.x / UNITS * width / scale, service.y / UNITS * height / scale, small)
 		pin:SetScale(laid.size)
-		laid.Hang(pin, px * scale, py * scale, 1)
+		laid.Hang(pin, service.x / UNITS * width, service.y / UNITS * height, 1)
 		pin:Show()
 	end
 	for i = servicePins.used + 1, #servicePins do
@@ -2485,10 +2861,12 @@ end
 
 -- zooming: told by a step of a zoom. All the map lays (which pins merge, the legs, the trail, the lit
 -- ground: thousands of pieces, each told where its corners are) laid anew at every step, a zoom stuttered
--- and left megabytes to collect. A step lays nothing while the lines' width on screen is within LEGS.loose
--- times what it should be: the pins hang from their places (laid.Hang), so the zoom carries them, at their
--- size on screen. All of it is laid as it should be once the zoom has been still LEGS.settle seconds
--- (LEGS.relay), the pins' growth with the zoom too.
+-- and left megabytes to collect. A step lays nothing: the pins hang from their places (laid.Hang), so the
+-- zoom carries them, at their size on screen, and the lines grow and shrink with the map. All of it is laid
+-- as it should be once the zoom has rested (LEGS.relay), the pins' growth with the zoom too: LEGS.settle
+-- seconds on while the lines' width on screen is within LEGS.loose times what it should be, LEGS.pause where
+-- it is further off. (Laid whole at every step past LEGS.loose, a turn of the wheel to and fro laid the map
+-- several times a second, a leg's hundreds of pieces each time.)
 local function LayMap(zooming)
 	if not layer or not layer:IsVisible() or not shownMap then return end
 	local lap = ns.LapStart()
@@ -2497,16 +2875,20 @@ local function LayMap(zooming)
 	local canvas = Maps.Canvas():GetCanvasScale()
 	-- The map is shown before it has a size (and Lua 5.1 errors on a division by zero); LayMap runs
 	-- again when the size is set.
-	if width <= 0 or height <= 0 or canvas <= 0 then return end
+	if width <= 0 or height <= 0 or canvas <= 0 then
+		-- (Laid at no size: whatever size comes is another, laid.Sized.)
+		laid.width = nil
+		return
+	end
 	-- Undo the canvas scale so pins keep their on-screen size, plus PIN.grow as the map zooms in.
 	-- Positions below are in pin units.
 	local grow = Grown(Maps.Canvas():GetCanvasZoomPercent(), PIN.grow)
 	local scale = T.db.pinSize * grow / canvas
 	local unit = grow / canvas   -- one line pixel in canvas units; lines grow with the pins
 	local LEGS = ns.LEGS
-	if zooming and laid.map == shownMap and laid.width == width and laid.height == height and laid.unit
-		and unit / laid.unit < LEGS.loose and laid.unit / unit < LEGS.loose then
-		LEGS.relay = GetTime() + LEGS.settle
+	if zooming and laid.map == shownMap and laid.unit and laid.Sized(width, height) then
+		local near = unit / laid.unit < LEGS.loose and laid.unit / unit < LEGS.loose
+		LEGS.relay = GetTime() + (near and LEGS.settle or LEGS.pause)
 		return
 	end
 	laid.width, laid.height = width, height
@@ -2565,6 +2947,8 @@ local function LayMap(zooming)
 	local c1, n1, w1 = W.ToWorld(shownMap, 0, 5000)
 	local c2, n2, w2 = W.ToWorld(shownMap, UNITS, 5000)
 	if c1 and c2 then reach = PIN.mapSize * PIN.merge * scale / width * W.Between(n1, w1, n2, w2) end
+	-- (Yards of ground to a unit of screen: few enough, and a way's halls and stairs can be seen. LEGS.Path.)
+	LEGS.floors = c1 ~= nil and c2 ~= nil and W.Between(n1, w1, n2, w2) / (width * canvas) <= LEGS.floorsAt
 	local shown, walk = Shown(wayPlaces, wayWalk, function(pin, place)
 		if not wide then return false end
 		if reach then return W.Between(pin.north, pin.west, place.north, place.west) < reach end
@@ -2609,8 +2993,13 @@ local function LayMap(zooming)
 	lap = Lap("world map laid: the route's pins", lap)
 	LEGS.relay = nil
 	HideRest(lines)
+	-- What a search found is on show (ns.ShowOnMap): the map is for looking at that, and at nothing else. Your
+	-- route's lines stand down (no leg is laid, so none of their ways is asked of the ground, and no trail), and no
+	-- line is drawn to it either: its place and its ground are the picture. A way there is the route's to draw, once
+	-- it is put on it (the finder's "Take me there").
+	local finding = found ~= nil and found.kind == "found"
 	-- (The frame's share counts from where the map's laying began: the pins may have had it all.)
-	LayLegs(shown, walk, spots, scale, unit, start)
+	LayLegs(shown, finding and LEGS.none or walk, spots, scale, unit, start)
 	laid.map = shownMap
 	lap = Lap("world map laid: the legs", lap)
 
@@ -2670,6 +3059,7 @@ local function LayMap(zooming)
 			you.to = { off = true, from = PIN.mapSize * LEG.youRoom * scale, unit = unit, stop = away }
 		end
 	end
+	if finding then you.to = nil end
 	LayYou()
 	lap = Lap("world map laid: the trail", lap)
 
@@ -2690,7 +3080,7 @@ local function LayMap(zooming)
 	lap = Lap("world map laid: the lit ground", lap)
 
 	-- Last, so service marks avoid the pins.
-	LayServices(taken, width, height, scale)
+	LayServices(width, height)
 	Lap("world map laid: the services", lap)
 end
 
@@ -2765,7 +3155,8 @@ local function DrawMap()
 	wipe(others)
 	wipe(theirs)
 	wipe(services)
-	if map and not Wide(map) then
+	-- (ShyMaps' view draws them with its own places: only the game's map is ours to mark.)
+	if map and not Wide(map) and Maps.Canvas() == WorldMapFrame then
 		for _, service in ipairs(ServicesOn(map)) do
 			service.map = map
 			services[#services + 1] = service
@@ -3027,9 +3418,18 @@ local function SetupMap()
 	Maps.OnMap(function(why)
 		if why == "scale" then LayMap(true) elseif why == "size" then LayMap() else DrawMap() end
 	end)
-	layer:SetScript("OnShow", DrawMap)
-	-- The layer takes the canvas's size a moment after the map opens.
-	layer:SetScript("OnSizeChanged", function() LayMap() end)
+	layer:SetScript("OnShow", function()
+		-- (A flight point learned since the map was last open changes how a flight is flown: its line is found anew,
+		-- once as the map opens, not at every map panned to.)
+		wipe(ns.VOYAGE.flown)
+		ns.VOYAGE.flown.n = 0
+		DrawMap()
+	end)
+	-- The layer takes the canvas's size a moment after the map opens. (Only for another size. Run for the
+	-- size it has, as a zoom's frames run it, this laid the whole map each time behind the zoom's back.)
+	layer:SetScript("OnSizeChanged", function(_, width, height)
+		if not laid.Sized(width or layer:GetWidth(), height or layer:GetHeight()) then LayMap() end
+	end)
 	-- While open: re-lay the trail as the player moves, run its gleam, fade the hovered route.
 	local since = 0
 	-- (The map closed with the mouse on its ground: that hover goes with it.)
@@ -3057,8 +3457,9 @@ local function SetupMap()
 				for i, moved in ipairs(zoning.zones) do table.insert(others, look.zonesAt + i - 1, moved) end
 				LayMap()
 			end
-		elseif LEGS.relay and GetTime() >= LEGS.relay then
-			LayMap()
+		elseif LEGS.relay then
+			-- (A zoom on its way lays nothing, the legs still to come neither: all of it once it rests.)
+			if GetTime() >= LEGS.relay then LayMap() end
 		elseif LEGS.more and GetTime() > LEGS.more and laid.shown then
 			LayLegs(laid.shown, laid.walk, laid.spots, laid.scale, laid.unit)
 		end
@@ -3180,7 +3581,7 @@ local miniPath = { north = {}, west = {} }
 function miniAt.Trail(to, shot, north, west)
 	local stop = to.stop
 	local way, at
-	if stop.north then way, at = W.Way(stop.continent, stop.north, stop.west, W.Prefer(stop)) end
+	if stop.north then way, at = ns.TrailWay(stop) end
 	-- (What it was laid along: a frame where nothing moved lays it again only when the way is another, PlaceMiniPins.)
 	miniAt.way, miniAt.wayAt, miniAt.wayTo = way, at, stop
 	miniAt.short, miniAt.wayCut = false, false
@@ -3474,7 +3875,7 @@ local function PlaceMiniPins()
 		local still = north == miniAt.north and west == miniAt.west and miniAt.wayAt ~= "working"
 		if not still or now - (miniAt.wayAsked or 0) >= 1 / miniAt.WAY_ASKS then
 			miniAt.wayAsked = now
-			local way, at = W.Way(trailTo.continent, trailTo.north, trailTo.west, W.Prefer(trailTo))
+			local way, at = ns.TrailWay(trailTo)
 			-- Another way table, or the first answer after "working": not which point they walk toward (that
 			-- moves on as they walk; Shy.Maps.Start follows them along the trail laid).
 			if way ~= miniAt.way or (miniAt.wayAt == "working" and at ~= "working") then miniAt.stale = true end
@@ -3777,6 +4178,13 @@ end)
 -- long as the route and the log are, so opening the map or changing the map shown gathers nothing twice.
 --   fresh: the route was just built, so what TheWay kept for it stands (the card has asked already).
 function ns.ApplyPins(fresh)
+	-- (Whoever else draws them hears when the services switched on change: bus SHY_TOWN_SERVICES.)
+	local sig = ns.ServiceSig()
+	if sig ~= gathered.told then
+		local first = gathered.told == nil
+		gathered.told = sig
+		if not first then Shy:Fire("SHY_TOWN_SERVICES") end
+	end
 	if not layer then return end
 	if not fresh then wayFor = nil end
 	-- (What the marks off the route were drawn from: a build that changes only this draws them again.)
@@ -3807,6 +4215,7 @@ end
 function ns.SetupPins()
 	-- (ShyCore's map drawing comes with a restart of the game, not a reload: until then, no pins.)
 	if not Shy.Maps then return end
+	ns.LEGS.Steps()
 	SetupMap()
 	SetupMini()
 	ns.OnRoute(function(rebuilt, changes)
@@ -3821,8 +4230,17 @@ function ns.SetupPins()
 		ns.ApplyPins(true)
 	end, true)
 	-- A leg's way over the ground came to be known: the legs follow it now.
-	Shy:On("SHY_TERRAIN", function()
-		if ns.LEGS.ways.waiting and layer:IsVisible() then LayMap() end
+	Shy:On("SHY_TERRAIN", function(why)
+		local LEGS = ns.LEGS
+		-- (A flight point learned: a leg's journey may fly now. Each is asked again.)
+		if why == "flights" then
+			wipe(LEGS.ways)
+			LEGS.ways.n = 0
+			LEGS.more = LEGS.more or GetTime()
+		end
+		-- (The legs alone, in the map's next frame: nothing else on the map reads a leg's way. The whole map was
+		-- laid again for each piece of news.)
+		if LEGS.ways.waiting then LEGS.more = LEGS.more or GetTime() end
 	end)
 	-- The finder's lens on the map's bar too (ShyMaps), as on the card: opened from the map, it lists the
 	-- quests of the zone the map shows (a continent or the world: of the zone you are in).

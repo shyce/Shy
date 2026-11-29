@@ -1,6 +1,10 @@
 -- Who and what stands on the map: you (the game's arrow, turned as you face, on a soft light, with a
--- ping as the map opens or turns), your group in class colors, your corpse and your map pin (a click
--- tracks it, a right click shares it or takes it away).
+-- ping as the map opens or turns), your group, your corpse and your map pin (a click tracks it, a right click
+-- shares it or takes it away).
+--
+-- Someone on the map looks one way, whoever they are (ns.Person): a dot in their class color on a soft ring of it,
+-- their name under it. Your group stands so here, your friends and your guild in Friends.lua, with the one hover
+-- and the one menu (Friends.Tip, Friends.Click). In a raid only your own party is named: forty names hide the map.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -8,7 +12,6 @@ local UI = Shy.UI
 
 local LOOK = 0.05             -- seconds between places read
 local ME = 26                 -- your arrow, in units on screen
-local MATE = 13               -- a group member's dot
 local PING = 1.1              -- seconds a ping ring takes
 local PINGS = 2
 
@@ -27,12 +30,58 @@ local function Members()
 	return list
 end
 
+-- Someone on the map (see the top).
+--   Person.Dress(pin) -> pin               a pin with an icon made a person's: the dot, .ring and .label (placed by its owner)
+--   Person.Paint(pin, name, r, g, b)       who it is and their color; `name` nil for a dot with no name
+local Person = { DOT = 14, RING = 2.4, FONT = 10 }
+ns.Person = Person
+
+function Person.Dress(pin)
+	pin.icon:SetAtlas("WhiteCircle-RaidBlips")
+	pin.ring = pin:CreateTexture(nil, "BACKGROUND")
+	pin.ring:SetTexture(Shy.MEDIA .. "Glow")
+	pin.ring:SetPoint("CENTER")
+	pin.ring:SetSize(Person.DOT * Person.RING, Person.DOT * Person.RING)
+	pin.label = UI.Words(pin, UI.NameFont(Person.FONT, "OUTLINE"), nil, { world = true, justify = "CENTER" })
+	return pin
+end
+
+-- (Asked many times a second: set only where it changed.)
+function Person.Paint(pin, name, r, g, b)
+	pin.name = name
+	if pin.said == name and pin.r == r and pin.g == g and pin.b == b then return end
+	pin.said, pin.r, pin.g, pin.b = name, r, g, b
+	pin.icon:SetVertexColor(r, g, b, 1)
+	pin.ring:SetVertexColor(r, g, b, 0.5)
+	if pin.caret then pin.caret:SetVertexColor(r, g, b, 1) end
+	pin.label:SetText(name or "")
+	pin.label:SetTextColor(r, g, b)
+end
+
+-- A unit's name as chat and the friends list have it: first name and surname joined. nil for a secret one.
+local function FullName(unit)
+	local name, surname = UnitNameUnmodified(unit)
+	if issecretvalue(name) or issecretvalue(surname) or not name then return nil end
+	if surname and surname ~= "" then
+		return name .. Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR .. surname
+	end
+	return name
+end
+ns.FullName = FullName
+
+-- Whether someone of a raid is named on the map: your own party is.
+local function Named(unit, raid)
+	if not raid then return true end
+	local mine = UnitInParty(unit)
+	return not issecretvalue(mine) and mine == true
+end
+
+-- (The hover and the menu a friend's pin has: Friends.lua.)
 local function MateTip(self)
-	local unit = self.unit
-	if not (unit and UnitExists(unit)) then return end
-	local name = UnitName(unit)
-	if issecretvalue(name) then return end
-	UI.Tip(self, name, nil, { color = self.color })
+	if ns.Friends then ns.Friends.Tip(self) end
+end
+local function MateClick(self, button)
+	if ns.Friends then ns.Friends.Click(self, button) end
 end
 
 -- Your pin as a place: its map, where on it (shares), and that in words.
@@ -128,8 +177,8 @@ end
 local function Mate(i)
 	local dot = mates[i]
 	if not dot then
-		dot = View.Pin("PIN_FRAME_LEVEL_GROUP_MEMBER", MATE, MateTip)
-		dot.icon:SetAtlas("WhiteCircle-RaidBlips")
+		dot = Person.Dress(View.Pin("PIN_FRAME_LEVEL_GROUP_MEMBER", Person.DOT, MateTip, MateClick))
+		dot.label:SetPoint("TOP", dot, "BOTTOM", 0, -1)
 		mates[i] = dot
 	end
 	return dot
@@ -139,37 +188,77 @@ local function Ping()
 	pingAt = GetTime()
 end
 
+local function XY(pos)
+	if pos then return pos:GetXY() end
+end
+
+-- A place on map `from` (shares of it), as shares of the map shown: past its edges too.
+local function Carry(map, from, x, y)
+	if x == nil or y == nil or issecretvalue(x) or issecretvalue(y) then return nil end
+	local world, n0, w0, n1, w1 = View.World(from)
+	if not world then return nil end
+	return ns.OnMap(map, world, n0 + y * (n1 - n0), w0 + x * (w1 - w0))
+end
+
 local function Read()
 	local map = View.Map()
 	if not (map and me) then return end
 	local light3 = Shy.Theme.light
 	light:SetVertexColor(light3[1], light3[2], light3[3], 0.45)
-	View.Stand(me, View.PlayerAt(map))
+	-- (Past the map's edges too: the map shown may be the zone next to yours, with you still in sight.)
+	View.Stand(me, View.PlayerAt(map, true))
+	-- The game places the others only on the map itself. Where the view shows the land round it, whoever isn't on
+	-- it is asked of its continent, and stands where that puts them.
+	local wide = View:GetBeyond() > 0 and ns.Steps.Continent(map) or nil
+	if wide == map then wide = nil end
 
-	local used = 0
+	local used, raid = 0, IsInRaid()
 	for _, unit in ipairs(Members()) do
 		local pos = C_Map.GetPlayerMapPosition(map, unit)
+		local x, y
 		if pos then
-			local x, y = pos:GetXY()
+			x, y = pos:GetXY()
+		elseif wide then
+			x, y = Carry(map, wide, XY(C_Map.GetPlayerMapPosition(wide, unit)))
+		end
+		if x then
 			used = used + 1
 			local dot = Mate(used)
 			local _, class = UnitClass(unit)
 			local color = class and C_ClassColor.GetClassColor(class)
 			dot.unit = unit
-			dot.color = color and { color.r, color.g, color.b } or nil
-			if color then dot.icon:SetVertexColor(color.r, color.g, color.b, 1) else dot.icon:SetVertexColor(1, 1, 1, 1) end
+			-- (Who they are stays the hover's to say where the dot wears no name: .who.)
+			dot.who = FullName(unit)
+			local r, g, b = 1, 1, 1
+			if color then r, g, b = color.r, color.g, color.b end
+			Person.Paint(dot, Named(unit, raid) and dot.who or nil, r, g, b)
 			View.Stand(dot, x, y)
 		end
 	end
 	for i = used + 1, #mates do mates[i]:Hide() end
 
 	local body = C_DeathInfo.GetCorpseMapPosition(map)
-	if body then View.Stand(corpse, body:GetXY()) else corpse:Hide() end
+	local bx, by
+	if body then
+		bx, by = body:GetXY()
+	elseif wide then
+		bx, by = Carry(map, wide, XY(C_DeathInfo.GetCorpseMapPosition(wide)))
+	end
+	View.Stand(corpse, bx, by)
 
 	local mark = C_Map.GetUserWaypointPositionForMap(map)
+	local px, py
 	if mark then
+		px, py = mark:GetXY()
+	elseif wide then
+		-- (Your pin says its own map.)
+		local point = Shy.Waypoint.Get()
+		local at = point and point.position
+		if at and point.uiMapID then px, py = Carry(map, point.uiMapID, at.x, at.y) end
+	end
+	if px then
 		pin.icon:SetAtlas(C_SuperTrack.IsSuperTrackingUserWaypoint() and "Waypoint-MapPin-Tracked" or "Waypoint-MapPin-Untracked")
-		View.Stand(pin, mark:GetXY())
+		View.Stand(pin, px, py)
 	else
 		pin:Hide()
 	end

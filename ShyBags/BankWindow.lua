@@ -32,6 +32,7 @@ local FOOT, SEAM = 17, 13        -- the foot's height; the room between the slot
 local SIZE, GAP = BagBar.SIZE, BagBar.GAP
 local FRESH_W = 5 * STEP - Tile.GAP
 local SOCKETS = Enum.BagIndex.Characterbanktab   -- the container holding the bank's bag slots
+local EMPTY_SAY = { empty = "Right-click: empty it into the rest of your bank.", stop = "Right-click: stop emptying it." }
 local FIRST = Enum.BagIndex.CharacterBankTab_1   -- the bank's first tab; bag slot n holds tab n
 local GOLD = { 1.0, 0.80, 0.38 }                 -- the vault's gold: the slot that buys the next one
 local JOB = { tall = 17, gap = 3, pad = 5, pin = 14, seat = 12, between = 2 }   -- a job's line; its pin, and the room it sits in
@@ -110,14 +111,46 @@ local function Socket(index)
 	e.mark:SetSize(12, 12)
 	e.mark:SetPoint("CENTER")
 	local button = e.button
-	button.entry = e
+	-- A click, a drag off it or a bag let go on it: the bag is picked up, put in or swapped. Out of a fight only.
+	button:RegisterForDrag("LeftButton")
+	local function Take()
+		if e.bought and not BagBar.Fight() then Bank.Take(e.index) end
+	end
+	-- A right-click with nothing held empties its bag into the rest of the bank, so it can be taken out
+	-- (Empty.lua). Asked again while it runs, it stops.
+	local function Unload()
+		if ns.Empty.Bag() == e.bag then
+			ns.Empty.Stop()
+			return
+		end
+		local into = {}
+		for _, bag in ipairs(Bank.Tabs()) do
+			if bag ~= e.bag then into[#into + 1] = bag end
+		end
+		ns.Empty.Start(e.bag, into)
+	end
+	button:SetScript("OnClick", function(_, click)
+		if click == "RightButton" and not CursorHasItem() and e.icon:IsShown() and Bank.IsLive() then
+			Unload()
+		else
+			Take()
+		end
+	end)
+	button:SetScript("OnDragStart", Take)
+	button:SetScript("OnReceiveDrag", Take)
 	button:SetScript("OnEnter", function(self)
-		-- A bag is dragged off its slot, and one let go on it is put in, by the game's own code: a secure button
-		-- under the mouse takes both (UI.SecureOver). No call of ours picks up or puts down.
-		P.carry:Under(self)
 		if e.icon:IsShown() then
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			if GameTooltip:SetBagItem(SOCKETS, e.index) then GameTooltip:Show() else GameTooltip:Hide() end
+			if GameTooltip:SetBagItem(SOCKETS, e.index) then
+				if ns.Empty.Bag() == e.bag then
+					GameTooltip:AddLine(EMPTY_SAY.stop, C.dim[1], C.dim[2], C.dim[3], true)
+				elseif Bank.IsLive() and not CursorHasItem() and ns.Empty.Holds(e.bag) > 0 then
+					GameTooltip:AddLine(EMPTY_SAY.empty, C.dim[1], C.dim[2], C.dim[3], true)
+				end
+				GameTooltip:Show()
+			else
+				GameTooltip:Hide()
+			end
 			-- Its slots in the grid, empty ones too, stand out in its kind's color, or the accent's light.
 			if P.live:IsShown() then P.live:Focus(e.bag, e.color or C.hot) end
 		elseif e.bought then
@@ -137,9 +170,6 @@ end
 
 local function PaintSocket(e, socket)
 	-- index: its place among the bag slots, which is the bank tab it holds.
-	if e.index ~= socket.slot then
-		e.carry = { pick = "bagslot", pick1 = SOCKETS, pick2 = socket.slot, drop = "bagslot", drop1 = SOCKETS, drop2 = socket.slot }
-	end
 	e.index, e.bought, e.bag = socket.slot, socket.bought, FIRST + socket.slot - 1
 	local filled = socket.icon ~= nil
 	e.icon:SetTexture(socket.icon)
@@ -150,6 +180,7 @@ local function PaintSocket(e, socket)
 	e.slot:Steel(e.color)
 	-- An ordinary bag shows its quality; a kind's color says enough.
 	e.slot:Quality((filled and not e.color) and socket.quality or nil)
+	e.light:SetShown(ns.Empty.Bag() == e.bag)   -- (lit while it is being emptied)
 	-- Locked until the one before it is bought.
 	e.mark:SetShown(not socket.bought)
 	e.mark:SetTexture(Skin.GLYPH.lock)
@@ -223,13 +254,12 @@ local function Size(W, H)
 	Shy.HUD.Resize(box, win:GetWidth(), win:GetHeight())
 end
 
-local function Foot(width, tall, free, slots, right)
+local function Foot(width, tall, free, right)
 	P.foot:ClearAllPoints()
 	P.foot:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", EDGE, -(TOP + tall))
 	P.foot:SetSize(width, FOOT)
-	P.free:SetText(free == 0 and "Full" or (free .. " free"))
+	P.free:SetText(Window.Room(free))
 	UI.Ink(P.free, free == 0 and C.bad or C.text)
-	P.of:SetText(width >= 150 and (" of " .. slots) or "")
 	P.right:SetText(right or "")
 end
 
@@ -362,9 +392,9 @@ local function Lay()
 	P.vault.plate:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", EDGE - Window.VAULT_PAD, -(TOP - Window.VAULT_PAD))
 	P.vault.plate:SetSize(gridW + 2 * Window.VAULT_PAD, gridH - Tile.GAP + 2 * Window.VAULT_PAD)
 	P.foot:Show()
-	local free, slots = grid:Room()
+	local free = grid:Room()
 	local seen = (not live and c.bank and c.bank.at) and ("seen " .. ns.Ago(c.bank.at)) or nil
-	Foot(gridW + colW, tall, free, slots, seen)
+	Foot(gridW + colW, tall, free, seen)
 	local work = Work(live, gridW + colW, TOP + tall + FOOT + JOB.gap)
 	Size(EDGE + gridW + colW + EDGE, TOP + tall + 24 + work)
 	P.shown = { mode = mode, guid = guid, grid = grid, columns = columns, rows = rows }
@@ -485,10 +515,6 @@ local function Build()
 
 	-- The bag slots, past a hairline, as the bag column stands past the bags.
 	P.sockets = {}
-	P.carry = UI.SecureOver("ShyBagsBankCarry", { hover = function(button)
-		local e = button.entry
-		return e.bought and e.carry or nil
-	end })
 	P.rule = win:CreateTexture(nil, "ARTWORK")
 	P.rule:SetWidth(1)
 	UI.Paint(P.rule, C.border, 0.9)
@@ -524,8 +550,6 @@ local function Build()
 	P.foot = Window.Plate(win)
 	P.free = Window.Rounded(P.foot, 11)
 	P.free:SetPoint("LEFT", P.foot, "LEFT", 6, 0)
-	P.of = Window.Rounded(P.foot, 11, C.dim)
-	P.of:SetPoint("LEFT", P.free, "RIGHT", 0, 0)
 	P.right = Window.Rounded(P.foot, 10.5, C.dim)
 	P.right:SetPoint("RIGHT", P.foot, "RIGHT", -6, 0)
 	P.sort = CreateFrame("Button", nil, P.foot)
@@ -596,6 +620,7 @@ function BankWindow.Init()
 	end)
 	Bank.OnChange(BankWindow.Refresh)
 	Bank.OnSlots(BankWindow.Refresh)
+	ns.Empty.OnChange(BankWindow.Refresh)
 	-- (What the marks say changed: so may what the jobs have to do.)
 	ns.Marks.OnRefresh(function()
 		if Bank.IsLive() then BankWindow.Refresh() end

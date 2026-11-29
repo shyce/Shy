@@ -1,5 +1,5 @@
 -- Generated file. Do not edit by hand.
--- 42 dungeons.
+-- 46 dungeons.
 local _, ns = ...
 ns.data = ns.data or {}
 ns.data.dungeons = {
@@ -42,8 +42,12 @@ ns.data.dungeons = {
 [10026]="Dire Maul",
 [10027]="Dire Maul",
 [16544]="City of Dalaran",
+[16550]="The Drowned City",
+[16554]="Blackmaw Hold",
 [16611]="Ruins of Lordaeron",
+[16620]="Alcaz Prison",
 [16732]="Excavation Site: Wetlands",
+[16842]="Krol'dok Stronghold",
 [16919]="The Hall of Thanes",
 }
 -- The five-player dungeons: the short name a guide and the options know one by ^ the lowest

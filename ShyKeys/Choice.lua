@@ -34,7 +34,7 @@ local function MiniBoard(parent, lit)
 			cap:EnableMouse(false)   -- (a picture: the click is the choice's it stands on)
 			UI.KeyPlate(cap)
 			cap.words = UI.Text(cap, letter, 9, true, C.dim)
-			cap.words:SetPoint("CENTER")
+			Shy.Theme.Centre(cap.words, cap)
 			caps[letter] = cap
 		end
 	end

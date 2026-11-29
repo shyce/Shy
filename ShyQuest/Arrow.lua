@@ -325,7 +325,17 @@ end
 
 -- The line under the ride's name: when it lands, and no more (what comes after is on the map and the
 -- card). "about 2:24" -> "Lands in about 2:24"; "landing", "arriving", "1:05 so far" stand as they are.
+-- On a boat that calls somewhere first: that stop, and when ("Stops at Auberdine in 1:05").
 local function Landing(said)
+	local way = Shy.Way
+	local halt = way.RideHalt and way.RideHalt()
+	if halt and not halt.off then
+		return "At " .. (halt.stop.name or "") .. (halt.goal and ". Stay aboard" or ". Get off or stay on")
+	end
+	local stop, seconds = way.RideNext and way.RideNext()
+	if stop and seconds then
+		return ("Stops at %s in %d:%02d"):format(stop.name or "", math.floor(seconds / 60), math.floor(seconds % 60))
+	end
 	local words = said or "Aboard"
 	if words:match("^%d+:%d%d$") or words:match("^about %d+:%d%d$") then words = "Lands in " .. words end
 	return (words:gsub("^%l", string.upper))

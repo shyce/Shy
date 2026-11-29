@@ -1,6 +1,7 @@
 -- The map's art: the base tiles of each of its detail levels (the one for the zoom shown, eased in as the
 -- zoom passes between them), the background beyond its edges, and every overlay of its zones: those
--- explored as the game has them, the rest from Data/Fog.lua (faded, as explored, or not drawn).
+-- explored as the game has them, the rest from Data/Fog.lua (faded, as explored, or not drawn). A faded one
+-- keeps a little of its color, washed warm like its paper: land you know of, not yet seen.
 --
 -- A zone is one piece of its continent: the continent's own drawn map lies under it, where the zone lies
 -- on it, and the zone's art runs into it over a feathered edge (Media/Feather), so panning past the zone
@@ -22,7 +23,9 @@ local T, View = ns.T, ns.View
 local Art = {}
 ns.Art = Art
 
-local FADED = { 0.66, 0.62, 0.55 }   -- an unexplored overlay: grey, a little warm, under the explored ones
+-- An unexplored overlay, under the explored ones: most of its color washed out, the rest tinted warm as the paper is.
+-- (Grey all through, it stood out of the parchment round it as a hole.)
+local FADED = { 0.74, 0.68, 0.60, wash = 0.6 }
 local SMALLEST = 16                  -- the narrowest file a cut tile is drawn from
 local UNDER = 0.8                    -- the continent under a zone: this bright, so the zone stands out
 local ROUND = 0.92                   -- the zones round it: a little dimmer than it, brighter than the continent
@@ -40,7 +43,10 @@ local WASH = "Interface\\AddOns\\ShyMaps\\Media\\Terrain\\wash_"
 -- it is. With none, that land fades to its own colors.
 local GAP = "Interface\\AddOns\\ShyMaps\\Media\\GapFill\\"
 local TILE = 256
-local MOST_ROUND = 12                -- ... the most in view this many
+-- Every zone in view wears its own art: with some left to the continent's, blown up and never faded, the two looks
+-- lay side by side. MOST_ROUND is a continent's worth; EACH are laid a frame, the nearest the middle first.
+local MOST_ROUND = 40
+local EACH = 4
 local CROSS = 0.2                    -- seconds the art of a map left takes to give way to the new one's
 local FEATHER = "Interface\\AddOns\\ShyMaps\\Media\\Feather"
 
@@ -138,7 +144,8 @@ local function Overlay(p, used, width, height, x, y, files, first, columns, tw, 
 				t.shyX, t.shyY = x + tw * (k - 1), y + th * (j - 1)
 				t:SetPoint("TOPLEFT", p.canvas, "TOPLEFT", t.shyX, -t.shyY)
 				t:SetTexture(file, nil, nil, "TRILINEAR")
-				t:SetDesaturated(faded)
+				t.shyFaded = faded or nil
+				t:SetDesaturation(faded and FADED.wash or 0)
 				if faded then t:SetVertexColor(FADED[1], FADED[2], FADED[3], 1) else t:SetVertexColor(1, 1, 1, 1) end
 			end
 		end
@@ -260,7 +267,7 @@ local function Dim(p, k, overlays)
 	if not overlays then return end
 	for i = 1, p.used or 0 do
 		local t = p.bits[i]
-		if t:IsDesaturated() then t:SetVertexColor(FADED[1] * k, FADED[2] * k, FADED[3] * k, 1) else t:SetVertexColor(k, k, k, 1) end
+		if t.shyFaded then t:SetVertexColor(FADED[1] * k, FADED[2] * k, FADED[3] * k, 1) else t:SetVertexColor(k, k, k, 1) end
 	end
 end
 
@@ -372,41 +379,64 @@ local function Zones(continent)
 	return list
 end
 
--- The zones whose ground lies in the window (VIEW past its edges too) besides the map's own, those most in view
--- first: as the view pans or zooms out the land in it is theirs, never the continent's art blown up.
+-- The zones whose ground lies in the window (VIEW past its edges too) besides the map's own, those nearest its
+-- middle first: as the view pans or zooms out the land in it is theirs, never the continent's art blown up.
+-- (Asked at every frame of a pan: one list and its entries, filled anew each time, and nothing made for the asking.
+-- laid: what the zones round were last laid for, the map, the fog and the zones in order; n -1: nothing.)
+local NEAR = { found = {}, pool = {}, laid = { n = -1 } }
+function NEAR.Nearer(a, b) return a.d < b.d end
 local function Near(map, continent)
+	local found, pool, count = NEAR.found, NEAR.pool, 0
+	for i = #found, 1, -1 do found[i] = nil end
 	local world, n0, w0, n1, w1 = View.World(map)
-	if not (world and continent) then return {} end
+	if not (world and continent) then return found end
 	local left, right, top, bottom = View.Shown()
 	local vw1, vw2 = w0 + left * (w1 - w0), w0 + right * (w1 - w0)
 	local vn1, vn2 = n0 + top * (n1 - n0), n0 + bottom * (n1 - n0)
 	local nlo, nhi, wlo, whi = math.min(vn1, vn2), math.max(vn1, vn2), math.min(vw1, vw2), math.max(vw1, vw2)
 	local mn, mw = (nhi - nlo) * VIEW, (whi - wlo) * VIEW
+	local midN, midW = (nlo + nhi) / 2, (wlo + whi) / 2
 	nlo, nhi, wlo, whi = nlo - mn, nhi + mn, wlo - mw, whi + mw
-	local found = {}
 	for _, id in ipairs(Zones(continent)) do
 		if id ~= map then
 			local cw, cn0, cw0, cn1, cw1 = View.World(id)
 			if cw == world then
 				local over = math.max(0, math.min(nhi, math.max(cn0, cn1)) - math.max(nlo, math.min(cn0, cn1)))
 					* math.max(0, math.min(whi, math.max(cw0, cw1)) - math.max(wlo, math.min(cw0, cw1)))
-				if over > 0 then found[#found + 1] = { id = id, d = -over } end
+				if over > 0 then
+					count = count + 1
+					local entry = pool[count]
+					if not entry then
+						entry = {}
+						pool[count] = entry
+					end
+					entry.id, entry.d = id, ((cn0 + cn1) / 2 - midN) ^ 2 + ((cw0 + cw1) / 2 - midW) ^ 2
+					found[count] = entry
+				end
 			end
 		end
 	end
-	table.sort(found, function(a, b) return a.d < b.d end)
+	table.sort(found, NEAR.Nearer)
 	for i = MOST_ROUND + 1, #found do found[i] = nil end
 	return found
 end
 
--- Each zone keeps its painter while it stays in the set (its pictures in): only a zone come into view is painted.
-local roundKey
+-- Each zone keeps its painter while it stays in the set (its pictures in): only a zone come into view is painted,
+-- EACH of them a look (roundMore: some are still to come, on the next frame).
+local roundMore
 local function LayRound(map, continent)
-	local list = continent and Near(map, continent) or {}
-	local key = map .. ":" .. tostring(T.db.fog)
-	for _, near in ipairs(list) do key = key .. "," .. near.id end
-	if key == roundKey then return end
-	roundKey = key
+	local list = Near(map, continent)
+	local laid, count = NEAR.laid, #list
+	local same = laid.n == count and laid.map == map and laid.fog == T.db.fog
+	for i = 1, same and count or 0 do
+		if laid[i] ~= list[i].id then
+			same = false
+			break
+		end
+	end
+	if same then return end
+	laid.n, laid.map, laid.fog = count, map, T.db.fog
+	for i = 1, count do laid[i] = list[i].id end
 	local want, free = {}, {}
 	for _, near in ipairs(list) do want[near.id] = true end
 	for i = 1, #round do
@@ -418,20 +448,26 @@ local function LayRound(map, continent)
 		local r = round[i]
 		if r.painter.map and want[r.painter.map] and r.painter.fogMode == T.db.fog then held[r.painter.map] = r end
 	end
-	roundUsed = 0
-	local used = {}
+	roundUsed, roundMore = 0, false
+	local used, painted = {}, 0
 	for _, near in ipairs(list) do
 		local r = held[near.id]
-		if not r then
+		if not r and painted < EACH then
+			painted = painted + 1
 			r = table.remove(free, 1) or Round(#round + 1)
 			Art.Paint(r.painter, near.id, T.db.fog, false, true)
 			Art.Detail(r.painter, 1)
 			Dim(r.painter, ROUND, true)
 		end
-		used[r] = true
-		r.sheet:Show()
-		roundUsed = roundUsed + 1
+		if r then
+			used[r] = true
+			r.sheet:Show()
+			roundUsed = roundUsed + 1
+		else
+			roundMore = true
+		end
 	end
+	if roundMore then laid.n = -1 end
 	-- (In use first in the list, the rest put away.)
 	local order = {}
 	for _, r in ipairs(round) do if used[r] then order[#order + 1] = r end end
@@ -609,7 +645,7 @@ local function Repaint(keep)
 		underSheet:Hide()
 		wash.sheet:Hide()
 	end
-	roundKey = nil
+	NEAR.laid.n = -1
 	LayRound(map, below)
 	Sheets()
 end
@@ -671,7 +707,7 @@ ns.Layer({
 			underSheet:Hide()
 			wash.sheet:Hide()
 			fills.sheet:Hide()
-			roundUsed = 0
+			roundUsed, roundMore = 0, false
 			for _, r in ipairs(round) do r.sheet:Hide() end
 		end
 	end,
@@ -692,12 +728,17 @@ ns.Layer({
 	end,
 	Pan = Sheets,
 	Close = function()
+		roundMore = false
 		if ghostSheet then ghostSheet:Hide() end
 		waiting, dropUnder = false, false
 		fadeIn, fadeOut = 1, 0
 		if painter then painter.root:SetAlpha(1) end
 	end,
 	Tick = function(dt)
+		-- (Zones round still to be laid: the next few.)
+		if roundMore then
+			if painter and painter.feather and View.IsOpen() and View.Map() then Sheets() else roundMore = false end
+		end
 		if waiting then
 			if not (Ready(painter) and (not underSheet:IsShown() or Ready(under))) then return end
 			waiting = false

@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffMaps|r
 ## Notes: The world map without fog, dungeon guides, and your friends on it |cff888888/shy maps|r
 ## Author: Shyce Cream
-## Version: 5.2.20
-## X-Date: 2026-11-28
+## Version: 5.2.21
+## X-Date: 2026-11-29
 ## IconTexture: Interface\AddOns\ShyMaps\Media\ShyMapsMarkColor
 ## Dependencies: ShyCore
 ## OptionalDeps: ShyWay, ShyQuest, ShyGear, ShyGroup
@@ -34,8 +34,10 @@ Nav.lua
 Labels.lua
 Units.lua
 Places.lua
+Hunt.lua
 Rares.lua
 Travel.lua
+Loop.lua
 Friends.lua
 Controls.lua
 Shares.lua

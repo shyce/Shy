@@ -52,6 +52,8 @@
 --   Shy.Maps.ToMap(map, continent, north, west) -> x, y   -- a place as shares of a map (beyond 0-1 off it)
 --   Shy.Maps.LineToMap(map, continent, norths, wests, count, xs, ys)   -- a line's points likewise, into xs and
 --        ys (false where one has no place), without asking the game of each
+--   Shy.Maps.You(map, seen) -> x, y                       -- where you stand as shares of a map, past its edges too;
+--        nil where the map is no part of the world you are in. seen: nil too where its window can't show you
 --   Shy.Maps.Mark(parent, size) -> mark                   -- the family's mark on a map (see "Marks");
 --        mark:Set(sign, color, lit), sign one of Shy.Maps.SIGNS
 --   Shy.Maps.TRAIL                                        -- the ribbon's look (thicknesses, gleam)
@@ -301,11 +303,18 @@ local Theme = Shy.Theme
 local function Toward(r, g, b, by)
 	return r + (1 - r) * by, g + (1 - g) * by, b + (1 - b) * by
 end
+-- Maps.SetTrail({ r, g, b }): a color of its own for a while (a quest chain followed, in the chain's color); nil
+-- gives it back to the accent. Whoever lays the trail lays it again to wear it.
+local trailOwn
+function Maps.SetTrail(color)
+	trailOwn = color
+end
 function Maps.TrailColor()
+	if trailOwn then return trailOwn[1], trailOwn[2], trailOwn[3] end
 	return Theme.Accent()
 end
 local function TrailGleam()
-	local r, g, b = Theme.Accent()
+	local r, g, b = Maps.TrailColor()
 	return Toward(r, g, b, Maps.CASE.light)
 end
 
@@ -427,12 +436,15 @@ local function Fit(pen, texture)
 end
 
 -- The last piece laid is placed only once the next one is laid (which may share its end) or the pen is
--- finished: each stroke is placed once a round.
+-- finished: each stroke is placed once a round. One out of sight is not placed at all: it is when a round
+-- lays it in sight again. (A quiet leg's halo, never seen, was a third of what laying the leg asked of the game.)
 Settle = function(pen)
 	local set = pen.pending
 	if not set then return end
 	pen.pending = nil
-	for i = 1, set.count do Fit(pen, set[i]) end
+	for i = 1, set.count do
+		if set[i].up ~= false then Fit(pen, set[i]) end
+	end
 end
 
 -- Lay a piece's first `count` strokes (each .wide across) from a to b, joined to the piece before it when
@@ -1085,6 +1097,16 @@ function Maps.ShownMap()
 	return Maps.Canvas():GetMapID()
 end
 
+-- What is being worked out for the map, said beside its window's title (nil: nothing any more). True where what
+-- draws the map has a title of ours to say it in (ShyMaps' window); false on the game's map, whose frame isn't
+-- ours to write on: whoever asks shows it some other way.
+function Maps.Say(words)
+	local own = Shy.addons.Maps
+	if not (own and own.Say and own.WindowShown and own:WindowShown()) then return false end
+	own:Say(words)
+	return true
+end
+
 function Maps.Open(map)
 	local own = Shy.addons.Maps
 	if own and own.ShowMap and own:ShowMap(map) then return true end
@@ -1298,6 +1320,9 @@ end
 -- A zoom tells its every frame. While the listeners take no more than SHARE milliseconds they hear each;
 -- slower, they hear one every so many frames as their cost asks while the zoom moves, and always one
 -- more as it stops: a slow listener never costs the zoom its smoothness.
+-- Stopped: a whole frame went by with nothing asked (owing.seen: when this frame last looked). The game may
+-- run this frame before the view's or after it. Taken as stopped the frame after an asking, run first it
+-- told every frame of a zoom, however slow the listeners.
 local SHARE = 3
 local FRAME = 1 / 60
 local scaleCost, scaleAt, scaleAsked = 0, 0, 0
@@ -1312,16 +1337,20 @@ end
 local function Wait()
 	return scaleCost > SHARE and (scaleCost / SHARE - 1) * FRAME or 0
 end
--- (The time is the frame's: asked again this frame, the zoom still moves.)
-owing:SetScript("OnUpdate", function()
+owing:SetScript("OnUpdate", function(self)
 	local now = GetTime()
-	if now - scaleAt >= Wait() or now > scaleAsked then TellScale() end
+	if now - scaleAt >= Wait() or (self.seen and scaleAsked < self.seen) then
+		TellScale()
+	else
+		self.seen = now
+	end
 end)
 local function Scaled()
 	scaleAsked = GetTime()
 	if scaleAsked - scaleAt >= Wait() then
 		TellScale()
-	else
+	elseif not owing:IsShown() then
+		owing.seen = nil
 		owing:Show()
 	end
 end
@@ -1395,6 +1424,55 @@ function Maps.LineToMap(map, continent, norths, wests, count, xs, ys)
 		local x, y = Maps.ToMap(map, continent, norths[i], wests[i])
 		xs[i], ys[i] = x or false, y or false
 	end
+end
+
+-- Where you stand on a map, as shares of it: past its edges too. The game says where you are only on a map you are
+-- on, and what draws the map may show the land round it: the zone next to yours in the middle, and you still in
+-- sight. A zone or a continent of the world you are in lies there as one rectangle (Shy.MapFrame), so your place on
+-- it is worked out from where you stand (Shy.Here), and the game is asked nothing. On any other map (a dungeon's,
+-- one the game lays some other way) the game's own answer: nil off that map.
+local you = { straight = {} }   -- map -> whether your place on it may be worked out (held against the game's once)
+function you.Straight(map, continent, north, west, x, y)
+	if Shy.here.loose[map] then return false end
+	local known = you.straight[map]
+	if known == nil then
+		local info = C_Map.GetMapInfo(map)
+		local kind = info and info.mapType
+		if kind ~= Enum.UIMapType.Zone and kind ~= Enum.UIMapType.Continent then
+			known = false
+		else
+			local gx, gy = Maps.ToMap(map, continent, north, west)
+			-- (Nothing said just now: asked again next time.)
+			if not gx then return false end
+			known = math.abs(gx - x) <= lineTo.SAME and math.abs(gy - y) <= lineTo.SAME
+		end
+		you.straight[map] = known
+	end
+	return known
+end
+
+-- seen: only where what draws the map may show you, on it or as far past its edges as its window shows (Maps.Beyond):
+-- a line from you is laid on the map next to yours, and none on a map across the continent.
+function Maps.You(map, seen)
+	if not map then return nil end
+	local continent, north, west = Shy.Here()
+	local frame = continent and Shy.MapFrame(map)
+	if frame and frame[1] == continent and frame[4] ~= 0 and frame[5] ~= 0 then
+		local x, y = (west - frame[3]) / frame[5], (north - frame[2]) / frame[4]
+		if you.Straight(map, continent, north, west, x, y) then
+			if seen then
+				local past = Maps.Beyond()
+				if x < -past or x > 1 + past or y < -past or y > 1 + past then return nil end
+			end
+			return x, y
+		end
+	end
+	local position = C_Map.GetPlayerMapPosition(map, "player")
+	if not position then return nil end
+	local x, y = position:GetXY()
+	-- (The game gives 0, 0 for a map you aren't on.)
+	if x == nil or issecretvalue(x) or issecretvalue(y) or (x <= 0 and y <= 0) then return nil end
+	return x, y
 end
 
 -- Marks

@@ -125,7 +125,7 @@ local function Gather()
 	for _, stop in ipairs(ns.Following() and not aside and R.stops or {}) do
 		local view = stop.kind == "guide" and stop.view
 		for _, use in ipairs(view and view.uses or {}) do Add(use) end
-		-- An item a `destroy` line says to be rid of, while any is left: a tile to drag it off, to the ground.
+		-- An item a `destroy` line says to be rid of, while any is left: a tile that destroys it, clicked twice.
 		for _, line in ipairs(view and view.lines or {}) do
 			if line.command == "destroy" and line.id and not line.done and C_Item.GetItemCount(line.id) > 0 then
 				Add({ kind = "destroy", id = line.id })
@@ -220,8 +220,8 @@ local function Tip(self)
 		if use.kind == "item" then GameTooltip:SetHyperlink("item:" .. use.id) else GameTooltip:SetSpellByID(use.id) end
 		GameTooltip:Show()
 	elseif use and use.kind == "destroy" then
-		UI.Tip(self, "Destroy " .. (C_Item.GetItemNameByID(use.id) or "it"),
-			"Your guide doesn't need it anymore. Drag it off here, then click the ground.", { side = "LEFT" })
+		UI.Tip(self, "Destroy " .. (C_Item.GetItemNameByID(use.id) or "it"), "Your guide doesn't need it anymore.", { side = "LEFT",
+			hints = { { "left", "Click twice to destroy" } } })
 	elseif use then
 		UI.Tip(self, use.name, "Macro for this step:", { side = "LEFT",
 			sections = { { rows = { { glyph = "note", text = MacroText(use.body) } } } }, hints = { { "left", "Run macro" } } })
@@ -263,16 +263,44 @@ local function Untip(self)
 	UI.TipHide(self)
 end
 
--- Destroying an item (a destroy tile): it is dragged off the tile and let go on the ground, the game's own way,
--- with the game's own question. The drag is the game's secure code's (UI.SecurePick, by the tile's `pick`
--- attributes): a pickup or a delete of ours would leave the action bars tainted until a reload.
+-- Destroying an item (a destroy tile): the first click asks ("Sure?" on the tile for SURE seconds), the
+-- second picks the first stack of it out of the bags and deletes it; the game's own question comes up for
+-- anything it holds dear. Out of a fight only: a pickup of ours has the game show its action bars' empty
+-- buttons, which it may not do for an addon in one.
+local SURE = 4
+local function Destroy(tile)
+	local use = tile.use
+	if not use or use.kind ~= "destroy" then return end
+	if InCombatLockdown() then
+		T:Print("wait until the fight is over to destroy that.")
+		return
+	end
+	if not tile.sure or GetTime() > tile.sure then
+		tile.sure = GetTime() + SURE
+		tile.count:SetText("Sure?")
+		return
+	end
+	tile.sure = nil
+	for bag = Enum.BagIndex.Backpack, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+			local id = C_Container.GetContainerItemID(bag, slot)
+			if id and not issecretvalue(id) and id == use.id then
+				C_Container.PickupContainerItem(bag, slot)
+				DeleteCursorItem()
+				return
+			end
+		end
+	end
+end
+
 local function CreateTile(i)
 	local tile = CreateFrame("Button", "ShyQuestUse" .. i, box, "SecureActionButtonTemplate")
 	tile:SetSize(TILE, TILE)
 	-- (Down the rail under the dial, one under the other: Apply places it.)
 	tile:RegisterForClicks("AnyUp", "AnyDown")
-	tile:RegisterForDrag("LeftButton")
-	UI.SecurePick(tile)
+	tile:SetScript("PostClick", function(self, _, down)
+		if not down then Destroy(self) end
+	end)
 	tile.icon = tile:CreateTexture(nil, "ARTWORK")
 	tile.icon:SetPoint("TOPLEFT", 1, -1)
 	tile.icon:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -356,7 +384,12 @@ local function Freshen()
 		local use = tile.use
 		if use and (use.kind == "item" or use.kind == "destroy") then
 			local count = C_Item.GetItemCount(use.id)
-			tile.count:SetText(count > 1 and count or "")
+			if use.kind == "destroy" and tile.sure and now <= tile.sure then
+				tile.count:SetText("Sure?")
+			else
+				tile.sure = nil
+				tile.count:SetText(count > 1 and count or "")
+			end
 		elseif use then
 			tile.count:SetText("")
 		end
@@ -466,15 +499,13 @@ local function Apply()
 			tile:SetPoint("TOPLEFT", rail.x - TILE / 2, -(rail.y + (i - 1) * (TILE + 4)))
 			if use then
 				tile.icon:SetDesaturated(use.kind == "destroy")
-				-- (Only a destroy tile's thing is dragged off it.)
-				tile:SetAttribute("pick", use.kind == "destroy" and "item" or nil)
-				tile:SetAttribute("pick1", use.kind == "destroy" and use.id or nil)
+				tile.sure = nil
 				if use.kind == "item" then
 					tile:SetAttribute("type", "item")
 					tile:SetAttribute("item", "item:" .. use.id)
 					tile.icon:SetTexture(C_Item.GetItemIconByID(use.id))
 				elseif use.kind == "destroy" then
-					-- (No action on a click: it is dragged off.)
+					-- (No secure action: the click is answered by the tile's own script, Destroy.)
 					tile:SetAttribute("type", nil)
 					tile.icon:SetTexture(C_Item.GetItemIconByID(use.id))
 				elseif use.kind == "spell" then

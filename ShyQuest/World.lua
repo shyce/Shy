@@ -234,13 +234,20 @@ end
 --   level, up: where the place has floors on more than one level, the one to lead to (W.Prefer).
 -- Whether the journey to a place is still being found (Route.lua: a stop of the route there says so,
 -- stop.finding). By the place, not the stop: the maps lead to stops of their own making that stand for it.
+-- For W.FIND_MOST seconds at the most: a journey that takes longer, or is never told of, doesn't leave you with
+-- no line to follow. (It did: a step taken as the next one had no trail until you walked on.)
+W.FIND_MOST = 3
 function W.Finding(continent, north, west)
 	local R = ns.Route
 	local stops = R and R.stops
+	local now
 	for i = 1, stops and #stops or 0 do
 		local stop = stops[i]
-		if stop.finding and stop.continent == continent and stop.north
-			and (stop.north - north) ^ 2 + (stop.west - west) ^ 2 < 4 then return true end
+		if stop.finding and stop.findingSince and stop.continent == continent and stop.north
+			and (stop.north - north) ^ 2 + (stop.west - west) ^ 2 < 4 then
+			now = now or GetTime()
+			if now - stop.findingSince < W.FIND_MOST then return true end
+		end
 	end
 	return false
 end

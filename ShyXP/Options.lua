@@ -24,6 +24,9 @@ local function Put(place)
 	if T.db.place ~= place then ns.SetPlace(place) end
 end
 
+-- Setup and the Screen room's tiles pick it through the list, as a click there would.
+local function Pick(place) Shy.Settings.Change("XP", "place", place) end
+
 -- A color changed: the bars are said again, nothing laid out.
 local function Bars()
 	ns.Update()
@@ -195,7 +198,7 @@ Shy.Setup.Step({
 	Build = function(parent, width, plan)
 		return PlaceTiles(parent, width, function() return plan.xp.place end, function(v)
 			plan.xp.place = v
-			Put(v)
+			Pick(v)
 		end)
 	end,
 	Lines = function(plan)
@@ -204,18 +207,18 @@ Shy.Setup.Step({
 	end,
 	Run = function(plan)
 		local answers = { place = plan.xp.place }
-		if Shy.Setup.Act(plan) == "stay" then Put(answers.place) else Shy.Setup.Wait("xp", answers) end
+		if Shy.Setup.Act(plan) == "stay" then Pick(answers.place) else Shy.Setup.Wait("xp", answers) end
 		return false
 	end,
-	Later = function(answers) Put(answers.place) end,
+	Later = function(answers) Pick(answers.place) end,
 	Worn = function() return T.db.place end,
-	PutBack = function(kept) Put(kept) end,
+	PutBack = function(kept) Pick(kept) end,
 })
 
 -- The /shy window's Screen room, after the cooldown manager.
 Shy.HubSection("screen", function(page, top)
 	local head = Shy.HubHead(page, top, HEAD)
-	local tiles = PlaceTiles(page, page.width, ns.Place, Put)
+	local tiles = PlaceTiles(page, page.width, ns.Place, Pick)
 	tiles:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -12)
 	return tiles, function() tiles:Refresh() end
 end, 45)

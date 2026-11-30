@@ -754,19 +754,6 @@ end
 
 local function Tip(banner)
 	local guide = banner.guide or G.current
-	if guide and guide.route then
-		-- Your route: its stops in order, and what the way back does.
-		local lines = UI.Lines()
-		lines:AddLine("Your route")
-		lines:AddLine(ns.Following() and "Your guide is on hold. It picks up where you left it once you've been there."
-			or "Your zone's quests come back once you've been there.", C.text[1], C.text[2], C.text[3], true)
-		lines:AddLine(" ")
-		for i, stop in ipairs(ns.Plan.List()) do
-			lines:AddDoubleLine(i .. ". " .. (stop.title or "A place"), stop.where or "", C.text[1], C.text[2], C.text[3], C.dim[1], C.dim[2], C.dim[3])
-		end
-		UI.Tip(banner, lines, { side = "TOP" })
-		return
-	end
 	if not (guide and guide.run) then return end
 	local lines = UI.Lines()
 	lines:AddLine((guide.chain and "Quest chain: " or "Dungeon run: ") .. guide.title)
@@ -786,7 +773,7 @@ local function Tip(banner)
 		local color = state == "done" and C.good or state == "carried" and C.text or C.dim
 		lines:AddDoubleLine(D.Name("quests", id) or ("Quest " .. id), SAYS[state], color[1], color[2], color[3], C.dim[1], C.dim[2], C.dim[3])
 	end
-	UI.Tip(banner, lines, { side = "TOP", hints = { { "left", Run.BackWords() } } })
+	UI.Tip(banner, lines, { side = "TOP" })
 end
 
 -- The phase the run is in: its main live step's (1 to #PHASES; a chain's: which of its quests), or nil.
@@ -860,22 +847,12 @@ local function Create(card)
 		end
 		return phase
 	end
-	-- The way back, at the top right: to the guide, or to zone mode when the run began there.
-	b.back = CreateFrame("Button", nil, b)
-	b.back.label = UI.Letter(UI.Text(b.back, "", 10, true, C.dim), { least = "shadow" })
-	b.back.label:SetPoint("CENTER")
-	b.back:SetPoint("TOPRIGHT", -6, -5)
-	b.back:SetScript("OnEnter", function(self) UI.Ink(self.label, C.hot) end)
-	b.back:SetScript("OnLeave", function(self) UI.Ink(self.label, C.dim) end)
-	-- (Your route's way back clears it: what led before leads again.)
-	b.back:SetScript("OnClick", function()
-		if b.guide and b.guide.route then ns.Plan.Clear() else Run.Stop() end
-	end)
-	-- Beside it, the dungeon's bosses and loot (the maps' journal, where it is).
+	-- At the top right, the dungeon's bosses and loot (the maps' journal, where it is). (The way back is the card's
+	-- header's, as every way back is: ns.WayBack.)
 	b.journal = CreateFrame("Button", nil, b)
 	b.journal.label = UI.Letter(UI.Text(b.journal, "Bosses and loot", 10, true, C.dim), { least = "shadow" })
 	b.journal.label:SetPoint("CENTER")
-	b.journal:SetPoint("RIGHT", b.back, "LEFT", -8, 0)
+	b.journal:SetPoint("TOPRIGHT", -6, -5)
 	b.journal:SetScript("OnEnter", function(self) UI.Ink(self.label, C.hot) end)
 	b.journal:SetScript("OnLeave", function(self) UI.Ink(self.label, C.dim) end)
 	b.journal:SetScript("OnClick", function()
@@ -884,9 +861,6 @@ local function Create(card)
 	end)
 	b:SetScript("OnEnter", function(self) Tip(self) end)
 	b:SetScript("OnLeave", function(self) UI.TipHide(self) end)
-	b:SetScript("OnClick", function()
-		if not (b.guide and b.guide.route) then Run.Stop() end
-	end)
 
 	-- The flourish of a run started: the banner fades in, and a band of light sweeps across its picture.
 	b:SetClipsChildren(true)
@@ -930,26 +904,14 @@ end
 
 -- Lays the banner at `y` on `host` (the card's body, where it scrolls with the lead; the card itself if none),
 -- `width` wide; `offset` is how far under the card's top the host's top stands. Card.lua asks as it lays its body
--- out. Returns the height it takes, 0 when there is no run.
--- Your route leading (Plan.lua: a place you sent yourself to, "Take me there"): the same banner in the route's own
--- blue, the place that leads for its name, a bar for each stop, and the way back, which clears the route. One
--- table, told anew at each layout: nothing is made for it.
-local routed = { route = true, chain = true, picture = false, quests = NONE, now = 1 }
-local function Routed()
-	local list = ns.Plan and ns.Plan.List() or NONE
-	local first = list[1]
-	if not first then return nil end
-	routed.theme = routed.theme or { color = ns.MARK.gem }
-	routed.title, routed.sub, routed.count = first.title or "Your route", first.where or "", #list
-	return routed
-end
+-- out. Returns the height it takes, 0 when there is no run. A dungeon run and a quest chain have one: it says what
+-- you're doing. Your route and a step you took have none: the lead's caption and its wash say it.
 
 function Run.Banner(card, y, width, host, offset)
 	host, offset = host or card, offset or 0
-	-- (Your route leads ahead of a run, as it does ahead of your guide.)
-	local guide = Routed() or G.current
+	local guide = G.current
 	local b = card.runBanner
-	if not (guide and (guide.route or (guide.run and ns.Following()))) then
+	if not (guide and guide.run and ns.Following()) then
 		Dress(card, nil, width)
 		if b then
 			b:Hide()
@@ -961,24 +923,18 @@ function Run.Banner(card, y, width, host, offset)
 		local one = Picture(guide.map)
 		guide.picture = one and one.file > 0 and one.cut and one or false
 	end
-	-- (The card itself is a run's to dress; your route leaves it its own, and the banner alone wears the blue.)
-	Dress(card, not guide.route and guide or nil, width, offset + y + BANNER.tall)
+	Dress(card, guide, width, offset + y + BANNER.tall)
 	if not b then
 		b = Create(card)
 		card.runBanner = b
 	end
 	if b:GetParent() ~= host then b:SetParent(host) end
 	b.guide = guide
-	local own = guide.route and guide.theme.color or nil
-	if b.own ~= own then
-		b.own = own
-		if own then Theme.Scope(b, own[1], own[2], own[3]) else Theme.Scope(b) end
-	end
 	b:ClearAllPoints()
 	b:SetPoint("TOPLEFT", 0, -y)
 	b:SetPoint("TOPRIGHT", 0, -y)
 	b.title:SetText(guide.title)
-	b.kicker:SetText(guide.route and "YOUR ROUTE" or guide.chain and "QUEST CHAIN" or "DUNGEON RUN")
+	b.kicker:SetText(guide.chain and "QUEST CHAIN" or "DUNGEON RUN")
 	-- (No picture behind it: a wash of the run's own color, fading across, in the shade's place.)
 	local wash = not guide.picture and guide.theme and guide.theme.color or nil
 	if b.wash ~= wash then
@@ -989,11 +945,7 @@ function Run.Banner(card, y, width, host, offset)
 			b.shade:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, BANNER.shade), CreateColor(0, 0, 0, 0.25))
 		end
 	end
-	if guide.route then
-		-- (Where the place is, and how many stops your route has.)
-		b.sub:SetText(guide.sub)
-		b.count:SetText(guide.count == 1 and "1 stop" or (guide.count .. " stops"))
-	else
+	do
 		local low, high = guide.low or 0, guide.high or 0
 		local levels = high > 0 and high ~= low and ("levels %d-%d"):format(low, high) or ("level %d"):format(low)
 		b.sub:SetText(guide.where and (guide.where .. "  \194\183  " .. levels) or levels)
@@ -1008,7 +960,7 @@ function Run.Banner(card, y, width, host, offset)
 	-- Where it is and its levels in the room the count leaves, cut short rather than run under it.
 	b.sub:SetWidth(math.max(40, width - BANNER.pad * 2 - b.count:GetStringWidth() - 10))
 	local now = guide.now or Phase(guide) or 1
-	-- (A dungeon's four phases, each with its word; a chain's quests or your route's stops, a bar each.)
+	-- (A dungeon's four phases, each with its word; a chain's quests, a bar each.)
 	local count = guide.chain and math.max(1, guide.count or 1) or #PHASES
 	-- (Laid across again only for a new width, painted again only for a new phase: the theme keeps what was worn.)
 	local chained = guide.chain == true
@@ -1044,13 +996,11 @@ function Run.Banner(card, y, width, host, offset)
 		end
 	end
 	b.phase = now
-	b.back.label:SetText(guide.route and (ns.Following() and "Back to guide" or "Back to zone") or Run.BackWords(true))
-	b.back:SetSize(b.back.label:GetStringWidth() + 8, 16)
 	b.journal:SetShown(Journal() ~= nil and guide.map ~= nil)
 	b.journal:SetSize(b.journal.label:GetStringWidth() + 8, 16)
 	b:Show()
 	if not b.breathe:IsPlaying() then b.breathe:Play() end
-	if fresh and not guide.route then
+	if fresh then
 		fresh = false
 		Flourish(b, guide, width)
 	end

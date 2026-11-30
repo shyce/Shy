@@ -159,6 +159,13 @@ T:Settings({
 	{ key = "pets", label = "Friendly pets", words = "minions totems guardians", enabled = On,
 		apply = function() D.Game() end,
 		desc = "Pets and totems on your side get a small nameplate, out of the game's 40. With this off, the game names them its own way." },
+	{ key = "ownPet", label = "Your pet's health", words = "pet minion demon mind control health bar threat aggro", enabled = On,
+		apply = function()
+			D.Game()
+			D.Tell("UpdateMode")
+			D.Tell("UpdateColor")
+		end,
+		desc = "Your own pet gets a full nameplate with its health. With threat colors on, its bar says how well it holds what it fights." },
 	{ note = "In dungeons, raids and battlegrounds the game draws friendly nameplates itself." },
 
 	{ section = "Colors" },

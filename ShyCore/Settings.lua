@@ -21,7 +21,8 @@
 --   key        where it is kept: a name in T.db, or a path ("card.shown"). The list reads, writes and resets it,
 --              and its default is the one in the addon's defaults
 --   get, set   for one read or written its own way. With no key, `default` says what a reset puts back
---   label      one to four words                desc    one sentence: what changes on your screen. It may be a
+--   id         its name when it has no key, for Shy.Settings.Entry
+--   label     one to four words                desc    one sentence: what changes on your screen. It may be a
 --              function, for a sentence that says how things stand now; so may a button's word
 --   words      more words to find it by
 --   shown()    false: left out.                 needs = "Frames": left out without that addon
@@ -46,6 +47,12 @@
 --                                  while the room is closed. The room hears the game's own settings change by itself
 --   Shy.Settings.Groups()          every addon's settings as the list holds them: { key, addon, title, entries }
 --   Shy.Settings.Get(m) / Set(m, value) / Default(m) / Changed(m) / Reset(m) / Shown(m)   m: one of a group's entries
+--   Shy.Settings.Entry(suffix, key)    one setting by its addon ("Bags") and key or id; nil when it isn't told.
+--                                  The game's own: suffix "Game", the key setup gives it
+--   Shy.Settings.Value(suffix, key) / Change(suffix, key, value)   read or set it as the list does. Setup changes
+--                                  things this way, so every pick it offers is a setting here. Change: nothing for
+--                                  the value it holds; false when there is no such setting
+--   Shy.Settings.Batch(fn)         several changes in fn: each addon's own apply runs once, after the last
 --   Shy.Settings.Count()           how many settings there are
 --   Shy.Settings.List()            the room's list (UI.List), once it has been opened
 -- Bus: SHY_SETTING (addon, key, value) after a setting changed here. An addon that wants to hear of one
@@ -184,17 +191,28 @@ function Settings.Changed(m)
 	return not Same(Settings.Get(m), default)
 end
 
-local function Applied(m, ...)
-	local e, group = m.e, m.group
+-- batch: while Settings.Batch runs, the groups whose own apply waits for its end.
+local batch
+
+local function GroupApply(group)
 	local told, addon = group.told, group.addon
-	if e.apply then
-		e.apply(...)
-	elseif told and told.apply then
+	if told and told.apply then
 		told.apply()
 	elseif addon.Apply then
 		addon:Apply()
 	end
-	Shy:Fire("SHY_SETTING", addon, e.key, ...)
+end
+
+local function Applied(m, ...)
+	local e, group = m.e, m.group
+	if e.apply then
+		e.apply(...)
+	elseif batch then
+		batch[group] = true
+	else
+		GroupApply(group)
+	end
+	Shy:Fire("SHY_SETTING", addon, e.key or e.id, ...)
 	Settings.Refresh()
 end
 
@@ -261,6 +279,8 @@ local function Model()
 	local function Add(group, e, section)
 		local m = Record(group, e, section)
 		group.entries[#group.entries + 1] = m
+		local id = e.key or e.id
+		if id then group.ids[id] = m end
 		if m.kind ~= "section" then
 			m.where = group.where .. " " .. (section and section.label or "")
 			docs[#docs + 1] = m
@@ -277,7 +297,7 @@ local function Model()
 		group.tagline = addon.internal and "What every addon shares." or addon.tagline
 		group.mark = addon.mark
 		group.where = (addon.internal and (Shy.Brand.FAMILY .. " " .. Shy.Brand.OLD .. " general") or (addon.name .. " " .. addon.suffix))
-		group.entries = {}
+		group.entries, group.ids = {}, {}
 		local section
 		for _, e in ipairs(told.entries) do
 			local m = Add(group, e, section)
@@ -318,7 +338,7 @@ local function Model()
 		group.title, group.mark = "Game", Shy.core.mark
 		group.tagline = "The game's own settings."
 		group.where = group.title
-		group.entries = {}
+		group.entries, group.ids = {}, {}
 		groups[#groups + 1] = group
 		byKey[key] = group
 		local named, order = {}, {}
@@ -342,7 +362,7 @@ local function Model()
 			section.under = nil
 			for _, def in ipairs(named[name]) do
 				Add(group, Synthetic(doorEntries, "game " .. def.key, function()
-					return { label = def.title, desc = def.desc, words = def.group .. " game option",
+					return { id = def.key, label = def.title, desc = def.desc, words = def.group .. " game option",
 						shown = function() return setup.Listed(def) end,
 						enabled = function()
 							if setup.Owned(def) then return false, def.holder end
@@ -385,7 +405,7 @@ local function Model()
 			group.title, group.mark = rooms[door.room] or door.room, Shy.core.mark
 			group.tagline = "A room of this window."
 			group.where = group.title
-			group.entries = {}
+			group.entries, group.ids = {}, {}
 			groups[#groups + 1] = group
 			byKey[key] = group
 		end
@@ -414,6 +434,36 @@ local function Index(ms)
 end
 
 function Settings.Groups() return Model().groups end
+
+function Settings.Entry(suffix, key)
+	local group = Model().byKey[suffix == "Game" and "room game" or suffix]
+	return group and group.ids and group.ids[key] or nil
+end
+
+function Settings.Value(suffix, key)
+	local m = Settings.Entry(suffix, key)
+	if m then return Settings.Get(m) end
+end
+
+-- Several changes: each addon's own apply runs once, after the last.
+function Settings.Batch(fn)
+	if batch then return fn() end
+	batch = {}
+	local ok, err = pcall(fn)
+	local waiting = batch
+	batch = nil
+	for group in pairs(waiting) do GroupApply(group) end
+	if not ok then geterrorhandler()(err) end
+end
+
+-- (A value it holds already changes nothing, as a click on the lit choice doesn't.)
+function Settings.Change(suffix, key, ...)
+	local m = Settings.Entry(suffix, key)
+	if not m then return false end
+	if select("#", ...) == 1 and m.kind ~= "action" and Same(Settings.Get(m), (...)) then return true end
+	Settings.Set(m, ...)
+	return true
+end
 
 ---------------------------------------------------------------------------
 -- The room

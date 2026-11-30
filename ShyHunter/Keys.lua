@@ -15,6 +15,9 @@ local K = {}
 ns.Keys = K
 
 local SHOW, ATTACK = "#showtooltip", "/startattack"
+-- Your pet goes in with every shot and strike, while it has nothing to fight: it runs up when you are out of range,
+-- and is never called off what it holds. (The Attack key sends it at your target whatever it is doing.)
+local PET = "/petattack [@pettarget,noexists]"
 local Either = Shy.Keys.Either
 
 -- What a build has on a key in place of the plain job. Survival fights in reach: its two strikes stand where the
@@ -22,8 +25,8 @@ local Either = Shy.Keys.Either
 -- escape. Beast Mastery's hawks share Arcane Shot's cooldown and are pressed more (two out at once), so they take E
 -- and Arcane Shot goes behind Shift. Marksmanship's Sniper Shot stands beside Arcane Shot; the shooting builds strike
 -- and bite in reach with one key. Bestial Wrath is a cooldown on 5; Trueshot Aura is the long buff on Shift + 4.
-local RAPTOR = { name = "Raptor", what = "Raptor Strike", SHOW, ATTACK, "/cast {2973}" }
-local BITE = { name = "Mongoose", what = "Mongoose Bite", SHOW, ATTACK, "/cast {1495}" }
+local RAPTOR = { name = "Raptor", what = "Raptor Strike", SHOW, ATTACK, "/cast {2973}", PET }
+local BITE = { name = "Mongoose", what = "Mongoose Bite", SHOW, ATTACK, "/cast {1495}", PET }
 local HAWK = { name = "Summon Hawk", what = "Summon Hawk", SHOW, "/cast {1293241}" }
 -- Survival in reach: the Beast's melee power to fight in (the Monkey until it comes), Freezing Trap its one stop,
 -- Strider Kick a strike between Raptor Strikes, Lacerate its bleed beside the sting, Rapid Fire its cooldown (it
@@ -31,20 +34,20 @@ local HAWK = { name = "Summon Hawk", what = "Summon Hawk", SHOW, "/cast {1293241
 local IN_REACH = { name = "Aspect", what = "Aspect of the Beast. Aspect of the Monkey until 30",
 	SHOW, "/cast [known:{13161}] {13161}; {13163}" }
 local FREEZE = { name = "Stop", role = "stop", what = "Freezing Trap", SHOW, "/cast {1499}" }
-local KICK = { name = "Strider Kick", what = "Strider Kick", SHOW, ATTACK, "/cast {1317257}" }
-local CONCUSSIVE = { name = "Concussive", what = "Concussive Shot", SHOW, "/cast {5116}" }
-local LACERATE = { name = "Lacerate", what = "Lacerate", SHOW, ATTACK, "/cast {24118}" }
+local KICK = { name = "Strider Kick", what = "Strider Kick", SHOW, ATTACK, "/cast {1317257}", PET }
+local CONCUSSIVE = { name = "Concussive", what = "Concussive Shot", SHOW, "/cast {5116}", PET }
+local LACERATE = { name = "Lacerate", what = "Lacerate", SHOW, ATTACK, "/cast {24118}", PET }
 local RAPID = { name = "Rapid Fire", what = "Rapid Fire", SHOW, "/cast {3045}" }
-local ARCANE = { name = "Arcane", what = "Arcane Shot", SHOW, "/cast {3044}" }
+local ARCANE = { name = "Arcane", what = "Arcane Shot", SHOW, "/cast {3044}", PET }
 local DETER = { name = "Deterrence", what = "Deterrence", SHOW, "/cast {19263}" }
 -- (Survival's wall is Deterrence: Feign Death keeps the easy key there, where the others have Rapid Fire)
 local FEIGN = { name = "Feign", what = "Feign Death", SHOW, "/cast {5384}" }
 local DISENGAGE = { name = "Disengage", what = "Disengage", SHOW, "/cast {781}" }
-local SNIPER = { name = "Sniper Shot", what = "Sniper Shot", SHOW, "/cast {1310687}" }
+local SNIPER = { name = "Sniper Shot", what = "Sniper Shot", SHOW, "/cast {1310687}", PET }
 local FLARE = { name = "Flare", what = "Flare", SHOW, "/cast {1543}" }
 -- Beast Mastery PvP drains a caster's mana with Viper Sting, on Shift + E beside Arcane Shot (where the others' hawks
 -- or Sniper Shot stand); Scorpid Sting stays the sting's kin on Shift + Q, for those who hit you.
-local VIPER = { name = "Viper", what = "Viper Sting", SHOW, "/cast {3034}" }
+local VIPER = { name = "Viper", what = "Viper Sting", SHOW, "/cast {3034}", PET }
 -- Lone Wolf hits a fifth harder with no pet out: put it away at a dungeon's door, on the slow utility's key.
 -- (never standing in on an easy key: pressed there by mistake in a fight, it would send your pet away)
 local DISMISS = { name = "Dismiss Pet", what = "Dismiss Pet", stay = true, SHOW, "/cast {2641}" }
@@ -52,17 +55,17 @@ local DISMISS = { name = "Dismiss Pet", what = "Dismiss Pet", stay = true, SHOW,
 local JOBS = {
 	-- The fight, under the fingers that are free while you move.
 	{ name = "Sting", key = "Q", asdf = "Q", what = "Serpent Sting",
-		SHOW, "/cast {1978}" },
+		SHOW, "/cast {1978}", PET },
 	{ name = "Arcane", key = "E", asdf = "E", what = "Arcane Shot",
-		SHOW, "/cast {3044}", by = { survival = BITE, bm = HAWK } },
+		SHOW, "/cast {3044}", PET, by = { survival = BITE, bm = HAWK } },
 	-- The main shot: Aimed Shot, which shares its cooldown with Multi-Shot on Shift + R (one or the other, every
 	-- 6 sec: Aimed on one enemy, Multi on a pack). Survival's main strike is Raptor Strike.
 	{ name = "Aimed", key = "R", asdf = "R", what = "Aimed Shot",
-		SHOW, "/cast {19434}", by = { survival = RAPTOR } },
+		SHOW, "/cast {19434}", PET, by = { survival = RAPTOR } },
 	-- (Shift + R with ASDF too: the pinky on Shift, the index on R, while the ring finger holds S to run. A slip
 	-- there would break a trap, so it is never on Shift + W.)
 	{ name = "Multi-Shot", key = "SHIFT-R", asdf = "SHIFT-R", what = "Multi-Shot",
-		SHOW, "/cast {2643}" },
+		SHOW, "/cast {2643}", PET },
 	-- The fire trap is the area key from 16 on; Volley comes at 40 as its rarer kin, so nothing moves then.
 	{ name = "Fire Trap", key = "T", asdf = "T", what = "Explosive Trap. Immolation Trap until 34",
 		SHOW, "/cast [known:{13813}] {13813}; {13795}" },
@@ -71,7 +74,7 @@ local JOBS = {
 		"#showtooltip {75}", "/cast !{75}", "/petattack" },
 	-- With ASDF, W is under the ring finger, free while you stand or back off with F: where you slow what comes at you.
 	{ name = "Concussive", key = "G", asdf = "W", what = "Concussive Shot",
-		SHOW, "/cast {5116}", by = { survival = KICK } },
+		SHOW, "/cast {5116}", PET, by = { survival = KICK } },
 	{ name = "Pet", key = "V", asdf = "V", what = "Mend Pet. Call Pet with none out, Revive Pet over its body",
 		SHOW, "/cast [pet,@pet,nodead] {136}; [@pet,dead] {982}; {883}" },
 	-- Pressed in every tough fight: an easy key (with ASDF, C under the middle finger, free while you run on S).
@@ -81,7 +84,7 @@ local JOBS = {
 		SHOW, "/cast [group,known:{13159}] {13159}; {5118}" },
 	-- Pressed before every pull: an easy key (with ASDF, X under the ring finger, pressed before you set off).
 	{ name = "Hunter's Mark", key = "C", asdf = "X", what = "Hunter's Mark",
-		SHOW, "/cast {1130}" },
+		SHOW, "/cast {1130}", PET },
 	-- What you stay in, on 1 2 3: the Hawk to fight, the Monkey when they reach you, the Cheetah to travel.
 	{ name = "Aspect", key = "1", asdf = "1", stay = true, what = "Aspect of the Hawk. Aspect of the Monkey until 10",
 		SHOW, "/cast [known:{13165}] {13165}; {13163}", by = { survival = IN_REACH } },
@@ -102,7 +105,7 @@ local JOBS = {
 		SHOW, "/cast {19574}", by = { mm = FLARE, lonewolf = DISMISS, survival = RAPID } },
 	-- With Shift: each key's rarer kin.
 	{ name = "Scorpid", key = "SHIFT-Q", asdf = "SHIFT-Q", what = "Scorpid Sting",
-		SHOW, "/cast {3043}", by = { survival = LACERATE } },
+		SHOW, "/cast {3043}", PET, by = { survival = LACERATE } },
 	{ name = "Summon Hawk", key = "SHIFT-E", asdf = "SHIFT-E", what = "Summon Hawk",
 		SHOW, "/cast {1293241}", by = { survival = ARCANE, mm = SNIPER, lonewolf = SNIPER, bmpvp = VIPER, bm = ARCANE } },
 	-- In reach, for the builds that shoot: one press bites when Mongoose Bite is lit and strikes with Raptor Strike
@@ -110,7 +113,7 @@ local JOBS = {
 	-- the ring finger is free, and a slip out of reach does nothing.
 	{ name = "Melee", role = "melee", key = "SHIFT-G", asdf = "SHIFT-W", early = "R", asdfEarly = "R",
 		what = "Mongoose Bite when it's lit, and Raptor Strike",
-		"#showtooltip {2973}", ATTACK, "/cast [known:{1495}] {1495}", "/cast {2973}", by = { survival = CONCUSSIVE } },
+		"#showtooltip {2973}", ATTACK, "/cast [known:{1495}] {1495}", "/cast {2973}", PET, by = { survival = CONCUSSIVE } },
 	{ name = "Volley", key = "SHIFT-T", asdf = "SHIFT-T", what = "Volley",
 		SHOW, "/cast {1510}" },
 	-- Never hurried: the far key, for what hides from you, in PvP (Marksmanship keeps Flare on 5, its slow
@@ -125,8 +128,9 @@ local JOBS = {
 	{ name = "Monkey", key = "2", asdf = "2", stay = true, what = "Aspect of the Monkey",
 		SHOW, "/cast {13163}" },
 	-- Your pet kept fed, where the other classes keep themselves up: the plainest food in your bags that it eats.
+	-- (Feed Pet waits for the food and is handed it: the food is never used, which would have you eat it.)
 	{ name = "Feed Pet", key = "SHIFT-5", asdf = "SHIFT-5", what = "Feed your pet food it eats, from your bags",
-		supply = { "petfood" }, show = "#showtooltip {6991}", before = { "/cast {6991}" } },
+		supply = { "petfood" }, show = "#showtooltip {6991}", hand = 6991 },
 }
 -- With Shift on the bottom row: what your bags hold, the best of it you can use.
 Shy.Keys.People(JOBS)   -- (Shift + 1 and 2: what your people alone can do)

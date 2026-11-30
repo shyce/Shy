@@ -19,7 +19,6 @@ local MEDIA = ns.MEDIA
 local Window = {}
 ns.Window = Window
 
-T.defaults.window = true
 T.defaults.columns = 0   -- slots across, as dragged by the window's corner; 0: the bags fit themselves
 T.defaults.apart = true  -- a special bag's slots stand apart under its name (the bank's too); off: in with the rest
 
@@ -1875,24 +1874,14 @@ function Window.Init()
 	-- Every slot has its button before the bags first open, and the key ring's keys theirs, seated out of a
 	-- fight: opened in one, the window is whole and only paints. (A fight can't make, move or retarget a slot.)
 	Carry()
-	Takeover.Set(T.db.window)
+	Takeover.Set(true)
 end
 
+-- (Your bags are always the one window: only a gamepad keeps the game's own. Takeover.lua.)
 function Window.Apply()
-	Takeover.Set(win ~= nil and T.db.window)
+	Takeover.Set(win ~= nil)
 	if win then Window.Refresh() end   -- the bags' shape, after a reset
 end
-
-T:Command("blizzard", "switch between one bag window and the default bags", function()
-	T.db.window = not T.db.window
-	Window.Apply()
-	if T.db.window then
-		T:Print("one window for all your bags again, the next time they open.")
-	else
-		T:Print("default bags are back the next time they open. /shy bags blizzard switches again.")
-	end
-	if ns.RefreshOptions then ns.RefreshOptions() end
-end)
 
 function T:OpenWindow()
 	Takeover.Open()

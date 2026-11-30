@@ -46,9 +46,12 @@ local T = Shy:NewAddon(ADDON, {
 	-- wing, "left" or "right". (Its look is the theme's: ShyCore.)
 	-- joined: the tracked bars (in a classic layout) and the pings and markers stand on the cooldown manager's plate,
 	-- the bars in a flap joined by a rib, the pings in a bay at its end; off, each has a place of its own.
+	-- cooldowns, utility, trackedBuffs, trackedBars: the cooldown manager's rows, each written hidden while off (Layout.lua,
+	-- L.ROW_ON); the game's cooldown manager is on while any is. display: the personal resource display. Both switched
+	-- as the console is set up and as they change (L.Switch).
 	defaults = { housing = true, arrange = true, deck = true, blades = true, cockpit = 36, cockpitX = 0,
 		cockpitFollow = true, swing = true, cooldownsInCombat = true, menuDrawer = true,
-		cockpitScale = 1, barsSide = "left", joined = false },
+		cockpitScale = 1, barsSide = "left", joined = false, cooldowns = true, utility = true, trackedBuffs = true, trackedBars = true, display = false },
 })
 ns.T = T
 
@@ -71,11 +74,6 @@ function ns.CockpitGraphite()
 	return c[1], c[2], c[3], T.db.cockpitFollow and c[4] or 1
 end
 
--- For ShyCore's game step: a layout by role's slim vessel keeps the personal resource display off (Layout.lua),
--- so its row there is left alone while one is the layout in use.
-function T:HoldsDisplay()
-	return ns.Layout.HoldsDisplay()
-end
 
 function T:Apply()
 	if not started then return end

@@ -2,7 +2,7 @@
 -- in a meter that stands with the damage meter. Read.lua reads the game, Meter.lua draws it.
 --
 -- Public (Shy.addons.Threat):
---   T:Mob()      the unit the meter reads now ("mouseover", "target", "targettarget"), or nil
+--   T:Mob()      the unit the meter reads now ("mouseover", "target", "targettarget", "pettarget"), or nil
 --   T:Rows()     what it shows: { unit, name, class, pet, tanking, status, scaled, lead, me, readable }, in order
 --   T:IsTank()   whether the meter reads you as the tank: the family's one choice (Shy.ThreatRole), which the
 --                nameplates' threat colors and a class's light read too

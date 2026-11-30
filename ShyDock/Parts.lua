@@ -23,7 +23,7 @@
 --   color        a plate's fill: "health", "bad", "mana"
 --   piece        a "top" part's entry in Shy.Top's plan: its picture's builder, its scale, whether it comes and goes
 --
--- Kinds: chat, meter, housing, button, rack, pull, tray, plate, small, party, raid, xp, petbar, map, buffs, buff,
+-- Kinds: chat, meter, housing, button, rack, pull, tray, plate, small, party, raid, xp, deck, petbar, map, buffs, buff,
 -- debuffs, debuff, column, guide, objectives, menu, bags, cockpit, cast, tracked, bars, extra, top, stand, threat, farm.
 -- A pull is a drawer's (Shy.Drawer): the menu's on top of its tray (the panel its rows stand in), a
 -- rack's astride the seam beside it; `side` says which edge of the drawer it is on (the drawer slides
@@ -48,9 +48,6 @@ P.GUIDE, P.OBJECTIVES = 270, 140
 P.TOP_LEFT = { x = 16, y = -16 }
 -- Cells in the micro menu's row, tiles in the bags', rows of raid frames drawn.
 P.MENU_CELLS, P.BAG_TILES, P.RAID_ROWS = 10, 5, 2
--- The pet bar: its buttons in their housing, over the housing's right end (Layout.lua, End; Console.PET).
-P.PET_BUTTONS, P.PET_SIZE, P.PET_GAP, P.PET_PAD = ns.Console.PET.count, ns.Console.PET.button, ns.Console.PET.gap,
-	ns.Console.PET.pad
 -- The cockpit's labelled outlines: its rect's key, the label, and whether it is the accent's.
 P.COCKPIT = {
 	{ "box", "Cooldown manager", "cockpit", true }, { "cast", "Cast bar", "cast" }, { "buffs", "Tracked buffs", "tracked" },
@@ -60,7 +57,7 @@ P.COCKPIT = {
 -- ShyFrames' plates over the housing, and what goes with them: the party row over the plates
 -- (Place.lua, P.Lift), the small frames (focus and pet left, the target's target right) on the
 -- wings' roofs in the console, beside the plates in the corner layouts. Beside them they stand on the
--- plates' foot: the target's target down at your target's right, your focus its mirror, your pet over it.
+-- plates' foot: the target's target down at your target's right, your pet its mirror, your focus over it.
 -- In the plates' proportions.
 function P.Plates(g, now)
 	local SEAM = Console.SEAM
@@ -72,7 +69,7 @@ function P.Plates(g, now)
 	local beside = now.beside
 	local small = { w = beside and beside.left or guess, right = beside and beside.right or guess, h = now.plates * 0.75 }
 	local lift = now.rise - now.plates   -- what rises over the plates, and a seam
-	local p = { foot = foot, top = top, party = { h.left, top + lift, h.right, top + lift + now.plates * 0.78 } }
+	local p = { foot = foot, top = top, party = { h.left, top + lift, h.right, top + lift + now.plates * Console.PARTY } }
 	-- What they can stand on: the wings' roof (a corner layout's too, where they don't fit beside the
 	-- plates: g.roofed), or the flanks' racks (Housing.lua, T:Roof).
 	local roof = (g.line == nil and g.wingTop) or (g.roofed and g.line)
@@ -82,12 +79,12 @@ function P.Plates(g, now)
 		roof = roof + SEAM
 		local l = g.roofed and g.chat.art[3] or h.left - SEAM
 		local r = g.roofed and g.meter and g.meter.art[1] or h.right + SEAM
-		p.focus = { l - small.w, roof, l, roof + small.h }
-		p.pet = { l - small.w, roof + small.h + SEAM, l, roof + 2 * small.h + SEAM }
+		p.pet = { l - small.w, roof, l, roof + small.h }
+		p.focus = { l - small.w, roof + small.h + SEAM, l, roof + 2 * small.h + SEAM }
 		p.tot = { r, roof, r + small.right, roof + small.h }
 	else
-		p.focus = { h.left - SEAM - small.w, foot, h.left - SEAM, foot + small.h }
-		p.pet = { h.left - SEAM - small.w, foot + small.h + SEAM, h.left - SEAM, foot + 2 * small.h + SEAM }
+		p.pet = { h.left - SEAM - small.w, foot, h.left - SEAM, foot + small.h }
+		p.focus = { h.left - SEAM - small.w, foot + small.h + SEAM, h.left - SEAM, foot + 2 * small.h + SEAM }
 		p.tot = { h.right + SEAM, foot, h.right + SEAM + small.right, foot + small.h }
 	end
 	return p
@@ -199,6 +196,8 @@ function P.Role(g, now, c, piece, strip)
 	local vesselTop = box and max(box[4], c.above or box[4]) or (h.top + U + P.VESSEL)
 	local vesselHalf = box and max(math.abs(box[1]), math.abs(box[3])) or (g.width / 2 - 80)
 	local out = { party = role.group.party, raid = role.group.raid }
+	-- How far your frame's bars stand up from its foot (a round portrait hangs under them): the tracked bars stand there.
+	out.housed = (units.player or P.UNITS.player)[3] or 0
 	local pw, ph = Size("player")
 	local tw, th = Size("target")
 	local x = role.unitX * k
@@ -217,8 +216,8 @@ function P.Role(g, now, c, piece, strip)
 	x = max(x, vesselHalf + U + half)
 	if wide and not cell then x = max(x, wide / 2 + U + half) end
 	local y = now.height / 2 + role.unitY * k
-	-- Your target's target hangs a gap under your target, flush with its outer end; your focus is its mirror under
-	-- you, and your pet hangs under your focus. Nothing stands over your frames' auras.
+	-- Your target's target hangs a gap under your target, flush with its outer end; your pet is its mirror under
+	-- you, and your focus hangs under your pet. Nothing stands over your frames' auras.
 	local function Lay(dy)
 		local cy = y + dy
 		out.player = Centred(-x, cy, pw, ph)
@@ -228,21 +227,26 @@ function P.Role(g, now, c, piece, strip)
 		local fw, fh = Size("focus")
 		local ew, eh = Size("pet")
 		out.targettarget = { t[3] - sw, t[2] - U - sh, t[3], t[2] - U }
-		out.focus = { p[1], p[2] - U - fh, p[1] + fw, p[2] - U }
-		local f = out.focus
-		out.pet = { p[1], f[2] - U - eh, p[1] + ew, f[2] - U }
+		out.pet = { p[1], p[2] - U - eh, p[1] + ew, p[2] - U }
+		local e = out.pet
+		out.focus = { p[1], e[2] - U - fh, p[1] + fw, e[2] - U }
 	end
 	Lay(0)
-	-- The lowest of them (your pet, your target's target) stay a gap over the bars and their racks, and over chat
+	-- The lowest of them (your focus, your target's target) stay a gap over the bars and their racks, and over chat
 	-- and the meter where they stand over them (a short screen).
 	local lift = 0
-	for _, r in ipairs({ out.pet, out.targettarget }) do
+	for _, r in ipairs({ out.focus, out.targettarget }) do
 		lift = max(lift, floorTop + U - r[2])
 		for _, under in ipairs({ g.chat and g.chat.art or false, g.meter and g.meter.art or false }) do
 			if under and under[1] < r[3] + U and under[3] > r[1] - U then lift = max(lift, under[4] + U - r[2]) end
 		end
 	end
 	if lift > 0 then Lay(lift) end
+
+	-- Your frames: what the group and your party stand clear of on your side. The tracked bars' home wants the place
+	-- outside them (P.BarsBeside): the group gives way to it where it has the room, and your party always does.
+	local frames = { out.focus, out.player, out.pet }
+	local beside = c and c.barsUp and c.m and P.BarsBeside(g, c, out) or nil
 
 	-- The group: on the group column's left edge, at its own place, or (the healer's) under your character over
 	-- the cooldown manager.
@@ -262,7 +266,7 @@ function P.Role(g, now, c, piece, strip)
 	local column = -now.screen / 2 + Console.CORNER + Console.RAID_TAB + Console.SEAM
 	-- At the column's edge and still on one of them (a narrow screen), or down on the bars' racks (or on what is in
 	-- `more`): it rises over it.
-	local function Rise(rect, more)
+	local function Rise(rect, mine, more)
 		local beneath = {}
 		for _, r in ipairs(more or {}) do beneath[#beneath + 1] = r end
 		if g.rack and g.rack.rects then
@@ -270,7 +274,7 @@ function P.Role(g, now, c, piece, strip)
 				if g.rack.rects[side] then beneath[#beneath + 1] = g.rack.rects[side] end
 			end
 		end
-		for _, key in ipairs({ "pet", "player", "focus" }) do beneath[#beneath + 1] = out[key] end
+		for _, r in ipairs(mine) do beneath[#beneath + 1] = r end
 		for _, r in ipairs(beneath) do
 			if r[1] < rect[3] and r[3] > rect[1] and r[2] < rect[4] and r[4] > rect[2] then
 				local rise = r[4] + U - rect[2]
@@ -278,17 +282,29 @@ function P.Role(g, now, c, piece, strip)
 			end
 		end
 	end
+	local function Hits(r, g2) return r[1] < g2[3] + U and r[3] > g2[1] - U and r[2] < g2[4] and r[4] > g2[2] end
 	if not G.under then
 		local g2 = out.group
-		for _, key in ipairs({ "focus", "player", "pet" }) do
-			local r = out[key]
-			if r[1] < g2[3] + U and r[3] > g2[1] - U and r[2] < g2[4] and r[4] > g2[2] then
+		for _, r in ipairs(frames) do
+			if Hits(r, g2) then
 				local shift = (g2[3] + U) - r[1]
 				if g2[1] - shift < column then shift = g2[1] - column end
 				g2[1], g2[3] = g2[1] - shift, g2[3] - shift
 			end
 		end
-		Rise(g2)
+		-- Past the bars' place too, when that keeps it inside the column's edge (else the bars go elsewhere).
+		if beside and Hits(beside, g2) then
+			local shift = (g2[3] + U) - beside[1]
+			if g2[1] - shift >= column then g2[1], g2[3] = g2[1] - shift, g2[3] - shift end
+		end
+		Rise(g2, frames)
+	end
+
+	-- The tracked bars' home: outside your frame if it is clear, else the next place (P.BarsHome). It keeps room for
+	-- every bar you track (c.barsUp), so a class tracking many never spills. Laid once the threat meter is (below).
+	local function Bars()
+		if not (c and c.barsUp and c.m) then return end
+		out.bars, out.barsRows, out.barsGrow = P.BarsHome(g, now, c, out, floorTop, vesselTop)
 	end
 
 	-- Your party (ShyFrames' own cells; a raid, and the game's party frames, keep the group's place). A column
@@ -299,17 +315,21 @@ function P.Role(g, now, c, piece, strip)
 	-- chat or the bars' racks, it rises over it. A row under your character that is no healing grid (the healer's
 	-- layout with the grid off, or while your group gave you another role) is as wide as your frame and your
 	-- target's together, a quarter of them a cell as over the plates of a classic layout, not the raid's width.
-	out.partyAt = out.group
-	if G.under and not cell and not now.partyOurs then
-		local w = pw + tw
-		out.partyAt = { -w / 2, out.group[2], w / 2, out.group[4] }
-	elseif G.near and not G.under and not now.partyOurs then
-		local outer = min(out.focus[1], out.player[1], out.pet[1])
-		local l = max(column, outer - P.SIDE_GAP - G.near)
-		local top = max(out.focus[4], out.player[4])
-		local _, tall = Size("column")
-		out.partyAt = { l, top - tall, l + G.near, top }
-		Rise(out.partyAt, { g.chat and g.chat.art })
+	-- (Laid after the bars, which it steps out past.)
+	local function Party()
+		out.partyAt = out.group
+		if G.under and not cell and not now.partyOurs then
+			local w = pw + tw
+			out.partyAt = { -w / 2, out.group[2], w / 2, out.group[4] }
+		elseif G.near and not G.under and not now.partyOurs then
+			local mine = { out.focus, out.player, out.pet, out.bars }
+			local outer, top = math.huge, -math.huge
+			for _, r in pairs(mine) do outer, top = min(outer, r[1]), max(top, r[4]) end
+			local l = max(column, outer - P.SIDE_GAP - G.near)
+			local _, tall = Size("column")
+			out.partyAt = { l, top - tall, l + G.near, top }
+			Rise(out.partyAt, mine, { g.chat and g.chat.art })
+		end
 	end
 
 	-- The threat meter: under the frame it hangs from, or beside your target, as many rows as the role asks and as
@@ -377,13 +397,9 @@ function P.Role(g, now, c, piece, strip)
 		end
 	end
 
-	-- The tracked bars' home, apart from the cooldown manager on your side (the threat meter's mirror): a drawer as
-	-- wide as the threat meter, one edge fixed by what it belongs with, the bars growing away from it as they come. It
-	-- keeps room for every bar you track (c.barsUp), so a class tracking many never spills: P.BarsHome. Then the
-	-- pings and markers (`strip`, their block's { w, h }), by your target's frames: they act on your target.
-	if c and c.barsUp and c.m then
-		out.bars, out.barsRows, out.barsGrow = P.BarsHome(g, now, c, out, floorTop, vesselTop)
-	end
+	Bars()
+	Party()
+	-- The pings and markers (`strip`, their block's { w, h }), by your target's frames: they act on your target.
 	if strip then out.strip, out.stripGrow = P.StripHome(g, now, c, out, strip, floorTop, vesselTop) end
 	return out
 end
@@ -440,26 +456,39 @@ local function Pick(g, now, c, out, floorTop, w, Tall, want, tries, more)
 end
 
 -- Where the tracked bars live in a layout by role: the home { l, b, r, t }, how many rows it holds, and which way
--- they grow ("down" from its top edge, "up" from its foot). Tried in order: standing a gap over your frame, flush
--- with its outer end, growing up (the pings and markers stand so over your target: P.StripHome); the threat
--- meter's mirror on your side (its width, its top); under your frames, flush with your frame's left edge, hung
--- from a gap under them; beside them outward, hung from your frame's top; over them slid in clear of the group;
--- over your target's; over the cooldown manager.
+-- they grow ("down" from its top edge, "up" from its foot). Laid before the group and your party, which give way
+-- to it (P.Role). Tried in order: beside your frames outward, standing on your frame's foot and growing up;
+-- standing a gap over your frame, flush with its outer end (the pings and markers stand so over your target:
+-- P.StripHome); under your frames, flush with your frame's left edge, hung from a gap under them; over them slid
+-- in clear of the group; over your target's; over the cooldown manager.
+local function BarsTall(m, n) return n * (m.barH + m.barGap) - m.barGap + 2 * m.pad end
+
+-- The tracked bars' place beside your frames outward, its foot level with your frame's bars, with room for every
+-- bar you track: { l, b, r, t }. As wide as the threat meter, never wider than your frame.
+function P.BarsBeside(g, c, out)
+	local p = out.player
+	local bw = min(g.role.threat.w, p[3] - p[1])
+	local left = min(p[1], out.pet[1], out.focus[1])
+	local l = left - P.SIDE_GAP - bw
+	local foot = p[2] + (out.housed or 0)
+	return { l, foot, l + bw, foot + BarsTall(c.m, max(1, c.barsUp)) }
+end
+
 function P.BarsHome(g, now, c, out, floorTop, vesselTop)
 	local U, m = P.UNIT_GAP, c.m
-	local function Tall(n) return n * (m.barH + m.barGap) - m.barGap + 2 * m.pad end
+	local function Tall(n) return BarsTall(m, n) end
 	local p, t = out.player, out.target
-	-- As wide as the threat meter, its mirror on your target's side (the role's), never wider than your frame.
 	local bw = min(g.role.threat.w, p[3] - p[1])
-	local left, foot, high = math.huge, math.huge, -math.huge
+	local foot, high = math.huge, -math.huge
 	for _, r in ipairs({ out.player, out.pet, out.focus }) do
-		left, foot, high = min(left, r[1]), min(foot, r[2]), max(high, r[4])
+		foot, high = min(foot, r[2]), max(high, r[4])
 	end
-	local tries = { { p[1], high + U, "up" } }
-	local th = out.threat
-	if th then tries[#tries + 1] = { -th[3], th[4], "down" } end
-	tries[#tries + 1] = { p[1], foot - U, "down" }
-	tries[#tries + 1] = { left - P.SIDE_GAP - bw, p[4], "down" }
+	local beside = P.BarsBeside(g, c, out)
+	local tries = {
+		{ beside[1], beside[2], "up" },
+		{ p[1], high + U, "up" },
+		{ p[1], foot - U, "down" },
+	}
 	for _, G in ipairs({ out.group or false, out.partyAt ~= out.group and out.partyAt or false }) do
 		if G and G[3] + U > p[1] and G[3] + U < p[3] and G[1] < p[1] then
 			tries[#tries + 1] = { G[3] + U, high + U, "up" }
@@ -472,8 +501,7 @@ end
 
 -- Where the pings and markers stand in a layout by role (`size` their block's { w, h }): by your target's frames,
 -- since they act on your target. Tried in order: standing a gap over the highest of what is over your target (the
--- threat meter, where it stands there), flush with your target's outer edge: the tracked bars' mirror over you;
--- then flush with your target's target's; hung a gap under your target where your pet hangs under you; beside them
+-- threat meter, where it stands there), flush with your target's outer edge; then flush with your target's target's; hung a gap under your target's target, where your focus hangs on your side; beside them
 -- outward, hung from your target's top; hung a gap under your target's; over the cooldown manager. Clear of
 -- everything P.BarsHome keeps clear of, and the bars.
 function P.StripHome(g, now, c, out, size, floorTop, vesselTop)
@@ -487,11 +515,11 @@ function P.StripHome(g, now, c, out, size, floorTop, vesselTop)
 		end
 		return top + U
 	end
-	local pet = out.pet
+	local low = out.focus
 	local tries = {
 		{ t[3] - w, Over(t[3] - w), "up" },
 		{ tt[3] - w, Over(tt[3] - w), "up" },
-		{ -(pet[1] + pet[3]) / 2 - w / 2, pet[4], "down" },
+		{ -(low[1] + low[3]) / 2 - w / 2, low[4], "down" },
 		{ max(t[3], tt[3]) + P.SIDE_GAP, t[4], "down" },
 		{ t[3] - w, t[2] - U, "down" },
 		{ -w / 2, vesselTop + U, "up" },
@@ -584,11 +612,19 @@ function P.List(g, now, c, s)
 		end
 	end
 
-	-- The XP and reputation bars under the floor (by role, under the bars and the pet bar): edge to edge with what
-	-- stands across the floor, at the top of their room, a seam over its foot (ShyXP's Under.lua stands them so).
+	-- The XP and reputation bars under the floor: as wide as the main housing, at the top of their room, a seam
+	-- over its foot (ShyXP's Under.lua stands them so).
 	if now.under > 0 then
 		local foot = g.xp or 0
 		Add("xp", g.span.left, foot + SEAM, g.span.right, foot + now.under, { label = "XP bar", share = 0.3 })
+	end
+	-- The pet deck: the housing's make round its ten buttons, the bars' own. Under that in the bars' middle, or
+	-- over the housing's right end (Console.Build's g.pet).
+	do
+		local row = Console.PET.row
+		local left = g.pet.left + Console.PAD
+		Rect("deck", { g.pet.left, g.pet.bottom, g.pet.right, g.pet.top }, { label = "Pet bar" })
+		Add("petbar", left, g.petRow, left + row.width, g.petRow + row.button, { cells = Console.PET.count, faint = true })
 	end
 
 	-- By role: your frames round your character, the group where the role wants it, the threat meter by your target.
@@ -622,9 +658,6 @@ function P.List(g, now, c, s)
 			Add("small", l, t - ch, l + cw, t, { color = "health", faint = true })
 		end
 		if role.threat then Rect("threat", role.threat, { label = "Threat meter", piece = s.threat, faint = true }) end
-		local petW = P.PET_BUTTONS * P.PET_SIZE + (P.PET_BUTTONS - 1) * P.PET_GAP
-		local foot = g.petBar + P.PET_PAD
-		Add("petbar", -petW / 2, foot, petW / 2, foot + P.PET_SIZE, { label = "Pet bar", cells = P.PET_BUTTONS, faint = true })
 	elseif s.threat then
 		-- Classic: a meter window standing on the damage meter (P.Threat)
 		local l, b, r, t = P.Threat(g, now, s.threat)
@@ -651,13 +684,6 @@ function P.List(g, now, c, s)
 			local l = left + i * (cell + SEAM)
 			Add("small", l, p.party[2], l + cell, top, { color = "health", faint = true })
 		end
-	end
-
-	-- The pet bar: over the housing's right end, clear of the plates and what rises over them
-	if not role then
-		local petW = P.PET_BUTTONS * P.PET_SIZE + (P.PET_BUTTONS - 1) * P.PET_GAP
-		local right, foot = g.width / 2 - P.PET_PAD, h.top + now.rise + P.PET_PAD
-		Add("petbar", right - petW, foot, right, foot + P.PET_SIZE, { label = "Pet bar", cells = P.PET_BUTTONS, faint = true })
 	end
 
 	-- The cockpit (drawn by Picker.lua; here its labelled outlines)

@@ -1,5 +1,27 @@
 # Changelog
 
+## 5.2.22 (29 Nov 2026)
+
+### Added
+- **ShyCore:** Every choice setup asks is a row in Settings too. Quest text, text size, arrow, fading and voices live there now
+- **ShyDock:** Settings has a switch for each cooldown row and for health and power. Setup's cooldown page shows the same ones
+- **ShyPlates:** Your own pet gets a full nameplate. Its bar shows how well it holds what it's fighting
+- **ShyQuest:** Your pet's quests come first, followed as a chain in your class color. Turn it off from the card's menu
+- **ShySkin:** Your pet's lessons show in our trainer window. You pick one, and the game's Train button teaches it
+
+### Changed
+- **ShyBags:** Your bags are always one window now. The game's bag buttons under the menu work like the ones in your bags
+- **ShyCore:** Setup shows what you changed and Save only redoes that. Welcome lines link to each tab. Your keys ask to keep them, and No puts the old ones back
+- **ShyCore:** A window you drag lands on the nearest grid line, however far. The grid stays bright while you hold Shift to place it freely
+- **ShyDock:** Every class gets a pet bar under your bars. It slides out when a pet's there. The side bars and cooldown pieces answer to Settings too
+- **ShyHunter:** Your shots and strikes send your pet in when it has nothing to fight. Feed Pet hands the food over instead of you eating it
+- **ShyQuest:** The card's filter takes several words in any order. Quote a phrase, put - before a word to leave it out, or use a|b for either
+- **ShyThreat:** The threat meter reads what your pet is fighting when you've got no target of your own
+- **ShyWay:** Your route reads the ground's links faster. Long walks start sooner, and the steepest hill you can climb is a hair steeper
+
+### Fixed
+- **ShyCore:** Some cooldown lineups lost spells after a login. Ranked spells like Vindication were skipped. The lineup finds them by the game's own entry now
+
 ## 5.2.21 (29 Nov 2026)
 
 ### Added

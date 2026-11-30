@@ -262,6 +262,55 @@ function U.Minion(unit)
 	return "theirs"
 end
 
+-- Whether a tank is there to hold things for your pet: a dungeon or a raid, or a tank by role in your group. Looked
+-- up at most once a second.
+local tanked = { at = -1, is = false }
+function U.Tanked()
+	local now = GetTime()
+	if now - tanked.at < 1 then return tanked.is end
+	tanked.at, tanked.is = now, false
+	local _, kind = IsInInstance()
+	if kind == "party" or kind == "raid" then
+		tanked.is = true
+	elseif IsInGroup() then
+		local raid = IsInRaid()
+		for i = 1, raid and GetNumGroupMembers() or GetNumSubgroupMembers() do
+			local role = UnitGroupRolesAssigned((raid and "raid" or "party") .. i)
+			if not Secret(role) and role == "TANK" then tanked.is = true end
+		end
+	end
+	return tanked.is
+end
+
+-- How your pet stands with what it fights (Shy.Holds: 1 as it should be, 0 trouble): the pet against its own
+-- target. On its own with you it is the tank: held, down through slipping as your threat closes on its, to lost.
+-- With a tank there (U.Tanked) it is the other way round: fine while it is far from pulling, trouble when it has
+-- what it fights. nil when it fights nothing (the game has no answer for a target that is no foe of its). In a
+-- fight the game keeps the standing to itself: then `nil, has, flip`, whether it has what it fights (a boolean of
+-- the game's, for a setter that takes one) and whether that means trouble (a tank is there).
+function U.PetHold(unit)
+	local mob = unit .. "target"
+	local there = UnitExists(mob)
+	if Secret(there) or not there then return nil end
+	local tanked = U.Tanked()
+	local margin, has = Shy.Holds(unit, mob, tanked)
+	return margin, has, tanked
+end
+
+-- How near the pull is on what your pet fights, where the game keeps that to itself: a number of the game's own
+-- (0 far off, 100 at the pull), for a bar to be given and never read, as the threat meter gives its bars theirs.
+-- Yours, while your pet is the one to hold it (how near you are to taking it); your pet's, with a tank there.
+-- nil when it fights nothing, isn't your pet, or the game does tell (the bar's color then says it: U.Color).
+function U.PetNear(unit, db)
+	if not (db.ownPet and db.threat ~= "off") or U.Minion(unit) ~= "mine" then return nil end
+	local mob = unit .. "target"
+	local there = UnitExists(mob)
+	if Secret(there) or not there then return nil end
+	local _, _, near = UnitDetailedThreatSituation(U.Tanked() and unit or "player", mob)
+	if Secret(near) then return near end
+	return nil
+end
+
 -- Whose a minion is, as the game says it ("Ilse Varga's Pet"): `line, isSecret`. Never kept by name, as an NPC's
 -- title is: two pets of one name have two owners (the plate keeps its unit's: Plate:Kin).
 function U.Owner(unit)
@@ -301,6 +350,12 @@ function U.Color(unit, db, reader)
 	local margin, fighting, tanking, inverted = nil, false, nil, false
 	if stance ~= "friendly" then
 		margin, fighting, tanking, inverted = reader.Threat(unit, db.threat)
+	end
+	-- Your own pet's bar: how well it holds what it fights.
+	if stance == "friendly" and db.ownPet and db.threat ~= "off" and reader.PetHold and reader.Minion(unit) == "mine" then
+		local has, flip
+		margin, has, flip = reader.PetHold(unit)
+		if margin == nil and (Secret(has) or has ~= nil) then tanking, inverted = has, flip end
 	end
 	if margin == "theirs" then return C.theirs[1], C.theirs[2], C.theirs[3] end
 	if margin then

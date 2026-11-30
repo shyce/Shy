@@ -223,20 +223,46 @@ local function Back(piece, s)
 	Anchor(piece, was.points)   -- (with none the game would say, it waits unplaced: the game places its buttons again)
 end
 
+-- What a mouse script on the button tells ours under it: the highlight it locks or lets go (LockHighlight), and
+-- the state a button in the family's make (UI.KeyPress) shows as its own, under the mouse and held. "here": under
+-- the mouse if it still is (let go off it).
+local TOLD = {
+	OnEnter = { light = "LockHighlight", tell = true, over = true, down = false },
+	OnLeave = { light = "UnlockHighlight", tell = true, over = false, down = false },
+	OnMouseDown = { over = true, down = true },
+	OnMouseUp = { over = "here", down = false },
+	OnHide = { over = false, down = false },
+}
+
+local function Tell(piece, script)
+	local s = stands[piece]
+	if not s then return end
+	local told = TOLD[script]
+	if told.light and s.over[told.light] then s.over[told.light](s.over) end
+	if told.tell then
+		local tell = s.over:GetScript(script)
+		if tell then tell(s.over) end
+	end
+	if s.over.SetMouse then
+		local over = told.over
+		if over == "here" then over = piece:IsMouseOver() end
+		s.over:SetMouse(over, told.down)
+	end
+end
+
 local function Follow(piece)
 	if followed[piece] then return end
 	followed[piece] = true
 	for _, method in ipairs({ "SetPoint", "Hide", "SetShown" }) do hooksecurefunc(piece, method, Seat) end
 	-- (The mouse is on the button, never on ours under it: ours is lit by hand and told.)
-	for script, light in pairs({ OnEnter = "LockHighlight", OnLeave = "UnlockHighlight" }) do
-		piece:HookScript(script, function(self)
-			local s = stands[self]
-			if not s then return end
-			if s.over[light] then s.over[light](s.over) end
-			local tell = s.over:GetScript(script)
-			if tell then tell(s.over) end
-		end)
+	for script in pairs(TOLD) do
+		piece:HookScript(script, function(self) Tell(self, script) end)
 	end
+	-- The game sets a script of its button again (the trainer's swaps its hover as it turns the button on and
+	-- off), and that drops every hook on it: ours go back on.
+	hooksecurefunc(piece, "SetScript", function(self, script)
+		if TOLD[script] then self:HookScript(script, function(me) Tell(me, script) end) end
+	end)
 end
 
 local function Listen()

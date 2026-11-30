@@ -193,7 +193,8 @@ function Hot.Says(pick, plan)
 	if says.changes > 0 then
 		says.safe = ("%d of your hotkeys change. Each is saved, and %s."):format(says.changes, back)
 	elseif #will.changes > 0 then
-		says.safe = ("None of your hotkeys change. %d keys that do nothing now get a button."):format(#will.changes)
+		says.safe = #will.changes == 1 and "None of your hotkeys change. 1 key that does nothing now gets a button."
+			or ("None of your hotkeys change. %d keys that do nothing now get a button."):format(#will.changes)
 	else
 		says.safe = "Your hotkeys already match, so nothing of yours changes."
 	end

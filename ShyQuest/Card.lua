@@ -47,7 +47,8 @@ local RIGHT = { size = 11, worth = 9 }   -- what stands at a line's right: a cou
 -- "and more" (kept here, not a local of its own: the card's maker is at the game's 60 upvalues).
 local MINE = { from = 0.20, to = 0.03 }   -- the wash on a stop you put on your route: its color's share at the rail, and at the right
 -- mark: the room a count's line leaves before its words for the raid mark of the creature whose chip lies over it.
-local ZONE = { steps = 3, row = 22, height = 32, sub = 19, gap = 4, controls = 28, switch = 150, runLines = 24, mark = 18 }
+-- taken: rows for steps you took, past the guide's own (MAX_GUIDE).
+local ZONE = { steps = 3, row = 22, height = 32, sub = 19, gap = 4, controls = 28, switch = 150, runLines = 24, mark = 18, taken = 6 }
 local PLATE, PLATE_AIR = 34, 5      -- the countdown's plate, and the room kept above and below it
 local PLATE_IN = 7                   -- the plate's words from its right edge
 local CLOCK_ROOM = 34                -- what the plate keeps for its clock at the least
@@ -146,40 +147,86 @@ local function LevelText(level)
 		math.floor(color.b * 255 + 0.5), level)
 end
 
--- The card's filter (the box at its top). `words` is what was typed, in lower case.
---
+-- The card's filter (the box at its top). `words` is what was typed, in lower case, read as Shy.Search reads it:
+-- several words in any order, each found where a word begins; "a phrase"; -word for none of it; a|b for either.
+ZONE.terms = { said = false, list = {} }
+function ZONE.Terms(words)
+	if ZONE.terms.said ~= words then
+		ZONE.terms.said = words
+		ZONE.terms.list = Shy.Search.Parse(words).terms
+	end
+	return ZONE.terms.list
+end
+
+-- A text as the filter reads it: plain, lower case, no apostrophes ("Sharptalon's" is "sharptalons").
+function ZONE.Plain(text)
+	return (UI.PlainText(text):lower():gsub("'", ""))
+end
+
+-- Where `alt` begins a word in `plain` from `from` on: its first and last letter. nil: nowhere.
+function ZONE.At(plain, alt, from)
+	local pos = from or 1
+	while true do
+		local a, b = plain:find(alt, pos, true)
+		if not a then return nil end
+		if a == 1 or not plain:sub(a - 1, a - 1):find("[%w\128-\255]") then return a, b end
+		pos = a + 1
+	end
+end
+
 -- What in a stop has the words, the likeliest to be seen first: its name, a quest's name, a line of its guide
--- step, an objective, then the quest log's own words for a quest (its objectives' summary, then its story).
+-- step, an objective, then the quest log's own words for a quest (its objectives' summary, then its story). Every
+-- word must be found somewhere in it, none of those left out.
 -- { where = what it is called on the card ("quest text"), text = the words it was found in } or nil.
 function ZONE.Find(stop, words)
-	local function Has(text) return text and UI.PlainText(text):lower():find(words, 1, true) ~= nil end
+	local texts = {}
+	local function Add(where, text)
+		if text and text ~= "" then texts[#texts + 1] = { where = where, text = text, plain = ZONE.Plain(text) } end
+	end
 	local title = Describe(stop)
-	if Has(title) then return { where = "name", text = title } end
-	for _, action in ipairs(stop.actions or {}) do
-		if Has(action.title) then return { where = "quest", text = action.title } end
-	end
-	for _, line in ipairs(stop.view and stop.view.lines or {}) do
-		if Has(line.text) then return { where = "step", text = UI.PlainText(line.text) } end
-	end
+	Add("name", title)
+	for _, action in ipairs(stop.actions or {}) do Add("quest", action.title) end
+	for _, line in ipairs(stop.view and stop.view.lines or {}) do Add("step", UI.PlainText(line.text)) end
 	local ids = {}
 	for _, action in ipairs(stop.actions or {}) do
 		if action.id then ids[#ids + 1] = action.id end
 	end
 	for _, id in ipairs(ids) do
-		for _, goal in ipairs(L.Has(id) and L.Goals(id) or {}) do
-			if Has(goal.text) then return { where = "objective", text = goal.text } end
-		end
+		for _, goal in ipairs(L.Has(id) and L.Goals(id) or {}) do Add("objective", goal.text) end
 	end
 	for _, id in ipairs(ids) do
 		local said = L.Text(id)
-		if said and Has(said.goal) then return { where = "objectives", text = said.goal } end
-		if said and Has(said.story) then return { where = "quest text", text = said.story } end
+		if said then
+			Add("objectives", said.goal)
+			Add("quest text", said.story)
+		end
 	end
-	return nil
+	local hit, asked = nil, false
+	for _, term in ipairs(ZONE.Terms(words)) do
+		local inside = false
+		for _, each in ipairs(texts) do
+			for _, alt in ipairs(term.alts) do
+				if ZONE.At(each.plain, alt) then
+					inside = true
+					break
+				end
+			end
+			if inside then
+				if not term.neg then hit = hit or each end
+				break
+			end
+		end
+		if term.neg == inside then return nil end
+		if not term.neg then asked = true end
+	end
+	-- (Only words left out: everything without them.)
+	if not asked then hit = texts[1] end
+	return hit and { where = hit.where, text = hit.text } or nil
 end
 
--- `text` with the first stretch of `words` in it set in the accent (`every`: each stretch); escape codes (colors,
--- pictures, links) are stepped over, never cut. Returns the text, and whether the words were in it.
+-- `text` with where the filter's words stand set in the accent: the first find of each word, or with `every` each
+-- one; escape codes (colors, pictures, links) are stepped over, never cut. A word is lit where it begins a word, else
+-- where it stands inside one. Returns the text, and whether any word was in it.
 function ZONE.Light(text, words, every)
 	if not text or text == "" then return text, false end
 	local letters, at, i, n = {}, {}, 1, #text
@@ -196,6 +243,8 @@ function ZONE.Light(text, words, every)
 			else
 				i = i + 2           -- |r, |h, ||
 			end
+		elseif c == "'" then
+			i = i + 1           -- (the filter reads none: ZONE.Plain)
 		else
 			letters[#letters + 1] = c
 			at[#letters] = i
@@ -203,29 +252,49 @@ function ZONE.Light(text, words, every)
 		end
 	end
 	local plain = table.concat(letters):lower()
-	local out, last, found, from, to = {}, 1, false, plain:find(words, 1, true)
-	while from do
-		found = true
-		local a, b = at[from], at[to]
-		out[#out + 1] = text:sub(last, a - 1)
-		out[#out + 1] = Shy.Theme.Wrap(C.hot, text:sub(a, b))
-		last = b + 1
-		if not every then break end
-		from, to = plain:find(words, to + 1, true)
+	local spans = {}
+	for _, term in ipairs(ZONE.Terms(words)) do
+		for _, alt in ipairs(term.neg and {} or term.alts) do
+			local from, to = ZONE.At(plain, alt)
+			local inside = not from
+			if inside then from, to = plain:find(alt, 1, true) end
+			while from do
+				spans[#spans + 1] = { from, to }
+				if not every then break end
+				if inside then from, to = plain:find(alt, to + 1, true) else from, to = ZONE.At(plain, alt, to + 1) end
+			end
+		end
 	end
-	if not found then return text, false end
+	if #spans == 0 then return text, false end
+	table.sort(spans, function(a, b) return a[1] < b[1] end)
+	local out, last, reach = {}, 1, 0
+	for _, span in ipairs(spans) do
+		if span[1] > reach then
+			local a, b = at[span[1]], at[span[2]]
+			out[#out + 1] = text:sub(last, a - 1)
+			out[#out + 1] = Shy.Theme.Wrap(C.hot, text:sub(a, b))
+			last, reach = b + 1, span[2]
+		end
+	end
 	out[#out + 1] = text:sub(last)
 	return table.concat(out), true
 end
 -- (For the hovers of a filtered card's rows: CardHover.lua.)
 ns.LightWords = ZONE.Light
 
--- A few words round where `words` stand in `text`, on one line: "...waits at the tram for his brother..." with
--- the words lit (ZONE.Light).
+-- A few words round where the first of `words` stands in `text`, on one line: "...waits at the tram for his
+-- brother..." with the words lit (ZONE.Light).
 ZONE.before, ZONE.after = 14, 22
 function ZONE.Snip(text, words)
 	local flat = UI.PlainText(text):gsub("%s+", " ")
-	local from, to = flat:lower():find(words, 1, true)
+	local lower = flat:lower()
+	local from, to
+	for _, term in ipairs(ZONE.Terms(words)) do
+		for _, alt in ipairs(term.neg and {} or term.alts) do
+			local a, b = lower:find(alt, 1, true)
+			if a and (not from or a < from) then from, to = a, b end
+		end
+	end
 	if not from then return nil end
 	local a, b = math.max(1, from - ZONE.before), math.min(#flat, to + ZONE.after)
 	-- (On word breaks, where there is one near.)
@@ -1121,14 +1190,16 @@ end
 -- picked), or a ride on the way to one (stop.detour: Node.Detours). Its row alone is washed, in the route's own blue
 -- as its banner is (Run.lua), from the rail and fading out to the right: the rows under it, which wait their turn,
 -- stay as they were, so what changed and what didn't read apart at a glance.
+-- So is a step of your guide you took as the next one (stop.taken), in the gold its banner wears.
 function Node.Mine(row, stop)
-	local mine = stop ~= nil and (stop.picked ~= nil or stop.kind == "way" or stop.detour == true)
+	local mine = stop ~= nil and ((stop.kind == "guide" and stop.taken == true and "gold")
+		or ((stop.picked ~= nil or stop.kind == "way" or stop.detour == true) and "blue")) or false
 	if row.mineSaid == mine then return end
 	row.mineSaid = mine
-	row.mine:SetShown(mine)
+	row.mine:SetShown(mine ~= false)
 	if mine then
-		local blue = ns.MARK.gem
-		row.mine:SetGradient("HORIZONTAL", CreateColor(blue[1], blue[2], blue[3], MINE.from), CreateColor(blue[1], blue[2], blue[3], MINE.to))
+		local ink = mine == "gold" and C.alert or ns.MARK.gem
+		row.mine:SetGradient("HORIZONTAL", CreateColor(ink[1], ink[2], ink[3], MINE.from), CreateColor(ink[1], ink[2], ink[3], MINE.to))
 	end
 end
 
@@ -1230,9 +1301,10 @@ function ns.CreateCard(parent, onResize)
 		button.glyph = glyph
 		if place then place(button, glyph) else glyph:SetPoint("CENTER") end
 		button:SetScript("OnEnter", function(self)
+			-- (No title: a tool whose words say it all has no hover.)
 			local name = title
 			if type(name) == "function" then name = name() end
-			UI.Tip(self, name, help(self.can), { side = "TOP" })
+			if name then UI.Tip(self, name, help(self.can), { side = "TOP" }) end
 		end)
 		button:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 		button:SetScript("OnMouseUp", function(self, mouse)
@@ -1282,27 +1354,21 @@ function ns.CreateCard(parent, onResize)
 			or "No earlier step."
 	end, function(_, glyph) glyph:SetPoint("CENTER", 2, 0) end)   -- both glyphs lean toward the count
 
-	-- While you've taken a step out of your guide's order (R.TakeStep), the pager and the count make way for this,
-	-- in gold as the card is then (Gild): one press back to the step your guide is on.
-	local home = CreateFrame("Button", nil, card)
-	home:SetFrameLevel(card:GetFrameLevel() + 4)   -- over the title bar's own click
-	home.text = UI.Text(home, "Back to guide", 10, true)
-	home.text:SetPoint("CENTER", 0, 0)
-	home:SetScript("OnEnter", function(self)
-		local place, of = R.GuidePlace()
-		UI.Tip(self, "Back to guide", place and ("You took a step out of order. Your guide is on step %d."):format(G.Number(place, of))
-			or "You took a step out of order. This puts your guide's order back.", { side = "TOP" })
+	-- The one way back from whatever leads you off your guide's order (ns.WayBack: your route, steps you took, a dungeon
+	-- run or a quest chain): the pager and the count make way for it. A header tool as the pager's are, the back caret
+	-- and its words in gold. (No hover: the lead's caption says what leads.)
+	local home = StepButton(-math.pi / 2, function()
+		if card.home.act then card.home.act() end
+	end, nil, nil, function(button, glyph)
+		glyph:SetPoint("LEFT", 3, 0)
+		-- The words ride on the glyph, so a press sinks both.
+		button.text = UI.Text(button, "Back to guide", 10, true)
+		button.text:SetPoint("LEFT", glyph, "RIGHT", 3, 0)
 	end)
-	home:SetScript("OnLeave", function(self) UI.TipHide(self) end)
-	home:SetScript("OnMouseUp", function(self, mouse)
-		if mouse ~= "LeftButton" or (card.wasDragged and card.wasDragged()) then return end
-		UI.TipHide(self, true)
-		if card.guideStop and card.guideStop.taken then R.TakeStep(card.guideStop, false) end
-	end)
-	-- (The make hooks the scripts above: set none after it.)
-	UI.ButtonFace(home)
-	home:SetTone(C.alert)
-	home:Hide()
+	function home:OnLook(state)
+		UI.Ink(self.text, (state.over or state.on) and C.head or C.alert)
+	end
+	home:SetRest(C.alert)
 	card.home = home
 
 	-- The step count between them is the whole guide's switch: a click lists every step of your guide with your
@@ -1685,10 +1751,14 @@ function ns.CreateCard(parent, onResize)
 	-- wheel is the card's only while there is something to scroll.) The guide's buttons (GuideButtons.lua) are
 	-- secure, so no child of the card: they follow the body as it scrolls (card.scrolled). In a fight they can't,
 	-- so while they are up then the body holds still (card.held).
+	-- (Its range is the card's own to say, Body: the game tells its count a frame late, and a jump to a step far down
+	-- the guide's list would be pulled back to the old foot.)
 	card.body = UI.ScrollArea(card, WIDTH, 1, { smooth = true, shades = C.hud, quiet = true,
+		range = function() return card.bodyRange or 0 end,
 		held = function() return card.held ~= nil and card.held() end,
 		onScroll = function(_, now)
 			card:Pin(now)
+			if ns.GuideList then ns.GuideList.Place() end
 			if card.scrolled then card.scrolled() end
 		end })
 	card.body:Hide()
@@ -1707,9 +1777,18 @@ function ns.CreateCard(parent, onResize)
 		card.headings[i] = heading
 	end
 
+	-- The errands' heading, standing still under the body (Lay).
+	card.trayHead = UI.Text(card, "ERRANDS", 10, false, C.dim)
+	card.trayHead:SetWordWrap(false)
+	card.trayHead.rule = card:CreateTexture(nil, "ARTWORK")
+	card.trayHead.rule:SetHeight(1)
+	UI.Paint(card.trayHead.rule, C.rowEdge, 0.8)
+	card.trayHead:Hide()
+	card.trayHead.rule:Hide()
+
 	-- The later stops
 	card.rows = { first }
-	for i = 2, MAX_ROWS + MAX_TRACKED + MAX_ZONES + MAX_GUIDE + MAX_AHEAD + MAX_ERRANDS do
+	for i = 2, MAX_ROWS + MAX_TRACKED + MAX_ZONES + MAX_GUIDE + MAX_AHEAD + MAX_ERRANDS + ZONE.taken do
 		card.rows[i] = CreateRow(card, false)
 	end
 
@@ -1911,20 +1990,24 @@ function ns.CreateCard(parent, onResize)
 		-- A step you took out of your guide's order: the pager and the count make way for "Back to guide", and the card is
 		-- in gold (Gild) until you're back on your route.
 		local took = guided and self.guideStop.taken == true
-		local paged = guided and not took
+		-- (Only the on-screen card has the way back: the preview's header is words alone.)
+		local way, act
+		if self.list then way, act = ns.WayBack() end
+		local paged = guided and not way
 		self.steps:SetShown(paged)
 		self.steps:EnableMouse(mode)
 		self.steps:Turn(mode and self.full)
-		if guided then
-			-- Counted among this character's steps.
+		if paged then
+			-- Counted among this character's steps. (With steps taken, "Back to guide" stands there instead.)
 			self.count:SetText(("%d / %d"):format(G.Number(self.guideStop.view.step.index, self.guideStop.view.guide)))
 		else
 			self.count:SetText("")
 		end
-		-- (Gold for a step you took. A place of your route that leads washes only its own rows, in blue, with the
-		-- banner over them: Node.Mine, Run.Banner. The rest of the card is as it was.)
+		-- (A step you took washes only its own row, in gold, with the banner over it, as a place of your route
+		-- does in blue: Node.Mine, Run.Banner. The rest of the card is as it was: what changed and what didn't
+		-- read apart. The whole card went gold for it.)
 		self.took = took
-		self.tint = took and C.alert or nil
+		self.tint = nil
 		self:Gild()
 		self.skip:ClearAllPoints()
 		self.count:ClearAllPoints()
@@ -1942,18 +2025,21 @@ function ns.CreateCard(parent, onResize)
 		self.skip:SetShown(paged)
 		local home = self.home
 		if home then
-			home:SetShown(took)
-			if took then
-				home:SetSize(math.ceil(home.text:GetStringWidth()) + 14, PAGER + 3)
+			home:SetShown(way ~= nil)
+			home.act = act
+			if way then
+				home.text:SetText(way)
+				-- (As tall as the pager's tools, as wide as the caret and its words with a little room each side.)
+				home:SetSize(3 + 9 + 3 + math.ceil(home.text:GetStringWidth()) + 5, PAGER)
 				home:ClearAllPoints()
-				UI.OnHead(home, "RIGHT", host, "RIGHT", -PAD + 2)
+				UI.OnHead(home, "RIGHT", host, "RIGHT", -PAD + 4)
 			end
 		end
 		-- The finder's lens stands before the pager (or "Back to guide"), or before the count where there is none. Only
 		-- the on-screen card has it, as with the chevron.
 		local words = self.count:GetText()
 		self.find:ClearAllPoints()
-		self.find:SetPoint("RIGHT", (took and home) or (guided and self.back) or self.count, "LEFT",
+		self.find:SetPoint("RIGHT", (way and home) or (guided and self.back) or self.count, "LEFT",
 			(guided or (words and words ~= "")) and -4 or 0, 0)
 		self.find:SetShown(self.list ~= nil and ns.Find ~= nil)
 		self.notes:ClearAllPoints()
@@ -2038,7 +2124,8 @@ function ns.CreateCard(parent, onResize)
 				end
 			elseif stop.kind == "guide" then
 				past = not sample
-				if guided < MAX_GUIDE then
+				-- (The steps you took all get a row, in your order, past the guide's own few.)
+				if guided < MAX_GUIDE or (stop.taken and guided < MAX_GUIDE + ZONE.taken) then
 					guided = guided + 1
 					stops[#stops + 1] = stop
 				end
@@ -2318,6 +2405,21 @@ function ns.CreateCard(parent, onResize)
 		return RULE_ROW
 	end
 
+	-- The errands' heading at `y` on the card, a hairline on to its edge; returns its height.
+	local function TrayHead(self, y)
+		local head = self.trayHead
+		local said = ("%s|%s"):format(y, width)
+		if head.said ~= said then
+			head.said = said
+			head:ClearAllPoints()
+			head:SetPoint("TOPLEFT", PAD, -y - HEADING_LIP)
+			head.rule:ClearAllPoints()
+			head.rule:SetPoint("TOPLEFT", self, "TOPLEFT", PAD + head:GetStringWidth() + 6, -y - HEADING_LIP - 5)
+			head.rule:SetPoint("TOPRIGHT", self, "TOPRIGHT", -PAD, -y - HEADING_LIP - 5)
+		end
+		return HEADING_ROW
+	end
+
 	-- A row stands on the card (the lead), or in the body that scrolls under it: moved, it is placed afresh.
 	local function Into(row, parent)
 		if row.home == parent then return end
@@ -2382,6 +2484,7 @@ function ns.CreateCard(parent, onResize)
 		local area = self.body
 		self.bodyTop = top
 		if tall <= 0 then
+			self.bodyRange = 0
 			area:Hide()
 			self:Pin()
 			return 0
@@ -2400,6 +2503,7 @@ function ns.CreateCard(parent, onResize)
 			area:SetSize(width, view)
 			area.content:SetSize(width, reach)
 		end
+		self.bodyRange = math.max(0, reach - view)
 		area:Show()
 		area:Update()   -- (which sets the pinned line, Pin)
 		return view
@@ -2457,6 +2561,27 @@ function ns.CreateCard(parent, onResize)
 		-- (The whole guide is for following one: in zone mode there are no steps to list.)
 		-- (A dungeon run is the next steps alone, in its own theme: the list waits for your guide.)
 		self.full = self.list ~= nil and ns.char.guideFull == true and Following() and not G.current.run
+		local byStop, byStep, ahead = Places(self, stops)
+		-- The guide's steps after the route, those it has no row for (GuideWindow.lua): every one still ahead, or
+		-- with the whole guide open every one; filtered, those that have the words. Where the body showed one at
+		-- its top is kept, so the same step stays there (GL.Anchor).
+		local lister = self.list and ns.GuideList
+		local anchor = lister and lister.Anchor()
+		local listCount = 0
+		if lister and Following() and not G.current.run then
+			local covered = {}
+			for i = 1, shown do
+				local each = stops[i]
+				if each.kind == "guide" and (each.view.guide or G.current) == G.current then covered[each.view.step.index] = true end
+			end
+			for _, place in ipairs(ahead) do
+				for _, view in ipairs(place.views) do covered[view.step.index] = true end
+			end
+			-- (The whole guide lists every step, those with a row too: its numbers run on unbroken.)
+			listCount = lister.Choose(self, self.full and {} or covered, self.filter, self.full)
+		elseif lister then
+			lister.Clear()
+		end
 		-- Under the card's own strip, or right under the deck's header. Docked with no header to
 		-- put the pager in, it gets a line of its own over the lead.
 		local top = not self.docked and STRIP + 6 or self.column and 4 or PAGER + 6
@@ -2464,7 +2589,7 @@ function ns.CreateCard(parent, onResize)
 		local bar = self.controls
 		local barTall = 0
 		if bar then
-			barTall = self.list ~= nil and (ZONE.controls + ((filtered and #stops == 0) and ZONE.row or 0)) or 0
+			barTall = self.list ~= nil and (ZONE.controls + ((filtered and #stops == 0 and listCount == 0) and ZONE.row or 0)) or 0
 			bar:SetShown(barTall > 0)
 			if barTall > 0 then
 				local said = ("%s|%s|%s"):format(top, barTall, width)
@@ -2478,15 +2603,15 @@ function ns.CreateCard(parent, onResize)
 				end
 				self.style:Refresh()
 				self.search:Refresh()
-				self.none:SetShown(filtered and #stops == 0)
+				self.none:SetShown(filtered and #stops == 0 and listCount == 0)
 			end
 			top = top + barTall
 		end
 		local progress = 0
 		if self.full then
 			progress = ns.GuideList.Progress(self, top)
-		elseif self.list then
-			ns.GuideList.Hide(self)
+		elseif self.progress then
+			self.progress:Hide()
 		end
 		-- The body: all from here is laid in the scroll area under the controls, from its own top (Body).
 		local bodyTop = top + progress
@@ -2506,13 +2631,12 @@ function ns.CreateCard(parent, onResize)
 		end
 		self.guideStop = guide
 		local guided = guide ~= nil
-		local byStop, byStep, ahead = Places(self, stops)
 		-- The rail runs to the guide's last step shown, or without a guide to the last stop that isn't a zone.
 		local last = 0
 		for i, each in ipairs(stops) do
 			if (guided and each.kind == "guide") or (not guided and each.kind ~= "zone") then last = i end
 		end
-		local railEnds = #ahead > 0 and 0 or last   -- the row the rail ends at; 0: it runs on into the places ahead
+		local railEnds = (#ahead > 0 or listCount > 0) and 0 or last   -- the row the rail ends at; 0: it runs on into what follows
 
 		local here, hereColor = Here(self, stop)
 		local said, saidColor = Caption(self, stop)
@@ -2691,25 +2815,25 @@ function ns.CreateCard(parent, onResize)
 
 		local headings = 0
 		for _, heading in ipairs(self.headings) do heading.used = false end
-		-- The whole guide's step list, once: after the guide's rows, before what is nearby.
+		-- The guide's steps, once: after the guide's rows, before what is nearby.
 		local listed = false
 		local function List()
-			if listed or not self.full then return end
+			if listed or listCount == 0 then return end
 			listed = true
-			y = y + ns.GuideList.Layout(self, y)
+			y = y + lister.Layout(self, y)
 		end
 		-- Rows in the card's order: a stop's i-th row, then the places ahead and the tray in the rows after them.
 		-- (A row given what it showed before is left as it stands: Stop and Write set only what changed.)
 		-- The first row is the lead's alone: with nothing leading (a filter that only an errand or a zone's quest
 		-- matches), the body still starts at the second, or the lead would be laid in the body and stay there.
 		local used = math.max(shown, 1)
-		local function RowFor(_, i)
+		local function RowFor(_, i, parent)
 			local row
 			if i then row = self.rows[i] else
 				used = used + 1
 				row = self.rows[used]
 			end
-			if row then Into(row, self.body.content) end
+			if row then Into(row, parent or self.body.content) end
 			return row
 		end
 		-- The guide's places ahead, once: where the rail runs on after its steps.
@@ -2717,24 +2841,9 @@ function ns.CreateCard(parent, onResize)
 			for i, place in ipairs(ahead) do
 				local row = RowFor(place.stop)
 				if not row then break end
-				y = y + Stop(self, row, place.stop, place, y, 0, i == #ahead)
+				y = y + Stop(self, row, place.stop, place, y, 0, i == #ahead and listCount == 0)
 			end
 			ahead = {}
-		end
-		-- The errands off the way, once, where the rail ends: a line each under their own heading.
-		local trayLast = false    -- the tray is the last thing laid: what follows keeps a little off it
-		local function Tray()
-			if #tray > 0 and headings < #self.headings then
-				headings = headings + 1
-				y = y + Heading(self, headings, "ERRANDS", y, false)
-			end
-			for _, errand in ipairs(tray) do
-				local row = RowFor(errand)
-				if not row then break end
-				y = y + Stop(self, row, errand, nil, y, nil, false, true)
-				trayLast = true
-			end
-			tray = {}
 		end
 		-- Your own route (Plan.lua) goes first: the guide's steps then wait for it, and their heading says so.
 		local routed = false
@@ -2749,7 +2858,6 @@ function ns.CreateCard(parent, onResize)
 			if i == last + 1 then
 				Ahead()
 				List()
-				Tray()
 			end
 			-- Where the guide's own steps begin: a line, not their guide's name again.
 			local guided = after.kind == "guide" and not after.here and (before ~= "guide" or prior.here) and not after.side
@@ -2769,11 +2877,9 @@ function ns.CreateCard(parent, onResize)
 			end
 			local place = byStop[after] or (after.kind == "guide" and byStep[after.view.step.index]) or nil
 			y = y + Stop(self, row, after, place, y, above, i == railEnds)
-			trayLast = false
 		end
 		Ahead()
 		List()
-		Tray()
 		-- (Those headings not laid this time go; the rest stand as they were laid, or as Heading and Rule left them.)
 		for _, heading in ipairs(self.headings) do
 			if not heading.used and heading.said ~= false then
@@ -2783,13 +2889,49 @@ function ns.CreateCard(parent, onResize)
 			end
 		end
 
-		-- The rest of the log, a line a zone, at the body's foot; the body then takes its room, and ShyXP's strip
-		-- stands under it.
-		-- (The errands' marks reach their line's foot: what follows, or the card's own, keeps a little off them.)
-		if trayLast then y = y + 4 end
+		-- The rest of the log, a line a zone, at the body's foot; the body then takes its room. Under it, standing
+		-- still, the errands off the way and ShyXP's strip: you see them however far down the body is.
 		y = Zones(self, folds, y, RowFor)
 		local strip = ns.XP.Strip(self)
-		y = bodyTop + Body(self, bodyTop, y, strip and ns.XP.Height() + 4 or 6)
+		local trayTall = #tray > 0 and (HEADING_ROW + #tray * BARE_ROW + 4) or 0
+		local tall = y
+		local view = Body(self, bodyTop, tall, (strip and ns.XP.Height() + 4 or 6) + trayTall)
+		y = bodyTop + view
+		-- The lead changed (a step done, a summon, a hearth) while you were down the body: back to its top, coming in
+		-- with a short fade. Anything less keeps the step you were looking at where it stood.
+		local key = stop and (stop.kind .. ":" .. tostring(stop.view and stop.view.step.index or stop.errand
+			or (stop.actions and stop.actions[1] and stop.actions[1].id) or stop.title)) or ""
+		local area = self.body
+		if lister and area:IsShown() and not (self.held and self.held()) then
+			local now, to = area:At(), nil
+			local wants = lister.Wanted()
+			if wants then
+				to = wants
+			elseif self.leadKey ~= nil and self.leadKey ~= key and now > 0.5 then
+				to = 0
+				lister.Fade()
+			elseif anchor then
+				to = lister.Kept(anchor)
+			end
+			to = to and math.max(0, math.min(to, tall - view))
+			if to and math.abs(to - now) > 0.5 then
+				area:SetVerticalScroll(to)
+				area:Update()
+			end
+		end
+		self.leadKey = key
+		-- The errands, a line each under their own heading.
+		self.trayHead:SetShown(#tray > 0)
+		self.trayHead.rule:SetShown(#tray > 0)
+		if #tray > 0 then
+			y = y + TrayHead(self, y)
+			for _, errand in ipairs(tray) do
+				local row = RowFor(errand, nil, self)
+				if not row then break end
+				y = y + Stop(self, row, errand, nil, y, nil, false, true)
+			end
+			y = y + 4
+		end
 		for i = used + 1, #self.rows do
 			local row = self.rows[i]
 			row.stop = nil
@@ -2826,8 +2968,8 @@ function ns.CreateCard(parent, onResize)
 
 		-- ShyXP's level progress
 		if strip then
-			if shown > 0 then y = y + 4 end
-			strip.rule:SetShown(shown > 0)
+			if shown > 0 and #tray == 0 then y = y + 4 end
+			strip.rule:SetShown(shown > 0 and #tray == 0)
 			strip:ClearAllPoints()
 			strip:SetPoint("TOPLEFT", 0, -y)
 			strip:SetPoint("TOPRIGHT", 0, -y)
@@ -3126,7 +3268,10 @@ end
 -- A step of the guide is taken the same way: one the route doesn't lead with now can go first (R.TakeStep).
 function ns.TakeHint(stop)
 	if stop and stop.kind == "guide" and not stop.offered then
-		if stop.taken then return "Back to my route" end
+		if stop.taken then
+			local _, of = R.TakenAt(stop.view.step.index, stop.view.guide)
+			return of > 1 and "Let this one go" or "Back to my route"
+		end
 		local heading = R.Heading()
 		local leads = heading and heading.kind == "guide" and heading.view.step.index == stop.view.step.index
 			and heading.view.guide == stop.view.guide
@@ -3138,6 +3283,29 @@ function ns.TakeHint(stop)
 	if stop.taken then return "Back to my route" end
 	if stop.short then return stop.map and "Take me there anyway" or nil end
 	return stop.map and "Take me there" or "Do this now"
+end
+
+-- The way back from whatever leads you off your guide's order, for the card's header, the one place it stands: its
+-- words, and what a press does. Your route goes first (it leads first), then the steps you took, then a dungeon run
+-- or a quest chain (Run.lua). nil: nothing to go back from.
+function ns.WayBack()
+	local plan = ns.Plan and ns.Plan.List and ns.Plan.List()
+	if plan and plan[1] then return ns.Following() and "Back to guide" or "Back to zone", ns.Plan.Clear end
+	if R.StepTaken() then return "Back to guide", R.LetGoTaken end
+	if ns.Run and ns.Run.Doing() then return ns.Run.BackWords(true), ns.Run.Stop end
+	return nil
+end
+
+-- The steps you took lead in your order: a taken step's menu moves it up or down that order, or lets them all go.
+function ns.TakenMenu(root, stop)
+	local at, of = R.TakenAt(stop.view.step.index, stop.view.guide)
+	if not at or of < 2 then return end
+	if at > 1 then
+		Row(root, "Do this first", "first", function() R.MoveTaken(stop, true) end)
+		Row(root, "Move up", "route", function() R.MoveTaken(stop, -1) end)
+	end
+	if at < of then Row(root, "Move down", "later", function() R.MoveTaken(stop, 1) end) end
+	Row(root, "Back to guide", "back", R.LetGoTaken):SetSub(("Lets all %d steps you took go"):format(of))
 end
 
 -- What the hint above says, done: the errand or the step leads, or lets go.
@@ -3157,6 +3325,7 @@ local function StopMenu(root, stop)
 		local index = stop.view.step.index
 		local take = ns.TakeHint(stop)
 		if take then Row(root, take, stop.taken and "back" or "route", function() ns.TakeStop(stop) end) end
+		if stop.taken then ns.TakenMenu(root, stop) end
 		Row(root, "This step is done", "done", function() G.MarkDone(index, true, stop.view.guide) end)
 		Row(root, "Skip this step", "skip", function() G.Skip(index, stop.view.guide) end)
 		-- A quest the step takes that its giver doesn't offer (an object with nothing to give opens no window, so

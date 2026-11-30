@@ -20,8 +20,8 @@
 --
 -- The four by role (C.ROLES; one table each in C.ROLE, from the design board "WoW UI Layouts") lift the
 -- bars off the floor to just under your character's feet, with the side bars as racks beside them, the
--- pet bar and the experience bar under them, a slim cooldown manager over them (no health and power block:
--- your frame has them), your frame and your target's either side of your character, and chat and the meter
+-- pet bar and the experience bar under them, the cooldown manager over them (health and power only when switched
+-- on: your frame has them), your frame and your target's either side of your character, and chat and the meter
 -- in the bottom corners at a fixed height:
 --   center    DPS and levelling: your frame and your target's at about 290 either side, three bars
 --   healer    the party or raid in the middle under your character, your frames out to the sides
@@ -99,7 +99,7 @@ C.STYLE = "console"
 -- the board's offsets anchored to the middle grow with the screen, by its height over 1080, never under ROLE_LEAST):
 --   bars      the housing's top edge (the bars hang under it, the pet bar and the experience bar under them)
 --   unitX, unitY   your frame's and your target's centres (mirrors). Your target's target hangs under your target
---             at its outer end, your focus under you at yours, your pet under your focus (Parts.lua, P.Role).
+--             at its outer end, your pet under you at yours, your focus under your pet (Parts.lua, P.Role).
 --   threat    the threat meter: under = the frame it hangs under ("targettarget" or "target"), its right edge on that
 --             frame's; or beside = "target" (a seam outside it, its top on your target's); w its width;
 --             rows the most it shows
@@ -134,10 +134,17 @@ C.ROLE_BASE, C.ROLE_LEAST = 1080, 0.85   -- the board's screen height; the least
 function C.RoleScale(height)
 	return max(C.ROLE_LEAST, (height or C.ROLE_BASE) / C.ROLE_BASE)
 end
--- The pet bar: ten buttons at the icon size (of the game's 45), `gap` apart, in a slim housing of the theme's
--- `pad` round them (PetBar.lua). PET_BAR is the row it takes, housing and all.
-C.PET = { count = 10, icon = 60, button = 27, gap = 2, pad = 4 }
-C.PET_BAR = C.PET.button + 2 * C.PET.pad
+-- The pet bar: ten of the game's small buttons (`base` across at full size), in a deck of the housing's make as
+-- wide as they are. Its buttons are the bars' own size and gap (C.PET.row), each under a button of the bar above.
+-- Every class has it, in every layout: whoever the game shows a pet bar for (a pet of your own, or one you have
+-- for a while: a mind you took over). Under the main housing: under the experience bar while that stands under
+-- the console, right under the bars when it doesn't. Its room is kept there whether the bar shows or not, so
+-- nothing moves when it does.
+-- `row` is the size and spacing the layout writes, and the button and gap those come to on screen; `pad` is the
+-- slim piece's reach round a bar that stands anywhere else (PetBar.lua); `was` the slim row a layout from before
+-- the deck kept under the bars, by role (Layout.lua, L.Drop).
+C.PET = { count = 10, base = 30, pad = 4, was = 35 }
+C.PARTY = 0.78   -- ShyFrames' party row over the plates, in a classic layout: as tall as this share of a plate
 C.SHELF = C.SEAM             -- between the floor and what lies under it
 C.DECK = 270                 -- deck width
 C.RACK_COLUMNS, C.RACK_ROWS = 2, 6
@@ -154,6 +161,13 @@ C.BUTTON = 45
 -- Bar settings used: 80% of 45 = 36; padding scales with the button, so 3 gives 2.4. Twelve across = 458.
 C.ICON = 80
 C.SPACING = 3
+-- (A bar's spacing is drawn at its buttons' size: 3 at 80% is 2.4 on screen.)
+local function PetMake(icon, spacing)
+	local button, gap = C.PET.base * icon / 100, spacing * icon / 100
+	return { icon = icon, spacing = spacing, button = button, gap = gap,
+		width = C.PET.count * button + (C.PET.count - 1) * gap }
+end
+C.PET.row = PetMake(C.ICON * C.BUTTON / C.PET.base, C.SPACING * C.PET.base / C.BUTTON)
 -- The group column: the raid frames five to a row from the top left corner, past the tab the raid
 -- manager leaves at the screen's edge when it is folded away (222 wide, folded to 22 showing).
 C.RAID_TAB = 22
@@ -513,7 +527,16 @@ function C.Build(want)
 	g.pitch = g.button + g.gap
 
 	-- Bars that are on fill rows from the floor up; off bars get the rows above, where they land if turned on later.
-	g.floor = (want.under or 0) + C.SHELF
+	-- Under the main housing, from it down: the experience bar (want.under, its seam with it), then the pet deck
+	-- (its room kept whether a pet bar shows or not, so nothing moves when one does). The experience bar is as
+	-- wide as the housing and no wider, the deck as wide as its ten buttons, in the housing's middle: nothing lies
+	-- under the wings or the side bars, which stand level with the housing in every layout. The floor stands on
+	-- what there is.
+	local below = want.under or 0
+	local deck = g.button + 2 * C.RIM
+	local deckFoot = C.SHELF
+	g.xp = deckFoot + deck
+	g.floor = g.xp + below + C.SHELF
 	g.under = 0
 	local on = { main = true, bar2 = want.bar2, bar3 = want.bar3 }
 	local sequence = want.order or (role and role.order) or C.ORDER
@@ -532,18 +555,18 @@ function C.Build(want)
 		if not on[bar] then order[#order + 1] = bar end
 	end
 	-- By role the bars hang from their top edge just under your character's feet (role.bars, from the screen's
-	-- middle), the pet and stance row a seam under them (kept whether a pet is out or not, so nothing moves when
-	-- one is) and the experience bar a seam under that; the floor is where that leaves the bottom row. Never so
-	-- low the experience bar leaves the screen.
+	-- middle), with the same under them for every class: the experience bar a seam under the housing, the pet
+	-- deck a seam under that. The floor is where that leaves the bottom row. Never so low the lowest of them
+	-- leaves the screen.
 	if role then
 		local height = want.height or C.ROLE_BASE
 		g.k = C.RoleScale(height)
 		local blockTall = g.shown * g.button + max(0, g.shown - 1) * g.gap
 		g.floor = height / 2 + role.bars * g.k - C.LIP - blockTall - C.RIM
-		local function Under() return g.floor - 2 * C.SEAM - C.PET_BAR - (want.under or 0) end
-		if Under() < C.SHELF then g.floor = g.floor + C.SHELF - Under() end
-		g.petBar = g.floor - C.SEAM - C.PET_BAR   -- the pet bar's foot
-		g.xp = Under()                             -- the experience bar's foot (the second status bar stands on it)
+		local function Foot() return g.floor - C.SEAM - below - deck end
+		if Foot() < C.SHELF then g.floor = g.floor + C.SHELF - Foot() end
+		g.xp = g.floor - C.SEAM - below            -- the experience bar's foot (the second status bar stands on it)
+		deckFoot = Foot()
 	end
 	g.rows = {}
 	for i, bar in ipairs(order) do g.rows[bar] = g.floor + C.RIM + g.under + (i - 1) * g.pitch end
@@ -574,17 +597,16 @@ function C.Build(want)
 	-- The housing is always snug: wings that must stand taller than the bars and plates (the windows'
 	-- smallest heights, with their art) leave open world over the plates, never a blank housing under them.
 	g.housing = { left = left, bottom = bottom, right = right, top = top }
+	-- The pet deck, under the housing, in its middle.
+	local wide = C.PET.row.width + 2 * C.PAD   -- its buttons, and the housing's reach past them
+	g.pet = { left = -wide / 2, bottom = deckFoot, right = wide / 2, top = deckFoot + deck }
+	g.petRow = deckFoot + C.RIM   -- its buttons' foot
 	g.head = top - blockTop   -- housing reach over its top row
 	if C.CORNERS[style] then
 		Corners(want, g, size)
 		if C.RACKED[style] then Flanks(want, g) elseif style == "open" then Shelves(want, g) else Stacked(want, g) end
-		-- What lies under the floor spans what always stands across it: in a layout that reveals its side bars
-		-- only while you point at them (the minimal one), the main bar's housing alone.
-		if role and role.reveal then
-			g.span = { left = g.housing.left, right = g.housing.right }
-		else
-			g.span = { left = g.left, right = g.right }
-		end
+		-- What lies under the floor is as wide as the main housing: never under the side bars or the corners.
+		g.span = { left = g.housing.left, right = g.housing.right }
 		return g
 	end
 
@@ -651,6 +673,6 @@ function C.Build(want)
 
 	-- Deck beside the console's left end when the screen is wide enough; else on the chat roof (Arrange.lua).
 	g.deck = { left = g.left - C.SEAM - C.DECK, beside = g.left - C.SEAM - C.DECK >= -want.screen / 2 }
-	g.span = { left = g.left, right = g.right }
+	g.span = { left = g.housing.left, right = g.housing.right }   -- as in the corner layouts
 	return g
 end

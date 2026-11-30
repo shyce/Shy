@@ -351,7 +351,7 @@ local function Lines(plan)
 end
 
 Shy.Setup.Step({
-	id = "scale", order = 5, title = "Size", inside = "profile", atOpen = true, glyph = "size",
+	id = "scale", order = 5, title = "Size", tab = "profile", atOpen = true, glyph = "size",
 	brief = function(plan) return Percent(Wanted(plan.scale)) end,
 	why = function(plan) return plan.scale.pick == "suggested" and ("fits your " .. Screen() .. " screen") or nil end,
 	-- Recommended: a size you chose stays as it is (setup opening never resizes your screen under you); on the

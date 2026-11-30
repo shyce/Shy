@@ -13,6 +13,11 @@
 --     in the circle), each with the quests leading to it. The first one the character can take is
 --     a stop at whoever gives it. One in the log is the route's own. A taming quest's stop says the
 --     beast is tamed, not killed.
+--   Your pet comes first: the moment one of those quests can be taken (the level it asks, or a login
+--     with one open or in your log), its whole chain is followed as a quest chain is (Chain.lua): the
+--     route is its steps, washed in your class's own color (a hunter's green, a warlock's purple), and
+--     your guide picks up after it. Once for each chain: its banner's way back ends it, and it is the
+--     stop it was from then on.
 -- Nothing is bought, taught or tamed for you.
 
 local ADDON, ns = ...
@@ -24,7 +29,9 @@ local C = UI.colors
 local Pets = {}
 ns.Pets = Pets
 
-T.defaults.pets = { on = true }      -- the pet's trainers, its training and its class quests as rows on the card
+-- on: the pet's trainers, its training and its class quests as rows on the card. lead: its quests come first,
+-- followed as a chain when one opens (Pets.Lead).
+T.defaults.pets = { on = true, lead = true }
 
 local PET_TRAINER, DEMON_TRAINER = "Pet Trainer", "Demon Trainer"   -- their NPC titles in the data
 local CLASSES = { HUNTER = 4, WARLOCK = 256 }                       -- the class's bit in a quest's classes
@@ -36,6 +43,7 @@ local LEVEL = 10                     -- a pet comes with this level
 local LISTED = 1500                  -- yards: a trainer this near gets a row while never visited
 local WORTH = 900                    -- yards of walk new ranks or a pet quest are worth, off the way (R.Passing)
 local MOST_SHOWN = 6                 -- skills listed in a hover
+local LEAD = { level = 1, login = 3, taken = 0.5 }   -- seconds after each before the chain is begun: the game's own word of it first
 
 local stale, state = true, nil
 
@@ -485,6 +493,33 @@ local function Quest(lead)
 	}
 end
 
+-- Your pet's chain leads (the header's "Your pet comes first"). The one you hold, else the first on offer.
+-- Not while a dungeon run or another chain is followed. Returns whether it began one.
+function Pets.Lead()
+	local class = Class()
+	if not (class and ns.char and T.db.pets.on and T.db.pets.lead ~= false and ns.Chain and ns.Run) then return false end
+	if ns.Run.Doing() or InCombatLockdown() then return false end
+	local id
+	for quest in pairs(PetQuests(class)) do
+		if L.Has(quest) and (not id or quest < id) then id = quest end
+	end
+	if not id then
+		local offered = Offered()
+		id = offered and offered.quest.id
+	end
+	local quest = id and D.Quest(id)
+	if not quest then return false end
+	local ids = ns.Chain.Of(id)
+	local first = ids[1] or id
+	local mine = Mine()
+	mine.led = mine.led or {}
+	if mine.led[first] then return false end
+	mine.led[first] = true
+	-- (Its wash is the class's own color, as the game has it.)
+	local color = C_ClassColor.GetClassColor(class)
+	return ns.Chain.Start({ words = quest.name, quests = ids, color = color and { color.r, color.g, color.b } or nil })
+end
+
 -- The card's note under a leading stop that works on a taming quest (ns.cardNotes).
 local function Note(stop)
 	if Class() ~= "HUNTER" or stop.kind == "errand" then return nil end
@@ -519,6 +554,9 @@ local function Seen(_, event)
 	stale = true
 	-- (What a trainer or a vendor lists is the pet errand's alone: the errands are fitted again, not the route.)
 	ns.RefreshErrands()
+	local wait = (event == "PLAYER_LEVEL_UP" and LEAD.level) or (event == "PLAYER_ENTERING_WORLD" and LEAD.login)
+		or (event == "QUEST_ACCEPTED" and LEAD.taken)
+	if wait then C_Timer.After(wait, Pets.Lead) end
 end
 events:SetScript("OnEvent", Seen)
 -- The spellbook, told by ShyCore when it changes. (Gold: ns.Weighed in Trainer.)
@@ -532,6 +570,10 @@ ns.CardSwitch("errands", function(root)
 	root:CreateCheckbox("Your pet's trainer and quests", function() return T.db.pets.on end, function()
 		T.db.pets.on = not T.db.pets.on
 		ns.Apply()
+	end)
+	root:CreateCheckbox("Pet quests come first", function() return T.db.pets.lead ~= false end, function()
+		T.db.pets.lead = T.db.pets.lead == false
+		if T.db.pets.lead then Pets.Lead() end
 	end)
 end)
 

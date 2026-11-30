@@ -3860,10 +3860,12 @@ end
 -- bracket is BRACKET a side; a face's texture stands FACE_IN in, its corners hidden under the edge; a rivet ROW
 -- across, its middle SEW in from both its edges, none on a piece under WIDE x TALL.
 -- DARK and WHITE: an edge worn black or white; SHEEN the brushed sheen at rest; GLYPH_LC the contrast a glyph on a
--- button keeps with its face (between a mark's and a label's); HOVER a make's hover when it names none.
+-- button keeps with its face (between a mark's and a label's); HOVER a make's hover when it names none; TONE a
+-- button in a meaning color: how deep its face is at rest, under the mouse and held, and how pale its lit edge.
 local KEY = { HALO = 6, HALO_SLICE = 12, BRACKET = 4, FACE_IN = 1.5,
 	DARK = { 0, 0, 0 }, WHITE = { 1, 1, 1 }, SHEEN = 0.35, GLYPH_LC = 45,
 	HOVER = { color = { 1, 1, 1 }, lift = 0.06, light = 0.4, halo = 0.6 },
+	TONE = { rest = 0.24, hot = 0.42, held = 0.14, edge = 0.7 },
 	RIVET = { row = 6, sew = 4.5, wide = 40, tall = 20 }, FOOT = 7 }
 
 local KeyFit   -- what goes by a piece's size: its corners, its rivets (below)
@@ -3888,6 +3890,10 @@ local function KeySliced(f, file, layer, sub)
 	t:SetTexture(file)
 	t:SetTextureSliceMargins(UI.KEY_SLICE, UI.KEY_SLICE, UI.KEY_SLICE, UI.KEY_SLICE)
 	t:SetAllPoints()
+	-- (Its edge is a line a pixel thin: snapped to the grid where the box stands between two pixels, a checkbox in a
+	-- row of an odd height, its bottom line vanished. Drawn where it truly lies, as UI.Skin's edges are.)
+	t:SetSnapToPixelGrid(false)
+	t:SetTexelSnappingBias(0)
 	if not f.shySlices then
 		f.shySlices = {}
 		f:HookScript("OnSizeChanged", function(self) KeyFit(self) end)
@@ -5138,22 +5144,22 @@ function KeyLook(b, now)
 	-- Bare: the plate only while lit or held.
 	local plate = not s.bare or lit or down or false
 	s.blend = s.blend or { hov = 0, press = 0 }
-	local hovTarget = (plate and not tone and not make.own and over and not down and not s.on) and 1 or 0
-	local pressTarget = (plate and down and not make.own and not tone) and 1 or 0
+	-- (A button in a meaning color lifts and sinks as any other: its face stays in its color.)
+	local hovTarget = (plate and not make.own and over and not down and not s.on) and 1 or 0
+	local pressTarget = (plate and down and not make.own) and 1 or 0
 	EaseBlend(s, "hov", hovTarget, now)
 	EaseBlend(s, "press", pressTarget, now)
 	local hb, pb = s.blend.hov, s.blend.press
 	if tone then
-		local face = Shade(tone, lit and 0.36 or 0.24)
-		local held = Shade(tone, 0.17)
-		if pb <= 0 then Theme.Tint(b.fill, face, 1)
-		elseif pb >= 1 then Theme.Tint(b.fill, held, 1)
-		else
-			local r0, g0, b0 = Color(face)
-			local r1, g1, b1 = Color(held)
-			b.fill:SetVertexColor(r0 + (r1 - r0) * pb, g0 + (g1 - g0) * pb, b0 + (b1 - b0) * pb, 1)
-		end
-		Theme.Tint(b.edge, lit and Pale(tone, 0.6) or tone)
+		-- At rest dark in its color, brighter under the mouse (steady while on), darkest held.
+		local rest, hot, held = Shade(tone, s.on and KEY.TONE.hot or KEY.TONE.rest), Shade(tone, KEY.TONE.hot), Shade(tone, KEY.TONE.held)
+		local r0, g0, b0 = Color(rest)
+		local r1, g1, b1 = Color(hot)
+		local r2, g2, b2 = Color(held)
+		local up = hb * (1 - pb)
+		local r, g, bl = r0 + (r1 - r0) * up, g0 + (g1 - g0) * up, b0 + (b1 - b0) * up
+		b.fill:SetVertexColor(r + (r2 - r) * pb, g + (g2 - g) * pb, bl + (b2 - bl) * pb, 1)
+		Theme.Tint(b.edge, lit and Pale(tone, KEY.TONE.edge) or tone)
 	else
 		Theme.Tint(b.fill, KeyFacePress(make, s.fill, primary, pb))
 		local rim = (s.rim == C.border or s.rim == C.hot) and Theme.skin.metal or s.rim
@@ -5205,7 +5211,7 @@ function KeyLook(b, now)
 			end
 			return d and 0.45 or top
 		end
-		if o and not d and not tone then return max(rest, hover.light or 0.4) end
+		if o and not d then return max(rest, hover.light or 0.4) end
 		if s.on and not d and not tone then return 0.3 end
 		return rest
 	end
@@ -5215,10 +5221,10 @@ function KeyLook(b, now)
 	b.light:SetAlpha(lightTo)
 	-- The ink, held to read on the face as it is seen (the contrast floor): the words at a label's, a glyph at a
 	-- glyph's, whatever the accent or the ramp where the button stands.
-	local face = tone and (down and Shade(tone, 0.17) or Shade(tone, lit and 0.36 or 0.24)) or KeyFace(make, s.fill, primary, down)
+	local face = tone and Shade(tone, (down and KEY.TONE.held) or (lit and KEY.TONE.hot) or KEY.TONE.rest) or KeyFace(make, s.fill, primary, down)
 	local seen = UI.KeySeen(b, face, washTo + (over and not down and (hover.lift or 0) or 0))
 	-- The side its ink keeps (light or dark), as its face is seen at rest: every state keeps it.
-	local still = tone and Shade(tone, 0.24) or KeyFace(make, s.fill, primary, false)
+	local still = tone and Shade(tone, KEY.TONE.rest) or KeyFace(make, s.fill, primary, false)
 	local polar = UI.KeyPolar(UI.KeySeen(b, still, prime == "light" and 0.4 or 0))
 	local dyed = prime and prime ~= "fill" and UI.KeyFloor(C.head, face, Theme.LC_LABEL, polar) or nil
 	local ink = (primary and (dyed or C.onFill)) or tone or s.mark or (lit and C.head) or nil
@@ -5248,6 +5254,7 @@ end
 --                               --       words = the font string it inks, glyphs = { texture, ... } it tints,
 --                               --       sink = { region, ... } held down a unit by a press
 --   b:SetOn(on)                 -- lit while on (its menu open, its choice made)
+--   b:SetMouse(over, down)      -- hovered and held through a frame over it that takes the mouse
 --   b:SetPrimary(on)   b:SetTone(color or nil)   -- the whole button in a meaning color (a merchant's gold)
 --   b:SetMark(color or nil)     -- its words and glyphs alone in a meaning color (bags changed since sorted)
 --   b:SetBare(on)               -- the plate only while lit or held (a glyph in a strip)
@@ -5276,6 +5283,11 @@ function UI.KeyPress(b, opts)
 	b:HookScript("OnDisable", function(self) KeyLook(self, true) end)
 	function b:SetOn(on)
 		s.on = on == true
+		KeyLook(self)
+	end
+	-- Under the mouse, and held, through a frame standing over it (a game's button that takes its clicks).
+	function b:SetMouse(over, down)
+		s.over, s.down = over == true, down == true
 		KeyLook(self)
 	end
 	-- (Each of these sets only what changes: a button asked again for what it has, as a piece refreshing itself
@@ -9799,6 +9811,8 @@ end)
 --                                            -- show or hide it, then head:Place()
 --       tabs = { labels, onSelect },          -- standing on the accent line, after the title (main)
 --       drag = box,                           -- a Shy.HUD box the header drags
+--       bare = true,                          -- a splash's: no strip and no title, only its controls at the top right
+--                                            -- over the content, which starts at the top (the header still drags it)
 --       panel = { hud, brackets, fill, cap, facets, line } or false,
 --       body = true,                          -- a piece on screen (panel.hud) whose content can step in by the
 --                                            -- look's clearance inside the size its plan gives it: it gets a body
@@ -9813,8 +9827,9 @@ function UI.Head(f, opts)
 	local size = UI.HeadSize(opts.size, opts.height)
 	if opts.panel ~= false then
 		local panel = opts.panel or {}
-		-- A console piece's `title` is the whole header; a window's is the strip inside the edge.
-		panel.title = panel.cap and size.line or size.line - 2
+		-- A console piece's `title` is the whole header; a window's is the strip inside the edge. A bare one has none:
+		-- its accent line runs just inside the top edge and its content starts under it.
+		if not opts.bare then panel.title = panel.cap and size.line or size.line - 2 end
 		panel.lip = size.lip
 		-- A window wears the theme's look as the pieces on screen do, on a solid fill.
 		if panel.window == nil and panel.looks == nil then panel.window = true end
@@ -10853,8 +10868,11 @@ end
 --
 -- Every reason asked for is kept until the reload, and the panel says them all: one reload answers them together.
 -- Shy.Reload(words, true): one that can wait. A character about to be offered setup (Shy.Setup.Pending) is shown
--- no panel for it: setup's own reload is that reload.
+-- no panel for it: setup's own reload is that reload. While setup is up (Shy.Setup.Holding) none is shown at all:
+-- its Finish reloads.
 --   Shy.ReloadOwed()   whether a reason waits       Shy.ReloadAsk()   the panel now, if one does (setup put away)
+--   Shy.ReloadAway()   the panel put away, its reasons kept
+-- Bus SHY_RELOAD when a new reason waits.
 
 local reload = { frame = nil, waiting = nil, reasons = {} }
 
@@ -10972,8 +10990,17 @@ end
 
 function Shy.ReloadOwed() return #reload.reasons > 0 end
 
+-- The panel put away, its reasons kept (setup came up: its Finish reloads).
+function Shy.ReloadAway()
+	local f = reload.frame
+	if f and f:IsShown() and not InCombatLockdown() then f:Hide() end
+end
+
 function Shy.ReloadAsk()
 	if #reload.reasons == 0 or reload.held then return end
+	-- (Setup is up: its Finish reloads. Put away without it, it asks then.)
+	local setup = Shy.Setup
+	if setup and setup.Holding and setup.Holding() then return end
 	if InCombatLockdown() then
 		if not reload.waiting then Shy.core:Print("you need to reload to finish. The Reload button shows up after combat.") end
 		reload.waiting = true
@@ -10988,7 +11015,10 @@ function Shy.Reload(words, patient)
 	for _, reason in ipairs(reload.reasons) do
 		if reason == words then known = true end
 	end
-	if not known then reload.reasons[#reload.reasons + 1] = words end
+	if not known then
+		reload.reasons[#reload.reasons + 1] = words
+		Shy:Fire("SHY_RELOAD")
+	end
 	if reload.held then
 		reload.asked = true
 		return

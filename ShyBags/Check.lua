@@ -286,7 +286,7 @@ function Check.Init()
 end
 
 local function Ours()
-	if not Takeover.IsOn() then return false, "the bag window is off: /shy bags blizzard turns it on" end
+	if not Takeover.IsOn() then return false, "the bag window is off: on a gamepad the bags are the game's" end
 	return true
 end
 

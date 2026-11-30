@@ -25,6 +25,8 @@ local SIDE_W = 74                      -- a bars' side chip
 local COLUMNS, COLUMN_H, COLUMN_GAP = 700, 170, 24
 local CHOICES_W = 3 * SIZE_W + 2 * GAP -- the choices' column: the size's chips
 local LABEL_H, ROW_GAP = 20, 16        -- a label over its chips; between the two
+local SWITCH_ACROSS, SWITCH_ROW = 3, 24 -- what shows: boxes to a row, and a row's height
+local HAND = 2.5                       -- seconds the drawing shows the cast bar, then the swing timer, in turn
 local LIT = 3                          -- combo points drawn lit
 local CAST_SHARE = 0.6                 -- how far the drawn cast is
 local sections = {}
@@ -76,7 +78,18 @@ local function Pictures(key, limit)
 	for item in viewer.itemFramePool:EnumerateActive() do
 		Take(Of(item.Icon))
 	end
-	if #out == 0 then V.ClassPictures(key, limit, out) end
+	-- An item whose aura isn't up (or hidden in a fight) has no picture to give: your class's fill the rest.
+	if #out < limit then
+		local seen = {}
+		for _, texture in ipairs(out) do seen[texture] = true end
+		for _, texture in ipairs(V.ClassPictures(key, limit)) do
+			if #out >= limit then break end
+			if not seen[texture] then
+				seen[texture] = true
+				out[#out + 1] = texture
+			end
+		end
+	end
 	return out
 end
 
@@ -111,9 +124,10 @@ function V.DrawOn(S, c, now)
 		Add(rect)
 		return f
 	end
-	-- An icon: your own picture when there is one, else a plain tile.
+	-- An icon: your own picture when there is one (the ones there are, again, when a row has more places than
+	-- pictures), else a plain tile.
 	local function Icon(f, pictures, i, x, y, size)
-		local picture = pictures and pictures[i]
+		local picture = pictures and (pictures[i] or (#pictures > 0 and pictures[(i - 1) % #pictures + 1]))
 		if picture then t.Picture(f, picture, x, y, size) else t.Icon(f, x, y, size) end
 	end
 
@@ -124,21 +138,29 @@ function V.DrawOn(S, c, now)
 	-- Only what the plan has showing is drawn: a row that waits stands in no plate.
 	local gemsUp = present.gems and c.shows.gems
 	local buffSocket = buffsUp and { c.buffsRight - c.buffsSpan - buffPad, buff[2] - buffPad, c.buffsRight + buffPad, buff[4] + buffPad } or nil
-	-- The tracked bars' home beside the plate (a classic layout's; by role it stands by your frames, off this
-	-- drawing), then the plate.
+	-- The tracked bars' home beside the plate, then the plate. By role it stands by your frames, off this drawing:
+	-- drawn a gap off the plate's side you picked instead, unjoined, so they are seen with the rest.
 	local wing = c.rects.barsWing
-	local flapUp = wing and present.bars and S.focus and not S.mini and not ns.Console.ROLES[now.style]
+	if wing and ns.Console.ROLES[now.style] then
+		local w, h = wing[3] - wing[1], wing[4] - wing[2]
+		local x = c.barsSide == "right" and (box[3] + m.rib) or (box[1] - m.rib - w)
+		wing = { x, box[2], x + w, box[2] + h }
+	end
+	local flapUp = wing and present.bars and S.focus and not S.mini
 	if flapUp then
 		local flap = Housing("flap", wing)
-		local rib = c.rects.rib
+		local rib = not ns.Console.ROLES[now.style] and c.rects.rib
 		if rib and flap then t.Art(flap, UI.RIB, Theme.skin.metal, 1, 2, rib[1], rib[2], rib[3], rib[4], nil, true) end
 	end
 	local body = Housing("box", box)
 
 	-- The display's block: one frame round its bars (and the hand row while it is open), the gaps its dividers.
 	local d = c.rects.display
-	local castUp = present.cast and c.casting and c.rects.cast ~= nil
-	local swingUp = not castUp and c.swinging and c.hand ~= nil
+	-- The row holds a cast, or your weapons swinging: the picker asks for the swing (now.vessel.hand) to show it.
+	local hand = now.vessel and now.vessel.hand
+	local swingWanted = hand == "swing" and present.swing and c.hand ~= nil and c.rects.cast ~= nil
+	local castUp = not swingWanted and present.cast and c.casting and c.rects.cast ~= nil
+	local swingUp = swingWanted or (not castUp and c.swinging and c.hand ~= nil)
 	local rowUp = castUp or swingUp
 	local castJoined = rowUp and c.castIn == "block"
 	local seam = m.seam
@@ -370,7 +392,7 @@ function V.Section(parent, width, plan)
 		Label("Size", 0, y)
 		Sizes(0, y - LABEL_H)
 		y = y - LABEL_H - SIZE_H - ROW_GAP
-		Label("Tracked bars", 0, y)
+		Label("Bars side", 0, y)
 		Sides(0, y - LABEL_H)
 		stage = V.Stage(f, width - CHOICES_W - COLUMN_GAP, COLUMN_H, nil, look)
 		stage.holder:SetPoint("TOPLEFT", CHOICES_W + COLUMN_GAP, 0)
@@ -383,7 +405,7 @@ function V.Section(parent, width, plan)
 		Label("Size", 0, y - 16)
 		Sizes(ROW_X, y)
 		local sideX = ROW_X + 3 * (SIZE_W + GAP) + 18
-		Label("Tracked bars", sideX, y - 16)
+		Label("Bars side", sideX, y - 16)
 		Sides(sideX + 92, y)
 		f:SetSize(width, -(y - SIZE_H))
 	end
@@ -392,15 +414,45 @@ function V.Section(parent, width, plan)
 	-- What is picked: the plan's, or the settings in use.
 	local function Picks()
 		if plan then return plan.cooldowns end
-		return { scale = L.Scale(), side = L.BarsSide() }
+		return V.Picked({ scale = L.Scale(), side = L.BarsSide() })
 	end
+
+	-- What shows under your character, in rows of three under the rest: the same switches as Settings'.
+	local switches = {}
+	local top = f:GetHeight() + GAP + 4
+	local column = floor(width / SWITCH_ACROSS)
+	for i, def in ipairs(V.SWITCHES) do
+		local box = UI.Checkbox(f, def.label, function() return Picks()[def.key] == true end,
+			function(on) f:Choose(def.key, on) end, { enabled = def.enabled, desc = def.desc })
+		box:SetPoint("TOPLEFT", ((i - 1) % SWITCH_ACROSS) * column, -(top + floor((i - 1) / SWITCH_ACROSS) * SWITCH_ROW))
+		switches[#switches + 1] = box
+	end
+	f:SetHeight(top + math.ceil(#V.SWITCHES / SWITCH_ACROSS) * SWITCH_ROW)
+
+	-- The cast bar and the swing timer share a row: while the timer is on, the drawing shows each in turn (HAND
+	-- seconds), the swing first when it was just switched on.
+	local hand, since = "cast", 0
+	f:SetScript("OnUpdate", function(self, elapsed)
+		if not Picks().swing then
+			if hand ~= "cast" then
+				hand = "cast"
+				self:Refresh(true)
+			end
+			return
+		end
+		since = since + elapsed
+		if since < HAND then return end
+		since = 0
+		hand = hand == "cast" and "swing" or "cast"
+		self:Refresh(true)
+	end)
 
 	function f:Choose(field, key)
 		local picks = Picks()
+		if field == "swing" then hand, since = key and "swing" or "cast", 0 end
 		if field == "size" then picks.scale = V.SCALES[key] else picks[field] = key end
 		-- At once, in setup too (its window puts back what stood when it closes without Finish).
-		T.db.cockpitScale, T.db.barsSide = picks.scale, picks.side
-		T:Apply()
+		V.Wear(picks)
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		self:Refresh()
 	end
@@ -427,16 +479,20 @@ function V.Section(parent, width, plan)
 	local drew
 	function f:Refresh(looked)
 		local picks = Picks()
-		local shown = { scale = picks.scale, side = picks.side }
+		local shown = { scale = picks.scale, side = picks.side, hand = hand }
 		if looking then
 			if looking.field == "size" then shown.scale = V.SCALES[looking.key] else shown[looking.field] = looking.key end
 		end
-		local sign = tostring(shown.scale) .. "|" .. tostring(shown.side) .. "|" .. ns.Preview.From()
+		-- (What shows is in the plan itself, from the settings: a switch changes the sign through it.)
+		local sign = tostring(shown.scale) .. "|" .. tostring(shown.side) .. "|" .. hand
+		for _, def in ipairs(V.SWITCHES) do sign = sign .. "|" .. tostring(picks[def.key]) end
+		sign = sign .. "|" .. ns.Preview.From()
 		if not (looked and drew == sign) then stage:Draw(nil, nil, nil, shown) end
 		drew = sign
 		local size = V.SizeOf(picks.scale)
 		for key, chip in pairs(sizes) do chip:Paint(size == key) end
 		for key, chip in pairs(sides) do chip:Paint(picks.side == key) end
+		for _, box in ipairs(switches) do box:Refresh() end
 		self:Dim()
 	end
 
@@ -445,6 +501,9 @@ function V.Section(parent, width, plan)
 		local alpha = InCombatLockdown() and 0.4 or 1
 		for _, chip in pairs(sizes) do chip:SetAlpha(alpha) end
 		for _, chip in pairs(sides) do chip:SetAlpha(alpha) end
+		for _, box in ipairs(switches) do
+			if not box.dimmed then box:SetAlpha(alpha) end
+		end
 	end
 
 	f:RegisterEvent("PLAYER_REGEN_DISABLED")
@@ -458,6 +517,29 @@ function V.Section(parent, width, plan)
 	return f
 end
 
+-- A size and a side put on through the settings list (Options.lua), as a click there would. A size dragged in
+-- layout mode is none of the list's: it is written as layout mode writes it.
+function V.Wear(p)
+	local Change = Shy.Settings.Change
+	local size = p.scale and V.SizeOf(p.scale)
+	if size then
+		Change("Dock", "cockpitSize", size)
+	elseif p.scale and math.abs(p.scale - (T.db.cockpitScale or 1)) >= 0.001 then
+		T.db.cockpitScale = ns.Layout.ClampScale(p.scale)
+		T:Apply()
+	end
+	if p.side then Change("Dock", "barsSide", p.side) end
+	for _, def in ipairs(V.SWITCHES) do
+		if p[def.key] ~= nil then Change("Dock", def.key, p[def.key] and true or false) end
+	end
+end
+
+-- `p` with what shows as the settings have it now.
+function V.Picked(p)
+	for key, on in pairs(V.Switched()) do p[key] = on end
+	return p
+end
+
 -- Settings changed (T:Apply): every section on show draws again.
 function V.Refresh()
 	for _, section in ipairs(sections) do
@@ -467,53 +549,53 @@ end
 
 -- The picks are profile settings: written now when the character stays on its profile, else kept by
 -- the setup until the profile it switches to (or starts afresh) has loaded after the reload.
-local function Keep(p)
-	T.db.barsSide = p.side
-	T.db.cockpitScale = ns.Layout.ClampScale(p.scale)
-	T:Apply()
-end
+local function Keep(p) V.Wear(p) end
 
 -- The setup window's step, after the screen's: no reload of its own.
 Shy.Setup.Step({
 	id = "cooldowns", order = 21, title = "Cooldowns", glyph = "clock", tab = "screen",
 	ask = "How big should your cooldowns be?",
-	lead = "They sit under your character, with the tracked bars on the side you pick. You can move or resize them later in layout mode.",
+	lead = "They sit under your character. Untick what you don't want. In layout mode you can take them apart and move each piece.",
 	brief = function(plan)
 		local p = plan.cooldowns
 		return (SizeWords(p.scale):gsub("^%l", string.upper)) .. ", bars " .. p.side
 	end,
 	Plan = function(plan)
 		local L = ns.Layout
-		plan.cooldowns = { scale = L.Scale(), side = L.BarsSide() }
+		plan.cooldowns = V.Picked({ scale = L.Scale(), side = L.BarsSide() })
 	end,
 	Build = function(parent, width, plan) return V.Section(parent, width, plan) end,
 	Lines = function(plan)
 		local p = plan.cooldowns
+		local off = {}
+		for _, def in ipairs(V.SWITCHES) do
+			if p[def.key] == false then off[#off + 1] = def.label end
+		end
+		local shows = #off == 0 and { text = "Every piece shows" }
+			or { text = table.concat(off, ", ") .. " off", sub = "the rest show" }
 		return { { text = ("Cooldown manager: %s"):format(SizeWords(p.scale)),
-			sub = "under your character. You can move it or take it apart in layout mode" } }
+			sub = "under your character. You can move it or take it apart in layout mode" }, shows }
 	end,
 	Run = function(plan)
 		local p = plan.cooldowns
 		local answers = { scale = p.scale, side = p.side }
+		for _, def in ipairs(V.SWITCHES) do answers[def.key] = p[def.key] end
 		if Shy.Setup.Act(plan) == "stay" then Keep(answers) else Shy.Setup.Wait("cooldowns", answers) end
 		return false
 	end,
 	Later = Keep,
+	Wear = function(plan) V.Wear(plan.cooldowns) end,   -- (the welcome's Undo)
 	-- Live: each pick goes on at once (V.Section); closing without Finish puts back what stood.
 	Worn = function()
-		return { scale = T.db.cockpitScale, side = T.db.barsSide }
+		return V.Picked({ scale = T.db.cockpitScale, side = T.db.barsSide })
 	end,
-	PutBack = function(kept)
-		if T.db.cockpitScale == kept.scale and T.db.barsSide == kept.side then return end
-		T.db.cockpitScale, T.db.barsSide = kept.scale, kept.side
-		T:Apply()
-	end,
+	PutBack = function(kept) V.Wear(kept) end,
 })
 
 -- The /shy window's Screen room, under the console.
 Shy.HubSection("screen", function(page, top)
 	local head = Shy.HubHead(page, top, "Cooldown manager")
-	local words = UI.Text(page, "Pick its size and which side the bars go on. To move it, use layout mode.", 12, false, C.dim)
+	local words = UI.Text(page, "Pick its size, which side the bars go on and what shows. To move it, use layout mode.", 12, false, C.dim)
 	words:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
 	words:SetWidth(page.width)
 	words:SetWordWrap(false)

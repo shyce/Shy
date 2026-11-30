@@ -2,8 +2,8 @@
 -- screen's middle lines lit with a soft glow and a ruler's ticks along them. Near the mouse the lines come up
 -- brighter. It lies under every window and piece and over the world. It shows while something is dragged or sized,
 -- in layout mode, and for a moment after its spacing changes. What is moved goes a little see-through, so the grid
--- shows behind it. A dragged box snaps its edges and its middle to a line it comes near (HUD.lua, Grip.lua). With
--- Shift held nothing snaps, and the grid dims to say so.
+-- shows behind it. A dragged box snaps its edge or its middle to the nearest line (HUD.lua, Grip.lua). With Shift
+-- held nothing snaps, and the grid stays to place by.
 --
 --   Shy.Grid.Show(key)   Shy.Grid.Hide(key)   -- "layout", "drag", "preview": it shows while any key holds it
 --   local step, x, y = Shy.Grid.Lines()       -- its spacing and its middle, in UIParent units: lines at x + k * step
@@ -27,9 +27,6 @@ local G = {
 	LENS = 560,                 -- how wide that brighter patch is
 	MIDDLE_A = 0.85,            -- the middle lines: one crisp pixel each
 	TICK = 5, TICK_MAJOR = 9, TICK_A = 0.5,   -- the ruler's ticks along them
-	PULL = 0.3,                 -- how near a line pulls what is moved, as a share of the spacing
-	LEAST_PULL = 8,             -- and never less
-	FREE = 0.35,                -- how bright it stays while Shift is held
 	IN = 0.12, OUT = 0.25,      -- seconds fading in and out
 	SEE = 0.85,                 -- a moved window's alpha, of its own
 	PREVIEW = 1.6,              -- seconds it shows after its spacing changes
@@ -56,11 +53,6 @@ end
 
 function Grid.Lines()
 	return Spacing(), UIParent:GetWidth() / 2, UIParent:GetHeight() / 2
-end
-
--- How near a line has to come for what is moved to land on it.
-function Grid.Reach()
-	return max(G.LEAST_PULL, Spacing() * G.PULL)
 end
 
 function Grid.Snaps()
@@ -240,7 +232,7 @@ local clocked = Shy.Clocked("grid: fading and following the mouse", Step)
 -- What the grid aims for now, and whether anything needs the clock.
 function Run()
 	local up = next(holds) ~= nil
-	target = up and (IsShiftKeyDown() and G.FREE or 1) or 0
+	target = up and 1 or 0
 	local busy = next(seen) ~= nil or (root ~= nil and root:IsShown())
 	if busy then
 		if not driver.on then
@@ -329,7 +321,7 @@ core:Settings({
 		apply = Preview,
 		desc = "How far apart its lines are. Its middle lines stay on the middle of your screen." },
 	{ key = "grid.snap", label = "Snap to the grid", words = "align magnet lines",
-		desc = "What you move lands on a line when it comes close. Hold Shift to place it freely." },
+		desc = "What you move lands on the nearest line. Hold Shift to place it freely." },
 	{ key = "grid.see", label = "See-through while moving", words = "transparent fade alpha window",
 		desc = "A window goes a little see-through while you move or size it." },
 })

@@ -48,6 +48,8 @@ local T = Shy:NewAddon(ADDON, {
 		friendNames = true,     -- friends are a name
 		titles = true,          -- what an NPC does, under its name; whose a pet is, under its
 		pets = false,           -- friends' pets, totems and guardians get a nameplate (a small name), not the game's own name
+		ownPet = true,          -- your own pet (any: a tamed beast, a demon, a mind you took over) gets a full plate, its
+		                        -- bar colored by how well it holds what it fights
 		cvars = {},             -- game settings as they were before ShyPlates changed them
 	},
 })
@@ -99,3 +101,32 @@ end
 
 T:Command("on", "use these nameplates", function() Switch(true) end)
 T:Command("off", "go back to the default nameplates", function() Switch(false) end)
+-- What your pet's plate reads, said in chat: for when its bar isn't the color you expect.
+T:Command("pet", "say what your pet's nameplate reads", function()
+	local U, D = ns.Units, ns.Driver
+	local function Say(what, value)
+		if issecretvalue(value) then value = "(kept by the game)" end
+		T:Print(("%s: |cffffffff%s|r"):format(what, tostring(value)))
+	end
+	if not UnitExists("pet") then return T:Print("you have no pet out.") end
+	local plate = D and D.Own and D.Own()
+	Say("its nameplate is ours", plate ~= nil)
+	if plate then
+		Say("... drawn as", plate.mode)
+		Say("... read as", U.Minion(plate.unit))
+	end
+	Say("the setting", T.db.ownPet and "on" or "off")
+	Say("threat colors", T.db.threat)
+	Say("it fights something", UnitExists("pettarget"))
+	Say("a tank is there for it", U.Tanked())
+	Say("the game's standing for it", UnitThreatSituation("pet", "pettarget"))
+	Say("its lead over the next", UnitThreatPercentageOfLead("pet", "pettarget"))
+	local margin, has = Shy.Holds("pet", "pettarget", U.Tanked())
+	Say("what the bar is given", margin)
+	Say("... or whether it has what it fights", has)
+	if plate then
+		Say("what its plate reads", (select(4, U.Color(plate.unit, T.db))))
+		Say("how near the pull is", U.PetNear(plate.unit, T.db))
+		Say("... its red fill is up", plate.health.near ~= nil and plate.health.near:IsShown())
+	end
+end)

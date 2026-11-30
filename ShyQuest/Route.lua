@@ -2352,22 +2352,29 @@ end
 -- which the map marks but the route doesn't lead to.
 local aim                    -- { step, number }: the step task the player asked the way to (R.Aim)
 
--- `taken`: the step you took (R.StepTaken). One the guide isn't on, behind or ahead, joins its live steps first.
+-- `taken`: the steps you took (R.StepsTaken). Each one the guide isn't on, behind or ahead, joins its live steps
+-- first, in the order you took them.
 local function GuideStops(offered, taken)
 	local stops = {}
 	local kept = false       -- the aimed task is still to do
 	local near = {}          -- steps redirected this time (NearerPlace)
 	local entries = offered and G.offered or G.active
-	if not offered and taken and taken.guide == G.current then
-		local live = false
-		for _, entry in ipairs(entries) do
-			if entry.step.index == taken.index and (entry.guide or G.current) == taken.guide then live = true end
+	if not offered and taken and taken[1] then
+		local extras = {}
+		for _, took in ipairs(taken) do
+			local live = false
+			for _, entry in ipairs(entries) do
+				if entry.step.index == took.index and (entry.guide or G.current) == took.guide then live = true end
+			end
+			local extra = not live and took.guide == G.current and G.Entry(took.index)
+			if extra then
+				extra.taken = true
+				extras[#extras + 1] = extra
+			end
 		end
-		local extra = not live and G.Entry(taken.index)
-		if extra then
-			extra.taken = true
-			entries = { extra }
-			for _, entry in ipairs(G.active) do entries[#entries + 1] = entry end
+		if extras[1] then
+			for _, entry in ipairs(G.active) do extras[#extras + 1] = entry end
+			entries = extras
 		end
 	end
 	for _, entry in ipairs(entries) do
@@ -2422,27 +2429,77 @@ function R.Aim(stop, number)
 	ns.Refresh()
 end
 
--- The step of the guide you took (R.TakeStep): { guide, index }, or nil. Kept for the character (ns.char.taken:
--- the guide's key and the step's id), so it outlasts a reload and an update of the guide. A dungeon run keeps it
--- for after. Another guide, or the step gone from it, lets it go.
-function R.StepTaken()
+-- The steps of the guide you took (R.TakeStep), in the order they lead: { { guide, index, from }, ... }, empty for
+-- none. Kept for the character (ns.char.taken: the guide's key, and each step's id with where the guide was), so
+-- they outlast a reload and an update of the guide. A dungeon run keeps them for after. Another guide lets them all
+-- go; a step gone from it goes alone.
+local NONE = {}
+local function Kept()
 	local kept = ns.char and ns.char.taken
 	if type(kept) ~= "table" then return nil end
+	-- (Saved before steps could stack: the one step it held.)
+	if kept.id then
+		kept.steps, kept.id, kept.from = { { id = kept.id, from = kept.from } }, nil, nil
+	end
+	if type(kept.steps) ~= "table" or not kept.steps[1] then
+		ns.char.taken = nil
+		return nil
+	end
+	return kept
+end
+
+function R.StepsTaken()
+	local kept = Kept()
+	if not kept then return NONE end
 	local guide = G.current
-	if not guide or guide.run then return nil end
+	if not guide or guide.run then return NONE end
 	-- (A step along the way can be an earlier guide's: G.active has it.)
 	if G.KeyOf(guide) ~= kept.key then
 		for _, entry in ipairs(G.active) do
 			if entry.guide and G.KeyOf(entry.guide) == kept.key then guide = entry.guide break end
 		end
 	end
-	local index = G.KeyOf(guide) == kept.key and G.StepOf(kept.id, guide)
-	if not index then
+	if G.KeyOf(guide) ~= kept.key then
 		ns.char.taken = nil
-		return nil
+		return NONE
 	end
-	-- (from: the guide was on it already when you took it, over an errand or a quest on the way.)
-	return { guide = guide, index = index, from = kept.from == kept.id }
+	local out = {}
+	for i = #kept.steps, 1, -1 do
+		local step = kept.steps[i]
+		local index = G.StepOf(step.id, guide)
+		if index then
+			-- (from: the guide was on it already when you took it, over an errand or a quest on the way.)
+			table.insert(out, 1, { guide = guide, index = index, from = step.from == step.id, id = step.id })
+		else
+			table.remove(kept.steps, i)
+		end
+	end
+	if not out[1] then ns.char.taken = nil end
+	return out
+end
+
+-- The step you took that leads now: the first of them. nil: none.
+function R.StepTaken()
+	return R.StepsTaken()[1]
+end
+
+-- Whether that step of the guide is one you took, and where in the order: its place, and how many there are.
+function R.TakenAt(index, guide)
+	local taken = R.StepsTaken()
+	for at, took in ipairs(taken) do
+		if took.index == index and took.guide == (guide or G.current) then return at, #taken end
+	end
+	return nil, #taken
+end
+
+-- Lets one step you took go, by its id. The last one gone, the guide's order is back.
+local function Forget(id)
+	local kept = Kept()
+	if not kept then return end
+	for i = #kept.steps, 1, -1 do
+		if kept.steps[i].id == id then table.remove(kept.steps, i) end
+	end
+	if not kept.steps[1] then ns.char.taken = nil end
 end
 
 -- The step your guide is on itself, whatever leads: its first live step that isn't along the way. nil: none.
@@ -2452,37 +2509,57 @@ function R.GuidePlace()
 	end
 end
 
--- The step you took leads the guide's steps and goes before any quest on the way. Done, skipped, or come to by
--- the guide itself, there is nothing taken any more and the guide's order is back.
+-- The steps you took lead the guide's steps, in your order, and go before any quest on the way. One done, skipped,
+-- or come to by the guide itself goes from the order; with none left the guide's order is back.
 local function TakenFirst(guided, taken)
-	if not taken then return end
-	for i, stop in ipairs(guided) do
-		if stop.taken then return end   -- (not one of the live steps: put first already, GuideStops)
-		if stop.view.step.index == taken.index and (stop.view.guide or G.current) == taken.guide then
-			if i == 1 and not stop.side and not taken.from then
-				ns.char.taken = nil
-				return
+	if not taken[1] then return end
+	-- (The guide's own first step: the first not put before it for being taken, GuideStops.)
+	local own
+	for _, stop in ipairs(guided) do
+		if not stop.taken then own = stop break end
+	end
+	local front = {}
+	for _, took in ipairs(taken) do
+		local found
+		for i, stop in ipairs(guided) do
+			if stop.view.step.index == took.index and (stop.view.guide or G.current) == took.guide then
+				found = i
+				break
 			end
+		end
+		local stop = found and guided[found]
+		if not stop or (stop == own and not stop.side and not took.from) then
+			Forget(took.id)
+		else
 			stop.taken = true
-			table.insert(guided, 1, table.remove(guided, i))
-			return
+			front[#front + 1] = table.remove(guided, found)
 		end
 	end
-	ns.char.taken = nil
+	for i, stop in ipairs(front) do table.insert(guided, i, stop) end
 end
 
--- Taking a step of the guide (taken false: back to the guide's order). The route leads there, and the
--- arrow and both maps with it. An errand you took or a quest you singled out lets go: you're doing this now.
+-- Taking a step of the guide (taken false: letting it go). It goes after the steps you took already, and the route
+-- leads to the first of them, the arrow and both maps with it. An errand you took or a quest you singled out lets
+-- go: you're doing these now.
 function R.TakeStep(stop, taken)
 	if not (stop and stop.kind == "guide") then return end
+	local guide = stop.view.guide or G.current
+	local id = G.StepId(stop.view.step.index, guide)
+	if not id then return end
 	if taken == false then
-		ns.char.taken = nil
+		Forget(id)
 	else
-		local guide = stop.view.guide or G.current
-		local id = G.StepId(stop.view.step.index, guide)
-		if not id then return end
+		local kept = Kept()
+		if kept and kept.key ~= G.KeyOf(guide) then kept = nil end
+		if not kept then
+			kept = { key = G.KeyOf(guide), steps = {} }
+			ns.char.taken = kept
+		end
+		for _, step in ipairs(kept.steps) do
+			if step.id == id then return end
+		end
 		local place, of = R.GuidePlace()
-		ns.char.taken = { key = G.KeyOf(guide), id = id, from = place and G.StepId(place, of) or nil }
+		kept.steps[#kept.steps + 1] = { id = id, from = place and G.StepId(place, of) or nil }
 		local errand = R.errandLed
 		if errand then
 			R.errandLed = nil
@@ -2490,6 +2567,32 @@ function R.TakeStep(stop, taken)
 		end
 		ns.char.singled = nil
 	end
+	ns.Refresh()
+	if ns.ApplyPins then ns.ApplyPins(true) end
+end
+
+-- Moves a step you took up (-1) or down (1) the order, or to its top (true).
+function R.MoveTaken(stop, by)
+	local kept = Kept()
+	local id = kept and stop and stop.view and G.StepId(stop.view.step.index, stop.view.guide or G.current)
+	if not id then return end
+	local steps = kept.steps
+	for i, step in ipairs(steps) do
+		if step.id == id then
+			local to = by == true and 1 or math.max(1, math.min(#steps, i + by))
+			if to == i then return end
+			table.insert(steps, to, table.remove(steps, i))
+			ns.Refresh()
+			if ns.ApplyPins then ns.ApplyPins(true) end
+			return
+		end
+	end
+end
+
+-- Every step you took let go: back to the guide's order.
+function R.LetGoTaken()
+	if not ns.char.taken then return end
+	ns.char.taken = nil
 	ns.Refresh()
 	if ns.ApplyPins then ns.ApplyPins(true) end
 end
@@ -3154,6 +3257,7 @@ end
 
 R.ERRAND_FLY = 800   -- yards (straight): a leading errand farther than this is given a journey (a flight)
 R.journeyKept = {}   -- by stop (Key): { journey, the place it is to, its level and height, where it was from }
+R.finds = {}         -- by stop (Key): when its journey began to be found, while it still is
 R.journeysOpen = nil -- true while a journey of the route as last built was still being worked out (ShyQuest.lua builds it again)
 R.JOURNEY_SLACK = 100 -- yards farther from the stop than when its journey was worked out before it is again
 R.JUMP = 60          -- yards between two pulses that nobody runs: a hearthstone, a portal
@@ -3240,6 +3344,9 @@ local function WithJourneys(route)
 				if state == "working" then
 					R.journeyKept[key], R.journeysOpen = nil, true
 					stop.finding = true
+					-- (Since when: the walk there is held back only a moment, W.Finding.)
+					R.finds[key] = R.finds[key] or GetTime()
+					stop.findingSince = R.finds[key]
 				else
 					board = Boards(journey, here.world)
 					R.journeyKept[key] = { journey = journey, toN = stop.north, toW = stop.west, level = level, up = up,
@@ -3247,6 +3354,7 @@ local function WithJourneys(route)
 						boarding = board and W.Between(fromN, fromW, board.north, board.west) }
 				end
 			end
+			if state ~= "working" then R.finds[key] = nil end
 			Shy.Clock("route: journeys"):Lap(debugprofilestop() - from)
 			if journey then
 				-- (One still being worked out is no way followed yet: the last one known stays the lead.)
@@ -3260,7 +3368,7 @@ local function WithJourneys(route)
 						ride.color = stop.color
 						-- (Whose ride it is: R.RefitErrands keeps it with that stop.)
 						ride.toward = R.Ident(stop)
-						ride.finding = stop.finding
+						ride.finding, ride.findingSince = stop.finding, stop.findingSince
 						out[#out + 1] = ride
 					end
 				end
@@ -3283,7 +3391,19 @@ local function WithJourneys(route)
 		end
 	end
 	journeys = now
+	if R.journeysOpen then R.Recheck() end
 	return out
+end
+
+-- A journey still open is asked again a second on, news or none. The ground tells only of a walk it was working
+-- out; one it had no room for is waited on by nobody, and the stop stood "finding" until you walked on.
+function R.Recheck()
+	if R.rechecking then return end
+	R.rechecking = true
+	C_Timer.After(1, function()
+		R.rechecking = nil
+		if ns.JourneyKnown then ns.JourneyKnown() end
+	end)
 end
 
 -- The flight points the character knew before ShyWay kept them (ns.char.flights, by name): ShyWay's now,
@@ -3964,7 +4084,7 @@ function R.Build()
 	R.built = (R.built or 0) + 1
 	errandsFound = false
 	local tick = debugprofilestop()
-	local took = R.StepTaken()
+	local took = R.StepsTaken()
 	local guided = GuideStops(false, took)
 	TakenFirst(guided, took)
 	Shy.Clock("route: guide stops"):Lap(debugprofilestop() - tick)

@@ -1324,6 +1324,7 @@ function Plate:SetUnit(unit)
 	end
 	self.locked, self.lock = nil, nil
 	self.tone, self.glide, self.hold, self.margin = nil, nil, nil, nil
+	if self.health.near then self.health.near:Hide() end
 	self.guild, self.guildLine, self.guildKin = nil, nil, nil
 	self.minion, self.kin = nil, nil
 	self.health.light:Hide()
@@ -1345,6 +1346,7 @@ function Plate:Clear()
 	P.aimed[self], P.hovered[self] = nil, nil
 	self.locked, self.lock = nil, nil
 	self.tone, self.glide, self.hold, self.margin = nil, nil, nil, nil
+	if self.health.near then self.health.near:Hide() end
 	self.guild, self.guildLine, self.guildKin = nil, nil, nil
 	self.minion, self.kin = nil, nil
 	self.seal.said = nil   -- (the next unit's level is written whatever this one's was)
@@ -1415,7 +1417,8 @@ function Plate:UpdateMode()
 			-- The one being headed for is a name on its plaque, whatever it is to you.
 			mode = "name"
 		elseif self:IsFriend() then
-			if db.friendNames then mode = "name" end
+			-- (Your own pet keeps its bar: its health is yours to watch.)
+			if db.friendNames and not (db.ownPet and R.Minion(unit) == "mine") then mode = "name" end
 		elseif db.calm and not R.Fighting(unit) then
 			mode = "name"
 		end
@@ -1776,7 +1779,31 @@ local function Close(a, b)
 	return math.abs(a - b) < 1 / 255
 end
 
+-- Your own pet's bar where the game keeps its standing to itself: how near the pull is can't be read, so nothing
+-- can pick a color by it. The number goes straight to a fill of the lost color over the bar, as the threat
+-- meter's goes to its bars: the bar reddens from its left end as the pull comes, and is all red at it.
+function Plate:UpdateNear()
+	local near = self.read == U and U.PetNear(self.unit, ns.T.db) or nil
+	local fill = self.health.near
+	if not Secret(near) then
+		if fill then fill:Hide() end
+		return
+	end
+	if not fill then
+		fill = CreateFrame("StatusBar", nil, self.health)
+		fill:SetAllPoints(self.health)
+		fill:SetFrameLevel(self.health:GetFrameLevel() + 1)
+		fill:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+		fill:SetStatusBarColor(C.lost[1], C.lost[2], C.lost[3], 0.6)
+		fill:SetMinMaxValues(0, 100)
+		self.health.near = fill
+	end
+	fill:SetValue(near)
+	fill:Show()
+end
+
 function Plate:UpdateColor()
+	self:UpdateNear()
 	local r, g, b, margin = U.Color(self.unit, ns.T.db, self.read)
 	local was = self.margin
 	self.margin = margin

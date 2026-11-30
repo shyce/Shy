@@ -18,9 +18,17 @@ local Several, Theme = ns.Several, ns.Theme
 -- The width the keys' controls are drawn best at: a room of the /shy window, inside its margins.
 Keys.WIDE = 676
 
-local function Brief()
+-- Your class's keys are laid out now.
+local function Laid()
 	local mine = Keys.Mine()
-	return Scheme().name .. (mine and Keys.Has(mine.addon) and ", laid out" or ", not laid out")
+	return mine ~= nil and Keys.Has(mine.addon) == true
+end
+
+-- What your keys are, as the welcome and the overview say it: the same words before Save and after the reload.
+local function Brief()
+	local def = Laid() and HOTVIEW.picks[Keys.Mode()]
+	if def then return Scheme().name .. ", " .. def.brief end
+	return Scheme().name .. (Laid() and ", set up" or ", not set up")
 end
 
 -- The /shy window's Keys room: one page to change your keys on, not setup's walk again. Each part is a line on
@@ -132,12 +140,25 @@ end
 -- (the model's: setup's page and the /shy window's Save both note picks and do them together)
 local Picks, Unpick = Hot.Picks, Hot.Unpick
 local Settle = Hot.Settle
+-- What setup can put back: the list's picks and how you move, as they are now.
+local function Held()
+	local held = Picks()
+	held.move = Keys.Scheme()
+	return held
+end
+local function Restore(was)
+	Unpick(was)
+	if was.move and was.move ~= Keys.Scheme() then Keys.SetScheme(was.move) end
+end
 -- Setup's page for your keys: one question in the middle of the page, and Yes or No. Yes walks through setting
 -- them up (setup's walk of your keys, below); No leaves your key binds, macros and bars alone, all of them.
 -- Answered, the answer stays lit and a line under it says what it comes to; Yes again walks through it again.
 --   Keys.Ask(parent, width, plan, room) -> f: f:Refresh(), f:Fit(room)
 local ASK = { width = 460, gap = 16, button = 136, board = 22, pad = 40 }
 Keys.QUESTION = "Want your key binds, macros and bars set up for you as you level?"
+Keys.CHANGE = "Your keys are set up. Keep them?"
+Keys.SAY = "Every ability gets a key close to your hand. Your bars and macros are set up for you. Each new ability goes on its key when you learn it. You'll see it all before anything changes, and one click puts it all back."
+Keys.KEEP = "Yes keeps them, and lets you look through them or change them. No puts every button, hotkey and macro back the way you had it."
 function Keys.Ask(parent, width, plan, room)
 	local f = CreateFrame("Frame", nil, parent)
 	f.room = room or 400
@@ -151,7 +172,7 @@ function Keys.Ask(parent, width, plan, room)
 	f.board:SetPoint("TOP")
 	f.question = UI.Text(column, Keys.QUESTION, 18, true, C.head)
 	f.question:SetPoint("TOP", f.board, "BOTTOM", 0, -ASK.board)
-	f.say = UI.Text(column, "Every ability gets a key close to your hand. Your bars and macros are set up for you. Each new ability goes on its key when you learn it. You'll see it all before anything changes, and one click puts it all back.", 12, false, C.dim)
+	f.say = UI.Text(column, Keys.SAY, 12, false, C.dim)
 	f.say:SetPoint("TOP", f.question, "BOTTOM", 0, -10)
 	f.answer = UI.Text(column, "", 12, false, C.text)
 	for _, text in ipairs({ f.question, f.say, f.answer }) do
@@ -171,7 +192,10 @@ function Keys.Ask(parent, width, plan, room)
 			f:Refresh()
 			if Shy.Setup and Shy.Setup.Walk then Shy.Setup.Walk("keys") end
 		else
-			plan.keys.pick = "skip"
+			-- (No after a Yes: what its walk changed, its picks and how you move, goes back as it was. With your keys
+			-- set up, No is putting them back the way you had them, done by Save: "off". Else nothing is touched.)
+			if plan.keys.pick ~= "skip" and plan.keys.was then Restore(plan.keys.was) end
+			plan.keys.pick = Laid() and "off" or "skip"
 			f:Refresh()
 			if Shy.Setup and Shy.Setup.Walk then Shy.Setup.Walk("keys") end   -- (its pages go from the rail)
 		end
@@ -192,15 +216,29 @@ function Keys.Ask(parent, width, plan, room)
 	function f:Refresh()
 		local keys = plan.keys or {}
 		local pick = keys.pick
-		-- (No is lit until you say Yes: it is what Next and Finish do)
-		local yes = keys.asked and pick ~= "skip"
-		local no = pick == "skip" or pick == nil
+		local laid = Laid()
+		-- Set up already: asked whether to keep them. Yes keeps them (and looks through them, when pressed); No puts
+		-- them back the way you had them, at Save. Not set up: whether to set them up; No leaves everything alone.
+		self.question:SetText(laid and Keys.CHANGE or Keys.QUESTION)
+		self.say:SetText(laid and Keys.KEEP or Keys.SAY)
+		local yes, no
+		if laid then
+			no = pick == "off"
+			yes = not no
+		else
+			yes = keys.asked and pick ~= "skip"
+			no = pick == "skip" or pick == nil   -- (lit until you say Yes: it is what Next and Finish do)
+		end
 		self.yes:SetPrimary(not no)
 		self.yes:SetOn(yes == true)
 		self.no:SetOn(no == true)
 		self.board:Light(function(letter) return Scheme().move[letter] == true end)
-		if no then
-			self.answer:SetText("Your key binds, macros and bars stay exactly as they are.")
+		if laid and pick == "off" then
+			self.answer:SetText("When you save, every button, hotkey and macro goes back to how you had it before your keys were set up.")
+		elseif laid and (pick == "skip" or pick == nil) then
+			self.answer:SetText("Your keys are set up (" .. Scheme().name .. "). They stay exactly as they are.")
+		elseif no then
+			self.answer:SetText("Your keys aren't set up. Your key binds, macros and bars stay exactly as they are.")
 		elseif yes then
 			local line = Keys.STEP.Lines(plan)[1]
 			self.answer:SetText(("%s. Press Yes to look through it again."):format(line.text))
@@ -272,25 +310,29 @@ end
 Keys.STEP = {
 	id = "keys", order = 23.5, title = "Your keys", glyph = "action",
 	ask = "Your keys", lead = "",
+	-- (Laid out: a line of its own on setup's welcome, as when you set them up there.)
+	set = function() return Laid() end,
 	-- (Yes: the walk through them hangs under this page on the rail, and Next goes through it)
 	walks = function(plan)
 		local pick = plan and plan.keys and plan.keys.pick
-		return pick ~= nil and pick ~= "skip"
+		return pick ~= nil and pick ~= "skip" and pick ~= "off"   -- (put back: nothing to walk, Save does it)
 	end,
 	brief = function(plan)
 		local pick = plan and plan.keys and plan.keys.pick
-		if pick == "skip" then return "Left as they are" end
+		-- (Left alone: what they are, so nobody reads "No" as keys switched off.)
+		if pick == "skip" then return Laid() and Brief() or "Not set up" end
+		if pick == "off" then return Laid() and "Put back as you had them" or "Not set up" end
 		if not HOTVIEW.picks[pick] or not Keys.Mine() then return Brief() end
 		return Scheme().name .. ", " .. HOTVIEW.picks[pick].brief
 	end,
 	-- (always No to begin with: Next after Next never walks into your keys, and Finish leaves them as they are,
 	-- laid out or not; Yes is the only way in)
 	Plan = function(plan)
-		plan.keys = { pick = "skip", was = Picks() }
+		plan.keys = { pick = "skip", was = Held() }
 	end,
-	-- (the list's picks are noted as they are made: put back if the window closes without Finish)
-	Worn = Picks,
-	PutBack = function(was) Unpick(was) end,
+	-- (the list's picks and how you move are noted as they are made: put back if the window closes without Finish)
+	Worn = Held,
+	PutBack = Restore,
 	Build = function(parent, width, plan, room) return Keys.Ask(parent, width, plan, room) end,
 	Lines = function(plan)
 		local mine = Keys.Mine()
@@ -340,7 +382,9 @@ Keys.STEP = {
 	Run = function(plan)
 		local mine = Keys.Mine()
 		local pick = plan.keys and plan.keys.pick
-		if not mine or not pick or pick == "skip" then return false end   -- (No: nothing of your keys is touched)
+		-- (No: nothing of your keys is touched, and what a Yes walked through before it is put back.)
+		if pick == "skip" and plan.keys.was then Restore(plan.keys.was) end
+		if not mine or not pick or pick == "skip" then return false end
 		Settle(plan.keys.was)    -- (what was picked in the list: done now, as Finish promises)
 		local laid = Keys.Has(mine.addon)
 		if pick == "off" then

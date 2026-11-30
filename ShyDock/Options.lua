@@ -60,6 +60,24 @@ end
 -- (Preview.Wear puts the console on and draws again itself.)
 local function Picked() end
 
+-- A side bar out beside the others, or tucked in its drawer (Drawers.lua), for the layout in use. Its handle
+-- pins it too: the rows read again.
+Shy:On("SHY_DRAWER", function() Shy.Settings.Refresh() end)
+local function SideBar(key, label)
+	return { id = "side." .. key, label = label, default = true, enabled = Active, words = "side bar drawer tuck rack handle",
+		shown = function() return ns.Drawers.RackThere(key) end,
+		get = function() return ns.Drawers.RackOut(key) end,
+		set = function(v) ns.Drawers.PinRacks({ [key] = v and true or false }) end,
+		apply = function() end,
+		desc = "It stays out beside your bars. With this off, it tucks away until you point at its handle." }
+end
+
+-- A row of the game's cooldown manager, on or off (Layout.lua, L.ROW_ON): the console laid out again without it.
+local function Row(key, label, desc, words)
+	return { key = key, label = label, words = "cooldown manager show hide " .. words, desc = desc,
+		apply = function() ns.Preview.Switch() end }
+end
+
 local function SetStep(step)
 	if not L.Report(L.SetUp(nil, nil, { step = step, words = "Your bars are set. Reload to apply them." })) then return end
 	-- Picked by hand: the bars aren't offered again until the abilities need more than this.
@@ -80,18 +98,18 @@ T:Settings({
 
 	{ note = "This character isn't set up yet. Pick a layout to set it up, with a reload.", alert = true,
 		shown = function() return not Active() end },
-	{ label = "Layout", items = Styles, default = function() return ns.Console.STYLE end, get = function() return L.Style() end, set = function(v) ns.Preview.Wear("style", v) end,
+	{ id = "style", label = "Layout", items = Styles, default = function() return ns.Console.STYLE end, get = function() return L.Style() end, set = function(v) ns.Preview.Wear("style", v) end,
 		apply = Picked, words = "console flanks open stack center healer tank minimal by role classic set up",
 		desc = "Where your bars, frames, chat and meter go. You see your pick right away, then reload when you close." },
-	{ label = "Size", items = Sizes, default = function() return ns.Console.DEFAULT end, get = function() return L.Size() end, set = function(v) ns.Preview.Wear("size", v) end,
+	{ id = "size", label = "Size", items = Sizes, default = function() return ns.Console.DEFAULT end, get = function() return L.Size() end, set = function(v) ns.Preview.Wear("size", v) end,
 		apply = Picked, enabled = Active, words = "compact roomy grand big small",
 		desc = "How much room the console takes along the bottom of your screen." },
-	{ label = "Cooldown size", items = Vessel(ns.Vessel.SIZES), enabled = Active, words = "cooldown manager icons bars small medium large",
+	{ id = "cockpitSize", label = "Cooldown size", items = Vessel(ns.Vessel.SIZES), enabled = Active, words = "cooldown manager icons bars small medium large",
 		default = function() return ns.Vessel.SizeOf(T.defaults.cockpitScale) end,
 		get = function() return ns.Vessel.SizeOf(L.Scale()) end,
 		set = function(v) T.db.cockpitScale = ns.Vessel.SCALES[v] end,
 		desc = "How big your cooldowns and tracked bars are, in the cooldown manager under your character." },
-	{ label = "Tracked bars", items = Vessel(ns.Vessel.SIDES), enabled = Active, words = "tracked buffs bars side left right",
+	{ id = "barsSide", label = "Bars side", items = Vessel(ns.Vessel.SIDES), enabled = Active, words = "tracked buffs bars side left right",
 		default = function() return T.defaults.barsSide end,
 		get = function() return L.BarsSide() end,
 		set = function(v) T.db.barsSide = v end,
@@ -108,9 +126,21 @@ T:Settings({
 		desc = "The guide and group status stack in one panel under the minimap, with a tab each. Right-click it to take one out." },
 	{ key = "menuDrawer", label = "Menu in a drawer", sub = true, enabled = Arranged, words = "micro menu bags tray pull",
 		desc = "The micro menu and bags tuck away under the guide. Point at the pull to slide them out, or click it to keep them out." },
+	-- (Only a side the layout has a bar on. Clicking a bar's handle pins it too.)
+	SideBar("left", "Left side bar"),
+	SideBar("right", "Right side bar"),
 	{ note = "If you change these in a fight, they kick in when it ends." },
 
 	{ section = "Cooldown manager" },
+	-- (Each row of the game's cooldown manager. Off, it's hidden; the rest stay, the cast bar and swing timer too.)
+	Row("cooldowns", "Cooldowns", "Your main cooldowns, in the row under your character.", "essential gems"),
+	Row("utility", "Utility", "Your smaller cooldowns, in the row of tiles.", "utility tiles"),
+	Row("trackedBuffs", "Tracked buffs", "Buffs you track, as icons on the cooldown manager.", "buff icons"),
+	Row("trackedBars", "Tracked bars", "Buffs you track, as bars with their time left.", "bars timers"),
+	{ key = "display", label = "Health and power", words = "personal resource display mana energy rage bars under character",
+		apply = function() ns.Preview.Switch() end,
+		desc = "Your health and power show in the cooldown manager too, just under your character." },
+	{ note = "To have a piece stand on its own, take the cooldown manager apart (below)." },
 	{ key = "cockpitFollow", label = "See-through", enabled = Active, words = "opacity transparent solid background",
 		desc = "The cooldown manager is as see-through as the Background you set in Theme. With this off, it's solid." },
 	-- (On, but the layout in use was written without it: off is the truth, and switching it on writes it.)

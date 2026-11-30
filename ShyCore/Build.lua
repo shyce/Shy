@@ -405,7 +405,7 @@ B.RELOAD = RELOAD
 
 Shy.core:Settings({
 	{ section = "Talents", shown = function() return #B.Builds() >= 2 end },
-	{ label = "Leveling build", words = "spec talents build", shown = function() return #B.Builds() >= 2 end,
+	{ id = "build", label = "Leveling build", words = "spec talents build", shown = function() return #B.Builds() >= 2 end,
 		default = function()
 			local first = B.Builds()[1]
 			return first and first.build.id
@@ -570,13 +570,14 @@ B.Step = {
 		end
 		return lines
 	end,
-	-- Kept with the character, not in a profile: there is nothing to wait for. The cooldown manager's lineup
-	-- shows after the reload that ends the setup.
+	-- Kept with the character, not in a profile: there is nothing to wait for. Picked through the settings
+	-- list's row, the one already followed too (chosen for good). The cooldown manager's lineup shows after the
+	-- reload that ends the setup: the row asks for it.
 	Run = function(plan)
 		if not Picked(plan) then return false end
 		plan.talents.picked = nil   -- (chosen for good now: the next plan reads it as any other)
-		B.Choose(plan.talents.build)
-		return B.Lineup(plan.talents.build)
+		Shy.Settings.Set(Shy.Settings.Entry("Core", "build"), plan.talents.build)
+		return false
 	end,
 }
 -- (The tests load the core without its setup window.)

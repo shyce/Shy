@@ -2061,8 +2061,14 @@ local function Ahead(most)
 	-- across the continent.)
 	for _, stop in ipairs(R.stops) do
 		if stop.kind == "guide" and not stop.side and stop.view then
+			-- (So does a step you took as the next one, wherever the guide has it: the way led on from its ride to
+			-- whatever the guide had first, and came to the step you took after that.)
 			local among = false
-			for _, view in ipairs(ahead) do among = among or view.step == stop.view.step end
+			for i = #ahead, 1, -1 do
+				if ahead[i].step == stop.view.step then
+					if stop.taken then table.remove(ahead, i) else among = true end
+				end
+			end
 			if not among and stop.north then
 				table.insert(ahead, 1, setmetatable({ map = stop.map, x = stop.x, y = stop.y, continent = stop.continent, north = stop.north,
 					west = stop.west }, { __index = stop.view }))

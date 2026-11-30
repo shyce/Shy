@@ -953,7 +953,7 @@ local function ListPaint(row, entry, wide, leading, aside)
 	row:SetAlpha(aside and LIST.aside or 1)
 	-- A quest that changed where you were being led wears that change's color, and no other row does: gold for a
 	-- quest of the chain you follow, blue for one you put on your route yourself. As on the card (Card.lua, Node.Mine).
-	local wash = Rows.chain[id] and ns.Chain.COLOR or (ns.Plan and ns.Plan.Picked(id) and ns.MARK.gem) or nil
+	local wash = Rows.chain[id] and ns.Chain.Color() or (ns.Plan and ns.Plan.Picked(id) and ns.MARK.gem) or nil
 	if row.washed ~= wash then
 		row.washed = wash
 		if wash then
@@ -1048,7 +1048,7 @@ local function ListMode()
 	end
 	local guide = ns.Guide and ns.Guide.current
 	if not (guide and guide.run and ns.Run) then return nil end
-	if guide.chain then return "QUEST CHAIN", guide.title, ns.Chain.COLOR, ns.Run.BackWords(true), ns.Chain.Stop end
+	if guide.chain then return "QUEST CHAIN", guide.title, ns.Chain.Color(), ns.Run.BackWords(true), ns.Chain.Stop end
 	return "DUNGEON RUN", guide.title, guide.theme and guide.theme.color or C.hot, ns.Run.BackWords(true), ns.Run.Stop
 end
 

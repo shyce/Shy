@@ -1,7 +1,7 @@
 -- What the game says about the threat on one mob, for everyone in your group.
 --
 -- The mob: the nameplate under the mouse in a fight (db.hover), else your target, else (your target a friend, as a
--- healer's is) your target's target. Each member and pet is asked UnitDetailedThreatSituation(member, mob):
+-- healer's is) your target's target, else your pet's target. Each member and pet is asked UnitDetailedThreatSituation(member, mob):
 --   scaled    how close they are to pulling it, 100 at the pull; the one holding it is at 100
 --   raw       their threat as a share of the holder's (a melee attacker pulls at 110, a ranged one at 130)
 --   status    the game's own state, 0 to 3, as its aggro display colors it (UnitThreatSituation)
@@ -29,7 +29,7 @@ local function Secret(v) return issecretvalue(v) end
 local function Readable(v) return not issecretvalue(v) and v ~= nil end
 
 -- How often each unit the mob is read through came to stand for another (Rd.Key, where the GUID is secret).
-local turns = { target = 0, targettarget = 0, mouseover = 0 }
+local turns = { target = 0, targettarget = 0, mouseover = 0, pettarget = 0 }
 local watch = CreateFrame("Frame")
 watch:RegisterEvent("PLAYER_TARGET_CHANGED")
 watch:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
@@ -41,6 +41,8 @@ watch:SetScript("OnEvent", function(_, event, unit)
 		turns.mouseover = turns.mouseover + 1
 	elseif unit == "target" then
 		turns.targettarget = turns.targettarget + 1
+	elseif unit == "pet" then
+		turns.pettarget = turns.pettarget + 1
 	end
 end)
 
@@ -60,13 +62,15 @@ local function Hostile(unit)
 	return not Secret(dead) and not dead
 end
 
--- The mob the meter reads.
+-- The mob the meter reads. With no enemy of your own targeted, the one your pet is fighting (sent in with no
+-- target, or at its own).
 function Rd.Mob()
 	if T.db.hover and UnitAffectingCombat("player") and Hostile("mouseover") and C_NamePlate.GetNamePlateForUnit("mouseover") then
 		return "mouseover"
 	end
 	if Hostile("target") then return "target" end
 	if UnitExists("target") and not Hostile("target") and Hostile("targettarget") then return "targettarget" end
+	if Hostile("pettarget") then return "pettarget" end
 	return nil
 end
 

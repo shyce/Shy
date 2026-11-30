@@ -237,8 +237,10 @@ local FRIEND_NAMES = { "nameplateShowOnlyNameForFriendlyPlayerUnits", CLASS_NAME
 -- The game gives out 40 nameplates and no more, the nearest first; past them it writes a name over the unit itself
 -- (in our font: ShyPlates.lua). A friendly player's pet, totem or guardian has a nameplate only where the game is
 -- told to give its kind one: outdoors, while pets are ours to name (db.pets) this is on, so it is a small name with
--- its owner under it; otherwise off, so the plates go to players, NPCs and enemies. In an instance a friend's
--- nameplate is the game's own to draw, and the setting is as it was.
+-- its owner under it; otherwise off, so the plates go to players, NPCs and enemies. It is on as well while you
+-- have a pet of your own out and it is to have its plate (db.ownPet): the game has one setting for every friend's
+-- minion, yours among them. In an instance a friend's nameplate is the game's own to draw, and the setting is as
+-- it was.
 local PET_PLATES = "nameplateShowFriendlyPlayerMinions"
 -- The guild under a name the game writes: a second line on every player past the 40. Off while ShyPlates is on.
 local GUILD_LINE = "UnitNamePlayerGuild"
@@ -284,7 +286,7 @@ local function Settings()
 			Hold(db, name, wanted, (name == CLASS_NAMES and not db.classColors) and "0" or "1")
 		end
 	end
-	Hold(db, PET_PLATES, db.on and not IsInInstance(), db.pets and "1" or "0")
+	Hold(db, PET_PLATES, db.on and not IsInInstance(), (db.pets or (db.ownPet and UnitExists("pet"))) and "1" or "0")
 	Hold(db, GUILD_LINE, db.on, "0")
 	for name in pairs(db.cvars) do
 		if not HELD[name] then Hold(db, name, false) end
@@ -309,6 +311,14 @@ end
 local function Each(method, ...)
 	for _, plate in pairs(active) do plate[method](plate, ...) end
 end
+
+-- Your own pet's plate, or nil.
+local function Own()
+	for _, plate in pairs(active) do
+		if plate.minion == "mine" then return plate end
+	end
+end
+D.Own = Own
 
 -- A new target or focus changes only the plates it was or is now, and every plate's alpha when a target comes
 -- or goes. A plate is the new one only if its GUID is the token's; one whose GUID the game kept, or one marked
@@ -421,6 +431,20 @@ local HANDLERS = {
 	PLAYER_GUILD_UPDATE = function() Each("UpdateName") end,
 	-- Threat colors depend on group and role.
 	GROUP_ROSTER_UPDATE = function() Each("UpdateColor") end,
+	-- A pet come or gone: the game's setting for minions' nameplates goes with it (out of a fight).
+	UNIT_PET = function(unit)
+		if unit == "player" then Settings() end
+	end,
+	-- How your pet stands with what it fights moves with that unit's threat list and with your own standing: no
+	-- event of the pet's plate says so. Its bar is looked at again whenever anyone's does.
+	UNIT_THREAT_LIST_UPDATE = function()
+		local plate = Own()
+		if plate then plate:UpdateColor() end
+	end,
+	UNIT_THREAT_SITUATION_UPDATE = function()
+		local plate = Own()
+		if plate then plate:UpdateColor() end
+	end,
 	PLAYER_ROLES_ASSIGNED = function() Each("UpdateColor") end,
 	-- A fight begins: the store grows toward what is on screen, a plate a frame.
 	PLAYER_REGEN_DISABLED = function()

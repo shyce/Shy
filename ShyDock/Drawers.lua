@@ -169,7 +169,13 @@ function W.RackOut(key)
 	return d:IsOpen() == true
 end
 
--- Setup's picks for the racks ({ right = out, left = out }): pinned while the console's layout is in use
+-- A rack's drawer in use: the layout has a side bar there, out of the reveal.
+function W.RackThere(key)
+	local d = racks[key]
+	return d ~= nil and d.on == true
+end
+
+-- The picks for the racks ({ right = out, left = out }): pinned while the console's layout is in use
 -- (a drawer's pin is kept per layout). Returns whether they could be.
 function W.PinRacks(sides)
 	if not ns.Layout.IsActive() then return false end

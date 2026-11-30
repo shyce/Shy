@@ -61,22 +61,19 @@ end
 -- The game's categories in the order it lists them, every cooldown's place by default.
 local function Sets()
 	local C = Enum.CooldownViewerCategory
-	local order, default, cooldowns, auras = {}, {}, {}, {}
-	local kinds = {
-		{ C.Essential, cooldowns }, { C.Utility, cooldowns }, { C.TrackedBuff, auras }, { C.TrackedBar, auras },
-		{ C.EquipSlotEssential }, { C.EquipSlotTracked }, { C.SpecAgnosticEssential }, { C.SpecAgnosticTracked },
-	}
+	local order, default = {}, {}
+	local kinds = { C.Essential, C.Utility, C.TrackedBuff, C.TrackedBar,
+		C.EquipSlotEssential, C.EquipSlotTracked, C.SpecAgnosticEssential, C.SpecAgnosticTracked }
 	for _, kind in ipairs(kinds) do
-		for _, id in ipairs(C_CooldownViewer.GetCooldownViewerCategorySet(kind[1], true)) do
+		for _, id in ipairs(C_CooldownViewer.GetCooldownViewerCategorySet(kind, true)) do
 			local info = C_CooldownViewer.GetCooldownViewerCooldownInfo(id)
 			if info and not default[id] then
 				order[#order + 1] = id
 				default[id] = info.category
-				if kind[2] and info.spellID then kind[2][info.spellID] = id end
 			end
 		end
 	end
-	return order, default, cooldowns, auras
+	return order, default
 end
 
 local function Decode(text)
@@ -98,28 +95,32 @@ end
 -- The layout: the lineup's cooldowns first, row by row, each with its category written. A class cooldown
 -- the lineup does not name is hidden: the rows show the build's rotation and its utility, not the rest of
 -- what the class can do. A racial or a trinket keeps the game's own place.
+-- The lineup names the game's cooldown IDs. A ranked spell is reported by the rank you know, and only
+-- once your spellbook is in, so matching by spell would change from one login to the next.
 local function Layout(lineup)
 	local C = Enum.CooldownViewerCategory
-	local list, category, cooldowns, auras = Sets()
+	local list, category = Sets()
 	local hidden = {
 		[C.Essential] = C.HiddenActive, [C.Utility] = C.HiddenActive,
 		[C.TrackedBuff] = C.HiddenPassive, [C.TrackedBar] = C.HiddenPassive,
 	}
 	local order, placed, categories = {}, {}, {}
 	local function Put(id, category)
-		if not id or placed[id] then return end
+		if placed[id] then return end
 		placed[id] = true
 		order[#order + 1] = id
 		categories[category] = categories[category] or {}
 		table.insert(categories[category], id)
 	end
 	local rows = {
-		{ "essential", cooldowns, C.Essential }, { "utility", cooldowns, C.Utility },
-		{ "bars", auras, C.TrackedBar }, { "buffs", auras, C.TrackedBuff },
-		{ "hideCooldowns", cooldowns, C.HiddenActive }, { "hideAuras", auras, C.HiddenPassive },
+		{ "essential", C.Essential }, { "utility", C.Utility }, { "bars", C.TrackedBar }, { "buffs", C.TrackedBuff },
+		{ "hideCooldowns", C.HiddenActive }, { "hideAuras", C.HiddenPassive },
 	}
 	for _, row in ipairs(rows) do
-		for _, spell in ipairs(lineup[row[1]] or {}) do Put(row[2][spell], row[3]) end
+		-- One the game doesn't list (a patch took it out) is left out.
+		for _, id in ipairs(lineup[row[1]] or {}) do
+			if category[id] then Put(id, row[2]) end
+		end
 	end
 	for _, id in ipairs(list) do
 		if not placed[id] then

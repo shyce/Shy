@@ -33,7 +33,8 @@ local function Items()
 				key = f.id, group = f.category, title = f.title, desc = f.desc, default = f.default or false,
 				ask = a ~= nil, order = a and a.order, suggest = a and a.suggest, say = a and a.say,
 				get = function() return f:IsOn() and true or false end,
-				set = function(on) f:SetOn(on) end,
+				-- (Through the settings list, as a click there would.)
+				set = function(on) Shy.Settings.Change("Tweaks", "features." .. f.id, on and true or false) end,
 			}
 		end
 	end
@@ -42,7 +43,7 @@ end
 
 Shy.Setup.Questions({
 	id = "tweaks", order = 25, title = "Tweaks", noun = "tweaks", glyph = "use", tab = "game",
-	lead = "Pick the ones you like. The rest of the tweaks are already set to sensible defaults.",
+	lead = "Every tweak, by category, set to sensible defaults. Type to find one, and tick the ones you like.",
 	groups = ns.CATEGORIES,
 	items = Items,
 })

@@ -462,7 +462,17 @@ function Tier.Joins(data, tileRow, tileCol)
 					last = here
 				end
 			end
-			open.offs, open.ins = Tier.InsOf(data, text)
+			-- (Turned round as it shipped, data.ins: in order of node, as written, it is these same two texts, one
+			-- after the other. Kept whole: ins begins past the offs, insAt bytes in.)
+			local turned = sorted and data.ins and data.ins[index]
+			if turned and not data.plain then turned = Unpacked(turned) end
+			local size = (Tier.WINDOW * Tier.WINDOW * (data.tiered or 4) + 1) * 2
+			if turned and #turned == size + (#text / 4) * 2 then
+				open.offs, open.ins, open.insAt = turned, turned, size
+			else
+				open.offs, open.ins = Tier.InsOf(data, text)
+				open.insAt = 0
+			end
 		end
 		opened[index] = open
 	end
@@ -579,8 +589,8 @@ function Tier.Ins(data, key, list, search, tolls, tollList)
 				-- (The tier's slot in the tile's turned-round links: Tier.InsOf.)
 				local slot = ((row - tileRow * NODES + 1) * window + col - tileCol * NODES + 1) * many + tier
 				local a, b, c, d = byte(joins.offs, slot * 2 + 1, slot * 2 + 4)
-				local ins = joins.ins
-				local first, last = (a + b * 256) * 2 + 1, (c + d * 256) * 2
+				local ins, insAt = joins.ins, joins.insAt
+				local first, last = insAt + (a + b * 256) * 2 + 1, insAt + (c + d * 256) * 2
 				local tollTile
 				if search and last >= first then
 					local index = tileRow * data.cols + tileCol + 1
@@ -1124,7 +1134,8 @@ local function Step(search, nodes)
 					if joins then
 						local slot = ((inRow + 1) * window + inCol + 1) * many + (node - base) / tierSpan
 						local a, b, c, d = byte(joins.offs, slot * 2 + 1, slot * 2 + 4)
-						ins, first, last = joins.ins, (a + b * 256) * 2 + 1, (c + d * 256) * 2
+						local insAt = joins.insAt
+						ins, first, last = joins.ins, insAt + (a + b * 256) * 2 + 1, insAt + (c + d * 256) * 2
 					elseif joins == nil then
 						listed, last = true, Tier.Ins(data, node, into, roads and search, tolls, intoToll)
 					end

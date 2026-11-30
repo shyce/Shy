@@ -78,8 +78,8 @@ end
 
 -- A console that isn't in use yet (ShyDock is on, the Edit Mode layout in use is the game's or the player's own):
 -- nothing was laid out round these frames, so each stands where that layout has the game's. Yours and your
--- target's on the middle of the game's; your focus under your frame and your target's target under your target's,
--- each at its outer end, so the two sides mirror; your pet under your focus; the party a column hung where the
+-- target's on the middle of the game's; your pet under your frame and your target's target under your target's,
+-- each at its outer end, so the two sides mirror; your focus under your pet; the party a column hung where the
 -- game's hangs. nil with the console in use, without ShyDock, or while the game's frames can't be read.
 local GAME = { player = "PlayerFrame", target = "TargetFrame", party = "PartyFrame" }
 
@@ -100,9 +100,9 @@ local function GameHomes()
 	local left, _, _, top = GameRect(GAME.party)   -- (with nobody in it the game's has no size: its corner is enough)
 	if not left then return nil end
 	homes.party = { "TOPLEFT", "BOTTOM", left - half, top }
-	local _, focus = L.Size("focus")
-	homes.focus = { "TOPLEFT", "BOTTOM", ends.player[1] - half, ends.player[2] - P.SEAM }
-	homes.pet = { "TOPLEFT", "BOTTOM", ends.player[1] - half, ends.player[2] - 2 * P.SEAM - focus * size }
+	local _, pet = L.Size("pet")
+	homes.pet = { "TOPLEFT", "BOTTOM", ends.player[1] - half, ends.player[2] - P.SEAM }
+	homes.focus = { "TOPLEFT", "BOTTOM", ends.player[1] - half, ends.player[2] - 2 * P.SEAM - pet * size }
 	homes.targettarget = { "TOPRIGHT", "BOTTOM", ends.target[3] - half, ends.target[2] - P.SEAM }
 	return homes
 end
@@ -211,12 +211,12 @@ function P.Homes()
 	local _, small = L.Size("focus")
 	small = small * size
 	-- Beside the plates the small frames stand on their foot: your target's target down at your target's outer
-	-- end, your focus its mirror at yours, your pet over your focus.
+	-- end, your pet its mirror at yours, your focus over your pet.
 	local homes = {
 		player = { "BOTTOMRIGHT", "BOTTOM", x - half, y },
 		target = { "BOTTOMLEFT", "BOTTOM", x + half, y },
-		focus = { "BOTTOMRIGHT", "BOTTOM", x - out, y },
-		pet = { "BOTTOMRIGHT", "BOTTOM", x - out, y + small + seam },
+		pet = { "BOTTOMRIGHT", "BOTTOM", x - out, y },
+		focus = { "BOTTOMRIGHT", "BOTTOM", x - out, y + small + seam },
 		targettarget = { "BOTTOMLEFT", "BOTTOM", x + out, y },
 		-- Centred over where your plate and your target's meet: as wide as the two as planned, and in the middle
 		-- whatever its cells' width (the grid's, or one the player gave them).
@@ -228,8 +228,8 @@ function P.Homes()
 		-- Flush with the wing they stand on, not with the plate beside it.
 		local leftEdge, rightEdge = x - half - width, x + half + width
 		if dock.WingEdges then leftEdge, rightEdge = dock:WingEdges() end
-		homes.focus = { "BOTTOMRIGHT", "BOTTOM", leftEdge, roof + seam }
-		homes.pet = { "BOTTOMRIGHT", "BOTTOM", leftEdge, roof + seam + small + seam }
+		homes.pet = { "BOTTOMRIGHT", "BOTTOM", leftEdge, roof + seam }
+		homes.focus = { "BOTTOMRIGHT", "BOTTOM", leftEdge, roof + seam + small + seam }
 		homes.targettarget = { "BOTTOMLEFT", "BOTTOM", rightEdge, roof + seam }
 	end
 	return homes

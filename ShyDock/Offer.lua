@@ -469,23 +469,32 @@ local function Grows()
 	return false
 end
 
+-- The menu's drawer, the bag buttons and the side bars are settings (Options.lua, ShyBags'): set through the
+-- list, as a click there would.
+local Change = Shy.Settings.Change
+
+local function SetMenu(drawer, bags)
+	Change("Dock", "menuDrawer", drawer and true or false)
+	if bags then Change("Bags", "bagButtons", bags) end
+end
+
+-- (Pinned only while the console's layout is in use: a pin is kept per layout.)
+local function SetSides(sides)
+	if not sides then return end
+	for _, key in ipairs({ "left", "right" }) do
+		if sides[key] ~= nil then Change("Dock", "side." .. key, sides[key]) end
+	end
+end
+
 -- The drawer and the bag buttons are profile settings: written now when the character stays on its
 -- profile, else kept by the setup until the profile it switches to has loaded after the reload.
 local function Keep(answers)
-	ns.T.db.menuDrawer = answers.drawer and true or false
-	local keeper = Keeper()
-	if keeper and answers.bags then keeper:SetBagButtons(answers.bags) end
+	SetMenu(answers.drawer, answers.bags)
 end
 
 -- Live: the layout written and applied now (Layout.SetUp's live way), the drawer and the bag buttons set.
 -- Off, what stood when the window opened (worn) goes back. Nothing is written for picks that stand already.
 local worn
-
-local function SetMenu(drawer, bags)
-	ns.T.db.menuDrawer = drawer
-	local keeper = Keeper()
-	if keeper and bags then keeper:SetBagButtons(bags) end
-end
 
 local function Standing(pick)
 	local L, keeper = ns.Layout, Keeper()
@@ -495,8 +504,9 @@ local function Standing(pick)
 end
 
 -- The game's settings for what the layout holds (the game step's rows): put on before it is laid out, while
--- the plan picks them.
-local PIECES = { "damageMeter", "cooldowns", "personalResource" }
+-- the plan picks them. The cooldown manager and your health and power are this addon's settings (Layout.lua's
+-- L.Switch, which every setup runs): never switched here as well, or the two would fight.
+local PIECES = { "damageMeter" }
 local function Pieces(on)
 	local changed = false
 	for _, key in ipairs(PIECES) do
@@ -519,9 +529,7 @@ function O.Wear(plan)
 	-- In a setup's order: the meter, the cooldown manager and your display first, then the bars, then the
 	-- layout once they're up (Layout.Wear).
 	-- The side bars are pinned out or tucked on the layout once it is the one in use (a pin is kept per layout).
-	local function Racks()
-		if pick.sides then ns.Drawers.PinRacks(pick.sides) end
-	end
+	local function Racks() SetSides(pick.sides) end
 	local switched = Pieces(true)
 	if not switched and Standing(pick) or not L.CanSetUp() then
 		Racks()
@@ -639,6 +647,8 @@ S.Step({
 		pick.style = pick.suited or pick.base
 	end,
 	last = true,   -- writing the layout ends in a reload, so every other step runs first
+	-- A layout worn live, or one owing its reload (a cooldown piece switched and back): Finish settles it.
+	owes = function() return ns.Layout.Previewing() or ns.Layout.Owed() end,
 	-- A screen the player made their own (Layout.Custom) is kept unless a layout is picked: the console laid out
 	-- again would undo every change.
 	Plan = function(plan)
@@ -681,13 +691,13 @@ S.Step({
 			opts.keep = true   -- (the menu's drawer as the player left it)
 			if not Standing(pick) then ns.Layout.Report(ns.Layout.SetUp(pick.size, pick.style, opts)) end
 			ns.Layout.Keep()
-			if sides then ns.Drawers.PinRacks(sides) end
+			SetSides(sides)
 			return true
 		end
 		local ok = ns.Layout.Report(ns.Layout.SetUp(pick.size, pick.style, opts))
 		-- The side bars' pins are the layout's: pinned again after the reload, once it is surely the one in use.
 		if ok and sides then
-			ns.Drawers.PinRacks(sides)
+			SetSides(sides)
 			ns.char.sides = sides
 		end
 		return ok
@@ -715,7 +725,7 @@ S.Step({
 				ns.Layout.Unpreview()
 			end
 			-- (Still the console's layout: one set up before. Its side bars as they were.)
-			if kept.sides then ns.Drawers.PinRacks(kept.sides) end
+			SetSides(kept.sides)
 			if ns.Layout.Owed() then Shy.Reload("Your screen is back as it was. Reload to finish.") end
 		end
 		if changed then ns.T:Apply() end

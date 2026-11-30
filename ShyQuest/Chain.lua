@@ -6,11 +6,13 @@
 --   Chain.Of(id) -> { id, ... }           a quest's chain: what it waits on, itself, then what it leads to
 --   Chain.Steps(ids) -> { { id, name, level, state } }   its quests that are yours, one a name, in order.
 --                                         state: "done", "log", "available" or "yet"
---   Chain.Start({ words, quests, weekly }) -> started    follow it (nothing left of it: says so)
+--   Chain.Start({ words, quests, weekly, color }) -> started    follow it (nothing left of it: says so);
+--                                         color = { r, g, b }: a wash of its own (your pet's chain, in your class's)
 --   Chain.Stop()                          back to your guide
 --   Chain.Doing() -> words or nil         the chain followed now
 --   Chain.Make(spec) -> guide             its guide (Run.lua asks, a reload after it began)
---   Chain.COLOR                           what wears it is washed in
+--   Chain.COLOR                           what wears a chain is washed in, unless it has a color of its own
+--   Chain.Color() -> { r, g, b }          what wears the chain followed now is washed in
 -- Bus: SHY_QUEST_CHAIN (words | nil) as one is begun or ended.
 
 local _, ns = ...
@@ -133,7 +135,7 @@ function Chain.Make(spec)
 	if #raws == 0 then return nil end
 	return { name = spec.words, group = GROUP, cond = "", raw = raws, ids = ids, steps = {}, next = {}, internal = true,
 		run = "chain:" .. spec.words, chain = true, title = spec.words, quests = quests, phases = phases, count = #steps,
-		low = low or 0, high = high or 0, theme = { color = Chain.COLOR }, picture = false,
+		low = low or 0, high = high or 0, theme = { color = spec.color or Chain.COLOR }, picture = false,
 		doneWords = "|cffffffff%s|r is done. Back to your guide." }
 end
 
@@ -142,13 +144,19 @@ function Chain.Doing()
 	return type(run) == "table" and type(run.chain) == "table" and run.chain.words or nil
 end
 
+function Chain.Color()
+	local run = ns.char and ns.char.guide and ns.char.guide.run
+	local own = type(run) == "table" and type(run.chain) == "table" and run.chain.color
+	return type(own) == "table" and own or Chain.COLOR
+end
+
 -- The trail in the chain's color while one is followed, and word of it to whoever else wears it.
 local worn
 local function Wear()
 	local doing = Chain.Doing()
 	if doing == worn then return end
 	worn = doing
-	Shy.Maps.SetTrail(doing and Chain.COLOR or nil)
+	Shy.Maps.SetTrail(doing and Chain.Color() or nil)
 	if ns.ApplyPins then ns.ApplyPins(true) end
 	Shy:Fire("SHY_QUEST_CHAIN", doing)
 end
@@ -159,7 +167,7 @@ ns.OnRoute(function() Wear() end)
 
 function Chain.Start(spec)
 	if not (ns.Run and ns.Run.Begin and ns.char) then return false end
-	local saved = { words = spec.words, quests = spec.quests, weekly = spec.weekly or nil }
+	local saved = { words = spec.words, quests = spec.quests, weekly = spec.weekly or nil, color = spec.color or nil }
 	local guide = ns.Run.Begin("chain:" .. spec.words, function() return Chain.Make(saved) end, saved)
 	if not guide then
 		T:Print(("nothing is left to do for |cffffffff%s|r."):format(spec.words))

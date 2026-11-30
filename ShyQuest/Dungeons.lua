@@ -224,18 +224,21 @@ local function Lines(plan)
 	return { { text = "Dungeon quests: " .. named } }
 end
 
--- Writes the way and the ticks into the settings; a ticked dungeon put off before comes back.
+-- The way and the ticks, through the settings list (Options.lua) as clicks there would; a ticked dungeon put
+-- off before comes back. The guide is planned again once, after the last.
 local function Apply(answers)
-	local db = T.db.guide
-	if answers.plan then db.dungeonPlan = answers.plan end
-	if answers.ticked then
-		wipe(db.dungeons)
-		for short in pairs(answers.ticked) do
-			db.dungeons[short] = true
-			ns.Unsnooze(short)
+	local S = Shy.Settings
+	if ns.TellDungeons then ns.TellDungeons() end
+	S.Batch(function()
+		if answers.plan then S.Change("Quest", "guide.dungeonPlan", answers.plan) end
+		if answers.ticked then
+			for _, dungeon in ipairs(ns.Detours()) do
+				local on = answers.ticked[dungeon.short] == true
+				S.Change("Quest", "dungeon." .. dungeon.short, on)
+				if on then ns.Unsnooze(dungeon.short) end   -- (ticked already, but put off: back too)
+			end
 		end
-	end
-	ns.Apply()
+	end)
 end
 
 local function Run(plan)

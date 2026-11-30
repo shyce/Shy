@@ -3913,6 +3913,24 @@ function G.Entry(index)
 	return { guide = guide, step = step, parts = parts }
 end
 
+-- How a step of the current guide stands, without describing it: "todo", "done", "skipped", "skip"; nil when it
+-- isn't for this character.
+function G.State(index)
+	local guide = G.current
+	local step = guide and Step(guide, index)
+	if not step or not Wanted(step) then return nil end
+	return (Evaluate(guide, step))
+end
+
+-- A step of the current guide described whatever its state (its words, for finding it). nil: not for this character.
+function G.Read(index)
+	local guide = G.current
+	local step = guide and Step(guide, index)
+	if not step or not Wanted(step) then return nil end
+	local _, parts = Evaluate(guide, step)
+	return G.Describe(guide, step, parts, true)
+end
+
 -- What a step is kept by: the guide's key, and the step's id, which stays its own when the guide is updated.
 -- StepOf: the index that id has now (nil: the step is gone).
 function G.KeyOf(guide)
@@ -4131,6 +4149,12 @@ function G.Number(index, guide)
 		if order.number[at] then return order.number[at], order.count end
 	end
 	return 1, order.count
+end
+
+-- The steps counted for this character: index -> its number. The guide's own table: read, never write.
+function G.Counted(guide)
+	guide = guide or G.current
+	return guide and Order(guide).number or {}
 end
 
 -- Returns the live step's number, the total, and the fraction done; nil, total, 1 when finished.

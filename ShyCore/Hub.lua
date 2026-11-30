@@ -78,7 +78,7 @@ end)
 -- GLIDE: seconds the room takes to glide to a section picked on the rail; AIR: room left over a section's head
 -- there, and how near the top a head counts as the one in view.
 local W = { EDGE = 2, RAIL = 220, PAD = 28, IN = 24, PAGE = 700, SCROLL = 14, RIGHT = 22, TOP = 16, FOOT = 14, PAGE_H = 580,
-	FADE = 0.15, MEASURE = 0.2, SOON = 0.05, SETTLED = 0.5, REST = 4, BRIEFS = 0.5, GLIDE = 0.28, AIR = 10, MOST = 1000,
+	FADE = 0.15, MEASURE = 0.2, SOON = 0.05, SETTLED = 0.5, REST = 4, BRIEFS = 0.5, GLIDE = 0.28, AIR = 10, MOST = 1600,
 	WALK = 46, UNDER = 12, STEP = 10, STICK = 12 }
 -- WALK: the foot a guest walks its pages on, up from the window's bottom to its rule; UNDER: room over that rule.
 -- MOST: the widest a room flows to (maximized), the width the setup window's pages are laid out at, so every
@@ -1388,11 +1388,6 @@ do
 	Door("theme", "Background", "How see-through panels and windows are.", "opacity transparency alpha strength")
 	Door("screen", "Size", "How big everything is.", "ui scale zoom bigger smaller")
 	Door("screen", "Layout", "Move anything on your screen.", "layout mode edit mode position unlock drag", "Layout")
-	Door("play", "Waypoint arrow", "Points the way to your next step and says how far it is.", "arrow direction distance")
-	Door("play", "Fade HUD when idle", "The HUD fades while nothing is happening.", "immersive hide ui immersion")
-	Door("play", "Voices", "People speak their lines aloud.", "voice over spoken quest text")
-	Door("play", "Quest text size", "How big a quest giver's words are.", "font size dialog")
-	Door("play", "Camera", "How the camera follows you.", "slopes map fade tilt")
 	Door("keys", "Your keys", "Your class's abilities on your keys.", "keybinds hotkeys bindings action bars")
 	Door("profiles", "Profile", "Which settings this character uses, and copies of them.", "profile character global copy delete create")
 	Door("tools", "Task manager", "What each addon costs your game.", "performance fps memory cpu monitor")

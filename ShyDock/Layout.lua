@@ -155,6 +155,11 @@ local ROWS = {
 L.ROWS = ROWS
 -- The rows "cooldowns in combat only" hides out of combat, by their Edit Mode index name.
 local HIDES = { essential = "Essential", utility = "Utility" }
+-- Every row of the game's cooldown manager, by its Edit Mode index name, and the setting that switches it
+-- (T.db: off writes the row hidden into the console's layout, Visibility).
+local VIEWERS = { essential = "Essential", utility = "Utility", buffs = "BuffIcon", bars = "BuffBar" }
+L.ROW_ON = { essential = "cooldowns", utility = "utility", buffs = "trackedBuffs", bars = "trackedBars" }
+function L.RowOn(key) return T.db[L.ROW_ON[key]] ~= false end
 -- ... and their categories in the game's own list of cooldowns.
 local CATEGORIES = { essential = "Essential", utility = "Utility" }
 
@@ -400,25 +405,41 @@ local function Loose()
 end
 L.Loose = Loose
 
--- The layouts by role have a slim vessel: cooldowns alone, with no health and power block (your frame beside
--- your character shows them), and the game's own display is off with it (SetUp). `now`: a plan's inputs, or
--- nil for the layout in use.
-function L.Slim(now)
-	return Console.ROLES[now and now.style or L.Style()] == true
+
+-- Two of the game's own settings switch the vessel's pieces, and our settings switch them (L.Switch: "Cooldowns"
+-- and "Health and power"). With the cooldown manager off the vessel has none of its icons: your cooldowns, the
+-- tracked buffs and bars. With the display off it has no health and power. The cast bar and the swing timer stay
+-- whatever these are. (Before the console's first setup a plan is drawn as our settings would switch them.)
+local VIEWER_CVAR, DISPLAY_CVAR = "cooldownViewerEnabled", "nameplateShowSelf"
+-- The game's cooldown manager is wanted while any of its rows is.
+local function ViewerWanted()
+	for key in pairs(VIEWERS) do
+		if L.RowOn(key) then return true end
+	end
+	return false
+end
+local function Switched(cvar)
+	if not (ns.char and ns.char.furnished) then
+		if cvar == VIEWER_CVAR then return ViewerWanted() end
+		return T.db.display and true or false
+	end
+	return C_CVar.GetCVarBool(cvar) == true
 end
 
--- Which pieces the vessel holds: seated (not taken out) and there for this character.
+-- Which pieces the vessel holds: seated (not taken out), switched on, and there for this character.
 function L.Present(now)
 	local loose = Loose()
+	local icons, display = Switched(VIEWER_CVAR), Switched(DISPLAY_CVAR)
+	local function Row(key) return icons and L.RowOn(key) and not loose[key] end
 	return {
-		gems = not loose.essential,
-		utility = not loose.utility,
+		gems = Row("essential"),
+		utility = Row("utility"),
 		stances = not loose.stances and (now.forms or 0) > 0,
-		tiles = not loose.utility or (not loose.stances and (now.forms or 0) > 0),
-		display = not loose.display and not L.Slim(now),
+		tiles = Row("utility") or (not loose.stances and (now.forms or 0) > 0),
+		display = display and not loose.display,
 		cast = not loose.cast and L.WasSeated("cast"),
-		buffs = not loose.buffs,
-		bars = not loose.bars,
+		buffs = Row("buffs"),
+		bars = Row("bars"),
 		blades = now.blades and true or false,
 		swing = T.db.swing and not loose.swing and true or false,
 	}
@@ -674,18 +695,15 @@ local function Row(index, row, more, fades)
 	}
 end
 
--- The pet bar above one end of the housing (side -1 left, 1 right); in a layout by role, the pet and stance row
--- under the bars, in their middle (Console.Build's g.petBar). Its own housing's room round it (Console.PET.pad).
+-- The pet bar, in its deck (Console.Build's g.pet, Console.PET.row): the bars' own button and gap, under the main
+-- housing, in its middle, for every class.
+-- The console's own in every layout (`since`: from that L.SHAPE on, so an update takes it in where it stands).
 local function End(index, side)
 	local pet = Console.PET
 	return {
-		system = System.ActionBar, index = index,
-		place = function(g, now)
-			if g.petBar then return "BOTTOM", "BOTTOM", 0, g.petBar + pet.pad end
-			return side < 0 and "BOTTOMLEFT" or "BOTTOMRIGHT", "BOTTOM", side * (g.width / 2 - pet.pad),
-				g.housing.top + now.rise + pet.pad
-		end,
-		settings = function() return BarSettings(pet.icon, pet.gap) end,
+		system = System.ActionBar, index = index, ours = true, since = 3,
+		place = function(g) return "BOTTOM", "BOTTOM", 0, g.petRow end,
+		settings = function() return BarSettings(pet.row.icon, pet.row.spacing) end,
 	}
 end
 
@@ -1216,14 +1234,16 @@ function L.Beside(c, now)
 end
 
 -- The tracked bars' home `r` where the player dragged it in layout mode (ns.char.barsAt: its left edge from the
--- screen's middle and its top edge), its size kept and inside the screen's corners; as planned otherwise.
-function L.Moved(r, now)
+-- screen's middle, its top edge and its foot), its size kept and inside the screen's corners; as planned
+-- otherwise. Bars that grow up (`grow`) keep the foot they were dropped on, bars that hang down their top.
+function L.Moved(r, now, grow)
 	local at = ns.char.barsAt
 	if not at then return r end
 	local w, h = r[3] - r[1], r[4] - r[2]
 	local edge = now.screen / 2 - CORNER
 	local l = max(-edge, min(edge - w, at[1]))
-	local top = max(CORNER + h, min(now.height - CORNER, at[2]))
+	local top = grow == "up" and at[3] and at[3] + h or at[2]
+	top = max(CORNER + h, min(now.height - CORNER, top))
 	return { l, top - h, l + w, top }
 end
 
@@ -1367,7 +1387,7 @@ local function Cockpit(now, top)
 		if c.rects.barsWing then
 			local fight = (rawget(now, "fight") and not top) and c or L.Fighting(now)
 			local plan = ns.Parts.Role(g, now, fight, ns.Parts.ThreatPiece())
-			if plan and plan.bars then L.Home(c, L.Moved(plan.bars, now), plan.barsGrow) end
+			if plan and plan.bars then L.Home(c, L.Moved(plan.bars, now, plan.barsGrow), plan.barsGrow) end
 		end
 		return c
 	end
@@ -1380,7 +1400,7 @@ local function Cockpit(now, top)
 	end
 	-- The tracked bars have a home of their own here too, over the small frames on their side (L.Beside); joined (a
 	-- setting), its flap.
-	if c.rects.barsWing and not T.db.joined then L.Home(c, L.Moved(L.Beside(c, now), now), "up") end
+	if c.rects.barsWing and not T.db.joined then L.Home(c, L.Moved(L.Beside(c, now), now, "up"), "up") end
 	return c
 end
 
@@ -1865,7 +1885,9 @@ local function Write(layout, g, now, again, keep)
 		local info = index ~= false and Find(layout, def.system, index) or nil
 		local key = Key(def.system, index)
 		local mine = info and (def.ours or info.isInDefaultPosition or StillOurs(info, was[key]))
-		if keep then mine = info and Untouched(info, key) end
+		-- (A piece that became the console's own since this layout was written has no record to be untouched
+		-- by: the update takes it in where it stands, once.)
+		if keep then mine = info and (Untouched(info, key) or (def.since ~= nil and (ns.char.shape or 0) < def.since)) end
 		if mine and def.when and not def.when(info, g, now) then mine = false end
 		if mine and def.with and not taken[def.with] then mine = false end
 		if mine then
@@ -1994,6 +2016,21 @@ function L.InPlace(system, index)
 	return entry ~= nil and StillOurs(entry, ns.char.placed[Key(system, index)]) == true
 end
 
+-- Where the setup put a system that is still there: its point and offsets, as written. nil when it isn't.
+function L.PlacedAt(system, index)
+	if not L.InPlace(system, index) then return nil end
+	local at = ns.char.placed[Key(system, index)]
+	return at[1], at[2], at[3]
+end
+
+-- From the housing's foot down to the top of the room kept under it (the experience bar's), as the layout in
+-- use was written: the same whatever stands in that room now. (One written before the pet deck kept a slim row
+-- for the pet bar between the two, by role.)
+function L.Drop(g)
+	if ns.char.drop then return ns.char.drop end
+	return g.role and 2 * Console.SEAM + Console.PET.was or Console.SHELF
+end
+
 -- Was the console set up for different inputs than now, or with the old bar
 -- order (the main bar below another that is on: see Console.ORDER)?
 -- Two signatures read the same when every number in them does to a tenth. Some inputs are measured, not set
@@ -2015,7 +2052,11 @@ function L.IsStale()
 	local now = Now()
 	local placed = ns.char.placed
 	local main = placed[Key(System.ActionBar, Bar.MainBar)]
-	for row, index in pairs({ bar2 = Bar.Bar2, bar3 = Bar.Bar3 }) do
+	-- (Only where the layout keeps the main bar on top: one whose own order lays it lowest, the minimal one, is so
+	-- by design, and would be laid out again forever.)
+	local role = Console.ROLE[now.style]
+	local lowest = role and role.order and role.order[1] == "main"
+	for row, index in pairs(lowest and {} or { bar2 = Bar.Bar2, bar3 = Bar.Bar3 }) do
 		local other = placed[Key(System.ActionBar, index)]
 		if now[row] and main and other and main[3] < other[3] - 1 then return true end
 	end
@@ -2232,10 +2273,30 @@ end
 local function Visibility(layout, fresh)
 	local visible = Enum.CooldownViewerVisibleSetting
 	if fresh then wipe(ns.char.shown) end
-	local was, changed = ns.char.shown, false
+	ns.char.off = ns.char.off or {}
+	if fresh then wipe(ns.char.off) end
+	local was, off, changed = ns.char.shown, ns.char.off, false
+	-- A row switched off (L.RowOn) is written hidden; what it had is kept (ns.char.off) and given back when it is on.
+	for key, name in pairs(VIEWERS) do
+		local info = Find(layout, System.CooldownViewer, Enum.EditModeCooldownViewerSystemIndices[name])
+		if info then
+			local now = Value(info, Viewer.VisibleSetting)
+			if not L.RowOn(key) then
+				if now ~= visible.Hidden then
+					off[key] = now or visible.Always
+					Set(info, Viewer.VisibleSetting, visible.Hidden)
+					changed = true
+				end
+			elseif off[key] ~= nil then
+				Set(info, Viewer.VisibleSetting, off[key])
+				off[key] = nil
+				changed = true
+			end
+		end
+	end
 	for key in pairs(HIDES) do
 		local info = ViewerInfo(layout, key)
-		if info then
+		if info and L.RowOn(key) then
 			local now, want = Value(info, Viewer.VisibleSetting), nil
 			if T.db.cooldownsInCombat then
 				if was[key] == nil then was[key] = now or visible.Always end
@@ -2316,36 +2377,21 @@ end
 -- the default options do:
 --     SetActionBarToggles    bars 2 and 3 (housing), 4 and 5 (racks)
 --     damageMeterEnabled     the right wing
---     cooldownViewerEnabled  the cockpit's cooldowns
---     nameplateShowSelf      the personal resource display
 -- Once per character (ns.char.furnished): what the player turns off later stays off.
 -- With a step (bars that grow), every setup sets bars 2 to 5 to that step's.
--- From ShyCore's setup window the last three are its game settings' to switch
+-- From ShyCore's setup window the meter is its game settings' to switch
 -- (opts.pieces = false): the game step runs first, and here only the bars are.
-local DISPLAY_CVAR = "nameplateShowSelf"
 local PIECES = {
 	{ cvar = "damageMeterEnabled", name = "the damage meter" },
-	{ cvar = "cooldownViewerEnabled", name = "the cooldown manager" },
-	{ cvar = DISPLAY_CVAR, name = "the personal resource display" },
 }
 
--- A layout by role has a slim vessel with no health and power block, so the game's own display goes off as
--- it is set up (ns.char.displayOff remembers it was this that put it off) and comes back with a classic
--- layout. ShyCore's game step leaves the setting alone while a layout by role is in use (T:HoldsDisplay).
-local function SlimDisplay(slim)
-	if slim then
-		if C_CVar.GetCVarBool(DISPLAY_CVAR) then
-			ns.char.displayOff = true
-			C_CVar.SetCVar(DISPLAY_CVAR, "0")
-		end
-	elseif ns.char.displayOff then
-		ns.char.displayOff = nil
-		C_CVar.SetCVar(DISPLAY_CVAR, "1")
+-- The cooldown manager and the personal resource display, as our settings have them (any row on, L.ROW_ON, and
+-- T.db.display): every setup switches them so.
+function L.Switch()
+	local want = { [VIEWER_CVAR] = ViewerWanted(), [DISPLAY_CVAR] = T.db.display and true or false }
+	for cvar, on in pairs(want) do
+		if C_CVar.GetCVarBool(cvar) ~= on then C_CVar.SetCVar(cvar, on and "1" or "0") end
 	end
-end
-
-function L.HoldsDisplay()
-	return L.IsActive() and L.Slim()
 end
 
 -- "a", "a and b", "a, b and c".
@@ -2360,9 +2406,8 @@ end
 
 -- Returns what to pass to Now as `coming`: what a first setup just turned on
 -- (every bar, and the meter unless `pieces` is false), the step's bars with a
--- step, else false. `slim`: the lift layout is being set up, whose vessel has no
--- place for the personal resource display: it is left off.
-local function Furnish(step, pieces, slim)
+-- step, else false.
+local function Furnish(step, pieces)
 	local first = not ns.char.furnished
 	if not (first or step) then return false end
 	ns.char.furnished = true
@@ -2393,7 +2438,7 @@ local function Furnish(step, pieces, slim)
 	if #bars > 0 then new[#new + 1] = Bars(bars) end
 	if pieces then
 		for _, piece in ipairs(PIECES) do
-			if not C_CVar.GetCVarBool(piece.cvar) and not (slim and piece.cvar == DISPLAY_CVAR) then
+			if not C_CVar.GetCVarBool(piece.cvar) then
 				C_CVar.SetCVar(piece.cvar, "1")
 				new[#new + 1] = piece.name
 			end
@@ -2451,7 +2496,7 @@ local function Hold()
 		chat[i] = size
 	end
 	before = { info = C_EditMode.GetLayouts(), toggles = { GetActionBarToggles() }, chat = chat, char = Shy.CopyTable(ns.char),
-		display = C_CVar.GetCVar(DISPLAY_CVAR) }
+		display = C_CVar.GetCVar(DISPLAY_CVAR), viewer = C_CVar.GetCVar(VIEWER_CVAR) }
 end
 
 -- Applies layout `index` now (or by `call`, which makes it the one in use). The game applies one from inside
@@ -2529,8 +2574,10 @@ function L.Unpreview()
 	if added then C_EditMode.OnLayoutDeleted(Presets() + added) end
 	Activate(was.info.activeLayout)
 	SetActionBarToggles(unpack(was.toggles))
-	-- (The lift's slim vessel put the game's display off as a live pick: back as it was.)
-	if was.display ~= nil and C_CVar.GetCVar(DISPLAY_CVAR) ~= was.display then C_CVar.SetCVar(DISPLAY_CVAR, was.display) end
+	-- (A live pick switches the cooldown manager and the display: back as they were.)
+	for cvar, value in pairs({ [DISPLAY_CVAR] = was.display, [VIEWER_CVAR] = was.viewer }) do
+		if C_CVar.GetCVar(cvar) ~= value then C_CVar.SetCVar(cvar, value) end
+	end
 	for i, size in pairs(was.chat) do
 		local _, now = GetChatWindowInfo(i)
 		if size and now ~= size then SetChatWindowSize(i, size) end
@@ -2597,11 +2644,10 @@ function L.SetUp(size, style, opts)
 	local step = L.STEPS[opts.step] and opts.step or (ns.char.grow and L.GrowStep()) or (opts.grow == false and #L.STEPS) or nil
 	ns.char.loose = {}   -- pieces taken out or moved in Edit Mode are seated again
 	ns.char.barsAt = nil   -- and the tracked bars' home goes back to its planned place
-	local slim = L.Slim()
-	local now = Now(Furnish(step, opts.pieces ~= false, slim))
+	L.Switch()
+	local now = Now(Furnish(step, opts.pieces ~= false))
 	-- (The rows as the layout being written keeps them, not as the one before it did.)
 	now.column.menu.stands, now.bagsRow.stands = nil, nil
-	SlimDisplay(slim)
 	if opts.bags ~= nil then L.WithBags(now, opts.bags) end
 	if opts.drawer ~= nil then
 		now.drawer = opts.drawer and T.db.arrange and true or false
@@ -2628,6 +2674,7 @@ function L.SetUp(size, style, opts)
 	if role and role.reveal then now.barsShow = Enum.ActionBarVisibleSetting.Always end
 	local g = Console.Build(now)
 	ns.char.placed, ns.char.written = Write(layout, g, now, again)
+	ns.char.drop = g.floor - ((g.xp or 0) + (now.under or 0))
 	-- The game's own unit frames stand where a layout by role put them: a classic layout gives them back (GameFrame).
 	ns.char.roleFrames = g.role ~= nil or nil
 	Visibility(layout, not again)
@@ -2751,7 +2798,9 @@ end
 -- new places (Update.lua). Only systems as the last setup left them move (Untouched); what the player moved or
 -- changed in Edit Mode stays theirs, and so do the pieces of ours they moved (those follow their homes live). The
 -- layout as it was is kept, so the update can be put back in one press (L.UndoUpdate).
-L.SHAPE = 1
+-- 3: the pet bar is the console's own, in a deck under the main housing (the classic layouts stand that much
+-- higher); the experience bar is the main housing's width.
+L.SHAPE = 3
 
 -- Our layout in use, and its index in the saved list: nil while the console isn't in use.
 local function InUse()
@@ -2790,7 +2839,7 @@ local function Updated()
 	local g = Console.Build(now)
 	local copy = Shy.CopyTable(layout)
 	local placed, written = Write(copy, g, now, true, true)
-	return Moved(layout, copy), info, mine, copy, placed, written
+	return Moved(layout, copy), info, mine, copy, placed, written, g.floor - ((g.xp or 0) + (now.under or 0))
 end
 
 -- Does this character's console wait for an update it hasn't skipped? The number of systems it would move: 0 when
@@ -2808,12 +2857,12 @@ end
 function L.Update()
 	if InCombatLockdown() then return false, "combat" end
 	Forget()
-	local moved, info, mine, copy, placed, written = Updated()
+	local moved, info, mine, copy, placed, written, drop = Updated()
 	if not moved then return false, "elsewhere" end
 	if moved > 0 then
 		local layout = info.layouts[mine]
 		ns.char.undo = { systems = Shy.CopyTable(layout.systems), placed = ns.char.placed, written = ns.char.written,
-			shape = ns.char.shape, settle = ns.char.settle }
+			shape = ns.char.shape, settle = ns.char.settle, drop = ns.char.drop }
 		-- (What it left alone keeps its record from the setup: still the player's own to L.Custom.)
 		local kept, set = Shy.CopyTable(ns.char.placed or {}), Shy.CopyTable(ns.char.written or {})
 		for key, at in pairs(placed) do kept[key] = at end
@@ -2821,6 +2870,7 @@ function L.Update()
 		-- (A console that fit the screen as set up is measured again after the reload, as a setup's is.)
 		if not L.IsStale() then ns.char.settle = true end
 		ns.char.placed, ns.char.written = kept, set
+		ns.char.drop = drop
 		info.layouts[mine] = copy
 		C_EditMode.SaveLayouts(info)
 		Forget()
@@ -2846,6 +2896,7 @@ function L.UndoUpdate()
 	if not info then return false, "elsewhere" end
 	info.layouts[mine].systems = undo.systems
 	ns.char.placed, ns.char.written, ns.char.shape, ns.char.settle = undo.placed, undo.written, undo.shape, undo.settle
+	ns.char.drop = undo.drop
 	ns.char.skipped, ns.char.undo, ns.char.updated = L.SHAPE, nil, nil
 	C_EditMode.SaveLayouts(info)
 	Forget()

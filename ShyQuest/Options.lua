@@ -97,7 +97,12 @@ T:Settings({
 	{ section = "At a quest giver" },
 	{ note = "Another quest addon is accepting and turning in for you, so this is off for now.", alert = true,
 		shown = function() return Theirs("giver") end },
+	-- (The Play room's instant turn-in and how you quest are these two rows: it hears of a change.)
 	{ key = "giver.auto", label = "Auto accept and turn-in", words = "automatic instant quests",
+		apply = function(v)
+			ns.Apply()
+			Shy:Fire("SHY_IMMERSION", "turnIn", v)
+		end,
 		desc = "Talking to a quest giver takes their quests and turns in yours. Hold Shift to do it yourself." },
 	{ key = "giver.accept", label = "Accept new quests", sub = true, enabled = Giving, apply = AtUse,
 		desc = "Takes the quests a quest giver offers." },
@@ -109,7 +114,8 @@ T:Settings({
 		desc = "Also turns in repeatables that take items from you each time." },
 
 	{ section = "Leveling guide" },
-	{ label = "Follow the leveling guide", default = true, words = "guide route steps", apply = Applied,
+	{ id = "questStyle", label = "Follow the leveling guide", default = true, words = "guide route steps",
+		apply = function(v) Shy:Fire("SHY_IMMERSION", "questing", v and "guide" or "zone") end,
 		get = Guided, set = function(v) T:SetQuestStyle(v and "guide" or "zone") end,
 		desc = "Your guide's steps come first in the quest window, then nearby quests. It finds your place from the quests you've done." },
 	{ key = "guide.nearby", label = "Nearby quests first", sub = true, enabled = Guided,
@@ -182,9 +188,10 @@ T:Settings({
 })
 
 -- Which dungeons' quests go in the guide, then every dungeon the guides have steps for on this faction, lowest
--- first. Told at login: which faction you are is known then.
+-- first. Told at login: which faction you are is known then. Setup's picks that waited for a reload are given
+-- back as it begins, so they ask for it first (Dungeons.lua).
 local told
-Shy:On("SHY_LOGIN", function()
+function ns.TellDungeons()
 	if told then return end
 	told = true
 	local function Planned() return Guided() and T.db.guide.dungeonPlan ~= "never" end
@@ -201,7 +208,7 @@ Shy:On("SHY_LOGIN", function()
 	for _, dungeon in ipairs(ns.Detours()) do
 		local tag = dungeon.short
 		local low, high = ns.DungeonRange(dungeon)
-		list[#list + 1] = { label = dungeon.name, sub = true, default = false, enabled = Planned,
+		list[#list + 1] = { id = "dungeon." .. tag, label = dungeon.name, sub = true, default = false, enabled = Planned,
 			words = "dungeon " .. tag, says = function() return low .. "-" .. high end,
 			desc = ("You're asked about %s when your guide comes to its quests."):format(dungeon.name),
 			get = function() return T.db.guide.dungeons[tag] == true end,
@@ -211,4 +218,5 @@ Shy:On("SHY_LOGIN", function()
 			end }
 	end
 	T:Settings(list)
-end)
+end
+Shy:On("SHY_LOGIN", ns.TellDungeons)

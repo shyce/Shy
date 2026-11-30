@@ -28,6 +28,7 @@ local ADDON, ns = ...
 --   Shy.Keys.Has(addon)                 whether this character's keys are laid out
 --   Shy.Keys.List(jobs, opts, addon)    every key and what it does, as text (addon: one you moved, where it is)
 --   Shy.Keys.Text(job)                  a job's macro as it would be written now, or nil
+--   Shy.Keys.Bags()                     the best of each kind of supply in the bags now: kind -> item
 --   Shy.Keys.At(jobs, opts, level, addon)   the keys as they would stand at a level: job -> { key, name, icon, ... }
 --   Shy.Keys.Story(jobs, opts, addon)   every level's keys, what changes at each, and each key's abilities by level
 --   Shy.Keys.Panel(parent, width)       the keys' controls for this character's class: lay out, put back, follow the
@@ -41,7 +42,8 @@ local ADDON, ns = ...
 -- kind; me = true uses it on yourself, friend = true on a friend or you, over = true on the friend the mouse is
 -- on, else you; turns = true uses one a press, in the order of its kinds (a healthstone, then the potion); lines
 -- beside a supply come after it (the spell that makes one). item = true: the job stands as the item itself, no
--- macro (the first of its kinds the bags hold): its button shows the item and how many you have.
+-- macro (the first of its kinds the bags hold): its button shows the item and how many you have. hand = a spell:
+-- the supply isn't used, it is handed to that spell (a hunter's Feed Pet, which waits for the food: Keys.Hand).
 -- An ability stands on one key: a job that could only cast what earlier jobs already have waits
 -- (shared = true: it stands all the same, as an attack key named for a strike). early = a key (asdfEarly: for
 -- ASDF): the easy key it stands on until that key's own job arrives (it made way there for the stop, which
@@ -203,9 +205,12 @@ local function Bags()
 	local best, rank = {}, {}
 	local level = UnitLevel("player")
 	local conjured = Shy.KeyConjured or EMPTY
-	-- What your pet eats (a hunter's, with its pet out): the diets the game says it has, by their place.
+	-- What your pet eats (a hunter's, with its pet out): the diets the game says it has, by their place. Only
+	-- once you know Feed Pet: a hunter has a pet a quest or two before the trainer teaches it, and till then
+	-- there is nothing to feed it with.
 	local food, eats = Shy.KeyPetFood, nil
-	local diets = food and C_PetInfo.GetPetFoodTypes()
+	local feed = food and C_Spell.GetSpellName(SUPPLIES.petfood[1])
+	local diets = feed and SecureCmdOptionParse("[known:" .. feed .. "] 1; 0") == "1" and C_PetInfo.GetPetFoodTypes()
 	if diets and #diets > 0 then
 		eats = {}
 		for id, name in ipairs(food.names) do
@@ -240,6 +245,49 @@ local function Bags()
 	end
 	return best
 end
+Keys.Bags = Bags
+
+-- A spell that waits for an item out of your bags (Feed Pet waits for the food): a button of the game's own
+-- secure make that casts it and then gives it the item where it lies, as a click on the item in your bags would.
+-- A macro's "/use" won't do: with the spell waiting it uses the item on you all the same (you ate the pet's
+-- food), and with the spell not cast it does too. This gives the item only to a spell that is waiting for one.
+-- Returns the button's name for a macro's "/click". The item's place is found again whenever the bags change,
+-- out of a fight (in one its place is kept: the game lets nothing here change then).
+local hands = {}
+local function Lies(item)
+	for bag = BACKPACK_CONTAINER, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) do
+			if C_Container.GetContainerItemID(bag, slot) == item then return bag, slot end
+		end
+	end
+end
+local function Handed(hand)
+	if InCombatLockdown() then return end
+	local bag, slot
+	if hand.item then bag, slot = Lies(hand.item) end
+	hand:SetAttribute("target-bag", bag)
+	hand:SetAttribute("target-slot", slot)
+end
+function Keys.Hand(spell, item)
+	local name = "ShyKeysHand" .. spell
+	local hand = hands[spell]
+	if not hand then
+		if InCombatLockdown() then return name end   -- (made after the fight: the keys are written again then)
+		hand = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
+		-- (A macro's click is a release: it counts whatever "cast on key down" is set to.)
+		hand:RegisterForClicks("AnyUp", "AnyDown")
+		hand:SetAttribute("useOnKeyDown", false)
+		hand:SetAttribute("type", "spell")
+		hand:SetAttribute("spell", spell)
+		hand:RegisterEvent("BAG_UPDATE_DELAYED")
+		hand:RegisterEvent("PLAYER_REGEN_ENABLED")
+		hand:SetScript("OnEvent", Handed)
+		hands[spell] = hand
+	end
+	hand.item = item
+	Handed(hand)
+	return name
+end
 
 -- A macro's text: its spells named, or its supplies as the bags hold them. nil when the game can't name a
 -- spell yet or the text is longer than a macro holds.
@@ -253,13 +301,14 @@ function Keys.Text(job, best)
 		local use = job.friend and ("/use " .. Keys.FRIEND .. " item:%d") or job.over and "/use [@mouseover,help,nodead][@player] item:%d"
 			or job.me and "/use [@player] item:%d" or "/use item:%d"
 		lines = { job.show or "#showtooltip" }
-		-- (its lines that come before the item: the spell a pet's food is fed with)
-		for _, line in ipairs(job.before or EMPTY) do lines[#lines + 1] = line end
 		local held = {}
 		for _, kind in ipairs(job.supply) do
 			if best[kind] and not (job.only and #held > 0) then held[#held + 1] = best[kind] end
 		end
-		if job.turns and #held > 1 then
+		if job.hand then
+			-- (handed to its spell, never used: with none in the bags the spell is cast and waits for you to pick)
+			lines[#lines + 1] = "/click " .. Keys.Hand(job.hand, held[1])
+		elseif job.turns and #held > 1 then
 			-- One a press, in turn (a healthstone, then the potion: each has its own cooldown, and one press
 			-- shouldn't spend both); the end of the fight starts it over.
 			for i, item in ipairs(held) do held[i] = "item:" .. item end
@@ -760,7 +809,8 @@ local function Macro(job, made, best, before)
 		end
 		local left = not made[job.name] and not where and Ours()[job.name]
 		if not made[job.name] and not left then return nil, "yours" end
-		if job.supply and not left and Lines(text) < Lines(old) then return index end
+		-- (What is handed to a spell isn't named in the macro: its text is one, whatever the bags hold.)
+		if job.supply and not job.hand and not left and Lines(text) < Lines(old) then return index end
 		EditMacro(index, job.name, ICON, text)
 		made[job.name] = made[job.name] or true
 		return (Find(job.name, where)), nil, left or nil

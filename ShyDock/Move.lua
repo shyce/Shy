@@ -337,9 +337,9 @@ local function Take(left, bottom, scale)
 end
 
 -- The tracked bars' home taken from its stand-in's rectangle (screen units): its left edge from the screen's
--- middle and its top edge, per character (Layout.Moved keeps it on screen).
+-- middle, its top edge and its foot, per character. Layout.Moved keeps the edge the bars grow from, on screen.
 local function TakeBars(left, bottom)
-	ns.char.barsAt = { left - UIParent:GetWidth() / 2, bottom + bars:GetHeight() }
+	ns.char.barsAt = { left - UIParent:GetWidth() / 2, bottom + bars:GetHeight(), bottom }
 end
 
 local function TrackBars()

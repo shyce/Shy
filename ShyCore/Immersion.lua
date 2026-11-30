@@ -1072,6 +1072,8 @@ end
 function I.Depth()
 	return away
 end
+-- Nothing comes up by itself while you're away (the send-off, What's new): a window would bring you back.
+Shy.Queue.Hold(function() return away > 0 end)
 
 function I.AwayLine()
 	if away > 0 then return AwayWords(GetTime()) end
@@ -1503,27 +1505,35 @@ local function Lines(plan)
 end
 
 -- Profile settings: questing, turn-in, the immersive choice, the text's size and the fade.
+-- Each through its row in the Settings room, as a click there would (how you quest and turn-in: ShyQuest's).
 local function Apply(answers)
-	if answers.questing ~= nil then I.SetQuesting(answers.questing) end
-	if answers.turnIn ~= nil then I.SetInstantTurnIn(answers.turnIn) end
-	if answers.text ~= nil then I.SetQuestText(answers.text) end
-	if answers.size ~= nil then I.SetTextSize(answers.size) end
-	if answers.fade ~= nil then I.SetFade(answers.fade) end
+	local Settings = Shy.Settings
+	Settings.Batch(function()
+		if answers.questing ~= nil then Settings.Change("Quest", "questStyle", answers.questing == "guide") end
+		if answers.turnIn ~= nil then Settings.Change("Quest", "giver.auto", answers.turnIn and true or false) end
+		if answers.text ~= nil then Settings.Change("Core", "questText", answers.text) end
+		if answers.size ~= nil then Settings.Change("Core", "questTextSize", math.floor(answers.size * 100 + 0.5)) end
+		if answers.fade ~= nil then Settings.Change("Core", "fade", answers.fade and true or false) end
+	end)
 end
 
 local function Run(plan)
 	local p, act = plan.immersion, S.Act(plan)
-	-- The game's settings aren't a profile's: they are set now.
+	-- The game's settings aren't a profile's: they are set now. (Quest text's game half: its row writes the
+	-- profile's half too, which waits for the profile picked.)
 	WriteText(p.text)
-	for _, def in ipairs(Switches()) do
-		local want = p.game[def.key]
-		if want ~= nil and want ~= S.Is(def) then SetSwitch(def, want) end
-	end
-	-- Nor is the waypoint arrow: it is the character's own, whatever profile it plays on.
-	if p.arrow ~= nil then I.SetWaypointArrow(p.arrow) end
-	-- Nor are the voices and greetings: they are the voice addon's own settings.
-	if p.voice ~= nil then I.SetReadAloud(p.voice) end
-	if p.greetings ~= nil then I.SetGreetings(p.greetings) end
+	local Settings = Shy.Settings
+	Settings.Batch(function()
+		for _, def in ipairs(Switches()) do
+			local want = p.game[def.key]
+			if want ~= nil then Settings.Change("Core", "game." .. def.key, want and true or false) end
+		end
+		-- Nor is the waypoint arrow: it is the character's own, whatever profile it plays on.
+		if p.arrow ~= nil then Settings.Change("Core", "arrow", p.arrow and true or false) end
+		-- Nor are the voices and greetings: they are the voice addon's own settings.
+		if p.voice ~= nil then Settings.Change("Core", "voice", p.voice and true or false) end
+		if p.greetings ~= nil then Settings.Change("Core", "greetings", p.greetings and true or false) end
+	end)
 	-- Joining a profile keeps its settings except what was changed here.
 	local answers = {}
 	for _, key in ipairs({ "questing", "turnIn", "text", "size", "fade" }) do
@@ -1564,3 +1574,53 @@ Shy.HubBrief("play", function()
 	if quest then return (I.Questing() == "guide" and "Guide" or "Zone") .. ", " .. text end
 	return (text:gsub("^%l", string.upper))
 end)
+
+-- The same choices in the Settings room, where setup changes them (Run, Apply). How you quest and instant
+-- turn-in are ShyQuest's own rows. Each setter applies itself.
+do
+	local function None() end
+	local list = {
+		{ section = "Quests and the HUD" },
+		{ id = "questText", label = "Quest text", default = "normal", words = "instant immersive dialog talking heads",
+			items = { { value = "instant", text = "Instant" }, { value = "normal", text = "Normal" }, { value = "immersive", text = "Immersive" } },
+			get = function() return I.QuestText() end,
+			set = function(v)
+				if v ~= "immersive" and not CanWrite() then return end
+				if not I.SetQuestText(v) then Refused("Instant Quest Text") end
+			end,
+			apply = None, desc = "Instant shows a quest's words at once. Immersive has talking heads tell the story." },
+		{ id = "questTextSize", label = SIZE.title, min = I.SIZE_MIN * 100, max = I.SIZE_MAX * 100, step = I.SIZE_STEP * 100,
+			default = 100, settle = true, words = "font size dialog gossip",
+			format = function(v) return math.floor(v + 0.5) .. "%" end,
+			get = function() return math.floor(I.TextSize() * 100 + 0.5) end,
+			set = function(v) I.SetTextSize(v / 100) end,
+			apply = None, desc = SIZE.desc },
+		{ id = "arrow", label = ARROW.title, default = false, words = "direction distance waypoint",
+			shown = function() return I.WaypointArrow() ~= nil end,
+			get = function() return I.WaypointArrow() == true end, set = I.SetWaypointArrow,
+			apply = None, desc = ARROW.desc },
+		{ id = "fade", label = FADE.title, default = false, words = "immersive hide ui away idle",
+			get = I.Fade, set = I.SetFade, apply = None,
+			desc = "Out of combat your UI fades after 30 seconds idle. Chat, your group and the minimap stay readable." },
+		{ id = "voice", label = VOICE.title, default = true, words = "voice over spoken quest text recorded",
+			shown = function() return I.ReadAloud() ~= nil end,
+			get = function() return I.ReadAloud() == true end, set = I.SetReadAloud,
+			apply = None, desc = VOICE.desc },
+		{ id = "greetings", label = GREETING.title, sub = true, default = false, words = "voice greet hello",
+			shown = function() return I.Greetings() ~= nil end,
+			get = function() return I.Greetings() == true end, set = I.SetGreetings,
+			apply = None, desc = GREETING.desc },
+	}
+	for _, def in ipairs(I.GAME) do
+		list[#list + 1] = { id = "game." .. def.key, label = def.title, default = false, words = "camera map game option",
+			shown = function() return S.Can(def) or S.Is(def) end,
+			get = function() return S.Is(def) end,
+			set = function(v)
+				if CanWrite() then SetSwitch(def, v and true or false) end
+			end,
+			apply = None, desc = def.desc }
+	end
+	core:Settings(list)
+	-- (Picked in the Play room too: the list reads again.)
+	Shy:On("SHY_IMMERSION", function() Shy.Settings.Refresh() end)
+end

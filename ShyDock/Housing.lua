@@ -204,18 +204,24 @@ function T:Roof()
 	return nil
 end
 
--- The room kept under the floor (ShyXP's bars): its left and right edges, those of what always stands across the
--- floor (g.span: the minimal layout's main bar alone, not the side bars that only show while you point), and
--- its top, a seam under the floor (by role, a seam under the pet bar), in UIParent units from its bottom left. The top
--- is read off the housing where it stands, so it is right however the layout was written. nil while the console's
--- layout is not in use or the housing is not on screen.
+-- The room kept under the floor (ShyXP's bars): its left and right edges, the main housing's (g.span: never under
+-- the side bars or the corners), and its top, a seam under the floor, in UIParent units from its bottom left. The
+-- top is read off the housing where it stands, by as far as the layout in use was written (Layout.lua, L.Drop).
+-- nil while the console's layout is not in use or the housing is not on screen.
 function T:UnderSpan()
 	local rect = H.rect
 	if not (rect and ns.Layout.IsActive()) then return nil end
 	local g, now = ns.Layout.Plan()
 	local half = UIParent:GetWidth() / 2
-	local below = g.floor - ((g.xp or 0) + (now.under or 0))   -- from the room's top up to the floor
-	return half + g.span.left, half + g.span.right, rect[2] - below
+	local top = rect[2] - ns.Layout.Drop(g)
+	-- (A pet deck written right under the bars, before the experience bar came to stand here: the bar goes under
+	-- it until the console is fitted again.)
+	local deck = ns.PetBar and ns.PetBar.at
+	if deck then
+		local foot, roof = deck[3] - Console.RIM, deck[3] + Console.PET.row.button + Console.RIM
+		if foot < top and roof > top - (now.under or 0) then top = foot - Console.SEAM end
+	end
+	return half + g.span.left, half + g.span.right, top
 end
 
 -- The gap between any two pieces of the console.

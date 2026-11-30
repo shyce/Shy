@@ -1345,7 +1345,8 @@ do
 	end
 end
 
--- Your threat on a unit, in a group only. Shy.Threat(unit, mode) returns `margin, fighting, tanking, flip`:
+-- Your threat on a unit, in a group only. Shy.Threat(unit, mode) returns `margin, fighting, tanking, flip`
+-- (Shy.Holds(who, unit): the margin for someone else, your pet, read as a tank's):
 --   mode      "tank", "dps", "auto" (as Shy.ThreatRole reads you) or "off"
 --   margin    1 as it should be with room to spare (a tank holds it with a lead no one can pull through;
 --             a damage dealer or healer is far from pulling), down through 0.5 (slipping) to 0 (a tank has
@@ -1419,6 +1420,40 @@ do
 		local _, _, share = UnitDetailedThreatSituation("player", unit)
 		if share ~= nil and not issecretvalue(share) then return Clamp((PULL - share) / (PULL - PULL_FAR)), true end
 		return 1, true
+	end
+
+	-- How someone else stands with a unit (your pet, what it fights), in a group or out of one: the same margin.
+	-- Read as a tank is, from its lead over whoever is next (you); or with `pulls`, as a damage dealer is (a tank
+	-- is there to hold it: the pet taking it is the trouble), from its share of the pull. nil when it isn't
+	-- fighting the unit. In a fight the game keeps the standing to itself and says only whether it has the unit: a
+	-- boolean, itself kept, second, for a setter that takes one (as Shy.Threat's `tanking`); nil when even that is.
+	function Shy.Holds(who, unit, pulls)
+		local status = UnitThreatSituation(who, unit)
+		if status == nil then return nil end
+		if issecretvalue(status) then
+			local tanking = UnitDetailedThreatSituation(who, unit)
+			if not issecretvalue(tanking) and tanking == nil then return nil end
+			return nil, tanking
+		end
+		if pulls then
+			if status >= 2 then return 0 end
+			if status == 1 then return 0.1 end
+			local _, _, share = UnitDetailedThreatSituation(who, unit)
+			if share ~= nil and not issecretvalue(share) then return Clamp((PULL - share) / (PULL - PULL_FAR)) end
+			return 1
+		end
+		if status >= 2 then
+			local lead = UnitThreatPercentageOfLead(who, unit)
+			-- (No one else on its list: there is no lead to give, and nothing to lose it to.)
+			if lead ~= nil and not issecretvalue(lead) and lead > 0 then
+				return Clamp((lead - LEAD_LEVEL) / (LEAD_SAFE - LEAD_LEVEL))
+			end
+			local step = UnitThreatLeadSituation(who, unit)
+			if step ~= nil and not issecretvalue(step) and LEAD_STEPS[step] then return LEAD_STEPS[step] end
+			return status == 3 and 1 or 0.4
+		end
+		if status == 1 then return 0.15 end
+		return 0
 	end
 end
 

@@ -201,8 +201,9 @@ function ns.Plinth()
 end
 
 -- For ShyDock's layouts by role, which stand these frames round your character: each frame's size in UIParent
--- units ({ w, h } by kind: player, target, targettarget, focus, pet), at its box's scale, with what rises over
--- your frame and your target's (the riser: combo points, ShyBuffs' icons) counted in their height.
+-- units ({ w, h, foot } by kind: player, target, targettarget, focus, pet), at its box's scale, with what rises over
+-- your frame and your target's (the riser: combo points, ShyBuffs' icons) counted in their height. `foot` is how far
+-- the bars' housing stands up from the frame's foot: a round portrait hangs lower than the bars.
 function T:Sizes()   -- (and `cell`, below)
 	local out = {}
 	local rise = ns.Rise()
@@ -211,7 +212,8 @@ function T:Sizes()   -- (and `cell`, below)
 		local box = Shy.HUD.Find("shyframes-" .. kind)
 		local k = self.db.size * (box and box:GetScale() or 1)
 		if kind == "player" or kind == "target" then h = h + rise end
-		out[kind] = { w * k, h * k }
+		local _, _, inset = self:IconStart(kind)
+		out[kind] = { w * k, h * k, inset * k }
 	end
 	-- One cell of the healing grid too (`cell`): the console draws its screen by it where the party stands so.
 	local make = ns.Layout.LAYOUTS.grid

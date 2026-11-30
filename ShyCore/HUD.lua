@@ -870,28 +870,27 @@ local function Snap(box, left, bottom, width, height)
 		end
 	end
 
-	-- The grid's lines (Grid.lua): the face's left, right or middle on the nearest one. Only where nothing above
-	-- is in reach that way: lining up with what is there matters more.
+	-- The grid's lines (Grid.lua): the face's left, right or middle on the nearest one, however far. Only where
+	-- nothing above is in reach that way: lining up with what is there matters more.
 	local grid = Shy.Grid
 	local snaps = not grid or grid.Snaps()
 	if grid and snaps then
 		local step, gx, gy = grid.Lines()
-		local reach = grid.Reach()
 		local free, open = not bestX, not bestY
 		for edge = 0, 2 do
 			local across, up = fw * edge / 2, fh * edge / 2
 			if free then
 				local x = gx + Round(l + across - gx, step)
-				X(x - across, x, reach)
+				X(x - across, x, math.huge)
 			end
 			if open then
 				local y = gy + Round(b + up - gy, step)
-				Y(y - up, y, reach)
+				Y(y - up, y, math.huge)
 			end
 		end
 	end
 
-	-- Otherwise a fine step, unless snapping to the grid is off.
+	-- With no grid, a fine step, unless snapping is off.
 	local rawL, rawB = l, b
 	l = bestX and bestX[2] or (snaps and Round(l, GRID / 2) or l)
 	b = bestY and bestY[2] or (snaps and Round(b, GRID / 2) or b)

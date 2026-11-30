@@ -8,6 +8,8 @@
 -- bag it replaces, and a right-click on a worn bag empties it into the others, so it can be taken off (Empty.lua).
 -- Bags change out of a fight only. The default bag bar stands down
 -- (SetRolesets, as the unit frames do) while the setting says so, or is restyled to match, or left alone.
+-- Shown under the menu while our window holds your bags, its slots work as the column's: the same hover, drops,
+-- right-click and lights.
 --   BagBar.Apply()      after a setting changes
 --   BagBar.Each(fn)     fn(entry) per slot: { button, kind = "bag" | "keys", inv, bag, filled, lit,
 --                       special (past the rule), color (its kind's) }
@@ -351,10 +353,29 @@ function BagBar.KeysShown()
 	return KeysUp() and Keys() > 0
 end
 
+-- What a bag slot holds now: whether a bag is worn there, its kind's color, and (the reagent slot, empty) whether a
+-- reagent bag waits in your bags. Returns the bag's picture.
+local function Read(e)
+	local icon = GetInventoryItemTexture("player", e.inv)
+	e.filled = icon ~= nil
+	e.color = e.filled and KindColor(e.bag) or (e.bag == REAGENTS and REAGENT.color) or nil
+	e.special = e.color ~= nil
+	e.waiting = e.bag == REAGENTS and not e.filled and CarriesReagentBag()
+	return icon
+end
+
+-- The game's bag bar under the menu, while our window holds your bags: its slots work as the column's (below).
+local bar = {}         -- { button, kind = "bag" | "keys" | "pack", inv, bag, filled, color, catch, light }
+local barOf = {}       -- the same, by the game's button
+
 local function Relight()
-	for _, e in ipairs(entries) do
+	local function Set(e)
 		e.lit = (e.kind == "keys" and BagBar.KeysShown()) or e.waiting == true or (e.kind == "bag" and ns.Empty.Bag() == e.bag)
 		e.light:SetShown(e.lit)
+	end
+	for _, e in ipairs(entries) do Set(e) end
+	for _, e in ipairs(bar) do
+		if e.light then Set(e) end
 	end
 end
 
@@ -375,15 +396,10 @@ local function Paint(e)
 		slot:Empty(not known)
 		e.count:SetText(n > 0 and n or "")
 	else
-		local icon = GetInventoryItemTexture("player", e.inv)
-		e.filled = icon ~= nil
+		local icon = Read(e)
 		e.icon:SetTexture(icon)
 		e.icon:SetShown(e.filled)
 		slot:Empty(not e.filled)
-		e.color = e.filled and KindColor(e.bag) or (e.bag == REAGENTS and REAGENT.color) or nil
-		e.special = e.color ~= nil
-		-- An empty reagent slot lights while a reagent bag waits in your bags.
-		e.waiting = e.bag == REAGENTS and not e.filled and CarriesReagentBag()
 		slot:Steel(e.color)
 		-- An ordinary bag shows its quality; a kind's color says enough.
 		slot:Quality((e.filled and not e.special) and GetInventoryItemQuality("player", e.inv) or nil)
@@ -429,15 +445,28 @@ local function Layout()
 end
 
 local function Repaint()
-	if not band then return end
+	for _, e in ipairs(bar) do
+		if e.kind == "bag" then Read(e) end
+	end
 	local moved = false
 	for _, e in ipairs(entries) do
 		if Paint(e) then moved = true end
 	end
 	Relight()
-	if moved then
+	if moved and band then
 		Layout()
 		ns.Window.Refresh()
+	end
+end
+
+-- Under a worn bag's tooltip: what a drop or a right-click does.
+local function Hint(e, tip)
+	if Inside() then
+		tip:AddLine(SWAP_SAY.hover, C.alert[1], C.alert[2], C.alert[3], true)
+	elseif ns.Empty.Bag() == e.bag then
+		tip:AddLine(SWAP_SAY.stop, C.dim[1], C.dim[2], C.dim[3], true)
+	elseif not CursorHasItem() and ns.Empty.Holds(e.bag) > 0 then
+		tip:AddLine(SWAP_SAY.empty, C.dim[1], C.dim[2], C.dim[3], true)
 	end
 end
 
@@ -454,14 +483,7 @@ local function Enter(e)
 	elseif e.filled then
 		GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
 		GameTooltip:SetInventoryItem("player", e.inv)
-		-- Carrying a bag over a worn one: what a drop does.
-		if Inside() then
-			GameTooltip:AddLine(SWAP_SAY.hover, C.alert[1], C.alert[2], C.alert[3], true)
-		elseif ns.Empty.Bag() == e.bag then
-			GameTooltip:AddLine(SWAP_SAY.stop, C.dim[1], C.dim[2], C.dim[3], true)
-		elseif not CursorHasItem() and ns.Empty.Holds(e.bag) > 0 then
-			GameTooltip:AddLine(SWAP_SAY.empty, C.dim[1], C.dim[2], C.dim[3], true)
-		end
+		Hint(e, GameTooltip)
 		GameTooltip:Show()
 		-- Its slots in the grid, empty ones too, stand out in its kind's color, or the accent's light.
 		ns.Window.Focus(e.bag, e.color or C.hot)
@@ -501,6 +523,156 @@ local function Click(e, button)
 	elseif button == "RightButton" and e.filled then
 		Unload(e)
 	end
+end
+
+-- The game's bar under the menu
+-- While our window holds your bags, the game's bag slots do what the column's do. Hovering one lights its bag in
+-- the grid, and its tooltip says what a right-click does. A catch of ours lies over each slot. It takes no hover,
+-- so the game's tooltip and highlight stay. A pickup or a drop the game's own slot makes stays clean, so every
+-- click it handles as the column would goes through to it. The catch takes only a right-click on a bag, the key
+-- ring's click, and a bag dropped on the bag it lies in. It is set again as the cursor changes, out of a fight.
+-- Its handlers still do everything, for when a fight keeps it from changing. The backpack keeps the game's
+-- clicks: it is only lit in the grid.
+
+local keybinding = false   -- the game's quick keybind mode is up: its clicks are the game's
+
+-- A light of the column's make on someone else's slot: the slot's glow in `color`.
+local function Glow(texture, to, color)
+	texture:SetBlendMode("BLEND")
+	Slot.Follow(texture, "glow", to)
+	UI.Tint(texture, color)
+end
+
+local function Ours()
+	return ns.Takeover.IsOn() and not keybinding
+end
+
+local function ShowCatches()
+	local on = Ours()
+	for _, e in ipairs(bar) do
+		if e.catch then e.catch:SetShown(on) end
+	end
+end
+
+-- Which clicks a catch lets through to the game's slot: "all", "left" or "none".
+local function Through(e)
+	if CursorHasItem() then
+		-- (A bag dropped on the bag it lies in: the game can't, so ours swaps them.)
+		if e.kind == "bag" and e.filled and Inside() == e.bag then return "none" end
+		return "all"
+	end
+	return e.kind == "bag" and "left" or "none"
+end
+
+local function Pass()
+	if InCombatLockdown() then
+		later.pass = Pass
+		return
+	end
+	for _, e in ipairs(bar) do
+		local catch = e.catch
+		local through = catch and Through(e)
+		if through and through ~= catch.through then
+			catch.through = through
+			if through == "all" then
+				catch:SetPassThroughButtons("LeftButton", "RightButton")
+			elseif through == "left" then
+				catch:SetPassThroughButtons("LeftButton")
+			else
+				catch:SetPassThroughButtons()
+			end
+		end
+	end
+end
+
+local function BarClick(e, click)
+	if e.kind == "bag" then Read(e) end
+	if CursorHasItem() or e.kind == "keys" or click == "RightButton" then
+		Click(e, click)
+	elseif e.filled then
+		ns.Takeover.Toggle()
+	end
+end
+
+local function BarEnter(e)
+	if not Ours() then return end
+	if e.kind == "keys" then
+		local n = Keys()
+		GameTooltip:AddLine(n == 0 and "No keys yet." or (n .. (n == 1 and " key" or " keys")), C.text[1], C.text[2], C.text[3])
+		if n > 0 then
+			GameTooltip:AddLine(KeysUp() and "Click: hide your keys." or "Click: show your keys.", C.dim[1], C.dim[2], C.dim[3], true)
+		end
+		GameTooltip:Show()
+		if BagBar.KeysShown() then ns.Window.Focus(KEYS, KEYS_COLOR) end
+	elseif e.kind == "pack" then
+		ns.Window.Focus(e.bag, C.hot)
+	else
+		Read(e)
+		if e.filled then ns.Window.Focus(e.bag, e.color or C.hot) end
+	end
+end
+
+-- The tooltip the game redraws while the mouse rests: the hint goes on each time it is drawn.
+local function BarTip(tip)
+	if tip ~= GameTooltip or not Ours() then return end
+	local e = barOf[tip:GetOwner()]
+	if e and e.kind == "bag" and e.filled then Hint(e, tip) end
+end
+
+local function Catch(e)
+	local source = e.button
+	local catch = CreateFrame("Button", nil, source)
+	e.catch = catch
+	catch:SetAllPoints(source)
+	catch:SetFrameLevel(source:GetFrameLevel() + 2)
+	catch:SetMouseMotionEnabled(false)
+	catch:RegisterForClicks("AnyUp")
+	catch:SetPushedTexture(Skin.BAR)
+	Glow(catch:GetPushedTexture(), source, SC.lit)
+	e.light = catch:CreateTexture(nil, "OVERLAY", nil, 1)
+	e.light:Hide()
+	Glow(e.light, source, e.kind == "keys" and KEYS_COLOR or SC.on)
+	catch:SetScript("OnClick", function(_, click) BarClick(e, click) end)
+	catch:SetScript("OnReceiveDrag", function()
+		if e.kind == "bag" then Read(e) end
+		Drop(e)
+	end)
+	if e.kind == "bag" then
+		catch:RegisterForDrag("LeftButton")
+		catch:SetScript("OnDragStart", function()
+			Read(e)
+			Pick(e)
+		end)
+	end
+end
+
+local function BuildBar()
+	for _, source in MainMenuBarBagManager:EnumerateBagButtons() do
+		local e = { button = source }
+		if source == KeyRingButton then
+			e.kind, e.bag = "keys", KEYS
+		elseif type(source.IsBackpack) == "function" and source:IsBackpack() then
+			e.kind, e.bag = "pack", Enum.BagIndex.Backpack
+		else
+			e.kind, e.inv, e.bag = "bag", source:GetID(), source:GetBagID()
+			Read(e)
+		end
+		if e.kind ~= "pack" then Catch(e) end
+		source:HookScript("OnEnter", function() BarEnter(e) end)
+		source:HookScript("OnLeave", function() ns.Window.Focus(nil) end)
+		bar[#bar + 1], barOf[source] = e, e
+	end
+	Pass()
+	Shy.OnTip(Enum.TooltipDataType.Item, "bag bar", BarTip)
+	EventRegistry:RegisterCallback("QuickKeybindFrame.QuickKeybindModeEnabled", function()
+		keybinding = true
+		ShowCatches()
+	end, bar)
+	EventRegistry:RegisterCallback("QuickKeybindFrame.QuickKeybindModeDisabled", function()
+		keybinding = false
+		ShowCatches()
+	end, bar)
+	ShowCatches()
 end
 
 -- A bag slot of the column's make on `parent`: the bag's picture in a compact slot (framed in `color`), a
@@ -620,7 +792,9 @@ local function Build()
 end
 
 function BagBar.Apply()
-	if T.db.bar then WhenFree("stand", StandDown) else WhenFree("stand", Restore) end
+	-- (The column in our window is what stands in for the game's bag buttons: with the window off they come back,
+	-- or there would be none on the screen at all.)
+	if T.db.bar and ns.Takeover.IsOn() then WhenFree("stand", StandDown) else WhenFree("stand", Restore) end
 	if not down and T.db.bagbar then
 		Hook()
 		PaintDefault()
@@ -629,10 +803,9 @@ function BagBar.Apply()
 		painted = false
 	end
 	LightDefault()
-	if band then
-		Repaint()
-		ns.Window.Refresh()
-	end
+	ShowCatches()
+	Repaint()
+	if band then ns.Window.Refresh() end
 end
 
 -- Where the bag buttons are, as one choice: "window" is the column beside the items with the default bar
@@ -667,6 +840,11 @@ function BagBar.Init()
 		T:Print("the bag column failed to load: " .. tostring(err))
 		geterrorhandler()(err)
 	end
+	ok, err = pcall(BuildBar)
+	if not ok then
+		T:Print("the bag bar's extras failed to load: " .. tostring(err))
+		geterrorhandler()(err)
+	end
 	BagBar.Apply()
 
 	ns.Takeover.OnChange(function()
@@ -682,6 +860,7 @@ function BagBar.Init()
 		if info and info.system == REAGENT_LESSON then Unteach() end
 	end)
 	ns.Takeover.OnSwitch(Unteach)
+	ns.Takeover.OnSwitch(function() BagBar.Apply() end)
 	-- The default bags clear every bag light when the mouse leaves an item.
 	EventRegistry:RegisterCallback("ContainerFrameItemButton.ExitButton", function()
 		C_Timer.After(0, LightDefault)
@@ -694,11 +873,13 @@ function BagBar.Init()
 	end)
 
 	local events = CreateFrame("Frame")
-	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "CVAR_UPDATE", "PLAYER_REGEN_ENABLED" }) do
+	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "CVAR_UPDATE", "PLAYER_REGEN_ENABLED", "CURSOR_CHANGED" }) do
 		events:RegisterEvent(event)
 	end
 	events:SetScript("OnEvent", function(_, event, arg)
-		if event == "PLAYER_REGEN_ENABLED" then
+		if event == "CURSOR_CHANGED" then
+			Pass()
+		elseif event == "PLAYER_REGEN_ENABLED" then
 			if not next(later) then return end
 			local work = later
 			later = {}
@@ -708,6 +889,7 @@ function BagBar.Init()
 		else
 			Settle()
 			Repaint()
+			Pass()   -- (a bag put on or taken off)
 		end
 	end)
 end

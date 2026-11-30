@@ -25,6 +25,7 @@ local Chooser = {}
 Shy.Chooser = Chooser
 
 local CARD_SCENE, CARD_GAP = 64, 12 -- a preset card's scene, and between cards
+local CARD_WIDE = 190                -- the widest a preset card grows: past it, a row takes another
 local LOOK_SCENE = 56               -- a look card's scene in the Look part
 local COL, COL_GAP = 260, 16        -- a part's controls: two columns
 local ROW_GAP = 14                  -- between rows of controls
@@ -407,6 +408,8 @@ end
 
 -- The welcome's picture of your theme (the step's Picture): a card's scene, as the gallery draws it, in what you
 -- wear, scaled to `height`. Picks go on as they are made, so what you wear is what the plan holds.
+-- The housing's look reaches past its frame by about PICTURE_RIM at its foot; the cooldowns ride PICTURE_OVER over its top.
+local PICTURE_RIM, PICTURE_OVER = 6, 10
 function Chooser.Picture(parent, width, height)
 	local scale = height / CARD_SCENE
 	local card = UI.LookCard(parent, floor(width / scale + 0.5), nil, { scene = CARD_SCENE, short = true })
@@ -416,11 +419,28 @@ function Chooser.Picture(parent, width, height)
 	card.name:Hide()
 	card.words:Hide()
 	card.used:Hide()
+	-- The housing whole in its well: its foot (and the look's border under it, PICTURE_RIM) clear of the well's
+	-- foot, lifted as far as that takes and no further than the cooldowns over it allow. Measured as drawn, a frame
+	-- after it is laid out.
+	local lift = 0
+	local function Seat()
+		local pb, pt, wb, wt = card.piece:GetBottom(), card.piece:GetTop(), parent:GetBottom(), parent:GetTop()
+		if not (pb and pt and wb and wt) or issecretvalue(pb) or issecretvalue(wb) then return end
+		local ps, ws = card.piece:GetEffectiveScale(), parent:GetEffectiveScale()
+		local short = (wb * ws + PICTURE_RIM * ps) - pb * ps                  -- how far the foot is under where it should be
+		local room = wt * ws - (pt + PICTURE_OVER) * ps                       -- how far it can go up, the cooldowns still in
+		local up = math.max(0, math.min(short, room)) / card:GetEffectiveScale()
+		if math.abs(up) < 0.5 then return end
+		lift = lift + up
+		card:ClearAllPoints()
+		card:SetPoint("TOPLEFT", 0, lift)
+	end
 	function card:Refresh()
 		self.look = Theme.Look()
 		UI.SetLook(self.piece, nil)
 		self:SetBar(Skin.BarFile(Skin.Bar(), self.look))
 		self:SetSlots(Slot.Style())
+		C_Timer.After(0, Seat)
 	end
 	return card
 end
@@ -436,10 +456,13 @@ local function OwnCard(parent, width)
 	return card
 end
 
+-- opts.perRow: the fewest to a row. A wider room (the window maximized) takes more, each no wider than CARD_WIDE:
+-- it shows more presets, never the same ones larger.
 function Chooser.Gallery(parent, width, opts)
 	opts = opts or {}
-	local perRow = opts.perRow or 3
-	local each = floor((width - (opts.height and 14 or 0) - (perRow - 1) * CARD_GAP) / perRow)
+	local usable = width - (opts.height and 14 or 0)
+	local perRow = max(opts.perRow or 3, floor((usable + CARD_GAP) / (CARD_WIDE + CARD_GAP)))
+	local each = floor((usable - (perRow - 1) * CARD_GAP) / perRow)
 	local f = CreateFrame("Frame", nil, parent)
 	local area, holder
 	if opts.height then
@@ -1041,6 +1064,24 @@ S.Step({
 		planned = plan
 	end,
 	Build = ThemePage,
+	-- The tabs inside its page, in the room's order (the presets, then each part on offer): the welcome links each.
+	tabs = function()
+		local out = { { key = "presets", name = "Presets" } }
+		for _, part in ipairs(Chooser.PARTS) do
+			if Chooser.Offered(part.key) then out[#out + 1] = { key = part.key, name = part.name } end
+		end
+		return out
+	end,
+	OpenTab = function(room, key)
+		local i = 1
+		for _, part in ipairs(Chooser.PARTS) do
+			if Chooser.Offered(part.key) then
+				i = i + 1
+				if part.key == key then return room.tabs:Select(i) end
+			end
+		end
+		room.tabs:Select(1)
+	end,
 	Lines = Lines,
 	Run = function(plan)
 		local answers = plan.theme

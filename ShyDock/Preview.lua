@@ -490,6 +490,8 @@ local function Stage(parent, width, opts)
 			elseif kind == "rack" then
 				local rack = Panel(l < 0 and "rackLeft" or "rackRight", 2, HOUSING, l, b, r, t)
 				if reveal then rack:SetAlpha(HIDDEN) end
+			elseif kind == "deck" then
+				Panel("deck", 2, HOUSING, l, b, r, t)   -- the pet bar's, of the housing's make
 			elseif kind == "tray" then
 				Panel("tray", 2, HOUSING, l, b, r, t)
 			elseif kind == "pull" and reveal and part.side ~= "top" then
@@ -641,6 +643,8 @@ local function Stage(parent, width, opts)
 				if fights then Outline(ink, FLAT.hint, l, b, r, t) else Fill(ink, FLAT.wing, l, b, r, t) end
 			elseif kind == "rack" then
 				if reveal then Outline(ACCENT, FLAT.hint, l, b, r, t) else Fill(ACCENT, FLAT.sides, l, b, r, t) end
+			elseif kind == "deck" then
+				Outline(ink, FLAT.hint, l, b, r, t)
 			elseif kind == "xp" then
 				Fill(ink, FLAT.track, l, b, r, t)
 				Fill(ACCENT, FLAT.bars, l, b, l + (r - l) * (part.share or 1), t, 1)
@@ -996,6 +1000,29 @@ function P.Wear(field, value)
 	end)
 	if ok then owe.fresh = true else L.Report(ok, why) end
 	P.Refresh()
+	return ok
+end
+
+-- The cooldown manager or the display switched (Options.lua): the game's switches set now, and the console in use
+-- laid out again with them as a pick is, the reload it owes asked as the window closes. Not set up, or a layout
+-- you changed yourself: only the switches; the next setup lays it out.
+function P.Switch()
+	local L = ns.Layout
+	if InCombatLockdown() then return L.Report(false, "combat") end
+	if not L.IsActive() or L.Custom() then
+		L.Switch()
+		T:Apply()
+		return true
+	end
+	-- (The setup switches them, after what stood is kept for putting back.)
+	local ok, why = L.Wear(L.Size(), L.Style(), {}, function()
+		T:Apply()
+		P.Refresh()
+	end)
+	-- (Switched in setup, its Save changes reloads: the room asks nothing of its own.)
+	local setup = Shy.Setup
+	local held = Shy.Hub.Lent() or (setup and setup.Holding and setup.Holding())
+	if ok then owe.fresh = not held else L.Report(ok, why) end
 	return ok
 end
 

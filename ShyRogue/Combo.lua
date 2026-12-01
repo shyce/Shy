@@ -1,5 +1,6 @@
--- Combo points: round pips on a UI.Panel, with a pulsing halo at full.
--- Lit pips use Shy.Theme.Combo (gold to crimson), not the accent: a rogue's class color is the energy bar's yellow.
+-- Combo points: angled blades in their slot, as the unit frames and the nameplates show them, with a pulsing halo at
+-- full while it stands alone. Lit blades use Shy.Theme.Combo (gold to crimson), not the accent: a rogue's class color
+-- is the energy bar's yellow.
 -- Docked by ShyDock (Shy.HUD's `docked` callback), the box becomes a slot of five leaning blades instead.
 
 local ADDON, ns = ...
@@ -8,7 +9,7 @@ local B, UI = Shy.Brand, Shy.UI
 local Steel = Shy.Skin.colors
 
 local MEDIA = "Interface\\AddOns\\ShyRogue\\Media\\"
-local PIP, GAP, PAD = 24, 8, 10
+local HALO = { wide = 40, tall = 34 }   -- how far the halo at full reaches past the slot
 -- Docked geometry; the numbers must match the Dock*.tga art. The slot is w x h with its texture `slot` past it;
 -- `count` blades, each `body` x `tall`, leaning `lean` of their height, `gap` apart, the first at (x, y);
 -- blade textures reach `margin` past the blade, the glow `glow`.
@@ -25,7 +26,7 @@ T.Blades = DOCK   -- read by ShyDock's preview
 local GAIN = 0.35                    -- seconds a blade flashes when its point arrives
 local LIGHT = 0.4                    -- strength of a lit blade's glow
 
-local box, pips, halo = nil, {}, nil
+local box, halo = nil, nil
 local blades, row = {}, nil
 local docked = false
 local points, maxPoints = 0, 5
@@ -40,45 +41,13 @@ local function Wanted()
 end
 
 local function Size()
-	if docked then
-		box:SetSize(DOCK.w, DOCK.h)
-	else
-		box:SetSize(PAD * 2 + maxPoints * PIP + (maxPoints - 1) * GAP, PIP + PAD * 2)
-	end
-	halo:SetSize(box:GetWidth() + 40, box:GetHeight() + 50)
+	box:SetSize(DOCK.w, DOCK.h)
+	halo:SetSize(box:GetWidth() + HALO.wide, box:GetHeight() + HALO.tall)
 end
 
+-- (The blades are the box's only make, docked or standing alone: the same angled blades as the frames' and the
+-- nameplates', never round pips. Built by BuildBlades; this sizes the box for them.)
 local function Build()
-	for i = 1, maxPoints do
-		local pip = pips[i]
-		if not pip then
-			pip = CreateFrame("Frame", nil, box)
-			pip:SetSize(PIP, PIP)
-			local mask = pip:CreateMaskTexture()
-			mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-			mask:SetAllPoints()
-			pip.ring = pip:CreateTexture(nil, "BACKGROUND")
-			pip.ring:SetAllPoints()
-			pip.ring:AddMaskTexture(mask)
-			pip.light = function() return Shy.Theme.Combo(i, maxPoints) end
-			pip.fill = pip:CreateTexture(nil, "ARTWORK")
-			pip.fill:SetPoint("TOPLEFT", 3, -3)
-			pip.fill:SetPoint("BOTTOMRIGHT", -3, 3)
-			pip.fill:SetColorTexture(1, 1, 1, 1)
-			pip.fill:AddMaskTexture(mask)
-			pip.shine = pip:CreateTexture(nil, "OVERLAY")
-			pip.shine:SetPoint("TOPLEFT", 5, -4)
-			pip.shine:SetPoint("TOPRIGHT", -5, -4)
-			pip.shine:SetHeight(PIP / 3)
-			pip.shine:SetColorTexture(1, 1, 1, 0.3)
-			pip.shine:AddMaskTexture(mask)
-			pips[i] = pip
-		end
-		pip:ClearAllPoints()
-		pip:SetPoint("CENTER", box, "LEFT", PAD + PIP / 2 + (i - 1) * (PIP + GAP), 0)
-		pip:SetShown(not docked)
-	end
-	for i = maxPoints + 1, #pips do pips[i]:Hide() end
 	Size()
 end
 
@@ -151,12 +120,6 @@ end
 local function Paint()
 	for i = 1, maxPoints do
 		local lit = i <= points
-		local pip = pips[i]
-		if pip then
-			UI.Paint(pip.ring, lit and Steel.metal or Steel.idle)
-			UI.Tint(pip.fill, lit and pip.light or Steel.well)
-			pip.shine:SetShown(lit)
-		end
 		local b = blades[i]
 		if b then
 			b.fill:SetAlpha(lit and 1 or 0)
@@ -196,15 +159,7 @@ local function Animate(self, dt)
 	end
 	if self.pop then
 		self.pop = self.pop - dt * 4
-		local lit = pips[points]
-		if lit then
-			local s = PIP * (1 + 0.25 * math.max(0, self.pop))
-			lit:SetSize(s, s)
-		end
-		if self.pop <= 0 then
-			self.pop = nil
-			for _, pip in ipairs(pips) do pip:SetSize(PIP, PIP) end
-		end
+		if self.pop <= 0 then self.pop = nil end
 	end
 	return full or self.pop ~= nil
 end
@@ -235,7 +190,7 @@ local function Update()
 			if blades[i] then blades[i].flashing = GAIN end
 		end
 	end
-	-- Your energy moving is a power event too, many a second: the pips are painted only when they change.
+	-- Your energy moving is a power event too, many a second: the blades are painted only when they change.
 	local changed = rebuilt or count ~= points
 	points = count
 	if changed then
@@ -245,24 +200,49 @@ local function Update()
 	Shy.HUD.Update(box)
 end
 
--- Docked: the slot and blades with no panel. Undocked: the pips on their panel.
+-- Its home while no layout of ours docks it: over the game's bottom bars, in their middle, `seam` over the highest of
+-- them, as the game or your layout stands them (any look, the game's own too). A place you gave it wins (Shy.HUD).
+-- (settle: seconds for the game to have laid its bars out after what moved them; least: a move any smaller isn't made)
+local HOME = { seam = 6, bars = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight" }, least = 0.5, settle = 0.3 }
+local function BarsTop()
+	local top
+	local originY = select(2, UIParent:GetScaledRect())
+	local scale = UIParent:GetEffectiveScale()
+	for _, name in ipairs(HOME.bars) do
+		local bar = _G[name]
+		local shown = bar and bar:IsVisible()
+		if shown and not issecretvalue(shown) then
+			local _, bottom, _, height = bar:GetScaledRect()
+			if bottom and height and not issecretvalue(bottom) and not issecretvalue(height) then
+				local t = (bottom + height - originY) / scale
+				top = math.max(top or t, t)
+			end
+		end
+	end
+	return top
+end
+local function Rehome()
+	if not box or docked then return end
+	local top = BarsTop()
+	local point = top and { "BOTTOM", "BOTTOM", 0, top + HOME.seam } or nil
+	local was = box.defaultPoint
+	if point and was and was[1] == point[1] and was[2] == point[2] and math.abs(was[4] - point[4]) < HOME.least then return end
+	if point then Shy.HUD.SetHome(box, point) end
+end
+ns.ComboRehome = Rehome
+function ns.ComboBlades() return blades end   -- (for whoever looks at the box: its tests)
+
+-- Docked in the cockpit or standing alone, the slot and its blades, no panel: one make wherever it stands. Alone it
+-- keeps its halo at full.
 local function SetDocked(on)
 	docked = on and true or false
-	for _, key in ipairs({ "shyBg", "shyEdge", "shyLine", "shyStrip" }) do
-		if box[key] then box[key]:SetShown(not docked) end
-	end
-	for _, t in ipairs(box.shyBrackets or {}) do t:SetShown(not docked) end
-	for _, pip in ipairs(pips) do pip:SetShown(not docked) end
 	halo:SetShown(not docked)
-	if docked then
-		BuildBlades()
-		row:Show()
-	elseif row then
-		row:Hide()
-	end
+	BuildBlades()
+	row:Show()
 	Size()
 	Paint()
 	Wake()
+	if not docked then Rehome() end
 end
 
 function ns.SetupCombo()
@@ -275,9 +255,8 @@ function ns.SetupCombo()
 		shown = Wanted,
 		docked = function(_, on) SetDocked(on) end,
 	})
-	UI.Panel(box, { brackets = 10, hud = true })
 
-	-- The halo goes under the panel's fill, the box's lowest layer, so it needs a frame one level down.
+	-- The halo goes under the slot, the box's lowest layer, so it needs a frame one level down.
 	local under = CreateFrame("Frame", nil, box)
 	under:SetAllPoints()
 	under:SetFrameLevel(math.max(0, box:GetFrameLevel() - 1))
@@ -288,6 +267,7 @@ function ns.SetupCombo()
 	halo:SetAlpha(0)
 
 	Build()
+	SetDocked(false)   -- (the blades in their slot from the start; ShyDock docks it when a layout of ours is in use)
 	Paint()   -- Update() skips painting when the first count is secret
 
 	Wake()
@@ -302,7 +282,19 @@ function ns.SetupCombo()
 	for _, event in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD" }) do
 		events:RegisterEvent(event)
 	end
+	Shy.Entered(events)
 	events:SetScript("OnEvent", Update)
 	table.insert(ns.refreshers, Update)
 	Update()
+
+	-- The bars laid out again (a layout put on, Edit Mode, the screen's size, the console's): its home with them.
+	local homes = CreateFrame("Frame")
+	for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+		homes:RegisterEvent(event)
+	end
+	Shy.Entered(homes)
+	homes:SetScript("OnEvent", function() C_Timer.After(HOME.settle, Rehome) end)
+	Shy:On("SHY_CONSOLE", Rehome)
+	EventRegistry:RegisterCallback("EditMode.Exit", function() C_Timer.After(HOME.settle, Rehome) end, homes)
+	Rehome()
 end

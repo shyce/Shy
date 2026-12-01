@@ -460,10 +460,22 @@ end
 
 -- Pooled list: rows are created once and reused.
 --   list:SetData(items)     create(content) -> row ; update(row, item, index)
+--   list:Fit(width, height) another size (the window flows): the area, its content and every row
 
 function W.List(parent, width, height, rowHeight, create, update)
 	local scroll = UI.ScrollArea(parent, width, height)
 	local rows = {}
+	local rowWidth = width - 14
+	function scroll:Fit(w, h)
+		w, h = math.floor(w), math.floor(math.max(rowHeight, h))
+		if w == self.fitW and h == self.fitH then return end
+		self.fitW, self.fitH = w, h
+		rowWidth = w - 14
+		self:SetSize(w, h)
+		self.content:SetWidth(rowWidth)
+		for _, row in ipairs(rows) do row:SetWidth(rowWidth) end
+		self:Update()
+	end
 	function scroll:SetData(items)
 		local content = self.content
 		for i, item in ipairs(items) do
@@ -471,7 +483,7 @@ function W.List(parent, width, height, rowHeight, create, update)
 			if not row then
 				row = create(content)
 				row:SetPoint("TOPLEFT", 0, -(i - 1) * rowHeight)
-				row:SetSize(width - 14, rowHeight - 2)
+				row:SetSize(rowWidth, rowHeight - 2)
 				rows[i] = row
 			end
 			row.item = item

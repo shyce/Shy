@@ -1391,6 +1391,7 @@ local function Build()
 		secure = true, inCombat = true,
 		head = { size = "window", title = Global("SOCIAL_UI_FRIENDS_TAB_NAME"), close = false },
 	})
+	ns.Worn("social", box)   -- (in your theme, or the game's own look: its Standard switch)
 	own.box = box
 	own.close = CloseKey(box, f)
 	-- Opens and closes with the game's window.

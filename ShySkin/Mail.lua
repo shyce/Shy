@@ -818,6 +818,7 @@ local function Build()
 		-- Closed by its ×: the mailbox closes, as the game's window closes it.
 		onClose = function() CloseMail() end,
 	})
+	ns.Worn("mail", box)   -- (in your theme, or the game's own look: its Standard switch)
 	own.box = box
 	box:SetParent(f)
 	own.driver = CreateFrame("Frame", nil, box)

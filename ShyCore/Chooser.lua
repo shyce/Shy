@@ -325,7 +325,7 @@ function Chooser.Snapshot()
 	local look = Theme.Look()
 	local options = {}
 	for _, o in ipairs(Theme.LookOptions(look)) do options[o.key] = Theme.LookOption(look, o.key) end
-	return { look = look, bar = Skin.Bar(), slot = Slot.Style(), pick = Theme.Pick(), hue = hue, sat = sat, light = light,
+	return { look = look, bar = Skin.Bar(), slot = Slot.Style(), ground = Slot.Ground(), pick = Theme.Pick(), hue = hue, sat = sat, light = light,
 		health = Skin.HealthColor(), healthHSL = { Skin.HealthHSL() }, strength = floor(Theme.Strength() * 100 + 0.5), wells = floor(Slot.WellArt() * 100 + 0.5),
 		gradient = Theme.Gradient(), font = Theme.Font and Theme.Font() or nil, options = options,
 		text = Theme.TextChosen() or false, textStrength = Theme.TextStrength() }   -- (text false: the look's own)
@@ -353,6 +353,7 @@ function Chooser.Wear(t)
 	if t.look and t.look ~= now.look then Theme.SetLook(t.look) end
 	if t.bar and t.bar ~= now.bar then Skin.SetBar(t.bar) end
 	if t.slot then Slot.SetStyle(t.slot) end
+	if t.ground then Slot.SetGround(t.ground) end
 	if t.health == "custom" and t.healthHSL then
 		if now.health ~= "custom" or not Alike(t.healthHSL, now.healthHSL) then
 			Skin.SetHealthHSL(t.healthHSL[1], t.healthHSL[2], t.healthHSL[3])
@@ -396,7 +397,8 @@ local function PresetCard(parent, width, preset)
 	card.key = preset.key
 	card.name:SetText(preset.name)
 	if UI.TitleFace then UI.TitleFace(card.name, 15, "", preset.font or Theme.FONT) end
-	card.words:SetText(UI.LOOK_NAMES[preset.look] .. ", " .. PresetColorWords(preset))
+	-- (One short line under its name: "your" left out, so it never runs past the card.)
+	card.words:SetText(UI.LOOK_NAMES[preset.look] .. ", " .. (PresetColorWords(preset):gsub("^your ", "")))
 	card:SetBar(Skin.BarFile(preset.bar, preset.look))
 	card:SetSlots(preset.slot)
 	card.ramp = Swatch(card, width - 2, 3)
@@ -509,7 +511,7 @@ function Chooser.Gallery(parent, width, opts)
 			local said = ColorWords()
 			own.words:SetText(UI.LOOK_NAMES[own.look] .. ", " .. (Theme.Gradient() and said or said:gsub("^%u", string.lower)))
 		else
-			own.words:SetText(mix and (UI.LOOK_NAMES[own.look] .. ", as you left it") or "Change any part to make one")
+			own.words:SetText(mix and (UI.LOOK_NAMES[own.look] .. ", as you left it") or "Mix your own")
 		end
 		-- Worn, it is the theme's housing; kept, the look you left (in the color on screen: a card has one accent).
 		UI.SetLook(own.piece, worn ~= "own" and own.look or nil)
@@ -776,9 +778,15 @@ function Parts.finish(parent, width, opts)
 	slots:SetPoint("TOPLEFT", bars, "BOTTOMLEFT", 0, -ROW_GAP)
 	local tiles = UI.SlotSwatch(f)
 	tiles:SetPoint("LEFT", slots, "RIGHT", COL_GAP, -11)
+	-- The art behind every icon: the look's own, the plain one, the game's, or any look's material.
+	local grounds = { { value = "auto", text = "By look" }, { value = "plain", text = "Plain" } }
+	for _, key in ipairs(Slot.GROUND_ORDER) do grounds[#grounds + 1] = { value = key, text = Slot.GROUNDS[key].name } end
+	local backs = UI.Dropdown(f, "Icon backgrounds", grounds, Slot.Ground, Slot.SetGround,
+		{ width = COL, desc = "The art behind every icon. Forever is the game's own slot, in your metal. By look uses the one your look comes with." })
+	backs:SetPoint("TOPLEFT", slots, "BOTTOMLEFT", 0, -ROW_GAP)
 	local wells = UI.Slider(f, "Icon wells", 0, 100, 5, function() return floor(Slot.WellArt() * 100 + 0.5) end, Slot.SetWellArt,
 		{ width = COL, format = function(v) return v .. "%" end, desc = "How solid the art behind empty icons is. Lower lets more show through." })
-	wells:SetPoint("TOPLEFT", slots, "BOTTOMLEFT", 0, -ROW_GAP)
+	wells:SetPoint("TOPLEFT", backs, "BOTTOMLEFT", 0, -ROW_GAP)
 	-- Your health's color, made as the accent is: a pick fills the sliders; moving one makes it your own.
 	local health = UI.Dropdown(f, "Your health", Skin.HealthPicks(), Skin.HealthColor, Skin.SetHealthColor,
 		{ width = COL, desc = "The color of your own health bars, on your frame and under your character." })
@@ -805,9 +813,9 @@ function Parts.finish(parent, width, opts)
 	local hLight = UI.Slider(f, "Lightness", LR[1] * 100, LR[2] * 100, 1, function() return floor(select(3, HSL()) * 100 + 0.5) end,
 		function(v) Move(3, v / 100) end, { width = COL, format = Percent, desc = "How light your health bar's color is." })
 	hLight:SetPoint("TOPLEFT", hSat, "TOPRIGHT", COL_GAP, 0)
-	f:SetSize(width, top + 5 * 46 + 4 * ROW_GAP + 8)
+	f:SetSize(width, top + 6 * 46 + 5 * ROW_GAP + 8)
 	function f:Refresh()
-		for _, c in ipairs({ bars, slots, wells, health, hHue, hSat, hLight }) do c:Refresh() end
+		for _, c in ipairs({ bars, slots, backs, wells, health, hHue, hSat, hLight }) do c:Refresh() end
 		swatch:SetFill(Skin.HATCH)
 		tiles:SetStyle(nil, nil)
 		if shape then
@@ -973,7 +981,8 @@ if Shy.HubSection then
 		local worn = Theme.PresetWorn()
 		local preset = worn ~= "own" and Named(Theme.PRESETS, worn)
 		local look = UI.LOOK_NAMES[Theme.Look()]
-		if preset and preset ~= look then return preset .. ", " .. look end
+		-- (A preset named for its look says it once: "Native Silver", not "Native Silver, Native".)
+		if preset and look and not preset:find(look, 1, true) then return preset .. ", " .. look end
 		return preset or (look and ("Your own, " .. look)) or nil
 	end)
 end
@@ -1012,7 +1021,7 @@ end
 local function Lines(plan)
 	local t = plan.theme
 	local lines = { { text = "The " .. UI.LOOK_NAMES[t.look] .. " look", sub = (UI.LOOK_WORDS[t.look]:gsub("%.$", ""):gsub("^%u", string.lower)) } }
-	local worn = Theme.PresetWorn({ look = t.look, accent = t.pick, bar = t.bar, slot = t.slot, health = t.health,
+	local worn = Theme.PresetWorn({ look = t.look, accent = t.pick, bar = t.bar, slot = t.slot, ground = t.ground, health = t.health,
 		gradient = Theme.GradientKey(t.gradient), font = t.font, options = t.options })
 	local desc = Named(Theme.PRESETS, worn, "desc")
 	if desc then table.insert(lines, 1, { text = "The " .. Named(Theme.PRESETS, worn) .. " preset", sub = (desc:gsub("%.$", ""):gsub("^%u", string.lower)) }) end
@@ -1042,6 +1051,26 @@ local function Lines(plan)
 	return lines
 end
 
+-- Every look dresses the action bars (UI.Panel's `bars`; the game's own look in the game's bar frame), so a theme picked
+-- here brings the bar frame with it: ShyDock's housing, a setting of its own that Settings turns off again.
+-- (Its setting told: ShyDock on.)
+local function Framed()
+	local settings = Shy.Settings
+	return settings ~= nil and settings.Entry ~= nil and settings.Entry("Dock", "housing") ~= nil
+end
+local function BarFrame(on)
+	if Framed() then Shy.Settings.Change("Dock", "housing", on and true or false) end
+end
+local function Worn()
+	local kept = Chooser.Snapshot()
+	if Framed() then kept.barFrame = Shy.Settings.Value("Dock", "housing") == true end
+	return kept
+end
+local function WearWithFrame(theme)
+	Chooser.Wear(theme)
+	BarFrame(true)
+end
+
 S.Step({
 	id = "theme", order = 15, title = "Theme", glyph = "star", guided = true,
 	why = function(plan) return plan.theme.pick == "class" and "in your class color" or nil end,
@@ -1052,10 +1081,11 @@ S.Step({
 	end,
 	brief = function(plan)
 		local t = plan.theme
-		local worn = Theme.PresetWorn({ look = t.look, accent = t.pick, bar = t.bar, slot = t.slot, health = t.health,
+		local worn = Theme.PresetWorn({ look = t.look, accent = t.pick, bar = t.bar, slot = t.slot, ground = t.ground, health = t.health,
 			gradient = Theme.GradientKey(t.gradient), font = t.font, options = t.options })
 		local preset, look = Named(Theme.PRESETS, worn), UI.LOOK_NAMES[t.look]
-		if preset and preset ~= look then return preset .. ", " .. look end
+		-- (A preset named for its look says it once: "Native Silver", not "Native Silver, Native".)
+		if preset and look and not preset:find(look, 1, true) then return preset .. ", " .. look end
 		return preset or ("Your own, " .. look)
 	end,
 	Plan = function(plan)
@@ -1064,6 +1094,9 @@ S.Step({
 		planned = plan
 	end,
 	Build = ThemePage,
+	-- (Walked on to the game's windows while the restyle's addon is here: which windows are made new, each a tick. Next
+	-- goes there after the theme, in the guided walk too.)
+	walks = function(plan) return plan ~= nil and plan.skin ~= nil end,
 	-- The tabs inside its page, in the room's order (the presets, then each part on offer): the welcome links each.
 	tabs = function()
 		local out = { { key = "presets", name = "Presets" } }
@@ -1085,13 +1118,26 @@ S.Step({
 	Lines = Lines,
 	Run = function(plan)
 		local answers = plan.theme
-		if S.Act(plan) == "stay" then Chooser.Wear(answers) else S.Wait("theme", answers) end
+		if S.Act(plan) == "stay" then WearWithFrame(answers) else S.Wait("theme", answers) end
 		return false
 	end,
-	Later = Chooser.Wear,
-	Wear = function(plan) Chooser.Wear(plan.theme) end,
+	Later = WearWithFrame,
+	Wear = function(plan) WearWithFrame(plan.theme) end,
+	-- (The page up: the frame shows behind your bars in the theme it wears, as its picks do.)
+	Shown = function() BarFrame(true) end,
 	Picture = Chooser.Picture,
-	-- Live: what was worn before the window opened, put back when it closes without Finish.
-	Worn = Chooser.Snapshot,
-	PutBack = Chooser.Wear,
+	-- Live: what was worn before the window opened, the bar frame too, put back when it closes without Finish.
+	Worn = Worn,
+	PutBack = function(kept)
+		Chooser.Wear(kept)
+		if kept.barFrame ~= nil then BarFrame(kept.barFrame) end
+	end,
 })
+
+-- The starter theme on a profile that has never had a look picked, for a character that hasn't started setup or is
+-- just starting it: what's ours looks like part of the game until a theme is picked.
+local function Start()
+	if Shy.Bare and Shy.Bare() then Theme.Starter() end
+end
+Shy:On("SHY_LOGIN", Start)
+Shy:On("SHY_JOINED", function() Theme.Starter() end)

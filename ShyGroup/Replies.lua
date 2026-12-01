@@ -12,8 +12,8 @@ ns.Replies = Rp
 
 local PAD, LIST_W = 16, 250
 local PANE_X = PAD + LIST_W + 16
-local PANE_W = ns.Window.WIDTH - PANE_X - PAD
-local PANE_H = ns.Window.HEIGHT - ns.Window.HEADER
+-- The conversation's room now (it flows with the window: page:Fit).
+local room = { w = ns.Window.WIDTH - PANE_X - PAD, h = ns.Window.HEIGHT - ns.Window.HEADER - ns.Window.FOOT }
 local BUBBLE_MAX = 330
 local THREAD_TOP = 96
 local CHIP_H, CHIP_GAP = 22, 6
@@ -93,7 +93,7 @@ end
 
 function Rp.Create(page)
 	-- People
-	local list = W.List(page, LIST_W, PANE_H - 48, 50, function(content)
+	local list = W.List(page, LIST_W, room.h - 20, 50, function(content)
 		local row = W.Row(content)
 		row.dot = row:CreateTexture(nil, "OVERLAY")
 		row.dot:SetSize(6, 6)
@@ -149,7 +149,7 @@ function Rp.Create(page)
 	-- The conversation
 	local pane = CreateFrame("Frame", nil, page)
 	pane:SetPoint("TOPLEFT", PANE_X, 0)
-	pane:SetSize(PANE_W, PANE_H)
+	pane:SetPoint("BOTTOMRIGHT", -PAD, 0)
 
 	-- Line one: the name and their level and class, clear of the buttons at the right.
 	-- Line two: their status and what they posted.
@@ -186,8 +186,8 @@ function Rp.Create(page)
 	W.Tip(invite, "Invite", "Sends a group invite.")
 
 	local clearAll = W.Button(page, "Clear all", 80, function() end)
-	clearAll:SetHeight(20)
-	clearAll:SetPoint("BOTTOMLEFT", PAD, 10)
+	clearAll:SetHeight(24)
+	ns.Window.OnFoot(clearAll, "LEFT")
 	UI.Twice(clearAll, function()
 		People.ForgetAll()
 		selected = nil
@@ -236,7 +236,8 @@ function Rp.Create(page)
 	posted:SetWordWrap(false)
 	local postedHit = CreateFrame("Frame", nil, pane)
 	postedHit:SetPoint("TOPLEFT", 0, -34)
-	postedHit:SetSize(PANE_W, 20)
+	postedHit:SetPoint("TOPRIGHT", 0, -34)
+	postedHit:SetHeight(20)
 	postedHit:EnableMouse(true)
 	W.Tip(postedHit, function()
 		local p = People.Get(selected)
@@ -246,7 +247,7 @@ function Rp.Create(page)
 		return p and p.post and ("\"" .. p.post .. "\"") or nil
 	end)
 
-	local thread = UI.ScrollArea(pane, PANE_W, 100)
+	local thread = UI.ScrollArea(pane, room.w, 100)
 	thread:SetPoint("TOPLEFT", 0, -THREAD_TOP)
 	UI.Skin(thread, WELL)
 	local bubbles = {}
@@ -336,8 +337,8 @@ function Rp.Create(page)
 			local b = Chip(i)
 			b.reply = reply
 			b.text:SetText(Shorten(reply.text, 90))
-			local w = math.min(PANE_W, b.text:GetStringWidth() + 20)
-			if x > 0 and x + w > PANE_W then
+			local w = math.min(room.w, b.text:GetStringWidth() + 20)
+			if x > 0 and x + w > room.w then
 				x, rows = 0, rows + 1
 			end
 			b:SetWidth(w)
@@ -351,18 +352,29 @@ function Rp.Create(page)
 		end
 		for i = #replies + 1, #chips do chips[i]:Hide() end
 		-- The newest chips stand highest; the thread ends above them.
-		local height = PANE_H - THREAD_TOP - 44 - rows * (CHIP_H + CHIP_GAP) - 6
-		thread:SetHeight(math.max(80, height))
+		local height = room.h - THREAD_TOP - 44 - rows * (CHIP_H + CHIP_GAP) - 6
+		thread:SetSize(room.w, math.max(80, height))
+		thread.content:SetWidth(room.w - 14)
 	end
 
 	local send
-	local input = W.ChatInput(pane, PANE_W - 78, function(text) People.Send(selected, text) end, "Write a reply...")
+	local input = W.ChatInput(pane, room.w - 78, function(text) People.Send(selected, text) end, "Write a reply...")
 	input:SetPoint("BOTTOMLEFT", 0, 12)
 	send = W.Button(pane, "Send", 70, function() input:Send() end)
 	send:SetHeight(24)
 	send:SetPoint("BOTTOMRIGHT", 0, 12)
+	input:SetPoint("RIGHT", send, "LEFT", -8, 0)
 
 	page:SetScript("OnHide", function() People.viewing = nil end)
+
+	-- Laid out again for the room the window gives it: the list as tall as the page, the conversation the rest.
+	function page:Fit(w, h)
+		if not (w and h) or w <= 0 or h <= 0 then return end
+		room.w, room.h = w - PANE_X - PAD, h
+		list:Fit(LIST_W, h - 20)
+		drawn = nil   -- (the thread laid out again for its new width)
+		if self:IsShown() and self.Refresh then self:Refresh() end
+	end
 
 	function page:Refresh()
 		local threads = People.Threads()
@@ -383,8 +395,8 @@ function Rp.Create(page)
 
 		name:SetText(p.name)
 		name:SetTextColor(W.ClassColor(p.class))
-		name:SetWidth(math.min(name:GetStringWidth() + 1, PANE_W - 400))
-		info:SetWidth(math.max(10, PANE_W - 400 - name:GetWidth() - 10 + 30))
+		name:SetWidth(math.min(name:GetStringWidth() + 1, room.w - 400))
+		info:SetWidth(math.max(10, room.w - 400 - name:GetWidth() - 10 + 30))
 		info:SetJustifyH("LEFT")
 		info:SetWordWrap(false)
 		local ignoring = People.IsIgnored(p.name)

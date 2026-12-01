@@ -320,6 +320,15 @@ function Skin.Hatch(texture, tall)
 	Tile(texture, tall and Skin.HATCH_TALL or Skin.HATCH)
 end
 
+-- A status bar (or a texture) that wears other art now: the hatch is no longer laid on it at a change of look.
+function Skin.Unhatch(region)
+	if hatched[region] == "bar" then
+		local fill = region:GetStatusBarTexture()
+		if fill then hatched[fill] = nil end
+	end
+	hatched[region] = nil
+end
+
 -- A status bar's fill: the hatch, tiled.
 function Skin.HatchBar(statusBar)
 	statusBar:SetStatusBarTexture(Skin.HATCH)
@@ -563,17 +572,28 @@ function Kit:Justify(fontString, side)
 	fontString:SetJustifyH(side)
 end
 
+-- A region of the game's faded by more than one kit (the bars' band: ShyDock's frame and ShySkin's bars both put it
+-- away) keeps the alpha it had before the first, and has it back only once the last lets go: a kit that came second
+-- would otherwise remember it faded, and leave it so.
+local fading = setmetatable({}, { __mode = "k" })   -- region -> { alpha = before the first, kits = { [kit] = true } }
+
 function Kit:Fade(region, alpha)
 	if not region then return end
 	local e = Entry(self, region)
 	if e.alpha == false then return end
 	if e.alpha == nil then
-		local ok, was = Read(region, "GetAlpha")
-		if not ok then
-			e.alpha = false
-			return
+		local shared = fading[region]
+		if not shared then
+			local ok, was = Read(region, "GetAlpha")
+			if not ok then
+				e.alpha = false
+				return
+			end
+			shared = { alpha = was, kits = {} }
+			fading[region] = shared
 		end
-		e.alpha = was
+		shared.kits[self] = true
+		e.alpha = shared.alpha
 	end
 	region:SetAlpha(alpha)
 end
@@ -881,7 +901,19 @@ local function Deepened(k)
 		return { r * k, g * k, b * k }
 	end
 end
+-- The game's own icon art, as its action buttons wear it in this client (ActionButtonTemplate.xml): a frame and a
+-- well of the kit like any other, worn by the game's own look and yours to pick in any. `wider`: the frame stands a unit
+-- past the right of its button (46 on a 45). Its color is the theme's metal (Slot.GameMetal), as the game's bars are.
+local GAME = { frame = "UI-HUD-ActionBar-IconFrame", full = "UI-HUD-ActionBar-IconFrame-Background",
+	empty = "ui-hud-actionbar-iconframe-slot", wider = 1,
+	-- A slot of your bags (opts.bag) wears the game's bags' own (ContainerFrame.lua): an empty one its blank slot (its
+	-- bag's icon over it, as in every look: slot:BagIcon), a filled one its slot under the item, and round it the white
+	-- frame the game colors by the item's quality.
+	bagFull = "bags-item-slot64", bagEmpty = "bags-item-slot-blank", bagFrame = "Interface\\Common\\WhiteIconFrame" }
+local BAG_ICON = { 0.5, 0.5, 0.5, 0.6 }
+local WHITE = { 1, 1, 1 }
 local GROUNDS = {
+	game = { name = "Forever", hands = 0, body = 1, game = true },                  -- the game's own slot, as its buttons have it
 	forged = { file = "WellForged", hands = 1, body = 0.5, color = Lifted(2.0) },      -- a knurled steel floor
 	glass = { file = "WellGlass", hands = 1, body = 0.45, color = Lifted(2.2) },       -- dark glass, a sheen across it
 	frost = { file = "WellFrost", hands = 2, body = 0.42, color = Lifted(2.4) },       -- frosted glass, lit from the top
@@ -899,6 +931,13 @@ local GROUNDS = {
 	galaxy = { file = "WellGalaxy", hands = 3, body = 0.5, color = { 0.5, 0.5, 0.5 } },  -- deep space in black glass (in its own colors)
 }
 Slot.GROUNDS = GROUNDS
+-- The wells to pick from (Slot.SetGround), in the order the theme's picker lists them, each by its name.
+local GROUND_NAMES = { forged = "Knurled steel", glass = "Dark glass", frost = "Frosted glass", obsidian = "Obsidian",
+	hide = "Padded leather", brushed = "Brushed steel", bronze = "Hammered bronze", rust = "Scrap steel", char = "Char",
+	ink = "Brushed ink", scales = "Reptile hide", bound = "Polished leather", rain = "Rain", moss = "Moss", galaxy = "Deep space" }
+Slot.GROUND_ORDER = { "game", "forged", "glass", "frost", "obsidian", "hide", "brushed", "bronze", "rust", "char", "ink", "scales",
+	"bound", "rain", "moss", "galaxy" }
+for key, name in pairs(GROUND_NAMES) do GROUNDS[key].name = name end
 -- A look of its own file says its own (UI.LookKind's `ground`: a key, or a function giving one by its options).
 local GROUND_BY_LOOK = setmetatable({ forged = "forged", steel = "glass", clear = "frost", eclipse = "obsidian", riveted = "brushed" },
 	{ __index = function(_, look)
@@ -925,6 +964,7 @@ Slot.STYLES = {
 	{ key = "vine", name = "Vine", piece = "vine", color = VINED, empty = VINED_IDLE, well = SLAB_WELL, mark = "markBand", own = true },
 	{ key = "riveted", name = "Riveted", piece = "plate", color = PLAIN_STEEL, empty = PLAIN_STEEL_IDLE },
 	{ key = "inked", name = "Inked", piece = "ink", color = INKED, empty = INKED, well = INK_WELL.color, halo = "hover", mark = "inkTone" },
+	{ key = "game", name = "Forever", piece = "game", game = true, own = true },
 	{ key = "none", name = "No frame", piece = false, color = "metal", empty = "idle" },
 }
 local STYLE_BY_KEY = {}
@@ -1024,9 +1064,49 @@ function Slot.StyleFor(look, pick)
 	return STYLE_BY_KEY[key]
 end
 
--- The well a look's slots have under whatever finish frames them: a key of Slot.GROUNDS, or nil for the plain well.
+-- The well picked (core.db.slotGround): a key of Slot.GROUNDS, "plain" for the plain well, or "auto" (the look's own).
+function Slot.Ground()
+	local db = Shy.core.db
+	local key = db and db.slotGround
+	if key == "plain" or GROUNDS[key] then return key end
+	return "auto"
+end
+
+-- The well a look's slots have under whatever finish frames them: the pick, else the look's own; a key of Slot.GROUNDS,
+-- or nil for the plain well.
 function Slot.GroundFor(look)
+	local pick = Slot.Ground()
+	if pick == "plain" then return nil end
+	if pick ~= "auto" then return pick end
 	return GROUND_BY_LOOK[look or Shy.Theme.Look()]
+end
+
+-- The theme's metal, which the game's art wears as the game's own bars and gryphons do: in a look that keeps the game's
+-- art (the native look) as the game ships it, or greyed and lit cool in its silver; in any other the look's steel.
+-- Returns the color, and whether the art is greyed first.
+function Slot.GameMetal()
+	local UI = Shy.UI
+	if UI.LookGameArt and UI.LookGameArt() then
+		if UI.NativeSilver and UI.NativeSilver() then return UI.NATIVE_SILVER, true end
+		return WHITE, false
+	end
+	return C.metal, true
+end
+
+-- The game's well for a slot, as it stands: a bag's or a button's, empty or holding something.
+local function GameWell(slot)
+	if slot.bag then return slot.empty and GAME.bagEmpty or GAME.bagFull end
+	return slot.empty and GAME.empty or GAME.full
+end
+
+-- The game's art on a slot's texture: its atlas over the slot's region (inset x, y), `wider` past its right.
+local function GameLay(texture, atlas, to, x, y, wider)
+	texture:ClearTextureSlice()
+	texture:SetAtlas(atlas)
+	if not to then return end
+	texture:ClearAllPoints()
+	texture:SetPoint("TOPLEFT", to, "TOPLEFT", x, -y)
+	texture:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -x + (wider or 0), y)
 end
 
 local function Shape()
@@ -1089,6 +1169,7 @@ local function Lay(texture, shape, piece, to, x, y, level)
 			texture:SetTexture(nil)
 			return
 		end
+		if finish == "game" then return GameLay(texture, GAME.frame, to, x, y, GAME.wider) end
 		piece = finish
 	end
 	local file = shape[piece]
@@ -1337,9 +1418,19 @@ end
 
 -- The mark color goes on a piece of its own when there is one (the shape's lip, an inked slot's tone; slot.lip
 -- wears it), else on the frame.
+-- Greyed or not (the game's art, worn in a color): set only when it changes.
+local function Grey(region, on)
+	on = on and true or false
+	if region.shyGrey == on then return end
+	region.shyGrey = on
+	region:SetDesaturated(on)
+end
+
 local function Colors(slot)
 	local shape, mark, off = slot.shape, slot.mark, slot.off or slot.hidden
 	local style = StyleOf(slot)
+	-- (The game's art, a frame or a well, wears the theme's metal: Slot.GameMetal.)
+	local metal, grey = Slot.GameMetal()
 	-- A mark speaks first; a quality only on a slot that shows its frame.
 	local quality = not mark and not slot.bare and not off and slot.quality or nil
 	local jewel = quality and quality > Enum.ItemQuality.Common and QUALITY.Jewel(quality) or nil
@@ -1349,7 +1440,16 @@ local function Colors(slot)
 	-- The look's well in its own color; a color the caller asked for lifted as the art's body asks (the body where
 	-- that color would be); with no well of the look's, the finish's or the theme's.
 	local ground = slot.ground and GROUNDS[slot.ground]
-	local well = slot.fill or (ground and ground.color) or style.well or C.well
+	local gameWell = ground ~= nil and ground.game == true
+	if gameWell then
+		-- (The game's slot, empty or holding something: its own art for each.)
+		local atlas = GameWell(slot)
+		if slot.wellAtlas ~= atlas then
+			slot.wellAtlas = atlas
+			slot.well:SetAtlas(atlas)
+		end
+	end
+	local well = slot.fill or (ground and (gameWell and metal or ground.color)) or style.well or C.well
 	if type(well) == "function" then well = well() end
 	if slot.fill and ground then
 		local k = 1 / ground.body
@@ -1358,11 +1458,26 @@ local function Colors(slot)
 		well = slot.lifted
 	end
 	Tinted(slot.well, well)
+	Grey(slot.well, gameWell and (grey or slot.fill ~= nil))
+	-- An empty slot of your bags, in any look: its bag's icon greyed over the well, as the game's combined bags show it,
+	-- and lit in your accent, as faint as the game has it (EMPTY_BAG_SLOT_EFFECT_COLOR's alpha; BAG_ICON's while that
+	-- can't be read).
+	local bagIcon = slot.bagIcon
+	if bagIcon then
+		local show = slot.bag and slot.empty and slot.bagFile ~= nil and not off
+		if show then
+			local c = rawget(_G, "EMPTY_BAG_SLOT_EFFECT_COLOR")
+			local alpha = c and c.GetRGBA and select(4, c:GetRGBA()) or BAG_ICON[4]
+			local r, g, b = Shy.Theme.Accent()
+			bagIcon:SetVertexColor(r, g, b, alpha)
+		end
+		bagIcon:SetShown(show)
+	end
 	-- As opaque as the Icon wells setting asks (Slot.WellArt), and a glazed one as clear as the Background makes it.
 	slot.well:SetAlpha((slot.glazed and GLAZE + (1 - GLAZE) * Shy.Theme.Strength() or 1) * Slot.WellArt())
 	local frame = (mark and not lipped and mark) or slot.steel
 	if not frame then
-		frame = Calm((slot.empty and Hue(style.empty)) or Hue(style.color))
+		frame = style.game and metal or Calm((slot.empty and Hue(style.empty)) or Hue(style.color))
 		if quality ~= nil and not slot.empty then
 			-- A slot holding an item says its quality on its frame, in every finish alike: the frame wears the theme's
 			-- steel (a white item's: a little under its light), that steel dull and dark (a grey one's) or leaning to the quality's color,
@@ -1383,6 +1498,8 @@ local function Colors(slot)
 		end
 	end
 	Tinted(slot.frame, frame)
+	-- (The game's frame greyed for silver or steel, and for any color it wears: a mark's, a quality's.)
+	Grey(slot.frame, style.game and (grey or frame ~= metal))
 	Tinted(slot.hover, C.hover)
 	Tinted(slot.new, UI.colors.hot)
 	if lipped then Tinted(slot.lip, mark or jewel.line) end
@@ -1442,12 +1559,28 @@ local function Dress(slot)
 	local look = slot.lookFixed or Look()
 	local style = Slot.StyleFor(look, slot.styleKey)
 	slot.shape, slot.look, slot.style = shape, look, style
-	-- The well: the look's own in the slot's hand, else the plain one.
-	slot.ground = GROUND_BY_LOOK[look]
+	-- The well: the one picked or the look's own, in the slot's hand, else the plain one; the game's is its atlas.
+	slot.ground = Slot.GroundFor(look)
 	local ground = slot.ground and GROUNDS[slot.ground]
-	Lay(slot.well, shape, ground and GroundPiece(slot.ground, (slot.hand - 1) % ground.hands + 1) or "well", to, x, y, level)
+	if ground and ground.game then
+		slot.wellAtlas = GameWell(slot)
+		GameLay(slot.well, slot.wellAtlas, to, x, y)
+	else
+		slot.wellAtlas = nil
+		Lay(slot.well, shape, ground and GroundPiece(slot.ground, (slot.hand - 1) % ground.hands + 1) or "well", to, x, y, level)
+	end
 	local piece = FrameFor(slot, style)
-	if piece then Lay(slot.frame, shape, piece, to, x, y, level) end
+	if piece == "game" and slot.bag then
+		-- (A bag's: the white frame the game colors by quality, a file and not an atlas, over the slot whole.)
+		slot.frame:ClearTextureSlice()
+		slot.frame:SetTexture(GAME.bagFrame)
+		slot.frame:SetTexCoord(0, 1, 0, 1)
+		Over(slot.frame, to, x, y)
+	elseif piece == "game" then
+		GameLay(slot.frame, GAME.frame, to, x, y, GAME.wider)
+	elseif piece then
+		Lay(slot.frame, shape, piece, to, x, y, level)
+	end
 	Lay(slot.new, shape, "new", to, x, y, level)
 	Lay(slot.hover, shape, "glow", to, x, y, level)
 	Lay(slot.halo, shape, "halo", to, x - Slot.HALO, y - Slot.HALO, level)
@@ -1516,12 +1649,14 @@ function SlotMixin:Set(opts)
 	local showWell, showHover = opts.well ~= false, opts.hover ~= false
 	local look = opts.look or Look()
 	local glazed = opts.glazed and true or false
+	local bag = opts.bag and true or false
 	local same = self.dressed and not self.off and self.shape == Shape() and self.look == look and self.to == to and self.x == x and self.y == y
 		and self.flat == flat and self.level == level and self.showWell == showWell and self.showHover == showHover
 		and self.steel == opts.color and self.fill == opts.fill and (not opts.icon or self.clipped[opts.icon] ~= nil)
-		and self.lookFixed == opts.look and self.styleKey == opts.style and self.glazed == glazed
+		and self.lookFixed == opts.look and self.styleKey == opts.style and self.glazed == glazed and (self.bag or false) == bag
 	if same then return end
 	self.to, self.x, self.y, self.flat, self.level, self.glazed = to, x, y, flat, level, glazed
+	self.bag = bag or nil   -- (a slot of your bags: the game's bags' own art in Forever's well and frame)
 	self.showWell, self.showHover = showWell, showHover
 	self.steel, self.fill = opts.color, opts.fill
 	self.lookFixed, self.styleKey = opts.look, opts.style
@@ -1529,6 +1664,22 @@ function SlotMixin:Set(opts)
 	if opts.icon and self.clipped[opts.icon] == nil then self.clipped[opts.icon] = false end
 	Dress(self)
 	self.dressed = true
+end
+
+-- The bag a slot of your bags is in, by its icon (a file id or path; nil for none): an empty one shows it greyed and lit
+-- in your accent, in any look, as the game's own combined bags show it.
+function SlotMixin:BagIcon(file)
+	if self.bagFile == file then return end
+	self.bagFile = file
+	if file and not self.bagIcon then
+		local t = self.owner:CreateTexture(nil, "BACKGROUND", nil, -7)   -- (over the well, under the icon)
+		t:SetPoint("TOPLEFT", self.to or self.owner, "TOPLEFT", 3, -3)
+		t:SetPoint("BOTTOMRIGHT", self.to or self.owner, "BOTTOMRIGHT", -3, 3)
+		t:SetDesaturated(true)
+		self.bagIcon = t
+	end
+	if self.bagIcon and file then self.bagIcon:SetTexture(file) end
+	Colors(self)
 end
 
 function SlotMixin:Mark(r, g, b)
@@ -1722,6 +1873,15 @@ function Slot.SetStyle(key)
 	if key ~= "auto" and not STYLE_BY_KEY[key] then return end
 	if key == Slot.Style() then return end
 	Shy.core.db.slotStyle = key ~= "auto" and key or nil
+	Redress()
+	Shy:Fire("SHY_SLOT_STYLE", key)
+end
+
+-- The well under every icon: "auto" (the look's own), "plain", or a key of Slot.GROUNDS (the game's among them).
+function Slot.SetGround(key)
+	if key ~= "auto" and key ~= "plain" and not GROUNDS[key] then return end
+	if key == Slot.Ground() then return end
+	Shy.core.db.slotGround = key ~= "auto" and key or nil
 	Redress()
 	Shy:Fire("SHY_SLOT_STYLE", key)
 end
@@ -2721,7 +2881,15 @@ function Kit:Restore()
 			local ok, _, _, _, a = Read(region, "GetTextColor")
 			if ok then region:SetTextColor(e.text[1], e.text[2], e.text[3], a) end
 		end
-		if e.alpha then region:SetAlpha(e.alpha) end
+		if e.alpha then
+			-- (Another kit still fading it: it stays as that one has it. The last to let go gives it back.)
+			local shared = fading[region]
+			if shared then shared.kits[self] = nil end
+			if not (shared and next(shared.kits)) then
+				fading[region] = nil
+				region:SetAlpha(e.alpha)
+			end
+		end
 	end
 	wipe(self.seen)
 	for set in pairs(self.own) do

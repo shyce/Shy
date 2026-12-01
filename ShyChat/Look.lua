@@ -56,6 +56,7 @@ local BACKGROUND = { 2, 3, 15, 6 }
 local STRIP, STRIP_FOOT = UI.HEAD_STRIP, 1
 -- Window.lua places the toolbar in the strip under the header's lip.
 L.STRIP, L.STRIP_FOOT, L.CHANNEL = STRIP, STRIP_FOOT, STRIP - UI.HEAD_LIP
+L.BACKGROUND = BACKGROUND   -- (and for whoever measures the panel: its tests)
 -- The panel, out from the background.
 local HEAD = STRIP_FOOT + STRIP
 local LEFT, RIGHT, FOOT = 6, 1, 28
@@ -113,11 +114,33 @@ local wings = setmetatable({}, { __mode = "k" })   -- chat frame -> the panel ar
 -- the window by hand, here and in Watch.
 local unders = setmetatable({}, { __mode = "k" })   -- chat frame -> the frame its panel is drawn on
 
+-- How far the strip's words stand under its middle in the look the panel wears (UI.HeadDrop): a thick frame's metal
+-- moves them down. 0 with no panel. Kept until the panel is painted again or another look is worn.
+local drop, dropLook
+local function Drop()
+	local look = Shy.Theme.Look()
+	if drop == nil or dropLook ~= look then
+		local set = wings[DEFAULT_CHAT_FRAME]
+		drop, dropLook = set and UI.HeadDrop(set) or 0, look
+	end
+	return drop
+end
+L.Drop = Drop
+
+-- The band a tab's name stands in, from the background's top: between the strip's lip and its line, its top moved
+-- down twice the drop so its middle moves by the drop. top, tall.
+local function NameBand()
+	local lip = UI.HEAD_LIP + 2 * Drop()
+	return STRIP_FOOT + STRIP - lip, STRIP - lip
+end
+
 local function Under(frame)
 	local under = unders[frame]
 	if not under then
 		under = CreateFrame("Frame", nil, frame:GetParent())
 		under.isUnder = true
+		-- (Every chat window's panel one look's picks, its gems and growth: a tab clicked shows the same panel.)
+		under.shySeedKey = "ShyChatWindow"
 		under:SetAllPoints(frame)
 		under:SetFrameStrata("BACKGROUND")
 		under:SetFrameLevel(0)
@@ -602,6 +625,7 @@ local function Wing(frame)
 		if was.outline then was.outline:Hide() end
 	end
 	wings[frame] = set
+	drop = nil
 	TabMark(frame)
 	Band(frame, Foot(frame).drop or 0)
 	-- The layout editor fits its sheet to the panel rather than the message frame.
@@ -1033,7 +1057,8 @@ local function PaintTab(tab, housed, frame)
 	kit:ButtonFont(tab, UI.TitleFont())
 	-- Across the tab, on the strip's middle as every header's words (UI.Tabs' too: the conversations docked after
 	-- them): measured from the panel, not the tab, which the game stands higher in its scrolling part than first.
-	kit:Place(name, nil, NAME.tall, { "TOP", frame.Background, "TOP", 0, NAME.top },
+	local top, tall = NameBand(frame)
+	kit:Place(name, nil, tall, { "TOP", frame.Background, "TOP", 0, top },
 		{ "LEFT", tab.Left, "LEFT", 0, 0 }, { "RIGHT", tab.Right, "RIGHT", 0, 0 })
 	for _, key in ipairs(TAB_ART) do kit:Hide(tab[key]) end
 	-- Shown by Blizzard while the tab is selected. Its stretch of the panel's accent line is lit by a mark of
@@ -1090,16 +1115,18 @@ local TAB_SIDES = 20
 -- as the game moves it, and let go of on the chat it docks again; its name stands at the left as a window's title
 -- does. Docked, the name stands across its tab. (Placed again only when that changes.)
 local UNDOCKED_IN = 2   -- the game stands an undocked window's tab this far in from its background's left
-local headed = setmetatable({}, { __mode = "k" })   -- tab -> whether its name stands as a whole header's
+local headed = setmetatable({}, { __mode = "k" })   -- tab -> how its name was placed: whole header or not, and how high
 local function PlaceName(frame, tab, name, whole)
-	if headed[tab] == whole then return end
-	headed[tab] = whole
-	local top = { "TOP", frame.Background, "TOP", 0, NAME.top }
+	local y, tall = NameBand(frame)
+	local said = tostring(whole) .. "|" .. y
+	if headed[tab] == said then return end
+	headed[tab] = said
+	local top = { "TOP", frame.Background, "TOP", 0, y }
 	if whole then
-		kit:Place(name, nil, NAME.tall, top, { "LEFT", tab.Left, "LEFT", NAME.inset, 0 })
+		kit:Place(name, nil, tall, top, { "LEFT", tab.Left, "LEFT", NAME.inset, 0 })
 		kit:Justify(name, "LEFT")
 	else
-		kit:Place(name, nil, NAME.tall, top, { "LEFT", tab.Left, "LEFT", 0, 0 }, { "RIGHT", tab.Right, "RIGHT", 0, 0 })
+		kit:Place(name, nil, tall, top, { "LEFT", tab.Left, "LEFT", 0, 0 }, { "RIGHT", tab.Right, "RIGHT", 0, 0 })
 		kit:Justify(name, "CENTER")
 	end
 end

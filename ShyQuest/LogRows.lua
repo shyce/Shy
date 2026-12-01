@@ -279,6 +279,28 @@ local function Keep(id, objective, page, still, turn)
 	if not same then ns.KeepQuest(stop) end
 end
 
+-- Our tracker's click (Objectives.lua): the quest lit and kept on the map, the map opened to it. A second click lets go.
+function ns.ShowQuest(id)
+	if Holding() and kept.id == id and not kept.objective then return Keep(nil) end
+	local stop = StopOf(id)
+	if not stop then return end
+	Keep(id)
+	local maps = Shy.addons.Maps
+	local open = (maps and maps.WindowShown and maps:WindowShown()) or WorldMapFrame:IsShown()
+	if open then return end
+	-- (Shut, the map opens where the quest is: the nearest of its places, else the game's map for it.)
+	local best, least
+	for _, point in ipairs(stop.places or (R.Where(id))) do
+		local yards = W.Distance(point.map, point.x, point.y)
+		if not best or (yards and (not least or yards < least)) then best, least = point.map, yards or least end
+	end
+	if not best then
+		local map = GetQuestUiMapID(id)
+		best = map and map ~= 0 and map or nil
+	end
+	if best then Shy.Maps.Open(best) end
+end
+
 -- After the route was built again: a kept quest that left the log is let go of, a kept objective that
 -- is finished gives way to the rest of its quest, and a quest now ready is where it is handed in.
 local function Settle()
@@ -769,6 +791,8 @@ local LIST = {
 	after = 4,                                 -- room at a row's right, as its light's bar leaves room at its left (UI.ROW_INSET)
 	switch = 132, control = 22, between = 6,   -- the Zone | Guide switch, the filter box, and the room between rows of them
 	detail = 3, button = 22, aside = 0.55,     -- a quest's details: lines of its text before they are cut; its buttons; a quest off your guide, faded
+	tick = 12, track = 3, untracked = 0.35,    -- the tracker's check: its size, how far it leans into the row's right room, unlit
+	caret = 8,                                 -- a zone heading's caret: a click folds the zone
 }
 local list            -- the window, made when first asked for
 local ListHide        -- (it shut with the map: below)
@@ -843,6 +867,31 @@ local function Matches(entry, words)
 	return text ~= nil and (Has(text.goal) or Has(text.story))
 end
 
+-- Your quests alone: the quest window is off, so nothing here speaks of your guide or your route. By zone as the
+-- log has them, each mark its quest's own, a toggle on each for our tracker (or the game's).
+local function Plain() return not ns.Routed() end
+
+-- A zone stands open as you left it, in the list beside the map and in our tracker alike (Objectives.lua); at first
+-- only `first`: the zone you're in, or your guide's quests.
+function ns.ZoneOpen(zone, first)
+	local kept = ns.char and ns.char.listZones
+	if kept and kept[zone] ~= nil then return kept[zone] end
+	return zone == first
+end
+local ListFill   -- (below)
+function ns.SetZoneOpen(zone, open)
+	ns.char.listZones = ns.char.listZones or {}
+	ns.char.listZones[zone] = open and true or false
+	if ListFill then ListFill() end
+	if ns.OurTracker then ns.OurTracker.Refresh() end
+end
+
+-- Who takes a finished quest in: the nearest who would. Our tracker says it too (Objectives.lua).
+function ns.QuestTaker(id)
+	local at = Ender(id)
+	return at and at.who or nil
+end
+
 -- "Harvest Watcher slain: 3/20" as its words and its count.
 local function Counted(text)
 	local words, have, need = (text or ""):match("^(.-):?%s*(%d+)/(%d+)%s*$")
@@ -866,7 +915,9 @@ local function ListMenu(row)
 			end
 		end))
 		local stop = RouteStop(id)
-		root:CreateButton(stop and stop.chosen and "Remove from my route" or "Go here next", Safe(function() Head(id) end))
+		if not Plain() then
+			root:CreateButton(stop and stop.chosen and "Remove from my route" or "Go here next", Safe(function() Head(id) end))
+		end
 		if ns.QuestActions then
 			root:CreateDivider()
 			ns.QuestActions(root, id, entry.title, stop, true)
@@ -874,7 +925,7 @@ local function ListMenu(row)
 	end)
 end
 
-local ListFill, ListOpen   -- below
+local ListOpen   -- below (ListFill: above, with the zones' folds)
 
 -- A row's light (UI.RowLight): under the mouse, and held while its quest is the one kept lit on the map.
 local function RowPaint(row)
@@ -893,8 +944,27 @@ local function ListRow(parent)
 	row.name:SetWordWrap(false)
 	row.name:SetJustifyH("LEFT")
 	row.level = UI.Text(row, "", LIST.small, false, C.dim)
-	row.level:SetPoint("TOPRIGHT", row, "TOPRIGHT", -LIST.after, -3)
 	row.level:SetJustifyH("RIGHT")
+	-- Your quests alone: whether your tracker shows it, a check at the row's right lit in your color, a click to switch.
+	row.track = CreateFrame("Button", nil, row)
+	row.track:SetSize(LIST.mark, LIST.mark)
+	row.track:SetPoint("TOPRIGHT", row, "TOPRIGHT", -LIST.after + LIST.track, 1)
+	row.track.glyph = row.track:CreateTexture(nil, "ARTWORK")
+	row.track.glyph:SetSize(LIST.tick, LIST.tick)
+	row.track.glyph:SetPoint("CENTER")
+	row.track.glyph:SetTexture(Shy.Skin.GLYPH.tick)
+	row.track:SetScript("OnClick", Safe(function(self)
+		local id = self:GetParent().id
+		if not id then return end
+		if C_QuestLog.GetQuestWatchType(id) ~= nil then C_QuestLog.RemoveQuestWatch(id) else C_QuestLog.AddQuestWatch(id) end
+		ListFill()
+	end))
+	UI.Help(row.track, "Tracker", function()
+		local id = row.id
+		if id and C_QuestLog.GetQuestWatchType(id) ~= nil then return "In your tracker. Click to take it out." end
+		return "Click to show it in your tracker."
+	end)
+	row.track:Hide()
 	row.lines, row.counts = {}, {}
 	row:SetScript("OnEnter", Safe(function(self)
 		self.over = true
@@ -969,7 +1039,11 @@ local function ListPaint(row, entry, wide, leading, aside)
 		end
 	end
 	RowPaint(row)
-	local place = PlaceOf(id)
+	-- (Your quests alone: no route's numbers. A list's marks are flat, the emblem alone; a numbered place keeps its pin,
+	-- the same as on the map.)
+	local plain = Plain()
+	local place = not plain and PlaceOf(id)
+	row.mark:SetFlat(not place)
 	if place then
 		row.mark:Set("step", place.lit, place.number)
 	elseif entry.complete then
@@ -978,11 +1052,21 @@ local function ListPaint(row, entry, wide, leading, aside)
 		row.mark:Set("goal", leading[id], nil, ns.QuestKind(id))
 	end
 	row.mark:SetPicked(Holding() and kept.id == id)
+	-- The name in white; its level at the right, in its difficulty's color (as on the quest window and the tracker).
+	row.track:SetShown(plain)
+	if plain then
+		local tracked = C_QuestLog.GetQuestWatchType(id) ~= nil
+		UI.Tint(row.track.glyph, tracked and Shy.Theme.Accent or C.dim, tracked and 1 or LIST.untracked)
+	end
 	local level = entry.level or 0
-	row.level:SetText(level > 0 and tostring(level) or "")
 	local color = GetQuestDifficultyColor(level > 0 and level or L.Level())
-	row.name:SetWidth(math.max(20, wide - UI.ROW_INSET - LIST.after - LIST.mark - LIST.apart - row.level:GetStringWidth() - 8))
-	row.name:SetTextColor(color.r, color.g, color.b)
+	row.level:SetText(level > 0 and tostring(level) or "")
+	row.level:SetTextColor(color.r, color.g, color.b)
+	row.level:ClearAllPoints()
+	row.level:SetPoint("TOPRIGHT", row, "TOPRIGHT", -LIST.after - (plain and LIST.mark or 0), -3)
+	row.name:SetWidth(math.max(20, wide - UI.ROW_INSET - LIST.after - LIST.mark - LIST.apart - row.level:GetStringWidth() - 8
+		- (plain and LIST.mark or 0)))
+	UI.Ink(row.name, C.text)
 	row.name:SetText(listFilter and ns.LightWords and (ns.LightWords(entry.title, listFilter, true)) or entry.title)
 	local n = 0
 	if entry.failed then
@@ -990,7 +1074,8 @@ local function ListPaint(row, entry, wide, leading, aside)
 		ListLine(row, n, "Failed: abandon it and take it again", nil, C.bad)
 	elseif entry.complete then
 		n = 1
-		ListLine(row, n, "Ready to hand in", nil, C.good)
+		local who = ns.QuestTaker(id)
+		ListLine(row, n, who and ("Turn in to " .. who) or "Ready to hand in", nil, C.good)
 	else
 		local open = {}
 		for _, goal in ipairs(L.Goals(id)) do
@@ -1019,10 +1104,29 @@ end
 local function ListHeading(parent, i)
 	local h = listHeadings[i]
 	if not h then
-		h = CreateFrame("Frame", nil, parent)
+		-- A click across it folds its quests away, or opens them (ListFill keeps which).
+		h = CreateFrame("Button", nil, parent)
 		h:SetHeight(LIST.heading)
+		h:RegisterForClicks("LeftButtonUp")
+		h.caret = h:CreateTexture(nil, "ARTWORK")
+		h.caret:SetSize(LIST.caret, LIST.caret)
+		h.caret:SetTexture(Shy.Skin.GLYPH.caret)
+		h.caret:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", 0, 5)
 		h.text = UI.Text(h, "", LIST.caps, false, C.dim)
-		h.text:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", 0, 5)
+		h.text:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", LIST.caret + 4, 5)
+		h:SetScript("OnEnter", function(self)
+			UI.Ink(self.text, C.hot)
+			UI.Tint(self.caret, C.hot, 1)
+		end)
+		h:SetScript("OnLeave", function(self)
+			UI.Ink(self.text, C.dim)
+			UI.Tint(self.caret, C.dim, 1)
+		end)
+		h:SetScript("OnClick", Safe(function(self)
+			if not self.zone or listFilter then return end
+			ns.SetZoneOpen(self.zone, not self.open)
+		end))
+		UI.Tint(h.caret, C.dim, 1)
 		h.count = UI.Text(h, "", LIST.caps, false, C.dim)
 		h.count:SetPoint("BOTTOMRIGHT", h, "BOTTOMRIGHT", 0, 5)
 		h.rule = h:CreateTexture(nil, "ARTWORK")
@@ -1096,7 +1200,8 @@ end
 local function ListZones()
 	local here = GetZoneText()
 	local order, by = {}, {}
-	local guided = ns.Following() and ns.Guide and ns.Guide.Uses
+	local plain = Plain()
+	local guided = not plain and ns.Following() and ns.Guide and ns.Guide.Uses
 	local mine, rest = ListGroups()
 	for index, entry in ipairs(L.order) do
 		local zone = entry.header or OTHER
@@ -1107,7 +1212,7 @@ local function ListZones()
 				by[zone] = {}
 				order[#order + 1] = zone
 			end
-			local place = PlaceOf(entry.id)
+			local place = not plain and PlaceOf(entry.id)
 			by[zone][#by[zone] + 1] = { entry = entry, turn = place and place.number or (1000 + index) }
 		end
 	end
@@ -1123,7 +1228,35 @@ local function ListZones()
 	for _, zone in ipairs(order) do
 		table.sort(by[zone], function(a, b) return a.turn < b.turn end)
 	end
-	return order, by
+	return order, by, first
+end
+
+-- The switch between ways (Zone, Guide) only with levelling help on, or a dungeon run under way: else your quests are
+-- listed as they are, the count at the row's start. page: a quest's page stands, so neither shows.
+local function Ways(page)
+	if not list or not list.mode then return end
+	-- (Your quests alone: no switch, the quest window that would lead either way is off.)
+	local ways = not page and not Plain() and (T.db.levelling == true or (ns.Run ~= nil and ns.Run.Doing() and true or false))
+	list.mode:SetShown(ways)
+	if list.counted == ways then return end
+	list.counted = ways
+	-- With the switch: it and the count on the first row, the filter under them. Without: the filter on the first row,
+	-- the count at its right, and nothing left empty over the list.
+	local body, top = list.waysBody, list.waysTop
+	list.count:ClearAllPoints()
+	list.count:SetPoint("RIGHT", body, "TOPRIGHT", -LIST.pad, -(top + LIST.control / 2))
+	list.filter:ClearAllPoints()
+	if ways then
+		list.filter:SetPoint("TOPLEFT", body, "TOPLEFT", LIST.pad, -(top + LIST.control + LIST.between))
+		list.filter:SetPoint("RIGHT", body, "RIGHT", -LIST.pad, 0)
+	else
+		list.filter:SetPoint("TOPLEFT", body, "TOPLEFT", LIST.pad, -top)
+		list.filter:SetPoint("RIGHT", list.count, "LEFT", -2 * LIST.between, 0)
+	end
+	local below = top + (ways and 2 or 1) * (LIST.control + LIST.between)
+	list.scroll:SetPoint("TOPLEFT", body, "TOPLEFT", LIST.pad, -below)
+	list.none:ClearAllPoints()
+	list.none:SetPoint("TOPLEFT", body, "TOPLEFT", LIST.pad, -(below + LIST.between))
 end
 
 function ListFill()
@@ -1131,10 +1264,16 @@ function ListFill()
 	local area = list.scroll
 	local wide = math.max(60, area:GetWidth() - 14)
 	area.content:SetWidth(wide)
-	local leading = Leading()
-	local order, by = ListZones()
+	local plain = Plain()
+	local leading = plain and {} or Leading()
+	local order, by, first = ListZones()
 	local y, r = 0, 0
-	local guided = ns.Following()
+	local guided = not plain and ns.Following()
+	-- A zone stands open as you left it; at first only the one you're in (or your guide's quests). While you filter,
+	-- every zone with a match is open.
+	local function Open(zone)
+		return listFilter ~= nil or ns.ZoneOpen(zone, first)
+	end
 	local _, rest = ListGroups()
 	-- What leads you off your guide, at the list's head; only what differs is set.
 	local kicker, title, color, backWords, back = ListMode()
@@ -1170,10 +1309,20 @@ function ListFill()
 		h:SetPoint("TOPLEFT", area.content, "TOPLEFT", 0, -y)
 		h:SetWidth(wide)
 		h.text:SetText(zone:upper())
-		h.count:SetText(tostring(#by[zone]))
+		-- How many, and at which levels: as the tracker's zones say it.
+		local low, high
+		for _, each in ipairs(by[zone]) do
+			local level = each.entry.level or 0
+			if level > 0 then low, high = math.min(low or level, level), math.max(high or level, level) end
+		end
+		local levels = low and (low == high and ns.LevelText(low) or (ns.LevelText(low) .. UI.Wrap(C.dim, "-") .. ns.LevelText(high))) or ""
+		h.count:SetText(#by[zone] .. (levels ~= "" and (UI.Wrap(C.dim, "  ·  ") .. levels) or ""))
+		local open = Open(zone)
+		h.zone, h.open = zone, open
+		h.caret:SetRotation(open and 0 or math.pi / 2)
 		h:Show()
 		y = y + LIST.heading
-		for _, each in ipairs(by[zone]) do
+		for _, each in ipairs(open and by[zone] or {}) do
 			r = r + 1
 			local row = listRows[r] or ListRow(area.content)
 			listRows[r] = row
@@ -1191,7 +1340,10 @@ function ListFill()
 	area:Update()
 	list.count:SetText(("%d of %d"):format(L.held or #L.order, L.most or 25))
 	list.none:SetShown(#order == 0)
-	if list.mode then list.mode:Refresh() end
+	if list.mode then
+		list.mode:Refresh()
+		Ways(listPage ~= nil)
+	end
 end
 
 -- A quest's page ------------------------------------------------------------------------------------------------
@@ -1476,8 +1628,14 @@ end
 local function ListView(id)
 	listPage = id
 	local page = id ~= nil
-	for _, part in ipairs({ list.mode, list.count, list.filter, list.scroll }) do part:SetShown(not page) end
+	for _, part in ipairs({ list.count, list.filter, list.scroll }) do part:SetShown(not page) end
+	Ways(page)
 	for _, part in ipairs({ list.back, list.pageScroll, list.go }) do part:SetShown(page) end
+	-- (Your quests alone: no route to put it on. The page reaches down to the three buttons.)
+	local routed = not Plain()
+	list.go:SetShown(page and routed)
+	list.pageScroll:SetPoint("BOTTOMRIGHT", list.waysBody, "BOTTOMRIGHT", -LIST.pad,
+		LIST.pad + (routed and 2 or 1) * PAGE.foot + (routed and 2 or 1) * LIST.between)
 	-- (Tracking, sharing and abandoning: a quest of your log's.)
 	local yours = page and L.entries[id] ~= nil
 	for _, part in ipairs({ list.track, list.share, list.abandon }) do part:SetShown(yours) end
@@ -1549,6 +1707,7 @@ local function ListMake()
 		end,
 		grip = { flow = true, min = LIST.least },
 		strata = "HIGH",
+		portrait = false,   -- (as the map it stands beside)
 		head = { size = "window", icon = T.mark, title = "Quests" },
 		-- (Docked, as tall as the map, which the HUD keeps it; standing free, the height of its own.)
 		dock = { to = "shymaps.window", side = "RIGHT", label = "Beside the map", tall = true },
@@ -1581,9 +1740,10 @@ local function ListMake()
 		end,
 		{ width = LIST.switch, height = LIST.control })
 	list.mode:SetPoint("TOPLEFT", body, "TOPLEFT", LIST.pad, -top)
-	-- How many quests you hold, level with it at the right.
+	-- How many quests you hold, level with it at the right (at the row's start while there is no switch: Ways).
 	list.count = UI.Text(body, "", LIST.small, false, C.dim)
 	list.count:SetPoint("RIGHT", body, "TOPRIGHT", -LIST.pad, -(top + LIST.control / 2))
+	list.waysBody, list.waysTop = body, top   -- (Ways: where the count stands; a box's own `top` is the column's)
 	-- The filter: a quest's name, zone, what it asks for or its own text; the words lit where they stand.
 	list.filter = UI.Input(body, nil, function() return listFilter or "" end, function(text)
 		text = text:gsub("^%s+", ""):gsub("%s+$", "")
@@ -1723,6 +1883,13 @@ function T:QuestListFollow(open)
 		ListHide()
 	end
 end
+
+-- A quest tracked or let go of anywhere (its row's check, the tracker's menu): the checks say so.
+local watching = CreateFrame("Frame")
+watching:RegisterEvent("QUEST_WATCH_LIST_CHANGED")
+watching:SetScript("OnEvent", Safe(function()
+	if list and list:IsShown() and not listPage and Plain() then ListFill() end
+end))
 
 ns.OnRoute(Safe(function(rebuilt)
 	if not rebuilt then return end

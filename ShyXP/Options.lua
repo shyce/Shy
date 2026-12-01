@@ -10,7 +10,7 @@ local HEAD = "XP bar"   -- the tiles' caption in the Screen room
 
 local function Under() return ns.Place() == "under" end
 -- The game's own bars stand under the action bars.
-local function GameBars() return Under() and T.db.barStyle == "blizzard" end
+local function GameBars() return Under() and ns.Style() == "blizzard" end
 -- The stats window carries the bars: picked, or standing in while the quest window is hidden.
 local function StandsIn() return ns.Place() == "quest" and not ns.dockedBy end
 local function Window() return ns.Place() == "box" or StandsIn() end
@@ -81,8 +81,10 @@ local list = {
 
 	{ section = "Under the action bars", shown = Under },
 	{ key = "barStyle", label = "Bar style",
-		items = { { value = "shy", text = "Restyled" }, { value = "blizzard", text = "Default" } },
-		desc = "Restyled bars match the rest of your screen. Default keeps the game's own XP bar." },
+		get = function() return T.db.barStyle end,
+		set = function(v) T.db.barStyle = v end,
+		items = { { value = "auto", text = "Automatic" }, { value = "shy", text = "Restyled" }, { value = "blizzard", text = "Default" } },
+		desc = "Restyled wears your theme and Default keeps the game's bar. Automatic restyles it with the console's layout." },
 	{ key = "blizzText", label = "Default XP text", sub = true, shown = GameBars,
 		desc = "Keeps the game's own XP numbers on its bar." },
 	{ key = "barText", label = "Progress text",

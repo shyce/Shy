@@ -541,6 +541,10 @@ local function Heard(msg, who, from, reply)
 	end
 end
 
+-- Turned off with no reload: out of the family's sight (Shy.addons), so no way of its is drawn or asked for; nothing
+-- more of its own shows.
+function T:OnSleep() end
+
 function T:OnComm(msg, sender, channel)
 	if issecretvalue(msg) or issecretvalue(sender) or Shy.IsMe(sender) then return end
 	local name = Ambiguate(sender, "none")

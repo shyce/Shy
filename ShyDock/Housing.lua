@@ -25,6 +25,7 @@ local max, min = math.max, math.min
 
 local H = {}
 ns.Housing = H
+H.SEEN = 0.05   -- a frame fainter than this isn't seen
 
 -- The side bars count only where they are stacked with the others (the stack layout).
 local BARS = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarRight", "MultiBarLeft" }
@@ -91,7 +92,7 @@ local function Block(main, loose)
 		if secret then return false end
 		if rect then
 			rect.main = i == 1
-			rect.side = i > 3   -- a side bar: beside the block it is a rack of its own, never one of its rows
+			rect.side = i > #Console.ORDER   -- a side bar: beside the block it is a rack of its own, never one of its rows
 			rects[#rects + 1] = rect
 		end
 	end
@@ -159,7 +160,12 @@ end
 
 -- following = true while Edit Mode is open and this runs every frame.
 function H.Measure(following)
-	if following ~= true then Head() end
+	if following ~= true then
+		Head()
+		-- (The gryphons looked at again as the bars settle: the main bar and the game's own end caps come up a moment
+		-- after the first look, at login and as a layout is applied.)
+		if H.Gryphons then H.Gryphons() end
+	end
 	local bars = Block(alone, loose)
 	if bars == false then return end   -- secret rect: keep the last position
 	if not bars then
@@ -177,11 +183,25 @@ function H.Measure(following)
 		dock:ClearAllPoints()
 		dock:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
 		dock:SetSize(right - left, top - bottom)
+		H.Grow()
 	end
 	-- The buttons are its content: a look with a well sinks them, its rim round them.
 	UI.LookContent(housing.shyLook, { bars[1] - left, top - bars[4], right - bars[3], bars[2] - bottom })
 	dock:Show()
 	Tell(changed)
+end
+
+-- The minimal layout's reveal (Drawers.lua): the housing grows up over bars 2 and 3 as they fade in, `level` of the
+-- way to `top` (the rows' housing's top, UIParent units), and back down as they fade out: one frame round the bars,
+-- never a second one over it. Called bare, it stands as last told (the housing measured anew).
+local grow = { top = nil, level = 0 }
+function H.Grow(top, level)
+	if level ~= nil then grow.top, grow.level = top, level end
+	local rect = H.rect
+	if not rect then return end
+	local reach = grow.top and math.max(0, grow.top - rect[4]) * grow.level or 0
+	local tall = rect[4] - rect[2] + reach
+	if math.abs(dock:GetHeight() - tall) > Console.SAME then dock:SetHeight(tall) end
 end
 
 function T:HousingRect()
@@ -204,15 +224,21 @@ function T:Roof()
 	return nil
 end
 
--- The room kept under the floor (ShyXP's bars): its left and right edges, the main housing's (g.span: never under
--- the side bars or the corners), and its top, a seam under the floor, in UIParent units from its bottom left. The
--- top is read off the housing where it stands, by as far as the layout in use was written (Layout.lua, L.Drop).
--- nil while the console's layout is not in use or the housing is not on screen.
+-- The room kept under the floor (ShyXP's bars): its left and right edges, the main housing's as it stands on the
+-- screen (H.rect: as wide as the bars, whatever size Edit Mode gives them; never under the side bars, the gryphons or
+-- the corners), and its top, a seam under the floor, in UIParent units from its bottom left. The
+-- top is read off the housing where it stands, by as far as the layout in use was written (Layout.lua, L.Drop); a
+-- shelf under it while the bars are framed in another layout (the starter, the plate alone, yours). nil while the
+-- housing is not on screen, or no room is left under it there (the bars on the screen's foot).
 function T:UnderSpan()
 	local rect = H.rect
-	if not (rect and ns.Layout.IsActive()) then return nil end
+	if not rect then return nil end
+	if not ns.Layout.IsActive() then
+		local top = rect[2] - Console.SHELF
+		if top <= Console.SHELF then return nil end
+		return rect[1], rect[3], top
+	end
 	local g, now = ns.Layout.Plan()
-	local half = UIParent:GetWidth() / 2
 	local top = rect[2] - ns.Layout.Drop(g)
 	-- (A pet deck written right under the bars, before the experience bar came to stand here: the bar goes under
 	-- it until the console is fitted again.)
@@ -221,7 +247,17 @@ function T:UnderSpan()
 		local foot, roof = deck[3] - Console.RIM, deck[3] + Console.PET.row.button + Console.RIM
 		if foot < top and roof > top - (now.under or 0) then top = foot - Console.SEAM end
 	end
-	return half + g.span.left, half + g.span.right, top
+	return rect[1], rect[3], top
+end
+
+-- Whether the game's own experience bar fits the room under the bars: Edit Mode keeps it no narrower than its least
+-- (Layout.LeastStatusWidth), wider than the bars of most layouts. True while there is no such room. Read off the
+-- housing as it stands and nothing else: the layout's plan asks ShyXP for its room (UnderRoom), which asks this, so
+-- reading the plan here would go round for ever.
+function T:UnderFitsGame()
+	local rect = H.rect
+	if not (rect and ns.Layout.IsActive()) then return true end
+	return rect[3] - rect[1] >= ns.Layout.LeastStatusWidth()
 end
 
 -- The gap between any two pieces of the console.
@@ -230,9 +266,9 @@ function T:Seam()
 end
 
 -- How far a housing reaches past its bar's sides (the bars' own, a rack's): what stands beside a bar keeps that
--- clear of it, and a seam. 0 with the housings off.
+-- clear of it, and a seam. 0 with no housing and no rack (ns.Racked: side bars racked without the bar frame too).
 function T:Reach()
-	return T.db.housing and Console.PAD or 0
+	return ns.Racked() and Console.PAD or 0
 end
 
 -- Where the wings begin, from the screen's center: the left wing's right edge, the right wing's left edge.
@@ -247,6 +283,9 @@ function T:WingEdges()
 		local g = ns.Layout.Plan()
 		if g.roofed then return g.chat.art[3], g.meter and g.meter.art[1] or rect[3] + Console.SEAM - half end
 		if not Console.RACKED[style] then return nil end
+		-- (The racks' inner ends: past the gryphons' room, as the racks stand.)
+		local cap = g.cap or 0
+		return rect[1] - cap - Console.SEAM - half, rect[3] + cap + Console.SEAM - half
 	end
 	return rect[1] - Console.SEAM - half, rect[3] + Console.SEAM - half
 end
@@ -262,27 +301,188 @@ function H.Touch()
 	end)
 end
 
+-- The gryphons (ns.Gryphons: as the look has them, or as you said), ours in any layout: the game's own art at the main bar's ends where the game sets
+-- them (its end caps, Camelot's), at the bars' size and never over the game's. In the game's own look as the game
+-- colors them (silver in its silver); in another, its metal. Edit Mode's own stand down under the housing, and our
+-- layout hides them: these stand in for them, and the layout keeps room for them (Console's GRYPHON).
+local GRYPHON = Console.GRYPHON
+local WHITE = { 1, 1, 1 }
+local gryphons
+
+-- The game's own end caps can really be seen (not hidden by its layout, nor faded). Asked only once you've gone back to
+-- the game's UI (ns.Left): ours stand in for them till the reload, never as well as them.
+local function Seen(region)
+	if not (region and region.IsVisible and region.GetAlpha) then return false end
+	local up, alpha = region:IsVisible(), region:GetAlpha()
+	if issecretvalue(up) or issecretvalue(alpha) then return true end   -- (unreadable: taken as the game's own)
+	return up and alpha > H.SEEN
+end
+local function GameCaps()
+	local caps = MainActionBar.EndCaps
+	local left = caps and caps.LeftEndCap
+	if not (left and left.Texture) then return false end
+	return Seen(caps) and Seen(left) and Seen(left.Texture)
+end
+
+-- The game's own end cap for a side, a frame Edit Mode places, when ours should stand just there: you moved it, or it
+-- stands on the main bar's row (the left by the bar, the right past the bags). nil otherwise: an old console's layout
+-- that took the bags off the row carries the right one away with them, so ours keep to the bar's end.
+local function Cap(caps, def)
+	local cap = caps and caps[def.cap]
+	if type(cap) ~= "table" or type(cap.GetScaledRect) ~= "function" then return nil end
+	if cap.IsInDefaultPosition and cap:IsInDefaultPosition() == false then return cap end
+	local _, bottom, _, tall = cap:GetScaledRect()
+	local _, barBottom, _, barTall = MainActionBar:GetScaledRect()
+	for _, v in ipairs({ bottom or false, tall or false, barBottom or false, barTall or false }) do
+		if v == false or issecretvalue(v) then return nil end
+	end
+	if bottom < barBottom + barTall and barBottom < bottom + tall then return cap end
+	return nil
+end
+
+-- Whether the gryphons show is the gryphons setting alone (setup's Screen page and Settings set it), on a layout of ours;
+-- on the game's own and yours, as that layout has the game's own (Edit Mode's setting on them). A theme, a look or
+-- the bar frame only moves them and colors them. While ShyDock has the bar's ends the game's own are always put away,
+-- so a pair of each never shows, and nothing of the game's or a look's can take them off.
+
+local function Gryphons()
+	if not gryphons then
+		gryphons = CreateFrame("Frame", nil, UIParent)
+		gryphons:SetFrameStrata("MEDIUM")
+		gryphons:SetFrameLevel(GRYPHON.level)
+		gryphons:EnableMouse(false)
+		gryphons.sides = {}
+		for _, side in ipairs(GRYPHON.sides) do
+			local t = gryphons:CreateTexture(nil, "OVERLAY", nil, GRYPHON.sublevel)
+			t:SetAtlas(side.atlas)
+			gryphons.sides[side.key] = { t = t, def = side }
+		end
+	end
+	-- (The game's own put away again each time, whatever brought them back since: a look repainted as themes are tried,
+	-- Edit Mode laying the bars out again.)
+	local caps, ours = MainActionBar.EndCaps, not ns.Left()
+	if ours and caps and caps.LeftEndCap and caps.RightEndCap then
+		kit:Hide(caps.LeftEndCap.Texture)
+		kit:Hide(caps.RightEndCap.Texture)
+	end
+	-- (On a layout of ours, as the gryphons setting has them. On the game's own or yours, where the game would stand its
+	-- own: a layout of yours that hides them in Edit Mode keeps them hidden.)
+	local wanted
+	if ours and ns.Layout.IsActive() then
+		wanted = ns.Gryphons()
+	else
+		wanted = not ns.Layout.CapsHidden()
+	end
+	local show = wanted and MainActionBar:IsShown() and (ours or not GameCaps())
+	gryphons:SetShown(show and true or false)
+	if not show then return end
+	-- As big as the game draws them (Console.GryphonK); their feet on the foot of the bars' background: the housing's
+	-- while it stands, else the game's own bar art's. In over the bars' end until their toes almost meet the buttons
+	-- (Console.GryphonIn).
+	local k = Console.GryphonK()
+	local into = Console.GryphonIn(k)
+	local housed = ns.Housed()
+	-- On the game's own bars, just where its end caps stand (the right one past the bags, as Edit Mode has it). A layout
+	-- of ours moves the bags away from the bar, so there they keep to the main bar's ends.
+	local game = not housed and not ns.Layout.IsActive() and caps ~= nil
+	-- In the theme's color: your accent, its gradient across each one where one is worn. The game's own look's color is
+	-- its metal (its presets: bronze as the game draws them, or silver).
+	local silver = UI.NativeSilver and UI.NativeSilver()
+	-- (Standing in for the game's after you went back to its UI: the game's own colors.)
+	local color = (UI.LookGameArt() or ns.Left()) and (silver and UI.NATIVE_SILVER or WHITE) or Shy.Theme.Accent
+	for _, s in pairs(gryphons.sides) do
+		local t, def = s.t, s.def
+		local cap = game and Cap(caps, def)
+		t:ClearAllPoints()
+		t:SetSize(GRYPHON.w * k, GRYPHON.h * k)
+		if housed then
+			t:SetPoint("BOTTOM" .. def.point, dock, "BOTTOM" .. def.to, def.x * (into + Console.PAD), 0)
+		elseif cap then
+			t:SetAllPoints(cap)
+		else
+			t:SetPoint("BOTTOM" .. def.point, MainActionBar, "BOTTOM" .. def.to, def.x * into, -GRYPHON.art)
+		end
+		t:SetDesaturated(color ~= WHITE)
+		UI.Tint(t, color)
+	end
+end
+H.Gryphons = Gryphons
+
+-- Where the gryphon on a side (1 right, -1 left) stands while it shows: left, bottom, right, top in UIParent units;
+-- nil otherwise. (Pointing at it shows that side's rack grip: Drawers.lua.)
+-- Whether ours stand at the bar's ends now.
+function H.GryphonsShown() return gryphons ~= nil and gryphons:IsShown() == true end
+
+function H.GryphonRect(side)
+	if not (gryphons and gryphons:IsShown()) then return nil end
+	local s = gryphons.sides[side > 0 and "right" or "left"]
+	if not s then return nil end
+	local l, b, w, tall = s.t:GetRect()
+	if not (l and b and w and tall) or issecretvalue(l) or issecretvalue(b) then return nil end
+	return l, b, l + w, b + tall
+end
+-- Edit Mode shows the game's own while it's open: ours step aside, and come back after (a frame on, once it has).
+local function Recheck() if gryphons then RunNextFrame(Gryphons) end end
+EventRegistry:RegisterCallback("EditMode.Enter", Recheck, H)
+EventRegistry:RegisterCallback("EditMode.Exit", Recheck, H)
+-- Another layout in use: the game's end caps or the main bar's ends, whichever ours keep to now.
+local layouts = CreateFrame("Frame")
+layouts:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
+layouts:SetScript("OnEvent", Recheck)
+
+-- The game's own frames round its bars, put away under the housing (it is their frame now, one round the block, as
+-- in the console's layouts): the main bar's band and the dividers between its buttons, the menu's band and ground,
+-- the bags' band. (by frame name: the parts of it.)
+local GAME_BANDS = { { "MainActionBar", "BorderArt" }, { "MicroMenu", "BorderArt", "BackgroundArt" },
+	{ "BagsBar", "BorderArt" } }
+-- (A part as the game names it, should it have it: a region, or a pool of them.)
+local function Part(frame, key)
+	local part = frame and frame[key]
+	return type(part) == "table" and part or nil
+end
+local function Dividers()
+	local bar = MainActionBar
+	for _, key in ipairs({ "HorizontalDividersPool", "VerticalDividersPool" }) do
+		local pool = Part(bar, key)
+		if pool and pool.EnumerateActive then
+			for divider in pool:EnumerateActive() do kit:Hide(divider) end
+		end
+	end
+end
+
 function H.Apply()
-	local on = T.db.housing
+	local on = ns.Housed()
 	housing:SetShown(on)
 	UI.SetFill(housing, ns.Graphite)
-	-- Hide the gryphons through a kit so they can be restored.
+	-- The game's gryphons and bands hidden under the housing through a kit, so they can be restored; ours stand in.
+	kit:Restore()
 	if on then
 		local caps = MainActionBar.EndCaps
 		kit:Hide(caps.LeftEndCap.Texture)
 		kit:Hide(caps.RightEndCap.Texture)
-	else
-		kit:Restore()
+		for _, band in ipairs(GAME_BANDS) do
+			local frame = _G[band[1]]
+			for i = 2, #band do
+				local region = Part(frame, band[i])
+				if region then kit:Hide(region) end
+			end
+		end
+		Dividers()
 	end
+	Gryphons()
 	H.Measure()
 end
 
 function H.Start()
+	-- (The game lays its main bar's dividers anew as the bar changes: put away again under the housing.)
+	if MainActionBar and MainActionBar.UpdateDividers then
+		hooksecurefunc(MainActionBar, "UpdateDividers", function() if ns.Housed() then Dividers() end end)
+	end
 	dock = CreateFrame("Frame", "ShyDockHousing", UIParent)
 	-- LOW: under the bars (MEDIUM, ActionBarMixin:UpdateFrameStrata) and over ShyChat's wing
 	-- (BACKGROUND). Level 30 clears the chat window (LOW, level 5, raised on click).
 	dock:SetFrameStrata("LOW")
-	dock:SetFrameLevel(30)
+	dock:SetFrameLevel(Console.HOUSING_LEVEL)
 	dock:EnableMouse(false)
 	dock:Hide()
 	H.dock = dock
@@ -290,11 +490,12 @@ function H.Start()
 	housing = CreateFrame("Frame", nil, dock)
 	housing:SetAllPoints()
 	housing:EnableMouse(false)
-	UI.Panel(housing, { cap = true, facets = false, line = false, brackets = 10 })
+	UI.Panel(housing, { cap = true, bars = true, facets = false, line = false, brackets = Console.BRACKETS })
 	H.art = housing
 
 	driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
+	Shy.Entered(driver)
 	driver:SetScript("OnEvent", function(_, event)
 		-- A fight beginning moves no bar unless one is shown in fights only (or out of them) in Edit Mode.
 		if event == "PLAYER_REGEN_DISABLED" and not ns.Layout.FightShows(BARS) then return end

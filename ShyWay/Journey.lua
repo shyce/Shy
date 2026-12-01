@@ -927,6 +927,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("TAXIMAP_OPENED")
 events:RegisterEvent("UI_INFO_MESSAGE")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event, _, message)
 	if event == "PLAYER_ENTERING_WORLD" then
 		-- A character met at level 1 knows only what they start with: nothing is missing.

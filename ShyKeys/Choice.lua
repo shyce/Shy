@@ -204,7 +204,7 @@ function Hot.Says(pick, plan)
 		for i, key in ipairs(will.freed) do keys[i] = Keys.Key(key) end
 		says.notes[#says.notes + 1] = ("These no longer press a bar: %s."):format(Several(keys, 12))
 	end
-	if not will.bar then says.warn = "A side bar is off, so the number row's buttons don't all show yet. The console's layout turns both on." end
+	if not will.bar then says.warn = "A side bar is off. Your keys turn it on for the number row, where your layout puts it. Nothing else moves." end
 	return says
 end
 
@@ -1095,7 +1095,7 @@ function Hot.Panel(parent, width, plan, onPick, part)
 		for name, tile in pairs(tiles) do
 			local used = name == state
 			-- (painted again only when it changes: the lit card stays as it is while another is pointed at)
-			if tile.shyButton.on ~= (name == lit) then tile:SetOn(name == lit) end
+			tile:SetOn(name == lit)
 			tile.tick:SetShown(used)
 			tile.use:SetShown(used)
 		end

@@ -867,6 +867,7 @@ function Learn.Start()
 	events:RegisterUnitEvent("UNIT_AURA", "player")
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(events)
 	events:SetScript("OnEvent", function()
 		if pending then return end
 		pending = true

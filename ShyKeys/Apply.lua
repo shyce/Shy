@@ -297,6 +297,32 @@ end
 
 -- Laid out as a player asks for it: the hotkeys first, when the board is the pick, so every job's key presses
 -- its own button; then every job on its key.  -> Apply's result, with hot (Take's) when the hotkeys were set
+-- Your keys stand on every bar: rows 2 and 3 and both side bars (the game's switches 1 to 4) come on with them,
+-- wherever your layout stands its bars; nothing else of it changes. What the switches were is kept for this
+-- character (keysMade.barsWere), and putting your keys back puts them back (BarsBack).
+local function BarsOn(addon)
+	local on = { GetActionBarToggles() }
+	if on[1] and on[2] and on[3] and on[4] then return end
+	local made = ns.Made(addon)
+	if made.barsWere == nil then
+		made.barsWere = {}
+		for i = 1, 7 do made.barsWere[i] = on[i] and true or false end
+	end
+	SetActionBarToggles(true, true, true, true, on[5] or false, on[6] or false, on[7] or false)
+	MultiActionBar_Update()   -- (the game shows them now, as a switch in its settings does)
+	Shy:Fire("SHY_BARS_SWITCHED")   -- (a layout of the console's takes them in: ShyDock)
+end
+
+local function BarsBack(addon)
+	local made = ns.Made(addon)
+	local was = made.barsWere
+	if not was then return end
+	made.barsWere = nil
+	SetActionBarToggles(was[1], was[2], was[3], was[4], was[5], was[6], was[7])
+	MultiActionBar_Update()
+	Shy:Fire("SHY_BARS_SWITCHED")
+end
+
 function Keys.Lay(addon, jobs, opts)
 	if InCombatLockdown() then return nil, "combat" end
 	-- (no room for its macros: nothing is begun, so nothing is left half laid out)
@@ -304,6 +330,7 @@ function Keys.Lay(addon, jobs, opts)
 	if space.short > 0 then return nil, "macros", space end
 	local hot
 	if Keys.Mode() == "shy" then hot = Hot.Take(opts) end
+	BarsOn(addon)
 	local result = Keys.Apply(addon, jobs, opts)
 	if result then result.hot = hot end
 	return result
@@ -314,6 +341,7 @@ function Keys.Unlay(addon)
 	if InCombatLockdown() then return nil, "combat" end
 	local result = Keys.Revert(addon)
 	result.hot = Hot.Back()
+	BarsBack(addon)
 	return result
 end
 

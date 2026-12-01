@@ -1419,6 +1419,7 @@ local function Build()
 		-- It flows: everything hangs from its edges, and what is measured is laid again at the size it's given.
 		grip = { flow = function() if Stale then Stale() end end, min = { L.w, L.h } },
 	})
+	ns.Worn("professions", box)   -- (in your theme, or the game's own look: its Standard switch)
 	own.box = box
 	-- Opens and closes with the game's window.
 	box:SetParent(f)

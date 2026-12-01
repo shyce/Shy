@@ -555,6 +555,7 @@ local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "HEARTHSTONE_BOUND", "PLAYER_UPDATE_RESTING", "BAG_UPDATE_COOLDOWN" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 -- The stone's cooldown as last seen: the game says its cooldowns changed after every spell and potion, and
 -- only the stone's own matters here.
 local stoneStart, stoneLasts

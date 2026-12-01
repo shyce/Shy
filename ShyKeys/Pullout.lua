@@ -187,7 +187,7 @@ end
 -- The hotkeys follow who is playing: on key bindings the account shares, a class with a stance bar has it on
 -- 1 2 3 and another has those keys on the flyout. Only keys set here and still as set are touched, out of a fight.
 function Hot.Follow()
-	if not Hot.On() then return end
+	if not Hot.On() or ns.T.asleep then return end
 	if InCombatLockdown() then
 		HOT.follow = true
 		return

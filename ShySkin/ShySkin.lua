@@ -40,14 +40,24 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShySkin",
 	smallIcon = MEDIA .. "ShySkinSmall",
 	savedVariables = "ShySkinDB",
-	defaults = { modules = {}, options = {}, sent = {} },
-	keep = { sent = true },   -- whom each character sends letters to (Mail.lua): kept for the account, never a profile's
+	-- on: the game's own look is restyled at all; the part is turned on to restyle it, so on as it ships.
+	-- (alone: a part restyled on its own while the game as a whole isn't, by its id: the minimap, a window made new.
+	-- Setup's Add more offers them.)
+	-- (themed: a window made new, by its id: in your theme or the game's own look, its own window or ours. Unset, it
+	-- follows the restyle as a whole: ns.Themed.)
+	defaults = { on = true, modules = {}, options = {}, sent = {}, alone = {}, themed = {},
+		moveWindows = true, moveCorners = true, frames = {} },   -- (the game's windows moved and sized: Move.lua)
+	-- sent: whom each character sends letters to (Mail.lua), the account's. picked: the reshaping parts set off once.
+	keep = { sent = true, picked = true, madeBack = true, windowsBack = true, framesAdopted = true },
+	-- (A character set up before it was a switch had the game restyled.)
+	before = { on = true },
 })
 ns.T = T
 
 -- For other addons, through Shy.addons.Skin: .owns[piece] is true while a module here provides that
 -- piece and the other addon should not (SHY_SKIN_OWNS fires on change).
 --   trainAll   the trainer window has its own "Train all"; ShyTweaks hides its button
+--   gamemenu   the game menu is dressed, with a button of its own; the core's button over the menu stands down
 --   barText    the action bars show or hide each button's key and macro name by their own switches
 --   flights    the flight master's window offers the guide's flight; ShyQuest doesn't take it the moment the map opens
 T.owns = {}
@@ -143,8 +153,59 @@ end
 
 local ModuleMixin = {}
 
+-- On with the game restyled and its own switch on; or, the game as it ships, restyled on its own (T.db.alone).
+-- Turned off with no reload (T.asleep): none of it. In a look that keeps the game's art (UI.LookGameArt: the game's
+-- own) every part that dresses the game's own stands down, so the game is exactly the game; a window made new, picked,
+-- stays (it wears the look's frame). Another look restyles the rest again.
 function ModuleMixin:IsOn()
-	return T.db.modules[self.id]
+	if T.asleep then return false end
+	-- (Under a look that wears the game's art every part wears that look, each keeping the game's own art where it has
+	-- some, as the bars keep their band and gryphons and the menu its band; a part whose whole job is to restyle the
+	-- game's art (keepsGameArt) stands down for it.)
+	if self.keepsGameArt and ns.GameArt() then return false end
+	-- (A part of the console (`console`: the damage meter, a wing of it as chat is) is dressed while a console layout
+	-- is in use, the game restyled or not, as chat beside it always is; unless you turned it off yourself.)
+	if self.console and (ns.ConsoleUp() or (self.plate and ns.PlateUp())) then
+		if T.db.on == true then return T.db.modules[self.id] ~= false end
+		return T.db.alone[self.id] ~= false
+	end
+	if T.db.on == true then return T.db.modules[self.id] end
+	-- (A window made new stands for the game's whether the game is restyled or not, as it did from the first: on
+	-- unless you turned it off. The rest, restyled on its own, only when picked.)
+	if self.group == "rebuilt" then return T.db.alone[self.id] ~= false end
+	return T.db.alone[self.id] == true
+end
+
+-- Whether ShyDock's console layout is the one in use.
+function ns.ConsoleUp()
+	local dock = Shy.addons.Dock
+	return dock ~= nil and dock.ConsoleActive ~= nil and dock:ConsoleActive() == true
+end
+-- Whether ShyDock's cooldown manager is ours under your character: the console's plate, or the plate alone. A part of
+-- the plate's (`plate`: the cast bar, the cooldown rows) is dressed with it as with the console.
+function ns.PlateUp()
+	local dock = Shy.addons.Dock
+	return dock ~= nil and dock.Plated ~= nil and dock:Plated() == true
+end
+-- (The console or the plate came or went: its parts dressed or let go.)
+local function Console()
+	for _, m in ipairs(ns.modules) do
+		if m.console and m.on ~= (m:IsOn() and true or false) then m:Refresh() end
+	end
+end
+Shy:On("SHY_CONSOLE", Console)
+Shy:On("SHY_COCKPIT", Console)
+
+-- Whether it is restyled now, and set so: its own switch while the game is restyled, else on its own.
+function ModuleMixin:Restyled() return self:IsOn() and true or false end
+function ModuleMixin:SetRestyled(on)
+	on = on and true or false
+	if T.db.on == true then T.db.modules[self.id] = on else T.db.alone[self.id] = on end
+	if ns.Silver then ns.Silver(true) end   -- (the silver lets go of what this part may dress, and looks again after)
+	self:Refresh()
+	if self.group == "rebuilt" and ns.Framed then ns.Framed() end   -- (the game's window it stands in for, framed or let go)
+	if ns.Silver then ns.Silver() end
+	Shy.Settings.Refresh()
 end
 
 -- Restores Blizzard's art, then paints again if the module is on.
@@ -176,7 +237,10 @@ end
 -- (Whoever switches it, a command too: the settings' rows read again.)
 function ModuleMixin:SetOn(on)
 	T.db.modules[self.id] = on
+	if ns.Silver then ns.Silver(true) end
 	self:Refresh()
+	if self.group == "rebuilt" and ns.Framed then ns.Framed() end   -- (the game's window it stands in for, framed or let go)
+	if ns.Silver then ns.Silver() end
 	Shy.Settings.Refresh()
 end
 
@@ -191,6 +255,8 @@ function ns.Module(def)
 	m.kit = Shy.Skin.NewKit()
 	m.on = false
 	m.opt = setmetatable({}, { __index = function(_, key) return T.db.options[m.id][key] end })
+	-- (The game restyled, every part is on with it, the windows made new and the parts that reshape the game too: each
+	-- yours to turn off. The game as it ships, a window made new is yours to pick on its own: T.db.alone.)
 	T.defaults.modules[m.id] = true
 	local optDefaults = {}
 	for _, o in ipairs(m.options or {}) do optDefaults[o.key] = o.default end
@@ -207,6 +273,70 @@ end
 
 function ns.Get(id) return byId[id] end
 
+-- For setup's Start page (ShyCore's Features.lua), through Shy.addons.Skin: whether our look can go on a part now
+-- (false and why), and whether it is on. It is switched by the part's own setting ("modules.<id>").
+function T:CanDress(id)
+	local m = byId[id]
+	if not m or (m.shown and not m.shown()) then return false, "Not in this game." end
+	if m.keepsGameArt and ns.GameArt() then return false, "The game's own look keeps the game's art here." end
+	return true
+end
+function T:Dressed(id)
+	local m = byId[id]
+	return m ~= nil and m:Restyled()
+end
+
+-- The game's own windows and bars as a whole: setup's Start page and the Settings room's one choice. 1: as the game
+-- ships them; 2: our look on them, your theme's frame, title bar and accents; 3: and the windows we made new in the
+-- game's place. Each piece's own pair stands in the table (Options.lua): this reads them, and sets them all at once.
+-- (A piece of the console or our cooldown manager isn't this choice's: those have rows of their own on the Start page.)
+local function Made()
+	local out = {}
+	for _, m in ipairs(ns.modules) do
+		if m.group == "rebuilt" and (m.shown == nil or m.shown() == true) then out[#out + 1] = m end
+	end
+	return out
+end
+local function Ours(m) return m.id ~= "framed" and not m.console and (m.shown == nil or m.shown() == true) end
+function T:LookChoice()
+	if T.asleep then return 1 end
+	for _, m in ipairs(Made()) do
+		if m:IsOn() then return 3 end
+	end
+	if T:Restyled() then return 2 end
+	-- (The game as it ships, a piece or a window's frame picked on its own: our look, in part.)
+	for _, m in ipairs(ns.modules) do
+		if Ours(m) and m:IsOn() then return 2 end
+	end
+	for _, on in pairs(T.db.themed) do
+		if on then return 2 end
+	end
+	return 1
+end
+function T:SetLookChoice(choice)
+	-- (The choice it holds already changes nothing: each piece stays as you left it.)
+	if choice == T:LookChoice() then return end
+	-- (The open setup's plan follows, so its Finish keeps it.)
+	local plan = Shy.Setup and Shy.Setup.Current and Shy.Setup.Current()
+	if plan and plan.skin then plan.skin.on, plan.skin.chosen = choice >= 2, true end
+	Shy.Settings.Batch(function()
+		if choice == 1 then
+			-- (Every piece the game's, each window's frame too: none picked on its own stays.)
+			for _, m in ipairs(ns.modules) do
+				if Ours(m) then T.db.alone[m.id] = false end
+			end
+			T.db.themed = {}
+		end
+		Shy.Settings.Change("Skin", "on", choice >= 2)
+		for _, m in ipairs(Made()) do Shy.Settings.Change("Skin", "modules." .. m.id, choice == 3) end
+	end)
+	if choice == 1 then
+		self:Apply()
+		if ns.Framed then ns.Framed() end
+		Shy.Settings.Refresh()
+	end
+end
+
 -- Whether any of these game frames is on screen as the game's own: shown, and not stood down by its roles
 -- (how another addon takes a default frame's place). A part's `shown` asks it: no switch for what you never see.
 function ns.Theirs(...)
@@ -218,8 +348,82 @@ function ns.Theirs(...)
 end
 
 function T:Apply()
+	if ns.Silver then ns.Silver(true) end   -- (the silver lets go first: the parts may dress what it held)
 	for _, m in ipairs(ns.modules) do m:Refresh() end
+	if ns.Silver then ns.Silver() end
+	if ns.WearAll then ns.WearAll() end
 end
+
+-- Turned off with no reload: every part lets go, the windows made new too, and the game looks as it ships. Turned
+-- on, each part is as its switch says.
+function T:OnSleep()
+	self:Apply()
+	if ns.Framed then ns.Framed() end
+end
+T.OnWake = T.OnSleep
+
+-- The game's own look restyled, or as the game ships it: every part at once. Each part keeps its own switch.
+function T:Restyled() return self.db.on == true end
+function T:SetRestyled(on)
+	on = on and true or false
+	if self.db.on == on then return end
+	self.db.on = on
+	self:Apply()
+	Shy.Settings.Refresh()
+end
+
+-- Whether the look worn keeps the game's own art (UI.LookGameArt): the parts leave it where it is (the bars' band, the
+-- gryphons, the micro menu's band).
+function ns.GameArt() return Shy.UI.LookGameArt() end
+
+-- A window with one made new (Standard and Enhanced, Options.lua's table): in your theme or not, whichever stands, the
+-- game's own window or ours. Standard: the game's window in your theme's frame (Framed.lua). Enhanced: ours, in your
+-- theme, or in the game's own look with the theme off. Unset, it follows the restyle as a whole ("Other windows").
+--   ns.Themed(id)       in your theme
+--   ns.SetThemed(id, on)
+--   ns.WindowLook(id)   the look ours wears: nil for your theme's, "native" for the game's own
+--   ns.Worn(id, box)    a window of ours made for that one: it wears that look, now and as it changes
+function ns.Themed(id)
+	if T.asleep then return false end
+	local own = T.db.themed[id]
+	if own ~= nil then return own == true end
+	if T.db.on ~= true then return false end
+	return T.db.modules.framed ~= false
+end
+
+local worn = {}   -- id -> { box, ... }
+function ns.WindowLook(id)
+	if ns.Themed(id) then return nil end
+	return "native"
+end
+local function Wear(id)
+	local look = ns.WindowLook(id)
+	for _, box in ipairs(worn[id] or {}) do Shy.UI.SetLook(box, look) end
+end
+function ns.Worn(id, box)
+	if not box then return end
+	worn[id] = worn[id] or {}
+	for _, had in ipairs(worn[id]) do
+		if had == box then return Wear(id) end
+	end
+	table.insert(worn[id], box)
+	Wear(id)
+end
+
+function ns.SetThemed(id, on)
+	T.db.themed[id] = on and true or false
+	Wear(id)
+	local m = ns.Get(id)
+	if m then m:Refresh() end
+	if ns.Framed then ns.Framed() end
+	Shy.Settings.Refresh()
+end
+
+-- (The restyle as a whole switched: the windows that follow it wear their look again.)
+local function WearAll()
+	for id in pairs(worn) do Wear(id) end
+end
+ns.WearAll = WearAll
 
 -- Shared painters
 
@@ -260,10 +464,72 @@ end
 function T:OnLoad()
 	-- (The game's world map is ShyMaps' now: the module that dressed it is gone, and its settings with it.)
 	self.db.modules.worldmap, self.db.options.worldmap = nil, nil
+	-- (A part that reshapes the game, or a window made new, came on with the rest before it was yours to pick: once,
+	-- each goes off, the theme's frames, colors and icons staying.)
+	self:Once("picked", function(db)
+		for _, m in ipairs(ns.modules) do
+			if m.group == "rebuilt" or m.made then
+				if type(db.modules) == "table" then db.modules[m.id] = false end
+				if type(db.alone) == "table" then db.alone[m.id] = nil end
+			end
+		end
+	end)
+	-- (That was undone: with the game restyled they are on with the rest again, as before it. Once, every profile.)
+	self:Once("madeBack", function(db)
+		for _, m in ipairs(ns.modules) do
+			if (m.group == "rebuilt" or m.made) and type(db.modules) == "table" then db.modules[m.id] = true end
+		end
+	end)
+	-- (And a window made new, the game not restyled: a tick there could land on the restyled game's switch instead, so
+	-- one ticked never showed. Once, every profile: each window made new on again, restyled or not.)
+	self:Once("windowsBack", function(db)
+		for _, m in ipairs(ns.modules) do
+			if m.group == "rebuilt" then
+				if type(db.modules) == "table" then db.modules[m.id] = true end
+				if type(db.alone) == "table" then db.alone[m.id] = nil end
+			end
+		end
+	end)
+end
+
+-- Every redesign on (Turn on's Everything): each window made new and each part reshaped, the game restyled.
+function T:Everything()
+	Shy.Settings.Batch(function()
+		Shy.Settings.Change("Skin", "on", true)
+		-- (Every part: the windows made new and the screen's pieces, the damage meter with them. One that keeps the
+		-- game's art stands down in its look all the same: IsOn.)
+		-- (Written whole, not through each part's row: a part with no row of its own, the minimap among them, is on too.)
+		for _, m in ipairs(ns.modules) do T.db.modules[m.id] = true end
+		-- (The open setup's restyle tick follows, so its Finish keeps the restyle.)
+		local plan = Shy.Setup and Shy.Setup.Current and Shy.Setup.Current()
+		if plan and plan.skin then plan.skin.on, plan.skin.chosen = true, true end
+		-- (The minimap restyled and square too, in any look.)
+		T.db.options.minimap = T.db.options.minimap or {}
+		T.db.options.minimap.square = true
+	end)
+	self:Apply()
+	if ns.Framed then ns.Framed() end
+	Shy.Settings.Refresh()
 end
 
 function T:OnLogin()
 	started = true
+	if Shy.Pended("everything.ShySkin") then self:Everything() end   -- (picked before this was in)
+	-- (Setup's Start page picked before this was in: the minimap square, our look on the game's windows and bars.)
+	if Shy.Pended("square") then
+		self.db.options.minimap = self.db.options.minimap or {}
+		self.db.options.minimap.square = true
+		if self:Restyled() then self.db.modules.minimap = true else self.db.alone.minimap = true end
+	end
+	local look = Shy.Pended("look")
+	if look then C_Timer.After(0, function() self:SetLookChoice(look) end) end
+	-- (Set up before the parts were switches: every part on, as it was then. The restyle itself is `before`.)
+	if Shy.Carrying and Shy.Carrying() then
+		for _, m in ipairs(ns.modules) do
+			self.db.modules[m.id] = true
+			self.db.alone[m.id] = nil
+		end
+	end
 	self:Apply()
 	-- Leaving Edit Mode lays every bar out again.
 	EventRegistry:RegisterCallback("EditMode.Exit", function() T:Apply() end, T)
@@ -276,6 +542,7 @@ Shy:On("SHY_SLOT", function() T:Apply() end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(events)
 events:RegisterEvent("ADDON_LOADED")
 events:SetScript("OnEvent", function(_, event, isLogin, isReload)
 	-- (A login's or a reload's own entering of the world comes a moment after everything was painted at login,

@@ -179,6 +179,7 @@ function G.Start()
 	for _, event in ipairs({ "PLAYER_XP_UPDATE", "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "CHAT_MSG_MONEY" }) do
 		events:RegisterEvent(event)
 	end
+	Shy.Entered(events)
 	events:SetScript("OnEvent", function(_, event, text)
 		if lines[event] then
 			Line(event, text)

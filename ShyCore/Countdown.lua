@@ -182,4 +182,4 @@ local function Start()
 	end)
 end
 
-Shy:On("SHY_LOGIN", Start)
+Shy.OnStarted(Start)

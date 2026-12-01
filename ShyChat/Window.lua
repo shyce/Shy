@@ -6,6 +6,7 @@ local UI = Shy.UI
 local F = ns.Format
 local W = {}
 ns.Window = W
+W.SETTLE = 1   -- seconds after login (or a layout put on) for the game to have laid its chat windows out
 
 local db
 local frames = {}          -- chat frames ShyChat has set up
@@ -349,6 +350,18 @@ end
 local Look = ns.Look
 local BESIDE = { size = 22, gap = 2, icon = 14 }
 local IN_STRIP = { size = Look.CHANNEL, gap = 5, icon = 12 }   -- 8 between glyphs
+-- In the strip the buttons are bare glyphs, set apart; a look whose buttons are its own art (the game's red buttons:
+-- UI.KeyMake's `own`) shows each one's plate, so they stand as close as beside the window.
+-- (Asked every frame the toolbar is laid: kept until the theme changes.)
+local stripGap
+local function StripGap()
+	if stripGap == nil then
+		local make = UI.KeyMake and UI.KeyMake(Shy.Theme.Look())
+		stripGap = (make and make.own) and BESIDE.gap or IN_STRIP.gap
+	end
+	return stripGap
+end
+Shy:On("SHY_THEME", function() stripGap = nil end)
 local TOOL_OFFSET = { RIGHT = 4, LEFT = -6 }     -- beside the window, from Blizzard's background
 local STRIP_END = 3                              -- last button ends this far inside Blizzard's background
 local ARROW = 18                                 -- Blizzard's overflow arrow: 16 wide plus 2 clear
@@ -428,7 +441,7 @@ function W.RowEnd(frame)
 	if not right or issecretvalue(right) then return nil end
 	local x = right - STRIP_END
 	if frame.isDocked and GeneralDockManager.overflowButton:IsShown() then x = x - ARROW end
-	if db.windowSkin and db.toolbar ~= "hide" then x = x - IN_STRIP.size - IN_STRIP.gap end
+	if db.windowSkin and db.toolbar ~= "hide" then x = x - IN_STRIP.size - StripGap() end
 	return x
 end
 
@@ -439,20 +452,23 @@ local function PlaceToolbar(frame, folded)
 	folded = strip and folded or false
 	-- Leave room for Blizzard's overflow arrow at the docked strip's end.
 	local arrow = strip and frame.isDocked and GeneralDockManager.overflowButton:IsShown() or false
-	if bar.side == side and bar.arrow == arrow and bar.folded == folded then return end
-	bar.side, bar.arrow, bar.folded = side, arrow, folded
+	-- (On the strip it stands on the tab names' middle: down with them under a thick frame, Look.Drop.)
+	local drop = strip and Look.Drop() or 0
 	local lay = strip and IN_STRIP or BESIDE
-	local long = #bar.buttons * (lay.size + lay.gap) - lay.gap
+	local gap = strip and StripGap() or lay.gap
+	if bar.side == side and bar.arrow == arrow and bar.folded == folded and bar.drop == drop and bar.gap == gap then return end
+	bar.side, bar.arrow, bar.folded, bar.drop, bar.gap = side, arrow, folded, drop, gap
+	local long = #bar.buttons * (lay.size + gap) - gap
 	bar:ClearAllPoints()
 	bar.zone:ClearAllPoints()
 	if strip then
 		local endX = -STRIP_END - (arrow and ARROW or 0)
 		bar:SetSize(folded and lay.size or long, lay.size)
-		bar:SetPoint("BOTTOMRIGHT", frame.Background, "TOPRIGHT", endX, Look.STRIP_FOOT)
+		bar:SetPoint("BOTTOMRIGHT", frame.Background, "TOPRIGHT", endX, Look.STRIP_FOOT - drop)
 		bar:SetFrameStrata("MEDIUM")
 		bar:SetFrameLevel(OVER_TABS)
 		bar.zone:SetSize(long, lay.size)
-		bar.zone:SetPoint("BOTTOMRIGHT", frame.Background, "TOPRIGHT", endX, Look.STRIP_FOOT)
+		bar.zone:SetPoint("BOTTOMRIGHT", frame.Background, "TOPRIGHT", endX, Look.STRIP_FOOT - drop)
 	else
 		bar:SetSize(lay.size, long)
 		if side == "RIGHT" then
@@ -465,7 +481,7 @@ local function PlaceToolbar(frame, folded)
 		bar.zone:SetAllPoints(bar)
 	end
 	for i, b in ipairs(bar.buttons) do
-		local at = (i - 1) * (lay.size + lay.gap)
+		local at = (i - 1) * (lay.size + gap)
 		b:SetSize(lay.size, lay.size)
 		b:ClearAllPoints()
 		if folded then
@@ -585,16 +601,38 @@ local put = setmetatable({}, { __mode = "k" })        -- we hid it, so we show i
 
 local BLIZZARD_LEFT, BLIZZARD_RIGHT = 2, 15   -- Blizzard's background past the window's sides (right has the scroll bar)
 
+-- The game holds a window to its clamp only as it is placed: its anchors set again, as they are, so a clamp just
+-- changed takes hold now (where it would wait for the next move: the typing row's first lift).
+local function Reclamp(frame)
+	if frame:IsProtected() and InCombatLockdown() then return end
+	local n = frame:GetNumPoints()
+	if n == 0 then return end
+	local points = {}
+	for i = 1, n do points[i] = { frame:GetPoint(i) } end
+	frame:ClearAllPoints()
+	for _, p in ipairs(points) do frame:SetPoint(unpack(p)) end
+end
+
 local function FreeEdges(frame)
 	if db.sidebar ~= "hide" then return end
 	local _, _, top, bottom = frame:GetClampRectInsets()
 	-- Look.lua's reach; nil with default windows. The restyled edit box opens inside the panel (the window
 	-- lifts for it), so the panel's foot is the edge; Blizzard's hangs under the window and keeps its room.
 	local reach = Shy.wings.chat
+	local l, r, b
 	if reach then
-		frame:SetClampRectInsets(-reach[1], reach[3], top, db.editSkin and -reach[4] or math.min(bottom, -reach[4]))
+		l, r, b = -reach[1], reach[3], db.editSkin and -reach[4] or math.min(bottom, -reach[4])
 	else
-		frame:SetClampRectInsets(-BLIZZARD_LEFT, BLIZZARD_RIGHT, top, bottom)
+		l, r, b = -BLIZZARD_LEFT, BLIZZARD_RIGHT, bottom
+	end
+	local wasL, wasR, _, wasB = frame:GetClampRectInsets()
+	frame:SetClampRectInsets(l, r, top, b)
+	-- A new clamp only holds a window as it is placed next: placed again now, it stands on the corner at once rather
+	-- than once the typing row first lifts it. (Only when the edges changed: the game asks for this as it lays out.)
+	if wasL ~= l or wasR ~= r or wasB ~= b then
+		local box = Shy.HUD.Adopted(frame)
+		if box and not (frame:IsProtected() and InCombatLockdown()) then Shy.HUD.Settle(box) end
+		Reclamp(frame)
 	end
 end
 
@@ -630,6 +668,33 @@ local function StandAlerts()
 	else
 		for _, p in ipairs(alertsHome) do alerts:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
 	end
+end
+
+-- The panel's reach told anew (Look.lua: our look on, off, or another make): each window's edges with it, now.
+Shy:On("SHY_WINGS", function()
+	for frame in pairs(frames) do
+		if frame.UpdateClampOffsets then FreeEdges(frame) end
+		-- (Placed again whatever its edges, from where the game has it now, as the typing row's lift does.)
+		local box = Shy.HUD.Adopted(frame)
+		if box and not (frame:IsProtected() and InCombatLockdown()) then Shy.HUD.Settle(box) end
+		Reclamp(frame)
+	end
+end)
+-- The game lays its chat windows out after login, past the hooks: once that has settled, each stands from there.
+do
+	local settle = CreateFrame("Frame")
+	settle:RegisterEvent("PLAYER_ENTERING_WORLD")
+	settle:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
+	Shy.Entered(settle)
+	settle:SetScript("OnEvent", function()
+		C_Timer.After(W.SETTLE, function()
+			for frame in pairs(frames) do
+				local box = Shy.HUD.Adopted(frame)
+				if box and not (frame:IsProtected() and InCombatLockdown()) then Shy.HUD.Settle(box) end
+				Reclamp(frame)
+			end
+		end)
+	end)
 end
 
 local function Setup(frame)

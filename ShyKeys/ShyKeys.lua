@@ -49,3 +49,14 @@ end
 function T:OpenWindow()
 	Shy.Hub.Open("keys")
 end
+
+-- Turned off with no reload: nothing laid on your keys from now on, no key hints on a hover; your keys stay as you
+-- have them. On again, it catches up with what you learned meanwhile.
+function T:OnSleep() end
+
+function T:OnWake()
+	local Keys = Shy.Keys
+	if Keys and Keys.Later then Keys.Later() end
+	local Hot = Keys and Keys.Hotkeys
+	if Hot and Hot.Follow then Hot.Follow() end
+end

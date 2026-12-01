@@ -478,6 +478,7 @@ local function Engine()
 		-- What it is held at while ours are written: off, or in such a raid what that asks; nil: as it was.
 		local held = (key == nil or db[key]) and ((anywhere and db.on) or drawing) and off or nil
 		if pet and inRaid then held = inRaid ~= "back" and inRaid or nil end
+		if ns.left then held = nil end   -- (given back for good: Shy.Leave)
 		local is = GetCVar(name)
 		if is == nil then
 			-- (A setting this game doesn't have.)
@@ -636,4 +637,14 @@ function F.Test()
 			end)
 		end
 	end
+end
+
+-- Going back to the game's UI (Shy.Leave): the game's own numbers as you had them, and left alone after.
+if Shy.Leave then
+	Shy.Leave.Part({ id = "hits", order = 34, title = Shy.Leave.OPTIONS,
+		has = function() return T.db ~= nil and next(T.db.cvars) ~= nil end,
+		back = function()
+			ns.left = true
+			Engine()
+		end })
 end

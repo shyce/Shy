@@ -51,6 +51,7 @@ local ICON_X, ICON_Y = UI.HEAD.window.pad - 1, -(TITLE + 2 - ICON) / 2
 local CLOSE = { 0, 0, 0, 0 }
 ns.CLOSE = CLOSE
 local CHECK = Shy.MEDIA .. "GlyphCheck"
+local LINE_LIFT = 20   -- a framed game window's title line stands this many levels over the window: over its own frames
 
 ns.WINDOW = { title = TITLE, head = HEAD, icon = ICON, iconX = ICON_X, iconY = ICON_Y }
 
@@ -77,13 +78,32 @@ end
 
 -- A window
 
+-- opts.game: one of the game's own windows (not one made new). In the game's own look it keeps the game's chrome, its
+-- frame, rock, portrait and × as it ships them (the very frame our own windows wear there), in silver when the look's
+-- metal is; the set returned says so (`native`) and names the title's words (`titleText`).
 function ns.Window(kit, frame, opts)
 	opts = opts or {}
+	-- (native: in the game's own look whatever the theme's, a window kept out of your theme: its Standard switch.)
+	if opts.game and (opts.native or Shy.Theme.Look() == "native") then
+		local UI = Shy.UI
+		if UI.NativeSilver and UI.NativeSilver() and frame.NineSlice then
+			for _, region in ipairs({ frame.NineSlice:GetRegions() }) do kit:Tint(region, UI.NATIVE_SILVER) end
+		end
+		-- (Under all of it, the rock our windows lay: a page whose own ground the skin put away shows it, not the world.)
+		local ground = ns.Own(kit, frame, "nativeGround", function(o) return o:CreateTexture(nil, "BACKGROUND", nil, -8) end)
+		UI.NativeGround(ground, opts.to or frame)
+		local container = frame.TitleContainer
+		return { owner = frame, native = true, titleText = type(container) == "table" and container.TitleText or nil }
+	end
 	local to = opts.to or frame
 	kit:Hide(frame.NineSlice)
 	kit:Hide(frame.Bg)
 	kit:Hide(frame.TopTileStreaks)
 
+	-- A portrait the window draws apart from its frame (the guild window's PortraitOverlay: its tabard in a ring), which
+	-- would stand over the title bar: away with the frame's own.
+	local overlay = rawget(frame, "PortraitOverlay")
+	if type(overlay) == "table" then kit:Hide(overlay) end
 	local icon
 	local holder = frame.PortraitContainer
 	local portrait = holder and holder.portrait
@@ -99,14 +119,46 @@ function ns.Window(kit, frame, opts)
 	end
 	local title = frame.TitleContainer and frame.TitleContainer.TitleText
 	local closeInset = opts.close or CLOSE
-	local set = kit:Head(frame, { to = to, text = title, icon = icon, right = opts.right, leading = opts.leading })
+	-- Every window's header the same, ours or the game's: a window's size, grown as the look asks (UI.HeadGrowFor), its
+	-- line `lineAt` under the frame's top (a window we laid out: where its content starts under it, the window size's own;
+	-- a game window framed as it is: the foot of the game's title bar, its tabs and lists under it). It stands up past
+	-- the frame's top by what that leaves over, so nothing of the window moves.
+	local head = "window"
+	local size = UI.HEAD[head]
+	local tall = size.line + UI.HeadGrowFor(size)
+	local lineAt = opts.lineAt or size.line
+	local set = kit:Head(frame, { size = head, height = tall ~= size.line and tall or nil, inset = { 0, lineAt - tall, 0, 0 },
+		to = to, text = title, icon = icon, right = opts.right, leading = opts.leading })
 	set.owner = frame
+	-- The accent line under the title bar, over what the window lays at its top (its inset, its tabs): those are frames of
+	-- its own, which stand over anything drawn on the window itself.
+	if set.line then
+		local over = ns.Own(kit, frame, "headLineOver", function(o)
+			local f = CreateFrame("Frame", nil, o)
+			f:SetAllPoints(o)
+			return f
+		end)
+		over:SetFrameLevel(frame:GetFrameLevel() + LINE_LIFT)
+		UI.LineOver(set.line, over)
+	end
 	-- Where an owner's own 16 px icon stands (portrait = "own"): nested inside the look's border as the kit's is.
-	set.iconX, set.iconY = set.headLeft - 1, ICON_Y
-	local pack = { leading = opts.leading, closeTrim = closeInset[3] or 0, closePlate = closeInset }
+	set.iconX, set.iconY = set.headLeft - 1, UI.HeadStripMid(set) + ICON / 2
+	local pack = { leading = opts.leading, closeTrim = closeInset[3] or 0, closePlate = closeInset, size = head }
 	if frame.CloseButton then
-		ns.Close(kit, frame.CloseButton, closeInset)
+		ns.Close(kit, frame.CloseButton, closeInset, nil, nil, head)
 		pack.close = frame.CloseButton
+	end
+	-- The game's maximize and restore pair (MaximizeMinimizeButtonFrameTemplate: the spellbook's), keyed as the × is and
+	-- standing next to it. (Each button fills the pair's frame, so the frame is what the rail places.)
+	local pair = rawget(frame, "MaximizeMinimizeButton") or rawget(frame, "MaxMinButtonFrame")
+	if type(pair) == "table" and type(rawget(pair, "MaximizeButton")) == "table" and type(rawget(pair, "MinimizeButton")) == "table" then
+		local slot = UI.HEAD[head].control
+		ns.Close(kit, pair.MaximizeButton, closeInset, Shy.MEDIA .. "GlyphMaximize", nil, head)
+		ns.Close(kit, pair.MinimizeButton, closeInset, Shy.MEDIA .. "GlyphRestore", nil, head)
+		kit:Place(pair, slot, slot, { "CENTER", frame, "TOPRIGHT", 0, 0 })
+		local leading = { pair }
+		for _, entry in ipairs(opts.leading or {}) do leading[#leading + 1] = entry end
+		pack.leading = leading
 	end
 	kit:HeadRail(set, pack)
 	return set

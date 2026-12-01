@@ -59,9 +59,89 @@ local FONTS = {
 	game = { roman = "Fonts\\FRIZQT__.TTF", russian = "Fonts\\FRIZQT___CYR.TTF" },
 }
 
+-- The plate's parts (db.border, db.bar, db.font): each the game's or ours, or "look": the game's while the look
+-- wears the game's art (UI.LookGameArt), ours otherwise. -> "game", or "theme" ("shy" for the font), or "none".
+local OURS = { border = "theme", bar = "theme", font = "shy" }
+function P.Part(part)
+	local value = ns.T.db[part]
+	if value == "look" then return UI.LookGameArt() and "game" or OURS[part] end
+	return value
+end
+
+-- The game's nameplate style (its setting, NamePlateConstants.STYLE_CVAR), as its art goes: "classic" (its old border
+-- and fill) or "modern" (every other style's bar).
+local function Style()
+	return tonumber(GetCVar(NamePlateConstants.STYLE_CVAR))
+end
+function P.GameStyle()
+	return Style() == Enum.NamePlateStyle.Classic and "classic" or "modern"
+end
+
+-- The game's bar height for its style, from its own constants (as its GetHealthBarHeight): Classic its classic
+-- height; Modern, Block and Health Focus its large one; the rest its small one.
+local LARGE = { "Modern", "Block", "HealthFocus" }
+function P.GameBar()
+	local style, C = Style(), NamePlateConstants
+	if style == Enum.NamePlateStyle.Classic then return C.CLASSIC_HEALTH_BAR_HEIGHT end
+	for _, name in ipairs(LARGE) do
+		if style == Enum.NamePlateStyle[name] then return C.LARGE_HEALTH_BAR_HEIGHT end
+	end
+	return C.SMALL_HEALTH_BAR_HEIGHT
+end
+
+-- The game's art for each style, as its nameplates lay it round a bar (Blizzard_NamePlateUnitFrame): classic, a
+-- border `width` across round a bar its classic height, the bar `left` in from its left, `right` from its right and
+-- `over` under its top (`under` past its foot), all growing with the bar; modern, a back from `left` left of the bar and
+-- `over` over it to `right` past its right and `under` past its foot, in the game's units whatever the bar's height.
+local GAME = {
+	classic = { fill = "Interface\\TargetingFrame\\UI-TargetingFrame-BarFill", file = "Interface\\Tooltips\\Nameplate-Border",
+		width = 128, left = 3.5, right = 20.75, over = 2.5, under = 3.5 },
+	modern = { fill = "UI-HUD-CoolDownManager-Bar", atlas = "UI-HUD-CoolDownManager-Bar-BG",
+		left = 2, right = 6, over = 3, under = 6 },
+}
+
+-- The housing's height for the parts worn: round the game's bar at its own height for its style while the plate
+-- wears the game's bar or border (its art is drawn for that height: squeezed, its fine lines come and go as a plate
+-- changes size with the camera), else ours. True when it changed: every plate is laid out again (Driver's Restyle).
+function P.Measure()
+	local game = P.Part("bar") == "game" or P.Part("border") == "game"
+	local tall = game and P.GameBar() + 2 * L.INSET or L.HOUSING
+	if tall == L.HEALTH then return false end
+	L.HEALTH, L.DOOM = tall, L.DoomFor(tall)
+	return true
+end
+
+-- A bar's fill as `part` has it: the game's (its style's fill, a plain dark track) or ours (the hatch). A bar with no
+-- track (an overlay on the health bar: UpdateNear) takes the fill alone.
+function P.Fill(bar, part)
+	local style = part == "game" and P.GameStyle() or "theme"
+	if bar.worn == style then return end
+	bar.worn = style
+	local trough = bar.trough
+	if style == "theme" then
+		Skin.HatchBar(bar)
+		if trough then
+			Skin.Hatch(trough)
+			trough:SetVertexColor(0, 0, 0, 0.45)
+		end
+	else
+		Skin.Unhatch(bar)
+		bar:SetStatusBarTexture(GAME[style].fill)
+		if trough then
+			Skin.Unhatch(trough)
+			trough:SetColorTexture(0, 0, 0, 0.5)
+			trough:SetVertexColor(1, 1, 1, 1)
+			trough:SetHorizTile(false)
+		end
+	end
+	bar.fill = bar:GetStatusBarTexture()
+	-- (The hatch tiles across; the game's fill is one picture, and an atlas that tiles draws nothing.)
+	bar.fill:SetHorizTile(style == "theme")
+end
+
 -- A font family, so Cyrillic, Korean and Chinese names render.
 function P.Font(size)
-	local look = ns.T.db.font
+	local look = P.Part("font")
 	return UI.NameFont(math.floor(size + 0.5), "OUTLINE", FONTS[look], look == "game" and "game" or nil)
 end
 
@@ -156,9 +236,16 @@ function P.Create(parent, reader)
 	P.all[self] = true
 	playerClass = playerClass or UnitClassBase("player")
 
-	-- The root has the housing's position and size; the housing fills it.
+	-- The root has the housing's position and size; the housing fills it. A nameplate moves with the camera by
+	-- fractions of a pixel: the root alone is laid out to whole pixels, so the plate moves a pixel at a time and each
+	-- piece keeps its own offset in it (every edge rounds the same way each frame: none shimmers, and what shares a
+	-- middle, UI.Concentric, still does).
 	local root = CreateFrame("Frame", nil, parent)
+	root:SetRoundLayoutToNearestPixel(true)
 	self.root = root
+	-- The layer every plate is drawn in. (Nameplates are in the game's own WORLD layer: a frame of ours on one
+	-- keeps the layer it was made in.)
+	self.layer = root:GetFrameStrata()
 	local house = CreateFrame("Frame", nil, root)
 	house:SetAllPoints()
 	self.house = house
@@ -202,6 +289,11 @@ function P.Create(parent, reader)
 	self.edge = Sliced(rim, "BORDER", 0, L.EDGE, L.EDGE_SLICE)
 	self.edge:SetAllPoints()
 	self:Shiny(self.edge, rim, "BORDER", 1)
+	-- The game's own art round the bar (LayGame): the modern back under it, the classic border over it.
+	self.gameBack = house:CreateTexture(nil, "BACKGROUND", nil, 3)
+	self.gameBack:Hide()
+	self.gameRim = rim:CreateTexture(nil, "BORDER", nil, 4)
+	self.gameRim:Hide()
 	-- A look's mini border as files (its miniArt), laid by the plate's own numbers (LayMini): nothing on a nameplate
 	-- may be measured, so no housing of the look's. Each side's run stands round the bar itself, on the root (under
 	-- the bar, which cuts it clean at its own edge, and under the name over the plate): nothing dark between the two.
@@ -256,8 +348,13 @@ function P.Create(parent, reader)
 	self.events:SetScript("OnEvent", function(_, event) self:OnEvent(event) end)
 	self:Arrange()
 	self:Paint()
+	-- The housing and all in it (the bars, their art and border) laid out to whole pixels, as the game's plate is:
+	-- as a plate grows and shrinks with the camera each edge keeps its pixel. (What shares a middle, the tag's and the
+	-- seal's rings, stands outside it.)
+	PixelUtil.SetRoundLayoutToNearestPixelRecursively(house, true)
 	return self
 end
+
 
 -- The tag cell (icon, optional `back` and `face` textures under it and `over` over it, optional count) and
 -- the "seat" (the same icon left of a name-only plate's name). A lead's plaque and its ring: BuildPlaque.
@@ -588,15 +685,26 @@ end
 -- Layout and theme colors
 
 -- Applies every setting that affects size, position or font.
+-- The whole plate's size; your pet's plate, drawn over the rest, at its own share of it (db.petSize).
+function Plate:Scale()
+	local db = ns.T.db
+	return db.scale * (self.lifted and db.petSize or 1)
+end
+
+function Plate:Size()
+	self.root:SetScale(self:Scale())
+end
+
 function Plate:Arrange()
 	local db = ns.T.db
 	local root, health = self.root, self.health
 	local width = db.width
 	self.width = width
-	root:SetScale(db.scale)
+	self:Size()
 	root:SetSize(width, L.HEALTH)
-	health:SetWidth(L.Fill(width))
+	health:SetSize(L.Fill(width), L.HEALTH - 2 * L.INSET)
 	self:LayMini()
+	self:LayGame()
 
 	self.name:SetFontObject(P.Font(db.nameSize))
 	self.nameSized = db.nameSize   -- (a pet's name is smaller: UpdateName)
@@ -708,6 +816,7 @@ function Plate:ArrangeMode()
 	local root, house = self.root, self.house
 	local full = self.mode == "full"
 	local info = self.tagInfo
+	self:LayGame()   -- (the game's art: a full plate's only)
 	if Shape(self, info, db) then
 		self:Berth()
 		self:Stack()
@@ -865,8 +974,16 @@ function Plate:Paint()
 		self.edge:SetTextureSliceMargins(slice, slice, slice, slice)
 	end
 	if self.plaque then self:PaintPlaque() end
-	self.shade:SetAlpha(UI.LookMaterial(look).shade)
+	-- (The parts as they are picked: a font the look changed lays the words again.)
+	local font = P.Part("font")
+	if self.font ~= nil and self.font ~= font then self:Arrange() end
+	self.font = font
+	P.Fill(self.health, P.Part("bar"))
+	if self.cast then P.Fill(self.cast, P.Part("bar")) end
+	if self.health.near then P.Fill(self.health.near, P.Part("bar")) end
+	self.shade:SetAlpha(P.Part("border") == "theme" and UI.LookMaterial(look).shade or 0)
 	self:LayMini()
+	self:LayGame()
 	-- The line under the name, in the ink it was last given (UpdateName): an NPC's title's until then.
 	local ink = self.titleInk or UI.colors.head
 	self.titleInk = ink
@@ -982,7 +1099,10 @@ end
 
 function Plate:LayMini()
 	local kind = UI.LOOK_KINDS[Theme.Look()]
-	local art = kind and kind.miniArt and kind.miniArt()
+	-- (The look's border only while the plate wears your theme's: the game's, or none, wears none of it.)
+	local themed = P.Part("border") == "theme"
+	self.themed = themed
+	local art = (themed and kind and kind.miniArt) and kind.miniArt() or nil
 	self.miniArt = art
 	local plaque = self.plaque
 	if art then
@@ -991,10 +1111,14 @@ function Plate:LayMini()
 	end
 	-- A look that lays its own face wears it in place of its material's.
 	local face = art and art.face
-	local plain = face == nil
+	local plain = face == nil and themed
 	if plain ~= self.plain then
 		self.plain = plain
 		self.surface:SetShown(plain)
+	end
+	if themed ~= self.bgThemed then
+		self.bgThemed = themed
+		self.bg:SetShown(themed)
 	end
 	if plaque then
 		plaque.surface:SetShown(face == nil and self.plaqued == true)
@@ -1015,6 +1139,37 @@ function Plate:LayMini()
 	self:TintAccent()
 	self.edgeColor = nil
 	if self.unit then self:UpdateEdge() end
+end
+
+-- The game's own art round the bar, in the game's nameplate style, while the border is the game's: laid by the
+-- plate's own numbers (a nameplate can't be measured), the game's offsets scaled from its bar's height to ours.
+function Plate:LayGame()
+	local game = P.Part("border") == "game" and self.mode == "full"
+	local style = game and P.GameStyle() or nil
+	local key = style and (style .. (self.width or 0) .. ":" .. L.HEALTH) or false   -- (name only: none)
+	if key == self.gameKey then return end
+	self.gameKey = key
+	local back, rim = self.gameBack, self.gameRim
+	back:SetShown(style == "modern")
+	rim:SetShown(style == "classic")
+	if not style then return end
+	local art, health = GAME[style], self.health
+	-- (Classic's border grows with its bar: its height to the game's classic one, its length to the bar's between
+	-- its ends. Modern's back stands off the bar by the same units at any height.)
+	local classic = style == "classic"
+	local k = classic and (L.HEALTH - 2 * L.INSET) / NamePlateConstants.CLASSIC_HEALTH_BAR_HEIGHT or 1
+	local t = style == "modern" and back or rim
+	if style == "modern" then
+		t:SetAtlas(art.atlas)
+	else
+		t:SetTexture(art.file)
+		t:SetTexCoord(0, 1, 0.5, 1)
+	end
+	-- (Classic's border is one picture: its ends scale across as the bar's length is to the game's.)
+	local kx = classic and L.Fill(self.width or ns.T.db.width) / (art.width - art.left - art.right) or k
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", health, "TOPLEFT", -art.left * kx, art.over * k)
+	t:SetPoint("BOTTOMRIGHT", health, "BOTTOMRIGHT", art.right * kx, -art.under * k)
 end
 
 -- The plaque's mini border, laid by its length: the name's width, read off a font string of our own (a nameplate's
@@ -1049,7 +1204,7 @@ end
 -- The plate's own steel edge: whole in a look with no mini border of its own; in one, only to carry a meaning (a
 -- rank's gold or silver, your color on your target: a fine line along the look's border).
 function Plate:ShowEdge()
-	local shown = self.miniArt == nil or (self.rimColor ~= nil and self.rimColor ~= Skin.colors.metal)
+	local shown = self.themed ~= false and (self.miniArt == nil or (self.rimColor ~= nil and self.rimColor ~= Skin.colors.metal))
 	if shown ~= self.edgeShown then
 		self.edgeShown = shown
 		self.edge:SetShown(shown)
@@ -1317,6 +1472,8 @@ function Plate:SetUnit(unit)
 	self.unit = unit
 	self.guid = self.read.Guid(unit)
 	self.fresh = true   -- first update: no smoothing, no flashes
+	-- (Lifted for the last unit: its nameplate is another now, so the layer is told again.)
+	if self.lifted then self.lifted, self.relayer = nil, true end
 	local events = self.events
 	events:UnregisterAllEvents()
 	if self.read == U then
@@ -1355,6 +1512,7 @@ function Plate:Clear()
 	ns.Cast.Detach(self)
 	ns.Auras.Detach(self)
 	if ns.Doom then ns.Doom.Clear(self) end
+	if self.tether then self.tether:Hide() end   -- (the nameplate it hangs from is another unit's now)
 	self.root:Hide()
 end
 
@@ -1490,9 +1648,16 @@ function Plate:Kin()
 	return self.kin or nil
 end
 
+-- A player's first name and surname written together where the name is secret (U.Name gives both): the game's own
+-- separator between them, in the format pattern (a secret can't be joined).
+local SURNAME = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR:gsub("%%", "%%%%")
+local function Both(pattern)
+	return (pattern:gsub("%%s", "%%s" .. SURNAME:gsub("%%", "%%%%") .. "%%s", 1))
+end
+
 function Plate:UpdateName()
 	local R, unit, db = self.read, self.unit, ns.T.db
-	local name = R.Name(unit)
+	local name, _, surname, both = R.Name(unit)
 	local full = self.mode == "full"
 	local attackable = R.CanAttack(unit)
 	local player = R.IsPlayer(unit)
@@ -1500,6 +1665,7 @@ function Plate:UpdateName()
 	-- A player's pet, totem or guardian: "mine", "theirs", or nil for anything else.
 	local minion = not player and R.Minion(unit) or nil
 	self.minion = minion
+	self:Layer()
 	-- As a name it is a size smaller than a player's: it is someone's, and quieter than they are. (Not on a plaque,
 	-- whose length goes by the name's size, nor where the game draws a minion's nameplate smaller already.)
 	local size = db.nameSize
@@ -1520,7 +1686,14 @@ function Plate:UpdateName()
 
 	if level and level > 0 then
 		-- The level goes into the format pattern because the name may be secret (no concatenation).
-		self.name:SetFormattedText(LevelPattern(R, level, quiet), name)
+		local pattern = LevelPattern(R, level, quiet)
+		if both then
+			self.name:SetFormattedText(Both(pattern), name, surname)
+		else
+			self.name:SetFormattedText(pattern, name)
+		end
+	elseif both then
+		self.name:SetFormattedText(Both("%s"), name, surname)
 	else
 		self.name:SetText(name)
 	end
@@ -1793,11 +1966,13 @@ function Plate:UpdateNear()
 		fill = CreateFrame("StatusBar", nil, self.health)
 		fill:SetAllPoints(self.health)
 		fill:SetFrameLevel(self.health:GetFrameLevel() + 1)
-		fill:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
-		fill:SetStatusBarColor(C.lost[1], C.lost[2], C.lost[3], 0.6)
 		fill:SetMinMaxValues(0, 100)
 		self.health.near = fill
 	end
+	-- (In the bar's own fill, not a flat sheet: its shading, its ends and the border's shadow over it all show, the
+	-- threat's color laid on as the health's is.)
+	P.Fill(fill, P.Part("bar"))
+	fill:SetStatusBarColor(C.lost[1], C.lost[2], C.lost[3], 0.6)
 	fill:SetValue(near)
 	fill:Show()
 end
@@ -1843,7 +2018,7 @@ end
 -- In UI units at db.scale. Computed, not measured, so the game's distance scaling isn't included.
 function Plate:Room()
 	local db = ns.T.db
-	local s, full = db.scale, self.mode == "full"
+	local s, full = self:Scale(), self.mode == "full"
 	local out = L.CORNER.gap + L.CORNER.t
 	local right = out
 	if self.tagInfo then right = right + L.TagWidth(self.tagInfo.count) + L.CELL_GAP end
@@ -1895,7 +2070,7 @@ function Plate:UpdateTarget()
 	local R, unit, db = self.read, self.unit, ns.T.db
 	self:UpdateMode()   -- the target is never name only
 	local isTarget, secret = R.IsTarget(unit)
-	local dim = R.Exists("target") and db.dim or 1
+	local dim = (R.Exists("target") and not self.alone) and db.dim or 1
 	local full = self.mode == "full"   -- has a housing to mark
 	local was = self.locked
 
@@ -1952,8 +2127,69 @@ function Plate:Redim(dim)
 		self:UpdateTarget()
 		return
 	end
-	alphas[1] = dim
+	alphas[1] = self.alone and 1 or dim
 	self:Fade()
+end
+
+-- Your own pet's plate stands out. It isn't dimmed beside your target (UpdateTarget). The game's own fading (behind
+-- a wall, far off) doesn't reach it. And it is drawn over every other plate, so a mob in front can't cover it.
+-- Nameplates are drawn in the world, each with what is on it: no layer of a frame on one lifts it over another. So
+-- your pet's plate leaves its nameplate for a frame over them all and over hit numbers (under windows), anchored to
+-- it. That frame hangs from the world's frame, as nameplates do: the plate keeps their size, not the UI's, and
+-- stays when the UI is hidden. A frame of ours left on the nameplate (the tether) shows and hides it with it.
+-- A protected plate can't move in a fight: it waits for the end (Driver.lua).
+local over
+local function Tether(self)
+	local tether = CreateFrame("Frame")
+	tether:SetScript("OnShow", function()
+		if self.lifted and self.unit then self.root:Show() end
+	end)
+	tether:SetScript("OnHide", function()
+		if self.lifted and self.unit then self.root:Hide() end
+	end)
+	self.tether = tether
+	return tether
+end
+
+function Plate:Layer()
+	local own = self.minion == "mine"
+	local root = self.root
+	if own ~= (self.alone == true) then
+		self.alone = own or nil
+		root:SetIgnoreParentAlpha(own)
+		if self.alphas then self:Redim(self.read.Exists("target") and ns.T.db.dim or 1) end
+	end
+	if own == (self.lifted == true) and not self.relayer then return end
+	local nameplate = self.nameplate
+	if not nameplate then return end
+	if InCombatLockdown() and root:IsProtected() then
+		P.layering = true
+		return
+	end
+	self.lifted, self.relayer = own or nil, nil
+	local tether = self.tether
+	if own then
+		if not over then
+			over = CreateFrame("Frame", nil, WorldFrame)
+			over:SetAllPoints()
+			over:SetFrameStrata(L.PET_OVER.strata)
+			over:SetFrameLevel(L.PET_OVER.level)
+		end
+		self.depth = self.depth or root:GetFrameLevel()   -- (its level on a nameplate, for when it goes back)
+		root:SetParent(over)
+		root:SetFrameStrata(L.PET_OVER.strata)
+		root:SetFrameLevel(L.PET_OVER.level + 1)
+		self:Size()
+		tether = tether or Tether(self)
+		tether:SetParent(nameplate)
+		tether:Show()
+	else
+		if tether then tether:Hide() end
+		root:SetParent(nameplate)
+		root:SetFrameStrata(self.layer)
+		if self.depth then root:SetFrameLevel(self.depth) end
+		self:Size()
+	end
 end
 
 -- The plate's alpha: dimmed beside a target, and quieted while a dialog has the screen (ns.quiet, 0 to 1).
@@ -2174,3 +2410,11 @@ function Plate:Animate()
 		self.lights:SetScript("OnUpdate", function(_, elapsed) Lights(self, elapsed) end)
 	end
 end
+
+-- The game's nameplate style changed: a plate wearing the game's art or fill wears that style's now, at its height.
+local styled = CreateFrame("Frame")
+styled:RegisterEvent("CVAR_UPDATE")
+styled:SetScript("OnEvent", function(_, _, name)
+	if type(name) ~= "string" or name:lower() ~= "nameplatestyle" then return end
+	if ns.Driver and ns.Driver.Restyle then ns.Driver.Restyle() end
+end)

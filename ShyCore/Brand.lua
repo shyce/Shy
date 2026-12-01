@@ -228,8 +228,14 @@ function B.CreateLine(parent, width, height, segments, solid)
 	f.offset = count * 0.37
 	B.lines[f] = true
 	Watch(f, "line")
+	-- (No accent lines in the game's own look: its windows wear none.)
+	f:SetAlpha(Theme.Look() == "native" and 0 or 1)
 	return f
 end
+Shy:On("SHY_THEME", function()
+	local native = Theme.Look() == "native"
+	for line in pairs(B.lines) do line:SetAlpha(native and 0 or 1) end
+end)
 
 local function UpdateTitle(f, t)
 	local n = #f.letters

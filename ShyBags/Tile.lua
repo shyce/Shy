@@ -57,7 +57,8 @@ local function Make(tile, grid, live, icon, count)
 	tiles[tile] = s
 	if #unlaid == 0 then C_Timer.After(0, LayCounts) end
 	unlaid[#unlaid + 1] = s
-	s.slot = Slot.New(tile, { icon = icon, flat = not live and not s.gold, hover = live, glazed = true })
+	-- (A slot of your bags: Forever's well and frame are the game's bags' own.)
+	s.slot = Slot.New(tile, { icon = icon, flat = not live and not s.gold, hover = live, glazed = true, bag = true })
 	Dress(s)
 	s.slot:Count(count)
 	return s
@@ -173,11 +174,21 @@ local function Quality(item, found)
 	return qualityMark and Marks.IsOn(qualityMark) and item.quality or nil
 end
 
+-- A bag's icon, as the game's bags show it in an empty slot (ContainerFrameItemButtonMixin:GetBagIcon): the backpack's
+-- and the key ring's their own, a bag's its item's. Your own bags only: another character's aren't worn here.
+local BAG_ICONS = { [Enum.BagIndex.Backpack] = "Interface\\Icons\\ui-hud-actionbar-bag",
+	[Enum.BagIndex.Keyring] = "Interface\\ICONS\\ui-hud-actionbar-keyring" }
+local function BagIcon(s)
+	if not s.live or s.bag == nil then return nil end
+	return BAG_ICONS[s.bag] or GetInventoryItemTexture("player", C_Container.ContainerIDToInventoryID(s.bag))
+end
+
 local function Draw(tile, s, item)
 	local found = item and Marks.For(item) or {}
 
 	local slot = s.slot
 	slot:Empty(item == nil)
+	slot:BagIcon(item == nil and BagIcon(s) or nil)
 	slot:Quality(Quality(item, found))
 	slot:Fresh(found.glow ~= nil)
 

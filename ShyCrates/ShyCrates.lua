@@ -16,6 +16,7 @@ local ADDON, ns = ...
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Crates",
 	category = "items",
+	rest = { tooltip = false },   -- off with no reload (OnSleep: its window and its button in your bags)
 	icon = "Interface\\AddOns\\ShyCrates\\Media\\ShyCrates",
 	smallIcon = "Interface\\AddOns\\ShyCrates\\Media\\ShyCratesSmall",
 	savedVariables = "ShyCratesDB",
@@ -76,5 +77,13 @@ end
 function T:Apply()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
+
+-- Turned off with no reload: its window shut and its button gone from your bags. Back as it was when turned on.
+function T:OnSleep()
+	ns.Window.Close()
+	ns.Rail.Refresh()
+end
+
+function T:OnWake() ns.Rail.Refresh() end
 
 T:Command("", "open your Waylaid Crates", function() T:Open() end)

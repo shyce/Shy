@@ -12,6 +12,8 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyBuffs",
 	smallIcon = MEDIA .. "ShyBuffsSmall",
 	savedVariables = "ShyBuffsDB",
+	-- Off with no reload: the game's own buff and debuff rows, nothing missing said, nothing of ours on the frames.
+	rest = { look = "off", debuffs = false, missing = false, frames = false },
 	defaults = {
 		shelf = true,          -- long buffs beside the minimap
 		look = "run",          -- how they stand there: "run", "pills", "bars" or "watch" (Shelf.lua)

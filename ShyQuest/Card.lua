@@ -62,7 +62,7 @@ local MAX_TRACKED = 8                -- tracked quests beyond the steps asked fo
 local MAX_ERRANDS = 4                -- errands off the way, a line each
 local MAX_LINES = 8                  -- lines of the lead
 local ROW_LINES = 5                  -- lines of a later stop
-local MAX_FOLDS = 4                  -- zones folded to a line
+local MAX_FOLDS = 12                 -- zones folded to a line (your quests alone: every zone of your log)
 local MAX_NOTICES = 2                -- quests waiting for a click (ns.QuestPopups)
 local PAGER = 15                     -- size of the back and skip buttons
 local DOT = "|TInterface\\AddOns\\ShyQuest\\Media\\Dot:0:0:0:0:64:64:0:64:0:64:%d:%d:%d|t "
@@ -146,6 +146,7 @@ local function LevelText(level)
 	return ("|cff%02x%02x%02x%d|r"):format(math.floor(color.r * 255 + 0.5), math.floor(color.g * 255 + 0.5),
 		math.floor(color.b * 255 + 0.5), level)
 end
+ns.LevelText = LevelText
 
 -- The card's filter (the box at its top). `words` is what was typed, in lower case, read as Shy.Search reads it:
 -- several words in any order, each found where a word begins; "a phrase"; -word for none of it; a|b for either.
@@ -310,7 +311,7 @@ end
 -- A stop's title and lines as the filter shows them: its words lit where they are already on the card, or, where
 -- what matched isn't (the quest's own text, a line past those shown), one line more over its lines: the glass, the
 -- few words round the match, and where they were found at its right. `most`: lines the row shows.
-ZONE.glass = "|TInterface\\Common\\UI-Searchbox-Icon:12:12:0:-1|t "
+ZONE.glass = "|T" .. Shy.MEDIA .. "GlyphLens:12:12:0:-1|t "
 function ZONE.Shown(self, stop, title, lines, most)
 	local words = self.filter
 	if not words then return title, lines end
@@ -590,6 +591,17 @@ local function Zone(map)
 	return map
 end
 
+-- Whether a quest's objectives are folded away on the card (QuestActions): its name stands alone.
+function ns.Folded(id)
+	return ns.char ~= nil and ns.char.folded ~= nil and ns.char.folded[id] == true
+end
+
+-- The zone you're in, as Fold keys it.
+function ns.CardHere()
+	local where = C_Map.GetBestMapForUnit("player")
+	return where and Zone(where) or nil
+end
+
 -- Whether every quest of a stop is one zone mode leaves out (gray, not done: L.Ignored).
 local function Grayed(stop)
 	local any = false
@@ -736,9 +748,9 @@ local function Lines(stop, whole, here, rooms)
 			if several and i > 1 and not action and not text:find("^Needs ") then
 				-- (Said on the objective's row.)
 			elseif action and action.kind == "goal" and not stop.sample and L.entries[action.id] then
-				-- A quest in the log: its name unless the stop already wears it, then every count.
+				-- A quest in the log: its name unless the stop already wears it, then every count (folded: its name alone).
 				if #stop.actions > 1 or title ~= action.title then out[#out + 1] = Cap(action.title, action.level) end
-				Goals(out, action.id, whole, stop)
+				if not ns.Folded(action.id) then Goals(out, action.id, whole, stop) end
 			elseif stop.sample and need then
 				out[#out + 1] = { text = Counted(text), have = tonumber(have), need = tonumber(need), color = C.text }
 			else
@@ -1259,7 +1271,12 @@ function ns.CreateCard(parent, onResize)
 	-- A console piece's panel with its own header (hud: following the core's background strength). ShyDock's deck
 	-- has a header of its own, so there it is put away whole and the card's controls stand in the deck's (card:Dock).
 	UI.Panel(card, { hud = true, title = STRIP })
-	card.opened = {}      -- zones unfolded, by Fold's key
+	card.opened = {}      -- zones unfolded (true) or folded (false), by Fold's key; your quests alone: the character's
+	function card:Opened()
+		if ns.Levelling() or not ns.char then return self.opened end
+		ns.char.zonesOpen = ns.char.zonesOpen or {}
+		return ns.char.zonesOpen
+	end
 
 	-- The title bar, a click across all of it: it folds the quests away, down to this bar, and opens them again, as
 	-- every piece folds (UI.FoldHead: the title, the caret after it). The tools in the bar (the pager and its step
@@ -1392,14 +1409,15 @@ function ns.CreateCard(parent, onResize)
 	end
 	card.steps:Turn(false)
 
-	-- The lens before the pager opens the finder (Find.lua): the search box's own picture, lit while it is open.
+	-- The lens before the pager opens the finder (Find.lua), lit while it is open.
 	card.find = StepButton(0, function()
 		if ns.Find then ns.Find.Toggle() end
 	end, "Find anywhere", function()
 		return "Find any quest, creature, object or item, or the nearest innkeeper, trainer or vendor. The box under the header only filters your own quests."
 	end, function(_, glyph) glyph:SetPoint("CENTER", 0, -1) end)
-	card.find.glyph:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
-	card.find.glyph:SetSize(11, 11)
+	-- (The family's own lens, drawn for its size: crisp in any look, where the game's search icon blurs this small.)
+	card.find.glyph:SetTexture(Shy.Skin.GLYPH.lens)
+	UI.GlyphFit(card.find.glyph, 12)
 	Shy:On("SHYQUEST_FINDER", function(open) card.find:Lit(open) end)
 
 	-- The controls at the top of the open card: a switch between the two ways the card works (live: the setting
@@ -1800,6 +1818,10 @@ function ns.CreateCard(parent, onResize)
 	local function NewHead(parent)
 		local head = UI.GroupHead(parent, { height = ZONE.height, rail = RAIL, gutter = GUTTER, right = PAD, foldSize = MARK,
 			tip = function(self)
+				-- (Your quests alone: the line is the zone's, nothing more to say than how to fold it.)
+				if not ns.Levelling() then
+					return self.name, nil, { side = "LEFT", hints = { { "left", self.open and "Fold" or "Show them" } } }
+				end
 				return self.name, self.aside and "Quests out of your way for now. You'll get them when you pass nearby."
 					or self.open and "Quests you aren't tracking, by zone."
 					or "Quests in your log for other zones. You'll see them again when you get there.",
@@ -1807,11 +1829,12 @@ function ns.CreateCard(parent, onResize)
 			end,
 			click = function(self, mouse)
 				if mouse ~= "LeftButton" or not self.key or (card.wasDragged and card.wasDragged()) then return end
-				card.opened[self.key] = not card.opened[self.key] or nil
+				local opened = card:Opened()
+				opened[self.key] = not self.open
 				card:Refill()
 				-- Opened, it glides into view: its line and as much under it as there is room for.
 				local fold = card.folds[self.index]
-				if card.opened[self.key] and fold and fold.top then card.body:Reveal(fold.top, fold.bottom) end
+				if opened[self.key] and fold and fold.top then card.body:Reveal(fold.top, fold.bottom) end
 			end })
 		head.chip = head.fold
 		return head
@@ -2102,6 +2125,11 @@ function ns.CreateCard(parent, onResize)
 	-- it there. Only one the player tracks by hand keeps a row (stop.aside "pinned").
 	local function Choose(self, all)
 		local db = T.db.card
+		-- Your quests alone (no levelling help, no dungeon run): every quest under its zone, the zone you're in first
+		-- and open until you fold it, the others folded until you open them.
+		local plain = not ns.Levelling() and not (ns.Run and ns.Run.Doing())
+		local opened = self:Opened()
+		local here = ns.CardHere()
 		local stops, folds, total, steps = {}, {}, 0, 0
 		local tray, room = {}, MAX_ERRANDS
 		local pinned, open = {}, {}
@@ -2140,7 +2168,9 @@ function ns.CreateCard(parent, onResize)
 				local kept = aside and Pinned(stop)
 				stop.aside = nil
 				local key, name
-				if aside and not kept then
+				if plain and stop.kind ~= "errand" and stop.kind ~= "fly" and not stop.detour and not stop.clock then
+					key, name = Fold(stop)
+				elseif aside and not kept then
 					-- Not on the way while a guide leads: the quest log's, not the card's.
 					key = false
 				elseif held and not mine and i > 1 and not stop.chosen and not stop.detour and not stop.clock and Grayed(stop) then
@@ -2155,7 +2185,9 @@ function ns.CreateCard(parent, onResize)
 					-- Its zone's line holds it: counted there, and when the zone is open, laid under it (Lay).
 					local fold = folds[key]
 					if not fold then
-						fold = { key = key, name = name, quests = 0, aside = aside, open = (self.opened[key] or words ~= nil) or nil }
+						local open = opened[key]
+						if plain and open == nil then open = key == here end
+						fold = { key = key, name = name, quests = 0, aside = aside, open = (open or words ~= nil) or nil, here = key == here }
 						if fold.open then fold.stops = {} end
 						folds[key] = fold
 						folds[#folds + 1] = fold
@@ -2196,6 +2228,16 @@ function ns.CreateCard(parent, onResize)
 			for _, stop in ipairs(list) do
 				table.insert(stops, at, stop)
 				at = at + 1
+			end
+		end
+		-- (Your quests alone: the zone you're in first, the rest in the order the log has them.)
+		if plain then
+			for index, fold in ipairs(folds) do
+				if fold.here and index > 1 then
+					table.remove(folds, index)
+					table.insert(folds, 1, fold)
+					break
+				end
 			end
 		end
 		return stops, folds, total, tray
@@ -2522,7 +2564,15 @@ function ns.CreateCard(parent, onResize)
 		-- (Docked, the card wears none of its own header: card:Dock has it put away.)
 		if not self.docked then UI.FoldLine(self, not folded) end
 		if folded then
-			Unplace(first)
+			-- Every row away, not just the lead: the errands stand on the card itself, under the body, with their heading.
+			for _, row in ipairs(self.rows) do
+				row.stop = nil
+				if row.placed ~= false then Unplace(row) end
+				row.placed = false
+			end
+			self.trayHead:Hide()
+			self.trayHead.rule:Hide()
+			self.leads = false
 			self.caption:Hide()
 			self.pick:Hide()
 			self.body:Hide()
@@ -2592,14 +2642,17 @@ function ns.CreateCard(parent, onResize)
 			barTall = self.list ~= nil and (ZONE.controls + ((filtered and #stops == 0 and listCount == 0) and ZONE.row or 0)) or 0
 			bar:SetShown(barTall > 0)
 			if barTall > 0 then
-				local said = ("%s|%s|%s"):format(top, barTall, width)
+				-- (The switch between ways only with levelling help, or a dungeon run under way: else the filter has the row.)
+				local ways = ns.T.db.levelling == true or (ns.Run ~= nil and ns.Run.Doing() and true or false)
+				self.style:SetShown(ways)
+				local said = ("%s|%s|%s|%s"):format(top, barTall, width, tostring(ways))
 				if bar.said ~= said then
 					bar.said = said
 					bar:ClearAllPoints()
 					bar:SetPoint("TOPLEFT", 0, -top)
 					bar:SetPoint("TOPRIGHT", 0, -top)
 					bar:SetHeight(barTall)
-					self.search:SetWidth(width - PAD * 2 - ZONE.switch - 8)
+					self.search:SetWidth(width - PAD * 2 - (ways and (ZONE.switch + 8) or 0))
 				end
 				self.style:Refresh()
 				self.search:Refresh()
@@ -3141,6 +3194,12 @@ end
 ns.OpenQuest = OpenQuest
 local function QuestActions(root, id, title, stop, page)
 	if not page then Row(root, "Open quest page", "log", function() OpenQuest(id) end) end
+	-- Its objectives folded away, its name kept: this character's, until shown again.
+	Row(root, ns.Folded(id) and "Show its objectives" or "Fold its objectives", "track", function()
+		ns.char.folded = ns.char.folded or {}
+		ns.char.folded[id] = not ns.Folded(id) or nil
+		ns.Recount()
+	end)
 	if C_QuestLog.GetQuestWatchType(id) ~= nil then
 		Row(root, "Stop tracking", "track", function() C_QuestLog.RemoveQuestWatch(id) end)
 	else
@@ -3407,12 +3466,15 @@ local function CardMenu(root)
 		for _, quest in ipairs(groups) do QuestMenu(menu, quest.id, quest.title, quest.stop) end
 	end
 
-	-- At the top level the guide, pickups, zones and errands (levelling help) are this character's to take back;
-	-- without them the Guide entry is left out, and Errands keeps what still acts.
-	if ns.AtTop() then
-		local help = root:CreateCheckbox("Leveling help", ns.Levelling, function() ns.SetTopHelp(not ns.Levelling()) end)
-		help:SetSub("The guide, quests to pick up and errands")
-	end
+	-- Levelling help (the guide or the zone's route, quests to pick up, zones and errands): yours to turn on here; at
+	-- the top level this character's to take back. Without it the Guide entry is left out, and Errands keeps what
+	-- still acts.
+	local help = root:CreateCheckbox("Leveling help", ns.Levelling, function()
+		if ns.Levelling() then return T:SetQuestStyle("quests") end
+		T:SetQuestStyle("zone")
+		if ns.AtTop() then ns.SetTopHelp(true) end
+	end)
+	help:SetSub("Your steps in order, quests to pick up and a guide")
 	local levelling = ns.Levelling()
 
 	if levelling then
@@ -3482,7 +3544,8 @@ function ns.CardView()
 	return card:View()
 end
 -- Whether the on-screen card leads with the route's first stop (not another a filter put there).
-function ns.CardLeads() return card ~= nil and card.leads ~= false end
+-- (Folded away, in the deck or alone, nothing leads: the guide's buttons go with the rows.)
+function ns.CardLeads() return card ~= nil and card.leads ~= false and ns.char.questsShut ~= true end
 
 function ns.CardWidth() return card and card:GetWidth() or WIDTH end
 
@@ -3533,7 +3596,7 @@ end
 -- square map is taller than the game's), a seam off it, and left of a bar standing down the screen's edge there.
 local OWN = { x = -40, y = -230, seam = 4, bars = { "MultiBarRight", "MultiBarLeft" } }
 
--- A game bar's left, bottom and right on the screen, in UIParent units; nil while it is off the screen or the
+-- A game bar's left, bottom, right and top on the screen, in UIParent units; nil while it is off the screen or the
 -- game keeps its place to itself.
 local function BarEdges(bar)
 	local visible = bar:IsVisible()
@@ -3543,32 +3606,53 @@ local function BarEdges(bar)
 	if issecretvalue(left) or issecretvalue(bottom) or issecretvalue(width) or issecretvalue(height) then return nil end
 	local originX, originY = UIParent:GetScaledRect()
 	local scale = UIParent:GetEffectiveScale()
-	return (left - originX) / scale, (bottom - originY) / scale, (left + width - originX) / scale
+	return (left - originX) / scale, (bottom - originY) / scale, (left + width - originX) / scale,
+		(bottom + height - originY) / scale
 end
 
 -- Returns its point, and the map panel's width while it hangs right under the panel: it is that wide then, the
--- two one column.
-local function OwnHome()
+-- two one column. wide: the piece's width on the screen. (Our tracker stands at the same place: Objectives.lua.)
+function ns.QuestHome(wide)
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
 	local right, top = sw + OWN.x, sh + OWN.y
 	local column
 	local skin = Shy.addons.Skin
-	if skin and skin.MinimapPanel then
-		local left, bottom, panelRight = skin:MinimapPanel()
-		if left then right, top, column = panelRight, bottom - OWN.seam, panelRight - left end
+	local left, bottom, panelRight
+	if skin and skin.MinimapPanel then left, bottom, panelRight = skin:MinimapPanel() end
+	if left then
+		right, top, column = panelRight, bottom - OWN.seam, panelRight - left
+	elseif MinimapCluster then
+		-- (The game's own minimap: right under it, its right edge on the map's, where the game hangs its tracker.)
+		left, bottom, panelRight = BarEdges(MinimapCluster)
+		if left then right, top = panelRight, bottom - OWN.seam end
 	end
-	local wide = box and box:GetWidth() * box:GetScale() or WIDTH
 	-- (ShyDock stands a bar in a housing that reaches past its sides.)
 	local dock = Shy.addons.Dock
 	local reach = dock and dock.Reach and dock:Reach() or 0
+	-- A side bar down the screen's edge it would lie on (under its top, across its width): the card no longer fits under
+	-- the map, so it stands beside the bars, a seam off the outermost one in, its top on theirs: one group with them,
+	-- not a box hung in the air under the map. (beside: the bars' left and top so far.)
+	local besideLeft, besideTop
 	for _, name in ipairs(OWN.bars) do
-		local left, bottom, barRight = BarEdges(_G[name])
-		-- (A bar the card would lie on: under its top, across its width.)
+		local left, bottom, barRight, barTop = BarEdges(_G[name])
 		if left and bottom < top and left - reach < right and barRight > right - wide then
-			right, column = left - reach - OWN.seam, nil   -- beside a bar it is no part of the map's column
+			besideLeft = math.min(besideLeft or left, left)
+			besideTop = math.max(besideTop or barTop, barTop)
 		end
 	end
+	if besideLeft then
+		right, column = besideLeft - reach - OWN.seam, nil   -- beside the bars it is no part of the map's column
+		-- (Its top on the bars' to the pixel, though the seam it keeps under the map is lost: bars flush under the map
+		-- put it one seam low. Only the map itself stops it: never over the map's foot.)
+		local mapFoot = left and top + OWN.seam
+		top = besideTop + reach
+		if mapFoot then top = math.min(top, mapFoot) end
+	end
 	return { "TOPRIGHT", "TOPRIGHT", right - sw, top - sh }, column
+end
+
+local function OwnHome()
+	return ns.QuestHome(box and box:GetWidth() * box:GetScale() or WIDTH)
 end
 
 -- The card at its own place again: the map's panel or a bar may have come, gone or moved. Nothing while the deck
@@ -3704,6 +3788,8 @@ function ns.SetupCard()
 			onText = "Fold the quests away",
 			offText = "Open the quests",
 			get = function() return ns.char.questsShut ~= true end,
+			-- (A tab in the deck only while the quest window is on: Simple stands in the deck's seat, not in it.)
+			wanted = function() return T.db.card.shown ~= false end,
 			set = function(on) ns.CollapseQuests(not on) end,
 		},
 		-- ShyDock's column says how wide it is while it stands in it (own: no longer; it wears its own again).
@@ -3743,9 +3829,11 @@ function ns.SetupCard()
 	for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
 		placer:RegisterEvent(event)
 	end
+	Shy.Entered(placer)
 	placer:SetScript("OnEvent", RehomeSoon)
 	hooksecurefunc("MultiActionBar_Update", RehomeSoon)   -- a bar turned on or off
 	Shy:On("SHY_HUD_LAYOUT", RehomeSoon)
+	Shy:On("SHY_MINIMAP_PLACED", RehomeSoon)   -- (the map's panel came, went or moved: restyled, or put back)
 	-- The card keeps watch while the HUD is faded: the next step stays readable.
 	local immersion = Shy.Immersion
 	if immersion and immersion.Watch then immersion.Watch("quest", box) end

@@ -179,7 +179,7 @@ UI.LookKind("heritage", {
 	short = "The game's frame, recolored",
 	options = {
 		{ key = "color", label = "Color", kind = "choice", default = "yours", desc = "The frame in your color, or in the game's own bronze.",
-			choices = { { value = "yours", text = "Your color" }, { value = "game", text = "The game's" } } },
+			choices = { { value = "yours", text = "Your color" }, { value = "game", text = "Forever" } } },
 		{ key = "shine", label = "Shine", kind = "slider", min = 0, max = 100, step = 5, default = 55,
 			desc = "How brightly the metal catches the light." },
 		{ key = "frame", label = "Frame", kind = "choice", default = "fine", desc = "How heavy the frame is.",

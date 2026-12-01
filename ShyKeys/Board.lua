@@ -644,7 +644,7 @@ function Keys.Panel(parent, width, plan, part)
 		local shown, state = self.hot.shown, self.hot:State()
 		local done = plan and "Finish" or "the button below"
 		if not mine then
-			self.status:SetText("No keys for this class yet.")
+			self.status:SetText(Keys.NoneSaid())
 		elseif plan == nil and laid and Keys.Old(mine.addon) then
 			self.status:SetText("There's a new key layout, shown below. Water and each potion get their own key, your stances, forms or auras are on 1 2 3, and your racials are on Shift + 1 and 2. Your keys stay as they are until you press Update my keys.")
 		elseif shown == "shy" and state == "shy" then
@@ -667,7 +667,7 @@ function Keys.Panel(parent, width, plan, part)
 		self.lay:SetLabel(self.hot:Label())
 		self.lay:SetPrimary(mine ~= nil and pending ~= nil and not block)
 		self.lay:SetUsable(mine ~= nil and pending ~= nil and not block,
-			not mine and "No keys for this class yet." or block or "This is what you use now. Pick another choice to see it first.")
+			not mine and Keys.NoneSaid() or block or "This is what you use now. Pick another choice to see it first.")
 		self.hint:SetText(pending and "Nothing changes until you press it." or "")
 		self.follow:Refresh()
 		-- (the choice alone, or what it changes alone: no keys drawn, and as tall as that part)

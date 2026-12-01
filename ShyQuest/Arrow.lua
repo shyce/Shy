@@ -526,8 +526,23 @@ end
 -- in a picker. Every color is the theme's own table, so all of it follows a change of accent; the plaque is
 -- dressed again in the look's material on a change of theme.
 local plaques = setmetatable({}, { __mode = "k" })
+-- The name and the line under it, lettered as the look letters our words (UI.LookLetters: the game's face, the name in
+-- its gold and the line in white), else in the theme's face and inks.
+local lettered = setmetatable({}, { __mode = "k" })   -- font string -> { size, role, named }
+local function Letter(fs)
+	local how = lettered[fs]
+	local letters = UI.LookLetters()
+	if letters then
+		fs:SetFont(letters.file, how.size, "")
+		UI.Ink(fs, how.role == "title" and letters.title or letters.under)
+	else
+		fs:SetFontObject(how.named and UI.TitleFont(how.size) or UI.TextFont(how.size))
+		UI.Ink(fs, how.role == "title" and C.text or C.dim)
+	end
+end
 Shy:On("SHY_THEME", function()
 	for plaque in pairs(plaques) do Shy.Top.Make.Look(plaque) end
+	for fs in pairs(lettered) do Letter(fs) end
 end)
 local function Draw(f)
 	local plaque = { strip = f:CreateTexture(nil, "ARTWORK", nil, -2), point = f:CreateTexture(nil, "ARTWORK", nil, -2) }
@@ -544,14 +559,18 @@ local function Draw(f)
 	plaque.light:SetPoint("TOPLEFT", DIAL - 4, -2)
 	plaque.light:SetPoint("TOPRIGHT", plaque.point, "TOPLEFT", 2, 0)
 	UI.Tint(plaque.light, Theme.Accent)
+	UI.LookLight(plaque.light)   -- (put away in a look that lights nothing of ours: the game's own)
 	-- The column's make: in every look but Forged the look's own housing where the plaque stands.
 	local Make = Shy.Top and Shy.Top.Make
 	if Make and Make.Material then
 		plaque.mid = plaque.strip
 		plaque.tail = plaque.point
+		-- (The housing holds both lines, the name and what is under it: a frame round the name alone left the yards
+		-- and the zone hanging out of it.)
 		local area = CreateFrame("Frame", nil, f)
 		area:SetPoint("TOPLEFT", plaque.strip, "TOPLEFT")
-		area:SetPoint("BOTTOMRIGHT", plaque.point, "BOTTOMRIGHT")
+		area:SetPoint("RIGHT", plaque.point, "RIGHT")
+		area:SetPoint("BOTTOM", f, "BOTTOM", 0, 1)
 		Make.Material(f, plaque, area)
 		Make.Look(plaque)
 		plaques[plaque] = true
@@ -573,6 +592,7 @@ local function Draw(f)
 	d.beam:SetSize(DIAL_ART, DIAL_ART)
 	d.beam:SetPoint("CENTER")
 	UI.Tint(d.beam, C.hot)
+	UI.LookLight(d.beam)
 	-- Where the place itself lies, while the way bends off it: under the hand, should the two meet.
 	d.heading = d:CreateTexture(nil, "OVERLAY", nil, -1)
 	d.heading:SetTexture(ns.MEDIA .. "ArrowGoal")
@@ -609,6 +629,10 @@ local function Draw(f)
 	local under = Words(f, 10, C.dim)
 	under:SetPoint("TOPLEFT", f, "TOPLEFT", DIAL + 6, -(PLAQUE + 5))
 	under:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+	lettered[name] = { size = 13, role = "title", named = true }
+	lettered[under] = { size = 10, role = "under" }
+	Letter(name)
+	Letter(under)
 	return d, name, under, plaque
 end
 
@@ -743,6 +767,7 @@ local function Seated(frame, over)
 	d.beam:SetSize(DIAL * 0.8, DIAL * 0.8)
 	d.beam:SetPoint("CENTER")
 	UI.Tint(d.beam, C.hot, 0.35)
+	UI.LookLight(d.beam)
 	-- Where the place itself lies: the arrow's own make, small, riding just outside the ring.
 	d.heading = frame:CreateTexture(nil, "OVERLAY", nil, -1)
 	d.heading:SetTexture(ns.MEDIA .. "ArrowBearing")

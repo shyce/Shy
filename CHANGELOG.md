@@ -1,5 +1,89 @@
 # Changelog
 
+## 5.4.0 (1 Dec 2026)
+
+### Added
+- **ShyBags:** A Bag settings entry in the bags menu. Set what each bag is kept for, and whether Clean up and Sell Junk skip it
+- **ShyDock:** A The game's card in the layout choices. Go back to your old layout, or the game's Modern or Classic, in your theme
+- **ShyQuest:** Our own tracker lists your quests by zone, in your theme. It sits where the game's tracker did, and the quest window is for Zone and Guide
+
+### Changed
+- **ShyBags:** An empty bag slot shows its bag's icon in every look, not just Forever's. It's lit in your accent
+- **ShyBags:** In Forever's look, the bag buttons wear the game's own icons. Sort, bags, bank, mail and auctions match its metal
+- **ShyBags:** The bag bar gets the theme's look when the game's action bars do
+- **ShyBags:** With Forever's icons on, your bag slots look like the game's. An empty one shows its bag's icon, greyed
+- **ShyCore:** Theme, Screen, Play, Keys, Game and Profile left the /shy rail. Home lists them under Your setup
+- **ShyCore:** Setup turns off the screen narrator that reads the login and character screens aloud. Recommended and Everything do it too
+- **ShyCore:** If you set up before the parts were switches, they all come back on at your next login. Your old choices carry over
+- **ShyCore:** Resizing a window by its edge snaps to the screen's edges and other pieces, like moving does. Hold Shift to go free
+- **ShyCore:** Setup's first page is one row per part, with a choice for each: Forever's, ours, or off. Cooldowns, meter, quests and windows each get one
+- **ShyDock:** Side bars read Off, Toggle, On, least to most, and a greyed choice tells you why. Racks keep one size
+- **ShyDock:** Without the deck, your quest tracker sits under the minimap's panel, as wide as it. The rows hang under it
+- **ShyKeys:** Setup leaves your hotkeys alone until you say Yes on the keys page. Choosing Everything doesn't say it for you
+- **ShyQuest:** The leveling guides were rebuilt. Several stretches visit different zones now, and the quest data matches the latest client
+- **ShyRogue:** Your combo points are angled blades everywhere now. Without a layout they sit just over your bottom bars
+- **ShySkin:** A game window in your theme gets a title bar as tall as the game's own. Tabs and search sit right under it
+- **ShySkin:** Game windows move and resize with ShySkin now. Drag a title bar and it opens there next time
+
+### Fixed
+- **ShyChat:** Chat windows jumped back to the game's old spot after login. They stay where the game put them now
+- **ShyChat:** Your chat window stood a little off the corner until you typed a line. It sits right from the start now
+- **ShyChat:** A chat window didn't stand on its corner when the panel changed. It moves there at once now
+- **ShyChat:** With the game's red buttons, the chat toolbar buttons sat too far apart. They stand close now
+- **ShyChat:** Your chat tabs each showed a different panel when you clicked between them. They share one now
+- **ShyCore:** The Grove look's vines hid your unit frames' portraits and bars. Only windows get them over the top now
+- **ShyCore:** Setup picks for an addon that wasn't on yet got lost if you ended on another profile. They wait for the right character now
+- **ShyCore:** A part you switched off in setup came back on at your next login. It stays off now
+- **ShyCore:** The Grove look's vines sat under what a window held. They grow over it now
+- **ShyCore:** Framed game windows had a header that didn't match ours. Titles and buttons get the same room now
+- **ShyCore:** Window titles sat cramped under thick frames like the garland. The header grows to give them room
+- **ShyDock:** Your side bars missed their racks when you dressed your action bars or changed theme. The racks follow them now
+- **ShyDock:** Setup undid our swing timer when you finished. Your cooldown bars keep it now and the game's one stays off
+- **ShyDock:** The experience bar went missing under your bars in the starter layout and your own. It has a shelf there now
+- **ShyDock:** Your bars lost their background in the game's look on one of our layouts. They keep it now
+- **ShyDock:** Setting up a character could bring the gryphons back after your layout hid them. They stay hidden now
+- **ShyDock:** The menu row under the minimap's panel could land off its edge on a narrower screen. It lines up with the panel at any width
+- **ShyDock:** Our swing timer handed the game's back when its row hid out of a fight. It keeps its place now
+- **ShyFrames:** Combo blades ran past the end of a plate at another width. They fit the plate now
+- **ShyFrames:** The combo row over your target ran on under its portrait. It stops where the bars do now
+- **ShyFrames:** Your frames were measured in the wrong shape as you logged in, so they landed a bit off. They sit where they should now
+- **ShyFrames:** The party row sat on top of your cooldown bars. It stands above them now
+- **ShyMaps:** Ferry and zeppelin docks could go missing from the map when it opened before the travel data was in. They show up now. Dungeon rooms got redrawn and the map row has more air
+- **ShyQuest:** The quests tab showed in the deck even with the quest window off. It shows only when the window is on
+- **ShyQuest:** The guide's buttons stayed on screen after you folded the quest card away. They fold with it now
+- **ShySetup:** Picking Everything left the game's pieces half ours. It turns all of them to ours now
+- **ShySkin:** Everything in setup left the minimap out. It's restyled and square now, and Settings shows it right
+- **ShySkin:** In the game's own look, our bag bar restyle could still touch your bag buttons. They stay the game's now
+- **ShyXP:** Your XP bar could sit stuck in the screen's top corner after a layout change. It goes back under your bars now
+
+## 5.3.2 (30 Nov 2026)
+
+### Changed
+- **ShySkin:** The game's windows made new show up on setup's first page. Tick one and it's on, restyled game or not
+
+## 5.3.1 (30 Nov 2026)
+
+### Changed
+- **ShyCore:** Recommended and Everything in setup also set your camera, targeting and loot. The camera never follows, sticky targeting is off and auto loot is on
+- **ShyDock:** If the game's swing timer is on, our swing row takes its place in your cooldown bars. Turn it off later and it stays off
+
+## 5.3.0 (30 Nov 2026)
+
+### Changed
+- **ShyCore:** Your game looks the way it always did until you say so. Setup asks what you play and only turns on those addons. /shy off puts it all back
+- **ShyKeys:** Turning keys on in setup starts at Yes and walks you through each key that changes. They follow your talents once set
+- **ShyPlates:** Friendly NPCs get nameplates too. Turning plates on shows them, since the game ships them off
+- **ShyQuest:** Quest nameplate marks now work on friendly NPCs. Their nameplates stay on while marks are on
+
+### Fixed
+- **ShyCore:** Going back to the game's UI left our bar frame and gryphons round your bars. Now it puts the chat and every frame back too
+- **ShyDock:** After going back to the game's UI you'd see two pairs of gryphons, or none. Now you get one pair, and none if your layout hides them
+
+## 5.2.23 (29 Nov 2026)
+
+### Added
+- **ShyPlates:** Stacking has its own setting, so friends' plates can stack too. Your pet's plate sits over damage numbers and has a size slider
+
 ## 5.2.22 (29 Nov 2026)
 
 ### Added

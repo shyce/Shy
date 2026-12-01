@@ -14,6 +14,7 @@ local ADDON, ns = ...
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Threat",
 	category = "combat",
+	rest = { on = false },   -- off with no reload: no meter
 	icon = "Interface\\AddOns\\ShyThreat\\Media\\ShyThreat",
 	smallIcon = "Interface\\AddOns\\ShyThreat\\Media\\ShyThreatSmall",
 	savedVariables = "ShyThreatDB",

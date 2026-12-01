@@ -12,6 +12,9 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyTip",
 	smallIcon = MEDIA .. "ShyTipSmall",
 	savedVariables = "ShyTipDB",
+	-- Off with no reload: the game's tooltips as it ships them, where it puts them, in its look, letters and size.
+	rest = { enabled = false, replace = false, shyLook = false, customBg = false, theme = false, danger = false,
+		instantHide = false, hideInCombat = false, hideOnTarget = false, font = "default", scale = 1 },
 	defaults = {
 		-- position
 		enabled = true,          -- anchor default tooltips to the cursor
@@ -55,6 +58,13 @@ local T = Shy:NewAddon(ADDON, {
 	},
 })
 ns.T = T
+
+-- ShyGear's say on an item (its worth, its verdict) is in a tooltip only while it is on and its "In item tooltips"
+-- is: without it, the comparison comes as the game's does, with Shift or always compare.
+function ns.GearSays()
+	local gear = Shy.addons.Gear
+	return gear ~= nil and gear.db ~= nil and gear.db.tooltip == true and gear or nil
+end
 
 ns.POINTS = {
 	"TOPLEFT", "TOP", "TOPRIGHT",

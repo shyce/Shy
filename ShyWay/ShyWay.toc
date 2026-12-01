@@ -1,11 +1,16 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffWay|r
-## Notes: Finds you the quickest way anywhere: on foot, or by flight, boat, zeppelin, tram or portal
+## Notes: The quickest way anywhere, by foot, flight, boat or portal
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyWay\Media\ShyWayMarkColor
 ## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Directions
+## X-Shy-Group: leveling
+## X-Shy-Default: 1
 ## Group: ShyCore
 ## SavedVariables: ShyWayDB
 

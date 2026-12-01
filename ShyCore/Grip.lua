@@ -527,8 +527,78 @@ local function Leave(h)
 	Refresh(h)
 end
 
+-- Units a pixel on the screen (UIParent's).
+local function Pixel()
+	local scale = UIParent:GetEffectiveScale()
+	if issecretvalue(scale) or not scale or scale <= 0 then return 1 end
+	return PixelUtil.GetPixelToUIUnitFactor() / scale
+end
+
+-- Where a moving edge at `edge` lands, as a move's do: on a line of `lines` within reach (HUD.EdgeLines: the screen's
+-- edges and middle, other pieces' edges, on them or a seam off), else a grid line near it (grid: step and origin),
+-- else its nearest pixel. Shift (free): its nearest pixel. `whole`: a size kept in whole units (a game frame's), left
+-- where it is when nothing is near. Returns where, and the guide lit for it (nil: none).
+local function Land(edge, lines, step, origin, free, whole)
+	if not free then
+		local at, guide = HUD.EdgeSnap(lines, edge)
+		if at then return at, guide end
+		if step then
+			local line = origin + floor((edge - origin) / step + 0.5) * step
+			if abs(line - edge) < SHEET.REACH then return line, line end
+		end
+	end
+	if whole then return edge, nil end
+	local px = Pixel()
+	return floor(edge / px + 0.5) * px, nil
+end
+
+-- A game frame sized by the engine: where the edges its handle moves land, its face's (the panel drawn round it, as a
+-- move snaps). Returns the frame's left, bottom, width and height there (UIParent units) and the guides; nil while it
+-- can't be read. (The lines are taken once, as the drag starts: drag.lines.)
+local function SizeLand()
+	local box, point = drag.box, drag.point
+	local fl, fb, fw, fh = Act.Rect(box.foreign)
+	local face = Act.Face(box)
+	local al, ab, aw, ah = Act.Rect(face)
+	if not (fl and al) then return nil end
+	local free, grid = IsShiftKeyDown(), Shy.Grid
+	local step, gx, gy
+	if not free and grid and grid.Snaps() then step, gx, gy = grid.Lines() end
+	if not free and not drag.lines then drag.lines = HUD.EdgeLines(box) end
+	local lines = drag.lines or { x = {}, y = {} }
+	-- (How far the face reaches past the frame on each side.)
+	local inL, inB, inR, inT = fl - al, fb - ab, (al + aw) - (fl + fw), (ab + ah) - (fb + fh)
+	local l, b, r, t = fl, fb, fl + fw, fb + fh
+	local lineX, lineY
+	if point:find("LEFT", 1, true) then
+		local x
+		x, lineX = Land(al, lines.x, step, gx, free, true)
+		l = x + inL
+	elseif point:find("RIGHT", 1, true) then
+		local x
+		x, lineX = Land(al + aw, lines.x, step, gx, free, true)
+		r = x - inR
+	end
+	if point:find("BOTTOM", 1, true) then
+		local y
+		y, lineY = Land(ab, lines.y, step, gy, free, true)
+		b = y + inB
+	elseif point:find("TOP", 1, true) then
+		local y
+		y, lineY = Land(ab + ah, lines.y, step, gy, free, true)
+		t = y - inT
+	end
+	return l, b, r - l, t - b, lineX, lineY
+end
+
+-- While the engine sizes it: the guides where it will land.
+local function StepSize()
+	local _, _, _, _, lineX, lineY = SizeLand()
+	HUD.ShowGuides(lineX, lineY)
+end
+
 -- A game frame: the engine sizes it from the handle's place, as Edit Mode's own handle does from the
--- bottom right corner.
+-- bottom right corner. Let go of, its moving edges land as a move's do (SizeLand).
 local function BeginSize(h)
 	local box = h.box
 	local frame = box.foreign
@@ -546,6 +616,18 @@ local function EndSize()
 	local box, point = drag.box, drag.point
 	local frame = box.foreign
 	frame:StopMovingOrSizing()
+	HUD.ShowGuides(nil, nil)
+	-- Where its edges land (SizeLand), read before anything moves it: an edge that snapped takes the box's rect with it,
+	-- which the steps below keep as they keep a size the engine gave.
+	local left, bottom, width, height = Act.Rect(box)
+	local fl, fb, fw, fh = Act.Rect(frame)
+	local l, b, w, h, lineX, lineY
+	if not box.loose and left and fl then l, b, w, h, lineX, lineY = SizeLand() end
+	if l and (lineX or lineY) and w > 0 and h > 0 then
+		left, bottom, width, height = left + (l - fl), bottom + (b - fb), width + (w - fw), height + (h - fh)
+		local k = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		frame:SetSize(w / k, h / k)
+	end
 	-- A game window that is no piece of the screen: its owner keeps the size, as after the game's own corner.
 	if box.loose then
 		if not drag.resizable then frame:SetResizable(false) end
@@ -556,7 +638,6 @@ local function EndSize()
 	end
 	frame:SetUserPlaced(false)   -- its place and size are kept here, not in the client's layout cache
 	if not drag.resizable then frame:SetResizable(false) end
-	local left, bottom, width, height = Act.Rect(box)
 	if not left then
 		Shy:Fire("SHY_HUD_MOVED", box)
 		return
@@ -817,34 +898,35 @@ local function BeginFlow(h, x, y)
 	Shy:Fire("SHY_HUD_MOVING", box)
 end
 
--- The edges a handle moves land on the grid's lines when they come near (Grid.lua), each lit as a move's is.
--- Not while docked: a docked window's edges are its host's to place.
+-- The edges a handle moves snap as a dragged box's do (Land), each lit as a move's is. Shift: none of it, each edge on
+-- its nearest pixel. Not while docked: a docked window's edges are its host's to place. (The lines are taken once, as
+-- the drag starts: drag.lines.)
 local function FlowSnap(wider, taller)
-	local grid, r = Shy.Grid, drag.rect
-	if not (grid and r and grid.Snaps()) or Act.Docked(drag.box) then
+	local r = drag.rect
+	if not r or Act.Docked(drag.box) then
 		HUD.ShowGuides(nil, nil)
 		return wider, taller
 	end
-	local step, gx, gy = grid.Lines()
+	local free, grid = IsShiftKeyDown(), Shy.Grid
+	local step, gx, gy
+	if not free and grid and grid.Snaps() then step, gx, gy = grid.Lines() end
+	if not free and not drag.lines then drag.lines = HUD.EdgeLines(drag.box) end
+	local lines = drag.lines or { x = {}, y = {} }
 	local point, s = drag.point, r.s
 	local lineX, lineY
 	if wider then
 		local right = point:find("RIGHT", 1, true) ~= nil
 		local edge = right and r.l + (drag.w + wider) * s or r.l + r.w - (drag.w + wider) * s
-		local x = gx + floor((edge - gx) / step + 0.5) * step
-		if abs(x - edge) < SHEET.REACH then
-			lineX = x
-			wider = (right and x - r.l or r.l + r.w - x) / s - drag.w
-		end
+		local x
+		x, lineX = Land(edge, lines.x, step, gx, free)
+		wider = (right and x - r.l or r.l + r.w - x) / s - drag.w
 	end
 	if taller then
 		local top = point:find("TOP", 1, true) ~= nil
 		local edge = top and r.b + (drag.h + taller) * s or r.b + r.h - (drag.h + taller) * s
-		local y = gy + floor((edge - gy) / step + 0.5) * step
-		if abs(y - edge) < SHEET.REACH then
-			lineY = y
-			taller = (top and y - r.b or r.b + r.h - y) / s - drag.h
-		end
+		local y
+		y, lineY = Land(edge, lines.y, step, gy, free)
+		taller = (top and y - r.b or r.b + r.h - y) / s - drag.h
 	end
 	HUD.ShowGuides(lineX, lineY)
 	return wider, taller
@@ -937,6 +1019,8 @@ local function Watch()
 			StepShape()
 		elseif drag.mode == "flow" then
 			StepFlow()
+		elseif drag.mode == "size" then
+			StepSize()
 		end
 		return
 	end

@@ -5357,6 +5357,7 @@ local function LoadGround()
 end
 local arrivals = CreateFrame("Frame")
 arrivals:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(arrivals)
 arrivals:SetScript("OnEvent", LoadGround)
 
 -- What the player can do now to come down a cliff or cross water (Slowed falls, above): worked out again
@@ -5385,6 +5386,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "SPELL_U
 	"PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }) do
 	moves:RegisterEvent(event)
 end
+Shy.Entered(moves)
 -- (A cooldown the game says is another spell's changes nothing here: in a fight that is every cast. It names
 -- none, or a secret one, when it may be any. The spells with a cooldown of their own: Tier.Cooled.)
 function Tier.Cooled(spell)

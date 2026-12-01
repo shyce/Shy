@@ -835,6 +835,9 @@ function Make.Look(p)
 	p.kit:Plate(p.owner, p.housing)
 	p.wore, p.dressed = true, themed
 	LayFills(p)
+	-- The look's own ground under the words, inside its frame (the game's: the rock of its windows), or none.
+	if not p.floor then p.floor = p.owner:CreateTexture(nil, "BACKGROUND", nil, 7) end
+	UI.LookFloor(p.floor, p.area, Make.FillIn())
 end
 
 -- The weave: tall, the head's 34 unit plaque's (Skin.HATCH_TALL, drawn for it).
@@ -1561,4 +1564,4 @@ local function Begin()
 	Soon()   -- and once every addon's login has made its boxes
 end
 
-Shy:On("SHY_LOGIN", Begin)
+Shy.OnStarted(Begin)

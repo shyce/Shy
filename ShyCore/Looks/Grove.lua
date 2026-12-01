@@ -43,7 +43,13 @@ local M = {
 	FACE = 256,
 	BREATH = { 0.6, 4.2 }, BREATH_STEP = 0.55, STAR = { 0.9, 3.5, 7.5 },
 	MOTE_AREA = 7000, MOTES = 8, MOTE = 8, MOTE_RISE = 26, MOTE_TIME = { 5, 9 }, MOTE_CLEAR = 14, MOTE_LIFT = { fall = 0.5, rise = 0.45, glint = 0.45 },
-	BORDER = 11, CLEAR = 4,   -- the frame's inner face from the edge: past the garland (IN) and a clear gap; a window's content this much further in
+	-- BORDER: the frame's inner face from the edge, past the garland (IN) and a clear gap. CLEAR: how much further in a
+	-- window's content stands: none, the garland grows over it (OVER).
+	BORDER = 11, CLEAR = 0,
+	OVER = 20,                -- the garland's frame stands this many levels over the piece's: over what it holds (Build)
+	-- How far in from an edge a run's bark and its fringe reach: its band runs IN, but its art does not (measured off
+	-- every world's VineTop, VineLeft and VineRight: solid to 2 or 2.5, the fringe to 3). A header's words clear that.
+	HEAD_IN = 3,
 	-- The mini border (h.mini: a piece's simpler companion: a drawer, a card, a plaque, a meter): the garden's own
 	-- border at K of its size, its art drawn for that size, with fewer accents. A side's run OUT outside the edge and
 	-- IN inside (VINE long, as the border's), running JOIN on past each corner so two sides cross there (a small
@@ -160,8 +166,13 @@ end
 -- ------------------------------------------------------------------ built, dressed, fitted
 local function Build(h, kit)
 	local owner = kit.owner
-	local function Tex(name, layer, sublevel)
-		return kit.Reg(name, owner:CreateTexture(nil, layer, nil, sublevel))
+	-- The garland grows over what the piece holds, as a garden does over a wall: its runs, corners and gems go onto a
+	-- frame over the piece's own the first time it is worn (Over), the face and the rim staying under.
+	h.groveOwner, h.groveRaised = owner, {}
+	local function Tex(name, layer, sublevel, raised)
+		local t = kit.Reg(name, owner:CreateTexture(nil, layer, nil, sublevel))
+		if raised then h.groveRaised[#h.groveRaised + 1] = t end
+		return t
 	end
 	-- The face: the garden behind the piece, the shafts of light.
 	Tex("groveFace", "BACKGROUND", -5)
@@ -173,19 +184,19 @@ local function Build(h, kit)
 	UI.LookWear(Tex("groveRim", "BORDER", 0), MEDIA .. "GroveRim", nil, nil, 8)
 	kit.Out(h.groveRim, 0)
 	for _, side in ipairs(SIDES) do
-		Tex("groveVine" .. side, "BORDER", 1)
-		Tex("groveVineKey" .. side, "BORDER", 2)
-		Tex("groveVineLight" .. side, "BORDER", 3):SetBlendMode("ADD")
+		Tex("groveVine" .. side, "BORDER", 1, true)
+		Tex("groveVineKey" .. side, "BORDER", 2, true)
+		Tex("groveVineLight" .. side, "BORDER", 3, true):SetBlendMode("ADD")
 	end
 	-- Each corner: its growth (its own colors, what is in your color, their light, a star), and its gem.
 	for _, c in ipairs(CORNERS) do
-		Tex("groveCorner" .. c, "ARTWORK", 0)
-		Tex("groveCornerKey" .. c, "ARTWORK", 1)
-		Tex("groveCornerLight" .. c, "ARTWORK", 2):SetBlendMode("ADD")
-		Tex("groveCornerStar" .. c, "ARTWORK", 3):SetBlendMode("ADD")
-		Tex("groveGem" .. c, "OVERLAY", 0)
-		Tex("groveGemKey" .. c, "OVERLAY", 1)
-		Tex("groveGemLight" .. c, "OVERLAY", 2):SetBlendMode("ADD")
+		Tex("groveCorner" .. c, "ARTWORK", 0, true)
+		Tex("groveCornerKey" .. c, "ARTWORK", 1, true)
+		Tex("groveCornerLight" .. c, "ARTWORK", 2, true):SetBlendMode("ADD")
+		Tex("groveCornerStar" .. c, "ARTWORK", 3, true):SetBlendMode("ADD")
+		Tex("groveGem" .. c, "OVERLAY", 0, true)
+		Tex("groveGemKey" .. c, "OVERLAY", 1, true)
+		Tex("groveGemLight" .. c, "OVERLAY", 2, true):SetBlendMode("ADD")
 	end
 end
 
@@ -214,7 +225,24 @@ local function CornerFiles(h, c, level)
 	return growth, MEDIA .. "GroveGem" .. gem .. (foot and "Foot" or "Top") .. side .. level, gem ~= "Key"
 end
 
+-- The frame the garland stands on, over a window's own (M.OVER levels up): made the first time the window wears the
+-- garden, so one that never does has none. It takes no mouse: what is under it is clicked through it. Only a window's
+-- (its content runs up to the frame, CLEAR): a piece on screen (a unit frame, a card, the bars' housing) keeps its
+-- garland under what it holds, its portrait and its bars whole.
+local function Over(h)
+	if h.groveOver or not h.groveOwner then return end
+	local owner = h.groveOwner
+	if owner.shyWindow ~= true then return end
+	local over = CreateFrame("Frame", nil, owner)
+	over:SetAllPoints(owner)
+	over:SetFrameLevel(owner:GetFrameLevel() + M.OVER)
+	over:EnableMouse(false)
+	h.groveOver = over
+	for _, t in ipairs(h.groveRaised) do t:SetParent(over) end
+end
+
 local function Dress(h)
+	Over(h)
 	local world = World(h)
 	local accent = UI.LookAccent(h)
 	local glow = Lifted(accent, world.glow)
@@ -598,6 +626,8 @@ UI.LookKind("grove", {
 	shade = 0.8,
 	inset = 1,
 	border = function(h) return h and h.mini and M.MINI.BORDER or M.BORDER end,
+	-- (Round a header its words and controls clear the garland's bark itself, HEAD_IN in: its clear gap is content's.)
+	headIn = function(h) return h and h.mini and M.MINI.BORDER or M.HEAD_IN end,
 	-- (The garland grows past the piece's edge too: what stands against a piece from outside keeps clear of it.)
 	out = function(h) return h and h.mini and M.MINI.OUT or M.OUT end,
 	-- The mini border as files, for whoever lays it with no housing (a nameplate: nothing on it may be measured).

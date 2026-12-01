@@ -19,6 +19,7 @@
 --   Shy.Screen.Suggested()     the size suggested for this screen (Suggested, below)
 --   Shy.Screen.Fits(size)      does every layout of the family fit whole at that size (now, without one)
 --   Shy.Screen.Set(size)       puts a size on (100 or nil: the game's own); false and why ("combat", "refused")
+--   Shy.Screen.GiveBack()      the size as it stood before any was put on here; Changed(): whether that differs
 --   Shy.Screen.ROOM            the room every layout of the family fits in whole (see ROOM)
 --
 -- Bus: SHY_SCREEN, once a change of the scale or of the screen has settled (a frame later, when every
@@ -146,6 +147,9 @@ end
 function Sc.Set(size)
 	if InCombatLockdown() then return false, "combat" end
 	Sc.Normal()   -- the game's own, kept while it still stands (Use UI Scale off)
+	-- What stood before the first size put on here: a scale of yours, or the game's own (false).
+	local kept = Kept()
+	if kept and kept.was == nil then kept.was = Sc.Own() or false end
 	local scale = Sc.ScaleOf(size)
 	if scale == nil then
 		if not C_CVar.GetCVarBool("useUiScale") or Write("useUiScale", "0") then return true end
@@ -156,6 +160,24 @@ function Sc.Set(size)
 	if not Write("uiScale", ("%.2f"):format(scale)) then return false, "refused" end
 	if not C_CVar.GetCVarBool("useUiScale") and not Write("useUiScale", "1") then return false, "refused" end
 	return true
+end
+
+-- The size goes back to what stood before any was put on here. Not known (set before this was kept): the game's own.
+function Sc.GiveBack()
+	local kept = Kept()
+	local was = kept and kept.was
+	local ok, why = Sc.Set(was and Sc.Size(was) or 100)
+	-- (What stands now is what is kept from here on.)
+	if ok and kept then kept.was = Sc.Own() or false end
+	return ok, why
+end
+
+-- Whether GiveBack would change the size.
+function Sc.Changed()
+	local kept, own = Kept(), Sc.Own()
+	local was = kept and kept.was
+	if was == nil or was == false then return own ~= nil end
+	return own == nil or abs(own - was) >= 0.005
 end
 
 local WHY = {
@@ -354,19 +376,13 @@ Shy.Setup.Step({
 	id = "scale", order = 5, title = "Size", tab = "profile", atOpen = true, glyph = "size",
 	brief = function(plan) return Percent(Wanted(plan.scale)) end,
 	why = function(plan) return plan.scale.pick == "suggested" and ("fits your " .. Screen() .. " screen") or nil end,
-	-- Recommended: a size you chose stays as it is (setup opening never resizes your screen under you); on the
-	-- game's own size, the suggested one.
+	-- The size stays as it is, yours or the game's own: the suggested one is a pick on its page.
 	Plan = function(plan)
 		local own = Sc.Own()
 		local size = own and Sc.Size(own) or 100
 		local s = { live = true, size = size }
 		plan.scale = s
-		local suggested = Sc.Suggested()
-		if not own or size == suggested then
-			s.pick, s.size = "suggested", suggested
-		else
-			s.pick = "own"
-		end
+		s.pick = not own and "game" or size == Sc.Suggested() and "suggested" or "own"
 	end,
 	Build = function(parent, width, plan) return Strip(parent, width, plan.scale) end,
 	Lines = Lines,

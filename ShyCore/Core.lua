@@ -7,12 +7,15 @@
 --       icon = "Interface\\AddOns\\ShyTip\\Media\\ShyTip",            -- where its pictures are, by name
 --       smallIcon = "Interface\\AddOns\\ShyTip\\Media\\ShyTipSmall",  -- round, for a minimap button or a notice
 --       mark = ...,                             -- what stands for it wherever it is shown (icon .. "Mark" if nil)
---       category = "interface",                 -- the group it is listed under (Shy.CATEGORIES)
+--       category = "interface",                 -- where it's listed with no X-Shy-Group in its .toc (Shy.GroupOf)
 --       tagline = "...",                        -- optional; the .toc's Notes (without its slash command) if nil
 --       savedVariables = "ShyTipDB",            -- optional; becomes T.db with defaults merged in
 --       defaults = { ... },
 --       keep = { key = true },                  -- optional; saved keys that are account-wide, not per profile
+--       rest = { enabled = false },             -- optional; turned off with no reload (see "Asleep" below)
+--       before = { enabled = true },            -- optional; on for a character set up before (see "Carried over")
 --   })
+--   function T:OnSleep() end  T:OnWake()        -- optional; more to do as it's turned off or on with no reload
 --   function T:OnLoad() end                     -- ADDON_LOADED; T.db is ready
 --   function T:OnLogin() end                    -- PLAYER_LOGIN
 --   function T:OnComm(msg, sender, channel) end -- from another player's copy of this addon
@@ -31,7 +34,7 @@
 --
 -- Bus events: SHY_ADDON_LOADED (addon), SHY_LOGIN, SHY_COMM (addon, msg, sender, channel),
 -- SHY_BN_COMM (addon, msg, gameAccountID), SHY_THEME (accent changed, Theme.lua), SHY_SLOT (icon slot
--- shape changed, Skin.lua)
+-- shape changed, Skin.lua), SHY_SLEPT (addon turned off with no reload), SHY_JOINED (a part came on)
 
 local CORE = ...
 Shy = {}
@@ -432,11 +435,14 @@ end
 local listeners = {}
 local owners = setmetatable({}, { __mode = "k" })   -- a listener's addon, for the detail clocks
 
+-- (lateLogin: while the family joins after you logged in, what its addons ask to hear at login. Shy.Join calls them.)
+local lateLogin
 function Shy:On(event, fn)
 	local list = { unpack(listeners[event] or {}) }
 	list[#list + 1] = fn
 	listeners[event] = list
 	owners[fn] = Shy.AddonOf(2)
+	if lateLogin and event == "SHY_LOGIN" then lateLogin[#lateLogin + 1] = fn end
 	return fn
 end
 
@@ -860,6 +866,7 @@ function Shy:NewAddon(name, info)
 	a.suffix = a.suffix or name:gsub("^Shy", "")
 	a.version = a.version or GetMeta(name, "Version")
 	a.tagline = a.tagline or Tagline(GetMeta(name, "Notes"))
+	a.group = a.group or GetMeta(name, "X-Shy-Group")
 	a.smallIcon = a.smallIcon or a.icon   -- no mini icon yet
 	a.mark = a.mark or (a.icon or Shy.ICON) .. "Mark"   -- (one with no art of its own wears the fox)
 	if not Shy.addons[a.suffix] then table.insert(Shy.order, a) end
@@ -868,16 +875,23 @@ function Shy:NewAddon(name, info)
 	return a
 end
 
--- Where addons are listed (the /shy window, the minimap's menu) they stand under these, in this order, and by
--- name within each. An addon names its own (`category`); one that names none stands under the last.
+-- Where addons are listed (the /shy window, the minimap's menu, setup's Turn on) they stand under these, in this
+-- order, and by name within each: where each shows, its TOC's X-Shy-Group. One with none (your class's) goes by
+-- its `category`: FROM says where that stands.
 Shy.CATEGORIES = {
-	{ key = "leveling", title = "Leveling" },
-	{ key = "combat", title = "Combat" },
-	{ key = "items", title = "Items and gold" },
-	{ key = "social", title = "Chat and groups" },
-	{ key = "interface", title = "Interface" },
-	{ key = "other", title = "More" },
+	{ key = "screen", title = "On your screen" },
+	{ key = "fight", title = "In a fight" },
+	{ key = "windows", title = "Windows" },
+	{ key = "leveling", title = "Questing and leveling" },
+	{ key = "helpers", title = "Helpers" },
+	{ key = "more", title = "More" },
 }
+local FROM = { combat = "fight", leveling = "leveling", items = "windows", social = "windows", interface = "more" }
+
+-- Where an addon stands in a list: a key of Shy.CATEGORIES.
+function Shy.GroupOf(a)
+	return a.group or FROM[a.category] or "more"
+end
 
 -- The addons a list shows (none internal; only those `keep(a)` is true of, if given), by category:
 -- { { key, title, addons }, ... }, only the categories that hold one.
@@ -886,7 +900,7 @@ function Shy.Listed(keep)
 	for _, c in ipairs(Shy.CATEGORIES) do by[c.key] = { key = c.key, title = c.title, addons = {} } end
 	for _, a in ipairs(Shy.order) do
 		if not a.internal and (not keep or keep(a)) then
-			local group = by[a.category] or by.other
+			local group = by[Shy.GroupOf(a)] or by.more
 			group.addons[#group.addons + 1] = a
 		end
 	end
@@ -1592,6 +1606,9 @@ end
 --
 --   Shy.Hold(setting, value)   a game setting (CVar) stays at `value` while the addon that asks is on,
 --                              whatever else changes it. Asked at every load, no later than login.
+--                              nil lets go now (a setting of the addon's switched off)
+--   Shy.Holding()              whether this character has a setting to get back
+--   Shy.Unhold()               each goes back now, and nothing is held again this session
 --
 -- What the character had is kept (ShyCoreDB.held, by character) the first time the setting is changed
 -- for a hold, and given back at the first login where nothing holds it any more: the addon was
@@ -1670,11 +1687,45 @@ watch:SetScript("OnEvent", function(_, event, setting, value)
 	end
 end)
 
+local released = false   -- Shy.Unhold ran: nothing is held again this session
+
 function Shy.Hold(setting, value)
+	if released then return end
+	-- (nil: let go now, as a setting switched off says, and what you had back unless you changed it since)
+	if value == nil then
+		if holds[setting] == nil then return end
+		holds[setting] = nil
+		local had = Had()
+		local kept = had and had[setting]
+		if kept then
+			if Same(C_CVar.GetCVar(setting), kept[2]) then C_CVar.SetCVar(setting, kept[1]) end
+			had[setting] = nil
+		end
+		return
+	end
 	holds[setting] = tostring(value)
 	watch:RegisterEvent("CVAR_UPDATE")
 	watch:RegisterEvent("PLAYER_ENTERING_WORLD")
 	if loggedIn then Put(setting) end
+end
+
+-- Whether this character has a setting to get back.
+function Shy.Holding()
+	local had = Had()
+	return had ~= nil and next(had) ~= nil
+end
+
+-- Every held setting goes back to what this character had, and nothing is held again this session (Shy.Leave).
+-- One changed since it was held stays as it is.
+function Shy.Unhold()
+	released = true
+	wipe(holds)
+	local had = Had()
+	if not had then return end
+	for setting, kept in pairs(had) do
+		if Same(C_CVar.GetCVar(setting), kept[2]) then C_CVar.SetCVar(setting, kept[1]) end
+	end
+	ShyCoreDB.held[P.Character()] = nil
 end
 
 -- Lifecycle
@@ -1745,6 +1796,445 @@ local function Classed()
 	end
 end
 
+-- The rest of the family loads on demand (its TOC's "X-Shy-Load: setup"), here as you log in, once this
+-- character has started setup. Until then only the core runs and the game looks the way it ships: Shy.Bare().
+-- Each loads after the addons it works with (its OptionalDeps), as the game would order them.
+--   Shy.Bare()    the family is here and wasn't loaded: this character hasn't started setup
+--   Shy.Begin()   this character starts setup: the family loads from its next login (a reload) on
+--   Shy.Join()    started now, and the family loaded now with no reload (the invitation's "Set it up")
+--   Shy.OnStarted(fn)   the core's own pieces that change the game's look: at login once started, else as it starts
+-- ShyCoreDB.setup.chars[character].started says so. A character set up already (done or settled) counts as started.
+local bare = false
+function Shy.Bare() return bare end
+
+-- Something of the core's own that changes how the game looks (the head and the column at the top, the countdown):
+-- run as you log in once this character has started setup, else as it starts it (Shy.Join). Until then the game
+-- looks as it ships.
+function Shy.OnStarted(fn)
+	Shy:On("SHY_LOGIN", function()
+		if not bare then fn() end
+	end)
+	Shy:On("SHY_JOINED", fn)
+end
+
+local function Records()
+	local db = ShyCoreDB
+	db.setup = db.setup or {}
+	db.setup.chars = db.setup.chars or {}
+	return db.setup
+end
+
+-- Carried over: a character set up before you picked the family's parts one by one had every part on. It keeps
+-- that, once: each part switched on again in the game's list for it, whatever switched one off since, and each
+-- addon's `before` (its NewAddon info: settings it had on then that are yours to switch on now) set as you log in.
+-- A character not set up yet gets setup, as a new one does. ShyCoreDB.setup.chars[character].carried says it's done.
+--   Shy.Carrying()   this login carries the character over
+-- (One table: on, this login carries; SetUp(mine), whether a character's record says it was set up; Carry(), as the
+-- family loads; Before(), once its login is done.)
+local Carried = { on = false }
+function Shy.Carrying() return Carried.on end
+
+function Carried.SetUp(mine) return mine ~= nil and (mine.done ~= nil or mine.settled == true) end
+
+local function Started()
+	local mine = Records().chars[P.Character()]
+	return mine ~= nil and (mine.started == true or Carried.SetUp(mine))
+end
+
+function Carried.Carry()
+	local mine = Records().chars[P.Character()]
+	if not Carried.SetUp(mine) or mine.carried then return end
+	mine.carried, Carried.on = true, true
+	local guid = UnitGUID("player")
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name = C_AddOns.GetAddOnInfo(i)
+		if name and GetMeta(name, "X-Shy-Load") == "setup" and C_AddOns.GetAddOnEnableState(name, guid) == Enum.AddOnEnableState.None then
+			C_AddOns.EnableAddOn(name, guid)
+		end
+	end
+	C_AddOns.SaveAddOns()
+end
+
+-- Each addon's `before`, set as the Settings room would (its rows), once its login is done.
+function Carried.Before()
+	local settings = Shy.Settings
+	if not (Carried.on and settings and settings.Batch and settings.Change) then return end
+	settings.Batch(function()
+		for _, a in ipairs(Shy.order) do
+			if a.before and a.db and not a.asleep then
+				for key, value in pairs(a.before) do settings.Change(a.suffix, key, value) end
+			end
+		end
+	end)
+end
+
+function Shy.Begin()
+	local chars, me = Records().chars, P.Character()
+	chars[me] = chars[me] or {}
+	chars[me].started = true
+	-- (Set up from here, part by part: there is nothing to carry over. Else the next login would switch every part on.)
+	chars[me].carried = true
+end
+
+local function Family()
+	Carried.Carry()
+	local guid = UnitGUID("player")
+	local names, wanted = {}, {}
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name = C_AddOns.GetAddOnInfo(i)
+		if name and GetMeta(name, "X-Shy-Load") == "setup" and not C_AddOns.IsAddOnLoaded(name)
+			and C_AddOns.GetAddOnEnableState(name, guid) > Enum.AddOnEnableState.None then
+			names[#names + 1], wanted[name] = name, true
+		end
+	end
+	if #names == 0 then return end
+	if not Started() then
+		bare = true
+		return
+	end
+	local asked, late = {}, {}
+	local function Load(name)
+		if asked[name] then return end
+		asked[name] = true   -- (addons that work with each other in a ring: each once, in the list's order)
+		for _, dep in ipairs({ C_AddOns.GetAddOnOptionalDependencies(name) }) do
+			if wanted[dep] then Load(dep) end
+		end
+		fresh[name] = true
+		local loaded = C_AddOns.LoadAddOn(name)
+		-- (The game tells of a load as it happens. Should it not have yet, the addon is taken in here.)
+		local a = byName[name]
+		if loaded and a and fresh[name] then Adopt(a) end
+		fresh[name] = nil
+		if not loaded then late[#late + 1] = name end
+	end
+	for _, name in ipairs(names) do Load(name) end
+	if #late > 0 and Shy.Reload then
+		Shy.Reload(("%s didn't load. Reload to try again."):format(table.concat(late, ", ")), true)
+	end
+	return #late == 0
+end
+
+-- What an addon loaded after the game said you logged in never hears: PLAYER_LOGIN, and PLAYER_ENTERING_WORLD until
+-- the next loading screen. A frame that waits on either says so after registering (Shy.Entered); it hears them once
+-- its addon is in. As you log in the family loads inside the core's PLAYER_LOGIN: a frame then hears it from the
+-- core only if the game didn't tell it (a probe registered alongside says whether the game does).
+local MISSED = { "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD" }
+local entering   -- frames told while addons load late, until they're in
+
+function Shy.Entered(frame)
+	if entering then entering[#entering + 1] = frame end
+end
+
+local function Tell(frames, events)
+	for _, frame in ipairs(frames) do
+		local script = frame:GetScript("OnEvent")
+		for _, event in ipairs(events) do
+			if script and frame:IsEventRegistered(event) then
+				local ok, err = pcall(script, frame, event, false, false)
+				if not ok then geterrorhandler()(err) end
+			end
+		end
+	end
+end
+
+-- Addons loaded now, after you logged in (load: what loads them), logged in as they would have been: each one's
+-- OnLogin, what it asked to hear at login, then what its frames missed.
+local function LateIn(load)
+	local had = #Shy.order
+	lateLogin, entering = {}, {}
+	local ok, result = pcall(load)
+	if not ok then geterrorhandler()(result) end
+	for i = had + 1, #Shy.order do SafeCall(Shy.order[i], "OnLogin") end
+	local heard, frames = lateLogin, entering
+	lateLogin, entering = nil, nil
+	for _, fn in ipairs(heard) do
+		local called, why = pcall(fn)
+		if not called then geterrorhandler()(why) end
+	end
+	Tell(frames, MISSED)
+	return ok and result
+end
+
+-- Setup started in this session (the invitation's "Set it up"). Nothing of the family comes yet: each part is
+-- switched off for this character in the game's addon list, so the game looks as it did. Setup's first page turns
+-- on the ones you want (Shy.Bring), live. Your class's addon loads, logged in as it would have been: its OnLogin,
+-- then what it asked to hear at login. True when everything wanted loaded; false when the game refused one (a
+-- reload brings it).
+function Shy.Join()
+	Shy.Begin()
+	if not bare then return true end
+	bare = false
+	local guid = UnitGUID("player")
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name = C_AddOns.GetAddOnInfo(i)
+		if name and GetMeta(name, "X-Shy-Load") == "setup" and not C_AddOns.IsAddOnLoaded(name) then
+			C_AddOns.DisableAddOn(name, guid)
+		end
+	end
+	C_AddOns.SaveAddOns()
+	local whole = LateIn(function()
+		local ok, all = pcall(Family)
+		if not ok then geterrorhandler()(all) end
+		local fine, err = pcall(Classed)
+		if not fine then geterrorhandler()(err) end
+		return { ok and all ~= false }   -- (nil: nothing was wanted)
+	end)
+	Shy:Fire("SHY_JOINED")
+	return type(whole) == "table" and whole[1] == true
+end
+
+-- Asleep: a part turned off with no reload. Its code stays loaded but does nothing you can see, and the game's own
+-- is back. An addon tells how in its NewAddon info:
+--   rest = { [key] = value }   settings (paths in T.db) that leave the game as it ships. Set as the Settings room
+--                              would while it sleeps; what they held comes back as it wakes. A function may return it
+--   OnSleep(), OnWake()        anything more of its own (T.asleep is set before OnSleep and cleared before OnWake)
+-- What the settings held is what gets saved: your other characters on the profile keep the part as it was.
+-- While asleep, Shy.addons doesn't name it: the rest of the family goes on as if it weren't here (its comms too).
+-- One that tells neither goes at the next reload. Bus: SHY_SLEPT (addon) once it sleeps; SHY_JOINED once it wakes.
+local function Restful(a) return a ~= nil and (a.rest ~= nil or a.OnSleep ~= nil) end
+
+local function Rest(a)
+	local rest = a.rest
+	if type(rest) == "function" then rest = rest() end
+	return rest or {}
+end
+
+local resting = false   -- (the core is setting a part's rest: not the player turning one back on)
+
+-- (Two saved values alike, tables by what they hold.)
+local function Alike(x, y)
+	if type(x) ~= "table" or type(y) ~= "table" then return x == y end
+	for k, v in pairs(x) do
+		if not Alike(v, y[k]) then return false end
+	end
+	for k in pairs(y) do
+		if x[k] == nil then return false end
+	end
+	return true
+end
+
+local function Sleep(a)
+	if a.asleep then return end
+	local kept, saved = {}, {}
+	a.asleep = { kept = kept, saved = saved }
+	-- (Every saved field going off changed, whatever setting wrote it, kept as it was: going out, those go back.)
+	local before = a.db and Shy.CopyTable(a.db) or {}
+	resting = true
+	Shy.Settings.Batch(function()
+		for key, value in pairs(Rest(a)) do
+			kept[key] = Shy.Settings.Value(a.suffix, key)
+			Shy.Settings.Change(a.suffix, key, value)
+		end
+	end)
+	resting = false
+	for key, was in pairs(before) do
+		if a.db and not Alike(was, a.db[key]) then saved[key] = was end
+	end
+	SafeCall(a, "OnSleep")
+	if Shy.addons[a.suffix] == a then Shy.addons[a.suffix] = nil end
+	Shy:Fire("SHY_SLEPT", a)
+end
+
+-- A part turned on whose rest still stands whole: every setting its rest sets is at its rest value (kept so past a
+-- reload, or across the reload that woke it, when nothing was left to give back). Each goes back to its default, so
+-- the part on shows what it is for (ShyFrames: your frames, not the game's). One the player set by hand keeps it.
+local function Unrest(a)
+	local rest = Rest(a)
+	if next(rest) == nil or not (Shy.Settings and Shy.Settings.Entry) then return end
+	for key, value in pairs(rest) do
+		local m = Shy.Settings.Entry(a.suffix, key)
+		if not m or not Alike(Shy.Settings.Get(m), value) then return end
+	end
+	resting = true
+	Shy.Settings.Batch(function()
+		for key in pairs(rest) do
+			local default = Shy.Settings.Default(Shy.Settings.Entry(a.suffix, key))
+			if default ~= nil then Shy.Settings.Change(a.suffix, key, default) end
+		end
+	end)
+	resting = false
+end
+
+local function Wake(a)
+	local was = a.asleep
+	if not was then return end
+	a.asleep = nil
+	Shy.addons[a.suffix] = a
+	SafeCall(a, "OnWake")
+	resting = true
+	Shy.Settings.Batch(function()
+		for key, value in pairs(was.kept) do Shy.Settings.Change(a.suffix, key, value) end
+	end)
+	resting = false
+	Unrest(a)
+	Shy:Fire("SHY_JOINED")
+end
+
+-- Whether an addon is loaded but turned off (Shy.Drop).
+function Shy.Asleep(a) return a ~= nil and a.asleep ~= nil end
+
+-- A setting of its rest turned on by hand (the Settings room, a command): the part is on again. That setting
+-- keeps what was picked; the rest come back as they were.
+-- (By hand only: what setup, a theme or another part changes never turns a part you switched off back on.)
+Shy:On("SHY_SETTING", function(a, key, value)
+	if resting or not (a and a.asleep) or value == nil then return end
+	if Shy.Settings.ByCode and Shy.Settings.ByCode() then return end
+	local rest = Rest(a)
+	if rest[key] == nil or rest[key] == value then return end
+	a.asleep.kept[key] = nil
+	Shy.Bring(a.name)
+end)
+
+-- Going out (a reload too): a sleeping part's settings are saved as they were before it slept, each field going off
+-- changed put back whole.
+do
+	local out = CreateFrame("Frame")
+	out:RegisterEvent("PLAYER_LOGOUT")
+	out:SetScript("OnEvent", function()
+		for _, a in ipairs(Shy.order) do
+			if a.asleep and a.db then
+				for key, was in pairs(a.asleep.saved) do a.db[key] = was end
+			end
+		end
+	end)
+end
+
+-- Every part of the family setup can turn on, in the game's list's order:
+--   name, title    its folder; what it is in a word or two (its TOC's X-Shy-Feature)
+--   words, group   what it does (its notes); where it stands in a list (X-Shy-Group, one of Shy.CATEGORIES)
+--   on             switched on for this character, and not asleep
+--   loaded         its code is here (asleep or not)
+--   asleep         loaded, but turned off with no reload
+--   live           turns off with no reload (not loaded, or it can sleep). False: off at the next reload
+--   with           the parts it comes with (X-Shy-With), turned on beside it
+--   default        on in setup's recommended start (X-Shy-Default: 1)
+--   always         there whatever is picked, with no switch of its own (X-Shy-Always: 1): it changes nothing until
+--                  its own page is used (the console: your layout, until you pick one)
+--   addon          its addon, while loaded
+-- A pick for a part that isn't in yet (a start on the first page, a part switched on that loads at the next reload):
+-- kept, and handed to it as it logs in. Shy.Pend(name, value) keeps it (nil lets it go); Shy.Pended(name) hands it
+-- over once and forgets it.
+-- (The account's, by character: a setup that ends on another profile still hands its picks over after the reload,
+-- and no other character takes them. ShyCoreDB.pendingBy[character][name]; the profile's own pending, as it was kept
+-- before, is still read once.)
+local function Picks(make)
+	local db = Shy.core and Shy.core.db
+	if not db then return nil, nil end
+	local me = P.Character()
+	if make then
+		db.pendingBy = db.pendingBy or {}
+		db.pendingBy[me] = db.pendingBy[me] or {}
+	end
+	return db.pendingBy and db.pendingBy[me], db
+end
+
+function Shy.Pend(name, value)
+	local mine, db = Picks(value ~= nil)
+	if mine then mine[name] = value end
+	if db and db.pending then db.pending[name] = nil end
+end
+
+function Shy.Pended(name)
+	local mine, db = Picks()
+	local value = mine and mine[name]
+	if mine then mine[name] = nil end
+	if value == nil and db and db.pending then value = db.pending[name] end
+	if db and db.pending then db.pending[name] = nil end
+	return value
+end
+
+function Shy.Features()
+	local guid, out = UnitGUID("player"), {}
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name, _, notes = C_AddOns.GetAddOnInfo(i)
+		if name and GetMeta(name, "X-Shy-Load") == "setup" then
+			local with = {}
+			for part in (GetMeta(name, "X-Shy-With") or ""):gmatch("[^,%s]+") do with[#with + 1] = part end
+			local loaded, a = C_AddOns.IsAddOnLoaded(name), byName[name]
+			local asleep = loaded and Shy.Asleep(a)
+			out[#out + 1] = {
+				name = name, title = GetMeta(name, "X-Shy-Feature") or (name:gsub("^Shy", "")),
+				words = Tagline(notes) or "", group = GetMeta(name, "X-Shy-Group") or "more", with = with,
+				loaded = loaded, asleep = asleep, live = not loaded or Restful(a), addon = loaded and a or nil,
+				default = GetMeta(name, "X-Shy-Default") == "1", always = GetMeta(name, "X-Shy-Always") == "1",
+				on = not asleep and C_AddOns.GetAddOnEnableState(name, guid) > Enum.AddOnEnableState.None,
+			}
+		end
+	end
+	return out
+end
+
+-- One part switched off for this character. One that can sleep does so now. True while one is still here: the next
+-- reload takes it away.
+function Shy.Drop(name)
+	C_AddOns.DisableAddOn(name, UnitGUID("player"))
+	C_AddOns.SaveAddOns()
+	if not C_AddOns.IsAddOnLoaded(name) then return false end
+	local a = byName[name]
+	if not Restful(a) then return true end
+	Sleep(a)
+	return false
+end
+
+-- Every part loaded put to sleep, as turning it off in setup does: the game's own chat, frames and windows back now,
+-- before a reload leaves the game with whatever a part changed in it. Each keeps its settings (saved going out).
+function Shy.RestAll()
+	for _, a in ipairs(Shy.order) do
+		if a ~= Shy.core and Restful(a) and not a.asleep then
+			local done, why = pcall(Sleep, a)
+			if not done then geterrorhandler()(why) end
+		end
+	end
+end
+
+-- One part brought online now: switched on for this character in the game's list and loaded, logged in as it would
+-- have been as you logged in (its OnLogin, then what it asked to hear at login), and SHY_JOINED told. One asleep
+-- wakes. True when it's on; false when it waits for a reload (on in the list, it loads then): a character not set
+-- up yet loads the family with setup, and the game may refuse one this session.
+-- An addon in already that looks for `name` as it loads (its TOC's OptionalDeps: a class's keys for ShyKeys): it took
+-- up nothing of it then, and does only after a reload. Its name, or nil for none.
+local function WaitingFor(name)
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local other = C_AddOns.GetAddOnInfo(i)
+		if other and other ~= name and C_AddOns.IsAddOnLoaded(other) then
+			for _, dep in ipairs({ C_AddOns.GetAddOnOptionalDependencies(other) }) do
+				if dep == name then return other end
+			end
+		end
+	end
+end
+
+function Shy.Bring(name)
+	local guid = UnitGUID("player")
+	C_AddOns.EnableAddOn(name, guid)
+	C_AddOns.SaveAddOns()
+	local woken = byName[name]
+	if woken and woken.asleep then
+		Wake(woken)
+		return true
+	end
+	if bare then return false end
+	local loaded = LateIn(function()
+		fresh[name] = true
+		local done = C_AddOns.LoadAddOn(name)
+		local a = byName[name]
+		if done and a and fresh[name] then Adopt(a) end
+		fresh[name] = nil
+		if done and a and not a.asleep then Unrest(a) end   -- (turned on: its rest, if it still stands, let go)
+		return done
+	end)
+	if loaded then
+		Shy:Fire("SHY_JOINED")
+		-- (Another part took up nothing of it as it loaded: the reload that lets it, asked for. Setup's own is that one.)
+		if WaitingFor(name) and Shy.Reload then
+			local title = C_AddOns.GetAddOnMetadata(name, "X-Shy-Feature") or name
+			Shy.Reload(title .. " is on. Reload to finish turning it on.", true)
+		end
+	end
+	return loaded and true or false
+end
+
+local unrested   -- (the family's rests looked at once this session: PLAYER_ENTERING_WORLD)
 local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
@@ -1756,16 +2246,46 @@ events:SetScript("OnEvent", function(_, event, ...)
 		local a = byName[...]
 		if a then Adopt(a) end
 	elseif event == "PLAYER_LOGIN" then
-		-- (Your class's addon first: it logs in with the others.)
-		local ok, err = pcall(Classed)
+		-- (The family first, then your class's addon: they log in with the core.)
+		entering = {}
+		local probe = CreateFrame("Frame")
+		probe:RegisterEvent("PLAYER_LOGIN")
+		probe:SetScript("OnEvent", function(self) self.heard = true end)
+		local ok, err = pcall(Family)
 		if not ok then geterrorhandler()(err) end
+		if not bare then
+			ok, err = pcall(Classed)
+			if not ok then geterrorhandler()(err) end
+		end
 		for _, a in ipairs(Shy.order) do SafeCall(a, "OnLogin") end
+		ok, err = pcall(Carried.Before)
+		if not ok then geterrorhandler()(err) end
+		local frames = entering
+		entering = nil
+		-- (Next frame the game has told whoever it tells; one it didn't hears it from the core.)
+		C_Timer.After(0, function()
+			probe:UnregisterAllEvents()
+			if not probe.heard then Tell(frames, { "PLAYER_LOGIN" }) end
+		end)
 		Shy:Fire("SHY_LOGIN")
 		ok, err = pcall(Settle)
 		if not ok then geterrorhandler()(err) end
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		local ok, err = pcall(P.Fold)
 		if not ok then geterrorhandler()(err) end
+		-- (Once, the family in: a part on whose rest was kept whole (turned off, and on again across a reload that left
+		-- nothing to give back) shows what it is for again.)
+		if not unrested then
+			unrested = true
+			C_Timer.After(0, function()
+				for _, a in ipairs(Shy.order) do
+					if Restful(a) and a.db and not a.asleep then
+						local done, why = pcall(Unrest, a)
+						if not done then geterrorhandler()(why) end
+					end
+				end
+			end)
+		end
 	elseif event == "CHAT_MSG_ADDON" then
 		local prefix, text, channel, sender = ...
 		if prefix ~= Shy.COMM_PREFIX then return end
@@ -1800,5 +2320,5 @@ Shy.core = Shy:NewAddon(CORE, {
 		threat = { role = "auto", sound = true },
 		-- grid: the grid under what you move or size (Grid.lua).
 		grid = { shown = true, step = 32, snap = true, see = true } },
-	keep = { profiles = true, uses = true, live = true, seen = true, held = true },
+	keep = { profiles = true, uses = true, live = true, seen = true, held = true, pendingBy = true },
 })

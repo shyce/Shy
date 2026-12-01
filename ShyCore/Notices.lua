@@ -163,6 +163,7 @@ local LINGER = 0.6
 local OPEN = 0.12
 
 local notices, order = {}, {}
+local parts = false          -- a part of the family is on (Parts): the head stands
 local box, housing, plaque, strip, medal
 local cells = {}             -- id -> its button
 local voices = {}            -- id -> def
@@ -283,6 +284,7 @@ local function Cell(id)
 	b.light:SetTexture(MEDIA .. "HoverLight")
 	b.light:SetHeight(LIGHT)
 	b.light:SetAlpha(REST)
+	UI.LookLight(b.light)   -- (put away in a look that lights nothing of ours: the game's own)
 	-- (Over the plate's own textures, its weave among them: its ring, sign and count stand on the weave.)
 	b:SetFrameLevel(strip:GetFrameLevel() + 1)
 	b.hatch = Hatch(strip, strip.mask, true)
@@ -661,6 +663,15 @@ function Lay()
 	local title, under, ink, underInk, light, big, right = Said()
 	local size = big and BIG or TITLE
 	UI.TitleFace(strip.title, size)
+	-- (A look that letters our words its own way, the game's: its face, a name in its gold and the line in white,
+	-- where the words say nothing by their color.)
+	local letters = UI.LookLetters()
+	if letters then
+		strip.title:SetFont(letters.file, size, "")
+		strip.under:SetFont(letters.file, UNDER, "")
+		if ink == C.text then ink = letters.title end
+		if underInk == C.head then underInk = letters.under end
+	end
 	strip.title:SetShadowOffset(1, -1)
 	strip.title:SetShadowColor(0, 0, 0, 1)
 	strip.title:SetText(title)
@@ -1387,15 +1398,25 @@ local function Mouse(frame)
 	frame:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 end
 
+-- Whether a part of the family is on (one you turn on: not the ones always there). Read again as one comes or goes.
+local function Parts()
+	for _, part in ipairs(Shy.Features()) do
+		if part.on and part.loaded and not part.always then return true end
+	end
+	return false
+end
+
 local function Build()
 	if box then return end
+	parts = Parts()
 	box = HUD.Create({
 		id = "shy.notices", title = "Head",
 		width = 200, height = CIRCLE,
 		-- (In layout mode its mover lies over the whole column it leads: its name at its top, on the head.)
 		label = "TOP",
 		point = { "TOP", "TOP", 0, -4 },
-		shown = function() return true end,
+		-- (With nothing of the family on, the game as it is: it comes only to say something.)
+		shown = function() return parts or next(notices) ~= nil end,
 		grip = false,
 		-- The column's head: what hangs under it hangs in its drawer, from its plate's foot (the circle's foot
 		-- stands that much lower); its own list hangs there first.
@@ -1426,6 +1447,7 @@ local function Build()
 	strip.light = strip:CreateTexture(nil, "ARTWORK", nil, 1)
 	strip.light:SetTexture(MEDIA .. "HoverLight")
 	strip.light:SetHeight(LIGHT)
+	UI.LookLight(strip.light)
 	strip.title = Words(strip, UI.TitleFont(TITLE))
 	strip.under = Words(strip, UI.NameFont(UNDER))
 	strip.right = Words(strip, UI.TitleFont(TITLE))
@@ -1632,7 +1654,7 @@ end
 
 local function Errors()
 	local E = Shy.Errors
-	if not E then return end
+	if not E or Shy.Bare() then return end   -- (no head before setup: /shy errors has them)
 	local fresh = E.Fresh()
 	if fresh == 0 then
 		told = 0
@@ -1669,7 +1691,17 @@ local function Errors()
 end
 
 Shy:On("SHY_ERRORS", Errors)
-Shy:On("SHY_LOGIN", function()
+local function Recount()
+	if not box then return end
+	local now = Parts()
+	if now == parts then return end
+	parts = now
+	Show()
+end
+Shy:On("SHY_JOINED", Recount)
+Shy:On("SHY_SLEPT", Recount)
+-- (The head is the core's own piece at the top: only once setup has started.)
+Shy.OnStarted(function()
 	Build()
 	Errors()
 end)

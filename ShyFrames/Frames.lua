@@ -80,6 +80,14 @@ Shy:On("SHY_BUFFS_ROWS", function()
 end)
 Shy:On("SHY_THEME", function()
 	if Shy.Skin.HealthColor() == "accent" then Retone() end
+	-- (Another look may letter names its own way, in its own ink: each name inked again.)
+	if F.list then
+		for _, frame in ipairs(F.list) do
+			local plate = frame.plate
+			local name = plate and plate.texts and plate.texts.name
+			if name and plate.unit and UnitExists(plate.unit) then ns.Texts.InkName(name, plate.unit) end
+		end
+	end
 end)
 
 function F.On(frame)

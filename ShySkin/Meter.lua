@@ -3,9 +3,10 @@
 -- window:SetupEntry and breakdown:Refresh.
 -- The window never minimizes: its button is faded and mouse-disabled, and a minimized window is
 -- restored through DamageMeter:SetSessionWindowMinimized.
--- Blizzard's header is 32 high, so the title strip sits 5 under the window's top (the -TOP in
--- Shy.wings.meter). From the window's top: 0..5 empty, 5..25 strip, 25..27 accent line, 27..34
--- Blizzard's. The words and the three dropdowns stand on the strip's middle, 17 down (PlaceLabels):
+-- Blizzard's header is 32 high. The title strip ends FOOT (25) under the window's top, its accent line
+-- 25..27, then Blizzard's to 34; the strip runs up from there as tall as every piece's header
+-- (UI.HEAD_STRIP), so it starts TOP under the window's top (the -TOP in Shy.wings.meter). The words and
+-- the three dropdowns stand on the strip's middle (PlaceLabels):
 -- the type's name and its caret at the left, the timer, the segment and the cog at the right, the cog
 -- where the faded minimize button was. Each dropdown is sized round what it shows, in the make of the
 -- family's own (Chooser), and keeps the game's click and menu.
@@ -28,9 +29,11 @@ local GLYPH = Shy.Skin.GLYPH
 local EDGE = 3          -- solid part of a panel's edge
 
 local STRIP = UI.HEAD_STRIP     -- title strip height
-local TOP = 25 - STRIP          -- the piece starts this far under the window's top
+local FOOT = 25                 -- the strip's foot under the window's top: its line then lies over Blizzard's list
+local TOP = FOOT - STRIP        -- the piece starts this far under the window's top
 local HEAD = TOP + STRIP + UI.LINE   -- where the list's background starts
 local HEADER = 32               -- Blizzard's header (DamageMeterSessionWindow.xml)
+ns.METER = { foot = FOOT, top = TOP }   -- (for whoever measures the piece: its tests)
 local TEXT = UI.TITLE_SIZE
 local ICON = 24                 -- a bar's icon box (DamageMeterEntry.xml)
 local RIM = 1                   -- a bar's inset in its row (DamageMeterEntry.lua, SetupDefaultStyle)
@@ -198,6 +201,7 @@ local CLOSE = { 6, 5, 4, 7 }            -- where the breakdown's close plate sta
 local SEGMENT = { fight = GLYPH.sword, overall = GLYPH.sum, past = GLYPH.clock }
 
 local choosers = setmetatable({}, { __mode = "k" })   -- dropdown -> its chooser (ns.Dropdown)
+local pieces = setmetatable({}, { __mode = "k" })     -- window -> its housing's plate (PaintWindow)
 local sized = {}                                       -- dropdown -> the game's size
 
 local function Size(button, width, height)
@@ -290,11 +294,13 @@ local function PlaceLabels(window, ours)
 	local header = window.Header
 	for _, region in ipairs({ timer, name, gear, session, kind }) do region:ClearAllPoints() end
 	if ours then
-		gear:SetPoint("RIGHT", header, "TOPRIGHT", -(EDGE_X - PAD), -MID)
+		-- (Down with the chat's and the minimap's under a thick frame: the look the housing wears, UI.HeadDrop.)
+		local mid = MID + UI.HeadDrop(pieces[window])
+		gear:SetPoint("RIGHT", header, "TOPRIGHT", -(EDGE_X - PAD), -mid)
 		session:SetPoint("RIGHT", gear, "LEFT", -SPACE, 0)
 		timer:SetPoint("RIGHT", session, "LEFT", -TIMER_GAP, 0)
-		kind:SetPoint("LEFT", header, "TOPLEFT", EDGE_X - PAD, -MID)
-		name:SetPoint("LEFT", header, "TOPLEFT", EDGE_X, -MID)
+		kind:SetPoint("LEFT", header, "TOPLEFT", EDGE_X - PAD, -mid)
+		name:SetPoint("LEFT", header, "TOPLEFT", EDGE_X, -mid)
 	else
 		gear:SetPoint("RIGHT", window.MinimizeButton, "LEFT", -2, -2)
 		session:SetPoint("RIGHT", gear, "LEFT", -2, 3)
@@ -414,10 +420,14 @@ local function PaintWindow(m, kit, window)
 		looks = { to = window, inset = { 0, TOP, 0, 0 }, fill = { 0, HEAD, 0, 0 }, head = HEAD - TOP } })
 	piece.brackets[1]:Hide()
 	piece.brackets[2]:Hide()
-	-- The head's fill reaches down to the body's, wherever the look sets that in: one fill, top to foot.
+	-- (The header's words stood again by the look this housing wears now.)
+	pieces[window] = piece
+	PlaceLabels(window, true)
+	-- The head's fill reaches down to the body's, wherever the look sets that in: one fill, top to foot. Its top is
+	-- the body's fill's, carried up to the housing's top: set in from the edge as far as the look sets every fill (the
+	-- game's own look keeps it under its frame's metal), never on the edge itself.
 	head.fill:ClearAllPoints()
-	head.fill:SetPoint("TOP", window.Header, "TOP", 0, -TOP)
-	head.fill:SetPoint("BOTTOMLEFT", piece.fill, "TOPLEFT")
+	head.fill:SetPoint("TOPLEFT", piece.fill, "TOPLEFT", 0, HEAD - TOP)
 	head.fill:SetPoint("BOTTOMRIGHT", piece.fill, "TOPRIGHT")
 	-- The primary window's corners and sides are the meter's grip: a drag there sets its width and
 	-- height from that side. Every grip stands on the whole housing, head and body: the fill starts
@@ -503,6 +513,7 @@ ns.Module({
 	title = "Damage meter",
 	desc = "The game's damage meter gets a dark panel and class-colored bars. Drag its title to move it.",
 	group = "screen",
+	console = true,   -- a wing of the console, as chat is: dressed while it is in use (ModuleMixin:IsOn)
 	words = "dps healing",
 
 	Ready = function()
@@ -511,9 +522,13 @@ ns.Module({
 	end,
 
 	Hook = function(m)
+		-- (In use while dressed, and while the console places it as chat's pair on the game's own bars.)
 		box = Shy.HUD.Adopt(DamageMeter, {
 			id = "shyskin.meter", title = "Damage meter", editMode = true,
-			active = function() return m.on end,
+			active = function()
+				local dock = Shy.addons.Dock
+				return m.on or (dock ~= nil and dock.MeterHomed ~= nil and dock:MeterHomed() == true)
+			end,
 		})
 		DamageMeter:ForEachSessionWindow(function(window) HookWindow(m, window) end)
 		hooksecurefunc(DamageMeter, "SetupSessionWindow", function(self, index)

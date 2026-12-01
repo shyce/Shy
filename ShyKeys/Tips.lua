@@ -83,7 +83,7 @@ end
 function Keys.Carded() return false end
 
 function Keys.Tip(tooltip)
-	if tooltip ~= GameTooltip or Keys.Carded() then return end
+	if tooltip ~= GameTooltip or Keys.Carded() or ns.T.asleep then return end
 	local owner = tooltip:GetOwner()
 	if not owner or owner:IsForbidden() then return end
 	local slot = owner.action
@@ -267,6 +267,7 @@ end
 do
 	local login = CreateFrame("Frame")
 	login:RegisterEvent("PLAYER_LOGIN")
+	Shy.Entered(login)
 	login:RegisterEvent("NOTIFY_TURN_STRAFE_CHANGE")   -- (the game moving turning and strafing, out of the hooks' sight)
 	login:SetScript("OnEvent", function(_, event)
 		if event == "NOTIFY_TURN_STRAFE_CHANGE" then

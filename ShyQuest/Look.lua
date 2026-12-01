@@ -62,6 +62,9 @@ local MODULES = {
 
 local STRIP = UI.HEAD.piece.line - 2                          -- title strip height, inside the panel's edge
 local GROUND = { left = 18, top = 5, right = 4, bottom = 8 }  -- the panel's reach past the tracker
+-- A header's words: this far in from the panel's left edge (the game stands them 7 in from its own header art, which
+-- starts where the panel's reach past the tracker does not).
+local HEAD_IN = 8
 local TOP_LINE, SUB_LINE = 25, 22                             -- a line's drop under its header's top
 local TOP_GLYPH = { 2, 2.5, 2, 2.5 }                          -- a 14 box in the title's 18 x 19 fold button
 local SUB_GLYPH = { 1, 1, 1, 1 }                              -- and in a section's 16 x 16 one
@@ -385,6 +388,7 @@ local function PaintHeader(module)
 	-- Blizzard animates this background's alpha, so it is given nothing to draw instead of being faded.
 	kit:Art(header.Background, CLEAR)
 	kit:Text(header.Text, C.text)
+	kit:Place(header.Text, nil, nil, { "LEFT", header, "LEFT", HEAD_IN - GROUND.left, 0 })
 	kit:Tint(header.Glow, P.hot)
 	kit:Tint(header.Shine, P.hot)
 	PaintFold(header.MinimizeButton, module.isCollapsed, SUB_GLYPH)
@@ -396,6 +400,7 @@ local function PaintTitle(grounded)
 	local header = ObjectiveTrackerFrame.Header
 	kit:Art(header.Background, CLEAR)
 	kit:Text(header.Text, C.text)
+	kit:Place(header.Text, nil, nil, { "LEFT", header, "LEFT", HEAD_IN - GROUND.left, 0 })
 	PaintFold(header.MinimizeButton, ObjectiveTrackerFrame.isCollapsed, TOP_GLYPH)
 	-- The panel's title strip has its own line.
 	if not grounded then HeaderLine(header, TOP_LINE) end

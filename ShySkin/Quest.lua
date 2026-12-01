@@ -9,6 +9,10 @@ local function Wear(on)
 	if Shy.Talk and Shy.Talk.Window then Shy.Talk.Window(on) end
 end
 
+-- The talk's window wears your theme, or the game's own look (its Standard switch), from the moment it is made.
+Shy:On("SHY_TALK_WINDOW", function(win) ns.Worn("questwindow", win) end)
+if Shy.Talk and Shy.Talk.Box and Shy.Talk.Box() then ns.Worn("questwindow", Shy.Talk.Box()) end
+
 ns.Module({
 	id = "questwindow",
 	title = "Quest and gossip windows",

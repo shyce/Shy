@@ -1925,6 +1925,7 @@ walked:RegisterEvent("ZONE_CHANGED")
 walked:RegisterEvent("ZONE_CHANGED_INDOORS")
 walked:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 walked:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(walked)
 walked:SetScript("OnEvent", function()
 	local ok, err = pcall(Moved)
 	if not ok then geterrorhandler()(err) end

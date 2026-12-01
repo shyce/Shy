@@ -35,8 +35,19 @@ local function PaintName(kit, button)
 	kit:FontObject(button.Name, Shy.UI.NameFont(size, "OUTLINE"))   -- macro names are player-made: any alphabet
 end
 
--- A secret action counts as filled.
+-- A secret action counts as filled. A pet button is filled while its slot holds a pet action (it has no `action`:
+-- its slot is its id); an empty one shows its well and its key, as an empty action button does.
+local petButtons
 local function Filled(button)
+	if not petButtons and PetActionBar then
+		petButtons = {}
+		for _, b in ipairs(PetActionBar.actionButtons) do petButtons[b] = true end
+	end
+	if petButtons and petButtons[button] then
+		local _, texture = GetPetActionInfo(button:GetID())
+		if issecretvalue(texture) then return true end
+		return texture ~= nil
+	end
 	local action = button.action
 	if action == nil or issecretvalue(action) then return true end
 	local has = HasAction(action)
@@ -244,13 +255,18 @@ local function WatchFit(m)
 	Shy:On("SHY_HEAL_SIZES", function() FitButtons(m) end)
 end
 
+-- The main bar's own art (its band behind the buttons, the dividers, the gryphons): the game's in a look that keeps
+-- it (UI.LookGameArt: the game's own, bronze or silver as its metal has it, Silver.lua); else the band goes and the
+-- gryphons turn steel.
 local function PaintMainBar(m, kit)
 	local bar = MainActionBar
-	kit:Hide(bar.BorderArt)
-	ns.HideDividers(kit, bar)
-	if m.opt.endCaps then
-		kit:Tint(bar.EndCaps.LeftEndCap.Texture, C.metal)
-		kit:Tint(bar.EndCaps.RightEndCap.Texture, C.metal)
+	if not ns.GameArt() then
+		kit:Hide(bar.BorderArt)
+		ns.HideDividers(kit, bar)
+		if m.opt.endCaps then
+			kit:Tint(bar.EndCaps.LeftEndCap.Texture, C.metal)
+			kit:Tint(bar.EndCaps.RightEndCap.Texture, C.metal)
+		end
 	end
 	local page = bar.ActionBarPageNumber
 	kit:Button(page.UpButton, C.lit, C.lit, C.hover)
@@ -264,11 +280,14 @@ ns.Module({
 	title = "Action bars",
 	desc = "Your action buttons get steel frames in your icon shape. Empty ones go dim but keep their key.",
 	group = "screen",
+	-- (In the game's own look its buttons stay the game's: their slots, borders and labels as it draws them, so the
+	-- bars look as they ship. Silver.lua greys them in its silver.)
+	keepsGameArt = true,
 	words = "buttons hotkeys keybinds gryphons stance pet",
 	options = {
 		{ key = "gloss", label = "Glossy buttons", default = true,
 			desc = "A soft highlight runs across the top of each button." },
-		{ key = "endCaps", label = "Steel gryphons", default = true,
+		{ key = "endCaps", label = "Steel gryphons", default = true, shown = function() return not ns.GameArt() end,
 			desc = "The gryphons at the ends of your main bar turn steel, with a hint of your color." },
 		{ key = "hotkeys", label = "Key bindings", default = true,
 			desc = "Each button shows its key. Without it, the red out-of-range mark goes too." },
@@ -309,9 +328,11 @@ ns.Module({
 		-- Slot contents changed: refill once on the next frame, however many events arrive.
 		local slots = CreateFrame("Frame")
 		for _, event in ipairs({ "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR",
-			"UPDATE_SHAPESHIFT_FORM", "UPDATE_VEHICLE_ACTIONBAR", "UPDATE_OVERRIDE_ACTIONBAR", "PLAYER_ENTERING_WORLD" }) do
+			"UPDATE_SHAPESHIFT_FORM", "UPDATE_VEHICLE_ACTIONBAR", "UPDATE_OVERRIDE_ACTIONBAR", "PLAYER_ENTERING_WORLD",
+			"PET_BAR_UPDATE", "UNIT_PET" }) do
 			slots:RegisterEvent(event)
 		end
+		Shy.Entered(slots)
 		local pending
 		slots:SetScript("OnEvent", function()
 			if pending or not m.on then return end

@@ -4663,6 +4663,7 @@ end
 do
 	local watch = CreateFrame("Frame")
 	watch:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(watch)
 	watch:SetScript("OnEvent", R.Forget)
 	local lastN, lastW, lastC
 	C_Timer.NewTicker(1, function()

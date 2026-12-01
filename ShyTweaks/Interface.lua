@@ -492,11 +492,23 @@ local function RepaintUnit(_, _, unit)
 	if frame and not frame:IsForbidden() then PaintName(frame) end
 end
 
+-- Whether nameplates show at all (ShyPlates holds these while it draws them: Driver.lua's REVEAL).
+local SHOWS = { nameplateShowAll = true, nameplateShowEnemies = true }
+
 local function ApplyNPCNames(f)
 	ns.OutOfCombat("npcNames", function()
 		local on = f.running
+		-- Standing down for ShyPlates: whether nameplates show at all is its to hold now. What was kept goes to it,
+		-- not back to the game (given back here, the plates it just turned on would go off).
+		local plates = not on and PlatesOn() and Shy.addons.Plates or nil
 		local function Want(cvar, wanted)
-			if wanted then TakeCVar(f, cvar, 1) else ReturnCVar(f, cvar) end
+			if wanted then
+				TakeCVar(f, cvar, 1)
+			elseif plates and SHOWS[cvar] then
+				ns.HandCVar(f, cvar, plates)
+			else
+				ReturnCVar(f, cvar)
+			end
 		end
 		Want("nameplateShowAll", on)
 		Want("nameplateForceShowUnitName", on)

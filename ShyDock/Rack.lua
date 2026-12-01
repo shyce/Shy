@@ -29,6 +29,7 @@ local abs, floor, max, min = math.abs, math.floor, math.max, math.min
 
 local R = {}
 ns.Rack = R
+R.LIGHT_LEVEL = 60   -- a rack's light, over its buttons (HIGH strata)
 
 local SETTLE = 0.3
 local SLACK = 3        -- a bar within this of its slot counts as in it
@@ -128,7 +129,7 @@ function R.Dock(g, side)
 		dock.host = { h.left, h.bottom, h.right, h.top }
 		dock.inner = side > 0 and h.right + Console.SEAM + Console.PAD or h.left - Console.SEAM - Console.PAD
 	end
-	dock.home = abs(dock.inner - slot[1]) < 0.5
+	dock.home = abs(dock.inner - slot[1]) < Console.HAIR
 	return dock
 end
 
@@ -158,7 +159,7 @@ local function Lights(g)
 			if there and wing then
 				local across, up = Off(g, side, wing)
 				-- In its place already: nothing to say.
-				if across > 0.5 or up > 0.5 then
+				if across > Console.HAIR or up > Console.HAIR then
 					local h = g.housing
 					Edge(pair.wing, half + (side > 0 and wing[1] or wing[3]), side, wing[2], wing[4])
 					Edge(pair.host, half + (side > 0 and h.right or h.left), -side, h.bottom, h.top)
@@ -205,9 +206,9 @@ function R.Watch()
 	local changed = false
 	for s, side in ipairs(SIDES) do
 		local wing = WingRect(side)
-		for i = 1, 4 do
+		for i = 1, Console.SIDES do
 			local v = wing and floor(wing[i] + 0.5) or false
-			local at = (s - 1) * 4 + i
+			local at = (s - 1) * Console.SIDES + i
 			if watched[at] ~= v then
 				watched[at] = v
 				changed = true
@@ -223,7 +224,7 @@ end
 
 local function Measure(def, g)
 	local rack = racks[def.key]
-	local bar = g and T.db.housing and ns.Layout.RackBar(def.side)
+	local bar = g and ns.Housed() and ns.Layout.RackBar(def.side)
 	if not bar then
 		rack:Hide()
 		return
@@ -270,8 +271,8 @@ end
 
 local function Loose()
 	local rects = {}
-	local housed = ns.Housing.rect
-	if T.db.housing then
+	local housed = ns.Housed() and ns.Housing.rect or nil
+	if ns.Racked() then
 		for _, name in ipairs(SIDE_BARS) do
 			local left, bottom, right, top = Console.Rect(_G[name])
 			if left == false then return end   -- secret rect: keep the last position
@@ -339,7 +340,7 @@ end
 local function Light()
 	local f = CreateFrame("Frame", nil, UIParent)
 	f:SetFrameStrata("HIGH")
-	f:SetFrameLevel(60)
+	f:SetFrameLevel(R.LIGHT_LEVEL)
 	f:EnableMouse(false)
 	f:Hide()
 	f.line = f:CreateTexture(nil, "ARTWORK")
@@ -353,10 +354,10 @@ function R.Start()
 		local rack = CreateFrame("Frame", "ShyDockRack" .. def.key:gsub("^%l", string.upper), UIParent)
 		-- LOW, like the housing: under the bar's buttons (MEDIUM).
 		rack:SetFrameStrata("LOW")
-		rack:SetFrameLevel(30)
+		rack:SetFrameLevel(Console.HOUSING_LEVEL)
 		rack:EnableMouse(false)
 		rack:Hide()
-		UI.Panel(rack, { cap = true, facets = false, line = false, brackets = 10 })
+		UI.Panel(rack, { cap = true, bars = true, facets = false, line = false, brackets = Console.BRACKETS })
 		racks[def.key] = rack
 		lights[def.side] = { wing = Light(), host = Light() }
 	end
@@ -364,6 +365,7 @@ function R.Start()
 
 	driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
+	Shy.Entered(driver)
 	driver:SetScript("OnEvent", function(_, event)
 		-- A fight beginning moves no side bar unless one is shown in fights only (or out of them) in Edit Mode.
 		if event == "PLAYER_REGEN_DISABLED" and not ns.Layout.FightShows(SIDE_BARS) then return end
@@ -379,6 +381,11 @@ function R.Start()
 		R.Touch()
 	end, R)
 	Shy:On("SHY_CONSOLE", R.Touch)
+	-- (Another look, or your action bars dressed or let go of: the racks round loose side bars come or go with them.)
+	Shy:On("SHY_THEME", R.Touch)
+	Shy:On("SHY_SETTING", function(addon, key)
+		if addon ~= nil and addon == Shy.addons.Skin and (key == "on" or key == "modules.bars") then R.Touch() end
+	end)
 	-- A Blizzard frame dragged in layout mode (or by a handle of Shy.HUD's, as the meter's title) is followed
 	-- as in Edit Mode; let go of within reach of its place, a wing snaps into it.
 	Shy:On("SHY_HUD_MOVING", function(box)

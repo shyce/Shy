@@ -1472,6 +1472,7 @@ local LISTS = { FRIENDLIST_UPDATE = true, BN_CONNECTED = true, BN_DISCONNECTED =
 	BN_FRIEND_INFO_CHANGED = true, BN_FRIEND_ACCOUNT_ONLINE = true, BN_FRIEND_ACCOUNT_OFFLINE = true, GUILD_ROSTER_UPDATE = true }
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+Shy.Entered(events)
 events:RegisterEvent("USER_WAYPOINT_UPDATED")
 events:RegisterEvent("GROUP_ROSTER_UPDATE")
 for event in pairs(LISTS) do events:RegisterEvent(event) end

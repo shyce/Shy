@@ -4343,6 +4343,7 @@ function G.Setup()
 		"MERCHANT_SHOW", "TRAINER_SHOW" }) do
 		events:RegisterEvent(event)
 	end
+	Shy.Entered(events)
 	local serving    -- NPC id of the open vendor or trainer window
 	-- ".vendor 1234" needs that vendor; without an id any vendor counts.
 	local function Served(command)

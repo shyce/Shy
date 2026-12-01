@@ -11,8 +11,10 @@ local Bt = {}
 ns.BoardTab = Bt
 
 local PAD = 16
-local LIST_W = ns.Window.WIDTH - PAD * 2
 local LIST_TOP = 78
+-- A row's columns: the dungeon from DUNGEON in, the seats and the source RIGHT in from the row's right; the text and
+-- the dungeon end clear of them. A wider window gives the text and the dungeon the room.
+local COL = { DUNGEON = 300, RIGHT = 276, CLEAR = 12 }
 local KINDS = { false, "lfm", "lfg" }
 local ROLES = { false, "tank", "healer", "dps" }
 -- Palette tables by reference, so they follow a theme change.
@@ -126,18 +128,18 @@ local function CreateRow(content)
 	row.chip:SetPoint("LEFT", row.info, "RIGHT", 8, 0)
 	-- Fixed x for dungeon and roles, so rows line up as columns.
 	row.dungeon = UI.Text(row, "", 12, false, C.head)
-	row.dungeon:SetPoint("TOPLEFT", 300, -8)
-	row.dungeon:SetWidth(190)
+	row.dungeon:SetPoint("TOPLEFT", COL.DUNGEON, -8)
+	row.dungeon:SetPoint("TOPRIGHT", row, "TOPRIGHT", -(COL.RIGHT + COL.CLEAR - 4), -8)
 	row.dungeon:SetJustifyH("LEFT")
 	row.dungeon:SetWordWrap(false)
 	row.seats = W.Seats(row, 14)
-	row.seats:SetPoint("TOPLEFT", 498, -7)
+	row.seats:SetPoint("TOPLEFT", row, "TOPRIGHT", -COL.RIGHT, -7)
 	row.text = W.ChatText(row, C.text, true)
 	row.text:SetPoint("BOTTOMLEFT", 12, 7)
-	row.text:SetWidth(474)
+	row.text:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -(COL.RIGHT + COL.CLEAR), 7)
 	row.text:SetWordWrap(false)
 	row.source = UI.Text(row, "", 11, false, C.dim)
-	row.source:SetPoint("BOTTOMLEFT", 498, 8)
+	row.source:SetPoint("BOTTOMLEFT", row, "BOTTOMRIGHT", -COL.RIGHT, 8)
 	row.source:SetWidth(164)
 	row.source:SetJustifyH("LEFT")
 	row.source:SetWordWrap(false)
@@ -241,9 +243,10 @@ function Bt.Create(page)
 		W.Tip(b, "Role", "Groups with this role open, and players who can fill it. Chat posts that name no roles still show.")
 	end
 
+	-- (Refresh on the foot, with what the list holds.)
 	local refresh = W.Button(page, "Refresh", 90, function() Search.Browse() end)
 	refresh:SetHeight(24)
-	refresh:SetPoint("TOPRIGHT", -PAD, -12)
+	ns.Window.OnFoot(refresh, "RIGHT")
 	refresh:SetMotionScriptsWhileDisabled(true)
 	W.Tip(refresh, "Refresh", function()
 		local finder = Search.finder
@@ -255,7 +258,7 @@ function Bt.Create(page)
 		search = strtrim(v):lower()
 		ns.Changed()
 	end, { width = 180, live = true, placeholder = function() return "Search posts..." end })
-	find:SetPoint("RIGHT", refresh, "LEFT", -10, 0)
+	find:SetPoint("TOPRIGHT", -PAD, -12)
 	find:Refresh()
 
 	-- Second row: category, dungeon, order, style, level
@@ -366,17 +369,23 @@ function Bt.Create(page)
 	level:SetPoint("LEFT", qualities, "RIGHT", 12, 0)
 	level:Refresh()
 
-	local list = W.List(page, LIST_W, ns.Window.HEIGHT - ns.Window.HEADER - LIST_TOP - 30, 50, CreateRow, UpdateRow)
+	local list = W.List(page, ns.Window.WIDTH - PAD * 2, 300, 50, CreateRow, UpdateRow)
 	list:SetPoint("TOPLEFT", PAD, -LIST_TOP)
 
 	local summary = UI.Text(page, "", 12, false, C.dim)
-	summary:SetPoint("BOTTOMLEFT", PAD, 10)
+	ns.Window.OnFoot(summary, "LEFT")
 
 	local empty = UI.Text(page, "", 13, false, C.dim)
 	empty:SetJustifyH("CENTER")
 	empty:SetSpacing(4)
-	empty:SetWidth(LIST_W - 80)
 	empty:SetPoint("CENTER", 0, 0)
+
+	-- Laid out for the room the page has: the list fills it under the filters.
+	function page:Fit(w, h)
+		if not (w and h) or w <= 0 or h <= 0 then return end
+		list:Fit(w - PAD * 2, h - LIST_TOP - 8)
+		empty:SetWidth(w - PAD * 2 - 80)
+	end
 	-- Every filter at once back to the start, from the empty list itself.
 	local function ClearFilters()
 		kind, role, dungeon, search, source = false, false, false, "", false

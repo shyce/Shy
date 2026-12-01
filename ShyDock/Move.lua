@@ -280,8 +280,8 @@ end
 
 function M.Sync()
 	AdoptAll()
-	EditShown(ns.Layout.IsActive())
-	if not ns.Layout.IsActive() then
+	EditShown(ns.Layout.Plated())
+	if not ns.Layout.Plated() then
 		Seat(nil)
 		barsHome = nil
 		HUD.Update(bars)
@@ -363,7 +363,7 @@ local function Track()
 end
 
 local function Moving(box)
-	if (box ~= handle and box ~= bars) or not ns.Layout.IsActive() then return end
+	if (box ~= handle and box ~= bars) or not ns.Layout.Plated() then return end
 	local _, now = ns.Layout.Plan()
 	dragNow = now
 	box:SetScript("OnUpdate", box == bars and TrackBars or Track)
@@ -374,7 +374,7 @@ local function MovedBars()
 	bars:SetScript("OnUpdate", nil)
 	dragNow = nil
 	local saved = Shy.core.db.hud[BARS_ID]
-	if saved and saved.x and ns.Layout.IsActive() then
+	if saved and saved.x and ns.Layout.Plated() then
 		local scale = saved.scale or 1
 		TakeBars(saved.x * scale, saved.y * scale)
 	end
@@ -391,7 +391,7 @@ local function Moved(box)
 	dragNow = nil
 	local saved = Shy.core.db.hud[ID]
 	local sized = false
-	if saved and saved.x and ns.Layout.IsActive() then
+	if saved and saved.x and ns.Layout.Plated() then
 		local scale = saved.scale or 1
 		sized = math.abs(scale - 1) > 0.001
 		Take(saved.x * scale, saved.y * scale, scale)
@@ -535,7 +535,7 @@ local function Enter()
 	M.Touch()   -- the cast bar's row stands open in layout mode (Layout.Casting)
 	if not strip then BuildStrip() end
 	PaintStrip()
-	if ns.Layout.IsActive() then
+	if ns.Layout.Plated() then
 		local _, now = ns.Layout.Plan()
 		Home(ns.Layout.Cockpit(now))
 	else
@@ -603,6 +603,7 @@ function M.Start()
 
 	local driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
+	Shy.Entered(driver)
 	driver:SetScript("OnEvent", M.Touch)
 	EventRegistry:RegisterCallback("EditMode.Exit", M.Touch, M)
 	M.Sync()

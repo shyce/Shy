@@ -14,6 +14,7 @@
 --   Shy.Others.On(entry)   switched on for this character (as the game will load it)
 --   Shy.Others.Switch(entry, on)   on or off for this character now, every folder of it, the game's list saved
 --   Shy.Others.Moved(entry)   switched since this session began: the reload brings it in or takes it away
+--   Shy.Others.BringBack(count)   every one turned off here back on; count: only how many would come back
 --   Shy.Others.Keep(entry)   left on: yours, never put forward again;  Kept(entry)  whether it is
 --   Shy.Others.Pending()   anything switched this session
 --   Shy.Others.Open(all)   the window: those due, or with `all` every one Shy does, kept or off (/shy addons)
@@ -345,6 +346,23 @@ function O.Switch(entry, on)
 	entry.on = on
 	if on then book.kept[entry.name] = nil end
 	C_AddOns.SaveAddOns()
+end
+
+-- Every addon turned off here comes back on for this character (Shy.Leave). count: only how many would.
+function O.BringBack(count)
+	local book, me, n = Book(), Me(), 0
+	for name in pairs(book.off) do
+		if C_AddOns.DoesAddOnExist(name) then
+			n = n + 1
+			if not count then C_AddOns.EnableAddOn(name, me) end
+		end
+		if not count then book.off[name] = nil end
+	end
+	if not count then
+		wipe(book.with)
+		if n > 0 then C_AddOns.SaveAddOns() end
+	end
+	return n
 end
 
 function O.Moved(entry)

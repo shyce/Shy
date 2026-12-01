@@ -2952,6 +2952,7 @@ function W.Build()
 		end,
 	})
 	W.win = win
+	Shy:Fire("SHY_TALK_WINDOW", win)   -- (ShySkin dresses it: your theme, or the game's own look)
 	-- Its band, face, foot and ground: the shell's.
 	local shell = W.Shell(win)
 	W.shell = shell
@@ -3559,6 +3560,11 @@ end
 -- How the talk is worn now: "stage" or "window".
 function Talk.Make()
 	return s.make
+end
+
+-- The talk's window, once it is made (bus SHY_TALK_WINDOW (window) as it is); nil before.
+function Talk.Box()
+	return W.win
 end
 
 -- The make of the talk's window for a window of another addon's, and its measures (see "The shell").

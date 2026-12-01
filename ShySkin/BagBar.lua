@@ -36,6 +36,7 @@ ns.Module({
 	desc = "Your bag buttons get steel frames and light up while their bag is open.",
 	group = "screen",
 	words = "backpack key ring",
+	keepsGameArt = true,   -- (under the game's own look its bag buttons stay the game's, tinted with its bars: Silver.lua)
 
 	Hook = function(m)
 		for _, button in MainMenuBarBagManager:EnumerateBagButtons() do

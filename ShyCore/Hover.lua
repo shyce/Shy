@@ -434,6 +434,11 @@ local PLATE   -- (a unit's plate's measures and the housing's: set where the pla
 local function Housed(f)
 	local grow = { -PLATE.house, -PLATE.house, -PLATE.house, -PLATE.house }
 	UI.Panel(f, { hud = true, mini = true, brackets = false, line = false, fill = C.tip, looks = { to = f, inset = grow, fill = grow } })
+	-- (A hover: a look may keep it more solid than a piece on screen. Its fill painted again for it.)
+	if f.shyLook then
+		f.shyLook.tip = true
+		UI.SetFill(f, C.tip)
+	end
 	f.shyEdge:SetTexture(MEDIA .. "HoverEdge")
 	f.shyEdge:SetTextureSliceMargins(8, 8, 8, 8)
 	f.shyEdge:ClearAllPoints()

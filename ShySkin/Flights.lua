@@ -300,6 +300,7 @@ local function Build()
 		flow = function() if Stale then Stale() end end,
 		close = function() CloseTaxiMap() end,
 	})
+	ns.Worn("flights", desk.box)   -- (in your theme, or the game's own look: its Standard switch)
 	local box, shell = desk.box, desk.shell
 	own.box, own.shell, own.driver = box, shell, desk.driver
 	local left = WIN.pad - 2

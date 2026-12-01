@@ -286,6 +286,7 @@ function Hot.Hold()
 end
 -- -> how many keys went back, or nil, "combat" (done once the fight is over)
 function Hot.Unturn()
+	if ns.T.asleep then return 0 end
 	if InCombatLockdown() then
 		HOT.unturn = true
 		return nil, "combat"

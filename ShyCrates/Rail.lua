@@ -37,6 +37,7 @@ function Rail.Start()
 	bags:RegisterRailButton({
 		id = "crates", order = 10, icon = T.mark,
 		shown = function()
+			if T.asleep then return false end
 			local held = ns.Plan.Held()
 			return held.labels[1] ~= nil or held.unread ~= nil
 		end,

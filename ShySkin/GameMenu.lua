@@ -176,9 +176,11 @@ ns.Module({
 		Shy.HUD.SetHousing(frame, kit:Outline(set))
 		PaintShy(kit, frame, inset)
 		PaintButtons(kit)
+		ns.Claim("gamemenu", true)   -- (the core's own button over the menu stands down)
 	end,
 
 	Clear = function()
+		ns.Claim("gamemenu", false)
 		Shy.HUD.SetHousing(GameMenuFrame, nil)
 		for button, height in pairs(tall) do button:SetHeight(height) end
 		wipe(tall)

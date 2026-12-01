@@ -198,6 +198,7 @@ frame:RegisterEvent("QUEST_DATA_LOAD_RESULT")
 frame:RegisterEvent("LOADING_SCREEN_ENABLED")
 frame:RegisterEvent("LOADING_SCREEN_DISABLED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(frame)
 local resumed = false
 frame:SetScript("OnEvent", function(_, event, a, b)
 	if event == "QUEST_DATA_LOAD_RESULT" then

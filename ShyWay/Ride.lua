@@ -822,6 +822,7 @@ Shy:On("SHY_LOGIN", function()
 	-- tram or within NEAR yards of a ride's line or stop, where a ride can begin; else every FAR seconds.
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(events)
 	events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 	local due = 0
 	local function Look()

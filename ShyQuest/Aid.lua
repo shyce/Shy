@@ -510,6 +510,7 @@ local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED", "TRAINER_SHOW", "TRAINER_UPDATE", "AUCTION_HOUSE_SHOW" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event, id)
 	if not ns.char then return end
 	if event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then

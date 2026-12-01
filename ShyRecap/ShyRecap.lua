@@ -17,6 +17,7 @@ local C = UI.colors
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Recap",
 	category = "combat",
+	rest = { on = false },   -- off with no reload: no line when you die
 	icon = MEDIA .. "ShyRecap",
 	smallIcon = MEDIA .. "ShyRecapSmall",
 	savedVariables = "ShyRecapDB",

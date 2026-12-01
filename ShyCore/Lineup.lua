@@ -5,7 +5,9 @@
 -- Only C_CooldownViewer.SetLayoutData writes: the game's layout code never runs ours.
 --
 --   Shy.Lineup.Has(build)      a lineup exists for this character's class and the build id
---   Shy.Lineup.Write(build, name)  writes and activates it: true, or false and why
+--   Shy.Lineup.Write(build, name)  writes it, and makes it the one in use unless one of yours is: true (then
+--                                  "kept" while yours stays in use), or false and why
+--   Shy.Lineup.Own()           a cooldown layout of yours is in use for this class (made in the game's Cooldown Settings)
 --   Shy.Lineup.Current()       the build id last written for this character
 --   Shy.Lineup.Refresh()       at login: writes it again if it would be laid out otherwise now
 --   Shy.Lineup.Report()        what the cooldown manager holds, as text
@@ -168,7 +170,8 @@ end
 Shy:On("SHY_LOGIN", function() L.Refresh() end)
 
 -- Writes the build's lineup into the game's cooldown layouts and makes it this class's active one,
--- replacing any lineup written before. The character's other layouts are kept as they are.
+-- replacing any lineup written before. The character's other layouts are kept as they are, and one of
+-- theirs in use stays in use.
 function L.Write(build, name)
 	local lineup = Lineup(build)
 	if not lineup then return false, "There is no cooldown lineup for this build." end
@@ -193,6 +196,9 @@ function L.Write(build, name)
 	local names, mine = data[NAMES], data[LAYOUTS][tag] or {}
 	data[LAYOUTS][tag] = mine
 
+	-- A layout of yours in use stays in use: ours is saved beside it, to pick in the game's Cooldown Settings.
+	local using = data[ACTIVE][tag]
+	local theirs = using ~= nil and mine[using] ~= nil and not Ours(names[using])
 	-- Our earlier lineup gives up its place; its id is kept for the new one.
 	local id
 	for layoutID in pairs(mine) do
@@ -210,12 +216,26 @@ function L.Write(build, name)
 	end
 	mine[id] = Layout(lineup)
 	names[id] = PREFIX .. (name or build)
-	data[ACTIVE][tag] = id
+	if not theirs then data[ACTIVE][tag] = id end
 
 	C_CooldownViewer.SetLayoutData(Encode(data))
 	Mine()[P.Character()] = build
 	Marks()[P.Character()] = Mark(mine[id])
+	if theirs then return true, "kept" end
 	return true
+end
+
+function L.Own()
+	if not C_CooldownViewer.IsCooldownViewerAvailable() then return false end
+	local spec = C_SpecializationInfo.GetSpecialization()
+	if not spec then return false end
+	local data = Decode(C_CooldownViewer.GetLayoutData())
+	-- (Unreadable: taken as yours, so nothing of it is touched.)
+	if not data then return true end
+	local tag = select(3, UnitClass("player")) * 10 + spec
+	local using = (data[ACTIVE] or {})[tag]
+	local layouts = (data[LAYOUTS] or {})[tag] or {}
+	return using ~= nil and layouts[using] ~= nil and not Ours((data[NAMES] or {})[using])
 end
 
 -- What the cooldown manager holds for this character, for the copy box.

@@ -19,7 +19,14 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyTweaks\\Media\\ShyTweaks",
 	smallIcon = "Interface\\AddOns\\ShyTweaks\\Media\\ShyTweaksSmall",
 	savedVariables = "ShyTweaksDB",
+	-- (frames: the windows moved when that was a tweak, read once by ShySkin, which moves them now.)
 	defaults = { features = {}, options = {}, frames = {}, bagOffset = { x = 0, y = 0 } },
+	-- Off with no reload: every tweak off, each undoing what it did.
+	rest = function()
+		local out = {}
+		for _, f in ipairs(ns.features) do out["features." .. f.id] = false end
+		return out
+	end,
 })
 ns.T = T
 
@@ -153,6 +160,7 @@ local function Same(a, b)
 end
 
 function ns.TakeCVar(feature, cvar, value)
+	if ns.left then return end   -- (given back for good: Shy.Leave)
 	local now = GetCVar(cvar)
 	if now == nil then return end   -- (the game has no such setting)
 	local saved = T.db.options[feature.id]
@@ -171,6 +179,17 @@ function ns.ReturnCVar(feature, cvar)
 	if had == nil then return end
 	restore[cvar] = nil
 	if Had(cvar) == nil and not Same(GetCVar(cvar), had) then SetCVar(cvar, had) end
+end
+
+-- A game setting a tweak kept, handed to another addon that holds it now (`to`, an addon whose db.cvars keeps what
+-- it changes): what it was is kept there, given back when that addon lets go, and the setting is left as it is.
+function ns.HandCVar(feature, cvar, to)
+	local restore = T.db.options[feature.id].restore
+	local had = restore and restore[cvar]
+	if had == nil then return end
+	restore[cvar] = nil
+	local kept = to and to.db and to.db.cvars
+	if kept and kept[cvar] == nil then kept[cvar] = had end
 end
 
 -- For other addons (Shy.addons.Tweaks:Holds(cvar)): whether a tweak holds this game setting right now.
@@ -248,13 +267,14 @@ function T:ResetAll()
 			f:Sync()
 		end
 	end
-	if ns.ResetWindows then ns.ResetWindows() end
 	self:ResetDB()
 	for _, f in ipairs(ns.features) do f:Sync() end
 end
 
 T:Command("resetwindows", "put the windows and bags you moved back", function()
-	if ns.ResetWindows then ns.ResetWindows() end
+	-- (The game's windows are moved with ShySkin now: its own way back.)
+	local skin = Shy.addons.Skin
+	if skin and skin.ResetWindows then skin:ResetWindows() end
 	if ns.ResetBags then ns.ResetBags() end
 	T:Print("your windows and bags are back where the game puts them.")
 end)
@@ -263,3 +283,26 @@ end)
 T:Command("casters", nil, function()
 	if ns.CastersReport then Shy.UI.ShowCopyBox("Who cast that buff", ns.CastersReport()) end
 end)
+
+-- Going back to the game's UI (Shy.Leave): every game setting a tweak holds as you had it, and left alone after.
+if Shy.Leave then
+	local function Held()
+		for _, saved in pairs(T.db and T.db.options or {}) do
+			if type(saved) == "table" and saved.restore and next(saved.restore) ~= nil then return true end
+		end
+		return false
+	end
+	Shy.Leave.Part({ id = "tweaks", order = 35, title = Shy.Leave.OPTIONS,
+		has = Held,
+		back = function()
+			ns.left = true
+			for _, saved in pairs(T.db.options) do
+				if type(saved) == "table" and saved.restore then
+					for cvar, value in pairs(saved.restore) do
+						if GetCVar(cvar) ~= nil then SetCVar(cvar, value) end
+					end
+					saved.restore = nil
+				end
+			end
+		end })
+end

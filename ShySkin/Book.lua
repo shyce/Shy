@@ -60,7 +60,7 @@ end
 local function Paint(kit)
 	local frame = ItemTextFrame
 	for _, region in ipairs(Stone(frame)) do kit:Hide(region) end
-	ns.Window(kit, frame, { portrait = false })
+	ns.Window(kit, frame, { portrait = false, game = true })
 	kit:Hide(frame.Inset.NineSlice)
 	kit:Hide(frame.Inset.Bg)
 	ns.ScrollBar(kit, ItemTextScrollFrame.ScrollBar)

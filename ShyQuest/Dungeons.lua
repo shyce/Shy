@@ -241,7 +241,14 @@ local function Apply(answers)
 	end)
 end
 
+-- Only with something to add their quests to: the quest window on, with leveling help (Zone or Guide). Without, setup
+-- neither asks nor says it, and Finish leaves your dungeons as they are.
+local function Offered()
+	return ns.Routed() and ns.Levelling()
+end
+
 local function Run(plan)
+	if not Offered() then return false end
 	local p, act = plan.dungeons, Shy.Setup.Act(plan)
 	-- Joining a profile keeps its dungeons unless the page was touched.
 	if act == "use" and not p.touched then return false end
@@ -252,6 +259,7 @@ end
 
 Dungeons.Step = {
 	id = "dungeons", order = 24, title = "Dungeons", glyph = "kill",
+	offered = Offered,
 	ask = function() return ("Pick the dungeons you'll run, %s"):format(UnitName("player")) end,
 	lead = "Your guide adds their quests, with where to pick them up, what to do inside and where to turn them in.",
 	brief = function(plan)

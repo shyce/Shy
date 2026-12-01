@@ -8,12 +8,18 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyXP\\Media\\ShyXP",
 	smallIcon = "Interface\\AddOns\\ShyXP\\Media\\ShyXPSmall",
 	savedVariables = "ShyXPDB",
+	-- Off with no reload: the game's own XP and reputation bars under the action bars, with its own numbers; nothing
+	-- of ours on them, on a tooltip or in chat.
+	rest = { place = "under", barStyle = "blizzard", blizzText = true, questOverlay = false, barText = "off", tooltip = false,
+		levelSummary = false },
 	keep = { runs = true },                -- every character's levels belong to the account (Splits.lua)
 	defaults = {
 		runs = {},                         -- by character GUID: name, class, realm, levels
 		compare = "auto",                  -- the run splits are set against: auto (the furthest) | off | a GUID
-		barStyle = "shy",                  -- shy (our bar over the default one) | blizzard
-		place = "quest",                -- where the bars go: quest (the quest window, with ShyQuest) | under (the
+		-- (As it ships the game's own bar stays where the game puts it, with our bands and stats on it; under the
+		-- console's layout, a piece of the console as chat and the meter are, ours in your theme: ns.Style.)
+		barStyle = "auto",                 -- auto (ours with the console, the game's without) | shy (ours) | blizzard
+		place = "under",                -- where the bars go: quest (the quest window, with ShyQuest) | under (the
 		                                   -- game's own bars under the action bars, restyled) | box (the stats window)
 		bubbles = true,
 		blizzText = false,                 -- the default "XP: 1234 / 5000" text (blizzard style only)
@@ -84,6 +90,17 @@ end
 function ns.Place()
 	if T.db.place == "quest" and not Shy.addons.Quest then return "under" end
 	return T.db.place
+end
+
+-- The bars' style as it stands now: "shy" (ours, in your theme) or "blizzard" (the game's). Automatic is ours while
+-- the console's layout is in use (ShyDock), the game's without it.
+function ns.Style()
+	local style = T.db.barStyle
+	if style == "auto" then
+		local dock = Shy.addons.Dock
+		return (dock and dock.ConsoleActive and dock:ConsoleActive()) and "shy" or "blizzard"
+	end
+	return style
 end
 
 function ns.Places()
@@ -311,6 +328,8 @@ function T:OnLoad()
 	char = ShyXPCharDB
 	ns.char = char
 	ns.CarryOver(self.db, self.isNew)
+	-- (The game's bar was its default for a while, never picked: Automatic now.)
+	self:Once("styleAuto", function(db) if db.barStyle == "blizzard" then db.barStyle = "auto" end end)
 	-- A reputation stat new since the switches were saved starts on.
 	local box = self.db.box
 	box.repTiles = box.repTiles or {}

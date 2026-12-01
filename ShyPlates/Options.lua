@@ -45,6 +45,7 @@ local function Tracking()
 end
 
 local function Relay() D.Relay() end
+local function Repaint() D.Restyle() end
 local function Names() D.Tell("UpdateName") end
 local function Health() D.Tell("UpdateHealth") end
 local function Stance() D.Tell("UpdateStance") end
@@ -63,9 +64,29 @@ T:Settings({
 	end,
 
 	{ key = "on", label = "Replace nameplates", words = "plates enemy health bars",
+		apply = function()
+			ns.Apply()
+			if T.db.on then D.Reveal() end
+		end,
 		desc = "Nameplates get this look, with casts, your debuffs and threat. Turn it off to get the game's back." },
 
 	{ section = "The plate" },
+	-- Each part the game's or ours: "As your look" is the game's while your look wears the game's art.
+	{ key = "border", label = "Border", words = "frame edge game blizzard native theme", enabled = On, apply = Repaint,
+		items = {
+			{ value = "look", text = "As your look" },
+			{ value = "game", text = "The game's" },
+			{ value = "theme", text = "Your theme's" },
+			{ value = "none", text = "None" },
+		},
+		desc = "What frames the health bar. The game's follows its nameplate style." },
+	{ key = "bar", label = "Bar", words = "fill texture game blizzard native hatch", enabled = On, apply = Repaint,
+		items = {
+			{ value = "look", text = "As your look" },
+			{ value = "game", text = "The game's" },
+			{ value = "theme", text = "Your theme's" },
+		},
+		desc = "How the health and cast bars are filled." },
 	{ key = "scale", label = "Size", min = 0.7, max = 1.5, step = 0.05, format = Percent, settle = true, enabled = On,
 		apply = Relay, desc = "How big every nameplate is." },
 	{ key = "width", label = "Width", min = 90, max = 160, step = 2, settle = true, enabled = On, apply = Relay,
@@ -78,6 +99,14 @@ T:Settings({
 			{ value = "off", text = "None" },
 		},
 		desc = "The number at the right end of the health bar." },
+	{ key = "stack", label = "Stacking", words = "stack overlap pile motion spread", enabled = On,
+		apply = function() D.Game() end,
+		items = {
+			{ value = "all", text = "Enemies and friends" },
+			{ value = "enemies", text = "Enemies" },
+			{ value = "game", text = "Game's setting" },
+		},
+		desc = "Plates push apart instead of piling up, so none hides behind another." },
 	{ key = "room", label = "Room when stacked", words = "stack overlap spacing",
 		enabled = With(Stacked, "The game isn't stacking nameplates."),
 		apply = function() D.Tell("Berth") end,
@@ -88,8 +117,9 @@ T:Settings({
 		desc = "Whole plate keeps debuffs and cast bars off the next plate. Name and bar stacks them tighter." },
 	{ key = "font", label = "Name font", enabled = On, apply = Relay,
 		items = {
+			{ value = "look", text = "As your look" },
+			{ value = "game", text = "The game's" },
 			{ value = "shy", text = "Rounded" },
-			{ value = "game", text = "Game font" },
 		},
 		desc = "Both show names in every alphabet. Names past the game's 40 nameplates change at your next login." },
 	{ key = "nameSize", label = "Name size", min = 9, max = 14, step = 1, settle = true, enabled = On, apply = Relay,
@@ -166,6 +196,9 @@ T:Settings({
 			D.Tell("UpdateColor")
 		end,
 		desc = "Your own pet gets a full nameplate with its health. With threat colors on, its bar says how well it holds what it fights." },
+	{ key = "petSize", label = "Your pet's size", min = 0.7, max = 1.2, step = 0.05, format = Percent, settle = true,
+		words = "pet plate scale bigger smaller", enabled = On, apply = function() D.Tell("Size") end,
+		desc = "How big your pet's nameplate is next to the others. It's always drawn on top." },
 	{ note = "In dungeons, raids and battlegrounds the game draws friendly nameplates itself." },
 
 	{ section = "Colors" },
@@ -181,7 +214,7 @@ T:Settings({
 		desc = "In a group, health bars go green, orange, then red as you lose your hold. Solo, a neutral mob turns red once it attacks you." },
 	{ note = "Blue means another tank has that mob." },
 
-	{ note = "The game decides who gets a nameplate and whether they stack. You'll find those under Game in this window." },
+	{ note = "The game decides who gets a nameplate. You'll find that under Game in this window." },
 })
 
 -- Your role picked or changed somewhere else: its row reads again.

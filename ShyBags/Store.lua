@@ -247,6 +247,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 events:RegisterEvent("PLAYER_LEVEL_UP")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(events)
 events:RegisterEvent("PLAYER_LOGOUT")
 events:SetScript("OnEvent", function(_, event, a, b)
 	if not db then return end

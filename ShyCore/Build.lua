@@ -21,7 +21,8 @@
 --   Shy.Build.Stale()      the talents are to be read again (one was just bought)
 --   Shy.Build.Builds()     the class's builds for a picker: { { build, tag, on, reset } }
 --   Shy.Build.Pick(id)     picks one from a menu or the settings: followed, and the cooldown manager laid out for it
---   Shy.Build.Lineup(id)   the cooldown manager laid out for a build: true once written (it shows after a reload)
+--   Shy.Build.Lineup(id)   the cooldown manager laid out for a build: true once written and in use (it shows after a
+--                          reload); a cooldown layout of your own in use stays, and ours waits beside it
 --   Shy.Build.Over(want, have)   the ranks you hold in a talent past what your build puts there (0: none)
 --   Shy.Build.OverSays(name, want, have, reset)   what that talent's hover says: { { text, color }, ... }. reset:
 --                          the window has a Reset of its own
@@ -391,6 +392,11 @@ function B.Lineup(id)
 	local one = B.Find(id)
 	local ok, why = lineup.Write(id, one and one.name)
 	if not ok then Shy.core:Print(why) end
+	-- (Your own cooldown layout stays in use: nothing changes on screen, so no reload.)
+	if ok and why == "kept" then
+		Shy.core:Print("your own cooldown layout stays. The one for your build is in the game's Cooldown Settings to pick.")
+		return false
+	end
 	return ok
 end
 
@@ -525,7 +531,8 @@ end
 
 -- Setup's first question, before the theme and the screen: the layout, the keys and the gear advice go by it.
 B.Step = {
-	id = "talents", order = 12, title = "Play as", glyph = "up", guided = true,
+	-- (Not one of the guided pages: following a build is yours to opt into, from its line on your setup.)
+	id = "talents", order = 12, title = "Play as", glyph = "up",
 	ask = "What do you want to play?",
 	brief = function(plan)
 		local build = Picked(plan)
@@ -574,7 +581,8 @@ B.Step = {
 	-- list's row, the one already followed too (chosen for good). The cooldown manager's lineup shows after the
 	-- reload that ends the setup: the row asks for it.
 	Run = function(plan)
-		if not Picked(plan) then return false end
+		-- (Skipped, with no talent point spent: nothing is chosen for you.)
+		if not Picked(plan) or not B.Step.told(plan) then return false end
 		plan.talents.picked = nil   -- (chosen for good now: the next plan reads it as any other)
 		Shy.Settings.Set(Shy.Settings.Entry("Core", "build"), plan.talents.build)
 		return false

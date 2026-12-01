@@ -1,0 +1,706 @@
+-- Our tracker: the quests you track, by zone, in the quest window's look. It stands in for the game's tracker
+-- while it is on (look.on) and the quest window is off. The game's tracker is parked under it (Tracker.lua) and
+-- comes back for what this doesn't show: a scenario, a tracked recipe, a gamepad.
+--
+--   a zone       its name, how many of your quests are there and their levels. A click folds it. The zone
+--                you're in comes first, the rest in your log's order.
+--   a quest      its mark (what it asks for next, or the gold ? once it's done), its name and its level in its
+--                difficulty color, its item as a button at the right. Under it each objective: its letter where
+--                there are several, the count at the right over a bar. Done, who takes it.
+--   a click      shows the quest on the map (a second click lets go). Shift-click links it. Right-click: its
+--                menu, as the quest window has it.
+--
+-- Its place: under the minimap, its top level with the side bars' top and a seam off them (ns.QuestHome). In
+-- ShyDock's console the column under the deck gives it its place, width and room (box.room).
+-- Item buttons are secure, so they stand in a frame of their own, placed by screen position out of a fight. In a
+-- fight the rows stay where they are while a button is up: counts and colors are written, a new row waits.
+
+local ADDON, ns = ...
+local T = ns.T
+local L, Tips = ns.Log, ns.Tips
+local UI = Shy.UI
+local C = UI.colors
+
+local O = {}
+ns.OurTracker = O
+
+local S = {
+	width = 270, pad = 10,
+	rail = 19, mark = 20, gutter = 36,      -- the marks' middle, their size, and where words start
+	strip = UI.HEAD.piece.line - 2,         -- the title strip, as the quest window's
+	top = UI.HEAD.piece.line + 5,           -- the first row's top
+	foot = 7,                               -- under the last row
+	zone = 20, title = 17, line = 14,       -- a zone's line, a quest's name, one of its lines
+	gap = 4, zoneGap = 3,                   -- between two quests, and over a zone after the first
+	letter = 12, bar = 30, barTall = 3, check = 10, caret = 10,
+	tile = 22, seam = 4,                    -- an item's button; the seam kept from what stands under it
+	least = 120,                            -- the least room it is given
+	tick = 1,                               -- seconds between a timer's redraws
+}
+-- What it keeps clear of under it, standing alone: the bottom bars, chat and the meter.
+local UNDER = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight", "MainStatusTrackingBarContainer",
+	"SecondaryStatusTrackingBarContainer", "ChatFrame1", "DamageMeter", "MicroMenuContainer", "BagsBar" }
+local OTHER = "Other"
+
+local box, list, holder
+local rows, zones, tiles = {}, {}, {}
+local given, room                 -- ShyDock's width and room for it, while its column holds it
+local laid                        -- the shape of what was last laid (Shape)
+local pending = false             -- a change waits for the fight's end
+local timed = false               -- a timed quest shows: redrawn every second
+
+-- Whether it stands in for the game's tracker.
+function O.Wanted()
+	if T.asleep or not T.db.look.on or T.db.card.shown then return false end
+	return not (ns.Yield ~= nil and ns.Yield.To("tracker"))
+end
+
+local function Width()
+	return given or S.width
+end
+
+-- A frame's left, bottom, right and top in UIParent units, or nil while hidden or unreadable.
+local function Rect(frame)
+	if not (frame and frame.IsVisible) then return nil end
+	local up = frame:IsVisible()
+	if issecretvalue(up) or not up then return nil end
+	local l, b, w, h = frame:GetScaledRect()
+	if not (l and b and w and h) or issecretvalue(l) or issecretvalue(b) or issecretvalue(w) or issecretvalue(h) then return nil end
+	local ox, oy = UIParent:GetScaledRect()
+	local s = UIParent:GetEffectiveScale()
+	return (l - ox) / s, (b - oy) / s, (l + w - ox) / s, (b + h - oy) / s
+end
+
+-- How tall it may grow from where it stands, in its own units.
+local function Room()
+	local scale = box:GetScale()
+	if room then return math.max(S.least, room / scale) end
+	local l, _, r, t = Rect(box)
+	if not l then return UIParent:GetHeight() * 0.5 / scale end
+	local floor = 0
+	for _, name in ipairs(UNDER) do
+		local fl, _, fr, ft = Rect(rawget(_G, name))
+		if fl and fl < r and fr > l and ft < t then floor = math.max(floor, ft + S.seam) end
+	end
+	return math.max(S.least, (t - floor) / scale)
+end
+
+-- The quests
+
+-- A count's words without the count: "3/15 Defias Trapper slain" and "Defias Trapper slain: 3/15" both read
+-- "Defias Trapper slain".
+local function Bare(text)
+	text = text:gsub("^%s*%d+%s*/%s*%d+%s+", "")
+	return (text:gsub(":%s*%d+%s*/%s*%d+%s*$", ""))
+end
+
+-- Its item, while the game gives it a button: { link, icon, charges, index }.
+local function Item(id, complete)
+	local index = C_QuestLog.GetLogIndexForQuestID(id)
+	if not index or index <= 0 then return nil end
+	local link, icon, charges, whenDone = GetQuestLogSpecialItemInfo(index)
+	if not link or (complete and not whenDone) then return nil end
+	return { link = link, icon = icon, charges = charges, index = index, item = tonumber(link:match("item:(%d+)")) }
+end
+
+local function Clock(seconds)
+	seconds = math.max(0, math.floor(seconds))
+	if seconds >= 3600 then return ("%d:%02d:%02d"):format(seconds / 3600, seconds / 60 % 60, seconds % 60) end
+	return ("%d:%02d"):format(seconds / 60, seconds % 60)
+end
+
+-- A quest as it is drawn: { id, title, level, done, failed, kind, lines, item }.
+local function Quest(entry)
+	local id = entry.id
+	local q = { id = id, title = entry.title, level = entry.level, done = entry.complete, failed = entry.failed, lines = {} }
+	if q.failed then
+		q.lines[1] = { text = "Failed", color = C.bad }
+	elseif ns.Folded(id) then
+		-- (Its objectives folded away from its menu, as on the quest window: its name alone.)
+	elseif q.done then
+		local who = ns.QuestTaker and ns.QuestTaker(id)   -- (the nearest who would: LogRows.lua)
+		q.lines[1] = { text = who and ("Turn in to " .. who) or "Ready to turn in", color = C.good, check = true }
+	else
+		q.kind = ns.QuestKind(id)
+		local letters = ns.Objectives(id)
+		for index, goal in ipairs(L.Goals(id)) do
+			if goal.text and goal.text ~= "" then
+				local counted = (goal.need or 0) > 1
+				q.lines[#q.lines + 1] = { text = counted and Bare(goal.text) or goal.text, done = goal.finished,
+					have = counted and goal.have or nil, need = counted and goal.need or nil,
+					letter = letters and letters[index] or nil }
+			end
+		end
+	end
+	local left, total = L.Clock(id)
+	if left and not q.done then
+		q.clock = true
+		table.insert(q.lines, 1, { text = "Time left", right = Clock(left), color = C.alert, total = total })
+	end
+	q.item = Item(id, q.done)
+	return q
+end
+
+-- The zones and their quests, the zone you're in first. Each { name, here, open, quests, low, high }.
+local function Model()
+	local groups, byName = {}, {}
+	-- (Open as you left it, in the list beside the map too; at first only the zone you're in: ns.ZoneOpen.)
+	local here = GetZoneText()
+	for index = 1, C_QuestLog.GetNumQuestWatches() do
+		local id = C_QuestLog.GetQuestIDForQuestWatchIndex(index)
+		local entry = id and L.entries[id]
+		if entry then
+			local name = entry.header and entry.header ~= "" and entry.header or OTHER
+			local group = byName[name]
+			if not group then
+				group = { name = name, here = name == here, quests = {},
+					open = ns.ZoneOpen == nil or ns.ZoneOpen(name, here) }
+				byName[name] = group
+				groups[#groups + 1] = group
+			end
+			group.quests[#group.quests + 1] = Quest(entry)
+			local level = entry.level
+			if level and level > 0 then
+				group.low = math.min(group.low or level, level)
+				group.high = math.max(group.high or level, level)
+			end
+		end
+	end
+	-- (In your log's order, the zone you're in first.)
+	local order = {}
+	for i, entry in ipairs(L.order) do
+		local name = entry.header or OTHER
+		if not order[name] then order[name] = i end
+	end
+	table.sort(groups, function(a, b)
+		if a.here ~= b.here then return a.here end
+		return (order[a.name] or math.huge) < (order[b.name] or math.huge)
+	end)
+	return groups
+end
+
+-- What decides where everything stands: a row moves only when this changes.
+local function Shape(groups, popups)
+	local parts = { #popups, tostring(ns.char and ns.char.objectivesShut) }
+	for _, group in ipairs(groups) do
+		parts[#parts + 1] = group.name .. (group.open and "+" or "-")
+		if group.open then
+			for _, q in ipairs(group.quests) do
+				parts[#parts + 1] = q.id .. ":" .. #q.lines .. (q.item and "i" or "")
+			end
+		end
+	end
+	return table.concat(parts, ",")
+end
+
+-- Rows
+
+local function Light(row, on)
+	row.light:SetShown(on)
+end
+
+local function RowEnter(row)
+	Light(row, true)
+	if row.id and T.db.tips and L.entries[row.id] then
+		local lines = Tips.Lines()
+		Tips.Quest(lines, row.id, true)
+		Tips.Open(row, lines, { side = "LEFT" })
+	end
+end
+
+local function RowLeave(row)
+	Light(row, false)
+	Tips.Close(row)
+end
+
+local function RowClick(row, button)
+	if button ~= "LeftButton" or Shy.HUD.WasDragged(box) then return end
+	if row.popup then
+		ns.OpenQuestPopup(row.id, row.offer)
+		return
+	end
+	if row.zone then
+		if ns.SetZoneOpen then ns.SetZoneOpen(row.zone, not row.open) end
+		return
+	end
+	if not row.id then return end
+	if IsModifiedClick("CHATLINK") and ChatFrameUtil.TryInsertQuestLinkForQuestID(row.id) then return end
+	if ns.ShowQuest then ns.ShowQuest(row.id) else ns.OpenQuest(row.id) end
+end
+
+local function RowMenu(root, row)
+	if not (row.id and L.entries[row.id]) then return end
+	local title = L.entries[row.id].title
+	root:CreateSection(title)
+	ns.QuestActions(root, row.id, title)
+end
+
+local function Line(row, i)
+	local line = row.lines[i]
+	if line then return line end
+	line = UI.Text(row, "", 11, false, C.text)
+	line:SetWordWrap(false)
+	line.right = UI.Text(row, "", 10, false, C.text)
+	line.right:SetJustifyH("RIGHT")
+	line.track = row:CreateTexture(nil, "ARTWORK")
+	UI.BoxFit(line.track, S.bar, S.barTall)
+	UI.Paint(line.track, C.rowEdge, 1)
+	line.fill = row:CreateTexture(nil, "ARTWORK", nil, 1)
+	UI.BoxFit(line.fill, 1, S.barTall)
+	UI.Paint(line.fill, Shy.Theme.Accent)
+	line.check = row:CreateTexture(nil, "ARTWORK")
+	line.check:SetSize(S.check, S.check)
+	line.check:SetTexture(ns.MEDIA .. "Check")
+	UI.Tint(line.check, C.good)
+	line.letter = ns.CreateLetter(row, S.letter)
+	row.lines[i] = line
+	return line
+end
+
+local function NewRow()
+	local row = CreateFrame("Button", nil, list)
+	row:RegisterForClicks("LeftButtonUp")
+	row.light = row:CreateTexture(nil, "BACKGROUND", nil, 2)
+	row.light:SetAllPoints()
+	UI.Paint(row.light, C.hot, 0.06)
+	row.light:Hide()
+	row.mark = ns.CreateMark(row, S.mark)
+	row.mark:SetFlat(true)   -- (a list's marks: the emblem alone, as in the quests beside the map)
+	row.mark:SetPoint("CENTER", row, "TOPLEFT", S.rail, -S.title / 2)
+	row.caret = row:CreateTexture(nil, "ARTWORK")
+	row.caret:SetSize(S.caret, S.caret)
+	row.caret:SetTexture(Shy.Skin.GLYPH.caret)
+	row.caret:SetPoint("CENTER", row, "TOPLEFT", S.rail, -S.zone / 2)
+	row.title = UI.Text(row, "", 12, true, C.text)
+	row.title:SetWordWrap(false)
+	row.sub = UI.Text(row, "", 10, false, C.dim)
+	row.sub:SetJustifyH("RIGHT")
+	row.lines = {}
+	row:SetScript("OnEnter", RowEnter)
+	row:SetScript("OnLeave", RowLeave)
+	row:SetScript("OnClick", RowClick)
+	Shy.HUD.Manage(box, row, function(root) RowMenu(root, row) end)
+	return row
+end
+
+local function Row(n)
+	rows[n] = rows[n] or NewRow()
+	return rows[n]
+end
+
+local function Blank(row)
+	row.id, row.zone, row.popup, row.item = nil, nil, nil, nil
+	row:Hide()
+	for _, line in ipairs(row.lines) do
+		line:Hide()
+		line.right:Hide()
+		line.track:Hide()
+		line.fill:Hide()
+		line.check:Hide()
+		line.letter:Hide()
+	end
+end
+
+-- A zone's line: the caret, its name, and how many quests at which levels.
+local function WriteZone(row, group, width)
+	row.zone, row.open = group.name, group.open
+	row.mark:Hide()
+	row.caret:Show()
+	row.caret:SetRotation(group.open and 0 or math.pi / 2)
+	UI.Tint(row.caret, group.here and C.text or C.dim, 1)
+	row.title:SetText(group.name)
+	UI.Ink(row.title, group.here and C.text or C.dim)
+	row.title:ClearAllPoints()
+	row.title:SetPoint("LEFT", row, "TOPLEFT", S.gutter, -S.zone / 2)
+	local levels = group.low and (group.low == group.high and ns.LevelText(group.low)
+		or ns.LevelText(group.low) .. UI.Wrap(C.dim, "-") .. ns.LevelText(group.high)) or ""
+	row.sub:SetText(#group.quests .. (levels ~= "" and (UI.Wrap(C.dim, "  ·  ") .. levels) or ""))
+	row.sub:ClearAllPoints()
+	row.sub:SetPoint("RIGHT", row, "TOPRIGHT", -S.pad, -S.zone / 2)
+	row.sub:Show()
+	row.title:SetWidth(width - S.gutter - S.pad - row.sub:GetStringWidth() - 8)
+	row:SetHeight(S.zone)
+	return S.zone
+end
+
+-- One of a quest's lines `y` under the row's top: its letter or check, its words, its count over a bar.
+local function WriteLine(row, line, entry, y, width)
+	local x = S.gutter
+	line.letter:Set(entry.letter, entry.done)
+	if entry.letter then
+		line.letter:ClearAllPoints()
+		line.letter:SetPoint("CENTER", row, "TOPLEFT", x + S.letter / 2, -y - S.line / 2)
+		x = x + S.letter + 4
+	elseif entry.check then
+		line.check:ClearAllPoints()
+		line.check:SetPoint("LEFT", row, "TOPLEFT", x, -y - S.line / 2)
+		line.check:Show()
+		x = x + S.check + 4
+	end
+	local taken = 0
+	local right = entry.right
+	if entry.need then
+		right = UI.Wrap(entry.done and C.good or C.text, entry.have) .. UI.Wrap(C.dim, "/" .. entry.need)
+	end
+	if right then
+		line.right:SetText(right)
+		UI.Ink(line.right, entry.color or C.text)
+		line.right:ClearAllPoints()
+		line.right:SetPoint("RIGHT", row, "TOPRIGHT", -S.pad, -y - S.line / 2)
+		line.right:Show()
+		taken = line.right:GetStringWidth() + 6
+	end
+	if entry.need and not entry.done then
+		line.track:ClearAllPoints()
+		line.track:SetPoint("RIGHT", line.right, "LEFT", -6, 0)
+		line.track:Show()
+		local share = math.min(1, (entry.have or 0) / entry.need)
+		line.fill:SetShown(share > 0)
+		line.fill:ClearAllPoints()
+		line.fill:SetPoint("LEFT", line.track, "LEFT")
+		UI.BoxFit(line.fill, math.max(1, S.bar * share), S.barTall)
+		taken = taken + S.bar + 6
+	end
+	line:SetText(entry.text)
+	UI.Ink(line, entry.color or (entry.done and C.dim or C.text))
+	line:SetWidth(math.max(20, width - x - S.pad - taken))
+	line:ClearAllPoints()
+	line:SetPoint("LEFT", row, "TOPLEFT", x, -y - S.line / 2)
+	line:Show()
+	return S.line
+end
+
+-- A quest: its mark, its name and level, its lines.
+local function WriteQuest(row, q, width)
+	row.id = q.id
+	row.caret:Hide()
+	row.mark:Show()
+	if q.done then row.mark:Set("turnin") else row.mark:Set("goal", false, nil, q.kind) end
+	row.mark:SetAlpha(q.failed and 0.5 or 1)
+	local level = ns.LevelText(q.level)
+	row.title:SetText(q.title .. (level ~= "" and ("  " .. level) or ""))
+	UI.Ink(row.title, q.failed and C.dim or C.text)
+	row.title:ClearAllPoints()
+	row.title:SetPoint("LEFT", row, "TOPLEFT", S.gutter, -S.title / 2)
+	row.title:SetWidth(width - S.gutter - S.pad - (q.item and (S.tile + 4) or 0))
+	row.sub:Hide()
+	row.item = q.item
+	local y = S.title
+	for i, entry in ipairs(q.lines) do y = y + WriteLine(row, Line(row, i), entry, y, width) end
+	row:SetHeight(y)
+	return y
+end
+
+-- A quest waiting for a click (the game's box for it, in its tracker): its mark, its name, what a click does.
+local function WritePopup(row, popup, width)
+	row.id, row.popup, row.offer = popup.id, true, popup.offer
+	row.caret:Hide()
+	row.mark:Show()
+	row.mark:Set(popup.offer and "pickup" or "turnin")
+	row.mark:SetAlpha(1)
+	row.title:SetText(popup.title)
+	UI.Ink(row.title, C.alert)
+	row.title:ClearAllPoints()
+	row.title:SetPoint("LEFT", row, "TOPLEFT", S.gutter, -S.title / 2)
+	row.title:SetWidth(width - S.gutter - S.pad)
+	row.sub:Hide()
+	local y = S.title + WriteLine(row, Line(row, 1), { text = popup.offer and "Click to see the quest" or "Click to turn it in",
+		color = C.dim }, S.title, width)
+	row:SetHeight(y)
+	return y
+end
+
+-- The item buttons
+
+local function TileEnter(tile)
+	GameTooltip:SetOwner(tile, "ANCHOR_LEFT")
+	GameTooltip:SetQuestLogSpecialItem(tile.index)
+	GameTooltip:Show()
+end
+
+local function NewTile(n)
+	local tile = CreateFrame("Button", "ShyQuestObjectiveItem" .. n, holder, "SecureActionButtonTemplate")
+	tile:SetSize(S.tile, S.tile)
+	tile:RegisterForClicks("AnyUp", "AnyDown")
+	tile:SetAttribute("type", "item")
+	tile.icon = tile:CreateTexture(nil, "ARTWORK")
+	tile.icon:SetPoint("TOPLEFT", 1, -1)
+	tile.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	tile.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	tile.count = tile:CreateFontString(nil, "OVERLAY")
+	tile.slot = Shy.Slot.New(tile, { icon = tile.icon })
+	tile.slot:Count(tile.count)
+	tile.cooldown = CreateFrame("Cooldown", nil, tile, "CooldownFrameTemplate")
+	tile.cooldown:SetAllPoints(tile.icon)
+	tile:SetScript("OnEnter", TileEnter)
+	tile:SetScript("OnLeave", GameTooltip_Hide)
+	tile:Hide()
+	return tile
+end
+
+local function Cooldowns()
+	for _, tile in ipairs(tiles) do
+		if tile:IsShown() and tile.index then
+			local start, duration, enable = GetQuestLogSpecialItemCooldown(tile.index)
+			if start then CooldownFrame_Set(tile.cooldown, start, duration, enable) end
+		end
+	end
+end
+
+-- Each item's button at the right of its quest's name. Out of a fight only.
+local function Stand()
+	if InCombatLockdown() then
+		pending = true
+		return
+	end
+	local up = box:IsShown() and not (ns.char and ns.char.objectivesShut)
+	holder:SetShown(up)
+	holder:SetScale(box:GetEffectiveScale() / UIParent:GetEffectiveScale())
+	local n = 0
+	for _, row in ipairs(rows) do
+		if up and row:IsShown() and row.item and row:GetRight() then
+			n = n + 1
+			local tile = tiles[n] or NewTile(n)
+			tiles[n] = tile
+			local item = row.item
+			tile.index = item.index
+			tile:SetAttribute("item", item.item and ("item:" .. item.item) or item.link)
+			tile.icon:SetTexture(item.icon)
+			tile.count:SetText(item.charges and item.charges > 1 and item.charges or "")
+			tile:ClearAllPoints()
+			tile:SetPoint("TOPRIGHT", holder, "BOTTOMLEFT", row:GetRight() - S.pad + 2, row:GetTop() + 1)
+			tile:Show()
+		end
+	end
+	for i = n + 1, #tiles do tiles[i]:Hide() end
+	Cooldowns()
+end
+
+local function TilesUp()
+	for _, tile in ipairs(tiles) do
+		if tile:IsShown() then return true end
+	end
+	return false
+end
+
+-- Laying it out
+
+local function Lay()
+	if not box then return end
+	local wanted = O.Wanted() and ns.TrackerParked()
+	local groups = wanted and Model() or {}
+	local popups = wanted and ns.QuestPopups() or {}
+	local any = #popups > 0
+	for _, group in ipairs(groups) do any = any or #group.quests > 0 end
+	O.any = wanted and any
+	local shape = Shape(groups, popups)
+	-- (In a fight with a button up, the rows hold their places: only what keeps its shape is written.)
+	if InCombatLockdown() and TilesUp() and shape ~= laid then
+		pending = true
+		return
+	end
+	laid = shape
+	local width = Width()
+	box:SetWidth(width)
+	list:SetWidth(width)
+	local shut = ns.char and ns.char.objectivesShut == true
+	O.fold:Set(not shut)
+	UI.FoldLine(list, not shut)
+	-- (How full your log is.)
+	list.count:SetText(("%d of %d"):format(L.held or #L.order, L.most or C_QuestLog.GetMaxNumQuestsCanAccept()))
+	local n, y = 0, S.top
+	local most = Room() - S.foot
+	timed = false
+	if not shut then
+		local left = 0
+		local function Put(write, thing, gap)
+			if y + gap >= most then
+				left = left + 1
+				return
+			end
+			n = n + 1
+			local row = Row(n)
+			Blank(row)
+			row:SetWidth(width)
+			local tall = write(row, thing, width)
+			if y + gap + tall > most and n > 1 then
+				Blank(row)
+				n = n - 1
+				left = left + 1
+				return
+			end
+			y = y + gap
+			row:ClearAllPoints()
+			row:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
+			row:Show()
+			y = y + tall
+		end
+		for _, popup in ipairs(popups) do Put(WritePopup, popup, 0) end
+		for g, group in ipairs(groups) do
+			Put(WriteZone, group, (g > 1 or #popups > 0) and S.zoneGap or 0)
+			if group.open then
+				for i, q in ipairs(group.quests) do
+					timed = timed or q.clock == true
+					Put(WriteQuest, q, i > 1 and S.gap or 1)
+				end
+			end
+		end
+		list.more:SetShown(left > 0)
+		if left > 0 then
+			list.more:SetText(("%d more"):format(left))
+			list.more:ClearAllPoints()
+			list.more:SetPoint("TOPLEFT", S.gutter, -y - 1)
+			y = y + S.line
+		end
+	else
+		list.more:Hide()
+	end
+	for i = n + 1, #rows do Blank(rows[i]) end
+	box:SetHeight(shut and UI.FOLDED or (y + S.foot))
+	Shy.HUD.Folded(box, shut)
+	Shy.HUD.Update(box)
+	C_Timer.After(0, Stand)
+end
+
+local soon = false
+function O.Refresh()
+	if soon then return end
+	soon = true
+	C_Timer.After(0, function()
+		soon = false
+		Lay()
+	end)
+end
+
+-- Its place
+
+-- Under the minimap, beside the side bars (ns.QuestHome). Not while ShyDock's console places it (box.arranged).
+local function Rehome()
+	if not box or box.arranged then return end
+	given, room = nil, nil
+	local point = ns.QuestHome(Width() * box:GetScale())
+	local was = box.defaultPoint
+	if not (was and was[1] == point[1] and was[2] == point[2] and math.abs(was[3] - point[3]) < 0.5 and math.abs(was[4] - point[4]) < 0.5) then
+		Shy.HUD.SetHome(box, point)
+	end
+	O.Refresh()
+end
+
+local rehomeDue = false
+local function RehomeSoon()
+	if rehomeDue then return end
+	rehomeDue = true
+	C_Timer.After(0.5, function()
+		rehomeDue = false
+		Rehome()
+	end)
+end
+
+local function Build()
+	box = Shy.HUD.Create({
+		id = "shyquest-objectives",
+		title = "ShyQuest: objectives",
+		width = S.width,
+		height = 60,
+		point = ns.QuestHome(S.width),
+		shown = function() return O.any == true end,
+		hang = true,
+		-- ShyDock's column says how wide it is while it stands there (own: it is its own again).
+		fit = function(_, w, own)
+			given = not own and w or nil
+			O.Refresh()
+		end,
+	})
+	-- ShyDock's column says how much room it has under the deck (nil: its own again).
+	box.room = function(h)
+		if room == h then return end
+		room = h
+		O.Refresh()
+	end
+	-- (... and lets it go: its own place, width and room again.)
+	box.letGo = function()
+		box.arranged = nil
+		Rehome()
+	end
+	list = CreateFrame("Frame", nil, box)
+	list:SetPoint("TOPLEFT")
+	list:SetPoint("BOTTOMLEFT")
+	list:SetWidth(S.width)
+	UI.Panel(list, { hud = true, title = S.strip })
+	local bar = CreateFrame("Button", nil, list)
+	bar:SetPoint("TOPLEFT", 2, -2)
+	bar:SetPoint("TOPRIGHT", -2, -2)
+	bar:SetHeight(S.strip)
+	bar:SetFrameLevel(list:GetFrameLevel() + 2)
+	O.fold = UI.FoldHead(bar, list, { title = "Objectives" })
+	bar:SetScript("OnMouseUp", function(_, button)
+		if button ~= "LeftButton" or Shy.HUD.WasDragged(box) then return end
+		ns.char.objectivesShut = not ns.char.objectivesShut or nil
+		O.Refresh()
+	end)
+	Shy.HUD.Manage(box, bar)
+	list.count = UI.Text(list, "", 10, false, C.dim)
+	UI.OnHead(list.count, "RIGHT", list, "RIGHT", -S.pad)
+	list.more = UI.Text(list, "", 10, false, C.dim)
+	list.more:Hide()
+	holder = CreateFrame("Frame", nil, UIParent)
+	holder:SetAllPoints(UIParent)
+	holder:SetFrameStrata("MEDIUM")
+	holder:SetFrameLevel(box:GetFrameLevel() + 20)
+	box:HookScript("OnShow", function() C_Timer.After(0, Stand) end)
+	box:HookScript("OnHide", function() Stand() end)
+	-- A timed quest's clock, once a second.
+	local wait = 0
+	box:SetScript("OnUpdate", Shy.Clocked("frame: objectives", function(_, elapsed)
+		if not timed then return end
+		wait = wait - elapsed
+		if wait > 0 then return end
+		wait = S.tick
+		Lay()
+	end))
+end
+
+-- ShyQuest's apply: it stands in for the game's tracker, or the game's comes back.
+function O.Apply()
+	if not O.Wanted() and not box then return end
+	if not box then Build() end
+	RehomeSoon()
+	O.Refresh()
+end
+
+local events = CreateFrame("Frame")
+for _, event in ipairs({ "QUEST_WATCH_LIST_CHANGED", "QUEST_LOG_UPDATE", "ZONE_CHANGED_NEW_AREA", "PLAYER_LEVEL_UP",
+	"BAG_UPDATE_COOLDOWN", "PLAYER_REGEN_ENABLED", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+	events:RegisterEvent(event)
+end
+events:SetScript("OnEvent", function(_, event)
+	if not box then return end
+	if event == "BAG_UPDATE_COOLDOWN" then return Cooldowns() end
+	if event == "PLAYER_REGEN_ENABLED" then
+		if not pending then return end
+		pending = false
+		laid = nil
+		return Lay()
+	end
+	if event == "EDIT_MODE_LAYOUTS_UPDATED" or event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
+		return RehomeSoon()
+	end
+	O.Refresh()
+end)
+
+Shy:On("SHY_LOGIN", function()
+	ns.OnApply(O.Apply)
+	ns.OnRoute(function() if box then O.Refresh() end end, true)
+	L.OnProgress(function() if box then O.Refresh() end end)
+	hooksecurefunc("MultiActionBar_Update", function() if box then RehomeSoon() end end)
+	for _, event in ipairs({ "SHY_HUD_LAYOUT", "SHY_MINIMAP_PLACED", "SHY_CONSOLE" }) do
+		Shy:On(event, function() if box then RehomeSoon() end end)
+	end
+	for _, event in ipairs({ "SHY_THEME", "SHY_FONT" }) do
+		Shy:On(event, function()
+			laid = nil
+			if box then O.Refresh() end
+		end)
+	end
+	O.Apply()
+end)

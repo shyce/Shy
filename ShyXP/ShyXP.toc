@@ -1,11 +1,16 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffXP|r
-## Notes: XP an hour, time to level, quest XP ready, and your reputation |cff888888/shy xp|r
+## Notes: XP an hour, time to level and your reputation |cff888888/shy xp|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyXP\Media\ShyXPMarkColor
 ## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: XP and reputation
+## X-Shy-Group: screen
+## X-Shy-Default: 1
 ## Group: ShyCore
 ## SavedVariables: ShyXPDB
 ## SavedVariablesPerCharacter: ShyXPCharDB

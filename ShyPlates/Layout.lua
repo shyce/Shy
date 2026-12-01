@@ -14,7 +14,8 @@ L.SHADE, L.SHADE_SLICE, L.SHADE_REACH = MEDIA .. "Shade", 12, 7   -- the shadow 
 L.GLYPHS = MEDIA .. "Glyphs"                          -- four across
 L.GLYPH = { skull = 0, star = 1, shield = 2, wings = 3 }
 
-L.HEALTH = 14        -- the housing, with nothing but health in it
+L.HOUSING = 14       -- our housing, with nothing but health in it
+L.HEALTH = L.HOUSING -- the housing now: ours, or round the game's bar at its own height (Plate's P.Measure)
 L.INSET = 2          -- the edge: from the housing's outline to what it holds
 L.NAME_GAP = 3       -- from the housing's top to the foot of the name
 L.TEXT = 9           -- the number on the bar, and what the cast row and a tag say
@@ -32,6 +33,9 @@ L.TITLE_GAP = 1
 -- A player's pet, totem or guardian as a name: this much smaller than a player's, never under `least` (where the
 -- game draws their nameplates smaller itself, no smaller again: Units.Simplified).
 L.PET = { step = 1, least = 9 }
+-- Your own pet's plate, off its nameplate: in the layer the damage numbers are in (LOW), but well over them (they
+-- stand at most a few tens of levels over their frame), so no enemy's number covers it. Windows are higher still.
+L.PET_OVER = { strata = "LOW", level = 100 }
 L.EXECUTE = 0.2      -- health share of the execute line
 
 -- Target mark: corner brackets (top-left art, mirrored) or a line (end, mirrored end, middle).
@@ -125,7 +129,10 @@ end
 -- dark line at each one's far end; and the check at the bar's start: its size (the bar's inner height, so
 -- it sits on whole units), and the length of the bar it rides, shown only over its last DOOM units (the
 -- check comes into view only when the damage reaches the health).
-L.DOOM = L.HEALTH - 2 * L.INSET
+L.DOOM_MOST = 12     -- the check is drawn for this and under
+-- The window's size for a housing `tall` (the bar's inner height, at most DOOM_MOST): L.DOOM, set by P.Measure.
+function L.DoomFor(tall) return math.min(tall - 2 * L.INSET, L.DOOM_MOST) end
+L.DOOM = L.DoomFor(L.HEALTH)
 L.DOOM_REACH = 2000
 L.DOOM_SEGS = 4
 L.DOOM_ALPHA = 0.7

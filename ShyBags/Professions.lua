@@ -218,6 +218,7 @@ function Professions.Init()
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("SKILL_LINES_CHANGED")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(events)
 	events:SetScript("OnEvent", function()
 		if soon then return end
 		soon = true

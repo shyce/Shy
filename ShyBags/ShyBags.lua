@@ -55,6 +55,8 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = MEDIA .. "ShyBagsSmall",
 	savedVariables = "ShyBagsDB",
 	defaults = {},   -- each file adds its own (T.defaults.x = ...)
+	-- Off with no reload (with OnSleep): the game's bag bar as it draws it, nothing sold or repaired, no counts on a tooltip.
+	rest = { bagbar = false, sellJunk = false, repair = false, tooltip = false },
 	-- One-time migration flags: account facts that a reset must not clear.
 	keep = { adoptedVendor = true, adoptedBagbar = true, adoptedGear = true },
 })
@@ -106,6 +108,21 @@ function T:OnLoad()
 	self.db.shape = nil
 	if shape and shape ~= "now" then Shy.Slot.Set(shape) end
 	ns.Store.Open()
+end
+
+-- Turned off with no reload: the game's bags and bag bar back, nothing sold or repaired for you and nothing more on
+-- a tooltip (its rest); the window let go (Window.Apply). On again: all as it was.
+function T:OnSleep()
+	ns.Takeover.Close()
+	ns.Window.Apply()
+	ns.BagBar.Apply()
+	ns.Marks.Refresh()
+end
+
+function T:OnWake()
+	ns.Window.Apply()
+	ns.BagBar.Apply()
+	ns.Marks.Refresh()
 end
 
 function T:OnLogin()

@@ -38,6 +38,7 @@ local MEDIA = "Interface\\AddOns\\ShyMaps\\Media\\"
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Maps",
 	category = "leveling",
+	rest = { on = false },   -- off with no reload: the game's map back
 	icon = MEDIA .. "ShyMaps",
 	smallIcon = MEDIA .. "ShyMapsSmall",
 	savedVariables = "ShyMapsDB",
@@ -347,6 +348,7 @@ end
 
 local inside = CreateFrame("Frame")
 inside:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(inside)
 inside:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 inside:SetScript("OnEvent", function()
 	if not T.db then return end

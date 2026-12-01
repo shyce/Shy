@@ -204,6 +204,9 @@ end
 
 -- ShyQuest's settings
 
+-- How you quest, by its word: your quests alone, the zone's route, or a guide.
+local STYLES = { quests = "Simple", zone = "Zone", guide = "Guide" }
+
 function I.Questing()
 	local quest = Quest()
 	return quest and quest:QuestStyle() or nil
@@ -211,7 +214,7 @@ end
 
 function I.SetQuesting(style)
 	local quest = Quest()
-	if not quest or (style ~= "guide" and style ~= "zone") or quest:QuestStyle() == style then return end
+	if not quest or not STYLES[style] or quest:QuestStyle() == style then return end
 	quest:SetQuestStyle(style)
 	Tell("questing", style)
 end
@@ -1116,8 +1119,9 @@ end)
 -- The choices, for the setup window and the /shy window
 
 local QUESTING = {
+	{ value = "quests", glyph = "note", name = "Simple", say = "Your quests by zone, in a simple tracker." },
+	{ value = "zone", glyph = "go", name = "Zone", say = "The quests where you are, in the order to do them." },
 	{ value = "guide", glyph = "book", name = "Guide", say = "A leveling guide picks your next step." },
-	{ value = "zone", glyph = "go", name = "Zone", say = "You pick your own quests, zone by zone." },
 }
 -- What happens at a quest giver is one choice: quests taken in a click, or read, and then how their
 -- text comes. Instant turn-in and a kind of quest text are never picked together.
@@ -1396,7 +1400,7 @@ function I.Section(parent, width, plan)
 			greeting:SetPoint("TOPLEFT", wide + GAP, -y)
 			f.greeting = greeting
 		end
-		y = y + ROW + BREAK
+		y = y + math.max(voice:GetHeight(), greeting and greeting:GetHeight() or 0) + BREAK
 	else
 		y = y + SIZE_H + BREAK
 	end
@@ -1423,14 +1427,19 @@ function I.Section(parent, width, plan)
 	end
 	local rows = {}
 	for i, entry in ipairs(items) do
-		local row = S.Row(f, half, entry.item, function() return entry.get() and true or false end, function(v)
+		rows[i] = S.Row(f, half, entry.item, function() return entry.get() and true or false end, function(v)
 			entry.set(v)
 			f:Refresh()
 		end)
-		row:SetPoint("TOPLEFT", ((i - 1) % 2) * (half + GAP), -y - math.floor((i - 1) / 2) * (ROW + 6))
-		rows[i] = row
 	end
-	y = y + math.ceil(#items / 2) * (ROW + 6) - 6
+	-- Two to a line, each line as tall as its taller row (a row whose words take two lines is taller).
+	for i = 1, #rows, 2 do
+		local tall = math.max(rows[i]:GetHeight(), rows[i + 1] and rows[i + 1]:GetHeight() or 0)
+		rows[i]:SetPoint("TOPLEFT", 0, -y)
+		if rows[i + 1] then rows[i + 1]:SetPoint("TOPLEFT", half + GAP, -y) end
+		y = y + tall + 6
+	end
+	if #rows > 0 then y = y - 6 end
 	f:SetSize(width, y)
 
 	-- In the setup window the tile the game has now is marked "in use".
@@ -1440,7 +1449,9 @@ function I.Section(parent, width, plan)
 			for _, tile in ipairs(questing) do
 				tile:Paint(get.questing() == tile.value, plan ~= nil and now == tile.value)
 			end
-			questing[1].say:SetText(has and QUESTING[1].say or NO_GUIDE)
+			for i, tile in ipairs(questing) do
+				if tile.value == "guide" then tile.say:SetText(has and QUESTING[i].say or NO_GUIDE) end
+			end
 		end
 		if givers then
 			local now, picked = Met(I.InstantTurnIn(), I.QuestText()), Met(get.turnIn(), get.text())
@@ -1466,17 +1477,18 @@ end
 
 local function Plan(plan)
 	local quest = Quest()
-	-- A character's first setup recommends the fade and the arrow; after that, as it has them.
+	-- A character's first setup recommends the arrow; after that, as it has it. The fade is yours to switch on.
 	local first = not S.Done()
-	local p = { text = I.QuestText(), size = I.TextSize(), fade = first or I.Fade(), game = {}, touched = {} }
+	local p = { text = I.QuestText(), size = I.TextSize(), fade = I.Fade(), game = {}, touched = {} }
 	-- Voices too, with the voice addon installed.
 	if I.ReadAloud() ~= nil then p.voice = first or I.ReadAloud() end
 	-- Greetings as the voice addon has them, never recommended: a greeting heard before stays quiet, and a page
 	-- with no recording says so on the stage, which is what a silent page was.
 	if I.Greetings() ~= nil then p.greetings = I.Greetings() end
 	if quest then
-		-- Guide unless the player chose zones, or no guide fits this character.
-		p.questing = quest:QuestStyle() == "guide" and quest:HasGuide() and "guide" or "zone"
+		-- As it stands: your quests unless leveling help was turned on; a guide only where one fits this character.
+		local style = quest:QuestStyle()
+		p.questing = (style == "guide" and not quest:HasGuide()) and "zone" or style
 		p.turnIn = quest:InstantTurnIn()
 	end
 	if Arrow() then p.arrow = first or I.WaypointArrow() end
@@ -1489,7 +1501,7 @@ local WORD = { instant = "instant", normal = "normal", immersive = "immersive" }
 local function Lines(plan)
 	local p = plan.immersion
 	local head = {}
-	if p.questing then head[1] = p.questing == "guide" and "guide questing" or "zone questing" end
+	if p.questing then head[1] = p.questing == "quests" and "your quests listed" or (p.questing .. " questing") end
 	head[#head + 1] = p.turnIn and "instant turn-in" or (WORD[p.text] .. " quest text")
 	if p.size and abs(p.size - 1) >= 0.001 then head[#head + 1] = ("quest text at %d%%"):format(math.floor(p.size * 100 + 0.5)) end
 	local text = table.concat(head, ", "):gsub("^%l", string.upper)
@@ -1509,7 +1521,13 @@ end
 local function Apply(answers)
 	local Settings = Shy.Settings
 	Settings.Batch(function()
-		if answers.questing ~= nil then Settings.Change("Quest", "questStyle", answers.questing == "guide") end
+		if answers.questing ~= nil then
+			-- (Your quests in our tracker; Zone and Guide in the quest window: the one choice, its window too.)
+			Settings.Change("Quest", "card.shown", answers.questing ~= "quests")
+			if answers.questing == "quests" then Settings.Change("Quest", "look.on", true) end
+			Settings.Change("Quest", "levelling", answers.questing ~= "quests")
+			if answers.questing ~= "quests" then Settings.Change("Quest", "questStyle", answers.questing == "guide") end
+		end
 		if answers.turnIn ~= nil then Settings.Change("Quest", "giver.auto", answers.turnIn and true or false) end
 		if answers.text ~= nil then Settings.Change("Core", "questText", answers.text) end
 		if answers.size ~= nil then Settings.Change("Core", "questTextSize", math.floor(answers.size * 100 + 0.5)) end
@@ -1550,7 +1568,7 @@ S.Step({
 	brief = function(plan)
 		local p = plan.immersion
 		local text = p.turnIn and "instant turn-in" or (WORD[p.text] .. " text")
-		if p.questing then return (p.questing == "guide" and "Guide" or "Zone") .. ", " .. text end
+		if p.questing then return STYLES[p.questing] .. ", " .. text end
 		return (text:gsub("^%l", string.upper))
 	end,
 	Plan = Plan,
@@ -1571,7 +1589,7 @@ end, 10)
 Shy.HubBrief("play", function()
 	local quest = Quest()
 	local text = I.InstantTurnIn() and "instant turn-in" or (WORD[I.QuestText()] .. " text")
-	if quest then return (I.Questing() == "guide" and "Guide" or "Zone") .. ", " .. text end
+	if quest then return (STYLES[I.Questing()] or STYLES.quests) .. ", " .. text end
 	return (text:gsub("^%l", string.upper))
 end)
 

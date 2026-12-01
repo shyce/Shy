@@ -212,7 +212,7 @@ local function Applied(m, ...)
 	else
 		GroupApply(group)
 	end
-	Shy:Fire("SHY_SETTING", addon, e.key or e.id, ...)
+	Shy:Fire("SHY_SETTING", group.addon, e.key or e.id, ...)
 	Settings.Refresh()
 end
 
@@ -457,11 +457,18 @@ function Settings.Batch(fn)
 end
 
 -- (A value it holds already changes nothing, as a click on the lit choice doesn't.)
+-- Change is code's way in (setup, a theme, another part); the room's rows set by hand (Settings.Set). While code
+-- changes one, Settings.ByCode() says so: a part switched off wakes for your hand alone, never for code.
+local byCode = 0
+function Settings.ByCode() return byCode > 0 end
 function Settings.Change(suffix, key, ...)
 	local m = Settings.Entry(suffix, key)
 	if not m then return false end
 	if select("#", ...) == 1 and m.kind ~= "action" and Same(Settings.Get(m), (...)) then return true end
-	Settings.Set(m, ...)
+	byCode = byCode + 1
+	local ok, err = pcall(Settings.Set, m, ...)
+	byCode = byCode - 1
+	if not ok then geterrorhandler()(err) end
 	return true
 end
 
@@ -490,7 +497,11 @@ end
 -- The list itself (UI.List), once the room has been opened.
 function Settings.List() return room.list end
 
-local function Searching() return room.query ~= "" end
+-- Whoever draws rows now: the room, or a page of setup's holding one addon's rows (Settings.Rows). The rows read
+-- their width, their parent, their measure and what is lit from it.
+local drawing = room
+
+local function Searching() return drawing.query ~= "" end
 
 -- A few short choices stand side by side, all in sight (UI.Segmented); more, or longer ones, in a dropdown.
 -- Returns how wide the row of them is, or nil for a dropdown.
@@ -514,7 +525,7 @@ end
 -- How much room a row's words have, beside its control.
 local function TextWidth(m)
 	local control = ControlWidth(m)
-	return room.listW - S.PAD * 2 - (control and (control + S.ROOM) or 0) - (m.e.sub and S.SUB or 0)
+	return drawing.listW - S.PAD * 2 - (control and (control + S.ROOM) or 0) - (m.e.sub and S.SUB or 0)
 end
 
 local function Height(m)
@@ -523,18 +534,18 @@ local function Height(m)
 		local now = m.says() or ""
 		if now ~= m.desc then m.desc, m.hw = now, nil end
 	end
-	if m.hw == room.listW and not (kind == "custom" and type(e.height) == "function") then return m.h end
-	m.hw = room.listW
+	if m.hw == drawing.listW and not (kind == "custom" and type(e.height) == "function") then return m.h end
+	m.hw = drawing.listW
 	if kind == "section" then
 		m.h = S.SECTION
 	elseif kind == "custom" then
 		local tall = e.height
-		if type(tall) == "function" then tall = tall(room.listW - S.PAD * 2) end
+		if type(tall) == "function" then tall = tall(drawing.listW - S.PAD * 2) end
 		m.h = (tall or 60) + S.NOTE + (e.label and 22 or 0)
 	elseif kind == "note" then
-		room.measure:SetWidth(room.listW - S.PAD * 2)
-		room.measure:SetText(m.desc or "")
-		m.h = max(S.SAYS, room.measure:GetStringHeight() or S.SAYS) + S.NOTE * 2
+		drawing.measure:SetWidth(drawing.listW - S.PAD * 2)
+		drawing.measure:SetText(m.desc or "")
+		m.h = max(S.SAYS, drawing.measure:GetStringHeight() or S.SAYS) + S.NOTE * 2
 	elseif m.desc and m.desc ~= "" then
 		-- A sentence wraps, whole, however narrow its room: never cut. Most are plainly so many lines by
 		-- their length; one near a line's end is laid out to count them, once for a width.
@@ -542,9 +553,9 @@ local function Height(m)
 		local lines = ceil(guess / S.SURE / wide)
 		if lines ~= ceil(guess * S.SURE / wide) then
 			if m.saysOf ~= m.desc or m.saysAt ~= wide then
-				room.measure:SetWidth(wide)
-				room.measure:SetText(m.desc)
-				m.saysLines, m.saysOf, m.saysAt = max(1, room.measure:GetNumLines() or 1), m.desc, wide
+				drawing.measure:SetWidth(wide)
+				drawing.measure:SetText(m.desc)
+				m.saysLines, m.saysOf, m.saysAt = max(1, drawing.measure:GetNumLines() or 1), m.desc, wide
 			end
 			lines = m.saysLines
 		end
@@ -573,8 +584,8 @@ local function SpaceBefore(text, at, from)
 end
 
 local function Fits(text, from, to, wide)
-	room.measure:SetText(text:sub(from, to))
-	return (room.measure:GetUnboundedStringWidth() or 0) <= wide
+	drawing.measure:SetText(text:sub(from, to))
+	return (drawing.measure:GetUnboundedStringWidth() or 0) <= wide
 end
 
 -- A row's sentence as it wraps in `wide`, whole words to a line: its text with the line ends in it, and where
@@ -585,7 +596,7 @@ local function Wrapped(m, wide)
 	if m.wrapOf == text and m.wrapAt == wide then return m.wrapped, m.starts end
 	local starts = m.starts or {}
 	wipe(starts)
-	room.measure:SetWidth(0)
+	drawing.measure:SetWidth(0)
 	local from, last = 1, #text
 	local reach = max(8, floor(wide / S.LETTER))   -- the letters a line holds, about
 	while not Fits(text, from, last, wide) do
@@ -610,7 +621,7 @@ local function Wrapped(m, wide)
 		starts[#starts + 1] = stop + 1
 		from = stop + 1
 	end
-	local parts, at = room.parts, 1
+	local parts, at = drawing.parts, 1
 	wipe(parts)
 	for i = 1, #starts do
 		parts[i] = text:sub(at, starts[i] - 2)
@@ -639,10 +650,10 @@ local function Tell(row)
 	local space = max(40, wide - (row.where and row.where:GetStringWidth() + 8 or 0))
 	local need = row.label:GetUnboundedStringWidth() or 0
 	if need > space then row.label:SetWidth(space) end
-	row.marks:Set(label, finding and model.index:Ranges(m, 1, room.ranges, true) or nil)
+	row.marks:Set(label, finding and model.index:Ranges(m, 1, drawing.ranges, true) or nil)
 	if not row.desc then return end
 	row.desc:SetWidth(wide)
-	local found = finding and model.index:Ranges(m, 4, room.ranges, true) or nil
+	local found = finding and model.index:Ranges(m, 4, drawing.ranges, true) or nil
 	if found and #found > 0 and m.kind ~= "note" then
 		-- (Laid as the row was measured, each word gets its badge. Laid otherwise, the words are lit alone:
 		-- a badge is never drawn where its word may not be.)
@@ -665,12 +676,12 @@ local function Fresh(row)
 	if row.piece and row.piece.Refresh then row.piece:Refresh() end
 	row.label:SetAlpha(on and 1 or 0.45)
 	if row.dot then row.dot:SetShown(Settings.Changed(m)) end
-	if row.back then row.back:SetShown(room.lit == row and Settings.Changed(m)) end
+	if row.back then row.back:SetShown(drawing.lit == row and Settings.Changed(m)) end
 end
 
 local function Base(m)
-	local row = CreateFrame("Button", nil, room.list.view)
-	row:SetSize(room.listW, m.h)
+	local row = CreateFrame("Button", nil, drawing.list.view)
+	row:SetSize(drawing.listW, m.h)
 	row:Hide()
 	row.m = m
 	row.light = UI.RowLight(row)
@@ -892,7 +903,7 @@ end
 function Make.custom(m)
 	local row = Base(m)
 	local e = m.e
-	local wide = room.listW - S.PAD * 2
+	local wide = drawing.listW - S.PAD * 2
 	row.label:SetShown(e.label ~= nil)
 	row.piece = e.build(row, wide)
 	row.piece:SetPoint("TOPLEFT", S.PAD, -(e.label and 26 or 4))
@@ -904,11 +915,11 @@ function Make.custom(m)
 end
 
 function Make.section(m)
-	local row = CreateFrame("Frame", nil, room.list.view)
-	row:SetSize(room.listW, S.SECTION)
+	local row = CreateFrame("Frame", nil, drawing.list.view)
+	row:SetSize(drawing.listW, S.SECTION)
 	row:Hide()
 	row.m = m
-	row.caption = Hub.Caption(row, room.listW - S.PAD * 2, m.label)
+	row.caption = Hub.Caption(row, drawing.listW - S.PAD * 2, m.label)
 	row.caption:SetPoint("BOTTOMLEFT", S.PAD, 5)
 	function row:Tell() end
 	function row:Fresh() end
@@ -1353,7 +1364,100 @@ local Again = Shy.Clocked("settings: the list read again", function(self)
 	Fill()
 end)
 
+-- One addon's settings, the room's own rows, stacked in a page of setup's (a part you turned on): the first `few`
+-- that keep a value, then More for the rest, and Fewer back. Only what you pick and its notes: no buttons or ways out.
+--   Shy.Settings.Group(suffix)                       that addon's settings as the list holds them; nil when untold
+--   Shy.Settings.Rows(parent, width, suffix, few)    -> a frame with :Refresh(); as tall as what it shows
+local hosts = setmetatable({}, { __mode = "k" })   -- each page's rows -> its Lay
+function Settings.Group(suffix) return Model().byKey[suffix] end
+
+function Settings.Rows(parent, width, suffix, few)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetWidth(width)
+	local host = { listW = width, list = { view = f }, query = "", epoch = 0, parts = {}, ranges = {}, rows = {} }
+	host.measure = UI.Text(f, "", 11)
+	host.measure:Hide()
+	local open = false
+	f.more = UI.Button(f, "More", S.BUTTON, function()
+		open = not open
+		f:Refresh()
+	end)
+	-- A row of this page lit under the mouse, as the room's are, its way back to the default in reach.
+	local function Lit(row, on)
+		if row.light then row.light:Set(on, false) end
+		host.lit = on and row or nil
+		if row.back then row.back:SetShown(on and Settings.Changed(row.m)) end
+		if on and row.why then UI.Tip(row, row.m.label ~= "" and row.m.label or nil, row.why) elseif not on then UI.TipHide(row) end
+	end
+	local function Lay()
+		local was = drawing
+		drawing = host
+		host.epoch = host.epoch + 1
+		local group = Model().byKey[suffix]
+		local shown, y, kept, caption, rest = {}, 0, 0, nil, 0
+		for _, m in ipairs(group and group.entries or {}) do
+			if m.kind == "section" then
+				caption = Settings.Shown(m) and m or nil
+			-- (Settings you pick, and the notes beside them: a button, a way to another window or to layout mode, or a
+			-- piece of an addon's own stays in the Settings room, out of setup's walk.)
+			elseif Settings.Shown(m) and (KEPT[m.kind] or m.kind == "note") then
+				if KEPT[m.kind] then kept = kept + 1 end
+				if not open and kept > few then
+					if KEPT[m.kind] then rest = rest + 1 end
+				else
+					for _, each in ipairs({ caption or false, m }) do
+						if each then
+							-- (Measured before it is made: a row is made at its height, as the room's are.)
+							local tall = Height(each)
+							local row = host.rows[each]
+							if not row then
+								row = Make[each.kind](each)
+								host.rows[each] = row
+								row:HookScript("OnEnter", function(self) Lit(self, true) end)
+								row:HookScript("OnLeave", function(self) Lit(self, false) end)
+							end
+							row:SetHeight(tall)
+							row:ClearAllPoints()
+							row:SetPoint("TOPLEFT", 0, -y)
+							if row.Tell then row:Tell() end
+							if row.Fresh then row:Fresh() end
+							row:Show()
+							shown[row] = true
+							y = y + tall
+						end
+					end
+					caption = nil
+				end
+			end
+		end
+		for _, row in pairs(host.rows) do
+			if not shown[row] then row:Hide() end
+		end
+		drawing = was
+		-- More while some are left out (how many), Fewer once they are all on show.
+		local folds = open or rest > 0
+		f.more:SetShown(folds)
+		if folds then
+			f.more:SetLabel(open and "Fewer" or ("More (" .. rest .. ")"))
+			f.more:ClearAllPoints()
+			f.more:SetPoint("TOPLEFT", S.PAD, -(y + S.NOTE))
+			y = y + S.NOTE + f.more:GetHeight()
+		end
+		local grew = abs(f:GetHeight() - max(1, y)) > 0.5
+		f:SetHeight(max(1, y))
+		if grew and f.changed then f.changed() end
+	end
+	function f:Refresh() Lay() end
+	hosts[f] = Lay
+	Lay()
+	return f
+end
+
 function Settings.Refresh()
+	-- (A page of setup's holding rows reads again with the room: a change made from its piece, a menu, setup.)
+	for page, lay in pairs(hosts) do
+		if page:IsVisible() then lay() end
+	end
 	if room.dirty or not (room.host and room.filled and room.host:IsVisible()) then return end
 	room.dirty = true
 	room.host:SetScript("OnUpdate", Again)

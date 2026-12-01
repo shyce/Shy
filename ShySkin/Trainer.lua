@@ -24,7 +24,8 @@
 -- A first profession needs Blizzard's CONFIRM_PROFESSION popup, which reads the skill from Blizzard's window: it is
 -- selected there with ClassTrainer_SetSelection. Train all skips it.
 -- While on, the module claims "trainAll" (ns.Claim) so ShyTweaks hides its own button.
--- Blizzard's filter menu is not shown: the list is whatever the filter was last set to.
+-- The game lists only what its filter lets through, and its filter menu is away with the rest. So each visit turns
+-- ready and to come back on. What you know already is left as you set it; it isn't listed here.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -52,6 +53,7 @@ local L = {
 }
 local DOT = " \194\183 "
 local RANK = { available = true, unavailable = true }   -- (what you know already, "used", isn't listed)
+local SHOWN = { "available", "unavailable" }            -- what the game's filter must let through
 local ICON = Shop.ICON
 
 local WORDS = {
@@ -84,6 +86,13 @@ local function Text(parent, font, color)
 end
 
 -- Reading the trainer
+
+-- The game's filter, shut on ready or to come by an old visit, would leave the plan empty. Open them again.
+local function LetThrough()
+	for _, kind in ipairs(SHOWN) do
+		if not GetTrainerServiceTypeFilter(kind) then SetTrainerServiceTypeFilter(kind, true) end
+	end
+end
 
 -- A pet's lessons, not yours.
 local function IsPet()
@@ -438,6 +447,7 @@ local function Build()
 		flow = function() if Stale then Stale() end end,
 		close = function() CloseTrainer() end,
 	})
+	ns.Worn("trainer", desk.box)   -- (in your theme, or the game's own look: its Standard switch)
 	local box, shell = desk.box, desk.shell
 	own.box, own.shell, own.band, own.foot, own.ground, own.driver = box, shell, shell.band, shell.foot, shell.ground, desk.driver
 	local left = WIN.pad - 2
@@ -842,6 +852,7 @@ local function Hook()
 		if not (M.on and desk) then return end
 		Shy.HUD.Update(own.box)
 		Shop.Try(M, function()
+			LetThrough()
 			Mode()
 			own.list:SetVerticalScroll(0)
 			desk:Begin(pet and "pet" or "npc")
@@ -866,6 +877,7 @@ local function Paint(m, kit)
 	Shop.Try(m, function()
 		if not desk then Build() end
 		Shop.Empty(kit, ClassTrainerFrame, own.box)
+		if ClassTrainerFrame:IsShown() then LetThrough() end
 		Mode()
 		Shy.HUD.Update(own.box)
 		ns.Claim("trainAll", true)

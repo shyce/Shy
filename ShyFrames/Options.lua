@@ -1,6 +1,13 @@
 -- Settings: how your frames look, which ones you have, the party's, and click casting.
 
 local ADDON, ns = ...
+
+-- Every frame laid out again (a part worn changed), and seated again out of a fight: in the game's art your pet
+-- stands where the game hangs its own.
+local function Redrawn()
+	if ns.Frames and ns.Frames.list then ns.Frames.Redraw() end
+	if ns.Place and not InCombatLockdown() then ns.Place.Home() end
+end
 local T = ns.T
 
 ns.RefreshOptions = Shy.Settings.Refresh
@@ -46,6 +53,19 @@ T:Settings({
 	{ key = "size", label = "Size", min = 0.6, max = 1.4, step = 0.02, settle = true, format = Percent, words = "scale big small",
 		desc = "How big every frame is." },
 	{ note = "At 94% your frame and your target's are as wide as the console.", needs = "Dock" },
+	-- (The theme picks a size that suits its letters; any other is yours, kept whatever the theme.)
+	{ key = "nameSize", label = "Name size", words = "names text font big bigger larger readable see read pet small",
+		items = {
+			{ value = "theme", text = "Your theme's" }, { value = -1, text = "Small" }, { value = 0, text = "Normal" },
+			{ value = 1, text = "Large" }, { value = 2, text = "Larger" }, { value = 3, text = "Largest" },
+		},
+		apply = function()
+			ns.Plate.Reboost()
+			if ns.Frames and ns.Frames.list then
+				for _, frame in ipairs(ns.Frames.list) do frame.plate:Arrange() end
+			end
+		end,
+		desc = "How big names are on your frames, your pet's too." },
 	-- (The whole HUD fading when idle fades your frame too: this one is left out while that is on.)
 	{ key = "fade", label = "Fade out of combat", words = "hide transparent",
 		shown = function() return not ns.Fader.Yields() end,
@@ -90,6 +110,23 @@ T:Settings({
 		apply = function() if ns.Mood then ns.Mood.Update() end end,
 		desc = "Your pet's mood leads its name. Its ring turns gold when it's content and red when it's unhappy." },
 	{ key = "units.focus", label = "Focus", desc = "Your focus, in a small frame beside yours." },
+	-- Each part the game's or ours, where your frames stand in the game's places: "As your look" is the game's while
+	-- your look wears the game's art.
+	{ key = "border", label = "Border", words = "frame art game blizzard native theme", apply = Redrawn,
+		items = {
+			{ value = "look", text = "As your look" },
+			{ value = "game", text = "The game's" },
+			{ value = "theme", text = "Your theme's" },
+			{ value = "none", text = "None" },
+		},
+		desc = "What frames yours, your target's and your pet's in the game's places. The game's is its own frame art." },
+	{ key = "fill", label = "Bars", words = "fill texture game blizzard native hatch", apply = Redrawn,
+		items = {
+			{ value = "look", text = "As your look" },
+			{ value = "game", text = "The game's" },
+			{ value = "theme", text = "Your theme's" },
+		},
+		desc = "How their health and power bars are filled." },
 	{ key = "hideBlizzard", label = "Hide default frames", words = "blizzard unit",
 		desc = "Hides the game's own frame for each one you switch on here. Raid frames and the cast bar stay." },
 

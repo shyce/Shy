@@ -95,6 +95,7 @@ function B.Start()
 	events:RegisterUnitEvent("UNIT_HEALTH", "player")
 	events:RegisterUnitEvent("UNIT_MAXHEALTH", "player")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(events)
 	events:SetScript("OnEvent", function(_, event, ...)
 		if event == "UNIT_COMBAT" then Combat(...) else Sample() end
 	end)

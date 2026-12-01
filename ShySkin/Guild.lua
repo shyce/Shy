@@ -1130,6 +1130,7 @@ local function Build()
 		head = { size = "window", title = WORDS.title, close = function() Shut() end },
 		grip = { flow = function() if Stale then Stale() end end, min = { L.least[1], L.least[2] } },
 	})
+	ns.Worn("guild", box)   -- (in your theme, or the game's own look: its Standard switch)
 	own.box = box
 
 	-- The band and the foot stand on the window's body: clear of the look's work round the edge (UI.Body).

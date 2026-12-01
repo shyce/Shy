@@ -706,16 +706,37 @@ end
 -- when the console is set up with it. The band is the screen's whole width, BAND_SHAPE of that tall from its
 -- foot: chat and the meter in their corners and your frames round your character all in it.
 P.BAND_SHAPE = 0.36
-local CARD_PAD, CARD_NAME = 6, 15   -- the thumbnail's inset; the name's line
-
+-- A card's measures: PAD the thumbnail's inset; EDGE its border, a unit each side; UNDER between it and the name;
+-- NAME the name's line; FOOT the room under that; BADGE the frame levels the "In use" badge stands over the drawing
+-- (over every piece it stacks).
+local CARD = { PAD = 6, EDGE = 2, UNDER = 4, NAME = 15, FOOT = 9, BADGE = 50 }
 function P.CardHeight(width)
-	return CARD_PAD + floor((width - 2 * CARD_PAD - 2) * P.BAND_SHAPE + 0.5) + 4 + CARD_NAME + 9
+	return CARD.PAD + floor((width - 2 * CARD.PAD - CARD.EDGE) * P.BAND_SHAPE + 0.5) + CARD.UNDER + CARD.NAME + CARD.FOOT
+end
+
+-- A card's empty well where its thumbnail would stand, in the thumbnail's make (another card among the layouts'
+-- shows something else in it); its name goes under it as a layout card's does (P.CardName).
+function P.CardWell(card, width)
+	local thumb = width - 2 * CARD.PAD - CARD.EDGE
+	local well = CreateFrame("Frame", nil, card)
+	well:SetSize(thumb, floor(thumb * P.BAND_SHAPE + 0.5))
+	well:SetPoint("TOP", 0, -CARD.PAD)
+	UI.Skin(well, FIELD, C.rowEdge)
+	local ground = well:CreateTexture(nil, "BACKGROUND", nil, 1)
+	ground:SetPoint("TOPLEFT", 1, -1)
+	ground:SetPoint("BOTTOMRIGHT", -1, 1)
+	UI.Paint(ground, BACKDROP)
+	return well
+end
+function P.CardName(name, well)
+	name:ClearAllPoints()
+	name:SetPoint("TOP", well, "BOTTOM", 0, -CARD.UNDER)
 end
 
 -- look: the Stage's opts.look, for a card on a setup page.
 function P.Card(parent, width, key, onClick, onLook, look)
 	local b = CreateFrame("Button", nil, parent)
-	local thumb = width - 2 * CARD_PAD - 2
+	local thumb = width - 2 * CARD.PAD - CARD.EDGE
 	b:SetSize(width, P.CardHeight(width))
 	UI.Skin(b)
 	b.glow = b:CreateTexture(nil, "BORDER", nil, -1)
@@ -726,12 +747,14 @@ function P.Card(parent, width, key, onClick, onLook, look)
 	UI.Tint(b.glow, C.hot, 0.6)
 	b.glow:Hide()
 	b.stage = Stage(b, thumb, { band = true, look = look })
-	b.stage.holder:SetPoint("TOP", 0, -CARD_PAD)
+	b.stage.holder:SetPoint("TOP", 0, -CARD.PAD)
 	b.name = UI.Text(b, P.STYLES[key], 14, true)
-	b.name:SetPoint("TOP", b.stage.holder, "BOTTOM", 0, -4)
-	-- "In use" (or "Custom") on the name's line at the card's right: dimmed with the card's choice, it still reads.
+	P.CardName(b.name, b.stage.holder)
+	-- "In use" (or "Custom") in the drawing's top right corner, clear of the name under it on a card of any width:
+	-- dimmed with the card's choice, it still reads.
 	b.used = UI.Badge(b)
-	b.used:SetPoint("BOTTOMRIGHT", -5, 6)
+	b.used:SetPoint("TOPRIGHT", b.stage.holder, "TOPRIGHT", -4, -4)
+	b.used:SetFrameLevel(b.stage.holder:GetFrameLevel() + CARD.BADGE)
 	b.used:Hide()
 	b.key = key
 
@@ -1009,6 +1032,11 @@ end
 function P.Switch()
 	local L = ns.Layout
 	if InCombatLockdown() then return L.Report(false, "combat") end
+	-- (The plate alone: written again with the rows as they are now, live in setup.)
+	if not L.IsActive() and L.Plated() then
+		local setup = Shy.Setup
+		return L.Report(L.PlateUp({ live = setup ~= nil and setup.IsOpen ~= nil and setup.IsOpen() }))
+	end
 	if not L.IsActive() or L.Custom() then
 		L.Switch()
 		T:Apply()

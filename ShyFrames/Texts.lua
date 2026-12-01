@@ -35,8 +35,12 @@ T.INK = { 0.957, 0.941, 0.906 }
 T.GONE = { 0.55, 0.54, 0.51 }      -- dead or offline
 
 -- Dead and offline are never secret. A name is inked on every change of health: told only when it changes.
-function T.InkName(fs, unit)
-	local ink = (UnitIsDeadOrGhost(unit) or Units.Offline(unit)) and T.GONE or T.INK
+-- (In a look that letters our words its way, the game's, a name is in its gold, as its frames have theirs.)
+-- `game`: a frame in the game's own art, whose name keeps its ink whatever becomes of the unit, as the game's does.
+function T.InkName(fs, unit, game)
+	local letters = Shy.UI.LookLetters()
+	local gone = not game and (UnitIsDeadOrGhost(unit) or Units.Offline(unit))
+	local ink = gone and T.GONE or (letters and letters.title) or T.INK
 	if fs.shyInk == ink then return end
 	fs.shyInk = ink
 	fs:SetTextColor(ink[1], ink[2], ink[3])
@@ -68,9 +72,23 @@ local function SayFormatted(fs, ...)
 	fs:SetFormattedText(...)
 end
 
--- `first`: the first name alone, for a frame too narrow for both.
-function T.WriteName(fs, unit, limit, first)
-	T.InkName(fs, unit)
+-- `first`: the first name alone, for a frame too narrow for both. `whole`: the name as the game writes it, cut by its
+-- box with three dots where it runs out (a frame in the game's own art).
+function T.WriteName(fs, unit, limit, first, whole)
+	T.InkName(fs, unit, whole)
+	if whole then
+		-- (First name and surname, as the game writes them: formatted together where they are secret.)
+		local name, surname, secret = Units.Name(unit)
+		if secret then
+			local both = Secret(surname) or (surname ~= nil and surname ~= "")
+			if both then SayFormatted(fs, "%s" .. SEPARATOR .. "%s", name, surname) else SayFormatted(fs, "%s", name) end
+		elseif surname and surname ~= "" then
+			Say(fs, (name or "") .. SEPARATOR .. surname)
+		else
+			Say(fs, name or "")
+		end
+		return
+	end
 	if first then
 		local given = UnitName(unit)
 		if Secret(given) then
@@ -189,7 +207,8 @@ local function Curves()
 		ink = Color({ { 0, lr, lg, lb }, { LOW_AT - 0.0001, lr, lg, lb }, { LOW_AT, br, bg, bb }, { 1, br, bg, bb } }),
 		hurt = hurt,                                                              -- 1 while health is missing, 0 at full
 		power = Color({                                                           -- matches T.PowerText's steps
-			{ 0, 1, 0, 0 }, { 0.3499, 1, 0, 0 }, { 0.35, 1, 1, 0 }, { 0.70, 1, 1, 0 },
+			-- (Empty says nothing, as full doesn't: rage at rest, a creature with none.)
+			{ 0, 1, 0, 0, 0 }, { 0.0001, 1, 0, 0 }, { 0.3499, 1, 0, 0 }, { 0.35, 1, 1, 0 }, { 0.70, 1, 1, 0 },
 			{ 0.7001, 0, 128 / 255, 0 }, { 0.9999, 0, 128 / 255, 0 }, { 1, 0, 128 / 255, 0, 0 },
 		}),
 	}
@@ -342,7 +361,7 @@ end
 
 function T.PowerText(power, max)
 	local percent = Units.Percent(power, max)
-	if percent == 100 then return "" end
+	if percent == 100 or power == 0 then return "" end   -- (full, or empty as rage rests: nothing to say)
 	if percent > 70 then return Paint("008000", Num(power)) end
 	if percent > 35 then return Paint("ffff00", Num(power)) end
 	if percent < 35 then return Paint("ff0000", Num(power)) end

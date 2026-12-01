@@ -77,7 +77,16 @@ function Doom.Build(plate)
 end
 
 function Doom.Arrange(plate)
-	for _, seg in ipairs(plate.doom.segs) do seg:SetWidth(L.Fill(plate.width)) end
+	local doom, side = plate.doom, L.DOOM
+	for _, seg in ipairs(doom.segs) do seg:SetWidth(L.Fill(plate.width)) end
+	-- (The window, its bar, the light and the check by the housing's height now: L.DOOM.)
+	if doom.side == side then return end
+	doom.side = side
+	doom.gate:SetSize(side, side)
+	doom.meter:SetSize(L.DOOM_REACH, side)
+	doom.light:SetSize(side * 2, side * 2)
+	doom.light:SetPoint("CENTER", doom.meter:GetStatusBarTexture(), "RIGHT", -side / 2, 0)
+	doom.check:SetSize(side, side)
 end
 
 function Doom.Paint(plate)

@@ -41,7 +41,8 @@ Travel.WAY = WAY
 
 -- What is boarded at a dock, and how each is called and drawn: ShyWay's (Shy.Way.RIDES).
 local BOARDED = { boat = true, zeppelin = true, airboat = true, tram = true }
-local KINDS = Shy.Way.RIDES
+-- (Read from ShyWay as it stands: it can come in after this file, and its stand-in in ShyCore knows none.)
+local KINDS = setmetatable({}, { __index = function(_, kind) return Shy.Way.RIDES[kind] end })
 Travel.KINDS = KINDS
 
 -- Docks
@@ -513,7 +514,7 @@ end
 local function Docks(map)
 	for _, board in ipairs(Travel.Boards()) do
 		local x, y = ns.OnMap(map, board.continent, board.north, board.west)
-		if x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+		if KINDS[board.kind] and x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
 			usedDocks = usedDocks + 1
 			local pin = Dock(usedDocks)
 			pin.board = board

@@ -195,7 +195,7 @@ end
 
 -- The plan changes: the cockpit is planned again (Move.lua seats the pieces and measures it, else it measures itself).
 local function Changed()
-	if ns.Move and ns.Move.Touch() == true and ns.Layout.IsActive() then return end
+	if ns.Move and ns.Move.Touch() == true and ns.Layout.Plated() then return end
 	if ns.Cockpit then ns.Cockpit.Touch() end
 end
 
@@ -634,10 +634,15 @@ local function OnUpdate(_, elapsed)
 	Run()
 end
 
+-- Whether the swing timer is ours: on, and a layout of ours in use (or ours taken out). Ours stands in for the game's
+-- all the while, shown or not: the row comes and goes with the plate (down out of a fight in some layouts), and the
+-- game's bars never take its place meanwhile. nil until first looked at, so what a session before left is put right.
+local taking
+
 -- Fade the default swing bars while ours stand in for them.
 function Native()
 	nativeKit:Restore()
-	if not up then return end
+	if not taking then return end
 	for _, name in ipairs(NATIVE) do
 		local frame = _G[name]
 		if frame then nativeKit:Hide(frame) end
@@ -653,9 +658,10 @@ local function EditModeShows()
 end
 
 -- Turn showSwingTimer on and Edit Mode's swing timer switch off while the timer is on; restore the
--- saved values after.
+-- saved values after. The setting is the account's: it goes back as you log out, so a character that hasn't set up
+-- doesn't find the game's swing bars on. It comes on again as the timer is taken at the next login.
 local function Switch()
-	if up then
+	if taking then
 		if T.db.swingWas == nil then T.db.swingWas = GetCVar(CVAR) or "0" end
 		if GetCVar(CVAR) ~= "1" then SetCVar(CVAR, 1) end
 		if T.db.swingEditWas == nil then
@@ -675,8 +681,16 @@ local function Switch()
 end
 
 -- The timer has a place with the cockpit's plate, or wherever the player put it once taken out.
+-- (gone: given back for good, W.Leave.)
+local gone = false
 local function Sync()
-	local now = T.db.swing and (ns.Cockpit.rect ~= nil or ns.char.loose.swing == true) or false
+	local mineNow = not gone and T.db.swing and (ns.Layout.Plated() or ns.char.loose.swing == true) or false
+	if mineNow ~= taking then
+		taking = mineNow
+		Switch()
+		Native()
+	end
+	local now = mineNow and (ns.Cockpit.rect ~= nil or ns.char.loose.swing == true) or false
 	if now ~= up then
 		up = now
 		for _, event in ipairs(EVENTS) do
@@ -693,8 +707,6 @@ local function Sync()
 		Clear(bars[MAIN])
 		Clear(bars[OFF])
 		Color()
-		Switch()
-		Native()
 		HUD.Update(box)
 		for _, module in ipairs(modules) do Tell(module, "Shown", up) end
 	end
@@ -704,6 +716,12 @@ local function Sync()
 		Queue()
 		Coat()
 	end
+end
+
+-- The game's swing timer setting and Edit Mode's switch for it go back as they were, for the session (Shy.Leave).
+function W.Leave()
+	gone = true
+	if driver then Sync() end
 end
 
 function W.Apply()
@@ -766,6 +784,11 @@ function W.Start()
 	local on = C_Spell.IsCurrentSpell(ATTACK)
 	attacking = not issecretvalue(on) and on == true
 	for _, event in ipairs(STATE_EVENTS) do events:RegisterEvent(event) end
+	local leaving = CreateFrame("Frame")
+	leaving:RegisterEvent("PLAYER_LOGOUT")
+	leaving:SetScript("OnEvent", function()
+		if taking and T.db.swingWas ~= nil and GetCVar(CVAR) ~= T.db.swingWas then SetCVar(CVAR, T.db.swingWas) end
+	end)
 	-- The plate moved, changed shape or handed the row over: placed again, and dressed again only when the plate
 	-- takes up or lets go of the row.
 	Shy:On("SHY_COCKPIT", function()

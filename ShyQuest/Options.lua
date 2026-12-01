@@ -10,6 +10,8 @@ local function Offering() return T.db.pickups end
 local function Tracking() return T.db.track == "zone" end
 local function Giving() return T.db.giver.auto end
 local function Guided() return ns.Following() end
+-- Leveling help's own rows: there once it's on (T.db.levelling), never dimmed in sight before.
+local function Helped() return T.db.levelling == true end
 local function Buttoned() return Guided() and T.db.guide.buttons end
 local function Percent(v) return math.floor(v * 100 + 0.5) .. "%" end
 
@@ -21,10 +23,6 @@ local function Applied() end
 local function Pins()
 	if ns.ApplyPins then ns.ApplyPins() end
 end
-local function Look()
-	if ns.ApplyLook then ns.ApplyLook() end
-end
-
 -- Another quest addon doing the same thing: ours waits for it, and the list says so.
 local function Theirs(what, ...) return ns.Yield ~= nil and ns.Yield.To(what, ...) end
 local function TheirPins()
@@ -44,7 +42,7 @@ T:Settings({
 	apply = function() ns.Apply() end,
 
 	{ section = "Quest window" },
-	{ key = "card.shown", label = "Show the quest window", words = "card tracker",
+	{ key = "card.shown", label = "Guided quest window", words = "card tracker show the quest window",
 		desc = "Your steps in one window, in the order you'll do them. It takes the place of the game's quest tracker." },
 	{ key = "card.rows", label = "Steps listed", sub = true, min = 1, max = 6, step = 1, settle = true, enabled = Carded,
 		desc = "How many steps it lists. Quests you track and your guide's steps always show." },
@@ -53,12 +51,15 @@ T:Settings({
 	Shy.Settings.Layout("Move the quest window."),
 
 	{ section = "Steps" },
-	{ key = "pickups", label = "Available quests", desc = "Quest givers with a quest for you become steps and get a pin." },
-	{ key = "lowLevel", label = "Low-level quests", sub = true, enabled = Offering,
+	{ key = "levelling", label = "Leveling help", words = "guide zone route advanced steps pickups errands",
+		desc = "Your next steps in the order you'll do them, quests to pick up, and a guide to follow. Off, it's your quests as the game lists them." },
+	{ key = "pickups", shown = Helped, label = "Available quests", enabled = function() return T.db.levelling end,
+		desc = "Quest givers with a quest for you become steps and get a pin." },
+	{ key = "lowLevel", shown = Helped, label = "Low-level quests", sub = true, enabled = Offering,
 		desc = "Includes quests that give a fifth of their XP or less." },
-	{ key = "repeatable", label = "Repeatable quests", sub = true, enabled = Offering,
+	{ key = "repeatable", shown = Helped, label = "Repeatable quests", sub = true, enabled = Offering,
 		desc = "Includes repeatable turn-ins, mostly for reputation." },
-	{ key = "zones", label = "Suggest zones",
+	{ key = "zones", shown = Helped, label = "Suggest zones",
 		items = { { value = "short", text = "When steps run low" }, { value = "always", text = "Always" }, { value = "never", text = "Never" } },
 		desc = "The zones with the most quests for you show at the end of the quest window and on the world map. Click one to head there." },
 	{ label = "Hidden quests", button = "Show them", shown = function() return HiddenCount() > 0 end,
@@ -68,7 +69,7 @@ T:Settings({
 			ns.Apply()
 		end,
 		desc = "Brings back the quests you hid with a right-click on a step." },
-	{ key = "xp.steps", label = "XP on steps", needs = "XP",
+	{ key = "xp.steps", shown = Helped, label = "XP on steps", needs = "XP",
 		desc = "A turn-in shows its XP and whether it levels you. A grind step shows the XP left." },
 
 	{ section = "Tracked quests" },
@@ -85,8 +86,9 @@ T:Settings({
 	{ section = "The game's tracker" },
 	{ note = "The quest window takes the place of the game's tracker. You'll see these when it's off.", shown = Carded },
 	{ note = "Another quest addon's tracker is on, so these are off for now.", alert = true, shown = function() return Theirs("tracker") end },
-	{ key = "look.on", label = "Restyle the tracker", apply = Look,
-		desc = "The game's tracker gets the quest window's panel, font and markers." },
+	-- (It parks the game's tracker or gives it back: the whole apply, Tracker.lua's parking with it.)
+	{ key = "look.on", label = "Simple tracker", words = "objectives restyle our tracker", apply = function() ns.Apply() end,
+		desc = "Your tracked quests by zone, in your theme, where the game's tracker stood." },
 	{ key = "tips", label = "Quest details on hover",
 		desc = "Hover a quest in the tracker or the quest log for what it needs, what drops it and where to turn in." },
 	{ key = "beside.distance", label = "Distance to each quest",
@@ -113,46 +115,46 @@ T:Settings({
 	{ key = "giver.again", label = "Repeatable quests too", sub = true, enabled = Giving, apply = AtUse,
 		desc = "Also turns in repeatables that take items from you each time." },
 
-	{ section = "Leveling guide" },
-	{ id = "questStyle", label = "Follow the leveling guide", default = true, words = "guide route steps",
+	{ section = "Leveling guide", shown = Helped },
+	{ id = "questStyle", label = "Follow the leveling guide", default = true, words = "guide route steps", shown = Helped,
 		apply = function(v) Shy:Fire("SHY_IMMERSION", "questing", v and "guide" or "zone") end,
 		get = Guided, set = function(v) T:SetQuestStyle(v and "guide" or "zone") end,
 		desc = "Your guide's steps come first in the quest window, then nearby quests. It finds your place from the quests you've done." },
-	{ key = "guide.nearby", label = "Nearby quests first", sub = true, enabled = Guided,
+	{ key = "guide.nearby", shown = Helped, label = "Nearby quests first", sub = true, enabled = Guided,
 		desc = "A turn-in or objective close by goes before your guide's step." },
-	{ key = "guide.hardcore", label = "Hardcore route", enabled = Guided,
+	{ key = "guide.hardcore", shown = Helped, label = "Hardcore route", enabled = Guided,
 		desc = "Fewer dangerous quests, and a full hardcore route in the list of guides." },
 	{ key = "hover.careful", label = "Warn about dangerous creatures", sub = true, words = "hardcore elite",
 		shown = function() return ns.Safety ~= nil and ns.Safety.Careful() end,
 		desc = "Tooltips flag hostile elites three or more levels above you. Chat warns you once when you target one." },
-	{ key = "guide.selfFound", label = "Play without the AH", enabled = Guided, words = "self found auction house",
+	{ key = "guide.selfFound", shown = Helped, label = "Play without the AH", enabled = Guided, words = "self found auction house",
 		desc = "Skips steps that buy quest items from the AH and shows the ones written for playing without it." },
-	{ key = "guide.group", label = "Group quests", enabled = Guided,
+	{ key = "guide.group", shown = Helped, label = "Group quests", enabled = Guided,
 		desc = "Keeps your guide's steps for quests that need a group. Right-click one to ask chat for help." },
-	{ key = "guide.xprate", label = "XP rate", min = 1, max = 3, step = 0.1, settle = true, enabled = Guided,
+	{ key = "guide.xprate", shown = Helped, label = "XP rate", min = 1, max = 3, step = 0.1, settle = true, enabled = Guided,
 		format = function(v) return ("%.1fx"):format(v) end,
 		desc = "Your server's XP rate. Above 1x, your guide skips steps only worth doing at the normal rate." },
-	{ label = "Help at max level", default = false, shown = function() return ns.AtTop() end, apply = Applied,
+	{ label = "Help at max level", default = false, shown = function() return ns.AtTop() and Helped() end, apply = Applied,
 		get = function() return ns.char.topHelp == true end, set = function(v) ns.SetTopHelp(v) end,
 		desc = "At max level, keep the quests to pick up and the errands, not just the quests you have." },
 
-	{ section = "Current step" },
-	{ key = "guide.buttons", label = "Use and target buttons", enabled = Guided,
+	{ section = "Current step", shown = Helped },
+	{ key = "guide.buttons", shown = Helped, label = "Use and target buttons", enabled = Guided,
 		desc = "The quest window gets a button for each item or spell the step uses and each NPC it names. Bind the first of each in Key Bindings." },
-	{ key = "guide.marks", label = "Mark who I target", sub = true, enabled = Buttoned, words = "raid marker star skull moon",
+	{ key = "guide.marks", shown = Helped, label = "Mark who I target", sub = true, enabled = Buttoned, words = "raid marker star skull moon",
 		desc = "Targeting from a button also sets a raid marker, while you're solo." },
-	{ key = "guide.scan", label = "Rare alert", enabled = Guided, words = "rare scan creature warning",
+	{ key = "guide.scan", shown = Helped, label = "Rare alert", enabled = Guided, words = "rare scan creature warning",
 		desc = "You hear a warning and get a line in chat when a creature your step needs shows up." },
-	{ key = "guide.gossip", label = "Auto pick gossip options", enabled = Guided, apply = AtUse,
+	{ key = "guide.gossip", shown = Helped, label = "Auto pick gossip options", enabled = Guided, apply = AtUse,
 		desc = "Picks the gossip option the step needs. Hold Shift to choose yourself." },
-	{ key = "guide.takeFlights", label = "Auto take flights", enabled = Guided, apply = AtUse,
+	{ key = "guide.takeFlights", shown = Helped, label = "Auto take flights", enabled = Guided, apply = AtUse,
 		desc = "When the step is a flight, opening the flight map takes it. Hold Shift to choose yourself." },
 	{ note = "Your flight master window picks the step's flight for you instead. One press takes it.",
 		shown = function()
 			local skin = Shy.addons.Skin
 			return skin ~= nil and skin.owns ~= nil and skin.owns.flights == true
 		end },
-	{ key = "guide.setHome", label = "Auto set hearthstone", enabled = Guided, apply = AtUse,
+	{ key = "guide.setHome", shown = Helped, label = "Auto set hearthstone", enabled = Guided, apply = AtUse,
 		desc = "At the step's innkeeper, talking sets your hearthstone. Hold Shift to leave it." },
 
 	{ section = "Map pins" },
@@ -167,7 +169,7 @@ T:Settings({
 	{ key = "pinSize", label = "Pin size", min = 0.7, max = 1.6, step = 0.1, settle = true, format = Percent, apply = Pins,
 		enabled = function() return T.db.mapPins or T.db.minimapPins end,
 		desc = "How big the pins are on the world map and minimap." },
-	{ key = "mapSteps", label = "Steps drawn ahead", min = 3, max = 10, step = 1, settle = true,
+	{ key = "mapSteps", shown = Helped, label = "Steps drawn ahead", min = 3, max = 10, step = 1, settle = true,
 		apply = function()
 			ns.LEGS.Steps()
 			Pins()
@@ -197,7 +199,7 @@ function ns.TellDungeons()
 	local function Planned() return Guided() and T.db.guide.dungeonPlan ~= "never" end
 	local list = {
 		{ section = "Dungeon quests" },
-		{ key = "guide.dungeonPlan", label = "Which dungeons", enabled = Guided,
+		{ key = "guide.dungeonPlan", shown = Helped, label = "Which dungeons", enabled = Guided,
 			items = {
 				{ value = "ticked", text = "Only the ones switched on" },
 				{ value = "ready", text = "Any at my level, and those" },

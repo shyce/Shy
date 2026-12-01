@@ -376,6 +376,7 @@ end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+Shy.Entered(events)
 events:SetScript("OnEvent", Shy.Clocked("safety: an event", function(self, event, name, value, maxValue, scale, _, label)
 	if event == "PLAYER_LOGIN" then
 		Build()

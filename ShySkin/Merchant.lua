@@ -749,6 +749,7 @@ local function Build()
 		flow = function() if Stale then Stale() end end,
 		close = function() CloseMerchant() end,
 	})
+	ns.Worn("merchant", desk.box)   -- (in your theme, or the game's own look: its Standard switch)
 	local box, shell = desk.box, desk.shell
 	own.box, own.shell, own.band, own.foot, own.ground, own.driver = box, shell, shell.band, shell.foot, shell.ground, desk.driver
 

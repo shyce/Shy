@@ -271,6 +271,7 @@ function M.Start()
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("GROUP_ROSTER_UPDATE")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(events)
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:SetScript("OnEvent", function(_, event)
 		if event ~= "PLAYER_REGEN_ENABLED" then

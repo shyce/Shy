@@ -16,6 +16,7 @@ local HUD = Shy.HUD
 
 local A = {}
 ns.Arrange = A
+A.DECK_LEAST = 200   -- the least height a box docked in the deck is given
 
 local GAP = ns.Console.SEAM
 
@@ -96,6 +97,8 @@ end
 -- ShyQuest adopts the tracker into the HUD; its art's overhang is Shy.wings.tracker.
 local COLUMN_GAP = ns.Console.SEAM
 local TRACKER = "shyquest-tracker"
+local LIST = "shyquest-objectives"   -- ShyQuest's own tracker: it hangs where the game's would
+local List
 
 -- By box id, in stacking order from the wing up:
 --   at(g, now)   position: box point, screen point, x, y
@@ -126,10 +129,11 @@ local HOMES = {
 			return "BOTTOMLEFT", "BOTTOM", bay.left, bay.bottom
 		end } },
 	{ id = "shyskin.durability",   -- the armor stand: a seam left of the minimap column's head (Parts.lua, P.Stand)
-		at = function(_, now)
+		at = function(g, now)
 			local box = HUD.Find("shyskin.durability")
 			local scale = box:GetScale()
-			local _, _, r, t = ns.Parts.Stand(now, box:GetWidth() * scale, box:GetHeight() * scale)
+			local _, _, r, t = ns.Parts.Stand(now, box:GetWidth() * scale, box:GetHeight() * scale, g, ThreatPiece(),
+				g and g.role and ns.Layout.Fighting(now) or nil)
 			return "TOPRIGHT", "BOTTOM", r, t
 		end },
 	{ id = "shywarrior-shout",   -- a shout that stands on no button: centered over the cockpit's plate
@@ -194,7 +198,7 @@ local function LetGo()
 	end
 	room = nil
 	if tracker.given then HUD.SetHome(tracker, nil) end
-	if theirs and math.abs(tracker:GetHeight() - theirs) > 0.5 then tracker:SetHeight(theirs) end
+	if theirs and math.abs(tracker:GetHeight() - theirs) > ns.Console.HAIR then tracker:SetHeight(theirs) end
 	Clamp(tracker, true)
 end
 
@@ -336,11 +340,11 @@ local function RowsAway(now, under, kept)
 		local box = frame and HUD.Adopted(frame)
 		if box and not kept[box] and now.column[def[2]] and HUD.IsPlaced(box) then
 			full = full or ns.Console.Column({ screen = now.screen, height = now.height, map = now.map, column = now.column,
-				drawer = now.drawer, tucked = now.tucked }, under, true)
+				drawer = now.drawer, tucked = now.tucked, right = now.right }, under, true)
 			local rect = full[def[2]]
 			local point = { "TOPRIGHT", "TOPRIGHT", rect[3] - half, rect[4] - H }
 			local was = box.given
-			if not (was and was[1] == point[1] and math.abs(was[3] - point[3]) < 0.01 and math.abs(was[4] - point[4]) < 0.01) then
+			if not (was and was[1] == point[1] and math.abs(was[3] - point[3]) < ns.Console.SAME and math.abs(was[4] - point[4]) < ns.Console.SAME) then
 				HUD.SetHome(box, point)
 			end
 			HUD.SetCarried(box, false)
@@ -357,6 +361,15 @@ local function RowsAway(now, under, kept)
 	end
 end
 
+-- The column's plan on the minimap's panel (ShySkin's): the rows' tray as wide as the panel and its right edge on the
+-- panel's, as the deck and the objectives stand. (A copy of `now`: the plan itself stays the layout's.)
+local function OnPanel(now, left, right)
+	-- (By how far in from the screen's right edge it stands: the same whatever width the plan was taken at. The rest
+	-- read through to the plan itself, what it works out as asked included.)
+	return setmetatable({ map = { width = right - left, height = now.map.height },
+		right = now.screen / 2 - (UIParent:GetWidth() - right) }, { __index = now })
+end
+
 local function Rows(now, under)
 	local menu = HUD.Find(MENU)
 	local rows, boxes = {}, {}
@@ -370,7 +383,7 @@ local function Rows(now, under)
 		return nil
 	end
 	local column = ns.Console.Column({ screen = now.screen, height = now.height, map = now.map, column = rows,
-		drawer = now.drawer, tucked = now.tucked }, under, true)
+		drawer = now.drawer, tucked = now.tucked, right = now.right }, under, true)
 	local parked = ns.Drawers ~= nil and ns.Drawers.Parked() == true
 	local half, H = now.screen / 2, now.height
 	-- The menu's home: the tray's top right (the pull's top with a drawer). Tucked it is the pull alone, so
@@ -392,8 +405,8 @@ local function Rows(now, under)
 	for key, box in pairs(boxes) do
 		local rel = Rel(column[key])
 		local fit = column.scale[key] * k
-		A.rowFit[box] = math.abs(fit - 1) > 0.001 and fit or false
-		local scale = parked and PARKED or (math.abs(fit - 1) > 0.001 and fit or nil)
+		A.rowFit[box] = math.abs(fit - 1) > ns.Console.EPS and fit or false
+		local scale = parked and PARKED or (math.abs(fit - 1) > ns.Console.EPS and fit or nil)
 		local _, _, r, t = A.Live(rel)
 		if not r then r, t = column[key][3] + half, column[key][4] end
 		if towing then
@@ -402,7 +415,7 @@ local function Rows(now, under)
 		else
 			local point = { "TOPRIGHT", "TOPRIGHT", r - UIParent:GetWidth(), t - UIParent:GetHeight() }
 			local was = box.given
-			if not (was and was[1] == point[1] and math.abs(was[3] - point[3]) < 0.01 and math.abs(was[4] - point[4]) < 0.01)
+			if not (was and was[1] == point[1] and math.abs(was[3] - point[3]) < ns.Console.SAME and math.abs(was[4] - point[4]) < ns.Console.SAME)
 				or box.givenScale ~= scale then
 				HUD.SetHome(box, point, scale)
 			else
@@ -470,7 +483,7 @@ local function Racks(g)
 					keep[box] = true
 					local point = { side > 0 and "BOTTOMLEFT" or "BOTTOMRIGHT", "BOTTOM", dock.inner, dock.bottom }
 					local was = box.given
-					if not (was and was[1] == point[1] and math.abs(was[3] - point[3]) < 0.01 and math.abs(was[4] - point[4]) < 0.01) then
+					if not (was and was[1] == point[1] and math.abs(was[3] - point[3]) < ns.Console.SAME and math.abs(was[4] - point[4]) < ns.Console.SAME) then
 						HUD.SetHome(box, point)
 						moved = true
 					end
@@ -483,10 +496,71 @@ local function Racks(g)
 	if moved then ns.Rack.Touch() end
 end
 
+-- Outside a layout of ours the game's layout, or yours, places the minimap and the side bars, and the game's own puts
+-- them on the screen's edges. Where they touch an edge they step in to stand the console's corner inset off it (its
+-- top and its right), as they do beside the objectives in a layout of ours: the minimap's panel, and the side bars'
+-- racks (Rack.lua) round them, so nothing is cut by the screen. One you placed yourself stays; in Edit Mode they go
+-- back to the game's anchors, to be moved as it has them, and step in again once it closes.
+-- near: a side bar this close to the edge is one of its stack; least: a step any smaller isn't taken
+local MARGIN = { bars = { "MultiBarRight", "MultiBarLeft" }, near = 60, least = 0.5 }
+local marginGiven = setmetatable({}, { __mode = "k" })   -- box -> stepped in here
+local function MarginsBack()
+	local moved = false
+	for box in pairs(marginGiven) do
+		marginGiven[box] = nil
+		if box.given then HUD.SetHome(box, nil) end
+		moved = true
+	end
+	return moved
+end
+-- `frame` moved by dx, dy from where it stands (UIParent units), by its top right corner.
+local function Step(frame, dx, dy)
+	if math.abs(dx) < MARGIN.least and math.abs(dy) < MARGIN.least then return end
+	local box = HUD.Adopted(frame)
+	if not box or HUD.IsPlaced(box) then return end
+	local _, _, right, top = ns.Console.Rect(frame)
+	if not right then return end
+	HUD.SetHome(box, { "TOPRIGHT", "TOPRIGHT", right + dx - UIParent:GetWidth(), top + dy - UIParent:GetHeight() })
+	marginGiven[box] = true
+end
+local function Margins()
+	if EditModeManagerFrame and EditModeManagerFrame:IsEditModeActive() then
+		if MarginsBack() then ns.Rack.Touch() end
+		return
+	end
+	local sw, sh, inset = UIParent:GetWidth(), UIParent:GetHeight(), ns.Console.CORNER
+	-- The minimap: its panel (ShySkin's) or the game's cluster.
+	local cluster = MinimapCluster
+	if cluster then
+		local skin = Shy.addons.Skin
+		local _, _, right, top
+		if skin and skin.MinimapPanel then _, _, right, top = skin:MinimapPanel() end
+		if not right then _, _, right, top = ns.Console.Rect(cluster) end
+		if right then Step(cluster, math.min(0, sw - inset - right), math.min(0, sh - inset - top)) end
+	end
+	-- The side bars at the right edge, together: as far in as the outermost needs, its rack's reach with it.
+	local reach = ns.Racked() and ns.Console.PAD or 0
+	local edge, near = nil, {}
+	for _, name in ipairs(MARGIN.bars) do
+		local bar = _G[name]
+		local _, _, right = bar and ns.Console.Rect(bar)
+		if right and right > sw - MARGIN.near then
+			near[#near + 1] = bar
+			edge = math.max(edge or right, right)
+		end
+	end
+	if edge then
+		local dx = math.min(0, sw - inset - (edge + reach))
+		for _, bar in ipairs(near) do Step(bar, dx, 0) end
+		if math.abs(dx) >= MARGIN.least then ns.Rack.Touch() end
+	end
+end
+
 local function Restore()
 	for box in pairs(original) do GiveBack(box) end
 	Unfit()
 	LetGo()
+	List(nil)
 	RowsBack()
 	if RacksBack() then ns.Rack.Touch() end
 end
@@ -500,10 +574,26 @@ local function Watch(box)
 end
 
 -- ShySkin's minimap panel as left, bottom, right, top; nil without one.
+-- The minimap's column: ShySkin's map panel, or the game's own minimap (its cluster: the map and its zone line) where
+-- that stands, so the deck and the objectives hang under the map with either. Its left, bottom and right in UIParent
+-- units; nil while neither can be told.
+local function GameMap()
+	local cluster = MinimapCluster
+	local visible = cluster and cluster:IsVisible()
+	if issecretvalue(visible) or not visible then return nil end
+	local left, bottom, width = cluster:GetScaledRect()
+	if not (left and bottom and width) or issecretvalue(left) or issecretvalue(bottom) or issecretvalue(width) then return nil end
+	local originX, originY = UIParent:GetScaledRect()
+	local scale = UIParent:GetEffectiveScale()
+	return (left - originX) / scale, (bottom - originY) / scale, (left + width - originX) / scale
+end
+
 local function Panel()
 	local skin = Shy.addons.Skin
-	if not (skin and skin.MinimapPanel) then return nil end
-	return skin:MinimapPanel()
+	local left, bottom, right
+	if skin and skin.MinimapPanel then left, bottom, right = skin:MinimapPanel() end
+	if left then return left, bottom, right end
+	return GameMap()
 end
 
 -- Tracker(right, y, floor): art top at `y`, right edge at `right`, height down to `floor`.
@@ -521,7 +611,7 @@ local function KeepRoom(frame)
 		waiting = true
 		return
 	end
-	if math.abs(frame:GetHeight() - room) > 0.5 then frame:SetHeight(room) end
+	if math.abs(frame:GetHeight() - room) > ns.Console.HAIR then frame:SetHeight(room) end
 end
 
 local function Tracker(right, y, floor)
@@ -536,7 +626,7 @@ local function Tracker(right, y, floor)
 			waiting = true
 			return
 		end
-		if room and theirs and math.abs(tracker:GetHeight() - theirs) > 0.5 then tracker:SetHeight(theirs) end
+		if room and theirs and math.abs(tracker:GetHeight() - theirs) > ns.Console.HAIR then tracker:SetHeight(theirs) end
 		room = nil
 		Clamp(tracker, true)
 		-- Its home in the column is kept all the same: let go of within reach of it, it is the column's again.
@@ -544,7 +634,7 @@ local function Tracker(right, y, floor)
 			local reach = Shy.wings.tracker or { 0, 0, 0, 0 }
 			local x, top = right - reach[3] - UIParent:GetWidth(), y + reach[2] - UIParent:GetHeight()
 			local was = tracker.given
-			if not (was and math.abs(was[3] - x) < 0.01 and math.abs(was[4] - top) < 0.01) then
+			if not (was and math.abs(was[3] - x) < ns.Console.SAME and math.abs(was[4] - top) < ns.Console.SAME) then
 				HUD.SetHome(tracker, { "TOPRIGHT", "TOPRIGHT", x, top })
 			end
 		end
@@ -556,8 +646,24 @@ local function Tracker(right, y, floor)
 	local height = math.max(TRACKER_MIN, y - floor - reach[2] - reach[4])
 	room = height
 	Clamp(tracker, false)
-	if math.abs(tracker:GetHeight() - height) > 0.5 then tracker:SetHeight(height) end
+	if math.abs(tracker:GetHeight() - height) > ns.Console.HAIR then tracker:SetHeight(height) end
 	HUD.SetHome(tracker, { "TOPRIGHT", "TOPRIGHT", right - reach[3] - UIParent:GetWidth(), y + reach[2] - UIParent:GetHeight() })
+end
+
+-- ShyQuest's own tracker where the game's would hang: as wide as the map's panel, its room down to `floor`. With no
+-- `right` (no column), or once you placed it, it goes back to its own place.
+function List(right, y, floor, wide)
+	local list = HUD.Find(LIST)
+	if not (list and list.room) then return end
+	if not right or HUD.IsPlaced(list) then
+		if list.arranged and list.letGo then list.letGo() end
+		return
+	end
+	list.arranged = true
+	list.room(math.max(TRACKER_MIN, y - floor))
+	HUD.Fit(list, wide / list:GetScale())
+	local point = { "TOPRIGHT", "TOPRIGHT", right - UIParent:GetWidth(), y - UIParent:GetHeight() }
+	if not (list.defaultPoint and Same(list.defaultPoint, point)) then HUD.SetHome(list, point) end
 end
 
 local function On()
@@ -669,15 +775,19 @@ local function Taken(into)
 		n = n + 1
 		into[n] = toggle and not (toggle.wanted and not toggle.wanted()) and true or false
 	end
+	local function Push(...)
+		for i = 1, select("#", ...) do
+			n = n + 1
+			into[n] = (select(i, ...))
+		end
+	end
 	local base = ns.Deck.base
 	local placed = HUD.IsPlaced(base)
-	n = n + 4
-	into[n - 3], into[n - 2], into[n - 1], into[n] = placed, placed and math.floor(base:GetLeft() + 0.5) or false,
-		placed and math.floor(base:GetBottom() + 0.5) or false, placed and base:GetScale() or false
+	Push(placed, placed and math.floor(base:GetLeft() + 0.5) or false,
+		placed and math.floor(base:GetBottom() + 0.5) or false, placed and base:GetScale() or false)
 	local left, bottom, right = Panel()
-	n = n + 3
-	into[n - 2], into[n - 1], into[n] = left and math.floor(left + 0.5) or false, left and math.floor(bottom + 0.5) or false,
-		left and math.floor(right + 0.5) or false
+	Push(left and math.floor(left + 0.5) or false, left and math.floor(bottom + 0.5) or false,
+		left and math.floor(right + 0.5) or false)
 	for i = n + 1, #into do into[i] = nil end
 	return into
 end
@@ -701,7 +811,7 @@ function T:DeckRoom(box)
 	for _, other in ipairs(Boxes(DECK)) do
 		if other ~= box and other:IsShown() then room = room - other:GetHeight() * other:GetScale() end
 	end
-	return math.max(200, room / box:GetScale())
+	return math.max(A.DECK_LEAST, room / box:GetScale())
 end
 
 local function Stack()
@@ -714,8 +824,10 @@ local function Stack()
 		end
 		waiting = nil
 		Restore()
+		Margins()
 		return
 	end
+	if MarginsBack() then ns.Rack.Touch() end
 	Taken(taken)
 	local g, now = ns.Layout.Plan()
 	Racks(g)
@@ -730,7 +842,8 @@ local function Stack()
 	local panelLeft, panelBottom, panelRight = Panel()
 	if panelLeft then
 		local half = now.screen / 2
-		columnFoot = ns.Parts.ColumnClear(g, now, ThreatPiece(), columnFoot, panelLeft - half, panelRight - half)
+		columnFoot = ns.Parts.ColumnClear(g, now, ThreatPiece(), columnFoot, panelLeft - half, panelRight - half,
+			g.role and ns.Layout.Fighting(now) or nil)
 	end
 	-- The system column, flush with the minimap panel: the deck under the map, the rows (the micro menu and the
 	-- bag bar, Console.Column) under the deck while it stands there, else under the map, and the objectives under
@@ -741,6 +854,7 @@ local function Stack()
 	columnRoom = T.db.deck and panelLeft and panelBottom - COLUMN_GAP - rowsTall - (TRACKER_MIN + COLUMN_GAP) - columnFoot or nil
 	if panelLeft then
 		local foot
+		local onPanel = OnPanel(now, panelLeft, panelRight)
 		local base = T.db.deck and ns.Deck.Show(Boxes(TABS))
 		if base then
 			-- The deck's height is summed first, so its foot is known before it is stood (Deck stacks up from it).
@@ -761,22 +875,41 @@ local function Stack()
 			local bottom = panelBottom - COLUMN_GAP - tall
 			-- Where it was put (not moved by the player): the rows under it, the objectives under them.
 			if Deck(panelRight - width - now.screen / 2, bottom) > bottom then
-				local under = Rows(now, bottom)   -- (a seam under it: Console.Column keeps it)
+				local under = Rows(onPanel, bottom)   -- (a seam under it: Console.Column keeps it)
 				foot = (under and under.foot or bottom) - COLUMN_GAP
 			end
 		end
-		-- No deck over them (off, none to show, or the player moved it): the rows under the map.
+		-- No deck: ShyQuest's own tracker takes its seat, a seam under the map's panel, as wide as it, with room down to
+		-- the floor less the rows' (they hang under it, as under the deck). Laid again as it grows (Watch).
+		local list = not base and HUD.Find(LIST)
+		local seated = false
+		if not foot and list and list.room and list:IsShown() and not HUD.IsPlaced(list) then
+			local top = panelBottom - COLUMN_GAP
+			list.arranged = true
+			list.room(math.max(TRACKER_MIN, top - columnFoot - rowsTall))
+			HUD.Fit(list, (panelRight - panelLeft) / list:GetScale())
+			local point = { "TOPRIGHT", "TOPRIGHT", panelRight - UIParent:GetWidth(), top - UIParent:GetHeight() }
+			if not (list.defaultPoint and Same(list.defaultPoint, point)) then HUD.SetHome(list, point) end
+			Watch(list)
+			local listFoot = top - list:GetHeight() * list:GetScale()
+			local under = Rows(onPanel, listFoot)
+			foot = (under and under.foot or listFoot) - COLUMN_GAP
+			seated = true
+		end
+		-- No deck and nothing in its seat (off, none to show, or the player moved it): the rows under the map.
 		if not foot then
-			local under = Rows(now, nil)
+			local under = Rows(onPanel, nil)
 			local mapFoot = A.MenuPlaced() and ns.Console.Column({ screen = now.screen, height = now.height, map = now.map }).foot
 			foot = (under and under.foot or mapFoot or ns.Console.Column(now).foot) - COLUMN_GAP
 		end
 		Tracker(panelRight, foot, columnFoot)
+		if not seated then List(panelRight, foot, columnFoot, panelRight - panelLeft) end
 	else
 		-- No minimap panel (ShySkin's minimap skin off, or the map round): the rows under the map, the objectives
 		-- Blizzard's, and the deck beside chat's outer end on the floor, or where there's no room for it there, on
 		-- the stack over chat (which goes on above it).
 		LetGo()
+		List(nil)
 		Rows(now, nil)
 		if T.db.deck then
 			Unfit()
@@ -964,6 +1097,7 @@ function A.Start()
 	end)
 	Shy:On("SHY_LOGIN", A.Apply)
 	EventRegistry:RegisterCallback("EditMode.Exit", A.Soon, A)
+	EventRegistry:RegisterCallback("EditMode.Enter", A.Soon, A)   -- (what stepped in off the edges goes back for it)
 	-- The minimap panel settles a moment after login.
 	C_Timer.After(1, A.Soon)
 	-- The minimap made square or round: its panel appears or goes, and the column with it.

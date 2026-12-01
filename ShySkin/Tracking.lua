@@ -786,6 +786,7 @@ local function MakeLens()
 		"PLAYER_UNGHOST" }) do
 		events:RegisterEvent(event)
 	end
+	Shy.Entered(events)
 	local function Seen(_, event)
 		if not standing then return end
 		if event == "PLAYER_DEAD" then

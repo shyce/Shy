@@ -251,64 +251,65 @@ function Keys.Ask(parent, width, plan, room)
 	return f
 end
 
--- The walk's last page: each part of it in a sentence, with Change to go back to its page.
---   Keys.Review(parent, width, plan) -> f: f:Refresh()
-function Keys.Review(parent, width, plan)
-	local f = CreateFrame("Frame", nil, parent)
-	f:SetWidth(width)
-	local parts = {}
-	local function Part(n, title, page)
-		local head = Hot.StepHead(f, n, width - 104)
-		head.title:SetText(title)
-		head.change = UI.Button(f, "Change", 92, function()
-			if Shy.Setup and Shy.Setup.Show then Shy.Setup.Show(page) end
-		end)
-		head.change:SetPoint("TOPRIGHT", head, "TOPRIGHT", 104, 0)
-		parts[#parts + 1] = head
-		return head
-	end
-	f.choice = Part(1, "Your choice", "keys.pick")
-	f.moving = Part(2, "How you move", "keys.move")
-	f.changes = Part(3, "What changes", "keys.changes")
-	f.board = Part(4, "Your new keys", "keys.board")
-	f.foot = UI.Text(f, "Nothing changes until you press Finish. Later, one click in /shy keys puts it all back.", 12, false, C.alert)
-	f.foot:SetWidth(width)
-	f.foot:SetJustifyH("LEFT")
-	function f:Refresh()
-		local pick = plan.keys and plan.keys.pick
-		local def = HOTVIEW.picks[pick] or HOTVIEW.picks.off
-		self.choice.say:SetText(("%s. %s"):format(def.title, def.say))
-		self.moving.say:SetText(Keys.Scheme() == "asdf" and "ASDF: S forward, F back. Your hand rests a key to the right."
-			or "WASD: W forward, S back, as the game has it.")
-		local line = Keys.STEP.Lines(plan)[1]
-		self.changes.say:SetText(line.sub and line.sub ~= "" and line.sub or line.text)
-		self.board.say:SetText(pick == "shy" and "Every ability gets its own key, from your first level to your last. Each new one goes on its key when you learn it."
-			or pick == "own" and "Your abilities go on the keys you already use. If a key does something else, its ability waits."
-			or "Your keys as you have them now.")
-		local y = 0
-		for _, part in ipairs(parts) do
-			part:ClearAllPoints()
-			part:SetPoint("TOPLEFT", 0, -y)
-			y = y + part:Fit() + 22
-		end
-		self.foot:ClearAllPoints()
-		self.foot:SetPoint("TOPLEFT", 0, -(y + 4))
-		self:SetHeight(y + 4 + math.ceil(self.foot:GetStringHeight()))
-	end
-	f:SetScript("OnShow", f.Refresh)
-	f:Refresh()
-	return f
-end
-
 -- Setup: your keys, a page of its own with one question (Keys.Ask). The pick is the hotkeys' (plan.keys.pick):
 -- "skip" (No: your keys, macros and bars left alone, whatever they are), "shy" (the board, recommended), "own"
--- (your keys as they are) or "off" (nothing laid out, and keys that are laid out put back). Taken, never given:
--- every setup starts at "skip", so nobody finishes setup to find anything of theirs changed, and keys laid out
--- before are left as they are. Yes walks through it (Keys.WALK): the choice, how you move,
+-- (your keys as they are) or "off" (nothing laid out, and keys that are laid out put back). Turning the keys on is
+-- the asking: a character never asked starts at "shy", and Next walks through every key that changes before Finish
+-- sets them up. Once answered, every setup starts at "skip", and keys laid out before are left as they are. Yes walks through it (Keys.WALK): the choice, how you move,
 -- what changes, your new keys, and a look over all of it. Finish does it, with nothing to reload. (Setup is the
 -- core's own, loaded before this file; a test that leaves it out has no window to put the page in.)
+-- The game's action bars 2 to 5 that are off (its switches, GetActionBarToggles), by name: your keys stand on every
+-- bar, so turning them on brings these.
+local BAR_NAMES = { "a second row", "a third row", "the right side bar", "the left side bar" }
+local function MissingBars()
+	local on, off = { GetActionBarToggles() }, {}
+	for i, name in ipairs(BAR_NAMES) do
+		if not on[i] then off[#off + 1] = name end
+	end
+	return off
+end
+
+-- This character's own file: whether setup's keys question was answered here, and a pick waiting for the reload.
+local function Book()
+	ShyKeysCharDB = ShyKeysCharDB or {}
+	return ShyKeysCharDB
+end
+
+-- Keys laid out by setup follow your talents, unless you said otherwise.
+local function Follows(mine)
+	if mine.addon.db.keysFollow == nil then mine.addon.db.keysFollow = true end
+end
+
+-- Keys picked in setup before your class's keys were here (ShyKeys switched on in the same setup): laid out once
+-- they are, after the reload. A fight or full macros leave it for the next time.
+function Keys.Pending()
+	local book, mine = Book(), Keys.Mine()
+	local pick = book.pending
+	if not pick or not mine or InCombatLockdown() then return end
+	Keys.SetMode(pick)
+	if not Keys.Has(mine.addon) then
+		local result = Keys.Lay(mine.addon, mine.jobs, mine.opts)
+		if not result then return end
+		mine.waiting = result.waiting
+	end
+	book.pending = nil
+	Follows(mine)
+	mine.addon:Print("your keys are set up, as you picked in setup.")
+end
+
+-- The line a setup of keys adds when bars come with it: which, and that the rest of the screen stays as picked.
+local function BarsLine()
+	local off = MissingBars()
+	if #off == 0 then return nil end
+	local list = #off == 1 and off[1] or (table.concat(off, ", ", 1, #off - 1) .. " and " .. off[#off])
+	return { text = "Your keys turn on " .. list,
+		sub = "they stand on three rows and both side bars. Your layout and everything else stay as you picked them" }
+end
+
+-- (guided: on the walk Next takes, after the other pages: turned on, Key layout is asked about in its turn, never
+-- only behind a Change on the welcome.)
 Keys.STEP = {
-	id = "keys", order = 23.5, title = "Your keys", glyph = "action",
+	id = "keys", order = 23.5, title = "Your keys", glyph = "action", guided = true,
 	ask = "Your keys", lead = "",
 	-- (Laid out: a line of its own on setup's welcome, as when you set them up there.)
 	set = function() return Laid() end,
@@ -325,8 +326,8 @@ Keys.STEP = {
 		if not HOTVIEW.picks[pick] or not Keys.Mine() then return Brief() end
 		return Scheme().name .. ", " .. HOTVIEW.picks[pick].brief
 	end,
-	-- (always No to begin with: Next after Next never walks into your keys, and Finish leaves them as they are,
-	-- laid out or not; Yes is the only way in)
+	-- (No to begin with, whatever brought the part in, Everything too: your hotkeys change only once you say Yes here.
+	-- Finish leaves them as they are until then.)
 	Plan = function(plan)
 		plan.keys = { pick = "skip", was = Held() }
 	end,
@@ -352,6 +353,7 @@ Keys.STEP = {
 		end
 		-- (set up stands only where the hotkeys are set: not on a character's own key bindings, until Finish)
 		local stands = laid and pick == Keys.Mode() and (pick ~= "shy" or Hot.On())
+		local bars = not stands and BarsLine() or nil
 		local text
 		if pick == "shy" then
 			text = stands and "Your keys stay set up" or "Your keys are set up, hotkeys and all"
@@ -374,16 +376,19 @@ Keys.STEP = {
 			if #sides > 0 then parts[#parts + 1] = ("%s strafe. Hold the right mouse button to turn."):format(table.concat(sides, " and ")) end
 			if #parts > 0 then
 				parts[#parts + 1] = "Your old setup is saved, and one click puts it back."
-				return { { text = text, sub = table.concat(parts, " ") } }
+				return { { text = text, sub = table.concat(parts, " ") }, bars }
 			end
 		end
-		return { { text = text, sub = says.safe } }
+		return { { text = text, sub = says.safe }, bars }
 	end,
 	Run = function(plan)
 		local mine = Keys.Mine()
 		local pick = plan.keys and plan.keys.pick
 		-- (No: nothing of your keys is touched, and what a Yes walked through before it is put back.)
 		if pick == "skip" and plan.keys.was then Restore(plan.keys.was) end
+		if pick then Book().asked = true end   -- (answered: the next setup starts at No)
+		-- (Your class's keys come in after the reload: the pick waits for them, Keys.Pending.)
+		if not mine and (pick == "shy" or pick == "own") then Book().pending = pick end
 		if not mine or not pick or pick == "skip" then return false end
 		Settle(plan.keys.was)    -- (what was picked in the list: done now, as Finish promises)
 		local laid = Keys.Has(mine.addon)
@@ -396,6 +401,7 @@ Keys.STEP = {
 			local result = Keys.Lay(mine.addon, mine.jobs, mine.opts)
 			if result then mine.waiting = result.waiting end
 		end
+		if Keys.Has(mine.addon) then Follows(mine) end
 		return false
 	end,
 }
@@ -411,11 +417,10 @@ local function Page(build)
 	end
 end
 local function Picked(plan) return plan and plan.keys and plan.keys.pick end
+-- Yes walks on through the two pages that are yours to settle, Next after Next as the rest of setup: how you move,
+-- and every key that changes, its old job beside it (nothing is changed unseen). Yes is the recommended way, set up
+-- for you; keeping your own hotkeys, and your keys level by level, are in /shy keys.
 Keys.WALK = {
-	{ id = "keys.pick", order = 23.51, walk = "keys", title = "Your choice", glyph = "action",
-		ask = "How should your keys work?", lead = "Pick one. The next pages show exactly what it means for you.",
-		brief = function(plan) local def = HOTVIEW.picks[Picked(plan)]; return def and def.title end,
-		Build = Page(function(parent, width, plan) return Keys.Panel(parent, width, plan, "choose") end) },
 	{ id = "keys.move", order = 23.52, walk = "keys", title = "How you move", glyph = "go",
 		ask = "How do you move?", lead = "Your keys are laid out around the hand you move with.",
 		brief = function() return Scheme().name end,
@@ -432,12 +437,6 @@ Keys.WALK = {
 				or "Every button and hotkey stays as it is."
 		end,
 		Build = Page(function(parent, width, plan) return Keys.Panel(parent, width, plan, "changes") end) },
-	{ id = "keys.board", order = 23.54, walk = "keys", title = "Your new keys", glyph = "window",
-		ask = "Your keys, level by level", lead = "Drag the level to see what comes when. Point at a key to see what it does.",
-		Build = Page(function(parent, width, plan) return Keys.Panel(parent, width, plan, "board") end) },
-	{ id = "keys.review", order = 23.55, walk = "keys", title = "Review", glyph = "done",
-		ask = "Ready when you are", lead = "All of it at a glance. Change anything, or press Done and then Finish.",
-		Build = Page(function(parent, width, plan) return Keys.Review(parent, width, plan) end) },
 }
 if Shy.Setup then
 	Shy.Setup.Step(Keys.STEP)

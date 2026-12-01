@@ -61,7 +61,8 @@ local function Stand()
 	local over
 	if on then
 		local _, now = ns.Layout.Plan()
-		over = ns.Layout.Over(ns.Layout.Cockpit(now))
+		-- (Clear of the column down from the top's middle, however far it can reach.)
+		over = ns.Layout.Over(ns.Layout.Cockpit(now), nil, ns.Layout.TopFloor(now))
 	end
 	local seated = on and not ns.char.loose.extra
 	if seated then

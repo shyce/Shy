@@ -10,6 +10,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyGroup",
 	smallIcon = MEDIA .. "ShyGroupSmall",
 	savedVariables = "ShyGroupDB",
+	rest = { collect = false, autoInvite = false },   -- (off with no reload, with OnSleep)
 	defaults = {
 		-- {words} are filled in when sent (see Run.Fill)
 		templates = {
@@ -128,6 +129,14 @@ function T:OnLogin()
 	ns.Listing.Init()
 	ns.Changed()
 end
+
+-- Turned off with no reload: its window shut, no whispers kept and nobody invited for you (its rest).
+function T:OnSleep()
+	if ns.Window and ns.Window.SetOpen then ns.Window.SetOpen(false) end
+	ns.Changed()
+end
+
+function T:OnWake() ns.Changed() end
 
 -- From the hub and the minimap menu: a click.
 function T:OpenWindow()

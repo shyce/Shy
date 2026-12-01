@@ -129,7 +129,7 @@ function Keys.Guide(parent, width)
 		self.level = level
 		local play = mine and Keys.Play(mine.jobs, mine.opts, level, mine.addon)
 		if not play then
-			self.title:SetText(mine and "No guide for this class yet" or "No keys for this class yet")
+			self.title:SetText(mine and "No guide for this class yet" or (Keys.NoneSaid():gsub("%.$", "")))
 			self.tip:SetText("")
 			for _, list in ipairs(self.lists) do
 				list.caption:Hide()

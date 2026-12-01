@@ -745,7 +745,9 @@ local function MakeHost()
 		immersion.Watch("chat", page)
 		immersion.Watch("chat", strip)
 	end
-	host = set:Host({ box = page, zone = zone, strip = strip, band = band, tall = CHAT.tall, mid = UI.HEAD_MID,
+	-- (Their words on the game's tab names' middle, down with them under a thick frame: Look.Drop.)
+	host = set:Host({ box = page, zone = zone, strip = strip, band = band, tall = CHAT.tall,
+		mid = function() return UI.HEAD_MID + ns.Look.Drop() end,
 		gap = CHAT.gap, up = function() return hostUp end })
 	Anchor()
 	hooksecurefunc("FCFDock_UpdateTabs", function(manager)
@@ -1400,6 +1402,7 @@ function Wh.Init(settings)
 		end
 		if host.open then Fill(host) end
 		Docked()
+		if host.tabs then host.tabs:Restand() end
 		Paint()
 	end)
 end

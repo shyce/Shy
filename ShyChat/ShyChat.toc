@@ -1,11 +1,16 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffChat|r
-## Notes: Cleaner chat with short channel names, whisper windows and saved history |cff888888/shy chat|r
+## Notes: Cleaner chat, short channel names and whisper windows |cff888888/shy chat|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyChat\Media\ShyChatMarkColor
 ## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Chat
+## X-Shy-Group: screen
+## X-Shy-Default: 1
 ## Group: ShyCore
 ## SavedVariables: ShyChatDB
 ## SavedVariablesPerCharacter: ShyChatHistory

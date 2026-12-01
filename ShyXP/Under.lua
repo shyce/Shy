@@ -29,8 +29,16 @@ local K = {
 
 local piece, rows
 
+-- Whether the game's own bar fits under the console's bars: Edit Mode keeps it wider than most (ShyDock's
+-- UnderFitsGame). Where it doesn't, ours stands there in its stead, as wide as the bars.
+function ns.GameFits()
+	local dock = Shy.addons.Dock
+	if dock and dock.UnderFitsGame then return dock:UnderFitsGame() end
+	return true
+end
+
 function U.On()
-	return ns.Place() == "under" and T.db.barStyle ~= "blizzard"
+	return ns.Place() == "under" and (ns.Style() ~= "blizzard" or not ns.GameFits())
 end
 
 -- Units a pixel where the piece stands (UIParent's scale).
@@ -190,9 +198,26 @@ function U.Start()
 	for _, event in ipairs({ "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_ENTERING_WORLD" }) do
 		events:RegisterEvent(event)
 	end
+	Shy.Entered(events)
 	events:SetScript("OnEvent", function() U.Place() end)
 	-- The console moved, or what the bars show changed (a faction watched or let go, the top level reached).
-	Shy:On("SHY_CONSOLE", U.Place)
+	-- (The console changed: the game's bar may fit there now, or no longer. Its bars put on or away only when that
+	-- turns: showing them moves them, and a move tells the console again.)
+	-- (And the bars' style, Automatic's, follows the console coming or going: everything said again then.)
+	local fitted, styled
+	Shy:On("SHY_CONSOLE", function()
+		local fits, style = ns.GameFits(), ns.Style()
+		if style ~= styled then
+			fitted, styled = fits, style
+			if ns.Refresh then ns.Refresh() end
+			return
+		end
+		if fits ~= fitted then
+			fitted = fits
+			if ns.ApplyBlizzardBar then ns.ApplyBlizzardBar() end
+		end
+		U.Place()
+	end)
 	Shy:On("SHY_XP_MODE", U.Place)
 	-- Another look, or its frame's weight: the bars stand inside its border.
 	Shy:On("SHY_THEME", U.Place)

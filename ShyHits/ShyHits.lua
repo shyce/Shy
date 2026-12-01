@@ -10,6 +10,7 @@ local MEDIA = "Interface\\AddOns\\ShyHits\\Media\\"
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Hits",
 	category = "combat",
+	rest = { on = false },   -- off with no reload: the game's combat text back
 	icon = MEDIA .. "ShyHits",
 	smallIcon = MEDIA .. "ShyHitsSmall",
 	savedVariables = "ShyHitsDB",

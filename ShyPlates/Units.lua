@@ -51,10 +51,18 @@ function U.Exists(unit)
 	return UnitExists(unit)
 end
 
--- On this client UnitName returns first name and surname. Returns `name, isSecret`.
+-- On this client UnitName returns first name and surname. Returns `name, isSecret`, and with a secret name a player's
+-- surname too and `true` (both: a plain flag to test, the surname may be secret): the plate formats the two together,
+-- never reading them (Plate:UpdateName).
 function U.Name(unit)
 	local name, surname = UnitName(unit)
-	if Secret(name, surname) then return name, true end
+	if Secret(name, surname) then
+		local player = UnitIsPlayer(unit)
+		if not Secret(player) and player and (Secret(surname) or (surname ~= nil and surname ~= "")) then
+			return name, true, surname, true
+		end
+		return name, true
+	end
 	if name and surname and surname ~= "" and UnitIsPlayer(unit) then
 		return name .. Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR .. surname, false
 	end

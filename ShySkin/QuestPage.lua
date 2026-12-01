@@ -155,7 +155,7 @@ local function PaintPage(kit)
 	local page = QuestLogPopupDetailFrame
 	HideArt(kit, page)   -- the stone, the parchment, the book in the corner
 	Paper(kit, page)     -- (a quest's own paper stays)
-	local set = ns.Window(kit, page, { portrait = false })
+	local set = ns.Window(kit, page, { portrait = false, game = true })
 	kit:Hide(page.Inset.NineSlice)
 	kit:Hide(page.Inset.Bg)
 	ns.ScrollBar(kit, page.ScrollFrame.ScrollBar)

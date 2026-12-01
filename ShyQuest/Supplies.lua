@@ -1522,6 +1522,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "PLAYER_
 	"PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 events:RegisterUnitEvent("UNIT_MAXHEALTH", "player")
 events:RegisterUnitEvent("UNIT_MAXPOWER", "player")
 events:RegisterUnitEvent("UNIT_PET", "player")

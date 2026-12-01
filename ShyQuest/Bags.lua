@@ -376,6 +376,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "QUEST_D
 	"UI_ERROR_MESSAGE", "MERCHANT_SHOW", "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_PROGRESS", "DELETE_ITEM_CONFIRM" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 local SHOPS = { MERCHANT_SHOW = true, GOSSIP_SHOW = true, QUEST_GREETING = true, QUEST_DETAIL = true, QUEST_PROGRESS = true,
 	QUEST_COMPLETE = true }
 events:SetScript("OnEvent", function(_, event, _, message, _, questWarn)

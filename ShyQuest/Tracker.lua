@@ -338,7 +338,7 @@ end
 -- The game's tracker, off the screen
 --
 -- The quest window (Card.lua) shows every tracked quest itself, so while it is up the game's tracker
--- is parked under a frame that is never shown. Nothing is written on it and none of its methods is
+-- is parked under a frame that is never shown. So does our tracker (Objectives.lua). Nothing is written on it and none of its methods is
 -- called: it keeps running unseen (it still tracks a quest you accept), and comes back as it was.
 -- Edit Mode and the game's frame manager put it back under UIParent when they lay the screen out,
 -- so its SetParent is post-hooked to park it again.
@@ -371,7 +371,9 @@ end
 local function Park()
 	checking = false
 	local tracker = ObjectiveTrackerFrame
-	local want = T.db.card.shown and not OnGamepad() and not Busy()
+	-- (The quest window, or our tracker, stands in for it: Objectives.lua.)
+	local ours = ns.OurTracker ~= nil and ns.OurTracker.Wanted()
+	local want = (T.db.card.shown or ours) and not OnGamepad() and not Busy()
 	if want == parked and (not parked or tracker:GetParent() == attic) then return end
 	-- Protected only while something secure is parented to it; then it waits for the fight to end.
 	if InCombatLockdown() and tracker:IsProtected() then return end

@@ -35,7 +35,7 @@ local L = {
 	gap = 12,                 -- made standing this far over the console (ShyDock), and under the screen's top
 	w = 1100, h = 680,        -- made at, at most; without ShyDock's console, at this
 	head = HEAD.line + HEAD.lip,   -- its header
-	row = 36,                 -- the row under it: the breadcrumb, and at its right the bar and the menu (the journal's bar)
+	row = 30,                 -- the row under it: the breadcrumb, and at its right the bar and the menu, a little air round them
 	plate = 22,               -- every plate on the row (Controls.lua's TALL)
 	apart = 4,                -- between two plates (Controls.lua's SLOT_GAP)
 	pad = 6,                  -- round the map; the row's ends stand flush with it
@@ -127,6 +127,7 @@ local function Make()
 		grip = { flow = true, min = L.least },
 		strata = "HIGH",
 		maximize = true,
+		portrait = false,   -- (the map starts right under the title bar, in every look)
 		head = { size = "window", icon = T.mark, title = "Map" },
 	})
 	-- (Made at its home once: a size and place kept from before it had one are let go of.)
@@ -168,39 +169,18 @@ local function Make()
 	well:SetPoint("TOPLEFT", body, "TOPLEFT", L.pad, top - L.row)
 	well:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -L.pad, L.pad)
 	-- Your quests, docked beside it (ShyQuest's, T:QuestList): its toggle stands in the map's bottom right corner; the
-	-- coordinates stand beside it (Controls.lua).
-	local quest = Shy.addons.Quest
-	if quest and quest.QuestList then
-		local toggle = CreateFrame("Button", nil, box)
-		toggle:SetSize(L.plate, L.plate)
-		toggle:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -L.corner, L.corner)
-		toggle:SetFrameLevel(ns.View.Level("PIN_FRAME_LEVEL_TOPMOST") + 200)
-		UI.Skin(toggle, C.bgHot)
-		toggle.glyph = toggle:CreateTexture(nil, "ARTWORK")
-		toggle.glyph:SetTexture(Shy.Skin.GLYPH.caret)
-		toggle.glyph:SetSize(12, 12)
-		toggle.glyph:SetPoint("CENTER")
-		UI.Tint(toggle.glyph, C.text)
-		UI.Press(toggle, { fill = C.bgHot, bare = true, sink = { toggle.glyph } })
-		-- (Its arrow points the way the list goes: out to the right while it is shut, back while it is open.)
-		function toggle:Point()
-			self.glyph:SetRotation(quest:QuestListShown() and -math.pi / 2 or math.pi / 2)
-		end
-		toggle:SetScript("OnClick", function(self)
-			quest:QuestList()
-			self:Point()
-		end)
-		box.questToggle = toggle
-		Shy:On("SHY_QUEST_LIST", function() toggle:Point() end)
-	end
+	-- coordinates stand beside it (Controls.lua). Made when the quest guide is here, now or once it's turned on.
+	Window.Dock()
 	box:HookScript("OnShow", function()
 		ns.View.Host({ box = box, well = well, strip = strip })
+		local quest = Shy.addons.Quest
 		if quest and quest.QuestListFollow then quest:QuestListFollow(true) end
-		if box.questToggle then box.questToggle:Point() end
+		Window.Dock()
 		Say("shown")
 	end)
 	box:HookScript("OnHide", function()
 		ns.View.Host(nil)
+		local quest = Shy.addons.Quest
 		if quest and quest.QuestListFollow then quest:QuestListFollow(false) end
 		-- (Shut faded: open again solid, drawn as ever.)
 		box:SetAlpha(1)
@@ -382,6 +362,39 @@ end)
 -- them): their keys stand in for the game's bindings, out of a fight (in one, at its end). Set again when the
 -- bindings change, only where the keys did (setting them is a change of bindings too).
 local bound, pending = "", false
+-- The quests' toggle, while the quest guide is here: made the first time it is, shown while it is on.
+function Window.Dock()
+	if not box then return end
+	local quest = Shy.addons.Quest
+	if not box.questToggle and quest and quest.QuestList then
+		local toggle = CreateFrame("Button", nil, box)
+		toggle:SetSize(L.plate, L.plate)
+		toggle:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -L.corner, L.corner)
+		toggle:SetFrameLevel(ns.View.Level("PIN_FRAME_LEVEL_TOPMOST") + 200)
+		UI.Skin(toggle, C.bgHot)
+		toggle.glyph = toggle:CreateTexture(nil, "ARTWORK")
+		toggle.glyph:SetTexture(Shy.Skin.GLYPH.caret)
+		toggle.glyph:SetSize(12, 12)
+		toggle.glyph:SetPoint("CENTER")
+		UI.Tint(toggle.glyph, C.text)
+		UI.Press(toggle, { fill = C.bgHot, bare = true, sink = { toggle.glyph } })
+		-- (Its arrow points the way the list goes: out to the right while it is shut, back while it is open.)
+		function toggle:Point()
+			self.glyph:SetRotation(quest:QuestListShown() and -math.pi / 2 or math.pi / 2)
+		end
+		toggle:SetScript("OnClick", function(self)
+			quest:QuestList()
+			self:Point()
+		end)
+		box.questToggle = toggle
+		Shy:On("SHY_QUEST_LIST", function() toggle:Point() end)
+	end
+	local toggle = box.questToggle
+	if not toggle then return end
+	toggle:SetShown(quest ~= nil and quest.QuestList ~= nil)
+	if toggle:IsShown() then toggle:Point() end
+end
+
 local function Bind()
 	if InCombatLockdown() then
 		pending = true
@@ -405,6 +418,7 @@ Window.Bind = Bind
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+Shy.Entered(events)
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("UPDATE_BINDINGS")
@@ -413,6 +427,14 @@ events:SetScript("OnEvent", function(_, event)
 	Arm()
 	if event == "PLAYER_LOGIN" or event == "UPDATE_BINDINGS" or (event == "PLAYER_REGEN_ENABLED" and pending) then Bind() end
 end)
+
+-- A part come or gone (the quest guide turned on, this map turned off): the keys and the quests' toggle again.
+local function Again()
+	Bind()
+	Window.Dock()
+end
+Shy:On("SHY_JOINED", Again)
+Shy:On("SHY_SLEPT", Again)
 
 
 ns.OnApply(function()

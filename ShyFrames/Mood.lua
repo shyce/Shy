@@ -1,4 +1,5 @@
--- A hunter's pet wears its mood on its frame (T.db.mood): the game's face for it leads the pet's name, and round a
+-- A hunter's pet wears its mood on its frame (T.db.mood): a heart in a little dial leads the pet's name (whole: happy,
+-- half full: content, split: unhappy, in the mood's color), and round a
 -- portrait like the game's the ring turns gold while it is content and red while it is unhappy. Pointing at the face
 -- says what the mood does to its damage, whether its loyalty is rising and what it eats.
 -- Only our own regions change, so it shows in a fight too. The face takes no click: the frame under it does.
@@ -6,14 +7,20 @@
 local ADDON, ns = ...
 local T = ns.T
 local UI = Shy.UI
+local Theme = Shy.Theme
 
 local M = {}
 ns.Mood = M
 
-local FACES = { "UI-PetMad", "UI-PetNeutral", "UI-PetHappiness" }   -- the game's, by its mood: 1 to 3
+-- The hearts, by the game's mood: 1 to 3. Each is drawn at every size (Theme.Mark): shown at one, a texel a pixel.
+local FACES = {}
+for m = 1, 3 do FACES[m] = "Interface\\AddOns\\ShyFrames\\Media\\ShyFramesMood" .. m .. "Mark" end
+-- Each mood's own color, laid on the heart's shades (rich, not the theme's soft ones: a heart reads at a glance).
+local INKS = { { 1.00, 0.36, 0.28 }, { 1.00, 0.80, 0.28 }, { 0.42, 0.92, 0.30 } }
+-- Its light (UI.Shine): under the mouse, and a flash that fades as the mood changes.
+local LIGHT = { hover = 0.35, flash = 0.8, fade = 0.6 }
 local WORDS = { PET_HAPPINESS1, PET_HAPPINESS2, PET_HAPPINESS3 }
 local HAPPY = 3
-local FACE = 16   -- a little over the pet's name (15)
 
 local mood, damage, loyalty   -- as last read; mood nil with no hunter's pet out
 
@@ -49,38 +56,86 @@ local function Content()
 	return { title = WORDS[mood], sections = { { rows = rows } } }
 end
 
--- The face, leading the plate's name, and what the mouse points at over it.
+-- The medallion: the core's dial (UI.Dial: a dark face in a ring of the look's metal, the look's own ring over its
+-- rim, as the head's circle has) with the heart on its face, standing past the frame; leading the name it is the
+-- heart alone (no ring is drawn for a name's height). Plate:ArrangeName seats it (M.Seat). The mouse points at it.
 local function Build(plate)
-	local face = plate.overlay:CreateTexture(nil, "OVERLAY")
-	face:SetSize(FACE, FACE)
-	face:Hide()
-	local hit = CreateFrame("Frame", nil, plate.overlay)
-	hit:SetAllPoints(face)
+	local L = ns.Layout
+	local medal = UI.Dial(plate.overlay, L.MOOD_OUT.ring)
+	medal:Hide()
+	local heart = medal.inside:CreateTexture(nil, "ARTWORK")
+	heart:SetPoint("CENTER")
+	UI.Concentric(heart)   -- (on the dial's own middle, as everything in a ring)
+	UI.Shine(heart, medal.inside, "ARTWORK", 1)
+	medal.heart = heart
+	local hit = CreateFrame("Frame", nil, medal)
+	hit:SetAllPoints()
 	hit:SetMouseMotionEnabled(true)
 	hit:SetMouseClickEnabled(false)
-	hit:Hide()
 	hit:SetScript("OnEnter", function(self)
+		if not medal.flash then UI.SetShine(heart, LIGHT.hover) end
 		if mood then Shy.Hover.Show(self, Content()) end
 	end)
-	hit:SetScript("OnLeave", function(self) Shy.Hover.Hide(self) end)
-	plate.lead, plate.moodHit = face, hit
+	hit:SetScript("OnLeave", function(self)
+		if not medal.flash then UI.SetShine(heart, 0) end
+		Shy.Hover.Hide(self)
+	end)
+	plate.lead, plate.moodHit = medal, hit
+	M.Seat(medal, false)
 	plate:ArrangeName()
 end
 
--- A plate shows mood `m` (1 to 3; nil: none), with what it does to the pet's damage and loyalty: the face, the name
+-- A plate shows mood `m` (1 to 3; nil: none), with what it does to the pet's damage and loyalty: the heart, the name
 -- after it, the ring.
 function M.Dress(plate, m, d, l)
 	mood, damage, loyalty = m, d, l
 	if not plate.moodHit then Build(plate) end
-	local face = plate.lead
-	if m then face:SetAtlas(FACES[m]) end
+	local medal = plate.lead
+	if m and medal.mood ~= m then
+		local was = medal.mood
+		medal.mood = m
+		Theme.Mark(medal.heart, FACES[m])
+		local ink = INKS[m]
+		medal.heart:SetVertexColor(ink[1], ink[2], ink[3])
+		if was then M.Flash(plate) end
+	end
 	local shown = m ~= nil
-	if shown ~= face:IsShown() then
-		face:SetShown(shown)
-		plate.moodHit:SetShown(shown)
+	if shown ~= medal:IsShown() then
+		medal:SetShown(shown)
 		plate:ArrangeName()
 	end
 	if ns.Portrait then ns.Portrait.Retint(plate) end
+end
+
+-- The heart lights up and fades back: its mood just changed.
+function M.Flash(plate)
+	local medal, hit = plate.lead, plate.moodHit
+	medal.flash = 0
+	hit:SetScript("OnUpdate", function(self, elapsed)
+		medal.flash = medal.flash + elapsed
+		local k = 1 - medal.flash / LIGHT.fade
+		if k <= 0 then
+			medal.flash = nil
+			self:SetScript("OnUpdate", nil)
+			UI.SetShine(medal.heart, self:IsMouseOver() and LIGHT.hover or 0)
+			return
+		end
+		UI.SetShine(medal.heart, LIGHT.flash * k)
+	end)
+end
+
+-- The medallion ringed (past the frame: the dial, the heart inside the ring's inner line) or not (leading the name:
+-- the heart alone, the name's height). The heart at the drawn size nearest its room on screen (Theme.Mark).
+function M.Seat(medal, ringed)
+	if medal.ringed == ringed then return end
+	medal.ringed = ringed
+	medal.face:SetShown(ringed)   -- (the look's ring goes with it: UI.LookRing)
+	local side = ringed and medal.inner or ns.Layout.MOOD_IN
+	medal:SetSize(ringed and medal.across or side, ringed and medal.across or side)
+	local heart = medal.heart
+	Theme.Plain(heart)
+	heart:SetSize(side, side)
+	if medal.mood then Theme.Mark(heart, FACES[medal.mood]) end
 end
 
 -- Read again and shown on your pet's frame.
@@ -91,6 +146,7 @@ end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(events)
 events:RegisterEvent("PET_UI_UPDATE")
 events:RegisterUnitEvent("UNIT_PET", "player")
 events:RegisterUnitEvent("UNIT_HAPPINESS", "pet")

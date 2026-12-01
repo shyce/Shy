@@ -135,7 +135,7 @@ local function Gather()
 	-- The item a quest's objectives are done with, which the game's tracker has a button for: while
 	-- the card stands in for the tracker (Tracker.lua), the lead's quests have theirs here. The lead's
 	-- alone: the strip stands under that row, and another quest's item there reads as this quest's.
-	if lead ~= nil and not aside and ns.TrackerParked and ns.TrackerParked() then
+	if lead ~= nil and not aside and T.db.card.shown and ns.TrackerParked and ns.TrackerParked() then
 		for _, action in ipairs(lead.actions or {}) do
 			local index = action.kind ~= "pickup" and L.Has(action.id) and C_QuestLog.GetLogIndexForQuestID(action.id)
 			local link = index and GetQuestLogSpecialItemInfo(index)

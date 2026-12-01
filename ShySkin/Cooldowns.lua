@@ -235,7 +235,28 @@ local function PaintBar(m, kit, item, scale)
 	ShowKind(kit, item)
 end
 
+-- In a look that wears the game's art a tracked bar stays the game's (its fill, track and icon), its words only made
+-- readable: the game's small font shrinks with the bar (half the game's in the console), so its name and time are
+-- set as PaintBar sets them, two thirds of the bar's height, on its middle.
+local function GameBarWords(kit, item)
+	local box, bar = item.Icon, item.Bar
+	local barH = bar:GetHeight()
+	local lineH = (not issecretvalue(barH) and type(barH) == "number" and barH >= 18) and barH or 30
+	local size = math.max(8, math.floor(lineH * 2 / 3 + 0.5))
+	local inset = math.max(4, math.floor(lineH / 3 + 0.5))
+	kit:Font(box.Applications, Shy.FONT_ROUNDED, math.max(8, size - 4), "OUTLINE")
+	kit:FontObject(bar.Name, UI.NameFont(size, "OUTLINE"))
+	kit:Font(bar.Duration, Shy.FONT_ROUNDED, size, "OUTLINE")
+	kit:Place(bar.Name, nil, size, { "LEFT", bar, "LEFT", inset, 0 }, { "RIGHT", bar, "RIGHT", -(inset + size), 0 })
+	kit:Place(bar.Duration, nil, size, { "RIGHT", bar, "RIGHT", -inset, 0 })
+end
+
 local function PaintItem(m, kit, v, item)
+	if ns.GameArt() then
+		if not dressed[item] and v.bars then GameBarWords(kit, item) end
+		dressed[item] = true
+		return
+	end
 	if dressed[item] then
 		-- Handed out again: Blizzard has just anchored the bar past its icon and may have a new fill.
 		if v.bars then
@@ -269,6 +290,9 @@ ns.Module({
 	title = "Cooldown manager",
 	desc = "The game's cooldown manager takes your icon shape, with its bars in your color.",
 	group = "screen",
+	-- (A piece of the console: dressed whenever its layout, or our cooldown manager alone, is in use, the game restyled
+	-- or not. In the game's own look only its tracked bars' words: PaintItem.)
+	console = true, plate = true,
 	words = "tracked buffs",
 	options = {
 		{ key = "gloss", label = "Glossy icons", default = true,
@@ -297,12 +321,12 @@ ns.Module({
 				if m.on and not issecretvalue(item) then PaintItem(m, m.kit, v, item) end
 			end)
 			hooksecurefunc(v.frame, "AnchorPandemicStateFrame", function(_, frame)
-				if m.on and not issecretvalue(frame) then PaintPandemic(m.kit, v, frame) end
+				if m.on and not issecretvalue(frame) and not ns.GameArt() then PaintPandemic(m.kit, v, frame) end
 			end)
 		end
 		-- The viewer's SetBarContent anchors every bar 2 past its icon (or on it, name only): against the icon again.
 		hooksecurefunc(BuffBarCooldownViewer, "SetBarContent", function(viewer)
-			if not m.on then return end
+			if not m.on or ns.GameArt() then return end
 			for item in viewer.itemFramePool:EnumerateActive() do
 				if not issecretvalue(item) and dressed[item] then AlignBar(item) end
 			end
@@ -312,7 +336,9 @@ ns.Module({
 	Paint = function(m, kit)
 		for _, v in ipairs(viewers) do
 			for item in v.frame.itemFramePool:EnumerateActive() do PaintItem(m, kit, v, item) end
-			for frame in v.frame.pandemicIconPool:EnumerateActive() do PaintPandemic(kit, v, frame) end
+			if not ns.GameArt() then
+				for frame in v.frame.pandemicIconPool:EnumerateActive() do PaintPandemic(kit, v, frame) end
+			end
 		end
 	end,
 

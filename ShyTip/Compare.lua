@@ -82,7 +82,7 @@ end
 
 -- ShyGear's worth of each change as rows, then the stats it doesn't weigh; nil without ShyGear's say.
 local function Worth(mine, worn)
-	local gear = Shy.addons.Gear
+	local gear = ns.GearSays()
 	if not (gear and gear.Trade and gear.Counted) then return nil end
 	local link = Link(mine)
 	local wornLinks = {}
@@ -107,7 +107,7 @@ end
 
 -- False when ShyGear says your build would never put `mine` in place of `worn`.
 local function Weighed(mine, worn)
-	local gear = Shy.addons.Gear
+	local gear = ns.GearSays()
 	if not (gear and gear.Weighs) then return true end
 	local link, wornLink = Link(mine), Link(worn)
 	if not (link and wornLink) then return true end

@@ -16,8 +16,26 @@
 
 local ADDON, ns = ...
 local UI = Shy.UI
-local C = Shy.Skin.colors
 local GLYPH = Shy.Skin.GLYPH
+
+-- The map's metal: in the game's own look its metal (the look's option): bronze, its ring the game's own art and the
+-- rest in the bronze below, or silver; in any other look your theme's (the skin's colors). A color either has none of
+-- is the theme's.
+local BRONZE = {
+	metal = { 0.78, 0.60, 0.36, 1 }, edge = { 0.55, 0.42, 0.26, 1 }, glyph = { 0.90, 0.75, 0.50, 1 },
+	lit = { 1, 0.86, 0.55, 1 }, idle = { 0.55, 0.45, 0.32, 1 }, strip = { 0.09, 0.065, 0.045, 0.9 },
+}
+local SILVER = {
+	metal = { 0.80, 0.82, 0.86, 1 }, edge = { 0.55, 0.57, 0.62, 1 }, glyph = { 0.86, 0.88, 0.92, 1 },
+	lit = { 1, 1, 1, 1 }, idle = { 0.50, 0.52, 0.56, 1 }, strip = { 0.07, 0.07, 0.08, 0.9 },
+}
+local function Native() return Shy.Theme.Look() == "native" end
+local function Bronze() return Native() and Shy.Theme.LookOption("native", "metal") ~= "silver" end
+local SKIN = Shy.Skin.colors
+local C = setmetatable({}, { __index = function(_, key)
+	local palette = Native() and (Bronze() and BRONZE or SILVER) or nil
+	return (palette and palette[key]) or SKIN[key]
+end })
 
 local SQUARE = "Interface\\Buttons\\WHITE8X8"
 local ROUND = "ui-hud-minimap-frame-generic-mask"   -- from Blizzard_Minimap/Camelot/Skin.lua
@@ -39,6 +57,7 @@ local ON_MAP = 3      -- inset of the mail flag and zoom from the map's corners
 -- The strip's middle over the map, where every header's words stand (UI.HEAD_MID down from its top edge): its
 -- line's top stands MAP_DROP over the map, the header's top edge STRIP over that.
 local STRIP_MID = MAP_DROP + STRIP - UI.HEAD_MID
+ns.MINIMAP = { mid = STRIP_MID, rim = HEAD_RIM }   -- (for whoever measures the panel: its tests)
 
 -- Plate insets { left, top, right, bottom } in the strip's 16 high buttons.
 local BAND = {
@@ -130,8 +149,11 @@ local function PaintRing(kit)
 	local ring, under = MinimapCompassTexture, MinimapCompassTextureUnderlay
 	-- With "Rotate Minimap" on, the underlay is the ring and this texture is only the north pointer, which stays.
 	local turning = GetCVarBool("rotateMinimap")
-	kit:Tint(under, C.metal)
-	kit:Tint(ring, turning and C.lit or C.metal)
+	-- (The game's bronze: its ring as its own art draws it.)
+	if not Bronze() then
+		kit:Tint(under, C.metal)
+		kit:Tint(ring, turning and C.lit or C.metal)
+	end
 	if squared then
 		kit:Hide(under)
 		kit:Fade(ring, turning and 1 or 0)
@@ -211,7 +233,7 @@ local function MakeZoom()
 	zoom.rim = zoom:CreateTexture(nil, "BORDER")
 	zoom.rim:SetTexture(Shy.MEDIA .. "ZoomRim")
 	zoom.rim:SetAllPoints()
-	UI.Tint(zoom.rim, C.metal)
+	UI.Tint(zoom.rim, function() return unpack(C.metal) end)   -- (asked at each paint: the frame may be bronze or yours)
 	zoom.zin = ZoomHalf(true, GLYPH.plus, function() Minimap_ZoomIn() end)
 	zoom.zout = ZoomHalf(false, GLYPH.minus, function() Minimap_ZoomOut() end)
 	-- The rim lies over both halves' light.
@@ -396,20 +418,48 @@ local function Divider()
 	return dividerFrame
 end
 
+-- How far the map is drawn in from its place under the header, in its own units: as wide as the tracker's panel it
+-- may reach past the cluster's right (the screen's edge, where the game stands the cluster); drawn in so its panel's
+-- right edge stands on the cluster's. 0 while it fits, or while a place can't be read.
+local function Inside(cluster, header, width)
+	-- (On the screen, in its pixels: the header's middle, the cluster's right edge and the screen's.)
+	local hl, _, hw = header:GetScaledRect()
+	local cl, _, cw = cluster:GetScaledRect()
+	local ul, _, uw = UIParent:GetScaledRect()
+	if not (hl and hw and cl and cw and ul and uw) then return 0 end
+	if issecretvalue(hl) or issecretvalue(hw) or issecretvalue(cl) or issecretvalue(cw) then return 0 end
+	if hw <= 0 or cw <= 0 or uw <= 0 then return 0 end   -- (not laid out yet: nothing to measure)
+	local ui, ms = UIParent:GetEffectiveScale(), Minimap:GetEffectiveScale()
+	local limit = math.min(cl + cw, ul + uw)
+	local mapRight = hl + hw / 2 + MAP_X * ui + width * ms / 2 + RIM * ui
+	return math.min(0, limit - mapRight) / ms
+end
+
+-- The panel's housing (PaintGround): the look it wears says how far the strip's words move down (StripDrop).
+local ground
+
+-- How far the strip's words stand under its middle in the look worn (UI.HeadDrop). None with no panel.
+local function StripDrop()
+	if not squared then return 0 end
+	return UI.HeadDrop(ground)
+end
+
 -- Offsets on the map and container are in the container's scale (Edit Mode's minimap size); the rest in UIParent's.
 local function Place(cluster)
 	local container, map, header = cluster.MinimapContainer, Minimap, Header(cluster)
 	local s = container:GetScale()
+	local mid = STRIP_MID - StripDrop()
 	placing = true
 	KeepSize(map)
 	local width = MapWidth(s)
 	map:SetSize(width, width)
 	Keep(map)
 	map:ClearAllPoints()
+	local x = MAP_X / s + Inside(cluster, header, width)
 	if Underneath(cluster) then
-		map:SetPoint("BOTTOM", header, "TOP", MAP_X / s, MAP_DROP / s)
+		map:SetPoint("BOTTOM", header, "TOP", x, MAP_DROP / s)
 	else
-		map:SetPoint("TOP", header, "BOTTOM", MAP_X / s, -MAP_DROP / s)
+		map:SetPoint("TOP", header, "BOTTOM", x, -MAP_DROP / s)
 	end
 	container:ClearAllPoints()
 	container:SetPoint("TOP", map, "TOP", 0, 0)
@@ -423,7 +473,7 @@ local function Place(cluster)
 	KeepSize(GameTimeFrame)
 	GameTimeFrame:SetSize(BUTTON, BUTTON)   -- the page is drawn to the strip's button, not the game's
 	GameTimeFrame:ClearAllPoints()
-	GameTimeFrame:SetPoint("RIGHT", map, "TOPRIGHT", 0, STRIP_MID)
+	GameTimeFrame:SetPoint("RIGHT", map, "TOPRIGHT", 0, mid)
 	Keep(AddonCompartmentFrame)
 	AddonCompartmentFrame:ClearAllPoints()
 	AddonCompartmentFrame:SetPoint("RIGHT", GameTimeFrame, "LEFT", -STRIP_GAP, 0)
@@ -468,7 +518,7 @@ local function Place(cluster)
 	KeepSize(zoneButton)
 	zoneButton:SetHeight(BUTTON)   -- the game's is 23 high: it fits the strip
 	zoneButton:ClearAllPoints()
-	zoneButton:SetPoint("LEFT", map, "TOPLEFT", ZONE_IN, STRIP_MID)
+	zoneButton:SetPoint("LEFT", map, "TOPLEFT", ZONE_IN, mid)
 	zoneButton:SetPoint("RIGHT", lens and flags or (folded and row or tracking), "LEFT", -STRIP_SEP, 0)
 
 	-- On the map: tracking's lens, zoom (SeatZoom), which floor, instance flag, dial.
@@ -500,6 +550,7 @@ local function Place(cluster)
 	cluster:Layout()
 	placing = false
 	placed = true
+	Shy:Fire("SHY_MINIMAP_PLACED")   -- (what lines up under the map's panel looks again: the quest window)
 end
 
 -- Combat lockdown: Place and Unplace move frames that protected frames are anchored to, so they
@@ -535,6 +586,18 @@ local function Unplace(cluster)
 	wipe(levels)
 	for frame, was in pairs(scales) do frame:SetScale(was) end
 	wipe(scales)
+	-- Everything placed lets go before any of the game's anchors come back: given back one by one, a frame could be
+	-- anchored to another still hanging from our strip (the clock to the zone name, the zone name to the mail flag,
+	-- the flag to our row, the row to the clock), and the game refuses an anchor that loops. Those the game stands
+	-- again on its own pass (SetHeaderUnderneath below: the container, the mail flag, the instance flag) wait on the
+	-- cluster till then.
+	for frame in pairs(kept) do frame:ClearAllPoints() end
+	for _, frame in ipairs({ container, cluster.IndicatorFrame or false, cluster.InstanceDifficulty or false }) do
+		if frame then
+			frame:ClearAllPoints()
+			frame:SetPoint("TOPRIGHT", cluster, "TOPRIGHT")
+		end
+	end
 	for frame in pairs(kept) do Give(frame) end
 	Shy.MinimapStrip()   -- the strip is Blizzard's again: no row of ours in it
 	if dividerFrame then dividerFrame:Hide() end
@@ -545,6 +608,7 @@ local function Unplace(cluster)
 	cluster:SetEditModeScale(container:GetScale())      -- the dial (Camelot/Diel.lua)
 	cluster:Layout()
 	placing = false
+	Shy:Fire("SHY_MINIMAP_PLACED")
 end
 
 -- Out of combat only.
@@ -583,7 +647,7 @@ function ns.T:MinimapPanel()
 end
 
 local function PaintGround(kit, cluster)
-	kit:Plate(Under(cluster), { key = "ground", panel = true, cap = true, title = STRIP, hud = true })
+	ground = kit:Plate(Under(cluster), { key = "ground", panel = true, cap = true, title = STRIP, hud = true })
 	-- The layout editor fits its sheet to the panel, not the cluster (wider and shorter than the square map).
 	Shy.HUD.SetHousing(cluster, Under(cluster))
 	-- MinimapBackdrop is above the map and under the buttons.
@@ -697,6 +761,7 @@ ns.Module({
 	title = "Minimap",
 	desc = "Your minimap gets a steel frame, the zone's name on a strip and flat buttons for the calendar and zoom.",
 	group = "screen",
+	made = true,   -- (square, and laid out anew: yours to pick)
 	words = "tracking clock",
 
 	options = {
@@ -776,6 +841,7 @@ ns.Module({
 		PaintAddons()
 		if clock then PaintClock(kit) end
 		MakeZoom()
+		UI.Tint(zoom.rim, function() return unpack(C.metal) end)   -- (the frame's metal now)
 		SeatZoom()
 		zoom:Show()
 		ZoomState()

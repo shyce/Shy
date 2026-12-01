@@ -261,6 +261,7 @@ local function Make()
 	for _, event in ipairs({ "UPDATE_INVENTORY_ALERTS", "UPDATE_INVENTORY_DURABILITY", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_ENTERING_WORLD" }) do
 		events:RegisterEvent(event)
 	end
+	Shy.Entered(events)
 	events:SetScript("OnEvent", function() if D.on then Safe(Refresh) end end)
 	Shy:On("SHY_HUD_LAYOUT", function() Safe(Refresh) end)
 end

@@ -1,9 +1,9 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffPriest|r
-## Notes: Every ability on a key near your hand, each new one as you learn it |cff888888/shy priest|r
+## Notes: Every ability on a key near your hand, as you learn it |cff888888/shy priest|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyPriest\Media\ShyPriestMarkColor
 ## Dependencies: ShyCore
 ## OptionalDeps: ShyKeys

@@ -752,6 +752,7 @@ Shy:On("SHY_LOGIN", function()
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("QUEST_ACCEPTED")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(events)
 	events:SetScript("OnEvent", function(_, event, a, b)
 		if event == "QUEST_ACCEPTED" then
 			if D.Escort(a) then

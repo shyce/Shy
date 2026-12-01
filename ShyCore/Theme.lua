@@ -99,7 +99,8 @@
 --                                -- Theme.Picks() value, bar a Skin.BARS key, slot a Slot.STYLES key ("auto": the look's
 --                                -- own), gradient a Theme.GRADIENTS key (with accent "gradient"), nil for one color;
 --                                -- options its look's options (the rest at their defaults); house the family's
---                                -- own, named by Shy.Brand
+--                                -- own, named by Shy.Brand; names: points larger unit frames draw names in it
+--   Theme.NameBoost()            -> those points for the theme worn (its preset's, else its look's)
 --   Theme.PresetPicks()          -> the dropdown's items: every preset, then "Your own"
 --   Theme.PresetWorn(parts)      -> the key of the preset `parts` (or what is worn now) matches, or "own"
 --   Theme.PresetParts(key)       -> a copy of that preset's parts, nil for none
@@ -507,6 +508,14 @@ local skin = {
 }
 local ramp = { {}, {}, {} }
 Theme.ui, Theme.skin, Theme.ramp = ui, skin, ramp
+-- In a look with a metal of its own (UI.LookMetal), each edge leaning that far from its grey to the metal:
+-- { edge, its grey, how far, alpha }.
+local METAL_EDGE = {
+	{ ui.border, { 0.23, 0.23, 0.25 }, 0.45, 1 },
+	{ ui.rowEdge, { 0.17, 0.17, 0.19 }, 0.35, 1 },
+	{ skin.idle, { 0.40, 0.40, 0.43 }, 0.40 },
+	{ skin.inset, { 0.34, 0.34, 0.37 }, 0.30 },
+}
 Theme.light, Theme.icon = {}, {}
 
 local accent = { 0, 0, 0 }
@@ -607,9 +616,24 @@ local function Compute(r, g, b)
 
 	Blend(skin.metal, { 0.74, 0.74, 0.78 }, accent, 0.16)
 	Blend(skin.lit, { 0.93, 0.93, 0.95 }, accent, 0.22)
+	-- A look that names its own metal (UI.LookMetal: the game's own, bronze or silver) has our rings and dials in it,
+	-- lit toward white as the steel is, so they stand beside its frames as one.
+	-- A look that names its own inks (UI.LookInks: the game's own, its gold) letters our headings in them.
+	local inks = Shy.UI and Shy.UI.LookInks and Shy.UI.LookInks()
+	if inks and inks.head then Put(ui.head, inks.head[1], inks.head[2], inks.head[3]) end
+	local own = Shy.UI and Shy.UI.LookMetal and Shy.UI.LookMetal()
+	if own then
+		Put(skin.metal, own[1], own[2], own[3])
+		Put(skin.lit, own[1] + (1 - own[1]) * 0.6, own[2] + (1 - own[2]) * 0.6, own[3] + (1 - own[3]) * 0.6)
+	end
 	Blend(skin.inset, { 0.34, 0.34, 0.37 }, accent, 0.10)
 	Blend(skin.well, { 0.16, 0.16, 0.17 }, accent, 0.05)
 	Blend(skin.idle, { 0.40, 0.40, 0.43 }, accent, 0.08)
+	-- ... and our edges in it too (a card's border, a row's, a switch at rest, an inset): the game's bronze or its
+	-- silver, never a steel grey beside its frames. (METAL_EDGE: how far each leans from its grey to the metal.)
+	if own then
+		for _, e in ipairs(METAL_EDGE) do Blend(e[1], e[2], own, e[3], e[4]) end
+	end
 	Blend(skin.on, accent, Theme.light, 0.15)
 	Glaze()
 end
@@ -1599,8 +1623,8 @@ local function Fit(texture)
 end
 
 -- units: how large the texture is where it fills something (an emblem); none: the texture's own size, which is
--- then set to the nearest the art is drawn at.
-function Theme.Icon(texture, path, units)
+-- then set to the nearest the art is drawn at. Theme.Mark: the same, left for its owner to tint.
+function Theme.Mark(texture, path, units)
 	local was = FIT.fitted[texture]
 	local own = units or (was and was.sized and was.units) or texture:GetWidth()
 	if IsMark(path) and own and own > 0 then
@@ -1610,6 +1634,10 @@ function Theme.Icon(texture, path, units)
 		Theme.Plain(texture)
 		texture:SetTexture(Grey(path))
 	end
+end
+
+function Theme.Icon(texture, path, units)
+	Theme.Mark(texture, path, units)
 	Theme.Tint(texture, Theme.icon)
 end
 
@@ -1688,6 +1716,10 @@ Theme.CURATED = {
 	{ key = "venom", name = "Venom", hsl = { 94, 0.92, 0.50 } },
 	{ key = "rust", name = "Rust", hsl = { 21, 0.62, 0.50 } },
 	{ key = "tan", name = "Tan", hsl = { 34, 0.52, 0.60 } },
+	-- The metal of the game's own HUD, as its player and target frames' rings have it (their lit half).
+	{ key = "bronze", name = "Bronze", hsl = { 42, 0.55, 0.59 } },
+	-- (And as the game's look has it in silver: greyed and lit a cool white.)
+	{ key = "silver", name = "Silver", hsl = { 210, 0.10, 0.78 } },
 	{ key = "hazard", name = "Hazard", hsl = { 48, 0.95, 0.55 } },
 	{ key = "phosphor", name = "Phosphor", hsl = { 128, 0.95, 0.52 } },
 }
@@ -2045,6 +2077,11 @@ end
 Theme.PRESETS = {
 	{ key = "shy", house = true, desc = "The default: forged steel in your class color.",
 		look = "forged", accent = "class", bar = "auto", slot = "auto", health = "class" },
+	-- (The game's own look, the starter: offered next to the house's, in sight on the first row. Its metal two ways.)
+	{ key = "bronze", name = "Native Bronze", desc = "The game's own window frame, metal and font. What's yours looks like part of the game.",
+		look = "native", accent = "bronze", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "bronze" } },
+	{ key = "silver", name = "Native Silver", desc = "The game's own frames, font and bars, in silver.",
+		look = "native", accent = "silver", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "silver" } },
 	{ key = "monster", name = "Monster", desc = "Black hide, venom veins creeping in from its corners, a scar under every title.",
 		look = "stitched", accent = "venom", bar = "auto", slot = "auto", health = "accent", options = { leather = "scaled" } },
 	{ key = "grunge", name = "Grunge", desc = "Scrap steel streaked with rust, its paint chipped to the metal.",
@@ -2109,6 +2146,7 @@ Theme.PRESETS = {
 		look = "galaxy", accent = "rose", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { sky = "bright", space = "ember" } },
 	{ key = "cosmos", name = "Cosmos", desc = "A deep blue spiral galaxy turning in the glass, sapphire at its edge.",
 		look = "galaxy", accent = "sapphire", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { space = "deep" } },
+	-- The starter: what's ours in the game's own frame, metal and font, so it looks like part of the game (Theme.Starter).
 	{ key = "heritage", name = "Heritage", desc = "The game's own bronze frame, just as the login screen shows it.",
 		look = "heritage", accent = "gold", bar = "auto", slot = "band", health = "game", font = "friz", options = { color = "game" } },
 	{ key = "royal", name = "Royal", desc = "The game's own frame in polished crimson.",
@@ -2130,7 +2168,7 @@ Theme.PRESETS = {
 }
 local PRESET = {}
 for _, preset in ipairs(Theme.PRESETS) do PRESET[preset.key] = preset end
-local PARTS = { "look", "accent", "bar", "slot", "health", "gradient", "font", "text", "textStrength" }
+local PARTS = { "look", "accent", "bar", "slot", "ground", "health", "gradient", "font", "text", "textStrength" }
 
 -- The Background strength and the Icon wells a look is at its best at (percents): a preset puts its look's on as it
 -- goes on (or its own, `strength` and `wells` on the preset), so a theme is seen as it was made to be seen; the
@@ -2178,7 +2216,8 @@ end
 
 -- What is worn now, as a preset's parts.
 local function Worn()
-	return { look = Theme.Look(), accent = Theme.Pick(), bar = Shy.Skin.Bar(), slot = Shy.Slot.Style(), health = Shy.Skin.HealthColor(),
+	return { look = Theme.Look(), accent = Theme.Pick(), bar = Shy.Skin.Bar(), slot = Shy.Slot.Style(), ground = Shy.Slot.Ground(),
+		health = Shy.Skin.HealthColor(),
 		gradient = Theme.GradientPick(), font = Theme.Font(), text = Theme.TextChosen() or false, textStrength = Theme.TextStrength() }
 end
 
@@ -2197,6 +2236,8 @@ function Theme.PresetWorn(parts)
 				want = want or false
 			end
 			if part == "textStrength" then have, want = have or Theme.TextStrength(), want or 0 end
+			-- (A preset naming no icon background wears its look's own.)
+			if part == "ground" then have, want = have or Shy.Slot.Ground(), want or "auto" end
 			if have ~= want then
 				all = false
 				break
@@ -2217,6 +2258,24 @@ function Theme.PresetWorn(parts)
 	return "own"
 end
 
+-- The theme a profile starts in, until one is picked: the game's own bronze (the "bronze" preset). Worn once, on a
+-- profile that has never had a look picked. True when it put it on.
+Theme.STARTER = "bronze"
+function Theme.Starter()
+	if Theme.LookChosen() then return false end
+	Theme.SetPreset(Theme.STARTER)
+	return true
+end
+
+-- How many points larger unit frames draw names in the theme worn, for its letters to read well: the preset's own
+-- `names`, else its look's (the game's own look as the game draws them; our looks' faces a point larger). ShyFrames'
+-- Name size setting can override it.
+function Theme.NameBoost()
+	local preset = PRESET[Theme.PresetWorn()]
+	if preset and preset.names then return preset.names end
+	return Theme.Look() == "native" and 0 or 1
+end
+
 function Theme.SetPreset(key)
 	local preset = PRESET[key]
 	if not preset then return end
@@ -2225,6 +2284,7 @@ function Theme.SetPreset(key)
 	if preset.gradient then Theme.SetGradientPick(preset.gradient) else Theme.SetPick(preset.accent) end
 	Shy.Skin.SetBar(preset.bar)
 	Shy.Slot.SetStyle(preset.slot)
+	Shy.Slot.SetGround(preset.ground or "auto")
 	Shy.Skin.SetHealthColor(preset.health)
 	Theme.SetFont(preset.font or Theme.FONT)
 	core.db.theme.textStrength = (preset.textStrength or 0) > 0 and preset.textStrength or nil

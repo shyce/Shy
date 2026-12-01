@@ -38,6 +38,7 @@ local ADDON, ns = ...
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Farm",
 	category = "items",
+	rest = { on = false, fishing = false },   -- off with no reload: nothing on screen, no session started
 	icon = "Interface\\AddOns\\ShyFarm\\Media\\ShyFarm",
 	smallIcon = "Interface\\AddOns\\ShyFarm\\Media\\ShyFarmSmall",
 	savedVariables = "ShyFarmDB",

@@ -108,6 +108,7 @@ local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_UPDATE_RESTING", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 events:SetScript("OnEvent", Shy.Clocked("ShyFrames rest", function(_, event)
 	if event == "PLAYER_REGEN_DISABLED" then
 		fighting = true

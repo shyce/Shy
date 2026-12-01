@@ -519,6 +519,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "QUEST_TURN
 	"TRAINER_SHOW", "TRAINER_UPDATE", "TRAINER_SERVICE_INFO_NAME_UPDATE", "TRAINER_CLOSED" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event, id)
 	if not ns.char then return end
 	if event == "TRAINER_CLOSED" then

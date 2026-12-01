@@ -20,6 +20,19 @@ function Keys.Mine()
 	return watched[1]
 end
 
+-- What to say with no keys to lay out: your class's own addon came in before this one was switched on, and hands its
+-- keys over after a reload; else this class has none yet.
+function Keys.NoneSaid()
+	local _, class = UnitClass("player")
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name = C_AddOns.GetAddOnInfo(i)
+		if name and C_AddOns.IsAddOnLoaded(name) and C_AddOns.GetAddOnMetadata(name, "X-Shy-Class") == class then
+			return "Your class's keys come in after a reload."
+		end
+	end
+	return "No keys for this class yet."
+end
+
 -- A job's spell by the game's name: the first it names (the best it comes to), else the job's own name.
 local function Spoken(job)
 	for _, line in ipairs(job) do
@@ -79,7 +92,7 @@ end
 Keys.Grow = Grow
 
 local function Later()
-	if soon then return end
+	if soon or ns.T.asleep then return end
 	soon = true
 	C_Timer.After(SOON, Grow)
 end
@@ -89,6 +102,7 @@ Keys.Later = Later
 -- another) now; one not yet on its key comes to it when the bags first hold what it uses. Macros can't be
 -- written in a fight: it waits for the end of one.
 local function Follow()
+	if ns.T.asleep then return end   -- (turned off with no reload: your keys are left as they are)
 	if InCombatLockdown() then
 		waiting = true
 		return
@@ -166,6 +180,10 @@ Keys.Turn = Turn
 function Keys.Watch(addon, jobs, opts)
 	watched[#watched + 1] = { addon = addon, jobs = jobs, opts = opts or {} }
 	Keys.gen = Keys.gen + 1   -- (whose keys are drawn has changed)
+	-- (Keys picked in setup that waited for these: laid out once you're in.)
+	if ShyKeysCharDB and ShyKeysCharDB.pending then
+		C_Timer.After(1, function() if Keys.Pending then Keys.Pending() end end)
+	end
 	if watch then return end
 	watch = CreateFrame("Frame")
 	-- (The spellbook from ShyCore, said only when it really changed: what the keys show is worked out again, and

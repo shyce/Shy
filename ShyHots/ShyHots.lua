@@ -19,6 +19,7 @@ local ADDON, ns = ...
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Hots",
 	category = "combat",
+	rest = { on = false },   -- off with no reload: nothing marked
 	icon = "Interface\\AddOns\\ShyHots\\Media\\ShyHots",
 	smallIcon = "Interface\\AddOns\\ShyHots\\Media\\ShyHotsSmall",
 	savedVariables = "ShyHotsDB",

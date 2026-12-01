@@ -107,6 +107,11 @@ function Shy.WriteMenu(root, done)
 		end
 	end
 	WriteGathered(root, Then)
+	-- Last: the way back to the game's own UI.
+	if Shy.Leave then
+		root:CreateDivider()
+		root:CreateButton("Back to the game's UI", Then(function() Shy.Leave.Open() end)):SetIcon(UI.MenuGlyph("reset"))
+	end
 end
 
 local function OpenMenu(owner)

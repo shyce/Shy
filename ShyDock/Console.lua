@@ -77,6 +77,8 @@ C.STEP = 16                  -- wing top below the housing top when no plates st
 C.SEAM = 4
 C.CORNER = C.SEAM            -- inset of a corner piece from the screen's edges
 -- Sizes: wing width (art included) and how far the roof rises over the plates' top edge.
+-- Each size: its wings' width and how far they rise over the bars (`rise`). Roomy is the size the layouts by role are
+-- drawn at (Console.ROLE's `chat`): the others rise and fall from it by their own `rise`.
 C.SIZES = {
 	compact = { wing = 290, rise = 0 },
 	roomy = { wing = 380, rise = 40 },
@@ -145,9 +147,26 @@ end
 -- the deck kept under the bars, by role (Layout.lua, L.Drop).
 C.PET = { count = 10, base = 30, pad = 4, was = 35 }
 C.PARTY = 0.78   -- ShyFrames' party row over the plates, in a classic layout: as tall as this share of a plate
+-- ShyFrames' plates as they ship: as tall as the game's frame (its Layout.lua's L.HEIGHTS.game) at its size (its
+-- db.size). PLATES: their room on the housing, with the seam under them. The flanks keep that room over the bars
+-- whether the plates stand there or not, so their racks never shrink with your frames off or moved.
+C.FRAMES = { height = 64, size = 0.94 }
+C.PLATES = C.FRAMES.height * C.FRAMES.size + C.SEAM
+-- Less than this apart is rounding, not one thing standing over another.
+C.HAIR = 0.5
+-- Closer than this is the same size: what floating point leaves over a sum that fits exactly.
+C.EPS = 0.001
+C.SIDES = 4   -- a rect's sides ({ l, b, r, t }), or a reach's
+C.SAME = 0.01 -- closer than this, a frame read back stands where it was put
+-- The housing's frame level, the racks' and the pet deck's with it (LOW strata: under the bars' buttons, over
+-- chat's window); the brackets of its panel; and where a piece stands until Arrange.lua gives it a home.
+C.HOUSING_LEVEL, C.BRACKETS, C.PLACEHOLDER = 30, 10, 300
 C.SHELF = C.SEAM             -- between the floor and what lies under it
 C.DECK = 270                 -- deck width
 C.RACK_COLUMNS, C.RACK_ROWS = 2, 6
+-- The flanks' racks are sized as beside two rows of bars and the plates on them, however many rows are on: the shape
+-- they had while bars grew with you. Beside three they'd stretch tall, with small buttons.
+C.FLANK_ROWS = 2
 -- A rack's shapes (columns, rows), tried in this order: the one filling its room best wins (Shape).
 C.RACK_SHAPES = { { 2, 6 }, { 3, 4 }, { 4, 3 }, { 6, 2 } }
 C.SHELF_COLUMNS = 6          -- buttons across a shelf (the open layout's side bars)
@@ -158,6 +177,29 @@ C.ORDER = { "bar3", "bar2", "main" }
 C.STACK_ORDER = { "right", "left", "bar3", "bar2", "main" }
 -- Unscaled action button slot (ActionBarButtonContainerTemplate, Blizzard_ActionBar/Shared/ActionBarTemplate.xml).
 C.BUTTON = 45
+-- The game's gryphons at the main bar's ends (Camelot's MainMenuBarEndCaps): each 154 x 95, as big as the game draws
+-- them at its own bars' size (`size` of that, whatever ours are). The game lays
+-- its own `toes` in over the bar, where their toes meet its end; ours come in until the toes stop `gap` short of the
+-- buttons, their feet on the foot of the bars' background: the housing, or the game's own bar art, `art` under the bar
+-- (MainActionBar.xml's BorderArt). Ours stand in for the game's (Housing.lua); GryphonReach is how far one stands out
+-- past the bars at `scale`, which the layouts keep clear. On the game's own bars (no layout of ours) each stands just
+-- where the game's end cap `cap` is: the left by the main bar, the right past the bags, or wherever Edit Mode moved it.
+C.GRYPHON = { w = 154, h = 95, toes = 30, gap = 10, size = 1, art = 5, level = 100, sublevel = 5,
+	sides = {
+		{ key = "left", atlas = "ui-hud-actionbar-gryphon-left", point = "RIGHT", to = "LEFT", x = 1, cap = "LeftEndCap" },
+		{ key = "right", atlas = "ui-hud-actionbar-gryphon-right", point = "LEFT", to = "RIGHT", x = -1, cap = "RightEndCap" },
+	} }
+function C.GryphonK()
+	return C.GRYPHON.size
+end
+-- How far in over the bars' end one stands: its toes `gap` short of the buttons.
+function C.GryphonIn(k)
+	return C.GRYPHON.toes * k - C.GRYPHON.gap
+end
+function C.GryphonReach(scale)
+	local k = C.GryphonK(scale)
+	return C.GRYPHON.w * k - C.GryphonIn(k)
+end
 -- Bar settings used: 80% of 45 = 36; padding scales with the button, so 3 gives 2.4. Twelve across = 458.
 C.ICON = 80
 C.SPACING = 3
@@ -173,6 +215,7 @@ C.PET.row = PetMake(C.ICON * C.BUTTON / C.PET.base, C.SPACING * C.PET.base / C.B
 C.RAID_TAB = 22
 C.RAID_CELLS = 5
 C.RAID_H = { compact = 40, roomy = 44, grand = 48 }   -- a raid frame's height by size
+C.RAID_W = { least = 72, most = 144, step = 2 }        -- a raid frame's width: Edit Mode's slider, in its steps
 
 local function Round(v) return floor(v + 0.5) end
 
@@ -209,10 +252,11 @@ C.GRIP = 2 * C.PAD + C.SEAM
 -- slides down out of it over what hangs below. Without one the rows stand a pad under the tray's top.
 -- Returns rects as { left, bottom, right, top } (x from the screen's middle, y from its foot): `menu`,
 -- `bags`, `tray` (under the pull), `pull`; `rows` (the room kept under `top`; 0 with nothing) and `foot`
--- (the bottom of that room, or `under`).
+-- (the bottom of that room, or `under`). `now.right`: where its right edge stands (from the screen's middle), when not
+-- a corner's inset from the screen's edge: the minimap panel's (Arrange.lua).
 function C.Column(now, under, fit)
 	local half, H = now.screen / 2, now.height
-	local right, y = half - C.CORNER, under or (H - C.CORNER - now.map.height)
+	local right, y = now.right or (half - C.CORNER), under or (H - C.CORNER - now.map.height)
 	local out = { right = right, top = y - C.SEAM, rows = 0, foot = y, scale = {} }
 	local room = now.map.width - 2 * C.PAD
 	local rows, wide = {}, 0
@@ -280,8 +324,8 @@ end
 -- of 2 from 72 to 144 (compact 72, roomy 76, grand 94), and the size's height.
 function C.Raid(size)
 	local def = C.SIZES[size] or C.SIZES[C.DEFAULT]
-	local w = floor(def.wing / C.RAID_CELLS / 2) * 2
-	return { w = max(72, min(144, w)), h = C.RAID_H[size] or C.RAID_H[C.DEFAULT] }
+	local w = floor(def.wing / C.RAID_CELLS / C.RAID_W.step) * C.RAID_W.step
+	return { w = max(C.RAID_W.least, min(C.RAID_W.most, w)), h = C.RAID_H[size] or C.RAID_H[C.DEFAULT] }
 end
 
 -- Frame rectangle in UIParent units as left, bottom, right, top. nil when off
@@ -338,13 +382,16 @@ end
 -- (a wing's worth of tiny buttons with bands of housing above and below is no
 -- rack), fills within a twentieth counting as equal; then the bigger buttons,
 -- then the earlier shape. Returns percent, columns, rows, block height, housing width.
+-- least: the buttons' size they never go under (Least); a shape too tall for the room at it stands taller than
+-- the room, the flattest that does.
 local NEAR = 0.05
-local function Shape(room, limits, cap)
+local function Shape(room, limits, cap, least)
 	local best
 	for _, shape in ipairs(C.RACK_SHAPES) do
 		local percent = Fit(room, shape[2], limits, cap)
+		if least then percent = max(percent, min(least, cap or limits.iconSize[2])) end
 		local block, width = Upright(percent, shape[1], shape[2])
-		local fits = block <= room + 0.001
+		local fits = block <= room + C.EPS
 		local fill = fits and block / max(room, 1) or room / block
 		local better = not best
 			or (fits and not best.fits)
@@ -356,12 +403,29 @@ local function Shape(room, limits, cap)
 	return best.percent, best.columns, best.rows, best.block, best.width
 end
 
+-- The flanks' least button size: what they get with every row of bars on (g.topAll) under `plates`.
+function C.Least(g, plates, limits)
+	return (Shape(g.topAll + plates - g.floor - 2 * C.RIM, limits, C.ICON))
+end
+
+-- The room a rack fills beside the housing, floor to the plates' top, less its two rims: the flanks' as beside their
+-- rows (g.topFlank), whatever is on; the layouts by role's beside the housing as it stands.
+function C.RackRoom(g)
+	local top = g.style == "flanks" and g.topFlank or g.housing.top
+	return top + g.plates - g.floor - 2 * C.RIM
+end
+-- The least button size a rack keeps: none for the flanks (their room is fixed already); by role, every row's.
+function C.RackLeast(g, limits)
+	if g.style == "flanks" then return nil end
+	return C.Least(g, g.plates, limits)
+end
+
 -- How wide the side bars beside the housing are in a corner layout (a flank's or a shelf's housing, without
 -- the seam to it); 0 where the layout has none beside it (the stack) or none is on.
 local function Beside(want, g, style)
 	if not (want.rackLeft or want.rackRight) then return 0 end
 	if C.RACKED[style] then
-		local _, _, _, _, width = Shape(g.housing.top + g.plates - g.floor - 2 * C.RIM, want.limits, C.ICON)
+		local _, _, _, _, width = Shape(C.RackRoom(g), want.limits, C.ICON, C.RackLeast(g, want.limits))
 		return width
 	end
 	if style == "open" then return C.SHELF_COLUMNS * g.button + (C.SHELF_COLUMNS - 1) * g.gap + 2 * C.PAD end
@@ -384,7 +448,7 @@ local function Corners(want, g, size)
 	local line = g.wingTop
 	g.line = line
 	local least = max(limits.chatWidth[1] + cl + cr, want.meter and limits.meterWidth[1] + ml + mr or 0)
-	local core = g.housing.right
+	local core = g.housing.right + g.cap
 	local bars = Beside(want, g, g.style)
 	local racks = bars > 0 and core + C.SEAM + bars or core
 	local small = g.plates > 0 and want.beside and max(want.beside.left or 0, want.beside.right or 0) or 0
@@ -398,7 +462,7 @@ local function Corners(want, g, size)
 	local wing = min(size.wing, room)
 	if want.meter then
 		local step = limits.meterHeight[3] or 1
-		local height = math.ceil((line - C.CORNER - mt - mb) / step - 0.001) * step
+		local height = math.ceil((line - C.CORNER - mt - mb) / step - C.EPS) * step
 		local meterWidth = Clamp(wing - ml - mr, limits.meterWidth)
 		g.meter = {
 			width = meterWidth,
@@ -416,13 +480,19 @@ local function Corners(want, g, size)
 		bottom = C.CORNER + cb,
 	}
 	g.chat.art = Art(g.chat.right - width, g.chat.bottom, width, g.chat.height, want.chat)
-	g.wings = { left = g.chat.art[1], right = g.meter and g.meter.art[3] or g.housing.right }
+	g.wings = { left = g.chat.art[1], right = g.meter and g.meter.art[3] or g.housing.right + g.cap }
+end
+
+-- The housing as what stands beside it sees it: its sides out by the gryphons' room (g.cap).
+local function Capped(g)
+	local h = g.housing
+	return { left = h.left - g.cap, right = h.right + g.cap, bottom = h.bottom, top = h.top }
 end
 
 -- Open: a shelf of six at either end of the housing, one row beside a single bar, two beside more.
 local function Shelves(want, g)
 	local half = want.screen / 2
-	local h = g.housing
+	local h = Capped(g)
 	local lines = g.shown > 1 and 2 or 1
 	local shelf = C.SHELF_COLUMNS * g.button + (C.SHELF_COLUMNS - 1) * g.gap
 	local rackWidth = shelf + 2 * C.PAD
@@ -432,8 +502,8 @@ local function Shelves(want, g)
 	local leftOuter = h.left - C.SEAM - rackWidth
 	local rightOuter = h.right + C.SEAM + rackWidth
 	local rightLimit = g.meter and g.meter.art[1] or half - C.CORNER
-	local left = want.rackLeft and leftOuter - C.SEAM >= g.chat.art[3] - 0.001 or false
-	local right = want.rackRight and rightOuter + C.SEAM <= rightLimit + 0.001 or false
+	local left = want.rackLeft and leftOuter - C.SEAM >= g.chat.art[3] - C.EPS or false
+	local right = want.rackRight and rightOuter + C.SEAM <= rightLimit + C.EPS or false
 	g.rack = {
 		kind = "shelf", flat = true, columns = C.SHELF_COLUMNS, rows = lines,
 		percent = C.ICON, width = rackWidth, bottom = bottom,
@@ -464,7 +534,7 @@ local function Stacked(want, g)
 		slots = { [1] = { -g.width / 2, g.rows.right }, [-1] = { g.width / 2, g.rows.left } },
 		rects = {},
 	}
-	g.left, g.right = h.left, h.right
+	g.left, g.right = h.left - g.cap, h.right + g.cap
 	g.deck = { left = g.chat.art[1], beside = false }
 end
 
@@ -473,16 +543,14 @@ end
 -- bars' size. A flank needs room between the housing and what stands in the corner on its side.
 local function Flanks(want, g)
 	local half = want.screen / 2
-	local h = g.housing
-	local plates = g.plates
-	local room = h.top + plates - g.floor - 2 * C.RIM
-	local percent, columns, rows, block, width = Shape(room, want.limits, C.ICON)
+	local h = Capped(g)
+	local percent, columns, rows, block, width = Shape(C.RackRoom(g), want.limits, C.ICON, C.RackLeast(g, want.limits))
 	local top = g.floor + block + 2 * C.RIM
 	local leftOuter = h.left - C.SEAM - width
 	local rightOuter = h.right + C.SEAM + width
 	local rightLimit = g.meter and g.meter.art[1] or half - C.CORNER
-	local left = want.rackLeft and leftOuter - C.SEAM >= g.chat.art[3] - 0.001 or false
-	local right = want.rackRight and rightOuter + C.SEAM <= rightLimit + 0.001 or false
+	local left = want.rackLeft and leftOuter - C.SEAM >= g.chat.art[3] - C.EPS or false
+	local right = want.rackRight and rightOuter + C.SEAM <= rightLimit + C.EPS or false
 	g.rack = {
 		kind = "flank", flat = rows < columns, columns = columns, rows = rows,
 		percent = percent, width = width, bottom = g.floor + C.RIM,
@@ -519,6 +587,7 @@ function C.Build(want)
 	local role = C.ROLE[style]
 	-- ShyFrames' plates stand on the housing in the classic layouts; by role they stand round your character.
 	local plates = role and 0 or (want.plates or 0)
+	if style == "flanks" then plates = max(plates, C.PLATES) end
 	local g = { style = style, plates = plates, role = role }
 	g.scale = C.ICON / 100
 	g.button = C.BUTTON * g.scale
@@ -573,6 +642,16 @@ function C.Build(want)
 
 	local blockTop = g.floor + C.RIM + g.under + g.shown * g.button + (g.shown - 1) * g.gap
 	local left, bottom, right, top = C.Wrap(-g.width / 2, g.floor + C.RIM, g.width / 2, blockTop)
+	-- The housing's top with every row of bars on (C.ORDER's): the side bars are sized for it (C.Least), so
+	-- fewer rows never shrink them.
+	local rowsAll = #C.ORDER
+	local _, _, _, topAll = C.Wrap(-g.width / 2, g.floor + C.RIM, g.width / 2,
+		g.floor + C.RIM + g.under + rowsAll * g.button + (rowsAll - 1) * g.gap)
+	g.topAll = max(top, topAll)
+	-- The housing's top with the flanks' rows (C.FLANK_ROWS): their racks are sized for it, however many rows are on.
+	local _, _, _, topFlank = C.Wrap(-g.width / 2, g.floor + C.RIM, g.width / 2,
+		g.floor + C.RIM + g.under + C.FLANK_ROWS * g.button + (C.FLANK_ROWS - 1) * g.gap)
+	g.topFlank = topFlank
 
 	local cl, ct, cr, cb = Reach(want.chat)
 	local ml, mt, mr, mb = Reach(want.meter)
@@ -582,21 +661,28 @@ function C.Build(want)
 	local function Stand(tall)
 		tall = max(tall, limits.chatHeight[1] + ct + cb)
 		if want.meter then tall = max(tall, limits.meterHeight[1] + mt + mb) end
-		tall = math.ceil(tall - 0.001)
+		tall = math.ceil(tall - C.EPS)
 		if want.meter then
 			local step = limits.meterHeight[3] or 1
-			local height = math.ceil((tall - mt - mb) / step - 0.001) * step
+			local height = math.ceil((tall - mt - mb) / step - C.EPS) * step
 			tall = min(height, limits.meterHeight[2]) + mt + mb
 		end
 		return tall
 	end
-	local tall = Stand((plates > 0 and top + plates or top - C.STEP) + size.rise - g.floor)
+	-- (As tall as with every row of bars on, however many you keep: the rows never resize chat and the meter.)
+	local tall = Stand((plates > 0 and g.topAll + plates or g.topAll - C.STEP) + size.rise - g.floor)
 	g.wingTop = g.floor + tall
 	-- By role the bars stand off the floor: chat and the meter keep the corners at the role's height.
-	if role then g.wingTop = C.CORNER + Stand(Round(role.chat * g.k)) end
+	-- (By role, the role's own height at Roomy, risen or lowered by the size picked as the classic layouts are.)
+	if role then
+		local base = C.SIZES[C.DEFAULT].rise
+		g.wingTop = C.CORNER + Stand(Round((role.chat + size.rise - base) * g.k))
+	end
 	-- The housing is always snug: wings that must stand taller than the bars and plates (the windows'
 	-- smallest heights, with their art) leave open world over the plates, never a blank housing under them.
 	g.housing = { left = left, bottom = bottom, right = right, top = top }
+	-- The gryphons' room past the housing on each side (want.gryphons): what stands beside it keeps clear.
+	g.cap = want.gryphons and max(0, C.GryphonReach(g.scale) - C.PAD) or 0
 	-- The pet deck, under the housing, in its middle.
 	local wide = C.PET.row.width + 2 * C.PAD   -- its buttons, and the housing's reach past them
 	g.pet = { left = -wide / 2, bottom = deckFoot, right = wide / 2, top = deckFoot + deck }
@@ -611,11 +697,17 @@ function C.Build(want)
 	end
 
 	-- Racks: the shape and button size that best fill the wing's height less two lips (Shape), at most the bars' size.
-	local percent, columns, rows, block, rackWidth = Shape(tall - 2 * C.RIM, limits, C.ICON)
+	-- (At least the size they'd have with every row on: the roof every row would ask for.)
+	local tallAll = Stand((plates > 0 and g.topAll + plates or g.topAll - C.STEP) + size.rise - g.floor)
+	local least = Shape(tallAll - 2 * C.RIM, limits, C.ICON)
+	local percent, columns, rows, block, rackWidth = Shape(tall - 2 * C.RIM, limits, C.ICON, least)
 	-- The wings come down to the racks: the buttons with a lip over and under them, as round the bars, so the
 	-- console is one make (the buttons' size moves in steps; the band it left over a rack's rows read as a
-	-- thicker rim). Never taller than the roof asked for, nor under a window's smallest.
+	-- thicker rim). Never taller than the roof asked for, nor under a window's smallest. Racks kept at their
+	-- size over fewer rows lift the wings to them.
+	-- (Side bars on or off, the same: chat and the meter don't change height with them, as they don't with the rows.)
 	tall = min(tall, Stand(block + 2 * C.RIM))
+	if block + 2 * C.RIM > tall then tall = Stand(block + 2 * C.RIM) end
 	g.wingTop = g.floor + tall
 
 	-- Fit the screen: a rack's room (a seam plus its width) comes off both wings
@@ -623,9 +715,11 @@ function C.Build(want)
 	-- minimum-width wing isn't built.
 	local half = want.screen / 2
 	local past = C.SEAM + rackWidth
-	local rackLeft = want.rackLeft and right + C.SEAM + limits.chatWidth[1] + cl + cr + past <= half + 0.001
+	-- (The housing's sides with the gryphons' room: g.cap.)
+	left, right = left - g.cap, right + g.cap
+	local rackLeft = want.rackLeft and right + C.SEAM + limits.chatWidth[1] + cl + cr + past <= half + C.EPS
 	local rackRight = want.rackRight
-		and right + (want.meter and C.SEAM + limits.meterWidth[1] + ml + mr or 0) + past <= half + 0.001
+		and right + (want.meter and C.SEAM + limits.meterWidth[1] + ml + mr or 0) + past <= half + C.EPS
 	local room = half - right - C.SEAM
 	if rackLeft or (rackRight and want.meter) then room = room - past end
 	local wing = min(size.wing, floor(room))

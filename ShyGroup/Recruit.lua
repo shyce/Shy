@@ -14,9 +14,11 @@ ns.Recruit = Rc
 
 local PAD, LEFT_W, GAP = 16, 264, 18
 local RIGHT_X = PAD + LEFT_W + GAP
-local RIGHT_W = ns.Window.WIDTH - RIGHT_X - PAD
-local PAGE_W = ns.Window.WIDTH - PAD * 2
-local PAGE_H = ns.Window.HEIGHT - ns.Window.HEADER
+-- The room the page has now (it flows with the window: page:Fit), and what follows from it: the whole page's width
+-- less its sides, and the right column's.
+local room = { w = ns.Window.WIDTH, h = ns.Window.HEIGHT - ns.Window.HEADER - ns.Window.FOOT }
+local function PageW() return room.w - PAD * 2 end
+local function RightW() return room.w - RIGHT_X - PAD end
 local LIST_TOP = 76
 local FILTERS = { false, "tank", "healer", "dps", "groups" }
 local GROUPS = 5   -- the Groups segment
@@ -169,7 +171,7 @@ local function CreateStart(page)
 	find:SetPoint("TOPRIGHT", -PAD, -94)
 	find:Refresh()
 
-	local list = W.List(start, PAGE_W, PAGE_H - LIST_Y - 40, ROW_H, CreateActivityRow, UpdateActivityRow)
+	local list = W.List(start, PageW(), room.h - LIST_Y - 8, ROW_H, CreateActivityRow, UpdateActivityRow)
 	list:SetPoint("TOPLEFT", PAD, -LIST_Y)
 	local empty = UI.Text(start, "", 13, false, C.dim)
 	empty:SetJustifyH("CENTER")
@@ -178,7 +180,8 @@ local function CreateStart(page)
 	-- Custom: a name of your own instead of a list.
 	local custom = CreateFrame("Frame", nil, start)
 	custom:SetPoint("TOPLEFT", PAD, -LIST_Y)
-	custom:SetSize(PAGE_W, 120)
+	custom:SetPoint("TOPRIGHT", -PAD, -LIST_Y)
+	custom:SetHeight(120)
 	local nameBox = UI.Input(custom, "Name your run", function() return customName end, function(v) customName = v end,
 		{ width = 300, maxLetters = 40, placeholder = function() return "Elite quests in Westfall" end,
 			desc = "Your chat post and whispers use this name." })
@@ -193,15 +196,15 @@ local function CreateStart(page)
 	go:SetPoint("BOTTOMLEFT", nameBox, "BOTTOMRIGHT", 10, 0)
 	local note = UI.Text(custom, "Your own run. The Group Finder lists it under Custom. You type its description in the default window.", 12, false, C.dim)
 	note:SetPoint("TOPLEFT", nameBox, "BOTTOMLEFT", 0, -10)
-	note:SetWidth(PAGE_W)
+	note:SetPoint("RIGHT", custom, "RIGHT")
 	note:SetJustifyH("LEFT")
 
-	-- Foot: what the Group Finder said, and a fresh look.
+	-- On the window's foot: what the Group Finder said, and a fresh look.
 	local foot = UI.Text(start, "", 12, false, C.dim)
-	foot:SetPoint("BOTTOMLEFT", PAD, 12)
+	ns.Window.OnFoot(foot, "LEFT")
 	local refresh = W.Button(start, "Refresh", 90, function() Search.Browse() end)
 	refresh:SetHeight(24)
-	refresh:SetPoint("BOTTOMRIGHT", -PAD, 10)
+	ns.Window.OnFoot(refresh, "RIGHT")
 	refresh:SetMotionScriptsWhileDisabled(true)
 	W.Tip(refresh, "Refresh", "Asks the Group Finder again. Listings update on their own after that. Chat posts show up as people post them.")
 
@@ -217,6 +220,10 @@ local function CreateStart(page)
 		end
 		return W.Plural(groups, "group") .. " and " .. W.Plural(players, "player") .. " listed for " .. D.KindName(kind):lower()
 			.. "  \194\183  " .. W.When(finder.when)
+	end
+
+	function start:Fit()
+		list:Fit(PageW(), room.h - LIST_Y - 8)
 	end
 
 	function start:Refresh()
@@ -281,21 +288,22 @@ local function CreateHead(left)
 	customName:SetPoint("TOPLEFT", 0, -14)
 	local sub = UI.Text(left, "", 12, false, C.dim)
 	sub:SetPoint("TOPLEFT", 0, -40)
-	sub:SetWidth(LEFT_W - 150)
+	sub:SetWidth(LEFT_W - 100)
 	sub:SetJustifyH("LEFT")
 	sub:SetWordWrap(false)
 
-	local finish = W.Button(left, "Finish", 58, function() Run.Stop() end)
-	finish:SetHeight(20)
-	finish:SetPoint("TOPRIGHT", 0, -38)
+	-- Ending the run is on the window's foot, at its right: away from what you press as you recruit.
+	local finish = W.Button(left, "End run", 90, function() end)
+	finish:SetHeight(24)
+	ns.Window.OnFoot(finish, "RIGHT")
 	UI.Twice(finish, function() Run.Stop() end)
-	W.Tip(finish, "Finish", "Clears this run and its conversations, and removes your Group Finder listing. Asks twice.")
+	W.Tip(finish, "End run", "Clears this run and its conversations, and takes down your Group Finder listing. Asks twice.")
 	local change = W.MenuButton(left, "Change", 86, function(root)
 		root:CreateTitle("What are you running?")
 		W.RunWriter(root)
 	end, "Another dungeon, raid or zone. Your group and conversations stay.")
 	change:SetHeight(20)
-	change:SetPoint("RIGHT", finish, "LEFT", -6, 0)
+	change:SetPoint("TOPRIGHT", 0, -38)
 
 	local roles = W.RoleToggles(left, 14)
 	roles:SetPoint("TOPLEFT", 0, -66)
@@ -731,7 +739,7 @@ local function CreateRow(content)
 	row.seats:SetPoint("LEFT", row.info, "RIGHT", 8, 0)
 	row.detail = W.ChatText(row, C.dim, true)
 	row.detail:SetPoint("BOTTOMLEFT", 12, 6)
-	row.detail:SetWidth(RIGHT_W - 230)
+	row.detail:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -204, 6)
 	row.detail:SetWordWrap(false)
 
 	row.action = W.Button(row, "Ask", 64, function(self)
@@ -855,7 +863,7 @@ local function UpdateRow(row, item)
 	-- The name gives way before the chip and button on the right.
 	local taken = 8 + (kind and (actionW + 8) or 0) + (row.chip:IsShown() and (row.chip:GetWidth() + 8) or 0)
 	local extra = item.isGroup and row.seats:GetWidth() or row.roles:GetWidth()
-	W.FitName(row.name, row.info, extra, RIGHT_W - 14 - taken)
+	W.FitName(row.name, row.info, extra, RightW() - 14 - taken)
 	row:SetAlpha((item.group == 2 or (item.busy and item.group == 1)) and 0.55 or 1)
 end
 
@@ -877,7 +885,8 @@ local function CreateRight(main)
 	local block = {}
 	local right = CreateFrame("Frame", nil, main)
 	right:SetPoint("TOPLEFT", RIGHT_X, 0)
-	right:SetSize(RIGHT_W, 10)
+	right:SetPoint("TOPRIGHT", -PAD, 0)
+	right:SetHeight(10)
 
 	local filter = W.Segments(right, { "Everyone", "Tanks", "Healers", "Damage", "Groups" }, function(i)
 		roleFilter = FILTERS[i]
@@ -887,7 +896,8 @@ local function CreateRight(main)
 	W.Tip(filter.buttons[GROUPS], "Groups", "Groups listed or posting for this run, with a spot to ask for.")
 	local find = W.Button(right, "Find people", 120, function() Search.Find(roleFilter ~= "groups" and roleFilter or nil) end, true)
 	find:SetHeight(24)
-	find:SetPoint("TOPRIGHT", 0, -12)
+	-- (On the levels' row, at its right: the role filters have the first row to themselves at the least width.)
+	find:SetPoint("TOPRIGHT", 0, -45)
 	W.Tip(find, "Find people", "Runs a Who search for these levels and checks the Group Finder. With a role picked, only classes that can fill it are searched.")
 
 	local levels = UI.Text(right, "Levels", 12, false, C.dim)
@@ -902,16 +912,17 @@ local function CreateRight(main)
 		{ min = 1, max = GetMaxPlayerLevel(), tip = LEVEL_TIP })
 	maxLevel:SetPoint("LEFT", to, "RIGHT", 8, 0)
 	-- What the searches found, right-aligned in the room left of the steppers.
+	-- What the searches found: on the window's foot, at its left.
 	local searchStatus = UI.Text(right, "", 12, false, C.dim)
-	searchStatus:SetPoint("LEFT", maxLevel, "RIGHT", 12, 0)
-	searchStatus:SetPoint("RIGHT", right, "RIGHT", 0, 0)
-	searchStatus:SetJustifyH("RIGHT")
+	ns.Window.OnFoot(searchStatus, "LEFT")
+	searchStatus:SetJustifyH("LEFT")
 	searchStatus:SetWordWrap(false)
 
 	-- Banner once the group is full.
 	local full = CreateFrame("Frame", nil, right)
 	full:SetPoint("TOPLEFT", 0, -LIST_TOP)
-	full:SetSize(RIGHT_W, 34)
+	full:SetPoint("TOPRIGHT", 0, -LIST_TOP)
+	full:SetHeight(34)
 	UI.Skin(full, W.Alpha(C.good, 0.14), W.Alpha(C.good, 0.6))
 	local fullText = UI.Text(full, "Your group is full.", 14, true, C.good)
 	fullText:SetPoint("LEFT", 12, 0)
@@ -926,9 +937,9 @@ local function CreateRight(main)
 	tell:SetPoint("RIGHT", -6, 0)
 	W.Tip(tell, "Let them know", function() return "Whispers everyone still waiting: " .. People.FullText() end)
 
-	local list = W.List(right, RIGHT_W, 100, 46, CreateRow, UpdateRow)
+	local list = W.List(right, RightW(), 100, 46, CreateRow, UpdateRow)
 	local empty = UI.Text(right, "", 13, false, C.dim)
-	empty:SetWidth(RIGHT_W - 80)
+	empty:SetWidth(RightW() - 80)
 	empty:SetJustifyH("CENTER")
 	empty:SetSpacing(4)
 
@@ -963,7 +974,8 @@ local function CreateRight(main)
 		local top = LIST_TOP + (isFull and 42 or 0)
 		list:ClearAllPoints()
 		list:SetPoint("TOPLEFT", 0, -top)
-		list:SetHeight(PAGE_H - top - 12)
+		list:Fit(RightW(), room.h - top - 8)
+		empty:SetWidth(RightW() - 80)
 		local rows = roleFilter == "groups" and groups or Build()
 		list:SetData(rows)
 		empty:SetShown(#rows == 0)
@@ -995,6 +1007,13 @@ end
 function Rc.Create(page)
 	local start = CreateStart(page)
 	local main = CreateMain(page)
+	-- Laid out again for the room the window gives it.
+	function page:Fit(w, h)
+		if not (w and h) or w <= 0 or h <= 0 then return end
+		room.w, room.h = w, h
+		start:Fit()
+		if self:IsShown() then self:Refresh() end
+	end
 	function page:Refresh()
 		local run = Run.Get()
 		start:SetShown(not run)

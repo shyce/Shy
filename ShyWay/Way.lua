@@ -82,6 +82,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_MOUNT_DISPLAY_CHANGED")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event, name)
 	if event ~= "ADDON_LOADED" then
 		-- (On a mount, not carried by a flight: the run speed the game gives them now is their mount's. One no

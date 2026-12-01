@@ -17,10 +17,15 @@ for i, name in ipairs(STEP_NAMES) do STEPS[i] = { value = i, text = name } end
 
 local function Active() return L.IsActive() end
 local function Arranged() return T.db.arrange and L.IsActive() end
+-- (Our cooldown manager in use: the console's plate, or the plate alone.)
+local function Plate()
+	if L.Plated() then return true end
+	return false, "Use our cooldown manager to change this."
+end
 
 -- The cooldown manager stands somewhere you dragged it: there is a middle to go back to.
 local function Moved()
-	return L.IsActive() and (T.db.cockpitX ~= T.defaults.cockpitX or T.db.cockpit ~= T.defaults.cockpit or ns.char.barsAt ~= nil)
+	return L.Plated() and (T.db.cockpitX ~= T.defaults.cockpitX or T.db.cockpit ~= T.defaults.cockpit or ns.char.barsAt ~= nil)
 end
 
 -- Nothing of the console's is written in a fight: said, and false.
@@ -73,8 +78,13 @@ local function SideBar(key, label)
 end
 
 -- A row of the game's cooldown manager, on or off (Layout.lua, L.ROW_ON): the console laid out again without it.
+-- Only the console's plate shows them by row: with no layout of ours, the game's cooldown manager is one switch.
+local function Plated()
+	if L.Plated() then return true end
+	return false, "Use our cooldown manager to switch rows."
+end
 local function Row(key, label, desc, words)
-	return { key = key, label = label, words = "cooldown manager show hide " .. words, desc = desc,
+	return { key = key, label = label, words = "cooldown manager show hide " .. words, desc = desc, enabled = Plated,
 		apply = function() ns.Preview.Switch() end }
 end
 
@@ -104,12 +114,12 @@ T:Settings({
 	{ id = "size", label = "Size", items = Sizes, default = function() return ns.Console.DEFAULT end, get = function() return L.Size() end, set = function(v) ns.Preview.Wear("size", v) end,
 		apply = Picked, enabled = Active, words = "compact roomy grand big small",
 		desc = "How much room the console takes along the bottom of your screen." },
-	{ id = "cockpitSize", label = "Cooldown size", items = Vessel(ns.Vessel.SIZES), enabled = Active, words = "cooldown manager icons bars small medium large",
+	{ id = "cockpitSize", label = "Cooldown size", items = Vessel(ns.Vessel.SIZES), enabled = Plate, words = "cooldown manager icons bars small medium large",
 		default = function() return ns.Vessel.SizeOf(T.defaults.cockpitScale) end,
 		get = function() return ns.Vessel.SizeOf(L.Scale()) end,
 		set = function(v) T.db.cockpitScale = ns.Vessel.SCALES[v] end,
 		desc = "How big your cooldowns and tracked bars are, in the cooldown manager under your character." },
-	{ id = "barsSide", label = "Bars side", items = Vessel(ns.Vessel.SIDES), enabled = Active, words = "tracked buffs bars side left right",
+	{ id = "barsSide", label = "Bars side", items = Vessel(ns.Vessel.SIDES), enabled = Plate, words = "tracked buffs bars side left right",
 		default = function() return T.defaults.barsSide end,
 		get = function() return L.BarsSide() end,
 		set = function(v) T.db.barsSide = v end,
@@ -117,7 +127,20 @@ T:Settings({
 
 	{ section = "Console" },
 	{ key = "housing", label = "Bar housing", words = "gryphons frame action bars steel pet bar",
-		desc = "A steel frame sits behind your action bars and follows them when you move them. It hides the main bar's gryphons." },
+		desc = "A frame sits behind your action bars and follows them when you move them." },
+	-- (Your layout is laid again round them: the side bars and windows keep clear.)
+	{ key = "gryphons", label = "Gryphons", words = "griffins end caps art game",
+		enabled = function()
+			if L.IsActive() then return true end
+			return false, "They always show on the game's own bars."
+		end,
+		get = function() return ns.Gryphons() end,
+		set = function(v)
+			T.db.gryphons = v and true or false
+			ns.Housing.Apply()
+			if L.IsActive() and not InCombatLockdown() then L.Report(L.SetUp(nil, nil, { live = true, pieces = false })) end
+		end,
+		desc = "The game's gryphons sit at each end of your main bar, in any layout." },
 	{ key = "arrange", label = "Arrange around the console", enabled = Active, words = "boxes pieces spots homes",
 		desc = "Everything else on your screen gets a spot around the console. Anything you moved stays where you put it." },
 	-- (Only with a guide or a group status to hold.)
@@ -141,14 +164,14 @@ T:Settings({
 		apply = function() ns.Preview.Switch() end,
 		desc = "Your health and power show in the cooldown manager too, just under your character." },
 	{ note = "To have a piece stand on its own, take the cooldown manager apart (below)." },
-	{ key = "cockpitFollow", label = "See-through", enabled = Active, words = "opacity transparent solid background",
+	{ key = "cockpitFollow", label = "See-through", enabled = Plate, words = "opacity transparent solid background",
 		desc = "The cooldown manager is as see-through as the Background you set in Theme. With this off, it's solid." },
 	-- (On, but the layout in use was written without it: off is the truth, and switching it on writes it.)
-	{ key = "cooldownsInCombat", label = "Cooldowns in combat only", enabled = Active, words = "hide out of combat essential utility fight",
+	{ key = "cooldownsInCombat", label = "Cooldowns in combat only", enabled = Plate, words = "hide out of combat essential utility fight",
 		get = function() return T.db.cooldownsInCombat and not L.CooldownsWaiting() end,
 		apply = function() L.CooldownsInCombat() end,
 		desc = "Your cooldowns show only in a fight, and tracked buffs stay up. You'll be asked to reload." },
-	{ key = "swing", label = "Swing timer", enabled = Active, words = "weapon speed auto attack next swing",
+	{ key = "swing", label = "Swing timer", enabled = Plate, words = "weapon speed auto attack next swing",
 		desc = "A bar for each weapon takes your cast bar's spot while you swing. With this off, you get the game's swing timer if it's on." },
 	{ note = "The swing bar turns gold with a next-swing ability queued, and red when your target is out of reach." },
 	-- (A layout by role keeps the bars by your frames: there it is the pings' alone, if there are any.)
@@ -159,7 +182,7 @@ T:Settings({
 	{ key = "blades", label = "Combo points on it", needs = "Rogue", enabled = Arranged, words = "blades rogue",
 		shown = function() return UnitClassBase("player") == "ROGUE" and Shy.HUD.Find("shyrogue-combo") ~= nil end,
 		desc = "Your combo points sit in the cooldown manager's top edge and move with it. With this off, they get their own box." },
-	{ label = "Pieces", button = "Take apart", enabled = Active, words = "loose socket handle separate",
+	{ label = "Pieces", button = "Take apart", enabled = Plate, words = "loose socket handle separate",
 		run = function()
 			if not Calm() then return end
 			Shy.Hub.Close()

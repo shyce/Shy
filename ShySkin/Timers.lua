@@ -267,6 +267,7 @@ local function Build()
 	for _, event in ipairs({ "MIRROR_TIMER_START", "MIRROR_TIMER_STOP", "MIRROR_TIMER_PAUSE", "PLAYER_ENTERING_WORLD" }) do
 		events:RegisterEvent(event)
 	end
+	Shy.Entered(events)
 	events:SetScript("OnEvent", Shy.Clocked("timers: a timer started or stopped", function(...) Safe(Event, ...) end))
 	-- (A sign's light and a tab's wash are the theme's to color.)
 	Shy:On("SHY_THEME", function()

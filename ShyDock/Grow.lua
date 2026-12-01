@@ -13,6 +13,12 @@ local G = {}
 ns.Grow = G
 
 local W, H = 360, 118
+-- The card: how high over the screen's middle; the drawing's inset and its top; the words' size, their gap from the
+-- drawing, how far up they stand by it and their room at the right; the note's size and its inset from the foot
+-- corner; the buttons' widths, their inset from the corner and the gap between them.
+G.CARD = { y = 160, inset = 12, top = 32, text = 12, gap = 14, up = 2, right = 10, note = 10, noteFoot = 14,
+	add = 96, later = 76, edge = 8, between = 6 }
+G.WAIT = 10   -- seconds after logging in before it may be offered: the setup window has had its chance
 local WAIT = 1.5     -- after a spell is learned: the spellbook settles, and a level up's learning comes together
 local ROWS = { "a second row of bars", "a third row of bars" }
 
@@ -58,7 +64,7 @@ end
 local function Build()
 	card = CreateFrame("Frame", "ShyDockGrow", UIParent)
 	card:SetSize(W, H)
-	card:SetPoint("CENTER", UIParent, "CENTER", 0, 160)
+	card:SetPoint("CENTER", UIParent, "CENTER", 0, G.CARD.y)
 	card:SetFrameStrata("HIGH")
 	card:EnableMouse(true)   -- so clicks don't fall through to the world
 	card:Hide()
@@ -67,30 +73,30 @@ local function Build()
 	local body = UI.Body(card)
 	UI.BodyFit(card, W, H)
 	-- What is on in the text color, what would come in the accent.
-	card.drawing = ns.Preview.BarsDrawing(body, 5, 1)
-	card.drawing:SetPoint("TOPLEFT", 12, -32)
-	card.words = UI.Text(body, "", 12)
-	card.words:SetPoint("TOPLEFT", card.drawing, "TOPRIGHT", 14, 2)
-	card.words:SetWidth(W - 14 - card.drawing:GetWidth() - 14 - 10)
+	card.drawing = ns.Preview.BarsDrawing(body)
+	card.drawing:SetPoint("TOPLEFT", G.CARD.inset, -G.CARD.top)
+	card.words = UI.Text(body, "", G.CARD.text)
+	card.words:SetPoint("TOPLEFT", card.drawing, "TOPRIGHT", G.CARD.gap, G.CARD.up)
+	card.words:SetWidth(W - G.CARD.gap - card.drawing:GetWidth() - G.CARD.gap - G.CARD.right)
 	card.words:SetWordWrap(true)
-	local later = UI.Text(body, "Turn this off in /shy screen.", 10, false, C.dim)
-	later:SetPoint("BOTTOMLEFT", 10, 14)
+	local later = UI.Text(body, "Turn this off in /shy screen.", G.CARD.note, false, C.dim)
+	later:SetPoint("BOTTOMLEFT", G.CARD.right, G.CARD.noteFoot)
 
-	card.add = UI.Button(body, "Add bars", 96, function()
+	card.add = UI.Button(body, "Add bars", G.CARD.add, function()
 		if InCombatLockdown() then return end
 		local need = card.need
 		ns.char.asked = math.max(ns.char.asked or 0, need)
 		G.Hide()
 		ns.Layout.Report(ns.Layout.SetUp(nil, nil, { step = need, words = "Your new bars are ready. Reload to show them." }))
 	end)
-	card.add:SetPoint("BOTTOMRIGHT", -8, 8)
+	card.add:SetPoint("BOTTOMRIGHT", -G.CARD.edge, G.CARD.edge)
 	UI.SetFill(card.add, C.fill)
-	card.later = UI.Button(body, "Not now", 76, function()
+	card.later = UI.Button(body, "Not now", G.CARD.later, function()
 		-- Asked again only when a later step is needed.
 		ns.char.asked = math.max(ns.char.asked or 0, card.need or 0)
 		G.Hide()
 	end)
-	card.later:SetPoint("RIGHT", card.add, "LEFT", -6, 0)
+	card.later:SetPoint("RIGHT", card.add, "LEFT", -G.CARD.between, 0)
 end
 
 local function Busy()
@@ -167,7 +173,7 @@ function G.Start()
 		if on then G.Hide() else G.Soon() end
 	end)
 	-- A while after logging in, when the setup window has had its chance.
-	C_Timer.After(10, G.Soon)
+	C_Timer.After(G.WAIT, G.Soon)
 end
 
 Shy:On("SHY_LOGIN", function() G.Start() end)

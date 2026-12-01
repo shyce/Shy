@@ -1,11 +1,15 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffAuction|r
-## Notes: Buy, sell and see what anything is worth, and where to farm gold |cff888888/shy auction|r
+## Notes: Buy, sell and see what anything is worth |cff888888/shy auction|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyAuction\Media\ShyAuctionMarkColor
 ## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Auction house
+## X-Shy-Group: windows
 ## OptionalDeps: ShyFarm, ShyQuest, ShyWay, ShyBags, ShyGear
 ## Group: ShyCore
 ## SavedVariables: ShyAuctionDB

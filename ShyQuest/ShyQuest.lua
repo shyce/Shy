@@ -15,17 +15,26 @@ local T = Shy:NewAddon(ADDON, {
 	-- over), escorts timed and walked (Escort.lua), how far the quest survey got (Survey.lua), and whether
 	-- this account gathers quest data for the addon's own files (`dev`), and what creatures the game showed
 	-- don't drop (`drops`).
-	keep = { air = true, escorts = true, survey = true, offers = true, dev = true, floors = true, drops = true },
+	keep = { air = true, escorts = true, survey = true, offers = true, dev = true, floors = true, drops = true, window = true },
+	-- Off with no reload (with OnSleep): the game's tracker and its own maps, nothing taken or handed in for you,
+	-- nothing of ours on a pin, the log or a hover.
+	rest = { ["card.shown"] = false, ["look.on"] = false, levelling = false, pickups = false, tips = false,
+		["giver.auto"] = false, mapPins = false, minimapPins = false, minimapRim = false, goals = false, logMarks = false,
+		logSort = false, ["hover.careful"] = false },
+	-- (A character set up before it was a switch had leveling help.)
+	before = { levelling = true },
 	defaults = {
 		floors = {},                   -- which floor you said a place is on, by world: north, west, level (World.lua, W.Learn)
 		dev = false,                   -- gather quest data: the survey and givers' lists (/shy quest dev)
 		survey = { build = "", at = 0, answered = 0, missing = {}, done = false },   -- the quest survey's progress (Survey.lua)
 		offers = {},                   -- what each giver offered or didn't, and what was done then (Log.lua, L.Heard)
 		card = {
-			shown = true,
+			shown = false,             -- the quest window: Zone and Guide, the whole of it (your quests are our tracker's)
 			rows = 4,                  -- steps listed
 			hideInCombat = false,
 		},
+		levelling = false,             -- levelling help: the guide or the zone's route, quests to pick up, zones, errands.
+		                               -- Off: your quests, as the game lists them, and no switch between ways
 		pickups = true,                -- available quests count as steps
 		zones = "short",               -- suggest zones: short (when steps run low) | always | never
 		lowLevel = false,              -- include outgrown quests
@@ -33,7 +42,7 @@ local T = Shy:NewAddon(ADDON, {
 		tips = true,                   -- quest details on hovering a tracked quest
 		grayZone = false,              -- zone mode: also tracks and lists gray (too low) quests
 		track = "zone",                -- the tracker's watch list: zone (current zone, route order) | order (tracked quests, route order) | off
-		look = {                       -- the restyled tracker (Look.lua)
+		look = {                       -- our tracker (Objectives.lua): your quests, in the game's tracker's place
 			on = true,
 		},
 		mapPins = true,
@@ -80,14 +89,14 @@ local T = Shy:NewAddon(ADDON, {
 			marks = true,              -- raid marker on whoever those buttons target, when solo
 			scan = true,               -- alert when a creature a step waits for appears
 			gossip = false,            -- pick the gossip option a step needs (GuideTalk.lua)
-			takeFlights = true,        -- take the flight a step names
-			setHome = true,            -- set the hearthstone at a step's innkeeper
+			takeFlights = false,       -- take the flight a step names: yours to switch on
+			setHome = false,           -- set the hearthstone at a step's innkeeper: yours to switch on
 		},
 		help = {                       -- asking chat for help with a quest (Card.lua's "Ask for help")
 			chat = "LookingForGroup",  -- the usual chat, first in the list: SAY, YELL, GROUP, GUILD or a channel's name (UI.Chats)
 		},
 		giver = {                      -- at a quest giver (GuideTalk.lua)
-			auto = true,               -- auto accept and turn in
+			auto = false,              -- auto accept and turn in: yours to switch on
 			accept = true,             -- accept
 			turnIn = true,             -- turn in
 			gray = false,              -- include gray quests
@@ -99,14 +108,15 @@ ns.T = T
 
 ns.MEDIA = "Interface\\AddOns\\ShyQuest\\Media\\"
 
--- Levelling help: the guide, quests to pick up, zones to go to and the route's errands. Below the top
--- level, or at it while this character keeps it on (ns.char.topHelp). Without it the card lists the quests
--- you have. A dungeon run is a guide of its own and runs at any level.
+-- Levelling help: the guide, quests to pick up, zones to go to and the route's errands. Yours to turn on
+-- (T.db.levelling); then below the top level, or at it while this character keeps it on (ns.char.topHelp). Without it
+-- the card lists the quests you have. A dungeon run is a guide of its own and runs at any level.
 function ns.AtTop()
 	return GameRulesUtil.IsPlayerAtEffectiveMaxLevel()
 end
 
 function ns.Levelling()
+	if not T.db.levelling then return false end
 	return not ns.AtTop() or (ns.char ~= nil and ns.char.topHelp == true)
 end
 
@@ -116,6 +126,12 @@ function ns.Following()
 	if ns.Levelling() then return true end
 	local state = ns.char and ns.char.guide
 	return state ~= nil and state.run ~= nil
+end
+
+-- Your route is shown: the quest window is on (Zone or Guide). Without it, nothing anywhere speaks of your route: no
+-- place on a map wears its number, the list beside the map is your quests by zone (LogRows.lua).
+function ns.Routed()
+	return T.db.card.shown == true
 end
 
 -- Quests to pick up count as steps.
@@ -612,6 +628,10 @@ local OTHER_EVENTS = {
 function T:OnLoad()
 	ShyQuestCharDB = ShyQuestCharDB or {}
 	ns.char = ShyQuestCharDB
+	-- (The quest window was off until asked for: it is your quests' place now, so once it is on.)
+	self:Once("window", function(db)
+		if type(db.card) == "table" then db.card.shown = true end
+	end)
 	-- Schema 2 keeps guide progress by step id; older progress is dropped and found again from quests done.
 	if type(ns.char.schema) ~= "number" or ns.char.schema < 2 then
 		ns.char.guide, ns.char.guides = nil, nil
@@ -634,6 +654,13 @@ function T:OnLoad()
 	-- The game's own quest markers stay off (the map's "Show Quest Objectives": its pins and areas on the
 	-- map, the buttons beside the quest log's rows and the tracker's quests): ours stand in those places.
 	Shy.Hold("questPOI", "0")
+	ns.FriendPlates()
+end
+
+-- Friendly NPCs' nameplates on while quest nameplates are marked: the NPC for your next step wears its mark on one,
+-- and the game ships them off.
+function ns.FriendPlates()
+	Shy.Hold("nameplateShowFriendlyNpcs", T.db.plates.on and "1" or nil)
 end
 
 function T:OnLogin()
@@ -643,10 +670,23 @@ function T:OnLogin()
 	ns.SetupCard()
 	ns.SetupTracker()
 	ns.SetupPins()
+	-- A start picked on the first page before this was in: the quest window and its way, as that start has them (the
+	-- guide is set up by now, so whether one fits can be asked).
+	local style = Shy.Pended("quests")
+	if style then
+		self.db.card.shown = true
+		self:SetQuestStyle((style == "guide" and not self:HasGuide()) and "zone" or style)
+	end
+	-- (Recommended's: our tracker, the objectives list redesigned, no quest window.)
+	if Shy.Pended("objectives") then
+		self.db.card.shown = false
+		self.db.look.on = true
+	end
 
 	local events = CreateFrame("Frame")
 	for _, event in ipairs(LOG_EVENTS) do events:RegisterEvent(event) end
 	for _, event in ipairs(OTHER_EVENTS) do events:RegisterEvent(event) end
+	Shy.Entered(events)
 	for event in pairs(STANDING_EVENTS) do events:RegisterEvent(event) end
 	local isLog = {}
 	for _, event in ipairs(LOG_EVENTS) do isLog[event] = true end
@@ -786,6 +826,20 @@ end
 --                                              the character's own, not a profile's
 --   T:ArrowSample(parent, widest)              that arrow as a picture for a picker, as the screen shows it: a frame
 --                                              with :Set(on); widest: the most room its plate gives the words
+-- Turned off with no reload: the waypoint arrow put away (it is the character's, not a setting); back as it was on.
+-- Friendly NPCs' nameplates let go as well, held again on waking.
+function T:OnSleep()
+	self.arrowWas = self:WaypointArrow()
+	if self.arrowWas then self:SetWaypointArrow(false) end
+	Shy.Hold("nameplateShowFriendlyNpcs", nil)
+end
+
+function T:OnWake()
+	if self.arrowWas then self:SetWaypointArrow(true) end
+	self.arrowWas = nil
+	ns.FriendPlates()
+end
+
 function T:WaypointArrow()
 	return ns.Arrow ~= nil and ns.Arrow.Following()
 end
@@ -956,8 +1010,13 @@ function T:Find(text)
 	if ns.Find then ns.Find.Toggle(true, text) end
 end
 
+-- How you quest, one choice in two ways of showing it. "quests": your quests, in our tracker (Objectives.lua), the
+-- simple one, and no levelling help. "zone": the quests where you are, in route order; "guide": your leveling guide
+-- leads. Those two are the quest window, the whole of it. With the window off it is your quests, whatever else is set.
 function T:QuestStyle()
-	return ns.Following() and "guide" or "zone"
+	if not self.db.card.shown then return "quests" end
+	if ns.Following() then return "guide" end
+	return ns.Levelling() and "zone" or "quests"
 end
 
 -- At the top level the guide is this character's to take back or put away (levelling help, ns.char.topHelp);
@@ -968,7 +1027,29 @@ function ns.SetTopHelp(on)
 	ns.Apply()
 end
 
+-- The window it shows in: our tracker for your quests, the quest window for Zone and Guide. True when it changed.
+local function Shows(db, style)
+	local window = style ~= "quests"
+	if db.card.shown == window and (window or db.look.on) then return false end
+	db.card.shown = window
+	if not window then db.look.on = true end
+	return true
+end
+
 function T:SetQuestStyle(style)
+	-- (The window first: Zone and Guide are the quest window's, your quests our tracker's.)
+	local shown = Shows(self.db, style)
+	-- Your quests alone: levelling help off, a dungeon run ended. Any other way turns it on.
+	local help = style ~= "quests"
+	local turned = shown
+	if self.db.levelling ~= help then
+		if not help and ns.char and ns.char.guide and ns.char.guide.run and ns.Guide.EndRun then ns.Guide.EndRun(false, true) end
+		self.db.levelling, turned = help, true
+		if not help then return ns.Apply() end
+	elseif not help then
+		if turned then ns.Apply() end
+		return
+	end
 	local follow = style == "guide"
 	if ns.AtTop() and ns.char then
 		if follow and not self.db.guide.follow then self.db.guide.follow = true end
@@ -976,7 +1057,10 @@ function T:SetQuestStyle(style)
 		ns.SetTopHelp(follow)
 		return
 	end
-	if self.db.guide.follow == follow then return end
+	if self.db.guide.follow == follow then
+		if turned then ns.Apply() end
+		return
+	end
 	-- Zone mode ends a dungeon run (Run.lua), the guide kept where it was.
 	if not follow and ns.char and ns.char.guide and ns.char.guide.run and ns.Guide.EndRun then ns.Guide.EndRun(false, true) end
 	self.db.guide.follow = follow

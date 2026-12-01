@@ -200,6 +200,48 @@ local function GoldTip(door)
 end
 
 -- A door: a footer button that opens a wing (the bank's, the bank window).
+-- In a look that keeps the game's art (the native look) the rail and the doors wear the game's own icons, each one
+-- this client uses itself: the bags' clean up button, the backpack's icon, the bank's tab, the minimap's mail mark and
+-- the game's coin. Button art wears the theme's metal (Shy.Slot.GameMetal), as the game's slots and bars do; an item's
+-- icon keeps its colors. Ours stand aside meanwhile, and the rail's buttons stand bare, plated only while lit or held.
+local GAME_ICONS = {
+	sort = { atlas = "bags-button-autosort-up", metal = true },
+	bags = { file = "Interface\\Icons\\ui-hud-actionbar-bag" },
+	bank = { file = "Interface\\ICONS\\INV_SideTab_Bank_c60" },
+	mail = { atlas = "ui-hud-minimap-mail-up", metal = true },
+	auctions = { file = "Interface\\Icons\\INV_Misc_Coin_02" },
+}
+local ICON_CROP = 0.07   -- an item icon's own dark rim, trimmed as the game's buttons do
+local gameIcons = {}     -- { holder, glyph, game, def }
+Window.gameIcons = gameIcons   -- (for whoever looks at the window: its tests)
+local function GameIcon(holder, key)
+	local def, glyph = GAME_ICONS[key], holder.glyph
+	if not (def and glyph) then return end
+	local t = holder:CreateTexture(nil, "ARTWORK", nil, 1)
+	t:SetAllPoints(glyph)
+	if def.atlas then
+		t:SetAtlas(def.atlas)
+	else
+		t:SetTexture(def.file)
+		t:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
+	end
+	t:Hide()
+	gameIcons[#gameIcons + 1] = { holder = holder, glyph = glyph, game = t, def = def }
+end
+local function WearGameIcons()
+	local on = UI.LookGameArt() == true
+	local metal, grey = Shy.Slot.GameMetal()
+	for _, e in ipairs(gameIcons) do
+		e.game:SetShown(on)
+		e.glyph:SetShown(not on)
+		if e.def.metal then
+			e.game:SetDesaturated(grey)
+			e.game:SetVertexColor(metal[1], metal[2], metal[3])
+		end
+		if e.holder.SetBare then e.holder:SetBare(on) end
+	end
+end
+
 local function Door(parent, glyph, wing)
 	local d = CreateFrame("Button", nil, parent)
 	d:SetHeight(15)
@@ -907,7 +949,10 @@ end
 -- The title strip: the character's name and the search box. In a narrow window the search box is a
 -- button until opened, then replaces the name while it has text or focus.
 local function Title(W, c, bankStands)
-	local x = 30      -- past the emblem
+	-- Past the emblem; on a look's own title bar, past its portrait (the emblem is put away there).
+	local band = UI.HeadBand(win)
+	local x = band and band.left or 30
+	P.emblem:SetShown(not band)
 	-- The search stands in the ×'s cluster: `apart` from it, as every header control.
 	local right = UI.HeadCloseRight(win.shyLook or win, UI.HEAD.window) + UI.HEAD.window.control + UI.HEAD.window.apart
 	local room = W - x - right
@@ -916,6 +961,8 @@ local function Title(W, c, bankStands)
 	local width = wide and math.max(120, math.min(210, room - 120 - GRAB)) or room
 
 	local mid = win.shyLook and -UI.HeadStripMid(win.shyLook, UI.HEAD.window, UI.HEAD.window.control) or (UI.HEAD.window.lip + UI.HEAD.window.line) / 2
+	P.who:ClearAllPoints()
+	P.who:SetPoint("LEFT", win, "TOPLEFT", x - 4, -mid)
 	P.search:SetShown(open)
 	P.search:ClearAllPoints()
 	P.search:SetPoint("RIGHT", win, "TOPRIGHT", -right, -mid)
@@ -1139,6 +1186,54 @@ function Window.TipAt(row, bag, slot)
 	GameTooltip:Show()
 end
 
+-- The game's own bag settings, as its bags' menu has them, in its own words and by the same calls: what each bag you
+-- wear is kept for (Assign to Bag), and whether Clean up and Sell Junk leave it alone (Ignore this bag). The backpack
+-- has the second only. Each is set at once and the menu stays open, so several are set in one go.
+local BAG_FILTERS = { { "ClassEquipment", "BAG_FILTER_EQUIPMENT" }, { "ClassConsumables", "BAG_FILTER_CONSUMABLES" },
+	{ "ClassProfessionGoods", "BAG_FILTER_PROFESSION_GOODS" }, { "ClassJunk", "BAG_FILTER_JUNK" },
+	{ "ClassQuestItems", "BAG_FILTER_QUEST_ITEMS" }, { "ClassReagents", "BAG_FILTER_REAGENTS" } }
+local function BagSettings()
+	local out = {}
+	local F = Enum.BagSlotFlags
+	local function Check(text, get, set)
+		return { text = text, keep = true, on = get, click = function() set(not get()) end }
+	end
+	for bag = Enum.BagIndex.Backpack, NUM_BAG_SLOTS do
+		if (C_Container.GetContainerNumSlots(bag) or 0) > 0 then
+			local backpack = bag == Enum.BagIndex.Backpack
+			local rows = {}
+			if not backpack then
+				rows[#rows + 1] = { heading = BAG_FILTER_ASSIGN_TO }
+				for _, def in ipairs(BAG_FILTERS) do
+					local flag = F[def[1]]
+					if flag then
+						rows[#rows + 1] = Check(_G[def[2]] or def[1], function() return C_Container.GetBagSlotFlag(bag, flag) end,
+							function(on) C_Container.SetBagSlotFlag(bag, flag, on) end)
+					end
+				end
+			end
+			rows[#rows + 1] = { heading = BAG_FILTER_IGNORE }
+			rows[#rows + 1] = Check(BAG_FILTER_CLEANUP, function()
+				if backpack then return C_Container.GetBackpackAutosortDisabled() end
+				return C_Container.GetBagSlotFlag(bag, F.DisableAutoSort)
+			end, function(on)
+				if backpack then C_Container.SetBackpackAutosortDisabled(on) else C_Container.SetBagSlotFlag(bag, F.DisableAutoSort, on) end
+			end)
+			rows[#rows + 1] = Check(SELL_ALL_JUNK_ITEMS_EXCLUDE_FLAG, function()
+				if backpack then return C_Container.GetBackpackSellJunkDisabled() end
+				return C_Container.GetBagSlotFlag(bag, F.ExcludeJunkSell)
+			end, function(on)
+				if backpack then C_Container.SetBackpackSellJunkDisabled(on) else C_Container.SetBagSlotFlag(bag, F.ExcludeJunkSell, on) end
+			end)
+			local icon = backpack and "Interface\\Buttons\\Button-Backpack-Up"
+				or GetInventoryItemTexture("player", C_Container.ContainerIDToInventoryID(bag))
+			out[#out + 1] = { text = C_Container.GetBagName(bag) or (backpack and "Backpack" or ("Bag " .. bag)),
+				icon = icon, items = rows }
+		end
+	end
+	return out
+end
+
 -- Rows for UI.Menu: every wing with a summary beside it. Clicking the open one closes it.
 function Window.Menu()
 	local c, _, isMe = Who()
@@ -1177,6 +1272,11 @@ function Window.Menu()
 			tip = "Lights the cheapest items you could drop or sell, with their vendor price.",
 			click = function() room.Toggle() end,
 		}
+	end
+	-- (Your own bags only: the game keeps these for the character you play.)
+	if isMe then
+		items[#items + 1] = { text = "Bag settings", icon = { { Skin.GLYPH.gear, C.dim } },
+			tip = "What each bag is kept for, and whether Clean up and Sell Junk leave it alone.", items = BagSettings() }
 	end
 	local order = isMe and ns.Order or nil
 	if order then
@@ -1448,6 +1548,20 @@ local function Build()
 		window = true,
 		hang = true,
 	})
+	-- Its own spot each time it opens, until you place it: the bottom right, clear of the bars and some way in from the
+	-- corner (Shy.HUD.Corner). The corner itself while there is no such spot.
+	box:HookScript("OnShow", function(self)
+		if Shy.HUD.IsPlaced(self) then return end
+		local s = self:GetScale()
+		local l, _, _, t = Shy.HUD.Corner(self, self:GetWidth() * s, self:GetHeight() * s)
+		if not l then return end
+		-- (By its top left, as it hangs: a reshape keeps that corner where it is.)
+		local point = { "TOPLEFT", "BOTTOMLEFT", l, t }
+		local was = self.defaultPoint
+		if not (was and was[1] == point[1] and math.abs(was[3] - point[3]) < 0.5 and math.abs(was[4] - point[4]) < 0.5) then
+			Shy.HUD.SetHome(self, point)
+		end
+	end)
 	-- Your bags closed: the rail's other buttons are told (what they opened may close with them).
 	box:HookScript("OnHide", function()
 		for _, def in ipairs(railed) do
@@ -1464,6 +1578,10 @@ local function Build()
 	win:EnableMouse(true)
 	-- The character's name and the search box stand in the header in place of a title. As clear as the Background
 	-- setting makes the pieces on screen: the bags are open as you play.
+	-- (The game's own look: its mark in the portrait, in your color.)
+	win.shyPortrait, win.shyPortraitTint = "Interface\\AddOns\\ShyBags\\Media\\ShyBagsMark", true
+	-- (... and as the game's own bags stand: its bag's icon in the portrait, on its flat ground, a little see-through.)
+	win.shyPortraitIcon, win.shyFlatGround = "Interface\\Icons\\INV_Misc_Bag_08", true
 	UI.Head(win, { size = "window", close = function() Takeover.Close() end, panel = { glazed = true } })
 
 	Shy.HUD.DragHandle(box, win)
@@ -1478,6 +1596,7 @@ local function Build()
 	end
 
 	local emblem = CreateFrame("Button", nil, win)
+	P.emblem = emblem
 	emblem:SetSize(18, 18)
 	UI.OnHead(emblem, "LEFT", win, "LEFT", 7)
 	-- The sack alone, drawn for these 16 units, in the accent: the round mini icon is too fine at this size.
@@ -1547,10 +1666,12 @@ local function Build()
 		items = function() return Window.Faces(Store.List()) end,
 	})
 	UI.OnHead(P.who, "LEFT", win, "LEFT", 26)
+	P.who.shyHeadPiece = true   -- (the head's own: over a look's frame, as its title bar's words are)
 
 	-- The search button, for a title too narrow for the box.
 	P.glass = CreateFrame("Button", nil, win)
 	P.glass:SetSize(18, 18)
+	P.glass.shyHeadPiece = true
 	local lens = P.glass:CreateTexture(nil, "OVERLAY")
 	lens:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
 	lens:SetSize(12, 12)
@@ -1592,6 +1713,7 @@ local function Build()
 	end
 	P.RailButton = RailButton
 	P.sortRail = RailButton("RailSort", 7 + FOOT + 4 + 1 + 4)
+	GameIcon(P.sortRail, "sort")
 	P.sortRail:SetScript("OnClick", function(self)
 		UI.TipHide(self, true)
 		if ns.Order then ns.Order.Again() end
@@ -1603,6 +1725,7 @@ local function Build()
 			{ side = "TOP", hints = { { "left", (inUse and not changed) and "Sort again" or "Sort" } } })
 	end)
 	P.bandToggle = RailButton("RailBags", 7 + FOOT + 4 + 1 + 4 + RAIL_STEP)
+	GameIcon(P.bandToggle, "bags")
 	P.bandToggle:SetScript("OnClick", function(self)
 		UI.TipHide(self, true)
 		if not P.band then return end
@@ -1618,6 +1741,7 @@ local function Build()
 
 	P.search = Plate(win)
 	P.search:SetHeight(18)
+	P.search.shyHeadPiece = true
 	local glass = P.search:CreateTexture(nil, "ARTWORK")
 	glass:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
 	glass:SetSize(12, 12)
@@ -1741,6 +1865,8 @@ local function Build()
 	doors.auctions = Door(P.foot, "DoorAuctions", "auctions")
 	doors.gold = Door(P.foot, nil, "gold")
 	doors.gold:SetPoint("RIGHT", P.foot, "RIGHT", -1, 0)
+	for _, wing in ipairs({ "bank", "mail", "auctions" }) do GameIcon(doors[wing], wing) end
+	WearGameIcons()
 
 	-- The wing: a window of its own docked to the bags, as the bank's is. It opens on their right, or wherever the
 	-- screen has room, and can be dragged to any side of any window.
@@ -1793,6 +1919,8 @@ function Window.Refresh()
 	if not ok then geterrorhandler()(err) end
 end
 
+-- The look or its metal changed: the game's icons, or ours.
+Shy:On("SHY_THEME", function() WearGameIcons() end)
 -- Heritage Frame (fine / bold) moves HeadCloseReserve; the search box sits on that inset.
 Shy:On("SHY_THEME", function()
 	if not (win and P.shown and box and box:IsShown()) then return end
@@ -1874,13 +2002,14 @@ function Window.Init()
 	-- Every slot has its button before the bags first open, and the key ring's keys theirs, seated out of a
 	-- fight: opened in one, the window is whole and only paints. (A fight can't make, move or retarget a slot.)
 	Carry()
-	Takeover.Set(true)
+	Takeover.Set(not ns.T.asleep)
 end
 
--- (Your bags are always the one window: only a gamepad keeps the game's own. Takeover.lua.)
+-- (Your bags are always the one window: only a gamepad keeps the game's own, and so does ShyBags turned off with no
+-- reload, asleep: the game's bags are back. Takeover.lua.)
 function Window.Apply()
-	Takeover.Set(win ~= nil)
-	if win then Window.Refresh() end   -- the bags' shape, after a reset
+	Takeover.Set(win ~= nil and not ns.T.asleep)
+	if win and not ns.T.asleep then Window.Refresh() end   -- the bags' shape, after a reset
 end
 
 function T:OpenWindow()

@@ -113,7 +113,7 @@ local function Build()
 	end)
 	panel.more = UI.Button(panel, "More", 100, function(self) Act.Menu(piece, self) end)
 	-- The game's frame's own settings are Edit Mode's.
-	panel.edit = HUD.LayoutButton(panel, 100, "Edit Mode")
+	panel.edit = HUD.LayoutButton(panel, 100, "Edit Mode", true)
 	Row(panel.across, panel.upDown)
 	Row(panel.place, panel.scale)
 	Row(panel.more, panel.edit)

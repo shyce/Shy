@@ -2,10 +2,15 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffSkin|r
 ## Notes: The game's own windows and bars, restyled in your theme |cff888888/shy skin|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShySkin\Media\ShySkinMarkColor
 ## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Restyled game
+## X-Shy-Group: windows
+## X-Shy-Default: 1
 ## Group: ShyCore
 ## SavedVariables: ShySkinDB
 
@@ -52,4 +57,7 @@ Keys.lua
 TalentWindow.lua
 TalentBuild.lua
 Spellbook.lua
+Framed.lua
+Move.lua
+Silver.lua
 Options.lua

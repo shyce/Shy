@@ -16,6 +16,7 @@ local ADDON, ns = ...
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Plates",
 	category = "combat",
+	rest = { on = false },   -- off with no reload: the game's nameplates back
 	icon = "Interface\\AddOns\\ShyPlates\\Media\\ShyPlates",
 	smallIcon = "Interface\\AddOns\\ShyPlates\\Media\\ShyPlatesSmall",
 	savedVariables = "ShyPlatesDB",
@@ -23,9 +24,14 @@ local T = Shy:NewAddon(ADDON, {
 		on = true,
 		scale = 1,              -- the whole plate
 		width = 124,            -- the housing
+		stack = "all",          -- who the game stacks while the plates are on: "all" (enemies and friends) | "enemies" |
+		                        -- "game" (as the game's own setting has it)
 		room = "all",           -- what a plate keeps clear of other plates when the game stacks them: "all" (its
 		                        -- debuffs and cast row too) | "bar" (its name and bar)
-		font = "shy",           -- "shy" | "game"
+		-- The plate's parts: "look" (the game's while the look wears the game's art, ours otherwise) or one picked.
+		border = "look",        -- "look" | "game" | "theme" | "none"
+		bar = "look",           -- the bars' fill: "look" | "game" | "theme"
+		font = "look",          -- "look" | "shy" | "game"
 		nameSize = 11,
 		level = true,           -- the level before the name of a player and of anything you can attack
 		guild = true,           -- a player's guild, under their name while they are only a name
@@ -50,7 +56,9 @@ local T = Shy:NewAddon(ADDON, {
 		pets = false,           -- friends' pets, totems and guardians get a nameplate (a small name), not the game's own name
 		ownPet = true,          -- your own pet (any: a tamed beast, a demon, a mind you took over) gets a full plate, its
 		                        -- bar colored by how well it holds what it fights
+		petSize = 0.9,          -- your pet's plate, drawn over the rest, at this share of the others' size
 		cvars = {},             -- game settings as they were before ShyPlates changed them
+		revealed = 0,           -- which pass of making the game's nameplates show this profile has had (REVEALED)
 	},
 })
 ns.T = T
@@ -73,6 +81,13 @@ function ns.Apply()
 end
 
 function T:OnLoad()
+	ns.late = IsLoggedIn()   -- (loaded after you logged in: just turned on)
+	-- (The font was ours or the game's before it could follow the look: the rounded one, never picked, follows it.)
+	self:Once("partsByLook", function(db) if db.font == "shy" then db.font = "look" end end)
+	-- (Only enemies stacked before: friends and your pet piled up. Everyone stacks now, unless the game's is picked.)
+	self:Once("stackAll", function(db) if db.stack == "enemies" then db.stack = "all" end end)
+	-- (Your pet's plate was turned off for a while, unasked: on again.)
+	self:Once("ownPetBack", function(db) db.ownPet = true end)
 	-- (The mark no longer goes by the theme's look, and the light once laid round the plate is its colors lifted.)
 	if self.db.target == "look" or self.db.target == "glow" then self.db.target = "lift" end
 	-- (How you are read was the plates' own pick before the family had one: carried over once.)
@@ -82,20 +97,31 @@ function T:OnLoad()
 	end
 	-- The names the game writes itself, over the units past its 40 nameplates (Driver.lua), in the plates' font.
 	-- The engine reads these once at login, so a change applies from the next login.
-	if self.db.on and self.db.font == "shy" then
+	if self.db.on and ns.Plate.Part("font") == "shy" then
 		UNIT_NAME_FONT = Shy.FONT_ROUNDED
 		UNIT_NAME_FONT_ROMAN = Shy.FONT_ROUNDED
 		UNIT_NAME_FONT_CYRILLIC = Shy.FONT_ROUNDED
 	end
 end
 
+-- Which pass of showing the game's nameplates a profile has had (Driver's Reveal): raised when another addon of the
+-- family could have hidden them since (the NPC names tweak gave its kept settings back over the plates), or when the
+-- pass shows more (3: friendly NPCs' plates).
+local REVEALED = 3
+
 function T:OnLogin()
 	ns.Driver.Start()
+	-- Just turned on, or on before plates could make the game show its nameplates: shown now (once, then yours).
+	if self.db.on and (ns.late or self.db.revealed ~= REVEALED) and not InCombatLockdown() then
+		ns.Driver.Reveal()
+		self.db.revealed = REVEALED
+	end
 end
 
 local function Switch(on)
 	T.db.on = on
 	ns.Apply()
+	if on then ns.Driver.Reveal() end
 	T:Print(on and "nameplates on." or "default nameplates are back.")
 end
 
@@ -114,7 +140,22 @@ T:Command("pet", "say what your pet's nameplate reads", function()
 	if plate then
 		Say("... drawn as", plate.mode)
 		Say("... read as", U.Minion(plate.unit))
+		Say("... its layer", plate.root:GetFrameStrata() .. " (other plates: " .. plate.layer .. ")")
+		Say("... its level", plate.root:GetFrameLevel() .. " (its nameplate: " .. plate.nameplate:GetFrameLevel() .. ")")
+		Say("... clear of the game's fading", plate.root:IsIgnoringParentAlpha())
+		-- (A nameplate, and what hangs from one, may refuse to be measured: said as such.)
+		local function Scale(frame)
+			local ok, scale = pcall(frame.GetEffectiveScale, frame)
+			if not ok then return "can't be read" end
+			if issecretvalue(scale) then return "kept by the game" end
+			return ("%.2f"):format(scale)
+		end
+		Say("... its size", Scale(plate.root) .. " (its nameplate: " .. Scale(plate.nameplate) .. ", the UI: "
+			.. Scale(UIParent) .. ", the world: " .. Scale(WorldFrame) .. ")")
 	end
+	local kinds = Enum.NamePlateStackType
+	Say("enemies stack", C_CVar.GetCVarBitfield("nameplateStackingTypes", kinds.Enemy))
+	Say("friends stack", C_CVar.GetCVarBitfield("nameplateStackingTypes", kinds.Friendly))
 	Say("the setting", T.db.ownPet and "on" or "off")
 	Say("threat colors", T.db.threat)
 	Say("it fights something", UnitExists("pettarget"))

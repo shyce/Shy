@@ -538,6 +538,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "TRAINER_SH
 	"TRAINER_UPDATE", "MERCHANT_SHOW", "UNIT_PET_TRAINING_POINTS", "QUEST_TURNED_IN", "QUEST_ACCEPTED" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 events:RegisterUnitEvent("UNIT_PET", "player")
 events:RegisterUnitEvent("UNIT_LEVEL", "pet")
 local function Seen(_, event)

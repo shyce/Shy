@@ -642,8 +642,10 @@ local function Say(tip, label, open)
 	end
 
 	-- Bands go after every tooltip line. Under the mouse they drop down after a rest or with Shift, unless
-	-- the game is comparing already (Shift, or always compare).
+	-- the game is comparing already (Shift, or always compare). Without Gear upgrades in tooltips they come only
+	-- when the game compares, as its own tooltip does.
 	local later = not open and not Comparing(tip)
+	if not ns.GearSays() and not Comparing(tip) and not TooltipUtil.ShouldDoItemComparison(tip) then bands, content.worn = nil, nil end
 	for _, band in ipairs(bands or {}) do
 		body[#body + 1] = { band = band, more = later or nil }
 		content.banded = true

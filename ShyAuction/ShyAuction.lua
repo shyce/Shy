@@ -38,6 +38,7 @@ local ADDON, ns = ...
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Auction",
 	category = "items",
+	rest = { window = false, tooltip = false, autoScan = false },   -- off with no reload: the game's auction house
 	icon = "Interface\\AddOns\\ShyAuction\\Media\\ShyAuction",
 	smallIcon = "Interface\\AddOns\\ShyAuction\\Media\\ShyAuctionSmall",
 	savedVariables = "ShyAuctionDB",

@@ -963,6 +963,7 @@ local function Rows(card, tab)
 	else
 		card.name:SetPoint("LEFT", card.icon, "RIGHT", 9, 0)
 	end
+
 	card.lock:SetShown(shut)
 	card.gate:SetShown(sub)
 	card.gate:ClearAllPoints()
@@ -1179,6 +1180,11 @@ Lay = function()
 		card.name:SetText(tab.name)
 		UI.Ink(card.name, C.head)
 		card.points:SetText(tab.spent)
+		-- (A long name ends short of the points: it never runs into them.)
+		local room = cardW - 12 - M.icon - 9 - math.ceil(card.points:GetStringWidth()) - 8 - 14
+		card.name:SetWidth(math.max(40, room))
+		card.name:SetWordWrap(false)
+		card.name:SetJustifyH("LEFT")
 		if tab.spent > 0 then Theme.Ink(card.points, Theme.Accent) else Theme.Ink(card.points, C.dim, 0.45) end
 		card.line:SetHeight(UI.BoxPixels(card, 1))
 		if tab.spent > 0 then

@@ -365,6 +365,7 @@ function Strip.Start()
 	local after = CreateFrame("Frame")
 	after:RegisterEvent("PLAYER_REGEN_ENABLED")
 	after:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(after)
 	after:RegisterEvent("UI_SCALE_CHANGED")
 	after:SetScript("OnEvent", function(_, event)
 		if event == "PLAYER_REGEN_ENABLED" and pending then Strip.Apply() else Stand() end

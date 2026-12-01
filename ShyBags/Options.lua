@@ -55,7 +55,7 @@ local list = {
 		apply = function() ns.Window.Refresh() end,
 		desc = "Each bag you carry and your key ring get a slot beside your items. The bag button on the window's rail shows and hides them too." },
 	-- (Setup's Screen page picks this one too, through the list.)
-	{ id = "bagButtons", label = "Bag buttons", default = "window", words = "bag bar backpack hide menu micro under",
+	{ id = "bagButtons", label = "Bag buttons", default = "screen", words = "bag bar backpack hide menu micro under",
 		items = { { value = "window", text = "In your bags" }, { value = "screen", text = "With the menu" } },
 		get = function() return T:BagButtons() end, set = function(v) T:SetBagButtons(v) end, apply = function() end,
 		desc = "In your bags, each bag gets a slot beside your items. With the menu, the game's bag bar stays on your screen." },

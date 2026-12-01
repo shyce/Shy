@@ -17,6 +17,9 @@
 --   * Nothing is written on a Blizzard frame or table. With a gamepad, the game's own book stays.
 
 local ADDON, ns = ...
+
+local RAIL_GAP = 5   -- between the controls in the title bar (the search, the gear, the ×)
+local LEAD_ROOM = 110   -- the tree's name keeps this clear at its right, for All ranks
 local UI = Shy.UI
 local Skin = Shy.Skin
 local Theme = Shy.Theme
@@ -1239,7 +1242,7 @@ local function Build()
 
 	own.lead = Text(body, UI.TitleFont(18), C.head)
 	own.lead:SetPoint("TOPLEFT", body, "TOPLEFT", GRID_X, -(WIN.head + 12))
-	own.lead:SetWidth(W - 2 * GRID_X - 110)
+	own.lead:SetWidth(W - 2 * GRID_X - LEAD_ROOM)
 	own.lead:SetWordWrap(false)
 
 	own.ranks = UI.Checkbox(body, "All ranks", function() return C_CVar.GetCVarBool(CVAR.ranks) end, function(on)
@@ -1691,13 +1694,23 @@ end
 
 -- The book at a new size: its page's columns and rows, its cells, the window. Out of a fight only (the cells
 -- and the window are protected); `keep` remembers the size.
+-- Where the tree's name starts: past the portrait in the game's own frame (its look, UI.NATIVE), else at the grid's
+-- left; and how wide it runs in a book `w` wide, clear of All ranks at its right.
+local function LeadX()
+	return own.native and (UI.NATIVE.TITLE.LEFT + RAIL_GAP) or GRID_X
+end
+local function LeadWidth(w)
+	if not w or w <= 0 then w = W end   -- (not laid out yet: the book's own width)
+	return w - LeadX() - GRID_X - LEAD_ROOM
+end
+
 local function Flow(w, h, keep)
 	if not (M and M.on and own.holder) or InCombatLockdown() then return end
 	local per = fit.per
 	Fit(w, h)
 	if keep then ns.T.db.options.bookSize = { fit.w, fit.h } end
 	LayCells()
-	own.lead:SetWidth(fit.w - 2 * GRID_X - 110)
+	own.lead:SetWidth(LeadWidth(fit.w))
 	Arm(true)
 	Size()
 	if fit.per ~= per then
@@ -1839,14 +1852,40 @@ local function PaintBook(kit, head)
 	Shop.PutAway(spells, unpack(Theirs()))
 	own.body:Show()
 	Ground(kit)
-	kit:HeadRail(head, {
-		close = Frame().CloseButton,
-		leading = { { own.gear, gap = 5 }, { own.search, gap = 5 } },
-		closeGap = 4,
-		gap = 5,
-		closeTrim = ns.CLOSE[3] or 0,
-		closePlate = ns.CLOSE,
-	})
+	local title = head.titleText
+	own.native = head.native == true
+	if head.native then
+		-- (The game's own frame and × in its look, as every window of the game's has there: the search and the gear
+		-- stand in its title bar, left of its ×; the title, with them on its bar, at its left past the portrait, as
+		-- our own windows' do in this look (UI.NATIVE); the tree's name past the portrait too.)
+		local N, f = UI.NATIVE, Frame()
+		local close = f.CloseButton
+		own.search:ClearAllPoints()
+		own.search:SetPoint("RIGHT", close, "LEFT", -RAIL_GAP, 0)
+		own.gear:ClearAllPoints()
+		own.gear:SetPoint("RIGHT", own.search, "LEFT", -RAIL_GAP, 0)
+		if title then
+			own.titleJustify = own.titleJustify or title:GetJustifyH()
+			kit:Place(title, nil, nil, { "LEFT", f, "TOPLEFT", N.BAR.LEFT, -N.BAR.MID })
+			title:SetJustifyH("LEFT")
+		end
+	elseif title and own.titleJustify then
+		title:SetJustifyH(own.titleJustify)
+	end
+	-- The tree's name, past the portrait in the game's own frame (LeadX).
+	own.lead:ClearAllPoints()
+	own.lead:SetPoint("TOPLEFT", own.body, "TOPLEFT", LeadX(), -(WIN.head + 12))
+	own.lead:SetWidth(LeadWidth(own.body:GetWidth()))
+	if not head.native then
+		kit:HeadRail(head, {
+			close = Frame().CloseButton,
+			leading = { { own.gear, gap = RAIL_GAP }, { own.search, gap = RAIL_GAP } },
+			closeGap = 4,
+			gap = RAIL_GAP,
+			closeTrim = ns.CLOSE[3] or 0,
+			closePlate = ns.CLOSE,
+		})
+	end
 	if own.holder:GetParent() ~= spells then
 		ns.AfterCombat("spells:holder", function()
 			own.holder:SetParent(spells)
@@ -1867,7 +1906,8 @@ end
 
 local function Paint(m, kit)
 	local f = Frame()
-	local head = ns.Window(kit, f)
+	-- (In the game's own look, its frame and its ×, as every window of the game's wears there: ns.Window's game path.)
+	local head = ns.Window(kit, f, { game = true, native = not ns.Themed("spells") })
 	if f.PortraitContainer and f.PortraitContainer.portrait then kit:Crop(f.PortraitContainer.portrait, unpack(ICON)) end
 	Shop.PutAway(f, f.MaximizeMinimizeButton)
 	if Ours() then PaintBook(kit, head) end

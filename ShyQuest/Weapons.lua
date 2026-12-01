@@ -383,6 +383,7 @@ local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "TRAINER_SHOW", "TRAINER_UPDATE" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event)
 	if not ns.char then return end
 	if event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then Read() end

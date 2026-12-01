@@ -218,14 +218,14 @@ local REPUTATION = StatusTrackingBarInfo.BarsEnum.Reputation
 local hookedContainers = {}
 
 local function RepShy()
-	return T.db.barStyle == "shy" and ns.Rep ~= nil and ns.Rep.Watched() ~= nil
+	return ns.Style() == "shy" and ns.Rep ~= nil and ns.Rep.Watched() ~= nil
 end
 
 -- The border and dividers belong to the slot, which shows one bar at a time: faded only while the bar it
 -- shows is restyled.
 local function StyleContainer(container)
 	local shown = container.shownBarIndex
-	local hide = T.db.barStyle == "shy" and ((shown == EXPERIENCE and S.Active()) or (shown == REPUTATION and RepShy()))
+	local hide = ns.Style() == "shy" and ((shown == EXPERIENCE and S.Active()) or (shown == REPUTATION and RepShy()))
 	container.BarFrameTexture:SetAlpha(hide and 0 or 1)
 	for divider in container.HorizontalDividersPool:EnumerateActive() do
 		divider:SetAlpha(hide and 0 or 1)
@@ -236,7 +236,7 @@ local function UpdateBar(bar)
 	local extra = bars[bar]
 	local cur, max, level = S.Progress()
 	local active = S.Active()
-	local shy = active and T.db.barStyle == "shy"
+	local shy = active and ns.Style() == "shy"
 	local showText = active and (T.db.barText == "always" or (T.db.barText == "hover" and extra.hovered))
 
 	-- Faded, not hidden: the default bar keeps its hover, tooltip and click.
@@ -421,7 +421,7 @@ end
 local stood
 local function Stand()
 	local place = ns.Place()
-	return place == "under" and (place .. " " .. T.db.barStyle) or place
+	return place == "under" and (place .. " " .. ns.Style()) or place
 end
 
 -- A setting changed: everything laid out and said again, the game's bars shown or stood down, and the
@@ -474,15 +474,24 @@ end
 
 local hiddenByUs = {}
 
--- The game's own bars show only under the action bars with the default look picked (else ours stand there:
--- Under.lua).
+-- The game's own bars show only under the action bars with the default look picked, where they fit (else ours stand
+-- there: Under.lua).
 local function WantBlizzardBar()
-	return ns.Place() == "under" and T.db.barStyle == "blizzard"
+	return ns.Place() == "under" and ns.Style() == "blizzard" and ns.GameFits()
+end
+
+-- A layout put on while a bar was hidden leaves it parked at the screen's top left: the game stacks only the bars it
+-- sees (EditModeManagerFrameMixin:UpdateBottomActionBarPositions) and never again as one comes back.
+local function Parked(container)
+	if not (container.IsInDefaultPosition and container:IsInDefaultPosition()) then return false end
+	local point, to, toPoint, x, y = container:GetPoint(1)
+	return point == "TOPLEFT" and to == UIParent and toPoint == "TOPLEFT" and x == 0 and y == 0
 end
 
 function ns.ApplyBlizzardBar()
 	local manager = StatusTrackingBarManager
 	if not manager then return end
+	local parked = false
 	for _, container in ipairs(manager.barContainers) do
 		if not WantBlizzardBar() then
 			if container:IsShown() then
@@ -492,10 +501,14 @@ function ns.ApplyBlizzardBar()
 		elseif hiddenByUs[container] then
 			hiddenByUs[container] = nil
 			container:Show()
+			parked = parked or Parked(container)
 		end
 	end
 	-- Once restored, the manager decides which containers show.
 	if WantBlizzardBar() and manager.UpdateBarsShown then manager:UpdateBarsShown() end
+	-- One came back parked: the game stacks its bars again, by the request it hears for that itself. (Its action
+	-- bars move with them, so never in a fight.)
+	if parked and not InCombatLockdown() then EventRegistry:TriggerEvent("EditModeManager.UpdateBottomActionBarPositions") end
 end
 
 local function HookBlizzardBar()

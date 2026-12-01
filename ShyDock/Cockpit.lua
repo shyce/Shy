@@ -929,7 +929,7 @@ end
 local function Measured(now, c)
 	-- Measured in a fight, the plate is looked at again once it ends (rects can be secret, sizes held).
 	if InCombatLockdown() then K.owed = true end
-	if not ns.Layout.IsActive() then return Down() end
+	if not ns.Layout.Plated() then return Down() end
 	later = ns.Layout.CombatOnly("essential")
 	if not (now and c) then
 		local _
@@ -1120,6 +1120,7 @@ function K.Start()
 
 	driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
+	Shy.Entered(driver)
 	driver:RegisterUnitEvent("UNIT_AURA", "player")   -- every nameplate and raid member would wake it otherwise
 	-- The frames a fight can show or hide by their own settings (Layout.FightShows): the vessel's rows and the
 	-- totems, but for those whose showing and hiding is followed already (hooked below: the essential and utility
@@ -1163,7 +1164,7 @@ function K.Start()
 	-- Move.Sync measures the plate from the plan it seats the pieces by: a sync due next frame is the plate's
 	-- measure too, and the plate isn't planned twice in a frame. With only a settle's sync to come, it is measured itself.
 	local function Changed()
-		if ns.Move and ns.Move.Touch() == true and ns.Layout.IsActive() then return end
+		if ns.Move and ns.Move.Touch() == true and ns.Layout.Plated() then return end
 		K.Touch()
 	end
 	EventRegistry:RegisterCallback("CooldownViewerSettings.OnDataChanged", function()

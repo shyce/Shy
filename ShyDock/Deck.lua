@@ -16,6 +16,9 @@ local C = UI.colors
 
 local D = {}
 ns.Deck = D
+-- A tab: its words' gap from its light, and the frame levels it stands over the header's own click.
+D.TAB = { gap = 5, over = 3 }
+D.SEAM_ALPHA = 0.9   -- the line between two boxes in the deck
 
 local HEADER, LIP = UI.HEAD_STRIP, UI.HEAD_LIP
 local RULE = UI.LINE                    -- accent line under the header
@@ -84,10 +87,10 @@ local function Tab(box)
 	tab.light:SetPoint("TOPLEFT", 1, -1)
 	tab.light:SetPoint("BOTTOMRIGHT", -1, 1)
 	tab.text = UI.TitleText(tab, box.toggle.label, TEXT, C.text)
-	tab.text:SetPoint("LEFT", well, "RIGHT", 5, 0)
-	tab:SetSize(LIGHT + 2 + 5 + tab.text:GetStringWidth(), HEADER - LIP)
+	tab.text:SetPoint("LEFT", well, "RIGHT", D.TAB.gap, 0)
+	tab:SetSize(LIGHT + 2 + D.TAB.gap + tab.text:GetStringWidth(), HEADER - LIP)
 	-- (Over the header's own click: a tab is its own button.)
-	tab:SetFrameLevel(column:GetFrameLevel() + 3)
+	tab:SetFrameLevel(column:GetFrameLevel() + D.TAB.over)
 	tab:SetScript("OnClick", function(self) Flip(self.box) end)
 	tab:SetScript("OnEnter", function(self)
 		self.hover = true
@@ -175,7 +178,7 @@ function D.Stand(rise, edges)
 		if not seam then
 			seam = column:CreateTexture(nil, "ARTWORK")
 			seam:SetHeight(1)
-			UI.Paint(seam, C.rowEdge, 0.9)
+			UI.Paint(seam, C.rowEdge, D.SEAM_ALPHA)
 			seams[i] = seam
 		end
 		seam:ClearAllPoints()
@@ -202,7 +205,7 @@ function T:DeckHeader()
 end
 
 function D.Fit(width)
-	if math.abs(base:GetWidth() - width) > 0.5 then base:SetWidth(width) end
+	if math.abs(base:GetWidth() - width) > Console.HAIR then base:SetWidth(width) end
 end
 
 function D.Hide()
@@ -219,7 +222,7 @@ function D.Start()
 	base = Shy.HUD.Create({
 		id = "shydock-deck", title = "Deck", name = "ShyDockDeck",
 		width = Console.DECK, height = 1,
-		point = { "BOTTOMLEFT", "BOTTOM", -Console.DECK / 2, 300 },   -- placeholder until Arrange.lua gives it a home
+		point = { "BOTTOMLEFT", "BOTTOM", -Console.DECK / 2, Console.PLACEHOLDER },   -- placeholder until Arrange.lua gives it a home
 		shown = function() return up end,
 	})
 	Shy.HUD.Manage(base, base, Menu)

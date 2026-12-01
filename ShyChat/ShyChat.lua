@@ -10,6 +10,10 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyChat",
 	smallIcon = MEDIA .. "ShyChatSmall",
 	savedVariables = "ShyChatDB",
+	-- Off with no reload: the game's chat as it ships, its lines, windows, typing row, bubbles and font, its button
+	-- column, no whisper windows and no repeats hidden.
+	rest = { enabled = false, windowSkin = false, editSkin = false, bubbles = false, whispers = false, spam = false,
+		arrowKeys = false, hoverLinks = false, move = false, font = "game", sidebar = "show", toolbar = "hide" },
 	defaults = {
 		enabled = true,          -- rewrite chat lines
 		-- channels
@@ -98,8 +102,11 @@ function T:ApplyPreset(preset)
 	self:Apply()
 end
 
+local left = false   -- given back for good (Shy.Leave): the game's settings are left alone this session
+
 -- Default timestamps would double ours: off while ours show, restored after.
 local function SyncTimestamps(db)
+	if left then return end
 	local theirs = GetCVar("showTimestamps")
 	if db.enabled and db.timestamps ~= "none" then
 		if theirs ~= "none" then
@@ -115,6 +122,7 @@ end
 -- The game's own whisper windows ("popout": a window or tab of its own for each whisper) would open beside ours:
 -- whispers stay in the chat while ours are on, and your choice comes back after.
 local function SyncWhisperMode(db)
+	if left then return end
 	local theirs = GetCVar("whisperMode")
 	if db.whispers and ns.Whispers then
 		if theirs ~= "inline" then
@@ -129,6 +137,7 @@ end
 
 -- The game colors every sender name by class at "0" and none at "1". Off is none, whatever it was before.
 local function SyncClassColors(db)
+	if left then return end
 	local want = db.classColors and "0" or "1"
 	if GetCVar("chatClassColorOverride") ~= want then SetCVar("chatClassColorOverride", want) end
 	db.savedClassColors = nil
@@ -217,6 +226,7 @@ function T:OnLoad()
 	events:RegisterEvent("CHANNEL_UI_UPDATE")
 	events:RegisterEvent("CHAT_MSG_CHANNEL_NOTICE")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(events)
 	events:RegisterEvent("PLAYER_LOGOUT")
 	events:SetScript("OnEvent", function(_, event)
 		if event == "PLAYER_LOGOUT" then
@@ -270,3 +280,16 @@ end
 
 SLASH_SHYCHAT_RL1 = "/rl"
 SlashCmdList.SHYCHAT_RL = function() ReloadUI() end
+
+-- Going back to the game's UI (Shy.Leave): its timestamps and whisper windows as you had them.
+if Shy.Leave then
+	Shy.Leave.Part({ id = "chat", order = 32, title = Shy.Leave.OPTIONS,
+		has = function() return T.db ~= nil and (T.db.savedBlizzardTimestamps ~= nil or T.db.savedWhisperMode ~= nil) end,
+		back = function()
+			local db = T.db
+			left = true
+			if db.savedBlizzardTimestamps then SetCVar("showTimestamps", db.savedBlizzardTimestamps) end
+			if db.savedWhisperMode then SetCVar("whisperMode", db.savedWhisperMode) end
+			db.savedBlizzardTimestamps, db.savedWhisperMode = nil, nil
+		end })
+end

@@ -317,7 +317,11 @@ local function Ground(d)
 	if roomy == d.roomy then return end
 	d.roomy = roomy
 	if d.panel.shyStrip then d.panel.shyStripColor = roomy and C.hudStrip or C.bgHot end
-	UI.Panel(d.panel, { fill = roomy and C.hud or C.panel })
+	-- (Its own make, only the fill changed: a housing it stays, as its look lays housings.)
+	local make = {}
+	for key, value in pairs(d.make) do make[key] = value end
+	make.fill = roomy and C.hud or C.panel
+	UI.Panel(d.panel, make)
 end
 
 -- The pull: at its grip, or a strip inside the bay's side (a tab at the strip's end while pinned).
@@ -757,13 +761,17 @@ function D.Create(def)
 	panel:SetFrameLevel(def.over and 1 or 30)
 	panel:EnableMouse(false)
 	panel:Hide()
+	-- (Its make, kept: laid again with another fill as it slides over other pieces or stands in its own room, Ground.)
 	if heads then
-		UI.Panel(panel, { cap = true, title = UI.HEAD_STRIP, facets = false, hud = true })
+		d.make = { cap = true, title = UI.HEAD_STRIP, facets = false, hud = true }
+	else
+		d.make = { cap = true, facets = false, line = false, brackets = 10, hud = not def.over }
+	end
+	UI.Panel(panel, d.make)
+	if heads then
 		d.headed = UI.HEAD_STRIP + UI.LINE
 		d.fold = UI.FoldHead(pull, panel, { title = d.title })
 		d.fold:SetShown(false)
-	else
-		UI.Panel(panel, { cap = true, facets = false, line = false, brackets = 10, hud = not def.over })
 	end
 	d.panel = panel
 	drawers[def.id] = d

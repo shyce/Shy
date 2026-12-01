@@ -227,7 +227,8 @@ end
 
 local function PaintWindow(kit)
 	local frame = CharacterFrame
-	local set = ns.Window(kit, frame, { portrait = "own" })
+	local set = ns.Window(kit, frame, { portrait = "own", game = true })
+	if set.native then return end   -- (the game's own look: the game's portrait is the face)
 	local holder = frame.PortraitContainer
 	-- The face stands where the window's icon does: inside the look's border (set.iconX), placed again each paint.
 	local rim = ns.Own(kit, holder, "faceRim", function(o)

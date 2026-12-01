@@ -247,7 +247,7 @@ end
 
 -- Blizzard's power bars run past the health bar under the portrait ring (s.runs: which way), which
 -- its mask hid. Our mask cuts the bar where the health bar ends, and overshoots the other end
--- because a mask's edge is soft.
+-- because a mask's edge is soft. "BOTH": it runs past either end (the pet's), so both are cut.
 local function Clip(s)
 	if not s.runs then return end
 	local fill = s.power:GetStatusBarTexture()
@@ -255,6 +255,7 @@ local function Clip(s)
 	local mask = s.clip
 	if not mask then
 		local left, right = s.runs == "RIGHT" and -SPARE or 0, s.runs == "LEFT" and SPARE or 0
+		if s.runs == "BOTH" then left, right = 0, 0 end
 		mask = s.power:CreateMaskTexture()
 		mask:SetTexture(Skin.BAR, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")   -- any fully opaque texture
 		mask:SetPoint("TOPLEFT", s.box, "BOTTOMLEFT", left, 0)
@@ -457,7 +458,8 @@ local function PetSpec()
 		portrait = PetFrame.Portrait, mask = PetFrame.PortraitMask, tile = 0,
 		name = PetName, nameSize = 10,
 		box = PetFrameHealthBar, health = PetFrameHealthBar, healthMask = PetFrameHealthBarMask,
-		power = PetFrameManaBar, powerMask = PetFrameManaBarMask, powerHeight = 7, runs = "LEFT",
+		-- (Its power bar is 77 wide from 3 left of the 70 wide health bar: it runs past both ends.)
+		power = PetFrameManaBar, powerMask = PetFrameManaBarMask, powerHeight = 7, runs = "BOTH",
 		numbers = { PetFrameHealthBarText, PetFrameHealthBarTextLeft, PetFrameHealthBarTextRight,
 			PetFrameManaBarText, PetFrameManaBarTextLeft, PetFrameManaBarTextRight },
 		flash = PetFrameFlash, status = PetAttackModeTexture,
@@ -500,6 +502,8 @@ ns.Module({
 	title = "Unit frames",
 	desc = "The game's unit frames get dark panels, square portraits and class-colored names.",
 	group = "screen",
+	made = true,   -- (it reshapes the game's frames: yours to pick)
+	keepsGameArt = true,   -- (under the game's own look its frames stay the game's)
 	words = "player target focus pet party",
 	shown = function() return ns.Theirs(PlayerFrame, PetFrame, TargetFrame, FocusFrame, PartyFrame) end,
 	options = {

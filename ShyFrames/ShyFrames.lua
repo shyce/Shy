@@ -10,13 +10,23 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyFrames",
 	smallIcon = MEDIA .. "ShyFramesSmall",
 	savedVariables = "ShyFramesDB",
+	-- Off with no reload: none of ours, the game's own frames back (each frame's switch off; they hide and show out of
+	-- a fight, as switching one does).
+	rest = { ["units.player"] = false, ["units.target"] = false, ["units.targettarget"] = false, ["units.pet"] = false,
+		["units.focus"] = false, ["units.party"] = false, ["units.partypet"] = false },
 	defaults = {
 		units = { player = true, target = true, targettarget = true, pet = true, focus = true, party = true, partypet = true },
 		hideBlizzard = true,
+		-- A frame's parts where it stands in for the game's: "look" (the game's while the look wears the game's art,
+		-- ours otherwise) or one picked.
+		border = "look",       -- "look" | "game" | "theme" | "none"
+		fill = "look",         -- the bars' fill: "look" | "game" | "theme"
+		gameAt = false,        -- where the game's layout had its unit frames when ours last took them (Place.lua)
 		fade = false,
 		doom = true,           -- what your damage over time still has to deal, on the target's bar (ShyDots)
 		mend = true,           -- what your heals over time still have to heal, at the end of a friend's health (ShyHots)
 		size = 0.94,           -- two 248 wide plates span ShyDock's 468 wide housing
+		nameSize = "theme",    -- names' size: "theme" (the theme's, Theme.NameBoost), or points larger (smaller below 0)
 		grid = "auto",         -- the party as a healing grid: "auto" (while you're the healer), "on" or "off"
 		-- Each kind's picture: "none", "class", "face" (2D) or "head" (3D); the style, "ours" (set into the frame) or
 		-- "blizzard" (round in a ring, like the game's); that ring's color, "steel", "accent" or "class" (Portrait.lua).
@@ -312,7 +322,7 @@ end
 -- top stands from the frame's.
 function T:IconStart(kind)
 	local L, P = ns.Layout, ns.Portrait
-	local side = L.MIRRORED[kind] and "RIGHT" or "LEFT"
+	local side = L.Mirrored(kind) and "RIGHT" or "LEFT"
 	if not (P and P.Mode(kind) ~= "none" and P.Ringed()) then return side, 0, 0 end
 	local across, _, _, _, inset = L.Portrait(L.Of(kind), true, nil)
 	return side, across, inset

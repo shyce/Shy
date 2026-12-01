@@ -31,6 +31,7 @@ local max, min = math.max, math.min
 
 local W = {}
 ns.Drawers = W
+W.WAIT_PINS = 5   -- seconds after login before setup's picks for the racks are pinned: the game has handed out its layouts
 
 local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
 	"PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UNIT_ENTERED_VEHICLE", "UNIT_EXITED_VEHICLE" }
@@ -110,12 +111,13 @@ local function RackGrip(key, side)
 	-- is out of its place).
 	local host = ns.Rack.Dock(ns.Layout.Plan(), side).host
 	local half = UIParent:GetWidth() / 2
-	hosts[key] = { host[1] + half, host[2], host[3] + half, host[4] }
+	hosts[key] = { host[1] + half, host[2], host[3] + half, host[4], side = side }
 	local centre = (side > 0 and l or r) - side * Console.SEAM / 2
 	return centre - Console.GRIP / 2, host[2], centre + Console.GRIP / 2, host[4]
 end
 
--- The mouse on a rack's host: its grip shows only then (or with the mouse on the grip or the rack).
+-- The mouse on a rack's host: its grip shows only then (or with the mouse on the grip or the rack). The gryphon on
+-- that side counts as the host's: it stands in the way between the bars and the rack, where the hand goes.
 local function Near(key)
 	local host = hosts[key]
 	if not host then return false end
@@ -123,7 +125,9 @@ local function Near(key)
 	if x == nil or issecretvalue(x) or issecretvalue(y) then return false end
 	local scale = UIParent:GetEffectiveScale()
 	x, y = x / scale, y / scale
-	return x >= host[1] and x <= host[3] and y >= host[2] and y <= host[4]
+	if x >= host[1] and x <= host[3] and y >= host[2] and y <= host[4] then return true end
+	local l, b, r, t = ns.Housing.GryphonRect(host.side)
+	return l ~= nil and x >= l and x <= r and y >= b and y <= t
 end
 
 -- The tucked rows are parked (Arrange.lua): the drawer on and all the way in. Never in a fight, where a
@@ -185,17 +189,18 @@ function W.PinRacks(sides)
 	return true
 end
 
--- The reveal, the minimal layout's (Console.ROLE's `reveal`): the main bar alone shows. Bars 2 and 3, in a housing of
--- their own over it, and the side bars in their racks fade in while you point anywhere over the bars, and out a
--- moment after you leave; nothing moves. They are faded and nothing else, as a drawer's frames are, so their keys
+-- The reveal, the minimal layout's (Console.ROLE's `reveal`): the main bar alone shows. Bars 2 and 3 and the side
+-- bars in their racks fade in while you point anywhere over the bars, and out a moment after you leave, the bars'
+-- housing growing up round bars 2 and 3 as they come and back down as they go (Housing.Grow): one frame, never two. They are faded and nothing else, as a drawer's frames are, so their keys
 -- work all the while and a fight changes nothing. They show too while you carry a spell or an item to drop on a
 -- bar, and in Edit Mode. The racks' drawers stand down meanwhile: the reveal has the side bars.
 local REVEAL = { fade = 0.15, linger = 0.6, look = 0.05 }   -- seconds: in or out; after you leave; between looks
 local ROWS = { "MultiBarBottomLeft", "MultiBarBottomRight" }
 local shown = { on = false, level = 0, want = 0, left = 0, wait = 0 }
-local rows, revealer
+local revealer
 
--- The frames the reveal fades: bars 2 and 3, the side bars, their racks and the rows' housing.
+-- The frames the reveal fades: bars 2 and 3, the side bars and their racks. (The housing grows over bars 2 and 3
+-- as they come: H.Grow.)
 local function Faded()
 	local list = {}
 	for _, name in ipairs(ROWS) do list[#list + 1] = _G[name] end
@@ -203,12 +208,11 @@ local function Faded()
 		list[#list + 1] = ns.Layout.RackBar(side)
 		list[#list + 1] = ns.Rack.frames and ns.Rack.frames[key]
 	end
-	list[#list + 1] = rows
 	return list
 end
 
--- The rows' housing round bars 2 and 3 as they stand (the bars' own rectangles, read, never anchored to: they are
--- protected); hidden with neither on screen, kept where it was while a rectangle is secret.
+-- Where bars 2 and 3 stand, wrapped as the housing is (the bars' own rectangles, read, never anchored to: they are
+-- protected); none with neither on screen, kept as it was while a rectangle is secret.
 local function Rows()
 	local l, b, r, t
 	for _, name in ipairs(ROWS) do
@@ -219,18 +223,12 @@ local function Rows()
 			if fl then l, b, r, t = min(l or fl, fl), min(b or fb, fb), max(r or fr, fr), max(t or ft, ft) end
 		end
 	end
-	if not (l and shown.on and T.db.housing) then
-		rows:Hide()
+	if not (l and shown.on and ns.Housed()) then
 		shown.rows = nil
 		return
 	end
 	l, b, r, t = Console.Wrap(l, b, r, t)
-	shown.rows = { l, b, r, t }
-	rows:ClearAllPoints()
-	rows:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l, b)
-	rows:SetSize(r - l, t - b)
-	UI.SetFill(rows, ns.Graphite)
-	rows:Show()
+	shown.rows = { l, b, r, t }   -- (where the mouse calls them, and how far the housing grows)
 end
 
 -- Is the mouse over the bars: the housing, the rows' housing, a rack (each as the console keeps its rectangle)?
@@ -257,6 +255,7 @@ local function Level(level)
 	for _, frame in ipairs(Faded()) do
 		if frame:GetAlpha() ~= level then frame:SetAlpha(level) end
 	end
+	ns.Housing.Grow(shown.rows and shown.rows[4] or nil, shown.on and level or 0)
 end
 
 local function Step(_, elapsed)
@@ -285,7 +284,7 @@ end
 
 -- The layout came, went or moved: the reveal starts, stops (every frame its own alpha back) or follows.
 function W.Reveal()
-	if not rows then return end
+	if not revealer then return end
 	local L = ns.Layout
 	local role = L.IsActive() and Console.ROLE[L.Style()] or nil
 	local on = role ~= nil and role.reveal == true
@@ -294,6 +293,7 @@ function W.Reveal()
 		shown.level, shown.want, shown.left, shown.wait = 0, 0, 0, 0
 		if not on then
 			for _, frame in ipairs(Faded()) do frame:SetAlpha(1) end
+			ns.Housing.Grow(nil, 0)
 		end
 		for _, d in pairs(racks) do d:Apply() end
 	end
@@ -308,23 +308,16 @@ end
 
 function W.Start()
 	if not Shy.Drawer then return end
-	-- The rows' housing (W.Reveal): LOW, under the bars' buttons, as the housing is.
-	rows = CreateFrame("Frame", "ShyDockRows", UIParent)
-	rows:SetFrameStrata("LOW")
-	rows:SetFrameLevel(30)
-	rows:EnableMouse(false)
-	rows:Hide()
-	UI.Panel(rows, { cap = true, facets = false, line = false, brackets = 10 })
 	revealer = CreateFrame("Frame")
 	revealer:Hide()
 	revealer:SetScript("OnUpdate", Shy.Clocked("ShyDock reveal", Step))
-	W.rows, W.revealer = rows, revealer
+	W.revealer = revealer
 	-- The menu's box: pull and tray as one piece of the HUD. It draws nothing (the drawer does) and takes no
 	-- mouse but its mover's in layout mode and the pull's; Arrange.lua sizes it and gives it its home.
 	W.box = Shy.HUD.Create({
 		id = "shydock-menu", title = "Menu", name = "ShyDockMenu",
 		width = Console.DECK, height = Console.PULL, hang = true, grip = false,
-		point = { "TOPRIGHT", "TOPRIGHT", -Console.CORNER, -300 },   -- placeholder until Arrange.lua gives it a home
+		point = { "TOPRIGHT", "TOPRIGHT", -Console.CORNER, -Console.PLACEHOLDER },   -- placeholder until Arrange.lua gives it a home
 		shown = function() return ns.Arrange.menu ~= nil end,
 		away = function() return ns.Arrange.menu == nil end,
 	})
@@ -333,7 +326,7 @@ function W.Start()
 		frames = MenuFrames, rect = MenuRect, grip = MenuGrip, carry = W.box,
 		shown = function() return ns.Layout.IsActive() end,
 		held = function() return not (T.db.menuDrawer and T.db.arrange) end,
-		paneled = function() return (T.db.menuDrawer and T.db.arrange) or T.db.housing end,
+		paneled = function() return (T.db.menuDrawer and T.db.arrange) or ns.Housed() end,
 		catch = function() return not ns.Arrange.parked end,
 		onOut = Rehang, onTucked = Rehang,
 		help = "The game's menu and your bags. They slide out while you point here.",
@@ -348,7 +341,7 @@ function W.Start()
 		racks[key] = Shy.Drawer.Create({
 			id = "rack-" .. key, title = "Side bar", side = side > 0 and "left" or "right", default = "open", pad = 0,
 			frames = function()
-				local bar = T.db.housing and ns.Layout.IsActive() and ns.Layout.RackBar(side)
+				local bar = ns.Housed() and ns.Layout.IsActive() and ns.Layout.RackBar(side)
 				return { bar or nil }
 			end,
 			rect = function() return RackRect(key) end,
@@ -365,6 +358,7 @@ function W.Start()
 	end
 	driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
+	Shy.Entered(driver)
 	driver:SetScript("OnEvent", function(_, event)
 		-- A fight begins: the parked rows are brought back while they still may be; after it they are parked again.
 		-- Rows that aren't parked (the drawer pinned out, or no drawer) have nothing to change as it begins.
@@ -394,7 +388,7 @@ function W.Start()
 	-- Setup's picks for the racks wait for its reload when the layout they're for wasn't in use yet (ns.char.sides),
 	-- once the game has handed out its layouts.
 	if ns.char.sides then
-		C_Timer.After(5, function()
+		C_Timer.After(W.WAIT_PINS, function()
 			if ns.char.sides and W.PinRacks(ns.char.sides) then ns.char.sides = nil end
 		end)
 	end

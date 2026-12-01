@@ -17,6 +17,7 @@
 --   NextSwing.lua next-swing abilities by class (generated)
 --   Coatings.lua  temporary weapon enchants: poisons, stones, oils (generated)
 --   Swing.lua     swing timer row in the cockpit; other addons add to it (T:AddSwingModule)
+--   Meter.lua     the damage meter as chat's pair at the bottom right while no layout of ours is in use
 --   Offer.lua     the console's step in the setup window (ShyCore's Setup.lua)
 --   Picker.lua    the cockpit's size and bars' side: its setup step, /shy section and drawing
 --   Grow.lua      offers another bar when the abilities known outgrow the bars
@@ -49,13 +50,21 @@ local T = Shy:NewAddon(ADDON, {
 	-- cooldowns, utility, trackedBuffs, trackedBars: the cooldown manager's rows, each written hidden while off (Layout.lua,
 	-- L.ROW_ON); the game's cooldown manager is on while any is. display: the personal resource display. Both switched
 	-- as the console is set up and as they change (L.Switch).
-	defaults = { housing = true, arrange = true, deck = true, blades = true, cockpit = 36, cockpitX = 0,
-		cockpitFollow = true, swing = true, cooldownsInCombat = true, menuDrawer = true,
+	-- (housing and swing are off as they ship: the bars stand as the game draws them until you ask for more.)
+	-- gryphons: the game's gryphons at the main bar's ends, in every look (Housing.lua). On as it ships; setup's Screen page
+	-- turns them off with a layout of ours picked, and on again in one click (Offer.lua). Off counts only on a layout of
+	-- ours: on the game's bars, and yours, they always show where the game stands its own.
+	defaults = { housing = false, gryphons = true, arrange = true, deck = true, blades = true, cockpit = 36, cockpitX = 0,
+		cockpitFollow = true, swing = false, cooldownsInCombat = true, menuDrawer = true,
 		cockpitScale = 1, barsSide = "left", joined = false, cooldowns = true, utility = true, trackedBuffs = true, trackedBars = true, display = false },
+	-- (A character set up before these were switches had the housing and the swing timer.)
+	before = { housing = true, swing = true },
 })
 ns.T = T
 
 -- loose: cockpit pieces the player took out (Pieces.lua) or dragged off in Edit Mode (Move.lua).
+-- meterHad: the damage meter was on before setup started: yours, left where you have it (Meter.lua). meterPlaced: you
+-- picked ours for it (setup's Start page): placed as chat's pair all the same.
 -- shown: each cooldown row's own visibility before "in combat only" took it; seen: a row's size when last on screen (Layout.lua).
 -- style, size: the layout and its size. grow: bars come as the abilities need them;
 -- asked: the last step offered (Grow.lua).
@@ -75,6 +84,60 @@ function ns.CockpitGraphite()
 end
 
 
+-- Whether the gryphons stand at the main bar's ends. (A "look" kept from before, when they followed the look: on.)
+local left   -- (given back to the game's UI, Shy.Leave: no frame of ours for the rest of the session)
+function ns.Left() return left == true end
+
+-- Given back, ours only stand in for the game's own: the game shows those again only after a reload when the layout
+-- you go back to has no word on them. A layout of yours that hides them keeps them hidden.
+function ns.Gryphons()
+	if left then return not ns.Layout.CapsHidden() end
+	return T.db.gryphons ~= false
+end
+
+-- The gryphons on or off now, as setup's Screen page puts them: the setting, and the gryphons drawn again. The layout
+-- that keeps room for them is the page's to lay out. -> whether it changed.
+function ns.SetGryphons(on)
+	on = on and true or false
+	if ns.Gryphons() == on then return false end
+	T.db.gryphons = on
+	if started then ns.Housing.Apply() end
+	Shy.Settings.Refresh()
+	return true
+end
+
+-- Whether the bar frame stands round your bars: on, and the look one of ours. A look that keeps the game's own art (the
+-- game's look) leaves the bars the game's band, the micro menu its band and the gryphons the game's.
+function ns.Housed()
+	-- (The game's look stands aside only for the game's own band, which a layout of ours hides: on one, the frame stays,
+	-- in that look's make, or the bars would have nothing behind them.)
+	return T.db.housing == true and not left and (not Shy.UI.LookGameArt() or ns.Layout.IsActive())
+end
+
+-- Whether the side bars stand in racks where the game or your layout has them (Rack.lua's Loose): with the bar frame,
+-- and wherever your action bars wear your theme (ShySkin's bars part) in a look of ours, the bottom bars kept as the
+-- game draws them or not. (The game's own look keeps the game's: its side bars have no frame.)
+function ns.Racked()
+	if ns.Housed() then return true end
+	if left or Shy.UI.LookGameArt() then return false end
+	local skin = Shy.addons.Skin
+	return skin ~= nil and skin.Dressed ~= nil and skin:Dressed("bars") == true
+end
+
+-- Another look: the gryphons take its colors, and come or go with it (Housing.Apply).
+-- (Into or out of a look that keeps the game's art: the bar frame comes or goes, and everything round it with it.)
+local gameArt
+Shy:On("SHY_THEME", function()
+	if not started then return end
+	local now = Shy.UI.LookGameArt() == true
+	if gameArt ~= nil and now ~= gameArt then
+		gameArt = now
+		return T:Apply()
+	end
+	gameArt = now
+	ns.Housing.Apply()
+end)
+
 function T:Apply()
 	if not started then return end
 	ns.Housing.Apply()
@@ -82,6 +145,7 @@ function T:Apply()
 	if ns.PetBar then ns.PetBar.Apply() end
 	ns.Cockpit.Apply()
 	if ns.Swing then ns.Swing.Apply() end
+	if ns.Meter then ns.Meter.Apply() end
 	if ns.Pieces then ns.Pieces.Apply() end
 	ns.Arrange.Apply()
 	if ns.Drawers then ns.Drawers.Apply() end
@@ -91,6 +155,48 @@ end
 
 -- For other addons (ShyPaladin's seal, ShyRogue's poisons): a color or something drawn on the swing bar,
 -- see Swing.lua's modules. Returns a handle with Overlay().
+-- For setup's Start page (ShyCore's Features.lua): our cooldown manager under your character, the console's or the
+-- plate alone (Layout.lua's L.PlateUp), live while setup is open; off, the game's again.
+function T:Plated()
+	return ns.Layout.Plated()
+end
+function T:Plate(on)
+	local L = ns.Layout
+	local live = Shy.Setup ~= nil and Shy.Setup.IsOpen ~= nil and Shy.Setup.IsOpen()
+	if on then
+		if L.Plated() then return true end
+		return L.Report(L.PlateUp({ live = live }))
+	end
+	return L.PlateDown({ live = live })
+end
+
+-- For setup's Start page (ShyCore's Features.lua): our swing timer in the game's place, on its own while no layout of
+-- ours seats it in the cooldown manager (a piece taken out: Pieces.lua). The game's bars fade for it (Swing.lua).
+function T:SwingOwned()
+	return T.db.swing == true and (ns.Layout.Plated() or (ns.char ~= nil and ns.char.loose.swing == true))
+end
+function T:OwnSwing(on)
+	on = on and true or false
+	if ns.char and not ns.Layout.Plated() then ns.char.loose.swing = on or nil end
+	Shy.Settings.Change("Dock", "swing", on)
+	if ns.Swing then ns.Swing.Apply() end
+end
+
+-- For setup's Start page: the damage meter placed as chat's pair on the game's own bars (Meter.lua), asked for.
+function T:MeterPlaced()
+	return ns.char ~= nil and ns.char.meterPlaced == true
+end
+function T:PlaceMeter(on)
+	if not ns.char then return end
+	ns.char.meterPlaced = on and true or nil
+	if ns.Meter then ns.Meter.Apply() end
+end
+
+-- For ShySkin: the damage meter stands as chat's pair on the game's own bars now (Meter.lua).
+function T:MeterHomed()
+	return ns.Meter ~= nil and ns.Meter.Homed()
+end
+
 function T:AddSwingModule(module)
 	return ns.Swing.Add(module)
 end
@@ -98,6 +204,19 @@ end
 function T:OnLoad()
 	ShyDockCharDB = Shy.MergeDefaults(ShyDockCharDB or {}, CHAR_DEFAULTS)
 	ns.char = ShyDockCharDB
+	-- (The bar frame is the theme's now: every look dresses the bars. Set up already, a theme was picked: once, on.)
+	self:Once("frameWithTheme", function(db)
+		if Shy.Setup and Shy.Setup.Done and Shy.Setup.Done() then db.housing = true end
+	end)
+	-- (A profile a cleanup turned the frame and the gryphons off on, before it was taken out: both back, once.)
+	self:Once("frameBack", function(db)
+		if db.frameUnasked then db.housing, db.gryphons, db.frameUnasked = true, true, nil end
+	end)
+	-- (Setup's Add more page wrote back the swing row it saw as setup opened, so one a layout had just taken was off
+	-- again and the game's bars stayed. Once, every profile: taken anew at login while a layout of ours is in use.)
+	self:Once("swingRetake", function(db)
+		if db.swing ~= true then db.swingTaken = nil end
+	end)
 	-- An opacity saved here is the core's: handed to it once per profile.
 	if type(self.db.strength) == "number" then
 		Shy.Theme.SetStrength(self.db.strength)
@@ -124,6 +243,9 @@ function T:OnLogin()
 	ns.Move.Start()
 	if ns.Pieces then ns.Pieces.Start() end   -- guarded: a newly added file isn't loaded until the client restarts
 	if ns.Swing then ns.Swing.Start() end
+	-- (A layout of ours set up before the swing row took the game's place: it does now, once.)
+	if ns.Layout.IsActive() then ns.Layout.TakeSwing() end
+	if ns.Meter then ns.Meter.Start() end
 	self:Apply()
 	-- A stale console is only reported, never rewritten unasked. The delay lets the bars lay out.
 	C_Timer.After(5, function()
@@ -220,3 +342,20 @@ T:Command("back", "go back to the layout you had before", function()
 	ns.Layout.Report(ns.Layout.GoBack())
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end)
+
+-- Going back to the game's UI (Shy.Leave): the layout you had before, ours deleted, what the swing timer and the
+-- console's pieces switched in Edit Mode as it was, and the bar frame and our gryphons gone from round your own bars.
+if Shy.Leave then
+	Shy.Leave.Part({ id = "dock", order = 10, title = "Your bars, chat and frames, where they were",
+		has = function()
+			return ns.Layout.Exists() or T.db.swingWas ~= nil or T.db.editShownWas ~= nil or ns.Housed()
+				or (started and not left and ns.Gryphons() and ns.Housing.GryphonRect(1) ~= nil)
+		end,
+		back = function()
+			left = true
+			T.db.gryphons = true   -- (your own layout again: the gryphons with it, as setup's Screen page has them on yours)
+			ns.Layout.Leave()
+			if ns.Swing and ns.Swing.Leave then ns.Swing.Leave() end
+			T:Apply()
+		end })
+end

@@ -1,11 +1,15 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffCrates|r
-## Notes: Fill Waylaid Crates in one click, with what each bundle costs at the auction house |cff888888/shy crates|r
+## Notes: Fill Waylaid Crates in one click, with each bundle's price |cff888888/shy crates|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyCrates\Media\ShyCratesMarkColor
 ## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Waylaid Crates
+## X-Shy-Group: windows
 ## OptionalDeps: ShyAuction, ShyBags
 ## Group: ShyCore
 ## SavedVariables: ShyCratesDB

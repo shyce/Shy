@@ -64,18 +64,20 @@ function P.Room(plate)
 	if P.Mode(plate.kind) == "none" then return false, 0, false, 0, 0 end
 	local side, _, _, give, inset, _, ring = L.Portrait(L.Of(plate.kind), P.Ringed(), plate.pad)
 	if side == 0 then return false, 0, false, 0, 0 end
-	return true, give, L.MIRRORED[plate.kind] == true, inset, ring
+	return true, give, L.Mirrored(plate.kind), inset, ring
 end
 
 -- The plate's housing: over the whole frame, or (like the game's) standing back behind the circle and on its
 -- middle. What stands on the housing's top edge (combo points, a buff row) stands as far down (plate.drop).
-local function House(plate, inX, inset, mirrored)
+-- (foot: how far up from the frame's foot, when not the same as from its top.)
+local function House(plate, inX, inset, mirrored, foot)
 	local house = plate.house
-	if not house or (plate.houseX == inX and plate.drop == inset and plate.houseMirrored == mirrored) then return end
-	plate.houseX, plate.drop, plate.houseMirrored = inX, inset, mirrored
+	foot = foot or inset
+	if not house or (plate.houseX == inX and plate.drop == inset and plate.houseFoot == foot and plate.houseMirrored == mirrored) then return end
+	plate.houseX, plate.drop, plate.houseFoot, plate.houseMirrored = inX, inset, foot, mirrored
 	house:ClearAllPoints()
 	house:SetPoint("TOPLEFT", plate.owner, "TOPLEFT", mirrored and 0 or inX, -inset)
-	house:SetPoint("BOTTOMRIGHT", plate.owner, "BOTTOMRIGHT", mirrored and -inX or 0, inset)
+	house:SetPoint("BOTTOMRIGHT", plate.owner, "BOTTOMRIGHT", mirrored and -inX or 0, foot)
 	if plate.SeatRiser then plate:SeatRiser() end
 end
 
@@ -292,9 +294,9 @@ function P.Arrange(plate, on, mirrored)
 	end
 	box = box or Build(plate)
 	local ringed = P.Ringed()
-	local side, inX, top, _, inset, behind = L.Portrait(plate.layout, ringed, plate.pad)
+	local side, inX, top, _, inset, behind, _, foot = L.Portrait(plate.layout, ringed, plate.pad)
 	local x = mirrored and plate.width - inX - side or inX
-	House(plate, behind, inset, mirrored)
+	House(plate, behind, inset, mirrored, foot)
 	if box.side ~= side or box.x ~= x or box.top ~= top or box.ringed ~= ringed then
 		box.side, box.x, box.top, box.ringed = side, x, top, ringed
 		local col = box.col
@@ -311,7 +313,59 @@ function P.Arrange(plate, on, mirrored)
 		P.Draw(plate)
 	end
 	Tint(box, plate.unit)   -- (the ring's color may be what changed)
+	P.Framed(plate)
 	P.Cover(plate)
+end
+
+-- In the game's frame art (Plate:DressGame) the portrait is the game's, drawn as the game stacks its own: its flat
+-- picture and the black behind it on the art's own frame, under the art, so the art's ring covers the picture's
+-- edge; where the game's stands, its size, cut by the game's own portrait mask (L.GAME_ART's portrait). Our picture
+-- and ring stand down meanwhile, the look's ring with ours (UI.LookRing follows its dial). P.Draw draws the picture.
+function P.Framed(plate)
+	local box = plate.portrait
+	if not (box and box.ringed) then return end
+	local def, k, holder = plate.gameDef, plate.gameK, plate.gameHolder
+	local framed = plate.gameFramed == true and def ~= nil and def.portrait ~= nil and holder ~= nil
+	local info = framed and C_Texture.GetAtlasInfo(def.portrait[4])
+	framed = framed and info ~= nil
+	box.ring:SetShown(not framed)
+	box.face:SetShown(not framed)
+	box.rim:SetAlpha(framed and 0 or 1)   -- (our picture and ring: only they hang there)
+	local pic = plate.gamePic
+	if framed then
+		if not pic then
+			pic = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
+			pic.back = holder:CreateTexture(nil, "BACKGROUND", nil, 0)
+			pic.back:SetColorTexture(0, 0, 0, 1)
+			pic.back:SetAllPoints(pic)
+			pic.mask = holder:CreateMaskTexture()
+			pic:AddMaskTexture(pic.mask)
+			pic.back:AddMaskTexture(pic.mask)
+			plate.gamePic = pic
+		end
+		local p, at = def.portrait, def.at
+		pic:ClearAllPoints()
+		plate:At(pic, "TOPLEFT", (p[1] - at[1]) * k, -(p[2] - at[2]) * k)
+		pic:SetSize(p[3] * k, p[3] * k)
+		-- (Made as the game's: past its edge everything is cut.)
+		local mask = pic.mask
+		mask:SetTexture(info.file or info.filename, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		mask:SetAtlas(p[4])
+		local inset = p.inset or { 0, 0, 0, 0 }
+		mask:ClearAllPoints()
+		mask:SetPoint("TOPLEFT", pic, "TOPLEFT", inset[1] * k, -inset[2] * k)
+		mask:SetPoint("BOTTOMRIGHT", pic, "BOTTOMRIGHT", -inset[3] * k, inset[4] * k)
+		pic:Show()
+		pic.back:Show()
+	elseif pic then
+		pic:Hide()
+		pic.back:Hide()
+	end
+	-- (In or out of the game's art: the picture drawn again, the game's flat one or the style picked.)
+	if box.framedWas ~= framed then
+		box.framedWas = framed
+		P.Draw(plate)
+	end
 end
 
 -- A readable class of a player, or nil.
@@ -457,7 +511,11 @@ function P.Draw(plate)
 	if not issecretvalue(exists) and not exists then return end
 	Watch(plate, box, unit)
 	Tint(box, unit)
-	local mode = box.mode
+	-- (In the game's frame art its own flat portrait, whole, under its art, as the game's (P.Framed): no head, which no
+	-- mask of the game's can cut.)
+	local pic = plate.gameFramed and plate.gamePic
+	if pic and pic:IsShown() then SetPortraitTexture(pic, unit, true) end
+	local mode = plate.gameFramed and "face" or box.mode
 	local head = mode == "head" and Head(plate, box, unit)
 	if mode ~= "head" then HideHeads(box, box.ringed and "round" or "square") end
 	if not head then
@@ -477,7 +535,10 @@ end
 -- difficulty's color. Your frame and your target's only. -> whether the level shows there (the class line then leaves
 -- it out).
 -- The number's ink stands on the circle's middle, whatever its digits (Theme.Centre).
-local BADGE = { ring = 24, face = 29, x = 0.6, y = 0.62, font = 11 }   -- circle, art, its middle off the ring's (of R)
+local BADGE = { ring = 24, face = 29, x = 0.6, y = 0.62, font = 11,   -- circle, art, its middle off the ring's (of R)
+	-- On the game's own circle: a quarter larger, its art's rim round the number, its middle further out on the
+	-- portrait's edge (less of it over the frame).
+	game = { ring = 34, font = 11, x = 0.72, y = 0.74 } }
 
 local function Badge(plate, box)
 	local badge = box.badge
@@ -494,6 +555,7 @@ local function Badge(plate, box)
 	badge.word = UI.Words(badge, UI.NameFont(BADGE.font, "OUTLINE"), UI.colors.text, { world = true, justify = "CENTER" })
 	badge.word:SetWordWrap(false)
 	Theme.Centre(badge.word, badge)
+	badge.sized = false   -- (made at our own size: P.Level changes it only for the game's circle)
 	box.badge = badge
 	return badge
 end
@@ -517,9 +579,36 @@ function P.Level(plate)
 	local word = badge.word
 	word:SetText(level)
 	word:SetTextColor(red, green, blue)
-	local mirrored = L.MIRRORED[plate.kind] == true
+	-- In the game's own art: our badge, its size, number and place, on the game's own circle (its face and inset shade,
+	-- the look's ring put away with our dial); greyed and lit in its silver.
+	local border, game = plate:Worn("border")
+	local art = border == "game" and L.GAME_ART[game]
+	local gameFace = art and art.level and true or false
+	if gameFace then
+		if not badge.game then
+			badge.game = badge:CreateTexture(nil, "ARTWORK")
+			badge.game:SetAllPoints()
+		end
+		badge.game:SetAtlas(L.GAME_LEVEL.atlas)
+		local silver = UI.NativeSilver and UI.NativeSilver()
+		badge.game:SetDesaturated(silver)
+		if silver then badge.game:SetVertexColor(UI.NATIVE_SILVER[1], UI.NATIVE_SILVER[2], UI.NATIVE_SILVER[3])
+		else badge.game:SetVertexColor(1, 1, 1) end
+	end
+	if badge.game then badge.game:SetShown(gameFace) end
+	if badge.dial:IsShown() == gameFace then badge.dial:SetShown(not gameFace) end
+	-- (Its size and number's with it, the number seated on the circle's middle again.)
+	if badge.sized ~= gameFace then
+		badge.sized = gameFace
+		local size = gameFace and BADGE.game or BADGE
+		badge:SetSize(size.ring, size.ring)
+		word:SetFontObject(UI.NameFont(size.font, "OUTLINE"))
+		Theme.Centre(word, badge)
+	end
+	local mirrored = L.Mirrored(plate.kind)
 	local r = box.side / 2
-	local x, y = r - BADGE.x * r, r + BADGE.y * r
+	local at = gameFace and BADGE.game or BADGE
+	local x, y = r - at.x * r, r + at.y * r
 	local key = x .. ":" .. y .. ":" .. tostring(mirrored)
 	if badge.at ~= key then
 		badge.at = key
@@ -543,7 +632,7 @@ function P.Spot(plate, degrees, round)
 	local dx, dy = math.cos(rad), math.sin(rad)
 	local half = box.side / 2
 	local along = box.ringed and box.r and (box.r + box.R) / 2 or half / math.max(math.abs(dx), math.abs(dy))
-	if L.MIRRORED[plate.kind] then dx = -dx end
+	if L.Mirrored(plate.kind) then dx = -dx end
 	return box.x + half + dx * along, box.top + half - dy * along
 end
 

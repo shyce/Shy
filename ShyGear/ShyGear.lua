@@ -14,6 +14,7 @@ local MEDIA = "Interface\\AddOns\\ShyGear\\Media\\"
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Gear",
 	category = "items",
+	rest = { tooltip = false, bags = false, reward = "off" },   -- off with no reload: nothing marked
 	icon = MEDIA .. "ShyGear",
 	smallIcon = MEDIA .. "ShyGearSmall",
 	savedVariables = "ShyGearDB",
@@ -157,6 +158,7 @@ function T:OnLogin()
 	events:RegisterEvent("PLAYER_LEVEL_UP")
 	events:RegisterEvent("SKILL_LINES_CHANGED")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
+	Shy.Entered(events)
 	events:RegisterUnitEvent("UNIT_STATS", "player")   -- stats update a moment after the gear does
 	events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 	-- Talents change what a stat is worth (Model.lua reads them from the tree).

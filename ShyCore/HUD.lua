@@ -144,6 +144,9 @@
 --
 -- For an addon that arranges the whole screen:
 --   Shy.HUD.Each(fn)   Shy.HUD.Find(id)   Shy.HUD.IsPlaced(box)   Shy.HUD.IsChanged(box)   Shy.HUD.SetHome(box, point, scale)
+--   Shy.HUD.SetHome(box, point, scale, { w, h })   -- an adopted game frame (HUD.Sized) at that size too, in its own
+--                                       -- units, until the player sizes it: nil gives it back its own
+--   Shy.HUD.Corner(window, w, h) -> l, b, r, t   -- a window's own spot at the bottom right, clear of every piece
 --   Shy.HUD.Forget(box)   Shy.HUD.Fit(box, width)   Shy.HUD.SetDocked(box, on)   Shy.HUD.SetStill(box, on)
 --   Shy.HUD.SetScale(box, scale)   -- a window's own Scale setting: kept as its scale, and drawn so now
 --   Shy.HUD.Attach(box, to, point, relativePoint, x, y)   Shy.HUD.IsDragging(box)
@@ -268,6 +271,10 @@ local function ApplySize(box, saved, active)
 	if own and active and saved and saved.w and saved.h then
 		w, h = saved.w, saved.h
 		box.resized = true
+	elseif own and active and box.givenSize then
+		-- (The size its home gives it, while you haven't sized it yourself.)
+		w, h = box.givenSize[1], box.givenSize[2]
+		box.resized = true
 	elseif box.resized or lift > 0 or box.lifted then
 		box.resized = nil
 		local base = own or box.unlifted
@@ -299,6 +306,12 @@ end
 
 -- Saved position first, then a given home, else Blizzard's own anchors; and a saved scale, else the
 -- home's scale (SetHome's `scale`, on Blizzard's), else Blizzard's.
+-- The scale a game anchor was set at. The game divides its offsets by the frame's scale as it stands, ours too
+-- (a row shrunk in its drawer), so each anchor keeps the scale it came with.
+local function SetAt(box, point)
+	return point.scale or box.homeScale or 1
+end
+
 local function ApplyForeign(box)
 	local saved = Saved(box)
 	local active = Active(box)
@@ -329,10 +342,11 @@ local function ApplyForeign(box)
 			Anchor(box, p[1], UIParent, p[2], p[3] / s, y)
 		end
 	elseif #box.home > 0 then
-		-- Blizzard's offsets are in the scale it set; keep its anchors where they were under ours.
-		local k = (box.homeScale or 1) / box:GetScale()
+		-- Each anchor where the game put it on the screen, at the scale the frame has now.
+		local now = box:GetScale()
 		Clear(box)
 		for _, point in ipairs(box.home) do
+			local k = SetAt(box, point) / now
 			local up = Rise(point[1]) * lift
 			if (k ~= 1 or up ~= 0) and type(point[4]) == "number" and type(point[5]) == "number" then
 				Anchor(box, point[1], point[2], point[3], point[4] * k, point[5] * k + up)
@@ -744,10 +758,10 @@ local function HomeAt(box, width, height)
 	elseif box.given then
 		p = box.given
 	elseif #box.home == 1 then
-		-- The game's offsets are in the scale it set.
+		-- The game's offsets are in the scale they were set at.
 		local at = box.home[1]
 		if (at[2] == UIParent or at[2] == "UIParent") and type(at[3]) == "string" and type(at[4]) == "number" and type(at[5]) == "number" then
-			local k = Scaled(box) * (box.homeScale or 1) / box:GetScale()
+			local k = Scaled(box) * SetAt(box, at) / box:GetScale()
 			p = { at[1], at[3], at[4] * k, at[5] * k }
 		end
 	end
@@ -1283,6 +1297,36 @@ function HUD.Unguide()
 end
 
 -- A handle sizing an edge to a line (Grip.lua): the guide lit there, as for a move. nil puts one away.
+-- The lines a resized box's moving edges snap to, as a dragged box's do: a seam in from the screen's edges, its middle,
+-- and the other pieces' edges, on them or a seam off them. Taken once as the resize starts (nothing else moves while
+-- it goes on): { x = { { at, guide }, ... }, y = { ... } }, in UIParent units.
+function HUD.EdgeLines(box)
+	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+	local xs, ys = { { SEAM, SEAM }, { sw - SEAM, sw - SEAM }, { sw / 2, sw / 2 } }, { { SEAM, SEAM }, { sh - SEAM, sh - SEAM }, { sh / 2, sh / 2 } }
+	for _, other in ipairs(boxes) do
+		if other ~= box and not other.still and not other.carried and not other.leader and not other.window and Visible(other) then
+			local ol, ob, ow, oh = Rect(Face(other))
+			if ol then
+				local right, top = ol + ow, ob + oh
+				xs[#xs + 1], xs[#xs + 2], xs[#xs + 3], xs[#xs + 4] = { ol, ol }, { right, right }, { ol - SEAM, ol }, { right + SEAM, right }
+				ys[#ys + 1], ys[#ys + 2], ys[#ys + 3], ys[#ys + 4] = { ob, ob }, { top, top }, { ob - SEAM, ob }, { top + SEAM, top }
+			end
+		end
+	end
+	return { x = xs, y = ys }
+end
+-- The nearest of `lines` (EdgeLines' x or y) within a drag's reach of `v`: where the edge goes, and its guide. Nil
+-- with none near.
+function HUD.EdgeSnap(lines, v)
+	local best, at, guide = SNAP
+	for i = 1, #lines do
+		local line = lines[i]
+		local d = math.abs(line[1] - v)
+		if d < best then best, at, guide = d, line[1], line[2] end
+	end
+	return at, guide
+end
+
 function HUD.ShowGuides(x, y)
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
 	if x then
@@ -1490,11 +1534,14 @@ local function OpenMenu(box, owner, extra)
 		end
 		root:CreateDivider()
 		if piece.editMode then
-			-- Edit Mode opens through a secure button: from addon code its manager would run tainted.
-			local edit = root:CreateButton("Edit Mode")
-			edit:SetSecure({ type = "macro", macrotext = SLASH_EDITMODE1 })
-			edit:SetIcon(UI.MenuGlyph("window"))
-			edit:SetTooltip("Opens Edit Mode for this piece's settings. If you move it there, Edit Mode controls it again.")
+			-- Edit Mode opens through a secure button: from addon code its manager would run tainted. Written from
+			-- addon code since the last reload, it can't open well: the item reloads instead (HUD.EditModeUsable).
+			local usable = not HUD.EditModeWritten()
+			local edit = root:CreateButton(usable and "Edit Mode" or "Reload for Edit Mode")
+			edit:SetSecure({ type = "macro", macrotext = usable and SLASH_EDITMODE1 or SLASH_RELOAD1 })
+			edit:SetIcon(UI.MenuGlyph(usable and "window" or "reset"))
+			edit:SetTooltip(usable and "Opens Edit Mode for this piece's settings. If you move it there, Edit Mode controls it again."
+				or HUD.RELOAD_FIRST[2])
 		end
 		if not unlocked then root:CreateButton("Layout mode", function() HUD.SetUnlocked(true) end):SetIcon(UI.MenuGlyph("window")) end
 	end)
@@ -1773,7 +1820,10 @@ function HUD.Adopt(frame, def)
 		return forward
 	end })
 	owners[frame] = box
-	for i = 1, frame:GetNumPoints() do box.home[i] = { frame:GetPoint(i) } end
+	for i = 1, frame:GetNumPoints() do
+		box.home[i] = { frame:GetPoint(i) }
+		box.home[i].scale = frame:GetScale()
+	end
 
 	-- Moved or resized by the player in Edit Mode: from then on Edit Mode's.
 	local function Theirs()
@@ -1797,6 +1847,7 @@ function HUD.Adopt(frame, def)
 		-- While Blizzard re-sets anchors for a new scale it reads them back: ours, while it is placed.
 		if not (box.rescaling and box.placed) then
 			local entry = { point, ... }
+			entry.scale = frame:GetScale()
 			for i, each in ipairs(box.home) do
 				if each[1] == point then
 					table.remove(box.home, i)
@@ -1888,6 +1939,19 @@ function HUD.Lift(box, units)
 	if not frame then return end
 	units = math.max(0, math.floor((units or 0) + 0.5))
 	if (box.lift or 0) == units then return end
+	-- A lift starting on a frame standing where the game put it (nothing of ours placed it): its anchors read where it
+	-- stands now, so it lifts from there. What was kept of them may be older (a place the game set past the hooks).
+	if units > 0 and (box.lift or 0) == 0 and not box.placed and not box.lifted then
+		local now = {}
+		for i = 1, frame:GetNumPoints() do
+			now[i] = { frame:GetPoint(i) }
+			now[i].scale = frame:GetScale()
+		end
+		if #now > 0 then
+			box.home = now
+			box.homeScale = frame:GetScale()
+		end
+	end
 	-- A frame whose size is the game's: the size it had before the lift, to give back.
 	if units > 0 and (box.lift or 0) == 0 and not sized[frame] then
 		local w, h = frame:GetSize()
@@ -1896,6 +1960,26 @@ function HUD.Lift(box, units)
 		end
 	end
 	box.lift = units
+	HUD.Apply(box)
+end
+
+-- An adopted frame standing where the game put it (nothing of ours placed, gave or lifted it): its home read again from
+-- its anchors now, and stood there, as a lift begins. The game may have placed it since it was adopted, past the hooks
+-- (chat as the game lays its windows out after login): without this the next Apply would put it back where it was.
+function HUD.Settle(box)
+	local frame = box and box.foreign
+	if not frame then return end
+	if not (box.placed or box.lifted or box.given or (box.lift or 0) > 0) then
+		local now = {}
+		for i = 1, frame:GetNumPoints() do
+			now[i] = { frame:GetPoint(i) }
+			now[i].scale = frame:GetScale()
+		end
+		if #now > 0 then
+			box.home = now
+			box.homeScale = frame:GetScale()
+		end
+	end
 	HUD.Apply(box)
 end
 
@@ -2120,6 +2204,62 @@ function HUD.Room(except)
 	return left, bottom, right, top
 end
 
+-- A window's own spot at the screen's bottom right, on no piece of the screen: CORNER.pad in from the corner, stepped
+-- left past what stands down the right edge (the side bars, their racks) and up over what lies along the bottom (the
+-- bars, chat, the meter), CORNER.gap clear of each. w, h: its size on the screen (UIParent units). `except`: the window
+-- itself. Returns its left, bottom, right and top (UIParent units, whole), or nil with no such spot: the window anchors it
+-- by whichever corner it hangs from.
+-- (The game's own pieces count too, adopted or not.)
+local CORNER = { pad = 12, gap = 8, tries = 12, high = 0.92,
+	game = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarRight", "MultiBarLeft", "MultiBar5",
+		"MultiBar6", "MultiBar7", "StanceBar", "PetActionBar", "MicroMenuContainer", "BagsBar", "MainStatusTrackingBarContainer",
+		"SecondaryStatusTrackingBarContainer", "ChatFrame1", "DamageMeter", "MinimapCluster", "ObjectiveTrackerFrame" } }
+local function GameRect(frame)
+	if not (frame and frame.IsVisible and frame.GetScaledRect) then return nil end
+	local up = frame:IsVisible()
+	if issecretvalue(up) or not up then return nil end
+	local l, b, w, h = frame:GetScaledRect()
+	if not (l and b and w and h) or issecretvalue(l) or issecretvalue(b) or issecretvalue(w) or issecretvalue(h) then return nil end
+	local ox, oy = UIParent:GetScaledRect()
+	local s = UIParent:GetEffectiveScale()
+	l, b = (l - (ox or 0)) / s, (b - (oy or 0)) / s
+	return { l, b, l + w / s, b + h / s }
+end
+function HUD.Corner(except, w, h)
+	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+	local rects = {}
+	for _, box in ipairs(boxes) do
+		if box ~= except and not box.window and not box.still and not box.carried and not box.leader and Visible(box) then
+			local l, b, bw, bh = Rect(Face(box))
+			if l and bw > 0 and bh > 0 then rects[#rects + 1] = { l, b, l + bw, b + bh } end
+		end
+	end
+	for _, name in ipairs(CORNER.game) do
+		local r = GameRect(rawget(_G, name))
+		if r and r[3] > r[1] and r[4] > r[2] then rects[#rects + 1] = r end
+	end
+	local gap = CORNER.gap
+	local right, bottom = sw - CORNER.pad, CORNER.pad
+	for _ = 1, CORNER.tries do
+		local left, top = right - w, bottom + h
+		if left < 0 or top > sh then return nil end
+		local hit
+		for _, r in ipairs(rects) do
+			if r[1] < right + gap and r[3] > left - gap and r[2] < top + gap and r[4] > bottom - gap then
+				hit = r
+				break
+			end
+		end
+		if not hit then
+			right, bottom = math.floor(right + 0.5), math.floor(bottom + 0.5)
+			return right - w, bottom, right, bottom + h
+		end
+		-- (Up over it while there's room above it; a piece too tall for that, the side bars, it steps left of.)
+		if hit[4] + gap + h <= sh * CORNER.high then bottom = hit[4] + gap else right = hit[1] - gap end
+	end
+	return nil
+end
+
 function HUD.IsPlaced(box)
 	if box.leader then return false end
 	local saved = Saved(box)
@@ -2155,10 +2295,11 @@ end
 -- The home is the box's default position and what reset returns it to; a position the player set
 -- wins. point: { boxPoint, screenPoint, x, y }. For an adopted frame, nil returns it to Blizzard's anchors.
 -- scale: the size the home comes at (an adopted frame's, on Blizzard's own), until the player sizes it.
-function HUD.SetHome(box, point, scale)
+function HUD.SetHome(box, point, scale, size)
 	box.givenScale = scale
 	if box.foreign then
 		box.given = point
+		box.givenSize = size
 	else
 		box.defaultPoint = point
 	end
@@ -2204,6 +2345,32 @@ function HUD.SetScale(box, scale)
 end
 
 -- Drops the saved position (back to its home); lock is kept, and scale unless `size`.
+-- Every piece's saved place and size as they stand, whole, and put back exactly (a layout tried and let go of:
+-- ShyDock's preview). HUD.Places() -> a copy; HUD.PutPlaces(copy) puts each piece's entry back and places it again (a window keeps where it stands).
+function HUD.Places()
+	return Shy.CopyTable(core.db.hud or {})
+end
+-- (A window stays where it stands now: what is put back is the screen's pieces, never a window you moved since, setup's
+-- own among them.)
+function HUD.PutPlaces(kept)
+	if type(kept) ~= "table" then return end
+	local hud = core.db.hud
+	local windows = {}
+	for _, box in ipairs(boxes) do
+		if box.window and box.id then windows[box.id] = hud[box.id] or false end
+	end
+	wipe(hud)
+	for id, saved in pairs(kept) do
+		if windows[id] == nil then hud[id] = Shy.CopyTable(saved) end
+	end
+	for id, saved in pairs(windows) do
+		if saved then hud[id] = saved end
+	end
+	for _, box in ipairs(boxes) do
+		if not box.window then HUD.Apply(box) end
+	end
+end
+
 function HUD.Forget(box, size)
 	local saved = Saved(box)
 	if not saved then return end
@@ -2333,9 +2500,18 @@ editMode:RegisterForClicks("AnyUp", "AnyDown")
 editMode:SetAttribute("type", "macro")
 editMode:SetAttribute("macrotext", SLASH_EDITMODE1)
 UI.ButtonFace(editMode, "Edit Mode")
+-- (Edit Mode written from addon code since the last reload: the click reloads instead, HUD.EditModeUsable.)
+editMode:SetScript("PreClick", function(self)
+	if InCombatLockdown() then return end
+	self:SetAttribute("macrotext", HUD.EditModeWritten() and SLASH_RELOAD1 or SLASH_EDITMODE1)
+end)
 editMode:SetScript("OnEnter", function(self)
 	UI.SetBorder(self, UI.colors.hot)
-	UI.Tip(self, "Edit Mode", "Opens the game's Edit Mode. You can move these pieces there too.")
+	if not HUD.EditModeWritten() then
+		UI.Tip(self, "Edit Mode", "Opens the game's Edit Mode. You can move these pieces there too.")
+	else
+		UI.Tip(self, HUD.RELOAD_FIRST[1], HUD.RELOAD_FIRST[2])
+	end
 end)
 editMode:SetScript("OnLeave", function(self)
 	UI.SetBorder(self, UI.colors.border)
@@ -2486,7 +2662,7 @@ HUD.Act = {
 	Selected = function() return selected end,
 	Base = function(box) return box.foreign and (box.homeScale or 1) or 1 end,
 	-- For whoever sizes a piece by hand (Grip.lua).
-	Rect = Rect, Place = Place, Remember = Remember, Keep = Keep, Busy = Busy, Active = Active,
+	Rect = Rect, Place = Place, Remember = Remember, Keep = Keep, Busy = Busy, Active = Active, Face = Face,
 	Rescale = Rescale, ResetSize = ResetSize,
 	-- Docked beside its host: its place is the host's side (Grip.lua holds nothing still for it).
 	Docked = function(box) return DockSide(box) ~= nil end,
@@ -2525,6 +2701,20 @@ function HUD.HasSize(box) return HUD.Act.HasSize(box) end
 -- run tainted. The secure button is a child of UIParent placed by absolute coordinates, never
 -- anchored or parented to the button (that would make a settings page protected), and is hidden in
 -- combat; then the button's own click opens Shy's layout mode.
+-- Edit Mode written from addon code (a layout applied live in setup, set up, or given back) runs tainted until the
+-- next reload: opened, it fails (it may not clear your target, nor read a secret value). Whoever writes it says so,
+-- and until the reload every way in of ours stands aside: "Layout mode" opens Shy's layout mode, and "Edit Mode"
+-- (ours and the game menu's) reloads instead, saying why.
+--   Shy.HUD.WroteEditMode()     a layout was applied from addon code
+--   Shy.HUD.EditModeWritten()   whether one was, since the last reload
+--   Shy.HUD.EditModeUsable()    Edit Mode can be opened as it should, now
+HUD.RELOAD_FIRST = { "Reload first", "Trying layouts changed Edit Mode. It opens again after a reload." }
+function HUD.WroteEditMode() HUD.written = true end
+function HUD.EditModeWritten() return HUD.written == true end
+function HUD.EditModeUsable()
+	return not HUD.EditModeWritten() and EditModeManagerFrame:CanEnterEditMode() == true
+end
+
 local function Key()
 	if HUD.key then return HUD.key end
 	local key = CreateFrame("Button", "ShyLayoutKey", UIParent, "SecureActionButtonTemplate")
@@ -2534,24 +2724,28 @@ local function Key()
 	key:SetAttribute("type", "macro")
 	key:SetAttribute("macrotext", SLASH_EDITMODE1)
 	key:Hide()
-	-- Hover and press are the button's under it, for its look.
+	-- Hover and press are the button's under it, for its look (a button of ours: key.forward); a reload says why.
 	local function Tell(script)
 		return function(self, ...)
-			local owner = self.owner
+			local owner = self.forward and self.owner
 			local fn = owner and owner:GetScript(script)
 			if fn then fn(owner, ...) end
 		end
 	end
-	key:SetScript("OnEnter", Tell("OnEnter"))
+	key:SetScript("OnEnter", function(self, ...)
+		Tell("OnEnter")(self, ...)
+		if self.reload then UI.Tip(self, HUD.RELOAD_FIRST[1], HUD.RELOAD_FIRST[2], { side = "TOP" }) end
+	end)
 	key:SetScript("OnLeave", function(self)
 		Tell("OnLeave")(self)
+		UI.TipHide(self)
 		self.owner = nil
 		if not InCombatLockdown() then self:Hide() end
 	end)
 	key:HookScript("OnMouseDown", Tell("OnMouseDown"))
 	key:HookScript("OnMouseUp", Tell("OnMouseUp"))
-	key:SetScript("PreClick", function(_, _, down)
-		if down then return end
+	key:SetScript("PreClick", function(self, _, down)
+		if down or self.reload then return end
 		if SettingsPanel:IsShown() then SettingsPanel:Close(true) end
 		if unlocked and not alongside then Unlock(false) end
 	end)
@@ -2559,24 +2753,47 @@ local function Key()
 	return key
 end
 
-function HUD.EditModeKey(button)
+-- The key over `button` while the mouse is on it: Edit Mode, or a reload (`reload`). `forward`: the button is ours,
+-- and its hover and press show through.
+local function Lay(button, reload, forward)
+	local left, bottom, width, height = button:GetLeft(), button:GetBottom(), button:GetWidth(), button:GetHeight()
+	if not left then return end
+	local key, s = Key(), button:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	key.owner, key.reload, key.forward = button, reload, forward
+	key:SetAttribute("macrotext", reload and SLASH_RELOAD1 or SLASH_EDITMODE1)
+	key:ClearAllPoints()
+	key:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left * s, bottom * s)
+	key:SetSize(width * s, height * s)
+	key:Show()   -- (shown under the mouse: the game gives it the hover, and its tip)
+end
+
+-- reload: the button says Edit Mode, so while it can't open the click reloads. Else (Layout mode) its own click
+-- opens Shy's layout mode then, as in a fight.
+function HUD.EditModeKey(button, reload)
 	button:HookScript("OnEnter", function(self)
-		if InCombatLockdown() or not EditModeManagerFrame:CanEnterEditMode() then return end
-		local left, bottom, width, height = self:GetLeft(), self:GetBottom(), self:GetWidth(), self:GetHeight()
-		if not left then return end
-		local key, s = Key(), self:GetEffectiveScale() / UIParent:GetEffectiveScale()
-		key.owner = self
-		key:ClearAllPoints()
-		key:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left * s, bottom * s)
-		key:SetSize(width * s, height * s)
-		key:Show()
+		if InCombatLockdown() then return end
+		if HUD.EditModeUsable() then
+			Lay(self, false, true)
+		elseif reload and HUD.EditModeWritten() then   -- (shut for the game's own reasons, a pet battle: nothing to reload for)
+			Lay(self, true, true)
+		end
 	end)
 end
 
--- A "Layout mode" button for an options page or window.
-function HUD.LayoutButton(parent, width, text)
+-- The game menu's Edit Mode button while Edit Mode can't open: the key over it reloads. Its own hover and press stay
+-- its own (the game's; never run from here).
+function HUD.ReloadForEditMode(button)
+	button:HookScript("OnEnter", function(self)
+		if InCombatLockdown() or not HUD.EditModeWritten() then return end
+		if self:GetText() ~= HUD_EDIT_MODE_MENU then return end
+		Lay(self, true, false)
+	end)
+end
+
+-- A "Layout mode" button for an options page or window. reload: it says Edit Mode (HUD.EditModeKey).
+function HUD.LayoutButton(parent, width, text, reload)
 	local b = UI.Button(parent, text or "Layout mode", width, function() HUD.SetUnlocked(true) end)
-	HUD.EditModeKey(b)
+	HUD.EditModeKey(b, reload)
 	return b
 end
 

@@ -1,11 +1,15 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffTweaks|r
-## Notes: Auto-repair, sell junk, skip gossip and dozens more small time-savers |cff888888/shy tweaks|r
+## Notes: Auto-repair, sell junk, skip gossip and more time-savers |cff888888/shy tweaks|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyTweaks\Media\ShyTweaksMarkColor
 ## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Time-savers
+## X-Shy-Group: helpers
 ## Group: ShyCore
 ## SavedVariables: ShyTweaksDB
 

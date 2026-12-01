@@ -109,5 +109,6 @@ function Rest.Start()
 		"TRAIT_CONFIG_UPDATED", "TRAIT_NODE_CHANGED" }) do
 		events:RegisterEvent(event)
 	end
+	Shy.Entered(events)
 	ReadCamp()
 end

@@ -131,6 +131,7 @@ function ns.SetupShout()
 		"PLAYER_UNGHOST", "PLAYER_ALIVE" }) do
 		events:RegisterEvent(event)
 	end
+	Shy.Entered(events)
 	events:RegisterUnitEvent("UNIT_AURA", "player")
 	events:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")
 	events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")

@@ -1,9 +1,9 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffPaladin|r
-## Notes: Your seal on the swing bar, help seal twisting, and your keys laid out |cff888888/shy paladin|r
+## Notes: Your seal on the swing bar, and help twisting seals |cff888888/shy paladin|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyPaladin\Media\ShyPaladinMarkColor
 ## Dependencies: ShyCore
 ## OptionalDeps: ShyKeys, ShyDock

@@ -32,9 +32,10 @@ local C, SC = UI.colors, Skin.colors
 local BagBar = {}
 ns.BagBar = BagBar
 
-T.defaults.bagRow = true         -- the column of bag slots in the window
-T.defaults.bar = true            -- hide the default bag bar
-T.defaults.bagbar = true         -- with the default bar shown: restyle it
+-- (As it ships the game's bag bar stays on screen as the game draws it: the column and the restyle are yours to ask for.)
+T.defaults.bagRow = false        -- the column of bag slots in the window
+T.defaults.bar = false           -- hide the default bag bar
+T.defaults.bagbar = false        -- with the default bar shown: restyle it
 T.defaults.keys = true           -- your keys stand in the grid, a run of their own
 
 local KEYS = Enum.BagIndex.Keyring
@@ -791,11 +792,20 @@ local function Build()
 	if not placed then error("the window is not there to hold the bag column") end
 end
 
+-- The game's bag bar dressed as your other icons: when you ask for it (its setting), and whenever the game's action
+-- bars are (ShySkin's bars part), so the two never stand apart in a theme.
+local function Dressed()
+	if T.db.bagbar then return true end
+	local skin = Shy.addons.Skin
+	return skin ~= nil and skin.Dressed ~= nil and skin:Dressed("bars") == true
+end
+
 function BagBar.Apply()
 	-- (The column in our window is what stands in for the game's bag buttons: with the window off they come back,
 	-- or there would be none on the screen at all.)
 	if T.db.bar and ns.Takeover.IsOn() then WhenFree("stand", StandDown) else WhenFree("stand", Restore) end
-	if not down and T.db.bagbar then
+	-- (In a look that keeps the game's art its bag bar stays the game's: UI.LookGameArt.)
+	if not down and Dressed() and not Shy.UI.LookGameArt() then
 		Hook()
 		PaintDefault()
 	elseif painted then
@@ -868,8 +878,14 @@ function BagBar.Init()
 	Shy:On("SHY_THEME", function()
 		if painted then
 			kit:Restore()
-			PaintDefault()
+			painted = false
 		end
+		BagBar.Apply()   -- (painted again in the theme worn, or the game's own in a look that keeps its art)
+	end)
+	-- (The action bars dressed or let go of from the restyle's own rows: the bag bar goes with them.)
+	Shy:On("SHY_SETTING", function(addon, key)
+		local skin = Shy.addons.Skin
+		if addon ~= nil and addon == skin and (key == "on" or key == "modules.bars") then BagBar.Apply() end
 	end)
 
 	local events = CreateFrame("Frame")

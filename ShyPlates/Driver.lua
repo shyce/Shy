@@ -242,10 +242,23 @@ local FRIEND_NAMES = { "nameplateShowOnlyNameForFriendlyPlayerUnits", CLASS_NAME
 -- minion, yours among them. In an instance a friend's nameplate is the game's own to draw, and the setting is as
 -- it was.
 local PET_PLATES = "nameplateShowFriendlyPlayerMinions"
+-- The game gives minions plates only under friendly players' (its settings nest the one in the other): held on with
+-- it, so your pet has its plate. Friends are names on our plates (db.friendNames), so it adds names, not bars.
+local FRIEND_PLATES = "nameplateShowFriendlyPlayers"
 -- The guild under a name the game writes: a second line on every player past the 40. Off while ShyPlates is on.
 local GUILD_LINE = "UnitNamePlayerGuild"
+-- Whether plates push apart or pile up: one switch per kind (enemies, friends) in one setting (db.stack).
+local STACK = "nameplateStackingTypes"
 -- Every setting held; one saved that is not among them is put back as it was.
-local HELD = { [PET_PLATES] = true, [GUILD_LINE] = true }
+-- What turning the plates on makes sure the game shows (D.Reveal), and how chat says it.
+-- (Friendly NPCs too: the game ships with theirs off, and our plates show them as a name.)
+local REVEAL = { nameplateShowEnemies = "for enemies", nameplateShowFriendlyNpcs = "for friendly NPCs",
+	nameplateShowAll = "out of combat too" }
+local REVEAL_ORDER = { "nameplateShowEnemies", "nameplateShowFriendlyNpcs", "nameplateShowAll" }   -- (as chat says them)
+-- How small a far plate gets: held at its full size while the plates are on, so a plate keeps one size as the camera
+-- moves and the art's fine lines never come and go between pixels.
+local MIN_SCALE = "nameplateMinScale"
+local HELD = { [PET_PLATES] = true, [FRIEND_PLATES] = true, [GUILD_LINE] = true, [STACK] = true, [MIN_SCALE] = true }
 for _, name in ipairs(FRIEND_NAMES) do HELD[name] = true end
 local settingsWaiting = false
 
@@ -263,7 +276,27 @@ local function Hold(db, name, wanted, value)
 	end
 end
 
+-- Stacking as db.stack has it: enemies always, friends with "all". The whole setting is kept as it was before, and
+-- put back once the plates are off or the choice is the game's again.
+local function Stacking(db)
+	local kinds = Enum.NamePlateStackType
+	if db.on and db.stack ~= "game" then
+		local now = GetCVar(STACK)
+		if now == nil or not kinds then return end   -- (no such setting here)
+		if db.cvars[STACK] == nil then db.cvars[STACK] = now end
+		local friends = db.stack == "all"
+		if C_CVar.GetCVarBitfield(STACK, kinds.Enemy) ~= true then C_CVar.SetCVarBitfield(STACK, kinds.Enemy, true) end
+		if (C_CVar.GetCVarBitfield(STACK, kinds.Friendly) == true) ~= friends then
+			C_CVar.SetCVarBitfield(STACK, kinds.Friendly, friends)
+		end
+	elseif db.cvars[STACK] ~= nil then
+		SetCVar(STACK, db.cvars[STACK])
+		db.cvars[STACK] = nil
+	end
+end
+
 local function Settings()
+	if ns.left then return end   -- (given back for good: Shy.Leave)
 	if InCombatLockdown() then
 		settingsWaiting = true
 		return
@@ -286,10 +319,15 @@ local function Settings()
 			Hold(db, name, wanted, (name == CLASS_NAMES and not db.classColors) and "0" or "1")
 		end
 	end
-	Hold(db, PET_PLATES, db.on and not IsInInstance(), (db.pets or (db.ownPet and UnitExists("pet"))) and "1" or "0")
+	local minions = db.pets or (db.ownPet and UnitExists("pet"))
+	Hold(db, PET_PLATES, db.on and not IsInInstance(), minions and "1" or "0")
+	-- (Held on only while a minion is to have its plate; else as you had it.)
+	Hold(db, FRIEND_PLATES, db.on and not IsInInstance() and minions and true or false, "1")
 	Hold(db, GUILD_LINE, db.on, "0")
+	Hold(db, MIN_SCALE, db.on, "1")
+	Stacking(db)
 	for name in pairs(db.cvars) do
-		if not HELD[name] then Hold(db, name, false) end
+		if not HELD[name] and not (db.on and REVEAL[name]) then Hold(db, name, false) end
 	end
 end
 
@@ -414,6 +452,13 @@ local function Rearrange()
 	for _, plate in ipairs(spares) do plate:Arrange() end
 end
 
+-- The plate's parts or the game's style changed: the housing's height again (P.Measure: every plate laid out again
+-- where it changed), and every plate painted.
+function D.Restyle()
+	if P.Measure() then Rearrange() end
+	for plate in pairs(P.all) do plate:Paint() end
+end
+
 local HANDLERS = {
 	NAME_PLATE_UNIT_ADDED = function(unit) Added(unit) end,
 	NAME_PLATE_UNIT_REMOVED = function(unit)
@@ -457,6 +502,11 @@ local HANDLERS = {
 	PLAYER_REGEN_ENABLED = function()
 		if settingsWaiting then Settings() end
 		if syncWaiting then Sync() end
+		-- Your pet's plate, come in the fight, goes over the rest now.
+		if P.layering then
+			P.layering = false
+			Each("Layer")
+		end
 		-- Only the plates whose aura groups waited (built in the fight, or a setting changed in it).
 		if ns.Auras.waiting and not ns.Auras.Restricted() then ns.Auras.CatchUp() end
 	end,
@@ -473,6 +523,7 @@ local HANDLERS = {
 function D.Start()
 	if started then return end
 	started = true
+	P.Measure()   -- (the housing's height before the first plate is made)
 	hidden = CreateFrame("Frame")
 	hidden:Hide()
 	store = CreateFrame("Frame")
@@ -491,7 +542,7 @@ function D.Start()
 	-- Plates set colors directly (restricted regions), so repaint on a theme change. The spares too.
 	-- The target's mark follows the look too, when the look picks it.
 	Shy:On("SHY_THEME", function()
-		for plate in pairs(P.all) do plate:Paint() end
+		D.Restyle()   -- (a look that wears the game's art may change the housing's height)
 		if ns.T.db.target == "look" then
 			for _, plate in pairs(active) do plate:UpdateTarget() end
 		end
@@ -548,6 +599,26 @@ end
 D.Relay = Rearrange
 D.Game = Settings
 
+-- Turned on while the game shows no nameplates (enemies' hidden with V, or shown only in a fight, which the game does
+-- unless "always show" is on), nothing would show: they come on, and chat says so. What they were is kept
+-- (db.cvars), given back when the plates go off or you leave. Only as they're turned on: hidden again later, they
+-- stay hidden. Not in a fight (the game refuses then).
+function D.Reveal()
+	if InCombatLockdown() then return end
+	local db, told = T.db, {}
+	for _, name in ipairs(REVEAL_ORDER) do
+		local now = GetCVar(name)
+		if now == "0" then
+			if db.cvars[name] == nil then db.cvars[name] = now end
+			SetCVar(name, "1")
+			told[#told + 1] = REVEAL[name]
+		end
+	end
+	if #told == 0 then return end
+	local said = #told == 1 and told[1] or (table.concat(told, ", ", 1, #told - 1) .. " and " .. told[#told])
+	T:Print(("nameplates now show %s."):format(said))
+end
+
 -- Public API (see ShyPlates.lua).
 function T:Tag(nameplate, info)
 	local plate = active[nameplate]
@@ -560,4 +631,17 @@ function T:Room(nameplate)
 	local plate = active[nameplate]
 	if not plate then return nil end
 	return plate.root, plate:Room()
+end
+
+-- Going back to the game's UI (Shy.Leave): every nameplate setting held here as you had it, and left alone after.
+if Shy.Leave then
+	Shy.Leave.Part({ id = "plates", order = 33, title = Shy.Leave.OPTIONS,
+		has = function() return T.db ~= nil and next(T.db.cvars) ~= nil end,
+		back = function()
+			ns.left = true
+			for name, was in pairs(T.db.cvars) do
+				if GetCVar(name) ~= nil then SetCVar(name, was) end
+			end
+			wipe(T.db.cvars)
+		end })
 end

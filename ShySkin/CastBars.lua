@@ -28,6 +28,7 @@ local full = setmetatable({}, { __mode = "k" })   -- bar -> Blizzard last set th
 local hatched = setmetatable({}, { __mode = "k" })   -- fills with the tiling hatch on them
 local docked = setmetatable({}, { __mode = "k" })    -- bar -> in ShyDock's cockpit, where we show its icon
 local TEXT_IN = 4    -- text inset on a docked bar
+local ICON_GAP = 2   -- the spell's picture off a bar's left end, out of the cockpit (in it, the cockpit's own gap)
 
 -- Returns the icon size and its gap from the bar while ShyDock's cockpit holds the bar, else nil.
 local function Docked(bar)
@@ -131,7 +132,7 @@ local function HookBar(m, bar)
 	hooked[bar] = true
 	hooksecurefunc(bar, "UpdateBarFillTexture", function(self, finished)
 		full[self] = finished and true or nil
-		if m.on then PaintFill(self) end
+		if m.on and not ns.GameArt() then PaintFill(self) end
 	end)
 	hooksecurefunc(bar, "UpdateIconShown", function(self)
 		if m.on then ShowIcon(self) end
@@ -145,6 +146,30 @@ end
 local function PaintBar(m, kit, bar)
 	HookBar(m, bar)
 	local side, gap = Docked(bar)
+	-- In a look that wears the game's art the bar is the game's: its frame, fill, spark and letters. Your own is laid
+	-- out as the cockpit's row wherever it stands (held by the cockpit or not, as with one row of bars): its name and
+	-- time written on the bar, not on a plate under it, and its spell's picture at its left, a square of the bar's
+	-- height (the cockpit's size for it, when it holds it). Every other bar is the game's whole.
+	if ns.GameArt() then
+		if bar ~= PlayerCastingBarFrame then
+			docked[bar] = nil
+			return
+		end
+		if not side then
+			local tall = bar:GetHeight()
+			if issecretvalue(tall) or not tall or tall <= 0 then return end
+			side, gap = tall, ICON_GAP
+		end
+		docked[bar] = true
+		kit:Hide(bar.TextBorder)
+		kit:Place(bar.Icon, side, side, { "RIGHT", bar, "LEFT", -gap, 0 })
+		kit:Crop(bar.Icon, 0.08, 0.92, 0.08, 0.92)
+		kit:Place(bar.Text, 0, nil, { "LEFT", bar, "LEFT", TEXT_IN, 0 })
+		kit:Place(bar.CastTimeText, nil, nil, { "RIGHT", bar, "RIGHT", -TEXT_IN, 0 })
+		tiles[bar] = nil
+		ShowIcon(bar)
+		return
+	end
 	local look = bar.look
 	local panel = look == nil and "withIcon" or LOOKS[look]
 	if not side and not panel then return end   -- unknown look
@@ -194,6 +219,10 @@ local m = ns.Module({
 	title = "Cast bars",
 	desc = "The game's cast bars fill in your color. A cast you can't interrupt is gray, and an interrupted one is red.",
 	group = "screen",
+	-- (A piece of the console while ShyDock's cockpit holds your cast bar: laid out there whenever the console or our
+	-- cooldown manager alone is in use, its words in the bar and its icon beside it. In the game's own look only laid
+	-- out, its art the game's: PaintBar.)
+	console = true, plate = true,
 	words = "casting spell",
 
 	Paint = function(m, kit)

@@ -1,11 +1,17 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffDock|r
-## Notes: Your bars, chat and damage meter as one console along the bottom |cff888888/shy dock|r
+## Notes: Your bars, chat and meter as one console along the bottom |cff888888/shy dock|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyDock\Media\ShyDockMarkColor
 ## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Bar console
+## X-Shy-Group: screen
+## X-Shy-Default: 1
+## X-Shy-Always: 1
 ## OptionalDeps: ShyChat, ShySkin, ShyFrames
 ## Group: ShyCore
 ## SavedVariables: ShyDockDB
@@ -30,6 +36,7 @@ Pieces.lua
 NextSwing.lua
 Coatings.lua
 Swing.lua
+Meter.lua
 Offer.lua
 Picker.lua
 Grow.lua

@@ -45,7 +45,7 @@ local function Measure(def)
 	local piece = def.piece
 	local left, bottom, right, top = Console.Rect(_G[def.bar])
 	if left == false then return end   -- secret rect: keep the last place
-	if not left or not T.db.housing or not def.wears(ns.Layout.IsActive()) then
+	if not left or not ns.Housed() or not def.wears(ns.Layout.IsActive()) then
 		piece:Hide()
 		return
 	end
@@ -65,7 +65,7 @@ end
 -- Read out of a fight only (a fight keeps what there was).
 local function Written()
 	local L = ns.Layout
-	if not (T.db.housing and L.IsActive() and (ns.char.shape or 0) >= 3) then return nil end
+	if not (ns.Housed() and L.IsActive() and (ns.char.shape or 0) >= ns.Layout.SINCE.pet) then return nil end
 	local point, x, y = L.PlacedAt(Enum.EditModeSystem.ActionBar, Enum.EditModeActionBarSystemIndices.PetActionBar)
 	local wide = Console.PET.row.width
 	if point == "BOTTOM" then return { x - wide / 2 - Console.PAD, x + wide / 2 + Console.PAD, y, home = x - wide / 2 } end
@@ -136,14 +136,14 @@ local function Deck()
 		-- LOW, at the housing's level: under the bar's buttons. What is outside the window isn't drawn while it slides.
 		shutter = CreateFrame("Frame", "ShyDockPetDeck", UIParent)
 		shutter:SetFrameStrata("LOW")
-		shutter:SetFrameLevel(30)
+		shutter:SetFrameLevel(Console.HOUSING_LEVEL)
 		shutter:SetClipsChildren(true)
 		shutter:EnableMouse(false)
 		shutter.driver = CreateFrame("Frame")   -- (a hidden window has no updates of its own)
 		deck = CreateFrame("Frame", nil, shutter)
 		deck:EnableMouse(false)
 		-- The housing's make.
-		UI.Panel(deck, { cap = true, facets = false, line = false, brackets = 10 })
+		UI.Panel(deck, { cap = true, bars = true, facets = false, line = false, brackets = Console.BRACKETS })
 		UI.SetFill(deck, ns.Graphite)
 		deck.t = 0
 		B.deck, B.shutter = deck, shutter
@@ -192,7 +192,7 @@ function B.Start()
 		-- LOW, like the housing and the racks: under the bar's buttons.
 		local piece = CreateFrame("Frame", def.name, UIParent)
 		piece:SetFrameStrata("LOW")
-		piece:SetFrameLevel(def.level or 30)
+		piece:SetFrameLevel(def.level or Console.HOUSING_LEVEL)
 		piece:EnableMouse(false)
 		piece:Hide()
 		UI.Panel(piece, { hud = true, mini = true, slim = true, brackets = false, line = false })
@@ -209,6 +209,7 @@ function B.Start()
 
 	driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
+	Shy.Entered(driver)
 	driver:RegisterUnitEvent("UNIT_PET", "player")
 	driver:SetScript("OnEvent", B.Touch)
 	EventRegistry:RegisterCallback("EditMode.SavedLayouts", B.Touch, B)

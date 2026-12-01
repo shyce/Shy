@@ -2043,6 +2043,8 @@ end
 -- (NearerPlace, Here, R.Aim in Route.lua) is placed where the route has it, and a "here" step leads.
 local function Ahead(most)
 	local way = {}
+	-- (Your route not shown, the quest window off: no numbered places. Each quest's own marks stand instead.)
+	if not ns.Routed() then return way end
 	for _, stop in ipairs(R.Before()) do way[#way + 1] = { stop = stop } end
 	local lead = R.stops[1]
 	local ahead = G.Upcoming(most)
@@ -2268,9 +2270,9 @@ end
 
 -- The route for a map to draw: places (numbered, .lit set), the walk, the steps, and Leading's test.
 -- Worked out once per route for each `most`: the card, the minimap and the world map all ask.
-local wayFor, ways
+local wayFor, ways, wayRouted   -- (worked out again for a new route, or the quest window switched on or off)
 local function TheWay(most)
-	if wayFor ~= R.stops then wayFor, ways = R.stops, {} end
+	if wayFor ~= R.stops or wayRouted ~= ns.Routed() then wayFor, ways, wayRouted = R.stops, {}, ns.Routed() end
 	local kept = ways[most]
 	if not kept then
 		local way = Ahead(most)
@@ -2289,10 +2291,10 @@ end
 -- The same places for the card's rail, so a stop there wears the number its pin has on the map:
 -- { number, lit, stop (Stands), own (the route's stop, when the place is one), views }. Worked out
 -- once per route.
-local railFor, rail
+local railFor, rail, railRouted
 function ns.RoutePlaces()
-	if railFor ~= R.stops then
-		railFor, rail = R.stops, {}
+	if railFor ~= R.stops or railRouted ~= ns.Routed() then
+		railFor, rail, railRouted = R.stops, {}, ns.Routed()
 		for order, place in ipairs((TheWay(PIN.guide))) do
 			rail[order] = { number = place.number, lit = place.lit, stop = Stands(place), own = place.stop, views = place.views }
 		end

@@ -262,6 +262,7 @@ end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
+Shy.Entered(events)
 events:RegisterEvent("ENCOUNTER_END")
 events:RegisterEvent("BOSS_KILL")
 events:RegisterEvent("CHAT_MSG_SYSTEM")

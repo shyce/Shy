@@ -2,10 +2,15 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffFrames|r
 ## Notes: Compact unit frames for you, your target and your party |cff888888/shy frames|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyFrames\Media\ShyFramesMarkColor
 ## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Unit frames
+## X-Shy-Group: screen
+## X-Shy-Default: 1
 ## OptionalDeps: ShyDock, ShySkin, ShyDots, ShyHots
 ## Group: ShyCore
 ## SavedVariables: ShyFramesDB
@@ -16,6 +21,7 @@ Units.lua
 Texts.lua
 Plate.lua
 Portrait.lua
+Glow.lua
 Mood.lua
 Rest.lua
 Dots.lua

@@ -407,6 +407,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "QUEST_ACCE
 	"ZONE_CHANGED_NEW_AREA" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 events:SetScript("OnEvent", function()
 	stale, candidatesFor = true, nil
 	if ns.char then ns.RefreshErrands() end

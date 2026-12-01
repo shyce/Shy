@@ -258,8 +258,11 @@ ns.Module({
 	end,
 
 	Paint = function(m, kit)
-		kit:Hide(MicroMenu.BorderArt)
-		kit:Hide(MicroMenu.BackgroundArt)
+		-- (In a look that keeps the game's art its band stays behind the buttons, as the game draws it.)
+		if not ns.GameArt() then
+			kit:Hide(MicroMenu.BorderArt)
+			kit:Hide(MicroMenu.BackgroundArt)
+		end
 		PaintButtons(kit)
 		local tip = Showing()
 		if tip then Take(tip) end

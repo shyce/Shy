@@ -1297,6 +1297,7 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "PLAYERB
 	"BANKFRAME_CLOSED", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_CLOSED" }) do
 	events:RegisterEvent(event)
 end
+Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event)
 	if not ns.char then return end
 	if event == "MAIL_SHOW" or event == "MAIL_CLOSED" then

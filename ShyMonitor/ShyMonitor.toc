@@ -1,9 +1,9 @@
 ## Interface: 16001
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffMonitor|r
-## Notes: What every addon costs your game, down to what's behind each number |cff888888/shy monitor|r
+## Notes: What every addon costs your game, and what's behind it |cff888888/shy monitor|r
 ## Author: Shyce Cream
-## Version: 5.2.22
-## X-Date: 2026-11-29
+## Version: 5.4.0
+## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyMonitor\Media\ShyMonitorMarkColor
 ## LoadOnDemand: 1
 ## Dependencies: ShyCore

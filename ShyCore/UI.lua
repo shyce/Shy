@@ -5146,6 +5146,7 @@ UI.KeyFace = KeyFace
 do
 -- The accent where a piece stands (a gradient's color at its middle: across the screen, or along its frame).
 local function AccentAt(f)
+	if not Theme.Measurable(f) then return Theme.Accent() end
 	local left, right = f:GetLeft(), f:GetRight()
 	if issecretvalue(left) or issecretvalue(right) or not (left and right) or right < left then return Theme.Accent() end
 	local g = Theme.Stops()

@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.4.4 (1 Dec 2026)
+
+### Fixed
+- **ShyCore:** Gradient colors broke on nameplates, where the game won't say where a piece sits. They take your key color there now
+
 ## 5.4.3 (1 Dec 2026)
 
 ### Changed

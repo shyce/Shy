@@ -1229,9 +1229,17 @@ local function Blend2(t, r0, g0, b0, r1, g1, b1, a)
 	t:SetGradient("HORIZONTAL", c0, c1)
 end
 
+-- False for a region the game won't measure: one on a nameplate is restricted, and measuring it is an error.
+function Theme.Measurable(region)
+	local restricted = region:IsAnchoringRestricted()
+	return not (issecretvalue(restricted) or restricted)
+end
+local Measurable = Theme.Measurable
+
 -- Where a region stands in the ramp: its two ends, 0 to 1 across the screen (or across its frame, along), and
--- its left and right as measured. nil while it has no place (not laid out, or measured as a secret).
+-- its left and right as measured. nil while it has no place (not laid out, restricted, or measured as a secret).
 local function Span(region)
+	if not Measurable(region) then return nil end
 	local left, right = region:GetLeft(), region:GetRight()
 	if issecretvalue(left) or issecretvalue(right) or not (left and right) or right <= left then return nil end
 	if grad.spread == "along" then
@@ -1531,6 +1539,7 @@ local TICK, WATCH = 0.125, 4
 local FLOW_SPEED = 0.008   -- of the ramp a second, for each step of the flow
 local watching
 local function Moved(region, w)
+	if not Measurable(region) then return w.u0 ~= nil end
 	local left, right = region:GetLeft(), region:GetRight()
 	if issecretvalue(left) or issecretvalue(right) then return false end
 	if not (left and right) then return w.u0 ~= nil end
@@ -1556,7 +1565,8 @@ local function Watch()
 		if not flowing and beat % floor(1 / (TICK * WATCH) + 0.5) ~= 0 then return end
 		for region, w in pairs(inRamp) do
 			if w.ramped and worn[region] == w then
-				if region:IsVisible() and (flowing or Moved(region, w)) then LayRamp(region, w) end
+				-- (One with no place has nothing to drift: only a place found lays it again.)
+				if region:IsVisible() and ((flowing and w.u0) or Moved(region, w)) then LayRamp(region, w) end
 			else
 				inRamp[region] = nil
 			end

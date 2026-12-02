@@ -123,13 +123,16 @@ local function Window(kit)
 	local frame = EditModeManagerFrame
 	local set = ns.Dialog(kit, frame, { title = HEAD, close = CLOSE })
 	-- The window's title is the editor's own ("Shy layout"), on the strip's middle where every Shy window has it.
-	kit:Hide(frame.Title)
-	ns.Own(kit, frame.Border, "title", function(owner)
-		local title = UI.TitleText(owner, "", UI.HEAD.window.text)
-		UI.OnHead(title, "LEFT", set, "LEFT", UI.HeadLeft(set) + 2)
-		UI.Themed(title, function() return B.Name(" layout") end)
-		return title
-	end)
+	-- (In the game's own look the frame and its title are the game's.)
+	if not set.native then
+		kit:Hide(frame.Title)
+		ns.Own(kit, frame.Border, "title", function(owner)
+			local title = UI.TitleText(owner, "", UI.HEAD.window.text)
+			UI.OnHead(title, "LEFT", set, "LEFT", UI.HeadLeft(set) + 2)
+			UI.Themed(title, function() return B.Name(" layout") end)
+			return title
+		end)
+	end
 	kit:Fade(frame.Tutorial, 0)
 	kit:Text(frame.LayoutLabel, UI.colors.dim)
 	kit:FontObject(frame.LayoutLabel, UI.TextFont(12))
@@ -164,7 +167,7 @@ local function Window(kit)
 			end
 		end
 	end
-	if settings.BorderArt then
+	if settings.BorderArt and not set.native then
 		kit:HideRegions(settings.BorderArt)
 		for _, piece in ipairs(NINE) do kit:Hide(settings.BorderArt[piece]) end
 		kit:Plate(settings.BorderArt, { fill = C.well, border = UI.colors.border })

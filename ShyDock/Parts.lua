@@ -481,20 +481,28 @@ function P.Role(g, now, c, piece, strip)
 	return out
 end
 
--- The first try with room for every row of a piece `w` wide (`Tall(n)` tall with n rows, `want` rows), else the one
--- with the most (never under one row); { l, b, r, t }, the rows, and which way it grows. A try is { left edge,
--- the edge it keeps, "down" (hung from that top edge) or "up" (standing on that foot) }. Room is what stays clear
--- of the bars and their racks, the cooldown manager, the group's place and your party's (at their full size),
--- the threat meter, chat, the meter, every unit frame, what is in `more` and the screen's edges.
-local function Pick(g, now, c, out, floorTop, w, Tall, want, tries, more)
-	local U, h = P.UNIT_GAP, g.housing
-	local clear = { { h.left, h.bottom, h.right, h.top }, out.player, out.pet, out.focus, out.target, out.targettarget }
-	for _, r in ipairs({ out.group or false, out.partyAt ~= out.group and out.partyAt or false, c and c.rects and c.rects.box or false, out.threat or false,
-		g.chat and g.chat.art or false, g.meter and g.meter.art or false,
-		g.rack and g.rack.rects and g.rack.rects[-1] or false, g.rack and g.rack.rects and g.rack.rects[1] or false }) do
+-- What a layout by role keeps its pieces clear of: the bars and their racks, the cooldown manager, the group's place
+-- and your party's (at their full size), the threat meter, chat, the meter, every unit frame and what is in `more`.
+local function RoleClear(g, c, out, more)
+	local h = g.housing
+	local clear = { { h.left, h.bottom, h.right, h.top } }
+	for _, r in ipairs({ out.player or false, out.pet or false, out.focus or false, out.target or false,
+		out.targettarget or false, out.group or false, out.partyAt ~= out.group and out.partyAt or false,
+		c and c.rects and c.rects.box or false, out.threat or false, g.chat and g.chat.art or false,
+		g.meter and g.meter.art or false, g.rack and g.rack.rects and g.rack.rects[-1] or false,
+		g.rack and g.rack.rects and g.rack.rects[1] or false }) do
 		if r then clear[#clear + 1] = r end
 	end
 	for _, r in ipairs(more or {}) do clear[#clear + 1] = r end
+	return clear
+end
+
+-- The first try with room for every row of a piece `w` wide (`Tall(n)` tall with n rows, `want` rows), else the one
+-- with the most (never under one row); { l, b, r, t }, the rows, and which way it grows. A try is { left edge,
+-- the edge it keeps, "down" (hung from that top edge) or "up" (standing on that foot) }. Room is `gap` (a unit
+-- gap unless given) clear of each rect in `clear`, over `floorTop` and inside the screen's edges.
+local function Pick(now, w, Tall, want, tries, clear, floorTop, gap)
+	local U = gap or P.UNIT_GAP
 	local edge = now.screen / 2 - Console.CORNER
 	local HAIR = 0.5   -- a place a gap from a frame, worked out from the frame's own edge, is a gap from it
 	local function Clear(l, b, top)
@@ -573,7 +581,106 @@ function P.BarsHome(g, now, c, out, floorTop, vesselTop)
 	end
 	tries[#tries + 1] = { t[3] - bw, max(t[4], out.targettarget[4]) + U, "up" }
 	tries[#tries + 1] = { -bw / 2, vesselTop + U, "up" }
-	return Pick(g, now, c, out, floorTop, bw, Tall, max(1, c.barsUp), tries)
+	return Pick(now, bw, Tall, max(1, c.barsUp), tries, RoleClear(g, c, out), floorTop)
+end
+
+-- The tracked bars' tries round the cooldown manager's plate, on their side (c.barsSide) and then the other: a seam
+-- off it, on its foot; over it, flush with its outer end, a seam over its extra ability's slot. Each grows up.
+local function RoundPlate(c, w, over, first)
+	local SEAM, box = Console.SEAM, c.rects.box
+	local tries = {}
+	for _, side in ipairs({ c.barsSide == "right" and "right" or "left", c.barsSide == "right" and "left" or "right" }) do
+		local right = side == "right"
+		if first then first(tries, right) end
+		tries[#tries + 1] = { right and box[3] + SEAM or box[1] - SEAM - w, box[2], "up" }
+		tries[#tries + 1] = { right and box[3] - w or box[1], over, "up" }
+	end
+	return tries
+end
+
+-- What stands round the cooldown manager's plate: the plate, the slot its extra ability comes up in (Layout.Over),
+-- the column down from the top's middle, and the pings and markers a seam off its other side (Arrange.lua's
+-- StripAt). And the foot of a place over the plate and its slot.
+local function OverPlate(c, now)
+	local L, box, SEAM = ns.Layout, c.rects.box, Console.SEAM
+	local extra = L.Over(c, nil, L.TopFloor(now)).button
+	local around = { box, extra }
+	-- (And the column down from the top's middle, each piece where Shy.Top plans it.)
+	local top = Shy.Top and Shy.Top.Plan and Shy.Top.Plan(true)
+	for _, piece in ipairs(top or {}) do
+		around[#around + 1] = { -piece.width / 2, now.height - piece.y - piece.height, piece.width / 2, now.height - piece.y }
+	end
+	local strip = P.StripSize()
+	if strip then
+		local l = c.barsSide == "right" and box[1] - SEAM - strip[1] or box[3] + SEAM
+		around[#around + 1] = { l, box[2], l + strip[1], box[2] + strip[2] }
+	end
+	return around, max(box[4], c.above or box[4], extra[4]) + SEAM
+end
+
+-- The tracked bars' home in a classic layout, { l, b, r, t }: a bar wide, with room for every bar you track
+-- (c.barsUp), growing up. A seam clear of the bars and their racks, chat, the meter, the threat meter, your frames
+-- and the party's row, the cooldown manager and its extra ability's slot, the armor stand and the minimap column.
+-- Tried on their side first: a seam over the small frames there, flush with their inner end (over the threat meter
+-- or the wing where either reaches over them); then round the plate (RoundPlate).
+function P.ClassicBars(g, now, c)
+	local SEAM, m, h = Console.SEAM, c.m, g.housing
+	local w = m.barW + 2 * m.pad
+	local piece = P.ThreatPiece()
+	local threat = piece and { P.Threat(g, now, piece) }
+	local clear, over = OverPlate(c, now)
+	local function Add(r)
+		if r and r[3] > r[1] and r[4] > r[2] then clear[#clear + 1] = r end
+	end
+	Add({ h.left, h.bottom, h.right, h.top })
+	Add(g.chat and g.chat.art)
+	Add(g.meter and g.meter.art)
+	if g.rack and g.rack.rects then
+		Add(g.rack.rects[-1])
+		Add(g.rack.rects[1])
+	end
+	Add(threat)
+	if (now.plates or 0) > 0 then
+		local p = P.Plates(g, now)
+		Add({ h.left, p.foot, h.right, p.top })
+		Add(p.pet)
+		Add(p.focus)
+		Add(p.tot)
+		Add(p.party)
+	end
+	local stand = P.StandSize()
+	if stand then Add({ P.Stand(now, stand[1], stand[2], g, piece, c) }) end
+	if now.map then
+		local half = now.screen / 2
+		local mapLeft = half - Console.CORNER - now.map.width
+		Add({ mapLeft, P.ColumnClear(g, now, piece, P.ColumnFloor(g, now), mapLeft, half, c), half, now.height })
+	end
+	-- Over the small frames on a side, flush with their inner end.
+	local function Small(tries, right)
+		local small = P.Small(g, now, right and "right" or "left")
+		if not small then return end
+		local l = right and small[1] or small[3] - w
+		local foot = small[4]
+		for _, r in ipairs({ threat or false, right and g.meter and g.meter.art or (not right and g.chat and g.chat.art) or false }) do
+			if r and r[1] < l + w and r[3] > l then foot = max(foot, r[4]) end
+		end
+		tries[#tries + 1] = { l, foot + SEAM, "up" }
+	end
+	local tries = RoundPlate(c, w, over, Small)
+	local function Tall(n) return BarsTall(m, n) end
+	return (Pick(now, w, Tall, max(1, c.barsUp), tries, clear, max(h.top, g.rack and g.rack.top or 0), SEAM))
+end
+
+-- The tracked bars' home over the game's own layout (the cooldown manager's plate alone on it): as in a classic
+-- layout, round the plate, a seam clear of the game's bars and the frames that stand there (`frames`, Layout's
+-- now.gameFrames: your frames, the small ones and chat, as the game has them).
+function P.AloneBars(now, c)
+	local m = c.m
+	local w = m.barW + 2 * m.pad
+	local clear, over = OverPlate(c, now)
+	for _, r in ipairs(now.gameFrames or {}) do clear[#clear + 1] = r end
+	local function Tall(n) return BarsTall(m, n) end
+	return (Pick(now, w, Tall, max(1, c.barsUp), RoundPlate(c, w, over), clear, now.gameBars or 0, Console.SEAM))
 end
 
 -- Where the pings and markers stand in a layout by role (`size` their block's { w, h }): by your target's frames,
@@ -601,7 +708,7 @@ function P.StripHome(g, now, c, out, size, floorTop, vesselTop)
 		{ t[3] - w, t[2] - U, "down" },
 		{ -w / 2, vesselTop + U, "up" },
 	}
-	local rect, _, grow = Pick(g, now, c, out, floorTop, w, function() return h end, 1, tries, { out.bars })
+	local rect, _, grow = Pick(now, w, function() return h end, 1, tries, RoleClear(g, c, out, { out.bars }), floorTop)
 	return rect, grow
 end
 

@@ -12,7 +12,8 @@
 --   ns.WINDOW                       -- header metrics: title, head, icon, iconX, iconY
 --   ns.ScrollBar(kit, bar)          -- a MinimalScrollBar
 --   ns.Button(kit, button, inset, size, primary)   -- a UIPanelButtonTemplate or three-slice text button in the
---                                   -- family's button make (kit:Key); size: text (12); primary: the accent's
+--                                   -- look's button make (kit:Key), its own art where it has one, as UI.Button;
+--                                   -- size: text (12); primary: the accent's
 --   ns.Dropdown(kit, dropdown, opts)   -- any game dropdown, every one through here (look: field, key, chooser);
 --                                   -- opts.ours: it opens our menu with the game's rows (UI.GameMenu), else the
 --                                   -- game's menu, which Dropdowns.lua dresses (see the function for all opts)
@@ -24,11 +25,15 @@
 --   ns.Input(kit, box)              -- an InputBoxTemplate edit box
 --   ns.Dialog(kit, frame, opts)     -- a frame with a DialogBorder*Template `Border` as a panel; returns the plate
 --                                   -- opts: title = strip height (none without), close = { l, t, r, b }
+--                                   -- (the game's own look: its border, title and × stay; `native` says so)
 --   ns.Toggle(kit, frame, opts)     -- a frame holding a check `Button` and its `Label` (Edit Mode's toggles)
 --   ns.Spine(kit, frame, key)       -- the housing down a window's right edge behind square side tabs;
 --                                   -- spine:Fit(lastTab) stands it down to that tab (nil hides it)
 --   ns.SPINE                        -- its measures: top, under, out, lap
 --   ns.SIDE_TAB                     -- a side tab on it: w, h, slot, left, top, x (every window's alike)
+--
+-- In a look that wears the game's own art (ns.GameArt: Native) the game's controls stay the game's: a painter of one
+-- leaves it as it ships (a header's chooser aside: it stands on a piece of ours). The ×, the look's own make (ns.Close).
 --
 -- A button's three state fonts and a check button's follow-along mark aren't tracked by the kit:
 -- `After` restores them on the kit's Restore.
@@ -84,7 +89,7 @@ end
 function ns.Window(kit, frame, opts)
 	opts = opts or {}
 	-- (native: in the game's own look whatever the theme's, a window kept out of your theme: its Standard switch.)
-	if opts.game and (opts.native or Shy.Theme.Look() == "native") then
+	if opts.game and (opts.native or ns.GameArt() or Shy.Theme.Look() == "native") then
 		local UI = Shy.UI
 		if UI.NativeSilver and UI.NativeSilver() and frame.NineSlice then
 			for _, region in ipairs({ frame.NineSlice:GetRegions() }) do kit:Tint(region, UI.NATIVE_SILVER) end
@@ -177,6 +182,7 @@ local function Rail(owner, layer, sublevel, width, overhang)
 end
 
 function ns.ScrollBar(kit, bar)
+	if ns.GameArt() then return end
 	local track = bar.Track
 	local thumb = track.Thumb
 	kit:Hide(track.Begin)
@@ -233,6 +239,7 @@ local function PutFonts(button)
 end
 
 function ns.Button(kit, button, inset, size, primary)
+	if ns.GameArt() then return end
 	-- UIPanelButtonTemplate has Left, Middle, Right; three-slice buttons Left, Center, Right.
 	kit:Hide(button.Left)
 	kit:Hide(button.Middle)
@@ -242,7 +249,8 @@ function ns.Button(kit, button, inset, size, primary)
 	kit:Hide(button:GetPushedTexture())
 	kit:Hide(button:GetDisabledTexture())
 	kit:Hide(button:GetHighlightTexture())
-	local set = kit:Key(button, { inset = inset, primary = primary })
+	-- (own: a look whose buttons are art of its own, Heritage's, wears it here as on a button of ours.)
+	local set = kit:Key(button, { inset = inset, primary = primary, own = true })
 
 	local face = Faces(size or BUTTON_TEXT)
 	if not fonts[button] then
@@ -376,6 +384,7 @@ end
 function ns.Dropdown(kit, dropdown, opts)
 	opts = opts or {}
 	local look = opts.look or "field"
+	if look ~= "chooser" and ns.GameArt() then return end
 	icons[dropdown] = opts.icons
 	if opts.ours then
 		UI.GameMenu(dropdown, { when = function() return dropdowns[dropdown] and true or false end, icons = opts.icons,
@@ -417,6 +426,7 @@ end
 -- A search box
 
 function ns.SearchBox(kit, box, pad)
+	if ns.GameArt() then return end
 	pad = pad or { 4, 2 }
 	kit:Hide(box.Left)
 	kit:Hide(box.Middle)
@@ -436,6 +446,7 @@ local function ShowMark(check)
 end
 
 function ns.Check(kit, check, opts)
+	if ns.GameArt() then return end
 	opts = opts or {}
 	local size = opts.size or 14
 	local color = opts.color or C.on
@@ -583,6 +594,7 @@ end
 local GROOVE, KNOB_W, KNOB_H, STEP = 6, 6, 14, 14
 
 function ns.Slider(kit, holder)
+	if ns.GameArt() then return end
 	local slider = holder.Slider
 	kit:Hide(slider.Left)
 	kit:Hide(slider.Middle)
@@ -616,6 +628,7 @@ end
 
 -- An edit box (InputBoxTemplate). It keeps Blizzard's font: an edit box is its own font object.
 function ns.Input(kit, box)
+	if ns.GameArt() then return end
 	kit:Hide(box.Left)
 	kit:Hide(box.Middle)
 	kit:Hide(box.Right)
@@ -627,6 +640,8 @@ end
 -- child it ignores in layout.
 function ns.Dialog(kit, frame, opts)
 	opts = opts or {}
+	-- (Silver.lua greys its border in silver.)
+	if ns.GameArt() then return { owner = frame, native = true } end
 	local border = frame.Border
 	kit:HideRegions(border)
 	for _, piece in ipairs(NINE) do kit:Hide(border[piece]) end
@@ -657,6 +672,7 @@ end
 -- an 18 plate, so the label is brought in to sit by the plate (a region's anchor, not the frame's).
 local TOGGLE = 18
 function ns.Toggle(kit, frame, opts)
+	if ns.GameArt() then return end
 	local button = frame.Button
 	local size = (opts and opts.size) or TOGGLE
 	ns.Check(kit, button, { size = size })

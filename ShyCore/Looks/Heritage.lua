@@ -194,7 +194,9 @@ UI.LookKind("heritage", {
 	border = function(h)
 		local owner = h and h.owner
 		if not owner then return 4 end
-		local w, tall = owner:GetWidth(), owner:GetHeight()
+		local told = h.told
+		local w, tall
+		if told then w, tall = told[1], told[2] else w, tall = owner:GetWidth(), owner:GetHeight() end
 		if not w or w <= 0 or issecretvalue(w) then return 4 end
 		return max(2, INNER * max(0.1, Fitted(h, w, tall)) - OUT)
 	end,

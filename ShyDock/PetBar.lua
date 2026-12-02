@@ -43,16 +43,18 @@ local shutter, deck   -- the deck, and the window it slides in (its top edge is 
 
 local function Measure(def)
 	local piece = def.piece
-	local left, bottom, right, top = Console.Rect(_G[def.bar])
+	local left = Console.Rect(_G[def.bar])
 	if left == false then return end   -- secret rect: keep the last place
 	if not left or not ns.Housed() or not def.wears(ns.Layout.IsActive()) then
 		piece:Hide()
 		return
 	end
-	local pad = Console.PET.pad
+	-- Held by the bar's own corners: it goes where the bar goes (a cast moving the stance bar down, a fight's end
+	-- bringing it back up), in a fight too, with nothing measured again.
+	local pad, bar = Console.PET.pad, _G[def.bar]
 	piece:ClearAllPoints()
-	piece:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left - pad, bottom - pad)
-	piece:SetSize(right - left + 2 * pad, top - bottom + 2 * pad)
+	piece:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", -pad, -pad)
+	piece:SetPoint("TOPRIGHT", bar, "TOPRIGHT", pad, pad)
 	-- The buttons are its content: a look with a well sinks them, its rim round them.
 	UI.LookContent(piece.shyLook, { pad, pad, pad, pad })
 	piece:Show()

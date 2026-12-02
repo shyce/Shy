@@ -3,6 +3,8 @@
 -- Slots are pooled and the pool grows, so painting follows ContainerFrame_GenerateFrame.
 -- Blizzard re-anchors the search box and sort button in UpdateSearchBox on every bag update; they are
 -- placed again after it, and Blizzard's anchors are kept to restore.
+-- In the game's own look (ns.GameArt) a bag keeps the game's frame, title, search box and sort button, as every
+-- game window does there (ns.Window); its slots and its free count are still dressed.
 -- GamepadBagBar is hidden outside gamepad mode: its OnLoad fails to hide its backpack button, which
 -- then covers the sort button and takes its clicks.
 
@@ -111,7 +113,7 @@ end
 local function Row(frame, placed)
 	local search, sort = BagItemSearchBox, BagItemAutoSortButton
 	if search:GetParent() ~= frame then return end
-	if OnGamepad() then
+	if OnGamepad() or ns.GameArt() then
 		if placed then
 			ours[search], ours[sort] = false, false
 		else
@@ -200,6 +202,13 @@ local function Count(kit, frame)
 end
 
 local function PaintBag(m, kit, frame)
+	local money = frame.MoneyFrame   -- the backpack and the combined bag
+	if ns.GameArt() then
+		ns.Window(kit, frame, { game = true })
+		if money then Count(kit, frame) end
+		PaintSlots(m, kit, frame)
+		return
+	end
 	kit:Hide(frame.NineSlice)
 	kit:Hide(frame.Bg)
 	kit:Hide(frame.ItemSlotBackground)   -- the combined bag's slot art
@@ -214,7 +223,6 @@ local function PaintBag(m, kit, frame)
 		pack.close = frame.CloseButton
 	end
 	kit:HeadRail(set, pack)
-	local money = frame.MoneyFrame   -- the backpack and the combined bag
 	if money then
 		kit:HideRegions(money.Border)
 		kit:Plate(money.Border, { fill = UI.colors.bg })
@@ -285,7 +293,12 @@ ns.Module({
 
 	Paint = function(m, kit)
 		SettleGamepadBar(m)
-		PaintTools(kit)
+		if ns.GameArt() then
+			PutBack(BagItemSearchBox)
+			PutBack(BagItemAutoSortButton)
+		else
+			PaintTools(kit)
+		end
 		for _, frame in ipairs(Bags()) do PaintBag(m, kit, frame) end
 	end,
 })

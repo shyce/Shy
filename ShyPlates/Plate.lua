@@ -53,6 +53,9 @@ local GLIDE = 0.3           -- seconds the bar takes to move between threat colo
 local HOLD = 0.6            -- seconds the bar lights when threat becomes secure
 local HOLD_LIGHT = 0.4      -- how bright
 local SMOOTH = Enum.StatusBarInterpolation.ExponentialEaseOut
+-- A bar's empty part: a dark well, so what is left reads at a glance in every look (a look's face, a sky, stays in the
+-- housing round it and never shows through the bar to look like health).
+local TROUGH = 0.85
 
 local FONTS = {
 	shy = nil,   -- UI.NameFont's default
@@ -99,6 +102,8 @@ local GAME = {
 	modern = { fill = "UI-HUD-CoolDownManager-Bar", atlas = "UI-HUD-CoolDownManager-Bar-BG",
 		left = 2, right = 6, over = 3, under = 6 },
 }
+-- In the look that wears the game's art the bar is filled as its unit frames fill theirs (greyed, so it takes the
+-- unit's color): a plate and your target's frame are one family.
 
 -- The housing's height for the parts worn: round the game's bar at its own height for its style while the plate
 -- wears the game's bar or border (its art is drawn for that height: squeezed, its fine lines come and go as a plate
@@ -115,6 +120,9 @@ end
 -- track (an overlay on the health bar: UpdateNear) takes the fill alone.
 function P.Fill(bar, part)
 	local style = part == "game" and P.GameStyle() or "theme"
+	-- (The game's art worn because the look wears it, not picked: the look's own fill, as a unit's tooltip wears it, so
+	-- the two read as one. The game's nameplate fill is for one who picks it.)
+	if ns.T.db.bar == "look" then style = "theme" end
 	if bar.worn == style then return end
 	bar.worn = style
 	local trough = bar.trough
@@ -122,14 +130,14 @@ function P.Fill(bar, part)
 		Skin.HatchBar(bar)
 		if trough then
 			Skin.Hatch(trough)
-			trough:SetVertexColor(0, 0, 0, 0.45)
+			trough:SetVertexColor(0, 0, 0, TROUGH)
 		end
 	else
 		Skin.Unhatch(bar)
 		bar:SetStatusBarTexture(GAME[style].fill)
 		if trough then
 			Skin.Unhatch(trough)
-			trough:SetColorTexture(0, 0, 0, 0.5)
+			trough:SetColorTexture(0, 0, 0, TROUGH)
 			trough:SetVertexColor(1, 1, 1, 1)
 			trough:SetHorizTile(false)
 		end
@@ -146,7 +154,7 @@ function P.Font(size)
 end
 
 -- A digit's width at the count's size, read off a font string of our own (a nameplate's can't be measured): the widest
--- of the ten, to the quarter unit, into L.TAG_DIGIT for the tag's compartment.
+-- of the ten, to the quarter unit, into L.TAG_DIGIT for the tag's compartment; the line's height into L.TAG_LINE.
 local digits, measured
 function P.MeasureDigit()
 	-- Once a font: every plate the pool makes asks.
@@ -165,6 +173,8 @@ function P.MeasureDigit()
 		if w and not issecretvalue(w) and w > most then most = w end
 	end
 	if most > 0 then L.TAG_DIGIT = math.ceil(most * 4) / 4 end
+	local line = digits:GetStringHeight()
+	if line and not issecretvalue(line) and line > 0 then L.TAG_LINE = line end
 end
 
 local function Text(parent, size, justify)
@@ -212,7 +222,7 @@ local function Bar(owner)
 	bar.trough = bar:CreateTexture(nil, "BACKGROUND")
 	bar.trough:SetAllPoints()
 	Skin.Hatch(bar.trough)
-	bar.trough:SetVertexColor(0, 0, 0, 0.45)
+	bar.trough:SetVertexColor(0, 0, 0, TROUGH)
 	bar:SetMinMaxValues(0, 1)
 	bar:SetValue(0)
 	return bar
@@ -249,6 +259,13 @@ function P.Create(parent, reader)
 	local house = CreateFrame("Frame", nil, root)
 	house:SetAllPoints()
 	self.house = house
+	-- The look's own small housing round the bar, as a tooltip's or a bubble's (UI.Panel's mini make), on a shell
+	-- standing out past the plate by as much of the look's border as is wider than the plate's own edge: the bar
+	-- keeps its size in every look. Told its size: nothing on a nameplate may be measured (LayShell).
+	local shell = CreateFrame("Frame", nil, house)
+	self.shell = shell
+	UI.Panel(shell, { hud = true, mini = true, brackets = false, line = false, fill = UI.colors.panel,
+		told = { L.HOUSING, L.HOUSING, 1 } })
 
 	self.shade = Sliced(root, "BACKGROUND", -8, L.SHADE, L.SHADE_SLICE)
 
@@ -284,7 +301,7 @@ function P.Create(parent, reader)
 	-- Edge above the bars, text above the edge.
 	local rim = CreateFrame("Frame", nil, house)
 	rim:SetAllPoints()
-	rim:SetFrameLevel(house:GetFrameLevel() + 3)
+	rim:SetFrameLevel(house:GetFrameLevel() + 4)
 	self.rim = rim
 	self.edge = Sliced(rim, "BORDER", 0, L.EDGE, L.EDGE_SLICE)
 	self.edge:SetAllPoints()
@@ -302,13 +319,14 @@ function P.Create(parent, reader)
 	self.mini = {}
 	local over = CreateFrame("Frame", nil, house)
 	over:SetAllPoints()
-	over:SetFrameLevel(house:GetFrameLevel() + 4)
+	over:SetFrameLevel(house:GetFrameLevel() + 5)
 	self.over = over
 	-- The target mark's pieces.
 	local marks = CreateFrame("Frame", nil, root)
 	marks:SetAllPoints()
-	marks:SetFrameLevel(house:GetFrameLevel() + 4)
+	marks:SetFrameLevel(house:GetFrameLevel() + 5)
 	self.marks = marks
+	self:Levels()
 	self.healthText = Text(over, L.TEXT, "RIGHT")
 	self.healthText:SetPoint("RIGHT", health, "RIGHT", -L.TEXT_INSET, 0)
 
@@ -341,6 +359,7 @@ function P.Create(parent, reader)
 	ns.Cast.Build(self)
 	ns.Auras.Build(self)
 	if ns.Doom then ns.Doom.Build(self) end
+	self:Levels()   -- (the tag, the seal and the auras, made since: over the housing too)
 
 	-- Runs flashes and the gleam; its OnUpdate is set only while one is active.
 	self.lights = CreateFrame("Frame", nil, root)
@@ -555,7 +574,7 @@ end
 -- apart). The level has no drop shadow, and its ink stands on the seal's middle (Theme.Centre).
 function Plate:BuildSeal()
 	local seal = CreateFrame("Frame", nil, self.root)
-	seal:SetFrameLevel(self.house:GetFrameLevel() + 5)
+	seal:SetFrameLevel(self.house:GetFrameLevel() + 6)
 	seal:SetSize(L.SEAL, L.SEAL)
 	seal:SetPoint("CENTER", self.root, "LEFT", L.SEAL_AT, 0)
 	seal:Hide()
@@ -631,6 +650,7 @@ end
 function Plate:BuildKeel()
 	local K, def = L.KEEL, L.COMBO
 	local keel = CreateFrame("Frame", nil, self.house)
+	keel:SetFrameLevel(self.house:GetFrameLevel() + 2)   -- (over the look's housing: Plate:Levels)
 	keel:SetPoint("TOP", self.root, "BOTTOM", 0, 1)   -- overlaps the housing's edge by 1 so they share it (under the bar)
 	keel:SetSize(K.width, K.foot)
 	keel:Hide()
@@ -869,17 +889,18 @@ function Plate:ArrangeMode()
 			for _, t in ipairs(plaque.sky) do OnPlaque(self, t, L.INSET) end
 		end
 	else
-		local art = L.TAG - 2 * L.INSET
-		local width = L.TagWidth(info and info.count)
+		-- Whole pixels through it all, so the picture and the count stand sharp whatever the count's digits.
+		local per = self:Pixel()
+		local count = info and info.count and tostring(info.count)
+		local gap, art, _, width = L.TagParts(count, per)
+		local edge = L.Px(L.CELL_GAP, per)
 		-- The compartment: from the bar's end, the tag's width and the housing's edge past it.
 		tag:SetPoint("TOPLEFT", root, "TOPRIGHT", 0, 0)
-		tag:SetSize(width + L.CELL_GAP, L.HEALTH)
-		tag.art:SetPoint("LEFT", L.TAG_GAP, 0)   -- a gap past the seam
+		tag:SetSize(width + edge, L.HEALTH)
+		tag.art:SetPoint("TOPLEFT", gap, -L.Px((L.HEALTH - art) / 2, per))   -- a gap past the seam, on the middle
 		tag.art:SetSize(art, art)
-		if info and full then right = width + L.CELL_GAP end
-		-- Centered in the space right of the icon.
-		tag.count:ClearAllPoints()
-		tag.count:SetPoint("LEFT", tag.art, "RIGHT", L.TAG_GAP, L.COUNT_LIFT)
+		if info and full then right = width + edge end
+		self:PlaceCount()
 	end
 
 	-- The housing runs on past the bar to hold a tag (its compartment); laid again only when that changes.
@@ -981,7 +1002,8 @@ function Plate:Paint()
 	P.Fill(self.health, P.Part("bar"))
 	if self.cast then P.Fill(self.cast, P.Part("bar")) end
 	if self.health.near then P.Fill(self.health.near, P.Part("bar")) end
-	self.shade:SetAlpha(P.Part("border") == "theme" and UI.LookMaterial(look).shade or 0)
+	self.shadeAlpha = P.Part("border") == "theme" and UI.LookMaterial(look).shade or 0
+	self.shade:SetAlpha(self.housed and 0 or self.shadeAlpha)
 	self:LayMini()
 	self:LayGame()
 	-- The line under the name, in the ink it was last given (UpdateName): an NPC's title's until then.
@@ -1083,11 +1105,90 @@ end
 -- What of the look goes by the housing's width (its runs, its face's tiles), laid again when a tag's compartment
 -- comes or goes; the rest of the look stays as LayMini dressed it.
 function Plate:LayHousing()
+	self:LayShell()
 	local art = self.miniArt
-	if not art then return end
+	if not art or self.housed then return end
 	local span = (self.width or ns.T.db.width) + (self.reach or 0)
 	if art.face then LayFace(self:Sky(), art.face, span - 2 * L.INSET, L.HEALTH - 2 * L.INSET, self.seed) end
 	LaySides(self, self.mini, art, self.house, span, L.HEALTH, L.INSET)
+end
+
+-- Pixels a unit on a plate, for its housing's whole-pixel art: the interface's, at the plate's own scale (a
+-- nameplate's own can't be read).
+function Plate:Pixel()
+	local scale = UIParent:GetEffectiveScale()
+	if not scale or issecretvalue(scale) or scale <= 0 then return nil end
+	return scale * self:Scale() / PixelUtil.GetPixelToUIUnitFactor()
+end
+
+-- Where the housing's inside ends, in from its outer edge: the plate's edge, or a look's frame where that is thinner.
+function Plate:Inside()
+	local h = self.shell and self.shell.shyLook
+	if not (h and P.Part("border") == "theme") then return L.INSET end
+	local _, _, r = UI.LookBorder(h)
+	return math.min(r, L.INSET)
+end
+
+-- A full plate's count on the middle of what shows past the tag's picture, to the housing's inside (a look's frame
+-- thinner than the plate's edge leaves it wider than the count's room). Its middle is anchored there, so the game
+-- centers it by the width it really draws (a width read off the plate can't be had); its line in whole pixels.
+-- Again when the look's frame changes (LayShell).
+function Plate:PlaceCount()
+	local count = self.tagInfo and self.tagInfo.count and tostring(self.tagInfo.count)
+	local text = self.tag.count
+	text:ClearAllPoints()
+	local inside = self:Inside()
+	self.countInside = inside
+	if not count then return end
+	local per = self:Pixel()
+	local gap, art, _, width = L.TagParts(count, per)
+	local shows = width + L.Px(L.CELL_GAP, per) - L.Px(inside, per) - gap - art
+	text:SetPoint("TOP", self.tag, "TOPLEFT", gap + art + shows / 2, -L.Px((L.HEALTH - L.TAG_LINE) / 2 - L.COUNT_LIFT, per))
+end
+
+-- The look's housing round the bar while the border is your theme's: its shell out past the plate by the look's
+-- border less the plate's own edge, told its size (the plate's width, a tag's compartment and all).
+-- The plate's layers, over its house's level: the look's housing on it, under the bar (a sky or a pane of the look's
+-- would cover it), then the bar, its edge and what stands over the edge. Set again whenever the plate is moved
+-- (over the world and back): a change of level may leave two at one, and either may draw first.
+local LEVELS = { shell = 1, health = 2, keel = 2, rim = 4, over = 5, marks = 5, tag = 5, auras = 5, seal = 6 }
+function Plate:Levels()
+	local base = self.house:GetFrameLevel()
+	for key, up in pairs(LEVELS) do
+		local f = self[key]
+		if f then f:SetFrameLevel(base + up) end
+	end
+end
+
+function Plate:LayShell()
+	local housed = P.Part("border") == "theme"
+	local shell = self.shell
+	if self.countInside ~= nil and self:Inside() ~= self.countInside then self:PlaceCount() end
+	if housed ~= self.housed then
+		self.housed = housed
+		shell:SetShown(housed)
+		self.shade:SetAlpha(housed and 0 or self.shadeAlpha or 0)
+	end
+	if not housed then return end
+	local h = shell.shyLook
+	local l, t, r, b = UI.LookBorder(h)
+	l, t, r, b = math.max(0, l - L.INSET), math.max(0, t - L.INSET), math.max(0, r - L.INSET), math.max(0, b - L.INSET)
+	local span = (self.width or ns.T.db.width) + (self.reach or 0)
+	local w, tall, per = span + l + r, L.HEALTH + t + b, self:Pixel()
+	local was = self.shellAt
+	if not was then
+		was = {}
+		self.shellAt = was
+	end
+	if was[1] ~= l or was[2] ~= t or was[3] ~= r or was[4] ~= b then
+		was[1], was[2], was[3], was[4] = l, t, r, b
+		shell:ClearAllPoints()
+		shell:SetPoint("TOPLEFT", self.house, "TOPLEFT", -l, t)
+		shell:SetPoint("BOTTOMRIGHT", self.house, "BOTTOMRIGHT", r, -b)
+	end
+	local told = h.told
+	if told and told[1] == w and told[2] == tall and told[3] == per then return end
+	UI.LookTell(h, w, tall, per)
 end
 
 -- The look's rim on one of the plate's rims (the housing's, the plaque's).
@@ -1107,26 +1208,31 @@ function Plate:LayMini()
 	local plaque = self.plaque
 	if art then
 		if plaque then WearRim(plaque.rim, art) end
-		if not art.sides then WearRim(self:LookRim(), art) end
+		if not art.sides and not self.housed then WearRim(self:LookRim(), art) end
 	end
+	-- Your theme's border is the look's own housing round the bar (LayShell): its face, fill and shadow with it.
+	self:LayShell()
+	local housed = self.housed
 	-- A look that lays its own face wears it in place of its material's.
-	local face = art and art.face
-	local plain = face == nil and themed
+	local face = (art and not housed) and art.face or nil
+	local plain = face == nil and themed and not housed
 	if plain ~= self.plain then
 		self.plain = plain
 		self.surface:SetShown(plain)
 	end
-	if themed ~= self.bgThemed then
-		self.bgThemed = themed
-		self.bg:SetShown(themed)
+	local bg = themed and not housed
+	if bg ~= self.bgThemed then
+		self.bgThemed = bg
+		self.bg:SetShown(bg)
 	end
 	if plaque then
-		plaque.surface:SetShown(face == nil and self.plaqued == true)
+		-- (The plaque wears the look's mini art whatever the bar wears: its face too.)
+		plaque.surface:SetShown(not (art and art.face) and self.plaqued == true)
 		plaque.on = self.plaqued == true
 	end
 	local span = (self.width or ns.T.db.width) + (self.reach or 0)   -- the housing, a tag's compartment and all
 	if face then LayFace(self:Sky(), face, span - 2 * L.INSET, L.HEALTH - 2 * L.INSET, self.seed) end
-	if art then LaySides(self, self.mini, art, self.house, span, L.HEALTH, L.INSET) end
+	if art and not housed then LaySides(self, self.mini, art, self.house, span, L.HEALTH, L.INSET) end
 	self:ShowMini()
 	local inset = art and L.INSET or 0
 	if inset ~= self.bgInset then
@@ -1146,6 +1252,16 @@ end
 function Plate:LayGame()
 	local game = P.Part("border") == "game" and self.mode == "full"
 	local style = game and P.GameStyle() or nil
+	-- In the look that wears the game's art, its metal: the game's frame greyed and lit bronze or silver, as the
+	-- frames and the gryphons beside it. Picked in another look, as the game draws it.
+	local metal = UI.LookGameArt() and UI.LookMetal() or nil
+	if metal ~= self.gameMetal then
+		self.gameMetal = metal
+		for _, t in ipairs({ self.gameBack, self.gameRim }) do
+			t:SetDesaturated(metal ~= nil)
+			if metal then t:SetVertexColor(metal[1], metal[2], metal[3]) else t:SetVertexColor(1, 1, 1) end
+		end
+	end
 	local key = style and (style .. (self.width or 0) .. ":" .. L.HEALTH) or false   -- (name only: none)
 	if key == self.gameKey then return end
 	self.gameKey = key
@@ -1204,7 +1320,9 @@ end
 -- The plate's own steel edge: whole in a look with no mini border of its own; in one, only to carry a meaning (a
 -- rank's gold or silver, your color on your target: a fine line along the look's border).
 function Plate:ShowEdge()
-	local shown = self.themed ~= false and (self.miniArt == nil or (self.rimColor ~= nil and self.rimColor ~= Skin.colors.metal))
+	-- (Over the game's frame, or none, only a meaning's: your target, a rank.)
+	local own = self.housed or self.miniArt ~= nil or self.themed == false
+	local shown = not own or (self.rimColor ~= nil and self.rimColor ~= Skin.colors.metal)
 	if shown ~= self.edgeShown then
 		self.edgeShown = shown
 		self.edge:SetShown(shown)
@@ -1215,7 +1333,7 @@ end
 -- plate is asked at each change of its mode and its tag.
 function Plate:ShowMini()
 	local mini, art = self.mini, self.miniArt
-	local full = art ~= nil and self.mode == "full"
+	local full = art ~= nil and self.mode == "full" and not self.housed
 	local runs = full and art.sides ~= nil
 	if runs ~= mini.runs then
 		mini.runs = runs
@@ -1233,7 +1351,7 @@ function Plate:ShowMini()
 		local t = rim and self:LookRim() or self.lookRim
 		if t then t:SetShown(rim) end
 	end
-	local face = art and art.face or nil
+	local face = (art and not self.housed) and art.face or nil
 	if face ~= mini.face then
 		mini.face = face
 		local sky = face and self:Sky() or self.sky
@@ -2021,7 +2139,10 @@ function Plate:Room()
 	local s, full = self:Scale(), self.mode == "full"
 	local out = L.CORNER.gap + L.CORNER.t
 	local right = out
-	if self.tagInfo then right = right + L.TagWidth(self.tagInfo.count) + L.CELL_GAP end
+	if self.tagInfo then
+		local per = self:Pixel()
+		right = right + L.TagWidth(self.tagInfo.count, per) + L.Px(L.CELL_GAP, per)
+	end
 	if self.marked then right = right + L.MARK_GAP + L.MARK end
 	local top
 	if full then
@@ -2179,6 +2300,7 @@ function Plate:Layer()
 		root:SetParent(over)
 		root:SetFrameStrata(L.PET_OVER.strata)
 		root:SetFrameLevel(L.PET_OVER.level + 1)
+		self:Levels()
 		self:Size()
 		tether = tether or Tether(self)
 		tether:SetParent(nameplate)
@@ -2188,6 +2310,7 @@ function Plate:Layer()
 		root:SetParent(nameplate)
 		root:SetFrameStrata(self.layer)
 		if self.depth then root:SetFrameLevel(self.depth) end
+		self:Levels()
 		self:Size()
 	end
 end

@@ -433,7 +433,8 @@ local PLATE   -- (a unit's plate's measures and the housing's: set where the pla
 -- cut-corner art). A card's tab wears the same.
 local function Housed(f)
 	local grow = { -PLATE.house, -PLATE.house, -PLATE.house, -PLATE.house }
-	UI.Panel(f, { hud = true, mini = true, brackets = false, line = false, fill = C.tip, looks = { to = f, inset = grow, fill = grow } })
+	UI.Panel(f, { hud = true, mini = true, tip = true, brackets = false, line = false, fill = C.tip,
+		looks = { to = f, inset = grow, fill = grow } })
 	-- (A hover: a look may keep it more solid than a piece on screen. Its fill painted again for it.)
 	if f.shyLook then
 		f.shyLook.tip = true
@@ -674,6 +675,7 @@ end
 
 local CARD = {
 	side = 7, top = 5,             -- padding
+	inset = 2,                     -- the card inside its frame
 	slot = 22, gap = 7, right = 9, -- head: icon size, gap after it, gap after the title
 	name = 12, key = 10, small = 8, text = 11,   -- font sizes
 	line = 13.5,                   -- body line pitch
@@ -1465,8 +1467,8 @@ end
 
 local function NewCard(f)
 	local card = CreateFrame("Frame", nil, f)
-	card:SetPoint("TOPLEFT", 2, -2)
-	card:SetPoint("BOTTOMRIGHT", -2, 2)
+	card:SetPoint("TOPLEFT", CARD.inset, -CARD.inset)
+	card:SetPoint("BOTTOMRIGHT", -CARD.inset, CARD.inset)
 	card:SetClipsChildren(true)
 	card.seats, card.pools, card.rulers = {}, {}, {}
 	card.name = card:CreateFontString(nil, "OVERLAY")
@@ -1479,11 +1481,13 @@ local function NewCard(f)
 	card.way:SetSize(WAY, WAY)
 	card.way:Hide()
 	-- The head's band: a wash of the card's color behind icon and name, a line of it under them that
-	-- fades out at both ends, and a soft shadow falling from that line onto the body.
-	card.band = card:CreateTexture(nil, "BACKGROUND", nil, 1)
-	card.rise = card:CreateTexture(nil, "BORDER", nil, 2)
-	card.fall = card:CreateTexture(nil, "BORDER", nil, 2)
-	card.drop = card:CreateTexture(nil, "BORDER", nil, 1)
+	-- fades out at both ends, and a soft shadow falling from that line onto the body. On the housing, over the
+	-- shade inside its frame, under every look's own art and the accent's light: it meets the frame's line on both
+	-- sides (Band).
+	card.band = f:CreateTexture(nil, "ARTWORK", nil, -4)
+	card.rise = f:CreateTexture(nil, "ARTWORK", nil, -2)
+	card.fall = f:CreateTexture(nil, "ARTWORK", nil, -2)
+	card.drop = f:CreateTexture(nil, "ARTWORK", nil, -3)
 	for _, t in ipairs({ card.band, card.rise, card.fall, card.drop }) do t:SetColorTexture(1, 1, 1) end
 	f.card = card
 	return card
@@ -1492,30 +1496,39 @@ end
 local BAND = { top = 0.20, foot = 0.06, line = 0.9, shadow = 0.55, fall = 6, after = 3 }
 
 -- Lays the head's band down to `head` in `color`, or puts it away (nil). Returns the room it adds under the head.
-local function Band(card, wide, head, color)
+-- Its sides reach the look's frame: the housing stands PLATE.house past the hover, its frame the look's own width in.
+local function Band(f, head, color)
+	local card = f.card
 	local parts = { card.band, card.rise, card.fall, card.drop }
+	f.bandHead = color and head or nil
 	if not color then
 		for _, t in ipairs(parts) do t:Hide() end
 		return 0
 	end
 	local r, g, b = color[1], color[2], color[3]
+	local inL, _, inR = UI.LookHeadSides(f.shyLook or Theme.Look())
+	local left, right, top = inL - PLATE.house, PLATE.house - inR, -CARD.inset
 	card.band:ClearAllPoints()
-	card.band:SetPoint("TOPLEFT", card, "TOPLEFT", 0, 0)
-	card.band:SetSize(wide, head)
+	card.band:SetPoint("TOPLEFT", f, "TOPLEFT", left, top)
+	card.band:SetPoint("TOPRIGHT", f, "TOPRIGHT", right, top)
+	card.band:SetHeight(head)
 	card.band:SetGradient("VERTICAL", CreateColor(r, g, b, BAND.foot), CreateColor(r, g, b, BAND.top))
 	local lr, lg, lb = r + (1 - r) * 0.25, g + (1 - g) * 0.25, b + (1 - b) * 0.25
 	local faint, lit = CreateColor(lr, lg, lb, 0), CreateColor(lr, lg, lb, BAND.line)
 	card.rise:ClearAllPoints()
-	card.rise:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -head)
-	card.rise:SetSize(wide / 2, 1)
+	card.rise:SetPoint("TOPLEFT", f, "TOPLEFT", left, top - head)
+	card.rise:SetPoint("TOPRIGHT", f, "TOP", 0, top - head)
+	card.rise:SetHeight(1)
 	card.rise:SetGradient("HORIZONTAL", faint, lit)
 	card.fall:ClearAllPoints()
-	card.fall:SetPoint("TOPLEFT", card, "TOPLEFT", wide / 2, -head)
-	card.fall:SetSize(wide / 2, 1)
+	card.fall:SetPoint("TOPLEFT", f, "TOP", 0, top - head)
+	card.fall:SetPoint("TOPRIGHT", f, "TOPRIGHT", right, top - head)
+	card.fall:SetHeight(1)
 	card.fall:SetGradient("HORIZONTAL", lit, faint)
 	card.drop:ClearAllPoints()
-	card.drop:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -(head + 1))
-	card.drop:SetSize(wide, BAND.fall)
+	card.drop:SetPoint("TOPLEFT", f, "TOPLEFT", left, top - head - 1)
+	card.drop:SetPoint("TOPRIGHT", f, "TOPRIGHT", right, top - head - 1)
+	card.drop:SetHeight(BAND.fall)
 	card.drop:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, BAND.shadow))
 	for _, t in ipairs(parts) do t:Show() end
 	return BAND.after
@@ -1671,7 +1684,8 @@ local function PlateMarks(plate)
 	if x > 0 then x = x + PLATE.gap end   -- (as far from the frame's end as the first is from the seam)
 	if x ~= plate.held then
 		plate.held = x
-		plate.area:SetPoint("BOTTOMRIGHT", plate.bar, "BOTTOMRIGHT", PLATE.rim + x, -PLATE.rim)
+		local out = plate.out
+		plate.area:SetPoint("BOTTOMRIGHT", plate.bar, "BOTTOMRIGHT", out[3] + x, -out[4])
 		plate.groove:SetShown(x > 0)
 		plate.seam:SetShown(x > 0)
 	end
@@ -1776,8 +1790,9 @@ local function NewPlate(f)
 	area:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", PLATE.rim, -PLATE.rim)
 	area:SetFrameLevel(plate:GetFrameLevel())
 	bar:SetFrameLevel(area:GetFrameLevel() + 1)
-	UI.Panel(area, { hud = true, mini = true, brackets = false, line = false, fill = C.tip })
+	UI.Panel(area, { hud = true, mini = true, tip = true, brackets = false, line = false, fill = C.tip })
 	plate.area = area
+	plate.out = { PLATE.rim, PLATE.rim, PLATE.rim, PLATE.rim }   -- (PlateFrame)
 	-- The seam at the bar's end, where the frame runs on to hold the marks (PlateMarks): a dark groove and a line of
 	-- the frame's steel, as a nameplate's tag compartment has.
 	local seams = CreateFrame("Frame", nil, plate)
@@ -1886,8 +1901,27 @@ local function NewPlate(f)
 end
 
 -- Lays the plate out over a card `wide` across; returns the width the card should take.
+-- The plaque's frame stands out past the bar by as much of the look's border as is wider than its rim, so the look's
+-- border shows round the bar (a garland, a bezel, stitches) as on a nameplate, and the bar keeps its size. Laid again
+-- only when the border changes (a change of look); the marks' compartment is laid again with it (PlateMarks).
+local function PlateFrame(plate)
+	local h = plate.area.shyLook
+	local l, t, r, b = 0, 0, 0, 0
+	if h then l, t, r, b = UI.LookBorder(h) end
+	local rim = PLATE.rim
+	l, t, r, b = math.max(rim, l), math.max(rim, t), math.max(rim, r), math.max(rim, b)
+	local out = plate.out
+	if out[1] == l and out[2] == t and out[3] == r and out[4] == b then return end
+	out[1], out[2], out[3], out[4] = l, t, r, b
+	plate.area:ClearAllPoints()
+	plate.area:SetPoint("TOPLEFT", plate.bar, "TOPLEFT", -l, t)
+	plate.area:SetPoint("BOTTOMRIGHT", plate.bar, "BOTTOMRIGHT", r, -b)
+	plate.held = nil
+end
+
 local function Plate(f, about, wide)
 	local plate = f.plate or NewPlate(f)
+	PlateFrame(plate)
 
 	local bar = plate.bar
 	f.plateOn = true
@@ -2046,6 +2080,13 @@ local function CardStand(f)
 	local open = 1 - shut * shut * shut
 	f.tall = f.chipTall + (f.fullTall - f.chipTall) * open + 4
 	f:SetWidth(f.chipWide + (f.fullWide - f.chipWide) * open + 4)
+	-- The band's shadow stays inside a card still opening (the card clips the rest of it).
+	local head = f.bandHead
+	if head then
+		local room = f.tall - 2 * CARD.inset - head - 1
+		f.card.drop:SetShown(room >= 1)
+		if room >= 1 then f.card.drop:SetHeight(math.min(BAND.fall, room)) end
+	end
 	Stand(f)   -- the height, with as much of the foot as has slid down
 	-- Under a plate the housing fades in as the card drops, and the line under the plate fades out.
 	local plate = f.plateOn and f.plate
@@ -2144,7 +2185,7 @@ function Card(f, content, width, asked)
 	local tint = banded and (content.light or { Theme.Accent() }) or nil
 	-- Always laid out, even with no blocks: that is what puts away the stage, the story and the
 	-- picture the previous content left on the card, which would otherwise show through the foot.
-	local tall, split = Blocks(card, blocks, head + Band(card, wide, head, tint), wide)
+	local tall, split = Blocks(card, blocks, head + Band(f, head, tint), wide)
 	f.fullWide, f.fullTall = wide, tall
 	f.width = wide + 4
 

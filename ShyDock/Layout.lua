@@ -88,8 +88,9 @@ L.CAST_SIZE = 100           -- the cast bar at the game's own size (percent)
 -- The vessel's pixel grid: the display's bars in fifths of `fifth` units, never under `fifthLeast` pixels; the least
 -- pitch of a gem, a tile or a buff, and the blades' least height, in pixels; the least a squeezed row's pitch goes to.
 L.GRID = { fifth = 5, fifthLeast = 2, pitchLeast = 8, bladesLeast = 4, squeezeLeast = 4 }
--- How far a row may be squeezed to fit (its pitch's share): the tiles, the tracked buffs, and the buffs sharing a row.
-L.SQUEEZE = { tiles = 0.6, buffs = 0.6, share = 0.85 }
+-- How far a row may be squeezed to fit (its pitch's share): the tiles, the tracked buffs, the buffs sharing a row, and
+-- the gems.
+L.SQUEEZE = { tiles = 0.6, buffs = 0.6, share = 0.85, gems = 0.6 }
 L.BUFF_PLACES = 3           -- the tracked buffs that are up: their row's places, until it is seen
 -- The pings and markers' bay: four pings and eight markers, in up to three rows (the most rows first); by its rows,
 -- how many columns the whole takes and how many of them the pings do.
@@ -105,7 +106,7 @@ L.AND_ONLY = 3              -- a list shorter than this is joined with "and" alo
 local BOX_W = 300
 local BOX_IN = 12                        -- box side to the gems, and to the blades' slot
 local GEM, GEM_SIZE = 60, 30             -- essential icon size setting, and the icon it gives
-local GEMS = 4                           -- gems per row
+local GEMS = 20                          -- gems per row: the game's most, so they never wrap (one row, L.Lines)
 local GEM_GAP = 4
 local SLOT_PAD = 4                       -- a slot's padding around its icons
 local BLADES_W, BLADES_H = 112, 14       -- must match ShyRogue's docked box (its Combo.lua, DOCK)
@@ -482,6 +483,50 @@ end
 
 -- The plan's inputs: which bars are on, what is under the console, each wing's
 -- art overhang, and measurements of what is on screen.
+-- The top of the game's bottom bars as they stand (the main bar and the two over it), in screen units: what our
+-- cooldown manager alone stands on. 0 with none of them showing; a rect kept secret is left out.
+-- The game's own layout under our plate alone (Now's now.alone): its bars' top, and what stands round the plate,
+-- each { l, b, r, t } from the screen's middle: your frames and the small ones (ShyFrames' where they stand in, and
+-- the game's), your party, chat and the side bars. Where each stands, shown or not: a target's frame comes in a fight.
+local Game = {
+	BARS = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight" },
+	FRAMES = { "PlayerFrame", "TargetFrame", "FocusFrame", "PetFrame", "PartyFrame", "ChatFrame1", "MultiBarLeft",
+		"MultiBarRight" },
+	OURS = { "player", "target", "targettarget", "focus", "pet", "party" },
+}
+function Game.BarsTop()
+	local top = 0
+	for _, name in ipairs(Game.BARS) do
+		local frame = _G[name]
+		local t = frame and select(4, Console.Rect(frame))
+		if t then top = max(top, t) end
+	end
+	return top
+end
+function Game.Placed(frame)
+	if not frame then return nil end
+	local left, bottom, width, height = frame:GetScaledRect()
+	if left == nil or bottom == nil or width == nil or height == nil then return nil end
+	if issecretvalue(left) or issecretvalue(bottom) or issecretvalue(width) or issecretvalue(height) then return nil end
+	if width <= 0 or height <= 0 then return nil end
+	local originX, originY = UIParent:GetScaledRect()
+	local scale = UIParent:GetEffectiveScale()
+	local l, b = (left - originX) / scale - UIParent:GetWidth() / 2, (bottom - originY) / scale
+	return { l, b, l + width / scale, b + height / scale }
+end
+function Game.Frames()
+	local out = {}
+	local function Add(frame)
+		local r = Game.Placed(frame)
+		if r then out[#out + 1] = r end
+	end
+	for _, name in ipairs(Game.FRAMES) do Add(_G[name]) end
+	Add(TargetFrame and TargetFrame.totFrame)
+	Add(FocusFrame and FocusFrame.totFrame)
+	for _, kind in ipairs(Game.OURS) do Add(Shy.HUD.Find("shyframes-" .. kind)) end
+	return out
+end
+
 local function Now(coming)
 	local now = {
 		bar2 = Coming(coming, "bar2", MultiBar1_IsVisible()) and true or false,   -- MultiBarBottomLeft
@@ -618,6 +663,11 @@ local function Now(coming)
 	now.ppu = (physical and physical > 0 and now.height > 0) and physical / now.height or 1
 	now.forms = GetNumShapeshiftForms()
 	now.stances = now.forms > 0
+	-- Our cooldown manager alone on a layout that isn't the console's: no housing under it, the game's bars as they
+	-- stand. (A plan of another layout or size, L.Plan's, is the console's.)
+	if ns.char.plate and not coming then
+		now.alone, now.gameBars, now.gameFrames = true, Game.BarsTop(), Game.Frames()
+	end
 	now.viewer, now.wide, now.tall, now.shown, now.count = {}, {}, {}, {}, {}
 	local seen, k = ns.char.seen, now.scale
 	for _, def in ipairs(ROWS) do
@@ -939,9 +989,12 @@ function L.Lines(c, now, fit)
 		end
 		if fit.buffs and present.buffs and (now.tracked or 0) > 0 then L.Squeeze(m, "buff", now.tracked, fit.buffs, L.SQUEEZE.buffs) end
 	end
-	-- The gems: so many across and down. Unseen, the room of one row of two.
-	local across, down, gems = Count("essential", GEM_SIZE, GEM_GAP)
-	across, down, gems = across or 2, down or 1, gems or 2
+	-- The gems: one row, however many (the viewer never wraps: GEMS). Longer than the plate, they're drawn smaller
+	-- until they fit. Unseen, the room of two.
+	local _, _, gems = Count("essential", GEM_SIZE, GEM_GAP)
+	gems = gems or 2
+	if fit and fit.gems and present.gems then L.Squeeze(m, "gem", gems, fit.gems, L.SQUEEZE.gems) end
+	local across, down = gems, 1
 	r.gemsWide, r.gemsTall = across * m.gemPitch - m.gemGap, down * m.gemPitch - m.gemGap
 	-- How many there are, across and in all, for a drawing of them (the last row may not be full).
 	c.gemsAcross, c.gemsCount = across, gems
@@ -1105,7 +1158,8 @@ function L.Seated(now, top)
 	local cr = cl + W
 	-- What shares a row is centred on one line with it.
 	local beside = now.blades and "tile" or "gem"
-	local fit = { tiles = W, buffs = W }
+	-- (A rogue's gems leave the blades their slot at the row's right end.)
+	local fit = { tiles = W, buffs = W, gems = W - (now.blades and (m.bladesW + 2 * m.slot + CL) or 0) }
 	local r = L.Lines(c, now, fit)
 	L.Even(m, "buff", m[beside])
 	r = L.Lines(c, now, fit)
@@ -1118,8 +1172,7 @@ function L.Seated(now, top)
 	local own = r.buffsUp and not share
 	local left, right = cl - P, cr + P
 	-- The row that rides the top edge: the gems' first row (their room kept while they are the vessel's, shown
-	-- or not), the blades, the buffs that share it. More rows of gems stand over it.
-	-- The plan's top is that row's: a second row of gems grows upward from it and moves nothing.
+	-- or not), the blades, the buffs that share it.
 	-- The plate's edge rides it only for the gems and the blades: tracked buffs come and go all through a
 	-- fight (the game keeps a place for each, up or not), so the plate is never shaped by them, in no layout.
 	local band = max(present.gems and m.gem or 0, topShare and r.buffH or 0, r.blades and r.bladesH or 0)
@@ -1238,34 +1291,11 @@ function L.Flap(c, now)
 	c.rects.bars = { c.barsLeft, c.barsFoot, c.barsLeft + m.barW, c.barsFoot + barsH }
 end
 
--- The tracked bars' home in a classic layout, a bar wide and as tall as every bar tracked (c.barsUp), growing up.
--- With ShyFrames' small frames on their side (c.barsSide), it stands a seam over them, flush with their inner end:
--- your focus and pet at the left, your target's target at the right (over the threat meter where that stands
--- there). Without them, a seam off the plate on that side, on its foot; the pings and markers take the plate's
--- other side (Arrange.lua).
+-- The tracked bars' home in a classic layout, or over the game's own one: clear of everything round it, a bar wide
+-- and as tall as every bar tracked (c.barsUp), growing up (Parts.lua's ClassicBars, AloneBars).
 function L.Beside(c, now)
-	local m, box = c.m, c.rects.box
-	local w = m.barW + 2 * m.pad
-	local h = c.barsUp * (m.barH + m.barGap) - m.barGap + 2 * m.pad
-	local right = c.barsSide == "right"
-	local g = now and (now.plates or 0) > 0 and Console.Build(now)
-	local small = g and ns.Parts.Small(g, now, c.barsSide)
-	if small then
-		local l = right and small[1] or small[3] - w
-		local foot = small[4]
-		local piece = right and ns.Parts.ThreatPiece()
-		if piece then
-			local tl, _, tr, tt = ns.Parts.Threat(g, now, piece)
-			if tl < l + w and tr > l then foot = max(foot, tt) end
-		end
-		-- (Reaching past the small frames over chat or the meter on that side: over its top, never on it.)
-		local wing = right and g.meter and g.meter.art or (not right and g.chat and g.chat.art)
-		if wing and wing[1] < l + w and wing[3] > l then foot = max(foot, wing[4]) end
-		foot = foot + Console.SEAM
-		return { l, foot, l + w, foot + h }
-	end
-	local l = right and box[3] + Console.SEAM or box[1] - Console.SEAM - w
-	return { l, box[2], l + w, box[2] + h }
+	if now and now.alone then return ns.Parts.AloneBars(now, c) end
+	return ns.Parts.ClassicBars(Console.Build(now), now, c)
 end
 
 -- The tracked bars' home `r` where the player dragged it in layout mode (ns.char.barsAt: its left edge from the
@@ -1413,7 +1443,7 @@ local function Cockpit(now, top)
 	-- In a layout by role the vessel stands just over the bars under your character's feet: its foot (with the
 	-- cast bar's row open) a gap over the housing and its racks, whatever its height setting; a place the
 	-- player dragged it to is Move.lua's.
-	local role = Console.ROLES[now.style]
+	local role = not now.alone and Console.ROLES[now.style]
 	if role then
 		local g = Console.Build(now)
 		if not top then
@@ -1432,11 +1462,16 @@ local function Cockpit(now, top)
 	end
 	-- At its default height the vessel perches a seam over the party's row over the plates, lifted or
 	-- lowered to it, however tall the housing under it, with room for the cast bar's row under it; a height
-	-- the player chose is kept.
+	-- the player chose is kept. Alone (no console under it), a seam over the game's own bars.
 	-- (now.rise reaches the party's row's top already: ShyFrames' Overhang counts it, with your party frames on.)
-	if not top and (now.plates or 0) > 0 and T.db.cockpit == T.defaults.cockpit then
-		local party = Console.Build(now).housing.top + now.rise + CLEAR
-		if abs(c.low - party) > Console.HAIR then c = Make(c.top + party - c.low) end
+	if not top and T.db.cockpit == T.defaults.cockpit then
+		local base
+		if now.alone then
+			base = now.gameBars + CLEAR
+		elseif (now.plates or 0) > 0 then
+			base = Console.Build(now).housing.top + now.rise + CLEAR
+		end
+		if base and abs(c.low - base) > Console.HAIR then c = Make(c.top + base - c.low) end
 	end
 	-- The tracked bars have a home of their own here too, over the small frames on their side (L.Beside); joined (a
 	-- setting), its flap.
@@ -1619,7 +1654,7 @@ local function Seated(key, bar)
 			if Viewer.IconDirection and Enum.CooldownViewerIconDirection and Enum.CooldownViewerIconDirection.Right then
 				-- A column of bars stacks up with Right and down with Left (CooldownViewerMixin:RefreshLayout): away from
 				-- the edge their home keeps in a layout by role (L.Home), up from the health bar's foot beside the plate.
-				local home = def.bars and now and Console.ROLES[now.style] and Cockpit(now)
+				local home = def.bars and now and not now.alone and Console.ROLES[now.style] and Cockpit(now)
 				local left = def.leftward or (home and home.barsApart and home.barsGrow == "down")
 				out[Viewer.IconDirection] = left and Enum.CooldownViewerIconDirection.Left or Enum.CooldownViewerIconDirection.Right
 			end
@@ -2349,6 +2384,7 @@ function L.Plan(size, whole, style, grow)
 	local now = Now(coming)
 	if size then now.size = size end
 	if Console.STYLES[style] then now.style = style end
+	if size or style then now.alone, now.gameBars, now.gameFrames = nil, nil, nil end   -- (a console drawn: its own housing)
 	return Console.Build(now), now
 end
 
@@ -2846,7 +2882,7 @@ function L.SetUp(size, style, opts)
 				or { name = source.layoutName, type = source.layoutType }
 		end
 	end
-	ns.char.starter, ns.char.plate = nil, nil
+	ns.char.starter, ns.char.plate, ns.char.preset = nil, nil, nil
 
 	if Console.SIZES[size] then ns.char.size = size end
 	if Console.STYLES[style] then ns.char.style = style end
@@ -2927,11 +2963,12 @@ end
 -- Written into a copy of the layout in use (or ours, while it holds the plate already): only the plate's pieces, as a
 -- setup writes them (PLACES' `plate`), the rows as their settings have them (Visibility). ns.char.plate says so; the
 -- console, set up after, takes it over. live: applied now, what stood kept for putting back (Hold, L.Unpreview), and
--- Finish's reload keeps it; else a reload is asked for. Returns true, or false and why.
+-- Finish's reload keeps it; else a reload is asked for. preset: copied from the game's own layout instead (UsePreset),
+-- the console's too, and back still goes where it went. Returns true, or false and why.
 function L.PlateUp(opts)
 	opts = opts or {}
 	if InCombatLockdown() then return false, "combat" end
-	if L.IsActive() then return true end   -- (the console's plate is the plate already)
+	if L.IsActive() and not opts.preset then return true end   -- (the console's plate is the plate already)
 	if opts.live then
 		local ok, why = L.CanSetUp()
 		if not ok then return false, why end
@@ -2941,13 +2978,17 @@ function L.PlateUp(opts)
 	local info = C_EditMode.GetLayouts()
 	local saved, presets, active = info.layouts, Presets(), info.activeLayout
 	local mine = Mine(saved)
-	local again = mine ~= nil and active == presets + mine and ns.char.plate == true
+	local again = not opts.preset and mine ~= nil and active == presets + mine and ns.char.plate == true
 	local layout, index
 	if again then
 		layout = saved[mine]
 	else
 		-- (Over an old console's layout left over, from the game's own: what stands in it isn't yours.)
-		if L.Leftover() then active = C_EditMode.GetEditModeDefaultLayout() + 1 end
+		if opts.preset then
+			active = opts.preset + 1
+		elseif L.Leftover() then
+			active = C_EditMode.GetEditModeDefaultLayout() + 1
+		end
 		local source = active <= presets and EditModePresetLayoutManager:GetCopyOfPresetLayouts()[active]
 			or saved[active - presets]
 		if not source then return false, "none" end
@@ -2960,29 +3001,34 @@ function L.PlateUp(opts)
 			systems = Shy.CopyTable(source.systems),
 		}
 		-- (Back goes to the layout it was copied from; over the starter, to what stood before it.)
-		if not (ns.char.starter and mine and active == presets + mine) then
+		if not (opts.preset or (ns.char.starter and mine and active == presets + mine)) then
 			ns.char.previous = active <= presets and { preset = active } or { name = source.layoutName, type = source.layoutType }
 		end
 		ns.char.loose = {}
 	end
 	ns.char.plate, ns.char.starter = true, nil
+	if not again then ns.char.preset = opts.preset end
 	L.Switch(true)
 	local now = Now(false)
 	local g = Console.Build(now)
 	ns.char.placed, ns.char.written = Write(layout, g, now, again, nil, true)
 	Visibility(layout, not again)
-	if not opts.live then Shy.HUD.WroteEditMode() end
+	-- (A game layout picked goes on now as well, the same index as the console's it replaces: Activate. It isn't
+	-- tried, nothing is kept to put back, and the reload is still asked for.)
+	local apply = opts.live or opts.preset
+	if not apply then Shy.HUD.WroteEditMode() end
 	if mine then
 		saved[mine] = layout
 		C_EditMode.SaveLayouts(info)
 		Forget()
-		if opts.live then Activate(presets + mine) elseif not again then C_EditMode.SetActiveLayout(presets + mine) end
+		if apply then Activate(presets + mine) elseif not again then C_EditMode.SetActiveLayout(presets + mine) end
 	else
 		table.insert(saved, index - presets, layout)
 		C_EditMode.SaveLayouts(info)
 		local function Add() C_EditMode.OnLayoutAdded(index, true, false) end
-		if opts.live then Activate(index, Add) else Add() end
+		if apply then Activate(index, Add) else Add() end
 	end
+	if opts.preset and not opts.live then owed = nil end   -- (its reload is asked below, in its own words)
 	Forget()
 	T:Apply()
 	if opts.live then return true end
@@ -3010,7 +3056,7 @@ function L.PlateDown(opts)
 		end
 	end
 	target = target or C_EditMode.GetEditModeDefaultLayout() + 1
-	ns.char.plate, ns.char.placed, ns.char.written = nil, {}, nil
+	ns.char.plate, ns.char.preset, ns.char.placed, ns.char.written = nil, nil, {}, nil
 	if opts.live then Activate(target) else
 		Shy.HUD.WroteEditMode()
 		C_EditMode.SetActiveLayout(target)
@@ -3106,19 +3152,24 @@ function L.GoBack()
 end
 
 -- The game's own Modern or Classic layout in use (`preset`: Enum.EditModePresetLayouts), in your theme as everything
--- else of ours stays. Ours stays in Edit Mode's list, and the layout you had before setup stays noted.
+-- else of ours stays. Ours stays in Edit Mode's list, and the layout you had before setup stays noted. Our cooldown
+-- manager in use stays too: the game's layout is copied and the plate alone written into it (PlateUp).
+local GAME_WORDS = "You're on the game's own layout. Reload to finish."
 function L.UsePreset(preset)
 	if InCombatLockdown() then return false, "combat" end
+	if L.Plated() then return L.PlateUp({ preset = preset, words = GAME_WORDS }) end
 	Shy.HUD.WroteEditMode()
 	C_EditMode.SetActiveLayout(preset + 1)
 	Forget()
-	Shy.Reload("You're on the game's own layout. Reload to finish.")
+	Shy.Reload(GAME_WORDS)
 	return true
 end
--- Whether the game's preset `preset` is the layout in use.
+-- Whether the game's preset `preset` is the layout in use, or our cooldown manager over a copy of it.
 function L.OnPreset(preset)
 	local info = C_EditMode.GetLayouts()
-	return info ~= nil and info.activeLayout == preset + 1
+	if info == nil then return false end
+	if info.activeLayout == preset + 1 then return true end
+	return ns.char ~= nil and ns.char.preset == preset and L.Plated()
 end
 
 -- Out of the game's lists for good (Shy.Leave): the layout you had before is in use again and ours is deleted.
@@ -3182,7 +3233,8 @@ end
 -- layout as it was is kept, so the update can be put back in one press (L.UndoUpdate).
 -- 3: the pet bar is the console's own, in a deck under the main housing (the classic layouts stand that much
 -- higher); the experience bar is the main housing's width.
-L.SHAPE = 3
+-- 4: the essential cooldowns stand in one row, however many (GEMS). Over the game's own layout too.
+L.SHAPE = 4
 
 -- Our layout in use, and its index in the saved list: nil while the console isn't in use.
 local function InUse()
@@ -3211,7 +3263,8 @@ local function Moved(a, b)
 	return count
 end
 
--- The layout as an update would write it, and how many of its systems would move. nil while the console isn't in use.
+-- The layout as an update would write it, and how many of its systems would move. nil while neither the console nor
+-- our cooldown manager alone (ns.char.plate: only its own pieces) is in use.
 local function Updated()
 	local info, mine = InUse()
 	if not info then return nil end
@@ -3220,14 +3273,14 @@ local function Updated()
 	now.column.menu.stands, now.bagsRow.stands = nil, nil
 	local g = Console.Build(now)
 	local copy = Shy.CopyTable(layout)
-	local placed, written = Write(copy, g, now, true, true)
+	local placed, written = Write(copy, g, now, true, true, ns.char.plate == true)
 	return Moved(layout, copy), info, mine, copy, placed, written, g.floor - ((g.xp or 0) + (now.under or 0))
 end
 
--- Does this character's console wait for an update it hasn't skipped? The number of systems it would move: 0 when
--- it is current (an update that moves nothing marks it so), nil while the console isn't in use or set up.
+-- Does this character's console (or our cooldown manager alone) wait for an update it hasn't skipped? The number of
+-- systems it would move: 0 when it is current (an update that moves nothing marks it so), nil while neither is in use.
 function L.UpdateWaiting()
-	if not (ns.char.built and L.IsActive()) then return nil end
+	if not ((ns.char.built and L.IsActive()) or L.Plated()) then return nil end
 	if (ns.char.shape or 0) >= L.SHAPE or (ns.char.skipped or 0) >= L.SHAPE then return 0 end
 	local moved = Updated()
 	if moved == 0 then ns.char.shape = L.SHAPE end
@@ -3250,7 +3303,7 @@ function L.Update()
 		for key, at in pairs(placed) do kept[key] = at end
 		for key, values in pairs(written) do set[key] = values end
 		-- (A console that fit the screen as set up is measured again after the reload, as a setup's is.)
-		if not L.IsStale() then ns.char.settle = true end
+		if not ns.char.plate and not L.IsStale() then ns.char.settle = true end
 		ns.char.placed, ns.char.written = kept, set
 		ns.char.drop = drop
 		info.layouts[mine] = copy

@@ -148,6 +148,7 @@ ns.Module({
 	title = "Game menu",
 	desc = "The Esc menu becomes a steel panel, with a button on top that opens these settings.",
 	group = "window",
+	keepsGameArt = true,   -- (under the game's own look the menu is the game's, its ShyUI button the core's in the game's make)
 	words = "escape main",
 
 	Ready = function() return GameMenuFrame ~= nil end,

@@ -43,7 +43,7 @@ local T = Shy:NewAddon(ADDON, {
 	-- Viewer" switches as they were before the console turned them on (Move.lua), by setting.
 	-- cooldownsInCombat: the console's layout shows essential and utility cooldowns only in combat (Layout.lua).
 	-- menuDrawer: the micro menu and the bag bar tuck away to a pull under the minimap (Drawers.lua).
-	-- cockpitScale: the cockpit's size (0.75 to 1.5) about its top edge's middle; barsSide: the tracked bars'
+	-- cockpitScale: the cockpit's size (0.75 to 1.5) about its top edge's middle, Small (Vessel.lua) as it ships; barsSide: the tracked bars'
 	-- wing, "left" or "right". (Its look is the theme's: ShyCore.)
 	-- joined: the tracked bars (in a classic layout) and the pings and markers stand on the cooldown manager's plate,
 	-- the bars in a flap joined by a rib, the pings in a bay at its end; off, each has a place of its own.
@@ -56,7 +56,7 @@ local T = Shy:NewAddon(ADDON, {
 	-- ours: on the game's bars, and yours, they always show where the game stands its own.
 	defaults = { housing = false, gryphons = true, arrange = true, deck = true, blades = true, cockpit = 36, cockpitX = 0,
 		cockpitFollow = true, swing = false, cooldownsInCombat = true, menuDrawer = true,
-		cockpitScale = 1, barsSide = "left", joined = false, cooldowns = true, utility = true, trackedBuffs = true, trackedBars = true, display = false },
+		cockpitScale = 0.85, barsSide = "left", joined = false, cooldowns = true, utility = true, trackedBuffs = true, trackedBars = true, display = false },
 	-- (A character set up before these were switches had the housing and the swing timer.)
 	before = { housing = true, swing = true },
 })
@@ -66,6 +66,7 @@ ns.T = T
 -- meterHad: the damage meter was on before setup started: yours, left where you have it (Meter.lua). meterPlaced: you
 -- picked ours for it (setup's Start page): placed as chat's pair all the same.
 -- shown: each cooldown row's own visibility before "in combat only" took it; seen: a row's size when last on screen (Layout.lua).
+-- preset: the game's own layout our cooldown manager was laid over (Layout.lua's UsePreset), while it is.
 -- style, size: the layout and its size. grow: bars come as the abilities need them;
 -- asked: the last step offered (Grow.lua).
 local CHAR_DEFAULTS = { placed = {}, loose = {}, shown = {}, seen = {} }
@@ -216,6 +217,10 @@ function T:OnLoad()
 	-- again and the game's bars stayed. Once, every profile: taken anew at login while a layout of ours is in use.)
 	self:Once("swingRetake", function(db)
 		if db.swing ~= true then db.swingTaken = nil end
+	end)
+	-- (The cooldown manager ships Small now. Medium was the old default, never a pick: once, Small.)
+	self:Once("vesselSmall", function(db)
+		if db.cockpitScale == ns.Vessel.SCALES.medium then db.cockpitScale = ns.Vessel.SCALES.small end
 	end)
 	-- An opacity saved here is the core's: handed to it once per profile.
 	if type(self.db.strength) == "number" then

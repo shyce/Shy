@@ -933,6 +933,7 @@ end
 
 -- Pixels a unit where a housing stands, or nil while it can't be told.
 function UI.LookPixel(h)
+	if h.told then return h.told[3] end
 	local scale = h.owner:GetEffectiveScale()
 	if not scale or issecretvalue(scale) or scale <= 0 then return nil end
 	return scale / PixelUtil.GetPixelToUIUnitFactor()
@@ -1447,13 +1448,20 @@ end
 Kin.FIT_HIDES = { "shade", "sheen", "wellFill", "well", "footFill", "footWell" }
 Kin.fitClock, Kin.dressClock = Shy.Clock("look: a housing fitted", "ShyCore"), Shy.Clock("look: a housing dressed", "ShyCore")
 function UI.LookFit(h, again)
-	local to, inset = h.to, h.inset
-	local w, tall = to:GetWidth(), to:GetHeight()
+	local to, inset, told = h.to, h.inset, h.told
+	local w, tall, per
+	if told then
+		w, tall, per = told[1], told[2], told[3]
+	else
+		w, tall = to:GetWidth(), to:GetHeight()
+	end
 	if not (w and tall) then return end
 	w, tall = w - inset[1] - inset[3], tall - inset[2] - inset[4]
 	if tall <= 0 then return end
-	local scale = h.owner:GetEffectiveScale()
-	local per = scale and not issecretvalue(scale) and scale > 0 and scale / PixelUtil.GetPixelToUIUnitFactor() or nil   -- pixels a unit
+	if not told then
+		local scale = h.owner:GetEffectiveScale()
+		per = scale and not issecretvalue(scale) and scale > 0 and scale / PixelUtil.GetPixelToUIUnitFactor() or nil   -- pixels a unit
+	end
 	local away = h.fill ~= nil and not h.fill:IsShown()
 	local head, foot = h.zoneHead or 0, h.zoneFoot or 0
 	local was = h.fitted
@@ -1622,6 +1630,15 @@ function UI.LookFit(h, again)
 		studded[h] = true
 	end
 	Kin.fitClock:Lap(debugprofilestop() - began)
+end
+
+-- A housing on a piece that can't be measured (a nameplate: UI.Panel's `told`) is told its size instead: `w` by
+-- `tall` units, `per` pixels a unit. Fitted again at once.
+function UI.LookTell(h, w, tall, per)
+	local told = h.told or {}
+	h.told = told
+	told[1], told[2], told[3] = w, tall, per
+	UI.LookFit(h)
 end
 
 -- A housing's zones (UI.LOOK_ZONES): how tall its head is (top edge down to its line's foot) and its foot (a band
@@ -3311,6 +3328,9 @@ function UI.Panel(f, opts)
 			-- A bar's housing (h.slim): long, and barely taller than a frame's corners. A look whose frame is sized by
 			-- the piece keeps it whole on one while its corners fit at all (Heritage).
 			f.shyLook.slim = opts.slim == true
+			-- (A piece that can't be measured tells its size: { w, tall, per }, UI.LookTell.)
+			f.shyLook.told = opts.told
+			f.shyLook.tip = opts.tip == true   -- a hover's (a look may wear its tooltip's make: Native, the game's own)
 			if strip then
 				local lip = (opts.cap or opts.hud) and UI.HEAD.piece.lip or UI.HEAD.window.lip
 				f.shyLook.headStripTop = top

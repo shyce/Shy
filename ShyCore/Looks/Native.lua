@@ -64,6 +64,12 @@ local BAR_PIECES = {
 	RightEdge = { atlas = "!UI-HUD-ActionBar-Frame-NineSlice-EdgeRight" },
 }
 local function Barred(h) return h.bars == true and not (h.owner and h.owner.shyWindow == true) end
+-- A hover of ours (h.tip) wears the game's own tooltip: its frame (TooltipDefaultLayout) round the game's tooltip
+-- ground (the layout's Center, in TOOLTIP_DEFAULT_BACKGROUND_COLOR), its metal greyed and lit as the gryphons are. The
+-- accent stays ours: the light in its top edge and its title's band. IN: how far in its ground starts (the Center's
+-- offset into the corners); GROUND: the color while the game's can't be read.
+local TIP = { LAYOUT = "TooltipDefaultLayout", CENTER = "Tooltip-NineSlice-Center", IN = 4, GROUND = { 0.09, 0.09, 0.19 } }
+local function Tipped(h) return h ~= nil and h.tip == true and not (h.owner and h.owner.shyWindow == true) end
 -- The bronze the bars' frame is lit in: the gryphons' warm metal, at full strength (it lights a grey piece, which
 -- darkens it by its own grey).
 local BAR_BRONZE = { 1.00, 0.80, 0.52 }
@@ -131,6 +137,8 @@ local function Piece(name, h)
 	local layout
 	if h and Barred(h) then
 		layout = BAR_PIECES
+	elseif Tipped(h) then
+		layout = NineSliceUtil.GetLayout(TIP.LAYOUT)
 	elseif owner and owner.shyWindow ~= true then
 		layout = NineSliceUtil.GetLayout(SIMPLE)
 	elseif owner and owner.shyPortraitless then
@@ -179,7 +187,7 @@ local function Wear(t, def, h)
 	-- bronze greyed and lit the bars' bronze (BAR_BRONZE), so it stands with the gryphons; every other frame is the
 	-- game's own colours in bronze.
 	local silver = Silver(h)
-	local color = silver and SILVER or (h and Barred(h) and BAR_BRONZE) or nil
+	local color = silver and SILVER or (h and (Barred(h) or Tipped(h)) and BAR_BRONZE) or nil
 	t:SetDesaturated(color ~= nil)
 	if color then t:SetVertexColor(color[1], color[2], color[3]) else t:SetVertexColor(1, 1, 1) end
 	return true
@@ -390,6 +398,9 @@ local function Build(h, kit)
 		m:SetTexture(Shy.MEDIA .. "Bevel" .. def[1], "CLAMPTOWHITE", "CLAMPTOWHITE")
 		h.nativeCuts[#h.nativeCuts + 1] = { mask = m, point = def[2], top = def.top == true }
 	end
+	-- (A hover's ground: the game's tooltip's own, over our fill.)
+	local tipGround = kit.Reg("nativeTipBg", owner:CreateTexture(nil, "BACKGROUND", nil, -5))
+	tipGround:SetAtlas(TIP.CENTER)
 	local streaks = kit.Reg("nativeStreaks", owner:CreateTexture(nil, "BACKGROUND", nil, -4))
 	streaks:SetAtlas(BG.STREAKS, true)
 	streaks:SetHorizTile(true)
@@ -406,6 +417,14 @@ local function Dress(h)
 	-- (A housing, the console's deck behind the bars, stands on the game's rock too, inside its frame; round the bars,
 	-- cut at the corners as their frame is.)
 	h.nativeBg:SetShown(framed or h.cap == true)
+	local tipped = Tipped(h)
+	h.nativeTipBg:SetShown(tipped)
+	if tipped then
+		local c = rawget(_G, "TOOLTIP_DEFAULT_BACKGROUND_COLOR")
+		local r, g, b = TIP.GROUND[1], TIP.GROUND[2], TIP.GROUND[3]
+		if c and c.GetRGB then r, g, b = c:GetRGB() end
+		h.nativeTipBg:SetVertexColor(r, g, b, 1)
+	end
 	local cut = Barred(h)
 	h.nativeBgTop:SetShown(cut)
 	if h.nativeCut ~= cut then
@@ -453,8 +472,8 @@ local function Fit(h, g)
 	Stack(h)
 	local sheet = framed and h.owner.shyBody and h.owner.shyBody.shySheet
 	if sheet then sheet:SetAlpha(0) end   -- (made after the window was dressed: put away here too)
-	-- (The bars' frame's pieces are small: at their own size on any housing.)
-	local s = Barred(h) and 1 or Scale(g.w, g.tall)
+	-- (The bars' frame's pieces are small, and a tooltip's: at their own size on any housing, as the game lays them.)
+	local s = (Barred(h) or Tipped(h)) and 1 or Scale(g.w, g.tall)
 	local to, inset = g.to, g.inset
 	h.nativeTo, h.nativeInset = to, inset
 	-- (A maximize come since it was dressed: its corner seats two buttons. Worn again.)
@@ -493,6 +512,11 @@ local function Fit(h, g)
 		t:ClearAllPoints()
 		t:SetPoint(e.point, h[e.a], e.rel, layout.x or 0, layout.y or 0)
 		t:SetPoint(e.rel, h[e.b], e.point, layout.x1 or 0, layout.y1 or 0)
+	end
+	if Tipped(h) then
+		h.nativeTipBg:ClearAllPoints()
+		h.nativeTipBg:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + TIP.IN, -inset[2] - TIP.IN)
+		h.nativeTipBg:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -inset[3] - TIP.IN, inset[4] + TIP.IN)
 	end
 	if h.cap and not framed then
 		-- (A housing: the rock inside the frame's line, all round. Round the bars, half way under their frame's edges,
@@ -599,7 +623,7 @@ UI.LookKind("native", {
 	-- (No shadow round it, as the game's windows have none. Our fill stands inside a window's frame, 4 in; on a simple
 	-- panel where the game seats that panel's background, SIMPLE_BG: its border hangs further out at the left.)
 	shade = false,
-	inset = function(h) return (h.owner and h.owner.shyWindow ~= true and not Barred(h)) and SIMPLE_BG or 4 end,
+	inset = function(h) return (h.owner and h.owner.shyWindow ~= true and not Barred(h) and not Tipped(h)) and SIMPLE_BG or 4 end,
 	-- What the window holds starts under the portrait, whatever its head's height was made for: the head is the title
 	-- bar now. A window whose content keeps clear of the portrait's corner by itself (its `shyPortraitClear`: setup's
 	-- walk, its page in the middle) starts under the bar instead. Its foot's band and rule stay inside the frame's foot.
@@ -618,6 +642,7 @@ UI.LookKind("native", {
 	border = function(h)
 		local owner = h and h.owner
 		if not owner then return N.SIDE end
+		if Tipped(h) then return TIP.IN end
 		if not Framed(h) then return { SIMPLE_IN.SIDE, SIMPLE_IN.TOP, SIMPLE_IN.SIDE, SIMPLE_IN.SIDE } end
 		local s = Scale(owner:GetWidth(), owner:GetHeight())
 		return { N.SIDE * s, N.TOP * s, N.SIDE * s, N.FOOT * s }
@@ -631,7 +656,7 @@ UI.LookKind("native", {
 	lineAlpha = 0,   -- no line of ours under the head: the frame's title bar is the head
 	band = Band,
 	edge = { "nativeTL", "nativeTR", "nativeBL", "nativeBR", "nativeTop", "nativeBottom", "nativeLeft", "nativeRight",
-		"nativeBg", "nativeBgTop", "nativeStreaks", "nativePortraitBg", "nativePortrait", "nativeTitle" },
+		"nativeBg", "nativeBgTop", "nativeTipBg", "nativeStreaks", "nativePortraitBg", "nativePortrait", "nativeTitle" },
 	bar = "classic",
 	-- (Its icons wear the game's own frame and slot, in its metal: bronze as the game ships them, or silver.)
 	slot = "game",

@@ -23,7 +23,7 @@
 -- The display is one block whatever the look: one steel frame round its bars (and the hand row), with
 -- nothing drawn in the gaps between them, so the plate shows through. The art eases between plans; the
 -- look's light (in the top edge, or round the slab) brightens in a fight; a row lights gold for a moment
--- when an essential cooldown ends (the gems') or a form changes (the stances').
+-- when an essential cooldown ends (the gems').
 --
 -- API (for ShySkin and ShyRogue):
 --   Shy.addons.Dock:Cockpit() -> left, bottom, right, top   UIParent units; nil while hidden
@@ -57,15 +57,15 @@ local EASE = 0.15      -- seconds the art takes to a new plan, and a row's light
 local PULSE = 0.4      -- seconds a row's gold light lasts
 local REST, FIGHT = 0.6, 1   -- the accent light's strength out of a fight, and in one
 local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
-	"PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "UPDATE_SHAPESHIFT_FORM" }
+	"PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED" }
 -- The first of these on screen decides whether the plate shows.
 local HELD = { { key = "display", rect = "display" }, { key = "essential", rect = "gems" } }
 local INSIDE = { display = true, essential = true, utility = true, stances = true, blades = true, cast = true, buffs = true,
 	bars = true, swing = true }
-local box, gems, tiles, stances, buffs, flap, driver, pending
+local box, gems, tiles, buffs, flap, driver, pending
 local plan         -- the plan the plate was last drawn from
 local flapPlan     -- the plan the flap was last drawn from (a home of the bars' own outlives the plate)
-local tilesAt, stancesAt, gemsAt, buffsAt   -- the rows' rects as last measured
+local tilesAt, gemsAt, buffsAt   -- the rows' rects as last measured
 local buffsSoon
 local pulsing = {}    -- essential items whose cooldown's end is followed
 local docksWas     -- last value of "blades dock in the top edge"
@@ -706,7 +706,7 @@ local function LightStrength(quiet)
 	end
 end
 
--- A row's light, for a moment. Gold: an essential cooldown ended (the gems'), a form changed (the stances').
+-- A row's light, for a moment. Gold: an essential cooldown ended (the gems').
 -- In `color` (your own): the row came or grew.
 function K.Pulse(slot, color)
 	if not (K.rect and slot and slot:IsShown()) then return end
@@ -867,15 +867,13 @@ local function Draw(c, quiet)
 	end
 	tilesAt = TileSlot(c, "utility", tilesAt)
 	if tilesAt then Seat(tiles, tilesAt, quiet) else Fade(tiles, false, quiet) end
-	stancesAt = TileSlot(c, "stances", stancesAt)
-	if stancesAt then Seat(stances, stancesAt, quiet) else Fade(stances, false, quiet) end
+	-- (The stance bar has no well of its own: protected, it lags the plate round a fight, and a well would show the gap.)
 	-- A row that came (a fight began) or grew (a cooldown or a stance learned) lights for a moment in your color.
 	local grown = { gems = gemsAt and gemsAt[3] - gemsAt[1] or 0, tall = gemsAt and gemsAt[4] - gemsAt[2] or 0,
-		tiles = tilesAt and tilesAt[3] - tilesAt[1] or 0, stances = stancesAt and stancesAt[3] - stancesAt[1] or 0 }
+		tiles = tilesAt and tilesAt[3] - tilesAt[1] or 0 }
 	if rowsWas and not quiet then
 		if grown.gems > rowsWas.gems + 1 or grown.tall > rowsWas.tall + 1 then K.Pulse(gems, Theme.Accent) end
 		if grown.tiles > rowsWas.tiles + 1 then K.Pulse(tiles, Theme.Accent) end
-		if grown.stances > rowsWas.stances + 1 then K.Pulse(stances, Theme.Accent) end
 	end
 	rowsWas = grown
 	K.blades = c.rects.blades ~= nil   -- ShyRogue draws the blades and their slot
@@ -888,7 +886,7 @@ local function Draw(c, quiet)
 	-- nothing is drawn. Not empty: taken apart (it stays up), the tracked bars' flap joined to it, or the Shift
 	-- strip out over its bay.
 	local empty = not apart and not (flapUp and not c.barsApart) and not wingOut
-		and not (present.display and not ns.char.loose.display) and not gemsAt and not tilesAt and not stancesAt
+		and not (present.display and not ns.char.loose.display) and not gemsAt and not tilesAt
 		and not buffsAt and not K.blades
 	local rowUp = ((casting and c.casting) or (c.swinging and c.hand ~= nil)) and c.rects.cast ~= nil
 	local shape = r
@@ -1066,9 +1064,6 @@ function K.Start()
 	tiles = Area()
 	tiles:Hide()
 	K.tiles = tiles
-	stances = Area()
-	stances:Hide()
-	K.stances = stances
 	buffs = Area()
 	buffs:Hide()
 	K.buffs = buffs
@@ -1133,6 +1128,12 @@ function K.Start()
 			if not HOOKED[name] then rowFrames[#rowFrames + 1] = name end
 		end
 	end
+	-- Move.Sync measures the plate from the plan it seats the pieces by: a sync due next frame is the plate's
+	-- measure too, and the plate isn't planned twice in a frame. With only a settle's sync to come, it is measured itself.
+	local function Changed()
+		if ns.Move and ns.Move.Touch() == true and ns.Layout.Plated() then return end
+		K.Touch()
+	end
 	driver:SetScript("OnEvent", function(_, event)
 		if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
 			fighting = event == "PLAYER_REGEN_DISABLED"
@@ -1142,9 +1143,8 @@ function K.Start()
 			local owed = K.owed
 			K.owed = nil
 			if not (ns.Layout.FightShows(rowFrames) or (not fighting and owed)) then return end
-		elseif event == "UPDATE_SHAPESHIFT_FORM" then
-			if stancesAt then K.Pulse(stances) end
-			return
+			-- (The pieces seated again with it: the stance bar, held through the fight, back at its seat after.)
+			return Changed()
 		elseif event == "UNIT_AURA" then
 			K.Buffs()
 			return
@@ -1161,12 +1161,6 @@ function K.Start()
 	end, K)
 	-- A look dressed anew rests its light; a fight already on brightens it again.
 	Shy:On("SHY_THEME", function() LightStrength(true) end)
-	-- Move.Sync measures the plate from the plan it seats the pieces by: a sync due next frame is the plate's
-	-- measure too, and the plate isn't planned twice in a frame. With only a settle's sync to come, it is measured itself.
-	local function Changed()
-		if ns.Move and ns.Move.Touch() == true and ns.Layout.Plated() then return end
-		K.Touch()
-	end
 	EventRegistry:RegisterCallback("CooldownViewerSettings.OnDataChanged", function()
 		C_Timer.After(0, Changed)
 	end, K)
@@ -1182,8 +1176,9 @@ function K.Start()
 	PulseEssential()
 	local display = PersonalResourceDisplayFrame
 	if display then
-		display:HookScript("OnShow", K.Touch)
-		display:HookScript("OnHide", K.Touch)
+		-- (Your health and power coming or going moves the rows under them: the pieces are seated again too.)
+		display:HookScript("OnShow", Changed)
+		display:HookScript("OnHide", Changed)
 		PollDisplay()   -- as it stands now: only a change from this is acted on
 	end
 	C_Timer.NewTicker(POLL, PollDisplay)

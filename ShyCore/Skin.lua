@@ -2543,50 +2543,83 @@ local function KeyInks(set)
 	end
 end
 
--- A look whose button is all its own art (Heritage's red button): built on the game button once, the forged
--- plate put away, and marked for hover and press. Other kit:Key buttons still wear forged (their sizes vary).
-local function KeyOwnArt(set, make)
+-- What a look's make adds to a button (its `build`: Grove's light inside the vine, Heritage's red button) is laid on
+-- a frame of ours over the plate, its host: the make keeps its pieces and state there, sizes them by it and hooks
+-- its size, so nothing of ours is written on the game's button. Each piece is then drawn by the button itself
+-- (re-parented), under its words and over the plate's face. Built once a make; another make's put away.
+local function KeyHost(set)
+	if set.host then return set.host end
 	local owner = set.owner
-	if make.build then
-		if not (owner.shyBuilt and owner.shyBuilt[make]) then
-			owner.shyBuilt = owner.shyBuilt or {}
-			local parts = make.build(owner) or {}
-			owner.shyBuilt[make] = parts
-			for i, t in ipairs(parts) do
-				if not set["own" .. i] then Add(set, "own" .. i, t) end
-			end
-		end
-		for other, regions in pairs(owner.shyBuilt) do
-			for _, t in ipairs(regions) do t:SetShown(other == make) end
-		end
-	end
-	for _, name in ipairs({ "fill", "edge", "gloss", "light", "wash", "hot", "glow", "inset", "face", "sheen", "halo" }) do
-		if set[name] then set[name]:Hide() end
-	end
-	if make.mark then make.mark(owner, set.over or set.on, set.held, set.primary) end
+	local host = CreateFrame("Frame", nil, owner)
+	host:SetAllPoints(set.fill)
+	-- (Out of use as the button is: a make draws the game's disabled art from this.)
+	function host.IsEnabled() return not owner.IsEnabled or owner:IsEnabled() end
+	set.host = host
+	return host
 end
 
 local function KeyHideOwn(set)
-	local built = set.owner and set.owner.shyBuilt
+	local built = set.host and set.host.shyBuilt
 	if not built then return end
 	for _, regions in pairs(built) do
 		for _, t in ipairs(regions) do t:Hide() end
 	end
 end
 
+local function KeyBuilt(set, make)
+	if not make.build then
+		KeyHideOwn(set)
+		return
+	end
+	local host = KeyHost(set)
+	host.shyKeyMake = make
+	host.shyBuilt = host.shyBuilt or {}
+	if not host.shyBuilt[make] then
+		local parts = make.build(host) or {}
+		host.shyBuilt[make] = parts
+		for _, t in ipairs(parts) do
+			t:SetParent(set.owner)
+			set.built = (set.built or 0) + 1
+			Add(set, "built" .. set.built, t)
+		end
+	end
+	for other, regions in pairs(host.shyBuilt) do
+		for _, t in ipairs(regions) do t:SetShown(other == make) end
+	end
+end
+
+-- The make's marks for the state the button is in (under the mouse or on, held, the primary).
+local function KeyMarks(set)
+	local make = set.shyKeyMake
+	if make and make.mark and set.host then make.mark(set.host, set.over or set.on, set.held, set.primary) end
+end
+
+-- A look whose button is all its own art (Heritage's red button): the plate put away, the make's art worn and
+-- marked for hover and press. Only on a text button that asks (opts.own): other kit:Key buttons wear forged there.
+local function KeyOwnArt(set, make)
+	KeyBuilt(set, make)
+	for _, name in ipairs({ "fill", "edge", "gloss", "light", "wash", "hot", "glow", "inset", "face", "sheen", "halo" }) do
+		if set[name] then set[name]:Hide() end
+	end
+	KeyMarks(set)
+end
+
 local function KeyMake(set)
 	local Theme = Shy.Theme
 	local make = UI.KeyMake(Theme.Look())
 	-- A make all of the game's own art: on a header close (opts.own) it is worn; other game buttons keep forged.
-	if make.own and not set.allowOwn then
-		KeyHideOwn(set)
-		make = UI.KEY_MAKES.forged
-	end
+	if make.own and not set.allowOwn then make = UI.KEY_MAKES.forged end
 	set.shyKeyMake, set.keyLook, set.keyStamp = make, Theme.Look(), Theme.LookStamp()
 	if make.own and set.allowOwn then
 		KeyOwnArt(set, make)
 		return
 	end
+	-- (Back from a look whose own art it wore: the plate's pieces it hid shown again.)
+	KeyBuilt(set, make)
+	set.fill:Show()
+	set.edge:Show()
+	set.wash:Show()
+	set.glow:SetShown(not set.primary)
 	local M = UI.KEY_MEASURES
 	local m = make.edge[2]
 	local w, h = set.fill:GetSize()
@@ -2618,11 +2651,14 @@ local function KeyMake(set)
 	if not lit then
 		set.light:SetShown((make.rest or 0) > 0)
 		Theme.Tint(set.light, Theme.light, make.rest or 0)
+	else
+		set.light:Show()
 	end
 	set.shyPlate = true
 	UI.KeyLay(set)
 	KeyFace(set)
 	KeyInks(set)
+	KeyMarks(set)
 end
 Shy:On("SHY_THEME", function()
 	local look, stamp = Shy.Theme.Look(), Shy.Theme.LookStamp()
@@ -2701,6 +2737,7 @@ function Kit:Key(owner, opts)
 				KeyOwnArt(s, s.shyKeyMake)
 			else
 				KeyFace(s)
+				KeyMarks(s)
 			end
 		end
 		owner:HookScript("OnEnter", function()

@@ -125,7 +125,9 @@ end
 -- be told shows the sky from a place of its own.
 local function Place(h, us, height)
 	local owner = h.owner
-	local os, left, top = owner:GetEffectiveScale(), owner:GetLeft(), owner:GetTop()
+	-- (A housing told its size, on a nameplate, can't be measured: its sky from a place of its own.)
+	local os, left, top
+	if not h.told then os, left, top = owner:GetEffectiveScale(), owner:GetLeft(), owner:GetTop() end
 	local k = (us and os and us > 0 and not issecretvalue(us) and not issecretvalue(os)) and os / us or 1
 	local x, y
 	if left and top and height and not issecretvalue(left) and not issecretvalue(top) then
@@ -278,7 +280,8 @@ local function Dress(h)
 	end)
 	UI.LookBreath(h.galaxyHalo, M.BREATH[2], M.BREATH[1])
 	for _, name in ipairs(M.PARTS) do h[name]:Show() end
-	h.galaxyParallax = Option(h, "parallax") ~= false
+	-- (On a nameplate, a housing told its size, the sky holds still: it turns with the world there already.)
+	h.galaxyParallax = Option(h, "parallax") ~= false and not h.told
 	live[h] = true
 	clock:Show()
 	for _, set in ipairs(lines[h.owner] or {}) do set.lay() end

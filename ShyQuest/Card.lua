@@ -3680,8 +3680,8 @@ function ns.SetupCard()
 	-- The card's size is yours: a side sets how wide it is, the foot (or the top) how tall it may get, and what
 	-- it can't hold then scrolls (card.room, Body). It flows; its scale is left to its menu. Both
 	-- are kept with its place (the box's entry, as w and h, so "Reset size" gives them up): w its width standing
-	-- alone, h the most it reaches (none: as tall as its quests need, down to what its place leaves it, and
-	-- standing alone no more than `share` of the screen's height, so a long step can't run it down the screen).
+	-- alone, h the most it reaches, docked or not (none: as tall as its quests need, down to what its place leaves
+	-- it, and standing alone no more than `share` of the screen's height, so a long step can't run it down the screen).
 	-- In ShyDock's deck the column says how wide it is, and it is held by its foot alone.
 	local SIZE = { least = 230, most = 520, short = 120, slack = 6, past = 5, share = 0.5, room = 240, foot = { "BOTTOM", "BOTTOMLEFT", "BOTTOMRIGHT" } }
 	local given          -- the width its place gives it (ShyDock's column), while it gives one
@@ -3700,9 +3700,8 @@ function ns.SetupCard()
 		local kept = Kept()
 		return shaping and shaping.wide or kept and kept.w or WIDTH
 	end
-	-- (shaping.tall false: none, while a drag asks how tall the card is by itself.)
 	local function Most()
-		if shaping and shaping.tall ~= nil then return shaping.tall or nil end
+		if shaping and shaping.tall then return shaping.tall end
 		local kept = Kept()
 		return kept and kept.h or nil
 	end
@@ -3738,17 +3737,10 @@ function ns.SetupCard()
 		if phase == "stop" then
 			local kept = Kept()
 			local wide = s.wide or kept and kept.w or WIDTH
-			-- A corner dragged to make it wider goes a little up or down too: that is no height. Let go past what its
-			-- quests need, or its place has room for, it is as tall as they need again: laid out once with no height
-			-- at all, to see how tall that is. Where that is past what it reaches left to itself (Share), the height
-			-- you gave it is kept, or it would fall back short of it.
+			-- A corner dragged to make it wider goes a little up or down too: that is no height. Any other height
+			-- you let go at is kept, whatever its place would give it.
 			local tall = kept and kept.h or nil
-			if s.tall and math.abs(s.tall - s.h) >= SIZE.slack then
-				tall, s.tall = s.tall, false
-				Wear()
-				local need = card:GetHeight()
-				if tall >= need - SIZE.slack and (card.docked or need <= Share() + SIZE.slack) then tall = nil end
-			end
+			if s.tall and math.abs(s.tall - s.h) >= SIZE.slack then tall = s.tall end
 			if tall or math.abs(wide - WIDTH) >= 0.5 then
 				kept = Shy.HUD.Act.Keep(box)
 				kept.w, kept.h = wide, tall
@@ -3858,23 +3850,18 @@ function ns.SetupCard()
 	end
 	card.manage(card.titlebar)
 	if ns.GuideList then ns.GuideList.Create(card) end
-	-- The height its place leaves the card: ShyDock's column says how much; standing alone, down
-	-- to a little above the screen's foot, and left to itself no more than its share of the screen.
-	-- No taller than you made it (Most).
+	-- The height the card may reach. The height you made it (Most), wherever it stands: in ShyDock's deck what is
+	-- under it moves down. Until you size it, what its place leaves it: ShyDock's column says how much; standing
+	-- alone, down to a little above the screen's foot, and no more than its share of the screen.
 	card.room = function()
+		local most = Most()
+		if most then return most end
 		local dock = Shy.addons.Dock
 		local room = card.docked and dock and dock.DeckRoom and dock:DeckRoom(box)
-		local alone = not room
-		if alone then
-			local top = box:GetTop()
-			room = top and math.max(SIZE.room, top - 60) or nil
-		end
-		local most = Most()
-		-- (While a drag asks how tall it is by itself, nothing but the screen.)
-		local asking = shaping ~= nil and shaping.tall == false
-		if not most and alone and not asking then most = Share() end
-		if most then room = room and math.min(room, most) or most end
-		return room
+		if room then return room end
+		local top = box:GetTop()
+		room = top and math.max(SIZE.room, top - 60) or nil
+		return room and math.min(room, Share()) or Share()
 	end
 	-- In a fight the guide's buttons can't follow the body as it scrolls: while they are up then, it holds still.
 	card.held = function()

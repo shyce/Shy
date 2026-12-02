@@ -423,7 +423,41 @@ local function ArtFoot(kind)
 	return math.max(0, foot) * k * T.db.size * L.Scale(kind)
 end
 
+local Homes   -- (below: where every frame stands before the two are levelled)
+
+-- How far down its art a frame's bars start, in UIParent units, while it wears the game's art (else nil): the game
+-- draws your target's 2 higher in its frame than yours (GAME_ART's health), so two frames on one foot don't meet.
+local function ArtSink(kind)
+	local frame = F.byKey[kind]
+	local plate = frame and frame.plate
+	if not plate then return nil end
+	local border, game = plate:Worn("border")
+	if border ~= "game" then return nil end
+	local art, k = plate:GameScale(game)
+	if not (art and art.health and k) then return nil end
+	return art.health.y * k * T.db.size * L.Scale(kind)
+end
+
+-- Your frame and your target's side by side in the game's art: the one whose bars stand lower in its art raised so the
+-- two frames' bars meet on one line (raised, so neither comes nearer what stands under them). The game's own layouts
+-- stand them where Edit Mode has them.
+local function Level(homes)
+	local mine, its = ArtSink("player"), ArtSink("target")
+	if not (mine and its) or homes.game or math.abs(mine - its) < 0.01 then return homes end
+	local key = mine > its and "player" or "target"
+	local at = homes[key]
+	if not at then return homes end
+	local out = {}
+	for k, v in pairs(homes) do out[k] = v end
+	out[key] = { at[1], at[2], at[3], at[4] + math.abs(mine - its) }
+	return out
+end
+
 function P.Homes()
+	return Level(Homes())
+end
+
+function Homes()
 	local role = RoleHomes()
 	if role then
 		-- (A row comes centred on its place, a column hung from it by the side your frames are on: cells narrower or

@@ -167,8 +167,11 @@ C.RACK_COLUMNS, C.RACK_ROWS = 2, 6
 -- The flanks' racks are sized as beside two rows of bars and the plates on them, however many rows are on: the shape
 -- they had while bars grew with you. Beside three they'd stretch tall, with small buttons.
 C.FLANK_ROWS = 2
--- A rack's shapes (columns, rows), tried in this order: the one filling its room best wins (Shape).
+-- The console's rack shapes (columns, rows), tried in this order: the one filling its wing best wins (Shape).
 C.RACK_SHAPES = { { 2, 6 }, { 3, 4 }, { 4, 3 }, { 6, 2 } }
+-- The one shape each layout with racks beside the bars keeps, whatever is on: the number row reads across it, so a
+-- shape that moved would move your keys. Only the buttons' size fits the room.
+C.RACK_SHAPE = { flanks = { 3, 4 }, center = { 4, 3 }, healer = { 4, 3 }, tank = { 4, 3 }, minimal = { 4, 3 } }
 C.SHELF_COLUMNS = 6          -- buttons across a shelf (the open layout's side bars)
 C.BUTTONS = 12               -- across a bar
 -- Bottom bars from the floor up: the main bar is the top row (the reverse of Blizzard's default stack).
@@ -377,17 +380,17 @@ local function Fit(room, rows, limits, cap)
 	return max(limits.iconSize[1], min(limits.iconSize[2], cap or limits.iconSize[2], percent))
 end
 
--- The shape of a rack for `room` of height: of C.RACK_SHAPES, one that fits
+-- The shape of a rack for `room` of height: of `shapes` (C.RACK_SHAPES unless said), one that fits
 -- before any that overflows; of those, the one whose rows fill the most of it
 -- (a wing's worth of tiny buttons with bands of housing above and below is no
 -- rack), fills within a twentieth counting as equal; then the bigger buttons,
 -- then the earlier shape. Returns percent, columns, rows, block height, housing width.
--- least: the buttons' size they never go under (Least); a shape too tall for the room at it stands taller than
+-- least: the buttons' size they never go under; a shape too tall for the room at it stands taller than
 -- the room, the flattest that does.
 local NEAR = 0.05
-local function Shape(room, limits, cap, least)
+local function Shape(room, limits, cap, least, shapes)
 	local best
-	for _, shape in ipairs(C.RACK_SHAPES) do
+	for _, shape in ipairs(shapes or C.RACK_SHAPES) do
 		local percent = Fit(room, shape[2], limits, cap)
 		if least then percent = max(percent, min(least, cap or limits.iconSize[2])) end
 		local block, width = Upright(percent, shape[1], shape[2])
@@ -403,21 +406,16 @@ local function Shape(room, limits, cap, least)
 	return best.percent, best.columns, best.rows, best.block, best.width
 end
 
--- The flanks' least button size: what they get with every row of bars on (g.topAll) under `plates`.
-function C.Least(g, plates, limits)
-	return (Shape(g.topAll + plates - g.floor - 2 * C.RIM, limits, C.ICON))
-end
-
--- The room a rack fills beside the housing, floor to the plates' top, less its two rims: the flanks' as beside their
--- rows (g.topFlank), whatever is on; the layouts by role's beside the housing as it stands.
+-- The room a rack fills beside the housing, floor to the plates' top, less its two rims, whatever is on: the
+-- flanks' as beside their rows (g.topFlank), the layouts by role's as beside every row (g.topAll).
 function C.RackRoom(g)
-	local top = g.style == "flanks" and g.topFlank or g.housing.top
+	local top = g.style == "flanks" and g.topFlank or g.topAll
 	return top + g.plates - g.floor - 2 * C.RIM
 end
--- The least button size a rack keeps: none for the flanks (their room is fixed already); by role, every row's.
-function C.RackLeast(g, limits)
-	if g.style == "flanks" then return nil end
-	return C.Least(g, g.plates, limits)
+-- A racked layout's racks: its one shape (C.RACK_SHAPE) at the buttons' size that fills their room.
+-- -> percent, columns, rows, block height, housing width
+function C.Racks(g, limits)
+	return Shape(C.RackRoom(g), limits, C.ICON, nil, { C.RACK_SHAPE[g.style] })
 end
 
 -- How wide the side bars beside the housing are in a corner layout (a flank's or a shelf's housing, without
@@ -425,7 +423,7 @@ end
 local function Beside(want, g, style)
 	if not (want.rackLeft or want.rackRight) then return 0 end
 	if C.RACKED[style] then
-		local _, _, _, _, width = Shape(C.RackRoom(g), want.limits, C.ICON, C.RackLeast(g, want.limits))
+		local _, _, _, _, width = C.Racks(g, want.limits)
 		return width
 	end
 	if style == "open" then return C.SHELF_COLUMNS * g.button + (C.SHELF_COLUMNS - 1) * g.gap + 2 * C.PAD end
@@ -544,8 +542,11 @@ end
 local function Flanks(want, g)
 	local half = want.screen / 2
 	local h = Capped(g)
-	local percent, columns, rows, block, width = Shape(C.RackRoom(g), want.limits, C.ICON, C.RackLeast(g, want.limits))
-	local top = g.floor + block + 2 * C.RIM
+	local percent, columns, rows, block, width = C.Racks(g, want.limits)
+	-- By role the bars hang from the housing's top, so fewer rows lift the floor. The racks stay where every row
+	-- has them, so nothing beside the bars moves as rows come on.
+	local foot = g.role and g.floor - (g.topAll - g.housing.top) or g.floor
+	local top = foot + block + 2 * C.RIM
 	local leftOuter = h.left - C.SEAM - width
 	local rightOuter = h.right + C.SEAM + width
 	local rightLimit = g.meter and g.meter.art[1] or half - C.CORNER
@@ -553,15 +554,15 @@ local function Flanks(want, g)
 	local right = want.rackRight and rightOuter + C.SEAM <= rightLimit + C.EPS or false
 	g.rack = {
 		kind = "flank", flat = rows < columns, columns = columns, rows = rows,
-		percent = percent, width = width, bottom = g.floor + C.RIM,
+		percent = percent, width = width, bottom = foot + C.RIM,
 		lines = rows < columns and rows or columns, icons = columns * rows,
-		foot = g.floor, top = top,
+		foot = foot, top = top,
 		left = left and true or false, right = right and true or false,
-		slots = { [1] = { h.right + C.SEAM + C.PAD, g.floor + C.RIM }, [-1] = { h.left - C.SEAM - C.PAD, g.floor + C.RIM } },
+		slots = { [1] = { h.right + C.SEAM + C.PAD, foot + C.RIM }, [-1] = { h.left - C.SEAM - C.PAD, foot + C.RIM } },
 	}
 	g.rack.rects = {
-		[1] = right and { h.right + C.SEAM, g.floor, rightOuter, top } or nil,
-		[-1] = left and { leftOuter, g.floor, h.left - C.SEAM, top } or nil,
+		[1] = right and { h.right + C.SEAM, foot, rightOuter, top } or nil,
+		[-1] = left and { leftOuter, foot, h.left - C.SEAM, top } or nil,
 	}
 	g.left = left and leftOuter or h.left
 	g.right = right and rightOuter or h.right
@@ -642,7 +643,7 @@ function C.Build(want)
 
 	local blockTop = g.floor + C.RIM + g.under + g.shown * g.button + (g.shown - 1) * g.gap
 	local left, bottom, right, top = C.Wrap(-g.width / 2, g.floor + C.RIM, g.width / 2, blockTop)
-	-- The housing's top with every row of bars on (C.ORDER's): the side bars are sized for it (C.Least), so
+	-- The housing's top with every row of bars on (C.ORDER's): the side bars are sized for it (C.RackRoom), so
 	-- fewer rows never shrink them.
 	local rowsAll = #C.ORDER
 	local _, _, _, topAll = C.Wrap(-g.width / 2, g.floor + C.RIM, g.width / 2,

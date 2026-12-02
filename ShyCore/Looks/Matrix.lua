@@ -138,7 +138,8 @@ local function Dress(h)
 	h.matrixScan:Show()
 	h.matrixEdge:Show()
 	h.matrixFalls = rain == "falling"
-	if h.matrixFalls then
+	-- (A housing told its size stands on a nameplate: its rain stays still there, as small as it is and as many.)
+	if h.matrixFalls and not h.told then
 		falling[h] = true
 		clock:Show()
 	else

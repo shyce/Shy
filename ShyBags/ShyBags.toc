@@ -2,7 +2,7 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffBags|r
 ## Notes: Every character's bags, bank and mail, all searchable |cff888888/shy bags|r
 ## Author: Shyce Cream
-## Version: 5.4.0
+## Version: 5.4.3
 ## X-Date: 2026-12-01
 ## IconTexture: Interface\AddOns\ShyBags\Media\ShyBagsMarkColor
 ## Dependencies: ShyCore

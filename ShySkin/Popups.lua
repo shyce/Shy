@@ -33,6 +33,7 @@ ns.Module({
 	title = "Pop-ups",
 	desc = "The game's pop-ups, like the logout countdown, become steel panels with plate buttons.",
 	group = "window",
+	keepsGameArt = true,   -- (under the game's own look its pop-ups are the game's: Silver.lua lights them silver)
 	words = "confirm dialog popup",
 
 	Ready = function() return StaticPopup1 ~= nil end,

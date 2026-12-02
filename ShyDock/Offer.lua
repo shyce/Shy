@@ -464,14 +464,25 @@ function O.Build(parent, width, plan)
 	-- (Yours first in the classic row; the game's own last in the row by role: one grid, every row as long.)
 	local game
 	local function Back() return ns.char ~= nil and ns.char.previous ~= nil and (L.IsActive() or L.Started()) end
+	-- A game layout picked here is yours from now on. A console you tried is let go first, and the page stops
+	-- picking one. Else closing would put the tried one back, and Finish would set the console up again.
+	local function Leave(go)
+		if InCombatLockdown() then return end
+		if L.Previewing() then L.Unpreview() end
+		plan.screen.on, plan.screen.chosen = false, nil
+		go()
+		f:Refresh()
+	end
 	local function Games()
 		local items = { { heading = "The game's own layouts" },
 			{ text = "Before " .. Shy.Brand.FAMILY, sub = "Your layout from before setup", disabled = not Back(),
-				click = function() if Back() then L.GoBack() end end } }
+				click = function() if Back() then Leave(L.GoBack) end end } }
 		for _, def in ipairs(GAME.presets) do
 			local on = L.OnPreset(def.preset)
 			items[#items + 1] = { text = def.text, sub = "In your theme", on = on, disabled = on,
-				click = function() if not L.OnPreset(def.preset) then L.UsePreset(def.preset) end end }
+				click = function()
+					if not L.OnPreset(def.preset) then Leave(function() L.UsePreset(def.preset) end) end
+				end }
 		end
 		return items
 	end

@@ -1,5 +1,34 @@
 # Changelog
 
+## 5.4.3 (1 Dec 2026)
+
+### Changed
+- **ShyCore:** In the game's own look, hovers wear the game's tooltip frame. A unit's plaque wears your look's frame in every look
+- **ShyDock:** The cooldown manager starts Small. If you never picked a size, yours moves to Small once
+- **ShyDock:** The racks beside your bars keep one shape in each layout. Your number row stays put as bar rows come and go
+- **ShyDock:** Your essential cooldowns stay in one row. They shrink to fit instead of wrapping
+- **ShyPlates:** Nameplates sit in your look's own housing, with its frame and sky. The empty part of a bar is a darker well, so health reads at a glance
+- **ShyQuest:** You can make your quest card taller than its spot allows. In the deck, what's under it moves down
+- **ShySkin:** In the game's own look your bags, Esc menu, pop-ups and Edit Mode keep the game's frames. Silver greys them
+
+### Fixed
+- **ShyCore:** Buttons looked rough when drawn small. Their art keeps clean edges at every size now
+- **ShyCore:** Look art broke up into noise when it was drawn small. It keeps clean lines at every size now
+- **ShyCore:** The colored band behind a tooltip's title stopped short of the frame. It reaches both sides now
+- **ShyFrames:** Your frame and your target's sat at different heights in the game's art. Their bars line up now
+- **ShyPlates:** The count beside a nameplate's icon sat a hair off and blurred at some sizes. It's centered and sharp now. Threat colors are a touch softer
+- **ShySkin:** Tracked bars in the game's own look sat a gap off their icons. They line up and match the icon's height now
+
+## 5.4.2 (1 Dec 2026)
+
+### Fixed
+- **ShyDock:** Your cooldown manager's tracked bars could land on your frames. They sit clear of them now. The stance bar lost its glowing frame, which lagged in fights
+
+## 5.4.1 (1 Dec 2026)
+
+### Fixed
+- **ShyDock:** Picking the game's Classic or Modern layout threw out your cooldown manager. It stays now, and sits just over the game's bars
+
 ## 5.4.0 (1 Dec 2026)
 
 ### Added

@@ -177,8 +177,10 @@ local function PaintBuff(m, kit, item, scale)
 end
 
 -- The template leaves the bar 19 tall and 2 short of its icon. The icon is the slot: the bar meets it,
--- top, foot and the line between them, so the two borders are one. With the icon hidden (name only)
--- the bar takes the icon's place, as Blizzard's does.
+-- top, foot and the line between them, so the two borders are one. In the game's own art the bar keeps the
+-- game's gap and is only as tall as its icon. With the icon hidden (name only) the bar takes the icon's
+-- place, as Blizzard's does.
+local GAME_GAP = 2   -- the template's gap between icon and bar (CooldownViewer.xml)
 local function AlignBar(item)
 	local box, bar = item.Icon, item.Bar
 	if not (box and bar) then return end
@@ -190,7 +192,7 @@ local function AlignBar(item)
 		aligned[bar] = points
 	end
 	bar:ClearAllPoints()
-	bar:SetPoint("TOPLEFT", box, shown and "TOPRIGHT" or "TOPLEFT", 0, 0)
+	bar:SetPoint("TOPLEFT", box, shown and "TOPRIGHT" or "TOPLEFT", (shown and ns.GameArt()) and GAME_GAP or 0, 0)
 	bar:SetPoint("BOTTOMRIGHT", item, "BOTTOMRIGHT", 0, 0)
 end
 
@@ -202,15 +204,21 @@ local function UnalignBar(bar)
 	for _, point in ipairs(points) do bar:SetPoint(unpack(point)) end
 end
 
+-- The bar's height for its words, in the item's units: the item's own (the template's 30), which the bar meets top
+-- and foot (AlignBar). The bar's own may not be laid out yet when an item is first handed out.
+local function LineH(item)
+	local h = item:GetHeight()
+	return (not issecretvalue(h) and type(h) == "number" and h >= 18) and h or 30
+end
+
 local function PaintBar(m, kit, item, scale)
 	local box, bar = item.Icon, item.Bar
 	AlignBar(item)
 	tiles[item] = PaintIcon(m, kit, box, box.Icon, scale)
 
-	local barH = bar:GetHeight()
-	local tall = not issecretvalue(barH) and type(barH) == "number" and barH >= 26
 	-- Local height of the 30 template. 10px on a 15px bar is two thirds of that, the resource display's text.
-	local lineH = (not issecretvalue(barH) and type(barH) == "number" and barH >= 18) and barH or 30
+	local lineH = LineH(item)
+	local tall = lineH >= 26
 	local size = math.max(8, math.floor(lineH * 2 / 3 + 0.5))
 	local inset = math.max(4, math.floor(lineH / 3 + 0.5))
 	kit:Font(box.Applications, Shy.FONT_ROUNDED, math.max(8, size - 4), "OUTLINE")
@@ -235,13 +243,12 @@ local function PaintBar(m, kit, item, scale)
 	ShowKind(kit, item)
 end
 
--- In a look that wears the game's art a tracked bar stays the game's (its fill, track and icon), its words only made
--- readable: the game's small font shrinks with the bar (half the game's in the console), so its name and time are
--- set as PaintBar sets them, two thirds of the bar's height, on its middle.
+-- In a look that wears the game's art a tracked bar stays the game's (its fill, track and icon), as tall as its icon
+-- (AlignBar) and its words made readable: the game's small font shrinks with the bar (half the game's in the console),
+-- so its name and time are set as PaintBar sets them, two thirds of the bar's height, on its middle.
 local function GameBarWords(kit, item)
 	local box, bar = item.Icon, item.Bar
-	local barH = bar:GetHeight()
-	local lineH = (not issecretvalue(barH) and type(barH) == "number" and barH >= 18) and barH or 30
+	local lineH = LineH(item)
 	local size = math.max(8, math.floor(lineH * 2 / 3 + 0.5))
 	local inset = math.max(4, math.floor(lineH / 3 + 0.5))
 	kit:Font(box.Applications, Shy.FONT_ROUNDED, math.max(8, size - 4), "OUTLINE")
@@ -253,7 +260,10 @@ end
 
 local function PaintItem(m, kit, v, item)
 	if ns.GameArt() then
-		if not dressed[item] and v.bars then GameBarWords(kit, item) end
+		if v.bars then
+			AlignBar(item)
+			if not dressed[item] then GameBarWords(kit, item) end
+		end
 		dressed[item] = true
 		return
 	end
@@ -326,7 +336,7 @@ ns.Module({
 		end
 		-- The viewer's SetBarContent anchors every bar 2 past its icon (or on it, name only): against the icon again.
 		hooksecurefunc(BuffBarCooldownViewer, "SetBarContent", function(viewer)
-			if not m.on or ns.GameArt() then return end
+			if not m.on then return end
 			for item in viewer.itemFramePool:EnumerateActive() do
 				if not issecretvalue(item) and dressed[item] then AlignBar(item) end
 			end

@@ -50,6 +50,7 @@ L.TAG_GAP = 2
 L.TAG_DIGIT = 6      -- a digit's width at the count's size: read off the plate's own font by Plate:Arrange (text on a
                      -- plate can't be measured), this until it is; a count is as wide as its digits
 L.COUNT_LIFT = 0.5   -- the count's rise: a digit's ink sits a little under its line's middle
+L.TAG_LINE = 9       -- the count's line height, read off the plate's font with the digits (Plate's P.MeasureDigit)
 L.SEAT = 14          -- the same mark beside a name-only plate
 L.CREST, L.CREST_GAP = 15, 2   -- a PvP flag's crest before a player's name (its height), and the gap to the name
 -- A rank's seal on a full plate (an elite, a rare, a rare elite, a boss): a ring SEAL across, its middle SEAL_AT from the
@@ -61,9 +62,23 @@ L.SEAL, L.SEAL_AT, L.SEAL_TEXT = 20, -6, 9
 L.SEAL_RIM, L.SEAL_FACE, L.SEAL_DEEP = MEDIA .. "Seal", MEDIA .. "SealFace", 90
 L.SEAT_GAP = 3
 
-function L.TagWidth(count)
-	if not count then return L.TAG end
-	return L.TAG + L.TAG_DIGIT * #tostring(count) + L.TAG_GAP
+-- A measure in units as a whole number of pixels, where `per` (pixels a unit on the plate) is known.
+function L.Px(units, per)
+	return per and math.floor(units * per + 0.5) / per or units
+end
+
+-- The compartment's measures, each whole pixels: its gap, its picture, the count's room (as many of the widest digit
+-- as it has) and the width of them all, the housing's edge past it left out.
+function L.TagParts(count, per)
+	local gap, art = L.Px(L.TAG_GAP, per), L.Px(L.TAG - 2 * L.TAG_GAP, per)
+	local digits = count and #tostring(count) or 0
+	local room = digits > 0 and L.Px(L.TAG_DIGIT * digits, per) or 0
+	return gap, art, room, gap + art + gap + (digits > 0 and room + gap or 0)
+end
+
+function L.TagWidth(count, per)
+	local _, _, _, width = L.TagParts(count, per)
+	return width
 end
 
 -- Plaque: behind the name of a name-only plate whose tag is a lead, a housing of the look worn. Strip height =
@@ -96,9 +111,9 @@ L.BERTH = { side = 4, air = 2, foot = 3, wide = 1, widest = 2 }
 
 -- Fixed meaning colors; they don't follow the accent.
 L.COLORS = {
-	hostile  = { 0.87, 0.24, 0.22 },
-	neutral  = { 0.93, 0.78, 0.25 },
-	friendly = { 0.31, 0.78, 0.37 },
+	hostile  = { 0.87, 0.25, 0.21 },
+	neutral  = { 0.93, 0.78, 0.27 },
+	friendly = { 0.25, 0.83, 0.33 },
 	tapped   = { 0.56, 0.56, 0.60 },   -- tagged by someone else
 	-- Threat, in a group: a tank's bar runs from held down to lost as the lead over the next player shrinks;
 	-- a damage dealer's or healer's the other way, from held while far from pulling to lost once it is on them.

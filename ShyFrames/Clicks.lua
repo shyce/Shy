@@ -706,7 +706,7 @@ end
 local function Create()
 	local top = UI.HEAD.window.line + UI.LINE
 	win = UI.Window({
-		id = "shyframes.clicks", name = "ShyFramesClicksWindow", title = "Click casting",
+		id = "shyframes.clicks", portrait = "Interface\\Icons\\Spell_Holy_FlashHeal", name = "ShyFramesClicksWindow", title = "Click casting",
 		width = WIN.width, height = 100,
 		point = { "CENTER", "CENTER", 0, 60 },
 		shown = function() return open end,

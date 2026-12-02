@@ -715,7 +715,7 @@ local function Create()
 	UI, C, B = Shy.UI, Shy.UI.colors, Shy.Brand
 	local top = UI.HEAD.window.line + UI.LINE + PAD
 	win = UI.Window({
-		id = "shy.errors", name = "ShyErrorsWindow", title = "Errors",
+		id = "shy.errors", portrait = "Interface\\Icons\\INV_Misc_Bomb_02", name = "ShyErrorsWindow", title = "Errors",
 		width = WIDTH, height = HEIGHT,
 		point = { "CENTER", "CENTER", 0, 40 },
 		shown = function() return open end,

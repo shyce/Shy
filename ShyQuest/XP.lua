@@ -1,5 +1,5 @@
--- ShyXP integration: a level strip at the bottom of the card (standing in for ShyXP's stats box,
--- in ShyDock's deck too)
+-- ShyXP integration: a level strip at the bottom of the card or the simple tracker (standing in for ShyXP's stats
+-- box, in ShyDock's deck too)
 -- and XP figures on steps. Uses only ShyXP/API.lua; does nothing without ShyXP.
 -- The strip's bar is ShyXP's: past your XP, a band for the quests ready to hand in, then one for the rest
 -- of the log; under it each is said as a figure, after a swatch of its band's color.
@@ -351,7 +351,11 @@ local function CreateStrip(card)
 	return strip
 end
 
--- The card's strip, created on first use; nil when it isn't wanted.
+-- What carries a strip: the quest window's cards and the simple tracker. Each is refreshed as the time ticks.
+local holders = {}
+
+-- The strip at the foot of `card` (a quest window's card, or the simple tracker's list), created on first use; nil
+-- when it isn't wanted.
 function X.Strip(card)
 	if not X.StripWanted() then
 		if card.strip then card.strip:Hide() end
@@ -359,6 +363,7 @@ function X.Strip(card)
 	end
 	if not card.strip then
 		card.strip = CreateStrip(card)
+		holders[card] = true
 		if X.onStrip then X.onStrip(card, card.strip) end
 	end
 	return card.strip
@@ -369,10 +374,11 @@ function X.Height()
 	return HEIGHT + (Both() and REP_ROW or 0)
 end
 
--- Hides ShyXP's own box while the card carries the level.
+-- Hides ShyXP's own box while the quest window or the simple tracker carries the level.
 function X.Apply()
 	local xp = Other()
-	if xp then xp:SetDocked("ShyQuest", T.db.card.shown and Carried() or false) end
+	local tracker = ns.OurTracker ~= nil and ns.OurTracker.Wanted()
+	if xp then xp:SetDocked("ShyQuest", (T.db.card.shown or tracker) and Carried() or false) end
 	stale = true
 end
 
@@ -430,8 +436,8 @@ function X.Setup()
 		local now = GetTime()
 		if not (stale or rebuilt or now - refreshed >= EVERY) then return end
 		stale, refreshed = false, now
-		for card in pairs(ns.cards) do
-			if card.strip and card.strip:IsShown() then card.strip:Refresh() end
+		for holder in pairs(holders) do
+			if holder.strip:IsShown() then holder.strip:Refresh() end
 		end
 	end)
 end

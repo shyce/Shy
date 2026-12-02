@@ -270,7 +270,7 @@ local SKULL = "|TInterface\\TargetingFrame\\UI-TargetingFrame-Skull:0|t"
 
 -- Returns grade 1 to 3 (nil for none), level, and levels above you (nil for a skull level). Unit values can be secret.
 local function Danger(unit)
-	local can, dead = UnitCanAttack("player", unit), UnitIsDead(unit)
+	local can, dead = UnitCanAttack("player", unit), UI.UnitDead(unit)
 	if issecretvalue(can) or issecretvalue(dead) or not can or dead then return end
 	local level, class = UnitLevel(unit), UnitClassification(unit)
 	if issecretvalue(level) or issecretvalue(class) or type(level) ~= "number" then return end

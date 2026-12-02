@@ -339,7 +339,7 @@ function W.Start()
 	-- A rack slides out away from the dock: the right one's grip is on its left, the left one's on its right.
 	for key, side in pairs({ right = 1, left = -1 }) do
 		racks[key] = Shy.Drawer.Create({
-			id = "rack-" .. key, title = "Side bar", side = side > 0 and "left" or "right", default = "open", pad = 0,
+			id = "rack-" .. key, title = "Side bar", side = side > 0 and "left" or "right", default = "open", pad = 0, bars = true,
 			frames = function()
 				local bar = ns.Housed() and ns.Layout.IsActive() and ns.Layout.RackBar(side)
 				return { bar or nil }

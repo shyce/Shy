@@ -1,5 +1,57 @@
 # Changelog
 
+## 5.4.7 (2 Dec 2026)
+
+### Changed
+- **ShyCore:** If you had your voice addon built in before, you get one gold note after login. It says it works on its own now and where to build it in again
+
+### Fixed
+- **ShyCore:** Some notices were cut short when a look used its own letters. They fit their words now
+- **ShyQuest:** The road to your pin kept its old shape after you zoomed the map. It redraws to fit now
+
+## 5.4.6 (2 Dec 2026)
+
+### Added
+- **ShySkin:** Setup lists your voice addon under the quest window. Tick it to build it in, or leave it on its own
+
+### Changed
+- **ShyCore:** Your voice addon plays in our quest window only when you join it. There's a skip key beside play, and it stays on its own until then
+- **ShySkin:** The talent window has a search now. Your spec shows a tick, and the game's talent tab opens ours
+
+### Fixed
+- **ShySkin:** The talent button in the menu bar sometimes stopped answering clicks after the bar moved. It answers again
+- **ShySkin:** The talent window lost the game's frames and rings when you wore the game's own look. They stay now
+
+## 5.4.5 (2 Dec 2026)
+
+### Added
+- **ShyPlates:** Friendly players, NPCs and your pet each get their own plate size, width and name size. Friendly players can be a plain name too
+- **ShyQuest:** Your quest list can be resized now. XP and reputation sit under it, and a long lead title wraps instead of getting cut
+
+### Changed
+- **ShyBuffs:** Your buffs and the armor stand stay beside the minimap when it moves or grows. A spot you pick yourself stays yours
+- **ShyCore:** Small plaques get softer frame corners in the game's look. Buttons keep a faint glow at rest, and a new Lichen ground takes your color
+- **ShyCore:** In the game's own look, frames, rings and buttons take your color. Windows show a round icon up top
+- **ShyKeys:** The enemy nameplates key moves to Alt + V. Ctrl + V is already the game's. Other keys taken on Ctrl try Alt next
+- **ShyPlates:** Enemy players get a class-colored seal with their level. Their bar is red, or yellow while they can't fight you
+- **ShySkin:** At the merchant, the Sell key turns into Back to the goods on its page. It keeps its width, so a click doesn't slide it out from under you
+- **ShyTip:** Hovering a dead creature no longer shows a skinning or mining mark. Your quest already tells you what you want from it
+- **ShyTip:** Hovering a unit shows its level on the same tab as its plate. A dead unit's bar is just empty and grey, and a feigning hunter doesn't read as dead
+- **ShyTip:** A unit's level sits on a tab at the bar's left end. Rank shows as a mark on it, and an enemy player's tab wears their class color
+
+### Fixed
+- **ShyCore:** The alarm card popped up over your settings and setup windows. It sits under them now
+- **ShyCore:** The voice players' buttons got moved out of reach. Skip and pause stay where the game puts them, so you can press them
+- **ShyDock:** The stance bar floated alone when nothing else showed in the cockpit. It gets its plate now
+- **ShyFrames:** Heal predictions, shields and hit flashes drew over the art's lines in the game's look. They stay inside the bar now
+- **ShyPlates:** The dark ground behind a health bar poked past the line's cut corners. It sits inside the line now
+- **ShyPlates:** A full health bar stopped short of its frame on the right and at the foot. It reaches the frame all round now
+- **ShyPlates:** Plates showed through themselves when the game faded them, and a pale seam ran between the line and the bar. Both are gone
+- **ShyQuest:** Vahlarriel's Vengeance had you take it before the pendant was back. It waits for the pendant now. Your levelling guides are re-planned to match
+- **ShySkin:** The armor stand sat under the minimap, away from the rest. It stands beside the map's foot now, and drops under the corner when your buffs hang that low
+- **ShySkin:** Tracked bars in the game's own look were too small to read in the console. Their track and end light grow with the bar now
+- **ShyWay:** Your route tried to send you off a cliff in Thousand Needles. It skips that drop now
+
 ## 5.4.4 (1 Dec 2026)
 
 ### Fixed

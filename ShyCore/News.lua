@@ -176,7 +176,7 @@ end
 
 local function Create()
 	win = UI.Window({
-		id = "shy.news", name = "ShyNewsWindow", title = "What's new",
+		id = "shy.news", portrait = "Interface\\Icons\\INV_Letter_15", name = "ShyNewsWindow", title = "What's new",
 		width = K.WIDTH, height = 200,
 		point = { "CENTER", "CENTER", 0, 60 }, strata = "DIALOG",
 		shown = function() return open end,

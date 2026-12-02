@@ -44,7 +44,8 @@ local watched = ns.watched
 --                              with the hotkeys set it is done at once.  -> true, or false in a fight
 --
 -- What a key did before the board took it moves to Ctrl + that key (Keys.Hotkeys.HomeOf: C's character window
--- to Ctrl + C, B's bags to Ctrl + B, Mouse 4's autorun to Ctrl + Mouse 4), while that does nothing yet; one home a
+-- to Ctrl + C, B's bags to Ctrl + B, Mouse 4's autorun to Ctrl + Mouse 4), while that does nothing yet, else to Alt
+-- + it (V's enemy nameplates to Alt + V: Ctrl + V is the game's for all of them); one home a
 -- binding, and none for what moves you, turns the bar's pages or presses a button. A home is bound, kept and put
 -- back like any key set here (it was nothing before), said in chat when it is made, and goes again when you keep
 -- the key it came from. The plan's changes hold the homes too (from "": a free key), and plan.homes lists them.
@@ -383,7 +384,8 @@ function Hot.Paging(command)
 end
 
 -- Where what a key did goes when the board takes the key: Ctrl + that key (the character window from C to
--- Ctrl + C), so a hand finds it by the letter it knows. Only while Ctrl + the key does nothing (or that already),
+-- Ctrl + C), so a hand finds it by the letter it knows; Alt + it where Ctrl + it does something else (the enemy
+-- nameplates from V to Alt + V). Only while the one it goes to does nothing (or that already),
 -- one key a binding, and never what moves you, turns the bar's pages or presses a bar's button (its ability goes
 -- with its key). taken: keys and bindings given a home already this time, filled in.  -> the key, or nil
 -- The key you picked for it in the list comes first (ShyKeysDB.hotkeys.homeAt: binding -> key), while it is still
@@ -395,7 +397,8 @@ function Hot.HomeOf(key, command, taken)
 	local picked = book and book.homeAt and book.homeAt[command]
 	if HOT.moving[command] and not picked then return nil end
 	local over = book and book.over
-	for _, home in ipairs({ picked or false, not HOT.moving[command] and HOT.home .. key }) do
+	local free = not HOT.moving[command]
+	for _, home in ipairs({ picked or false, free and HOT.home .. key, free and HOT.homeElse .. key }) do
 		local now = home and not (taken and taken[home]) and not Keys.Moving(home) and GetBindingAction(home)
 		-- (the key you picked may do something else, while it is still what you said it could stop doing)
 		if now == "" or now == command or (now and home == picked and over and over[home] == now) then

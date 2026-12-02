@@ -9,8 +9,9 @@
 -- slots with their ranks as pips under them: the accent for ranks learned, gold for ranks waiting for Apply;
 -- a talent you hold in full color, one you haven't dimmed; a mint mark while a point can go in, the accent once
 -- full; grey while out of reach. Arrows light once the talent before is full. The foot: the points left, Undo,
--- Apply changes (gold while ranks wait), Reset. With dual spec, Primary and Secondary stand in the title strip;
--- the one you're not in shows its talents, with Activate where Apply stands. Your build (Shy.Build, ShyCore's: heard
+-- Apply changes (gold while ranks wait), Reset. Primary and Secondary stand in the title strip, as in the game's
+-- window: the one you're in ticked, Secondary locked until you learn dual spec. The one you're not in shows its
+-- talents, with Activate where Apply stands. A search by the ×: the talents it finds stand out, the rest dim. Your build (Shy.Build, ShyCore's: heard
 -- again on SHY_BUILD) is read against the tree as shown, staged ranks and all: its tree named under the tree's own,
 -- its next talents numbered on plates at their corners, the next one ringed (breathing while you have a point), the
 -- ranks it still puts in each talent as faint pips of your color, a talent it never takes a little dimmer, and each
@@ -22,7 +23,9 @@
 -- commits them (C_ClassTalents.CommitConfig), Undo rolls them back, Reset (asked twice) stages a reset of
 -- every tree. Which ranks wait for Apply: what each talent had when nothing was staged, noted as it is read.
 --
---   ns.TalentWindow.On(on)    takes the game's talent key and menu button (the module on), or gives them back
+--   ns.TalentWindow.On(on)    takes the game's talent key and menu button (the module on), or gives them back. The
+--                             game's window opened on your talents another way (its tip by the menu button) gives
+--                             way to this one
 --   ns.TalentWindow.Toggle(), .Open(), .Close(), .IsOpen()
 -- For other addons, Shy.addons.Skin:Talents() returns the same table, with .Button(node) (a talent's frame while
 -- the window shows it) and .Config(); bus SHY_TALENTS after every lay of the window.
@@ -86,6 +89,8 @@ local committed = {}        -- config -> node -> ranks it had when nothing was s
 local committing            -- Apply pressed: until the game says it is done
 local soon                  -- a lay is asked for the next frame
 local plan                  -- your build, read against this tree (Planned)
+local query                 -- the search's words, lower case; nil while it is empty
+local FOUND = { dim = 0.3 } -- a talent the search doesn't find
 local PLACE = { "next", "2nd", "3rd", "4th", "5th", "6th" }
 local TURN = { mask = Shy.MEDIA .. "TalentIconMask" }
 
@@ -332,6 +337,17 @@ local function About(node, rank)
 	if words == "" then words = nil end
 	if not words and spell and rank and rank > 0 then Ask(spell) end
 	return name, icon, words, entry
+end
+
+-- Whether the search finds a talent: every word typed in its name or its words. nil with nothing typed.
+local function Found(node)
+	if not query then return nil end
+	local name, _, words = About(node, math.max(1, node.ranks))
+	local text = ((name or "") .. " " .. (words or "")):lower()
+	for word in query:gmatch("%S+") do
+		if not text:find(word, 1, true) then return false end
+	end
+	return true
 end
 
 ---------------------------------------------------------------------------
@@ -818,7 +834,15 @@ local function Build()
 		onClose = function() open = false end,
 		-- Dual spec: Primary and Secondary as the window's own tabs on its strip, after the title (UI.Head lays
 		-- them, in its title's type and on the look's own middle).
-		head = { size = "window", title = TALENTS, tabs = { { DUAL_SPEC_PRIMARY or "Primary", DUAL_SPEC_SECONDARY or "Secondary" },
+		head = { size = "window", title = TALENTS,
+			buttons = { { search = { placeholder = SEARCH, onChange = function(text)
+				local typed = strtrim(text or ""):lower()
+				typed = typed ~= "" and typed or nil
+				if typed == query then return end
+				query = typed
+				if open then Lay() end
+			end }, width = 160 } },
+			tabs = { { DUAL_SPEC_PRIMARY or "Primary", DUAL_SPEC_SECONDARY or "Secondary" },
 			function(i)
 				local active = C_SpecializationInfo.GetActiveSpecGroup()
 				local want = i ~= active and i or nil
@@ -1108,6 +1132,8 @@ local function Dress(b, node)
 	local light = aside and 0.72 or 1
 	b.icon:SetVertexColor(light, light, light)
 	if turn then Badge(b.turn, turn) else b.turn:Hide() end
+	-- A search: what it finds stands out, the rest dims.
+	b:SetAlpha(Found(node) == false and FOUND.dim or 1)
 end
 
 -- The foot: points, Undo, Apply (or Activate), Reset.
@@ -1145,11 +1171,28 @@ local function Foot()
 	foot.reset:SetTone(plan and not plan.strayed and plan.off > 0 and C.bad or nil)
 end
 
+-- Your spec's icon, for the window's portrait: the game's, else the tree you've put the most into.
+local function SpecIcon(d)
+	local spec = C_SpecializationInfo.GetSpecialization()
+	local icon = spec and select(4, C_SpecializationInfo.GetSpecializationInfo(spec))
+	if icon and icon ~= 0 then return icon end
+	local best
+	for _, tab in ipairs(d.tabs) do
+		if not best or tab.spent > best.spent then best = tab end
+	end
+	return best and best.icon or nil
+end
+
 Lay = function()
 	if not box then return end
 	local d = Read()
 	data = d
 	if not d then return end
+	local icon = SpecIcon(d)
+	if icon ~= box.shyPortraitIcon then
+		box.shyPortraitIcon = icon
+		if UI.OnWindowTitle then UI.OnWindowTitle(box) end
+	end
 	for _, node in ipairs(d.nodes) do node.config = d.config end
 	plan = Planned(d)
 	local n = #d.tabs
@@ -1162,10 +1205,15 @@ Lay = function()
 	local fit = box.shyBodyFit
 	if not fit or math.abs(fit[1] - width) > 0.5 or math.abs(fit[2] - height) > 0.5 then UI.BodyFit(box, width, height) end
 
-	-- The tabs, only with a second spec to switch to.
+	-- The spec groups as the game's window has them: the one you're in ticked, the second shut until you learn dual spec.
 	local dual = (GetNumSpecGroups and GetNumSpecGroups() or 1) > 1
-	box.specs:SetShown(dual)
-	if dual then box.specs:Select(d.group) end
+	local active = C_SpecializationInfo.GetActiveSpecGroup()
+	box.specs:SetLocked(2, not dual and (TALENT_SPEC_LOCKED or "Unlock at your class trainer") or nil)
+	for i = 1, 2 do
+		local mark = (i == active and Skin.GLYPH.tick) or (i == 2 and not dual and Skin.GLYPH.lock) or nil
+		box.specs:SetMark(i, mark, i == active and Theme.Accent or C.dim)
+	end
+	if box.specs.selected ~= d.group then box.specs:Select(d.group) end
 
 	local seen = {}
 	for k, tab in ipairs(d.tabs) do
@@ -1271,8 +1319,29 @@ local function MicroTip(cover)
 	UI.Tip(cover, TALENTS, bound and ("Key: " .. GetBindingText(bound)) or nil, { side = "TOP" })
 end
 
+-- The game's window opened on your talents some other way (its tip by the menu button): yours instead. Out of a
+-- fight only (the game's window is protected in one); another player's talents stay the game's. It goes unseen at
+-- once and yours opens, so it never shows for a frame; it is closed a frame later, once the game is done opening it.
+local function Close(f)
+	if f:IsShown() and not InCombatLockdown() then HideUIPanel(f) end
+	f:SetAlpha(1)
+end
+local function GiveWay()
+	local f = PlayerSpellsFrame
+	if not (on and f and f:IsShown()) or InCombatLockdown() then return end
+	if f:IsInspecting() or not f:IsFrameTabActive(PlayerSpellsUtil.FrameTabs.ClassTalents) then return end
+	f:SetAlpha(0)
+	TW.Open()
+	C_Timer.After(0, function() Close(f) end)
+end
+local heard = false
+
 function TW.On(want)
 	want = want and true or false
+	if not heard and want then
+		heard = true
+		EventRegistry:RegisterCallback("PlayerSpellsFrame.TalentTab.Show", GiveWay, TW)
+	end
 	if want == on then return end
 	on = want
 	if on then

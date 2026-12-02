@@ -262,6 +262,21 @@ function Shy.MinimapShape()
 	return shape
 end
 
+-- The minimap as you see it: the panel an addon draws round it (HUD.SetHousing) while it shows, else the game's
+-- cluster. Left, bottom, right, top in UIParent units; nil while it can't be measured.
+function Shy.MinimapRect()
+	local cluster = MinimapCluster
+	if not cluster then return nil end
+	local frame = Shy.HUD.HousingOf(cluster) or cluster
+	local l, b, w, h = frame:GetScaledRect()
+	if not (l and b and w and h) or issecretvalue(l) or issecretvalue(b) or issecretvalue(w) or issecretvalue(h) then return nil end
+	local originX, originY = UIParent:GetScaledRect()
+	if not (originX and originY) then return nil end
+	local scale = UIParent:GetEffectiveScale()
+	l, b = (l - originX) / scale, (b - originY) / scale
+	return l, b, l + w / scale, b + h / scale
+end
+
 -- Called by whoever lays out the square map's title strip, each time it does: the row of buttons
 -- ends `gap` left of `before`, a frame standing in the strip (none: the strip is gone). Returns the
 -- row's frame, as wide as the buttons showing: what stands left of them ends at its left edge.

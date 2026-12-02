@@ -2,15 +2,22 @@
 -- packs are installed. That addon finds and plays each line itself, from the game's own quest and gossip
 -- events, and silences the NPC's greeting ahead of a line so the two never talk over each other.
 --
+-- Joined or on its own (V.Joined, ShyCoreDB.voice.joined). Off by default: the voice addon works as if Shy
+-- weren't here. Its captions stay where you drag them, with their own pause and skip. Nothing below
+-- happens then, but for its quest window buttons (Tuck), which would float where the game's hidden window is.
+-- Joined (a tick in setup's Windows and bars, or its Everything start), the rest of this file holds.
+-- An account that had it built in before that was a choice is told once, in chat, where to build it in (Told).
+--
 -- In the immersive dialog (Talk.lua) the voice is ours to show: the stage's own words light the word being
 -- said and type out as the voice reaches them (as the voice addon's settings ask), its pages turn with the
--- voice, and a key of the stage's plays and stops it. The voice addon's own windows show the line as they
+-- voice, and keys of the stage's stop, play and skip it. The voice addon's captions show the line as they
 -- do, standing on a piece of Shy's layout ("Voice captions"): placed by layout mode like any other, at home
 -- at the top of the screen's empty middle (under what runs along the top, clear of the character), hanging
--- from it; placed low on the screen, they grow up from it instead. Layout mode offers the piece only when
--- its captions can show: the voices on, quest text not immersive, and instant turn-in. A quest or gossip line is already on screen
--- in the quest window whatever kind of quest text is picked, so its captions show only with instant turn-in,
--- where no window does; every other line (places, books, bosses) keeps them.
+-- from it; placed low on the screen, they grow up from it instead. Its players (skip, pause, the line's
+-- progress) stay its own: where you put them with its unlock, always there to press. Layout mode offers the
+-- piece whenever the voice addon is joined. A quest or gossip line is already on screen in the quest window
+-- whatever kind of quest text is picked, so its captions show only with instant turn-in, where no window
+-- does; every other line (places, books, bosses) keeps them. Let go again, its captions go back where it had them.
 --
 -- A quest's page is read to you once. Opened again, its line (one this character has heard: ShyCoreDB.voice)
 -- is taken out of the voice addon's queue as it is queued and waits as a stopped line, for the voice's key to
@@ -22,7 +29,10 @@
 -- voice addon comes to it only after (it reads a page a moment after it opens, and one answered sooner once
 -- the quest is taken or handed in) it never begins.
 --
---   Shy.Voice.Has()              the voice addon is installed and speaks the API this was written for
+--   Shy.Voice.Here()             the voice addon is installed and speaks the API this was written for
+--   Shy.Voice.Name()             its name, as it calls itself
+--   Shy.Voice.Joined() / SetJoined(on)   it plays in Shy's quest window and layout (true), or on its own
+--   Shy.Voice.Has()              it is here and joined: every call below answers only then
 --   Shy.Voice.On()               its quest and gossip voices are on; nil without it
 --   Shy.Voice.SetOn(on)          turns them on or off, through its own switches
 --   Shy.Voice.Greetings() / SetGreetings(on)   NPCs' opening greetings, and quest pages opened again, read at
@@ -35,6 +45,7 @@
 --                                "paused" too for one held back since then; nil for none
 --   Shy.Voice.Toggle(since)      stops the line speaking, or plays a stopped one again from its start; with
 --                                `since`, plays the line held back since then
+--   Shy.Voice.Skip(since)        ends the line begun at or after `since`; what waits after it plays
 --   Shy.Voice.Hush(since, words) ends the line begun at or after `since` for good: its talk is over. With
 --                                `words` (the page's text, whole) that page is left: its line never begins
 --   Shy.Voice.Opened(words)      a page of these words is up (again): its line may be said
@@ -58,8 +69,8 @@
 -- "gossip" parts, RegisterCallback (CLIP_QUEUED, CLIP_STARTED, CLIP_STOPPED, AUDIO_CHANGED), a clip's key,
 -- text and source (its Remove and PlayNow), EndMuteGameDialogueAhead, GetCaption, GetNowPlaying, IsPaused,
 -- TogglePause, Skip, SplitCaption and WordMarks (the matching its own captions use: MarkLinks, Align, Pick,
--- Cut, Spans, Want). Its windows are found by their global names (WINDOWS), anchored to the stand (whenever
--- it places one again, it is put back: a post-hook on SetPoint) and held in a veil of ours over UIParent,
+-- Cut, Spans, Want). Its captions are found by their global name (WINDOWS), anchored to the stand (whenever
+-- it places them again, they are put back: a post-hook on SetPoint) and held in a veil of ours over UIParent,
 -- which hides them while a window already shows their line.
 
 local Shy = Shy
@@ -76,8 +87,9 @@ if Shy.Others then Shy.Others.Beside(OTHER, "Shy") end
 local API = 1            -- the version of its API this was written for
 local PARTS = { "quests", "gossip" }
 local LOOK = 0.05        -- seconds between looks at a line playing: as often as its own captions look
--- Its windows, by their globals (OTHER .. name): the captions, the small player and the large one.
-local WINDOWS = { "SubtitleFrame", "MinimalPlayerFrame", "PlayerFrame" }
+-- Its windows we place, by their globals (OTHER .. name): the captions alone. Its players carry the buttons you
+-- press and a mover of their own, so they are left where it puts them.
+local WINDOWS = { "SubtitleFrame" }
 local STAND = { w = 560, h = 96 }
 -- Seconds the lit word stays behind the voice's own reckoning: its words are timed by an estimate (each a
 -- share of the line by its letters; the voice packs carry no word times), which runs up to a word ahead on
@@ -88,6 +100,8 @@ local BEHIND = 0.45
 -- read of it; and seconds a page the talk has left keeps its line from beginning (as long as the voice addon
 -- keeps a page it never read, to read once the quest is taken or handed in).
 local AUTO, LATE = 1.5, 10
+-- Seconds after login that the one-time word to an account that had it built in comes (Told): past the login's lines.
+local TOLD_AT = 10
 -- The game's events that open or close a quest page, or have the voice addon read one it came too late for.
 local PAGES = { "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "QUEST_TURNED_IN" }
 
@@ -102,13 +116,38 @@ local kept           -- { clip, at }: a quest line held back (heard before), for
 local asking         -- that line while it is played, asked for
 local past = {}      -- a page's words -> when the talk left it
 
-local function Other()
+local function Installed()
 	local other = _G[OTHER]
 	if type(other) == "table" and type(other.IsCompatible) == "function" and other:IsCompatible(API) then return other end
 end
 
+local function Joined()
+	local db = rawget(_G, "ShyCoreDB")
+	return db ~= nil and type(db.voice) == "table" and db.voice.joined == true
+end
+
+-- The voice addon, while it is joined: everything of Shy's that works with it asks here.
+local function Other()
+	if Joined() then return Installed() end
+end
+
+function V.Here()
+	return Installed() ~= nil
+end
+
 function V.Has()
 	return Other() ~= nil
+end
+
+function V.Joined()
+	return Joined()
+end
+
+-- Its name as it gives it, without the game's color codes.
+function V.Name()
+	local _, title = C_AddOns.GetAddOnInfo(OTHER)
+	if issecretvalue(title) or type(title) ~= "string" or title == "" then return OTHER end
+	return (title:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
 function V.On()
@@ -388,6 +427,17 @@ function V.Toggle(since)
 	other:TogglePause()
 end
 
+-- Skipped: the line begun at or after `since` ends, and the voice addon's queue carries on. One held back is let go.
+function V.Skip(since)
+	local other = Other()
+	if not other then return end
+	if kept and kept.at >= since then
+		kept = nil
+		Tell()
+	end
+	if Live(other, since) then other:Skip() end
+end
+
 -- The talk a line belongs to ended under it (the immersive dialog closed: you walked away, left or answered):
 -- the quest or gossip line begun at or after `since` stops, speaking or paused. Whatever waits after it in
 -- the voice addon's queue carries on. With the page's words, the page is left: its line, come to late, is
@@ -467,7 +517,8 @@ end
 
 -- The stand: where the voice addon's own windows go, a piece of layout mode.
 
-local held = {}      -- its windows put on the stand, each hooked once
+local held = {}      -- its window on the stand -> { parent, strata, points } as the voice addon had it
+local wired = {}     -- its windows hooked (once each)
 local placing = false
 
 -- From the stand's top while it stands in the screen's upper half (they grow down), else from its foot (up).
@@ -492,15 +543,30 @@ local function Take()
 	for _, name in ipairs(WINDOWS) do
 		local frame = _G[OTHER .. name]
 		if type(frame) == "table" and type(frame.SetPoint) == "function" and not held[frame] then
-			held[frame] = true
-			local strata = frame:GetFrameStrata()
+			local was = { parent = frame:GetParent(), strata = frame:GetFrameStrata(), points = {} }
+			for i = 1, frame:GetNumPoints() do was.points[i] = { frame:GetPoint(i) } end
+			held[frame] = was
 			frame:SetParent(veil)
-			frame:SetFrameStrata(strata)
-			hooksecurefunc(frame, "SetPoint", function(self)
-				if not placing then Hold(self) end
-			end)
+			frame:SetFrameStrata(was.strata)
+			if not wired[frame] then
+				wired[frame] = true
+				hooksecurefunc(frame, "SetPoint", function(self)
+					if held[self] and not placing then Hold(self) end
+				end)
+			end
 			Hold(frame)
 		end
+	end
+end
+
+-- Let go: its windows go back where the voice addon had them, to drag with its own unlock.
+local function Release()
+	for frame, was in pairs(held) do
+		held[frame] = nil
+		frame:SetParent(was.parent)
+		frame:SetFrameStrata(was.strata)
+		frame:ClearAllPoints()
+		for _, point in ipairs(was.points) do frame:SetPoint(unpack(point)) end
 	end
 end
 
@@ -522,21 +588,15 @@ local function Home()
 	HUD.SetHome(V.stand, { "TOP", "BOTTOMLEFT", (left + right) / 2, top })
 end
 
--- Its captions can show: the voices on, and a line's words on no window of the game's (quest text not
--- immersive, instant turn-in). Only then does layout mode offer the piece.
-local function Captioned()
-	local I = Shy.Immersion
-	return V.Has() and V.On() == true and I ~= nil and I.QuestText() ~= "immersive" and I.InstantTurnIn() == true
-end
-
 local function Stand()
 	local box = HUD.Create({
 		id = "shycore.voice", title = "Voice captions",
 		width = STAND.w, height = STAND.h,
 		point = { "BOTTOM", "BOTTOM", 0, 220 },
-		-- Only in layout mode, and only while its captions can show: the windows on it show themselves.
+		-- Only in layout mode, and only while the voice addon is joined: the windows on it show themselves. (A
+		-- place, a book or a boss is captioned whatever the quest text, so it is always there to move.)
 		shown = function() return false end,
-		away = function() return not Captioned() end,
+		away = function() return not V.Has() end,
 		-- Off, the voices still speak; their words stay off the screen.
 		switch = {
 			get = Captions,
@@ -557,13 +617,56 @@ local function Stand()
 	return box
 end
 
--- Heard once every addon has loaded, whichever loaded first.
+-- Joined or let go, at once: let go, its windows go back to it and nothing of its lines is followed.
+function V.SetJoined(on)
+	on = on == true
+	if Joined() == on then return end
+	local db = rawget(_G, "ShyCoreDB")
+	if not db then return end
+	db.voice = db.voice or {}
+	db.voice.joined = on or nil
+	db.voice.told = true   -- (picked: nothing left to tell, Told)
+	if on then
+		Take()
+	else
+		Release()
+		playing, last, kept, asking, begun = nil, nil, nil, nil, nil
+		if ticker then
+			ticker:Cancel()
+			ticker = nil
+		end
+	end
+	if V.stand then
+		Home()
+		HUD.Update(V.stand)
+	end
+	Tell()
+end
+
+-- Told once: an account that had it built in before that was a choice (its lines heard, or its captions
+-- switched, are left from then) hears in gold that it is on its own now, and where to build it in again.
+local function Told()
+	local db = rawget(_G, "ShyCoreDB")
+	local voice = db and db.voice
+	if type(voice) ~= "table" or voice.told or voice.joined ~= nil then return end
+	voice.told = true
+	if voice.heard == nil and voice.captions == nil then return end
+	C_Timer.After(TOLD_AT, function()
+		if Joined() then return end
+		core:Print("|cff" .. Shy.Theme.Hex(Shy.UI.colors.alert) .. V.Name() .. " works on its own now. To build it into our quest window, "
+			.. "tick it on the Windows and bars page of /shy setup, or pick Everything there.|r")
+	end)
+end
+
+-- Heard once every addon has loaded, whichever loaded first. Its lines are followed only while it is joined.
 local function Hook()
-	local other = Other()
+	local other = Installed()
 	if hooked or not other then return end
 	hooked = true
+	Told()
 	other:RegisterCallback("CLIP_QUEUED", Queued)
 	other:RegisterCallback("CLIP_STARTED", function(clip)
+		if not Joined() then return end
 		Take()
 		Started(clip)
 	end)

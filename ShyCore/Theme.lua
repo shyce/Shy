@@ -23,6 +23,7 @@
 --   Theme.Deep(r, g, b, lc)      -> r, g, b: the color as the ground white words stand on: itself while white
 --                                   reads on it at `lc` (LC_BODY), else a deeper shade of it (a white's silver,
 --                                   a yellow's gold)
+--   Theme.Sink(r, g, b, t)       -> r, g, b: the color t (0 to 1) of the way to black, sinking as Theme.Deep's does
 --   Theme.Veil(r, g, b, ir, ig, ib, lc) -> 0 to 1: how much of an ink laid over the color white words need to
 --                                   read on it at `lc` (LC_BODY); 0 where they read already
 --   Theme.AccentHolds()          -> whether words read on the accent itself (UI.colors.face is the accent)
@@ -331,25 +332,26 @@ local function SinkLean(h, s)
 	return 0
 end
 
-function Theme.Deep(r, g, b, lc)
-	lc = lc or Theme.LC_BODY
-	local Lc = Theme.Lc
-	if -Lc(1, 1, 1, r, g, b) >= lc then return r, g, b end
+-- The color `t` of the way down to black (0 to 1), sinking as Theme.Deep's does.
+function Theme.Sink(r, g, b, t)
 	local h, s, l = ToHSL(r, g, b)
 	local chroma = (1 - abs(2 * l - 1)) * s
-	local lean = SinkLean(h, s)
-	local function At(t)
-		local nl = l * (1 - t)
-		local room = 1 - abs(2 * nl - 1)
-		return FromHSL(h + lean * t, room > 0 and min(s, chroma * SINK.chroma / room) or 0, nl)
-	end
+	local nl = l * (1 - t)
+	local room = 1 - abs(2 * nl - 1)
+	return FromHSL(h + SinkLean(h, s) * t, room > 0 and min(s, chroma * SINK.chroma / room) or 0, nl)
+end
+
+function Theme.Deep(r, g, b, lc)
+	lc = lc or Theme.LC_BODY
+	local Lc, Sink = Theme.Lc, Theme.Sink
+	if -Lc(1, 1, 1, r, g, b) >= lc then return r, g, b end
 	local lo, hi = 0, 1
 	for _ = 1, 12 do
 		local t = (lo + hi) / 2
-		local dr, dg, db = At(t)
+		local dr, dg, db = Sink(r, g, b, t)
 		if -Lc(1, 1, 1, dr, dg, db) >= lc then hi = t else lo = t end
 	end
-	return At(hi)
+	return Sink(r, g, b, hi)
 end
 
 -- Quiet words or a mark (a row you may pass by): the color a tad quieter on its surface, never greyed out. It keeps
@@ -2089,9 +2091,9 @@ Theme.PRESETS = {
 		look = "forged", accent = "class", bar = "auto", slot = "auto", health = "class" },
 	-- (The game's own look, the starter: offered next to the house's, in sight on the first row. Its metal two ways.)
 	{ key = "bronze", name = "Native Bronze", desc = "The game's own window frame, metal and font. What's yours looks like part of the game.",
-		look = "native", accent = "bronze", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "bronze" } },
+		look = "native", accent = "bronze", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "bronze", tint = false } },
 	{ key = "silver", name = "Native Silver", desc = "The game's own frames, font and bars, in silver.",
-		look = "native", accent = "silver", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "silver" } },
+		look = "native", accent = "silver", bar = "auto", slot = "band", health = "game", font = "friz", options = { metal = "silver", tint = false } },
 	{ key = "monster", name = "Monster", desc = "Black hide, venom veins creeping in from its corners, a scar under every title.",
 		look = "stitched", accent = "venom", bar = "auto", slot = "auto", health = "accent", options = { leather = "scaled" } },
 	{ key = "grunge", name = "Grunge", desc = "Scrap steel streaked with rust, its paint chipped to the metal.",

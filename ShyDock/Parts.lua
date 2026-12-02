@@ -116,14 +116,17 @@ function P.Small(g, now, side)
 	return { min(f[1], e[1]), min(f[2], e[2]), max(f[3], e[3]), max(f[4], e[4]) }
 end
 
--- The armor stand (ShySkin's): a seam left of the minimap column, its top on the line the guide hangs from
--- (a seam under the map's foot), so it stands beside the column's head, clear of the buff rows over it.
--- w, h: the piece's size in screen units. Returns l, b, r, t on whole units.
+-- The armor stand (ShySkin's): a seam left of the minimap, its foot on the map's foot, as ShySkin stands it on
+-- its own. A map too short for it under the buff rows (P.AURA_ROWS from the screen's top) has it under the map's
+-- corner instead, a seam under, beside the column's head. w, h: the piece's size in screen units. Returns
+-- l, b, r, t on whole units.
 function P.StandHome(now, w, h)
 	local SEAM, CORNER = Console.SEAM, Console.CORNER
 	local r = math.floor(now.screen / 2 - CORNER - now.map.width - SEAM)
-	local t = math.floor(now.height - CORNER - now.map.height - SEAM)
-	return r - w, t - h, r, t
+	local foot = now.height - CORNER - now.map.height
+	local b = math.floor(foot + 0.5)
+	if b + h > now.height - CORNER - P.AURA_ROWS * P.CELL - SEAM then b = math.floor(foot - SEAM) - h end
+	return r - w, b, r, b + h
 end
 
 -- Where it stands in the layout `g` (piece: the threat meter's, or nil): at home, unless a classic layout's threat

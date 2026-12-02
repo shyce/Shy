@@ -227,7 +227,7 @@ local function Sync()
 	Shy:Fire("SHY_NAMEPLATES")
 end
 
--- CVars. Friendly nameplates in instances are forbidden, so Blizzard draws them. To match `friendNames`
+-- CVars. Friendly nameplates in instances are forbidden, so Blizzard draws them. To match `friendPlayers` ("name")
 -- there, these two CVars are held while it is on and restored after: names alone, in class colors where
 -- `classColors` has them. Nameplate CVars can't change in combat.
 -- (Settings runs at every PLAYER_ENTERING_WORLD: going into an instance and coming out of one.)
@@ -258,7 +258,11 @@ local REVEAL_ORDER = { "nameplateShowEnemies", "nameplateShowFriendlyNpcs", "nam
 -- How small a far plate gets: held at its full size while the plates are on, so a plate keeps one size as the camera
 -- moves and the art's fine lines never come and go between pixels.
 local MIN_SCALE = "nameplateMinScale"
-local HELD = { [PET_PLATES] = true, [FRIEND_PLATES] = true, [GUILD_LINE] = true, [STACK] = true, [MIN_SCALE] = true }
+-- Kinds the game draws "simplified": scaled well down, the name hidden unless targeted. A friend is a name already
+-- on our plates, so friendly players and NPCs are held off it while the plates are on (minions stay the game's).
+local SIMPLE = "nameplateSimplifiedTypes"
+local HELD = { [PET_PLATES] = true, [FRIEND_PLATES] = true, [GUILD_LINE] = true, [STACK] = true, [MIN_SCALE] = true,
+	[SIMPLE] = true }
 for _, name in ipairs(FRIEND_NAMES) do HELD[name] = true end
 local settingsWaiting = false
 
@@ -295,6 +299,22 @@ local function Stacking(db)
 	end
 end
 
+-- Friends never simplified while the plates are on; the whole setting kept as it was, and put back once they are off.
+local function Unsimplified(db)
+	local kinds = Enum.NamePlateSimplifiedType
+	if db.on then
+		local now = GetCVar(SIMPLE)
+		if now == nil or not kinds then return end   -- (no such setting here)
+		if db.cvars[SIMPLE] == nil then db.cvars[SIMPLE] = now end
+		for _, kind in ipairs({ kinds.FriendlyPlayer, kinds.FriendlyNpc }) do
+			if C_CVar.GetCVarBitfield(SIMPLE, kind) == true then C_CVar.SetCVarBitfield(SIMPLE, kind, false) end
+		end
+	elseif db.cvars[SIMPLE] ~= nil then
+		SetCVar(SIMPLE, db.cvars[SIMPLE])
+		db.cvars[SIMPLE] = nil
+	end
+end
+
 local function Settings()
 	if ns.left then return end   -- (given back for good: Shy.Leave)
 	if InCombatLockdown() then
@@ -303,7 +323,7 @@ local function Settings()
 	end
 	settingsWaiting = false
 	local db = T.db
-	local wanted = db.on and db.friendNames
+	local wanted = db.on and db.friendPlayers == "name"
 	-- ShyTweaks' classNames feature sets the same two CVars and saves their old values. While it holds
 	-- one, it owns the restore value, and ours (the older one) is handed over to it.
 	local tweaks = Shy.addons.Tweaks
@@ -322,10 +342,20 @@ local function Settings()
 	local minions = db.pets or (db.ownPet and UnitExists("pet"))
 	Hold(db, PET_PLATES, db.on and not IsInInstance(), minions and "1" or "0")
 	-- (Held on only while a minion is to have its plate; else as you had it.)
-	Hold(db, FRIEND_PLATES, db.on and not IsInInstance() and minions and true or false, "1")
+	-- Friendly players' plates turned off since they were held on (Shift + V, or the game's settings): yours to hide,
+	-- so they stay off until you show them again. (Your pet's plate goes with them: the game nests the one in the other.)
+	local friends, held = GetCVar(FRIEND_PLATES), db.on and not IsInInstance() and minions and true or false
+	if held and db.cvars[FRIEND_PLATES] ~= nil and friends == "0" then
+		db.friendsOff = true
+		db.cvars[FRIEND_PLATES] = nil   -- (nothing to put back: off is how you want them)
+	elseif db.friendsOff and friends == "1" and db.cvars[FRIEND_PLATES] == nil then
+		db.friendsOff = nil
+	end
+	Hold(db, FRIEND_PLATES, held and not db.friendsOff, "1")
 	Hold(db, GUILD_LINE, db.on, "0")
 	Hold(db, MIN_SCALE, db.on, "1")
 	Stacking(db)
+	Unsimplified(db)
 	for name in pairs(db.cvars) do
 		if not HELD[name] and not (db.on and REVEAL[name]) then Hold(db, name, false) end
 	end
@@ -506,6 +536,11 @@ local HANDLERS = {
 		if P.layering then
 			P.layering = false
 			Each("Layer")
+		end
+		-- A plate given another kind of unit in the fight takes that kind's sizes now.
+		if P.fitting then
+			P.fitting = false
+			Each("Fit")
 		end
 		-- Only the plates whose aura groups waited (built in the fight, or a setting changed in it).
 		if ns.Auras.waiting and not ns.Auras.Restricted() then ns.Auras.CatchUp() end

@@ -73,41 +73,15 @@ S.LOOKS, S.WIDTH, S.GAP, S.APART = LOOKS, WIDTH, GAP, APART
 local box
 local made = {}                  -- look -> its container, built when first wanted
 
--- Beside ShySkin's minimap panel when there is one, else the game's minimap: the row's top on its top line, a
--- seam left of it. The row's top right corner from the screen's; nil while neither can be measured.
-local function Corner()
-	local skin = Shy.addons.Skin
-	local left, _, _, top
-	if skin and skin.MinimapPanel then left, _, _, top = skin:MinimapPanel() end
-	if not left then
-		left, top = MinimapCluster:GetLeft(), MinimapCluster:GetTop()
-		if left == nil or issecretvalue(left) or issecretvalue(top) then return nil end
-		local scale = MinimapCluster:GetEffectiveScale() / UIParent:GetEffectiveScale()
-		left, top = left * scale, top * scale
-	end
+-- Beside the minimap as you see it: the row's top on its top line, a seam left of it. It goes with the map as
+-- the map moves or grows (HUD's `follow`). A place you gave the shelf yourself stays yours. nil while the map
+-- can't be measured.
+local function Home()
+	local left, _, _, top = Shy.MinimapRect()
+	if not left then return nil end
 	local dock = Shy.addons.Dock
 	local seam = dock and dock.Seam and dock:Seam() or 4
-	return left - seam - UIParent:GetWidth(), top - UIParent:GetHeight()
-end
-
-local function Home()
-	local x, y = Corner()
-	return { "TOPRIGHT", "TOPRIGHT", x or -260, y or -6 }
-end
-
--- The panel is as wide as the quest tracker's and is placed again whenever that, the game's own layout or the
--- map's shape changes, and nothing tells of it: the corner is looked at twice a second, and the shelf goes
--- with it. A place you gave the shelf yourself stays yours.
-local FOLLOW = 0.5
-local corner = {}   -- the corner the home was last given: x, y
-
-local function Follow()
-	if not box then return end
-	local x, y = Corner()
-	if not x then return end
-	if corner.x and math.abs(x - corner.x) < 0.05 and math.abs(y - corner.y) < 0.05 then return end
-	corner.x, corner.y = x, y
-	HUD.SetHome(box, { "TOPRIGHT", "TOPRIGHT", x, y })
+	return { "TOPRIGHT", "TOPRIGHT", left - seam - UIParent:GetWidth(), top - UIParent:GetHeight() }
 end
 
 local function Scale()
@@ -222,7 +196,8 @@ function S.Start()
 	box = HUD.Create({
 		id = "shybuffs-shelf", title = "Buffs",
 		width = (L.line or WIDTH) * Scale(), height = L.rows * L.row * Scale(),
-		point = Home(),
+		point = { "TOPRIGHT", "TOPRIGHT", -260, -6 },
+		follow = Home,
 		shown = Shown,
 	})
 	-- A buff that never runs out was seen for the first time: the forever group takes it.
@@ -232,10 +207,4 @@ function S.Start()
 			for _, c in pairs(made) do K.Filters(c, "forever", kept) end
 		end)
 	end)
-	Shy:On("SHY_CONSOLE", Follow)
-	local events = CreateFrame("Frame")
-	events:RegisterEvent("UI_SCALE_CHANGED")
-	events:RegisterEvent("DISPLAY_SIZE_CHANGED")
-	events:SetScript("OnEvent", Follow)
-	C_Timer.NewTicker(FOLLOW, Follow)
 end

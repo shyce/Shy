@@ -57,7 +57,7 @@ end
 
 function Win.Init()
 	box = UI.Window({
-		id = "shygroup",
+		id = "shygroup", portrait = "Interface\\Icons\\INV_Misc_GroupNeedMore",
 		name = "ShyGroupWindow",
 		title = "ShyGroup window",
 		width = Win.WIDTH,

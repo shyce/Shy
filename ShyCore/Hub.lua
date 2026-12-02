@@ -486,22 +486,23 @@ local function Header()
 end
 
 local function Place(down, room)
-	local scroll = win.box.scroll
+	local box = win.box
+	local scroll, focus = box.scroll, Focused()
 	local left = W.EDGE + W.RAIL + W.PAD - W.IN
-	if Focused() then
+	if focus then
 		left = max(W.PAD - W.IN, math.floor(((win.bodyW or W.WIDTH) - (W.IN + win.pageW + W.SCROLL)) / 2))
 	end
-	if scroll.shyDown == down and scroll.shyRoom == room and scroll.shyLeft == left then return end
-	scroll.shyDown, scroll.shyRoom, scroll.shyLeft = down, room, left
+	if scroll.shyDown == down and scroll.shyRoom == room and scroll.shyLeft == left and scroll.shyFocus == focus then return end
+	scroll.shyDown, scroll.shyRoom, scroll.shyLeft, scroll.shyFocus = down, room, left, focus
 	scroll:ClearAllPoints()
+	-- (A page in the middle keeps its bar at the window's edge too. The margin at its left passes the wheel on.)
 	scroll:SetPoint("TOPLEFT", win.body, "TOPLEFT", left, down)
-	if Focused() then
-		-- (A page in the middle: its bar right beside it, not off at the window's edge.)
-		scroll:SetPoint("TOPRIGHT", win.body, "TOPLEFT", left + W.IN + win.pageW + W.SCROLL, down)
-	else
-		scroll:SetPoint("TOPRIGHT", win.body, "TOPRIGHT", -W.RIGHT, down)
-	end
+	scroll:SetPoint("TOPRIGHT", win.body, "TOPRIGHT", -W.RIGHT, down)
 	scroll:SetHeight(room)
+	box.margin:ClearAllPoints()
+	box.margin:SetPoint("TOPLEFT", win.body, "TOPLEFT", 0, down)
+	box.margin:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMLEFT")
+	box.margin:SetShown(focus)
 end
 
 -- The room on show fitted to the window's height: its scroll area, its own fit (the theme's lists), how tall it
@@ -711,7 +712,7 @@ end
 
 local function Create()
 	local box = UI.Window({
-		id = "shyhub", name = "ShyHubWindow", title = B.FAMILY, width = W.WIDTH, height = W.HEIGHT,
+		id = "shyhub", portrait = "Interface\\Icons\\INV_Misc_Gear_01", name = "ShyHubWindow", title = B.FAMILY, width = W.WIDTH, height = W.HEIGHT,
 		grip = { flow = Lay, min = { W.WIDTH, W.HEIGHT }, max = { W.WIDTH - W.PAGE + W.MOST } },
 		-- (lent, the guest may keep it out of sight a while, open still: a fight while setting up)
 		point = { "CENTER", "CENTER", 0, 30 }, strata = "HIGH", maximize = true,
@@ -802,6 +803,13 @@ local function Create()
 	box.scroll = UI.ScrollArea(box, W.IN + W.PAGE + W.SCROLL, W.PAGE_H)
 	box.content = box.scroll.content
 	box.content:SetWidth(W.IN + W.PAGE)
+	-- The empty margin left of a page in the middle: the wheel there scrolls the page.
+	box.margin = CreateFrame("Frame", nil, box)
+	box.margin:EnableMouseWheel(true)
+	box.margin:SetScript("OnMouseWheel", function(_, delta)
+		box.scroll:GetScript("OnMouseWheel")(box.scroll, delta)
+	end)
+	box.margin:Hide()
 
 	-- While it is open: the page on show measured, and the rail's words kept up as settings change.
 	local measured, told = 0, 0
@@ -938,6 +946,8 @@ function Hub.Lend(guest)
 		box.mode:Show()
 		Hub.PlaceMode()
 		box.content.shyTall = nil
+		-- (A room that scrolls itself left the window's scroll still. The guest's pages scroll in it.)
+		box.scroll:Rest(false)
 		box.scroll:SetVerticalScroll(0)
 		box:SetIgnoreParentAlpha(true)
 	end

@@ -83,7 +83,7 @@ local WORLDS = {
 	woods = { files = "Woods", tone = { 0.022, 0.02, 0.013 }, face = 0.55, rays = 0.22, glow = 0.5, motes = "rise",
 		hover = { 0.85, 0.78, 0.60 }, bar = "bark", slot = "vine", ground = "moss" },
 	flowers = { files = "Flowers", tone = { 0.03, 0.024, 0.03 }, face = 0.45, rays = 0.14, glow = 0.6, motes = "fall",
-		hover = { 1.0, 0.80, 0.88 }, bar = "gem", slot = "vine", ground = "moss" },
+		hover = { 1.0, 0.80, 0.88 }, bar = "gem", slot = "vine", ground = "lichen" },
 	cave = { files = "Cave", tone = { 0.012, 0.012, 0.022 }, face = 0.92, rays = 0, glow = 0.25, motes = "glint",
 		hover = { 0.62, 0.74, 1.0 }, bar = "gem", slot = "gilt", ground = "obsidian" },
 }

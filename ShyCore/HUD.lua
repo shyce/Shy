@@ -60,6 +60,10 @@
 --                                                    -- Left out, they scale it; false, it has none
 --       top = { order = 30 },                        -- optional: it stands in the column down from the top's
 --                                                    -- middle, which gives it its place (Top.lua)
+--       follow = function() return point end,       -- optional: a home that goes with what it stands by (the
+--                                                    -- minimap: Shy.MinimapRect). Looked at twice a second; nil
+--                                                    -- keeps the last. A home another addon gives (SetHome)
+--                                                    -- wins until SetHome(box, nil) hands it back
 --       name = "GlobalName",                         -- optional
 --   })
 --   box.ownSize = true                  -- the box offers its own sizes: no Size entries in its menu or panel
@@ -188,9 +192,10 @@ local Follow               -- places again what is docked to a box (Docking, bel
 local Rect                 -- a box's rectangle in UIParent units (Dragging with snapping, below)
 local MoverShown           -- whether a box's mover shows (Boxes, below)
 local dragging             -- the box in hand (Dragging with snapping, below)
-local GRID, SNAP = 16, 8
+local GRID = 16
+local SNAP = 5             -- this near a line (the screen's, another piece's edge, the grid's), a dragged edge lands on it
 local SEAM = 4             -- the gap two pieces keep: a dragged box snaps this far off another's side
-local SEAT = 24            -- a box let go of this near its home goes home
+local SEAT = 12            -- a box let go of this near its home goes home; a window this near another's side docks
 local MIN_SCALE, MAX_SCALE = 0.5, 2
 
 local function Saved(box)
@@ -884,8 +889,8 @@ local function Snap(box, left, bottom, width, height)
 		end
 	end
 
-	-- The grid's lines (Grid.lua): the face's left, right or middle on the nearest one, however far. Only where
-	-- nothing above is in reach that way: lining up with what is there matters more.
+	-- The grid's lines (Grid.lua): the face's left, right or middle on one within reach. Only where nothing above
+	-- is in reach that way: lining up with what is there matters more.
 	local grid = Shy.Grid
 	local snaps = not grid or grid.Snaps()
 	if grid and snaps then
@@ -895,19 +900,19 @@ local function Snap(box, left, bottom, width, height)
 			local across, up = fw * edge / 2, fh * edge / 2
 			if free then
 				local x = gx + Round(l + across - gx, step)
-				X(x - across, x, math.huge)
+				X(x - across, x)
 			end
 			if open then
 				local y = gy + Round(b + up - gy, step)
-				Y(y - up, y, math.huge)
+				Y(y - up, y)
 			end
 		end
 	end
 
-	-- With no grid, a fine step, unless snapping is off.
+	-- Nothing in reach: it stays where it was let go.
 	local rawL, rawB = l, b
-	l = bestX and bestX[2] or (snaps and Round(l, GRID / 2) or l)
-	b = bestY and bestY[2] or (snaps and Round(b, GRID / 2) or b)
+	l = bestX and bestX[2] or l
+	b = bestY and bestY[2] or b
 
 	-- Where it lands, outlined while it is dragged: a box of ours snaps there as it is let go of. (A game
 	-- frame is placed where it snaps as it moves: it needs none.)
@@ -1664,9 +1669,39 @@ local function Reach(box)
 	box:SetClampRectInsets(across, -across, 0, down)
 end
 
+-- Homes that go with what they stand by (`follow`). Nothing tells when that moves (the game's layout, a panel
+-- that grows), so they are looked at twice a second, by one ticker for them all.
+local follow = { every = 0.5 }
+
+function follow.Near(a, b)
+	if not (a and b) or a[1] ~= b[1] or a[2] ~= b[2] then return false end
+	return math.abs(a[3] - b[3]) < 0.05 and math.abs(a[4] - b[4]) < 0.05
+end
+
+function HUD.Follow()
+	for _, box in ipairs(boxes) do
+		if box.followFn and not box.homeTaken then
+			local point = box.followFn()
+			if point and not follow.Near(box.defaultPoint, point) then
+				box.defaultPoint = point
+				HUD.Apply(box)
+			end
+		end
+	end
+end
+
 function HUD.Create(def)
 	local box = CreateFrame("Frame", def.name, UIParent)
 	box.id, box.title, box.defaultPoint, box.shownFn = def.id, def.title, def.point, def.shown
+	if def.follow then
+		box.followFn = def.follow
+		box.defaultPoint = def.follow() or def.point
+		if not follow.ticker then
+			follow.ticker = C_Timer.NewTicker(follow.every, HUD.Follow)
+			-- (The map placed or reshaped: at once, not at the next look.)
+			Shy:On("SHY_MINIMAP_PLACED", HUD.Follow)
+		end
+	end
 	box.awayFn = def.away
 	box.secure, box.inCombat = def.secure, def.inCombat
 	box.hang, box.window = def.hang, def.window
@@ -2295,12 +2330,17 @@ end
 -- The home is the box's default position and what reset returns it to; a position the player set
 -- wins. point: { boxPoint, screenPoint, x, y }. For an adopted frame, nil returns it to Blizzard's anchors.
 -- scale: the size the home comes at (an adopted frame's, on Blizzard's own), until the player sizes it.
+-- A box that follows (`follow`) stays where it is given; nil hands it back to its own.
 function HUD.SetHome(box, point, scale, size)
 	box.givenScale = scale
 	if box.foreign then
 		box.given = point
 		box.givenSize = size
 	else
+		if box.followFn then
+			box.homeTaken = point ~= nil
+			point = point or box.followFn() or box.madePoint
+		end
 		box.defaultPoint = point
 	end
 	HUD.Apply(box)

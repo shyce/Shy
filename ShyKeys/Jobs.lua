@@ -126,6 +126,7 @@ local HOT = {
 	moving = { MOVEFORWARD = true, MOVEBACKWARD = true, STRAFELEFT = true, STRAFERIGHT = true, TURNLEFT = true,
 		TURNRIGHT = true, MOVEANDSTEER = true },
 	home = "CTRL-",          -- where what a key did goes: Ctrl + that key
+	homeElse = "ALT-",       -- or Alt + it, where Ctrl + it does something already (Ctrl + V: all nameplates)
 	step = 22, stepGap = 10, -- a step of the keys' page: its number's plate, and the room after it
 	followGap = 12, buttons = 12 + 24 + 12 + 20,   -- the button under the choices, and Follow my talents under it
 	steer = { STRAFELEFT = "TURNLEFT", STRAFERIGHT = "TURNRIGHT" },   -- the turn each side key did before it strafed

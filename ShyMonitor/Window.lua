@@ -210,7 +210,7 @@ end
 
 local function Create()
 	box = UI.Window({
-		id = "shymonitor", name = "ShyMonitorWindow", title = "Task manager",
+		id = "shymonitor", portrait = "Interface\\Icons\\INV_Misc_PocketWatch_01", name = "ShyMonitorWindow", title = "Task manager",
 		width = W.WIDTH, height = W.HEIGHT,
 		point = { "CENTER", "CENTER", 0, 30 },
 		shown = function() return open end,

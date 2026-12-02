@@ -874,21 +874,23 @@ local GILT, GILT_IDLE = { 0.88, 0.70, 0.34 }, { 0.55, 0.44, 0.22 }
 local VINED, VINED_IDLE = { 1, 1, 1 }, { 0.72, 0.72, 0.72 }
 -- Inked: the art is the ink alone, white, and its tint is the ink's own black (full or empty), so an item's
 -- quality can color it as it does any frame. Black itself, nothing near it: the screen shows a dark tint lighter
--- than its number (0.03 came out a tenth, a grey line where the ink was black). Its well is your color deepened
--- toward a comic panel's night, so the ink reads round an empty slot as round a full one.
+-- than its number (0.03 came out a tenth, a grey line where the ink was black). Its well is your color sunk DEEP of
+-- the way to black in its own hue (Theme.Sink: a gold goes amber, not the olive a grey night made of it), so the ink
+-- reads round an empty slot as round a full one.
 local INKED = { 0, 0, 0 }
-local INK_WELL = { night = { 0.07, 0.072, 0.09 }, deep = 0.45 }
+local INK_WELL = { deep = 0.45 }
 function INK_WELL.color()
 	local r, g, b = Shy.Theme.Accent()
-	local n, k = INK_WELL.night, INK_WELL.deep
-	return { r + (n[1] - r) * k, g + (n[2] - g) * k, b + (n[3] - b) * k }
+	r, g, b = Shy.Theme.Sink(r, g, b, INK_WELL.deep)
+	return { r, g, b }
 end
 -- The wells, each the floor of a look's own material as its bars are (GROUND_BY_LOOK: whatever finish frames it).
 -- Each is drawn in `hands` hands (a slot wears one, picked when it is made, so a grid of empty slots never repeats a
 -- mark). Its art's body stands at `body` of its color, so the color is the theme's well lifted (lift) to put the body
 -- where the plain well was and let the material's light show over it, or a color of its own: Eclipse's and
 -- Charred's your color deepened (light leaking round a dark slab, fire in the cracks of char), Comic's your
--- color toward a panel's night, Salvage's a neutral grey (its rust is drawn in its own colors).
+-- color sunk in its own hue, Salvage's a neutral grey (its rust is drawn in its own colors), Lichen's a soft shade
+-- of your color (LICHEN: its saturation at most, its lightness), as lichen grows in any color.
 local function Lifted(k)
 	return function()
 		local w = Shy.Skin.colors.well
@@ -912,6 +914,13 @@ local GAME = { frame = "UI-HUD-ActionBar-IconFrame", full = "UI-HUD-ActionBar-Ic
 	bagFull = "bags-item-slot64", bagEmpty = "bags-item-slot-blank", bagFrame = "Interface\\Common\\WhiteIconFrame" }
 local BAG_ICON = { 0.5, 0.5, 0.5, 0.6 }
 local WHITE = { 1, 1, 1 }
+local LICHEN = { s = 0.5, l = 0.62 }
+function LICHEN.color()
+	local Theme = Shy.Theme
+	local h, s = Theme.ToHSL(Theme.Accent())
+	local r, g, b = Theme.FromHSL(h, math.min(s, LICHEN.s), LICHEN.l)
+	return { r, g, b }
+end
 local GROUNDS = {
 	game = { name = "Forever", hands = 0, body = 1, game = true },                  -- the game's own slot, as its buttons have it
 	forged = { file = "WellForged", hands = 1, body = 0.5, color = Lifted(2.0) },      -- a knurled steel floor
@@ -928,15 +937,17 @@ local GROUNDS = {
 	bound = { file = "WellBound", hands = 1, body = 0.42, color = Deepened(0.5) },     -- polished leather, dyed deep
 	rain = { file = "WellRain", hands = 3, body = 0.12, color = Deepened(0.6) },       -- a dark screen, a little rain in it
 	moss = { file = "WellMoss", hands = 3, body = 0.4, color = { 0.40, 0.62, 0.36 } }, -- dark loam, moss grown over it
+	lichen = { file = "WellMoss", hands = 3, body = 0.4, color = LICHEN.color },      -- the same loam, lichen in your color over it
 	galaxy = { file = "WellGalaxy", hands = 3, body = 0.5, color = { 0.5, 0.5, 0.5 } },  -- deep space in black glass (in its own colors)
 }
 Slot.GROUNDS = GROUNDS
 -- The wells to pick from (Slot.SetGround), in the order the theme's picker lists them, each by its name.
 local GROUND_NAMES = { forged = "Knurled steel", glass = "Dark glass", frost = "Frosted glass", obsidian = "Obsidian",
 	hide = "Padded leather", brushed = "Brushed steel", bronze = "Hammered bronze", rust = "Scrap steel", char = "Char",
-	ink = "Brushed ink", scales = "Reptile hide", bound = "Polished leather", rain = "Rain", moss = "Moss", galaxy = "Deep space" }
+	ink = "Brushed ink", scales = "Reptile hide", bound = "Polished leather", rain = "Rain", moss = "Moss", lichen = "Lichen",
+	galaxy = "Deep space" }
 Slot.GROUND_ORDER = { "game", "forged", "glass", "frost", "obsidian", "hide", "brushed", "bronze", "rust", "char", "ink", "scales",
-	"bound", "rain", "moss", "galaxy" }
+	"bound", "rain", "moss", "lichen", "galaxy" }
 for key, name in pairs(GROUND_NAMES) do GROUNDS[key].name = name end
 -- A look of its own file says its own (UI.LookKind's `ground`: a key, or a function giving one by its options).
 local GROUND_BY_LOOK = setmetatable({ forged = "forged", steel = "glass", clear = "frost", eclipse = "obsidian", riveted = "brushed" },
@@ -1082,12 +1093,14 @@ function Slot.GroundFor(look)
 end
 
 -- The theme's metal, which the game's art wears as the game's own bars and gryphons do: in a look that keeps the game's
--- art (the native look) as the game ships it, or greyed and lit cool in its silver; in any other the look's steel.
--- Returns the color, and whether the art is greyed first.
-function Slot.GameMetal()
+-- art (the native look) greyed and lit in your color (UI.NativeMetal); in any other the look's steel. Returns the
+-- color, and whether the art is greyed first. `part`: "bag", a bag slot's border, stays the game's in the native look
+-- (in your color it would read as an item's quality); "well" is lit only halfway, as the game's grounds are.
+function Slot.GameMetal(part)
 	local UI = Shy.UI
 	if UI.LookGameArt and UI.LookGameArt() then
-		if UI.NativeSilver and UI.NativeSilver() then return UI.NATIVE_SILVER, true end
+		local metal = part ~= "bag" and UI.NativeMetal and UI.NativeMetal(part == "well" and UI.NATIVE_GROUND or nil)
+		if metal then return metal, true end
 		return WHITE, false
 	end
 	return C.metal, true
@@ -1430,7 +1443,8 @@ local function Colors(slot)
 	local shape, mark, off = slot.shape, slot.mark, slot.off or slot.hidden
 	local style = StyleOf(slot)
 	-- (The game's art, a frame or a well, wears the theme's metal: Slot.GameMetal.)
-	local metal, grey = Slot.GameMetal()
+	local metal, grey = Slot.GameMetal(slot.bag and "bag" or nil)
+	local wellMetal, wellGrey = Slot.GameMetal("well")
 	-- A mark speaks first; a quality only on a slot that shows its frame.
 	local quality = not mark and not slot.bare and not off and slot.quality or nil
 	local jewel = quality and quality > Enum.ItemQuality.Common and QUALITY.Jewel(quality) or nil
@@ -1449,7 +1463,7 @@ local function Colors(slot)
 			slot.well:SetAtlas(atlas)
 		end
 	end
-	local well = slot.fill or (ground and (gameWell and metal or ground.color)) or style.well or C.well
+	local well = slot.fill or (ground and (gameWell and wellMetal or ground.color)) or style.well or C.well
 	if type(well) == "function" then well = well() end
 	if slot.fill and ground then
 		local k = 1 / ground.body
@@ -1458,7 +1472,7 @@ local function Colors(slot)
 		well = slot.lifted
 	end
 	Tinted(slot.well, well)
-	Grey(slot.well, gameWell and (grey or slot.fill ~= nil))
+	Grey(slot.well, gameWell and (wellGrey or slot.fill ~= nil))
 	-- An empty slot of your bags, in any look: its bag's icon greyed over the well, as the game's combined bags show it,
 	-- and lit in your accent, as faint as the game has it (EMPTY_BAG_SLOT_EFFECT_COLOR's alpha; BAG_ICON's while that
 	-- can't be read).
@@ -1476,14 +1490,17 @@ local function Colors(slot)
 	-- As opaque as the Icon wells setting asks (Slot.WellArt), and a glazed one as clear as the Background makes it.
 	slot.well:SetAlpha((slot.glazed and GLAZE + (1 - GLAZE) * Shy.Theme.Strength() or 1) * Slot.WellArt())
 	local frame = (mark and not lipped and mark) or slot.steel
+	-- (A bag slot's steel is the game's metal, never your color: in it a plain item would read as another quality.)
+	local bagSteel = slot.bag and Shy.UI.NativeGameMetal and Shy.UI.NativeGameMetal() or nil
 	if not frame then
-		frame = style.game and metal or Calm((slot.empty and Hue(style.empty)) or Hue(style.color))
+		local worn = (bagSteel and style.color == "metal") and bagSteel or Hue(style.color)
+		frame = style.game and metal or Calm((slot.empty and Hue(style.empty)) or worn)
 		if quality ~= nil and not slot.empty then
 			-- A slot holding an item says its quality on its frame, in every finish alike: the frame wears the theme's
 			-- steel (a white item's: a little under its light), that steel dull and dark (a grey one's) or leaning to the quality's color,
 			-- whatever color the finish wears empty (the ink's black, a look's own color). A finish drawn in several
 			-- colors keeps them, dulled for a grey item.
-			local steel = style.own and frame or C.metal
+			local steel = style.own and frame or bagSteel or C.metal
 			if jewel and slot.flat then
 				frame = jewel.line
 			elseif lined and not style.own then

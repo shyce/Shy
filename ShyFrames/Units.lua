@@ -112,7 +112,7 @@ local function Standing(unit)
 		if pvp then return FRIENDLY end
 		return CIVILIAN
 	end
-	local tapped, dead = UnitIsTapDenied(unit), UnitIsDead(unit)
+	local tapped, dead = UnitIsTapDenied(unit), Shy.UI.UnitDead(unit)
 	if Secret(tapped, dead) then return UNKNOWN_COLOR end
 	if tapped or dead then return TAPPED end
 	local reaction = UnitReaction(unit, "player")

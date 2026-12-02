@@ -769,6 +769,7 @@ end
 --       on = function() return M.on end,              -- the module paints
 --       try = function(fn) Shop.Try(M, fn) end,       -- how a draw of the module's is run
 --       glyph = "coin",                               -- the mark at the face's corner (one of Shy.Hover's)
+--       portrait = "Interface\\Icons\\...",         -- the picture in a look's round portrait
 --       width, height, least = { w, h },              -- its made and least size (the talk window's, unless told)
 --       flow = function() end,                        -- dragged to another size
 --       close = function() end,                       -- closed by its ×: leave them
@@ -806,7 +807,7 @@ function Shop.Desk(def)
 	local least = def.least or WIN.least
 	local desk = setmetatable({ def = def }, Desk)
 	local box = UI.Window({
-		id = def.id, title = def.title, width = def.width or WIN.w, height = def.height or WIN.h,
+		id = def.id, title = def.title, width = def.width or WIN.w, height = def.height or WIN.h, portrait = def.portrait,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return def.on() == true end,
 		head = { size = "window", title = " " },

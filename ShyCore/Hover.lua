@@ -45,9 +45,10 @@
 --   }
 --   A row starts with one of: glyph (a name from Hover.GLYPHS, or "check"), icon (a texture, shown in a Shy.Slot),
 --   seat, or nothing. Also: lit = true (current), done = true (ticked, dim), quiet = true, indent = 1,
---   tint (glyph color), color (text color), rightColor, count = { have, need } (pips, up to 12),
+--   tint (glyph color), color (text color), rightColor, count = { have, need } (the numbers at the right),
 --   wrap = false (one line, truncated), name = true (its words are a name: one too long for its line keeps
---   its last word and the initials of the rest, UI.ShortName, and stays on one line).
+--   its last word and the initials of the rest, UI.ShortName, and stays on one line),
+--   caption = true (its words alone, in small dim capitals: what something is, above what it says).
 --
 --   opts = { dock = frame, side = "LEFT" | "RIGHT" | "TOP" | "BOTTOM" (default: where there is room)
 --            | "CURSOR" (goes with the cursor, on whichever side of it has room),
@@ -83,7 +84,7 @@
 --   and note are the quiet word at the head's right, sub the line under the title, a dial's way the arrow
 --   and distance there, each section its heading, rows, words and bar. With no title the strip is the name.
 --   content.card = true     card content as it is drawn: see "The card"
---   content.plate = { }     a unit: level ring, name plaque that is the health bar, drop-down card: see "The plate"
+--   content.plate = { }     a unit: level tab and name on the health bar, drop-down card: see "The plate"
 --
 --   Shy.Hover.Tip(owner, title, text, opts)     -- a title and a sentence; opts.hints, opts.side, opts.at, opts.sections
 --   Shy.Hover.Attach(frame, title, text, opts)  -- the same on enter / leave; title and text may be functions
@@ -93,7 +94,7 @@
 --   lines:AddLine(text, r, g, b, wrap)          --    first line is the title; a line of one space starts a section,
 --                                               --    and Shy.Hover.Heading(text) after it is that section's heading
 --   lines:AddDoubleLine(left, right, r, g, b, r2, g2, b2)   -- three leading spaces indent a line;
---                                               --    a count in a line ("Wolf Meat: 3/8") is drawn as pips (Hover.Tally)
+--                                               --    a count in a line ("Wolf Meat: 3/8") stands at its right (Hover.Tally)
 --   Shy.Hover.ShowLines(owner, lines, opts)     -- opts.strip, opts.hints
 --
 --   Seats: seat.set(frame) is given a square frame, cached by seat.key and size, and is called on every fill;
@@ -127,7 +128,6 @@ local MEDIA = Shy.MEDIA
 local WIDTH, TIP_WIDTH = 262, 224   -- the widest a hover with a title and one without may grow
 local WAY = 18               -- a card's arrow, the size ShyQuest's card draws its own
 local PICTURE = 224          -- the width a card with a picture asks for
-local PIPS, PIP_W, PIP_H = 12, 4, 8
 local BAR = 9                -- bar height: a rim around five units of hatch
 local FOOT_IN = 10           -- left inset of the foot's content
 local SLIDE = 0.16           -- seconds the foot's slide takes
@@ -139,7 +139,6 @@ local GAP = 5                -- default distance from the owner when not docked
 local FADE = 0.08            -- fade-in seconds
 local GRACE = 0.08           -- seconds a hover outlives its owner, so the mouse can reach the next row or the hover
 local DRAG_START = 6         -- screen pixels a press must move to become a drag of the hover
-local ICE = { 0.47, 0.84, 1.00 }
 local WHITE = { 1, 1, 1 }
 
 -- Each picture is drawn three times, two texels a unit: for 12 units (24px cells), for 16 (32px) and for
@@ -174,7 +173,7 @@ function Hover.GlyphText(name, color, size)
 end
 
 -- A count written into a row's words ("Tough Wolf Meat: 3/8", "3/8 Tough Wolf Meat") or standing alone
--- at its right ("3/8") becomes the row's count: pips, the numbers at the right, the name alone as its
+-- at its right ("3/8") becomes the row's count: the numbers at the right, the name alone as its
 -- words. What stood at the right before (a drop chance) follows the name.
 function Hover.Tally(row)
 	local text, right = row.text or "", row.right
@@ -952,16 +951,6 @@ local function Hang(row, under)
 	return 0, Led(row) and LeadSize(row) + 4 - 8 or 0
 end
 
--- How many pips a row's count is drawn with (none past PIPS), and how wide that many stand.
-local function Pips(row)
-	local need = row.count and row.count[2] or 0
-	return need > 0 and need <= PIPS and need or 0
-end
-
-local function PipSpan(pips)
-	return pips * (PIP_W + 1.5) - 1.5
-end
-
 -- A name in the room its line has (row.name): whole where it fits, else its last word and the initials of the
 -- rest (UI.ShortName). A single word has no shorter form: the line cuts it.
 local function Named(card, name, wide)
@@ -1029,16 +1018,6 @@ local function Line(card, about, x, y, room, inset)
 		right:SetPoint("TOPRIGHT", card, "TOPLEFT", x + room, -y)
 		taken = math.ceil(right:GetStringWidth()) + 10
 	end
-	-- A count's pips stand before its numbers, as on a step's row.
-	local pips = Pips(about)
-	if pips > 0 then
-		local have = about.count[1] or 0
-		local from = x + room - (taken > 0 and taken - 5 or 0) - PipSpan(pips)
-		for i = 1, pips do
-			Flat(card, "ARTWORK", i <= have and ICE or WHITE, i <= have and 1 or 0.12, from + (i - 1) * (PIP_W + 1.5), y + 2, PIP_W, PIP_H)
-		end
-		taken = (taken > 0 and taken - 5 or 0) + PipSpan(pips) + 8
-	end
 	local text = Text(card, CARD.text, nil, about.color or ((about.quiet or about.done) and C.dim) or C.text)
 	text:SetPoint("TOPLEFT", card, "TOPLEFT", at, -y)
 	local wide = math.max(40, x + room - at - taken)
@@ -1079,9 +1058,9 @@ local function Natural(card, block)
 		for _, row in ipairs(block.rows or band.rows or {}) do
 			local inset
 			inset, under = Hang(row, under)
-			local wide = (row.indent or 0) * 8 + inset + (Led(row) and LeadSize(row) + 4 or 0) + Measure(card, CARD.text, nil, row.text)
-			if row.right and row.right ~= "" then wide = wide + Measure(card, CARD.text, nil, row.right) + 12 end
-			if Pips(row) > 0 then wide = wide + PipSpan(Pips(row)) + 8 end
+			local wide = row.caption and Measure(card, CARD.small, nil, Caps(row.text))
+				or (row.indent or 0) * 8 + inset + (Led(row) and LeadSize(row) + 4 or 0) + Measure(card, CARD.text, nil, row.text)
+			if row.right and row.right ~= "" and not row.caption then wide = wide + Measure(card, CARD.text, nil, row.right) + 12 end
 			widest = math.max(widest, wide)
 		end
 		return widest + sides
@@ -1336,9 +1315,16 @@ local function Blocks(card, blocks, y, wide)
 			end
 			local under = 0
 			for _, row in ipairs(block.rows) do
-				local inset
-				inset, under = Hang(row, under)
-				y = y + Line(card, row, x, y, room, inset)
+				if row.caption then
+					local caption = Text(card, CARD.small, nil, C.dim)
+					caption:SetText(Caps(row.text))
+					caption:SetPoint("TOPLEFT", card, "TOPLEFT", x, -(y + 1))
+					y = y + CARD.small + 5
+				else
+					local inset
+					inset, under = Hang(row, under)
+					y = y + Line(card, row, x, y, room, inset)
+				end
 			end
 		elseif block.band then
 			-- A darker band across the full width, for the thing being compared against.
@@ -1543,12 +1529,12 @@ end
 --
 --   content = { card = true, about =, open = "rest", body = { ... },
 --     plate = {
---       title = "Deep Juices",  level = "6",  levelColor =,
+--       title = "Deep Juices",  level = "6",  levelColor =,   -- the level's tab in that color (an enemy player's class)
 --       titleColor = { r, g, b },                       -- the name's ink (white when none: an enemy player's is red),
 --                                                       -- lightened as far as it must to read on the shaded fill
 --       crest = "Alliance" | "Horde" | "FFA",           -- before the name: a PvP flag's crest (UI.PvPCrest)
---       rank = "elite" | "rare" | "rareelite" | "boss",  -- its dragon round the level's ring (UI.RankDragon)
---       dead = true,                                    -- dead: grey, the bar empty, "Dead" where the percent was
+--       rank = "elite" | "rare" | "rareelite" | "boss",  -- its mark on the level's tab: wings, a star, a skull
+--       dead = true,                                    -- dead: grey and the bar empty (no word: that says it)
 --       health = { live = function() return 0 to 1 end, color = { r, g, b } },   -- may be secret, as bar.live; the fill
 --                                                       -- is the theme's bar in the color itself, under a shade of
 --                                                       -- its own hue that lifts along it (PlateShade), so the name reads
@@ -1561,36 +1547,39 @@ end
 --       marks = { seat, ... },                          -- pictures past the plaque's point; a seat's
 --                                                       -- live(frame) is asked again while the plate is up
 --                                                       -- and hides the mark by returning false
---       danger = { color =, tab = "+3" },               -- ring and level in that color, plus a tab on the ring
---       lit = true,                                     -- kept: white ring
+--       danger = { color =, tab = "+3" },               -- the level's tab in that color, a label under it
+--       lit = true,                                     -- kept: the tab's seam white
 --     } }
 -- The hover frame is the dropping card; the plate is drawn above and left of it, and Place positions
 -- by the plate.
 
 PLATE = {
-	ring = 33, face = 40,          -- ring size, and its art's size (DialPlate, drawn for it)
-	tall = 20, top = 6.5, point = 8,   -- plaque: height, offset below the ring's top, pointed end
+	start = 4, cap = 22, seam = 2,   -- the level's tab at the bar's left end: where it starts (the frame's border to its
+	                                 -- left), its width, and the seam between it and the bar
+	rank = 12,                       -- a rank's mark on the tab's top corner
+	high = 26,                       -- the plate's height: its frame, top to foot
+	tall = 18, top = 4, point = 8,   -- the bar: its height, how far under the plate's top, its pointed end
 	power = 2, groove = 1, sheen = 0.4,   -- the resource line along the bar's foot: its height, the dark line over it, its sheen
 	reads = 78, far = 50,          -- the contrast white words keep on the fill under its shade: where the name starts, and
 	                               -- at the bar's far end (PlateShade)
 	capital = 0.7,                 -- capitals' height for a font's size: the percent stands on the name's baseline
-	name = 13, level = 15, percent = 9, line = 10,   -- font sizes
+	name = 12, level = 12, percent = 9, line = 10,   -- font sizes
 	crest = 16,                    -- a PvP flag's crest before the name: its height
 	mark = 16, gap = 4, check = 0.2,   -- marks: size, gap between them, seconds between asking `live` again
 	said = 6,                      -- the percent's right end, in from the bar's
 	caption = 9,                   -- the line under the plate, in small capitals
-	from = 29, short = 12,         -- the card starts this far in from the plate's left and ends this far short of its point
+	from = 3, short = -1,          -- the card starts this far in from the plate's left and ends this far short of its end:
+	                               -- its housing (PLATE.house past it) flush with the plate's frame on both sides
 	hang = 13,                     -- the card's top is this far below the plate's (behind the plaque)
-	body = 18,                     -- where the card's content starts (the plate and its frame cover what is above)
+	body = 13.5,                   -- where the card's content starts (the plate and its frame cover what is above)
 	shut = 6,                      -- card height before it drops, hidden behind the plaque
 	rim = 1,                       -- the frame's body reaches this far in over its edge: the bar starts there
 	house = 3,                     -- the hover's housing stands this far past its content all round
 	least = 110, most = 264,
 	mask = 256,                    -- the health bar's mask, in units (longer than any plate)
 }
-local GOLD = { 1, 0.88, 0.29 }
-local DIAL_GLASS = { 0.16, 0.16, 0.19 }   -- the level's dial under the look's own ring (its steel rim would be a second ring)
-local DEAD_INK = { 0.55, 0.55, 0.58 }     -- a dead unit's name, level and word (the plate's `dead`)
+PLATE.at = PLATE.start + PLATE.cap + PLATE.seam   -- where the bar starts
+local DEAD_INK = { 0.55, 0.55, 0.58 }     -- a dead unit's name and level (the plate's `dead`)
 local LINE_INK = { 0.78, 0.78, 0.82 }     -- the caption under the plate
 local CAPTION_CLEAR = 6                   -- the caption's end stays this far short of the plate's point
 
@@ -1751,6 +1740,21 @@ local function PlateGround(plate, t)
 	return r + (of[1] - r) * a, g + (of[2] - g) * a, b + (of[3] - b) * a
 end
 
+-- The level's tab (UI.LEVEL_TAB, as a nameplate's): its color an enemy player's class, else how dangerous they are,
+-- else gold; grey once dead. A rank's mark on its corner.
+local function PlateCap(plate, about, dead)
+	local danger = about.danger
+	local r, g, b = UI.LevelTabFace(plate.capFace, (dead and DEAD_INK) or about.levelColor or (danger and danger.color) or nil)
+	local face = plate.capColor or {}
+	face[1], face[2], face[3] = r, g, b
+	plate.capColor = face
+	plate.level:SetText(about.level or "")
+	UI.Ink(plate.level, WHITE)
+	-- (Its ink on the tab's middle, in whatever face it wears: Theme.Centre.)
+	Theme.Centre(plate.level, plate.cap)
+	plate.rankMark = UI.LevelTabMark(plate.rank, not dead and about.rank or nil)
+end
+
 local function NewPlate(f)
 	local plate = CreateFrame("Frame", nil, f)
 	plate:SetFrameLevel(f:GetFrameLevel() + 6)
@@ -1771,25 +1775,34 @@ local function NewPlate(f)
 	plate.tip:SetPoint("TOPRIGHT", 0, -PLATE.top)
 	plate.mid = plate:CreateTexture(nil, "BACKGROUND")
 	plate.mid:SetTexture(MEDIA .. "HoverPlaqueMid")
-	plate.mid:SetPoint("TOPLEFT", PLATE.ring / 2, -PLATE.top)
+	plate.mid:SetPoint("TOPLEFT", PLATE.at, -PLATE.top)
 	plate.mid:SetPoint("BOTTOMRIGHT", plate.tip, "BOTTOMLEFT")
 	-- The plate: the look's mini border where it stands, square, the circle at its left end (the plaque's own art
 	-- stays only as where things are placed from).
 	plate.mid:SetAlpha(0)
 	plate.tip:SetAlpha(0)
+	-- The level's tab: a compartment at the bar's left end, inside the one frame, a seam between the two (PlateCap).
+	local cap = CreateFrame("Frame", nil, plate)
+	cap:SetPoint("TOPLEFT", PLATE.start, -PLATE.top)
+	cap:SetSize(PLATE.cap, PLATE.tall)
+	plate.cap = cap
+	plate.capFace = cap:CreateTexture(nil, "ARTWORK")
+	plate.capFace:SetAllPoints()
+	plate.capFace:SetColorTexture(1, 1, 1, 1)
 	-- Health: a StatusBar (the value may be secret and is passed through unread), the plate's whole height.
 	local bar = CreateFrame("StatusBar", nil, plate)
-	bar:SetPoint("TOPLEFT", PLATE.ring / 2, -PLATE.top)
+	bar:SetPoint("TOPLEFT", PLATE.at, -PLATE.top)
 	bar:SetPoint("BOTTOMRIGHT", plate, "TOPRIGHT", 0, -(PLATE.top + PLATE.tall))
 	Shy.Skin.HatchBar(bar)
 	bar:SetMinMaxValues(0, 1)
-	-- Its frame: the look's mini border flush round the bar (its body lies PLATE.rim in over its own edge, so nothing
-	-- dark shows between the two), under the bar.
+	-- Its frame: the look's mini border flush round the tab and the bar (its body lies PLATE.rim in over its own edge,
+	-- so nothing dark shows between the two), under them.
 	local area = CreateFrame("Frame", nil, plate)
-	area:SetPoint("TOPLEFT", bar, "TOPLEFT", -PLATE.rim, PLATE.rim)
+	area:SetPoint("TOPLEFT", cap, "TOPLEFT", -PLATE.rim, PLATE.rim)
 	area:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", PLATE.rim, -PLATE.rim)
 	area:SetFrameLevel(plate:GetFrameLevel())
 	bar:SetFrameLevel(area:GetFrameLevel() + 1)
+	cap:SetFrameLevel(area:GetFrameLevel() + 1)
 	UI.Panel(area, { hud = true, mini = true, tip = true, brackets = false, line = false, fill = C.tip })
 	plate.area = area
 	plate.out = { PLATE.rim, PLATE.rim, PLATE.rim, PLATE.rim }   -- (PlateFrame)
@@ -1808,6 +1821,15 @@ local function NewPlate(f)
 	plate.seam:SetPoint("BOTTOMRIGHT", plate.groove, "BOTTOMRIGHT", 1, 0)
 	plate.groove:Hide()
 	plate.seam:Hide()
+	-- The tab's seam, the same make the other way round: a line of the frame's steel, then the dark groove.
+	plate.capSeam = seams:CreateTexture(nil, "OVERLAY", nil, 1)
+	plate.capSeam:SetColorTexture(1, 1, 1, 1)
+	plate.capSeam:SetPoint("TOPLEFT", cap, "TOPRIGHT")
+	plate.capSeam:SetPoint("BOTTOMRIGHT", cap, "BOTTOMRIGHT", 1, 0)
+	plate.capGroove = seams:CreateTexture(nil, "OVERLAY")
+	plate.capGroove:SetColorTexture(0, 0, 0, 0.6)
+	plate.capGroove:SetPoint("TOPLEFT", plate.capSeam, "TOPRIGHT")
+	plate.capGroove:SetPoint("BOTTOMRIGHT", plate.capSeam, "BOTTOMRIGHT", 1, 0)
 	bar.mask = bar:CreateMaskTexture()
 	bar.mask:SetTexture(MEDIA .. "HoverPlaqueMid", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")   -- (square)
 	bar.mask:SetSize(PLATE.mask, PLATE.tall)
@@ -1852,22 +1874,19 @@ local function NewPlate(f)
 	local top = CreateFrame("Frame", nil, plate)
 	top:SetAllPoints()
 	top:SetFrameLevel(bar:GetFrameLevel() + 2)
-	plate.ring = top:CreateTexture(nil, "ARTWORK")
-	plate.ring:SetTexture(MEDIA .. "DialPlate")
-	plate.ring:SetSize(PLATE.face, PLATE.face)
-	plate.ring:SetPoint("CENTER", plate, "TOPLEFT", PLATE.ring / 2, -PLATE.ring / 2)
-	plate.look = UI.LookRing(plate.ring, PLATE.ring)   -- the look's border round the level's circle
-	-- A rank's dragon curled round the ring (over the look's border, under the level).
-	plate.dragon = top:CreateTexture(nil, "ARTWORK", nil, 6)
-	plate.dragon:SetPoint("CENTER", plate.ring, "CENTER")
-	plate.dragon:Hide()
-	plate.level = Words(top, PLATE.level, GOLD, true)
+	-- A rank's mark pinned on the tab's top corner, over the frame.
+	plate.rank = top:CreateTexture(nil, "OVERLAY", nil, 4)
+	plate.rank:SetTexture(UI.LEVEL_TAB.glyphs)
+	plate.rank:SetSize(PLATE.rank, PLATE.rank)
+	plate.rank:SetPoint("CENTER", cap, "TOPLEFT", 1, -1)
+	plate.rank:Hide()
+	plate.level = Words(top, PLATE.level, WHITE, true)
 	plate.level:SetJustifyH("CENTER")
-	plate.level:SetPoint("CENTER", plate.ring, "CENTER", 0, 0)
+	plate.level:SetPoint("CENTER", cap, "CENTER", 0, 0)
 	plate.name = Words(top, PLATE.name, WHITE, true)
 	plate.name:SetWordWrap(false)
 	plate.crest = top:CreateTexture(nil, "ARTWORK", nil, 2)
-	plate.crest:SetPoint("LEFT", plate, "TOPLEFT", PLATE.ring + 6, -(PLATE.top + PLATE.tall / 2))
+	plate.crest:SetPoint("LEFT", plate, "TOPLEFT", PLATE.at + 4, -(PLATE.top + PLATE.tall / 2))
 	plate.crest:Hide()
 	bar.said = UI.Words(top, UI.NameFont(PLATE.percent), WHITE)
 	-- Centred on the bar by its digits' ink (as the name is by its capitals'), PLATE.said in from the bar's end.
@@ -1880,14 +1899,14 @@ local function NewPlate(f)
 		if self.powerOf then pcall(FeedPower, plate.power, self.powerOf) end
 	end
 	bar:SetScript("OnUpdate", Shy.Clocked("hover: a unit's health", bar.Feed))
-	-- danger.tab: a small tab on the ring's lower right.
+	-- danger.tab: a small label hung under the level's tab.
 	plate.tabEdge = top:CreateTexture(nil, "OVERLAY", nil, 1)
 	plate.tabEdge:SetColorTexture(0.02, 0.02, 0.02, 1)
 	plate.tab = top:CreateTexture(nil, "OVERLAY", nil, 2)
 	plate.tabText = top:CreateFontString(nil, "OVERLAY", nil, 3)
 	plate.tabText:SetFontObject(UI.NameFont(PLATE.percent))
 	plate.tabText:SetTextColor(1, 1, 1)
-	plate.tabText:SetPoint("BOTTOMLEFT", plate, "TOPLEFT", PLATE.ring - 9, -(PLATE.ring + 1))
+	plate.tabText:SetPoint("TOP", cap, "BOTTOM", 0, -2)
 	plate.tab:SetPoint("TOPLEFT", plate.tabText, "TOPLEFT", -2.5, 1)
 	plate.tab:SetPoint("BOTTOMRIGHT", plate.tabText, "BOTTOMRIGHT", 2.5, -1)
 	plate.tabEdge:SetPoint("TOPLEFT", plate.tab, "TOPLEFT", -1, 1)
@@ -1901,8 +1920,8 @@ local function NewPlate(f)
 end
 
 -- Lays the plate out over a card `wide` across; returns the width the card should take.
--- The plaque's frame stands out past the bar by as much of the look's border as is wider than its rim, so the look's
--- border shows round the bar (a garland, a bezel, stitches) as on a nameplate, and the bar keeps its size. Laid again
+-- The plaque's frame stands out past the tab and the bar by as much of the look's border as is wider than its rim, so
+-- the look's border shows round them (a garland, a bezel, stitches) as on a nameplate, and the bar keeps its size. Laid again
 -- only when the border changes (a change of look); the marks' compartment is laid again with it (PlateMarks).
 local function PlateFrame(plate)
 	local h = plate.area.shyLook
@@ -1910,11 +1929,13 @@ local function PlateFrame(plate)
 	if h then l, t, r, b = UI.LookBorder(h) end
 	local rim = PLATE.rim
 	l, t, r, b = math.max(rim, l), math.max(rim, t), math.max(rim, r), math.max(rim, b)
+	-- (The tab's outer corners cut as the frame's own corner cuts across them: by the line it wears at its size.)
+	UI.LevelTabCut(plate.capFace, plate.cap, h and UI.LookCut(h) or 0)
 	local out = plate.out
 	if out[1] == l and out[2] == t and out[3] == r and out[4] == b then return end
 	out[1], out[2], out[3], out[4] = l, t, r, b
 	plate.area:ClearAllPoints()
-	plate.area:SetPoint("TOPLEFT", plate.bar, "TOPLEFT", -l, t)
+	plate.area:SetPoint("TOPLEFT", plate.cap, "TOPLEFT", -l, t)
 	plate.area:SetPoint("BOTTOMRIGHT", plate.bar, "BOTTOMRIGHT", r, -b)
 	plate.held = nil
 end
@@ -1931,10 +1952,10 @@ local function Plate(f, about, wide)
 	-- As long as the name needs, and never shorter than the card under it.
 	local after = (about.percent and 30 or 6) + PLATE.point + 2
 	-- A PvP flag's crest stands before the name, which moves along for it.
-	local lead = PLATE.ring + 8
+	local lead = PLATE.at + 6
 	local crest = about.crest
 	local cw, ch = UI.Crest(plate.crest, crest, PLATE.crest, UI.TexelsFor(plate))
-	if crest then lead = PLATE.ring + 6 + cw + 3 end
+	if crest then lead = PLATE.at + 4 + cw + 3 end
 	local dead = about.dead == true
 	-- The words stand on the bar's middle, or on the middle of the room over a resource line when there is one.
 	local powered = not dead and about.power ~= nil
@@ -1947,7 +1968,7 @@ local function Plate(f, about, wide)
 		local per = scale and not issecretvalue(scale) and scale > 0 and scale / PixelUtil.GetPixelToUIUnitFactor() or 1
 		local floor = math.floor
 		plate.crest:ClearAllPoints()
-		plate.crest:SetPoint("TOPLEFT", plate, "TOPLEFT", floor((PLATE.ring + 6) * per + 0.5) / per,
+		plate.crest:SetPoint("TOPLEFT", plate, "TOPLEFT", floor((PLATE.at + 4) * per + 0.5) / per,
 			floor((middle + ch / 2) * per + 0.5) / per)
 	end
 	plate.name:ClearAllPoints()
@@ -1967,9 +1988,9 @@ local function Plate(f, about, wide)
 		for i = 1, #pool do pool[i]:Hide() end
 		pool.n = 0
 	end
-	local x = PLATE.ring + 5
+	local x = PLATE.at + 3
 	if about.seat then
-		Lead(under, about, x, PLATE.ring - 4)
+		Lead(under, about, x, PLATE.high - 1.5)
 		x = x + CARD.lead + 3
 	end
 	local reach = 0   -- where the caption ends, from the plate's left
@@ -1984,13 +2005,13 @@ local function Plate(f, about, wide)
 		end
 		for i = #parts + 1, #caps do caps[i] = nil end
 		local from = about.seat and x or lead
-		reach = from + Phrase(under, caps, PLATE.caption, from, PLATE.ring - 2, PLATE.most - PLATE.point - CAPTION_CLEAR - from, "lined")
+		reach = from + Phrase(under, caps, PLATE.caption, from, PLATE.high + 0.5, PLATE.most - PLATE.point - CAPTION_CLEAR - from, "lined")
 	end
 	local named = plate.name:GetStringWidth()
 	local long = math.max(lead + named + after, reach + PLATE.point + CAPTION_CLEAR)
 	long = math.max(PLATE.least, math.min(PLATE.most, math.ceil(long)), wide + 4 + PLATE.from + PLATE.short)
 	plate.name:SetWidth(long - lead - after)
-	plate:SetSize(long, PLATE.ring)
+	plate:SetSize(long, PLATE.high)
 	plate:ClearAllPoints()
 	plate:SetPoint("TOPLEFT", f, "TOPLEFT", -PLATE.from, PLATE.hang)
 	local health = about.health or {}
@@ -2012,7 +2033,7 @@ local function Plate(f, about, wide)
 	-- white the bar is shaded for.
 	local ink = dead and DEAD_INK or about.titleColor or WHITE
 	if ink ~= WHITE and ink ~= DEAD_INK and type(ink) == "table" and plate.fr then
-		local start = PLATE.ring / 2
+		local start = PLATE.at
 		local ends = lead + math.min(named, long - lead - after)
 		local gr, gg, gb = PlateGround(plate, (ends - start) / (long - start))
 		local own = plate.ink
@@ -2021,30 +2042,14 @@ local function Plate(f, about, wide)
 	end
 	UI.Ink(plate.name, ink)
 	if dead then bar:SetValue(0) elseif not health.live then bar:SetValue(1) end
-	bar.said:SetShown(bar.percent ~= nil or dead)
-	if dead then
-		bar.said:SetText(DEAD)
-		bar.said:SetTextColor(DEAD_INK[1], DEAD_INK[2], DEAD_INK[3])
-	else
-		bar.said:SetText("")   -- (the percent is written by the feed: nothing of a death left until it is)
-		bar.said:SetTextColor(1, 1, 1)
-	end
+	bar.said:SetShown(bar.percent ~= nil and not dead)
+	bar.said:SetText("")   -- (the percent is written by the feed)
 	bar:Feed()
 	local danger = about.danger
-	plate.look:Plain(not (about.lit or danger))   -- (a danger's color, or the light of a pin, is the rim's to carry)
-	-- Under the look's own ring the dial's steel rim is glass: one ring shows.
-	UI.Tint(plate.ring, about.lit and WHITE or (danger and danger.color) or (plate.look:Worn() and DIAL_GLASS) or Theme.skin.metal)
 	UI.Tint(plate.seam, Theme.skin.metal, 0.55)
-	local dragon = UI.RankDragon(about.rank, PLATE.ring, UI.TexelsFor(plate))
-	plate.dragon:SetShown(dragon ~= nil)
-	if dragon then
-		plate.dragon:SetTexture(dragon.file)
-		plate.dragon:SetSize(dragon.span, dragon.span)
-	end
-	plate.level:SetText(about.level or "")
-	UI.Ink(plate.level, (dead and DEAD_INK) or (danger and danger.color) or about.levelColor or GOLD)
-	-- (Its ink on the ring's middle, in whatever face it wears: Theme.Centre.)
-	Theme.Centre(plate.level, plate.ring)
+	-- (The tab's seam white while the hover is kept: a pin's light.)
+	UI.Tint(plate.capSeam, about.lit and WHITE or Theme.skin.metal, about.lit and 1 or 0.55)
+	PlateCap(plate, about, dead)
 	local tab = danger and danger.tab
 	plate.tab:SetShown(tab ~= nil)
 	plate.tabEdge:SetShown(tab ~= nil)
@@ -2069,7 +2074,7 @@ local function Plate(f, about, wide)
 	local past = PlateMarks(plate)
 	-- Place positions and clamps by the plate's box, not the card's.
 	local card = long - PLATE.from - PLATE.short
-	f.plateBox = { wide = long + past, tall = PLATE.ring + ((about.line or about.seat) and 11 or 0) }
+	f.plateBox = { wide = long + past, tall = PLATE.high + ((about.line or about.seat) and 13.5 or 0) }
 	f:SetClampRectInsets(-PLATE.from, math.max(PLATE.house, PLATE.short + past), PLATE.hang, -PLATE.house)
 	return card - 4
 end

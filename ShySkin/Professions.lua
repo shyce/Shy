@@ -467,7 +467,7 @@ local function Tab(i, secure)
 	tab.rule:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", 5, 0)
 	tab.rule:SetPoint("TOPRIGHT", tab, "BOTTOMRIGHT", -5, 0)
 	tab.rule:SetHeight(1)
-	UI.Paint(tab.rule, C.border, 0.9)
+	UI.Paint(tab.rule, C.border)
 	tab.icon = tab:CreateTexture(nil, "ARTWORK")
 	tab.icon:SetSize(TAB.slot, TAB.slot)
 	tab.icon:SetPoint("CENTER", tab, "CENTER", TAB.x, 0)
@@ -1410,7 +1410,7 @@ end
 local function Build()
 	local f = Frame()
 	local box = UI.Window({
-		id = "shyskin.professions", title = TRADE_SKILLS,
+		id = "shyskin.professions", portrait = "Interface\\Icons\\Trade_BlackSmithing", title = TRADE_SKILLS,
 		width = L.w, height = L.h,
 		point = { "CENTER", "CENTER", -120, 40 },
 		shown = function() return M ~= nil and M.on == true end,
@@ -1424,17 +1424,14 @@ local function Build()
 	-- Opens and closes with the game's window.
 	box:SetParent(f)
 	-- The ×: the game's own close, so a trade skill open closes as the game closes it.
-	local close = Secure(box.head, "ShySkinProfessionsClose")
-	close:SetSize(HEAD.close, HEAD.close)
-	close:SetPoint("RIGHT", box.head, "TOPRIGHT", -HEAD.pad + 2, -box.head.mid)
+	-- (The head's own ×, so every look dresses and seats it as any window's.)
+	local close = UI.Close(box.head, HEAD.close, HEAD.glyph, nil, "ShySkinProfessionsClose")
+	close:SetAttribute("useOnKeyDown", false)
 	close:SetAttribute("type1", "click")
 	close:SetAttribute("clickbutton", f.CloseButton)
-	close.glyph = close:CreateTexture(nil, "OVERLAY")
-	close.glyph:SetTexture(UI.CLOSE_GLYPH)
-	UI.GlyphFit(close.glyph, HEAD.glyph)
-	close.glyph:SetPoint("CENTER")
-	UI.KeyPress(close, { glyphs = { close.glyph }, sink = { close.glyph } })
 	close:SetFrameLevel(box.head:GetFrameLevel() + 10)
+	box.head.close = close
+	box.head:Place()
 	own.close = close
 
 	-- On the window's body, as the craft is: clear of the look's work round the edge (UI.Body).
@@ -1524,6 +1521,7 @@ local function Arm(list)
 			tab:Hide()
 		end
 		for i = 2, at do own.tabs[i]:Show() end
+		for i, tab in ipairs(own.tabs) do ns.SideRule(tab.rule, i < at) end
 		own.spine:Fit(own.tabs[at])
 		own.armed = list
 	end)
@@ -2179,6 +2177,7 @@ local function Draw()
 	local linked, whose = C_TradeSkillUI.IsTradeSkillLinked()
 	if craft and linked and type(whose) == "string" and not issecretvalue(whose) then title = WORDS.theirs:format(title, whose) end
 	own.box.head.title:SetText(title)
+	UI.WindowTitle(own.box, title)   -- (and the title bar's, in a look that has one)
 	DrawBook()
 	-- The tabs: your professions, then the profession open (yours; none for someone else's).
 	local mine = Local()

@@ -81,7 +81,7 @@ function G.Update(plate)
 	local unit = plate.unit
 	if g.hasFlash then
 		local live = unit and UnitExists(unit) and IsThreatWarningEnabled()
-		local dead = live and UnitIsDeadOrGhost(unit)
+		local dead = live and Shy.UI.UnitDead(unit, true)
 		if not live or (not Secret(dead) and dead) then
 			g.flash:Hide()
 		else

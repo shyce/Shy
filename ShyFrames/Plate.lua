@@ -209,6 +209,7 @@ function P.Create(owner, kind)
 	shield:SetFrameLevel(level + LEVELS.shield)   -- over the fill and a heal on its way, under the fold, the marks and the words
 	shield:SetMinMaxValues(0, 1)
 	shield:SetValue(0)
+	shield:Hide()
 	-- The stripes, and a line of light on the shield's leading edge: both drawn the whole bar's size (the
 	-- stripes tile by it, Arrange) and seen through a window that is the shield's own extent, which can't be
 	-- read. A shield of nothing is a window of no width.
@@ -225,6 +226,7 @@ function P.Create(owner, kind)
 	lead:SetPoint("BOTTOMLEFT", shield:GetStatusBarTexture(), "BOTTOMLEFT", 0, 0)
 	lead:SetWidth(2)
 	lead:SetColorTexture(1, 1, 1, 0.9)
+	P.Over(health, shield:GetStatusBarTexture(), stripes, lead)
 	shield.stripes = stripes
 	self.shield = shield
 
@@ -662,6 +664,10 @@ function Plate:DressGame(border, game)
 			-- span starts in it.)
 			t:SetAtlas(atlas)
 			t:SetSize(info.width * k, info.height * k)
+			-- (In the game's own look, greyed and lit in its metal as the bars are: UI.NativeMetal.)
+			local metal = UI.NativeMetal and UI.NativeMetal()
+			t:SetDesaturated(metal ~= nil)
+			if metal then t:SetVertexColor(metal[1], metal[2], metal[3]) else t:SetVertexColor(1, 1, 1) end
 			-- (Snapped as the game's own: your frame's and your target's art unsnapped, as their files set it; your
 			-- pet's left as its file leaves it.)
 			if art.round then
@@ -735,11 +741,25 @@ function Plate:MaskBar(bar, def, k)
 			bar.masked = true
 			bar.fill:AddMaskTexture(mask)
 			bar.trough:AddMaskTexture(mask)
+			for _, t in ipairs(bar.over or {}) do t:AddMaskTexture(mask) end
 		end
 	elseif mask and bar.masked then
 		bar.masked = false
 		bar.fill:RemoveMaskTexture(mask)
 		bar.trough:RemoveMaskTexture(mask)
+		for _, t in ipairs(bar.over or {}) do t:RemoveMaskTexture(mask) end
+	end
+end
+
+-- What is drawn over a bar (healing to come, a shield, a hit's flash) wears the bar's mask too, as the game's own heal
+-- prediction wears its health's: never over the art's lines or the shadow inside them.
+function P.Over(bar, ...)
+	local list = bar.over or {}
+	bar.over = list
+	for i = 1, select("#", ...) do
+		local t = select(i, ...)
+		list[#list + 1] = t
+		if bar.masked then t:AddMaskTexture(bar.gameMask) end
 	end
 end
 
@@ -993,7 +1013,7 @@ function Plate:UpdateName()
 		local guid = unit and UnitGUID(unit)
 		local same = guid ~= nil and not issecretvalue(guid) and guid == band.guid
 		band.guid = (guid ~= nil and not issecretvalue(guid)) and guid or nil
-		local dead = same and UnitIsDeadOrGhost(unit)
+		local dead = same and UI.UnitDead(unit, true)
 		local tapped = unit and not dead and UnitIsTapDenied(unit)
 		if dead then
 			-- left as it was
@@ -1089,7 +1109,7 @@ function Plate:HurtOnly()
 	local unit, said = self.unit, self.said
 	local hide = ns.T.db.hurtOnly and not self.layout.short and unit ~= nil
 	if hide then
-		local dead, offline = UnitIsDeadOrGhost(unit), Units.Offline(unit)
+		local dead, offline = UI.UnitDead(unit, true), Units.Offline(unit)
 		hide = not (Secret(dead) or dead or Secret(offline) or offline)
 	end
 	if hide then
@@ -1110,7 +1130,7 @@ function Plate:HurtOnly()
 	end
 	-- In the game's own art the dead say so as its frames do: its word on the health bar's middle, in its small gold
 	-- letters (TargetFrame's DeadText), our words aside. (Dead is never secret.)
-	local dead = self.gameFramed and unit ~= nil and UnitIsDeadOrGhost(unit)
+	local dead = self.gameFramed and unit ~= nil and UI.UnitDead(unit, true)
 	if dead then
 		if not self.gameDead then
 			self.gameDead = self.overlay:CreateFontString(nil, "OVERLAY")
@@ -1172,6 +1192,7 @@ function Plate:NewHeal(texture)
 		b:SetMinMaxValues(0, 1)
 		b:SetValue(0)
 		b:Hide()
+		P.Over(self.bars.health, b.fill)
 	end
 	back:SetReverseFill(true)
 	bar:SetFrameLevel(level + LEVELS.heal)
@@ -1284,6 +1305,7 @@ function Plate:BuildStop(mine)
 	local glow = Light(glowGate, health, STOP.width)
 	glow:SetColorTexture(1, 1, 1, 1)
 	glow:SetGradient("HORIZONTAL", CreateColor(gold[1], gold[2], gold[3], 0), CreateColor(gold[1], gold[2], gold[3], STOP.glow))
+	P.Over(health, line, glow)
 	self.stop, self.stopGlow = line:GetParent(), glowGate
 end
 
@@ -1338,9 +1360,11 @@ end
 -- The shield left on them, against their whole health. Both numbers may be the game's to keep: they go to the
 -- bar unread.
 -- The shield, told only when what it shows changed (a secret is always told: it can't be compared).
+-- No shield, no bar: an empty bar still draws its leading line a pixel wide on the health's end.
 local function Shield(shield, value, most)
 	shield:SetMinMaxValues(0, most)
 	shield:SetValue(value)
+	shield:SetShown(Secret(value) or value > 0)
 end
 
 function Plate:UpdateShield()
@@ -1577,6 +1601,7 @@ function Plate:BuildChip()
 	chip:SetPoint("TOPLEFT", health.fill, "TOPRIGHT", 0, 0)
 	chip:SetPoint("BOTTOMLEFT", health.fill, "BOTTOMRIGHT", 0, 0)
 	chip:Hide()
+	P.Over(health, chip)
 	chip.fade = chip:CreateAnimationGroup()
 	local alpha = chip.fade:CreateAnimation("Alpha")
 	alpha:SetFromAlpha(CHIP_LIGHT)

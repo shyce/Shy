@@ -227,8 +227,10 @@ end
 
 local function PaintWindow(kit)
 	local frame = CharacterFrame
-	local set = ns.Window(kit, frame, { portrait = "own", game = true })
-	if set.native then return end   -- (the game's own look: the game's portrait is the face)
+	-- (In the game's own look: your class's icon in the small ring, always there to draw.)
+	local _, class = UnitClass("player")
+	local set = ns.Window(kit, frame, { portrait = "own", game = true, picture = "Interface\\Icons\\ClassIcon_" .. class })
+	if set.native then return end
 	local holder = frame.PortraitContainer
 	-- The face stands where the window's icon does: inside the look's border (set.iconX), placed again each paint.
 	local rim = ns.Own(kit, holder, "faceRim", function(o)
@@ -897,7 +899,7 @@ local function SyncTabs()
 			a.tile:Steel(open and C.hover or nil)
 			a.wash:SetShown(open)
 			a.line:SetShown(open)
-			a.rule:SetShown(tab ~= last)
+			ns.SideRule(a.rule, tab ~= last)
 			local v = (open or a.over) and 1 or DIM
 			tab.Icon:SetVertexColor(v, v, v)
 		end

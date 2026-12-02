@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.4.4" src="https://img.shields.io/badge/version-5.4.4-29b3ff"></a>
-  <img alt="released 1 Dec 2026" src="https://img.shields.io/badge/released-1_Dec_2026-4a5568">
-  <img alt="tests 41,122 passed" src="https://img.shields.io/badge/tests-41%2C122_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 5.4.7" src="https://img.shields.io/badge/version-5.4.7-29b3ff"></a>
+  <img alt="released 2 Dec 2026" src="https://img.shields.io/badge/released-2_Dec_2026-4a5568">
+  <img alt="tests 41,302 passed" src="https://img.shields.io/badge/tests-41%2C302_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,10 +94,14 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.4.4
+## What's new in 5.4.7
+
+### Changed
+- **ShyCore:** If you had your voice addon built in before, you get one gold note after login. It says it works on its own now and where to build it in again
 
 ### Fixed
-- **ShyCore:** Gradient colors broke on nameplates, where the game won't say where a piece sits. They take your key color there now
+- **ShyCore:** Some notices were cut short when a look used its own letters. They fit their words now
+- **ShyQuest:** The road to your pin kept its old shape after you zoomed the map. It redraws to fit now
 
 [Every release](CHANGELOG.md)
 

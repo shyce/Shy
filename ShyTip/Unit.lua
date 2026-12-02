@@ -1,4 +1,4 @@
--- Unit tooltips as a plate (level ring, name over a health bar) over a card with what the tooltip says,
+-- Unit tooltips as a plate (level tab, name on a health bar) over a card with what the tooltip says,
 -- there at once. A PvP flag is a crest before the name and an enemy player's name is red, so the tooltip's own
 -- lines saying so are dropped. And what you can do to someone:
 -- A right-click on a unit frame opens the game's menu for them; a thanks, a wave and the other emotes are added
@@ -60,7 +60,7 @@ end
 
 -- The card's rows that the plate says better are dropped, so a unit with nothing more to say has no card at all, only
 -- its plate and the line under it: their faction and PvP flag (the crest, an enemy's red name), a corpse (the plate
--- is grey and says Dead), the level line (the ring holds the level, the dragon the rank), and what the line under the
+-- is grey and says Dead), the level line (the tab holds the level, its mark the rank), and what the line under the
 -- plate says (a creature's kind, family and class, an NPC's title, a player's race, class and guild, each also as a
 -- line of its own, as this client's tooltip may write them).
 local LEVEL = TOOLTIP_UNIT_LEVEL:match("^(.-)%%s")
@@ -112,13 +112,18 @@ local function Drop(content, plate, unit, player)
 	end
 end
 
--- An enemy player's name in the enemy's red, and their PvP crest; a rank's dragon round the level.
+-- An enemy player's name in the enemy's red, their level's tab in their class color, and their PvP crest; a rank's
+-- mark on the level's tab.
 local function Flag(plate, unit, player)
 	plate.crest = UI.PvPCrest(unit)
 	plate.rank = UI.UnitRank(unit)
-	plate.dead = Open(UnitIsDead(unit)) == true or nil
+	plate.dead = UI.UnitDead(unit) or nil
 	local attack = Open(UnitCanAttack("player", unit))
-	if player and attack then plate.titleColor = T.db.colors.hostile end
+	if player and attack then
+		plate.titleColor = T.db.colors.hostile
+		local word = ClassWord(unit)
+		plate.levelColor = word and word.color or nil
+	end
 end
 
 -- Marks: what their nameplate carries, standing past the plaque's point
@@ -237,19 +242,36 @@ local function OneLine(player, unit, about, shown)
 end
 
 -- A card that drops anyway (their target, lines the plate doesn't say) covers the line under the plate: the line
--- leads the card instead, its colored words kept, so nothing it says is lost.
+-- leads the card instead, a caption over the rest, its colored words kept, so nothing it says is lost.
 local function LineFirst(content, plate)
 	local line, body = plate.line, content.body
 	if not line or #body == 0 then return end
 	local words = {}
 	for _, part in ipairs(line) do words[#words + 1] = part.color and UI.Wrap(part.color, part.text) or part.text end
-	local row = { text = table.concat(words) }
-	if body[1].rows then
-		table.insert(body[1].rows, 1, row)
-	else
-		table.insert(body, 1, { rows = { row } })
-	end
+	table.insert(body, 1, { rows = { { text = table.concat(words), caption = true } } })
 	plate.line = nil
+end
+
+-- What a profession takes from their body (the game's line: "Skinnable", "Requires Mining") is left off the card:
+-- the quest or the corpse tells you whether you want it.
+local GATHER = { "UNIT_SKINNABLE_LEATHER", "UNIT_SKINNABLE_HERB", "UNIT_SKINNABLE_ROCK", "UNIT_SKINNABLE_BOLTS" }
+local function Gathering(text)
+	for _, key in ipairs(GATHER) do
+		if _G[key] == text then return true end
+	end
+	return false
+end
+local function Ungather(content)
+	for at = #content.body, 1, -1 do
+		local rows = content.body[at].rows
+		for i = #(rows or {}), 1, -1 do
+			local row = rows[i]
+			if type(row.text) == "string" and not row.right and Gathering(Plain(row.text)) then
+				table.remove(rows, i)
+				if #rows == 0 and not content.body[at].title then table.remove(content.body, at) end
+			end
+		end
+	end
 end
 
 -- Their target, as the card's last row.
@@ -302,6 +324,7 @@ function Unit.Plate(content, about)
 	local ok, line = pcall(OneLine, player, unit, about, shown)
 	if ok then plate.line = line end
 	pcall(Drop, content, plate, unit, player)
+	pcall(Ungather, content)
 	if unit then pcall(Flag, plate, unit, player) end
 	local glance = ns.GlanceOf(tip)
 	local guid = Open(about.data.guid)

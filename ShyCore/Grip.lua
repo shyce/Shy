@@ -268,7 +268,7 @@ end
 -- The sheet hangs from the box's corners, so the engine keeps it on the box: only a new number costs anything.
 local SHEET = {
 	SNAP = 0.03,           -- this close to its own size, it is its own size
-	REACH = 8,             -- this near a line of the grid, a flowing box's dragged edge lands on it
+	REACH = 5,             -- this near a line of the grid, a flowing box's dragged edge lands on it (as a move's, HUD.lua)
 	DARK = 0.45,           -- the dark over the box
 	TRACK = 120,           -- the track's length
 	GLEAM = 0.35,          -- seconds: the light as it holds at its own size

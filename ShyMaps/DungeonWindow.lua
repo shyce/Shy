@@ -1747,7 +1747,7 @@ end
 
 local function Create()
 	local box = UI.Window({
-		id = "shymaps.dungeons",
+		id = "shymaps.dungeons", portrait = "Interface\\Icons\\Achievement_Dungeon_GloryoftheHero",
 		name = "ShyMapsDungeons",
 		title = "Dungeon journal",
 		width = L.w, height = L.h,

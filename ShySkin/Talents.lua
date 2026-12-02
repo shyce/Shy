@@ -175,7 +175,7 @@ end
 
 local function Rank(button)
 	local d = dressed[button]
-	if not d then return end
+	if not d or d.game then return end
 	local text = button.SpendText and button.SpendText:GetText()
 	local info = button.nodeInfo
 	if not text or text == "" or not info or issecretvalue(info.maxRanks) then
@@ -200,7 +200,7 @@ end
 
 local function Ink(button, state)
 	local d = dressed[button]
-	if not d then return end
+	if not d or d.game then return end
 	local color = Colors(state)
 	local dim = STATE and (state == STATE.Gated or state == STATE.Disabled or state == STATE.Locked or state == STATE.Selectable)
 	if color then d.slot:Mark(color[1], color[2], color[3]) else d.slot:Mark() end
@@ -227,6 +227,17 @@ end
 local function DressButton(kit, button)
 	local icon = button.Icon
 	if not icon then return end
+	-- A look that wears the game's art keeps the game's talents: their frames, glow, sheen and rank. Only the grid
+	-- is ours.
+	local d = dressed[button]
+	if ns.GameArt() then
+		if d then
+			d.game = true
+			d.rank:Hide()
+		end
+		return
+	end
+	if d then d.game = nil end
 	kit:Hide(button.Shadow)
 	kit:Hide(button.StateBorder)
 	kit:Hide(button.StateBorderHover)
@@ -245,7 +256,6 @@ local function DressButton(kit, button)
 	end
 	local slot = kit:Tile(button, { to = icon, icon = icon })
 	if button.DisabledOverlay then slot:Clip(button.DisabledOverlay) end
-	local d = dressed[button]
 	if not d then
 		local plate, text = RankPlate(button)
 		d = { rank = plate, text = text }
@@ -257,8 +267,10 @@ local function DressButton(kit, button)
 end
 
 -- An arrow's art says its state; it is tinted so: reached in your color, red when a refund breaks it.
+local UninkEdge
 local function InkEdge(edge)
 	if not Styled() then return end
+	if ns.GameArt() then return UninkEdge(edge) end
 	local line, head = edge.Line, edge.ArrowHead
 	if not line then return end
 	local atlas = line:GetAtlas() or ""
@@ -273,7 +285,7 @@ local function InkEdge(edge)
 	end
 end
 
-local function UninkEdge(edge)
+function UninkEdge(edge)
 	for _, t in ipairs({ edge.Line, edge.ArrowHead }) do
 		if t then
 			t:SetDesaturated(false)
@@ -283,17 +295,23 @@ local function UninkEdge(edge)
 end
 
 local function DressHead(kit, head)
-	kit:Hide(head.MainRing)
+	-- (A look that wears the game's art keeps the game's ring round the tree's round icon.)
+	local game = ns.GameArt()
 	kit:Hide(head.TextBackground)
 	kit:Hide(head.Divider)
-	kit:Unmask(head.Icon, Mask(head.Icon))
-	kit:Crop(head.Icon, unpack(ICON))
-	kit:Place(head.Icon, 30, 30, { "CENTER", head, "CENTER", -HEAD_X, 0 })
-	kit:Tile(head, { to = head.Icon, icon = head.Icon })
+	if game then
+		kit:Place(head.Icon, nil, nil, { "CENTER", head, "CENTER", -HEAD_X, 0 })
+	else
+		kit:Hide(head.MainRing)
+		kit:Unmask(head.Icon, Mask(head.Icon))
+		kit:Crop(head.Icon, unpack(ICON))
+		kit:Place(head.Icon, 30, 30, { "CENTER", head, "CENTER", -HEAD_X, 0 })
+		kit:Tile(head, { to = head.Icon, icon = head.Icon })
+	end
 	kit:Text(head.Name, C.head)
 	kit:FontObject(head.Name, UI.TitleFont(15))
 	kit:Text(head.Name, C.head)
-	kit:Place(head.Name, nil, nil, { "LEFT", head.Icon, "RIGHT", 9, 0 })
+	kit:Place(head.Name, nil, nil, { "LEFT", game and head.MainRing or head.Icon, "RIGHT", game and 4 or 9, 0 })
 	-- The points spent, on a plate after the name (ShyQuest's build flag hangs under the name).
 	kit:Text(head.Text, C.text)
 	kit:Font(head.Text, Shy.FONT_ROUNDED, 11, "")

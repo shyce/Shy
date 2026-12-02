@@ -2303,7 +2303,7 @@ end
 
 local function Create()
 	box = UI.Window({
-		id = "shyquest.find",
+		id = "shyquest.find", portrait = "Interface\\Icons\\INV_Misc_Spyglass_02",
 		name = "ShyQuestFinder",
 		title = "ShyQuest finder",
 		width = WIDTH,

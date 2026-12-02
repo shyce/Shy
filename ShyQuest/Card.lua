@@ -48,7 +48,9 @@ local RIGHT = { size = 11, worth = 9 }   -- what stands at a line's right: a cou
 local MINE = { from = 0.20, to = 0.03 }   -- the wash on a stop you put on your route: its color's share at the rail, and at the right
 -- mark: the room a count's line leaves before its words for the raid mark of the creature whose chip lies over it.
 -- taken: rows for steps you took, past the guide's own (MAX_GUIDE).
-local ZONE = { steps = 3, row = 22, height = 32, sub = 19, gap = 4, controls = 28, switch = 150, runLines = 24, mark = 18, taken = 6 }
+-- lead: the lines the lead's title and caption may take, and how much each line past the first adds.
+local ZONE = { steps = 3, row = 22, height = 32, sub = 19, gap = 4, controls = 28, switch = 150, runLines = 24, mark = 18, taken = 6,
+	lead = { lines = 2, title = 17, caption = 11 } }
 local PLATE, PLATE_AIR = 34, 5      -- the countdown's plate, and the room kept above and below it
 local PLATE_IN = 7                   -- the plate's words from its right edge
 local CLOCK_ROOM = 34                -- what the plate keeps for its clock at the least
@@ -1155,12 +1157,12 @@ local function CreateRow(card, lead)
 	row.tag:SetPoint("CENTER", row, "TOPLEFT", RAIL + (lead and DIAL_TAG or PIN_TAG_X), -row.node - (lead and DIAL_TAG or PIN_TAG_Y))
 	row.tag:SetFrameLevel(row.pin:GetFrameLevel() + 2)
 	UI.Showing(row.tag, false)
-	row.title = UI.Text(row, "", lead and 15 or 12, true)
+	row.title = UI.Text(row, "", lead and 14 or 12, true)
 	row.title:SetPoint("TOPLEFT", GUTTER, lead and -4 or -3)
 	row.yards = UI.Text(row, "", lead and 13 or 11, lead, lead and C.hot or C.dim)
 	-- On the title's baseline: a line's baseline is its font's ascender share of its size down (Lilita One
-	-- 0.808, the game font 0.794), so the title at 3 has it 12.7 down (at 4 on the lead, 16.1).
-	row.yards:SetPoint("TOPRIGHT", -PAD, lead and -5.6 or -4)
+	-- 0.808, the game font 0.794), so the title at 3 has it 12.7 down (at 4 on the lead, 15.3).
+	row.yards:SetPoint("TOPRIGHT", -PAD, lead and -4.8 or -4)
 	return row
 end
 
@@ -1298,8 +1300,9 @@ function ns.CreateCard(parent, onResize)
 	card.count = UI.Text(card, "", 10, false, C.dim)
 	UI.OnHead(card.count, "RIGHT", card, "RIGHT", -PAD)
 	-- Why the lead leads ("ON YOUR WAY"), under its title.
-	card.caption = UI.Text(card, "", 10, false, C.dim)
-	card.caption:SetWordWrap(false)
+	card.caption = UI.Text(card, "", 9, false, C.dim)
+	card.caption:SetWordWrap(true)
+	card.caption:SetMaxLines(ZONE.lead.lines)
 
 	-- The header's tools (the core's caret, rotated; the lens; the notes' i): glyphs in the strip in the family's make
 	-- (UI.KeyPress, bare), so they answer as every header control does: a plate under the mouse, sunk a unit while
@@ -2296,6 +2299,12 @@ function ns.CreateCard(parent, onResize)
 			row.far = wide
 			row.farFresh = fresh and width or nil
 			OneLine(row.title, width - GUTTER - PAD - wide - 6)
+			-- The lead's title takes a second line on a narrow card. Lay moves what follows down.
+			if row.dial then
+				row.title:SetWordWrap(true)
+				row.title:SetMaxLines(ZONE.lead.lines)
+				if not fresh and row.titleLines and math.min(row.title:GetNumLines(), ZONE.lead.lines) ~= row.titleLines then card:Refill() end
+			end
 		end
 	end
 
@@ -2533,7 +2542,12 @@ function ns.CreateCard(parent, onResize)
 		end
 		local room = self.room and self.room()
 		local view = tall
-		if room then view = math.max(math.min(tall, BODY_LEAST), math.min(tall, room - top - below)) end
+		if room then
+			local left = room - top - below
+			view = math.max(math.min(tall, BODY_LEAST), math.min(tall, left))
+			-- Sized by you: as tall as you made it, room to spare under its last line.
+			if self.sized and self.sized() then view = math.max(view, left) end
+		end
 		-- Held still (a fight, the guide's buttons in it): what grew shorter keeps the room to stay where it is.
 		local reach = tall
 		if self.held and self.held() then reach = math.max(tall, area:At() + view) end
@@ -2732,12 +2746,22 @@ function ns.CreateCard(parent, onResize)
 			local title = Describe(stop)
 			local level = TitleLevel(stop, title)
 			Far(first, true)
-			if self.caption.heldFor ~= width then
-				self.caption.heldFor = width
+			-- Title and caption take two lines each where the card is narrow. The lines under them move down.
+			-- (The game counts the lines the words would need, past the two they are cut to.)
+			local cap = ZONE.lead.lines
+			Say(first.title, title .. (level ~= "" and ("  " .. level) or ""))
+			first.titleLines = math.max(1, math.min(first.title:GetNumLines(), cap))
+			local extra = (first.titleLines - 1) * ZONE.lead.title
+			local held = width .. "|" .. extra
+			if self.caption.heldFor ~= held then
+				self.caption.heldFor = held
 				self.caption:ClearAllPoints()
-				self.caption:SetPoint("TOPLEFT", first, "TOPLEFT", GUTTER, -20)
+				self.caption:SetPoint("TOPLEFT", first, "TOPLEFT", GUTTER, -20 - extra)
 				self.caption:SetWidth(width - GUTTER - PAD)
 			end
+			extra = extra + (math.max(1, math.min(self.caption:GetNumLines(), cap)) - 1) * ZONE.lead.caption
+			local head = LEAD_HEAD + extra
+			self.dockAt = y + head
 			-- The step's creatures stand as chips under the count each is killed for (GuideButtons.lua's, secure,
 			-- so not the card's own): `rooms` is the room each group takes, by its task (G.TaskKey); the card
 			-- says which counts it shows (self.claims) and where each one's room starts under the dock's top
@@ -2755,7 +2779,7 @@ function ns.CreateCard(parent, onResize)
 				-- Filtered: what matched lit, or a line saying why it leads the list (ZONE.Shown).
 				shown, lines = ZONE.Shown(self, stop, title, lines, most)
 				lines = ZONE.Cut(lines, most)
-				local at = LEAD_HEAD + dock
+				local at = head + dock
 				-- The countdown's plate: after the stop's own lines, before its notes.
 				local plate = ticking
 				local claims, slots, spans, clash = {}, {}, {}, false
@@ -2776,13 +2800,13 @@ function ns.CreateCard(parent, onResize)
 						local over = room ~= nil and room.over and not entry.done and (was or not stood)
 						entry.marked = over or nil
 						if over and was then
-							if at - LEAD_HEAD > was + 0.5 then clash = true end
-							at = math.max(at, LEAD_HEAD + was)
+							if at - head > was + 0.5 then clash = true end
+							at = math.max(at, head + was)
 						end
 						local from = at
 						at = at + Write(first, i, entry, at, width, true)
 						if over then
-							slots[key] = from - LEAD_HEAD
+							slots[key] = from - head
 							spans[key] = { tall = at - from, mark = first.lines[i].markX or 0 }
 						end
 						if entry.url or entry.task or entry.failed or entry.objective or entry.tip then
@@ -2803,10 +2827,10 @@ function ns.CreateCard(parent, onResize)
 						if key then claims[key] = true end
 						if room and not room.over and (was or not stood) then
 							if was then
-								if at - LEAD_HEAD > was + 0.5 then clash = true end
-								at = math.max(at, LEAD_HEAD + was)
+								if at - head > was + 0.5 then clash = true end
+								at = math.max(at, head + was)
 							end
-							slots[key] = at - LEAD_HEAD
+							slots[key] = at - head
 							at = at + room.tall
 						end
 					else
@@ -2833,7 +2857,7 @@ function ns.CreateCard(parent, onResize)
 			-- As tall as its lines, and as the step's items stacked down the rail under the dial (the strip's
 			-- gutter, GuideButtons.lua).
 			local gutter = not stop.sample and self.leads and self.gutter or 0
-			local height = math.max(DIAL + 8, at + 2, gutter > 0 and LEAD_HEAD + gutter + 4 or 0)
+			local height = math.max(DIAL + 8, at + 2, gutter > 0 and head + gutter + 4 or 0)
 			Into(first, inner)
 			Place(first, y, height)
 			Rail(first, 0, railEnds == 1 or (last <= 1 and #ahead == 0), height)
@@ -3691,14 +3715,15 @@ function ns.SetupCard()
 		local hud = Shy.core and Shy.core.db and Shy.core.db.hud
 		return hud and hud[box.id]
 	end
-	-- Its width is its own: no place says it. (A deck with no column to go by is as wide as the card was made.)
+	-- Its width is its own outside the deck. Under the map's panel it takes the panel's width until you size it.
+	-- (A deck with no column to go by is as wide as the card was made.)
 	local function Free()
-		return not given and not card.docked
+		return not card.docked
 	end
 	local function Wide()
 		if not Free() then return given or WIDTH end
 		local kept = Kept()
-		return shaping and shaping.wide or kept and kept.w or WIDTH
+		return shaping and shaping.wide or kept and kept.w or given or WIDTH
 	end
 	local function Most()
 		if shaping and shaping.tall then return shaping.tall end
@@ -3736,12 +3761,12 @@ function ns.SetupCard()
 		Wear()
 		if phase == "stop" then
 			local kept = Kept()
-			local wide = s.wide or kept and kept.w or WIDTH
+			local wide = s.wide or kept and kept.w or given or WIDTH
 			-- A corner dragged to make it wider goes a little up or down too: that is no height. Any other height
 			-- you let go at is kept, whatever its place would give it.
 			local tall = kept and kept.h or nil
 			if s.tall and math.abs(s.tall - s.h) >= SIZE.slack then tall = s.tall end
-			if tall or math.abs(wide - WIDTH) >= 0.5 then
+			if tall or math.abs(wide - (given or WIDTH)) >= 0.5 then
 				kept = Shy.HUD.Act.Keep(box)
 				kept.w, kept.h = wide, tall
 			elseif kept then
@@ -3853,6 +3878,8 @@ function ns.SetupCard()
 	-- The height the card may reach. The height you made it (Most), wherever it stands: in ShyDock's deck what is
 	-- under it moves down. Until you size it, what its place leaves it: ShyDock's column says how much; standing
 	-- alone, down to a little above the screen's foot, and no more than its share of the screen.
+	-- Once you size it, it is as tall as you made it, however little it holds.
+	card.sized = function() return Most() ~= nil end
 	card.room = function()
 		local most = Most()
 		if most then return most end

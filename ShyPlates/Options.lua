@@ -1,4 +1,5 @@
--- Settings: the plate, what stands on it, your target, who is just a name, and the colors.
+-- Settings: the plate, each kind's own (enemies, friendly players, friendly NPCs, your pet), what stands on it,
+-- your target, and the colors.
 -- Each setting tells the plates on screen only what it changes (Driver.lua: Tell, Relay, Game).
 
 local ADDON, ns = ...
@@ -53,7 +54,30 @@ local function Target() D.Tell("UpdateTarget") end
 local function Colors() D.Tell("UpdateColor") end
 local function CastTime() D.Tell(ns.Cast.Paint) end
 
-T:Settings({
+local HEALTH = {
+	{ value = "hurt", text = "Percent when hurt" },
+	{ value = "percent", text = "Percent" },
+	{ value = "value", text = "Current health" },
+	{ value = "off", text = "None" },
+}
+
+-- A kind's own size, width, name size and health text (Plate:Look), under its caption: db itself for enemies, else
+-- db.player, db.npc or db.pet. `whose`: the words for it ("an enemy's"); `enabled`: when its rows are in use.
+local function Sizes(rows, kind, whose, enabled)
+	local at = kind and kind .. "." or ""
+	enabled = enabled or On
+	rows[#rows + 1] = { key = at .. "scale", label = "Size", min = 0.7, max = 1.5, step = 0.05, format = Percent,
+		settle = true, words = "scale bigger smaller", enabled = enabled, apply = Relay,
+		desc = "How big " .. whose .. " nameplate is." }
+	rows[#rows + 1] = { key = at .. "width", label = "Width", min = 90, max = 160, step = 2, settle = true,
+		enabled = enabled, apply = Relay, desc = "How wide " .. whose .. " health bar is." }
+	rows[#rows + 1] = { key = at .. "nameSize", label = "Name size", min = 9, max = 14, step = 1, settle = true,
+		enabled = enabled, apply = Relay, desc = "How big " .. whose .. " name is." }
+	rows[#rows + 1] = { key = at .. "health", label = "Health text", words = "percent number", enabled = enabled,
+		apply = Health, items = HEALTH, desc = "The number at the right end of " .. whose .. " health bar." }
+end
+
+local rows = {
 	apply = function() ns.Apply() end,
 	-- What the game's settings were before the plates took them stays through a reset.
 	reset = function()
@@ -87,18 +111,13 @@ T:Settings({
 			{ value = "theme", text = "Your theme's" },
 		},
 		desc = "How the health and cast bars are filled." },
-	{ key = "scale", label = "Size", min = 0.7, max = 1.5, step = 0.05, format = Percent, settle = true, enabled = On,
-		apply = Relay, desc = "How big every nameplate is." },
-	{ key = "width", label = "Width", min = 90, max = 160, step = 2, settle = true, enabled = On, apply = Relay,
-		desc = "How wide the health bar is." },
-	{ key = "health", label = "Health text", words = "percent number", enabled = On, apply = Health,
+	{ key = "font", label = "Name font", enabled = On, apply = Relay,
 		items = {
-			{ value = "hurt", text = "Percent when hurt" },
-			{ value = "percent", text = "Percent" },
-			{ value = "value", text = "Current health" },
-			{ value = "off", text = "None" },
+			{ value = "look", text = "As your look" },
+			{ value = "game", text = "The game's" },
+			{ value = "shy", text = "Rounded" },
 		},
-		desc = "The number at the right end of the health bar." },
+		desc = "Both show names in every alphabet. Names past the game's 40 nameplates change at your next login." },
 	{ key = "stack", label = "Stacking", words = "stack overlap pile motion spread", enabled = On,
 		apply = function() D.Game() end,
 		items = {
@@ -115,107 +134,129 @@ T:Settings({
 			{ value = "bar", text = "Name and bar" },
 		},
 		desc = "Whole plate keeps debuffs and cast bars off the next plate. Name and bar stacks them tighter." },
-	{ key = "font", label = "Name font", enabled = On, apply = Relay,
-		items = {
-			{ value = "look", text = "As your look" },
-			{ value = "game", text = "The game's" },
-			{ value = "shy", text = "Rounded" },
-		},
-		desc = "Both show names in every alphabet. Names past the game's 40 nameplates change at your next login." },
-	{ key = "nameSize", label = "Name size", min = 9, max = 14, step = 1, settle = true, enabled = On, apply = Relay,
-		desc = "How big the name over each plate is." },
+}
 
-	{ section = "On the plate" },
-	{ key = "level", label = "Level", enabled = On, apply = Names,
-		desc = "The level before the name of players and anything you can attack. Elites and rares always show theirs in a seal." },
-	{ key = "casts", label = "Cast bar", words = "casting interrupt kick", enabled = On,
-		apply = function() D.Tell(ns.Cast.Paint, "Berth") end,
-		desc = "Shows what a mob is casting, under its plate. It's in your color if you can interrupt it, or gray with a shield if you can't." },
-	{ key = "castTime", label = "Cast time left", sub = true, apply = CastTime,
-		enabled = With(function() return T.db.casts end, "The cast bar is off."),
-		desc = "Seconds left, at the right end of the cast bar." },
-	{ key = "combo", label = "Combo points", words = "pips", enabled = On,
-		shown = function() return Class("ROGUE", "DRUID") end,
-		apply = function() D.Tell("UpdateCombo") end,
-		desc = "Five pips under your target's plate, gold to crimson as they fill." },
-	{ key = "execute", label = "Execute line", words = "hammer of wrath finisher 20%", enabled = On,
-		shown = function() return L.FINISHERS[UnitClassBase("player")] == true end, apply = Health,
-		desc = "A line on the health bar at 20%. Below it you can use Execute or Hammer of Wrath." },
-	-- (The marks are the DoT tracker's to switch: this is one of the places they show, there only while it runs.)
-	{ key = "doom", label = "DoT marks", needs = "Dots", words = "dots damage over time kill as good as dead", enabled = On,
-		shown = Tracking, apply = function() D.Tell(ns.Doom.Update) end,
-		desc = "Your DoT damage still to come shows on nameplates here, with a check once it's enough for the kill." },
+local function Add(row) rows[#rows + 1] = row end
 
-	{ section = "Above the name" },
-	{ key = "auras", label = "Your debuffs", words = "dots auras icons", enabled = On, apply = Relay,
-		desc = "Your debuffs and your pet's, the one ending soonest first, with time left and stacks." },
-	{ key = "control", label = "Crowd control", words = "cc polymorph sheep sap trap stun", enabled = On, apply = Relay,
-		desc = "Polymorph, Sap, traps and the like from anyone, bigger and first in the row." },
-	{ key = "steal", label = "Buffs you can remove", words = "dispel purge spellsteal", enabled = On, apply = Relay,
-		desc = "Enemy buffs you can dispel or steal, in a gold frame." },
-	{ key = "auraSize", label = "Icon size", min = 0.8, max = 1.4, step = 0.05, format = Percent, settle = true, apply = Relay,
-		enabled = With(function() return T.db.auras or T.db.control or T.db.steal end, "All three kinds of icon are off."),
-		desc = "How big the icons over the name are." },
-	{ note = "Changes you make in a fight kick in after it." },
+Add({ section = "Enemies" })
+Sizes(rows, nil, "an enemy's")
+Add({ key = "calm", label = "Name until they fight", words = "enemies out of combat calm", enabled = On, apply = Stance,
+	desc = "Enemies are just a name and level until you target them or they start fighting." })
 
-	{ section = "Your target" },
-	{ key = "target", label = "Target mark", words = "highlight line brackets corners", enabled = On, apply = Target,
-		items = {
-			{ value = "lift", text = "Richer colors" },
-			{ value = "line", text = "Line along the top" },
-			{ value = "corners", text = "Corner brackets" },
-			{ value = "none", text = "None" },
-		},
-		desc = "How your target's plate stands out. A line or brackets are in your color, gold for your focus." },
-	{ key = "dim", label = "Other plates", min = 0.4, max = 1, step = 0.05, words = "fade opacity dim", enabled = On,
-		apply = Target, format = function(v) return v >= 1 and "Not dimmed" or Percent(v) end,
-		desc = "How visible the other plates stay while you have a target." },
+Add({ section = "Friendly players" })
+Add({ key = "friendPlayers", label = "Shown as", words = "party group raid healer health bars names", enabled = On,
+	apply = function()
+		D.Game()
+		Stance()
+	end,
+	items = {
+		{ value = "bar", text = "Health bar" },
+		{ value = "name", text = "Name only" },
+	},
+	desc = "Health bars show how everyone near you is doing. Name only keeps busy towns calm." })
+Sizes(rows, "player", "a friendly player's")
+Add({ key = "guild", label = "Guild", apply = Names,
+	enabled = With(function() return T.db.friendPlayers == "name" or T.db.calm end, "No player is just a name."),
+	desc = "Shows a player's guild under their name while they're just a name. Your own guild is in your color." })
+Add({ note = "In dungeons, raids and battlegrounds the game draws friendly nameplates itself." })
 
-	{ section = "Name only" },
-	{ key = "friendNames", label = "Friendly units", words = "players npcs names", enabled = On,
-		apply = function()
-			D.Game()
-			Stance()
-		end,
-		desc = "Friendly players and NPCs are just a name until you target them." },
-	{ key = "titles", label = "NPC titles", sub = true, words = "innkeeper flight master trainer vendor", apply = Names,
-		enabled = With(function() return T.db.friendNames end, "Friendly units show their health bars."),
-		desc = "A line under the name says what an NPC does, or whose pet it is." },
-	{ key = "calm", label = "Enemies out of combat", enabled = On, apply = Stance,
-		desc = "Enemies are just a name and level until you target them or they start fighting." },
-	{ key = "guild", label = "Guild", apply = Names,
-		enabled = With(function() return T.db.friendNames or T.db.calm end, "Nobody is just a name."),
-		desc = "Shows a player's guild under their name while they're just a name. Your own guild is in your color." },
-	{ key = "pets", label = "Friendly pets", words = "minions totems guardians", enabled = On,
-		apply = function() D.Game() end,
-		desc = "Pets and totems on your side get a small nameplate, out of the game's 40. With this off, the game names them its own way." },
-	{ key = "ownPet", label = "Your pet's health", words = "pet minion demon mind control health bar threat aggro", enabled = On,
-		apply = function()
-			D.Game()
-			D.Tell("UpdateMode")
-			D.Tell("UpdateColor")
-		end,
-		desc = "Your own pet gets a full nameplate with its health. With threat colors on, its bar says how well it holds what it fights." },
-	{ key = "petSize", label = "Your pet's size", min = 0.7, max = 1.2, step = 0.05, format = Percent, settle = true,
-		words = "pet plate scale bigger smaller", enabled = On, apply = function() D.Tell("Size") end,
-		desc = "How big your pet's nameplate is next to the others. It's always drawn on top." },
-	{ note = "In dungeons, raids and battlegrounds the game draws friendly nameplates itself." },
+Add({ section = "Friendly NPCs" })
+Add({ id = "npcShown", label = "Shown as", words = "npcs vendors guards names", default = "name", enabled = On,
+	apply = Stance,
+	get = function() return T.db.friendNames and "name" or "bar" end,
+	set = function(v) T.db.friendNames = v == "name" end,
+	items = {
+		{ value = "name", text = "Name only" },
+		{ value = "bar", text = "Health bar" },
+	},
+	desc = "Name only keeps vendors, guards and others' pets quiet until you target them." })
+Add({ key = "titles", label = "NPC titles", sub = true, words = "innkeeper flight master trainer vendor", apply = Names,
+	enabled = With(function() return T.db.friendNames end, "Friendly NPCs show their health bars."),
+	desc = "A line under the name says what an NPC does, or whose pet it is." })
+Sizes(rows, "npc", "a friendly NPC's")
+Add({ key = "pets", label = "Friendly pets", words = "minions totems guardians", enabled = On,
+	apply = function() D.Game() end,
+	desc = "Pets and totems on your side get a small nameplate, out of the game's 40. With this off, the game names them its own way." })
 
-	{ section = "Colors" },
-	{ key = "classColors", label = "Class colors", enabled = On,
-		apply = function()
-			D.Game()
-			D.Tell("UpdateName", "UpdateColor")
-		end,
-		desc = "Player health bars and friendly names in class color. An enemy's name stays red." },
-	{ key = "threat", label = "Threat colors", default = true, words = "aggro tank", enabled = On, apply = Colors,
-		get = function() return T.db.threat ~= "off" end,
-		set = function(v) T.db.threat = v and "auto" or "off" end,
-		desc = "In a group, health bars go green, orange, then red as you lose your hold. Solo, a neutral mob turns red once it attacks you." },
-	{ note = "Blue means another tank has that mob." },
+Add({ section = "Your pet" })
+Add({ id = "petShown", label = "Shown as", words = "pet minion demon mind control health bar threat aggro", default = "bar",
+	enabled = On,
+	apply = function()
+		D.Game()
+		D.Tell("UpdateMode")
+		D.Tell("UpdateColor")
+	end,
+	get = function() return T.db.ownPet and "bar" or "npc" end,
+	set = function(v) T.db.ownPet = v == "bar" end,
+	items = {
+		{ value = "bar", text = "Health bar" },
+		{ value = "npc", text = "As friendly NPCs" },
+	},
+	desc = "Its health bar is drawn over the rest. With threat colors on, it says how well your pet holds what it fights." })
+Sizes(rows, "pet", "your pet's", With(function() return T.db.ownPet end, "Your pet is shown as friendly NPCs are."))
 
-	{ note = "The game decides who gets a nameplate. You'll find that under Game in this window." },
-})
+Add({ section = "On the plate" })
+Add({ key = "level", label = "Level", enabled = On, apply = Names,
+	desc = "The level before the name of players and anything you can attack. Elites and rares always show theirs in a seal." })
+Add({ key = "casts", label = "Cast bar", words = "casting interrupt kick", enabled = On,
+	apply = function() D.Tell(ns.Cast.Paint, "Berth") end,
+	desc = "Shows what a mob is casting, under its plate. It's in your color if you can interrupt it, or gray with a shield if you can't." })
+Add({ key = "castTime", label = "Cast time left", sub = true, apply = CastTime,
+	enabled = With(function() return T.db.casts end, "The cast bar is off."),
+	desc = "Seconds left, at the right end of the cast bar." })
+Add({ key = "combo", label = "Combo points", words = "pips", enabled = On,
+	shown = function() return Class("ROGUE", "DRUID") end,
+	apply = function() D.Tell("UpdateCombo") end,
+	desc = "Five pips under your target's plate, gold to crimson as they fill." })
+Add({ key = "execute", label = "Execute line", words = "hammer of wrath finisher 20%", enabled = On,
+	shown = function() return L.FINISHERS[UnitClassBase("player")] == true end, apply = Health,
+	desc = "A line on the health bar at 20%. Below it you can use Execute or Hammer of Wrath." })
+-- (The marks are the DoT tracker's to switch: this is one of the places they show, there only while it runs.)
+Add({ key = "doom", label = "DoT marks", needs = "Dots", words = "dots damage over time kill as good as dead", enabled = On,
+	shown = Tracking, apply = function() D.Tell(ns.Doom.Update) end,
+	desc = "Your DoT damage still to come shows on nameplates here, with a check once it's enough for the kill." })
+
+Add({ section = "Above the name" })
+Add({ key = "auras", label = "Your debuffs", words = "dots auras icons", enabled = On, apply = Relay,
+	desc = "Your debuffs and your pet's, the one ending soonest first, with time left and stacks." })
+Add({ key = "control", label = "Crowd control", words = "cc polymorph sheep sap trap stun", enabled = On, apply = Relay,
+	desc = "Polymorph, Sap, traps and the like from anyone, bigger and first in the row." })
+Add({ key = "steal", label = "Buffs you can remove", words = "dispel purge spellsteal", enabled = On, apply = Relay,
+	desc = "Enemy buffs you can dispel or steal, in a gold frame." })
+Add({ key = "auraSize", label = "Icon size", min = 0.8, max = 1.4, step = 0.05, format = Percent, settle = true, apply = Relay,
+	enabled = With(function() return T.db.auras or T.db.control or T.db.steal end, "All three kinds of icon are off."),
+	desc = "How big the icons over the name are." })
+Add({ note = "Changes you make in a fight kick in after it." })
+
+Add({ section = "Your target" })
+Add({ key = "target", label = "Target mark", words = "highlight line brackets corners", enabled = On, apply = Target,
+	items = {
+		{ value = "lift", text = "Richer colors" },
+		{ value = "line", text = "Line along the top" },
+		{ value = "corners", text = "Corner brackets" },
+		{ value = "none", text = "None" },
+	},
+	desc = "How your target's plate stands out. A line or brackets are in your color, gold for your focus." })
+Add({ key = "dim", label = "Other plates", min = 0.4, max = 1, step = 0.05, words = "fade opacity dim", enabled = On,
+	apply = Target, format = function(v) return v >= 1 and "Not dimmed" or Percent(v) end,
+	desc = "How visible the other plates stay while you have a target." })
+
+Add({ section = "Colors" })
+Add({ key = "classColors", label = "Class colors", enabled = On,
+	apply = function()
+		D.Game()
+		D.Tell("UpdateName", "UpdateColor")
+	end,
+	desc = "Players' names and friends' health bars in class color. An enemy player's bar is red, or yellow while they can't fight you." })
+Add({ key = "threat", label = "Threat colors", default = true, words = "aggro tank", enabled = On, apply = Colors,
+	get = function() return T.db.threat ~= "off" end,
+	set = function(v) T.db.threat = v and "auto" or "off" end,
+	desc = "In a group, health bars go green, orange, then red as you lose your hold. Solo, a neutral mob turns red once it attacks you." })
+Add({ note = "Blue means another tank has that mob." })
+
+Add({ note = "The game decides who gets a nameplate. You'll find that under Game in this window." })
+
+T:Settings(rows)
 
 -- Your role picked or changed somewhere else: its row reads again.
 Shy:On("SHY_THREAT_ROLE", function() Shy.Settings.Refresh() end)

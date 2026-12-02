@@ -1123,7 +1123,7 @@ end
 local function Build()
 	-- A window of its own (Escape closes it by its name): the game's guild window is never its parent, nor touched.
 	local box = UI.Window({
-		id = "shyskin.guild", name = "ShySkinGuildWindow", title = WORDS.title, width = L.w, height = L.h,
+		id = "shyskin.guild", portrait = "Interface\\Icons\\INV_Misc_TabardPVP_01", name = "ShySkinGuildWindow", title = WORDS.title, width = L.w, height = L.h,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return M ~= nil and M.on == true and S.open == true end,
 		inCombat = true,

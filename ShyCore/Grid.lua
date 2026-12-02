@@ -2,7 +2,7 @@
 -- screen's middle lines lit with a soft glow and a ruler's ticks along them. Near the mouse the lines come up
 -- brighter. It lies under every window and piece and over the world. It shows while something is dragged or sized,
 -- in layout mode, and for a moment after its spacing changes. What is moved goes a little see-through, so the grid
--- shows behind it. A dragged box snaps its edge or its middle to the nearest line (HUD.lua, Grip.lua). With Shift
+-- shows behind it. A dragged box let go near a line snaps its edge or its middle to it (HUD.lua, Grip.lua). With Shift
 -- held nothing snaps, and the grid stays to place by.
 --
 --   Shy.Grid.Show(key)   Shy.Grid.Hide(key)   -- "layout", "drag", "preview": it shows while any key holds it
@@ -321,7 +321,7 @@ core:Settings({
 		apply = Preview,
 		desc = "How far apart its lines are. Its middle lines stay on the middle of your screen." },
 	{ key = "grid.snap", label = "Snap to the grid", words = "align magnet lines",
-		desc = "What you move lands on the nearest line. Hold Shift to place it freely." },
+		desc = "What you move lands on a line when you let go near one. Hold Shift to place it freely." },
 	{ key = "grid.see", label = "See-through while moving", words = "transparent fade alpha window",
 		desc = "A window goes a little see-through while you move or size it." },
 })

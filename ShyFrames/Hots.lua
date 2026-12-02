@@ -35,6 +35,7 @@ local function Build(self)
 			seam:SetWidth(SEAM)
 			seam:SetPoint("TOPLEFT", bar.fill, "TOPLEFT", 0, 0)
 			seam:SetPoint("BOTTOMLEFT", bar.fill, "BOTTOMLEFT", 0, 0)
+			ns.Plate.Over(self.bars.health, seam)
 		end
 		segs[i] = seg
 	end

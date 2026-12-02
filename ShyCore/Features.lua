@@ -395,6 +395,7 @@ end
 -- Each part's own extras as the Everything start has them (a part's :Everything(): ShySkin's redesigns, each window
 -- made new and each part reshaped, in the look you wear; ShyPlates' plate for your pet); none for the other starts.
 -- A part not in yet takes them as it logs in (Shy.Pended("everything." .. its folder)).
+local joinedWas   -- the voice addon built in or not before Everything was picked (nil: it wasn't)
 local function Redesign(start)
 	for _, part in ipairs(List()) do
 		local key = "everything." .. part.name
@@ -408,6 +409,16 @@ local function Redesign(start)
 	end
 	-- (And every piece setup offers on its own switch, the bar frame and the swing timer among them.)
 	if start.everything and Shy.Pieces and Shy.Pieces.Everything then Shy.Pieces.Everything() end
+	-- (The voice addon built into our quest window too. Another start after it puts back how you had it.)
+	local voice = Shy.Voice
+	if not (voice and voice.Here()) then return end
+	if start.everything then
+		if joinedWas == nil then joinedWas = voice.Joined() end
+		Shy.Settings.Change("Core", "voiceJoined", true)
+	elseif joinedWas ~= nil then
+		Shy.Settings.Change("Core", "voiceJoined", joinedWas)
+		joinedWas = nil
+	end
 end
 
 function Find(name)
@@ -817,7 +828,7 @@ Shy.Setup.Step({
 		return false
 	end,
 	Run = function(plan)
-		first, own, chosen = nil, nil, nil   -- (kept: the next setup takes what stands then)
+		first, own, chosen, joinedWas = nil, nil, nil, nil   -- (kept: the next setup takes what stands then)
 		return Wear(plan.features)
 	end,
 	Wear = function(plan) Wear(plan.features) end,
@@ -837,7 +848,7 @@ Shy.Setup.Step({
 	PutBack = function(kept, moving)
 		if moving then return end
 		Restore(kept.fight)
-		first, own, chosen = nil, nil, nil
+		first, own, chosen, joinedWas = nil, nil, nil, nil
 		if Wear(kept) then Shy.Reload("Reload to put your game back the way it was.", true) end
 	end,
 })

@@ -95,9 +95,18 @@ function U.CanAttack(unit)
 end
 
 -- "hostile", "neutral" or "friendly".
+-- A player or pet of the other faction: no friend, even while you can't attack them (no PvP flag on either of you).
+local function Foreign(unit)
+	local theirs, mine = UnitFactionGroup(unit), UnitFactionGroup("player")
+	if Secret(theirs) or Secret(mine) or not theirs or not mine then return false end
+	return theirs ~= mine
+end
+
 function U.Stance(unit)
 	if UnitIsPlayer(unit) or UnitPlayerControlled(unit) then
+		-- Red while they can fight you (flagged); the other faction unflagged is yellow, as the game has it.
 		if UnitCanAttack("player", unit) then return "hostile" end
+		if Foreign(unit) then return "neutral" end
 		return "friendly"
 	end
 	local reaction = UnitReaction(unit, "player")
@@ -376,7 +385,8 @@ function U.Color(unit, db, reader)
 		local Pick = C_CurveUtil.EvaluateColorValueFromBoolean
 		return Pick(tanking, yes[1], no[1]), Pick(tanking, yes[2], no[2]), Pick(tanking, yes[3], no[3])
 	end
-	if db.classColors and reader.IsPlayer(unit) then
+	-- (A friend's bar in their class color; an enemy player's is red, their class in their name: red is always a foe.)
+	if db.classColors and stance == "friendly" and reader.IsPlayer(unit) then
 		local r, g, b = reader.ClassColor(unit)
 		if Secret(r) or r then return r, g, b end
 	end

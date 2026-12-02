@@ -555,6 +555,10 @@ local function Say(tip, label, open)
 			-- A heading an addon wrote over its own lines: they stand under it, as a section's rows.
 			rows = {}
 			body[#body + 1] = { title = text, rows = rows }
+		elseif what ~= nil and what == L.QuestTitle and not line.right then
+			-- A quest's name heads what it wants of this.
+			rows = {}
+			body[#body + 1] = { title = text:match("^ *(.-)$"), rows = rows }
 		else
 			local blanks = #text:match("^ *")
 			local words = text:sub(blanks + 1)

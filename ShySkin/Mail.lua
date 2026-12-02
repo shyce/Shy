@@ -810,7 +810,7 @@ end
 local function Build()
 	local f = Frame()
 	local box = UI.Window({
-		id = "shyskin.mail", title = WORDS.title, width = L.w, height = L.h,
+		id = "shyskin.mail", portrait = "Interface\\Icons\\INV_Letter_02", title = WORDS.title, width = L.w, height = L.h,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return M ~= nil and M.on == true end,
 		head = { size = "window", title = WORDS.title },

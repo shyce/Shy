@@ -1515,7 +1515,7 @@ local function DrawTabs(at)
 		end
 	end
 	for i, button in ipairs(own.tabs) do
-		button.rule:SetShown(book.tabs[i] ~= nil and button ~= last)
+		ns.SideRule(button.rule, book.tabs[i] ~= nil and button ~= last)
 	end
 	-- Click casting's tab, under the last of them.
 	local clicks, frames = own.clicks, Binder()
@@ -1528,7 +1528,7 @@ local function DrawTabs(at)
 			end
 			clicks:ClearAllPoints()
 			clicks:SetPoint("TOPLEFT", Frame(), "TOPRIGHT", 0, -(TAB.top + count * TAB_PITCH))
-			if last then last.rule:Show() end   -- the rule between it and the tab over it
+			if last then ns.SideRule(last.rule, true) end   -- the rule between it and the tab over it
 			clicks.icon:SetTexture(frames:ClickIcon())
 			clicks.slot:Steel(binding and SC.hover or nil)
 			local r, g, b = Theme.Accent()
@@ -1856,8 +1856,8 @@ local function PaintBook(kit, head)
 	own.native = head.native == true
 	if head.native then
 		-- (The game's own frame and × in its look, as every window of the game's has there: the search and the gear
-		-- stand in its title bar, left of its ×; the title, with them on its bar, at its left past the portrait, as
-		-- our own windows' do in this look (UI.NATIVE); the tree's name past the portrait too.)
+		-- stand in its title bar, left of its ×; the title in the middle of what they leave of the bar, past the portrait
+		-- (UI.NATIVE), so it reads centered as every window's; the tree's name past the portrait too.)
 		local N, f = UI.NATIVE, Frame()
 		local close = f.CloseButton
 		own.search:ClearAllPoints()
@@ -1866,8 +1866,8 @@ local function PaintBook(kit, head)
 		own.gear:SetPoint("RIGHT", own.search, "LEFT", -RAIL_GAP, 0)
 		if title then
 			own.titleJustify = own.titleJustify or title:GetJustifyH()
-			kit:Place(title, nil, nil, { "LEFT", f, "TOPLEFT", N.BAR.LEFT, -N.BAR.MID })
-			title:SetJustifyH("LEFT")
+			kit:Place(title, nil, nil, { "LEFT", f, "TOPLEFT", N.BAR.LEFT, -N.BAR.MID }, { "RIGHT", own.gear, "LEFT", -RAIL_GAP, 0 })
+			title:SetJustifyH("CENTER")
 		end
 	elseif title and own.titleJustify then
 		title:SetJustifyH(own.titleJustify)
@@ -1907,7 +1907,7 @@ end
 local function Paint(m, kit)
 	local f = Frame()
 	-- (In the game's own look, its frame and its ×, as every window of the game's wears there: ns.Window's game path.)
-	local head = ns.Window(kit, f, { game = true, native = not ns.Themed("spells") })
+	local head = ns.Window(kit, f, { game = true, native = not ns.Themed("spells"), picture = "Interface\\Icons\\INV_Misc_Book_09" })
 	if f.PortraitContainer and f.PortraitContainer.portrait then kit:Crop(f.PortraitContainer.portrait, unpack(ICON)) end
 	Shop.PutAway(f, f.MaximizeMinimizeButton)
 	if Ours() then PaintBook(kit, head) end

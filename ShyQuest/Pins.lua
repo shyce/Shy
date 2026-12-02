@@ -1492,8 +1492,10 @@ local function LayYou()
 			local onward = way and at ~= "working" and Onward(path, at, W.Here()) or nil
 			local join = onward and path.rx[onward]
 			local road = you.road
+			-- (A zoom changes its width and how far short of the pin it stops: laid again for that too.)
 			if join and you.roadPen and road and road.way == way and road.shown == shownMap and road.onward == onward
-				and road.w == width and road.h == height then
+				and road.w == width and road.h == height and road.unit == to.unit and road.rim == to.rim
+				and road.tx == to.x and road.ty == to.y and road.color == you.color then
 				xs[1], ys[1], depth[1] = x * width, y * height, 0
 				xs[2], ys[2], depth[2] = road.jx, road.jy, path.depth[onward] or 0
 				xs.fall[1], xs.fall[2], xs.water[1], xs.water[2] = 0, path.fall[onward] or 0, 0, path.water[onward] or 0
@@ -1518,7 +1520,8 @@ local function LayYou()
 					if n > 1 then Ribbon(you.roadPen, n, you.color) end
 				end
 				Finish(you.roadPen)
-				you.road = { way = way, shown = shownMap, onward = onward, w = width, h = height, jx = join * width, jy = path.ry[onward] * height }
+				you.road = { way = way, shown = shownMap, onward = onward, w = width, h = height, jx = join * width, jy = path.ry[onward] * height,
+					unit = to.unit, rim = to.rim, tx = to.x, ty = to.y, color = you.color }
 				xs[1], ys[1], depth[1] = x * width, y * height, 0
 				xs[2], ys[2], depth[2] = you.road.jx, you.road.jy, 0
 				xs.fall[1], xs.fall[2], xs.water[1], xs.water[2] = 0, 0, 0, 0

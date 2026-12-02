@@ -205,7 +205,7 @@ end
 -- the game's coin. Button art wears the theme's metal (Shy.Slot.GameMetal), as the game's slots and bars do; an item's
 -- icon keeps its colors. Ours stand aside meanwhile, and the rail's buttons stand bare, plated only while lit or held.
 local GAME_ICONS = {
-	sort = { atlas = "bags-button-autosort-up", metal = true },
+	sort = { atlas = "bags-button-autosort-up" },
 	bags = { file = "Interface\\Icons\\ui-hud-actionbar-bag" },
 	bank = { file = "Interface\\ICONS\\INV_SideTab_Bank_c60" },
 	mail = { atlas = "ui-hud-minimap-mail-up", metal = true },

@@ -60,6 +60,8 @@ L.CREST, L.CREST_GAP = 15, 2   -- a PvP flag's crest before a player's name (its
 -- (Theme.Deep at SEAL_DEEP), and the level stands on it in white.
 L.SEAL, L.SEAL_AT, L.SEAL_TEXT = 20, -6, 9
 L.SEAL_RIM, L.SEAL_FACE, L.SEAL_DEEP = MEDIA .. "Seal", MEDIA .. "SealFace", 90
+-- An enemy player's seal: its face a lighter shade of their class color (its hue still seen), white digits still read.
+L.SEAL_CLASS_DEEP = 70
 L.SEAT_GAP = 3
 
 -- A measure in units as a whole number of pixels, where `per` (pixels a unit on the plate) is known.

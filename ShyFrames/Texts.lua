@@ -39,7 +39,7 @@ T.GONE = { 0.55, 0.54, 0.51 }      -- dead or offline
 -- `game`: a frame in the game's own art, whose name keeps its ink whatever becomes of the unit, as the game's does.
 function T.InkName(fs, unit, game)
 	local letters = Shy.UI.LookLetters()
-	local gone = not game and (UnitIsDeadOrGhost(unit) or Units.Offline(unit))
+	local gone = not game and (Shy.UI.UnitDead(unit, true) or Units.Offline(unit))
 	local ink = gone and T.GONE or (letters and letters.title) or T.INK
 	if fs.shyInk == ink then return end
 	fs.shyInk = ink
@@ -262,7 +262,7 @@ end
 -- `short`: only what is missing; `mode`: T.db.healthText (see T.HealthText).
 function T.WriteHealth(segs, unit, short, mode)
 	local hp, max, secret = Units.Health(unit)
-	local dead, offline, friend = UnitIsDeadOrGhost(unit), Units.Offline(unit), Units.IsFriend(unit)
+	local dead, offline, friend = Shy.UI.UnitDead(unit, true), Units.Offline(unit), Units.IsFriend(unit)
 	local own = unit == "player"
 	local rez = dead and UnitHasIncomingResurrection(unit)
 	if Secret(rez) then rez = false end

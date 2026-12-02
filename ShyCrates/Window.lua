@@ -30,7 +30,7 @@ local Stale = Shop.Later(Draw)
 
 local function Build()
 	box = UI.Window({
-		id = "shycrates", name = "ShyCratesWindow", title = "Waylaid Crates", width = L.w, height = L.h,
+		id = "shycrates", portrait = "Interface\\Icons\\INV_Crate_01", name = "ShyCratesWindow", title = "Waylaid Crates", width = L.w, height = L.h,
 		point = { "CENTER", "CENTER", 0, 60 },
 		shown = function() return open end,
 		secure = true,

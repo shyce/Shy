@@ -11,7 +11,7 @@ local HEAD = "XP bar"   -- the tiles' caption in the Screen room
 local function Under() return ns.Place() == "under" end
 -- The game's own bars stand under the action bars.
 local function GameBars() return Under() and ns.Style() == "blizzard" end
--- The stats window carries the bars: picked, or standing in while the quest window is hidden.
+-- The stats window carries the bars: picked, or standing in while your quests are hidden.
 local function StandsIn() return ns.Place() == "quest" and not ns.dockedBy end
 local function Window() return ns.Place() == "box" or StandsIn() end
 local function Tipped()
@@ -65,10 +65,10 @@ local list = {
 		if ns.Rep and T.db.repAtTop ~= top then ns.Rep.SetAtTop(T.db.repAtTop) end
 		ns.Refresh()
 	end,
-	{ key = "place", label = "Where your bars go", words = "place quest window action bars stats window move",
+	{ key = "place", label = "Where your bars go", words = "place quest window tracker action bars stats window move",
 		items = function() return ns.Places() end, get = function() return ns.Place() end, set = function(v) Put(v) end,
-		desc = "On the quest window, under your action bars or in the stats window." },
-	{ note = "The quest window is hidden, so they show in the stats window.", alert = true, shown = StandsIn },
+		desc = "Under your quests, under your action bars or in the stats window." },
+	{ note = "Your quests are hidden, so they show in the stats window.", alert = true, shown = StandsIn },
 	{ key = "bubbles", label = "Bubbles", words = "5% twenty segments", shown = function() return not GameBars() end,
 		desc = "Marks every 5% on your bars, 20 bubbles a level." },
 	{ key = "questOverlay", label = "Quest XP bands", words = "overlay hand in log",
@@ -158,7 +158,7 @@ T:Settings(list)
 -- /shy window's Screen room. A pick goes on at once, so you see it; setup puts back what stood when you close
 -- it without Finish.
 local PLACE = {
-	quest = { glyph = "book", brief = "Quest window", say = "Your XP and reputation sit on the quest window, with your next step." },
+	quest = { glyph = "book", brief = "Under your quests", say = "Your XP and reputation sit at the foot of your quests, whichever list you use." },
 	under = { glyph = "up", brief = "Under the bars", say = "Thin bars under your action bars, where the game puts its own." },
 	box = { glyph = "note", brief = "Stats window", say = "A small window with all your leveling stats. Move it anywhere." },
 }

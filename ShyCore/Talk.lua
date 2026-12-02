@@ -49,13 +49,13 @@
 --   Shy.Talk.Yield()         your window takes the talk's place (a vendor's goods): the talk's window is gone at
 --                            once and where it stood is answered (left, top, width, height), nil while none is up
 --
--- Voices (Shy.Voice): with the voice addon installed, the speaker's recorded line plays as the page comes
+-- Voices (Shy.Voice): with the voice addon installed and joined, the speaker's recorded line plays as the page comes
 -- (that addon finds and plays it from the game's events, and keeps the NPC's own greeting from talking
 -- over it), and the stage shows it in its own words (ui.Voice): the word being heard lit in the accent at
 -- full strength (Voice.Ink), the words typed out as the voice reaches them (as that addon's settings ask), the pages
 -- turning with the voice (only forward, only for a line begun since this page came, never back onto a page
 -- you went back from), the seal's light breathing, and a key at the foot's right end to stop the voice or
--- play it again. A line is over once its page is: an answer of yours stops it there and then (Mine), as does
+-- play it again, with one beside it to skip it while it speaks. A line is over once its page is: an answer of yours stops it there and then (Mine), as does
 -- the talk ending (you walk away or leave), and the page left behind never has its line begun late either
 -- (Voice.Hush with its words). Reading on by yourself leaves the voice where it is (a recording plays from
 -- its start only, so it can't be moved on to your page): it reaches you. A talk the dialog never stood in
@@ -2510,6 +2510,16 @@ local function BuildSpeech(box)
 		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.Toggle(s.pageAt) end
 	end)
 	ui.voice:Hide()
+	-- Beside it while the line speaks: a key that ends it, as the voice addon's own Skip does.
+	ui.voiceSkip = Key(reader, "Skip voice")
+	ui.voiceSkip:Fit()
+	ui.voiceSkip:EnableMouse(true)
+	ui.voiceSkip:SetPoint("RIGHT", ui.voice, "LEFT", -8, 0)
+	ui.voiceSkip:Look("idle")
+	ui.voiceSkip:SetScript("OnMouseUp", function(self, button)
+		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.Skip(s.pageAt) end
+	end)
+	ui.voiceSkip:Hide()
 	-- In its place on a quest page no voice pack has (ui.Missing): a quiet word saying so, and where the page's
 	-- text can be sent to be voiced, a key that opens the voice addon's own box for it.
 	ui.contribute = Key(reader, "Contribute")
@@ -2618,7 +2628,7 @@ function Build()
 	speech.name, speech.words, speech.model, speech.emblem, speech.pips = ui.name, ui.text, ui.model, ui.emblem, ui.pips
 	speech.hint, speech.hintText, speech.back, speech.next, speech.reader = ui.hint, ui.hintText, ui.back, ui.next, ui.reader
 	speech.skip, speech.skipText = ui.skip, ui.skipText
-	speech.voice, speech.contribute, speech.missing = ui.voice, ui.contribute, ui.missing
+	speech.voice, speech.voiceSkip, speech.contribute, speech.missing = ui.voice, ui.voiceSkip, ui.contribute, ui.missing
 	speech.sealLight, speech.seal, speech.plaque, speech.mark, speech.gleam = ui.sealLight, ui.seal, ui.plaque, ui.mark, ui.gleam
 	speech.rim, speech.ring = ui.rim, ui.ring
 	speech.foot = ui.foot
@@ -2983,6 +2993,22 @@ function W.Build()
 	end)
 	voice:Hide()
 	W.voice = voice
+	-- Its skip, beside it while the line speaks: the line ends, and what waits after it plays.
+	local skip = CreateFrame("Button", nil, foot)
+	skip:SetSize(WIN.voice, WIN.voice)
+	skip:SetPoint("LEFT", voice, "RIGHT", 2, 0)
+	skip.glyph = skip:CreateTexture(nil, "ARTWORK")
+	local glyph = UI.MenuGlyph("skip")[1]
+	skip.glyph:SetTexture(glyph[1])
+	skip.glyph:SetTexCoord(unpack(glyph.coords))
+	skip.glyph:SetSize(12, 12)
+	skip.glyph:SetPoint("CENTER")
+	skip:SetScript("OnClick", function() Shy.Voice.Skip(s.pageAt) end)
+	skip:HookScript("OnEnter", function(self) self.over = true W.VoiceInk() end)
+	skip:HookScript("OnLeave", function(self) self.over = false W.VoiceInk() end)
+	UI.Help(skip, "Skip voice", "Ends this line. Anything waiting after it plays.")
+	skip:Hide()
+	W.skip = skip
 
 	-- The words and the answers, scrolling between the band and the foot.
 	local area = UI.ScrollArea(win, WIN.w, WIN.h, { smooth = true, shades = C.panel })
@@ -3001,7 +3027,7 @@ function W.Build()
 	-- Its pieces by name, for whoever looks at it.
 	win.band, win.foot, win.face, win.area = band, foot, face, area
 	win.role, win.sub, win.mark, win.pills, win.emblem = W.role, W.sub, W.mark, W.pills, W.emblem
-	win.voice = W.voice
+	win.voice, win.skip = W.voice, W.skip
 end
 
 -- The column the words and the answers stand in, at the window's width now.
@@ -3056,11 +3082,12 @@ function W.Make(make)
 		b:SetFrameLevel(foot:GetFrameLevel() + 2)
 	end
 	local keys = window and W.foot or ui.reader
-	for _, k in ipairs({ ui.voice, ui.contribute }) do
+	for _, k in ipairs({ ui.voice, ui.voiceSkip, ui.contribute }) do
 		k:SetParent(keys)
 		k:SetFrameLevel(keys:GetFrameLevel() + 2)
 		k:ClearAllPoints()
 	end
+	ui.voiceSkip:SetPoint("RIGHT", ui.voice, "LEFT", -8, 0)
 	ui.missing:SetParent(keys)
 	if window then
 		ui.voice:SetPoint("LEFT", W.foot, "LEFT", WIN.button, 0)
@@ -3089,7 +3116,10 @@ function W.Make(make)
 			b.fill:SetAlpha(1)
 			b.edge:SetAlpha(1)
 		end
-		if W.voice then W.voice:Hide() end
+		if W.voice then
+			W.voice:Hide()
+			W.skip:Hide()
+		end
 		-- On the stage the words stand on its wash: inked for the panel's color it is made of.
 		UI.FaceInk(ui.text, ui.box, C.panel, C.text)
 		UI.FaceInk(ui.hintText, ui.box, C.panel, C.dim)
@@ -3196,6 +3226,7 @@ function W.Foot()
 		if b:IsShown() then buttons[#buttons + 1] = b end
 	end
 	local need = W.voice:IsShown() and (WIN.voice + gap) or 0
+	if W.skip:IsShown() then need = need + WIN.voice + 2 end
 	for i, b in ipairs(buttons) do
 		local quiet = i > 1
 		b.fill:SetAlpha(quiet and 0 or 1)
@@ -3221,6 +3252,7 @@ end
 -- page no voice pack has (a click sends its text to be voiced, where that can be done).
 function W.VoiceInk()
 	local key = W.voice
+	UI.Tint(W.skip.glyph, W.skip.over and C.hot or C.text)
 	if key.over then
 		UI.Tint(key.glyph, C.hot)
 	elseif W.state == "speaking" then
@@ -3235,8 +3267,9 @@ end
 function W.VoiceKeys(state, missing)
 	W.state = state
 	W.voice:SetShown(state ~= nil or missing)
+	W.skip:SetShown(state == "speaking")
 	W.VoiceInk()
-	for _, piece in ipairs({ ui.voice, ui.contribute, ui.missing }) do piece:Hide() end
+	for _, piece in ipairs({ ui.voice, ui.voiceSkip, ui.contribute, ui.missing }) do piece:Hide() end
 end
 
 -- Whether the window's controls' row (the pips, the chevrons, Read on) stands under the words: only where there are
@@ -3602,6 +3635,7 @@ end
 function ui.Voice()
 	local state = Shy.Voice.State(s.pageAt)
 	ui.voice:SetShown(state ~= nil)
+	ui.voiceSkip:SetShown(state == "speaking")
 	if state then
 		ui.voice:Set(state == "paused" and "Play voice" or "Stop voice")
 		ui.voice:Fit()

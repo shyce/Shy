@@ -219,7 +219,7 @@ function UI.SearchBox(parent, width, opts)
 	hint:SetPoint("LEFT", SEARCH.IN, 0)
 
 	local cross = CreateFrame("Button", nil, f)
-	cross:SetSize(SEARCH.H, SEARCH.H)
+	cross:SetSize(opts.height or SEARCH.H, opts.height or SEARCH.H)
 	cross:SetPoint("RIGHT")
 	cross.glyph = cross:CreateTexture(nil, "ARTWORK")
 	cross.glyph:SetTexture(UI.CLOSE_GLYPH)

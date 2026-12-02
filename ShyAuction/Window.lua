@@ -111,7 +111,7 @@ local function Build()
 	local labels = {}
 	for i, def in ipairs(pages) do labels[i] = def.label end
 	box = UI.Window({
-		id = "shyauction", title = "Auction house", width = L.w, height = L.h,
+		id = "shyauction", portrait = "Interface\\Icons\\INV_Misc_Coin_02", title = "Auction house", width = L.w, height = L.h,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return T.db.window == true end,
 		head = { size = "window", title = "Auction House", icon = T.mark,

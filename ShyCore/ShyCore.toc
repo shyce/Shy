@@ -3,8 +3,8 @@
 ## Notes: The look, layout and setup every ShyUI addon shares |cff888888/shy|r
 ## Author: Shyce Cream
 ## Category: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffUI|r
-## Version: 5.4.4
-## X-Date: 2026-12-01
+## Version: 5.4.7
+## X-Date: 2026-12-02
 ## IconTexture: Interface\AddOns\ShyCore\Media\ShyCoreMarkColor
 ## SavedVariables: ShyCoreDB
 ## SavedVariablesPerCharacter: ShyCoreCharDB
@@ -30,6 +30,7 @@ Looks\Matrix.lua
 Looks\Grove.lua
 Looks\Galaxy.lua
 Model.lua
+Head.lua
 Hover.lua
 Tips.lua
 List.lua

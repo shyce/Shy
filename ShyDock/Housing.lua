@@ -241,11 +241,12 @@ function T:UnderSpan()
 	local g, now = ns.Layout.Plan()
 	local top = rect[2] - ns.Layout.Drop(g)
 	-- (A pet deck written right under the bars, before the experience bar came to stand here: the bar goes under
-	-- it until the console is fitted again.)
+	-- it until the console is fitted again. A deck in its place under the bar meets the seam under it: the room
+	-- kept holds that seam, so the deck's roof may reach it. Over that, it is in the bar's way.)
 	local deck = ns.PetBar and ns.PetBar.at
 	if deck then
 		local foot, roof = deck[3] - Console.RIM, deck[3] + Console.PET.row.button + Console.RIM
-		if foot < top and roof > top - (now.under or 0) then top = foot - Console.SEAM end
+		if foot < top and roof > top - (now.under or 0) + Console.SEAM then top = foot - Console.SEAM end
 	end
 	return rect[1], rect[3], top
 end
@@ -386,10 +387,10 @@ local function Gryphons()
 	-- of ours moves the bags away from the bar, so there they keep to the main bar's ends.
 	local game = not housed and not ns.Layout.IsActive() and caps ~= nil
 	-- In the theme's color: your accent, its gradient across each one where one is worn. The game's own look's color is
-	-- its metal (its presets: bronze as the game draws them, or silver).
-	local silver = UI.NativeSilver and UI.NativeSilver()
+	-- its metal (UI.NativeMetal: your color at full strength).
 	-- (Standing in for the game's after you went back to its UI: the game's own colors.)
-	local color = (UI.LookGameArt() or ns.Left()) and (silver and UI.NATIVE_SILVER or WHITE) or Shy.Theme.Accent
+	local color = (UI.LookGameArt() and (UI.NativeMetal and UI.NativeMetal() or WHITE)) or (ns.Left() and WHITE)
+		or Shy.Theme.Accent
 	for _, s in pairs(gryphons.sides) do
 		local t, def = s.t, s.def
 		local cap = game and Cap(caps, def)

@@ -1,5 +1,6 @@
 -- Settings: the game's own windows and bars. One choice for them all, as setup's Start page has it (T:LookChoice), then
 -- a table (ns.LookTable): every piece a row, Our look and Redesigned its two switches, the same table on setup's page.
+-- With a voice addon here, a row of its own under the quest window: built in, or kept on its own (Shy.Voice).
 -- Then each piece's own settings while it is on.
 -- Told as this file loads: it is the last, so every module has registered.
 
@@ -69,9 +70,14 @@ local TABLE = { col = 84, head = 24, group = 24, row = 40, single = 28, gap = 2,
 
 local function RowHeight(m) return Kind(m) == "look" and TABLE.single or TABLE.row end
 
+-- The voice addon's row: only while one is here. Unticked by default, it is left alone.
+local function Voiced() return Shy.Voice ~= nil and Shy.Voice.Here() end
+local VOICE = { after = "questwindow", say = "Built into our quest window. Unticked, it works on its own.",
+	help = "Its voice plays in our quest window, with keys there to stop, play and skip it. Its captions move with layout mode. Unticked, Shy leaves it alone." }
+
 -- How tall the table stands now.
 function ns.LookTableHeight()
-	local tall = TABLE.head
+	local tall = TABLE.head + (Voiced() and TABLE.row + TABLE.gap or 0)
 	for _, piece in ipairs(Pieces()) do
 		if piece.group then tall = tall + TABLE.group end
 		tall = tall + RowHeight(piece.m) + TABLE.gap
@@ -144,6 +150,27 @@ function ns.LookTable(parent, width, picked)
 		groups[g.title] = UI.Text(f, g.title, TABLE.say, true, C.dim)
 		groups[g.title]:SetJustifyH("LEFT")
 	end
+	-- The voice addon's row: its name, what a tick does, the tick in Redesigned's column (nothing for Our look).
+	local voice
+	if Voiced() then
+		voice = CreateFrame("Frame", nil, f)
+		voice.name = UI.Text(voice, Shy.Voice.Name(), TABLE.name, true, C.text)
+		voice.name:SetJustifyH("LEFT")
+		voice.name:SetWordWrap(false)
+		voice.say = UI.Text(voice, VOICE.say, TABLE.say, false, C.dim)
+		voice.say:SetJustifyH("LEFT")
+		voice.say:SetWordWrap(false)
+		voice.none = UI.Text(voice, "\226\128\148", TABLE.name, false, C.dim)
+		voice.none:SetWidth(TABLE.col)
+		voice.none:SetJustifyH("CENTER")
+		voice.new = UI.Checkbox(voice, "", function() return Shy.Voice.Joined() end, function(v)
+			Shy.Settings.Change("Core", "voiceJoined", v and true or false)
+			if picked then picked("voice") end
+			f:Refresh()
+		end, { box = TABLE.box })
+		voice:EnableMouse(true)
+		UI.Help(voice, Shy.Voice.Name(), VOICE.help)
+	end
 	for _, group in ipairs(GROUPS) do
 		for _, kind in ipairs(group.kinds) do
 			for _, m in ipairs(ns.modules) do
@@ -173,6 +200,24 @@ function ns.LookTable(parent, width, picked)
 		for _, row in pairs(rows) do row:Hide() end
 		local y = TABLE.head
 		local inset = (TABLE.col - TABLE.box) / 2   -- (each box in the middle of its column)
+		local voiced = false
+		local function Voice()
+			voiced = true
+			voice:ClearAllPoints()
+			voice:SetPoint("TOPLEFT", 0, -y)
+			voice:SetSize(width, TABLE.row)
+			for _, text in ipairs({ voice.name, voice.say }) do text:SetWidth(nameW - 8) end
+			voice.name:ClearAllPoints()
+			voice.name:SetPoint("TOPLEFT", 0, -5)
+			voice.say:ClearAllPoints()
+			voice.say:SetPoint("TOPLEFT", voice.name, "BOTTOMLEFT", 0, -3)
+			voice.none:ClearAllPoints()
+			voice.none:SetPoint("LEFT", voice, "LEFT", nameW, 0)
+			voice.new:ClearAllPoints()
+			voice.new:SetPoint("LEFT", voice, "LEFT", nameW + TABLE.col + inset, 0)
+			voice.new:Refresh()
+			y = y + TABLE.row + TABLE.gap
+		end
 		for _, piece in ipairs(Pieces()) do
 			if piece.group then
 				local text = groups[piece.group]
@@ -210,7 +255,10 @@ function ns.LookTable(parent, width, picked)
 				row.none:SetPoint("LEFT", row, "LEFT", nameW + TABLE.col, 0)
 			end
 			y = y + tall + TABLE.gap
+			if voice and m.id == VOICE.after then Voice() end
 		end
+		-- (No quest window in the table, its quest text immersive: the voice's row closes it.)
+		if voice and not voiced then Voice() end
 		self:SetSize(width, y)
 	end
 
@@ -331,8 +379,10 @@ local S = Shy.Setup
 if S and S.Step then
 	local function Wear(on) Shy.Settings.Change("Skin", "on", on and true or false) end
 	local function Snapshot()
-		return { on = T:Restyled(), modules = Shy.CopyTable(T.db.modules), alone = Shy.CopyTable(T.db.alone),
+		local kept = { on = T:Restyled(), modules = Shy.CopyTable(T.db.modules), alone = Shy.CopyTable(T.db.alone),
 			themed = Shy.CopyTable(T.db.themed), square = Square() }
+		if Voiced() then kept.voice = Shy.Voice.Joined() == true end
+		return kept
 	end
 	S.Step({
 		-- (A page of the theme's walk: Next comes here after the theme, with or without Advanced.)
@@ -356,8 +406,12 @@ if S and S.Step then
 					if kind == "square" and Square() then new = new + 1 else look = look + 1 end
 				end
 			end
-			return { { text = "Windows and bars: " .. CHOICES[T:LookChoice()]:lower() },
+			local lines = { { text = "Windows and bars: " .. CHOICES[T:LookChoice()]:lower() },
 				{ text = ("%d in our look, %d redesigned"):format(look, new), sub = "the rest as the game has them" } }
+			if Voiced() then
+				lines[#lines + 1] = { text = Shy.Voice.Name() .. ": " .. (Shy.Voice.Joined() and "built into our quest window" or "on its own") }
+			end
+			return lines
 		end,
 		Run = function(plan)
 			local answers = { on = T:Restyled() }
@@ -369,8 +423,10 @@ if S and S.Step then
 		-- (The look, every piece's switch, each window's frame and the minimap's square as they stood: put back whole
 		-- without Finish.)
 		Worn = Snapshot,
-		PutBack = function(kept)
+		PutBack = function(kept, moving)
 			if type(kept) ~= "table" then return Wear(kept) end
+			-- (The voice addon built in or not is the account's: a profile switched keeps it as picked.)
+			if kept.voice ~= nil and not moving and Voiced() then Shy.Voice.SetJoined(kept.voice) end
 			T.db.modules, T.db.alone = Shy.CopyTable(kept.modules), Shy.CopyTable(kept.alone)
 			if kept.themed then T.db.themed = Shy.CopyTable(kept.themed) end
 			if kept.square ~= nil then

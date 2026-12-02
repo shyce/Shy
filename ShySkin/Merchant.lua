@@ -26,7 +26,8 @@
 -- what isn't worth listing, all ticked; what the auction house pays more for and Misc (everything else a vendor buys),
 -- not ticked. Each is under the family's group heads, a row each with why, the vendor's price and the auction
 -- house's, the better one lit. Untick what you keep (ShyBags remembers it for ten levels, for good
--- at the highest); the foot's Sell sells the ticked, a few a second; Back to the goods turns the sheet back.
+-- at the highest); the foot's Sell sells the ticked, a few a second. The key at the top right reads Back to the goods
+-- there, and turns the sheet back.
 -- ShyBags reports its own selling and repairing as SHY_BAGS_SOLD / SHY_BAGS_REPAIRED; anything else is noticed as junk
 -- or a repair cost that was there and is gone.
 -- Blizzard's window stays on its first tab: its second blocks right-click selling (ContainerFrameItemButton_OnClick),
@@ -68,7 +69,7 @@ local L = {
 	pills = -44,                           -- the band's second line, under who the vendor is
 	count = 128, key = 22,                 -- the foot's count (its steps, the number and Max on one plate), and its height
 	apart = 12,                            -- between your gold and what stands at either end of the foot
-	buyPad = 34,                           -- Buy's room round its words
+	buyPad = 34,                           -- Buy's room round its words, and the Sell key's
 	silver = 100,                          -- the copper in a silver
 	buys = 10,                             -- the most purchases one press of Buy makes
 	tight = 4,                             -- this few bag slots free is worth saying
@@ -113,7 +114,7 @@ local SELL = "sell"   -- the sheet as what to sell
 local M              -- the module
 local desk           -- our window (Shop.Desk)
 local own = { cards = {}, rows = {}, sellHeads = {}, sellRows = {}, yield = {} }   -- our frames, made once
-local visit = {}     -- this visit: mode, pick, count, find, orders, known, sold, repaired, selling, repairing, role, waiting
+local visit = {}     -- this visit: mode, pick, count, find, orders, known, sold, repaired, selling, repairing, role, waiting, keyWide
 local goods = {}     -- the vendor's items, as last read
 local Refresh, Stale, Draw
 
@@ -742,7 +743,7 @@ end
 
 local function Build()
 	desk = Shop.Desk({
-		id = "shyskin.merchant", title = WORDS.title, glyph = "coin",
+		id = "shyskin.merchant", title = WORDS.title, portrait = "Interface\\Icons\\INV_Misc_Coin_01", glyph = "coin",
 		frame = function() return MerchantFrame end,
 		on = function() return M ~= nil and M.on == true end,
 		try = function(fn) Shop.Try(M, fn) end,
@@ -756,8 +757,13 @@ local function Build()
 	-- The band's chores: Repair all in the merchant's gold, Sell junk in your color, each with its sum.
 	own.repair = Shop.Button(shell.band, "go", Repair)
 	own.junk = Shop.Button(shell.band, "accent", SellJunk)
-	-- At its top right, with ShyBags: what to sell.
-	own.sellKey = Shop.Button(shell.band, "accent", ToggleSell)
+	-- At its top right, with ShyBags: what to sell, and on that page the way back. Its hover says what a tick keeps.
+	own.sellKey = UI.Button(shell.band, WORDS.sellKey, 96, ToggleSell)
+	own.sellKey:SetHeight(L.key)
+	own.sellKey:HookScript("OnEnter", function(self)
+		if self.tip then UI.Tip(self, self.tip[1], self.tip[2], { side = "TOP" }) end
+	end)
+	own.sellKey:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	own.sellKey:Hide()
 
 	-- The strip: what is listed, and a search.
@@ -793,7 +799,7 @@ local function Build()
 	own.hintOne:SetPoint("RIGHT", -WIN.button, 0)
 	own.hintOne:SetJustifyH("RIGHT")
 	own.hintOne:SetText(WORDS.hintOne)
-	own.b = { buy = FootButton(WORDS.buyIt, BuyPicked), sell = FootButton(WORDS.sellIt, SellTicked), back = FootButton(WORDS.goodsKey, ToggleSell) }
+	own.b = { buy = FootButton(WORDS.buyIt, BuyPicked), sell = FootButton(WORDS.sellIt, SellTicked) }
 	own.count = Shop.Stepper(shell.foot, { width = L.count, height = L.key, max = WORDS.max, onChange = function(n)
 		visit.count = n
 		Stale()
@@ -1382,18 +1388,26 @@ local function DrawBand(s, repairs, wide)
 	local shell = own.shell
 	local role, place = desk:Meet("npc", visit)
 	-- Sell at the top right: what is ticked to sell, how many and what they come to; on its page, the way back.
-	local sale = visit.sale
-	local key = own.sellKey
+	-- One width for the visit, as wide as either has been: a click never moves it from under the mouse.
+	local sale, key = visit.sale, own.sellKey
 	key:SetShown(sale ~= nil)
 	local keyRoom = 0
 	if sale then
-		key:Say(visit.page == SELL and WORDS.goodsKey
-			or (sale.count > 0 and (WORDS.sellKey .. " " .. sale.count .. DOT .. Shop.Money(sale.value)) or WORDS.sellKey))
-		key:SetOff(false)
+		local text = key.text
+		local sell = UI.MoneyFit(sale.count > 0 and (WORDS.sellKey .. " " .. sale.count .. DOT .. Shop.Money(sale.value)) or WORDS.sellKey, text)
+		local most = visit.keyWide or 0
+		for _, words in ipairs({ sell, WORDS.goodsKey }) do
+			text:SetText(words)
+			local w = text:GetUnboundedStringWidth()
+			most = math.max(most, (issecretvalue(w) or not w) and 0 or math.ceil(w) + L.buyPad)
+		end
+		visit.keyWide = most
+		key:SetWidth(most)
+		key:SetLabel(visit.page == SELL and WORDS.goodsKey or sell)
 		key.tip = visit.page ~= SELL and { WORDS.sellKey, WORDS.sellTip } or nil
 		key:ClearAllPoints()
-		key:SetPoint("TOPRIGHT", shell.band, "TOPRIGHT", -WIN.pad, -12)
-		keyRoom = key:GetWidth() + 10
+		key:SetPoint("TOPRIGHT", shell.band, "TOPRIGHT", -WIN.pad, -10)
+		keyRoom = most + 10
 	end
 	local words = math.max(80, wide - shell.left - WIN.pad - 4 - keyRoom)
 	shell.role:SetWidth(words)
@@ -1640,7 +1654,8 @@ local function DrawFoot(mode, wide)
 	if Shy.Hover.Owner() == own.deal then Tell() end
 end
 
--- The sell page's foot: your gold, Sell (the ticked, how many and what they come to) and the way back to the goods.
+-- The sell page's foot: your gold at the left, Sell at the right (the ticked, how many and what they come to).
+-- The way back is the key up top.
 local function DrawSellFoot(wide)
 	local B, shell = own.b, own.shell
 	B.buy:Hide()
@@ -1654,13 +1669,14 @@ local function DrawSellFoot(wide)
 	local bags, sale = Bags(), visit.sale
 	local selling = bags and bags.Selling and bags:Selling()
 	B.sell:Show()
-	B.back:Show()
 	local words = selling and WORDS.selling:format(selling.done, selling.of)
 		or (sale and sale.count > 0 and (WORDS.sellIt .. " " .. sale.count .. DOT .. Shop.Money(sale.value))) or WORDS.sellIt
 	B.sell.text:SetText(UI.MoneyFit(words, B.sell.text))
 	B.sell:SetUsable(not selling and sale ~= nil and sale.count > 0)
-	local right = shell:Answers({ B.sell, B.back }, gold + 2 * L.apart)
-	LayGold(gold, wide - 4, 0, -right - WIN.between)
+	local right = shell:Answers({ B.sell }, gold + 2 * L.apart)
+	own.gold:ClearAllPoints()
+	own.gold:SetPoint("LEFT", own.foot, "LEFT", WIN.button, 0)
+	own.gold:SetShown(WIN.button + gold + L.apart <= wide - 4 + right + WIN.between)
 end
 
 Draw = function()
@@ -1732,7 +1748,6 @@ Draw = function()
 		own.sellPage:Hide()
 		own.stock:Show()
 		own.b.sell:Hide()
-		own.b.back:Hide()
 		room = room - DrawStrip(width, mode, backs, forYou)
 		DrawSheet(orders, list, mode, width, room)
 		DrawFoot(mode, wide)

@@ -395,7 +395,7 @@ end
 local function Make()
 	if win then return win end
 	win = UI.Window({
-		id = "shyquest.find.detail",
+		id = "shyquest.find.detail", portrait = "Interface\\Icons\\INV_Misc_Note_01",
 		title = "Details",
 		width = P.wide, height = 620,
 		point = { "CENTER", "CENTER", 600, 20 },

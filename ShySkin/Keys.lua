@@ -30,13 +30,20 @@ local function Bind(entry)
 end
 
 -- A button over the menu bar's own, the size of it, that clicks ours. The game's button keeps its highlight
--- while the mouse is on the cover.
+-- while the mouse is on the cover. It stands over the button again whenever the button shows (the bar moved or
+-- raised), so nothing of the game's lies over it.
 local function Cover(entry)
 	local micro = entry.opts.micro
 	if entry.cover or not micro then return entry.cover end
 	local cover = CreateFrame("Button", nil, micro)
 	cover:SetAllPoints(micro)
-	cover:SetFrameLevel(micro:GetFrameLevel() + 5)
+	local function Over()
+		cover:SetFrameStrata(micro:GetFrameStrata())
+		cover:SetFrameLevel(micro:GetFrameLevel() + 5)
+	end
+	Over()
+	micro:HookScript("OnShow", Over)
+	cover.Over = Over
 	cover:RegisterForClicks("LeftButtonUp")
 	cover:SetScript("OnClick", function() entry.opts.click() end)
 	cover:SetScript("OnEnter", function(self)
@@ -60,7 +67,10 @@ function Keys.Take(id, opts)
 	entry.opts, entry.on = opts, true
 	Bind(entry)
 	local cover = Cover(entry)
-	if cover then cover:Show() end
+	if cover then
+		cover.Over()
+		cover:Show()
+	end
 end
 
 function Keys.Give(id)

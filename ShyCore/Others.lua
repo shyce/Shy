@@ -599,7 +599,7 @@ end
 
 local function Create()
 	win = UI.Window({
-		id = "shy.addons", name = "ShyAddonsWindow", title = "Your addons",
+		id = "shy.addons", portrait = "Interface\\Icons\\Trade_Engineering", name = "ShyAddonsWindow", title = "Your addons",
 		width = K.WIDTH, height = 200,
 		point = { "CENTER", "CENTER", 0, 60 }, strata = "DIALOG",
 		shown = function() return open end,

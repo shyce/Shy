@@ -484,7 +484,7 @@ local LOOK = {
 	-- Clear: the shade under the pane is lighter (glass casts less); the fill is this share of the strength; the sky
 	-- lies in the top of the pane (white, `sky` at the top edge, gone `down` of the height down); the band of light
 	-- crosses it from `at` of its width when there is room; the foot is darker, `footH` tall at most.
-	CLEAR = { shade = 0.7, fill = 0.55, sky = 0.16, down = 0.45, sheen = 0.08, at = 0.22, foot = 0.30, footH = 10, frost = 0.5 },
+	CLEAR = { shade = 0.7, fill = 0.55, sky = 0.16, down = 0.45, sheen = 0.08, at = 0.22, wide = 1.6, band = { 0.19, 0.56 }, foot = 0.30, footH = 10, frost = 0.5 },
 	-- Eclipse: the shade under the slab (the light has something dark to fall on); the fill set in under the hairline.
 	ECLIPSE = { shade = 0.8, inset = 1 },
 	-- A button's face of hide: the grain (a texel a unit, tiled), unless its make names its own face.
@@ -1483,11 +1483,15 @@ function UI.LookFit(h, again)
 		return
 	end
 	h.shade:SetShown(h.shaded == true and w >= SHADE_ROOM and tall >= SHADE_ROOM)
-	local at, wide = 2 + w * LOOK.CLEAR.at, tall * 1.1
+	-- (The sheen's band runs corner to corner of its file: its middle rows alone, so the band leaves the pane through
+	-- its top and foot, never cut square at its sides.)
+	local at, wide = 2 + w * LOOK.CLEAR.at, tall * LOOK.CLEAR.wide
 	h.sheen:ClearAllPoints()
 	h.sheen:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + at, -inset[2] - 2)
 	h.sheen:SetSize(wide, max(1, tall - 4))
-	h.sheen:SetShown(h.look == "clear" and not h.solid and at + wide <= w - 2)
+	local sheen = h.look == "clear" and not h.solid and at + wide <= w - 2
+	h.sheen:SetShown(sheen)
+	if sheen then h.sheen:SetTexCoord(0, 1, LOOK.CLEAR.band[1], LOOK.CLEAR.band[2]) end
 	h.sky:SetHeight(max(1, tall * LOOK.CLEAR.down))
 	h.foot:SetHeight(max(1, min(LOOK.CLEAR.footH, tall * 0.3)))
 	-- The content's well, when the look sinks it: under a head, flush under it, IN in from the sides and from the
@@ -2209,6 +2213,17 @@ function UI.LookBorder(x)
 	return Sides(b)
 end
 
+-- How far a look's frame cuts into its inside at a corner (45 degrees, that far along each side): its own `cut`, a
+-- number or function(housing) giving one; none for a frame whose inside is square. What fills the frame's end (a
+-- level's tab) is cut so, to cover none of the frame's corner (UI.LevelTabCut).
+function UI.LookCut(x)
+	local name, h = LookOf(x)
+	local kind = name and KINDS[name]
+	local cut = kind and kind.cut
+	if type(cut) == "function" then cut = cut(h) end
+	return type(cut) == "number" and cut or 0
+end
+
 -- How far in from a housing's edges its frame's face stands round a header (left, top, right): the look's own
 -- `headIn` (a number for every side, or function(housing) giving one) where its frame keeps a clear gap for content that
 -- a header's words and controls needn't (Grove's garland, its bark thinner than its band), else its border
@@ -2511,6 +2526,13 @@ end
 -- Content inset on a HUD piece wearing a look: the forged band plus a thick frame's outreach (Royal, Heritage bold).
 function UI.LookFillIn(look)
 	return UI.LookArt.FILL_IN + UI.LookFrameOut(look)
+end
+
+-- How far in a bar's fill stands inside a plaque's frame in a look (the one worn when nil): its own `fillIn` (a frame
+-- whose cut corners would show a square fill's past them), else under the edge's band.
+function UI.LookFillInset(look)
+	local kind = KINDS[LookOf(look) or Theme.Look()]
+	return kind and kind.fillIn or LOOK.FILL_IN
 end
 
 -- The bar a look lays a window's head on, its own title bar (the native look's), or nil: the head is its size's.
@@ -3822,6 +3844,83 @@ function UI.UnitRank(unit)
 	return nil
 end
 
+-- A unit's level on a tab, the same everywhere (the hover's plate, a nameplate). Its face a deep shade of the tab's
+-- color (Theme.Deep at `deep`), lit toward its top by `lift`, the level white on it. A rank's mark on its top corner
+-- (RankGlyphs: skull, star, shield, wings across): gold, a rare's silver.
+UI.LEVEL_TAB = { deep = 95, lift = 1.4, gold = { 1, 0.88, 0.29 }, silver = { 0.86, 0.87, 0.90 },
+	glyphs = Shy.MEDIA .. "RankGlyphs", marks = { boss = 0, rare = 1, elite = 3, rareelite = 3 } }
+
+-- Paints a tab's face (a texture) for a color: gold for none, or one the game keeps secret. Returns the face's color.
+function UI.LevelTabFace(t, color)
+	local tab = UI.LEVEL_TAB
+	local c = color or tab.gold
+	local r, g, b = c[1], c[2], c[3]
+	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) then r, g, b = tab.gold[1], tab.gold[2], tab.gold[3] end
+	r, g, b = Theme.Deep(r, g, b, tab.deep)
+	local lift = tab.lift
+	t:SetGradient("VERTICAL", CreateColor(r, g, b, 1),
+		CreateColor(math.min(1, r * lift), math.min(1, g * lift), math.min(1, b * lift), 1))
+	return r, g, b
+end
+
+-- A rank's mark on a texture of the tab's sheet (UI.LEVEL_TAB.glyphs): shown and tinted for a rank, hidden for none.
+-- Returns its cell on the sheet.
+function UI.LevelTabMark(t, rank)
+	local tab = UI.LEVEL_TAB
+	local mark = rank and tab.marks[rank] or nil
+	t:SetShown(mark ~= nil)
+	if mark then
+		t:SetTexCoord(mark / 4, (mark + 1) / 4, 0, 1)
+		UI.Tint(t, (rank == "rare" or rank == "rareelite") and tab.silver or UI.colors.alert)
+	end
+	return mark
+end
+
+-- Cuts a tab's two outer corners (its left ones) at 45 degrees, `cut` along each side (UI.LookCut: the frame's own
+-- corner reaching that far inside it), so the tab covers none of the frame's corner. Again: the cut changed; 0: none.
+-- (Bevel<corner>: white past the cut's triangle.)
+function UI.LevelTabCut(t, owner, cut)
+	local cuts = t.shyCuts
+	if not cuts then
+		if cut <= 0 then return end
+		cuts = {}
+		t.shyCuts = cuts
+		for _, corner in ipairs({ "TOPLEFT", "BOTTOMLEFT" }) do
+			local m = owner:CreateMaskTexture()
+			m:SetTexture(Shy.MEDIA .. (corner == "TOPLEFT" and "BevelTL" or "BevelBL"), "CLAMPTOWHITE", "CLAMPTOWHITE")
+			m:SetPoint(corner, t, corner)
+			cuts[#cuts + 1] = m
+		end
+	end
+	if cuts.cut == cut then return end
+	local was = (cuts.cut or 0) > 0
+	cuts.cut = cut
+	for _, m in ipairs(cuts) do
+		if cut > 0 then m:SetSize(cut, cut) end
+		if cut > 0 and not was then t:AddMaskTexture(m) elseif cut <= 0 and was then t:RemoveMaskTexture(m) end
+	end
+end
+
+-- Whether a unit is really dead (`ghost`: or a ghost). A hunter feigning death is dead to the game's own question.
+-- The game says so of one in your group. Any other player counts as dead only once their health reads zero.
+-- A death that can't be told (their health secret) isn't believed. Never secret.
+function UI.UnitDead(unit, ghost)
+	local dead = UnitIsDead(unit)
+	if issecretvalue(dead) then return false end
+	if not dead then
+		if not ghost then return false end
+		local gone = UnitIsGhost(unit)
+		return not issecretvalue(gone) and gone == true
+	end
+	local feign = UnitIsFeignDeath(unit)
+	if issecretvalue(feign) or feign then return false end
+	local player = UnitIsPlayer(unit)
+	if issecretvalue(player) then return false end
+	if not player then return true end
+	local hp = UnitHealth(unit)
+	return not issecretvalue(hp) and hp <= 0
+end
+
 -- The rank's dragon round a circle `size` across (UI.UnitRank's rank): the game's own target frame dragons (gold an
 -- elite's, silver a rare's, winged a rare elite's and a boss's), drawn for the family's circles at the sizes they are
 -- shown (DRAGON.sizes, at two texels a unit, or a texel a unit for a nameplate), curled round
@@ -4036,7 +4135,8 @@ UI.KEY_INSET, UI.KEY_HALO, UI.KEY_BRACKET = Shy.MEDIA .. "KeyInset", Shy.MEDIA .
 --   grain / brushed / frost    a texture over the face: the hide's grain at `grain` (or, with `face`, the file
 --                              face() names, at `grain`); brushed steel and its sheen; frost at `frost`
 --   foot                       a darker band along its foot, this dark (a steel plate's)
---   halo                       the light getting round it while lit (softer on the primary)
+--   halo                       the light getting round it while lit (softer on the primary); haloRest: a little of
+--                              it at rest too (a dark slab on a dark window still reads as a button)
 --   trim                       "bracket": brackets at its corners, in the hot color while lit (dim in the steel at
 --                              rest, at `bracketRest`, when given); "rivet": a small rivet in each corner of a piece
 --                              big enough for them
@@ -4062,10 +4162,10 @@ UI.KEY_MAKES = {
 		hover = { color = { 0.85, 0.92, 1 }, lift = 0.12, light = 1 } },
 	-- Frosted: the frost lifts toward white.
 	clear    = { edge = { LOOK.PANE, LOOK.EDGE_SLICE }, rim = "white", hot = true, frost = 0.3,
-		lean = { 0.80, 0.82, 0.86, 0.38 }, prime = "dye", dye = 0.45, lift = 0.9,
+		lean = { 0.80, 0.82, 0.86, 0.22 }, prime = "dye", dye = 0.45, lift = 0.9,
 		hover = { color = { 1, 1, 1 }, lift = 0.2, light = 0.3 } },
 	-- Eclipse: the light in your color comes up round the slab; the slab itself stays dark.
-	eclipse  = { edge = { LOOK.PANE, LOOK.EDGE_SLICE }, rim = "dark", halo = true, prime = "halo",
+	eclipse  = { edge = { LOOK.PANE, LOOK.EDGE_SLICE }, rim = "dark", halo = true, haloRest = 0.32, prime = "halo",
 		hover = { lift = 0, light = 0, halo = 0.65 } },
 	-- Riveted: the sheen comes up across the brushed face.
 	riveted  = { edge = { LOOK.METAL_EDGE, LOOK.METAL_EDGE_SLICE }, rim = "white", hot = true, brushed = true, trim = "rivet",
@@ -4243,6 +4343,10 @@ local function NativeMark(f, lit, down)
 		parts.glow:Hide()
 		local art = f.cross and EXIT or f.maxed and CONDENSE or EXPAND
 		parts.exit:SetAtlas(off and art.off or down and art.down or art.up)
+		-- The whole button in the game art's color while its art is tinted (UI.NativeMetal), else the game's red.
+		local metal = UI.NativeMetal and UI.NativeMetal()
+		parts.exit:SetDesaturated(metal ~= nil)
+		parts.exit:SetVertexColor(metal and metal[1] or 1, metal and metal[2] or 1, metal and metal[3] or 1)
 		parts.exit:Show()
 		parts.exitLit:SetShown(lit and not off)
 		return
@@ -4462,6 +4566,8 @@ do
 		for i = 1, select("#", ...) do Walk((select(i, ...)), depth) end
 	end
 	Walk = function(f, depth)
+		-- A frame the game keeps from addons (a nameplate's insides) can't be read: it and what is in it are skipped.
+		if f:IsForbidden() then return end
 		local h = Kin.housingOf[f]
 		if h and studded[h] then UI.LookFit(h) end
 		UI.GroupLay(f)
@@ -5533,7 +5639,7 @@ local function Marks(f, make, plate, lit, down, primary, now, over)
 			if full then
 				haloA = 1
 			else
-				local idle = (lit and not down and 0.35) or (primary and 0.35) or (down and 0.3) or 0
+				local idle = (lit and not down and 0.35) or (primary and 0.35) or (down and 0.3) or make.haloRest or 0
 				local peak = hover.halo or 0.6
 				haloA = idle + (peak - idle) * hb * (1 - pb) + (0.3 - idle) * pb
 			end
@@ -7929,6 +8035,8 @@ end
 --   tabs:SetTint(i, color)   tab i's lit stretch and glow in this color (nil: the theme's)
 --   tabs:SetInk(i, open, rest)  tab i's words in colors of their own, open (or under the mouse) and at rest (nil: the strip's)
 --   tabs:SetCount(i, n)      a quiet dim count after tab i's words (nil: none); SetBadge is the gold one, for attention
+--   tabs:SetMark(i, glyph, color)  a small glyph right after tab i's words (the spec you're in: a tick); nil: none
+--   tabs:SetLocked(i, why)   tab i shut: its words dim, a click does nothing, its hover says `why`. nil: open again
 --   tabs:SetRoom(width)      the most they take: past it they scroll (the wheel; the open tab is kept in view),
 --                            and an edge they run past is shaded, the strip's face thickening over them, a click
 --                            there scrolling that way. tabs.overflow says whether they do
@@ -7970,8 +8078,8 @@ end
 
 -- GLOW the height of the open tab's glow in a title strip; FADE how much of the room tabs that run past it fade
 -- out over; WHEEL how far a notch of the wheel scrolls them; WASH how much of the accent the open tab's glow lays
--- under its words.
-local TAB = { GLOW = 28, FADE = 24, WHEEL = 40, WASH = 0.35 }
+-- under its words. MARK: a mark's size after a tab's words; SHUT: a locked tab's alpha.
+local TAB = { GLOW = 28, FADE = 24, WHEEL = 40, WASH = 0.35, MARK = 12, SHUT = 0.55 }
 
 -- What a tab's words stand on: the window's strip as its look paints it, or the panel on a page.
 local function PanelFace()
@@ -8033,12 +8141,22 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			t.bar:SetPoint("BOTTOMLEFT")
 			t.bar:SetPoint("BOTTOMRIGHT")
 		end
-		t:SetScript("OnClick", function()
+		t:SetScript("OnClick", function(self)
+			if self.locked then return end
 			Sound("IG_CHARACTER_INFO_TAB")
 			f:Select(i)
 		end)
-		t:SetScript("OnEnter", function(self) if f.selected ~= i then Theme.Ink(self.text, self.inkHot) end end)
-		t:SetScript("OnLeave", function(self) if f.selected ~= i then Theme.Ink(self.text, self.inkRest) end end)
+		t:SetScript("OnEnter", function(self)
+			if self.locked then
+				UI.Tip(self, self.text:GetText(), self.locked, { side = "TOP" })
+				return
+			end
+			if f.selected ~= i then Theme.Ink(self.text, self.inkHot) end
+		end)
+		t:SetScript("OnLeave", function(self)
+			UI.TipHide(self)
+			if f.selected ~= i and not self.locked then Theme.Ink(self.text, self.inkRest) end
+		end)
 		f.tabs[i] = t
 		return t
 	end
@@ -8223,9 +8341,20 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		if t.badge then
 			-- The badge after the count when there is one, else after the words.
 			t.badge:ClearAllPoints()
-			t.badge:SetPoint("LEFT", (t.count and t.count:IsShown()) and t.count or t.text, "RIGHT", 6, 0)
+			t.badge:SetPoint("LEFT", (t.count and t.count:IsShown()) and t.count or (t.mark and t.mark:IsShown() and t.mark)
+				or t.text, "RIGHT", 6, 0)
 		end
+		-- (Words, then the mark, then the count, then the badge.)
+		local after = t.text
 		local room = 0
+		if t.mark and t.mark:IsShown() then
+			room = room + TAB.MARK + 4
+			after = t.mark
+		end
+		if t.count then
+			t.count:ClearAllPoints()
+			t.count:SetPoint("LEFT", after, "RIGHT", 4, 0)
+		end
 		if t.count and t.count:IsShown() then room = room + t.count:GetStringWidth() + 4 end
 		if t.badge and t.badge:IsShown() then room = room + 24 end
 		local want = t.text:GetStringWidth() + sides + room
@@ -8246,6 +8375,30 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			t.fitted = nil
 			Fit(t)
 		end
+	end
+	function f:SetMark(i, glyph, color)
+		local t = self.tabs[i]
+		if not t then return end
+		if not t.mark then
+			t.mark = t:CreateTexture(nil, "OVERLAY")
+			t.mark:SetPoint("LEFT", t.text, "RIGHT", 4, 0)
+		end
+		if glyph then
+			t.mark:SetTexture(glyph)
+			UI.GlyphFit(t.mark, TAB.MARK)
+			Theme.Tint(t.mark, color or C.text)
+		end
+		if t.mark:IsShown() ~= (glyph ~= nil) or glyph then
+			t.mark:SetShown(glyph ~= nil)
+			Fit(t)
+		end
+	end
+	function f:SetLocked(i, why)
+		local t = self.tabs[i]
+		if not t then return end
+		t.locked = why
+		t:SetAlpha(why and TAB.SHUT or 1)
+		if why then Theme.Ink(t.text, t.inkRest) end
 	end
 	function f:SetCount(i, n)
 		local t = self.tabs[i]
@@ -10163,17 +10316,22 @@ end
 -- .glyph is the glyph's texture; b:SetOn, b:SetPrimary as UI.KeyPress's.
 function UI.GlyphButton(parent, glyph, size, onClick, opts)
 	opts = opts or {}
-	local b = CreateFrame("Button", nil, parent)
+	-- (secure: a secure button, named `name`; its click is its attributes', set by the caller out of a fight.)
+	local b = CreateFrame("Button", opts.name, parent, opts.secure and "SecureActionButtonTemplate" or nil)
 	b:SetSize(opts.width or size, size)
 	b.glyph = b:CreateTexture(nil, "OVERLAY")
 	b.glyph:SetTexture(glyph)
 	b.glyph:SetPoint("CENTER")
 	UI.GlyphFit(b.glyph, opts.glyph or size - 8)
-	b:SetScript("OnClick", function(self)
-		if self.dimmed then return end
-		Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
-		onClick(self)
-	end)
+	if opts.secure then
+		b:RegisterForClicks("AnyUp")
+	else
+		b:SetScript("OnClick", function(self)
+			if self.dimmed then return end
+			Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
+			onClick(self)
+		end)
+	end
 	if opts.tip then UI.Help(b, opts.tip[1], opts.tip[2]) end
 	-- (A window's ×, known as one before its first paint: a look may dress it as the game's own close button.)
 	if opts.cross then b.cross = b.glyph end
@@ -10184,8 +10342,10 @@ end
 -- The × that closes a window or card: a square glyph button of `size`, the cross drawn `glyph` across.
 UI.CLOSE_GLYPH = Shy.MEDIA .. "GlyphClose"
 
-function UI.Close(parent, size, glyph, onClick)
-	return UI.GlyphButton(parent, UI.CLOSE_GLYPH, size, onClick, { glyph = glyph, fill = C.bg, cross = true })
+-- A secure one (`secure` = its name) presses the button its attributes name, in a fight too: the caller sets them.
+function UI.Close(parent, size, glyph, onClick, secure)
+	return UI.GlyphButton(parent, UI.CLOSE_GLYPH, size, onClick, { glyph = glyph, fill = C.bg, cross = true,
+		secure = secure ~= nil, name = secure })
 end
 
 -- Custom headers stand their × once; a look option (Heritage Frame) moves the inner edge, so they
@@ -10219,8 +10379,11 @@ local function PlaceHead(head)
 	local apart, right = size.apart or 2, UI.HeadCloseRight(house, size)
 	local any = false
 	if head.close then
-		head.close:ClearAllPoints()
-		head.close:SetPoint("RIGHT", head, "TOPRIGHT", -right, mid)
+		-- (A secure × stays where it stood through a fight.)
+		if not (head.close:IsProtected() and InCombatLockdown()) then
+			head.close:ClearAllPoints()
+			head.close:SetPoint("RIGHT", head, "TOPRIGHT", -right, mid)
+		end
 		right = right + size.control + apart
 		any = true
 	end
@@ -10234,7 +10397,7 @@ local function PlaceHead(head)
 		elseif not (def.hidden and not b:IsShown()) then
 			b:ClearAllPoints()
 			b:SetPoint("RIGHT", head, "TOPRIGHT", -right, mid)
-			right = right + (def.glyph and size.control or def[2]) + apart
+			right = right + (def.glyph and size.control or def.width or def[2]) + apart
 			any = true
 		end
 	end
@@ -10244,6 +10407,8 @@ local function PlaceHead(head)
 	if head.title and not (opts and opts.brand) then
 		head.title:SetPoint("RIGHT", head, "TOPRIGHT", -right, mid + lift)
 	end
+	-- (A look that seats the × its own way seats it again: one the window was given after it was dressed too.)
+	if house and UI.OnHeadPlaced then UI.OnHeadPlaced(house) end
 end
 
 -- A header's tabs: after the title's words (a title stands to the controls, so its own width is the strip's), as far as
@@ -10298,7 +10463,8 @@ end)
 --       icon = path,                         -- before the title: a small icon (window) or the glowing emblem (main)
 --       close = function() end,               -- the × at the right
 --       buttons = { { "Options", 76, fn }, { "Who", 54, fn } },   -- right to left, after the ×; a glyph control is
---                                            -- { glyph = path, tip = { title, words }, click = fn, hidden = true|nil }.
+--                                            -- { glyph = path, tip = { title, words }, click = fn, hidden = true|nil };
+--                                            -- a search box { search = { placeholder, onChange }, width = 160 } (UI.SearchBox).
 --                                            -- One made `hidden` comes and goes, keeping no room while away:
 --                                            -- show or hide it, then head:Place()
 --       tabs = { labels, onSelect },          -- standing on the accent line, after the title (main)
@@ -10383,6 +10549,9 @@ function UI.Head(f, opts)
 		local b
 		if def.glyph then
 			b = UI.GlyphButton(head, def.glyph, size.control, def.click, { glyph = size.glyph, fill = C.bg, tip = def.tip, maxi = def.maxi })
+		elseif def.search then
+			b = UI.SearchBox(head, def.width, { height = size.control, placeholder = def.search.placeholder,
+				onChange = def.search.onChange, onEnter = def.search.onEnter })
 		else
 			b = UI.Button(head, def[1], def[2], def[3])
 			b:SetHeight(size.control)
@@ -10421,7 +10590,8 @@ end
 --   close     what the × does (hides the window, unless told; a hide runs onClose)
 --   head      UI.Head's opts; "main" unless told. The header drags the window.
 --   maximize  true: a glyph in the header fills the screen with the window and puts it back (UI.Maximize)
---   portrait  false: no round portrait in a look that shows one (the native look); its content starts under the bar
+--   portrait  false: no round portrait in a look that shows one (the native look); its content starts under the bar.
+--             A picture (a game icon's path or file): what that portrait shows.
 -- Returns the box, with .head.
 
 -- UI.Maximize(box, on, follow): a window fills the screen, over what is under it, or goes back to its own size and
@@ -10570,6 +10740,7 @@ function UI.Window(opts)
 	end
 	-- (`portrait = false`: no round portrait where a look would show one, the native look's. Before it is dressed.)
 	box.shyPortraitless = opts.portrait == false or nil
+	if opts.portrait then box.shyPortraitIcon = opts.portrait end
 	box.head = UI.Head(box, head)
 	box.shyIcon = head.icon   -- (its mark, for a look that shows it large: the native look's portrait)
 	-- (A look seats the maximize as it fits the window, the native one beside its × at the game's size: fitted again now

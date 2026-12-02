@@ -48,6 +48,7 @@ local function Build(self)
 		seg.seam:SetWidth(SEAM)
 		seg.seam:SetPoint("TOPLEFT", seg.fill, "TOPLEFT", 0, 0)
 		seg.seam:SetPoint("BOTTOMLEFT", seg.fill, "BOTTOMLEFT", 0, 0)
+		ns.Plate.Over(health, seg.fill, seg.seam)
 		seg:Hide()
 		segs[i] = seg
 	end

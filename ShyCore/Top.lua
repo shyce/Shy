@@ -534,10 +534,10 @@ function Make.Fill(p, d)
 	Make.Look(p)
 end
 
--- The fills: flush inside the plaque's own frame (its body lies FILL_IN in over its edge, in every look: a bar keeps
--- the rest of the plaque).
+-- The fills: flush inside the plaque's own frame (its body lies as far in over its edge as the look says, UI.LookFillInset:
+-- a bar keeps the rest of the plaque, and never shows past a frame's cut corners).
 function Make.FillIn()
-	return UI.LookArt.FILL_IN
+	return UI.LookFillInset()
 end
 
 local function LayFills(p)

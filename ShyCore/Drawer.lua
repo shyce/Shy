@@ -29,6 +29,7 @@
 --                                               -- them, solid while it does (pinned or held out it has room
 --                                               -- of its own, and the opacity setting's fill)
 --                      pad = 5,                 -- the panel's reach past the bay (0: the bay is the panel)
+--                      bars = true,             -- it holds action bars: its panel wears the look's bars' frame
 --                      held = function() return false end,     -- true: out always, with no pull (a switch of
 --                                                              -- the caller's turned the drawer off)
 --                      paneled = function() return true end,   -- false: no panel is drawn
@@ -765,7 +766,7 @@ function D.Create(def)
 	if heads then
 		d.make = { cap = true, title = UI.HEAD_STRIP, facets = false, hud = true }
 	else
-		d.make = { cap = true, facets = false, line = false, brackets = 10, hud = not def.over }
+		d.make = { cap = true, facets = false, line = false, brackets = 10, hud = not def.over, bars = def.bars == true }
 	end
 	UI.Panel(panel, d.make)
 	if heads then

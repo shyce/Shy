@@ -177,10 +177,13 @@ local function PaintBuff(m, kit, item, scale)
 end
 
 -- The template leaves the bar 19 tall and 2 short of its icon. The icon is the slot: the bar meets it,
--- top, foot and the line between them, so the two borders are one. In the game's own art the bar keeps the
--- game's gap and is only as tall as its icon. With the icon hidden (name only) the bar takes the icon's
--- place, as Blizzard's does.
-local GAME_GAP = 2   -- the template's gap between icon and bar (CooldownViewer.xml)
+-- top, foot and the line between them, so the two borders are one. With the icon hidden (name only) the bar
+-- takes the icon's place, as Blizzard's does. In the game's own art the bar keeps the game's gap and is as tall as
+-- its icon, its art grown with it (GameBar).
+-- The template's measures (CooldownViewer.xml): the bar's height and its gap from the icon; its track's art laid round
+-- it (`track`: left, top, right, foot past the bar, its shadow falling under it); the light at the fill's end (`pip`:
+-- its atlas size, a unit under the end's middle).
+local GAME = { BAR = 19, GAP = 2, TRACK = { 2, 2, 4, 7 }, PIP = { 10, 46, -1 } }
 local function AlignBar(item)
 	local box, bar = item.Icon, item.Bar
 	if not (box and bar) then return end
@@ -192,7 +195,7 @@ local function AlignBar(item)
 		aligned[bar] = points
 	end
 	bar:ClearAllPoints()
-	bar:SetPoint("TOPLEFT", box, shown and "TOPRIGHT" or "TOPLEFT", (shown and ns.GameArt()) and GAME_GAP or 0, 0)
+	bar:SetPoint("TOPLEFT", box, shown and "TOPRIGHT" or "TOPLEFT", (shown and ns.GameArt()) and GAME.GAP or 0, 0)
 	bar:SetPoint("BOTTOMRIGHT", item, "BOTTOMRIGHT", 0, 0)
 end
 
@@ -244,11 +247,18 @@ local function PaintBar(m, kit, item, scale)
 end
 
 -- In a look that wears the game's art a tracked bar stays the game's (its fill, track and icon), as tall as its icon
--- (AlignBar) and its words made readable: the game's small font shrinks with the bar (half the game's in the console),
--- so its name and time are set as PaintBar sets them, two thirds of the bar's height, on its middle.
-local function GameBarWords(kit, item)
+-- (AlignBar): the game's own bar is too small to read in the console, which shows the manager at half the game's size.
+-- Its art grows with it, top to foot alike: the track and the light at the fill's end are laid as the template lays
+-- them, their heights and the track's reach above and below the bar scaled by the bar's. (Stretching the bar alone
+-- left the track's lines off the bar's.) Its name and time are set as PaintBar sets them, two thirds of its height.
+local function GameBar(kit, item)
 	local box, bar = item.Icon, item.Bar
 	local lineH = LineH(item)
+	local k = lineH / GAME.BAR
+	local T, pip = GAME.TRACK, GAME.PIP
+	kit:Place(bar.BarBG, nil, nil, { "TOPLEFT", bar, "TOPLEFT", -T[1], T[2] * k },
+		{ "BOTTOMRIGHT", bar, "BOTTOMRIGHT", T[3], -T[4] * k })
+	kit:Place(bar.Pip, pip[1] * k, pip[2] * k, { "CENTER", bar:GetStatusBarTexture(), "RIGHT", 0, pip[3] * k })
 	local size = math.max(8, math.floor(lineH * 2 / 3 + 0.5))
 	local inset = math.max(4, math.floor(lineH / 3 + 0.5))
 	kit:Font(box.Applications, Shy.FONT_ROUNDED, math.max(8, size - 4), "OUTLINE")
@@ -262,7 +272,7 @@ local function PaintItem(m, kit, v, item)
 	if ns.GameArt() then
 		if v.bars then
 			AlignBar(item)
-			if not dressed[item] then GameBarWords(kit, item) end
+			if not dressed[item] then GameBar(kit, item) end
 		end
 		dressed[item] = true
 		return

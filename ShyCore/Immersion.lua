@@ -7,7 +7,7 @@
 --   Shy.Immersion.TextSize() / SetTextSize(size)           quest text's size, 0.8 to 1.5 of the game's (1)
 --   Shy.Immersion.QuestFontHeight(name, size)              a quest font of the game's at that size
 --   Shy.Immersion.ReadAloud() / SetReadAloud(on)           recorded voices in the immersive dialog; nil
---                                                          without the voice addon (Voice.lua)
+--                                                          without the voice addon joined (Voice.lua)
 --   Shy.Immersion.Greetings() / SetGreetings(on)           NPCs greet you and read a quest's page aloud at every
 --                                                          talk, not only the first; nil where the voice addon
 --                                                          can't be asked
@@ -176,7 +176,7 @@ end
 Shy:On("SHY_LOGIN", SizeFonts)
 
 -- Voices: the people in the immersive dialog speaking in recorded voices (Shy.Voice). The voice addon's own
--- switches, so there is one setting, wherever it is changed; nil without it.
+-- switches, so there is one setting, wherever it is changed; nil without it, or while it is kept on its own.
 
 function I.ReadAloud()
 	return Shy.Voice.On()
@@ -1285,8 +1285,15 @@ function I.Section(parent, width, plan)
 		get.arrow = function() return Pick().arrow end
 		get.fade = function() return Pick().fade end
 		get.size = function() return Pick().size or I.TextSize() end
-		get.voice = function() return Pick().voice end
-		get.greetings = function() return Pick().greetings end
+		-- (Voices and greetings as they stand until picked: the voice addon may be joined after the plan was made.)
+		get.voice = function()
+			if Pick().voice == nil then return I.ReadAloud() end
+			return Pick().voice
+		end
+		get.greetings = function()
+			if Pick().greetings == nil then return I.Greetings() end
+			return Pick().greetings
+		end
 		get.game = function(def) return Pick().game[def.key] end
 		for _, key in ipairs({ "questing", "text", "turnIn", "arrow", "fade", "size", "voice", "greetings" }) do
 			set[key] = function(v)
@@ -1480,8 +1487,8 @@ local function Plan(plan)
 	-- A character's first setup recommends the arrow; after that, as it has it. The fade is yours to switch on.
 	local first = not S.Done()
 	local p = { text = I.QuestText(), size = I.TextSize(), fade = I.Fade(), game = {}, touched = {} }
-	-- Voices too, with the voice addon installed.
-	if I.ReadAloud() ~= nil then p.voice = first or I.ReadAloud() end
+	-- Voices as the voice addon has them, while it is joined: they are its own switches, never turned on for you.
+	if I.ReadAloud() ~= nil then p.voice = I.ReadAloud() end
 	-- Greetings as the voice addon has them, never recommended: a greeting heard before stays quiet, and a page
 	-- with no recording says so on the stage, which is what a silent page was.
 	if I.Greetings() ~= nil then p.greetings = I.Greetings() end
@@ -1620,7 +1627,11 @@ do
 		{ id = "fade", label = FADE.title, default = false, words = "immersive hide ui away idle",
 			get = I.Fade, set = I.SetFade, apply = None,
 			desc = "Out of combat your UI fades after 30 seconds idle. Chat, your group and the minimap stay readable." },
-		{ id = "voice", label = VOICE.title, default = true, words = "voice over spoken quest text recorded",
+		{ id = "voiceJoined", label = "Voice addon built in", default = false, words = "voice over spoken quest text recorded addon captions",
+			shown = function() return Shy.Voice.Here() end,
+			get = function() return Shy.Voice.Joined() end, set = function(v) Shy.Voice.SetJoined(v) end,
+			apply = None, desc = "Your voice addon plays in our quest window, with its keys there and its captions in layout mode. Off, it works on its own." },
+		{ id = "voice", label = VOICE.title, sub = true, default = true, words = "voice over spoken quest text recorded",
 			shown = function() return I.ReadAloud() ~= nil end,
 			get = function() return I.ReadAloud() == true end, set = I.SetReadAloud,
 			apply = None, desc = VOICE.desc },

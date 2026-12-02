@@ -31,18 +31,7 @@ local GLASS = { 0.16, 0.16, 0.19 }   -- the dial's ring under a look's own ring 
 local COVER_FILTER = "HARMFUL|CROWD_CONTROL"
 local FADE, TIME = 0.52, 0.36   -- the cover's foot shade and its time's text, as shares of its side
 local CLEAR = 0.25              -- how far inside the ring's outer edge a strip of a round head stops (units)
--- A head's light: from the front and a little left and above, warm, the shadow side kept soft. Made when the first
--- head is.
-local LIGHT = { point = { -1, 0.4, -0.35 }, ambient = { 0.7, 0.78, 0.78, 0.82 }, diffuse = { 0.8, 1, 0.96, 0.9 } }
-local function Light()
-	if not LIGHT.made then
-		local a, d, p = LIGHT.ambient, LIGHT.diffuse, LIGHT.point
-		LIGHT.made = { omnidirectional = false, point = CreateVector3D(p[1], p[2], p[3]),
-			ambientIntensity = a[1], ambientColor = CreateColor(a[2], a[3], a[4]),
-			diffuseIntensity = d[1], diffuseColor = CreateColor(d[2], d[3], d[4]) }
-	end
-	return LIGHT.made
-end
+local Light = Shy.Head.Light
 
 -- "none", "class", "face" or "head" for a kind of frame.
 function P.Mode(kind)
@@ -105,7 +94,8 @@ local function Build(plate)
 end
 
 -- The ring's color: steel (glass under a look's own ring), your color, or the unit's class where it can be read.
--- A hunter's pet that isn't happy wears its mood instead (Mood.lua).
+-- A hunter's pet that isn't happy wears its mood instead (Mood.lua). In the look that wears the game's art the ring is
+-- the game's make (box.game), drawn white: lit in your color at full strength (Native Bronze's reads as the game's gold).
 local function RingColor(box, unit)
 	if box.look and box.look:Worn() then return GLASS end
 	local mood = ns.Mood and ns.Mood.Ring(unit)
@@ -119,6 +109,11 @@ local function RingColor(box, unit)
 			local color = not issecretvalue(class) and class and C_ClassColor.GetClassColor(class)
 			if color then return { color.r, color.g, color.b } end
 		end
+	end
+	if box.game then
+		local r, g, b = Theme.Accent()
+		local top = math.max(r, g, b, 0.01)
+		return { r / top, g / top, b / top }
 	end
 	return Theme.skin.metal
 end
@@ -142,23 +137,8 @@ local function Dial(t, piece, circle, across, col)
 	t:SetSize(span, span)
 end
 
--- The bands of a circle `r` across in which a round head is drawn, none reaching past `R` (Strips): { bottom, top,
--- half width } from the middle. The middle band is as wide as the circle; each further one as wide as the circle is
--- at its near edge, and as tall as that width allows inside `R`.
-local function Strips(r, R)
-	local out = {}
-	local h = math.sqrt(math.max(0, R * R - r * r))
-	out[1] = { -h, h, r }
-	local y = h
-	while y < r do
-		local w = math.sqrt(r * r - y * y)
-		local up = math.min(r, math.sqrt(R * R - w * w))
-		out[#out + 1] = { y, up, w }
-		out[#out + 1] = { -up, -y, w }
-		y = up
-	end
-	return out
-end
+-- The bands of a circle in which a round head is drawn (Shy.Head.Strips).
+local Strips = Shy.Head.Strips
 P.Strips = Strips
 
 local Camera
@@ -245,8 +225,9 @@ local function Dress(plate, box)
 	if ringed then
 		local circle, r, R = L.Ring(side)
 		box.r, box.R = r, R
+		box.game = UI.LookGameArt() == true
 		Dial(box.face, "Face", circle, side, col)
-		Dial(box.ring, "Ring", circle, side, col)
+		Dial(box.ring, box.game and "GameRing" or "Ring", circle, side, col)
 		box.face:Show()
 		box.ring:Show()
 		if box.slot then box.slot.well:Hide() end
@@ -590,9 +571,9 @@ function P.Level(plate)
 			badge.game:SetAllPoints()
 		end
 		badge.game:SetAtlas(L.GAME_LEVEL.atlas)
-		local silver = UI.NativeSilver and UI.NativeSilver()
-		badge.game:SetDesaturated(silver)
-		if silver then badge.game:SetVertexColor(UI.NATIVE_SILVER[1], UI.NATIVE_SILVER[2], UI.NATIVE_SILVER[3])
+		local metal = UI.NativeMetal and UI.NativeMetal()
+		badge.game:SetDesaturated(metal ~= nil)
+		if metal then badge.game:SetVertexColor(metal[1], metal[2], metal[3])
 		else badge.game:SetVertexColor(1, 1, 1) end
 	end
 	if badge.game then badge.game:SetShown(gameFace) end
@@ -647,6 +628,8 @@ Shy:On("SHY_THEME", function()
 	for _, frame in ipairs(ns.Frames and ns.Frames.list or {}) do
 		local box = frame.plate and frame.plate.portrait
 		if box and box.ringed and box.col:IsShown() then
+			-- (Into the game's own look or out of it: the other ring.)
+			if box.game ~= (UI.LookGameArt() == true) then Dress(frame.plate, box) end
 			wipe(box.tint)
 			Tint(box, frame.plate.unit)
 		end

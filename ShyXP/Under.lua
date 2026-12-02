@@ -117,6 +117,8 @@ local function Build()
 	UI.Panel(piece, { hud = true, mini = true, slim = true, brackets = false, line = false })
 	piece.hairline = Line()
 	rows = { Row(), Row() }
+	-- (A look's line stands over the bars: they sit inside it and its shadow.)
+	piece.shyLineOver = rows[1]
 end
 
 -- Stands it where it goes, every edge on a pixel, and lays the rows out for what they show.

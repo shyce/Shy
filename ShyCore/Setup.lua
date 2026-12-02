@@ -3316,7 +3316,7 @@ end
 local function SmallWindow(id, width, close, flow, title)
 	local box
 	box = UI.Window({
-		id = id, title = title or "Setup", width = width, height = 200, point = { "CENTER", "CENTER", 0, 70 }, strata = "DIALOG",
+		id = id, title = title or "Setup", portrait = "Interface\\Icons\\INV_Misc_Wrench_01", width = width, height = 200, point = { "CENTER", "CENTER", 0, 70 }, strata = "DIALOG",
 		shown = function() return box ~= nil and box.up == true end,
 		-- (A splash: no title bar, only its ×, so the fox at its top stands whole. The family's name is the fox's.)
 		close = close, head = { bare = true, panel = { glazed = true } },

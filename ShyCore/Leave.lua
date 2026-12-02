@@ -229,7 +229,7 @@ end
 
 local function Create()
 	win = UI.Window({
-		id = "shy.leave", name = "ShyLeaveWindow", title = "Back to the game's UI",
+		id = "shy.leave", portrait = "Interface\\Icons\\Spell_Holy_BorrowedTime", name = "ShyLeaveWindow", title = "Back to the game's UI",
 		width = K.W, height = 200,
 		point = { "CENTER", "CENTER", 0, 60 }, strata = "DIALOG",
 		shown = function() return open end,

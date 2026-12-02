@@ -340,11 +340,12 @@ Shy:On("SHY_THEME", function()
 	end
 end)
 
--- A button: a burnt plank in the burnt edge, its face the planed board, calm at rest; under the mouse or held, an
--- ember along its foot (the fire and its core, dying away upward), in your color.
+-- A button: a burnt plank in the burnt edge, its face the planed board, a faint ember along its foot at rest (so a
+-- plank on a dark window still reads as a button); under the mouse or held, the ember lit (the fire and its core,
+-- dying away upward), in your color.
 -- The primary is the plank scorched in your color, its ember lit at rest; the hover is the ember (no wash), with a
 -- little light along the top.
-local KEY_IN, KEY_EMBER, KEY_SMOULDER = 1.5, 5, 0.6   -- the face's inset; how far up the ember reaches; the primary's at rest
+local KEY_IN, KEY_EMBER, KEY_SMOULDER, KEY_REST = 1.5, 5, 0.6, 0.25   -- the face's inset; how far up the ember reaches; the primary's at rest; the rest's
 local function KeyLay(f)
 	local s = f.charKey
 	local w, tall = f:GetSize()
@@ -378,8 +379,8 @@ local function KeyMark(f, lit, down, primary)
 	local s = f.charKey
 	if not s then return end
 	s.grain:SetVertexColor(1, 1, 1, primary and 0.3 or CH.plain)
-	-- The primary smoulders at rest, softer than under the mouse.
-	local burning = (lit or down) and 1 or primary and KEY_SMOULDER or nil
+	-- The primary smoulders at rest, softer than under the mouse; any other plated one barely.
+	local burning = (lit or down) and 1 or primary and KEY_SMOULDER or f.shyPlate ~= false and KEY_REST or nil
 	s.ember:SetShown(burning ~= nil)
 	s.core:SetShown(burning ~= nil)
 	if burning then

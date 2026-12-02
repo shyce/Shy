@@ -647,6 +647,8 @@ function ns.T:MinimapPanel()
 end
 
 local function PaintGround(kit, cluster)
+	-- (The map is drawn over the panel: a look's line stands over it, so the map sits inside the line and its shadow.)
+	Under(cluster).shyLineOver = Minimap
 	ground = kit:Plate(Under(cluster), { key = "ground", panel = true, cap = true, title = STRIP, hud = true })
 	-- The layout editor fits its sheet to the panel, not the cluster (wider and shorter than the square map).
 	Shy.HUD.SetHousing(cluster, Under(cluster))

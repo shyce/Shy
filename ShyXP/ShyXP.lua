@@ -19,7 +19,7 @@ local T = Shy:NewAddon(ADDON, {
 		-- (As it ships the game's own bar stays where the game puts it, with our bands and stats on it; under the
 		-- console's layout, a piece of the console as chat and the meter are, ours in your theme: ns.Style.)
 		barStyle = "auto",                 -- auto (ours with the console, the game's without) | shy (ours) | blizzard
-		place = "under",                -- where the bars go: quest (the quest window, with ShyQuest) | under (the
+		place = "under",                -- where the bars go: quest (under your quests, with ShyQuest) | under (the
 		                                   -- game's own bars under the action bars, restyled) | box (the stats window)
 		bubbles = true,
 		blizzText = false,                 -- the default "XP: 1234 / 5000" text (blizzard style only)
@@ -105,7 +105,7 @@ end
 
 function ns.Places()
 	local list = {}
-	if Shy.addons.Quest then list[#list + 1] = { value = "quest", text = "On the quest window" } end
+	if Shy.addons.Quest then list[#list + 1] = { value = "quest", text = "Under your quests" } end
 	list[#list + 1] = { value = "under", text = "Under the action bars" }
 	list[#list + 1] = { value = "box", text = "Stats window" }
 	return list

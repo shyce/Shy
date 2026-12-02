@@ -31,12 +31,13 @@ local HEAD = UI.HEAD.window
 local TAB = ns.SIDE_TAB
 local ICON = Shop.ICON
 
+local OFFLINE_ICON = 0.35   -- an offline friend's Battle.net mark, this strong
 local L = {
-	w = 400, h = 620, pad = 12,
-	band = 54,                 -- you: status, BattleTag, message
+	w = 360, h = 540, pad = 10,
+	band = 46,                 -- you: status, BattleTag, message
 	find = 22,                 -- the search row
 	chips = 24,                -- the row of filters that are on
-	row = 44, head = 24, slot = 34, gap = 6,   -- a friend's row, a heading, a row's slot, after a part of a list
+	row = 36, head = 22, slot = 28, gap = 4,   -- a friend's row, a heading, a row's slot, after a part of a list
 	tall = 48,                 -- a request's or a group's row
 	slim = 28,                 -- an ignored player's or a saved instance's row
 	foot = 24,
@@ -469,15 +470,15 @@ local function FriendRow(list)
 	row.invite:HookScript("OnEnter", InviteTip)
 	row.invite:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	row.where = Text(row, UI.TextFont(11), C.dim)
-	row.where:SetPoint("TOPRIGHT", -40, -8)
+	row.where:SetPoint("TOPRIGHT", -40, -5)
 	row.where:SetJustifyH("RIGHT")
 	row.name = Text(row, UI.NameFont(13), C.text)
-	row.name:SetPoint("TOPLEFT", L.slot + 16, -7)
+	row.name:SetPoint("TOPLEFT", L.slot + 14, -4)
 	row.star = row:CreateTexture(nil, "ARTWORK")
 	row.star:SetTexture(Skin.GLYPH.star)
 	UI.GlyphFit(row.star, 11)
 	row.char = Text(row, UI.TextFont(11), C.dim)
-	row.char:SetPoint("TOPLEFT", L.slot + 16, -25)
+	row.char:SetPoint("TOPLEFT", L.slot + 14, -20)
 	row.char:SetPoint("RIGHT", -40, 0)
 	row:SetScript("OnClick", function(self, button)
 		if button == "RightButton" then FriendMenu(self) else Whisper(self) end
@@ -492,15 +493,17 @@ local function DrawFriend(row, f)
 	local a, g = f.a, f.a.gameAccountInfo
 	row.a, row.index = a, f.index
 	local presence = Presence(a)
-	-- The slot: the character's class, the game's badge for another game, empty offline.
+	-- The slot: the character's class, the game's badge for another game; offline, Battle.net's own, grey and faint.
 	local playing = Playing(g)
 	row.icon:SetDesaturated(false)
+	row.slot:Empty(false)
+	row.icon:Show()
+	row.icon:SetAlpha(presence and 1 or OFFLINE_ICON)
 	if not presence then
-		row.icon:Hide()
-		row.slot:Empty(true)
+		row.icon:SetTexCoord(0, 1, 0, 1)
+		C_Texture.SetTitleIconTexture(row.icon, BNET_CLIENT_APP, Enum.TitleIconVersion.Medium)
+		row.icon:SetDesaturated(true)
 	else
-		row.slot:Empty(false)
-		row.icon:Show()
 		if playing and Plain(g.classFilename) then
 			row.icon:SetTexture("Interface\\Icons\\ClassIcon_" .. g.classFilename)
 			row.icon:SetTexCoord(unpack(ICON))
@@ -516,7 +519,7 @@ local function DrawFriend(row, f)
 	-- Where they are on the right; the name gives way to it.
 	row.where:SetText(playing and (g.areaName or "") or "")
 	row.where:SetWidth(math.min(150, math.ceil(row.where:GetStringWidth()) + 1))
-	local room = L.w - 2 * L.pad - 10 - (L.slot + 16) - 40 - row.where:GetWidth() - 22
+	local room = L.w - 2 * L.pad - 10 - (L.slot + 14) - 40 - row.where:GetWidth() - 22
 	local wide = math.min(room, math.ceil(row.name:GetStringWidth()))
 	row.name:SetWidth(wide)
 	row.star:ClearAllPoints()
@@ -573,7 +576,7 @@ local function BuildFriends(page)
 	-- You: your status, your BattleTag, the message your friends see; the ignore list at the right.
 	local pres = CreateFrame("Button", nil, page)
 	pres:SetSize(34, 20)
-	pres:SetPoint("TOPLEFT", L.pad, -(L.head0 + 10))
+	pres:SetPoint("TOPLEFT", L.pad, -(L.head0 + 6))
 	pres.dot = pres:CreateTexture(nil, "OVERLAY")
 	pres.dot:SetTexture(Skin.GLYPH.dot)
 	UI.GlyphFit(pres.dot, 8)
@@ -596,8 +599,8 @@ local function BuildFriends(page)
 
 	local tag = CreateFrame("Button", nil, page)
 	tag:SetHeight(22)
-	tag:SetPoint("TOPLEFT", L.pad + 42, -(L.head0 + 9))
-	tag.name = Text(tag, UI.TitleFont(17), C.head)
+	tag:SetPoint("TOPLEFT", L.pad + 42, -(L.head0 + 5))
+	tag.name = Text(tag, UI.TitleFont(15), C.head)
 	tag.name:SetPoint("LEFT")
 	tag.number = Text(tag, UI.TextFont(11), C.dim)
 	tag.number:SetPoint("BOTTOMLEFT", tag.name, "BOTTOMRIGHT", 1, 1)
@@ -619,7 +622,7 @@ local function BuildFriends(page)
 	-- The message: plain words at rest, a field while you change it; Enter sets it, Escape puts it back.
 	local say = CreateFrame("EditBox", nil, page)
 	say:SetHeight(18)
-	say:SetPoint("TOPLEFT", L.pad + 40, -(L.head0 + 32))
+	say:SetPoint("TOPLEFT", L.pad + 40, -(L.head0 + 27))
 	say:SetPoint("RIGHT", page, "RIGHT", -(L.pad + 28), 0)
 	say:SetAutoFocus(false)
 	say:SetFontObject(UI.TextFont(11))
@@ -655,12 +658,12 @@ local function BuildFriends(page)
 	own.say = say
 
 	own.down = Text(page, UI.TextFont(12), C.bad)
-	own.down:SetPoint("LEFT", page, "TOPLEFT", L.pad + 42, -(L.head0 + 20))
+	own.down:SetPoint("LEFT", page, "TOPLEFT", L.pad + 42, -(L.head0 + 16))
 	own.down:SetText(WORDS.unavailable)
 
 	own.ignoreButton = UI.GlyphButton(page, Skin.GLYPH.block, 20, function() Go("ignore") end,
 		{ glyph = 11, tip = { Global("IGNORE_LIST"), WORDS.ignoreSay } })
-	own.ignoreButton:SetPoint("TOPRIGHT", -L.pad, -(L.head0 + 10))
+	own.ignoreButton:SetPoint("TOPRIGHT", -L.pad, -(L.head0 + 6))
 
 	-- Search and the game's filters.
 	own.search = Shop.Search(page, WORDS.search, function(text)
@@ -814,9 +817,9 @@ local function RequestRow(list)
 	SlotOf(row, L.slot)
 	row.pip:Hide()
 	row.name = Text(row, UI.NameFont(13), C.text)
-	row.name:SetPoint("TOPLEFT", L.slot + 16, -9)
+	row.name:SetPoint("TOPLEFT", L.slot + 14, -9)
 	row.sub = Text(row, UI.TextFont(11), C.dim)
-	row.sub:SetPoint("TOPLEFT", L.slot + 16, -27)
+	row.sub:SetPoint("TOPLEFT", L.slot + 14, -27)
 	row.decline = UI.Button(row, DECLINE, 84, Decline)
 	row.decline:SetHeight(22)
 	row.decline:SetPoint("RIGHT", -6, 0)
@@ -878,9 +881,9 @@ local function JoinRow(list)
 	row:EnableMouse(true)
 	SlotOf(row, L.slot)
 	row.name = Text(row, UI.NameFont(13), C.text)
-	row.name:SetPoint("TOPLEFT", L.slot + 16, -9)
+	row.name:SetPoint("TOPLEFT", L.slot + 14, -9)
 	row.sub = Text(row, UI.TextFont(11), C.dim)
-	row.sub:SetPoint("TOPLEFT", L.slot + 16, -27)
+	row.sub:SetPoint("TOPLEFT", L.slot + 14, -27)
 	row.ask = UI.Button(row, WORDS.ask, 96, function(self)
 		local guid = self:GetParent().guid
 		if guid and QuickJoinRoleSelectionFrame then QuickJoinRoleSelectionFrame:ShowForGroup(guid) end
@@ -1314,7 +1317,7 @@ local function Tab(def)
 	tab.rule:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", 5, 0)
 	tab.rule:SetPoint("TOPRIGHT", tab, "BOTTOMRIGHT", -5, 0)
 	tab.rule:SetHeight(1)
-	UI.Paint(tab.rule, C.border, 0.9)
+	UI.Paint(tab.rule, C.border)
 	tab.icon = tab:CreateTexture(nil, "ARTWORK")
 	tab.icon:SetSize(TAB.slot, TAB.slot)
 	tab.icon:SetPoint("CENTER", tab, "CENTER", TAB.x, 0)
@@ -1358,17 +1361,12 @@ end
 
 -- The ×: a secure button pressing the game's own close button, so the window closes as the game closes it, in a
 -- fight too. Set up out of one.
+-- It is the head's own ×, so every look dresses and seats it as any window's.
 local function CloseKey(box, f)
-	local close = CreateFrame("Button", "ShySkinSocialClose", box.head, "SecureActionButtonTemplate")
-	close:RegisterForClicks("AnyUp")
-	close:SetSize(HEAD.close, HEAD.close)
-	close:SetPoint("RIGHT", box.head, "TOPRIGHT", -HEAD.pad + 2, -box.head.mid)
+	local close = UI.Close(box.head, HEAD.close, HEAD.glyph, nil, "ShySkinSocialClose")
 	close:SetFrameLevel(box.head:GetFrameLevel() + 10)
-	close.glyph = close:CreateTexture(nil, "OVERLAY")
-	close.glyph:SetTexture(UI.CLOSE_GLYPH)
-	UI.GlyphFit(close.glyph, HEAD.glyph)
-	close.glyph:SetPoint("CENTER")
-	UI.KeyPress(close, { glyphs = { close.glyph }, sink = { close.glyph } })
+	box.head.close = close
+	box.head:Place()
 	local function Arm()
 		close:SetAttribute("useOnKeyDown", false)
 		close:SetAttribute("type1", "click")
@@ -1384,7 +1382,7 @@ local BUILD = { friends = BuildFriends, requests = BuildRequests, join = BuildJo
 local function Build()
 	local f = Frame()
 	local box = UI.Window({
-		id = "shyskin.social", title = Global("SOCIAL_UI_FRIENDS_TAB_NAME"),
+		id = "shyskin.social", portrait = "Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend", title = Global("SOCIAL_UI_FRIENDS_TAB_NAME"),
 		width = L.w, height = L.h,
 		point = { "LEFT", "LEFT", 60, 30 },
 		shown = function() return M ~= nil and M.on == true end,
@@ -1452,6 +1450,7 @@ local function Draw()
 		raidinfo = WORDS.raidInfo, ignore = Global("IGNORE_LIST"),
 	}
 	own.box.head.title:SetText(title[key] or "")
+	UI.WindowTitle(own.box, title[key] or "")   -- (and the title bar's, in a look that has one)
 	-- The tabs the game offers, one under another.
 	local last
 	for _, tab in ipairs(own.tabs) do
@@ -1468,6 +1467,7 @@ local function Draw()
 			last = tab
 		end
 	end
+	for _, tab in ipairs(own.tabs) do ns.SideRule(tab.rule, tab:IsShown() and tab ~= last) end
 	if own.spine then own.spine:Fit(last) end
 	if key == "friends" then DrawFriends()
 	elseif key == "requests" then DrawRequests()

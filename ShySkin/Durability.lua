@@ -28,6 +28,7 @@ local SAID = 11                     -- the percent's line
 local BOX = 84                      -- the box: the widest figure and its plate
 local FADE, GLIDE = 0.25, 12        -- seconds to come up or go; how quickly the plate takes a new width
 local OK_ALPHA = 0.45               -- a piece in good repair
+local SEAM = 4                      -- off the minimap, where ShyDock gives none
 
 -- GetInventoryAlertStatus's order, the inventory slot it is about, and the game's art and anchors for it
 -- (Blizzard_DurabilityFrame/DurabilityFrame.xml). Weapons only show while worn (`apart`).
@@ -238,13 +239,36 @@ local function Tip(owner)
 	UI.Tip(owner, lines)
 end
 
+-- The buffs' shelf (it hangs left of the map from its top): its foot in UIParent units, nil while it isn't up.
+local function ShelfFoot()
+	local shelf = HUD.Find("shybuffs-shelf")
+	if not (shelf and shelf:IsShown()) then return nil end
+	local foot = shelf:GetBottom()
+	if foot == nil or issecretvalue(foot) then return nil end
+	return foot * shelf:GetEffectiveScale() / UIParent:GetEffectiveScale()
+end
+
+-- Its own home, where nothing arranges the screen: a seam left of the minimap, its foot on the map's foot. Where
+-- the buffs' shelf hangs down that far, it stands under the map's corner instead, a seam under. It goes with the
+-- map as the map moves or grows. nil while the map can't be measured.
+local function Home()
+	local left, bottom = Shy.MinimapRect()
+	if not left then return nil end
+	local dock = Shy.addons.Dock
+	local seam = dock and dock.Seam and dock:Seam() or SEAM
+	local top = bottom + Height() * (box and box:GetScale() or 1)
+	local shelf = ShelfFoot()
+	if shelf and shelf < top + seam then top = bottom - seam end
+	return { "TOPRIGHT", "TOPRIGHT", left - seam - UIParent:GetWidth(), top - UIParent:GetHeight() }
+end
+
 local function Make()
 	if box then return end
 	box = HUD.Create({
 		id = "shyskin.durability", title = "Armor stand",
 		width = BOX, height = Height(),
-		-- Left of a stock minimap, at its foot: where the game's own would be seen first.
 		point = { "TOPRIGHT", "TOPRIGHT", -232, -232 },
+		follow = Home,
 		shown = function() return D.on == true end,
 		away = function() return D.on ~= true end,
 	})

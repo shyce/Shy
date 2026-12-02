@@ -65,7 +65,7 @@ local INSIDE = { display = true, essential = true, utility = true, stances = tru
 local box, gems, tiles, buffs, flap, driver, pending
 local plan         -- the plan the plate was last drawn from
 local flapPlan     -- the plan the flap was last drawn from (a home of the bars' own outlives the plate)
-local tilesAt, gemsAt, buffsAt   -- the rows' rects as last measured
+local tilesAt, gemsAt, buffsAt, stancesAt   -- the rows' rects as last measured
 local buffsSoon
 local pulsing = {}    -- essential items whose cooldown's end is followed
 local docksWas     -- last value of "blades dock in the top edge"
@@ -867,7 +867,9 @@ local function Draw(c, quiet)
 	end
 	tilesAt = TileSlot(c, "utility", tilesAt)
 	if tilesAt then Seat(tiles, tilesAt, quiet) else Fade(tiles, false, quiet) end
-	-- (The stance bar has no well of its own: protected, it lags the plate round a fight, and a well would show the gap.)
+	-- (The stance bar has no well of its own: protected, it lags the plate round a fight, and a well would show the gap.
+	-- With nothing else showing, the plate stands round it all the same: it never floats alone.)
+	stancesAt = TileSlot(c, "stances", stancesAt)
 	-- A row that came (a fight began) or grew (a cooldown or a stance learned) lights for a moment in your color.
 	local grown = { gems = gemsAt and gemsAt[3] - gemsAt[1] or 0, tall = gemsAt and gemsAt[4] - gemsAt[2] or 0,
 		tiles = tilesAt and tilesAt[3] - tilesAt[1] or 0 }
@@ -882,24 +884,36 @@ local function Draw(c, quiet)
 	FitItems(c)
 	local flapUp = Flap(c, quiet)
 	-- Nothing of the plate's own shows (a layout by role out of a fight): no empty plate. With the hand row open
-	-- (a cast, your weapons swinging) the plate is round the row alone, its padding on every side; with neither,
-	-- nothing is drawn. Not empty: taken apart (it stays up), the tracked bars' flap joined to it, or the Shift
-	-- strip out over its bay.
+	-- (a cast, your weapons swinging) or the stance bar up, the plate is round those alone, its padding on every
+	-- side; with neither, nothing is drawn. Not empty: taken apart (it stays up), the tracked bars' flap joined to
+	-- it, or the Shift strip out over its bay.
 	local empty = not apart and not (flapUp and not c.barsApart) and not wingOut
 		and not (present.display and not ns.char.loose.display) and not gemsAt and not tilesAt
 		and not buffsAt and not K.blades
 	local rowUp = ((casting and c.casting) or (c.swinging and c.hand ~= nil)) and c.rects.cast ~= nil
+	local lone = rowUp or stancesAt ~= nil
 	local shape = r
-	if empty and rowUp then
-		local row, P = c.rects.cast, c.m.pad
-		shape = { row[1] - P, row[2] - P, row[3] + P, row[4] + P }
+	if empty and lone then
+		local P, s = c.m.pad, c.m.slot
+		local l, b, rr, t = math.huge, math.huge, -math.huge, -math.huge
+		if rowUp then
+			local row = c.rects.cast
+			l, b, rr, t = row[1] - P, row[2] - P, row[3] + P, row[4] + P
+		end
+		-- (The stance bar's slot is its rect a slot's pad out: the plate's pad instead.)
+		local st = stancesAt
+		if st then
+			l, b = min(l, st[1] + s - P), min(b, st[2] + s - P)
+			rr, t = max(rr, st[3] - s + P), max(t, st[4] - s + P)
+		end
+		shape = { l, b, rr, t }
 	end
 	local to = shapedTo
 	if not (to and to[1] == shape[1] and to[2] == shape[2] and to[3] == shape[3] and to[4] == shape[4]) then
 		shapedTo = { shape[1], shape[2], shape[3], shape[4] }
-		Shape(shape, quiet or not box:IsShown() or (empty and not rowUp), span)
+		Shape(shape, quiet or not box:IsShown() or (empty and not lone), span)
 	end
-	Fade(box, not empty or rowUp, quiet)
+	Fade(box, not empty or lone, quiet)
 	-- The Shift strip's bay goes by the plate: it is told when the bay changes, and the plate reaches as far.
 	local bay = c.strip
 	local bayNow = table.concat({ bay.side, bay.left, bay.bottom, bay.width, bay.height, bay.cell, bay.rows }, " ")

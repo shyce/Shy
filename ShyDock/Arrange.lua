@@ -233,7 +233,9 @@ local function GiveBack(box)
 	HUD.SetDocked(box, false)
 	HUD.SetCarried(box, false)
 	HUD.SetStill(box, false)
-	if not Same(box.defaultPoint, point) then HUD.SetHome(box, point) end
+	-- (A box that follows what it stands by takes its own home again, as that stands now.)
+	if box.followFn then HUD.SetHome(box, nil)
+	elseif not Same(box.defaultPoint, point) then HUD.SetHome(box, point) end
 end
 
 -- A cockpit piece (see HOMES). g: the console's plan, for a piece with a home outside the cockpit.

@@ -35,6 +35,9 @@ local S = {
 	letter = 12, bar = 30, barTall = 3, check = 10, caret = 10,
 	tile = 22, seam = 4,                    -- an item's button; the seam kept from what stands under it
 	least = 120,                            -- the least room it is given
+	-- Sized by hand: its narrowest and widest, its shortest, and how little height a corner's drag may add
+	-- before it counts as one (a corner dragged to widen it drifts up or down a little).
+	size = { least = 200, most = 520, short = 80, slack = 6, foot = { "BOTTOM", "BOTTOMLEFT", "BOTTOMRIGHT" } },
 	tick = 1,                               -- seconds between a timer's redraws
 }
 -- What it keeps clear of under it, standing alone: the bottom bars, chat and the meter.
@@ -55,8 +58,26 @@ function O.Wanted()
 	return not (ns.Yield ~= nil and ns.Yield.To("tracker"))
 end
 
+local shaping                     -- a handle is dragged: the size as it was pressed (w, h), and the one asked (wide, tall)
+
+-- The size you gave it, kept with its place (w and h: "Reset size" gives them up).
+local function Kept()
+	local hud = Shy.core and Shy.core.db and Shy.core.db.hud
+	return hud and box and hud[box.id]
+end
+
+-- ShyDock's column says how wide it is. Elsewhere it is as wide as you made it.
 local function Width()
-	return given or S.width
+	if given then return given end
+	local kept = Kept()
+	return shaping and shaping.wide or kept and kept.w or S.width
+end
+
+-- The height you made it, or nil: as tall as its quests.
+local function Tall()
+	if shaping and shaping.tall then return shaping.tall end
+	local kept = Kept()
+	return kept and kept.h or nil
 end
 
 -- A frame's left, bottom, right and top in UIParent units, or nil while hidden or unreadable.
@@ -73,6 +94,8 @@ end
 
 -- How tall it may grow from where it stands, in its own units.
 local function Room()
+	local tall = Tall()
+	if tall then return tall end
 	local scale = box:GetScale()
 	if room then return math.max(S.least, room / scale) end
 	local l, _, r, t = Rect(box)
@@ -492,7 +515,10 @@ local function Lay()
 	local popups = wanted and ns.QuestPopups() or {}
 	local any = #popups > 0
 	for _, group in ipairs(groups) do any = any or #group.quests > 0 end
-	O.any = wanted and any
+	-- ShyXP's bars at its foot, as the quest window carries them (XP.lua): it stands for them with no quest tracked.
+	local strip = wanted and ns.XP.Strip(list) or nil
+	if not wanted and list.strip then list.strip:Hide() end
+	O.any = wanted and (any or strip ~= nil)
 	local shape = Shape(groups, popups)
 	-- (In a fight with a button up, the rows hold their places: only what keeps its shape is written.)
 	if InCombatLockdown() and TilesUp() and shape ~= laid then
@@ -509,7 +535,7 @@ local function Lay()
 	-- (How full your log is.)
 	list.count:SetText(("%d of %d"):format(L.held or #L.order, L.most or C_QuestLog.GetMaxNumQuestsCanAccept()))
 	local n, y = 0, S.top
-	local most = Room() - S.foot
+	local most = Room() - S.foot - (strip and ns.XP.Height() or 0)
 	timed = false
 	if not shut then
 		local left = 0
@@ -556,6 +582,19 @@ local function Lay()
 		list.more:Hide()
 	end
 	for i = n + 1, #rows do Blank(rows[i]) end
+	-- Sized by hand: as tall as you made it, the room to spare under the last quest.
+	if not shut and Tall() then y = math.max(y, most) end
+	if strip then
+		strip:SetShown(not shut)
+		if not shut then
+			strip.rule:SetShown(n > 0)
+			strip:ClearAllPoints()
+			strip:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -y)
+			strip:SetPoint("TOPRIGHT", list, "TOPLEFT", width, -y)
+			strip:Refresh()
+			y = y + ns.XP.Height() - S.foot
+		end
+	end
 	box:SetHeight(shut and UI.FOLDED or (y + S.foot))
 	Shy.HUD.Folded(box, shut)
 	Shy.HUD.Update(box)
@@ -594,6 +633,36 @@ local function RehomeSoon()
 		rehomeDue = false
 		Rehome()
 	end)
+end
+
+-- A handle dragged (Shy.HUD.Grip's shape): so much wider and taller than it was when pressed. The rows flow to it.
+local function Reshape(wider, taller, phase, point)
+	local z = S.size
+	if phase == "start" then
+		shaping = { w = box:GetWidth(), h = box:GetHeight() }
+		-- (In ShyDock's column the column places it: nothing of its own to hold still.)
+		if not box.arranged then shaping.hold = Shy.HUD.Hold(box, point) end
+	end
+	local s = shaping
+	if not s then return end
+	if wider and not given then s.wide = math.floor(math.max(z.least, math.min(z.most, s.w + wider)) + 0.5) end
+	if taller then s.tall = math.floor(math.max(z.short, s.h + taller) + 0.5) end
+	Lay()
+	if phase == "stop" then
+		local kept = Kept()
+		local wide = s.wide or kept and kept.w or S.width
+		local tall = kept and kept.h or nil
+		if s.tall and math.abs(s.tall - s.h) >= z.slack then tall = s.tall end
+		if tall or math.abs(wide - S.width) >= 0.5 then
+			kept = Shy.HUD.Act.Keep(box)
+			kept.w, kept.h = wide, tall
+		elseif kept then
+			kept.w, kept.h = nil, nil
+		end
+		shaping = nil
+		Lay()
+	end
+	if s.hold then s.hold(phase == "stop") end
 end
 
 local function Build()
@@ -643,6 +712,18 @@ local function Build()
 	UI.OnHead(list.count, "RIGHT", list, "RIGHT", -S.pad)
 	list.more = UI.Text(list, "", 10, false, C.dim)
 	list.more:Hide()
+	-- Held by every corner and side; by its foot alone in ShyDock's column.
+	if Shy.HUD.Grip then
+		Shy.HUD.Grip(box, {
+			over = list, shape = Reshape, corners = "foot",
+			points = function() return box.arranged and S.size.foot or nil end,
+			tip = function() return box.arranged and "Drag to make your quests taller or shorter." or "Drag to make your quests wider or taller." end,
+		})
+		-- Placed again (a reset, another layout, "Reset size"): the size kept for it now.
+		hooksecurefunc(Shy.HUD, "Apply", function(placed)
+			if placed == box then O.Refresh() end
+		end)
+	end
 	holder = CreateFrame("Frame", nil, UIParent)
 	holder:SetAllPoints(UIParent)
 	holder:SetFrameStrata("MEDIUM")
@@ -695,6 +776,10 @@ Shy:On("SHY_LOGIN", function()
 	hooksecurefunc("MultiActionBar_Update", function() if box then RehomeSoon() end end)
 	for _, event in ipairs({ "SHY_HUD_LAYOUT", "SHY_MINIMAP_PLACED", "SHY_CONSOLE" }) do
 		Shy:On(event, function() if box then RehomeSoon() end end)
+	end
+	-- (ShyXP's bars came here or went, or show something else now.)
+	for _, event in ipairs({ "SHY_XP_DOCKED", "SHY_XP_SWITCH", "SHY_XP_MODE" }) do
+		Shy:On(event, function() if box then O.Refresh() end end)
 	end
 	for _, event in ipairs({ "SHY_THEME", "SHY_FONT" }) do
 		Shy:On(event, function()

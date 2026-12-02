@@ -6,6 +6,7 @@
 --                                   -- (.headLeft where the strip's content begins, .iconX / .iconY for an own icon)
 --                                   -- opts: to = region to fit instead of the frame
 --                                   --       portrait = false (none) or "own" (room kept for the caller's 16 px icon)
+--                                   --       picture = a game icon: what the native look's small ring shows
 --                                   --       right = title's inset from the right edge (26)
 --                                   --       close = { l, t, r, b } inset of the close plate in its button
 --                                   --       leading = { ... } packed beside the × (UI.HeadRail)
@@ -27,6 +28,7 @@
 --                                   -- opts: title = strip height (none without), close = { l, t, r, b }
 --                                   -- (the game's own look: its border, title and × stay; `native` says so)
 --   ns.Toggle(kit, frame, opts)     -- a frame holding a check `Button` and its `Label` (Edit Mode's toggles)
+--   ns.SideRule(rule, shown)        -- the rule under a side tab: one screen pixel at any scale (none under the last)
 --   ns.Spine(kit, frame, key)       -- the housing down a window's right edge behind square side tabs;
 --                                   -- spine:Fit(lastTab) stands it down to that tab (nil hides it)
 --   ns.SPINE                        -- its measures: top, under, out, lap
@@ -83,6 +85,56 @@ end
 
 -- A window
 
+-- The small portrait our windows wear in the game's own look (the bags' layout's corner, a 36 ring), over a game window
+-- made with the large one: its corner and picture put away, ours in their place. In it: a picture of ours
+-- (opts.picture), or the window's own; a game icon a step smaller than the ring, its rim trimmed, on the portrait's
+-- dark. A picture that can't be read leaves the game's as it is.
+local SMALL_CORNER = { atlas = "ui-frame-portraitmetal-cornertopleftsmall", x = -13, y = 16 }
+local function SmallPortrait(kit, frame, metal, opts)
+	local nine, holder = rawget(frame, "NineSlice"), rawget(frame, "PortraitContainer")
+	if type(nine) ~= "table" or type(holder) ~= "table" then return end
+	local portrait, corner = rawget(holder, "portrait"), rawget(nine, "TopLeftCorner")
+	if type(portrait) ~= "table" or type(corner) ~= "table" then return end
+	local file, atlas = opts.picture, nil
+	if not file then
+		file, atlas = portrait:GetTexture(), portrait:GetAtlas()
+		if issecretvalue(file) or issecretvalue(atlas) then return end
+		if atlas == "" then atlas = nil end
+		if not (file or atlas) then return end
+	end
+	local P = UI.NATIVE.PORTRAIT
+	local own = ns.Own(kit, frame, "nativeSmallPortrait", function(o)
+		local f = CreateFrame("Frame", nil, o)
+		f:SetAllPoints(o)
+		f.ground = f:CreateTexture(nil, "BORDER")
+		f.ground:SetPoint("TOPLEFT", o, "TOPLEFT", P.X, P.Y)
+		f.ground:SetSize(P.SIZE, P.SIZE)
+		f.ground:SetColorTexture(P.GROUND[1], P.GROUND[2], P.GROUND[3], 1)
+		f.groundMask = f:CreateMaskTexture()
+		f.groundMask:SetTexture(P.MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		f.groundMask:SetAllPoints(f.ground)
+		f.ground:AddMaskTexture(f.groundMask)
+		f.picture = f:CreateTexture(nil, "ARTWORK")
+		f.picture:SetPoint("CENTER", f.ground, "CENTER")
+		f.picture:SetSize(P.SIZE * P.ICON, P.SIZE * P.ICON)
+		f.picture:SetTexCoord(P.CROP, 1 - P.CROP, P.CROP, 1 - P.CROP)
+		f.mask = f:CreateMaskTexture()
+		f.mask:SetTexture(P.MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		f.mask:SetAllPoints(f.picture)
+		f.picture:AddMaskTexture(f.mask)
+		f.corner = f:CreateTexture(nil, "OVERLAY")
+		f.corner:SetAtlas(SMALL_CORNER.atlas, true)
+		f.corner:SetPoint("TOPLEFT", o, "TOPLEFT", SMALL_CORNER.x, SMALL_CORNER.y)
+		return f
+	end)
+	own:SetFrameLevel(nine:GetFrameLevel())
+	if atlas then own.picture:SetAtlas(atlas) else own.picture:SetTexture(file) end
+	own.corner:SetDesaturated(metal ~= nil)
+	if metal then own.corner:SetVertexColor(metal[1], metal[2], metal[3]) else own.corner:SetVertexColor(1, 1, 1) end
+	kit:Hide(corner)
+	kit:Hide(portrait)
+end
+
 -- opts.game: one of the game's own windows (not one made new). In the game's own look it keeps the game's chrome, its
 -- frame, rock, portrait and × as it ships them (the very frame our own windows wear there), in silver when the look's
 -- metal is; the set returned says so (`native`) and names the title's words (`titleText`).
@@ -91,9 +143,22 @@ function ns.Window(kit, frame, opts)
 	-- (native: in the game's own look whatever the theme's, a window kept out of your theme: its Standard switch.)
 	if opts.game and (opts.native or ns.GameArt() or Shy.Theme.Look() == "native") then
 		local UI = Shy.UI
-		if UI.NativeSilver and UI.NativeSilver() and frame.NineSlice then
-			for _, region in ipairs({ frame.NineSlice:GetRegions() }) do kit:Tint(region, UI.NATIVE_SILVER) end
+		local metal = UI.NativeMetal and UI.NativeMetal()
+		if metal and frame.NineSlice then
+			for _, region in ipairs({ frame.NineSlice:GetRegions() }) do kit:Tint(region, metal) end
 		end
+		-- (Its ×: the whole red button in that color too, as our own windows' are; their size, on the bar's middle with the
+		-- title, whatever corner the game seats it in. Out of a fight only, should it be protected.)
+		local close = rawget(frame, "CloseButton")
+		if type(close) ~= "table" then close = nil end
+		if metal and close then
+			for _, t in ipairs({ close:GetNormalTexture(), close:GetPushedTexture(), close:GetDisabledTexture() }) do kit:Tint(t, metal) end
+		end
+		local seat = UI.NATIVE and UI.NATIVE.CLOSE
+		if close and seat and not (close:IsProtected() and InCombatLockdown()) then
+			kit:Place(close, seat.SIZE, seat.SIZE, { "TOPRIGHT", frame, "TOPRIGHT", seat.X, seat.Y })
+		end
+		if opts.portrait ~= false then SmallPortrait(kit, frame, metal, opts) end
 		-- (Under all of it, the rock our windows lay: a page whose own ground the skin put away shows it, not the world.)
 		local ground = ns.Own(kit, frame, "nativeGround", function(o) return o:CreateTexture(nil, "BACKGROUND", nil, -8) end)
 		UI.NativeGround(ground, opts.to or frame)
@@ -701,6 +766,13 @@ local SPINE = ns.SPINE
 local spines = setmetatable({}, { __mode = "k" })   -- frame -> key -> the look's regions, built once
 
 local SpineMixin = {}
+
+function ns.SideRule(rule, shown)
+	rule:SetShown(shown)
+	if not shown then return end
+	local scale = rule:GetEffectiveScale()
+	if scale and not issecretvalue(scale) and scale > 0 then rule:SetHeight(PixelUtil.GetPixelToUIUnitFactor() / scale) end
+end
 
 function SpineMixin:Fit(last)
 	for _, part in ipairs(self.parts) do part:SetShown(last ~= nil) end

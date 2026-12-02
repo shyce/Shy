@@ -22,6 +22,8 @@ local T = Shy:NewAddon(ADDON, {
 	savedVariables = "ShyPlatesDB",
 	defaults = {
 		on = true,
+		-- An enemy's plate (anything you can fight). Each other kind has its own, in a table: player (a friendly
+		-- player), npc (a friendly NPC, pet or totem) and pet (your own pet's plate).
 		scale = 1,              -- the whole plate
 		width = 124,            -- the housing
 		stack = "all",          -- who the game stacks while the plates are on: "all" (enemies and friends) | "enemies" |
@@ -33,6 +35,10 @@ local T = Shy:NewAddon(ADDON, {
 		bar = "look",           -- the bars' fill: "look" | "game" | "theme"
 		font = "look",          -- "look" | "shy" | "game"
 		nameSize = 11,
+		-- (Friends' bars as big as enemies', so the two compare at a glance; your pet's, over the rest, a little smaller.)
+		player = { scale = 1, width = 124, nameSize = 11, health = "hurt" },
+		npc = { scale = 1, width = 124, nameSize = 11, health = "hurt" },
+		pet = { scale = 0.9, width = 124, nameSize = 11, health = "hurt" },
 		level = true,           -- the level before the name of a player and of anything you can attack
 		guild = true,           -- a player's guild, under their name while they are only a name
 		health = "hurt",        -- the number on the bar: "off" | "hurt" (percent once it is hurt) | "percent" | "value"
@@ -51,12 +57,12 @@ local T = Shy:NewAddon(ADDON, {
 		combo = true,
 		doom = true,            -- what your damage over time still has to deal, and a check once it is enough
 		calm = false,           -- enemies are a name until they matter
-		friendNames = true,     -- friends are a name
+		friendPlayers = "bar",  -- a friendly player: "bar" (a full plate with their health) | "name"
+		friendNames = true,     -- friendly NPCs, pets and totems are a name
 		titles = true,          -- what an NPC does, under its name; whose a pet is, under its
 		pets = false,           -- friends' pets, totems and guardians get a nameplate (a small name), not the game's own name
 		ownPet = true,          -- your own pet (any: a tamed beast, a demon, a mind you took over) gets a full plate, its
 		                        -- bar colored by how well it holds what it fights
-		petSize = 0.9,          -- your pet's plate, drawn over the rest, at this share of the others' size
 		cvars = {},             -- game settings as they were before ShyPlates changed them
 		revealed = 0,           -- which pass of making the game's nameplates show this profile has had (REVEALED)
 	},
@@ -88,6 +94,23 @@ function T:OnLoad()
 	self:Once("stackAll", function(db) if db.stack == "enemies" then db.stack = "all" end end)
 	-- (Your pet's plate was turned off for a while, unasked: on again.)
 	self:Once("ownPetBack", function(db) db.ownPet = true end)
+	-- (Every plate had the enemies' sizes, your pet's a share of them: each kind starts from what it had.)
+	-- (A saved profile may hold only what was changed: the rest is as shipped.)
+	self:Once("kindSizes", function(db)
+		local scale, width, size, health = db.scale or 1, db.width or 124, db.nameSize or 11, db.health or "hurt"
+		for _, kind in ipairs({ "player", "npc", "pet" }) do
+			local look = type(db[kind]) == "table" and db[kind] or {}
+			db[kind] = look
+			look.scale, look.nameSize, look.health = scale, size, health
+			look.width = width
+		end
+		db.pet.scale = math.max(0.6, math.min(1.5, scale * (db.petSize or 0.9)))
+		db.petSize = nil
+	end)
+	-- (Friendly players' bars were narrower for a while: as wide as enemies' again, unless you set another width.)
+	self:Once("playerWidth", function(db)
+		if type(db.player) == "table" and db.player.width == 100 then db.player.width = db.width or 124 end
+	end)
 	-- (The mark no longer goes by the theme's look, and the light once laid round the plate is its colors lifted.)
 	if self.db.target == "look" or self.db.target == "glow" then self.db.target = "lift" end
 	-- (How you are read was the plates' own pick before the family had one: carried over once.)

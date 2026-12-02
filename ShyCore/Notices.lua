@@ -102,10 +102,11 @@ Shy.Notices = N
 -- The head
 local CIRCLE = 46           -- the circle across: the box's height
 local FACE = 56             -- Dial's art, drawn 46 across in a 56 canvas
-local TALL = 34             -- the plate, centred on the circle
+local TALL = 40             -- the plate, centred on the circle: room round its two lines inside any look's line
 local PLATE_Y = (CIRCLE - TALL) / 2
 local R = CIRCLE / 2
-local INSET = 10            -- from the circle's edge to the words
+local INSET = 6             -- from the circle's edge to the words
+local LIFT = 1              -- the words' block over the plate's middle: its line's shadow falls under it
 local LIGHT = 12            -- the light along the plate's top
 local END = 12              -- from the last words or sign to the plate's end
 local TITLE, UNDER, BIG = 14, 10, 17
@@ -251,6 +252,9 @@ local function Steady(fs, none)
 	local ruler = fs.ruler
 	ruler:Hide()
 	ruler:SetFontObject(fs:GetFontObject())
+	-- (A look that letters our words its own way sets their face, not their font object: measure in that face.)
+	local file, height, flags = fs:GetFont()
+	if file then ruler:SetFont(file, height, flags or "") end
 	ruler:SetText(Zeroed(text))
 	local w = Width(ruler, none)
 	return w and math.ceil((w + FIT) / STEP) * STEP or w
@@ -717,7 +721,7 @@ function Lay()
 	local x = Px(R + INSET, ppu)
 	local titleCaps, underCaps = CAPS * size + (lines - 1) * size * LEADING, (under ~= "") and CAPS * UNDER or 0
 	local block = titleCaps + (under ~= "" and BETWEEN + underCaps or 0)
-	local base = math.floor(((TALL - block) / 2 + CAPS * size) * ppu + 0.5) / ppu
+	local base = math.floor(((TALL - block) / 2 - LIFT + CAPS * size) * ppu + 0.5) / ppu
 	-- (An outlined title's letters begin its lead in from its left: set that much to the left, they begin where the
 	-- plain line under them does.)
 	Seat(strip.title, size, TITLE_SHARE, x - Theme.Lead(strip.title), base)
@@ -1168,7 +1172,7 @@ function N.Picture(parent, def)
 		self.under:SetWidth(words)
 		local titleCaps, underCaps = CAPS * TITLE, (under ~= "") and CAPS * UNDER or 0
 		local block = titleCaps + (under ~= "" and BETWEEN + underCaps or 0)
-		local base = (TALL - block) / 2 + titleCaps
+		local base = (TALL - block) / 2 - LIFT + titleCaps
 		self.title:SetHeight(TITLE)
 		self.title:ClearAllPoints()
 		self.title:SetPoint("TOPLEFT", self, "TOPLEFT", CIRCLE + x - Theme.Lead(self.title), -(PLATE_Y + base - TITLE * TITLE_SHARE))

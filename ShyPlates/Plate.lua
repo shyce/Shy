@@ -107,7 +107,9 @@ local GAME = {
 -- right and foot a full bar stopped short of its frame.) A dark ground fills the line's inside, from under its
 -- keyline (UI.NATIVE_GROUND): nothing of the world shows between the line and the bar, none of the ground past the
 -- line's cut corners.
-local LINE = { GROUND = { 0.04, 0.04, 0.04, 0.9 } }
+-- MEET: the line's right and foot that much further in, over the bar's: its inside keyline there lets the ground
+-- through, and a bar ending at it read a pixel short.
+local LINE = { GROUND = { 0.04, 0.04, 0.04, 0.9 }, MEET = 1 }
 -- In the look that wears the game's art the bar is filled as its unit frames fill theirs (greyed, so it takes the
 -- unit's color): a plate and your target's frame are one family.
 
@@ -859,6 +861,7 @@ function Plate:Berth()
 		return
 	end
 	local top, foot = L.NAME_GAP + self.nameSize + pad.air, pad.foot
+	if self.title:IsShown() then top = top + L.TITLE + L.TITLE_GAP end   -- (a friend's guild under the name)
 	if db.room == "all" then
 		if (db.auras or db.control or db.steal) and not (self.unit ~= nil and self:IsFriend()) then
 			top = top + L.AURA_RISE + L.AURA_H * (db.control and L.CONTROL or 1) * db.auraSize
@@ -964,10 +967,17 @@ function Plate:ArrangeMode()
 	self.mark:ClearAllPoints()
 	self.bounds:ClearAllPoints()
 	if full then
-		self.name:SetPoint("BOTTOM", root, "TOP", 0, L.NAME_GAP)
+		-- A friend's guild between the name and the bar (UpdateName), raising the name.
+		local rise = 0
+		if self.title:IsShown() then
+			rise = L.TITLE + L.TITLE_GAP
+			self.title:ClearAllPoints()
+			self.title:SetPoint("BOTTOM", root, "TOP", 0, L.NAME_GAP)
+		end
+		self.name:SetPoint("BOTTOM", root, "TOP", 0, L.NAME_GAP + rise)
 		-- The raid mark leaves room for a bracket, so it doesn't move when the unit is targeted.
 		self.mark:SetPoint("LEFT", root, "RIGHT", right + out + L.MARK_GAP, 0)
-		self.bounds:SetPoint("TOPLEFT", root, "TOPLEFT", -4, L.NAME_GAP + self.nameSize + 2)
+		self.bounds:SetPoint("TOPLEFT", root, "TOPLEFT", -4, L.NAME_GAP + rise + self.nameSize + 2)
 		self.bounds:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", 4 + right, -3)
 	else
 		-- Name only: the name sits low, raised by the title line when there is one.
@@ -1330,7 +1340,8 @@ function Plate:LayGame()
 		local line = self.gameLine
 		line:ClearAllPoints()
 		line:SetPoint("TOPLEFT", self.house, "TOPLEFT", -out, out)
-		line:SetPoint("BOTTOMRIGHT", self.house, "BOTTOMRIGHT", out, -out)
+		line:SetPoint("BOTTOMRIGHT", self.house, "BOTTOMRIGHT", out - LINE.MEET, LINE.MEET - out)
+		self.gameLineTall = L.HEALTH + 2 * out - LINE.MEET
 		back:SetColorTexture(LINE.GROUND[1], LINE.GROUND[2], LINE.GROUND[3], LINE.GROUND[4])
 		back:SetSnapToPixelGrid(true)
 		back:SetTexelSnappingBias(0)
@@ -1371,7 +1382,7 @@ end
 -- is then the plate's one outline, as a look's own border carries it.
 function Plate:TintGame()
 	if self.gameLined then
-		UI.NativeLine(self.gameLine, self.gameMeaning)
+		UI.NativeLine(self.gameLine, self.gameMeaning, self.gameLineTall)
 		self.gameBack:SetDesaturated(false)
 		self.gameBack:SetVertexColor(1, 1, 1)
 		return
@@ -1720,6 +1731,7 @@ function Plate:Clear()
 	if self.health.near then self.health.near:Hide() end
 	self.guild, self.guildLine, self.guildKin = nil, nil, nil
 	self.minion, self.kin = nil, nil
+	self.behind, self.wallReads = nil, nil
 	self.seal.said = nil   -- (the next unit's level is written whatever this one's was)
 	self.events:UnregisterAllEvents()
 	self.lights:SetScript("OnUpdate", nil)
@@ -1773,12 +1785,14 @@ function Plate:Update()
 	ns.Auras.Attach(self)
 end
 
+-- A friend, or a bystander you can't fight: a health bar says nothing about either.
 function Plate:IsFriend()
 	local R, unit = self.read, self.unit
-	return R.Stance(unit) == "friendly" and not R.CanAttack(unit)
+	return (R.Stance(unit) == "friendly" and not R.CanAttack(unit)) or R.Bystander(unit)
 end
 
--- Picks "full" or "name". A secret IsTarget keeps the plate full.
+-- Picks "full" or "name". A secret IsTarget keeps the plate full. self.chosen: the mode it has in sight. Behind a
+-- wall it is a name unless it's in a fight, and says no more than it does in sight (UpdateName).
 function Plate:UpdateMode()
 	local R, unit, db = self.read, self.unit, ns.T.db
 	self:Fit()
@@ -1798,6 +1812,8 @@ function Plate:UpdateMode()
 			mode = "name"
 		end
 	end
+	self.chosen = mode
+	if self.behind and mode == "full" and not secret and not isTarget and not R.Fighting(unit) then mode = "name" end
 	if mode ~= self.mode then
 		self.mode = mode
 		if mode == "name" then ns.Cast.Stop(self) else ns.Cast.Read(self) end
@@ -1989,21 +2005,19 @@ function Plate:UpdateName()
 	end
 
 	-- The line under a name: a player's guild (green, in your color when it is yours too), what an NPC does, whose
-	-- a pet is (yours needs no saying).
+	-- a pet is (yours needs no saying). A friendly player's guild is there on their full plate too, between the name
+	-- and the bar; anyone else's line only on a name. Behind a wall a plate says what it says in sight (chosen).
 	local title, ink = nil, UI.colors.head
-	if not full then
-		if player then
-			if db.guild then
-				local yours
-				title, yours = self:Guild()
-				ink = yours and UI.colors.hot or C.guild
-			end
-		elseif minion then
-			-- (Quieter than the name over it: a pet's name is soft already, and an NPC's title's ink would outshine it.)
-			if db.titles and minion == "theirs" and (self.plaqued or self:IsFriend()) then title, ink = self:Kin(), C.kin end
-		elseif db.titles and (self.plaqued or self:IsFriend()) then
-			title = R.Title(unit, name)
-		end
+	local named = not full and self.chosen ~= "full"
+	if player and ns.guilds and (named or self.kind == "player") then
+		local yours
+		title, yours = self:Guild()
+		ink = yours and UI.colors.hot or C.guild
+	elseif named and minion then
+		-- (Quieter than the name over it: a pet's name is soft already, and an NPC's title's ink would outshine it.)
+		if db.titles and minion == "theirs" and (self.plaqued or self:IsFriend()) then title, ink = self:Kin(), C.kin end
+	elseif named and not player and db.titles and (self.plaqued or self:IsFriend()) then
+		title = R.Title(unit, name)
 	end
 	local had = self.title:IsShown()
 	self.title:SetShown(title ~= nil)
@@ -2016,7 +2030,7 @@ function Plate:UpdateName()
 		self.title:SetTextColor(ink[1], ink[2], ink[3])
 	end
 	-- A title moves the name; a rank glyph widens a plaque.
-	if not full and (had ~= (title ~= nil) or (self.plaqued and ranked ~= (glyph ~= nil))) then self:ArrangeMode() end
+	if had ~= (title ~= nil) or (not full and self.plaqued and ranked ~= (glyph ~= nil)) then self:ArrangeMode() end
 end
 
 -- A seal's face for a level's color: a deep shade of it that white digits read on (`deep`: how deep, L.SEAL_DEEP
@@ -2265,6 +2279,7 @@ function Plate:Room()
 	local top
 	if full then
 		top = L.NAME_GAP + self.nameSize + 2
+		if self.title:IsShown() then top = top + L.TITLE + L.TITLE_GAP end
 		if db.auras or db.control or db.steal then top = top + L.AURA_RISE + L.AURA_H * L.CONTROL * db.auraSize end
 	else
 		top = L.NAME_LIFT - L.LIFT + self.nameSize + 2 - L.HEALTH
@@ -2358,6 +2373,25 @@ function Plate:UpdateTarget()
 	end
 end
 
+-- Behind a wall or in sight again (Driver.lua): its mode and its alpha.
+function Plate:Wall(behind)
+	behind = behind or nil
+	if behind == self.behind then return end
+	self.behind = behind
+	if not self.unit or not self.read.Exists(self.unit) then return end
+	local mode = self.mode
+	self:UpdateMode()
+	if self.mode ~= mode then
+		-- (As a change of stance does: the bar back with its health, and the alpha told with the target's mark.)
+		self:UpdateHealth()
+		self:UpdateColor()
+		self:UpdateTarget()
+		self:Berth()
+	else
+		self:Fade()
+	end
+end
+
 -- A target came or went and this plate is neither (Driver.lua): only its alpha changes. One whose last answer
 -- was secret, or never given, is told whole.
 function Plate:Redim(dim)
@@ -2432,16 +2466,18 @@ function Plate:Layer()
 	end
 end
 
--- The plate's alpha: dimmed beside a target, and quieted while a dialog has the screen (ns.quiet, 0 to 1).
+-- The plate's alpha: dimmed beside a target, faded behind a wall unless it is your target, and quieted while a
+-- dialog has the screen (ns.quiet, 0 to 1).
 -- alphas = { alpha, isTarget }: a target known only as a secret (isTarget given) picks full or alpha itself.
 function Plate:Fade()
 	local shade, quiet = self.alphas, ns.quiet or 1
 	if not shade then return end
+	local wall = self.behind and L.WALL.alpha or 1
 	if shade.secret then
 		self.faded = nil
-		self.root:SetAlphaFromBoolean(shade[2], quiet, shade[1] * quiet)
+		self.root:SetAlphaFromBoolean(shade[2], quiet, shade[1] * quiet * wall)
 	else
-		local alpha = shade[1] * quiet
+		local alpha = shade[1] * quiet * (self.locked and 1 or wall)
 		if alpha == self.faded then return end
 		self.faded = alpha
 		self.root:SetAlpha(alpha)

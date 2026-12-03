@@ -29,7 +29,7 @@ T:Settings({
 	{ key = "hover.items", label = "On items too", sub = true,
 		desc = "An item's tooltip names the quest that needs it and how many you have." },
 	{ key = "plates.on", label = "Mark quest nameplates", apply = function() ns.FriendPlates() end,
-		desc = "Marks what you need to kill or loot, and the NPC for your next step. Friendly NPCs' nameplates stay on." },
+		desc = "Marks what you need to kill or loot, and the NPC for your next step. Friendly NPCs get nameplates too." },
 	{ key = "plates.where", label = "Mark position", sub = true, enabled = Marked,
 		items = { { value = "left", text = "Left" }, { value = "right", text = "Right" }, { value = "above", text = "Above" } },
 		desc = "Where the mark sits on a nameplate." },

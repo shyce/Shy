@@ -3781,6 +3781,7 @@ end
 -- The dots are plain textures of their own (walkDots), laid where the pen lays: one texture a dot, no
 -- stroke under them.
 miniAt.DOT_EVERY, miniAt.DOT_SIZE = 7, 3
+miniAt.stretches = setmetatable({}, { __mode = "k" })   -- (a walker's stretch: its points in world yards, DrawMini)
 miniAt.walkDots = { used = 0, shown = 0 }
 function miniAt.Dots(ax, ay, bx, by, alpha, color)
 	local dx, dy = bx - ax, by - ay
@@ -3865,7 +3866,12 @@ local function PlaceMiniPins()
 		return
 	end
 	-- The zoom changed: which marks merge has changed too.
-	if reach ~= miniView then return ChooseMini() end
+	if reach ~= miniView then
+		local from = debugprofilestop()
+		ChooseMini()
+		Shy.Clock("minimap: chosen again for a zoom"):Lap(debugprofilestop() - from)
+		return
+	end
 	local facing = C_CVar.GetCVarBool("rotateMinimap") and GetPlayerFacing() or 0
 	local square = Shy.MinimapShape() == "SQUARE"
 	local sin, cos = math.sin(facing), math.cos(facing)
@@ -3886,13 +3892,19 @@ local function PlaceMiniPins()
 		local still = north == miniAt.north and west == miniAt.west and miniAt.wayAt ~= "working"
 		if not still or now - (miniAt.wayAsked or 0) >= 1 / miniAt.WAY_ASKS then
 			miniAt.wayAsked = now
+			local from = debugprofilestop()
 			local way, at = ns.TrailWay(trailTo)
+			Shy.Clock("minimap: the trail asked of the ground"):Lap(debugprofilestop() - from)
 			-- Another way table, or the first answer after "working": not which point they walk toward (that
 			-- moves on as they walk; Shy.Maps.Start follows them along the trail laid).
 			if way ~= miniAt.way or (miniAt.wayAt == "working" and at ~= "working") then miniAt.stale = true end
 		end
 	end
-	if Ground then Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, square) end
+	if Ground then
+		local from = debugprofilestop()
+		Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, square)
+		Shy.Clock("minimap: the quest ground placed"):Lap(debugprofilestop() - from)
+	end
 	local v = miniAt.view
 	v.north, v.west, v.reach, v.radius, v.continent, v.sin, v.cos, v.square = north, west, reach, radius, continent, sin, cos, square
 	local shot, plate = miniAt.Carry(v)
@@ -4064,17 +4076,24 @@ local function DrawMini()
 		end
 		-- .next: it waits at the rim while out of range.
 		if miniHeading then miniHeading.next = true end
-		-- The walkers' ways in world yards, for LayMiniWalks.
+		-- The walkers' ways in world yards, for LayMiniWalks. (Each stretch's points worked out once a continent:
+		-- they never move, and a zoom chose them all again.)
 		for _, npc in ipairs(walkers) do
 			for _, stretch in ipairs(D.Path(npc)) do
-				local path = { north = {}, west = {}, lit = walkers[npc], color = WalkColor(walkers, npc) }
-				for i = 1, #stretch.points, 2 do
-					local continent, north, west = W.ToWorld(stretch.map, stretch.points[i], stretch.points[i + 1])
-					if continent == W.continent and north then
-						path.north[#path.north + 1], path.west[#path.west + 1] = north, west
+				local yards = miniAt.stretches[stretch]
+				if not yards or yards.continent ~= W.continent then
+					yards = { continent = W.continent, north = {}, west = {} }
+					for i = 1, #stretch.points, 2 do
+						local continent, north, west = W.ToWorld(stretch.map, stretch.points[i], stretch.points[i + 1])
+						if continent == W.continent and north then
+							yards.north[#yards.north + 1], yards.west[#yards.west + 1] = north, west
+						end
 					end
+					miniAt.stretches[stretch] = yards
 				end
-				if #path.north > 1 then miniWalks[#miniWalks + 1] = path end
+				if #yards.north > 1 then
+					miniWalks[#miniWalks + 1] = { north = yards.north, west = yards.west, lit = walkers[npc], color = WalkColor(walkers, npc) }
+				end
 			end
 		end
 	end

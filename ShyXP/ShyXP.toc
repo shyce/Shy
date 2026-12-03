@@ -2,7 +2,7 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffXP|r
 ## Notes: XP an hour, time to level and your reputation |cff888888/shy xp|r
 ## Author: Shyce Cream
-## Version: 5.4.7
+## Version: 5.4.8
 ## X-Date: 2026-12-02
 ## IconTexture: Interface\AddOns\ShyXP\Media\ShyXPMarkColor
 ## Dependencies: ShyCore

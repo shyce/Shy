@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.4.8 (2 Dec 2026)
+
+### Added
+- **ShyPlates:** A plate behind a wall fades to a name. It comes back whole when it's in a fight or your target
+
+### Changed
+- **ShyQuest:** The minimap and the route cost less when you zoom or learn a new ride. Only what changed is worked out again
+- **ShyWay:** Your route steers round ground where creatures 10 or more levels over you live. It only goes round when the detour isn't far longer
+
+### Fixed
+- **ShyCore:** A thin strip of ground showed under the tray's cells at the bottom. The line sits over them now
+- **ShyCore:** Some notices came out too narrow when a look used a font from another alphabet. They fit their words now
+- **ShyPlates:** A full health bar ended a pixel short of the plate's line on the right and at the foot. It meets the line now
+- **ShyQuest:** Some flight masters weren't known as flight masters. Quests that need a flight now find them
+- **ShyRecap:** The death row stayed dim after you closed its ledger. It lights up again until you open it next time
+- **ShyWay:** The route line flipped between two near-equal ways as you walked. It sticks with the one you're on
+
 ## 5.4.7 (2 Dec 2026)
 
 ### Changed

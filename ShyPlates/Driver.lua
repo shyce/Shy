@@ -173,6 +173,7 @@ local function Removed(unit)
 	Shy:Fire("SHY_NAMEPLATE_GONE", nameplate, unit)
 	StandUp(nameplate, false)   -- Blizzard is releasing the frame itself
 	Release(plate)
+	if not next(active) then D.Walls() end   -- (nothing left to look at: the look rests)
 end
 
 local function Added(unit)
@@ -197,6 +198,7 @@ local function Added(unit)
 	Claim(nameplate, plate)
 	nameplate:SetStackingBoundsFrame(plate.berth)
 	Shy:Fire("SHY_NAMEPLATE", unit)
+	D.Walls()
 end
 
 -- Brings every nameplate in line with the on/off switch. Switching off resets hit test points,
@@ -224,6 +226,7 @@ local function Sync()
 			end
 		end
 	end
+	D.Walls()
 	Shy:Fire("SHY_NAMEPLATES")
 end
 
@@ -245,7 +248,8 @@ local PET_PLATES = "nameplateShowFriendlyPlayerMinions"
 -- The game gives minions plates only under friendly players' (its settings nest the one in the other): held on with
 -- it, so your pet has its plate. Friends are names on our plates (db.friendNames), so it adds names, not bars.
 local FRIEND_PLATES = "nameplateShowFriendlyPlayers"
--- The guild under a name the game writes: a second line on every player past the 40. Off while ShyPlates is on.
+-- Guild names: the game's own setting, yours. The plates write a player's guild while it's on, as the game does under
+-- the names it writes (with the plates hidden, and past their 40).
 local GUILD_LINE = "UnitNamePlayerGuild"
 -- Whether plates push apart or pile up: one switch per kind (enemies, friends) in one setting (db.stack).
 local STACK = "nameplateStackingTypes"
@@ -261,9 +265,14 @@ local MIN_SCALE = "nameplateMinScale"
 -- Kinds the game draws "simplified": scaled well down, the name hidden unless targeted. A friend is a name already
 -- on our plates, so friendly players and NPCs are held off it while the plates are on (minions stay the game's).
 local SIMPLE = "nameplateSimplifiedTypes"
-local HELD = { [PET_PLATES] = true, [FRIEND_PLATES] = true, [GUILD_LINE] = true, [STACK] = true, [MIN_SCALE] = true,
+local HELD = { [PET_PLATES] = true, [FRIEND_PLATES] = true, [STACK] = true, [MIN_SCALE] = true,
 	[SIMPLE] = true }
 for _, name in ipairs(FRIEND_NAMES) do HELD[name] = true end
+-- The game's fades held at none, its fade behind walls at a known share, while plates fade behind walls (L.WALL).
+for name in pairs(L.WALL.cvars) do HELD[name] = true end
+-- Friendly NPCs' plates, which the plates turned on (D.Reveal), go off with every nameplate (the game's key for all
+-- of them) and come back with them (db.npcsAway).
+local NPC_PLATES = "nameplateShowFriendlyNpcs"
 local settingsWaiting = false
 
 -- A game setting held at `value` ("1" unless given) while `wanted`, and put back as it was after (db.cvars).
@@ -296,6 +305,20 @@ local function Stacking(db)
 	elseif db.cvars[STACK] ~= nil then
 		SetCVar(STACK, db.cvars[STACK])
 		db.cvars[STACK] = nil
+	end
+end
+
+-- Every nameplate turned off: friendly NPCs' too. Back on with the rest, as they were.
+local function AllOff(db)
+	if db.on and not Shy.PlatesShown() then
+		if GetCVar(NPC_PLATES) == "1" then
+			SetCVar(NPC_PLATES, "0")
+			db.npcsAway = true
+		end
+	elseif db.npcsAway then
+		db.npcsAway = nil
+		-- (Plates switched off meanwhile: the setting goes back to what you had, below.)
+		if db.on and GetCVar(NPC_PLATES) == "0" then SetCVar(NPC_PLATES, "1") end
 	end
 end
 
@@ -352,10 +375,12 @@ local function Settings()
 		db.friendsOff = nil
 	end
 	Hold(db, FRIEND_PLATES, held and not db.friendsOff, "1")
-	Hold(db, GUILD_LINE, db.on, "0")
 	Hold(db, MIN_SCALE, db.on, "1")
+	for name, value in pairs(L.WALL.cvars) do Hold(db, name, db.on and db.walls, value) end
 	Stacking(db)
 	Unsimplified(db)
+	AllOff(db)
+	D.Guilds()
 	for name in pairs(db.cvars) do
 		if not HELD[name] and not (db.on and REVEAL[name]) then Hold(db, name, false) end
 	end
@@ -472,6 +497,43 @@ function Hover(polled)
 	end
 end
 
+-- Behind walls (L.WALL): every nameplate's alpha read a few times a second, while there are plates and they fade.
+local wallTicker
+local function Look()
+	local wall = L.WALL
+	for nameplate, plate in pairs(active) do
+		local alpha = nameplate:GetAlpha()
+		-- (Your own pet's plate stands over the rest wherever it is. An alpha the game keeps reads as in sight.)
+		local behind = plate.minion ~= "mine" and not Secret(alpha) and alpha < wall.cut
+		if behind == (plate.behind == true) then
+			plate.wallReads = nil
+		else
+			plate.wallReads = (plate.wallReads or 0) + 1
+			if plate.wallReads >= wall.reads then
+				plate.wallReads = nil
+				plate:Wall(behind)
+			end
+		end
+	end
+end
+
+function D.Walls()
+	local fade = T.db.on and T.db.walls
+	local want = fade and next(active) ~= nil
+	if want and not wallTicker then
+		wallTicker = C_Timer.NewTicker(L.WALL.tick, Shy.Clocked("plates: behind walls", Look))
+	elseif not want and wallTicker then
+		wallTicker:Cancel()
+		wallTicker = nil
+	end
+	if not fade then
+		for _, plate in pairs(active) do
+			plate.wallReads = nil
+			plate:Wall(false)
+		end
+	end
+end
+
 -- Settings changed: lay out every plate again, spares included.
 local function Rearrange()
 	ns.Auras.waiting = false
@@ -489,7 +551,22 @@ function D.Restyle()
 	for plate in pairs(P.all) do plate:Paint() end
 end
 
+-- Enemies' or friendly players' plates shown or hidden (the game's keys, its settings): friendly NPCs' follow, and
+-- friendly players' stay as you put them. A frame later, once the key has written both. Guild names told at once.
+local SWITCHES = { nameplateShowEnemies = true, [FRIEND_PLATES] = true }
+local switching = false
+local function Switched()
+	switching = false
+	Settings()
+end
+
 local HANDLERS = {
+	CVAR_UPDATE = function(name)
+		if name == GUILD_LINE then return D.Guilds() end
+		if switching or not SWITCHES[name] then return end
+		switching = true
+		C_Timer.After(0, Switched)
+	end,
 	NAME_PLATE_UNIT_ADDED = function(unit) Added(unit) end,
 	NAME_PLATE_UNIT_REMOVED = function(unit)
 		if not Secret(unit) and type(unit) == "string" then Removed(unit) end
@@ -633,6 +710,14 @@ function D.Tell(...)
 end
 D.Relay = Rearrange
 D.Game = Settings
+
+--   D.Guilds()    guild names as the game's setting has them: the names told again when it changed
+function D.Guilds()
+	local on = GetCVar(GUILD_LINE) ~= "0"
+	if on == ns.guilds then return end
+	ns.guilds = on
+	D.Tell("UpdateName", "Berth")
+end
 
 -- Turned on while the game shows no nameplates (enemies' hidden with V, or shown only in a fight, which the game does
 -- unless "always show" is on), nothing would show: they come on, and chat says so. What they were is kept

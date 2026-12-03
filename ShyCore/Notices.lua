@@ -251,12 +251,20 @@ local function Steady(fs, none)
 	fs.ruler = fs.ruler or fs:GetParent():CreateFontString(nil, "BACKGROUND")
 	local ruler = fs.ruler
 	ruler:Hide()
-	ruler:SetFontObject(fs:GetFontObject())
-	-- (A look that letters our words its own way sets their face, not their font object: measure in that face.)
+	local object = fs:GetFontObject()
+	ruler:SetFontObject(object)
+	-- (A look that letters our words its own way sets their face, not their font object: measure in that face. A
+	-- family's face is only one of its alphabets', maybe a narrower one: the family itself measures right.)
 	local file, height, flags = fs:GetFont()
-	if file then ruler:SetFont(file, height, flags or "") end
+	local ownFile, ownHeight, ownFlags
+	if type(object) == "table" and object.GetFont then ownFile, ownHeight, ownFlags = object:GetFont() end
+	if file and not (file == ownFile and height == ownHeight and (flags or "") == (ownFlags or "")) then
+		ruler:SetFont(file, height, flags or "")
+	end
 	ruler:SetText(Zeroed(text))
 	local w = Width(ruler, none)
+	-- (Never narrower than the words as they stand now.)
+	if w then w = math.max(w, Width(fs, 0)) end
 	return w and math.ceil((w + FIT) / STEP) * STEP or w
 end
 

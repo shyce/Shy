@@ -20,6 +20,8 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyPlates\\Media\\ShyPlates",
 	smallIcon = "Interface\\AddOns\\ShyPlates\\Media\\ShyPlatesSmall",
 	savedVariables = "ShyPlatesDB",
+	-- (The game's settings are the account's: what they were before is too, whatever profile is in use.)
+	keep = { cvars = true },
 	defaults = {
 		on = true,
 		-- An enemy's plate (anything you can fight). Each other kind has its own, in a table: player (a friendly
@@ -40,7 +42,6 @@ local T = Shy:NewAddon(ADDON, {
 		npc = { scale = 1, width = 124, nameSize = 11, health = "hurt" },
 		pet = { scale = 0.9, width = 124, nameSize = 11, health = "hurt" },
 		level = true,           -- the level before the name of a player and of anything you can attack
-		guild = true,           -- a player's guild, under their name while they are only a name
 		health = "hurt",        -- the number on the bar: "off" | "hurt" (percent once it is hurt) | "percent" | "value"
 		execute = true,         -- a line at the health your finisher needs
 		classColors = true,     -- players in their class color
@@ -48,6 +49,7 @@ local T = Shy:NewAddon(ADDON, {
 		target = "lift",        -- what marks your target's plate, the same in every look: "lift" (its own colors
 		                        -- richer and lighter) | "line" | "corners" (in your color) | "none"
 		dim = 0.7,              -- how much of the other plates is left while you have a target
+		walls = true,           -- a plate behind a wall fades, and is a name unless it's in a fight
 		casts = true,
 		castTime = true,
 		auras = true,           -- what you put on it

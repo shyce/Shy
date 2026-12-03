@@ -26,9 +26,16 @@ local function Current()
 	if death and (up == "asked" or ns.Wanted(death)) then return ns.View(death) end
 end
 
+-- The line lit while the ledger is closed (LineLight).
+local function Opened(open)
+	line.open = open
+	if line.view then line:Light() end
+end
+
 local function Fold()
 	viewing = nil
 	ledger:Hide()
+	Opened(false)
 	HUD.Update(hold)
 end
 
@@ -52,6 +59,7 @@ end
 
 local function Unfold(view)
 	ledger:Show()
+	Opened(true)
 	HUD.Update(hold)
 	Tell(view)
 end
@@ -211,10 +219,7 @@ function ns.SetupLine()
 			return
 		end
 		local death = line.view.death
-		if not death.seen then
-			death.seen = true
-			line:Light()
-		end
+		death.seen = true
 		Unfold(line.view)
 	end)
 	HUD.Manage(box, line, Menu)

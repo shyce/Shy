@@ -154,10 +154,10 @@ local function LineTick(line)
 	LineFit(line)
 end
 
--- Until the death's ledger has been opened the row is lit: the killing blow's red weave across it, its light
--- along the top full and the sign in the red. Then it goes quiet: no weave, the light faint, the sign dim.
+-- The row is lit while its ledger is closed: the killing blow's red weave across it, its light along the top full and
+-- the sign in the red. Open, it goes quiet: no weave, the light faint, the sign dim. Closed again, it's lit again.
 local function LineLight(line)
-	local fresh = not line.view.death.seen
+	local fresh = not line.open
 	local cell = line.cell
 	cell:Set({ sign = "kill", color = Theme.Harm, fill = fresh and Theme.Harm or nil })
 	cell:Share(1)

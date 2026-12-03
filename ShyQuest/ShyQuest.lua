@@ -162,6 +162,9 @@ ns.terrainSettle = 3         -- seconds the news of ways over the ground is gath
 local STANDING_EVERY = 10    -- seconds between re-checks of reputation and professions
 
 local stale, staleLog = true, true
+-- (Only a journey came to be known since the last build: the rides alone are worked out again, Route.lua's
+-- R.Rejourney. Any other reason builds it all.)
+local journeyOnly = false
 local guideStale = true   -- what the guide reads may have changed: it is asked again at the next build
 local builtAt          -- when the route was last built
 local staleStanding, standingAt = false, 0
@@ -271,6 +274,7 @@ end
 local staleWhy
 local function Asked(why)
 	if not stale then staleWhy = why end
+	if why ~= "a journey came to be known" then journeyOnly = false end
 end
 
 -- Each faction's standing and each skill's rank, as one text (what the quests and the guide read of them).
@@ -301,6 +305,7 @@ end
 -- Rebuild on the next pulse. `log`: the quest log changed too. `why`: what changed, for the timing.
 function ns.Refresh(log, why)
 	if not (stale or staleWhy) then staleWhy = type(why) == "string" and why or Asker() end
+	journeyOnly = false
 	stale, guideStale = true, true
 	if log then staleLog = true end
 	-- (Something changed besides a walk: what leads is chosen afresh.)
@@ -312,6 +317,7 @@ end
 -- Rebuild on the next pulse for a change only the route's errands read (an aura, a fight): the guide stands.
 function ns.RefreshRoute(why)
 	if not (stale or staleWhy) then staleWhy = type(why) == "string" and why or Asker() end
+	journeyOnly = false
 	stale = true
 end
 
@@ -561,6 +567,10 @@ local function Pulse()
 			staleLog = false
 		end
 		local read = debugprofilestop()
+		-- (The rides alone, where only a journey came to be known and you haven't walked far since: R.Rejourney.)
+		local rides = journeyOnly and not askGuide and known and builtNorth ~= nil
+			and W.Between(W.north, W.west, builtNorth, builtWest) < REBUILD_YARDS
+		journeyOnly = false
 		stale = false
 		builtNorth, builtWest = known and W.north or nil, known and W.west or nil
 		-- (While the guide and the route are worked out, what the game says of done quests is asked once a quest.)
@@ -573,7 +583,7 @@ local function Pulse()
 			if askGuide then ns.Guide.Refresh() end
 			guided = debugprofilestop()
 			-- (In the air, from where the flight lands. Within the build's share of the ground: W.Budgeted.)
-			W.Budgeted(function() W.FromLanding(R.Build) end)
+			W.Budgeted(function() W.FromLanding(rides and R.Rejourney or R.Build) end)
 		end)
 		R.reuse, R.held = nil, nil
 		building(false)
@@ -658,10 +668,15 @@ function T:OnLoad()
 end
 
 -- Friendly NPCs' nameplates on while quest nameplates are marked: the NPC for your next step wears its mark on one,
--- and the game ships them off.
+-- and the game ships them off. With every nameplate turned off (the game's key for all of them), theirs go too.
 function ns.FriendPlates()
-	Shy.Hold("nameplateShowFriendlyNpcs", T.db.plates.on and "1" or nil)
+	local value
+	if T.db.plates.on then value = Shy.PlatesShown() and "1" or "0" end
+	Shy.Hold("nameplateShowFriendlyNpcs", value)
 end
+Shy:On("SHY_PLATES_SHOWN", function()
+	if T.db and not T.asleep then ns.FriendPlates() end
+end)
 
 function T:OnLogin()
 	ns.wasLevelling = ns.Levelling()
@@ -794,7 +809,7 @@ end
 function ns.JourneyKnown()
 	if ns.Route.journeysOpen and not stale then
 		Asked("a journey came to be known")
-		stale = true
+		stale, journeyOnly = true, true
 		ns.Route.held = true
 	end
 end

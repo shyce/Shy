@@ -30,14 +30,14 @@ local STARTS = {
 		pick = function() return true end, quests = "guide", everything = true, game = true, look = 3 },
 }
 
--- The game settings a start brings (`game`): the camera that never follows, sticky targeting off and auto loot. Set at
--- Finish whatever the Game page's switch says (plan.claimed, as a console layout brings its damage meter). Choose your
--- own brings none.
-local GAME = { "cameraFollow", "dropTarget", "autoLoot" }
+-- The game settings a start brings (`game`, Setup's S.BROUGHT). Set at Finish whatever the Game page's switch says
+-- (plan.claimed, as a console layout brings its damage meter). Choose your own brings none. The start is kept with the
+-- character at Finish (plan.start): a setting added to the list later comes on once for one that brings it.
 local function Claim(start, plan)
 	if not plan then return end
 	plan.claimed = plan.claimed or {}
-	for _, key in ipairs(GAME) do plan.claimed[key] = start.game and true or nil end
+	plan.start = start.key
+	for _, key in ipairs(Shy.Setup.BROUGHT) do plan.claimed[key] = start.game and true or nil end
 end
 
 -- The game's own look, as a start puts it on (Theme.STARTER: its frames, its bronze, its gryphons and bar art): worn

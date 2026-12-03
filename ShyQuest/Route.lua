@@ -4079,6 +4079,62 @@ function R.Running()
 	return G.current ~= nil and G.current.run ~= nil and ns.Following()
 end
 
+-- The end of a build, from the stops chosen (zoned) and what can't wait (urgent): the rides to them, then what
+-- the card and the maps are told. Returns the stops.
+function keep.Finish(zoned, urgent)
+	local tick
+	R.stops = WithJourneys(zoned)
+	-- What can't wait leads everything: a singled-out stop, a flight, a zone to go to.
+	for i, stop in ipairs(urgent) do table.insert(R.stops, i, stop) end
+	tick = debugprofilestop()
+	R.offered = GuideStops(true)
+	Shy.Clock("route: offered steps"):Lap(debugprofilestop() - tick)
+	-- Standing on more than one ground at once (one lies inside another): the leading stop knows what
+	-- else is found here (R.Found names it, the card's caption says the kinds): its own ({ kind, name =
+	-- what it is got from }), then each other quest's stop ({ kind, name = the quest, quest = true }).
+	-- (A stop is the table it was last build: what was found with it then is not what is found now.)
+	for _, stop in ipairs(R.stops) do stop.amongAll = nil end
+	tick = debugprofilestop()
+	local lead = R.Lead()
+	if lead and lead.among then
+		local all, seen = { { kind = lead.among, name = lead.source and lead.source.name } }, {}
+		local function Add(kind, name, quest)
+			local key = kind .. (name or "")
+			if not seen[key] then
+				seen[key] = true
+				all[#all + 1] = { kind = kind, name = name, quest = quest }
+			end
+		end
+		for _, each in ipairs(lead.also or {}) do Add(each.kind, each.name) end
+		for _, stop in ipairs(R.stops) do
+			if stop ~= lead and stop.among and stop.kind ~= "errand" then
+				Add(stop.among, stop.actions[1] and stop.actions[1].title, true)
+				for _, each in ipairs(stop.also or {}) do Add(each.kind, stop.actions[1] and stop.actions[1].title, true) end
+			end
+		end
+		if #all > 1 then lead.amongAll = all end
+	end
+	Shy.Clock("route: what is found with the lead"):Lap(debugprofilestop() - tick)
+	-- (Last: every stop kept is the table it was, holding what this build made of it.)
+	tick = debugprofilestop()
+	local added, removed, changed, moved, why = Keep(R.stops, keep.stops)
+	-- (The catch-up steps are drawn on both maps too: one that came, went or changed is a change.)
+	local offeredAdded, offeredRemoved, offeredChanged, offeredMoved = Keep(R.offered, keep.offered)
+	local offeredSame = #offeredAdded == 0 and #offeredRemoved == 0 and #offeredChanged == 0 and not offeredMoved
+	Shy.Clock("route: keeping stops"):Lap(debugprofilestop() - tick)
+	R.changes = { built = R.built, added = added, removed = removed, changed = changed, moved = moved, why = why,
+		same = #added == 0 and #removed == 0 and #changed == 0 and not moved and offeredSame }
+	tick = debugprofilestop()
+	if not R.changes.same then keep.Ahead() end
+	Shy.Clock("route: ahead"):Lap(debugprofilestop() - tick)
+	wipe(goalStops)
+	for _, stop in ipairs(R.stops) do
+		local action = stop.actions and stop.actions[1]
+		if stop.shape and action and action.kind == "goal" then goalStops[action.id] = stop end
+	end
+	return R.stops
+end
+
 function R.Build()
 	-- (Counted: what is worked out once a build, R.Objectives, knows when it is stale.)
 	R.built = (R.built or 0) + 1
@@ -4213,56 +4269,17 @@ function R.Build()
 	tick = debugprofilestop()
 	local zoned = run and route or AddZones(route)
 	Shy.Clock("route: zones"):Lap(debugprofilestop() - tick)
-	R.stops = WithJourneys(zoned)
-	-- What can't wait leads everything: a singled-out stop, a flight, a zone to go to.
-	for i, stop in ipairs(urgent) do table.insert(R.stops, i, stop) end
-	tick = debugprofilestop()
-	R.offered = GuideStops(true)
-	Shy.Clock("route: offered steps"):Lap(debugprofilestop() - tick)
-	-- Standing on more than one ground at once (one lies inside another): the leading stop knows what
-	-- else is found here (R.Found names it, the card's caption says the kinds): its own ({ kind, name =
-	-- what it is got from }), then each other quest's stop ({ kind, name = the quest, quest = true }).
-	-- (A stop is the table it was last build: what was found with it then is not what is found now.)
-	for _, stop in ipairs(R.stops) do stop.amongAll = nil end
-	tick = debugprofilestop()
-	local lead = R.Lead()
-	if lead and lead.among then
-		local all, seen = { { kind = lead.among, name = lead.source and lead.source.name } }, {}
-		local function Add(kind, name, quest)
-			local key = kind .. (name or "")
-			if not seen[key] then
-				seen[key] = true
-				all[#all + 1] = { kind = kind, name = name, quest = quest }
-			end
-		end
-		for _, each in ipairs(lead.also or {}) do Add(each.kind, each.name) end
-		for _, stop in ipairs(R.stops) do
-			if stop ~= lead and stop.among and stop.kind ~= "errand" then
-				Add(stop.among, stop.actions[1] and stop.actions[1].title, true)
-				for _, each in ipairs(stop.also or {}) do Add(each.kind, stop.actions[1] and stop.actions[1].title, true) end
-			end
-		end
-		if #all > 1 then lead.amongAll = all end
-	end
-	Shy.Clock("route: what is found with the lead"):Lap(debugprofilestop() - tick)
-	-- (Last: every stop kept is the table it was, holding what this build made of it.)
-	tick = debugprofilestop()
-	local added, removed, changed, moved, why = Keep(R.stops, keep.stops)
-	-- (The catch-up steps are drawn on both maps too: one that came, went or changed is a change.)
-	local offeredAdded, offeredRemoved, offeredChanged, offeredMoved = Keep(R.offered, keep.offered)
-	local offeredSame = #offeredAdded == 0 and #offeredRemoved == 0 and #offeredChanged == 0 and not offeredMoved
-	Shy.Clock("route: keeping stops"):Lap(debugprofilestop() - tick)
-	R.changes = { built = R.built, added = added, removed = removed, changed = changed, moved = moved, why = why,
-		same = #added == 0 and #removed == 0 and #changed == 0 and not moved and offeredSame }
-	tick = debugprofilestop()
-	if not R.changes.same then keep.Ahead() end
-	Shy.Clock("route: ahead"):Lap(debugprofilestop() - tick)
-	wipe(goalStops)
-	for _, stop in ipairs(R.stops) do
-		local action = stop.actions and stop.actions[1]
-		if stop.shape and action and action.kind == "goal" then goalStops[action.id] = stop end
-	end
-	return R.stops
+	-- (Kept for a build that only works the rides out again: R.Rejourney.)
+	keep.zoned, keep.urgent = zoned, urgent
+	return keep.Finish(zoned, urgent)
+end
+
+-- Only a journey came to be known since the last build (ShyQuest.lua): the rides are worked out again on the stops
+-- as they were chosen then. Nothing else is chosen again. With no build to go on from, a whole one.
+function R.Rejourney()
+	if not keep.zoned then return R.Build() end
+	R.built = (R.built or 0) + 1
+	return keep.Finish(keep.zoned, keep.urgent)
 end
 
 -- The errand that leads a list of stops, by its ident: the first one before any stop that is neither an
@@ -4279,6 +4296,8 @@ end
 -- goes first goes before the rides to what it goes ahead of (it is done on this side of them), and a ride
 -- to an errand stays with its errand, or goes with it.
 function R.RefitErrands()
+	-- (The errands change here, past the build: a build that only works the rides out again starts afresh.)
+	keep.zoned = nil
 	local tick = debugprofilestop()
 	local route, at, rides = {}, {}, {}
 	for _, stop in ipairs(R.stops) do

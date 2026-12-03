@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.4.7" src="https://img.shields.io/badge/version-5.4.7-29b3ff"></a>
+  <a href="CHANGELOG.md"><img alt="version 5.4.8" src="https://img.shields.io/badge/version-5.4.8-29b3ff"></a>
   <img alt="released 2 Dec 2026" src="https://img.shields.io/badge/released-2_Dec_2026-4a5568">
-  <img alt="tests 41,302 passed" src="https://img.shields.io/badge/tests-41%2C302_passed-4ade80">
+  <img alt="tests 41,371 passed" src="https://img.shields.io/badge/tests-41%2C371_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,14 +94,22 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.4.7
+## What's new in 5.4.8
+
+### Added
+- **ShyPlates:** A plate behind a wall fades to a name. It comes back whole when it's in a fight or your target
 
 ### Changed
-- **ShyCore:** If you had your voice addon built in before, you get one gold note after login. It says it works on its own now and where to build it in again
+- **ShyQuest:** The minimap and the route cost less when you zoom or learn a new ride. Only what changed is worked out again
+- **ShyWay:** Your route steers round ground where creatures 10 or more levels over you live. It only goes round when the detour isn't far longer
 
 ### Fixed
-- **ShyCore:** Some notices were cut short when a look used its own letters. They fit their words now
-- **ShyQuest:** The road to your pin kept its old shape after you zoomed the map. It redraws to fit now
+- **ShyCore:** A thin strip of ground showed under the tray's cells at the bottom. The line sits over them now
+- **ShyCore:** Some notices came out too narrow when a look used a font from another alphabet. They fit their words now
+- **ShyPlates:** A full health bar ended a pixel short of the plate's line on the right and at the foot. It meets the line now
+- **ShyQuest:** Some flight masters weren't known as flight masters. Quests that need a flight now find them
+- **ShyRecap:** The death row stayed dim after you closed its ledger. It lights up again until you open it next time
+- **ShyWay:** The route line flipped between two near-equal ways as you walked. It sticks with the one you're on
 
 [Every release](CHANGELOG.md)
 

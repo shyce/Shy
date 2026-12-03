@@ -137,7 +137,8 @@
 --
 -- Account-wide, outside profiles:
 --   ShyCoreDB.setup = { untouched, loads, chars = { [character] = { done, settled, said, left, pending, round,
---                       started (the family loads for it), guided (it came in by the invitation) } },
+--                       started (the family loads for it), guided (it came in by the invitation),
+--                       start (the start picked at its last Finish: "game" | "default" | "all") } },
 --                       locked = { [cvar] = true } for CVars the game refused,
 --                       refused = last ten blocked actions: { at, addon, what, during } }
 --   ShyCoreDB.game  = { [cvar] = value before it was changed here; ["cvar:index"] = "0" or "1" for a flag }
@@ -668,6 +669,10 @@ S.GAME = {
 		owner = Tweaks("npcNames"), holder = "The Restyle NPC names tweak sets this while it's on.",
 		desc = "Guards, vendors and quest givers get a nameplate with their name. The one for your next quest step gets a mark. The Restyle NPC names tweak controls this while it's on. (Options > Nameplates)",
 		want = { nameplateShowFriendlyNpcs = "1" } },
+	-- (The game has no switch for it: Nameplates' Guild names is this setting.)
+	{ key = "guildNames", group = "Nameplates", title = "Guild names", on = true, round = 13,
+		desc = "A player's guild shows under their name.",
+		want = { UnitNamePlayerGuild = "1" }, off = { UnitNamePlayerGuild = "0" } },
 	{ key = "minionPlates", group = "Nameplates", title = "Enemy pet nameplates", round = 2,
 		desc = "Pets, totems and other minions of your enemies get nameplates too. (Options > Nameplates)",
 		want = { nameplateShowEnemyMinions = "1" } },
@@ -721,6 +726,9 @@ local COLUMNS = {
 	[2] = { { "Camera", "Controls", "Loot", "Chat", "Features" }, { "On screen", "Fewer interruptions", "Sound", "Nameplates", "Graphics" } },
 }
 local WIDE = 700   -- a list at least this wide has three columns
+
+-- The game settings Recommended and Everything bring (Features.lua's starts), whatever the Game page's switch says.
+S.BROUGHT = { "cameraFollow", "dropTarget", "autoLoot", "guildNames" }
 
 -- The newest round of recommendations.
 local ROUND = 1
@@ -1246,6 +1254,7 @@ function S.Run(plan, held)
 	mine.carried = true   -- (its parts are as picked here: never all switched on again as an old setup's were)
 	Stamps()[P.Character()] = mine.done
 	mine.round = ROUND   -- every recommendation was on the game step's page
+	if plan.start then mine.start = plan.start end
 	plan.act = nil
 	local reload = false
 	if held then Shy.HoldReload(true) end
@@ -4845,16 +4854,37 @@ local ready      -- the login's wait is over
 local offer = CreateFrame("Frame")   -- what holds the offer back ending: a fight, a cinematic, a movie, death
 local AGAIN = { "PLAYER_REGEN_ENABLED", "CINEMATIC_STOP", "STOP_MOVIE", "PLAYER_ENTERING_WORLD", "PLAYER_ALIVE", "PLAYER_UNGHOST" }
 
+-- Whether a character's setup brings S.BROUGHT: set up from Recommended or Everything. One set up before the start
+-- was kept goes by our nameplates: Choose your own turns nothing on.
+local function Brings(mine)
+	if mine.start then return mine.start ~= "game" end
+	local plates = Shy.addons.Plates
+	return plates ~= nil and plates.IsOn ~= nil and plates:IsOn() == true
+end
+
 -- Once per round of recommendations: a character set up before it (or found set up before there was a
--- window, so it has seen none) is told which recommended settings of the newer rounds it doesn't have.
+-- window, so it has seen none) is told which recommended settings of the newer rounds it doesn't have. One its
+-- start brings is put on instead, once: yours to turn off after.
 local function Remind()
 	local mine = Mine()
 	if not S.Done() or (mine.round or 0) >= ROUND then return end
 	local seen = mine.round or (mine.done and 1 or 0)
 	mine.round = ROUND
-	local missing = {}
+	local brought = {}
+	for _, key in ipairs(S.BROUGHT) do brought[key] = true end
+	local missing, taken = {}, {}
 	for _, def in ipairs(S.Offered()) do
-		if def.on and (def.round or 1) > seen and not S.Is(def) then missing[#missing + 1] = def end
+		if def.on and (def.round or 1) > seen and not S.Is(def) then
+			if brought[def.key] and Brings(mine) and S.Take(def) then
+				taken[#taken + 1] = def
+			else
+				missing[#missing + 1] = def
+			end
+		end
+	end
+	if #taken > 0 then
+		core:Print(First() .. " has " .. Named(taken, 6) .. " on now, as your setup brings. You can untick "
+			.. (#taken == 1 and "it" or "them") .. " under Game settings in /shy.")
 	end
 	if #missing == 0 then return end
 	core:Print(First() .. " is missing " .. (#missing == 1 and "a recommended game setting" or (#missing .. " recommended game settings"))

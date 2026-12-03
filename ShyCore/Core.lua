@@ -1028,7 +1028,10 @@ local function Give(a, name)
 		for key in pairs(saved) do
 			if not (a.keep and a.keep[key]) then saved[key] = nil end
 		end
-		for key, value in pairs(settings or {}) do saved[key] = value end
+		-- (A copy saved before a key was the account's may hold it: the account's stands.)
+		for key, value in pairs(settings or {}) do
+			if not (a.keep and a.keep[key]) then saved[key] = value end
+		end
 		profile.data[a.name] = nil
 	end
 	Store().live[a.name] = name ~= GLOBAL and name or nil
@@ -1614,7 +1617,8 @@ end
 -- for a hold, and given back at the first login where nothing holds it any more: the addon was
 -- switched off. A setting changed while it is held is put back a frame later, not from inside the
 -- game's own telling of the change: the game tells its listeners one after another, and one that came
--- after us would hear the old news last and act on it.
+-- after us would hear the old news last and act on it. The game keeps some settings (the nameplates')
+-- from addons in a fight: none is set in one, and each waits for its end.
 
 local holds = {}      -- setting -> the value it is held at, as text
 local refused = {}    -- setting -> true: the game would not take it; not tried again before a reload
@@ -1643,15 +1647,16 @@ end
 local function Put(setting)
 	local value = holds[setting]
 	local now = C_CVar.GetCVar(setting)
-	if now == nil or refused[setting] or Same(now, value) then return end
+	if now == nil or refused[setting] or Same(now, value) or InCombatLockdown() then return end
 	C_CVar.SetCVar(setting, value)
 	-- The game keeps some settings from addons without a word, so the value is read back.
 	if not Same(C_CVar.GetCVar(setting), value) then
 		refused[setting] = true
 		return
 	end
+	-- (What it had is kept once; what it was held at is the last value set.)
 	local had = Had(true)
-	if had[setting] == nil then had[setting] = { now, value } end
+	if had[setting] == nil then had[setting] = { now, value } else had[setting][2] = value end
 end
 
 local function PutAll()
@@ -1706,6 +1711,7 @@ function Shy.Hold(setting, value)
 	holds[setting] = tostring(value)
 	watch:RegisterEvent("CVAR_UPDATE")
 	watch:RegisterEvent("PLAYER_ENTERING_WORLD")
+	watch:RegisterEvent("PLAYER_REGEN_ENABLED")
 	if loggedIn then Put(setting) end
 end
 
@@ -1726,6 +1732,36 @@ function Shy.Unhold()
 		if Same(C_CVar.GetCVar(setting), kept[2]) then C_CVar.SetCVar(setting, kept[1]) end
 	end
 	ShyCoreDB.held[P.Character()] = nil
+end
+
+-- Whether the game shows nameplates at all
+--
+--   Shy.PlatesShown()          false once enemies' and friendly players' are both off, as the game's key for
+--                              all nameplates leaves them. Plates the family turned on go off with them.
+--   SHY_PLATES_SHOWN (shown)   that changed (a frame after the game said so)
+
+local PLATE_SWITCHES = { nameplateShowEnemies = true, nameplateShowFriendlyPlayers = true }
+
+function Shy.PlatesShown()
+	return C_CVar.GetCVar("nameplateShowEnemies") == "1" or C_CVar.GetCVar("nameplateShowFriendlyPlayers") == "1"
+end
+
+do
+	local shown, telling
+	local switches = CreateFrame("Frame")
+	switches:RegisterEvent("CVAR_UPDATE")
+	switches:SetScript("OnEvent", function(_, _, setting)
+		if not PLATE_SWITCHES[setting] or telling then return end
+		-- (The key writes both settings one after the other: told once, when both are in.)
+		telling = true
+		C_Timer.After(0, function()
+			telling = false
+			local now = Shy.PlatesShown()
+			if now == shown then return end
+			shown = now
+			Shy:Fire("SHY_PLATES_SHOWN", now)
+		end)
+	end)
 end
 
 -- Lifecycle

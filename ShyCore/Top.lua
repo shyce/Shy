@@ -573,7 +573,7 @@ local headPlaque                                       -- the head's plate (its 
 -- holds (the share of the way left, a second); NEAR: within this it is there; BORDER: its border where the look says
 -- none; LID, SHADE: the plate's shadow on the first cell, how far down it falls and how dark it starts; OVER: the
 -- shadow's frame level, over the cells.
-local WRAP = { GAP = 3, TUCK = 4, INSET = 10, STEP = 0.5, SLIDE = 16, NEAR = 0.25, BORDER = 4, LID = 6, SHADE = 0.34, OVER = 200 }
+local WRAP = { GAP = 3, TUCK = 4, INSET = 10, STEP = 0.5, SLIDE = 16, NEAR = 0.25, BORDER = 4, LID = 6, SHADE = 0.34, OVER = 200, MEET = 1, MEET_FOOT = 2 }
 local drawer                                           -- { frame, laid = { l, b, r, t }, l, r, t, to, b }
 
 local function BoxOf(p)
@@ -603,14 +603,16 @@ local function Drawer()
 	local f = CreateFrame("Frame", nil, UIParent)
 	f:SetFrameStrata("BACKGROUND")
 	f:EnableMouse(false)
-	Make.House(f)
-	f:Hide()
 	-- The plate's shadow on what hangs under it: over the first cell's top, on a frame over the cells (theirs is the
 	-- DIALOG strata), so the tray reads as lying under the plate it slides out of.
 	local lid = CreateFrame("Frame", nil, f)
 	lid:SetFrameStrata("DIALOG")
 	lid:SetFrameLevel(WRAP.OVER)
 	lid:EnableMouse(false)
+	-- A look's line stands over the cells, as a plate's over its bar: its cut corners and inner shadow fall on them.
+	f.shyLineOver = lid
+	Make.House(f)
+	f:Hide()
 	lid.shade = lid:CreateTexture(nil, "OVERLAY")
 	lid.shade:SetAllPoints()
 	lid.shade:SetColorTexture(1, 1, 1, 1)
@@ -705,7 +707,9 @@ local function Bounds()
 		if y then low = math.min(low or y, y) end
 	end
 	if not low then return end
-	return left + Top.SPINE + WRAP.GAP, low - Edge(), right - WRAP.INSET, foot + WRAP.TUCK
+	-- (Its right a unit over the cells and its foot two, under its metal: the line stands over them, as a plate's over
+	-- its bar. Its inside there has no shadow, and air between them would show as a strip of ground.)
+	return left + Top.SPINE + WRAP.GAP, low - Edge() + WRAP.MEET_FOOT, right - WRAP.INSET - WRAP.MEET, foot + WRAP.TUCK
 end
 
 -- The drawer stands round what hangs, every frame it is up: its sides and top the plate's, its foot gliding to the
@@ -717,8 +721,9 @@ local function Follow(elapsed)
 	local f, step = d.frame, WRAP.STEP
 	local l, b, r, t = Bounds()
 	if l then
-		d.l, d.r, d.t = math.floor(l / step) * step, math.ceil(r / step) * step, math.ceil(t / step) * step
-		d.to = math.floor(b / step) * step
+		-- (Right and foot rounded in, never short of the cells.)
+		d.l, d.r, d.t = math.floor(l / step) * step, math.floor(r / step) * step, math.ceil(t / step) * step
+		d.to = math.ceil(b / step) * step
 	elseif not d.t then
 		f:Hide()
 		return

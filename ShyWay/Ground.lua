@@ -1003,11 +1003,20 @@ local function Step(search, nodes)
 	local water, via = search.water, search.via
 	local byte, sqrt, max, Record, TollTile, What = byte, sqrt, max, Record, Tier.TollTile, Tier.What
 	local ROW, COL, BACK, KEPT, SPAN, STRIDE, SLACK, PACE = ROW, COL, BACK, KEPT, SPAN, STRIDE, SLACK, PACE
+	-- (Walled off: no step from ground as dangerous as search.wall, a byte of its tile, Tier.DangerTile. search.limit:
+	-- the ticks past which a way is too long to be taken, Tier.Guarded. The rank of what is left only grows.)
+	local wall, calm, DangerTile = search.wall, search.calm, Tier.DangerTile
+	local walls = wall and Tier.Dangers(search)
+	local limit = search.limit and (search.limit + 1) * SPAN
 	local hn = heap.n
 	local looked = 0
 	while looked < nodes do
 		if hn == 0 then
 			search.done = true
+			break
+		end
+		if limit and heap[1] >= limit then
+			search.far = true
 			break
 		end
 		-- (Pop: the least, and the last sunk from the top.)
@@ -1041,6 +1050,7 @@ local function Step(search, nodes)
 			local row = (base - col) / STRIDE
 			-- (The node's own tile: its eight neighbours are mostly in it, read from its text with no lookup.)
 			local tile0, at0, index0 = Record(data, row, col)
+			local wall0 = wall and tile0 and (walls[index0] or DangerTile(search, index0))
 			-- (Walking on water: whether this tier is swum, for the links into it that are.)
 			local wet = false
 			if water then wet = What(data, node) % 2 == SWUM end
@@ -1092,6 +1102,10 @@ local function Step(search, nodes)
 									link = link * (toll + there) / 2 + 0.5
 									link = link - link % 1
 									if link < 1 then link = 1 end
+								end
+								if wall and link > 0 and not calm[next]
+									and byte(index == index0 and wall0 or walls[index] or DangerTile(search, index), at / RECORD + 1) >= wall then
+									link = 0
 								end
 								local reached = sofar + link
 								if link > 0 and (not had or (reached + 1) * KEPT <= had) then
@@ -1156,7 +1170,8 @@ local function Step(search, nodes)
 						next = tier * tierSpan + fromRow * STRIDE + fromCol
 					end
 					local had = cost[next]
-					if not had or (sofar + ((water and link > 0) and 1 or link) + 1) * KEPT <= had then
+					if (not had or (sofar + ((water and link > 0) and 1 or link) + 1) * KEPT <= had)
+						and not (wall and Tier.DangerAt(search, next % tierSpan) >= wall) then
 						if water then
 							local wetThere = What(data, next) % 2 == SWUM
 							if wet or wetThere then link = max(1, floor(link * ((wet and wetThere) and WATER or (1 + WATER) / 2) + 0.5)) end
@@ -1401,10 +1416,16 @@ local function Room(lead)
 	local held = 0
 	for _, search in pairs(searches) do held = held + search.looked end
 	while count >= SEARCHES or held >= HELD do
-		local oldest
+		-- (A walled search goes first, Tier.Walled: it is only a way round, and is begun again cheaply.)
+		local oldest, walled
 		for _, search in pairs(searches) do
-			if not oldest or Tier.Sooner(oldest, search, true) then oldest = search end
+			if search.wall then
+				if not walled or Tier.Sooner(walled, search, true) then walled = search end
+			elseif not oldest or Tier.Sooner(oldest, search, true) then
+				oldest = search
+			end
 		end
+		if walled and (lead or GetTime() - walled.asked >= IDLE or not oldest) then oldest = walled end
 		if not oldest or (not lead and GetTime() - oldest.asked < IDLE) then
 			stats.refused = stats.refused + 1
 			return false
@@ -1430,17 +1451,34 @@ local function Begin(data, key, goals, lead, level, world, on, up)
 		noted = Tier.mayFall == true }
 	-- (Kept to the roads: Tier.Toll.)
 	local kept = Tier.Kept()
-	local roads = kept and Tier.RoadsOf(world, data)
-	-- (Only where it's dangerous: by what lives round each place, for the character's side. A world that tells
-	-- nothing of it: everywhere for whoever asked to be kept to them there ("auto"), nowhere as it comes ("high":
-	-- nothing is known to be too high).)
-	local lives = roads and kept ~= "always" and roads.levels and roads.levels[UnitFactionGroup("player") or ""]
-	if lives and next(lives) == nil then lives = nil end
+	local shipped = Tier.RoadsOf(world, data)
+	local roads = kept and shipped
+	-- (What lives round each place, for the character's side; nil where the world tells nothing of it.)
+	local side = shipped and shipped.levels and shipped.levels[UnitFactionGroup("player") or ""]
+	if side and next(side) == nil then side = nil end
+	-- (Only where it's dangerous: by what lives there. A world that tells nothing of it: everywhere for whoever
+	-- asked to be kept to them there ("auto"), nowhere as it comes ("high": nothing is known to be too high).)
+	local lives = roads and kept ~= "always" and side
 	if roads and (lives or kept ~= "high") then
 		search.roads, search.free, search.real, search.realFor = roads, Tier.Free(data, goals), {}, {}
 		-- (search.me: the level from which what lives there is a danger: ROAD_NEAR under the character's, or as it
 		-- comes ROAD_ABOVE over it. Never under 1: a 0 is nothing living there.)
 		if lives then search.lives, search.me = lives, max(1, (UnitLevel("player") or 1) + (kept == "high" and Tier.ROAD_ABOVE or -Tier.ROAD_NEAR)) end
+	end
+	-- (Danger, for Tier.Guarded: nothing for a ghost. The floor: the worst the goals stand among.)
+	if side and not Tier.dead then
+		local mine = UnitLevel("player") or 1
+		search.danger, search.dangerRoads, search.calm = side, shipped, Tier.Free(data, goals)
+		search.weigh, search.heavy, search.shun = mine + Tier.WEIGH_ABOVE, mine + Tier.HEAVY_ABOVE, mine + Tier.SHUN_ABOVE
+		local least = Tier.CALM
+		for index = 1, #goals - 1, 2 do
+			local row, col = NodeAt(data, goals[index], goals[index + 1])
+			local tile = row >= 0 and col >= 0 and floor(col / NODES) < shipped.cols
+				and Tier.LivesTile(shipped, side, floor(row / NODES) * shipped.cols + floor(col / NODES) + 1)
+			if tile then least = max(least, Tier.DangerCode(search, byte(tile, (row % NODES) * NODES + col % NODES + 1))) end
+		end
+		search.dangerFloor = least
+		search.begun = { goals = { unpack(goals) }, lead = lead, level = level, world = world, on = on, up = up }
 	end
 	local ground = world and Tier.GroundOf(world, data)
 	for index = 1, #goals, 2 do
@@ -1703,6 +1741,84 @@ local function Answer(search, north, west, wait, key)
 	return Tier.Seconds(search, node), GoalFrom(search, node), search, node
 end
 
+-- The worst danger a found way goes through from a node to its goal (Tier.DangerAt), kept by node: what a search
+-- is done with stays as it is.
+function Tier.Worst(search, node)
+	local worst = search.worst
+	if not worst then
+		worst = {}
+		search.worst = worst
+	end
+	if worst[node] then return worst[node] end
+	local cost, chain, n, at, most = search.cost, Tier.chain, 0, node, Tier.CALM
+	while true do
+		if worst[at] then
+			most = worst[at]
+			break
+		end
+		local have = cost[at]
+		if not have then break end
+		n = n + 1
+		chain[n] = at
+		local way = floor(have / 2) % 16
+		if way == 0 then break end
+		at = Onward(search, at, way)
+	end
+	for index = n, 1, -1 do
+		local each = chain[index]
+		most = max(most, Tier.DangerAt(search, each % Tier.SPAN))
+		worst[each] = most
+	end
+	return worst[node] or most
+end
+
+-- A search like this one with ground of a danger and worse walled off (Tier.Guarded), begun the first time.
+function Tier.Walled(search, code)
+	local begun = search.begun
+	if not begun then return nil end
+	local key = search.key .. "|" .. code
+	local walled = searches[key]
+	if not walled then
+		walled = Begin(search.data, key, begun.goals, begun.lead, begun.level, begun.world, begun.on, begun.up)
+		if not walled then return nil end
+		walled.wall = code
+	end
+	walled.world, walled.north, walled.west, walled.up = search.world, search.north, search.west, search.up
+	return walled
+end
+
+-- Answer, kept off danger (Tier.WEIGH_ABOVE): where the quickest way goes through ground well over the character,
+-- the way with that ground walled off, if it is short enough (Tier.Limit). The safest short enough wins; the ground
+-- they stand on is never walled. Returns the search the answer is of, then Answer's. While a way round is worked
+-- out: this search and "working", so whoever shows its last way meanwhile still can. Asked to wait (an answer on
+-- the spot), a way round is never worked out then and there: it is begun in the frames' share, and the quickest
+-- way is the answer until it is known.
+function Tier.Guarded(search, north, west, wait, key)
+	local seconds, state, more, node, out = Answer(search, north, west, wait, key)
+	if not seconds or not search.danger or not node or Tier.dead then return search, seconds, state, more, node, out end
+	local worst = Tier.Worst(search, node)
+	for code = max(Tier.WEIGHED, Tier.DangerAt(search, node % Tier.SPAN) + 1), worst do
+		local walled = Tier.Walled(search, code)
+		if walled then
+			local most = Tier.Limit(code, seconds)
+			walled.limit = floor(most / TICK * (walled.roads and Tier.ROAD_OFF or 1))
+			if search.leading then
+				walled.lead = true
+				if walled.reach ~= LONG then walled.toKey = nil end
+			end
+			walled.leading = search.leading
+			local round, roundState, roundMore, roundNode, roundOut = Answer(walled, north, west, nil, key)
+			walled.leading = nil
+			if round and round <= most then return walled, round, roundState, roundMore, roundNode, roundOut end
+			if not round and roundState == "working" then
+				if wait then break end
+				return search, nil, "working"
+			end
+		end
+	end
+	return search, seconds, state, more, node, out
+end
+
 -- What is left, a little a frame: each search with more to do gets SLICE nodes in turn, the way being led
 -- along first, then those asked for most lately, round after round while the frame has time, so a few long
 -- searches never starve the rest (served in no order, one of 64 nodes stood still for a minute behind two
@@ -1951,7 +2067,7 @@ function T.Ask(world, north, west, a, b, level, up, done, from)
 	if not search then return nil end
 	stats.asked = stats.asked + 1
 	stats.by.seconds = stats.by.seconds + 1
-	local seconds, goal, least = Answer(search, north, west, nil, from and Tier.Start(world, north, west, from) or nil)
+	local _, seconds, goal, least = Tier.Guarded(search, north, west, nil, from and Tier.Start(world, north, west, from) or nil)
 	if seconds then return seconds, goal end
 	if done and goal == "working" then
 		Tier.Wait(done, function() return T.Ask(world, north, west, a, b, level, up, nil, from) end)
@@ -1980,6 +2096,22 @@ local function Straight(data, north, west, toNorth, toWest, wet)
 			tile, at = Record(data, nr, nc)
 			local what = tile and byte(tile, at + 2) or ROUGH
 			if what >= ROUGH or (not wet and what % 2 == SWUM) then return false end
+			row, col = nr, nc
+		end
+	end
+	return true
+end
+
+-- Whether the straight line between two places stays off a walled search's wall (Tier.DangerAt).
+function Tier.Clear(search, north, west, toNorth, toWest)
+	local data = search.data
+	local row, col = NodeAt(data, north, west)
+	local steps = ceil(sqrt((toNorth - north) ^ 2 + (toWest - west) ^ 2) / (SIZE / 2))
+	for step = 1, steps - 1 do
+		local along = step / steps
+		local nr, nc = NodeAt(data, north + (toNorth - north) * along, west + (toWest - west) * along)
+		if nr ~= row or nc ~= col then
+			if Tier.DangerAt(search, nr * STRIDE + nc) >= search.wall then return false end
 			row, col = nr, nc
 		end
 	end
@@ -2137,6 +2269,7 @@ local function WayOf(search, node, reach)
 				or looks[index] ~= looks[index - 1] or looks[index] ~= looks[index + 1] or fell[index] or fell[index - 1]
 				or rode[index] or rode[index - 1]
 			if not keep and not Straight(data, norths[from], wests[from], norths[index + 1], wests[index + 1], swims[from]) then keep = true end
+			if not keep and search.wall and not Tier.Clear(search, norths[from], wests[from], norths[index + 1], wests[index + 1]) then keep = true end
 			if keep then
 				local spot = way.n * 3
 				way[spot + 1], way[spot + 2], way[spot + 3] = norths[index], wests[index], swims[index]
@@ -2241,6 +2374,16 @@ Tier.ROAD_NEAR = 5             -- levels under the character: what is no further
 Tier.ROAD_FREE = 250           -- yards round a goal (Close.GOAL's: what is that near is gone to floor by floor)
 Tier.ROAD_LEAST = 4            -- road cells of a node's 64, at the least, for a road to run through it
 Tier.chain = {}                -- (the keys of a way, Tier.Real)
+-- Danger, by the character's level, in every mode: ground where something that attacks them lives within reach,
+-- WEIGH_ABOVE, HEAVY_ABOVE or SHUN_ABOVE levels or more over them. The search finds the quickest way as ever. Where
+-- that runs through such ground, it is found again with that ground walled off (Tier.Guarded). The way round is
+-- taken unless it is too much longer: WEIGH_LONGER or HEAVY_LONGER times as long; for the top, SHUN_LONGER times
+-- or SHUN_MORE seconds more, whichever is more. The safest that is short enough wins. Ground no worse than where
+-- the goal stands or where you stand is never walled off, nor water. Ghosts go anywhere. A wall keeps a search
+-- small, and its guess stays honest, where weighing each step had it look all round.
+Tier.WEIGH_ABOVE, Tier.HEAVY_ABOVE, Tier.SHUN_ABOVE = 10, 15, 20
+Tier.WEIGH_LONGER, Tier.HEAVY_LONGER, Tier.SHUN_LONGER, Tier.SHUN_MORE = 1.25, 1.5, 2, 180
+Tier.CALM, Tier.WEIGHED, Tier.HEAVY, Tier.SHUNNED = 1, 2, 3, 4   -- (a danger tile's bytes)
 
 -- A world's roads, where they ship and line up with its nodes.
 function Tier.RoadsOf(world, data)
@@ -2355,7 +2498,13 @@ function Tier.Safe(search, row, col)
 	local tileRow, tileCol = floor(row / NODES), floor(col / NODES)
 	local roads = search.roads
 	if tileRow >= roads.rows or tileCol >= roads.cols then return true end
-	local index = tileRow * roads.cols + tileCol + 1
+	local tile = Tier.LivesTile(roads, lives, tileRow * roads.cols + tileCol + 1)
+	return not tile or byte(tile, (row % NODES) * NODES + col % NODES + 1) < search.me
+end
+
+-- A tile of what lives round each node (a side's levels, roads.levels), unpacked the first time; false where
+-- nothing lives in it.
+function Tier.LivesTile(roads, lives, index)
 	local open = lives.open
 	if not open then
 		open = {}
@@ -2368,7 +2517,78 @@ function Tier.Safe(search, row, col)
 		tile = (kept and #kept == NODES * NODES) and kept or false
 		open[index] = tile
 	end
-	return not tile or byte(tile, (row % NODES) * NODES + col % NODES + 1) < search.me
+	return tile
+end
+
+-- A tile's danger, a byte a node (Tier.CALM, WEIGHED, HEAVY, SHUNNED): how far over the character what attacks
+-- them lives within reach there (search.danger, their side's levels; search.weigh, search.heavy, search.shun: the
+-- levels each begins at). What is no worse than where the goal stands (search.dangerFloor) is CALM: going there is
+-- going among it. So is water: what lives in it seldom comes after you, and it is the way to a boat. Kept with the
+-- world's roads by side, level and floor. index: the tile's number, as Record gives it.
+function Tier.Dangers(search)
+	local roads = search.dangerRoads
+	local open = roads.dangerOpen
+	if not open or roads.dangerLives ~= search.danger or roads.dangerAt ~= search.weigh then
+		open = {}
+		roads.dangerOpen, roads.dangerLives, roads.dangerAt = open, search.danger, search.weigh
+	end
+	local floored = open[search.dangerFloor]
+	if not floored then
+		floored = {}
+		open[search.dangerFloor] = floored
+	end
+	return floored
+end
+
+function Tier.DangerCode(search, level)
+	if level >= search.shun then return Tier.SHUNNED end
+	if level >= search.heavy then return Tier.HEAVY end
+	if level >= search.weigh then return Tier.WEIGHED end
+	return Tier.CALM
+end
+
+do
+	local bytes = {}
+	function Tier.DangerTile(search, index)
+		local open = Tier.Dangers(search)
+		local tile = open[index]
+		if tile then return tile end
+		local lives = Tier.LivesTile(search.dangerRoads, search.danger, index)
+		local calm = Tier.CALM
+		if not lives then
+			tile = rep(char(calm), NODES * NODES)
+		else
+			local least, DangerCode, data = search.dangerFloor, Tier.DangerCode, search.data
+			local ground = Tile(data, floor((index - 1) / data.cols), (index - 1) % data.cols)
+			for n = 1, NODES * NODES do
+				local code = DangerCode(search, byte(lives, n))
+				if code <= least or (ground and byte(ground, (n - 1) * RECORD + 1) ~= NO_NODE and byte(ground, (n - 1) * RECORD + 2) % 2 == SWUM) then
+					code = calm
+				end
+				bytes[n] = code
+			end
+			tile = char(unpack(bytes, 1, NODES * NODES))
+		end
+		open[index] = tile
+		return tile
+	end
+end
+
+-- A node's danger (its tier 0's), as Tier.DangerTile keeps it: CALM near a goal (search.calm) or off the ground.
+function Tier.DangerAt(search, node)
+	if search.calm[node] then return Tier.CALM end
+	local data = search.data
+	local row, col = floor(node / STRIDE), node % STRIDE
+	local tileRow, tileCol = floor(row / NODES), floor(col / NODES)
+	if row < 0 or col < 0 or tileRow >= data.rows or tileCol >= data.cols then return Tier.CALM end
+	return byte(Tier.DangerTile(search, tileRow * data.cols + tileCol + 1), (row - tileRow * NODES) * NODES + col - tileCol * NODES + 1)
+end
+
+-- How much longer a way round danger of a kind may be than the quickest, at the most: seconds.
+function Tier.Limit(code, seconds)
+	if code == Tier.WEIGHED then return seconds * Tier.WEIGH_LONGER end
+	if code == Tier.HEAVY then return seconds * Tier.HEAVY_LONGER end
+	return max(seconds * Tier.SHUN_LONGER, seconds + Tier.SHUN_MORE)
 end
 
 -- What a step onto or off a tier costs, as a share of its time: 1 on a road, a level up, near a goal or
@@ -2473,12 +2693,14 @@ end
 
 -- How this character's ways keep to the roads now: false (they don't, or they are dead), "always", or "high" or
 -- "auto" (where it's dangerous, Tier.Safe: what is too high for them, or their level and higher); then a number
--- that changes with it (and with their level, where that counts).
+-- that changes with it and with their level (danger counts by it whatever the mode).
 function Tier.Kept()
+	if Tier.dead then return false, 0 end
 	local mode = T.Paths()
-	if mode == "never" or Tier.dead then return false, 0 end
-	if mode == "always" then return "always", 1 end
-	return mode, (mode == "high" and 3 or 2) + (UnitLevel("player") or 0) * 4
+	local level = (UnitLevel("player") or 0) * 4
+	if mode == "never" then return false, level end
+	if mode == "always" then return "always", 1 + level end
+	return mode, (mode == "high" and 3 or 2) + level
 end
 
 -- The ticks a way from a key to the goal takes, where its search keeps to roads and so knows only what its
@@ -5475,9 +5697,8 @@ end
 Tier.levelled = CreateFrame("Frame")
 Tier.levelled:RegisterEvent("PLAYER_LEVEL_UP")
 Tier.levelled:SetScript("OnEvent", function()
-	-- (A moment on: the level the game says is the new one by then.)
-	local mode = T.Paths()
-	if mode == "auto" or mode == "high" then C_Timer.After(1, function() Tier.News("roads") end) end
+	-- (A moment on: the level the game says is the new one by then. Danger counts by it in every mode.)
+	C_Timer.After(1, function() Tier.News("roads") end)
 end)
 
 -- Every second: where the player is, unless on a flight or dead. (The game tells no move of a place: a lift
@@ -5570,8 +5791,10 @@ function Pocket.AskWay(world, north, west, a, b, reach, level, lead, split, up)
 		if search.reach ~= LONG then search.toKey = nil end
 	end
 	search.leading = lead and true or nil
-	local seconds, state, _, node, out = Answer(search, north, west)
-	search.leading = nil
+	local quickest = search
+	local seconds, state, node, out, _
+	search, seconds, state, _, node, out = Tier.Guarded(search, north, west)
+	quickest.leading = nil
 	if seconds and reach then
 		search.nearReach = reach
 		local way, working = NearWay(search, node, north, west, reach, level)
@@ -5670,7 +5893,7 @@ function T.Seconds(world, north, west, toNorth, toWest, level, up, from)
 	if not search then return nil end
 	stats.asked = stats.asked + 1
 	stats.by.now = stats.by.now + 1
-	local seconds, state, least = Answer(search, north, west, true, from and Tier.Start(world, north, west, from) or nil)
+	local _, seconds, state, least = Tier.Guarded(search, north, west, true, from and Tier.Start(world, north, west, from) or nil)
 	if seconds then return seconds end
 	return nil, state, least
 end
@@ -5679,7 +5902,8 @@ function T.Way(world, north, west, toNorth, toWest)
 	local search = SearchFor(world, toNorth, toWest)
 	if not search then return nil end
 	stats.by.now = stats.by.now + 1
-	local seconds, _, _, node, out = Answer(search, north, west, true)
+	local seconds, node, out, _
+	search, seconds, _, _, node, out = Tier.Guarded(search, north, west, true)
 	return seconds and Pocket.Lead(out, WayOf(search, node)) or nil
 end
 
@@ -5796,7 +6020,7 @@ end) end
 T.Tier = Tier   -- (for a test of how tiles are kept)
 T.RINSE = 30
 T.OPEN_KEPT = { "open", "tiersOpen", "joinsOpen", "dropsOpen", "bendsOpen", "storeysOpen" }
-T.ROADS_KEPT = { "open", "nodesOpen", "tollOpen" }   -- (a world's roads: its road cells, the nodes they run through, the tolls)
+T.ROADS_KEPT = { "open", "nodesOpen", "tollOpen", "dangerOpen" }   -- (a world's roads: its road cells, the nodes they run through, the tolls, the danger)
 function Tier.Generation(holder, field)
 	local older = holder[field]
 	if not older then return end
@@ -5891,7 +6115,7 @@ Shy.Memory.Cache("Terrain: tiles read (tiers, links, drops, bends, roads)", func
 		data.tiersOpen, data.joinsOpen, data.dropsOpen, data.bendsOpen, data.storeysOpen = nil, nil, nil, nil, nil
 	end
 	for _, roads in pairs(T.data.roads or {}) do
-		roads.open, roads.nodesOpen, roads.tollOpen = nil, nil, nil
+		roads.open, roads.nodesOpen, roads.tollOpen, roads.dangerOpen = nil, nil, nil, nil
 		for _, lives in pairs(roads.levels or {}) do lives.open = nil end
 	end
 end, function()

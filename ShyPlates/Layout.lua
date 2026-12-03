@@ -36,6 +36,12 @@ L.PET = { step = 1, least = 9 }
 -- Your own pet's plate, off its nameplate: in the layer the damage numbers are in (LOW), but well over them (they
 -- stand at most a few tens of levels over their frame), so no enemy's number covers it. Windows are higher still.
 L.PET_OVER = { strata = "LOW", level = 100 }
+-- Behind a wall. The game fades a nameplate it can't see to `mult` of its alpha. While the plates are on, its other
+-- fades are held at none, so a nameplate under `cut` is behind something. It must read so `reads` times in a row,
+-- one each `tick` seconds. Ours then keeps `alpha` of its own.
+L.WALL = { tick = 0.1, reads = 2, cut = 0.7, alpha = 0.45,
+	cvars = { nameplateOccludedAlphaMult = "0.4", nameplateMinAlpha = "1", nameplateMaxAlpha = "1",
+		nameplateSelectedAlpha = "1", nameplateNotSelectedAlpha = "1" } }
 L.EXECUTE = 0.2      -- health share of the execute line
 
 -- Target mark: corner brackets (top-left art, mirrored) or a line (end, mirrored end, middle).

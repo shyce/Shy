@@ -2,6 +2,11 @@
 -- What each release changed, newest first: its version, its date and its groups (Added, Changed, Fixed),
 -- each line the addon it is about and what you'll notice. Read by What's new.
 Shy.CHANGES = {
+	{ version = "5.4.8", date = "2026-12-02", groups = {
+		{ title = "Added", { "ShyPlates", "A plate behind a wall fades to a name. It comes back whole when it's in a fight or your target" } },
+		{ title = "Changed", { "ShyQuest", "The minimap and the route cost less when you zoom or learn a new ride. Only what changed is worked out again" }, { "ShyWay", "Your route steers round ground where creatures 10 or more levels over you live. It only goes round when the detour isn't far longer" } },
+		{ title = "Fixed", { "ShyCore", "A thin strip of ground showed under the tray's cells at the bottom. The line sits over them now" }, { "ShyCore", "Some notices came out too narrow when a look used a font from another alphabet. They fit their words now" }, { "ShyPlates", "A full health bar ended a pixel short of the plate's line on the right and at the foot. It meets the line now" }, { "ShyQuest", "Some flight masters weren't known as flight masters. Quests that need a flight now find them" }, { "ShyRecap", "The death row stayed dim after you closed its ledger. It lights up again until you open it next time" }, { "ShyWay", "The route line flipped between two near-equal ways as you walked. It sticks with the one you're on" } },
+	} },
 	{ version = "5.4.7", date = "2026-12-02", groups = {
 		{ title = "Changed", { "ShyCore", "If you had your voice addon built in before, you get one gold note after login. It says it works on its own now and where to build it in again" } },
 		{ title = "Fixed", { "ShyCore", "Some notices were cut short when a look used its own letters. They fit their words now" }, { "ShyQuest", "The road to your pin kept its old shape after you zoomed the map. It redraws to fit now" } },
@@ -43,8 +48,5 @@ Shy.CHANGES = {
 	{ version = "5.3.0", date = "2026-11-30", groups = {
 		{ title = "Changed", { "ShyCore", "Your game looks the way it always did until you say so. Setup asks what you play and only turns on those addons. /shy off puts it all back" }, { "ShyKeys", "Turning keys on in setup starts at Yes and walks you through each key that changes. They follow your talents once set" }, { "ShyPlates", "Friendly NPCs get nameplates too. Turning plates on shows them, since the game ships them off" }, { "ShyQuest", "Quest nameplate marks now work on friendly NPCs. Their nameplates stay on while marks are on" } },
 		{ title = "Fixed", { "ShyCore", "Going back to the game's UI left our bar frame and gryphons round your bars. Now it puts the chat and every frame back too" }, { "ShyDock", "After going back to the game's UI you'd see two pairs of gryphons, or none. Now you get one pair, and none if your layout hides them" } },
-	} },
-	{ version = "5.2.23", date = "2026-11-29", groups = {
-		{ title = "Added", { "ShyPlates", "Stacking has its own setting, so friends' plates can stack too. Your pet's plate sits over damage numbers and has a size slider" } },
 	} },
 }

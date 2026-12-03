@@ -329,11 +329,12 @@ end
 -- Our line laid on `frame` for a piece nothing may measure (a nameplate), round the smaller corners: its inside
 -- UI.NATIVE_LINE in from the frame's edge, over what the frame's parent holds. Lit in your color, or in `color` (a
 -- meaning's). Again: lit anew. Its pieces keep to whole pixels, as what it frames does: a nameplate's unit is rarely
--- one, and a line left between pixels drifts off its bar.
+-- one, and a line left between pixels drifts off its bar. `tall`: the frame's height, when the caller knows it. A
+-- frame too short for the line's corners wears the small line: corners laid over each other darken where they meet.
 UI.NATIVE_LINE = METAL.IN
 -- A ground inside the line starts this far in from its edge: under its keyline, inside its cut corners.
 UI.NATIVE_GROUND = METAL.GROUND
-function UI.NativeLine(frame, color)
+function UI.NativeLine(frame, color, tall)
 	local pieces = frame.nativeLine
 	local made = pieces == nil
 	if made then
@@ -341,18 +342,19 @@ function UI.NativeLine(frame, color)
 		frame.nativeLine = pieces
 	end
 	color = color or Shy.Theme.Accent
+	local spec = (tall and tall < METAL.LINE.LEAST) and METAL.SMALL or METAL.LINE
 	for _, c in ipairs(CORNERS) do
 		local t = pieces[c.key] or frame:CreateTexture(nil, "BORDER", nil, 2)
 		pieces[c.key] = t
-		LineWear(t, METAL.LINE, c.piece, color)
+		LineWear(t, spec, c.piece, color)
 		t:SetSnapToPixelGrid(true)
-		local p = METAL.LINE.PIECES[c.piece]
+		local p = spec.PIECES[c.piece]
 		if made then t:SetPoint(c.point, frame, c.point, p.x, p.y) end
 	end
 	for _, e in ipairs(EDGES) do
 		local t = pieces[e.key] or frame:CreateTexture(nil, "BORDER", nil, 1)
 		pieces[e.key] = t
-		LineWear(t, METAL.LINE, e.piece, color)
+		LineWear(t, spec, e.piece, color)
 		t:SetSnapToPixelGrid(true)
 		if made then
 			t:SetPoint(e.point, pieces[e.a], e.rel)

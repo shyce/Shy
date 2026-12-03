@@ -134,6 +134,19 @@ local rows = {
 			{ value = "bar", text = "Name and bar" },
 		},
 		desc = "Whole plate keeps debuffs and cast bars off the next plate. Name and bar stacks them tighter." },
+	{ id = "walls", label = "Behind walls", words = "occluded line of sight through walls hidden see fade", default = "fade",
+		enabled = On,
+		apply = function()
+			D.Game()
+			D.Walls()
+		end,
+		get = function() return T.db.walls and "fade" or "full" end,
+		set = function(v) T.db.walls = v == "fade" end,
+		items = {
+			{ value = "fade", text = "Faded to a name" },
+			{ value = "full", text = "Shown in full" },
+		},
+		desc = "A plate you can't see fades to its name, unless it's in a fight. Your target always stays clear." },
 }
 
 local function Add(row) rows[#rows + 1] = row end
@@ -155,9 +168,11 @@ Add({ key = "friendPlayers", label = "Shown as", words = "party group raid heale
 	},
 	desc = "Health bars show how everyone near you is doing. Name only keeps busy towns calm." })
 Sizes(rows, "player", "a friendly player's")
-Add({ key = "guild", label = "Guild", apply = Names,
-	enabled = With(function() return T.db.friendPlayers == "name" or T.db.calm end, "No player is just a name."),
-	desc = "Shows a player's guild under their name while they're just a name. Your own guild is in your color." })
+Add({ id = "guild", label = "Guild names", words = "guild names under players", default = true, enabled = On,
+	apply = D.Guilds,
+	get = function() return GetCVar("UnitNamePlayerGuild") ~= "0" end,
+	set = function(v) SetCVar("UnitNamePlayerGuild", v and "1" or "0") end,
+	desc = "A player's guild shows under their name, yours in your color. It's the game's own setting, so it stays with the plates off." })
 Add({ note = "In dungeons, raids and battlegrounds the game draws friendly nameplates itself." })
 
 Add({ section = "Friendly NPCs" })

@@ -94,6 +94,11 @@ function U.CanAttack(unit)
 	return UnitCanAttack("player", unit) and true or false
 end
 
+-- An NPC that is neither friend nor foe and that you can't fight, as a goblin port's guards.
+function U.Bystander(unit)
+	return not UnitPlayerControlled(unit) and U.Stance(unit) == "neutral" and not U.CanAttack(unit)
+end
+
 -- "hostile", "neutral" or "friendly".
 -- A player or pet of the other faction: no friend, even while you can't attack them (no PvP flag on either of you).
 local function Foreign(unit)

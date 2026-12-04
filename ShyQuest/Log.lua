@@ -47,6 +47,7 @@ function L.ReadPlayer()
 end
 
 function L.Level() return me.level end
+function L.Class() return me.class end
 -- Your side, race and class as one word: what is kept of whose quests are yours holds while it stays the same.
 function L.Who() return me.who end
 function L.Side() return me.side end

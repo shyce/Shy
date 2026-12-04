@@ -146,18 +146,26 @@ function Auras.Attach(plate)
 		plate.auraUnit = unit
 	end
 	if not plate.aurasOn then
-		c:SetEnabled(true)
-		c:Show()
 		plate.aurasOn = true
+		Auras.On(c)
 	end
 end
+
+-- The game's row switched on or off, under its own clock: every plate that comes or goes does it.
+Auras.On = Shy.Clocked("plates: a debuff row switched on", function(c)
+	c:SetEnabled(true)
+	c:Show()
+end)
+Auras.Off = Shy.Clocked("plates: a debuff row switched off", function(c)
+	c:SetEnabled(false)
+	c:Hide()
+end)
 
 function Auras.Detach(plate)
 	local c = plate.auras
 	if not c or not plate.aurasOn then return end
 	plate.aurasOn = false
-	c:SetEnabled(false)
-	c:Hide()
+	Auras.Off(c)
 end
 
 -- Repaints borders on a theme change. Skipped while restricted: the borders catch up on the next change.

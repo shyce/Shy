@@ -422,6 +422,7 @@ UI.LookKind("charred", {
 	surface = { file = ART.planed, alpha = CH.plain },   -- a plaque or a card: planed boards, as its buttons
 	inset = CH.inset,
 	border = 5,
+	crisp = true,   -- (its burnt edge is a nine slice: UI.LookKind)
 	rims = false,
 	-- The wood, its char and its fire lie across the whole face (round a content's boards, and the boards under it);
 	-- only the burnt edge is the edge's.

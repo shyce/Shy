@@ -27,7 +27,7 @@ local function Folded()
 	return byAddon, loose
 end
 
--- The one menu: the setup window first under a rule, then the family's own three (the task manager with
+-- The one menu: the setup window and its theme page first under a rule, then the family's own three (the task manager with
 -- the errors new since it was last read, /shy, layout mode), then what the strip folded in (tracking, the launch, the bug reporter), then
 -- the addons, then other addons' buttons.
 -- Shy.WriteMenu(root, done) writes it into a menu writer's root (the game menu's Shy button opens it
@@ -40,9 +40,11 @@ function Shy.WriteMenu(root, done)
 			done()
 		end
 	end
-	-- The setup window first, on its own: the quick way back to every choice made in it.
+	-- The setup window first, on its own: the quick way back to every choice made in it. Its theme page under it,
+	-- the one you come back to most.
 	if Shy.Setup then
 		root:CreateButton("Set up", Then(function() Shy.Setup.Start() end)):SetIcon({ Theme.MarkArt(Shy.MEDIA .. "SetupMark", UI.MENU_ROW.icon) })
+		root:CreateButton("Change theme", Then(function() Shy.Hub.Open("theme") end)):SetIcon({ Shy.Skin.GLYPH.star, UI.colors.dim })
 	end
 	-- What's new again, told or not.
 	if Shy.News then

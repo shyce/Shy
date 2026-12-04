@@ -1132,9 +1132,65 @@ local READ = { tint = "GetVertexColor", ink = "GetTextColor" }
 -- itself is let go (its hooks below), as one recolored directly always was. Where a region stands is looked at a
 -- few times a second (Watch): one moved, or one laid out only now, takes the ramp where it is.
 local painting = false   -- our own writes, which the hooks let by
-local inRamp = setmetatable({}, { __mode = "k" })   -- region -> its worn entry, while it is in the ramp
 local hooked = setmetatable({}, { __mode = "k" })
 local sliced = setmetatable({}, { __mode = "k" })   -- region -> its slices, kept for when it is in the ramp again
+
+-- False for a region the game won't measure: one on a nameplate is restricted, and measuring it is an error.
+function Theme.Measurable(region)
+	local restricted = region:IsAnchoringRestricted()
+	return not (issecretvalue(restricted) or restricted)
+end
+local Measurable = Theme.Measurable
+
+-- The watch's pace (Watch): a tick in seconds; how often a second a frame is looked at for where it stands; of
+-- those looks, every which one measures all of a frame at rest; how many seconds one that stirred is measured
+-- at every look; and how far the ramp flows a second, for each step of the flow.
+local PACE = { tick = 0.125, looks = 4, rest = 2, awake = 1, flow = 0.008 }
+
+-- The regions in the ramp, listed by the frame they are on (a group: { frame, n, turn, regions, [1..n] = a worn
+-- entry, regions[i] its region }): the watch asks a frame once whether it shows, and passes by everything on one
+-- that doesn't. `apart` lists those whose frame can't be asked (a nameplate's). An entry is listed once (its
+-- `held`); one that left the ramp (no `ramped`) is taken off as the watch comes by. A group is awake until the
+-- pass in its `wake`, and measured at the next tick with `now`.
+local Held = { groups = {}, n = 0, made = 0, pass = 0, of = setmetatable({}, { __mode = "k" }), awake = floor(PACE.awake / PACE.tick + 0.5) }
+
+local function Hold(region, w)
+	if w.held then return end
+	local frame
+	if Measurable(region) then
+		frame = region:GetParent()
+		if issecretvalue(frame) then frame = nil end
+	end
+	local group
+	if frame then group = Held.of[frame] else group = Held.apart end
+	if not group then
+		group = { frame = frame, n = 0, turn = Held.made, regions = {} }
+		Held.made = Held.made + 1
+		Held.n = Held.n + 1
+		Held.groups[Held.n] = group
+		if frame then Held.of[frame] = group else Held.apart = group end
+	end
+	local n = group.n + 1
+	group.n = n
+	group[n], group.regions[n] = w, region
+	w.held, w.seen = group, nil
+	group.now, group.wake = true, Held.pass + Held.awake
+end
+
+local function Unhold(w)
+	local group = w.held
+	if not group then return end
+	w.held = nil
+	local n = group.n
+	for i = 1, n do
+		if group[i] == w then
+			group[i], group.regions[i] = group[n], group.regions[n]
+			group[n], group.regions[n] = nil, nil
+			group.n = n - 1
+			break
+		end
+	end
+end
 
 -- The slices a flat stripe has been cut into (shown or not), in order along it.
 function Theme.SlicesOf(region)
@@ -1147,8 +1203,9 @@ end
 
 -- The ramp sampled once each time it (or the palette a mark must read on) changes: LUT.N + 1 places from 0 to 1,
 -- each its color, that color lifted to read as a mark on graphite and as a label, so a region's colors are read
--- from the table (a lerp between two samples) and never worked out again as the ramp flows. Filled by Refresh.
-local LUT = { N = 256, r = { {}, {}, {} }, m = { {}, {}, {} }, l = { {}, {}, {} } }
+-- from the table (a lerp between two samples) and never worked out again as the ramp flows. Filled by Refresh,
+-- which lays every region again after: that makes the fine samples each reads (FINE) before the flow needs them.
+local LUT = { N = 256, made = 0, r = { {}, {}, {} }, m = { {}, {}, {} }, l = { {}, {}, {} } }
 local function Sampled()
 	if not grad then return end
 	local p, N = ui.panel, LUT.N
@@ -1159,84 +1216,145 @@ local function Sampled()
 		mark[1][i], mark[2][i], mark[3][i] = Theme.Readable(r, g, b, p[1], p[2], p[3], Theme.LC_MARK)
 		label[1][i], label[2][i], label[3][i] = Theme.Readable(r, g, b, p[1], p[2], p[3], Theme.LC_LABEL)
 	end
+	LUT.made = LUT.made + 1
 end
 
--- The ramp's color at u along it (the flow's phase added, folded back at its ends), from one of the samples'
--- tables: LUT.r its own, LUT.m lifted for a mark, LUT.l for a label.
-local function Read(u, from)
-	local v = Grad.Fold(u + phase) * LUT.N
+-- The color at v (0 to 1) along one of the samples' tables: LUT.r the ramp's own, LUT.m lifted for a mark, LUT.l
+-- for a label.
+local function Lerp(v, from)
+	local N = LUT.N
+	v = v * N
 	local i = floor(v)
-	if i >= LUT.N then i = LUT.N - 1 elseif i < 0 then i = 0 end
+	if i >= N then i = N - 1 end
 	local f = v - i
 	local R, G, B = from[1], from[2], from[3]
-	return R[i] + (R[i + 1] - R[i]) * f, G[i] + (G[i + 1] - G[i]) * f, B[i] + (B[i + 1] - B[i]) * f
+	local r, g, b = R[i], G[i], B[i]
+	return r + (R[i + 1] - r) * f, g + (G[i + 1] - g) * f, b + (B[i + 1] - b) * f
 end
-local function At(u) return Read(u, LUT.r) end
 
--- Where the ramp bends (its stops, its midpoints off the middle, its ends), worked out once a ramp, and the cuts a
--- region needs written into one list kept for it (nothing made as the ramp flows): Grad.Breaks without its tables.
-local bends, bendsOf = {}, nil
-local cuts = {}
-local function Cuts(u0, u1)
-	if bendsOf ~= grad then
-		bendsOf = grad
-		for i = #bends, 1, -1 do bends[i] = nil end
-		for _, b in ipairs(Grad.Bends(grad)) do bends[#bends + 1] = b end
-		bends[#bends + 1], bends[#bends + 2] = 0, 1
+-- The ramp's color at u along it (the flow's phase added, folded back at its ends).
+local function At(u)
+	local v = (u + phase) % 2
+	if v > 1 then v = 2 - v end
+	return Lerp(v, LUT.r)
+end
+
+-- The samples made fine, for what the watch colors: FINE.N + 1 places from 0 to 1, each the color a mark (m) or a
+-- label (l) takes there and that color as one number (k: a 255th of each channel). A region keeps its ends as
+-- places among them, so as the ramp flows its colors are looked up and told apart as numbers: nothing is worked
+-- out. `s` is how far the flow has carried the ramp, in places. A table is filled when first read after the
+-- samples changed.
+local FINE = { N = 2048, s = 0, m = { {}, {}, {}, k = {}, from = "m" }, l = { {}, {}, {}, k = {}, from = "l" } }
+local function Fine(fine)
+	if fine.of == LUT.made then return fine end
+	fine.of = LUT.made
+	local N, from = FINE.N, LUT[fine.from]
+	local R, G, B, K = fine[1], fine[2], fine[3], fine.k
+	for j = 0, N do
+		local r, g, b = Lerp(j / N, from)
+		R[j], G[j], B[j] = r, g, b
+		K[j] = floor(r * 255 + 0.5) * 65536 + floor(g * 255 + 0.5) * 256 + floor(b * 255 + 0.5)
 	end
+	return fine
+end
+-- The place u along the ramp stands at, before the flow carries it (FINE.s added, folded back at the ends).
+local function Place(u)
+	return floor(u * FINE.N + 0.5)
+end
+
+-- Where the ramp bends as it runs on and back (its stops, its midpoints off the middle, its ends), once round: 0
+-- to 2, in order, none twice, each with its place among the fine samples (turns.at). Worked out once a ramp. The
+-- flow only moves them along, so the cuts a region needs are read off this list (Grad.Breaks without its tables:
+-- nothing is made as the ramp flows). turns.first: for each sixteenth round, the first that could lie past it.
+local turns = { n = 0, at = {}, first = {} }
+local function Turns()
+	turns.of = grad
 	local n = 0
-	local lo, hi = floor((u0 + phase) / 2) - 1, floor((u1 + phase) / 2) + 1
+	local bends = Grad.Bends(grad)
+	bends[#bends + 1], bends[#bends + 2] = 0, 1
 	for _, p in ipairs(bends) do
-		for k = lo, hi do
-			for side = 1, 2 do
-				local x = side == 1 and p - phase + 2 * k or 2 - p - phase + 2 * k
-				if x > u0 + 1e-6 and x < u1 - 1e-6 then
-					-- In order, none twice: an insertion into the few there are.
-					local at = n + 1
-					local twice = false
-					for j = 1, n do
-						if abs(cuts[j] - x) < 1e-6 then twice = true break end
-						if cuts[j] > x then at = j break end
-					end
-					if not twice then
-						for j = n, at, -1 do cuts[j + 1] = cuts[j] end
-						cuts[at] = x
-						n = n + 1
-					end
-				end
+		for side = 1, 2 do
+			local v = (side == 1 and p or 2 - p) % 2
+			if v > 2 - 1e-6 then v = 0 end
+			local at, twice = n + 1, false
+			for j = 1, n do
+				if abs(turns[j] - v) < 1e-6 then twice = true break end
+				if turns[j] > v then at = j break end
+			end
+			if not twice then
+				for j = n, at, -1 do turns[j + 1] = turns[j] end
+				turns[at] = v
+				n = n + 1
 			end
 		end
 	end
-	for j = n + 1, #cuts do cuts[j] = nil end
-	return n
+	turns.n = n
+	for j = 1, n do
+		local v = turns[j]
+		turns.at[j] = Place(v <= 1 and v or 2 - v)
+	end
+	local j = 1
+	for b = 0, 31 do
+		while j <= n and turns[j] < b / 16 do j = j + 1 end
+		turns.first[b] = j
+	end
 end
 
--- A gradient written only when it differs from the one there (to a 255th of each channel), with the two colors
--- the texture keeps for it, set again rather than made anew.
-local function Q(r, g, b, a)
-	return floor(r * 255 + 0.5) * 16777216 + floor(g * 255 + 0.5) * 65536 + floor(b * 255 + 0.5) * 256 + floor((a or 1) * 255 + 0.5)
+-- The places strictly inside (u0, u1) where a region is cut, into `cuts`, in order, and the ramp's place at each
+-- into `cutAt`; returns how many.
+local cuts, cutAt = {}, {}
+local function Cuts(u0, u1)
+	if turns.of ~= grad then Turns() end
+	local lo, hi = u0 + phase + 1e-6, u1 + phase - 1e-6
+	if not (hi > lo) or hi - lo == math.huge then return 0 end
+	local list, count, n = turns, turns.n, 0
+	local base = floor(lo / 2) * 2
+	local j = turns.first[floor((lo - base) * 16)] or 1
+	while true do
+		while j <= count do
+			local x = base + list[j]
+			if x >= hi then return n end
+			if x > lo then
+				n = n + 1
+				cuts[n], cutAt[n] = x - phase, turns.at[j]
+			end
+			j = j + 1
+		end
+		base, j = base + 2, 1
+	end
 end
-local function Blend2(t, r0, g0, b0, r1, g1, b1, a)
-	local k0, k1 = Q(r0, g0, b0, a), Q(r1, g1, b1, a)
-	if t.shyK0 == k0 and t.shyK1 == k1 then return end
-	t.shyK0, t.shyK1 = k0, k1
+
+-- A blend between the colors at two places, with the two colors the texture keeps for it, set again rather than
+-- made anew. (Written only when it differs from the one there: the texture's shyK0 and shyK1, the two colors'
+-- numbers with the alpha's share added.)
+local function Blend(t, fine, j0, j1, a)
+	local R, G, B = fine[1], fine[2], fine[3]
 	local c0, c1 = t.shyC0, t.shyC1
 	if not c0 then
-		c0, c1 = CreateColor(r0, g0, b0, a), CreateColor(r1, g1, b1, a)
+		c0, c1 = CreateColor(R[j0], G[j0], B[j0], a), CreateColor(R[j1], G[j1], B[j1], a)
 		t.shyC0, t.shyC1 = c0, c1
 	else
-		c0:SetRGBA(r0, g0, b0, a)
-		c1:SetRGBA(r1, g1, b1, a)
+		-- (Our own two colors, set as SetRGBA sets them.)
+		c0.r, c0.g, c0.b, c0.a = R[j0], G[j0], B[j0], a
+		c1.r, c1.g, c1.b, c1.a = R[j1], G[j1], B[j1], a
 	end
 	t:SetGradient("HORIZONTAL", c0, c1)
 end
 
--- False for a region the game won't measure: one on a nameplate is restricted, and measuring it is an error.
-function Theme.Measurable(region)
-	local restricted = region:IsAnchoringRestricted()
-	return not (issecretvalue(restricted) or restricted)
+-- A frame's two ends (false: none to go by). A group's are asked once a pass of the watch.
+local function Ends(frame)
+	if issecretvalue(frame) or not frame then return false, false end
+	local fl, fr = frame:GetLeft(), frame:GetRight()
+	if issecretvalue(fl) or issecretvalue(fr) or not (fl and fr) or fr <= fl then return false, false end
+	return fl, fr
 end
-local Measurable = Theme.Measurable
+local function GroupEnds(group)
+	if group.asked ~= Held.pass then
+		group.asked = Held.pass
+		group.fl, group.fr = Ends(group.frame)
+	end
+	return group.fl, group.fr
+end
 
 -- Where a region stands in the ramp: its two ends, 0 to 1 across the screen (or across its frame, along), and
 -- its left and right as measured. nil while it has no place (not laid out, restricted, or measured as a secret).
@@ -1245,13 +1363,12 @@ local function Span(region)
 	local left, right = region:GetLeft(), region:GetRight()
 	if issecretvalue(left) or issecretvalue(right) or not (left and right) or right <= left then return nil end
 	if grad.spread == "along" then
-		local frame = region:GetParent()
-		local fl, fr = frame and frame:GetLeft(), frame and frame:GetRight()
-		if issecretvalue(fl) or issecretvalue(fr) or not (fl and fr) or fr <= fl then return nil end
+		local fl, fr = Ends(region:GetParent())
+		if not fl then return nil end
 		return (left - fl) / (fr - fl), (right - fl) / (fr - fl), left, right
 	end
 	local scale, screen = region:GetEffectiveScale(), Theme.ScreenWide()
-	if not (scale and screen and screen > 0) then return nil end
+	if issecretvalue(scale) or not (scale and screen and screen > 0) then return nil end
 	return left * scale / screen, right * scale / screen, left, right
 end
 
@@ -1272,24 +1389,40 @@ local function Slices(region, n)
 		list = {}
 		sliced[region] = list
 	end
-	local frame = region:GetParent()
-	local layer, sublevel = region:GetDrawLayer()
-	for i = #list + 1, n do
-		local t = frame:CreateTexture(nil, layer, nil, sublevel)
-		t:SetColorTexture(1, 1, 1, 1)
-		list[i] = t
+	if #list < n then
+		local frame = region:GetParent()
+		local layer, sublevel = region:GetDrawLayer()
+		for i = #list + 1, n do
+			local t = frame:CreateTexture(nil, layer, nil, sublevel)
+			t:SetColorTexture(1, 1, 1, 1)
+			list[i] = t
+		end
 	end
 	return list
 end
 
--- The slices shown as the region is, at its alpha; none beyond the `used` it has.
+-- The slices shown as the region is, at its alpha; none beyond the `used` it has. Each is told only what changed.
 local function Mirror(region, w)
 	local list = sliced[region]
 	if not list then return end
 	local shown, alpha = region:IsShown(), region:GetAlpha()
-	for i, t in ipairs(list) do
-		t:SetShown(shown and i <= (w.used or 0))
-		t:SetAlpha(alpha)
+	-- (A showing the game keeps to itself can't be handed on: taken as shown.)
+	if issecretvalue(shown) then shown = true end
+	local secret, used = issecretvalue(alpha), w.used or 0
+	for i = 1, #list do
+		local t = list[i]
+		local on = (shown and i <= used) or false
+		if t.shyOn ~= on then
+			t.shyOn = on
+			t:SetShown(on)
+		end
+		if secret then
+			t.shyAlpha = nil
+			t:SetAlpha(alpha)
+		elseif t.shyAlpha ~= alpha then
+			t.shyAlpha = alpha
+			t:SetAlpha(alpha)
+		end
 	end
 end
 
@@ -1313,8 +1446,8 @@ local function Hook(region)
 		local w = worn[region]
 		if not (w and w.ramped) then return end
 		worn[region] = nil
-		inRamp[region] = nil
-		w.ramped, w.used = nil, 0
+		w.ramped, w.used, w.u0, w.u1 = nil, 0, nil, nil
+		region.shyK0, region.shyK1 = nil, nil
 		Mirror(region, w)
 		if method == "SetColorTexture" then
 			painting = true
@@ -1325,89 +1458,205 @@ local function Hook(region)
 	for _, method in ipairs({ "SetVertexColor", "SetColorTexture", "SetTextColor", "SetGradient" }) do
 		if region[method] then hooksecurefunc(region, method, function() Taken(method) end) end
 	end
+	-- Shown or hidden by its owner: the watch is told, and its slices follow. (One that comes into sight may have
+	-- been moved out of it: its frame is measured for a while.)
 	local function Follow()
 		local w = worn[region]
-		if w then Mirror(region, w) end
+		if not w then return end
+		local shown = region:IsShown()
+		if issecretvalue(shown) then
+			w.seen = nil
+		elseif shown ~= w.seen then
+			w.seen = shown
+			local group = w.held
+			if shown and group then group.now, group.wake = true, Held.pass + Held.awake end
+		end
+		Mirror(region, w)
 	end
-	for _, method in ipairs({ "Show", "Hide", "SetShown", "SetAlpha" }) do
+	for _, method in ipairs({ "Show", "Hide", "SetShown" }) do
 		if region[method] then hooksecurefunc(region, method, Follow) end
 	end
+	if region.SetAlpha then
+		hooksecurefunc(region, "SetAlpha", function()
+			local w = worn[region]
+			if w then Mirror(region, w) end
+		end)
+	end
+	-- On another frame: listed under that one.
+	if region.SetParent then
+		hooksecurefunc(region, "SetParent", function()
+			local w = worn[region]
+			if not w then return end
+			Unhold(w)
+			if w.ramped then Hold(region, w) end
+		end)
+	end
+end
+
+-- A region in the ramp's colors, from where it was last found to stand (its places among the fine samples: w.i0
+-- and w.i1 its ends, w.im its middle): all there is to do as the ramp flows. Nothing is measured or worked out,
+-- and only what changed is written. One for each way a region takes the ramp; a region keeps its own (w.flow).
+local Flow = {}
+
+-- Words: the color at their middle, made to read.
+function Flow.ink(region, w)
+	local fine, N = FINE.l, FINE.N
+	local j = (w.im + FINE.s) % (N + N)
+	if j > N then j = N + N - j end
+	local k = fine.k[j]
+	if region.shyK0 ~= k then
+		region.shyK0 = k
+		painting = true
+		region:SetTextColor(fine[1][j], fine[2][j], fine[3][j])
+		painting = false
+	end
+end
+
+-- Art: a blend between the colors at its two ends.
+function Flow.blend(region, w)
+	local fine, N, s = FINE.m, FINE.N, FINE.s
+	local N2 = N + N
+	local j0 = (w.i0 + s) % N2
+	if j0 > N then j0 = N2 - j0 end
+	local j1 = (w.i1 + s) % N2
+	if j1 > N then j1 = N2 - j1 end
+	local K, ak = fine.k, w.ak
+	local k0, k1 = K[j0] + ak, K[j1] + ak
+	if region.shyK0 ~= k0 or region.shyK1 ~= k1 then
+		region.shyK0, region.shyK1 = k0, k1
+		painting = true
+		Blend(region, fine, j0, j1, w.alpha or 1)
+		painting = false
+	end
+end
+
+-- Art whose alpha an animation runs: one color, the ramp's at its middle (a gradient shows as white).
+function Flow.flat(region, w)
+	local fine, N = FINE.m, FINE.N
+	local j = (w.im + FINE.s) % (N + N)
+	if j > N then j = N + N - j end
+	local k = fine.k[j] + w.ak
+	if region.shyK0 ~= k or region.shyK1 ~= false then
+		region.shyK0, region.shyK1 = k, false
+		painting = true
+		region:SetVertexColor(fine[1][j], fine[2][j], fine[3][j], w.alpha or 1)
+		painting = false
+	end
+end
+
+-- A flat stripe: a blend while the ramp runs straight across it, else cut into slices where it bends.
+function Flow.stripe(region, w)
+	local n = Cuts(w.u0, w.u1)
+	if n == 0 then
+		if w.used ~= 0 or w.cut ~= false then
+			-- Whole again (or the first time): its own fill back, written afresh, its slices put away.
+			w.used, w.cut = 0, false
+			region.shyK0, region.shyK1 = nil, nil
+			painting = true
+			region:SetColorTexture(1, 1, 1, 1)
+			painting = false
+			Mirror(region, w)
+		end
+		if w.flat then return Flow.flat(region, w) end
+		return Flow.blend(region, w)
+	end
+	local fine, N, s = FINE.m, FINE.N, FINE.s
+	local N2 = N + N
+	local K, a, ak = fine.k, w.alpha or 1, w.ak
+	painting = true
+	-- The region stands clear; a slice a straight piece, each from where the one before it ends.
+	if w.cut ~= true then
+		w.cut = true
+		region.shyK0, region.shyK1 = nil, nil
+		region:SetColorTexture(1, 1, 1, 0)
+	end
+	local list = Slices(region, n + 1)
+	local u0, u1 = w.u0, w.u1
+	local wide = w.right - w.left
+	local x0 = 0
+	local j0 = (w.i0 + s) % N2
+	if j0 > N then j0 = N2 - j0 end
+	for i = 1, n + 1 do
+		local t = list[i]
+		-- An end is set again only when it moved by a part of a unit (or the slice came into use).
+		if not t.shyX0 or abs(t.shyX0 - x0) > 0.05 then
+			t.shyX0 = x0
+			t:SetPoint("TOPLEFT", region, "TOPLEFT", x0, 0)
+		end
+		local x1, j1
+		if i > n then
+			x1 = wide
+			j1 = (w.i1 + s) % N2
+			if j1 > N then j1 = N2 - j1 end
+			if t.shyX1 ~= true then
+				t.shyX1 = true
+				t:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT")
+			end
+		else
+			x1, j1 = (cuts[i] - u0) / (u1 - u0) * wide, cutAt[i]
+			if not t.shyX1 or t.shyX1 == true or abs(t.shyX1 - x1) > 0.05 then
+				t.shyX1 = x1
+				t:SetPoint("BOTTOMRIGHT", region, "BOTTOMLEFT", x1, 0)
+			end
+		end
+		local k0, k1 = K[j0] + ak, K[j1] + ak
+		if t.shyK0 ~= k0 or t.shyK1 ~= k1 then
+			t.shyK0, t.shyK1 = k0, k1
+			Blend(t, fine, j0, j1, a)
+		end
+		x0, j0 = x1, j1
+	end
+	w.used = n + 1
+	painting = false
+	-- (Its slices shown as it is, and at its alpha: an animation may run that, which nothing tells of.)
+	Mirror(region, w)
+end
+
+-- A region laid in the ramp where it was just found to stand: the way it takes it chosen, the samples it reads
+-- made, its slices told its showing.
+local function Color(region, w)
+	local kind = w.kind
+	if kind == "ink" then
+		Fine(FINE.l)
+		w.flow = Flow.ink
+	else
+		Fine(FINE.m)
+		if kind == "paint" then
+			w.flow = Flow.stripe
+		else
+			if w.used ~= 0 or w.cut ~= false then
+				-- The first time: written afresh.
+				w.used, w.cut = 0, false
+				region.shyK0, region.shyK1 = nil, nil
+			end
+			w.flow = w.flat and Flow.flat or Flow.blend
+		end
+	end
+	w.flow(region, w)
+	Mirror(region, w)
 end
 
 local function LayRamp(region, w)
 	Hook(region)
 	RememberTex(region, w)
-	local a = w.alpha or 1
 	local u0, u1, left, right = Span(region)
 	w.ramped, w.left, w.right = true, left, right
-	inRamp[region] = w
-	painting = true
-	if not u0 then
-		-- No place yet: the key color, until the watch finds it on screen.
-		w.u0, w.u1, w.used, w.cut = nil, nil, 0, nil
-		region.shyK0, region.shyK1 = nil, nil
-		if w.kind ~= "ink" then region:SetVertexColor(1, 1, 1, 1) end
-		APPLY[w.kind](region, accent[1], accent[2], accent[3], a)
-	elseif w.kind == "ink" then
+	Hold(region, w)
+	-- (A place off any screen there could be is none: its colors couldn't be looked up.)
+	if u0 and abs(u0) < 1e6 and abs(u1) < 1e6 then
+		-- (A place found: something is afoot on its frame, which the watch measures at every look for a while.)
+		w.held.wake = Held.pass + Held.awake
 		w.u0, w.u1 = u0, u1
-		local r, g, b = Read((u0 + u1) / 2, LUT.l)
-		local k = Q(r, g, b, 1)
-		if region.shyK0 ~= k then
-			region.shyK0 = k
-			region:SetTextColor(r, g, b)
-		end
-	else
-		w.u0, w.u1 = u0, u1
-		local n = w.kind == "paint" and Cuts(u0, u1) or 0
-		if n == 0 then
-			if w.used ~= 0 or w.cut ~= false then
-				-- Whole again (or the first time): its own fill back, written afresh.
-				w.used, w.cut = 0, false
-				region.shyK0, region.shyK1 = nil, nil
-				if w.kind == "paint" then region:SetColorTexture(1, 1, 1, 1) end
-			end
-			if region.shyFlat then
-				-- One color, the ramp's at its middle (an animated alpha shows a gradient as white).
-				local r, g, b = Read((u0 + u1) / 2, LUT.m)
-				local k = Q(r, g, b, a)
-				if region.shyK0 ~= k or region.shyK1 ~= false then
-					region.shyK0, region.shyK1 = k, false
-					region:SetVertexColor(r, g, b, a)
-				end
-			else
-				local r0, g0, b0 = Read(u0, LUT.m)
-				local r1, g1, b1 = Read(u1, LUT.m)
-				Blend2(region, r0, g0, b0, r1, g1, b1, a)
-			end
-		else
-			-- The region stands clear; a slice a straight piece, each from where the one before it ends.
-			if w.cut ~= true then
-				w.cut = true
-				region.shyK0, region.shyK1 = nil, nil
-				region:SetColorTexture(1, 1, 1, 0)
-			end
-			local list = Slices(region, n + 1)
-			local wide = right - left
-			local from, x0 = u0, 0
-			for i = 1, n + 1 do
-				local to = cuts[i] or u1
-				local x1 = i == n + 1 and wide or (to - u0) / (u1 - u0) * wide
-				local t = list[i]
-				-- Laid again only when it moved by a part of a unit (or a slice came into use).
-				if not t.shyX0 or abs(t.shyX0 - x0) > 0.05 or abs(t.shyX1 - x1) > 0.05 or t.shyLast ~= (i == n + 1) then
-					t.shyX0, t.shyX1, t.shyLast = x0, x1, i == n + 1
-					t:ClearAllPoints()
-					t:SetPoint("TOPLEFT", region, "TOPLEFT", x0, 0)
-					if i == n + 1 then t:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT") else t:SetPoint("BOTTOMRIGHT", region, "BOTTOMLEFT", x1, 0) end
-				end
-				local r0, g0, b0 = Read(from, LUT.m)
-				local r1, g1, b1 = Read(to, LUT.m)
-				Blend2(t, r0, g0, b0, r1, g1, b1, a)
-				from, x0 = to, x1
-			end
-			w.used = n + 1
-		end
+		w.i0, w.i1, w.im = Place(u0), Place(u1), Place((u0 + u1) / 2)
+		w.ak, w.flat = floor((w.alpha or 1) * 255 + 0.5) * 16777216, region.shyFlat
+		return Color(region, w)
 	end
+	-- No place yet: the key color, until the watch finds it on screen.
+	w.u0, w.u1, w.used, w.cut = nil, nil, 0, nil
+	region.shyK0, region.shyK1 = nil, nil
+	painting = true
+	if w.kind ~= "ink" then region:SetVertexColor(1, 1, 1, 1) end
+	APPLY[w.kind](region, accent[1], accent[2], accent[3], w.alpha or 1)
 	painting = false
 	Mirror(region, w)
 end
@@ -1423,7 +1672,6 @@ local function Lay(region, w, a)
 	painting = true
 	if w.ramped then
 		w.ramped, w.used, w.u0, w.u1, w.cut = nil, 0, nil, nil, nil
-		inRamp[region] = nil
 		region.shyK0, region.shyK1 = nil, nil
 		Mirror(region, w)
 		if w.kind == "tint" and w.tex then
@@ -1524,7 +1772,6 @@ local function Repaint()
 		if reader then ok, r, g, b, a = pcall(region[reader], region) end
 		if reader and not (ok and Near(r, w.r) and Near(g, w.g) and Near(b, w.b)) then
 			worn[region] = nil
-			inRamp[region] = nil
 		else
 			-- A texture's tint and its alpha are one value: a new color keeps the alpha it has now (a button's
 			-- wash faded out stays out), unless the color carries its own.
@@ -1533,44 +1780,159 @@ local function Repaint()
 	end
 end
 
--- The watch: where every region in the ramp stands, looked at WATCH times a second, and one moved (or laid out only
--- now) laid again; with the flow on, every one shown laid again each TICK as the ramp drifts. It walks the regions in
--- the ramp alone (inRamp), reads their colors from the samples, and writes only what changed. Made once, the first
--- time a ramp is worn; it does nothing while none is.
-local TICK, WATCH = 0.125, 4
-local FLOW_SPEED = 0.008   -- of the ramp a second, for each step of the flow
+-- The watch: every tick (PACE) it goes round the frames that hold a region in the ramp (Held), and passes by one
+-- that doesn't show. A frame is looked at PACE.looks times a second, the frames taking turns so no tick looks at
+-- them all. A look asks whether the frame itself moved. One that did, or had a region given a place, is awake
+-- for PACE.awake seconds: every region on it is measured at each look. One at rest is measured at every
+-- PACE.rest'th look. A frame just shown, and one a region was listed or shown on, is measured at the next tick
+-- and is awake after. A region found moved (or laid out only now) is laid again. With the flow on, every region
+-- shown is colored again each tick from where it was last found, as the ramp drifts: its colors looked up, and
+-- only what changed written. Made once, the first time a ramp is worn; it does nothing while none is.
 local watching
-local function Moved(region, w)
-	if not Measurable(region) then return w.u0 ~= nil end
+local function Moved(region, w, group)
+	local restricted = region:IsAnchoringRestricted()
+	if issecretvalue(restricted) or restricted then return w.u0 ~= nil end
 	local left, right = region:GetLeft(), region:GetRight()
 	if issecretvalue(left) or issecretvalue(right) then return false end
 	if not (left and right) then return w.u0 ~= nil end
-	if not w.u0 then return true end
+	-- (One with no width has no place to find.)
+	if not w.u0 then return right > left end
 	if grad.spread == "along" then
-		local u0, u1 = Span(region)
+		local u0, u1
+		if group.frame then
+			local fl, fr = GroupEnds(group)
+			if fl and right > left then u0, u1 = (left - fl) / (fr - fl), (right - fl) / (fr - fl) end
+		else
+			u0, u1 = Span(region)
+		end
 		return not u0 or abs(u0 - w.u0) > 1e-3 or abs(u1 - w.u1) > 1e-3
 	end
 	return abs(left - (w.left or 0)) > 0.25 or abs(right - (w.right or 0)) > 0.25
 end
+
+-- Whether a frame has moved since it was last asked. (One the game won't measure never says so: its regions are
+-- measured as a frame at rest's are.)
+local function Stirred(group)
+	local frame = group.frame
+	local restricted = frame:IsAnchoringRestricted()
+	if issecretvalue(restricted) or restricted then return false end
+	local left, right = frame:GetLeft(), frame:GetRight()
+	if issecretvalue(left) or issecretvalue(right) then return false end
+	local was, wasRight = group.left, group.right
+	group.left, group.right = left, right
+	if not (left and right) then return false end
+	return not (was and wasRight) or abs(left - was) > 0.25 or abs(right - wasRight) > 0.25
+end
+
+-- One frame's regions, on a tick that colors them (the flow) or looks at the frame (`look`). `whole`: every region
+-- is measured.
+local function Pass(group, flowing, look, whole)
+	local frame, pass = group.frame, Held.pass
+	if frame then
+		local visible = frame:IsVisible()
+		if not (issecretvalue(visible) or visible) then
+			group.seen, group.now = false, nil
+			return
+		end
+		if not group.seen then
+			-- Just shown: measured now, whoever's turn it is.
+			group.seen, group.wake, whole = true, pass + Held.awake, true
+			Stirred(group)
+		elseif look then
+			if Stirred(group) then group.wake = pass + Held.awake end
+			-- (Awake: measured at every look.)
+			whole = whole or group.wake >= pass
+		end
+		-- (A region just listed or shown on it: measured now.)
+		if group.now then group.now, whole = nil, true end
+	else
+		group.now, whole = nil, look
+	end
+	local regions = group.regions
+	if not whole then
+		-- The flow alone: each region that shows, from where it was last found. Whether it shows is known from its
+		-- owner showing or hiding it (its hooks): on a frame that shows, nothing else changes it. (One apart is
+		-- asked every time.)
+		if not flowing then return end
+		for i = 1, group.n do
+			local w = group[i]
+			-- (One with no place has nothing to drift: only a place found lays it again. One that left the
+			-- ramp has none.)
+			if w.u0 then
+				local visible = w.seen
+				if visible == nil or not frame then
+					visible = regions[i]:IsVisible()
+					if issecretvalue(visible) then visible = true end
+					w.seen = visible
+				end
+				if visible then w.flow(regions[i], w) end
+			end
+		end
+		return
+	end
+	local i = 1
+	while i <= group.n do
+		local w = group[i]
+		if not w.ramped then
+			-- It left the ramp: off the list.
+			local n = group.n
+			w.held = nil
+			group[i], regions[i] = group[n], regions[n]
+			group[n], regions[n] = nil, nil
+			group.n = n - 1
+		else
+			local region = regions[i]
+			local visible = region:IsVisible()
+			if issecretvalue(visible) then visible = true end
+			w.seen = visible
+			if visible then
+				if Moved(region, w, group) then
+					LayRamp(region, w)
+				elseif w.u0 then
+					if flowing then
+						w.flow(region, w)
+					elseif w.used and w.used > 0 then
+						Mirror(region, w)
+					end
+				end
+			end
+			i = i + 1
+		end
+	end
+end
+
 local function Watch()
 	if watching then return end
 	watching = true
-	local last, beat = GetTime(), 0
-	C_Timer.NewTicker(TICK, Shy.Clocked("theme: the ramp's watch", function()
+	local last = GetTime()
+	local every = max(1, floor(1 / (PACE.tick * PACE.looks) + 0.5))   -- ticks from one look at a frame to the next
+	local round = every * PACE.rest                                    -- and between two that measure one at rest
+	C_Timer.NewTicker(PACE.tick, Shy.Clocked("theme: the ramp's watch", function()
 		local now = GetTime()
 		local dt = now - last
 		last = now
 		if not grad then return end
 		local flowing = grad.flow > 0
-		if flowing then phase = (phase + dt * grad.flow * FLOW_SPEED) % 2 end
-		beat = beat + 1
-		if not flowing and beat % floor(1 / (TICK * WATCH) + 0.5) ~= 0 then return end
-		for region, w in pairs(inRamp) do
-			if w.ramped and worn[region] == w then
-				-- (One with no place has nothing to drift: only a place found lays it again.)
-				if region:IsVisible() and ((flowing and w.u0) or Moved(region, w)) then LayRamp(region, w) end
-			else
-				inRamp[region] = nil
+		if flowing then
+			phase = (phase + dt * grad.flow * PACE.flow) % 2
+			FINE.s = Place(phase)
+		end
+		local pass = Held.pass + 1
+		Held.pass = pass
+		local groups = Held.groups
+		for i = Held.n, 1, -1 do
+			local group = groups[i]
+			local beat = (pass + group.turn) % round
+			local look = beat % every == 0
+			if flowing or look or group.now then
+				Pass(group, flowing, look, beat == 0)
+				if group.n == 0 then
+					-- Nothing left on it: the frame off the list.
+					if group.frame then Held.of[group.frame] = nil else Held.apart = nil end
+					groups[i] = groups[Held.n]
+					groups[Held.n] = nil
+					Held.n = Held.n - 1
+				end
 			end
 		end
 	end))
@@ -1600,9 +1962,7 @@ local function Grey(path) return IsMark(path) and path or path .. "Mono" end
 
 -- Pixels a unit where a region stands, or nil while it can't be told.
 local function PerUnit(region)
-	local scale = region:GetEffectiveScale()
-	if not scale or issecretvalue(scale) or scale <= 0 then return nil end
-	return scale / PixelUtil.GetPixelToUIUnitFactor()
+	return Shy.Per(region)
 end
 
 -- The sheet's size nearest `units` where `region` stands, and where it is on the sheet: size, x, y (texels), and
@@ -2550,8 +2910,8 @@ function Effect.Copy(fs, l, ink)
 		Effect.copied = Effect.copied + 1
 	end
 	copies.on, copies.ink = true, ink
-	local scale = fs:GetEffectiveScale()
-	local px = (not issecretvalue(scale) and type(scale) == "number" and scale > 0) and PixelUtil.GetPixelToUIUnitFactor() / scale or 1
+	local per = Shy.Per(fs)
+	local px = per and 1 / per or 1
 	for i, c in ipairs(copies) do
 		local d = Effect.DIAGONALS[i]
 		c:ClearAllPoints()
@@ -2965,6 +3325,22 @@ function Seat.Ink(file, size, text)
 		if l and r then across = (l - r) / 2 * size / 1000 end
 	end
 	return across, under
+end
+
+-- Where a one-line string's capitals stand in it: how far under its top their top and their foot lie, by its face's
+-- measures (the game centres a face's ascender and descender on the line, as Seat.Ink has it). For laying something
+-- round words by their ink, not their box (which keeps room for descenders). nil where it can't be told.
+function Theme.Capitals(fs)
+	local file, size = fs:GetFont()
+	local tall = fs:GetStringHeight()
+	if type(file) ~= "string" or issecretvalue(file) or not Seat.Number(size) or size <= 0 or not Seat.Number(tall) then
+		return nil
+	end
+	local face = Seat.Face(file)
+	if not face then return nil end
+	local _, under = Seat.Ink(file, size, "H")
+	local middle, half = tall / 2 + under, face.cap * size / 2000
+	return middle - half, middle + half
 end
 
 function Seat.Place(fs, s)

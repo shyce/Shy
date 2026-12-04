@@ -282,6 +282,7 @@ end
 -- Shift + right-click on the shelf
 
 local shield
+local shielded = false   -- the shield is up (it is shown and hidden here alone)
 
 local function Kind(who)
 	if who.player then return who.foe and "foe" or "friend" end
@@ -339,7 +340,10 @@ end
 local function Guard()
 	if not shield then return end
 	local up = (IsShiftKeyDown() and OnShelf()) and true or false
-	if up ~= shield:IsShown() then shield:SetShown(up) end
+	if up ~= shielded then
+		shielded = up
+		shield:SetShown(up)
+	end
 end
 
 local function Shield()
@@ -399,21 +403,23 @@ function C.Start()
 	Shield()
 	-- What changes what the mouse may be on while it rests: the units watched and their auras, your coatings.
 	local stirs = { "player", "target", "party1", "party2", "party3", "party4" }
+	local stirred = Shy.Clocked("buffs: an icon may have moved", Stirred)
 	for i = 1, #stirs, 2 do
 		local f = CreateFrame("Frame")
 		f:RegisterUnitEvent("UNIT_AURA", stirs[i], stirs[i + 1])
-		f:SetScript("OnEvent", Stirred)
+		f:SetScript("OnEvent", stirred)
 	end
 	local others = CreateFrame("Frame")
 	others:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
 	others:RegisterEvent("PLAYER_TARGET_CHANGED")
 	others:RegisterEvent("GROUP_ROSTER_UPDATE")
-	others:SetScript("OnEvent", Stirred)
-	ticker = C_Timer.NewTicker(LOOK, function()
-		local ok, err = pcall(function()
-			Look()
-			Guard()
-		end)
+	others:SetScript("OnEvent", stirred)
+	local function Step()
+		Look()
+		Guard()
+	end
+	ticker = C_Timer.NewTicker(LOOK, Shy.Clocked("buffs: the icon under the mouse", function()
+		local ok, err = pcall(Step)
 		if not ok then Report("looking", err) end
-	end)
+	end))
 end

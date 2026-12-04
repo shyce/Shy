@@ -308,6 +308,7 @@ end
 
 function R.Measure()
 	local g = ns.Layout.IsActive() and ns.Layout.Plan() or nil
+	R.plan = g   -- the plan the racks stand by, for their drawers' grips
 	if g then
 		for _, def in ipairs(RACKS) do Measure(def, g) end
 	else

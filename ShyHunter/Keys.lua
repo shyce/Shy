@@ -15,9 +15,16 @@ local K = {}
 ns.Keys = K
 
 local SHOW, ATTACK = "#showtooltip", "/startattack"
--- Your pet goes in with every shot and strike, while it has nothing to fight: it runs up when you are out of range,
--- and is never called off what it holds. (The Attack key sends it at your target whatever it is doing.)
-local PET = "/petattack [@pettarget,noexists]"
+-- Your pet goes in with every shot and strike, while it has nothing to fight (or what it fought is dead): it runs up
+-- when you are out of range, and a sting on a second enemy doesn't call it off the first. Hunter's Mark and the
+-- Attack key send it at your target whatever it is doing: the mark is how you pick what it fights.
+local PET = "/petattack [@pettarget,noexists][@pettarget,dead]"
+-- The pet's key mends it, calls it, or revives it. Once its body is gone the game can't tell a dead pet from one
+-- sent away, so the key is written again when your pet dies (or the game says it's dead): Revive Pet then.
+local CALL = "/cast [pet,@pet,nodead] {136}; [@pet,dead] {982}; {883}"
+local REVIVE = "/cast [pet,@pet,nodead] {136}; {982}"
+local PETS = { name = "Pet", key = "V", asdf = "V", live = true, what = "Mend Pet. Call Pet with none out, Revive Pet when it's dead",
+	SHOW, CALL }
 local Either = Shy.Keys.Either
 
 -- What a build has on a key in place of the plain job. Survival fights in reach: its two strikes stand where the
@@ -75,16 +82,15 @@ local JOBS = {
 	-- With ASDF, W is under the ring finger, free while you stand or back off with F: where you slow what comes at you.
 	{ name = "Concussive", key = "G", asdf = "W", what = "Concussive Shot",
 		SHOW, "/cast {5116}", PET, by = { survival = KICK } },
-	{ name = "Pet", key = "V", asdf = "V", what = "Mend Pet. Call Pet with none out, Revive Pet over its body",
-		SHOW, "/cast [pet,@pet,nodead] {136}; [@pet,dead] {982}; {883}" },
+	PETS,
 	-- Pressed in every tough fight: an easy key (with ASDF, C under the middle finger, free while you run on S).
 	{ name = "Rapid Fire", key = "X", asdf = "C", what = "Rapid Fire",
 		SHOW, "/cast {3045}", by = { survival = FEIGN } },
 	{ name = "Travel", role = "travel", key = "3", asdf = "3", stay = true, what = "Aspect of the Cheetah. Aspect of the Pack in a group",
 		SHOW, "/cast [group,known:{13159}] {13159}; {5118}" },
 	-- Pressed before every pull: an easy key (with ASDF, X under the ring finger, pressed before you set off).
-	{ name = "Hunter's Mark", key = "C", asdf = "X", what = "Hunter's Mark",
-		SHOW, "/cast {1130}", PET },
+	{ name = "Hunter's Mark", key = "C", asdf = "X", what = "Hunter's Mark, and your pet attacks it",
+		SHOW, "/cast {1130}", "/petattack" },
 	-- What you stay in, on 1 2 3: the Hawk to fight, the Monkey when they reach you, the Cheetah to travel.
 	{ name = "Aspect", key = "1", asdf = "1", stay = true, what = "Aspect of the Hawk. Aspect of the Monkey until 10",
 		SHOW, "/cast [known:{13165}] {13165}; {13163}", by = { survival = IN_REACH } },
@@ -338,7 +344,41 @@ function K.List()
 	return Shy.Keys.List(JOBS, OPTS, T)
 end
 
--- From login on, the bags' keys follow the bags and the layout your build.
+-- Whether your pet is dead: the pet key revives it then. Written again out of a fight.
+local dead = false
+local function Dead(now)
+	if now == dead then return end
+	dead = now
+	PETS[2] = dead and REVIVE or CALL
+	Shy.Keys.Follow()
+end
+K.Dead = Dead
+
+local function Watched(_, event, _, message)
+	if event == "UI_ERROR_MESSAGE" then
+		-- (Call Pet or a pet's spell, pressed with your pet dead)
+		if not issecretvalue(message) and message ~= nil
+			and (message == ERR_PET_SPELL_DEAD or message == SPELL_FAILED_CUSTOM_ERROR_63) then Dead(true) end
+		return
+	end
+	if event == "PET_STABLE_CLOSED" then
+		Dead(false)   -- (another pet may be out now: the game says so again if not)
+		return
+	end
+	if not UnitExists("pet") then return end
+	local gone = UnitIsDead("pet")
+	if issecretvalue(gone) then return end
+	Dead(gone == true)
+end
+
+-- From login on, the bags' keys follow the bags and the layout your build; the pet key, your pet.
 function ns.SetupKeys()
 	Shy.Keys.Watch(T, JOBS, OPTS)
+	local watch = CreateFrame("Frame")
+	watch:RegisterUnitEvent("UNIT_PET", "player")
+	watch:RegisterUnitEvent("UNIT_HEALTH", "pet")
+	watch:RegisterEvent("UI_ERROR_MESSAGE")
+	watch:RegisterEvent("PET_STABLE_CLOSED")
+	watch:SetScript("OnEvent", Watched)
+	Watched(nil, "UNIT_PET")
 end

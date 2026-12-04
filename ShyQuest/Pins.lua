@@ -394,8 +394,9 @@ local function Pool(parent, size, mini)
 		if not pin then
 			pin = NewPin(parent, size, mini)
 			pin:Loosen()
-			pin.level = parent:GetFrameLevel() + 1 + math.max(0, PIN.levels - self.used)
-			pin:SetFrameLevel(pin.level)
+			-- (rise: how far over its layer it stands. The layer's own level is another on another canvas.)
+			pin.rise = 1 + math.max(0, PIN.levels - self.used)
+			pin:SetFrameLevel(parent:GetFrameLevel() + pin.rise)
 			self[self.used] = pin
 		end
 		return pin
@@ -997,8 +998,9 @@ function ns.LEGS.Path(a, b)
 				waits = true
 			else
 				LEGS.heard[key] = nil
+				-- (A ride on it, or a long walk by stops: drawn piece by piece, each a walk the ground finds quickly.)
 				for i = 1, journey and journey.n or 0 do
-					if journey[i].by ~= "walk" then
+					if journey[i].by ~= "walk" or journey[i].via or journey.n > 1 then
 						rides = journey
 						break
 					end
@@ -1102,21 +1104,32 @@ function ns.LEGS.Heard(key)
 end
 
 -- A journey as the pieces a leg is drawn from: { n, [i] = { by, a, b (places: continent, north, west, up),
--- flight (a flight's, as the pin VOYAGE.Flown asks for), sign (a crossing's, for its color) } }.
+-- flight (a flight's, as the pin VOYAGE.Flown asks for), sign (a crossing's, for its color), seconds } }, with the
+-- journey's seconds. A walk by stops (part.via) is a piece from each to the next, as the journey reckoned it.
 function ns.LEGS.Pieces(journey)
-	local out = { n = journey.n }
+	local out = { n = 0, seconds = journey.seconds }
+	local function Piece(by, from, to, seconds)
+		local piece = { by = by, seconds = seconds,
+			a = { continent = from.world, north = from.north, west = from.west, up = from.up },
+			b = { continent = to.world, north = to.north, west = to.west, up = to.up } }
+		out.n = out.n + 1
+		out[out.n] = piece
+		return piece
+	end
 	for i = 1, journey.n do
 		local part = journey[i]
 		local from, to = part.from, part.to
-		local piece = { by = part.by,
-			a = { continent = from.world, north = from.north, west = from.west, up = from.up },
-			b = { continent = to.world, north = to.north, west = to.west, up = to.up } }
+		local parts = part.parts
+		for k, stop in ipairs(part.via or {}) do
+			Piece(part.by, from, stop, parts and parts[k])
+			from = stop
+		end
+		local piece = Piece(part.by, from, to, parts and parts[#parts] or part.seconds)
 		if part.by == "flight" and from.node and to.node then
 			piece.flight = { stop = { leg = "flight" .. from.node .. ">" .. to.node } }
 		end
 		local look = part.by ~= "walk" and Shy.Way.RIDES and Shy.Way.RIDES[part.by]
 		piece.sign = look and look.sign ~= "flight" and look.sign or nil
-		out[i] = piece
 	end
 	return out
 end
@@ -1129,6 +1142,7 @@ function ns.LEGS.Retry()
 	LEGS.retrying = true
 	C_Timer.After(LEGS.again, function()
 		LEGS.retrying = false
+		look.owed = true
 		if layer and layer:IsVisible() and ns.ApplyPins then ns.ApplyPins(true) end
 	end)
 end
@@ -1294,32 +1308,129 @@ end
 
 -- The way over the ground to a stop, as its trail is drawn on both maps (W.Way: none while the journey to the
 -- place is still being found).
-function ns.TrailWay(stop)
-	return W.Way(stop.continent, stop.north, stop.west, W.Prefer(stop))
+-- Asked of the ground once a frame for a place, whoever asks: the minimap, the world map and whoever reads
+-- whether the level changes ahead are given the one answer. The last answers are kept by place (TRAIL.n of
+-- them, the oldest let go).
+--   age: seconds old an answer may be and still do, for whoever only looks whether the way is another (0: this
+--   frame's). Standing where it was asked from, with a way found and nothing new for STILL_AFTER seconds (no
+--   other way, no news of the ground, no route built again), one STILL seconds old does: ShyWay says nothing
+--   of a way found anew, so it is still asked, seldom.
+--   None: this frame's, from where the player stands, whatever was kept.
+ns.TRAIL = { n = 4, next = 0, STILL_AFTER = 3, STILL = 1 }
+function ns.TrailWay(stop, age)
+	local TRAIL = ns.TRAIL
+	local continent, north, west = stop.continent, stop.north, stop.west
+	local level, up = W.Prefer(stop)
+	local now = GetTime()
+	local hereNorth, hereWest = W.Here()
+	local kept
+	for i = 1, TRAIL.n do
+		local each = TRAIL[i]
+		if each and each.north == north and each.west == west and each.continent == continent and each.level == level and each.up == up then
+			kept = each
+			break
+		end
+	end
+	local still = false
+	if kept then
+		local old = now - kept.at
+		still = kept.fromNorth == hereNorth and kept.fromWest == hereWest
+		if old == 0 then
+			if still then return kept.way, kept.point, kept.short end
+		elseif age and old > 0 then
+			if still and kept.point ~= "working" and now - kept.stirred >= TRAIL.STILL_AFTER then age = math.max(age, TRAIL.STILL) end
+			if old < age then return kept.way, kept.point, kept.short end
+		end
+	else
+		TRAIL.next = TRAIL.next % TRAIL.n + 1
+		kept = TRAIL[TRAIL.next] or {}
+		TRAIL[TRAIL.next] = kept
+		kept.continent, kept.north, kept.west, kept.level, kept.up = continent, north, west, level, up
+		kept.way, kept.point, kept.short = nil, nil, nil
+	end
+	local from = debugprofilestop()
+	local way, point, short = W.Way(continent, north, west, level, up)
+	if not still or way ~= kept.way or (point == "working") ~= (kept.point == "working") then kept.stirred = now end
+	kept.at, kept.fromNorth, kept.fromWest = now, hereNorth, hereWest
+	kept.way, kept.point, kept.short = way, point, short
+	TRAIL.clock = TRAIL.clock or Shy.Clock("trail: asked of the ground")
+	TRAIL.clock:Lap(debugprofilestop() - from)
+	return way, point, short
 end
+-- (News of the ground, or the route built again: asked anew. news: another way may be on its way too.)
+function ns.TRAIL.Forget(news)
+	local TRAIL = ns.TRAIL
+	local now = GetTime()
+	for i = 1, TRAIL.n do
+		local each = TRAIL[i]
+		if each then
+			each.at = -1
+			if news then each.stirred = now end
+		end
+	end
+end
+if Shy.Memory then
+	Shy.Memory.Cache("Quest pins: the trail as last asked", function()
+		for i = 1, ns.TRAIL.n do ns.TRAIL[i] = nil end
+	end, function()
+		local count = 0
+		for i = 1, ns.TRAIL.n do
+			if ns.TRAIL[i] then count = count + 1 end
+		end
+		return count
+	end)
+end
+
+-- A stop the ground knows no way up to: the line leads to the foot of it (Shy.Way.Trail's `short`), and the
+-- card says the rest is yours to find. A way through ground that would kill you (way.deadly: the way round is
+-- too long to send you) says so. Read from the trail kept, nothing asked.
+ns.cardNotes = ns.cardNotes or {}
+table.insert(ns.cardNotes, function(stop)
+	if not stop.north or not stop.continent or not W.Known() or stop.continent ~= W.continent then return nil end
+	local fromNorth, fromWest = W.Here()
+	local way, _, short = Shy.Way.Trailed(stop.continent, stop.north, stop.west, fromNorth, fromWest)
+	-- (A long walk is led a stop at a time: the line ends at the next one, and goes on from there.)
+	if short and short.stop then return "The line leads by " .. (short.via or "a stop on the way") .. " first." end
+	if short then return "Find the way up from where the line ends." end
+	if type(way) == "table" and way.deadly then return "This way crosses ground far above your level." end
+end)
 
 -- Where a leg from route pin `from` sets out walking: where its flight or crossing lands, else its place.
 function ns.LEGS.Setout(from)
 	return from.stop and from.stop.land or from
 end
 
--- The world map's pens (SetupMap): the player's trail and a hovered route. Each leg has a pen of its own
--- (LEGS.pens, LayLegs).
+-- The world map's pens (SetupMap): the player's trail (with its link, the piece that leads to it from off
+-- it) and a hovered route. Each leg has a pen of its own (LEGS.pens, LayLegs).
 local youPen, askPen
 
--- The trail on the world map. It moves with the player, so it is re-laid on a timer while the map is
--- open (SetupMap), not only on a route rebuild.
+-- The trail on the world map. It moves with the player, so it is looked at on a timer while the map is
+-- open (SetupMap), not only on a route rebuild. Along a way it is laid once for the stretch walked, and only
+-- its start follows them (Shy.Maps.Start, as the minimap's): laid again for the next stretch, or the map.
 --   you.to: its end in canvas units, with .rim (how far short of the pin it stops), .from (how far
 --   from the player it starts) and .stop (the stop the pin is, for the way to it).
 --   you.path: the way to it, smoothed (Smoothed), with where each of its points is on the shown map
 --   (fx, fy; false off it), kept for as long as the way and the map are the same.
 --   you.to.off: the place isn't on the shown map (a city's, with the way leading out of its gate): the
 --   ribbon runs along the way to where it leaves the map, and ends there.
+--   you.road: all it was laid from, in order (you.Kept).
 local you = { path = { north = {}, west = {}, fx = {}, fy = {}, rx = {}, ry = {} } }
--- The trail cut short of you and of the pin, and drawn if any is left.
-local function Cut(count, head, tail)
-	count = Trim(count, head, tail)
-	if count > 1 then Ribbon(youPen, count, you.color) end
+-- Whether the trail stands as laid: everything it is laid from is what it was. Kept for the next time if not.
+function you.Kept(...)
+	local road, same = you.road, true
+	if not road then
+		road, same = {}, false
+		you.road = road
+	end
+	for i = 1, select("#", ...) do
+		local value = select(i, ...)
+		if road[i] ~= value then road[i], same = value, false end
+	end
+	return same
+end
+-- Whether a place (shares of the map) is inside a window of it.
+function you.Within(x, y, lo, hi)
+	return x >= lo and x <= hi and y >= lo and y <= hi
 end
 
 -- Whether the way from the player to a stop's place changes level ahead of them: into a cave or a mine, up or down a
@@ -1356,7 +1467,7 @@ function ns.LevelAhead(stop)
 	if not (stop and stop.north and stop.continent == W.continent and W.Known()) then return false end
 	local kept, now = ahead[stop], GetTime()
 	if kept and now - kept.at < LEG.homeEvery then return kept.on end
-	local way, at = ns.TrailWay(stop)
+	local way, at = ns.TrailWay(stop, LEG.homeEvery)
 	-- (A change of level at or past the stretch walked on, the one that ends at point `at`.)
 	local on = type(way) == "table" and type(at) == "number" and LastTurn(way) >= at - 1 or false
 	if not kept then
@@ -1391,7 +1502,10 @@ function ns.OnItsLevel(stop)
 	return not ns.LevelAhead(stop)
 end
 -- (Your floor known, or another: both maps laid again, the frame after.)
+-- (Any news of the ground: the way is asked anew by whoever reads it next.)
 Shy:On("SHY_TERRAIN", function(why)
+	ns.TRAIL.Forget(true)
+	look.owed = true
 	if why == "floor" then Again() end
 end)
 
@@ -1417,52 +1531,82 @@ local function LayYou()
 		Begin(youPen, 1)
 		Finish(youPen)
 		you.road = nil
-		if you.roadPen then
-			Begin(you.roadPen, 1)
-			Finish(you.roadPen)
-		end
 		return
 	end
 	local to = you.to
-	Begin(youPen, to and to.unit or 1)
-	-- (Only the piece into the road is drawn flat, at the road's own start: below.)
-	youPen.flat = nil
-	-- (Its strokes are found under the mouse: ns.LEGS.Hit.)
-	Maps.Tag(youPen, "you")
 	-- (Where you are on the map shown, past its edges too: it may be the zone next to yours, with you still in sight.)
 	local x, y
 	if to and shownMap then x, y = Maps.You(shownMap, true) end
-	if x then
-		local width, height = layer:GetWidth(), layer:GetHeight()
-		local count, depth = 1, xs.depth
-		xs[1], ys[1] = x * width, y * height
-		local stop = to.stop
-		local way, at
-		-- (Into the cave a stop is in, not onto the hill over it: W.Prefer.)
-		if stop and stop.north and W.Known() then way, at = ns.TrailWay(stop) end
-		local path = you.path
-		if way and (path.way ~= way or path.shown ~= shownMap) then
-			Smoothed(path, way, stop.north, stop.west)
-			path.shown = shownMap
-			-- Where it is on this map: as fractions wherever that falls (rx, ry), and only on it (fx, fy).
-			Maps.LineToMap(shownMap, stop.continent, path.north, path.west, path.n, path.rx, path.ry)
-			for i = 1, path.n do
-				local fx, fy = path.rx[i], path.ry[i]
-				path.fx[i], path.fy[i] = (fx and fx > 0.02 and fx < 0.98 and fy > 0.02 and fy < 0.98) and fx or false, fy
-			end
+	if not x then
+		-- Not on the map shown, or led nowhere: no trail on it (one laid on another map would stand where it ran there).
+		you.road = nil
+		Begin(youPen, 1)
+		Finish(youPen)
+		return
+	end
+	local width, height = layer:GetWidth(), layer:GetHeight()
+	local stop = to.stop
+	local way, at, short
+	-- (Into the cave a stop is in, not onto the hill over it: W.Prefer.)
+	if stop and stop.north and W.Known() then way, at, short = ns.TrailWay(stop) end
+	-- (short: the ground knows no way up to the stop. The line ends at the foot of it, where the way does,
+	-- and nothing is drawn on to the pin: that would run through whatever seals it.)
+	local path = you.path
+	if way and (path.way ~= way or path.shown ~= shownMap) then
+		Smoothed(path, way, (short or stop).north, (short or stop).west)
+		path.shown = shownMap
+		-- Where it is on this map: as fractions wherever that falls (rx, ry), and only on it (fx, fy).
+		Maps.LineToMap(shownMap, stop.continent, path.north, path.west, path.n, path.rx, path.ry)
+		for i = 1, path.n do
+			local fx, fy = path.rx[i], path.ry[i]
+			path.fx[i], path.fy[i] = (fx and fx > 0.02 and fx < 0.98 and fy > 0.02 and fy < 0.98) and fx or false, fy
 		end
+	end
+	local onward = way and at ~= "working" and Onward(path, at, W.Here()) or nil
+	-- (A place off this map: what the map's window may show, its own edge or as far past it as the ground goes
+	-- on, Maps.Beyond.)
+	local lo = to.off and Maps.DEPTH.edge - Maps.Beyond() or 0
+	local hi = 1 - lo
+	-- Along a way the line is laid from the corner behind you, in map space, and stands while you walk the
+	-- stretch: only its start follows you (Shy.Maps.Start), on the way or off it. behind: it is. Not where that
+	-- corner or the next has no place in sight: then from where you stand, laid again as you move, as a line
+	-- with no way is.
+	local behind = false
+	if onward and onward > 1 and path.rx[onward - 1] and path.rx[onward] then
+		behind = not to.off or (you.Within(path.rx[onward - 1], path.ry[onward - 1], lo, hi) and you.Within(path.rx[onward], path.ry[onward], lo, hi))
+	end
+	-- What it was laid for (you.Still).
+	you.laid = { x = x, y = y, to = to, way = way, at = at }
+	if not you.Kept(way or false, onward or false, shownMap, width, height, to.unit, to.rim or false, to.x or false, to.y or false,
+		to.off or false, you.color or false, short or false, at == "working", stop and stop.north or false, stop and stop.west or false,
+		lo, not behind and x, not behind and y, Maps.TrailColor()) then
+		Begin(youPen, to.unit)
+		-- (Its strokes are found under the mouse: ns.LEGS.Hit.)
+		Maps.Tag(youPen, "you")
+		local depth, fall, water = xs.depth, xs.fall, xs.water
+		local count, tail = 1, 0
+		if behind then
+			-- (From the point of that stretch nearest you, not its corner: what lies behind you would be laid only
+			-- to be put out of sight.)
+			local ax, ay = path.rx[onward - 1] * width, path.ry[onward - 1] * height
+			local dx, dy = path.rx[onward] * width - ax, path.ry[onward] * height - ay
+			local span = dx * dx + dy * dy
+			local share = span > 0 and math.max(0, math.min(1, ((x * width - ax) * dx + (y * height - ay) * dy) / span)) or 0
+			xs[1], ys[1], depth[1] = ax + dx * share, ay + dy * share, path.depth[onward - 1]
+		else
+			xs[1], ys[1], depth[1] = x * width, y * height, 0
+		end
+		fall[1], water[1] = 0, 0
 		if to.off then
-			-- To where the way leaves what the map's window may show: each stretch in turn, the one that crosses
-			-- that edge cut there (the map's own edge, or as far past it as the ground goes on: Maps.Beyond).
+			-- To where the way leaves the window: each stretch in turn, the one that crosses that edge cut there.
 			-- With no way known, straight toward the place. Standing on that edge yourself, nothing.
 			local lx, ly = x, y
-			local lo = Maps.DEPTH.edge - Maps.Beyond()
-			local hi = 1 - lo
+			if behind then lx, ly = path.rx[onward - 1], path.ry[onward - 1] end
 			local first, final = 1, 0
-			local within = lx >= lo and lx <= hi and ly >= lo and ly <= hi
-			if within and way then
-				first, final = Onward(path, at, W.Here()), path.n
-			elseif within and at ~= "working" and stop and stop.north then
+			local within = you.Within(x, y, lo, hi)
+			if within and onward then
+				first, final = onward, path.n
+			elseif within and at ~= "working" and not short and stop and stop.north then
 				local _, spot = C_Map.GetMapPosFromWorldPos(stop.continent, CreateVector2D(stop.north, stop.west), shownMap)
 				if spot then
 					-- (The place itself, kept before the path's first point.)
@@ -1479,93 +1623,40 @@ local function LayYou()
 				share = math.max(0, share)
 				count = count + 1
 				xs[count], ys[count], depth[count] = (lx + (fx - lx) * share) * width, (ly + (fy - ly) * share) * height, way and path.depth[i] or 0
-				xs.fall[count], xs.water[count] = way and path.fall[i] or 0, way and path.water[i] or 0
+				fall[count], water[count] = way and path.fall[i] or 0, way and path.water[i] or 0
 				if share < 1 then break end
 				lx, ly = fx, fy
 			end
-			depth[1] = depth[2] or 0
-			if count > 1 then Cut(count, to.from, 0) end
 		else
-			-- The way over the ground is drawn once, in map space. Walking changes only the piece from
-			-- the player to where that line begins. It is drawn again when the next point of it is the
-			-- one ahead, or the map moves.
-			local onward = way and at ~= "working" and Onward(path, at, W.Here()) or nil
-			local join = onward and path.rx[onward]
-			local road = you.road
-			-- (A zoom changes its width and how far short of the pin it stops: laid again for that too.)
-			if join and you.roadPen and road and road.way == way and road.shown == shownMap and road.onward == onward
-				and road.w == width and road.h == height and road.unit == to.unit and road.rim == to.rim
-				and road.tx == to.x and road.ty == to.y and road.color == you.color then
-				xs[1], ys[1], depth[1] = x * width, y * height, 0
-				xs[2], ys[2], depth[2] = road.jx, road.jy, path.depth[onward] or 0
-				xs.fall[1], xs.fall[2], xs.water[1], xs.water[2] = 0, path.fall[onward] or 0, 0, path.water[onward] or 0
-				youPen.flat = true
-				Cut(2, to.from, 0)
-			elseif join and you.roadPen then
-				local n = 0
-				for i = onward, path.n - 1 do
+			if onward then
+				-- All but its last point: the ribbon ends at the pin, which may have made room for another.
+				-- Past the map's edge too, toward a place beyond it (the edge of the map clips it).
+				for i = onward, short and path.n or path.n - 1 do
 					if path.rx[i] then
-						n = n + 1
-						xs[n], ys[n], depth[n] = path.rx[i] * width, path.ry[i] * height, path.depth[i]
-						xs.fall[n], xs.water[n] = path.fall[i], path.water[i]
+						count = count + 1
+						xs[count], ys[count], depth[count] = path.rx[i] * width, path.ry[i] * height, path.depth[i]
+						fall[count], water[count] = path.fall[i], path.water[i]
 					end
-				end
-				n = n + 1
-				xs[n], ys[n], depth[n] = to.x, to.y, path.depth[path.n] or 0
-				xs.fall[n], xs.water[n] = path.fall[path.n] or 0, path.water[path.n] or 0
-				Begin(you.roadPen, to.unit)
-				Maps.Tag(you.roadPen, "you")
-				if n > 1 then
-					n = Trim(n, 0, to.rim)
-					if n > 1 then Ribbon(you.roadPen, n, you.color) end
-				end
-				Finish(you.roadPen)
-				you.road = { way = way, shown = shownMap, onward = onward, w = width, h = height, jx = join * width, jy = path.ry[onward] * height,
-					unit = to.unit, rim = to.rim, tx = to.x, ty = to.y, color = you.color }
-				xs[1], ys[1], depth[1] = x * width, y * height, 0
-				xs[2], ys[2], depth[2] = you.road.jx, you.road.jy, 0
-				xs.fall[1], xs.fall[2], xs.water[1], xs.water[2] = 0, 0, 0, 0
-				youPen.flat = true
-				Cut(2, to.from, 0)
-			else
-				you.road = nil
-				if you.roadPen then
-					Begin(you.roadPen, 1)
-					Finish(you.roadPen)
-				end
-				if way then
-					-- All but its last point: the ribbon ends at the pin, which may have made room for another.
-					-- Past the map's edge too, toward a place beyond it (the edge of the map clips it).
-					for i = Onward(path, at, W.Here()), path.n - 1 do
-						if path.rx[i] then
-							count = count + 1
-							xs[count], ys[count], depth[count] = path.rx[i] * width, path.ry[i] * height, path.depth[i]
-							xs.fall[count], xs.water[count] = path.fall[i], path.water[i]
-						end
-					end
-				end
-				-- (While the first way there is being worked out, nothing: not a line through whatever is between.)
-				if at ~= "working" then
-					count = count + 1
-					xs[count], ys[count], depth[count] = to.x, to.y, way and path.depth[path.n] or 0
-					xs.fall[count], xs.water[count] = way and path.fall[path.n] or 0, way and path.water[path.n] or 0
-					depth[1] = depth[2] or 0
-					Cut(count, to.from, to.rim)
 				end
 			end
+			-- (While the first way there is being worked out, nothing: not a line through whatever is between.)
+			if at ~= "working" and not short then
+				count = count + 1
+				xs[count], ys[count], depth[count] = to.x, to.y, way and path.depth[path.n] or 0
+				fall[count], water[count] = way and path.fall[path.n] or 0, way and path.water[path.n] or 0
+				tail = to.rim
+			end
 		end
-		-- What it was laid for (you.Still).
-		you.laid = { x = x, y = y, to = to, way = way, at = at }
-	else
-		-- Not on the map shown, or led nowhere: no trail on it, its road included (laid on another map, it would
-		-- stand where that one's road ran).
-		you.road = nil
-		if you.roadPen then
-			Begin(you.roadPen, 1)
-			Finish(you.roadPen)
-		end
+		-- (From where you stand: you are on the level the way sets out on.)
+		if not behind then depth[1] = depth[2] or 0 end
+		-- (Nothing of its start is cut here: Shy.Maps.Start keeps it clear of you.)
+		if count > 1 then count = Trim(count, 0, tail) end
+		if count > 1 then Ribbon(youPen, count, you.color) end
+		Finish(youPen)
 	end
-	Finish(youPen)
+	-- Its start: clear of you, where it leaves a circle to.from across round you. Off the way, its link leads on
+	-- from where you stand to the way's next corner, as the minimap's does.
+	Maps.Start(youPen, x * width, y * height, to.from)
 end
 
 -- The stop the arrow was pointed at (the card's "Point the way") when that is a stop of the route other than the
@@ -1591,7 +1682,7 @@ function you.Still()
 	if x ~= laid.x or y ~= laid.y then return false end
 	local stop = to.stop
 	local way, at
-	if stop and stop.north and W.Known() then way, at = ns.TrailWay(stop) end
+	if stop and stop.north and W.Known() then way, at = ns.TrailWay(stop, LEG.youEvery) end
 	return way == laid.way and at == laid.at
 end
 
@@ -1664,8 +1755,9 @@ function ns.VOYAGE.Flown(pin)
 			for i = 1, kept.n do kept.north[i], kept.west[i] = flat[i * 2], flat[i * 2 + 1] end
 		end
 		if flown.n >= ns.VOYAGE.kept then
+			local flights = flown.flights
 			wipe(flown)
-			flown.n = 0
+			flown.n, flown.flights = 0, flights
 		end
 		flown[key], flown.n = kept, flown.n + 1
 	end
@@ -2490,6 +2582,7 @@ function ns.RevealWay(hovered, leg)
 	-- (With nothing left to light, the line fades out as it was.)
 	if hovered or ask.kept then ask.leg = hovered and leg or nil end
 	if not askPen then return end
+	if not layer:IsVisible() then look.owed = true end
 	local stop = hovered or ask.kept
 	if stop then
 		ask.stop, ask.want = stop, 1
@@ -2525,7 +2618,7 @@ ns.LEGS.BY = { flight = "Fly from %s", fly = "Fly from %s", zeppelin = "Fly from
 -- The line at (x, y) of the map's layer, the edge of it within `reach` (both in canvas units).
 function ns.LEGS.Hit(x, y, reach)
 	if not youPen then return nil end
-	local hit = Maps.Hit(youPen, x, y, reach) or you.roadPen and Maps.Hit(you.roadPen, x, y, reach)
+	local hit = Maps.Hit(youPen, x, y, reach) or Maps.Hit(youPen.link, x, y, reach)
 	local pens = ns.LEGS.pens
 	for turn = 2, pens.most or 0 do
 		if hit then return hit end
@@ -2582,6 +2675,30 @@ function ns.LEGS.Light(key)
 	end
 end
 
+-- How a leg's journey goes, in a few words ("Fly from 4, then walk"), and about how long it takes. Walks of
+-- less than LEGS.stroll seconds are left out: crossing the dock isn't worth saying. nil, nil for a leg
+-- walked the whole way, or one whose journey isn't known yet.
+ns.LEGS.stroll = 30
+ns.LEGS.VERBS = { walk = "walk", flight = "fly", boat = "sail", zeppelin = "take the zeppelin", airboat = "take the airship",
+	tram = "take the tram", portal = "take the portal" }
+function ns.LEGS.How(from, to)
+	local LEGS = ns.LEGS
+	local _, rides = LEGS.Path(LEGS.Setout(from), to)
+	if not rides then return nil, nil end
+	local said, carried = {}, false
+	for i = 1, rides.n do
+		local piece = rides[i]
+		local verb = LEGS.VERBS[piece.by] or "travel"
+		if piece.by ~= "walk" then carried = true end
+		if said[#said] ~= verb and (piece.by ~= "walk" or (piece.seconds or 0) >= LEGS.stroll) then said[#said + 1] = verb end
+	end
+	if not carried or #said == 0 then return nil, nil end
+	local words = said[1]:gsub("^%l", string.upper) .. " from " .. (from.number or "here")
+	for i = 2, #said do words = words .. (i == #said and ", then " or ", ") .. said[i] end
+	local minutes = rides.seconds and math.max(1, math.floor(rides.seconds / 60 + 0.5))
+	return words, minutes and ("about %d min"):format(minutes) or nil
+end
+
 -- What the line `key` says: the hover of the pin it leads to, with how it gets there and how far it runs
 -- (CardHover.Leg). Returns content, width; nil for none.
 function ns.LEGS.Says(key)
@@ -2589,9 +2706,12 @@ function ns.LEGS.Says(key)
 	local stop, _, from, to = LEGS.End(key)
 	if not (stop and ns.CardHover and ns.CardHover.Leg) then return nil end
 	if key == "you" then return ns.CardHover.Leg(stop, "From here", stop.yards and W.Far(stop), { Maps.TrailColor() }) end
+	-- (A ride on the way: how it goes and how long it takes, as its journey has it. Else walked, and how far.)
+	local how, long = LEGS.How(from, to)
+	if how then return ns.CardHover.Leg(stop, how, long, LEGS.Color(stop)) end
 	local start = from.stop
 	local by = start and start.land and start.mark and LEGS.BY[start.mark]
-	local how = (by or "Walk from %s"):format(from.number or "here")
+	how = (by or "Walk from %s"):format(from.number or "here")
 	-- (Carried: how far is the crossing's, not the walk's.)
 	local far = not by and W.Yards(LEGS.Yards(LEGS.Setout(from), to)) or nil
 	return ns.CardHover.Leg(stop, how, far ~= "" and far or nil, LEGS.Color(stop))
@@ -2879,7 +2999,10 @@ end
 -- it is further off. (Laid whole at every step past LEGS.loose, a turn of the wheel to and fro laid the map
 -- several times a second, a leg's hundreds of pieces each time.)
 local function LayMap(zooming)
-	if not layer or not layer:IsVisible() or not shownMap then return end
+	if not layer or not layer:IsVisible() or not shownMap then
+		look.owed = true
+		return
+	end
 	local lap = ns.LapStart()
 	local width, height = layer:GetWidth(), layer:GetHeight()
 	-- (The canvas of whatever draws the map: the game's, or ShyMaps' view.)
@@ -2924,7 +3047,7 @@ local function LayMap(zooming)
 		local weight = lit and 1 or WEIGHT[kind] or 1
 		local pin = mapPins:Next()
 		-- The game's own picture of the body stands over every pin: the body's mark goes over that.
-		local level = stop.urgent and Maps.PinLevel("PIN_FRAME_LEVEL_CORPSE") + 1 or pin.level
+		local level = stop.urgent and Maps.PinLevel("PIN_FRAME_LEVEL_CORPSE") + 1 or laid.pins:GetFrameLevel() + pin.rise
 		if pin:GetFrameLevel() ~= level then pin:SetFrameLevel(level) end
 		-- Scale before Set: a mark picks its sheet by on-screen size.
 		pin:SetScale(laid.size * weight)
@@ -3155,11 +3278,53 @@ function look.Zones(pass)
 	return true
 end
 
+-- What the map was last gathered and laid for (look.seen), and whether that still stands as its layer comes
+-- back into sight: nothing asked of it out of sight (look.owed), the same map, canvas, size and zoom, and you
+-- where you were. Then it is as it would be had the map stayed open.
+look.seen = {}
+function look.Flights()
+	local count = 0
+	for _ in pairs(Shy.Way.Flights()) do count = count + 1 end
+	return count
+end
+function look.Seen()
+	local seen = look.seen
+	seen.map, seen.canvas, seen.beyond = shownMap, Maps.Canvas(), Maps.Beyond()
+	seen.north, seen.west = W.Here()
+	seen.zone, seen.built, seen.flights = W.map, R.built, look.Flights()
+	seen.at = GetTime()
+	look.owed = nil
+end
+function look.Stands()
+	local seen = look.seen
+	if look.owed or not seen.at or not seen.map or laid.map ~= seen.map or Maps.ShownMap() ~= seen.map then return false end
+	local canvas = Maps.Canvas()
+	if canvas ~= seen.canvas or Maps.Beyond() ~= seen.beyond then return false end
+	local north, west = W.Here()
+	if north ~= seen.north or west ~= seen.west or W.map ~= seen.zone or R.built ~= seen.built then return false end
+	-- (The layout: the layer's size, a line's and a pin's size at this zoom.)
+	local zoom = canvas:GetCanvasScale()
+	if not zoom or zoom <= 0 or not laid.Sized(layer:GetWidth(), layer:GetHeight()) then return false end
+	local grow = Grown(canvas:GetCanvasZoomPercent(), PIN.grow)
+	if grow / zoom ~= laid.unit or T.db.pinSize * grow / zoom ~= laid.scale then return false end
+	if laid.scale * layer:GetEffectiveScale() / laid.pins:GetEffectiveScale() ~= laid.size then return false end
+	return look.Flights() == seen.flights
+end
+
 -- Gather what belongs on the shown map.
 local function DrawMap()
-	if not layer or not layer:IsVisible() then return end
+	if not layer or not layer:IsVisible() then
+		look.owed = true
+		return
+	end
 	local from = ns.LapStart()
 	look.zoning = nil
+	-- (A flight point learned changes how a flight is flown: the flights' lines are found anew.)
+	local flown, flights = ns.VOYAGE.flown, look.Flights()
+	if flown.flights ~= flights then
+		wipe(flown)
+		flown.n, flown.flights = 0, flights
+	end
 	local map = Maps.ShownMap()
 	shownMap = map
 	wipe(steps)
@@ -3235,6 +3400,7 @@ local function DrawMap()
 		end
 	end
 	LayMap()
+	look.Seen()
 	Shy.Clock("world map, gathered and laid"):Lap(debugprofilestop() - from)
 end
 
@@ -3362,8 +3528,8 @@ local function FollowGround(on, elapsed)
 end
 
 local function GroundOnMap(elapsed)
-	local x, y = GetCursorPosition()
 	if not FollowGround("map", elapsed) then return end
+	local x, y = GetCursorPosition()
 	local hits
 	-- On the bare map: what has the mouse is the map's own container, or a sheet of the game's laid over
 	-- the whole canvas (its quest areas, its zone highlights). A pin or a marker is neither. (The map is the
@@ -3387,8 +3553,8 @@ local function GroundOnMap(elapsed)
 end
 
 local function GroundOnMini(elapsed)
-	local x, y = GetCursorPosition()
 	if not FollowGround("mini", elapsed) then return end
+	local x, y = GetCursorPosition()
 	local hits, spawn
 	if Ground and ns.CardHover and not over.pin and Minimap:IsMouseOver() and GetMouseFoci()[1] == Minimap then
 		local scale, radius = Minimap:GetEffectiveScale(), Minimap:GetWidth() / 2
@@ -3406,10 +3572,12 @@ local function GroundOnMini(elapsed)
 end
 
 local function SetupMap()
-	-- At the level of the active-quest pins: over quest areas and quest givers, under the player. On the
-	-- game's canvas or ShyMaps' view, whichever draws the map (Shy.Maps moves it between them).
-	layer = Maps.MapLayer(0)
-	-- The pins stand on a layer the zoom never scales, each hung from its place on this one (laid.Hang): a zoom
+	-- The lines and the lit ground: over the land, under every marker that stands on the map, the map's own
+	-- (a flight point, a town, a spirit healer) and the pins. On the game's canvas or ShyMaps' view, whichever
+	-- draws the map (Shy.Maps moves it between them).
+	layer = Maps.LineLayer(0)
+	-- The pins stand at the level of the active-quest pins (under the player), on a layer the zoom never scales,
+	-- each hung from its place on this one (laid.Hang): a zoom
 	-- carries them to their places, at their size on screen, and no pin is told anything of its steps.
 	laid.pins = Maps.PinLayer(0)
 	ns.pinLayer = laid.pins
@@ -3422,20 +3590,27 @@ local function SetupMap()
 	askLayer:SetFrameLevel(layer:GetFrameLevel())
 	askLayer:SetAlpha(0)
 	youPen = Pen(layer, "TOPLEFT", layer, true, true)
-	you.roadPen = Pen(layer, "TOPLEFT", layer, true, true)
+	youPen.link = Pen(layer, "TOPLEFT", layer, true, true)
 	askPen = Pen(askLayer, "TOPLEFT", layer, true)
 	-- Another map, or another canvas (ShyMaps' view taken into use or given up): gather again. Its zoom or
 	-- size: lay again. (Shy.Maps tells a new map now and again next frame: its size and zoom come after.)
+	-- The map in sight again, or told again: gathered and laid, unless nothing it was laid from has changed
+	-- (look.Stands). Then only what follows the mouse and you.
+	local function Back()
+		if not look.Stands() then
+			DrawMap()
+			return
+		end
+		if not look.late then LightMap() end
+		if (you.to or you.aloft or ns.Carried()) and not you.Still() then LayYou() end
+	end
 	Maps.OnMap(function(why)
-		if why == "scale" then LayMap(true) elseif why == "size" then LayMap() else DrawMap() end
+		-- (Out of sight nothing is laid: what the layer comes back to is looked at then.)
+		if not layer:IsVisible() then return end
+		-- (The game's map tells its map as it opens, more than once.)
+		if why == "scale" then LayMap(true) elseif why == "size" then LayMap() elseif why == "map" then Back() else DrawMap() end
 	end)
-	layer:SetScript("OnShow", function()
-		-- (A flight point learned since the map was last open changes how a flight is flown: its line is found anew,
-		-- once as the map opens, not at every map panned to.)
-		wipe(ns.VOYAGE.flown)
-		ns.VOYAGE.flown.n = 0
-		DrawMap()
-	end)
+	layer:SetScript("OnShow", Back)
 	-- The layer takes the canvas's size a moment after the map opens. (Only for another size. Run for the
 	-- size it has, as a zoom's frames run it, this laid the whole map each time behind the zoom's back.)
 	layer:SetScript("OnSizeChanged", function(_, width, height)
@@ -3498,6 +3673,8 @@ end
 -- own drawn minimap slides one canvas: it is laid again only for a new drawing of the plate (a zoom, a
 -- turn, a long walk) or when what it shows changes. Frame by frame only the trail's start (Shy.Maps.Start)
 -- and the leading pin waiting at the rim follow the player. A mask cuts the trail and the walks at the rim.
+-- Off the trail the line still begins where you stand, as the world map's does: one piece from you to the next
+-- corner of the way, and the trail from there (the trail's link, Shy.Maps.Start). Never back to the trail.
 
 local miniPins, miniDriver
 local miniYou                    -- the trail from the player, over the pins' ground
@@ -3521,12 +3698,17 @@ local ChooseMini
 -- A way that doubles back is long along itself and still close by: the trail is laid on past AHEAD while its
 -- end would stand within AGAIN times the reach of the player, and laid again when its end comes within the
 -- reach all the same. It never stops short where it can be seen to while more of the way lies ahead.
--- STRAY: pixels the player may stand off it before a join is drawn from them to where it begins (miniAt.Join);
--- the trail itself is not laid again for that. KEEP: yards
+-- KEEP: yards
 -- walked before the minimap's own plate is drawn again (the ground's keeps its own). GLIDING: pixels the
 -- pin at the rim may be short of where it is going and be there. WAY_ASKS: times a second the way is asked
--- for again while the player stands still.
-miniAt.AHEAD, miniAt.AGAIN, miniAt.STRAY, miniAt.KEEP, miniAt.GLIDING, miniAt.WAY_ASKS = 2, 1.1, 4, 250, 0.1, 5
+-- for again (miniAt.Beat); WAY_WAITS: while the first way there is worked out.
+miniAt.AHEAD, miniAt.AGAIN, miniAt.KEEP, miniAt.GLIDING, miniAt.WAY_ASKS = 2, 1.1, 250, 0.1, 5
+miniAt.WAY_WAITS = 20
+-- SLACK: the share of the room a pin has before it shows otherwise that the player may walk and no pin be looked
+-- at again (PlaceMiniPins). START: pixels walked on the plate before the trail's start is looked at again.
+miniAt.SLACK, miniAt.START = 0.98, 0.5
+-- laid: what the trail was last laid from (miniAt.Stands); lays: how many times it has been; walked: the walks.
+miniAt.laid, miniAt.lays, miniAt.walked = {}, 0, { n = 0 }
 
 -- The minimap's reach, in its units: from its middle to its furthest corner (a square one's corner).
 function miniAt.Reach(radius, square)
@@ -3587,23 +3769,28 @@ end
 -- Along a way it begins at the way's corner behind the player, not where they stand: laid again while they
 -- walk the same stretch, every piece is where it stood and nothing of it is set again (Shy.Maps' strokes set
 -- only what moved). Shy.Maps.Start cuts it to begin clear of the player's arrow.
--- Returns how many there are. miniAt.short: it stops short of the place.
+-- Returns how many there are. miniAt.short: it stops short of the place. miniAt.onward: the way's smoothed
+-- point its second point is (miniAt.Toward). miniAt.leadX, leadY: where its last stretch runs on to, when
+-- it was cut short there (the trail's link leads on toward it, not to where the laying stopped).
 local miniPath = { north = {}, west = {} }
 function miniAt.Trail(to, shot, north, west)
 	local stop = to.stop
-	local way, at
-	if stop.north then way, at = ns.TrailWay(stop) end
+	local way, at, foot
+	if stop.north then way, at, foot = ns.TrailWay(stop) end
 	-- (What it was laid along: a frame where nothing moved lays it again only when the way is another, PlaceMiniPins.)
-	miniAt.way, miniAt.wayAt, miniAt.wayTo = way, at, stop
+	miniAt.way, miniAt.wayAt, miniAt.wayTo, miniAt.wayFoot = way, at, stop, foot
 	miniAt.short, miniAt.wayCut = false, false
+	miniAt.onward, miniAt.leadX, miniAt.leadY = nil, nil, nil
 	-- (While the first way there is being worked out, nothing: not a line through whatever is between.)
-	if at == "working" then return 0 end
+	-- (Nor at the foot of a stop the ground knows no way up to: the way ends there, as the world map's does.)
+	if at == "working" or (foot and not way) then return 0 end
 	local depth, fall, water = xs.depth, xs.fall, xs.water
 	local px, py = miniAt.On(shot, north, west)
 	local path, onward
 	if way then
-		path = Smoothed(miniPath, way, stop.north, stop.west)
+		path = Smoothed(miniPath, way, (foot or stop).north, (foot or stop).west)
 		onward = Onward(path, at, north, west)
+		miniAt.onward = onward
 	end
 	local behind = onward and onward > 1
 	if behind then
@@ -3634,6 +3821,7 @@ function miniAt.Trail(to, shot, north, west)
 				-- (Out of sight where the last stretch ended: it ends there.)
 				return true
 			else
+				miniAt.leadX, miniAt.leadY = x, y
 				x, y = cx, cy
 			end
 		end
@@ -3644,15 +3832,21 @@ function miniAt.Trail(to, shot, north, west)
 	end
 	local short = false
 	if way then
+		-- (sits[i - onward + 1]: which of the trail's points the path's point i is. One where the last already
+		-- stands adds none.)
+		local sits = miniAt.sits
 		for i = onward, path.n do
 			local x, y = miniAt.On(shot, path.north[i], path.west[i])
-			if Add(x, y, path.depth[i], path.fall[i], path.water[i]) then
+			local cut = Add(x, y, path.depth[i], path.fall[i], path.water[i])
+			sits[i - onward + 1], miniAt.sat = count, i
+			if cut then
 				short = true
 				break
 			end
 		end
-		-- (Only the beginning of the way: it ends where that does, short of the place.)
-		if way.cut then
+		-- (Only the beginning of the way, or the way to the foot of a sealed place: it ends where that does,
+		-- short of the place.)
+		if way.cut or foot then
 			short, miniAt.wayCut = true, true
 		elseif not short then
 			-- On to the place itself, as the world map's trail goes: the ground's way may end short of it
@@ -3667,9 +3861,25 @@ function miniAt.Trail(to, shot, north, west)
 	-- (The player is on the level the way sets out on.)
 	if not behind then depth[1] = depth[2] or 0 end
 	miniAt.short = short
-	-- (Shy.Maps.Start keeps it clear of the arrow as the player walks on. From a corner behind them, nothing of
-	-- its start is cut here: that would move with them.)
-	return Trim(count, behind and 0 or LEG.miniYou, short and 0 or to.rim)
+	-- (Nothing of its start is cut here. Shy.Maps.Start keeps it clear of the arrow, standing and as the player
+	-- walks on: one that began a way off them would read as left. Its points are counted from its first, too:
+	-- miniAt.Toward.)
+	return Trim(count, 0, short and 0 or to.rim)
+end
+
+-- The trail's point the player walks toward as ShyWay has it (the way's `at`, read at the beat), for
+-- Shy.Maps.Start: a bend cut across is led on from its far side at once, as on the world map. The trail's own
+-- look along itself goes a stretch at a time, and would lead round the bend. nil where there is nothing to say.
+miniAt.sits = {}
+function miniAt.Toward(north, west)
+	local way, at, first = miniAt.way, miniAt.wayAt, miniAt.onward
+	local path = miniYou.trail
+	if not (way and first and path and type(at) == "number" and miniPath.way == way) then return nil end
+	local ahead = Onward(miniPath, at, north, west)
+	if ahead < first then return nil end
+	-- (Past where it was laid to, or cut off its end: its last point.)
+	local given = ahead <= miniAt.sat and miniAt.sits[ahead - first + 1]
+	return given and given <= path.fed and path.of[given] or path.n
 end
 
 -- (A minimap line's unit: LEG.miniLine of the world map's, growing as the minimap is zoomed and with a minimap
@@ -3677,78 +3887,119 @@ end
 function ns.MiniUnit()
 	return LEG.miniLine * miniGrow * math.max(1, UIParent:GetEffectiveScale() / Minimap:GetEffectiveScale())
 end
--- The join from the player to where the trail now begins, while they stand off its way (STRAY pixels and more):
--- two points on a pen of its own, laid again only once either end has moved JOIN.step pixels (it stands under the
--- player's arrow: a pixel or two behind them is never seen), or the plate is drawn anew.
--- On the way, none. (As the world map's: the way laid once, only the piece to it following the player.)
-local JOIN = { depth = { 0, 0 }, fall = { 0, 0 }, water = { 0, 0 }, step = 2 }
-function miniAt.Join(stray, px, py, shot, plate, to)
-	local join, path = miniAt.join, miniYou.trail
-	if not (stray and stray > miniAt.STRAY and path and path.n > 1 and to and to.stop) then
-		if join.laid then
-			join.laid = nil
-			Begin(join, 1)
-			Finish(join)
-		end
-		return
-	end
-	-- Where the trail begins now (Shy.Maps.Start cut it there).
-	local at, k = path.from or 0, 2
-	while k < path.n and path.along[k] < at do k = k + 1 end
-	local a0, a1 = path.along[k - 1], path.along[k]
-	local t = a1 > a0 and math.max(0, math.min(1, (at - a0) / (a1 - a0))) or 0
-	local tx, ty = path.x[k - 1] + (path.x[k] - path.x[k - 1]) * t, path.y[k - 1] + (path.y[k] - path.y[k - 1]) * t
-	local laid = join.laid
-	local step = JOIN.step ^ 2
-	if laid and laid.shot == shot and laid.gen == shot.gen and (laid.px - px) ^ 2 + (laid.py - py) ^ 2 < step
-		and (laid.tx - tx) ^ 2 + (laid.ty - ty) ^ 2 < step then
-		return
-	end
-	laid = laid or {}
-	join.laid = laid
-	laid.shot, laid.gen, laid.px, laid.py, laid.tx, laid.ty = shot, shot.gen, px, py, tx, ty
-	Begin(join, miniYou.unit)
-	join.anchor, join.flat = plate, true
-	local depth, fall, water = xs.depth, xs.fall, xs.water
-	xs.depth, xs.fall, xs.water = JOIN.depth, JOIN.fall, JOIN.water
-	xs[1], ys[1], xs[2], ys[2] = px, py, tx, ty
-	local count = Trim(2, LEG.miniYou, 0)
-	if count > 1 then Ribbon(join, count, to.stop.color) end
-	xs.depth, xs.fall, xs.water = depth, fall, water
-	Finish(join)
-end
-
 -- The trail to the leading pin `to`, laid on the plate (shot, plate) for the player at (north, west).
 -- (Carried: no way to walk. The flight's or the crossing's own line is drawn.)
+-- miniAt.laid: all it was laid from (miniAt.Stands).
 local function LayMiniLines(to, shot, plate, north, west)
-	Begin(miniYou, ns.MiniUnit())
+	local unit = ns.MiniUnit()
+	Begin(miniYou, unit)
 	miniYou.anchor = plate
+	-- (Its link runs as far as the trail is laid: out of sight.)
+	miniYou.far = miniAt.AHEAD * miniAt.Reach(shot.radius, shot.square)
 	miniAt.short = false
+	miniAt.lays = miniAt.lays + 1
+	local laid = miniAt.laid
+	laid.shot, laid.gen, laid.none, laid.way = shot, shot.gen, true, false
 	if to and to.stop and to.on and not ns.Carried() and not ns.Home(to.stop) then
+		local stop = to.stop
 		local count = miniAt.Trail(to, shot, north, west)
-		if count > 1 then Ribbon(miniYou, count, to.stop.color) end
+		if count > 1 then
+			Ribbon(miniYou, count, stop.color)
+			miniYou.trail.leadX, miniYou.trail.leadY = miniAt.leadX, miniAt.leadY
+		end
+		local foot = miniAt.wayFoot
+		laid.none, laid.way, laid.at = false, miniAt.way or false, miniAt.wayAt or false
+		laid.north, laid.west, laid.continent = stop.north, stop.west, stop.continent
+		laid.footNorth, laid.footWest = foot and foot.north or false, foot and foot.west or false
+		laid.color, laid.rim, laid.unit = stop.color or false, to.rim, unit
+		laid.fromNorth, laid.fromWest = north, west
+		laid.r, laid.g, laid.b = Maps.TrailColor()
 	end
 	Finish(miniYou)
+end
+
+-- Whether the trail stands as it was laid: on the same drawing of the plate, along the same way to the same
+-- place, in the same color and width. A route built again changes none of that most times, and laying the trail
+-- again sets every stroke of it. It stands then: its start goes on following the player, and it is laid again
+-- as one walked along is (PlaceMiniPins). The stop it leads to is the one asked about from now on.
+-- (A straight one, where the ground knows no way, runs from where the player stood: it stands only there.)
+function miniAt.Stands(to, shot, north, west)
+	local laid = miniAt.laid
+	if laid.shot ~= shot or laid.gen ~= shot.gen then return false end
+	local stop = to and to.on and to.stop
+	if not stop or ns.Carried() or ns.Home(stop) then return laid.none == true end
+	if laid.none then return false end
+	local way, at, foot
+	if stop.north then way, at, foot = ns.TrailWay(stop) end
+	if (way or false) ~= laid.way or (at == "working") ~= (laid.at == "working") then return false end
+	if not way and at ~= "working" and (north ~= laid.fromNorth or west ~= laid.fromWest) then return false end
+	if not (stop.north == laid.north and stop.west == laid.west and stop.continent == laid.continent
+		and (foot and foot.north or false) == laid.footNorth and (foot and foot.west or false) == laid.footWest
+		and (stop.color or false) == laid.color and to.rim == laid.rim and ns.MiniUnit() == laid.unit) then
+		return false
+	end
+	local r, g, b = Maps.TrailColor()
+	if r ~= laid.r or g ~= laid.g or b ~= laid.b then return false end
+	miniAt.way, miniAt.wayAt, miniAt.wayTo, miniAt.wayFoot = way, at, stop, foot
+	return true
 end
 
 -- Where the leading pin waits at the rim, as shares of the minimap's range: where the trail leaves the
 -- minimap (at its rim, brought in to PIN.edge), or out along where it ends; with no trail, out along (fx, fy).
 -- (px, py): the player on the plate. The way to walk is the one the ribbon shows.
+-- A stretch that ends inside the rim does not leave it there: only one that ends outside is asked about. Which
+-- one it left by is kept (miniAt.rim.at), with how far the player may walk from where they stood (x, y) and
+-- every point before it still be inside (room, the plate's pixels): until then the look begins there, not at
+-- the stretch walked on. Kept for one laying of the trail (miniAt.lays).
+-- Off the trail the line runs from the player to where its link leads (the trail's toX, toY) and along the
+-- trail from there: the link first, then the stretches after the one it stands in for. Looked at whole each time.
+miniAt.rim = { at = 0, room = 0, x = 0, y = 0 }
 function miniAt.Rim(fx, fy, px, py, radius, square)
 	local path = miniYou.trail
 	local x, y = fx, fy
 	if path and path.n > 1 then
-		local from = math.max(2, miniYou.seek or 2)
-		local lx, ly = (path.x[from - 1] - px) / radius, (path.y[from - 1] - py) / radius
-		x, y = (path.x[path.n] - px) / radius, (path.y[path.n] - py) / radius
-		for i = from, path.n do
-			local nx, ny = (path.x[i] - px) / radius, (path.y[i] - py) / radius
-			local _, _, bx, by, cut = Maps.Within(lx, ly, nx, ny, square, Maps.RIM)
+		local from, n = math.max(2, miniYou.seek or 2), path.n
+		local alongX, alongY = path.x, path.y
+		local edge = Maps.RIM * radius
+		local rim = miniAt.rim
+		local walked = math.sqrt((px - rim.x) ^ 2 + (py - rim.y) ^ 2)
+		local first = from
+		local toX, toY = path.toX, path.toY
+		if toX then
+			rim.lays, walked = nil, 0
+			local _, _, bx, by, cut = Maps.Within(0, 0, (toX - px) / radius, (toY - py) / radius, square, Maps.RIM)
 			if bx and cut then
 				x, y = bx, by
-				break
+				first = n + 1
+			else
+				x, y = (alongX[n] - px) / radius, (alongY[n] - py) / radius
+				first = from + 1
 			end
-			lx, ly = nx, ny
+		elseif rim.lays == miniAt.lays and rim.radius == radius and rim.square == square and rim.at >= from and walked < rim.room then
+			first = rim.at
+			x, y = (alongX[n] - px) / radius, (alongY[n] - py) / radius
+		else
+			rim.lays, rim.radius, rim.square, rim.x, rim.y, rim.room = miniAt.lays, radius, square, px, py, math.huge
+			walked = 0
+			x, y = (alongX[n] - px) / radius, (alongY[n] - py) / radius
+		end
+		rim.at = n + 1
+		for i = first, n do
+			local dx, dy = alongX[i] - px, alongY[i] - py
+			local spare = edge - (square and math.max(math.abs(dx), math.abs(dy)) or math.sqrt(dx * dx + dy * dy))
+			if spare > 0 then
+				if spare - walked < rim.room then rim.room = spare - walked end
+			else
+				local _, _, bx, by, cut = Maps.Within((alongX[i - 1] - px) / radius, (alongY[i - 1] - py) / radius, dx / radius, dy / radius,
+					square, Maps.RIM)
+				if bx and cut then
+					x, y = bx, by
+					rim.at = i
+					break
+				end
+				-- (Outside, and not left by here: the trail begins past the rim. Looked at whole each time.)
+				rim.room = 0
+			end
 		end
 	end
 	local out = square and math.max(math.abs(x), math.abs(y)) or math.sqrt(x * x + y * y)
@@ -3821,8 +4072,36 @@ function miniAt.Dots(ax, ay, bx, by, alpha, color)
 	end
 	miniAt.dotAt = start + length
 end
+-- (miniAt.walked: what they were last laid from. The same stretches on the same drawing of the plate stand.)
 local function LayMiniWalks(shot, plate)
-	Begin(walkPen, ns.MiniUnit())
+	local unit = ns.MiniUnit()
+	local walked = miniAt.walked
+	local count = shot and #miniWalks or 0
+	local same = walked.n == count and walked.shot == shot and walked.gen == (shot and shot.gen) and walked.plate == plate
+		and walked.unit == unit
+	local EACH = 5
+	for i = 1, same and count or 0 do
+		local walk, at = miniWalks[i], (i - 1) * EACH
+		local color = walk.color
+		if walked[at + 1] ~= walk.north or walked[at + 2] ~= (walk.lit and true or false) or walked[at + 3] ~= (color and color[1] or false)
+			or walked[at + 4] ~= (color and color[2] or false) or walked[at + 5] ~= (color and color[3] or false) then
+			same = false
+			break
+		end
+	end
+	-- (No color of their own: the trail's, which may be another now.)
+	local r, g, b = Maps.TrailColor()
+	if same and walked.r == r and walked.g == g and walked.b == b then return end
+	walked.n, walked.shot, walked.gen, walked.plate, walked.unit = count, shot, shot and shot.gen, plate, unit
+	walked.r, walked.g, walked.b = r, g, b
+	for i = 1, count do
+		local walk, at = miniWalks[i], (i - 1) * EACH
+		local color = walk.color
+		walked[at + 1], walked[at + 2] = walk.north, walk.lit and true or false
+		walked[at + 3], walked[at + 4], walked[at + 5] = color and color[1] or false, color and color[2] or false, color and color[3] or false
+	end
+	for i = count * EACH + 1, #walked do walked[i] = nil end
+	Begin(walkPen, unit)
 	walkPen.anchor = plate or Minimap
 	miniAt.walkDots.used = 0
 	for _, walk in ipairs(shot and miniWalks or {}) do
@@ -3840,6 +4119,38 @@ local function LayMiniWalks(shot, plate)
 	local pool = miniAt.walkDots
 	for i = pool.used + 1, pool.shown do pool[i]:Hide() end
 	pool.shown = pool.used
+end
+
+-- What the minimap reads at its beat, not at every frame: whether it turns with the player, its shape, whether
+-- they are home (ns.Home), and the way the trail was laid along, asked of the ground again. ShyWay says nothing
+-- of a way found or found anew: whoever draws it asks.
+-- WAY_ASKS times a second; WAY_WAITS while the first way there is worked out, so it shows as it is found.
+-- (Standing still with nothing new, the way is asked more seldom: ns.TrailWay.)
+function miniAt.Beat(now, carried)
+	miniAt.turns = C_CVar.GetCVarBool("rotateMinimap") and true or false
+	miniAt.square = Shy.MinimapShape() == "SQUARE"
+	-- Already on the lit ground: the area is the direction. No ribbon is asked for, and none is kept. (Unless the
+	-- way in changes level: then it is laid as anywhere, ns.Home.)
+	-- Carried: no way to walk.
+	local home = ns.Home(miniHeading and miniHeading.stop)
+	if home ~= miniAt.home or carried ~= miniAt.carried then miniAt.home, miniAt.carried, miniAt.stale = home, carried, true end
+	if home then miniAt.way, miniAt.wayAt, miniAt.wayTo = nil, nil, nil end
+	local every = 1 / miniAt.WAY_ASKS
+	local trailTo = miniAt.wayTo
+	if not home and not miniAt.stale and trailTo and miniHeading and miniHeading.stop == trailTo and trailTo.north then
+		local waiting = miniAt.wayAt == "working"
+		if waiting then every = 1 / miniAt.WAY_WAITS end
+		local way, at = ns.TrailWay(trailTo, 0)
+		-- Another way table, or the first answer after "working": not which point they walk toward (that
+		-- moves on as they walk; Shy.Maps.Start follows them along the trail laid, and is told of it: miniAt.Toward).
+		-- (Laid at the next frame: the ask that brought it and the laying of it are each a frame's work.)
+		if way ~= miniAt.way or (waiting and at ~= "working") then
+			miniAt.late = true
+		elseif type(at) == "number" then
+			miniAt.wayAt = at
+		end
+	end
+	miniAt.beatAt = now + every
 end
 
 -- Every frame while anything shows. Standing still with nothing new, nothing is set. Walking, the
@@ -3860,57 +4171,55 @@ local function PlaceMiniPins()
 		end
 		Begin(miniYou, LEG.miniLine)
 		Finish(miniYou)
+		miniAt.laid.shot, miniAt.lays = nil, miniAt.lays + 1
 		LayMiniWalks()
-		miniAt.stale = true
+		miniAt.stale, miniAt.room, miniAt.waiter, miniAt.startX = true, nil, nil, nil
 		if Ground then Ground.PlaceMini() end
 		return
 	end
+	local clocks = miniAt.clocks
 	-- The zoom changed: which marks merge has changed too.
 	if reach ~= miniView then
 		local from = debugprofilestop()
 		ChooseMini()
-		Shy.Clock("minimap: chosen again for a zoom"):Lap(debugprofilestop() - from)
+		clocks.zoom:Lap(debugprofilestop() - from)
 		return
 	end
-	local facing = C_CVar.GetCVarBool("rotateMinimap") and GetPlayerFacing() or 0
-	local square = Shy.MinimapShape() == "SQUARE"
-	local sin, cos = math.sin(facing), math.cos(facing)
-	-- Already on the lit ground: the area is the direction. No ribbon is asked for, and none is kept. (Unless the
-	-- way in changes level: then it is laid as anywhere, ns.Home.)
-	-- Carried: no way to walk.
-	-- (Home: on the lit ground, unless the way in changes level: ns.Home.)
-	local home = ns.Home(miniHeading and miniHeading.stop)
+	local now = GetTime()
+	local moved = north ~= miniAt.north or west ~= miniAt.west
+	-- (Another way, seen at the last frame's beat.)
+	if miniAt.late then miniAt.late, miniAt.stale = nil, true end
+	-- (Chosen anew, carried or set down: read at once. Else at the beat.)
 	local carried = ns.Carried() and true or false
-	if home ~= miniAt.home or carried ~= miniAt.carried then miniAt.home, miniAt.carried, miniAt.stale = home, carried, true end
-	if home then miniAt.way, miniAt.wayAt, miniAt.wayTo = nil, nil, nil end
-	-- (A way found, or found anew, while the player stands still is laid at once: ShyWay says nothing of it,
-	-- whoever draws the way asks for it again at every frame.)
-	-- (Standing where they stood, with a way laid: asked WAY_ASKS times a second, not at every frame.)
-	local trailTo = miniAt.wayTo
-	if not home and not miniAt.stale and trailTo and miniHeading and miniHeading.stop == trailTo and trailTo.north then
-		local now = GetTime()
-		local still = north == miniAt.north and west == miniAt.west and miniAt.wayAt ~= "working"
-		if not still or now - (miniAt.wayAsked or 0) >= 1 / miniAt.WAY_ASKS then
-			miniAt.wayAsked = now
-			local from = debugprofilestop()
-			local way, at = ns.TrailWay(trailTo)
-			Shy.Clock("minimap: the trail asked of the ground"):Lap(debugprofilestop() - from)
-			-- Another way table, or the first answer after "working": not which point they walk toward (that
-			-- moves on as they walk; Shy.Maps.Start follows them along the trail laid).
-			if way ~= miniAt.way or (miniAt.wayAt == "working" and at ~= "working") then miniAt.stale = true end
-		end
+	local beat = miniAt.stale or carried ~= miniAt.carried or now >= (miniAt.beatAt or 0)
+	if beat then
+		local from = debugprofilestop()
+		miniAt.Beat(now, carried)
+		clocks.beat:Lap(debugprofilestop() - from)
 	end
+	local home, square = miniAt.home, miniAt.square
+	local facing = miniAt.turns and GetPlayerFacing() or 0
+	local v = miniAt.view
+	-- Standing still between two beats with nothing new, the ground at rest (Ground.MiniRests): placed again for
+	-- the same view, nothing would be set. (At a beat it is all placed: whatever else is read is seen then.)
+	local last = miniAt.shot
+	if not (beat or moved or miniAt.stale or miniAt.gliding) and last and last.ok and last.gen == miniAt.gen and facing == miniAt.facing
+		and reach == v.reach and radius == v.radius and continent == v.continent and (not Ground or Ground.MiniRests()) then
+		return
+	end
+	miniAt.facing = facing
+	local sin, cos = 0, 1
+	if facing ~= 0 then sin, cos = math.sin(facing), math.cos(facing) end
 	if Ground then
 		local from = debugprofilestop()
 		Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, square)
-		Shy.Clock("minimap: the quest ground placed"):Lap(debugprofilestop() - from)
+		clocks.ground:Lap(debugprofilestop() - from)
 	end
-	local v = miniAt.view
 	v.north, v.west, v.reach, v.radius, v.continent, v.sin, v.cos, v.square = north, west, reach, radius, continent, sin, cos, square
 	local shot, plate = miniAt.Carry(v)
 	local drawn = shot ~= miniAt.shot or shot.gen ~= miniAt.gen
 	-- Standing still with nothing new: the plate has not moved, nor anything on it.
-	if not (drawn or miniAt.stale or miniAt.gliding) and north == miniAt.north and west == miniAt.west then return end
+	if not (drawn or miniAt.stale or miniAt.gliding or moved) then return end
 	miniAt.north, miniAt.west = north, west
 	miniAt.Mask(radius, square)
 	local px, py = miniAt.On(shot, north, west)
@@ -3919,58 +4228,79 @@ local function PlaceMiniPins()
 	-- Pins are exactly on their places and never make room (as on a zone map). One in range stands on the
 	-- plate, put there again only for a new drawing of it; out of range only the leading pin shows,
 	-- waiting at the rim (miniAt.Wait, once the trail is where it is this frame).
-	local waiter
-	for _, pin in ipairs(miniPins) do
-		local stop = pin.stop
-		if stop then
-			-- (A pin on the spot of ground the player is on shows nothing, and no line runs to or from it.)
-			local here = stop.continent == continent and not pin.inside and not (home and pin == miniHeading)
-			local x, y, out = 0, 0, 0
-			if here then
-				-- From the player, as shares of the minimap's range.
-				x, y = miniAt.On(shot, stop.north, stop.west)
-				local lx, ly = (x - px) / radius, (y - py) / radius
-				out = square and math.max(math.abs(lx), math.abs(ly)) or math.sqrt(lx * lx + ly * ly)
-				pin.fx, pin.fy = lx, ly
-			end
-			local waiting = out >= PIN.edge
-			local shown = here and (not waiting or pin.next)
-			pin.on, pin.near = shown, here and not waiting
-			if shown ~= pin.shownAs then
-				pin.shownAs = shown
-				pin:SetShown(shown)
-			end
-			if shown then
-				-- (A pin over the player's arrow fades with its nearness, so the arrow shows through.)
-				local clear = out < LEG.miniClear and (LEG.miniClearLow + (1 - LEG.miniClearLow) * out / LEG.miniClear) or 1
-				local alpha = math.floor((waiting and PIN.waiting or (stop.party and 0.75 or 1) * clear) * 255 + 0.5) / 255
-				if alpha ~= pin.alphaAs then
-					pin.alphaAs = alpha
-					pin:SetAlpha(alpha)
+	-- They are looked at again for a new drawing of the plate, when chosen anew, and once the player has walked
+	-- as far as any of them had room for (miniAt.room, in the plate's pixels from roomX, roomY): to where one comes
+	-- in range or leaves it, or begins to fade over their arrow. Meanwhile each stands as it stood on the plate.
+	local waiter, room = miniAt.waiter, miniAt.room
+	if drawn or miniAt.stale or not room or (px - miniAt.roomX) ^ 2 + (py - miniAt.roomY) ^ 2 >= room * room then
+		waiter, room = nil, math.huge
+		for _, pin in ipairs(miniPins) do
+			local stop = pin.stop
+			if stop then
+				-- (A pin on the spot of ground the player is on shows nothing, and no line runs to or from it.)
+				local here = stop.continent == continent and not pin.inside and not (home and pin == miniHeading)
+				local x, y, out = 0, 0, 0
+				if here then
+					-- From the player, as shares of the minimap's range.
+					x, y = miniAt.On(shot, stop.north, stop.west)
+					local lx, ly = (x - px) / radius, (y - py) / radius
+					out = square and math.max(math.abs(lx), math.abs(ly)) or math.sqrt(lx * lx + ly * ly)
+					pin.fx, pin.fy = lx, ly
 				end
-				if waiting then
-					waiter = pin
-				else
-					pin.glided = nil
-					miniAt.Hold(pin, plate, x / scale, y / scale)
+				local waiting = out >= PIN.edge
+				local shown = here and (not waiting or pin.next)
+				pin.on, pin.near = shown, here and not waiting
+				if here then
+					local spare = math.abs(out - PIN.edge)
+					if not waiting then spare = math.min(spare, out - LEG.miniClear) end
+					if spare < room then room = spare end
+				end
+				if shown ~= pin.shownAs then
+					pin.shownAs = shown
+					pin:SetShown(shown)
+				end
+				if shown then
+					-- (A pin over the player's arrow fades with its nearness, so the arrow shows through.)
+					local clear = out < LEG.miniClear and (LEG.miniClearLow + (1 - LEG.miniClearLow) * out / LEG.miniClear) or 1
+					local alpha = math.floor((waiting and PIN.waiting or (stop.party and 0.75 or 1) * clear) * 255 + 0.5) / 255
+					if alpha ~= pin.alphaAs then
+						pin.alphaAs = alpha
+						pin:SetAlpha(alpha)
+					end
+					if waiting then
+						waiter = pin
+					else
+						pin.glided = nil
+						miniAt.Hold(pin, plate, x / scale, y / scale)
+					end
 				end
 			end
 		end
+		miniAt.waiter = waiter
+		miniAt.room, miniAt.roomX, miniAt.roomY = math.max(0, room) * radius * miniAt.SLACK, px, py
+	elseif waiter then
+		-- (Which way the pin at the rim lies from the player now: miniAt.Wait reads it where there is no trail.)
+		local x, y = miniAt.On(shot, waiter.stop.north, waiter.stop.west)
+		waiter.fx, waiter.fy = (x - px) / radius, (y - py) / radius
 	end
-	-- The trail: laid again for a new drawing of the plate, for what it leads to or its way changing, once
-	-- the player strays from it, or walks far enough toward the end of one that stops short to see it.
-	-- Else only its start follows them.
+	-- The trail: laid again for a new drawing of the plate, for what it leads to or its way changing, or once
+	-- the player walks far enough toward the end of one that stops short to see it. Else only its start follows
+	-- them, on it or off it (Shy.Maps.Start: off it, its link leads on from where they stand, and nothing of the
+	-- trail is laid again for that). (Chosen anew, and all it was laid from the same: it stands, miniAt.Stands.)
 	local to = miniHeading
-	local relay = drawn or miniAt.stale or (to and to.on or false) ~= miniAt.trailOn
-	local stray
-	if not relay then
-		stray = Maps.Start(miniYou, px, py, LEG.miniYou)
+	local relay = drawn or (to and to.on or false) ~= miniAt.trailOn
+	if miniAt.stale and not relay then relay = not miniAt.Stands(to, shot, north, west) end
+	-- (Its start is looked at again every START pixels walked: Shy.Maps.Start cuts it again only every few.)
+	if not relay and (not miniAt.startX or (px - miniAt.startX) ^ 2 + (py - miniAt.startY) ^ 2 >= miniAt.START ^ 2) then
+		Maps.Start(miniYou, px, py, LEG.miniYou, miniAt.Toward(north, west))
+		miniAt.startX, miniAt.startY = px, py
 		-- Laid short of the place (AHEAD of the reach along the way): laid again from here, back to AHEAD,
 		-- once less than AGAIN of the reach is left ahead of the player, before its end comes into sight.
+		-- (Ahead of where they are along it, path.walked: off it, it shows from further on.)
 		local path = miniYou.trail
-		if not relay and miniAt.short and path and path.n > 1 then
+		if miniAt.short and path and path.n > 1 then
 			local reach = miniAt.Reach(radius, square)
-			relay = path.along[path.n] - (path.from or 0) < miniAt.AGAIN * reach
+			relay = path.along[path.n] - (path.walked or 0) < miniAt.AGAIN * reach
 			-- ... or once its end comes within the reach all the same: the way doubled back toward the player.
 			-- (Not where the way itself is only known that far: laying it again would end at the same place.)
 			if not relay and not miniAt.wayCut then
@@ -3981,9 +4311,9 @@ local function PlaceMiniPins()
 	if relay then
 		miniAt.trailOn = to and to.on or false
 		LayMiniLines(to, shot, plate, north, west)
-		stray = Maps.Start(miniYou, px, py, LEG.miniYou)
+		Maps.Start(miniYou, px, py, LEG.miniYou)
+		miniAt.startX, miniAt.startY = px, py
 	end
-	miniAt.Join(stray, px, py, shot, plate, to)
 	-- The walks: laid again for a new drawing of the plate, or walks chosen anew (DrawMini).
 	if drawn or not miniAt.walksLaid then
 		miniAt.walksLaid = true
@@ -3996,6 +4326,8 @@ end
 -- Spawn lights on the minimap, as LightMap: the hovered or clicked pin's quests, else the leading stop's.
 local function LightMini()
 	if not Ground then return end
+	-- (Other ground lit: whether the player stands on it is read at the next frame, not the next beat.)
+	miniAt.beatAt = nil
 	local on = T.db.minimapPins
 	local asked = on and (Asking(true) or look.mini) or nil
 	if asked then
@@ -4008,6 +4340,8 @@ end
 -- Choose the minimap's pins: the route's places with the world map's numbers and lit state, and the
 -- same Others list the current zone's map shows.
 local function DrawMini()
+	-- (It may let go of a clicked pin the world map still shows lit.)
+	if layer and not layer:IsVisible() then look.owed = true end
 	wipe(miniWalks)
 	miniAt.walksLaid = nil   -- (the walks are chosen anew: laid again at the next placement)
 	miniHeading = nil
@@ -4153,21 +4487,27 @@ local function SetupMini()
 	miniAt.plate:SetPoint("CENTER", Minimap, "CENTER", 0, 0)
 	miniYou = Pen(miniDriver, "CENTER", Minimap, false, true)
 	miniYou.mask = miniAt.mask
-	miniAt.join = Pen(miniDriver, "CENTER", Minimap, false, true)
-	miniAt.join.mask = miniAt.mask
+	-- (Its link: the piece that leads to it from where the player stands, off it. Shy.Maps.Start.)
+	miniYou.link = Pen(miniDriver, "CENTER", Minimap, false, true)
+	miniYou.link.mask = miniAt.mask
 	-- The minimap's radius, kept as it is sized: read at every frame, it would be a call into the game each time.
 	miniAt.radius = Minimap:GetWidth() / 2
 	Minimap:HookScript("OnSizeChanged", function(_, width) miniAt.radius = (width or Minimap:GetWidth()) / 2 end)
 	walkPen = Pen(miniDriver, "CENTER", Minimap, false)
 	walkPen.mask = miniAt.mask
+	-- (The clocks kept: looked up by name, each was a call at every frame.)
+	local clocks = { frame = Shy.Clock("minimap, a frame"), placing = Shy.Clock("minimap, placing pins"),
+		ground = Shy.Clock("minimap: the quest ground placed"), zoom = Shy.Clock("minimap: chosen again for a zoom"),
+		beat = Shy.Clock("minimap: its beat, the way asked again") }
+	miniAt.clocks = clocks
 	miniDriver:SetScript("OnUpdate", function(_, elapsed)
 		-- Time only. Counting the heap here ran three times a frame whenever the minimap showed anything.
 		local from = debugprofilestop()
 		PlaceMiniPins()
 		local placed = debugprofilestop()
 		GroundOnMini(elapsed or 0)
-		Shy.Clock("minimap, a frame"):Lap(debugprofilestop() - from)
-		Shy.Clock("minimap, placing pins"):Lap(placed - from)
+		clocks.frame:Lap(debugprofilestop() - from)
+		clocks.placing:Lap(placed - from)
 	end)
 	miniDriver:HookScript("OnHide", function() SayGround("mini", nil) end)
 end
@@ -4217,6 +4557,7 @@ function ns.ApplyPins(fresh)
 	end
 	if not layer then return end
 	if not fresh then wayFor = nil end
+	ns.TRAIL.Forget()
 	-- (What the marks off the route were drawn from: a build that changes only this draws them again.)
 	look.read = look.Read()
 	if Ground then Ground.Forget() end
@@ -4254,6 +4595,7 @@ function ns.SetupPins()
 		-- changed (terrain, a remeasure). A giver whose quest was just taken is no stop of the route's, and
 		-- would stay on both maps if only the route were asked.
 		if changes and changes.same and look.Read() == look.read then
+			ns.TRAIL.Forget()
 			miniAt.stale = true
 			return
 		end
@@ -4262,6 +4604,8 @@ function ns.SetupPins()
 	-- A leg's way over the ground came to be known: the legs follow it now.
 	Shy:On("SHY_TERRAIN", function(why)
 		local LEGS = ns.LEGS
+		-- (The minimap reads the way and whether you're home at its next frame.)
+		miniAt.beatAt = nil
 		-- (A flight point learned: a leg's journey may fly now. Each is asked again.)
 		if why == "flights" then
 			wipe(LEGS.ways)

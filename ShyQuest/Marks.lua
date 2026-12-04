@@ -77,8 +77,8 @@ local KIND = {
 ns.KIND = KIND
 Shy.Kinds = KIND      -- the other addons' circles take an objective's color from here
 -- How a place serves a quest (Route.lua's GoalPlaces; "start", "go" and "find" are Ground.lua's) to its kind.
-local HOW = { kill = "kill", drops = "loot", holds = "gather", use = "gather", gives = "talk", sells = "buy", start = "talk",
-	go = "go", find = "find", escort = "escort", farm = "farm" }
+local HOW = { kill = "kill", drops = "loot", holds = "gather", use = "gather", gives = "talk", sells = "buy", auction = "buy",
+	start = "talk", go = "go", find = "find", escort = "escort", farm = "farm" }
 ns.HOW = HOW
 -- An index tie's kind (Index.lua) to an objective's.
 local TIED = { kill = "kill", drop = "loot", use = "gather", holds = "gather", sells = "buy" }
@@ -104,6 +104,8 @@ local function TokenKind(token)
 	if token.kind ~= "i" then return nil end
 	local item = D.Item(token.id)
 	if not item then return nil end
+	-- (Bought at auction: Route.lua, R.Bought.)
+	if item.hands and ns.Route and ns.Route.Bought and ns.Route.Bought(item.id) then return "buy" end
 	local kind = item.more and item.more[1] and "loot" or nil
 	for _, source in ipairs(item.sources) do
 		local each = source.kind == "v" and "buy" or "talk"
@@ -218,9 +220,11 @@ function ns.Objectives(id)
 		if goal.text and goal.text ~= "" then shown = shown + 1 end
 	end
 	if shown < 2 then return nil end
+	-- (Its kinds stand while what is bought at auction does: R.buys.)
+	local buys = ns.Route and ns.Route.buys
 	local kept = identities[id]
-	if kept and kept.goals == goals then return kept end
-	kept = { goals = goals }
+	if kept and kept.goals == goals and kept.buys == buys then return kept end
+	kept = { goals = goals, buys = buys }
 	local letter, rank = 0, {}
 	for index, goal in ipairs(goals) do
 		if goal.text and goal.text ~= "" and letter < #LETTERS then

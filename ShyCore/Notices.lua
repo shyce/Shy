@@ -57,7 +57,9 @@
 --                                           -- worked out. A comet of its light runs round the circle's ring, a glow
 --                                           -- breathes behind it, and what is in the circle and the line under the
 --                                           -- title go quiet, as a guess. Once done, the whole ring flares and all
---                                           -- comes back. Done within a moment, nothing shows
+--                                           -- comes back. Done within a moment, nothing shows. A line in place of
+--                                           -- true ("Finding the path"): the voice's `under` says what is worked
+--                                           -- out, and that line stays clear
 --       click = function(button) end,       -- optional: a click on the circle or the plate
 --       menu = function(root) end,          -- optional: its right click
 --       hover = function(owner) end,        -- optional: its hover
@@ -170,6 +172,9 @@ local cells = {}             -- id -> its button
 local voices = {}            -- id -> def
 local speaking               -- the id of the voice up now
 local glide = { from = 0, to = 0, at = 0, w = 0 }   -- the plate's width, gliding (see "The plate")
+-- The head's frames (Tick). clock: seconds since it last read what it says; still: nothing of it moves (no glide,
+-- fade, comet, beat or light), so a frame is only that count until the next reading is due.
+local beat = { clock = 0, still = false }
 local headline               -- { name, land, area, color } while a zone's name has the plate's words
 local list, opened
 local laid = {}
@@ -186,15 +191,14 @@ local function Sort()
 	end)
 end
 
--- Screen pixels per box unit, and a measure put on whole pixels.
+-- Screen pixels per box unit, and a measure put on whole pixels (one at least: UI.Px).
 local function PerPixel()
 	local _, high = GetPhysicalScreenSize()
-	local scale = box and box:GetScale() or 1
-	return high / UIParent:GetHeight() * scale
+	return high / UIParent:GetHeight() * (box and box:GetScale() or 1)
 end
 
 local function Px(v, ppu)
-	return math.max(1, math.floor(v * ppu + 0.5)) / ppu
+	return UI.Px(v, ppu, 1)
 end
 
 local function Value(v, ...)
@@ -616,6 +620,7 @@ local function Speak(force)
 			BUSY.Put(0, 0, GetTime())
 		end
 		speaking = id
+		beat.still = false
 		if def then Fill(medal, id, def) end
 		medal.inside.at = Quiet() and nil or GetTime()
 		medal.inside:SetAlpha(Quiet() and 1 or 0)
@@ -653,6 +658,7 @@ end
 
 local function Aim(width)
 	glide.from, glide.to, glide.at = glide.w, width, GetTime()
+	beat.still = false
 	if Quiet() or not box:IsShown() or glide.w <= 1 then Settle() end
 end
 
@@ -742,9 +748,16 @@ function Lay()
 	end
 	Seat(strip.under, UNDER, NAME_SHARE, x, math.floor((base + BETWEEN + underCaps) * ppu + 0.5) / ppu)
 	strip.under:SetShown(under ~= "")
+	-- The plate's frame on each side in the look worn (Top.Make.FillIn): what lies over the plate stands inside it,
+	-- its end keeps END's room from the frame's inner face and its lights hang from that face, as they do from the
+	-- forged make's hairline.
+	local _, it, ir, ib = Make.FillIn(plaque)
+	it, ir, ib = Px(it, ppu), Px(ir, ppu), Px(ib, ppu)
+	local hair = Px(UI.LookArt.FILL_IN, ppu)
+	local endIn, lit = Px(END, ppu) - hair + ir, -math.max(0, it - hair)
 	strip.light:ClearAllPoints()
-	strip.light:SetPoint("TOPLEFT", strip, "TOPLEFT", Px(R, ppu), 0)
-	strip.light:SetPoint("TOPRIGHT", strip, "TOPLEFT", x + words + Px(6, ppu), 0)
+	strip.light:SetPoint("TOPLEFT", strip, "TOPLEFT", Px(R, ppu), lit)
+	strip.light:SetPoint("TOPRIGHT", strip, "TOPLEFT", x + words + Px(6, ppu), lit)
 	UI.Tint(strip.light, light or Theme.Accent, 0.85)
 	-- The notices at the plate's right end, a hairline before them; the alarm last, at its end.
 	local gap, sep = Px(GAP, ppu), Px(SEP, ppu)
@@ -758,6 +771,7 @@ function Lay()
 	-- left and the plate's own room between. How wide each stands is measured first; then each is put `off` in from
 	-- the plate's right end, the last nearest it.
 	local high = Px(TALL, ppu)
+	strip.mask:SetHeight(high)   -- (the weave's mask as tall as the plate: the frame alone says where it ends)
 	local used, wide, run = {}, {}, 0
 	for i, id in ipairs(items) do
 		local b = cells[id] or Cell(id)
@@ -774,8 +788,8 @@ function Lay()
 	end
 	-- (From the plate's right end to the last notice's: the end's room; with an alarm, which is the plate's end
 	-- itself, its stretch and the room before it.)
-	local tail = Px(END, ppu)
-	if alarm then tail = alarmWide + 2 * Px(END, ppu) - Px(4, ppu) end
+	local tail = endIn
+	if alarm then tail = alarmWide + endIn + Px(END, ppu) - Px(4, ppu) end
 	strip.sep:SetShown(#items > 0)
 	if #items > 0 then
 		strip.sep:ClearAllPoints()
@@ -797,8 +811,8 @@ function Lay()
 		b.words:ClearAllPoints()
 		b.words:SetPoint("LEFT", b.glyph, "RIGHT", Px(SPACE, ppu), 0)
 		b.light:ClearAllPoints()
-		b.light:SetPoint("TOPLEFT", strip, "TOPRIGHT", -(off + w + Px(3, ppu)), 0)
-		b.light:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -(off - Px(3, ppu)), 0)
+		b.light:SetPoint("TOPLEFT", strip, "TOPRIGHT", -(off + w + Px(3, ppu)), lit)
+		b.light:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -(off - Px(3, ppu)), lit)
 		local reach = Px(GLYPH * 2.4, ppu)
 		b.glow:SetSize(reach, reach)
 		b.glow:ClearAllPoints()
@@ -808,14 +822,14 @@ function Lay()
 		b.hatch:Hide()
 		off = off - (i < #items and gap or 0)
 	end
-	local width = at + Px(END, ppu)
+	local width = at + endIn
 	if alarm then
 		local b, w = cells[alarm], alarmWide
-		local start = width - Px(4, ppu)
-		width = start + w + Px(END, ppu)
+		local start = at + Px(END, ppu) - Px(4, ppu)
+		width = start + w + endIn
 		local ring = Px(RING, ppu)
 		b:ClearAllPoints()
-		b:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -Px(END, ppu), 0)
+		b:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -endIn, 0)
 		b:SetSize(w, high)
 		b.ring:ClearAllPoints()
 		b.ring:SetPoint("CENTER", b, "LEFT", ring / 2, 0)
@@ -823,16 +837,15 @@ function Lay()
 		b.glyph:SetPoint("CENTER", b.ring, "CENTER")
 		b.words:ClearAllPoints()
 		b.words:SetPoint("LEFT", b, "LEFT", ring + Px(SPACE, ppu), 0)
-		-- The weave from behind the ring to the plate's end: the plate's end cap, inside the plate's own frame as
-		-- every fill of a plaque is (Top.Make.FillIn: the frame stands round it whole, in every look), its light
-		-- along its top inside the frame too.
-		local i = Make.FillIn()
+		-- The weave from behind the ring to the plate's end: the plate's end cap, flush inside the plate's own frame
+		-- as every fill of a plaque is (the frame stands round it whole, in every look), its light along its top
+		-- inside the frame too.
 		b.hatch:ClearAllPoints()
-		b.hatch:SetPoint("TOPLEFT", b, "TOPLEFT", ring / 2, -i)
-		b.hatch:SetPoint("BOTTOMRIGHT", strip, "BOTTOMRIGHT", -i, i)
+		b.hatch:SetPoint("TOPLEFT", b, "TOPLEFT", ring / 2, -it)
+		b.hatch:SetPoint("BOTTOMRIGHT", strip, "BOTTOMRIGHT", -ir, ib)
 		b.light:ClearAllPoints()
-		b.light:SetPoint("TOPLEFT", b, "TOPLEFT", ring - Px(4, ppu), -i)
-		b.light:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -i, -i)
+		b.light:SetPoint("TOPLEFT", b, "TOPLEFT", ring - Px(4, ppu), -it)
+		b.light:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -ir, -it)
 		local reach = Px(GLYPH * 2.4, ppu)
 		b.glow:SetSize(reach, reach)
 		b.glow:ClearAllPoints()
@@ -953,20 +966,23 @@ function BUSY.Put(k, lit, now)
 		b:Hide()
 		b.glow:SetAlpha(0)
 	end
-	if k == BUSY.k then return end
-	BUSY.k = k
+	if k == BUSY.k and BUSY.says == BUSY.said then return end
+	BUSY.k, BUSY.said = k, BUSY.says
 	-- (The level's arc steps aside for the comet on the same ring.)
 	m.track:SetAlpha(1 - k)
 	m.arc:SetAlpha(1 - k)
-	-- (After a new voice's fade, which sets these.)
+	-- (After a new voice's fade, which sets these. A line that says what is worked out is no guess: it stays.)
 	if not m.inside.at then
 		m.inside:SetAlpha(1 - (1 - BUSY.inside) * k)
-		strip.under:SetAlpha(1 - (1 - BUSY.guess) * k)
+		strip.under:SetAlpha(BUSY.says and 1 or 1 - (1 - BUSY.guess) * k)
 	end
 end
 function BUSY.Step(now, elapsed)
 	local def = speaking and voices[speaking]
-	local on = def ~= nil and def.busy ~= nil and not headline and Value(def.busy, def) and true or false
+	local busy = def ~= nil and def.busy ~= nil and not headline and Value(def.busy, def)
+	local on = busy and true or false
+	-- (A line in place of true: what is being worked out, which the voice's line under the title says.)
+	BUSY.says = type(busy) == "string" or nil
 	local state = BUSY.state
 	if on then
 		if state == nil then
@@ -1008,8 +1024,11 @@ function BUSY.Step(now, elapsed)
 	BUSY.Put(k, lit, now)
 end
 
-local clock = 0
 local function Tick(_, elapsed)
+	beat.clock = beat.clock + elapsed
+	if beat.still and beat.clock < EVERY then return end
+	-- (Still, unless something moves below or is set moving meanwhile: a voice changed, the plate laid wider.)
+	beat.still = true
 	local now = GetTime()
 	if leaving then Leave(now) end
 	local u = GLIDE > 0 and math.min(1, (now - glide.at) / GLIDE) or 1
@@ -1039,10 +1058,11 @@ local function Tick(_, elapsed)
 		medal.glow:SetAlpha(0.35 + 0.65 * b)
 		strip.light:SetAlpha(0.6 + 0.4 * b)
 	end
-	clock = clock + elapsed
-	if clock >= EVERY then
-		clock = 0
+	local moving = leaving or u < 1 or inside.at ~= nil or BUSY.state ~= nil or BUSY.k > 0 or (voice ~= nil and voice.pulse == true)
+	if beat.clock >= EVERY then
+		beat.clock = 0
 		Expire(now)
+		if leaving then moving = true end
 		if Current() ~= speaking then
 			Speak()
 		else
@@ -1073,12 +1093,14 @@ local function Tick(_, elapsed)
 				b.glow:SetAlpha(b.hot and 0.3 or 0)
 				b.light:SetAlpha(b.hot and HOT or REST)
 			else
+				moving = true
 				local flare = math.sin(t * math.pi)
 				b.glow:SetAlpha(0.6 * flare)
 				b.light:SetAlpha(REST + (1 - REST) * flare)
 			end
 		end
 	end
+	if moving then beat.still = false end
 end
 
 -- Your level, and where you are: the head's own voice. The area and the zone, no coordinates: the guide says
@@ -1545,7 +1567,10 @@ function N.Post(id, def)
 	-- New, or more than there was: the notice lights once, out of a fight.
 	local cell = cells[id]
 	local more = old and type(def.count) == "number" and type(old.count) == "number" and def.count > old.count
-	if cell and (not old or more) and not Quiet() then cell.lit = GetTime() end
+	if cell and (not old or more) and not Quiet() then
+		cell.lit = GetTime()
+		beat.still = false
+	end
 	Refresh()
 	Shy:Fire("SHY_NOTICES", #order)
 end

@@ -138,6 +138,8 @@ local function Follow()
 							end
 						end
 					end
+				elseif job.live and job.key and made[job.name] then
+					Macro(job, made, nil, before)   -- (its lines follow what's going on: a hunter's dead pet)
 				end
 			end
 		end

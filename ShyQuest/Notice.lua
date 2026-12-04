@@ -113,8 +113,9 @@ end
 -- Off the guide
 -- One window for quests the followed guide doesn't use: per zone, "Guide only" or "Quest here too"
 -- (R.Extras, saved per character), and for each such quest in the log (R.Strays), keep or drop.
--- It opens by itself only after such a quest is accepted or once per new zone the guide doesn't
--- visit, never in combat or on a flight. ns.OffGuide opens it on request.
+-- It opens by itself only after such a quest is accepted, never in combat or on a flight. A zone the
+-- guide doesn't visit asks nothing: zone mode is there for questing where you are. ns.OffGuide opens
+-- it on request.
 
 local OFF_WIDTH, OFF_PAD = 360, 14
 local OFF_ROWS, OFF_ROW = 6, 28
@@ -122,12 +123,9 @@ local INNER = OFF_WIDTH - OFF_PAD * 2
 local SURE = 4               -- seconds a "Sure?" stays armed
 local SOON = 1.5             -- seconds after a quest is accepted before asking: more may follow
 local LATER = 2              -- seconds before retrying when in combat or on a flight
-local NEW_ZONE = 3           -- ask about a zone with at least this many worthwhile quests the guide skips
-local FAR = 40               -- upcoming guide steps checked for "the guide goes there"
 local off                    -- the window, created on first use
-local why                    -- what it opened for: { quests = { id, ... } } | { zone = map } | nil (opened by the player)
+local why                    -- what it opened for: { quests = { id, ... } } | nil (opened by the player)
 local want                   -- pending question, the same shape
-local asked = {}             -- zones asked about since login
 local armed, armedUntil      -- the button showing "Sure?", and until when
 local Fill
 
@@ -136,10 +134,10 @@ local function Guided()
 end
 
 -- How many available quests on a map the guide doesn't use.
-local function Others(map, worth)
+local function Others(map)
 	local count = 0
 	for _, quest in ipairs(L.StartsOn(map)) do
-		if not G.Uses(quest.id) and (not worth or R.WorthOffer(quest)) then count = count + 1 end
+		if not G.Uses(quest.id) then count = count + 1 end
 	end
 	return count
 end
@@ -282,8 +280,6 @@ function Fill()
 		off.say:SetText(("|cffffffff%s|r isn't in your guide (%s)."):format(taken[1], guide))
 	elseif #taken > 1 then
 		off.say:SetText(("%d quests you just took aren't in your guide (%s)."):format(#taken, guide))
-	elseif why and why.zone and zone then
-		off.say:SetText(("|cffffffff%s|r isn't on your guide's route (%s). Quest here anyway?"):format(zone, guide))
 	else
 		off.say:SetText(("Quests %s skips."):format(guide))
 	end
@@ -360,19 +356,6 @@ function ns.OffGuide(show, reason)
 	off:Show()
 end
 
--- Whether you're only passing through this zone on the way to your guide's step: the route boards a ride here,
--- or the step is a short walk off (a flight to the next zone over can be quicker than the road).
-local PASSING = 1000         -- yards: the guide's step this near is where you're headed
-local function Passing(map)
-	for _, stop in ipairs(R.stops) do
-		if stop.kind == "fly" and stop.map == map then return true end
-		if stop.kind == "guide" and not stop.side then
-			return stop.yards ~= nil and stop.yards <= PASSING
-		end
-	end
-	return false
-end
-
 -- Asks once out of combat and off a flight.
 local waiting = false
 local function Ask()
@@ -385,22 +368,14 @@ local function Ask()
 	local reason = want
 	want = nil
 	if not Guided() then return end
-	if reason.quests then
-		-- Only quests that are still strays: the zone may have been answered or the quest dropped since.
-		local stray, kept = {}, {}
-		for _, entry in ipairs(R.Strays()) do stray[entry.id] = true end
-		for _, id in ipairs(reason.quests) do
-			if stray[id] then kept[#kept + 1] = id end
-		end
-		if #kept == 0 then return end
-		reason.quests = kept
-	elseif reason.zone ~= W.map or ns.char.zones[reason.zone] ~= nil then
-		return
-	elseif Passing(reason.zone) then
-		-- (Landed on the way: asked again only when you next come into it.)
-		asked[reason.zone] = nil
-		return
+	-- Only quests that are still strays: the zone may have been answered or the quest dropped since.
+	local stray, kept = {}, {}
+	for _, entry in ipairs(R.Strays()) do stray[entry.id] = true end
+	for _, id in ipairs(reason.quests) do
+		if stray[id] then kept[#kept + 1] = id end
 	end
+	if #kept == 0 then return end
+	reason.quests = kept
 	ns.OffGuide(true, reason)
 end
 
@@ -417,22 +392,9 @@ local function OnTaken(id)
 		ns.char.kept[id] = true
 		return
 	end
-	want = (want and want.quests) and want or { quests = {} }
+	want = want or { quests = {} }
 	want.quests[#want.quests + 1] = id
 	AskSoon(SOON)
-end
-
--- A new zone: ask once if the guide doesn't go there and it has enough worthwhile quests.
-local function OnZone()
-	local map = W.map
-	if not map or asked[map] or want or not Guided() or not R.offGuide or ns.char.zones[map] ~= nil then return end
-	for _, view in ipairs(G.Upcoming(FAR)) do
-		if view.map == map then return end
-	end
-	if Others(map, true) < NEW_ZONE or Passing(map) then return end
-	asked[map] = true
-	want = { zone = map }
-	AskSoon(0)
 end
 
 -- Whether the card takes this quest: the route has it to pick up, you kept it, the guide picks it up within its
@@ -483,13 +445,9 @@ Shy:On("SHY_LOGIN", function()
 	events:RegisterEvent("QUEST_ACCEPTED")
 	events:RegisterEvent("QUEST_TURNED_IN")
 	events:RegisterEvent("QUEST_REMOVED")
-	events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 	events:SetScript("OnEvent", function(_, event, id)
 		if event == "CHAT_MSG_LOOT" then
 			OnLoot(id)
-		elseif event == "ZONE_CHANGED_NEW_AREA" then
-			-- After the route has been rebuilt for the new zone.
-			C_Timer.After(LATER, OnZone)
 		elseif event == "QUEST_ACCEPTED" then
 			OnTaken(id)
 			Say("accepted", "Accepted " .. QuestName(id))

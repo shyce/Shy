@@ -3,6 +3,7 @@
 -- ns.Feature{ id, category, title, desc, keywords, default,
 --   options = { { key, kind = "checkbox"|"slider"|"dropdown"|"input"|"button", label, desc, default, ... } },
 --   events = { EVENT = function(feature, event, ...) end },   -- registered only while on
+--   units = { EVENT = "player" },   -- an event of `events` heard for that unit alone
 --   Enable(feature), Disable(feature), OnOptionChanged(feature, key),
 --   yields(),          -- true while another addon does this: the tweak stands down and its row is left out
 --   leftOut(),         -- true while its row alone is left out: the tweak keeps out of the other's way itself
@@ -67,11 +68,22 @@ function FeatureMixin:Sync()
 	end
 	self.running = on
 	if self.events then
-		self.eventFrame = self.eventFrame or CreateFrame("Frame")
-		self.eventFrame.feature = self
-		self.eventFrame:SetScript("OnEvent", Dispatch)
+		local frame = self.eventFrame
+		if not frame then
+			frame = CreateFrame("Frame")
+			frame.feature = self
+			frame:SetScript("OnEvent", Shy.Clocked("ShyTweaks " .. self.id .. ": the game's news", Dispatch))
+			self.eventFrame = frame
+		end
+		local units = self.units
 		for event in pairs(self.events) do
-			if on then self.eventFrame:RegisterEvent(event) else self.eventFrame:UnregisterEvent(event) end
+			if not on then
+				frame:UnregisterEvent(event)
+			elseif units and units[event] then
+				frame:RegisterUnitEvent(event, units[event])
+			else
+				frame:RegisterEvent(event)
+			end
 		end
 	end
 	local fn = on and self.Enable or self.Disable

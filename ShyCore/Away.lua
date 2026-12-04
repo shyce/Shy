@@ -942,8 +942,8 @@ local function Tell()
 	story.window:SetPoint("TOPLEFT", story.frame, "TOPLEFT", 0, -below)
 	-- (Worked out, not measured: the floor's line it stands on is still rising.)
 	story.room = UIParent:GetHeight() - (EDGE - 8) - FOOT - CHAT_LIFT - below
-	local scale = story.window:GetEffectiveScale()
-	story.px = (not issecretvalue(scale) and scale and scale > 0) and PixelUtil.GetPixelToUIUnitFactor() / scale or 1
+	local per = UI.Per(story.window)
+	story.px = per and 1 / per or 1
 	story.entries = Statistics()
 	story.at, story.frames, story.every = 0, 0, nil
 	Lay()

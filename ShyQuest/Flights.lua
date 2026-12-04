@@ -99,8 +99,3 @@ ns.CardSwitch("route", function(root)
 end)
 
 R.AddErrand("flightpath", Find, "New flight paths")
--- To ask for: the nearest flight point the character lacks.
-R.AddOffer("flightpath", function()
-	local point = T.db.flights.on and ns.char and W.Known() and Missing()
-	return point and { { text = "Flight master: " .. point.town } } or {}
-end)

@@ -392,12 +392,6 @@ local function Errand(lead)
 end
 
 R.AddErrand("glide", Errand, "Travel spell reagents")
-R.AddOffer("glide", function()
-	if not ns.char or not Stocking() then return {} end
-	local lack = Glide.Lacking()
-	if not lack or Glide.Held(lack.reagent) > 0 then return {} end
-	return { { text = ("Auction house: %s"):format(ItemName(lack.reagent)) } }
-end)
 
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, Note)

@@ -15,7 +15,7 @@ local Made, Moved, Owns, Press = ns.Made, ns.Moved, ns.Owns, ns.Press
 local Pressable, Put, Remove, Restore = ns.Pressable, ns.Put, ns.Remove, ns.Restore
 local Seat, Several, Slots, Solid = ns.Seat, ns.Several, ns.Slots, ns.Solid
 local Spots, Standing, Theirs, watched = ns.Spots, ns.Standing, ns.Theirs, ns.watched
-local Owned = ns.Owned
+local Keep, Owned = ns.Keep, ns.Owned
 
 function Keys.Apply(addon, jobs, opts)
 	opts = opts or {}
@@ -173,18 +173,47 @@ function Keys.Apply(addon, jobs, opts)
 			end
 		end
 	end
-	-- Every button of the layout: the macro that stands there now, or (one of ours no longer does) what
-	-- stood there before. A key bound for a job that isn't on it is let go.
+	-- What the keys do now: every spell a seated job can cast (a Feed Pet's food handed to it counts its spell),
+	-- and every kind of item one uses. Only for a job that got its button: one left without (its macro's name is
+	-- yours, its key is kept) casts nothing, and what it would have cast stays on your bars.
+	local tidy, carried = {}, {}
+	for job in pairs(learns and stood or {}) do
+		for _, name in ipairs(Does(job, known, nil, true)) do tidy[name] = true end
+		local hand = job.hand and C_Spell.GetSpellName(job.hand)
+		if hand then tidy[hand] = true end
+	end
+	for job in pairs(stood) do
+		if job.supply then
+			for _, kind in ipairs(job.supply) do carried[kind] = true end
+		end
+	end
+	local function Covered(held)
+		if held[1] == "spell" then
+			local name = C_Spell.GetSpellName(held[2])
+			return name ~= nil and tidy[name] == true
+		elseif held[1] == "item" then
+			local sort = Kind(held[2])
+			return sort ~= nil and carried[sort] == true
+		end
+		return false
+	end
+	-- Every button of the layout: the macro that stands there now, or (one of ours no longer does) blank while
+	-- what stood there before is safe elsewhere. A key bound for a job that isn't on it is let go.
 	local occupied = {}
+	local reserved = {}      -- every button a key of the layout presses: slot -> true
 	for job, seat in pairs(seats) do occupied[seat] = job end
 	for _, job in ipairs(jobs) do
 		local command = job.key and Hot.Pressing(job.key, opts) or ""
+		-- (a key bound to nothing yet keeps its own button blank for its job to come)
+		local coming = job.key and command == "" and Pressable(job.key, opts, job.spare)
+		for _, slot in ipairs(coming and Slots(coming, opts) or EMPTY) do reserved[slot] = true end
 		for _, slot in ipairs(command ~= "" and Slots(command, opts) or {}) do
+			reserved[slot] = true
 			local want = wants[slot]
 			if want then
 				Put(want, slot, before, made, taken, owned)
 			elseif not keep[slot] then
-				Empty(slot, before, made)
+				Empty(slot, before, made, Covered)
 			end
 		end
 		-- (a key the layout bound, still as it bound it; or on the job's own spare button: one an older layout bound)
@@ -200,7 +229,26 @@ function Keys.Apply(addon, jobs, opts)
 	-- another button since: the hotkeys set, or put back) leaves it, and what stood there before comes back.
 	for _, slots in pairs(Standing(made, before)) do
 		for _, slot in ipairs(slots) do
-			if not wants[slot] and not keep[slot] then Empty(slot, before, made) end
+			if not wants[slot] and not keep[slot] then Empty(slot, before, made, Covered) end
+		end
+	end
+	-- Forced (Keys.Run): a key whose job hasn't come yet presses a blank button. Whatever else stands there
+	-- (yours, or the game's own when you learn a spell) moves to a free button, or goes while a key does it.
+	-- It's remembered, and comes back when the keys are put back.
+	if Keys.forced then
+		for slot in pairs(reserved) do
+			if not wants[slot] and not keep[slot] and GetActionInfo(slot) then
+				local was, held, later = before.slots[slot], nil, nil
+				if was and Holds(slot, was) then
+					held, later = was, false   -- (what stood there first: Keep would take it for one put there since)
+				else
+					held, later = Keep(slot, before, made)
+				end
+				PickupAction(slot)
+				ClearCursor()
+				if held then taken[#taken + 1] = { slot = slot, held = held, later = later } end
+				result.blanked = (result.blanked or 0) + 1
+			end
 		end
 	end
 	-- The player's own buttons for what a key now does are tidied away, wherever on any bar they stand: an
@@ -208,24 +256,14 @@ function Keys.Apply(addon, jobs, opts)
 	-- (a stance it passes through, the Bloodrage a Charge ends in), not what it would only fall back to.
 	-- Each button is remembered, and comes back when the keys are put back. An ability tidied once and put on a
 	-- bar again by you stays, and so do those of a key you moved: where those stand is yours.
-	-- Only for a job that got its button: one left without (its macro's name is yours, its key is kept) casts
-	-- nothing, and what it would have cast stays on your bars.
-	local tidy, done = {}, {}
-	for job in pairs(learns and stood or {}) do
-		for _, name in ipairs(Does(job, known, nil, true)) do tidy[name] = true end
-	end
+	local done = {}
 	for _, was in pairs(before.slots) do
 		local name = was and was[3] and C_Spell.GetSpellName(was[2])
 		if name then done[name] = true end
 	end
 	-- The same for what the bags hold: a kind of item a key now uses (your water, once Drink has it) stands on that
 	-- key alone. (An item one of our jobs stands as is on a button the layout wants, or one you moved it to.)
-	local carried, used = {}, {}
-	for job in pairs(stood) do
-		if job.supply then
-			for _, kind in ipairs(job.supply) do carried[kind] = true end
-		end
-	end
+	local used = {}
 	for _, was in pairs(before.slots) do
 		local kind = was and was[3] and was[1] == "item" and Kind(was[2])
 		if kind then used[kind] = true end
@@ -235,14 +273,20 @@ function Keys.Apply(addon, jobs, opts)
 		local name = not wants[slot] and kind == "spell" and C_Spell.GetSpellName(id)
 		local sort = not wants[slot] and not keep[slot] and kind == "item" and Kind(id)
 		if (name and tidy[name] and not done[name]) or (sort and carried[sort] and not used[sort]) then
-			if not before.slots[slot] then before.slots[slot] = { kind, id, true } end
+			if before.homes[slot] then
+				-- (moved here by a layout: the button it came from still remembers it)
+				before.homes[slot] = nil
+			elseif not before.slots[slot] then
+				before.slots[slot] = { kind, id, true }
+			end
 			PickupAction(slot)
 			ClearCursor()
 			result.tidied = result.tidied + 1
 		end
 	end
 	-- One tidied for a job that stands on no key now (it left, or never got its button) comes back to its button,
-	-- while that is still free. (What a key you moved casts stays off: that key is where it stands.)
+	-- while that is still free. (What a key you moved casts stays off: that key is where it stands.) A button a
+	-- key presses stays blank for its job to come: it goes to a free button instead.
 	local moved = {}         -- what the keys you moved cast and use: a spell's name or a kind of item -> true
 	for job in pairs(seats) do
 		if pinned[job.name] then
@@ -250,19 +294,31 @@ function Keys.Apply(addon, jobs, opts)
 			for _, kind in ipairs(job.supply or EMPTY) do moved[kind] = true end
 		end
 	end
+	local homes
 	for slot, was in pairs(before.slots) do
 		if was and was[3] and not wants[slot] and not GetActionInfo(slot) then
 			local name = learns and was[1] == "spell" and C_Spell.GetSpellName(was[2])
 			local sort = was[1] == "item" and Kind(was[2])
-			if ((name and not tidy[name] and not moved[name]) or (sort and not carried[sort] and not moved[sort])) and Restore(slot, was) then
-				before.slots[slot] = nil
-				result.untidied = (result.untidied or 0) + 1
+			if (name and not tidy[name] and not moved[name]) or (sort and not carried[sort] and not moved[sort]) then
+				if not reserved[slot] then
+					if Restore(slot, was) then
+						before.slots[slot] = nil
+						result.untidied = (result.untidied or 0) + 1
+					end
+				else
+					homes = homes or Homes(jobs, opts, wants, keep)
+					local home = table.remove(homes, 1)
+					if home and Restore(home, was) then
+						was[3] = nil          -- (on a free button now, and back here when the keys are put back)
+						before.homes[home] = slot
+						result.untidied = (result.untidied or 0) + 1
+					end
+				end
 			end
 		end
 	end
 	-- Nothing of yours disappears: what a job took a button from just now, and no key does, moves to a free button
 	-- (and goes back where it stood when the keys are put back, or the job leaves).
-	local homes
 	for _, entry in ipairs(taken) do
 		local was = entry.held
 		local covered
@@ -571,6 +627,10 @@ function Keys.Run(addon, jobs, opts, asked, typed)
 	end
 	if result.cleared > 0 then
 		print(("  %d keys that had nothing to do yet were taken off again."):format(result.cleared))
+	end
+	if (result.blanked or 0) > 0 then
+		print(result.blanked == 1 and "  A button waiting for its key's ability is blank again."
+			or ("  %d buttons waiting for their key's ability are blank again."):format(result.blanked))
 	end
 	if (result.back or 0) > 0 then
 		print(result.back == 1 and "  A key you'd taken off your bars is back."

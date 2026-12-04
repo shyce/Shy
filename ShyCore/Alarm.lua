@@ -264,13 +264,30 @@ end
 
 -- A heartbeat: a swell and a fall at the start of each beat, then rest. Returns how far it swells (0 to 1)
 -- and how far through the swell it is (0 to 1, nil at rest).
-local function Beat(now, def)
+local function Period(def)
 	-- (A share that is a secret, your health's, is the game's to lay, never compared here.)
 	local plain = def.share ~= nil and not issecretvalue(def.share)
-	local period = (plain and def.share < LOW) and QUICK or BEAT
+	return (plain and def.share < LOW) and QUICK or BEAT
+end
+local function Beat(now, def)
+	local period = Period(def)
 	local u = (now % period) / period
 	if u >= SWELL then return 0, nil end
 	return math.sin(math.pi * u / SWELL), u / SWELL
+end
+
+-- A quiet alert between two beats stands still: its driver sleeps until the next one begins. (Raised or read
+-- again meanwhile, it is laid at once: Show.)
+local Wake = Shy.Clocked("alarm: the next beat", function()
+	quiet.waking = false
+	if stage == "quiet" and not unseen and driver then driver:Show() end
+end)
+local function Sleep(now, def)
+	driver:Hide()
+	if quiet.waking then return end
+	quiet.waking = true
+	local period = Period(def)
+	C_Timer.After(period - now % period, Wake)
 end
 
 -- The sweep along the plate, `along` of the way across (nil: none).
@@ -349,10 +366,11 @@ local function Tick()
 	end
 	local def = alarms[up]
 	if stage == "quiet" then
-		local b = Beat(now, def)
+		local b, along = Beat(now, def)
 		Put(x1, y1, s1)
 		Alpha(card.halo, 0.25 + 0.3 * b)
 		Alpha(card.glow, 0.55 + 0.45 * b)
+		if not along then Sleep(now, def) end
 		return
 	end
 	-- Urgent: the head is red for HOLD, then the alert leaves it.
@@ -507,6 +525,12 @@ local function Build()
 	card:Hide()
 	driver = CreateFrame("Frame")
 	driver:SetScript("OnUpdate", Shy.Clocked("alarm: frame", Tick))
+	-- (Its end put elsewhere while a quiet alert sleeps between two beats: it goes there at once.)
+	hooksecurefunc(to, "SetPoint", Shy.Clocked("alarm: its end moved", function()
+		if stage ~= "quiet" or unseen then return end
+		quiet.fresh = true
+		driver:Show()
+	end))
 	Shy:On("SHY_HUD_LAYOUT", Show)
 	-- (Another look or font: the alert up is laid again, its words measured anew.)
 	local function Again()

@@ -120,6 +120,25 @@ local function Fill(bar, value, max, glide)
 	end
 end
 
+-- The same for a bar nothing else writes (health, power): plain numbers it already shows are not told again.
+local function Tell(bar, value, max, glide)
+	if value ~= nil and not Secret(value, max) then
+		if bar.shyValue == value and bar.shyMax == max then return end
+		bar.shyValue, bar.shyMax = value, max
+	else
+		bar.shyValue = nil
+	end
+	Fill(bar, value, max, glide)
+end
+
+-- A plate listens only while its frame is on screen (Plate:Wake, Plate:Sleep): a hidden frame's unit says nothing
+-- to anyone. What the game says of your group and target is heard once, by one listener (Plate.World), and handed
+-- to the plates awake.
+local plates = {}   -- every plate and sliver, in the order made
+local Heard = Shy.Clocked("frames: a unit's events", function(events, event, ...)
+	events.plate:OnEvent(event, ...)
+end)
+
 -- Building
 
 local playerClass
@@ -272,7 +291,9 @@ function P.Create(owner, kind)
 	if kind == "player" and playerClass ~= "WARRIOR" and playerClass ~= "ROGUE" then self:BuildSpark() end
 
 	self.events = CreateFrame("Frame", nil, owner)
-	self.events:SetScript("OnEvent", function(_, event, ...) self:OnEvent(event, ...) end)
+	self.events.plate = self
+	self.events:SetScript("OnEvent", Heard)
+	plates[#plates + 1] = self
 	self:Arrange()
 	return self
 end
@@ -447,19 +468,14 @@ end
 -- own room where the screen's pixels can't be read. Kept while the look, the scale and the layout stand.
 local PIXEL_PAD = {}
 function Plate:Pad(layout)
-	local scale = self.owner:GetEffectiveScale()
-	local factor = PixelUtil.GetPixelToUIUnitFactor()
-	if issecretvalue(scale) or not scale or scale <= 0 or not factor or factor <= 0 then return L.Pad(layout) end
-	local per = scale / factor   -- screen pixels a unit
-	local l, t, r, b = UI.LookBorder(self.house)
-	local look = Theme.Look()
-	local key = look .. ":" .. per .. ":" .. l .. ":" .. t .. ":" .. r .. ":" .. b
+	local per = UI.Per(self.owner)   -- screen pixels a unit
+	if not per then return L.Pad(layout) end
+	-- (The border's inner face and the gap, each a whole number of pixels from the edge: UI.LookFlush.)
+	local l, t, r, b = UI.LookFlush(self.house, per, L.GAP)
+	local key = Theme.Look() .. ":" .. per .. ":" .. l .. ":" .. t .. ":" .. r .. ":" .. b
 	local pad = PIXEL_PAD[key]
 	if not pad then
-		local gap = math.max(1, math.floor(L.GAP * per + 0.5))
-		-- The border's inner face and the gap, each a whole number of pixels from the edge.
-		local function In(edge) return (math.floor(edge * per + 0.5) + gap) / per end
-		pad = { top = In(t), bottom = In(b), side = In(math.max(l, r)) }
+		pad = { top = t, bottom = b, side = math.max(l, r) }
 		PIXEL_PAD[key] = pad
 	end
 	return pad
@@ -480,9 +496,7 @@ end
 function Plate:Worn(part)
 	local name = L.cut and L.GAME_FRAMES[self.kind] or nil
 	if not name then return "theme", nil end   -- (the choices are for frames standing in for the game's)
-	local value = ns.T.db[part]
-	if value == "look" then value = UI.LookGameArt() and "game" or "theme" end
-	return value, name
+	return UI.LookPart(ns.T.db[part]), name
 end
 
 -- The game's frame's measures against this frame's: its art (L.GAME_ART), and how many of ours a unit of the game's is.
@@ -664,8 +678,8 @@ function Plate:DressGame(border, game)
 			-- span starts in it.)
 			t:SetAtlas(atlas)
 			t:SetSize(info.width * k, info.height * k)
-			-- (In the game's own look, greyed and lit in its metal as the bars are: UI.NativeMetal.)
-			local metal = UI.NativeMetal and UI.NativeMetal()
+			-- (Greyed and lit in your color, as every look wears Forever's art: UI.ForeverMetal.)
+			local metal = UI.ForeverMetal and UI.ForeverMetal()
 			t:SetDesaturated(metal ~= nil)
 			if metal then t:SetVertexColor(metal[1], metal[2], metal[3]) else t:SetVertexColor(1, 1, 1) end
 			-- (Snapped as the game's own: your frame's and your target's art unsnapped, as their files set it; your
@@ -795,6 +809,7 @@ function Plate:DressFill()
 			end
 		end
 	end
+	if self.toned then self.toned[1] = nil end   -- (another fill: told its color whatever the last wore)
 	if self.unit and UnitExists(self.unit) then
 		self:UpdateTone()
 		self:UpdatePower()
@@ -843,9 +858,10 @@ end
 
 -- Showing a unit
 
+-- (UNIT_AURA is heard only for a unit whose class line may say a form: Plate:WatchAuras.)
 local UNIT_EVENTS = {
 	"UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT_POWER_FREQUENT", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER",
-	"UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_CLASSIFICATION_CHANGED", "UNIT_FACTION", "UNIT_CONNECTION", "UNIT_AURA",
+	"UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_CLASSIFICATION_CHANGED", "UNIT_FACTION", "UNIT_CONNECTION",
 	"UNIT_HEAL_PREDICTION", "UNIT_ABSORB_AMOUNT_CHANGED", "UNIT_FLAGS", "INCOMING_RESURRECT_CHANGED",
 }
 -- For a layout with signals.
@@ -869,38 +885,103 @@ local FOLLOWS = {
 	UNIT_TARGET = { targettarget = true },   -- your target turned to someone else
 }
 
+-- The game's own events, heard once for every plate: each goes to the plates awake that it can change. A pet
+-- come or gone goes to its owner's plate and its own (`master`), nobody else's.
+local world
+local World = Shy.Clocked("frames: your group and target", function(_, event, arg1, arg2, arg3)
+	if event == "VOICE_CHAT_CHANNEL_MEMBER_SPEAKING_STATE_CHANGED" then P.Heard(arg1, arg2, arg3) end
+	local whose = event == "UNIT_PET" and not Secret(arg1) and arg1 or nil
+	for i = 1, #plates do
+		local plate = plates[i]
+		if plate.awake and (not whose or plate.unit == whose or plate.master == whose) then
+			plate:OnEvent(event, arg1, arg2, arg3)
+		end
+	end
+end)
+
+-- No unit events fire for "targettarget": its health is polled, as Blizzard's own frame does every frame.
+local Poll = Shy.Clocked("frames: your target's target", function(events, elapsed)
+	events.since = events.since + elapsed
+	if events.since >= POLL then
+		events.since = 0
+		events.plate:Update()
+	end
+end)
+
 function Plate:SetUnit(unit)
+	self:Sleep()
 	self.unit = unit
 	local seat = unit:match("^party(%d)$")
 	self.petUnit = seat and "partypet" .. seat or nil
+	self.master = unit == "pet" and "player" or nil
+	if not world then
+		world = CreateFrame("Frame")
+		for _, event in ipairs(WORLD_EVENTS) do world:RegisterEvent(event) end
+		world:SetScript("OnEvent", World)
+		Shy.Entered(world)
+	end
 	local events = self.events
-	events:UnregisterAllEvents()
+	events.since = 0
+	events:SetScript("OnUpdate", unit == "targettarget" and Poll or nil)
+	-- (A frame the game won't tell of is taken for shown.)
+	local shown = self.owner:IsVisible()
+	if Secret(shown) or shown then self:Wake() end
+	self:Update(true)
+end
+
+-- Its frame came on screen: its unit's events are listened for.
+function Plate:Wake()
+	local unit = self.unit
+	if self.awake or not unit then return end
+	self.awake = true
+	local events = self.events
 	for _, event in ipairs(UNIT_EVENTS) do events:RegisterUnitEvent(event, unit) end
 	if self.layout.signals then
 		for _, event in ipairs(SIGNAL_EVENTS) do events:RegisterUnitEvent(event, unit) end
 	end
-	for _, event in ipairs(WORLD_EVENTS) do events:RegisterEvent(event) end
-	Shy.Entered(events)
 	if unit == "target" then
 		-- Combo points are the player's power, shown on the target.
 		events:RegisterUnitEvent("UNIT_POWER_FREQUENT", "target", "player")
 		events:RegisterUnitEvent("UNIT_DISPLAYPOWER", "target", "player")   -- a druid entering or leaving cat form
 	end
 	if self.spark then events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player") end
-	-- No unit events fire for "targettarget": its health is polled, as Blizzard's own frame does every frame.
-	-- Who it is the game does say: UNIT_TARGET on your target draws the new one at once.
-	if unit == "targettarget" then
-		events:RegisterUnitEvent("UNIT_TARGET", "target")
-		local since = 0
-		events:SetScript("OnUpdate", function(_, elapsed)
-			since = since + elapsed
-			if since >= POLL then
-				since = 0
-				self:Update()
-			end
-		end)
+	-- Who your target's target is the game does say: UNIT_TARGET on your target draws the new one at once.
+	if unit == "targettarget" then events:RegisterUnitEvent("UNIT_TARGET", "target") end
+	self.aurasHeard = nil
+	self:WatchAuras()
+end
+
+-- Its frame went: nothing is listened for until it is back (it is drawn anew then).
+function Plate:Sleep()
+	if not self.awake then return end
+	self.awake = nil
+	self.aurasHeard = nil
+	self.events:UnregisterAllEvents()
+end
+
+-- A druid's form is a buff, and the class line says it: the unit's buffs are listened to only for a druid.
+function Plate:WatchAuras()
+	if not self.awake then return end
+	local want = false
+	if self.texts.class then
+		local _, class = UnitClass(self.unit)
+		want = not Secret(class) and class == "DRUID"   -- (a class the game keeps says no form: Units.DruidForm)
 	end
-	self:Update(true)
+	if want == (self.aurasHeard == true) then return end
+	self.aurasHeard = want
+	if want then
+		self.events:RegisterUnitEvent("UNIT_AURA", self.unit)
+	else
+		self.events:UnregisterEvent("UNIT_AURA")
+	end
+end
+
+-- Shown this very moment and drawn for it (the frame's OnShow): the game's word of the same new unit, a moment
+-- later, has nothing to add.
+function Plate:Shown()
+	local guid = self.unit and UnitGUID(self.unit)
+	self.shownAt = GetTime()
+	if Secret(guid) then self.shownAs = nil else self.shownAs = guid end
 end
 
 local HANDLERS = {
@@ -924,8 +1005,7 @@ function Plate:OnEvent(event, arg1, arg2, arg3)
 			if UnitExists(self.unit) then self:UpdateMarks() end
 		end)
 	elseif event == "VOICE_CHAT_CHANNEL_MEMBER_SPEAKING_STATE_CHANGED" then
-		P.Heard(arg1, arg2, arg3)
-		if UnitExists(unit) then self:UpdateMarks() end
+		if UnitExists(unit) then self:UpdateMarks() end   -- (who speaks is kept once for all: World)
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 		self.sparkCast = GetTime()
 	elseif not UnitExists(unit) then
@@ -937,7 +1017,14 @@ function Plate:OnEvent(event, arg1, arg2, arg3)
 		if Secret(arg2) or arg2 == "COMBO_POINTS" then self:UpdateMarks() end
 	elseif FOLLOWS[event] then
 		if FOLLOWS[event][unit] then
-			self:Update(true)
+			-- (Its frame came on screen for this very unit a moment ago, and drew it: once is enough.)
+			local drawn = false
+			if self.shownAt == GetTime() then
+				local guid = UnitGUID(unit)
+				drawn = not Secret(guid) and guid ~= nil and guid == self.shownAs
+			end
+			self.shownAt = nil
+			if not drawn then self:Update(true) end
 		elseif event == "PLAYER_TARGET_CHANGED" then
 			self:UpdateBrackets()
 		end
@@ -970,10 +1057,10 @@ function Plate:Soon()
 	self.soon = true
 	local read = self.soonRead
 	if not read then
-		read = function()
+		read = Shy.Clocked("frames: a druid's form", function()
 			self.soon = nil
 			if UnitExists(self.unit) then self:UpdateClass() end
-		end
+		end)
 		self.soonRead = read
 	end
 	C_Timer.After(0, read)
@@ -984,6 +1071,7 @@ function Plate:Update(newUnit)
 	if not unit or not UnitExists(unit) then return end
 	if newUnit then
 		wipe(self.memory)
+		self:WatchAuras()
 		self:ReadReady()
 		if self.combo then self.combo.points = nil end   -- so points already on a new target don't flash
 		if self.portrait and ns.Portrait then ns.Portrait.Draw(self) end
@@ -1053,7 +1141,7 @@ function Plate:UpdateHealth()
 	local hp, max = UnitHealth(unit), UnitHealthMax(unit)
 	-- A layout may have health glide (`smooth`); never from whoever was in the frame before (`shown`: cleared
 	-- with the plate's memory when the unit may be someone else).
-	Fill(self.bars.health, hp, max, self.layout.smooth and self.memory.shown == true)
+	Tell(self.bars.health, hp, max, self.layout.smooth and self.memory.shown == true)
 	self.memory.shown = true
 	self:UpdateTone()
 	self:Flash(hp, max)
@@ -1067,7 +1155,7 @@ end
 function Plate:UpdatePower()
 	local unit, bar = self.unit, self.bars.power
 	if bar then
-		Fill(bar, UnitPower(unit), UnitPowerMax(unit))
+		Tell(bar, UnitPower(unit), UnitPowerMax(unit))
 		if self.gameFill then
 			-- The game's fill for the power's kind (its PowerBarColor's), its mana's where it has none of its own.
 			local _, token = UnitPowerType(unit)
@@ -1086,7 +1174,7 @@ function Plate:UpdatePower()
 		end
 	end
 	if self.rects.druid then
-		Fill(self.bars.druid, UnitPower("player", Enum.PowerType.Mana), UnitPowerMax("player", Enum.PowerType.Mana))
+		Tell(self.bars.druid, UnitPower("player", Enum.PowerType.Mana), UnitPowerMax("player", Enum.PowerType.Mana))
 		Texts.WriteDruid(self.texts.druid)
 	end
 end
@@ -1585,6 +1673,19 @@ function Plate:UpdateTone()
 	else
 		r, g, b, mr, mg, mb = Units.BarColors(self.unit)
 	end
+	-- Plain colors the bar already wears are not told again (self.toned; a secret one always is).
+	local toned, game = self.toned, self.gameFill and true or false
+	if Secret(r, g, b) then
+		if toned then toned[1] = nil end
+	else
+		if not toned then
+			toned = {}
+			self.toned = toned
+		end
+		if toned[1] == r and toned[2] == g and toned[3] == b and toned[4] == mr and toned[5] == mg and toned[6] == mb
+			and toned[7] == game then return end
+		toned[1], toned[2], toned[3], toned[4], toned[5], toned[6], toned[7] = r, g, b, mr, mg, mb, game
+	end
 	-- (The game's fill is in its own colors.)
 	if self.gameFill then health:SetStatusBarColor(1, 1, 1) else health:SetStatusBarColor(r, g, b) end
 	if mr then
@@ -1801,13 +1902,14 @@ function Plate:Sample(s)
 	self.sample = s
 	if not s or UnitExists(self.unit) then return end
 	local bars = self.bars
-	Fill(bars.health, s.hp, s.max)
+	Tell(bars.health, s.hp, s.max)
 	local color = C_ClassColor.GetClassColor(s.class)
 	local r, g, b, mr, mg, mb = Units.Tone(color.r, color.g, color.b)
+	if self.toned then self.toned[1] = nil end   -- (whoever comes next is toned afresh)
 	bars.health:SetStatusBarColor(r, g, b)
 	bars.health.trough:SetVertexColor(mr, mg, mb, MISSING_ALPHA)
 	if bars.power then
-		Fill(bars.power, s.power, s.powerMax)
+		Tell(bars.power, s.power, s.powerMax)
 		bars.power:SetStatusBarColor(Theme.Power(s.powerType))
 	end
 	self.shieldAt, self.shieldOf = nil, nil   -- whoever comes next is told afresh
@@ -1873,26 +1975,52 @@ function P.CreateSliver(owner)
 	bar.trough:SetAllPoints()
 	bar.trough:SetColorTexture(mr, mg, mb, MISSING_ALPHA)
 	self.bar = bar
+	self.owner = owner
 	self.events = CreateFrame("Frame", nil, owner)
-	self.events:SetScript("OnEvent", function() self:Update() end)
+	self.events.plate = self
+	self.events:SetScript("OnEvent", Heard)
+	plates[#plates + 1] = self
 	return self
 end
 
+-- Its health, and from the one listener for all (World) its owner's pet come or gone and the group's changes.
+local SLIVER = { UNIT_HEALTH = true, UNIT_MAXHEALTH = true, UNIT_PET = true, GROUP_ROSTER_UPDATE = true }
+
 function Sliver:SetUnit(unit)
+	self:Sleep()
 	self.unit = unit
-	local events = self.events
-	events:UnregisterAllEvents()
-	events:RegisterUnitEvent("UNIT_HEALTH", unit)
-	events:RegisterUnitEvent("UNIT_MAXHEALTH", unit)
-	events:RegisterEvent("UNIT_PET")
-	events:RegisterEvent("GROUP_ROSTER_UPDATE")
+	local seat = unit:match("^partypet(%d)$")
+	self.master = seat and "party" .. seat or nil
+	local shown = self.owner:IsVisible()
+	if Secret(shown) or shown then self:Wake() end
 	self:Update()
+end
+
+function Sliver:Wake()
+	local unit = self.unit
+	if self.awake or not unit then return end
+	self.awake = true
+	self.events:RegisterUnitEvent("UNIT_HEALTH", unit)
+	self.events:RegisterUnitEvent("UNIT_MAXHEALTH", unit)
+end
+
+function Sliver:Sleep()
+	if not self.awake then return end
+	self.awake = nil
+	self.events:UnregisterAllEvents()
+end
+
+function Sliver:Shown()
+end
+
+function Sliver:OnEvent(event)
+	if SLIVER[event] then self:Update() end
 end
 
 function Sliver:Update()
 	local unit = self.unit
 	if not unit or not UnitExists(unit) then return end
-	Fill(self.bar, UnitHealth(unit), UnitHealthMax(unit))
+	Tell(self.bar, UnitHealth(unit), UnitHealthMax(unit))
 end
 
 function Sliver:Arrange()

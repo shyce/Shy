@@ -561,7 +561,7 @@ function P.Level(plate)
 	word:SetText(level)
 	word:SetTextColor(red, green, blue)
 	-- In the game's own art: our badge, its size, number and place, on the game's own circle (its face and inset shade,
-	-- the look's ring put away with our dial); greyed and lit in its silver.
+	-- the look's ring put away with our dial); greyed and lit in your color.
 	local border, game = plate:Worn("border")
 	local art = border == "game" and L.GAME_ART[game]
 	local gameFace = art and art.level and true or false
@@ -571,7 +571,7 @@ function P.Level(plate)
 			badge.game:SetAllPoints()
 		end
 		badge.game:SetAtlas(L.GAME_LEVEL.atlas)
-		local metal = UI.NativeMetal and UI.NativeMetal()
+		local metal = UI.ForeverMetal and UI.ForeverMetal()
 		badge.game:SetDesaturated(metal ~= nil)
 		if metal then badge.game:SetVertexColor(metal[1], metal[2], metal[3])
 		else badge.game:SetVertexColor(1, 1, 1) end

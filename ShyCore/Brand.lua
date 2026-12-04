@@ -17,7 +17,7 @@
 --   B.CreateLine(parent, w, h)        -> accent line with a glimmer; anchor both ends to stretch it
 --   B.ShowSplash()                    -> the login splash
 --
--- Animated pieces redraw every frame and follow an accent change.
+-- Animated pieces redraw while they show, as often as they move, and follow an accent change.
 -- Text from B.Name keeps its color: rewrite it on "SHY_THEME" (see UI.Themed).
 
 local B = {}
@@ -237,6 +237,11 @@ Shy:On("SHY_THEME", function()
 	for line in pairs(B.lines) do line:SetAlpha(native and 0 or 1) end
 end)
 
+-- Each update returns when its piece is next looked at: the next frame while something crosses it (letters
+-- lighting, a gleam, a sheen, a glimmer), else at CALM, when only its slow breath moves (a step or two of color
+-- in that time), and never later than the next crossing begins.
+local CALM = 0.05
+
 local function UpdateTitle(f, t)
 	local n = #f.letters
 	local age = t - f.born
@@ -265,13 +270,17 @@ local function UpdateTitle(f, t)
 			fs:SetTextColor(r, g, b)
 		end
 	end
+	if scanAt or age < (n - 1) * POWER_STEP + POWER_TIME then return t end
+	local gleam = age < 1.5 and 1.5 - age or SCAN_EVERY - (age - 1.5) % SCAN_EVERY
+	return t + min(CALM, gleam)
 end
 
 local SHEEN_EVERY, SHEEN_TIME = 6, 0.9   -- how often a sheen crosses the icon, and how long it takes
 
 local function UpdateEmblem(f, t)
 	local size = f:GetWidth()
-	if f.glowSize ~= size then
+	local sized = f.glowSize ~= size   -- (growing, as the splash's does: its glow keeps up frame by frame)
+	if sized then
 		f.glowSize = size
 		f.glow:SetSize(size * 1.9, size * 1.9)
 	end
@@ -291,10 +300,13 @@ local function UpdateEmblem(f, t)
 		f.sheen:SetPoint("CENTER", f, "CENTER", (sweep * 2 - 1) * size, 0)
 		f.sheenAlpha = sin(pi * sweep) * 0.4
 		f.sheen:SetAlpha(f.sheenAlpha)
+		return t
 	elseif f.sheenAlpha ~= 0 then
 		f.sheenAlpha = 0
 		f.sheen:SetAlpha(0)
 	end
+	if sized then return t end
+	return t + min(CALM, SHEEN_EVERY - (t - f.delay) % SHEEN_EVERY)
 end
 
 local GLIMMER_EVERY, GLIMMER_WIDTH = 2.6, 0.3   -- in line lengths: spacing between glimmers, and their width
@@ -330,6 +342,10 @@ local function UpdateLine(f, t)
 		segs[i]:SetVertexColor(c[1] + (ICE[1] - c[1]) * light, c[2] + (ICE[2] - c[2]) * light, c[3] + (ICE[3] - c[3]) * light, c[4])
 	end
 	f.lo, f.hi = lo, hi
+	-- (On the line, or about to come onto its start: the next frame.)
+	if lo <= n then return t end
+	-- (Past the line's end, and what it lit is at rest again: nothing until it comes round.)
+	return t + (GLIMMER_EVERY - (at + GLIMMER_WIDTH)) / 0.3
 end
 
 local UPDATE = { title = UpdateTitle, emblem = UpdateEmblem, line = UpdateLine }
@@ -345,13 +361,16 @@ B.driver:Hide()
 B.driver:SetScript("OnUpdate", Shy.Clocked("brand: animation", function(self)
 	local t = GetTime()
 	for f, update in pairs(awake) do
-		if f:IsVisible() then update(f, t) else awake[f] = nil end
+		if t >= f.shyDue then
+			if f:IsVisible() then f.shyDue = update(f, t) else awake[f] = nil end
+		end
 	end
 	if not next(awake) then self:Hide() end
 end))
 
 local function Wake(f)
 	awake[f] = UPDATE[f.shyKind]
+	f.shyDue = 0
 	B.driver:Show()
 end
 

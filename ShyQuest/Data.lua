@@ -47,7 +47,7 @@ local D = {}
 ns.Data = D
 
 local data = ns.data
-local cache = { quests = {}, npcs = {}, objects = {}, items = {}, starts = {}, offers = {} }
+local cache = { quests = {}, npcs = {}, objects = {}, items = {}, starts = {}, offers = {}, facts = {} }
 
 local function Fields(text)
 	local out, n, from = {}, 0, 1
@@ -185,6 +185,8 @@ function D.Quest(id)
 			needs = Numbers(f[28]),
 			-- (The spell it asks you to know first; below zero, one it is closed by once you know it.)
 			spell = Number(f[29]),
+			-- (Creatures it only sends you to: to talk, to watch, to use something on. Never a fight.)
+			visits = Numbers(f[30]),
 		}
 		-- A negative preGroup ID is strict: no exclusive quest can stand in for it.
 		for i, before in ipairs(quest.preGroup or {}) do
@@ -239,6 +241,80 @@ function D.Offer(id)
 		cache.offers[id] = offer
 	end
 	return offer or nil
+end
+
+-- Whether a quest only sends you to a creature (to talk, to watch, to use something on it): not a fight.
+function D.Visits(id, npc)
+	local quest = id and D.Quest(id)
+	for _, each in ipairs(quest and quest.visits or {}) do
+		if each == npc then return true end
+	end
+	return false
+end
+
+-- What the quest data doesn't say of a quest (Data/Facts.lua): how many each goal asks for, and what one with
+-- no XP number is reckoned to pay. D.Asked(id, index) -> how many, nil where it isn't known.
+-- D.Reckoned(id) -> XP at the quest's own level, nil where the data has its own number or none is reckoned.
+local function Facts(id)
+	local fact = cache.facts[id]
+	if fact == nil then
+		local text = data.facts and data.facts[id]
+		if not text then
+			cache.facts[id] = false
+			return nil
+		end
+		local f = Fields(text)
+		fact = { counts = {}, pays = Number(f[2]) }
+		local index = 0
+		for count in ((f[1] or "") .. ","):gmatch("(%d*),") do
+			index = index + 1
+			fact.counts[index] = tonumber(count)
+		end
+		cache.facts[id] = fact
+	end
+	return fact or nil
+end
+
+function D.Asked(id, index)
+	local fact = Facts(id)
+	return fact and fact.counts[index] or nil
+end
+
+function D.Reckoned(id)
+	local fact = Facts(id)
+	return fact and fact.pays or nil
+end
+
+-- How long a kill takes and what fighting on pays (Data/Pace.lua), a number a level.
+-- D.KillSeconds(level, class) -> seconds one kill of a creature of that level takes, the loot and the rest after
+-- it in them: that class's (its ID), an ordinary character's without one. D.Fighting(level) -> XP a second from
+-- fighting on. nil where the data isn't there.
+local paces = {}
+local function Paced(key, text, level)
+	if not text then return nil end
+	local row = paces[key]
+	if not row then
+		row = {}
+		for number in text:gmatch("%d+") do row[#row + 1] = tonumber(number) end
+		paces[key] = row
+	end
+	return row[math.max(1, math.min(#row, level or 1))]
+end
+
+function D.KillSeconds(level, class)
+	local kill = data.pace and data.pace.kill
+	if not kill then return nil end
+	local tenths = Paced(class or 0, kill[class or 0], level) or Paced(0, kill[0], level)
+	return tenths and tenths / 10 or nil
+end
+
+-- XP a second fighting on at a level; for a class, by how fast it kills beside an ordinary character.
+function D.Fighting(level, class)
+	local hundredths = data.pace and Paced("floor", data.pace.floor, level)
+	if not hundredths then return nil end
+	local own, ordinary = class and D.KillSeconds(level, class), D.KillSeconds(level)
+	local speed = own and ordinary and own > 0 and ordinary / own or 1
+	return hundredths / 100 * speed
 end
 
 -- A quest's sentence with the player written in: their name for "$n", their class for "$c", their race for
@@ -358,7 +434,10 @@ function D.Item(id)
 			return nil
 		end
 		local f = Fields(text)
-		item = { id = id, name = f[1], sources = Tokens(f[2]), more = Numbers(f[3]), begins = Numbers(f[4]), trade = f[5] == "t",
+		-- (Field 5, letters: t a trade good, h it changes hands, so the auction house can have it.)
+		local kind = f[5] or ""
+		item = { id = id, name = f[1], sources = Tokens(f[2]), more = Numbers(f[3]), begins = Numbers(f[4]),
+			trade = kind:find("t", 1, true) ~= nil, hands = kind:find("h", 1, true) ~= nil,
 			asks = Numbers(f[6]), given = Numbers(f[7]) }
 		local seen = data.dropsSeen and data.dropsSeen[id]
 		if seen then Measured(item, seen) end

@@ -108,6 +108,45 @@ function ns.Apply()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
+-- Work done ahead of the map's first opening, so that opening doesn't pay for it: a little a frame, a
+-- while after you log in, never in a fight. job(): a little of its work; true while it has more.
+local AHEAD = { wait = 5, budget = 1.5 }   -- seconds after logging in; milliseconds of a frame
+local ahead = CreateFrame("Frame")
+ahead.jobs = {}
+ahead:Hide()
+
+function ns.Ahead(job)
+	ahead.jobs[#ahead.jobs + 1] = job
+	if ahead.begun then ahead:Show() end
+end
+
+ahead:SetScript("OnUpdate", Shy.Clocked("ahead of the map", function(self)
+	if InCombatLockdown() then return end
+	local jobs = self.jobs
+	if #jobs == 0 or not T:IsOn() then
+		self:Hide()
+		return
+	end
+	local from = debugprofilestop()
+	repeat
+		local ok, more = pcall(jobs[1])
+		if not ok then geterrorhandler()(more) end
+		if not (ok and more) then table.remove(jobs, 1) end
+	until #jobs == 0 or debugprofilestop() - from >= AHEAD.budget
+end))
+
+Shy:On("SHY_LOGIN", function()
+	C_Timer.After(AHEAD.wait, function()
+		ahead.begun = true
+		ahead:Show()
+	end)
+end)
+
+-- (Switched on later: what waited is done then.)
+ns.OnApply(function()
+	if ahead.begun and #ahead.jobs > 0 and T:IsOn() then ahead:Show() end
+end)
+
 function T:View()
 	return ns.View and ns.View.InUse() and ns.View or nil
 end

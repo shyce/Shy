@@ -822,6 +822,23 @@ function Shop.Desk(def)
 	desk.driver = CreateFrame("Frame", nil, box)
 	desk.shell = Shy.Talk.Shell(box)
 	desk.shell:Sign(nil, nil, def.glyph)
+	-- The opening's frame: the window, then everything in it, at this moment of it.
+	local function Step()
+		local now = desk.motion
+		local t = now.t
+		if now.fresh then box:SetAlpha(Ease(t / MOVE.fade)) end
+		if now.from then
+			desk:Glide(Ease(t / MOVE.glide))
+			if now.sized and desk.Draw then desk.Draw() end   -- laid again at each size on the way
+		end
+		if t >= MOVE.most + MOVE.cascade and t >= MOVE.glide then desk:Rest() else desk:Motion() end
+	end
+	desk.Tick = Shy.Clocked("shop: a window opening", function(_, elapsed)
+		local now = desk.motion
+		if not now then return desk:Rest() end
+		now.t = now.t + elapsed
+		def.try(Step)
+	end)
 	return desk
 end
 
@@ -838,22 +855,24 @@ function Desk:Meet(unit, visit)
 	return role, place
 end
 
+-- (One that can't be pressed stands dim: a button that says so by .off, or by .dims and the game's own word.)
+local function Dim(piece)
+	return (piece.off or (piece.dims and not piece:IsEnabled())) and 0.4 or 1
+end
+local NONE = {}
+
 function Desk:Motion()
 	local t = self.motion and self.motion.t
-	-- (One that can't be pressed stands dim: a button that says so by .off, or by .dims and the game's own word.)
-	local function Dim(piece)
-		return (piece.off or (piece.dims and not piece:IsEnabled())) and 0.4 or 1
-	end
-	for _, piece in ipairs(self.Pieces and self.Pieces() or {}) do
+	for _, piece in ipairs(self.Pieces and self.Pieces() or NONE) do
 		piece:SetAlpha(Dim(piece) * (t and Ease((t - math.min((piece.line or 0) * MOVE.stagger, MOVE.most)) / MOVE.cascade) or 1))
 	end
 	local lift = t and -MOVE.rise * (1 - Ease(t / (MOVE.most + MOVE.cascade))) or 0
-	for _, riser in ipairs(self.risers or {}) do
+	for _, riser in ipairs(self.risers or NONE) do
 		riser[1]:ClearAllPoints()
 		riser[1]:SetPoint("TOPLEFT", riser[2], "TOPLEFT", riser[3] or 0, (riser[4] or 0) + lift)
 	end
 	local first = t and Ease(t / MOVE.cascade) or 1
-	for _, piece in ipairs(self.Firsts and self.Firsts() or {}) do piece:SetAlpha(Dim(piece) * first) end
+	for _, piece in ipairs(self.Firsts and self.Firsts() or NONE) do piece:SetAlpha(Dim(piece) * first) end
 end
 
 function Desk:Rest()
@@ -898,18 +917,5 @@ function Desk:Begin(unit)
 	end
 	box:SetAlpha(m.fresh and 0 or 1)
 	self.shell:Head(unit)
-	self.driver:SetScript("OnUpdate", function(_, elapsed)
-		local now = self.motion
-		if not now then return self:Rest() end
-		now.t = now.t + elapsed
-		self.def.try(function()
-			local t = now.t
-			if now.fresh then box:SetAlpha(Ease(t / MOVE.fade)) end
-			if now.from then
-				self:Glide(Ease(t / MOVE.glide))
-				if now.sized and self.Draw then self.Draw() end   -- laid again at each size on the way
-			end
-			if t >= MOVE.most + MOVE.cascade and t >= MOVE.glide then self:Rest() else self:Motion() end
-		end)
-	end)
+	self.driver:SetScript("OnUpdate", self.Tick)
 end

@@ -285,9 +285,15 @@ local function Faces(size)
 		for _, face in ipairs(faces) do face:SetFontObject(UI.TextFont(size)) end
 		facesBySize[size] = faces
 	end
+	-- (Held to read on the look's button face, as the words on our own buttons are: light words never sink into a
+	-- light face.)
+	local make = UI.KeyMake(Shy.Theme.Look())
+	local seen = UI.KeySeen(nil, UI.KeyFace(make, UI.colors.bgHot, false, false), 0)
+	local polar = UI.KeyPolar(seen)
+	local lc = Shy.Theme.LC_LABEL
 	local dim = UI.colors.dim
-	faces[1]:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
-	faces[2]:SetTextColor(1, 1, 1, 1)
+	faces[1]:SetTextColor(UI.KeyFloor(C.text, seen, lc, polar)())
+	faces[2]:SetTextColor(UI.KeyFloor(UI.colors.head, seen, lc, polar)())
 	faces[3]:SetTextColor(dim[1], dim[2], dim[3], 0.6)
 	return faces
 end
@@ -770,8 +776,8 @@ local SpineMixin = {}
 function ns.SideRule(rule, shown)
 	rule:SetShown(shown)
 	if not shown then return end
-	local scale = rule:GetEffectiveScale()
-	if scale and not issecretvalue(scale) and scale > 0 then rule:SetHeight(PixelUtil.GetPixelToUIUnitFactor() / scale) end
+	local per = Shy.UI.Per(rule)
+	if per then rule:SetHeight(1 / per) end
 end
 
 function SpineMixin:Fit(last)

@@ -817,14 +817,14 @@ local function Free(lead, rows, quests)
 	return false
 end
 
--- A trip waits for what is done right here: the place is a walk off (past its `town` yards, and not asked
--- for), and what leads stands within HERE.near yards with something to do that needs nothing from it (Free).
+-- A trip waits for what is done right here: the place is a walk off (past its `town` yards), and what leads
+-- stands within HERE.near yards with something to do that needs nothing from it (Free).
 -- You hand in what is in front of you before you are sent across the land; once that is done the place
 -- leads. (HERE.stay: one that waited goes on waiting a little farther out, so it does not come and go at the edge.)
 local HERE = { near = 100, stay = 1.5 }
 local function Waits(place, lead, yards, rows, quests)
 	local reach = HERE.near * (place.waited and HERE.stay or 1)
-	local on = yards > place.town and not R.Asked(place.errand) and lead ~= nil and lead.yards ~= nil and lead.yards <= reach
+	local on = yards > place.town and lead ~= nil and lead.yards ~= nil and lead.yards <= reach
 		and Free(lead, rows, quests)
 	place.waited = on
 	return on
@@ -1407,14 +1407,3 @@ end, true)
 
 R.AddErrand("bank", Find, "Quest items in your bank")
 R.AddErrand("mailbox", FindMail, "Quest items in your mailbox")
--- To ask for: the banker, while the bank holds what a quest needs.
-R.AddOffer("bank", function()
-	if not (ns.char and T.db.stash.take and W.Known()) then return {} end
-	local take = Plan().take
-	return #take > 0 and { { text = "Banker: " .. (#take == 1 and ItemName(take[1].item) or "quest items") } } or {}
-end)
-R.AddOffer("mailbox", function()
-	if not (ns.char and T.db.stash.take and W.Known()) then return {} end
-	local post = Plan().post
-	return #post > 0 and { { text = "Mailbox: " .. (#post == 1 and ItemName(post[1].item) or "quest items") } } or {}
-end)

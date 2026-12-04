@@ -12,6 +12,8 @@
 -- Pointing at the pull slides the drawer out (the panel grows from that edge, the frames fade in as
 -- it covers them); off the drawer it slides back after a moment. Clicking the pull pins the drawer
 -- out, clicking again tucks it, and a drawer just tucked stays tucked until the mouse has left it.
+-- A header's click folds it as every piece folds (the quest card's): at once, with no slide, so what
+-- hangs under it moves in that same frame and never jumps while the panel is still on its way.
 -- The pin is kept per Edit Mode layout, beside Shy's pieces (ShyCoreDB.hud, the active layout's
 -- table: Editor.lua switches it, Edit Mode's Revert puts it back).
 --
@@ -80,9 +82,11 @@ D.SHOW, D.HIDE = 0.12, 0.25   -- seconds for a pull to come up and to go
 local PAD = 5           -- the panel's reach past the bay, unless the caller says
 local SETTLE = 0.3      -- the frames have laid out by now
 local STEP = 0.02       -- the driver looks this often while anything is under way
-local REST = 0.25       -- ... and this often with every drawer at rest and the mouse still
+local REST = 0.25       -- ... and this often while the mouse alone holds a drawer out
 local resting = false   -- every drawer at rest, as the last step left them
 local stirred = false   -- something was said to a drawer since: looked at on the next frame, mouse or no
+local EMPTY = {}
+local scratch = {}      -- Measure's own: the frames a drawer keeps, while it looks
 
 local drawers, order = {}, {}
 local fading = {}       -- frame -> the drawer fading it
@@ -93,6 +97,12 @@ local writing = false
 local editing, unlocked = false, false
 local covered = false   -- the world map has the whole screen (Shy.HUD's SHY_HUD_COVERED)
 local driver
+
+-- Something was said to a drawer, or the mouse moved: the driver looks again (it rests with nothing under way).
+local function Stir()
+	stirred = true
+	if driver then driver:Show() end
+end
 
 local function Shown(frame)
 	if type(frame) ~= "table" or not frame.IsShown then return false end
@@ -395,17 +405,16 @@ end
 -- Where the bay is now, and the handle over it.
 -- Where the drawer's frames stand, all together: { left, bottom, right, top } in UIParent units, or nil (none on
 -- screen, or a rect the game keeps to itself).
+local function Known(a, b, c, d)
+	return not (a == nil or issecretvalue(a) or b == nil or issecretvalue(b) or c == nil or issecretvalue(c)
+		or d == nil or issecretvalue(d))
+end
+
+-- (One table a drawer, written over at each look: a drawer in hand is measured every frame.)
 local function Holds(d)
 	local originX, originY = UIParent:GetScaledRect()
 	local scale = UIParent:GetEffectiveScale()
-	local function Known(...)
-		for i = 1, select("#", ...) do
-			local v = select(i, ...)
-			if v == nil or issecretvalue(v) then return false end
-		end
-		return true
-	end
-	if not Known(originX, originY, scale) then return nil end
+	if not Known(originX, originY, scale, scale) then return nil end
 	local out
 	for _, frame in ipairs(d.list) do
 		if Shown(frame) then
@@ -413,18 +422,26 @@ local function Holds(d)
 			if not Known(left, bottom, width, height) then return nil end
 			local l, b = (left - originX) / scale, (bottom - originY) / scale
 			local r, t = l + width / scale, b + height / scale
-			out = out and { min(out[1], l), min(out[2], b), max(out[3], r), max(out[4], t) } or { l, b, r, t }
+			if out then
+				out[1], out[2], out[3], out[4] = min(out[1], l), min(out[2], b), max(out[3], r), max(out[4], t)
+			else
+				out = d.holdsAt or {}
+				d.holdsAt = out
+				out[1], out[2], out[3], out[4] = l, b, r, t
+			end
 		end
 	end
 	return out
 end
 
 local function Measure(d)
-	stirred = true
+	Stir()
 	if not d.on then return end
 	local frames = type(d.frames) == "function" and d.frames() or d.frames
-	local keep = {}
-	for _, frame in ipairs(frames or {}) do
+	frames = frames or EMPTY
+	local keep = scratch
+	wipe(keep)
+	for _, frame in ipairs(frames) do
 		if type(frame) == "table" then
 			keep[frame] = true
 			Follow(frame, d)
@@ -433,8 +450,9 @@ local function Measure(d)
 	for i = #d.list, 1, -1 do
 		if not keep[d.list[i]] then Release(d.list[i]) end
 	end
+	wipe(keep)
 	wipe(d.list)
-	for _, frame in ipairs(frames or {}) do
+	for _, frame in ipairs(frames) do
 		if type(frame) == "table" then d.list[#d.list + 1] = frame end
 	end
 	if type(d.housing) == "table" and d.house ~= d.housing then
@@ -453,12 +471,18 @@ local function Measure(d)
 		d.panel:Hide()
 		return
 	end
-	d.bay = { l, b, r, t }
+	local bay = d.bayAt
+	bay[1], bay[2], bay[3], bay[4] = l, b, r, t
+	d.bay = bay
 	d.holds = Holds(d)
 	d.gripRect = nil
 	if d.grip then
 		local gl, gb, gr, gt = d.grip()
-		if gl then d.gripRect = { gl, gb, gr, gt } end
+		if gl then
+			local g = d.gripAt
+			g[1], g[2], g[3], g[4] = gl, gb, gr, gt
+			d.gripRect = g
+		end
 	end
 	d.handle:ClearAllPoints()
 	d.handle:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l, b)
@@ -494,11 +518,12 @@ end
 -- A moment passes: every drawer slides out under the mouse on its pull (or pinned, or while the screen
 -- is being arranged), stays out while the mouse is on it, and slides back a moment after. One just
 -- tucked by its pull waits for the mouse to leave. A pull with a `near` shows only while that says so.
--- Returns whether anything is under way (a drawer sliding or waiting to slide back, a pull coming or going, the
--- mouse on one, a piece in hand): with nothing, the driver looks again only as the mouse moves, or now and then.
+-- Returns whether anything is under way (a drawer sliding or waiting to slide back, a pull coming or going, a
+-- piece in hand), and whether the mouse alone holds a drawer out. With neither the driver rests: it looks again
+-- as the mouse moves, a window comes or goes, or something is said to a drawer.
 function D.Tick(dt)
-	if covered then return false end   -- away, as ApplyAll left them
-	local busy = false
+	if covered then return false, false, false end   -- away, as ApplyAll left them
+	local busy, held, moved = false, false, false
 	-- (While the screen is being arranged every drawer is out and its pull is the arranging's.)
 	local arranging = editing or unlocked
 	local windowed = not arranging and Shy.HUD.OverWindow()
@@ -520,7 +545,10 @@ function D.Tick(dt)
 					end
 				end
 				if d.asleep and not hover then d.asleep = nil end
-				want = Out(d) or (hover and not d.asleep)
+				local out = Out(d)
+				want = out or (hover and not d.asleep)
+				-- (Out for the mouse alone: what it is on may go from under it while it stands still.)
+				if want and not out then held = true end
 			end
 			local level = d.level
 			if want then
@@ -531,9 +559,12 @@ function D.Tick(dt)
 				if d.linger >= D.LINGER then level = max(0, level - dt / D.BACK) end
 			end
 			if want ~= d.want or level ~= d.level then
+				local turned = want ~= d.want
+				if level ~= d.level then moved = true end
 				d.want, d.level = want, level
 				Tell(d)
-				Dress(d)
+				-- (The pull stands as it did while the panel slides: only the panel's ground follows the slide.)
+				if turned then Dress(d) else Ground(d) end
 				Paint(d)
 				busy = true
 			end
@@ -557,12 +588,12 @@ function D.Tick(dt)
 				local reveal = near and min(1, d.reveal + dt / D.SHOW) or max(0, d.reveal - dt / D.HIDE)
 				if reveal ~= d.reveal then
 					Reveal(d, reveal)
-					busy = true
+					busy, moved = true, true
 				end
 			end
 		end
 	end
-	return busy
+	return busy, held, moved
 end
 
 local Drawer = {}
@@ -608,7 +639,7 @@ function Drawer:SetShown(on)
 		return
 	end
 	self.on = false
-	stirred = true
+	Stir()
 	for _, frame in ipairs(self.list) do Release(frame) end
 	wipe(self.list)
 	if self.house then
@@ -624,16 +655,20 @@ end
 
 function Drawer:IsOpen() return Pinned(self) end
 
--- Pinned out or tucked by hand: the drawer slides there from where it is.
+-- Pinned out or tucked by hand: the drawer slides there from where it is. Headed by its pull, it is there at
+-- once: a piece's header folds it in one frame.
 function Drawer:Pin(open)
 	local hud = Shy.core and Shy.core.db and Shy.core.db.hud
 	if hud then hud[Key(self)] = { open = open and true or false } end
 	self.want = Out(self)
 	self.asleep = not self.want or nil   -- tucked by hand: it stays so until the mouse leaves it
 	self.linger = D.LINGER
-	stirred = true
+	local folds = self.bay ~= nil and Joined(self)
+	if folds then self.level = self.want and 1 or 0 end
+	Stir()
 	Tell(self)
 	if self.bay then Dress(self) end   -- nothing on screen: dressed when it is measured there
+	if folds then Paint(self) end
 	Shy:Fire("SHY_DRAWER", self.id, Pinned(self))
 end
 
@@ -642,27 +677,27 @@ function Drawer:Toggle() self:Pin(not Pinned(self)) end
 local function Start()
 	if driver then return end
 	driver = CreateFrame("Frame")
-	local waited = 0
-	local cx, cy
-	local tick = Shy.Clocked("drawer: each step", function(dt) return D.Tick(dt) end)
-	-- With every drawer at rest nothing changes but by the mouse (onto a pull, off a drawer) or by something said
-	-- to a drawer (Stir): it is looked at as the mouse moves, and every REST seconds for what comes without it (a
-	-- window opened under the mouse, a frame of a drawer's shown).
-	driver:SetScript("OnUpdate", function(_, elapsed)
+	local waited, pace = 0, STEP
+	-- With every drawer at rest nothing changes but by the mouse (onto a pull, off a drawer), by a window coming or
+	-- going, or by something said to a drawer: each stirs the driver, which looks once and rests again, hidden.
+	-- While the mouse alone holds a drawer out it looks every REST seconds too, for what goes from under a still mouse.
+	-- While something moves (a panel sliding, a pull fading) it steps every frame: at STEP a fast screen showed each
+	-- place two frames running, and the slide stuttered. Waiting (to tuck, for a piece let go) is STEP enough.
+	driver:SetScript("OnUpdate", Shy.Clocked("drawer: each step", function(self, elapsed)
 		waited = waited + elapsed
-		if waited < STEP then return end
-		local dt = waited
-		if resting then
-			local x, y = GetCursorPosition()
-			if not stirred and x == cx and y == cy and waited < REST then return end
-			cx, cy = x, y
-			-- (Its first step after a rest is one step long: a drawer woken slides, it doesn't leap.)
-			dt = STEP
-		end
+		if waited < (stirred and min(pace, STEP) or pace) then return end
+		-- (Its first step after a rest is one step long: a drawer woken slides, it doesn't leap.)
+		local dt = resting and STEP or waited
 		stirred = false
-		resting = not tick(dt)
-		waited = 0
-	end)
+		local busy, held, moved = D.Tick(dt)
+		resting = not busy
+		waited, pace = 0, (moved and 0) or (busy and STEP) or REST
+		if not (busy or held or stirred) then self:Hide() end
+	end))
+	if Shy.Hover and Shy.Hover.OnCursor then Shy.Hover.OnCursor(Stir) end
+	if Shy.HUD.WindowsChanged then hooksecurefunc(Shy.HUD, "WindowsChanged", Stir) end
+	Shy:On("SHY_HUD_MOVED", Stir)
+	Shy:On("SHY_HUD_RESIZED", Stir)
 	EventRegistry:RegisterCallback("EditMode.Enter", function()
 		editing = true
 		D.ApplyAll()
@@ -691,7 +726,7 @@ function D.Create(def)
 		id = def.id, title = def.title or "", side = def.side or "top", default = def.default or "tucked",
 		frames = def.frames, rect = def.rect, grip = def.grip, near = def.near, housing = def.housing, shownFn = def.shown,
 		pad = def.pad or PAD, held = def.held, paneled = def.paneled, catch = def.catch, onOut = def.onOut, onTucked = def.onTucked,
-		list = {}, at = {}, level = 0, reveal = 0, want = false, on = false, over = def.over == true,
+		list = {}, at = {}, bayAt = {}, gripAt = {}, level = 0, reveal = 0, want = false, on = false, over = def.over == true,
 	}, Drawer)
 	local handle = CreateFrame("Frame", "ShyDrawer" .. def.id:gsub("%W", ""), UIParent)
 	handle:SetFrameStrata("HIGH")

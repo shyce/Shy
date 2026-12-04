@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffMaps|r
 ## Notes: The world map without fog, dungeon guides and friends |cff888888/shy maps|r
 ## Author: Shyce Cream
-## Version: 5.4.8
-## X-Date: 2026-12-02
+## Version: 5.4.10
+## X-Date: 2026-12-04
 ## IconTexture: Interface\AddOns\ShyMaps\Media\ShyMapsMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1

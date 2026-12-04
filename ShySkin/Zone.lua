@@ -212,6 +212,8 @@ local function Follow(alpha, left, elapsed)
 	return math.max(0, math.min(1, alpha + elapsed / IN, left / OUT))
 end
 
+-- What the game's two frames say now: read every frame while they show, into the one table.
+local read = {}
 local function Read()
 	local zone, sub = ZoneTextFrame, SubZoneTextFrame
 	local start = sub.startTime
@@ -223,7 +225,8 @@ local function Read()
 	end
 	seenStart = start
 	local arena = Text(PVPArenaTextString)
-	local s = { kind = Kind(), alone = now.mode == "alone" }
+	local s = read
+	s.kind, s.alone = Kind(), now.mode == "alone"
 	if s.alone then
 		s.name, s.area, s.plate = Text(SubZoneTextString), "", sub
 	else
@@ -257,6 +260,15 @@ local function Box()
 end
 
 local said = {}
+local gave = {}   -- the alphas the drawing was last given
+
+-- Nothing is up: the next words come in from nothing.
+local function Forget()
+	local words = said.words
+	wipe(said)
+	said.words = words   -- (the count goes on: words said anew are new words to the ribbon)
+	wipe(gave)
+end
 
 -- The notices' ribbon at the column's head takes the zone's name when it can (ShyCore's Notices.Headline):
 -- this module still follows the game and says what and how strongly; the ribbon draws it.
@@ -264,14 +276,20 @@ local function Ribbon()
 	return Shy.Notices ~= nil and Shy.Notices.Headline ~= nil
 end
 
+-- (Told every frame the words fade: from the one table, the capitals worked out once for the words said.)
+local telling = {}
 local function Tell(s)
 	if Empty(s.name) or now.plate <= 0 then
+		telling.told = nil
 		Shy.Notices.Headline(nil)
 		return
 	end
-	Shy.Notices.Headline({ name = s.name, land = (not Empty(s.land or "")) and Caps(s.land) or nil,
-		area = (not s.alone and not Empty(s.area or "")) and Caps(s.area) or nil, color = Tone(s.kind),
-		alpha = now.plate, side = math.max(now.under, now.word) })
+	local t = telling
+	local color, side = Tone(s.kind), math.max(now.under, now.word)
+	-- (The same words at the same strength: nothing to say again.)
+	if t.told == s.words and t.color == color and t.alpha == now.plate and t.side == side then return end
+	t.told, t.name, t.land, t.area, t.color, t.alpha, t.side = s.words, s.name, s.landCaps, s.areaCaps, color, now.plate, side
+	Shy.Notices.Headline(t)
 end
 
 local function Tick(_, elapsed)
@@ -283,7 +301,10 @@ local function Tick(_, elapsed)
 	if not Same(s.land, said.land) then now.word = 0 end
 	if not (Same(s.name, said.name) and Same(s.area, said.area) and Same(s.land, said.land) and s.kind == said.kind and s.alone == said.alone) then
 		Lay(d, s)
-		said = s
+		said.name, said.area, said.land, said.kind, said.alone, said.risen = s.name, s.area, s.land, s.kind, s.alone, nil
+		said.landCaps = (not Empty(s.land or "")) and Caps(s.land) or nil
+		said.areaCaps = (not s.alone and not Empty(s.area or "")) and Caps(s.area) or nil
+		said.words = (said.words or 0) + 1   -- (these words' number: the ribbon is told when it changes)
 	end
 	local area = SubZoneTextFrame
 	now.plate = Empty(s.name) and 0 or Follow(now.plate, Left(s.plate), elapsed)
@@ -295,16 +316,21 @@ local function Tick(_, elapsed)
 		d.plate:SetPoint("TOP", banner, "TOP", 0, -RISE * (1 - eased))
 		said.risen = now.up >= 1
 	end
-	d.plate:SetAlpha(now.plate)
-	d.area:SetAlpha(now.under)
-	d.land:SetAlpha(now.word)
+	if gave.plate ~= now.plate then gave.plate = now.plate; d.plate:SetAlpha(now.plate) end
+	if gave.under ~= now.under then gave.under = now.under; d.area:SetAlpha(now.under) end
+	if gave.word ~= now.word then gave.word = now.word; d.land:SetAlpha(now.word) end
 	local done = not (ZoneTextFrame:IsShown() or area:IsShown()) and now.plate == 0 and now.under == 0 and now.word == 0
 	if Ribbon() then
-		if done then Shy.Notices.Headline(nil) else Tell(said) end
+		if done then
+			telling.told = nil
+			Shy.Notices.Headline(nil)
+		else
+			Tell(said)
+		end
 	end
 	if done then
 		banner:Hide()
-		said = {}
+		Forget()
 	end
 end
 
@@ -323,7 +349,7 @@ end
 local function Wake()
 	if not (Z.on and banner and Box()) or banner:IsShown() then return end
 	now.plate, now.under, now.word, now.up = 0, 0, 0, 0
-	said = {}
+	Forget()
 	-- (Drawn by the ribbon, the banner only keeps time.)
 	banner:SetAlpha(Ribbon() and 0 or 1)
 	banner:Show()
@@ -337,7 +363,7 @@ local function Build()
 	banner:EnableMouse(false)
 	banner:Hide()
 	banner.drawing = Draw(banner)
-	banner:SetScript("OnUpdate", function(self, elapsed) Safe(Tick, self, elapsed) end)
+	banner:SetScript("OnUpdate", Shy.Clocked("skin: the zone's name coming and going", function(self, elapsed) Safe(Tick, self, elapsed) end))
 	for _, frame in ipairs({ ZoneTextFrame, SubZoneTextFrame }) do
 		frame:HookScript("OnShow", function() Safe(Wake) end)
 	end
@@ -389,7 +415,8 @@ ns.Module({
 		Z.on = false
 		if banner then banner:Hide() end
 		if Ribbon() then Shy.Notices.Headline(nil) end
-		said = {}
+		telling.told = nil
+		Forget()
 		Looked(false)
 	end,
 })

@@ -61,6 +61,7 @@
 --        way.lift[point]: the stretch that ends at that point is a lift's ride
 --        way.drop[point]: the stretch that ends at that point is a drop off a cliff, slowed by way.fall (a
 --        spell); way.water: the spell water is walked on by, where the way crosses any
+--        way.deadly: it crosses ground that would kill the character, the way round being too long to send them
 --   Shy.Way.Without(world, north, west, toNorth, toWest [, soon])   -- the seconds with no fall slowed and no water walked
 --   Shy.Way.With(world, north, west, toNorth, toWest, fall, glide, water [, soon])   -- ... as though so (yards, yards, bool)
 --        soon: as Ask (nil and "working" while it is worked out, a frame's share at a time); else on the spot
@@ -1676,7 +1677,8 @@ local function Answer(search, north, west, wait, key)
 		end
 		Steer(search, node)
 		if wait then
-			while Wanted(search) do Step(search, 256) end
+			-- (On the spot, as far as this asking reaches: not a led way's whole reach.)
+			while Wanted(search) and (search.leading or search.spent < MOST) do Step(search, 256) end
 		else
 			-- What a frame can spare, shared by all that is asked in it.
 			local now = GetTime()
@@ -1693,17 +1695,20 @@ local function Answer(search, north, west, wait, key)
 		end
 		ticks = Known(search, node)
 		if not ticks then
+			-- (Too far for this asking: the search's own end, or, where a way led along steered it here, past the
+			-- reach of anything else asked. The led way goes on; whoever asked plainly isn't held to its reach.)
+			local far = search.far or (not search.leading and (search.reach or MOST) > MOST and search.spent >= MOST)
 			-- (Not reached at all: into a pocket by its ways in. Too far, or not reached, from a pocket: by its way out.)
 			if search.done then
 				local entered = Pocket.Enter(search, wait)
 				if entered == "working" then return nil, entered end
 				if entered then return Answer(search, north, west, wait, key) end
 			end
-			if search.far or search.done then
+			if far or search.done then
 				local seconds, state, more, at, out = Pocket.Out(search, north, west, row, col, wait, node)
 				if seconds or state == "working" then return seconds, state, more, at, out end
 			end
-			if search.far then
+			if far then
 				local least = search.heap[1]
 				if least then return nil, "far", floor(least / SPAN) * TICK / (search.roads and Tier.ROAD_OFF or 1) end
 				return nil
@@ -1788,7 +1793,7 @@ function Tier.Walled(search, code)
 end
 
 -- Answer, kept off danger (Tier.WEIGH_ABOVE): where the quickest way goes through ground well over the character,
--- the way with that ground walled off, if it is short enough (Tier.Limit). The safest short enough wins; the ground
+-- the way with that ground walled off, if it is short enough (Tier.Limit). One way round is looked for; the ground
 -- they stand on is never walled. Returns the search the answer is of, then Answer's. While a way round is worked
 -- out: this search and "working", so whoever shows its last way meanwhile still can. Asked to wait (an answer on
 -- the spot), a way round is never worked out then and there: it is begun in the frames' share, and the quickest
@@ -1797,24 +1802,22 @@ function Tier.Guarded(search, north, west, wait, key)
 	local seconds, state, more, node, out = Answer(search, north, west, wait, key)
 	if not seconds or not search.danger or not node or Tier.dead then return search, seconds, state, more, node, out end
 	local worst = Tier.Worst(search, node)
-	for code = max(Tier.WEIGHED, Tier.DangerAt(search, node % Tier.SPAN) + 1), worst do
-		local walled = Tier.Walled(search, code)
-		if walled then
-			local most = Tier.Limit(code, seconds)
-			walled.limit = floor(most / TICK * (walled.roads and Tier.ROAD_OFF or 1))
-			if search.leading then
-				walled.lead = true
-				if walled.reach ~= LONG then walled.toKey = nil end
-			end
-			walled.leading = search.leading
-			local round, roundState, roundMore, roundNode, roundOut = Answer(walled, north, west, nil, key)
-			walled.leading = nil
-			if round and round <= most then return walled, round, roundState, roundMore, roundNode, roundOut end
-			if not round and roundState == "working" then
-				if wait then break end
-				return search, nil, "working"
-			end
+	-- (One way round: off what would kill them where the quick way crosses any, else off what is well over them.
+	-- Never off ground no worse than they stand on.)
+	local code = max(worst >= Tier.HEAVY and Tier.HEAVY or Tier.WEIGHED, Tier.DangerAt(search, node % Tier.SPAN) + 1)
+	local walled = code <= worst and Tier.Walled(search, code)
+	if walled then
+		local most = Tier.Limit(code, seconds)
+		walled.limit = floor(most / TICK * (walled.roads and Tier.ROAD_OFF or 1))
+		if search.leading then
+			walled.lead = true
+			if walled.reach ~= LONG then walled.toKey = nil end
 		end
+		walled.leading = search.leading
+		local round, roundState, roundMore, roundNode, roundOut = Answer(walled, north, west, nil, key)
+		walled.leading = nil
+		if round and round <= most then return walled, round, roundState, roundMore, roundNode, roundOut end
+		if not round and roundState == "working" and not wait then return search, nil, "working" end
 	end
 	return search, seconds, state, more, node, out
 end
@@ -2260,6 +2263,9 @@ local function WayOf(search, node, reach)
 			at = next
 		end
 		local way = { seconds = Tier.Seconds(search, node), yards = 0, n = 0, goal = GoalFrom(search, node), cut = cut, look = {}, up = {} }
+		-- (way.deadly: on to its end it crosses ground that would kill them, the way round being too long:
+		-- Tier.Guarded.)
+		if search.danger and not Tier.dead and Tier.Worst(search, node) >= Tier.HEAVY then way.deadly = true end
 		local from = 1
 		for index = 1, last do
 			-- Kept: the first and the last, the two either side of a shore or of a change of level or of a
@@ -2320,7 +2326,7 @@ local CELLS = 128              -- cells a tile, each way
 local CSTRIDE = 32768          -- a cell's number is its row * CSTRIDE + its column
 -- The search up close, measured (what its inner steps read stays a local of its own, below).
 local Close = {
-	LAYOUT = 2,                -- how a tile's floors are kept (Unpack): a world's ground kept otherwise isn't read
+	LAYOUT = 3,                -- how a tile's floors are kept (Unpack): a world's ground kept otherwise isn't read
 	PLAIN = CELLS * CELLS + CELLS * CELLS / 8,   -- bytes a tile of one floor a cell
 	MOST = 5000,               -- floors one search up close looks at before it gives up (each is some hundredths of a millisecond)
 	NOW = 2.5,                 -- milliseconds a frame spent at once on the searches up close asked in it, with what else was
@@ -2366,7 +2372,7 @@ local BIT = { 1, 2, 4, 8, 16, 32, 64, 128 }
 -- take are those it takes (Tier.Real). T.data.roads[world] (ShyWay_Ground_<world>\Roads.lua): { col, row,
 -- cols, rows, tiles = { [n] = text }, levels = { Alliance = { [n] = text }, Horde = ... } }, tiles numbered as
 -- the nodes'; a road tile a bit a cell, row after row from the north-west, the lowest bit of a byte first;
--- a levels tile a byte a node, row after row: the highest level of what attacks that side within reach
+-- a levels tile a byte a node, row after row: the average level of what lives within reach and attacks that side
 -- (0: nothing; a tile left out: nothing anywhere in it).
 Tier.ROAD_OFF = 2.5
 Tier.ROAD_ABOVE = 6            -- levels over the character: what is this far above them or more is a danger as it comes ("high")
@@ -2376,13 +2382,14 @@ Tier.ROAD_LEAST = 4            -- road cells of a node's 64, at the least, for a
 Tier.chain = {}                -- (the keys of a way, Tier.Real)
 -- Danger, by the character's level, in every mode: ground where something that attacks them lives within reach,
 -- WEIGH_ABOVE, HEAVY_ABOVE or SHUN_ABOVE levels or more over them. The search finds the quickest way as ever. Where
--- that runs through such ground, it is found again with that ground walled off (Tier.Guarded). The way round is
--- taken unless it is too much longer: WEIGH_LONGER or HEAVY_LONGER times as long; for the top, SHUN_LONGER times
--- or SHUN_MORE seconds more, whichever is more. The safest that is short enough wins. Ground no worse than where
--- the goal stands or where you stand is never walled off, nor water. Ghosts go anywhere. A wall keeps a search
--- small, and its guess stays honest, where weighing each step had it look all round.
+-- that runs through such ground, it is found once more with that ground walled off (Tier.Guarded): what would
+-- kill them (HEAVY_ABOVE and over) where the way crosses any, else what is WEIGH_ABOVE over. The way round is
+-- taken where it adds WEIGH_MORE or HEAVY_MORE seconds at the most. Seconds, never a share of the walk: twice as
+-- long as a walk across a continent was a swim round its coast. Ground no worse than where the goal stands or
+-- where you stand is never walled off, nor water. Ghosts go anywhere. A wall keeps a search small, and its
+-- guess stays honest, where weighing each step had it look all round.
 Tier.WEIGH_ABOVE, Tier.HEAVY_ABOVE, Tier.SHUN_ABOVE = 10, 15, 20
-Tier.WEIGH_LONGER, Tier.HEAVY_LONGER, Tier.SHUN_LONGER, Tier.SHUN_MORE = 1.25, 1.5, 2, 180
+Tier.WEIGH_MORE, Tier.HEAVY_MORE = 60, 180
 Tier.CALM, Tier.WEIGHED, Tier.HEAVY, Tier.SHUNNED = 1, 2, 3, 4   -- (a danger tile's bytes)
 
 -- A world's roads, where they ship and line up with its nodes.
@@ -2586,9 +2593,7 @@ end
 
 -- How much longer a way round danger of a kind may be than the quickest, at the most: seconds.
 function Tier.Limit(code, seconds)
-	if code == Tier.WEIGHED then return seconds * Tier.WEIGH_LONGER end
-	if code == Tier.HEAVY then return seconds * Tier.HEAVY_LONGER end
-	return max(seconds * Tier.SHUN_LONGER, seconds + Tier.SHUN_MORE)
+	return seconds + (code == Tier.WEIGHED and Tier.WEIGH_MORE or Tier.HEAVY_MORE)
 end
 
 -- What a step onto or off a tier costs, as a share of its time: 1 on a road, a level up, near a goal or
@@ -2844,11 +2849,11 @@ local function Unpack(kept)
 	if #kept < at + 3 then return false end
 	local floors = byte(kept, at + 1) + byte(kept, at + 2) * 256 + byte(kept, at + 3) * 65536
 	at = at + 3
-	if #kept < at + floors * 9 + 3 then return false end
+	if #kept < at + floors * 11 + 3 then return false end
 	local told, leads = {}, {}
 	local tile = { s = kept, told = told, leads = leads, records = at, n = floors }
 	Close.Peek(kept, at, floors, told, 16)
-	at = at + floors * 9
+	at = at + floors * 11
 	local steps = byte(kept, at + 1) + byte(kept, at + 2) * 256 + byte(kept, at + 3) * 65536
 	at = at + 3
 	if #kept < at + steps * 4 then return false end
@@ -2947,7 +2952,8 @@ end
 -- A floor of a cell: the steps from it to the next cells' floor 0 (a byte: BIT[way] where that way can
 -- be stepped), whether it is swum, whether a step leads every way, the level it is on, and where they
 -- are told: its height, which quarter-cells of the cell are it, whether it is water deep enough to fall
--- into unharmed, and whether it is steep ground (slid down).
+-- into unharmed, whether it is steep ground (slid down), and its room (a number for the building's room
+-- it is in, as the game names its rooms indoors: a shop, a hall, a cave; 0 the open air).
 local function Floor(tile, at, k)
 	if tile == 1 then return 255, false, true, 0 end
 	if tile == 2 then return 255, true, true, 0 end
@@ -2963,7 +2969,7 @@ local function Floor(tile, at, k)
 			local mask = byte(text, from + 5 * n) + byte(text, from + 6 * n) * 256
 			return steps, what % 2 == 1, floor(what / 8) % 2 == 1, floor(what / 2) % 4,
 				(byte(text, from + 7 * n) + byte(text, from + 8 * n) * 256 - 20000) / 2, mask, floor(what / 16) % 2 == 1,
-				floor(what / 32) % 2 == 1
+				floor(what / 32) % 2 == 1, byte(text, from + 9 * n) + byte(text, from + 10 * n) * 256
 		end
 	end
 	if k > 0 or not text then return 0, false, false, 0 end
@@ -3573,16 +3579,17 @@ end
 -- or behind a counter that is spoken to over); else every tier of its node (row, col: Stand's). on: of
 -- those, the ones of that look where there are any. A floor of a cell round it counts only when it stands
 -- about as high as one of the place's own (Tier.BESIDE), and water never does round a place on land: the
--- sea under a pier's end is not a way of arriving on the pier. Nor does one past a wall from theirs, unless
--- theirs are shut in (Pocket.Joined): the grass outside a hall whose floor is barely above it would be reached
--- for nothing, and the walk round to the door never priced. up: the height the goal stands at, where it is known; of the place's own floors,
+-- sea under a pier's end is not a way of arriving on the pier. Nor does one past a wall from theirs: in a room,
+-- one of another room (Pocket.Theirs); outdoors, one theirs aren't a short walk from, unless theirs are shut in
+-- (Pocket.Joined): the grass outside a hall whose floor is barely above it would be reached for nothing, and the
+-- walk round to the door never priced. up: the height the goal stands at, where it is known; of the place's own floors,
 -- only those that near it (Tier.UP_NEAR) where there are any: the top of a tower, not the hall at its foot.
 function Tier.Goals(data, ground, row, col, north, west, on, up)
 	local keys, seen = {}, {}
 	if ground then
 		local cellRow, cellCol = CellAt(data, north, west)
 		local heights, land, wet
-		local mine, joined, shut = {}, nil, false
+		local mine, joined, shut, room = {}, nil, false, nil
 		local aimed = up ~= nil and Tier.Near(ground, cellRow, cellCol, up)
 		-- (Stood on dry, that high: no water is the place, under it or round it. The sea under a pier's end
 		-- may be as near its height as the deck.)
@@ -3622,9 +3629,14 @@ function Tier.Goals(data, ground, row, col, north, west, on, up)
 										if swum and land and not wet then beside = false
 										elseif height then beside = near end
 										if beside and #mine > 0 then
-											if not joined then joined, shut = Pocket.Joined(ground, mine, #mine, cellRow, cellCol) end
-											local walk = joined[k * FSTRIDE + r * CSTRIDE + c]
-											if not shut and (not walk or floor(walk / CKEPT) > Pocket.JOIN) then beside = false end
+											if room == nil then room = Pocket.Theirs(ground, mine, #mine) or false end
+											if room then
+												beside = Pocket.Room(ground, k * FSTRIDE + r * CSTRIDE + c) == room
+											else
+												if not joined then joined, shut = Pocket.Joined(ground, mine, #mine, cellRow, cellCol) end
+												local walk = joined[k * FSTRIDE + r * CSTRIDE + c]
+												if not shut and (not walk or floor(walk / CKEPT) > Pocket.JOIN) then beside = false end
+											end
 										end
 									end
 									if beside then
@@ -3852,10 +3864,13 @@ end
 -- way found, off the line, to bound that.)
 Pocket.took, Pocket.away, Pocket.spotRow, Pocket.spotCol, Pocket.turns, Pocket.parts = {}, {}, {}, {}, {}, {}
 Pocket.PASSES = 3              -- times the turns of a way are gone over for one that isn't needed
-function Pocket.Trace(data, ground, near, id, way, water, led, kept)
+-- stop: the floor it is traced to and no further, where the rest is known (Pocket.Joins). way.ids, way.ran:
+-- where the way has them, each point's floor and the yards to it.
+function Pocket.Trace(data, ground, near, id, way, water, led, kept, stop)
 	-- (took: the 64ths from each floor to the end, as the search has them. away: the cells off a road so far.)
 	local took, away, spotRow, spotCol, turns, parts = Pocket.took, Pocket.away, Pocket.spotRow, Pocket.spotCol, Pocket.turns, Pocket.parts
 	local Straight = Pocket.Straight
+	local ids, ran = way.ids, way.ran
 	local last, off, wasOff = 0, 0, 0
 	while true do
 		local k, cell = floor(id / FSTRIDE), id % FSTRIDE
@@ -3877,7 +3892,7 @@ function Pocket.Trace(data, ground, near, id, way, water, led, kept)
 			wasOff, away[last] = isOff, off
 		end
 		local step = floor(have / 2) % 16
-		if step == 0 then break end
+		if step == 0 or id == stop then break end
 		id = floor(have / 32) % 8 * FSTRIDE + (r + ROW[step]) * CSTRIDE + c + COL[step]
 	end
 	local wade = water and 1 or WADE
@@ -3965,9 +3980,61 @@ function Pocket.Trace(data, ground, near, id, way, water, led, kept)
 		local _, _, _, _, up = Floor(CellIn(ground, rows[index], cols[index]), (rows[index] % CELLS) * CELLS + cols[index] % CELLS, floorsOf[index])
 		way.look[way.n], way.up[way.n] = levels[index], up
 		if index > 1 then way.yards = way.yards + sqrt((spotRow[index] - spotRow[from]) ^ 2 + (spotCol[index] - spotCol[from]) ^ 2) * CELL end
+		if ids then ids[way.n], ran[way.n] = floorsOf[index] * FSTRIDE + rows[index] * CSTRIDE + cols[index], way.yards end
 		from = index
 	end
 	return id
+end
+
+-- A way asked again from beside the one last traced for the same goals (a step aside, a few yards on) runs
+-- into that one within a few floors and is the same from there. Shaping a way is most of what asking costs
+-- (every stretch of it tried for a straight line), so only its new beginning is shaped: to the first point of
+-- the old way it comes to, and on from there by the old way's own points.
+-- job.shape: the way last traced whole for a job: { way, at = its points by their floors (all but the last),
+-- last = the floor it ends on, order = its floors' turns along it (Tier.led), extra = the floors a beginning
+-- since added to those }.
+Pocket.REJOIN = 160            -- floors a new beginning may run before it comes to a point of the old way
+-- The point of a traced way (`at`: its points by their floors) that the way from floor `id` comes to first.
+function Pocket.Joins(near, id, at)
+	for _ = 1, Pocket.REJOIN do
+		local point = at[id]
+		if point then return point end
+		local have = near[id]
+		local step = floor(have / 2) % 16
+		if step == 0 then return nil end
+		local cell = id % FSTRIDE
+		id = floor(have / 32) % 8 * FSTRIDE + (floor(cell / CSTRIDE) + ROW[step]) * CSTRIDE + cell % CSTRIDE + COL[step]
+	end
+end
+-- A beginning traced to point `point` of the way `base`, then that way's points from there on.
+function Pocket.Tail(way, base, point, water)
+	local from, had = base.ran[point], way.yards
+	for each = point + 1, base.n do
+		local spot, to = (each - 1) * 3, way.n * 3
+		way[to + 1], way[to + 2], way[to + 3] = base[spot + 1], base[spot + 2], base[spot + 3]
+		way.n = way.n + 1
+		way.look[way.n], way.up[way.n] = base.look[each], base.up[each]
+		way.ids[way.n], way.ran[way.n] = base.ids[each], had + base.ran[each] - from
+		if water and base[spot + 3] then way.water = waterSpell end
+	end
+	way.yards = had + base.yards - from
+end
+-- The floors of a beginning (`first`: each one's turn along it, to the floor `joined` of the old way) put among
+-- a shape's own, in their order before that floor; those of the beginning before it taken out.
+function Pocket.Ordered(shape, first, joined)
+	local order, extra = shape.order, shape.extra
+	for index = 1, #extra do
+		order[extra[index]] = nil
+		extra[index] = nil
+	end
+	local shift = order[joined] - first[joined]
+	for id, turn in pairs(first) do
+		if not order[id] then
+			order[id] = turn + shift
+			extra[#extra + 1] = id
+		end
+	end
+	return order
 end
 
 -- The beginning of the way from a node a search is done with: `reach` yards of it, from the very floor
@@ -4189,19 +4256,35 @@ local function NearWay(search, node, north, west, reach, level)
 	local seconds = node and Tier.Seconds(search, node) or floor(job.near[id] / CKEPT) / 64
 	-- (way.node: where it is cut, the node at whose place it ends.)
 	local way = { seconds = seconds, yards = 0, n = 0, goal = node and GoalFrom(search, node) or 1, cut = cut, close = true, look = {}, up = {},
-		node = cut and at or nil }
+		node = cut and at or nil, ids = {}, ran = {} }
 	-- (Found from where someone stands: its floors are the ones they will be on, Tier.led, for T.Saw.)
-	local rider, led = Tier.rider, nil
-	if rider.ground == ground and rider.north and (north - rider.north) ^ 2 + (west - rider.west) ^ 2 <= Tier.LED * Tier.LED then
-		led = {}
-		Tier.led = led
+	local rider = Tier.rider
+	local stands = rider.ground == ground and rider.north and (north - rider.north) ^ 2 + (west - rider.west) ^ 2 <= Tier.LED * Tier.LED
+	-- (From beside the way last traced whole for these goals: its beginning to where it comes to that one, then
+	-- that one's points. Pocket.Joins.)
+	local shape = job.shape
+	local joined = shape and Pocket.Joins(job.near, id, shape.at)
+	local last
+	if joined then
+		local first = stands and {} or nil
+		local to = shape.way.ids[joined]
+		Pocket.Trace(data, ground, job.near, id, way, search.water, first, job.roads and job, to)
+		Pocket.Tail(way, shape.way, joined, search.water)
+		last = shape.last
+		if first then Tier.led = Pocket.Ordered(shape, first, to) end
+	else
+		local order = {}
+		last = Pocket.Trace(data, ground, job.near, id, way, search.water, order, job.roads and job)
+		local points = {}
+		for point = 1, way.n - 1 do points[way.ids[point]] = point end
+		job.shape = { way = way, at = points, last = last, order = order, extra = {} }
+		if stands then Tier.led = order end
 	end
-	local last = Pocket.Trace(data, ground, job.near, id, way, search.water, led, job.roads and job)
 	-- (On a floor within reach of the place, not its own: at its spot nearest the place.)
 	local reached = false
 	for index = 1, costs and goalCount or 0 do
 		if goals[index] == last then
-			reached = costs[index] > 0
+			reached = not joined and costs[index] > 0
 			-- (Past a wall from them, Pocket.Reach: the floors' own seconds leave out what made it the last resort.)
 			if not node and costs[index] >= Pocket.WALLED then way.seconds = max(way.seconds - Pocket.WALLED / 64, 0) end
 		end
@@ -4213,6 +4296,7 @@ local function NearWay(search, node, north, west, reach, level)
 		local fromNorth, fromWest = way[spot - 5], way[spot - 4]
 		way.yards = way.yards - sqrt((way[spot - 2] - fromNorth) ^ 2 + (way[spot - 1] - fromWest) ^ 2) + sqrt((spotNorth - fromNorth) ^ 2 + (spotWest - fromWest) ^ 2)
 		way[spot - 2], way[spot - 1] = spotNorth, spotWest
+		way.ran[way.n] = way.yards
 	end
 	-- (On the place's own floor, one that tells no height (the one floor of open ground): the place's.)
 	if search.up ~= nil and way.n >= 1 and way.up[way.n] == nil then
@@ -4395,9 +4479,10 @@ end
 -- a cave whose spot's own floor is the hilltop over it: the way ends within reach of them, on whichever such floor
 -- it comes to first. Each is added after the others, and costs[index] is what the steps from it to the place
 -- would take along an edge (64ths of a second; 0 for their own), so a floor of theirs that is walked to is the
--- end. A floor from which their own isn't a short walk (Pocket.Joined) is past a wall: the grass outside a hall
--- whose floor is barely above it. It costs Pocket.WALLED more, so it is the end only where their own floors are
--- walked to from nowhere near as quickly (behind an invisible wall). Kept by place. Returns the new count.
+-- end. A floor past a wall costs Pocket.WALLED more, so it is the end only where nothing else is: in a room (a
+-- shop, a hall, a cave: Pocket.Theirs), any floor of another room, the street past a shop's wall; outdoors, a
+-- floor from which their own isn't a short walk (Pocket.Joined), the grass outside a hall whose floor is barely
+-- above it. In a room, the room says which floors are theirs: `level` asks nothing more there. Kept by place. Returns the new count.
 Pocket.REACH = 5.5             -- yards: the game's reach for speaking to someone (five yards between the two, and their size)
 Pocket.JOIN = floor(24 / CELL * STEP * TIGHT)   -- 64ths: a floor in reach is theirs when their own is walked to in this (24 yards)
 Pocket.WALLED = 90 * 64        -- 64ths: what a floor in reach past a wall costs more (a walk round to the door is quicker)
@@ -4425,6 +4510,27 @@ function Pocket.Reach(data, ground, north, west, into, count, level, up)
 	end
 	for index = 1, kept.n do into[index], costs[index] = kept[index * 2 - 1], kept[index * 2] end
 	return kept.n
+end
+
+-- The room a floor is in (Floor's: 0 the open air, or a floor whose room isn't told).
+function Pocket.Room(ground, id)
+	local cell = id % FSTRIDE
+	local r, c = floor(cell / CSTRIDE), cell % CSTRIDE
+	local room = select(9, Floor(CellIn(ground, r, c), (r % CELLS) * CELLS + c % CELLS, floor(id / FSTRIDE)))
+	return room or 0
+end
+
+-- The room someone's own floors (into[1 .. count]) are all in: a shop, a hall, a cave. nil outdoors, or where
+-- they are in more than one. Someone in a room is spoken to from that room: across a counter, never through
+-- its wall from the street outside, however near.
+function Pocket.Theirs(ground, into, count)
+	local room
+	for index = 1, count do
+		local each = Pocket.Room(ground, into[index])
+		if each == 0 or (room and each ~= room) then return nil end
+		room = each
+	end
+	return room
 end
 
 -- The floors from which someone's own (into[1 .. count], in cell row, col) are walked to in Pocket.JOIN at the
@@ -4471,6 +4577,8 @@ function Pocket.Within(data, ground, north, west, into, count, level, up)
 	end
 	local reach = Pocket.REACH
 	local round = Close.GOAL_ROUND
+	-- (In a room, the room says what is past a wall, and which floors are theirs: their level is the room's.)
+	local room = own > 0 and Pocket.Theirs(ground, into, own)
 	for r = row - round, row + round do
 		for c = col - round, col + round do
 			local tile, at = CellIn(ground, r, c)
@@ -4478,7 +4586,7 @@ function Pocket.Within(data, ground, north, west, into, count, level, up)
 				local id = k * FSTRIDE + r * CSTRIDE + c
 				local _, swum, _, look = Floor(tile, at, k)
 				local edge = select(3, Pocket.Nearest(data, ground, r, c, k, north, west))
-				local ok = not had[id] and edge <= reach and (level == nil or look == level) and not (swum and land) and Pocket.Leads(tile, at, k)
+				local ok = not had[id] and edge <= reach and (level == nil or room or look == level) and not (swum and land) and Pocket.Leads(tile, at, k)
 				if ok and #heights > 0 then
 					-- (At a height asked for, only a floor that tells its own, as Pocket.Floors.)
 					local height, rise = up == nil and FloorHeight(data, ground, id) or select(5, Floor(tile, at, k)), nil
@@ -4492,10 +4600,16 @@ function Pocket.Within(data, ground, north, west, into, count, level, up)
 					-- is never left for one round it.)
 					local dr, dc = math.abs(r - row), math.abs(c - col)
 					local steps = (dr == 0 and dc == 0) and STEP or (dr < dc and dr * SLANT + (dc - dr) * STEP or dc * SLANT + (dr - dc) * STEP)
-					-- (Past a wall from theirs: only where nothing else is.)
-					joined = joined or Pocket.Joined(ground, into, own, row, col)
-					local walk = joined[id]
-					local walled = not walk or floor(walk / CKEPT) > Pocket.JOIN
+					-- (Past a wall from theirs: only where nothing else is. In a room, any floor of another room
+					-- is; outdoors, one their own floors aren't a short walk from.)
+					local walled
+					if room then
+						walled = Pocket.Room(ground, id) ~= room
+					else
+						joined = joined or Pocket.Joined(ground, into, own, row, col)
+						local walk = joined[id]
+						walled = not walk or floor(walk / CKEPT) > Pocket.JOIN
+					end
 					count = count + 1
 					into[count], costs[count], had[id] = id, floor(steps * TIGHT + 0.5) + (walled and Pocket.WALLED or 0), true
 				end
@@ -5907,6 +6021,86 @@ function T.Way(world, north, west, toNorth, toWest)
 	return seconds and Pocket.Lead(out, WayOf(search, node)) or nil
 end
 
+-- Sealed places -----------------------------------------------------------------------------------
+-- A place the ground says nobody can walk to: a ledge whose path up it calls too steep. The ground can be
+-- left from it and not come back to (a node off its body's heart: not REACHED). So no search is run for it
+-- (Joined), and there was no way: the maps drew a line straight through whatever sealed it.
+-- The search from the place is run here all the same. It runs dry on the little ground that does reach
+-- the place. Its rim is where that ground can be left: each step off it that can't be taken back. Where you
+-- come down is where you most likely go up. So the lowest of those steps, near whoever asks, is taken for
+-- the foot of the way up, and they are led there (Trail.lua).
+--   Tier.Foot(world, north, west, toNorth, toWest, level, up) -> north, west of the foot; nil, "working"
+--     while the search from the place has more to do (a little a call); nil where the place is on too
+--     much ground to be a ledge (Rim.MOST), or nothing leaves it.
+Tier.Rim = {
+	MOST = 12000,              -- nodes a place may be walked to from and still be a ledge (the widest known, a mountain's
+	                           -- whole top: some 3,600)
+	STEP = 768,                -- nodes of its search looked at a call
+	KEPT = 64,                 -- steps off it kept for a place: the lowest
+	CLIMB = 4,                 -- seconds a yard of height counts for in choosing one: a low step before a near one
+}
+-- The steps off what a done search reached, the lowest first: { north, west, drop, on }, `on` the seconds
+-- from the step to the place. Those onto ground anyone can walk to (REACHED) where there are any: a step
+-- onto another ledge leads nowhere. Onto dry land where there is any. false for none.
+function Tier.RimOf(search)
+	local Rim, data, cost = Tier.Rim, search.data, search.cost
+	local open, shut, wet = {}, {}, {}
+	for node, have in pairs(cost) do
+		if have % 2 == 1 and node < Tier.SPAN then
+			local row, col = floor(node / STRIDE), node % STRIDE
+			local tile, at = Record(data, row, col)
+			if tile then
+				local _, _, _, _, up = Place(data, row, col, tile, at)
+				for way = 1, 8 do
+					local beside = node + ROW[way] * STRIDE + COL[way]
+					if byte(tile, at + 2 + way) > 0 and cost[beside] == nil then
+						local north, west, swum, _, low, _, what = Tier.Place(data, beside)
+						if north then
+							local list = swum and wet or (floor(what / REACHED) % 2 == 1 and open or shut)
+							list[#list + 1] = { north = north, west = west, drop = max(0, (up or 0) - (low or 0)),
+								on = floor(have / KEPT) * TICK }
+						end
+					end
+				end
+			end
+		end
+	end
+	local steps = #open > 0 and open or #shut > 0 and shut or wet
+	if #steps == 0 then return false end
+	table.sort(steps, function(a, b)
+		if a.drop ~= b.drop then return a.drop < b.drop end
+		if a.north ~= b.north then return a.north < b.north end
+		return a.west < b.west
+	end)
+	for index = #steps, Rim.KEPT + 1, -1 do steps[index] = nil end
+	return steps
+end
+
+function Tier.Foot(world, north, west, toNorth, toWest, level, up)
+	local search = SearchFor(world, toNorth, toWest, nil, level, up)
+	if not search or search.wall then return nil end
+	local Rim = Tier.Rim
+	if not search.done then
+		if search.looked >= Rim.MOST then return nil end
+		local _, _, node = From(search.data, north, west, world)
+		if not node then return nil end
+		Steer(search, node)
+		if search.far then return nil end
+		Step(search, Rim.STEP)
+		if not search.done then return nil, (not search.far and search.looked < Rim.MOST) and "working" or nil end
+	end
+	if search.rim == nil then search.rim = Tier.RimOf(search) end
+	local steps = search.rim
+	if not steps then return nil end
+	local pace = T.Pace and T.Pace() or WALK
+	local best, least
+	for _, step in ipairs(steps) do
+		local seconds = sqrt((step.north - north) ^ 2 + (step.west - west) ^ 2) / pace + step.on + step.drop * Rim.CLIMB
+		if not least or seconds < least then best, least = step, seconds end
+	end
+	return best.north, best.west
+end
+
 -- What finding ways over the ground has cost, as numbers: the counters, with what is kept now worked out
 -- (searches kept, nodes held, searches still going, tiles of ground by world). For the task manager's
 -- counters below, and the tests.
@@ -6018,6 +6212,7 @@ end) end
 -- seconds, and those used the RINSE before. A tile in the older one that is asked for moves to the newer;
 -- the rest are let go at the next rinse. So what is kept is the ground in use, not all that was ever near.
 T.Tier = Tier   -- (for a test of how tiles are kept)
+Tier.Pocket = Pocket   -- (... and of how a way is shaped)
 T.RINSE = 30
 T.OPEN_KEPT = { "open", "tiersOpen", "joinsOpen", "dropsOpen", "bendsOpen", "storeysOpen" }
 T.ROADS_KEPT = { "open", "nodesOpen", "tollOpen", "dangerOpen" }   -- (a world's roads: its road cells, the nodes they run through, the tolls, the danger)
@@ -6032,6 +6227,7 @@ function Tier.Generation(holder, field)
 	end })
 end
 function T.Rinse()
+	Tier.rinsed = GetTime()
 	wipe(Tier.spare)
 	for _, ground in pairs(T.data.floors) do ground.older, ground.olderUsed = nil, nil end
 	for _, data in pairs(T.data.nodes) do
@@ -6093,16 +6289,27 @@ function Tier.Grown()
 end
 Tier.Rinse = Shy.Clocked("ground: a rinse", T.Rinse)
 Tier.Trimmed = Shy.Clocked("ground: searches let go", Tier.Trim)
+-- Whether a generation has had its RINSE seconds. Two rinses close together (the ticker's, then a fight's
+-- tidy) let go of everything not read between them: the ground in use, read again cold a moment later.
+function Tier.Due()
+	return GetTime() - (Tier.rinsed or -math.huge) >= T.RINSE - 1
+end
 C_Timer.NewTicker(T.RINSE, function()
 	-- (Nothing read or grown, but a long walk's searches still held: those alone are looked at.)
-	if Tier.Grown() then Tier.Rinse() elseif Tier.Held() > Tier.KEPT then Tier.Trimmed() end
+	if Tier.Grown() and Tier.Due() then Tier.Rinse() elseif Tier.Held() > Tier.KEPT then Tier.Trimmed() end
 end)
+-- Time to spare (a fight): a rinse where one is due, else only what no generation keeps.
+function Tier.Tidy()
+	if Tier.Due() then return T.Rinse() end
+	wipe(Tier.spare)
+	Tier.Trim()
+end
 
 -- The task manager: what the ground keeps, each cache with how to empty it and how big it is now, and what
 -- the searches hold as counters. (A fight is time to let go of the tiles not used lately, and of what the
 -- searches made that no one asks for.)
 if Shy.Memory and Shy.Counters then
-Shy.Memory.OnTidy(T.Rinse)
+Shy.Memory.OnTidy(Tier.Tidy)
 local function OpenTiles(grounds)
 	local tiles = 0
 	for _, ground in pairs(grounds) do

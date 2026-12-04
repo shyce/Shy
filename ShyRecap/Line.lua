@@ -140,7 +140,7 @@ local function Menu(root)
 	local death = not test and line.view and line.view.death
 	if death then
 		Shy.UI.TellMenu(root, ns.Killer(death) and "Tell who killed you" or "Tell where you died",
-			function() return ns.ShareText(death) end, function() return ns.Where(death) end)
+			function() return ns.ShareText(death) end, function() return ns.Where(death) end, { tag = true })
 	end
 	root:CreateButton("Settings", function() T:OpenOptions() end)
 	root:CreateButton("Close", CloseLine)

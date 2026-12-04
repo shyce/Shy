@@ -556,10 +556,3 @@ end)
 
 -- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.
 if R and R.AddErrand then R.AddErrand("train", Find, "Class trainer") end
--- To ask for: the class trainer, while spells are due there.
-if R and R.AddOffer then
-	R.AddOffer("train", function()
-		local due = T.db.train.on and ns.char and Train.Waiting()
-		return due and { { text = ("Class trainer: %d new spell%s"):format(due.count, due.count == 1 and "" or "s") } } or {}
-	end)
-end

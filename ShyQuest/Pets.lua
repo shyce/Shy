@@ -585,16 +585,3 @@ if R and R.AddErrand then
 	R.AddErrand("teach", Teach, "Teaching your pet")
 	R.AddErrand("petquest", Quest, "Pet quests")
 end
-if R and R.AddOffer then
-	R.AddOffer("pettrainer", function()
-		local now = T.db.pets.on and ns.char and Class() and Pets.Now()
-		local due = now and now.trainer
-		if not due then return {} end
-		return { { text = ("%s: %d new %s%s"):format(now.class == "HUNTER" and "Pet trainer" or "Demon trainer", #due.list,
-			now.class == "HUNTER" and "skill" or "grimoire", #due.list == 1 and "" or "s") } }
-	end)
-	R.AddOffer("petquest", function()
-		local offered = T.db.pets.on and ns.char and Class() and Offered()
-		return offered and { { text = "Pet quest: " .. offered.quest.name } } or {}
-	end)
-end

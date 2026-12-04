@@ -20,9 +20,14 @@
 --        xs.depth[i]: point i's level;
 --        xs.fall[i], xs.water[i]: how much of the stretch ending at point i is a slowed fall or crosses
 --        water (swum or walked on), 0 to 1 (Maps.AIR)
---   Shy.Maps.Start(pen, x, y, head) -> stray              -- a trail laid once (on a plate that slides) begins
+--   Shy.Maps.Start(pen, x, y, head [, toward]) -> stray    -- a trail laid once (on a plate that slides) begins
 --        where the player at (x, y) now is, clear of a circle `head` round them: the pieces behind are out of
---        sight, the first cut short. Returns how far the player has strayed from it (lay it again past a little)
+--        sight, the first cut short. Off it, a trail with a link leads on from where they stand (see "Start").
+--        toward: the point of it they walk toward, where the caller knows better. Returns how far the player
+--        has strayed from it (a journey: lay it again past a little)
+--   pen.link: a pen of the trail's own for the piece that leads to it from off it; pen.far: the furthest
+--        that piece runs, in pen units
+--   Shy.Maps.Link(pen, ax, ay, bx, by, color, from, to, depth)   -- one piece of a trail by itself, however long
 --   pen.mask: a mask texture every region the pen makes is masked by (the minimap's round rim)
 --   Shy.Maps.TrailColor() -> r, g, b                      -- the trail's color: the theme's accent, as it is now
 --   Shy.Maps.LIGHT                                        -- moonlight: a journey's, or a stroke's, given no color
@@ -40,6 +45,8 @@
 --   Shy.Maps.OnMini(view, north, west) -> x, y            -- a place on the minimap, as shares of its range
 --   Shy.Maps.MapLayer(above) -> frame                     -- a frame over the world map's canvas, at the level
 --        of the game's quest pins (+ above)
+--   Shy.Maps.LineLayer(above) -> frame                    -- one for lines and lit ground: over the land, under
+--        every marker that stands on the map (the map's own and the pins)
 --   Shy.Maps.Open(map) -> opened                          -- the map you use opened on `map`: ShyMaps' window
 --        while ShyMaps is on (its :ShowMap), else the game's (not in a fight: the game's map is not ours to open)
 --   Shy.Maps.Hush(who, on)                                -- every addon's layers out of sight while any `who` hushes
@@ -61,7 +68,8 @@
 --   Shy.Maps.Tag(pen, tag)                                -- the strokes laid from now on are `tag`'s (nil: no one's)
 --   Shy.Maps.Hit(pen, x, y, reach) -> tag                 -- the tag of the stroke nearest (x, y) (in the pen's units,
 --        as strokes are laid), if its edge is within `reach`; nil for none. Lines take no mouse: this is how
---        the line under the mouse is found
+--        the line under the mouse is found. A trail's link is its trail's (its tag); what Start put out of
+--        sight is nobody's
 --
 -- A pen keeps its lines and reuses them stroke after stroke: lay every stroke of a pen between Begin and
 -- Finish each time anything moves (Finish hides what this round didn't use). Several ribbons may share a
@@ -236,19 +244,21 @@ end
 
 -- Screen pixels a pen unit (pen.px) where its owner stands now, and a crisp stroke's room in pen units.
 local function Pixels(pen)
-	local scale = pen.owner:GetEffectiveScale()
-	if scale and scale > 0 then
-		pen.px = scale / PixelUtil.GetPixelToUIUnitFactor()
+	local per = UI.Per(pen.owner)
+	if per then
+		pen.px = per
 		pen.pad = PAD / pen.px
 	end
 end
 
 local Settle   -- (Joints, below.)
 local Whole    -- (Start, below.)
+local Unlink   -- (Start, below.)
 
 function Maps.Begin(pen, unit)
 	Settle(pen)
 	Whole(pen)
+	if pen.link then Unlink(pen) end
 	Pixels(pen)
 	pen.unit, pen.lines.used, pen.path, pen.trail, pen.tag = unit, 0, nil, nil, nil
 	if pen.traced then pen.traced.n = 0 end
@@ -257,13 +267,14 @@ end
 -- Tagged strokes: each one's ends and half its width, kept in the pen's own lists as it is laid.
 function Maps.Tag(pen, tag)
 	pen.tag = tag
-	if tag ~= nil and not pen.traced then pen.traced = { n = 0, ax = {}, ay = {}, bx = {}, by = {}, half = {}, tag = {} } end
+	if tag ~= nil and not pen.traced then pen.traced = { n = 0, ax = {}, ay = {}, bx = {}, by = {}, half = {}, tag = {}, set = {} } end
 end
 
-local function Trace(pen, ax, ay, bx, by, half)
+-- (set: the piece it is, for one put out of sight.)
+local function Trace(pen, set, ax, ay, bx, by, half)
 	local t = pen.traced
 	local n = t.n + 1
-	t.n, t.ax[n], t.ay[n], t.bx[n], t.by[n], t.half[n], t.tag[n] = n, ax, ay, bx, by, half, pen.tag
+	t.n, t.ax[n], t.ay[n], t.bx[n], t.by[n], t.half[n], t.tag[n], t.set[n] = n, ax, ay, bx, by, half, pen.tag, set
 end
 
 function Maps.Hit(pen, x, y, reach)
@@ -276,7 +287,7 @@ function Maps.Hit(pen, x, y, reach)
 		local span = dx * dx + dy * dy
 		local along = span > 0 and math.max(0, math.min(1, ((x - ax) * dx + (y - ay) * dy) / span)) or 0
 		local off = math.sqrt((x - ax - dx * along) ^ 2 + (y - ay - dy * along) ^ 2) - t.half[i]
-		if off <= best then best, tag = off, t.tag[i] end
+		if off <= best and not t.set[i].cut then best, tag = off, t.tag[i] end
 	end
 	return tag
 end
@@ -472,12 +483,16 @@ local function Lay(pen, set, ax, ay, bx, by, count)
 			mx = nil
 		end
 	end
+	local tapered = set.tapered
 	for i = 1, count do
 		local texture = set[i]
 		local corner = texture.corner
 		local span = Span(pen, texture)
 		if texture.crisp then Band(pen, texture, span) end
-		Ends(corner, 5, bx, by, nx, ny, span / 2)
+		-- (A piece that ends finer than it begins: each stroke's own width there, Taper.)
+		local far = tapered and texture.far
+		if far and texture.crisp then far = far + (pen.pad or PAD) end
+		Ends(corner, 5, bx, by, nx, ny, (far or span) / 2)
 		local prior = mx and i <= before.count and before[i]
 		local h, s
 		if prior then
@@ -530,12 +545,29 @@ end
 -- it is broad, on a soft shadow. Raised (depth over 0), broader on a deeper shadow. Under the ground (depth
 -- under 0, Maps.BELOW) the edge melts into a glow of its color and the stroke pales. Which is lit, and how
 -- many strokes it has.
-local function Cased(pen, set, thick, alpha, color, depth, journey)
+-- A cased stroke's widths in pen units, for a core `thick` at `depth`: the color's stroke, its dark edge
+-- either side, how far its shadow spreads past that; and how raised and how far under it is.
+local function CaseWide(pen, thick, depth)
 	local CASE, DEPTH, BELOW, px = Maps.CASE, Maps.DEPTH, Maps.BELOW, pen.px or 1
 	local raised = depth and depth > 0 and depth or 0
 	local below = Below(depth)
 	local core = math.max(thick * CRISP * (1 + DEPTH.wide * raised) * (1 + (BELOW.thin - 1) * below) * pen.unit, CASE.core / px)
 	local edge = math.max(CASE.edge * pen.unit, CASE.least / px)
+	return core, edge, (CASE.spread * (1 + DEPTH.shadow * raised) + (BELOW.spread - CASE.spread) * below) * pen.unit, raised, below
+end
+
+-- A cased piece that ends finer than it begins: each stroke's width at its far end (.far), for a core
+-- `thick` there. Lay reads them.
+local function Taper(pen, set, thick, depth)
+	local core, edge, spread = CaseWide(pen, thick, depth)
+	set[1].far, set[2].far, set[3].far = core + 2 * edge + spread, core + 2 * edge, core
+	if set[4] then set[4].far = core * Maps.CASE.gleam end
+	set.tapered = true
+end
+
+local function Cased(pen, set, thick, alpha, color, depth, journey)
+	local CASE, DEPTH, BELOW, px = Maps.CASE, Maps.DEPTH, Maps.BELOW, pen.px or 1
+	local core, edge, spread, raised, below = CaseWide(pen, thick, depth)
 	set.cased = true
 	-- The soft shadow under it, turning into a glow of its color as it goes under.
 	local shadow = CASE.shadow * (1 + DEPTH.shade * raised)
@@ -545,7 +577,7 @@ local function Cased(pen, set, thick, alpha, color, depth, journey)
 	else
 		Color(set[1], 0, 0, 0, math.min(1, shadow * alpha))
 	end
-	set[1].wide = core + 2 * edge + (CASE.spread * (1 + DEPTH.shadow * raised) + (BELOW.spread - CASE.spread) * below) * pen.unit
+	set[1].wide = core + 2 * edge + spread
 	Under(set[2], true)
 	local ink = CASE.ink
 	Color(set[2], ink[1], ink[2], ink[3], CASE.alpha * alpha * (1 - (1 - BELOW.edge) * below))
@@ -632,7 +664,7 @@ function Maps.Segment(pen, ax, ay, bx, by, thick, alpha, color, depth, look, glo
 		Crisp(set[3])
 		pool[pool.used] = set
 	end
-	if pen.tag ~= nil then Trace(pen, ax, ay, bx, by, thick * pen.unit / 2) end
+	if pen.tag ~= nil then Trace(pen, set, ax, ay, bx, by, thick * pen.unit / 2) end
 	-- (pen.quiet: a plain stroke given no glow has no halo: its first line stays out of sight.)
 	if glow == nil and pen.quiet then glow = 0 end
 	local bare = glow == 0 and not look and not pen.cased
@@ -640,6 +672,8 @@ function Maps.Segment(pen, ax, ay, bx, by, thick, alpha, color, depth, look, glo
 	Up(set[2])
 	Up(set[3])
 	local lit, count = Dress(pen, set, thick, alpha, color, depth, look, glow, halo)
+	-- (pen.taper: the core it ends at, a link's. A piece laid plain after one is as wide all the way again.)
+	if pen.taper then Taper(pen, set, pen.taper, depth) else set.tapered = nil end
 	Lay(pen, set, ax, ay, bx, by, count)
 	return lit
 end
@@ -723,9 +757,40 @@ local function Air(pen, piece, i, t, thick, color, fall, water, count)
 	return thick * (1 + (AIR.fall.thin - 1) * fell) * (1 + (AIR.water.thin - 1) * wet), mixed
 end
 
+-- A trail's color on a pen: a caller's own, or the trail's (the theme's accent) for none, and the paler gleam
+-- down it. Returns the color.
+local function Wear(pen, color)
+	if not color then
+		pen.gleam = TrailGleam
+		return Maps.TrailColor
+	end
+	local pale = pen.pale
+	if not pale or pale.of ~= color then
+		pale = { of = color, gleam = Pale(color, Maps.CASE.light) }
+		pen.pale = pale
+	end
+	pen.gleam = pale.gleam
+	return color
+end
+
+-- One piece of a trail by itself, from a to b, however long: in its case and `color` (the trail's for none)
+-- as a ribbon is. from, to: how far down a ribbon's taper each end is (0 as broad and bright as a ribbon
+-- begins, 1 as fine as it ends). A ribbon is many short pieces, each set again when it moves. This is one.
+function Maps.Link(pen, ax, ay, bx, by, color, from, to, depth)
+	local TRAIL = Maps.TRAIL
+	color = Wear(pen, color)
+	pen.cased, pen.taper = true, TRAIL.wide + (TRAIL.fine - TRAIL.wide) * to
+	Maps.Segment(pen, ax, ay, bx, by, TRAIL.wide + (TRAIL.fine - TRAIL.wide) * from, 1 + (TRAIL.fade - 1) * (from + to) / 2, color, depth)
+	pen.cased, pen.taper = nil, nil
+end
+
 -- Short pieces, each a little finer and fainter than the one before. look: a journey's (Maps.JOURNEY)
 -- instead: even all the way.
 -- With no `color`, a trail wears the trail's color (Maps.TrailColor) in its case (CASE, TRAIL).
+-- The line it was laid along is kept for Start (pen.trail, a journey's pen.path): x, y, along (pen units to
+-- each point), level (each point's depth), n; of[i]: which of them the i-th point given is (a point too near
+-- the last is left out), fed of them given. leadX, leadY: where its last stretch runs on to, for a line laid
+-- cut short (whoever lays it says, after).
 function Maps.Ribbon(pen, xs, ys, count, color, look)
 	local TRAIL = Maps.TRAIL
 	-- A point nearer the last one than a piece is worth drawing is left out: a line a fraction of a pixel
@@ -733,6 +798,10 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 	-- zoomed out) would be a gap in the ribbon.
 	local least, kept = (TRAIL.least * pen.unit) ^ 2, 1
 	local depth = xs.depth or {}
+	local path = pen.kept or { x = {}, y = {}, along = {}, level = {}, of = {} }
+	pen.kept = path
+	local of = path.of
+	of[1], path.fed = 1, count
 	-- (A stretch left out is joined to the one after it, which then is as much fall or water as either.)
 	local fall, water, fell, wet = xs.fall, xs.water, 0, 0
 	for i = 2, count do
@@ -750,6 +819,7 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 			if fall then fall[kept] = math.max(fall[kept] or 0, fell) end
 			if water then water[kept] = math.max(water[kept] or 0, wet) end
 		end
+		of[i] = kept
 	end
 	count = kept
 	local whole = 0
@@ -762,27 +832,18 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 	-- A journey: in its kind's color, or the trail's (the theme's accent) for none.
 	if look then color = color or Maps.TrailColor end
 	-- A trail: in its case (Maps.CASE), in the trail's color (the theme's accent) or a caller's own, with a
-	-- paler gleam down it.
+	-- paler gleam down it. (pen.wore: the color it was given, for its link.)
 	if not look then
-		if color then
-			local pale = pen.pale
-			if not pale or pale.of ~= color then
-				pale = { of = color, gleam = Pale(color, Maps.CASE.light) }
-				pen.pale = pale
-			end
-			pen.gleam = pale.gleam
-		else
-			color, pen.gleam = Maps.TrailColor, TrailGleam
-		end
+		pen.wore = color
+		color = Wear(pen, color)
 	end
 	pen.cased = true
 	-- The way Start follows the player along: its points, and the pixels along it to each.
-	local path = pen.kept or { x = {}, y = {}, along = {} }
-	pen.kept = path
 	if look then pen.path = path else pen.trail = path end
-	path.n, path.along[1], path.from = count, 0, 0
+	path.n, path.along[1], path.from, path.walked = count, 0, 0, 0
+	path.leadX, path.leadY, path.toX, path.toY = nil, nil, nil, nil
 	for i = 1, count do
-		path.x[i], path.y[i] = xs[i], ys[i]
+		path.x[i], path.y[i], path.level[i] = xs[i], ys[i], depth[i] or 0
 		if i > 1 then path.along[i] = path.along[i - 1] + math.sqrt((xs[i] - xs[i - 1]) ^ 2 + (ys[i] - ys[i - 1]) ^ 2) end
 	end
 	for i = 2, count do
@@ -801,12 +862,10 @@ function Maps.Ribbon(pen, xs, ys, count, color, look)
 					look.wide, 1, color, nil, look)
 				pen.span0[pieces], pen.span1[pieces] = sofar + length * (part - 1) / parts, sofar + length * part / parts
 			else
-				-- (pen.flat: a piece that leads into a ribbon of its own, at that one's start: no taper of its own.)
-				local shape = pen.flat and 0 or along
-				local thick, tint = TRAIL.wide + (TRAIL.fine - TRAIL.wide) * shape, color
+				local thick, tint = TRAIL.wide + (TRAIL.fine - TRAIL.wide) * along, color
 				if fall or water then thick, tint = Air(pen, pieces, i, (part - 0.5) / parts, thick, color, fall, water, count) end
 				Maps.Segment(pen, ax + dx * (part - 1) / parts, ay + dy * (part - 1) / parts, ax + dx * part / parts, ay + dy * part / parts,
-					thick, 1 + (TRAIL.fade - 1) * shape, tint, from + (to - from) * (part - 0.5) / parts)
+					thick, 1 + (TRAIL.fade - 1) * along, tint, from + (to - from) * (part - 0.5) / parts)
 				pen.span0[pieces], pen.span1[pieces] = sofar + length * (part - 1) / parts, sofar + length * part / parts
 			end
 		end
@@ -825,7 +884,13 @@ end
 -- may lag the player before its piece is cut again: it begins `head` out from them (clear of their arrow) and
 -- comes no nearer than this short of it. (Cutting a piece fits each of its strokes again, a handful of calls
 -- apiece: done at every hundredth of a pixel it was most of a walking frame's cost.)
-local WALK = { ahead = 16, cut = 2, step = 4 }
+--
+-- Off it (`head` or more from the stretch they walk), a trail with a link (pen.link, a pen of its own) leads on
+-- from where the player stands: one piece from them to the end of that stretch, and the trail from there. The
+-- stretch itself goes out of sight. Never a line back to the nearest point of it: that reads as "go back".
+-- The link is one piece however long (Maps.Link), laid again once either end has moved `link` pixels, and let
+-- go once they are `back` pixels inside `head` again. It runs no further than pen.far.
+local WALK = { ahead = 16, cut = 2, step = 4, link = 3, back = 2 }
 
 -- A piece's strokes out of sight, or back.
 local function Cut(set, out)
@@ -901,12 +966,72 @@ local function From(pen, at)
 	path.from = at
 end
 
+-- A trail's link out of sight.
+Unlink = function(pen)
+	local link = pen.link
+	if link.laid then
+		link.laid = false
+		Maps.Begin(link, 1)
+		Maps.Finish(link)
+	end
+	local path = pen.trail
+	if path then path.toX, path.toY = nil, nil end
+end
+
+-- A trail's link: from the player at (x, y), clear of `head` round them, to (tx, ty), where the trail takes
+-- over at its point `k`. As broad as a trail begins where they stand and as fine as the trail is where it
+-- takes over (all of it out of sight: as fine as it ends), so the two read as one line. No further than
+-- pen.far. path.toX, path.toY: where it leads, for whoever asks where the line goes.
+local function Linked(pen, path, x, y, tx, ty, head, k)
+	local link = pen.link
+	path.toX, path.toY = tx, ty
+	local dx, dy = tx - x, ty - y
+	local long = math.sqrt(dx * dx + dy * dy)
+	local step = WALK.link * pen.unit
+	if long <= head + step then
+		if link.laid then
+			link.laid = false
+			Maps.Begin(link, 1)
+			Maps.Finish(link)
+		end
+		return
+	end
+	local whole, n = path.along[path.n], path.n
+	local to = (k >= n or whole <= 0) and 1 or path.along[k] / whole
+	local run, far = long, pen.far
+	if far and far > head and long > far then to, run = to * far / long, far end
+	local ax, ay = x + dx * head / long, y + dy * head / long
+	local bx, by = x + dx * run / long, y + dy * run / long
+	local laid = link.laid
+	if laid and laid.k == k and math.abs(laid.ax - ax) + math.abs(laid.ay - ay) < step and math.abs(laid.bx - bx) + math.abs(laid.by - by) < step then
+		return
+	end
+	laid = laid or link.was or {}
+	link.laid, link.was = laid, laid
+	laid.k, laid.ax, laid.ay, laid.bx, laid.by = k, ax, ay, bx, by
+	Maps.Begin(link, pen.unit)
+	link.anchor = pen.anchor
+	-- (Found under the mouse as the trail is.)
+	if pen.tag ~= nil then Maps.Tag(link, pen.tag) end
+	-- (On the level of the stretch it stands in for.)
+	local level = path.level
+	Maps.Link(link, ax, ay, bx, by, pen.wore, 0, to, ((level[k - 1] or 0) + (level[k] or 0)) / 2)
+	Maps.Finish(link)
+end
+
 -- The trail begins clear of a circle `head` across round (x, y) (the player, in the pen's units, as its
--- points were given): where it leaves that circle on from the point of it nearest (x, y). Returns how
--- far (x, y) has strayed from it (from its start, past `head`, while short of it), or nil with no trail.
-function Maps.Start(pen, x, y, head)
+-- points were given): where it leaves that circle on from the point of it nearest (x, y). Off it, with a
+-- link: at the end of the stretch they walk, the link leading there (above). toward: the point of it they
+-- walk toward as the caller knows it (a bend cut across is followed on its far side at once); never back
+-- from the one found here. Returns how far (x, y) has strayed from it (from its start, past `head`, while
+-- short of it), or nil with no trail.
+function Maps.Start(pen, x, y, head, toward)
 	local path = pen.trail or pen.path
-	if not path or path.n < 2 or not pen.firstPiece or pen.lastPiece < pen.firstPiece then return nil end
+	local link = pen.link
+	if not path or path.n < 2 or not pen.firstPiece or pen.lastPiece < pen.firstPiece then
+		if link then Unlink(pen) end
+		return nil
+	end
 	local px, py, along, n = path.x, path.y, path.along, path.n
 	-- The stretch walked on, as a way is walked (Shy.Way.Along): on from the one found last to the next once
 	-- past its end, or plainly on the next (a corner cut); never to a later stretch for being near it, nor
@@ -920,7 +1045,7 @@ function Maps.Start(pen, x, y, head)
 		local t = math.max(0, math.min(1, share))
 		return math.sqrt((ax + dx * t - x) ^ 2 + (ay + dy * t - y) ^ 2), share, t
 	end
-	local bestAt = math.max(2, math.min(pen.seek or 2, n))
+	local bestAt = math.max(2, math.min(math.max(pen.seek or 2, toward or 2), n))
 	local off, share, bestT = Stretch(bestAt)
 	local cut = WALK.cut * pen.unit
 	for _ = 1, WALK.ahead do
@@ -931,6 +1056,17 @@ function Maps.Start(pen, x, y, head)
 	end
 	pen.seek = bestAt
 	local at = along[bestAt - 1] + (along[bestAt] - along[bestAt - 1]) * bestT
+	-- Off it: on from where they stand, to the end of the stretch they walk (where a line laid cut short runs
+	-- on to, on its last). path.walked: how far along it they are, whatever of it shows.
+	if link and off >= (link.laid and head - WALK.back * pen.unit or head) then
+		local tx, ty = px[bestAt], py[bestAt]
+		if bestAt == n and path.leadX then tx, ty = path.leadX, path.leadY end
+		From(pen, along[bestAt])
+		path.walked = at
+		Linked(pen, path, x, y, tx, ty, head, bestAt)
+		return off
+	end
+	if link then Unlink(pen) end
 	if off < head then
 		-- On to where it leaves the circle: the far root of |A + D s - P| = head, on from where it was nearest.
 		at = along[n]
@@ -955,6 +1091,7 @@ function Maps.Start(pen, x, y, head)
 		end
 	end
 	From(pen, at)
+	path.walked = at
 	if bestAt == 2 and bestT == 0 then return math.max(0, off - head) end
 	return off
 end
@@ -1075,6 +1212,7 @@ end
 -- moves to the other when that changes, so what is drawn there shows whichever draws the map.
 --   Shy.Maps.Canvas() -> what answers as the canvas in use: WorldMapFrame, or ShyMaps' view
 --   Shy.Maps.ShownMap() -> the map shown;   Shy.Maps.PinLevel(name) -> a pin level on the canvas in use
+--   Shy.Maps.LineLevel() -> the level lines stand at on the canvas in use (LineLayer)
 --   Shy.Maps.Beyond() -> how far past the map's edges the canvas in use may show, in shares of the map
 --   Shy.Maps.PinLayer(above) -> a frame over the map's window that the zoom never scales: pins on it hang from a
 --                                           point on a MapLayer and keep their size on screen
@@ -1129,7 +1267,18 @@ function Maps.PinLevel(name)
 	return WorldMapFrame:GetPinFrameLevelsManager():GetValidFrameLevel(name)
 end
 
-local layers, overs = {}, {}  -- { frame, above }; { frame, point, x, y }
+-- Where lines stand: over the land, its highlights and the flight routes, under every marker. A line that ran
+-- over a flight point or a town hid what you were looking for. ShyMaps' view keeps a level for them. On the
+-- game's canvas it is LINES over the map's highlight, the levels the game leaves for itself and never uses.
+-- (The LINES - 1 levels under it are a layer's own: a lit ground's fill, wash and sheet.)
+Maps.LINES = 4
+function Maps.LineLevel()
+	local view = View()
+	if view then return view:GetPinFrameLevel("PIN_FRAME_LEVEL_GUIDE_LINES") end
+	return WorldMapFrame:GetPinFrameLevelsManager():GetValidFrameLevel("PIN_FRAME_LEVEL_MAP_HIGHLIGHT") + Maps.LINES
+end
+
+local layers, overs = {}, {}  -- { frame, above, lines }; { frame, point, x, y }
 
 -- (Asked at every opening: only what is no longer so is set. A pin layer stands on the canvas's container, the
 -- window the map shows in, which the zoom never scales.)
@@ -1142,7 +1291,7 @@ local function Home(entry)
 		frame:ClearAllPoints()
 		frame:SetAllPoints(on)
 	end
-	local level = Maps.PinLevel("PIN_FRAME_LEVEL_ACTIVE_QUEST") + entry.above
+	local level = (entry.lines and Maps.LineLevel() or Maps.PinLevel("PIN_FRAME_LEVEL_ACTIVE_QUEST")) + entry.above
 	if frame:GetFrameLevel() ~= level then frame:SetFrameLevel(level) end
 	if entry.still then
 		layers.Follow(canvas)
@@ -1219,13 +1368,22 @@ function Maps.Hush(who, on)
 	Seat(seated)
 end
 
-function Maps.MapLayer(above)
-	local entry = { frame = CreateFrame("Frame", nil, Maps.Canvas():GetCanvas()), above = above or 0 }
+function layers.New(above, lines)
+	local entry = { frame = CreateFrame("Frame", nil, Maps.Canvas():GetCanvas()), above = above or 0, lines = lines }
 	layers[#layers + 1] = entry
 	entry.frame:SetAllPoints()
 	entry.frame:SetShown(seated and next(hushed) == nil)
 	Home(entry)
 	return entry.frame
+end
+
+function Maps.MapLayer(above)
+	return layers.New(above)
+end
+
+-- A layer for lines and lit ground (Maps.LineLevel): the markers stand over it, whoever's they are.
+function Maps.LineLayer(above)
+	return layers.New(above, true)
 end
 
 -- A layer for pins that keep their size on screen whatever the zoom: over the map's window at the layer's level,

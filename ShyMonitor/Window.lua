@@ -1,11 +1,16 @@
 -- The window: the family's main head, crumbs under its line, one view at a time in the body. It refreshes
 -- itself twice a second while shown through its own OnUpdate (hidden, nothing runs) and gives a region a
--- value only when the value changed. It flows from 760 x 420 up.
+-- value only when the value changed. A beat writes the numbers that move; every fourth one sorts, sums and
+-- reads what is slow to read. The walk of every addon's memory has a clock of its own. It flows from
+-- 760 x 420 up.
 --
 --   W.View(name, def)       a view: { title = fn(key) -> text, build = fn(body), lay = fn(w, h),
---                           show = fn(key), refresh = fn(), copy = fn() -> title, text, reset = fn(),
---                           under = fn(key) -> view, key, kids = fn(key) -> { { text, view, key } } }
---                           (kids: what its crumb's caret lists)
+--                           show = fn(key), refresh = fn(fast), copy = fn() -> title, text, reset = fn(),
+--                           under = fn(key) -> view, key, kids = fn(key) -> { { text, view, key } },
+--                           memory = true (it shows memory by addon: the walk is made for it),
+--                           only = fn() -> the one addon it shows (the beats read that one alone) }
+--                           (kids: what its crumb's caret lists; refresh(true): a beat between two slow
+--                           ones, only what moves; refresh(): all of it)
 --   W.Open(view, key)       opens at a view (made on the first open); the crumbs lead back
 --   W.Close(), W.Toggle(), W.IsOpen()
 --   W.Box()                 the window and its pieces, for the tests
@@ -24,14 +29,16 @@ W.CRUMBS = 24
 local CRUMB_FONT, CRUMB_TALL = 12, 20
 local CRUMB_INSET = 9   -- a crumb's words this far in from its edge: the row starts that far left of the body
 local SLASH = 12        -- room for the slash between two crumbs
-local REFRESH = 0.5
+local BEAT = 0.5        -- seconds between two refreshes
+local SLOW = 2          -- seconds between two that sort, sum and read the slow things
+local floor = math.floor
 
 local views = {}
 local box, body, crumbs
 local open, current, currentKey = false, nil, nil
 local trail = {}   -- the crumbs: { view, key }, home first
 local crumbPool = {}
-local since = 0
+local since, slowAt = 0, 0
 
 function W.View(name, def)
 	views[name] = def
@@ -40,7 +47,8 @@ end
 function W.Views() return views end
 
 -- A line of bars standing on their foot, the tallest the ring's largest value: bare (in a gauge), or on
--- a plate of its own with a title at its top left and a note at its right.
+-- a plate of its own with a title at its top left and a note at its right. Drawn again only once its ring
+-- has a new sample, each bar to the half unit.
 --   local s = ns.Spark(parent, bars, color[, title]);  s:Lay(w, h);  s:Draw(ring[, every])
 local Theme = Shy.Theme
 function ns.Spark(parent, n, color, title)
@@ -70,12 +78,16 @@ function ns.Spark(parent, n, color, title)
 		self.h = h - (title and 36 or 0) - inset
 	end
 	function s:Draw(ring, every)
+		local h = self.h
+		if self.ring == ring and self.serial == ring.serial and self.drawn == h then return end
+		self.ring, self.serial, self.drawn = ring, ring.serial, h
 		every = every or 1
-		local most = ring:Max()
+		local most, count, bars = ring:Max(), ring.count, self.bars
+		local scale = most > 0 and h / most * 2 or 0
 		for i = 1, n do
-			local at = ring.count - (n - i) * every
-			local v = at >= 1 and ring:Get(at) or 0
-			ns.Height(self.bars[i], most > 0 and math.max(1, v / most * self.h) or 1)
+			local at = count - (n - i) * every
+			local tall = at >= 1 and floor(ring:Get(at) * scale + 0.5) / 2 or 0
+			ns.Height(bars[i], tall > 1 and tall or 1)
 		end
 	end
 	return s
@@ -157,12 +169,42 @@ local function LayCrumbs()
 	end
 end
 
+-- The costly reads, each a hitch of some tens of ms: Watch's clean-up, else the walk of every addon's memory
+-- for a view that shows it.
+local function CostlyDue(now)
+	local M = ns.Memory
+	return (M and M.WatchDue(now)) or (current.memory and ns.Samples.MemoryDue(now)) or false
+end
+local function Costly(now)
+	local M = ns.Memory
+	if M and M.WatchDue(now) then
+		M.Collect(now)
+	elseif current.memory and ns.Samples.MemoryDue(now) then
+		ns.Samples.Walk(now)
+	end
+end
+
+-- All of it now, for a click: every sample read again, the view written whole.
 local function Refresh()
 	if not (open and current and current.refresh) then return end
 	local now = GetTime()
+	Costly(now)
 	ns.Samples.Tick(now)
 	if ns.Memory then ns.Memory.Tick(now) end
+	slowAt = now
 	current.refresh()
+end
+
+-- A beat: what moves, and every SLOW seconds the rest.
+local function Beat(now)
+	local slow = now - slowAt >= SLOW
+	ns.Samples.Fast(now, current.only and current.only() or nil)
+	if slow then
+		slowAt = now
+		ns.Samples.Slow(now)
+	end
+	if ns.Memory then ns.Memory.Tick(now) end
+	current.refresh(not slow)
 end
 
 -- The Measure menu: what costs something, each saying what, none in a fight.
@@ -246,13 +288,18 @@ local function Create()
 	body:SetPoint("TOPLEFT", W.PAD, -W.TOP - W.CRUMBS - W.PAD + 4)
 	body:SetSize(W.WIDTH - W.PAD * 2, W.HEIGHT - W.TOP - W.CRUMBS - W.PAD * 2)
 
-	-- The refresh: the window's own frame, so a hidden window runs nothing.
-	box:SetScript("OnUpdate", Shy.Clocked("monitor: refresh", function(_, dt)
+	-- The refresh: the window's own frame, so a hidden window runs nothing. A frame only counts the time; the
+	-- clocks time the beats, so they say what a refresh costs and how often one runs.
+	local beat, costly = Shy.Clocked("monitor: refresh", Beat), Shy.Clocked("monitor: memory", Costly)
+	box:SetScript("OnUpdate", function(_, dt)
 		since = since + dt
-		if since < REFRESH then return end
+		if since < BEAT then return end
 		since = 0
-		Refresh()
-	end))
+		if not (open and current and current.refresh) then return end
+		local now = GetTime()
+		if CostlyDue(now) then costly(now) end
+		beat(now)
+	end)
 	Shy:On("SHY_THEME", function() if open and current and current.refresh then current.refresh() end end)
 end
 

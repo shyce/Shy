@@ -49,7 +49,9 @@ local T = Shy:NewAddon(ADDON, {
 		target = "lift",        -- what marks your target's plate, the same in every look: "lift" (its own colors
 		                        -- richer and lighter) | "line" | "corners" (in your color) | "none"
 		dim = 0.7,              -- how much of the other plates is left while you have a target
-		walls = true,           -- a plate behind a wall fades, and is a name unless it's in a fight
+		walls = "hide",         -- a plate behind a wall: "hide" (gone unless it's in a fight) | "fade" (a faded name
+		                        -- unless it's in a fight) | "full"; your target always shows
+		wallFoes = true,        -- a player who can attack you stays in view behind walls, as one in a fight
 		casts = true,
 		castTime = true,
 		auras = true,           -- what you put on it
@@ -96,6 +98,8 @@ function T:OnLoad()
 	self:Once("stackAll", function(db) if db.stack == "enemies" then db.stack = "all" end end)
 	-- (Your pet's plate was turned off for a while, unasked: on again.)
 	self:Once("ownPetBack", function(db) db.ownPet = true end)
+	-- (Behind walls was on or off. Fading was the default, so a plate behind a wall hides now; off stays in full.)
+	self:Once("wallsHide", function(db) db.walls = db.walls == false and "full" or "hide" end)
 	-- (Every plate had the enemies' sizes, your pet's a share of them: each kind starts from what it had.)
 	-- (A saved profile may hold only what was changed: the rest is as shipped.)
 	self:Once("kindSizes", function(db)

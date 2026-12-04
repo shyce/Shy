@@ -12,7 +12,7 @@
 --   The row: the class quest that fits the road best, what it teaches, who gives it. Its hover lists the rest.
 --   When it leads: when the road's best place for it is now, on the way to the guide's next place, and the pickup
 --     adds no more than WORTH yards (more for a spell; the hand-in, once it's in your log, is the route's). Best done now but dearer, it waits among the errands. Best
---     done later, on the road's next SOON places, the row says where you'll pick it up. Otherwise "Take me to".
+--     done later, on the road's next SOON places, the row says where you'll pick it up. Otherwise none: Find has its quest.
 --     Of those best done now, what teaches a spell comes first.
 --     (All by straight lines: every giver of every quest is weighed, and the ground's searches are the route's.)
 --   The guide: its own steps to take a class quest count as done while this is on (Guide.lua). The row is where
@@ -351,7 +351,7 @@ local function Find(lead, route)
 	if not entry or Taken(entry.quest.id, route) then return nil end
 	local quest, npc = entry.quest, entry.npc
 	-- Best done now: a row while it adds no more than LISTED, leading while it adds no more than WORTH. Best done
-	-- on the road's next SOON places: a row saying where. Otherwise none: "Take me to" has it.
+	-- on the road's next SOON places: a row saying where. Otherwise none: Find has its quest.
 	-- (By what the pickup adds: the hand-in, once it's in your log, is the route's.)
 	local now, kind = entry.at == 1, entry.teaches and "spell" or "plain"
 	if now and entry.pick > LISTED[kind] then return nil end
@@ -427,8 +427,3 @@ ns.CardSwitch("route", function(root)
 end)
 
 R.AddErrand("classquest", Find, "Class quests")
--- To ask for: the nearest class quest, wherever it is.
-R.AddOffer("classquest", function()
-	local entry = T.db.classQuests.on and ns.char and Class.Open()[1]
-	return entry and { { text = "Class quest: " .. entry.quest.name } } or {}
-end)

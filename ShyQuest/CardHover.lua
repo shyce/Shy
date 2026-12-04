@@ -1063,6 +1063,9 @@ local function ObjectiveStage(id, index, goal, color)
 		if ra ~= rb then return ra < rb end
 		return (a.chance or 100) > (b.chance or 100)
 	end)
+	-- (Bought at auction: nobody to fight for it, and nobody shown.)
+	local bought = source ~= nil and source.how == "auction"
+	if bought then quarry = {} end
 	local creature = source and (source.how == "kill" or source.how == "drops") and source.id or (quarry[1] and quarry[1].npc) or nil
 	-- Nothing to fight for it: the object it is used or found in, as its own model.
 	local object = not creature and source and (source.how == "use" or source.how == "holds") and source.id or nil
@@ -1119,8 +1122,13 @@ local function Hunted(id, index, color, most)
 		end
 	end
 	if #quarry > most and most >= HUNT.most then rows[#rows + 1] = { quiet = true, text = ("and %d more"):format(#quarry - most) } end
-	-- Nothing to fight for it (an object to use, an item found in one): where it is got.
-	if #rows == 0 and where and where.source and where.source.name ~= "" then
+	-- Nothing to fight for it (an object to use, an item found in one): where it is got. Bought at auction: so said,
+	-- with what the price book says one goes for.
+	if #rows == 0 and where and where.source and where.source.how == "auction" then
+		local cost = ns.Stock.Cost(where.source.item)
+		rows[1] = { glyph = "coin", tint = color, text = "Buy at auction", right = cost and (UI.Money(cost, false, 11) .. " each") or nil,
+			rightColor = C.dim }
+	elseif #rows == 0 and where and where.source and where.source.name ~= "" then
 		rows[1] = { glyph = "use", tint = color, text = where.source.name }
 	end
 	return model, rows, where, goal, color, #quarry
@@ -1227,6 +1235,8 @@ function CardHover.Spawn(spawn)
 		end
 		local chance = what.how == "drops" and D.OneIn(what.chance)
 		if chance then list.rows[#list.rows + 1] = { quiet = true, indent = counted and 1 or nil, text = (chance:gsub("^%l", string.upper)) } end
+		-- (An auctioneer, for what is bought there: what it goes for.)
+		if what.how == "auction" then list.rows[#list.rows + 1] = { quiet = true, indent = counted and 1 or nil, text = ns.Stock.Words(what.item) } end
 	end
 	local words = spawn.of == "n" and Summoned(thing.id)
 	if words then

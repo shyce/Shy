@@ -13,11 +13,13 @@ ns.Cast = Cast
 local HOLD = 0.8      -- how long "interrupted" stays up
 local REVEAL = 0.12   -- how long the row takes to fade in
 
+-- Heard through the plate's unit's listener (Plate.lua), which hands each to Cast.OnEvent.
 local EVENTS = {
 	"UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED",
 	"UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_CHANNEL_STOP",
 	"UNIT_SPELLCAST_CHANNEL_UPDATE", "UNIT_SPELLCAST_INTERRUPTIBLE", "UNIT_SPELLCAST_NOT_INTERRUPTIBLE",
 }
+Cast.EVENTS = EVENTS
 -- Ignored while "Interrupted" is still showing.
 local ENDS = { UNIT_SPELLCAST_STOP = true, UNIT_SPELLCAST_FAILED = true, UNIT_SPELLCAST_CHANNEL_STOP = true }
 
@@ -84,10 +86,7 @@ function Cast.Build(plate)
 	bar.binding:SetFormatter(Tenths())
 
 	plate.castRow, plate.cast, plate.castIcon = row, bar, icon
-	plate.castEvents = CreateFrame("Frame", nil, plate.root)
-	plate.castEvents:SetScript("OnEvent", function(_, event, _, _, _, by)
-		Cast.OnEvent(plate, event, by)
-	end)
+	row.plate = plate
 end
 
 function Cast.Arrange(plate)
@@ -97,23 +96,29 @@ function Cast.Arrange(plate)
 end
 
 -- Fade in while the keel grows; plate.castGrow is the eased share of the row's height.
+local Rise = Shy.Clocked("plates: a cast row opens", function(row, elapsed)
+	local plate = row.plate
+	row.risen = row.risen + elapsed
+	local k = math.min(1, row.risen / REVEAL)
+	row:SetAlpha(k)
+	plate.castGrow = 1 - (1 - k) * (1 - k)
+	if k >= 1 then
+		plate.castGrow = nil
+		row:SetScript("OnUpdate", nil)
+	end
+	plate:Stack()
+end)
 local function Reveal(plate)
-	local row, t = plate.castRow, 0
+	local row = plate.castRow
+	row.risen = 0
 	row:SetAlpha(0)
 	plate.castGrow = 0
 	plate:Stack()
-	row:SetScript("OnUpdate", function(_, elapsed)
-		t = t + elapsed
-		local k = math.min(1, t / REVEAL)
-		row:SetAlpha(k)
-		plate.castGrow = 1 - (1 - k) * (1 - k)
-		if k >= 1 then
-			plate.castGrow = nil
-			row:SetScript("OnUpdate", nil)
-		end
-		plate:Stack()
-	end)
+	row:SetScript("OnUpdate", Rise)
 end
+
+-- A cast whose length the game keeps: the bar is told the time each frame.
+local Run = Shy.Clocked("plates: a cast bar runs", function(bar) bar:SetValue(GetTime() * 1000) end)
 
 local function Show(plate, casting)
 	local row, bar = plate.castRow, plate.cast
@@ -200,7 +205,7 @@ function Cast.Read(plate)
 	else
 		-- A secret duration can't drive the timer, but secret start and end times can be passed to the bar.
 		bar:SetMinMaxValues(from, to)
-		bar:SetScript("OnUpdate", function(self) self:SetValue(GetTime() * 1000) end)
+		bar:SetScript("OnUpdate", Run)
 	end
 	bar.spell:SetText(text)
 	bar.spell:SetTextColor(1, 1, 1)
@@ -250,14 +255,10 @@ function Cast.OnEvent(plate, event, by)
 end
 
 function Cast.Attach(plate)
-	local events, unit = plate.castEvents, plate.unit
-	events:UnregisterAllEvents()
-	for _, event in ipairs(EVENTS) do events:RegisterUnitEvent(event, unit) end
 	Cast.Read(plate)
 end
 
 function Cast.Detach(plate)
-	plate.castEvents:UnregisterAllEvents()
 	Cast.Stop(plate)
 end
 

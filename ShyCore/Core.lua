@@ -119,6 +119,14 @@ function Shy.Count(n, noun, many)
 	return n .. " " .. (n == 1 and noun or many or Shy.Plural(noun))
 end
 
+-- Pixels a unit where a region stands, or nil while that can't be told (its scale is secret, or not laid out yet).
+-- The one measure the theme and the UI lay art on (UI.Per).
+function Shy.Per(region)
+	local scale = region and region:GetEffectiveScale()
+	if not scale or issecretvalue(scale) or scale <= 0 then return nil end
+	return scale / PixelUtil.GetPixelToUIUnitFactor()
+end
+
 -- Tables
 
 function Shy.CopyTable(t)

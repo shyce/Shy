@@ -20,6 +20,9 @@
 -- There is no event for a bubble, so after a message the bubbles are looked over for a short while and each
 -- is matched to a message by its words. Words are secret while chat is locked down (in combat in some
 -- places): such a bubble is left as the game draws it. Bubbles in an instance are forbidden and left alone.
+-- With no bubble up and nothing said the looks stop. What starts them again: a message heard; a bubble the game
+-- has used before coming up again (a frame of ours on it shows with it); and, for a new bubble that comes with no
+-- message, the count of the world's frames going up (the game makes a bubble there).
 
 local ADDON, ns = ...
 local UI, Skin, Theme = Shy.UI, Shy.Skin, Shy.Theme
@@ -53,8 +56,8 @@ local BAND = { top = 0.20, foot = 0.06, line = 0.9, shadow = 0.55, fall = 6 }   
 local TINT = 0.65                -- the words: their kind's color taken this far toward the text color
 local KEEP = 10                  -- seconds a message is kept to match a bubble
 local LOOK = 0.05                -- seconds between looks while bubbles are up or a message was just heard
-local IDLE = 0.25                -- seconds between looks otherwise (a bubble can come without a message heard)
-local REST = 3                   -- seconds after the last bubble or message before the looks slow down
+local IDLE = 0.25                -- seconds between checks otherwise (a bubble can come without a message heard)
+local REST = 3                   -- seconds after the last bubble or message before the looks stop
 local WHITE = { 1, 1, 1 }
 local OUTLINES = { OUTLINE = "OUTLINE", THICKOUTLINE = "OUTLINE, THICK" }
 
@@ -196,7 +199,13 @@ end
 
 local function Heard(event, text, name, language, _, _, _, _, _, _, _, _, guid)
 	local kind = KINDS[event]
-	if not kind or issecretvalue(text) or type(text) ~= "string" then return end
+	if not kind then return end
+	if issecretvalue(text) or type(text) ~= "string" then
+		-- Its bubble is the game's own: looked at all the same, so one of ours that the game uses for it lets go.
+		lastHeard = GetTime()
+		B.Look()
+		return
+	end
 	local who
 	if not issecretvalue(name) and type(name) == "string" and name ~= "" then
 		who = NPC[kind] and name or Ambiguate(name, "short")
@@ -246,7 +255,7 @@ local function Small(owner)
 end
 
 local function Build(child)
-	local p = { kit = Skin.NewKit() }
+	local p = { kit = Skin.NewKit(), child = child }
 	-- One frame on the child holds everything, the words with it, so the bubble draws whole. As the child's
 	-- own it shows, hides and fades with it.
 	local box = CreateFrame("Frame", nil, child)
@@ -580,7 +589,11 @@ end
 -- Looking
 
 local toldForbidden, lastSeen = false, 0
-local up = {}   -- the dressed bubbles of a pass, to stack
+local up = {}   -- the dressed bubbles of a pass (their pieces), to stack
+-- What tells of a bubble with no look made: a frame of ours on each bubble seen, which shows when the game brings
+-- that bubble up again; and the world's frames counted, once bubbles are known to be made there (`worldly`).
+local watched = setmetatable({}, { __mode = "k" })   -- bubble child -> our frame on it
+local worldly, children
 
 local function ByOrder(a, b) return a.order < b.order end
 
@@ -588,12 +601,29 @@ local function ByOrder(a, b) return a.order < b.order end
 local function Restack()
 	restack = false
 	local base = 0
-	for _, entry in ipairs(up) do
-		local level = entry.child:GetFrameLevel()
+	for _, p in ipairs(up) do
+		local level = p.child:GetFrameLevel()
 		if not issecretvalue(level) and type(level) == "number" and level > base then base = level end
 	end
 	table.sort(up, ByOrder)
-	for i, entry in ipairs(up) do entry.box:SetFrameLevel(base + i) end
+	for i, p in ipairs(up) do p.box:SetFrameLevel(base + i) end
+end
+
+-- A bubble seen before is up again: looked at as after a message.
+local function Came()
+	lastHeard = GetTime()
+	B.Look()
+end
+
+local function Watched(bubble, child)
+	local watch = CreateFrame("Frame", nil, child)
+	watch:SetScript("OnShow", Came)
+	watched[child] = watch
+	-- Where the game makes its bubbles, asked of the first one seen and held to by every one after.
+	if worldly ~= false then
+		local parent = bubble:GetParent()
+		worldly = not issecretvalue(parent) and parent == WorldFrame
+	end
 end
 
 -- One pass over the bubbles up now. Returns how many there are, and how many the game keeps to itself.
@@ -610,6 +640,7 @@ function B.Pass()
 			if child and child:IsForbidden() then forbidden = forbidden + 1 end
 			if child and not child:IsForbidden() then
 				count = count + 1
+				if not watched[child] then Watched(bubble, child) end
 				local text = child.String:GetText()
 				if issecretvalue(text) then
 					-- Secret words: the game's own bubble.
@@ -634,12 +665,16 @@ function B.Pass()
 					end
 				end
 				local p = made[child]
-				if p and p.order then up[#up + 1] = { child = child, box = p.box, order = p.order } end
+				if p and p.order then up[#up + 1] = p end
 			end
 		end
 	end
 	if restack then Restack() end
 	if count > 0 then lastSeen = GetTime() end
+	if worldly then
+		local frames = WorldFrame:GetNumChildren()
+		if issecretvalue(frames) then worldly = false else children = frames end
+	end
 	-- Inside an instance the game keeps its bubbles to itself: said once, so nobody waits for a look that can't come.
 	if forbidden > 0 and not toldForbidden then
 		toldForbidden = true
@@ -648,17 +683,17 @@ function B.Pass()
 	return count, forbidden
 end
 
--- Looks all the while the look is on: quick while bubbles are up or a message was just heard, slow otherwise.
-local function OnLook(_, elapsed)
+-- Looks while bubbles are up or a message was just heard, then stops (hidden, it runs nothing).
+local OnLook = Shy.Clocked("chat: the bubbles looked at", function(self, elapsed)
 	since = since + elapsed
-	local now = GetTime()
-	local busy = now - lastHeard < REST or now - lastSeen < REST
-	if since < (busy and LOOK or IDLE) then return end
+	if since < LOOK then return end
 	since = 0
 	B.Pass()
-end
+	local now = GetTime()
+	if now - lastHeard >= REST and now - lastSeen >= REST then self:Hide() end
+end)
 
--- Look at the bubbles now (after a message, or when the look is switched on).
+-- Look at the bubbles now (after a message, or when the look is switched on), and for a while after.
 function B.Look()
 	if not on then return end
 	if not looker then
@@ -669,6 +704,26 @@ function B.Look()
 	looker:Show()
 end
 
+-- With the looks stopped: has a bubble come with no message heard? A new one is a new frame of the world's, so
+-- their count says (one cheap question); until bubbles are known to be made there, a pass says.
+function B.Idle()
+	if not on or (looker and looker:IsShown()) then return false end
+	if worldly then
+		local count = WorldFrame:GetNumChildren()
+		if issecretvalue(count) then
+			worldly = false
+		elseif count == children then
+			return false
+		else
+			children = count
+		end
+	end
+	if B.Pass() > 0 then B.Look() end
+	return true
+end
+
+local idle   -- the ticker that asks, while the look is on
+
 -- Everything up now in the current settings; or, switched off, Blizzard's own bubbles again.
 function B.Apply()
 	local want = db.bubbles
@@ -678,10 +733,15 @@ function B.Apply()
 		lastHeard = GetTime()
 		B.Pass()
 		B.Look()
+		idle = C_Timer.NewTicker(IDLE, Shy.Clocked("chat: a bubble watched for", function() B.Idle() end))
 	elseif not want and on then
 		on = false
 		for event in pairs(KINDS) do B.events:UnregisterEvent(event) end
 		if looker then looker:Hide() end
+		if idle then
+			idle:Cancel()
+			idle = nil
+		end
 		for child in pairs(made) do Undress(child) end
 	elseif on then
 		for kind in pairs(loud) do loud[kind] = nil end
@@ -693,5 +753,5 @@ end
 function B.Init(settings)
 	db = settings
 	B.events = CreateFrame("Frame")
-	B.events:SetScript("OnEvent", function(_, ...) Heard(...) end)
+	B.events:SetScript("OnEvent", Shy.Clocked("chat: something said aloud", function(_, ...) Heard(...) end))
 end

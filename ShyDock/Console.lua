@@ -581,7 +581,17 @@ end
 --   size              key of C.SIZES (C.DEFAULT when nil)
 --   style             key of C.STYLES (C.STYLE when nil)
 --   limits            chatWidth, chatHeight, meterWidth, meterHeight, iconSize = { min, max, step }
+-- One pass over one set of inputs (Arrange.lua's): each plan made from them is made once (this one, and
+-- Layout.lua's cockpit and its fight). The inputs stay as they are while it lasts, and a plan handed out is only read.
+--   C.Pass(now, g)   the pass begins, its plan given;  C.Pass(nil)   it ends
+C.pass = {}
+function C.Pass(now, g)
+	local pass = C.pass
+	pass.now, pass.g, pass.c, pass.fight = now, g, nil, nil
+end
+
 function C.Build(want)
+	if C.pass.g and want == C.pass.now then return C.pass.g end
 	local limits = want.limits
 	local size = C.SIZES[want.size] or C.SIZES[C.DEFAULT]
 	local style = C.STYLES[want.style] and want.style or C.STYLE

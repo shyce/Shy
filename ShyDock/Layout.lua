@@ -349,11 +349,13 @@ end
 local SIDE_BARS = { { "MultiBarRight", Bar.RightBar1, "right" }, { "MultiBarLeft", Bar.RightBar2, "left" } }
 
 local function RackBars(coming)
-	local on = {}
+	local first, second
 	for _, def in ipairs(SIDE_BARS) do
-		if Coming(coming, def[3], _G[def[1]]:IsShown() == true) then on[#on + 1] = def[2] end
+		if Coming(coming, def[3], _G[def[1]]:IsShown() == true) then
+			if first == nil then first = def[2] elseif second == nil then second = def[2] end
+		end
 	end
-	return on[1], on[2]
+	return first, second
 end
 
 -- The bar frame for a rack (side 1 right, -1 left), or nil.
@@ -1430,25 +1432,53 @@ function L.Units(c)
 	return c
 end
 
+local Vessel = { same = 1e-6, stood = {} }
+
+function Vessel.Made(now, at)
+	local c = L.Seated(now, at)
+	c.barsSide = L.BarsSide(now)
+	L.Flap(c, now)
+	L.Bay(c)
+	return L.Units(c)
+end
+
+-- The vessel with its lowest edge on `base`: seated at its own height, then again as much higher or lower as it
+-- stood off. The top that last stood it there is tried first (at rest, and as a fight shows it): where nothing
+-- changed the vessel is seated once. A seat moves everything by as much, so either way gives the same plan.
+function Vessel.Stood(now, base)
+	local Made, stood = Vessel.Made, Vessel.stood
+	local key = rawget(now, "fight") and "fight" or "rest"
+	local guess = stood[key]
+	if not guess then
+		local c = Made(now)
+		if abs(c.low - base) <= Console.HAIR then return c end
+		stood[key] = c.top + base - c.low
+		return Made(now, stood[key])
+	end
+	local c = Made(now, guess)
+	local drop = c.top - c.low
+	-- (Within a hair of the base at its own height, it stays there.)
+	local own = Round(floor(now.height * T.db.cockpit / 100 + 0.5) * c.ppu) / c.ppu
+	if abs(own - drop - base) <= Console.HAIR then return Made(now) end
+	local want = base + drop
+	if abs(want - guess) < Vessel.same then return c end
+	stood[key] = want
+	return Made(now, want)
+end
+
 local function Cockpit(now, top)
 	now.present = now.present or L.Present(now)
-	local function Make(at)
-		local c = L.Seated(now, at)
-		c.barsSide = L.BarsSide(now)
-		L.Flap(c, now)
-		L.Bay(c)
-		return L.Units(c)
-	end
-	local c = Make(top)
 	-- In a layout by role the vessel stands just over the bars under your character's feet: its foot (with the
 	-- cast bar's row open) a gap over the housing and its racks, whatever its height setting; a place the
 	-- player dragged it to is Move.lua's.
 	local role = not now.alone and Console.ROLES[now.style]
 	if role then
 		local g = Console.Build(now)
-		if not top then
-			local base = max(g.housing.top, g.rack and g.rack.top or 0) + CLEAR
-			if abs(c.low - base) > Console.HAIR then c = Make(c.top + base - c.low) end
+		local c
+		if top then
+			c = Vessel.Made(now, top)
+		else
+			c = Vessel.Stood(now, max(g.housing.top, g.rack and g.rack.top or 0) + CLEAR)
 		end
 		-- The tracked bars have a home of their own on your side (Parts.lua, P.BarsHome), no rib joining it to the
 		-- plate, wherever the plate is dragged: planned against the frames as a fight shows them (the healer's group
@@ -1464,15 +1494,15 @@ local function Cockpit(now, top)
 	-- lowered to it, however tall the housing under it, with room for the cast bar's row under it; a height
 	-- the player chose is kept. Alone (no console under it), a seam over the game's own bars.
 	-- (now.rise reaches the party's row's top already: ShyFrames' Overhang counts it, with your party frames on.)
+	local base
 	if not top and T.db.cockpit == T.defaults.cockpit then
-		local base
 		if now.alone then
 			base = now.gameBars + CLEAR
 		elseif (now.plates or 0) > 0 then
 			base = Console.Build(now).housing.top + now.rise + CLEAR
 		end
-		if base and abs(c.low - base) > Console.HAIR then c = Make(c.top + base - c.low) end
 	end
+	local c = base and Vessel.Stood(now, base) or Vessel.Made(now, top)
 	-- The tracked bars have a home of their own here too, over the small frames on their side (L.Beside); joined (a
 	-- setting), its flap.
 	if c.rects.barsWing and not T.db.joined then L.Home(c, L.Moved(L.Beside(c, now), now, "up"), "up") end
@@ -1482,7 +1512,10 @@ end
 -- The plan as a fight shows it: the rows that wait for one (and were seen in one) showing. The Shift strip is
 -- stood for both beforehand, since a fight can start while it is up.
 function L.Fighting(now)
-	return Cockpit(L.Shown(now))
+	local pass = Console.pass
+	if pass.now == nil or now ~= pass.now then return Cockpit(L.Shown(now)) end
+	if not pass.fight then pass.fight = Cockpit(L.Shown(now)) end
+	return pass.fight
 end
 
 -- The plan's inputs with the rows that wait for a fight showing (those ever seen): a fight, or with `all`
@@ -1546,7 +1579,13 @@ local function SeatAt(key, now)
 end
 function L.Seat(key, c) return Seat(key, c) end
 
-function L.Cockpit(now) return Cockpit(now) end
+-- (Asked for the pass's own inputs, the pass's one plan: Console.Pass.)
+function L.Cockpit(now)
+	local pass = Console.pass
+	if pass.now == nil or now ~= pass.now then return Cockpit(now) end
+	if not pass.c then pass.c = Cockpit(now) end
+	return pass.c
+end
 L.CORNER = CORNER
 L.BOX = { w = BOX_W, h = EDGE_H }
 L.GEM = { size = GEM_SIZE, gap = GEM_GAP }

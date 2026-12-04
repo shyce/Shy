@@ -1,12 +1,14 @@
 -- One addon: its head card (the numbers the table had, the frames over 5 ms, what it holds, what it makes),
 -- then sections whose headings say what they are and carry the sum: Work (its clocks by subsystem),
 -- Memory (its caches with Empty, its kept tables with Weigh), Counters (what it registered), Errors.
--- A section with nothing takes no room. Rows are pooled and given a value only when it changed.
+-- A section with nothing takes no room. Rows are pooled and given a value only when it changed. A beat
+-- writes the card, the lines and the clocks in sight; the sections are laid out again, and what the other
+-- addons registered is asked again, every few beats.
 
 local _, ns = ...
 local UI, C, Theme, B = Shy.UI, Shy.UI.colors, Shy.Theme, Shy.Brand
 local S, M, W = ns.Samples, ns.Memory, ns.Window
-local format, max = string.format, math.max
+local format, max, floor = string.format, math.max, math.floor
 
 local SEC = 24       -- a section heading
 local GROUP = 20     -- a group heading
@@ -22,13 +24,20 @@ local STATS = 5
 local LINES = 90     -- the two lines' plates
 local BARS = 60
 
-local view = {}
+local view = { memory = true }
 local addon           -- the addon shown, by name
 local card, scroll, content, lines, empty
 local cardHeight = 72
 local pools = {}
 local clocksOf, groupMs = {}, {}
 local y
+local seconds = 1              -- since the clocks were reset
+local madeKb = 0               -- what the addon's clocks made in that time
+local beat = 0                 -- goes up with every refresh: a clock's row written in this one waits for the next
+local scrollAt, sight = 0, 0   -- where the body is scrolled to, and how much of it shows
+local listed, listedN = {}, 0  -- the clocks' rows as laid out, each with its clock and its place
+-- The counter sets: the rows each wrote last, and those left unasked out of sight (top, foot, ...).
+local counters = { rows = {}, unread = {}, unreadN = 0, fresh = true }
 
 -- A pool of rows of one make: Get(i) makes or reuses, Trim(n) hides the rest.
 local function Pool(make)
@@ -189,29 +198,59 @@ local function Ago(seconds)
 end
 
 -- Work: the addon's clocks by group, the costliest group first, the costliest clock first in it.
+local function Costlier(a, b)
+	local ga, gb = groupMs[a.group], groupMs[b.group]
+	if ga ~= gb then return ga > gb end
+	if a.group ~= b.group then return a.group < b.group end
+	if a.ms ~= b.ms then return a.ms > b.ms end
+	return a.name < b.name
+end
 local function Clocks()
 	local n = 0
+	madeKb = 0
 	for g in pairs(groupMs) do groupMs[g] = 0 end
-	for name, clock in pairs(Shy.Clocks()) do
-		if clock.addon == addon and (clock.calls > 0 or clock.ms > 0) then
-			n = n + 1
-			clocksOf[n] = clock
-			groupMs[clock.group] = (groupMs[clock.group] or 0) + clock.ms
+	for _, clock in pairs(Shy.Clocks()) do
+		if clock.addon == addon then
+			madeKb = madeKb + clock.kb
+			if clock.calls > 0 or clock.ms > 0 then
+				n = n + 1
+				clocksOf[n] = clock
+				groupMs[clock.group] = (groupMs[clock.group] or 0) + clock.ms
+			end
 		end
 	end
 	for i = #clocksOf, n + 1, -1 do clocksOf[i] = nil end
-	table.sort(clocksOf, function(a, b)
-		local ga, gb = groupMs[a.group], groupMs[b.group]
-		if ga ~= gb then return ga > gb end
-		if a.group ~= b.group then return a.group < b.group end
-		if a.ms ~= b.ms then return a.ms > b.ms end
-		return a.name < b.name
-	end)
+	table.sort(clocksOf, Costlier)
 	return n
 end
 
-local function Work(seconds)
-	local n = Clocks()
+-- A clock's numbers, on its row.
+local function Numbers(row, clock)
+	row.beat = beat
+	if clock.calls > 0 then
+		ns.Num(row.calls, clock.calls / seconds, "%.1f", 10)
+		ns.Num(row.ms, clock.ms / seconds, "%.2f", 100)
+		ns.Num(row.worst, clock.most, "%.1f ms", 10)
+		local runs = clock.calls - clock.collected
+		ns.Num(row.kb, runs > 0 and clock.kb / runs or 0, "%.1f", 10)
+	else
+		ns.Text(row.calls, "")
+		ns.Text(row.ms, "idle")
+		ns.Text(row.worst, "")
+		ns.Text(row.kb, "")
+	end
+end
+-- The clocks' rows in sight, but those this refresh has written already.
+local function NumbersInSight()
+	local foot = scrollAt + sight
+	for i = 1, listedN do
+		local row = listed[i]
+		if row.beat ~= beat and row.top < foot and row.top + ROW > scrollAt then Numbers(row, row.entry) end
+	end
+end
+
+local function Work(n)
+	listedN = 0
 	if n == 0 then return end
 	local total = 0
 	for _, ms in pairs(groupMs) do total = total + ms end
@@ -222,6 +261,7 @@ local function Work(seconds)
 	y = y + 2
 	local group
 	local last = nil
+	local flags = M.idleFlags[addon]
 	for i = 1, n do
 		local clock = clocksOf[i]
 		if clock.group ~= last then
@@ -232,27 +272,20 @@ local function Work(seconds)
 			Place(group, GROUP)
 		end
 		local row = pools.clock:Get()
-		row.clock = clock.name
-		ns.Text(row.name, clock.name)
-		local entered = clock.name:find("\226\134\146", 1, true) and "entered by ShyCore" or nil
-		ns.Shown(row.note, entered ~= nil)
-		if entered then ns.Text(row.note, "   " .. entered) end
-		if clock.calls > 0 then
-			ns.Num(row.calls, clock.calls / seconds, "%.1f", 10)
-			ns.Num(row.ms, clock.ms / seconds, "%.2f", 100)
-			ns.Num(row.worst, clock.most, "%.1f ms", 10)
-			local runs = clock.calls - clock.collected
-			ns.Num(row.kb, runs > 0 and clock.kb / runs or 0, "%.1f", 10)
-		else
-			ns.Text(row.calls, "")
-			ns.Text(row.ms, "idle")
-			ns.Text(row.worst, "")
-			ns.Text(row.kb, "")
+		if row.clock ~= clock.name then
+			row.clock = clock.name
+			ns.Text(row.name, clock.name)
+			local entered = clock.name:find("\226\134\146", 1, true) ~= nil
+			ns.Shown(row.note, entered)
+			if entered then ns.Text(row.note, "   entered by ShyCore") end
 		end
-		local flagged = M.idleFlags[addon] and M.idleFlags[addon][clock.name]
-		ns.Text(row.flag, flagged and "works while standing still" or "")
+		ns.Text(row.flag, flags and flags[clock.name] and "works while standing still" or "")
+		listedN = listedN + 1
+		listed[listedN] = row
+		row.entry, row.top, row.beat = clock, y, nil
 		Place(row, ROW)
 	end
+	for i = #listed, listedN + 1, -1 do listed[i] = nil end
 	y = y + 6
 end
 
@@ -266,11 +299,9 @@ local function Memory()
 	local held = M.kept[addon]
 	local sum = pools.section:Get()
 	ns.Text(sum.text, "Memory")
-	local key = (a and a.inUse or 0) * 1000 + (held or 0)
-	if sum.em.shyKey ~= key then
-		sum.em.shyKey = key
-		sum.em:SetText(held and format("%.1f MB in use, %.1f held", (a and a.inUse or 0) / 1024, held / 1024)
-			or format("%.1f MB in use", (a and a.inUse or 0) / 1024))
+	local inUse = a and a.inUse or 0
+	if ns.Stale(sum.em, floor(inUse / 102.4) * 100000 + (held and floor(held / 102.4) + 1 or 0)) then
+		sum.em:SetText(held and format("%.1f MB in use, %.1f held", inUse / 1024, held / 1024) or format("%.1f MB in use", inUse / 1024))
 	end
 	Place(sum, SEC)
 	y = y + 2
@@ -304,9 +335,7 @@ local function Memory()
 				for _, w in ipairs(weighed) do if w.name == keep.name then found = w end end
 			end
 			if found then
-				local k = found.entries * 100000 + found.tables
-				if row.size.shyKey ~= k then
-					row.size.shyKey = k
+				if ns.Stale(row.size, found.entries * 100000 + found.tables) then
 					row.size:SetText(format("%d entries, %d tables", found.entries, found.tables))
 				end
 			else
@@ -326,9 +355,7 @@ local function CounterRow(label, value, mark, limit)
 	ns.Text(row.name, label)
 	if type(value) == "number" then
 		if mark == "of" and limit then
-			local k = value * 1000003 + limit
-			if row.value.shyKey ~= k then
-				row.value.shyKey = k
+			if ns.Stale(row.value, value * 1000003 + limit) then
 				row.value:SetText(format("%d of %d", value, limit))
 			end
 		else
@@ -343,15 +370,28 @@ local function CounterRow(label, value, mark, limit)
 	Place(row, ROW)
 end
 
+-- A set is asked for its rows while they are in sight: counting can be a walk of all the addon holds. Out
+-- of sight its rows keep their places, and it is asked again as it scrolls in.
 local function Counters()
+	local n = 0
 	for _, set in ipairs(Shy.CounterSets()) do
 		if set.addon == addon then
+			local top, had = y, not counters.fresh and counters.rows[set]
 			Section(set.title, "counters")
-			local ok, err = pcall(set.rows, CounterRow)
-			if not ok then geterrorhandler()(err) end
+			if had and (top >= scrollAt + sight or y + had * ROW <= scrollAt) then
+				for _ = 1, had do Place(pools.counter:Get(), ROW) end
+				n = n + 2
+				counters.unread[n - 1], counters.unread[n] = top, y
+			else
+				local before = pools.counter.used
+				local ok, err = pcall(set.rows, CounterRow)
+				if not ok then geterrorhandler()(err) end
+				counters.rows[set] = pools.counter.used - before
+			end
 			y = y + 6
 		end
 	end
+	counters.fresh, counters.unreadN = false, n
 end
 
 local function Errors()
@@ -364,9 +404,7 @@ local function Errors()
 	if n == 0 then return end
 	local sum = pools.section:Get()
 	ns.Text(sum.text, "Errors")
-	local k = n * 100000 + times
-	if sum.em.shyKey ~= k then
-		sum.em.shyKey = k
+	if ns.Stale(sum.em, n * 100000 + times) then
 		sum.em:SetText(format("%d %s, %d times", n, n == 1 and "entry" or "entries", times))
 	end
 	Place(sum, SEC)
@@ -379,9 +417,7 @@ local function Errors()
 			ns.Text(row.name, tostring(entry.message or ""):match("^[^\n]*"))
 			ns.Num(row.count, entry.count or 1, "\195\151%d", 1)
 			local ago = entry.last and max(0, now - entry.last) or 0
-			local k2 = math.floor(ago / 60)
-			if row.ago.shyKey ~= k2 then
-				row.ago.shyKey = k2
+			if ns.Stale(row.ago, floor(ago / 60)) then
 				row.ago:SetText(Ago(ago))
 			end
 			ns.Text(row.flag, "")
@@ -432,7 +468,7 @@ function view.build(frame)
 	end
 	for i, k in ipairs({ "SHARE", "FRAME", "OVER 5 MS", "MEMORY", "CHURN" }) do card.stats[i].k:SetText(k) end
 
-	scroll = UI.ScrollArea(frame, 100, 100)
+	scroll = UI.ScrollArea(frame, 100, 100, { onScroll = function(_, at) view.scrolled(at) end })
 	scroll:SetPoint("TOPLEFT", 0, -cardHeight - 8)
 	content = scroll.content
 	-- The addon over time: its frame share the last two minutes, its memory the last ten.
@@ -479,7 +515,8 @@ function view.lay(w, h)
 	card:SetHeight(cardHeight)
 	scroll:ClearAllPoints()
 	scroll:SetPoint("TOPLEFT", 0, -cardHeight - 8)
-	scroll:SetSize(w, h - cardHeight - 8)
+	sight = h - cardHeight - 8
+	scroll:SetSize(w, sight)
 	content:SetWidth(w - 14)
 	local half = (w - 14 - 8) / 2
 	lines.ms:Lay(half, LINES)
@@ -489,6 +526,7 @@ end
 
 function view.show(name)
 	addon = name
+	counters.fresh = true
 	local a
 	for _, each in ipairs(Shy.order) do if each.name == name then a = each end end
 	Theme.Icon(card.icon, ns.IconOf(name))
@@ -509,7 +547,7 @@ function view.show(name)
 	end
 end
 
-local function Card(seconds)
+local function Card()
 	local a = S.by[addon]
 	if not a then return end
 	local st = card.stats
@@ -522,47 +560,44 @@ local function Card(seconds)
 		ns.Num(st[1].v, a.share, "%.1f%%", 10)
 		ns.Text(st[1].w, "of the frame now")
 		ns.Num(st[2].v, a.now, "%.2f ms", 100)
-		local k = math.floor(a.avg * 100) * 10000 + math.floor(a.peak)
-		if st[2].w.shyKey ~= k then
-			st[2].w.shyKey = k
+		if ns.Stale(st[2].w, floor(a.avg * 100) * 10000 + floor(a.peak)) then
 			st[2].w:SetText(format("avg %.2f, peak %.0f", a.avg, a.peak))
 		end
 		ns.Num(st[3].v, a.over5, "%d frames", 1)
-		local k3 = a.over50 * 10000 + a.over100
-		if st[3].w.shyKey ~= k3 then
-			st[3].w.shyKey = k3
+		if ns.Stale(st[3].w, a.over50 * 10000 + a.over100) then
 			st[3].w:SetText(a.over100 > 0 and format("%d over 50, %d over 100", a.over50, a.over100) or format("%d over 50 ms", a.over50))
 		end
 	end
 	local held = M.kept[addon]
 	ns.Num(st[4].v, a.inUse / 1024, "%.1f MB", 10)
-	-- Words or a number in one place: each way forgets what the other last wrote.
-	local caption = st[4].w
 	if held and not M.flags[addon] then
-		caption.shyText = nil
-		ns.Num(caption, held / 1024, "%.1f MB held", 10)
+		ns.Num(st[4].w, held / 1024, "%.1f MB held", 10)
 	else
-		caption.shyKey = nil
-		ns.Text(caption, M.flags[addon] or "in use")
+		ns.Text(st[4].w, M.flags[addon] or "in use")
 	end
 	local churn = M.churnBy[addon]
 	if churn then
 		ns.Num(st[5].v, churn, "%.0f KB/s", 1)
 		ns.Text(st[5].w, "over ten seconds")
 	else
-		local kb = 0
-		for _, clock in pairs(Shy.Clocks()) do
-			if clock.addon == addon then kb = kb + clock.kb end
-		end
-		ns.Num(st[5].v, kb / seconds, "%.0f KB/s", 1)
+		ns.Num(st[5].v, madeKb / seconds, "%.0f KB/s", 1)
 		ns.Text(st[5].w, "from its clocks")
 	end
 end
 
--- The addon over time, at the top of the body: two lines side by side.
-local function OverTime()
+-- The two lines, each drawn again once its ring has a new sample.
+local function Lines()
 	local a = S.by[addon]
 	if not a then return end
+	lines.ms:Draw(a.msRing, 2)
+	ns.Num(lines.ms.note, a.msRing:Max(), "up to %.2f ms", 100)
+	lines.mem:Draw(a.memRing, 2)
+	ns.Num(lines.mem.note, a.memRing:Max() / 1024, "up to %.1f MB", 10)
+end
+
+-- The addon over time, at the top of the body: two lines side by side.
+local function OverTime()
+	if not S.by[addon] then return end
 	local row = pools.section:Get()
 	ns.Text(row.text, "Over time")
 	ns.Text(row.em, "")
@@ -572,23 +607,28 @@ local function OverTime()
 	ns.At(lines.mem, lines.ms:GetWidth() + 8, y)
 	ns.Shown(lines.ms, true)
 	ns.Shown(lines.mem, true)
-	lines.ms:Draw(a.msRing, 2)
-	ns.Num(lines.ms.note, a.msRing:Max(), "up to %.2f ms", 100)
-	lines.mem:Draw(a.memRing, 2)
-	ns.Num(lines.mem.note, a.memRing:Max() / 1024, "up to %.1f MB", 10)
+	Lines()
 	y = y + LINES + 8
 end
 
-local seconds = 1
-function view.refresh()
+function view.refresh(fast)
 	if not addon then return end
 	seconds = max(1, GetTime() - Shy.ClocksSince())
-	Card(seconds)
+	beat = beat + 1
+	if fast then
+		Card()
+		Lines()
+		NumbersInSight()
+		return
+	end
+	local n = Clocks()
+	S.Counts(addon)
+	Card()
 	y = 0
 	for _, pool in pairs(pools) do pool.used = 0 end
 	OverTime()
 	local before = y
-	Work(seconds)
+	Work(n)
 	Memory()
 	Counters()
 	Errors()
@@ -604,10 +644,26 @@ function view.refresh()
 	end
 	for _, pool in pairs(pools) do pool:Trim() end
 	if ns.Height(content, y + 4) then scroll:Update() end
+	NumbersInSight()
+end
+
+-- Scrolled: the clocks that came into sight are written as they stand.
+function view.scrolled(at)
+	scrollAt = at
+	if not addon or select(4, W.Box()) ~= view then return end
+	local unread = counters.unread
+	for i = 1, counters.unreadN, 2 do
+		if unread[i] < at + sight and unread[i + 1] > at then return view.refresh() end
+	end
+	NumbersInSight()
 end
 
 function view.title(name)
 	return name or "Addon"
+end
+
+function view.only()
+	return addon
 end
 
 -- Its crumb's caret: the addon's clocks, by name.

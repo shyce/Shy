@@ -46,6 +46,12 @@ local function Tracking()
 end
 
 local function Relay() D.Relay() end
+
+-- The border's choices. A Native theme draws Forever's own: no ShyUI one apart from it.
+local FOREVER, NONE = { value = "game", text = "Forever" }, { value = "none", text = "None" }
+local BORDERS = { FOREVER, { value = "theme", text = "ShyUI" }, NONE }
+BORDERS.native = { FOREVER, NONE }
+
 local function Repaint() D.Restyle() end
 local function Names() D.Tell("UpdateName") end
 local function Health() D.Tell("UpdateHealth") end
@@ -95,29 +101,31 @@ local rows = {
 		desc = "Nameplates get this look, with casts, your debuffs and threat. Turn it off to get the game's back." },
 
 	{ section = "The plate" },
-	-- Each part the game's or ours: "As your look" is the game's while your look wears the game's art.
-	{ key = "border", label = "Border", words = "frame edge game blizzard native theme", enabled = On, apply = Repaint,
+	-- Each part Forever's or ours. Until you pick, it follows your theme ("look": Forever's with a Native one) and
+	-- shows what that gives; the row's way back returns to it. A Native theme is Forever's own, drawn to take a color:
+	-- the border is Forever's or none, and the bar has nothing to pick.
+	{ key = "border", label = "Border", words = "frame edge game blizzard native theme forever shyui", enabled = On,
+		apply = Repaint, dropdown = true, shows = function(v) return ns.Plate.PartOf("border", v) end,
+		items = function()
+			if Shy.UI.LookGameArt() then return BORDERS.native end
+			return BORDERS
+		end,
+		desc = "What frames the health bar." },
+	{ key = "bar", label = "Bar", words = "fill texture game blizzard native hatch theme forever shyui", enabled = On,
+		shown = function() return not Shy.UI.LookGameArt() end,
+		apply = Repaint, dropdown = true, shows = function(v) return ns.Plate.PartOf("bar", v) end,
 		items = {
-			{ value = "look", text = "As your look" },
-			{ value = "game", text = "The game's" },
-			{ value = "theme", text = "Your theme's" },
-			{ value = "none", text = "None" },
-		},
-		desc = "What frames the health bar. The game's follows its nameplate style." },
-	{ key = "bar", label = "Bar", words = "fill texture game blizzard native hatch", enabled = On, apply = Repaint,
-		items = {
-			{ value = "look", text = "As your look" },
-			{ value = "game", text = "The game's" },
-			{ value = "theme", text = "Your theme's" },
+			{ value = "game", text = "Forever" },
+			{ value = "theme", text = "ShyUI" },
 		},
 		desc = "How the health and cast bars are filled." },
-	{ key = "font", label = "Name font", enabled = On, apply = Relay,
+	{ key = "font", label = "Name font", words = "letters text game blizzard native theme forever shyui rounded",
+		enabled = On, apply = Relay, dropdown = true, shows = function(v) return Shy.UI.LookPart(v, "shy") end,
 		items = {
-			{ value = "look", text = "As your look" },
-			{ value = "game", text = "The game's" },
-			{ value = "shy", text = "Rounded" },
+			{ value = "game", text = "Forever" },
+			{ value = "shy", text = "ShyUI" },
 		},
-		desc = "Both show names in every alphabet. Names past the game's 40 nameplates change at your next login." },
+		desc = "A few names change only at your next login." },
 	{ key = "stack", label = "Stacking", words = "stack overlap pile motion spread", enabled = On,
 		apply = function() D.Game() end,
 		items = {
@@ -134,19 +142,22 @@ local rows = {
 			{ value = "bar", text = "Name and bar" },
 		},
 		desc = "Whole plate keeps debuffs and cast bars off the next plate. Name and bar stacks them tighter." },
-	{ id = "walls", label = "Behind walls", words = "occluded line of sight through walls hidden see fade", default = "fade",
+	{ key = "walls", label = "Behind walls", words = "occluded line of sight through walls hidden hide see fade towns crowded",
 		enabled = On,
 		apply = function()
 			D.Game()
 			D.Walls()
 		end,
-		get = function() return T.db.walls and "fade" or "full" end,
-		set = function(v) T.db.walls = v == "fade" end,
 		items = {
+			{ value = "hide", text = "Hidden" },
 			{ value = "fade", text = "Faded to a name" },
 			{ value = "full", text = "Shown in full" },
 		},
-		desc = "A plate you can't see fades to its name, unless it's in a fight. Your target always stays clear." },
+		desc = "A plate you can't see hides or fades, unless it's in a fight. Your target always shows." },
+	{ key = "wallFoes", label = "Players who can attack you", words = "pvp enemy horde alliance ambush hidden behind walls",
+		enabled = With(function() return T.db.walls ~= "full" end, "Plates behind walls are shown in full."),
+		apply = function() D.Walls() end,
+		desc = "They stay in view behind walls, faded. Nobody jumps you from behind a tree." },
 }
 
 local function Add(row) rows[#rows + 1] = row end

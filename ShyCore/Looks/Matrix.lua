@@ -150,10 +150,10 @@ end
 local function Fit(h, g)
 	h.matrixW, h.matrixTall = g.w or 0, g.tall or 0
 	LayRain(h, Rain(h) == "falling" and GetTime() or nil)
-	-- Scanlines a texel a pixel: as many as the piece is pixels tall.
-	local per = g.per or 1.22
+	-- Scanlines a texel a pixel: as many as the piece is pixels tall (a texel a unit where that can't be told).
+	local per = g.per or 1
 	h.matrixScan:SetTexCoord(0, h.matrixW * per / M.SCAN, 0, h.matrixTall * per / M.SCAN)
-	h.matrixEdge:SetShown(h.matrixW >= 2 * M.EDGE_SLICE and h.matrixTall >= 2 * M.EDGE_SLICE)
+	h.matrixEdge:SetShown(UI.LookRoom(h, h.matrixW, h.matrixTall, 2 * M.EDGE_SLICE))
 end
 
 -- A head's line: the stream of glyphs along it, the scan running over it from its start to its end, over and over
@@ -230,6 +230,7 @@ UI.LookKind("matrix", {
 	surface = { file = MEDIA .. "MatrixScan", alpha = M.SCAN_A, color = { 0, 0, 0 } },   -- a plaque or a card: the scanlines
 	inset = 1,
 	border = 3,
+	crisp = true,   -- (its edge is a nine slice: UI.LookKind)
 	face = { "matrixRain1", "matrixRain2", "matrixScan" },
 	-- A chat bubble's tail (UI.LookTail): the phosphor line running on round it, added in your color.
 	tail = function(h) return "Matrix", { { layer = "Edge", color = UI.LookAccent(h), alpha = M.EDGE_A, blend = "ADD" } } end,

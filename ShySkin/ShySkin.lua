@@ -544,7 +544,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 Shy.Entered(events)
 events:RegisterEvent("ADDON_LOADED")
-events:SetScript("OnEvent", function(_, event, isLogin, isReload)
+events:SetScript("OnEvent", Shy.Clocked("skin: a game addon loaded, or the world entered", function(_, event, isLogin, isReload)
 	-- (A login's or a reload's own entering of the world comes a moment after everything was painted at login,
 	-- behind the same loading screen: painting it all a second time was half of what a login cost.)
 	if event == "ADDON_LOADED" or (event == "PLAYER_ENTERING_WORLD" and (isLogin == true or isReload == true)) then
@@ -555,4 +555,4 @@ events:SetScript("OnEvent", function(_, event, isLogin, isReload)
 	else
 		T:Apply()
 	end
-end)
+end))

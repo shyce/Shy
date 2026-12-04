@@ -145,8 +145,9 @@ local function Head()
 	if InCombatLockdown() then return end
 	local L = ns.Layout
 	local active = L.IsActive()
-	head = L.Plates() > 0 and active and L.Plan().head or nil
-	alone = active and L.Plan().role ~= nil and L.Plan().role.reveal == true
+	local g = active and L.Plan() or nil
+	head = g and L.Plates() > 0 and g.head or nil
+	alone = g ~= nil and g.role ~= nil and g.role.reveal == true
 	loose = not active
 end
 

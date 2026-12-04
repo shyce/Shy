@@ -513,12 +513,11 @@ local function Lay()
 	local wanted = O.Wanted() and ns.TrackerParked()
 	local groups = wanted and Model() or {}
 	local popups = wanted and ns.QuestPopups() or {}
-	local any = #popups > 0
-	for _, group in ipairs(groups) do any = any or #group.quests > 0 end
 	-- ShyXP's bars at its foot, as the quest window carries them (XP.lua): it stands for them with no quest tracked.
 	local strip = wanted and ns.XP.Strip(list) or nil
 	if not wanted and list.strip then list.strip:Hide() end
-	O.any = wanted and (any or strip ~= nil)
+	-- (Shown with nothing tracked too: its header's right-click is the way back to the quest window.)
+	O.any = wanted
 	local shape = Shape(groups, popups)
 	-- (In a fight with a button up, the rows hold their places: only what keeps its shape is written.)
 	if InCombatLockdown() and TilesUp() and shape ~= laid then
@@ -707,7 +706,9 @@ local function Build()
 		ns.char.objectivesShut = not ns.char.objectivesShut or nil
 		O.Refresh()
 	end)
-	Shy.HUD.Manage(box, bar)
+	-- Its header's right-click: the quest window instead (ns.SwapMenu), over the window's own entries.
+	Shy.HUD.Manage(box, bar, function(root) ns.SwapMenu(root) end)
+	O.head = bar
 	list.count = UI.Text(list, "", 10, false, C.dim)
 	UI.OnHead(list.count, "RIGHT", list, "RIGHT", -S.pad)
 	list.more = UI.Text(list, "", 10, false, C.dim)

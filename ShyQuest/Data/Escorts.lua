@@ -8,5 +8,8 @@ ns.data.escorts = {
 [731] = "3589 1 1439 PCw(OvxxOmxtO(xpP3y7PWymPdyePYyCPay*PhynPOybP0x#PAx8",
 [863] = "1374 1 1413 dt5KdN5Td85Cd34)c)5M",
 [898] = "7055 1 1413 hgclhHcmh4cHh1b(hAbuhIb*hCb(hHbzhZb#hvbkhva&i9Zei3ZbiBZAifYqixYjiuYbi&YRipYhi*Y6izWai*Vqi&VYixVPj0VSi+U&icU9ibTiiISmiDS2hyRc",
+[1440] = "2607 1 1443 chIVc%Ipd2IWdDIjdHI$c+JPdnLUe&Lz",
 [5321] = "1853 1 1439 VLryVCr!V7sXV6tJVCtVU!t#U*unU%u#U#uZUSx3UXy#U8zqTezuTPz+TK!CTQ#K",
+[93585] = "3367 1 1435 FsZbFiYUHDX3H&VqIHT+I$TLJ4N9IZMh",
+[97331] = "6703 1 1434 GY8)GI97GS8eGa8oGs8cG+9LHJ9MHi95Hq8nH#8ZHs8wH(8ZHn8QHv80I48GI182IJ7VIM82I77XI57$IF7xIv87",
 }

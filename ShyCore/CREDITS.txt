@@ -33,10 +33,11 @@ script summons, where creatures stand, loot, bosses, fishing levels
     to Blizzard Entertainment.
 
 What drops in this game, as its players recorded it: in the dungeons,
-and what quests ask for
+and what quests ask for. How long their kills took
 (ShyMaps, ShyQuest)
     Data from ForeverDB.net (https://foreverdb.net)
-    ForeverDB, by ForeverDB.net: its players' recorded drops. GNU General
+    ForeverDB, by ForeverDB.net: its players' recorded drops and kill
+    times, and its simulated damage by class. GNU General
     Public License, version 3, with an attribution term (section 7(b)):
     the data keeps its first line, and its notices ship beside it
     (ShyMaps\Data\DungeonsSeen-LICENSE.txt, -NOTICE.txt, -COPYING.txt;

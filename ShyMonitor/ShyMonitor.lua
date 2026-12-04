@@ -22,11 +22,12 @@ local T = Shy:NewAddon(ADDON, {
 })
 ns.T = T
 
--- Set only what changed: a region is given a value once per change, never per refresh.
+-- Set only what changed: a region is given a value once per change, never per refresh. Words, a number
+-- and words made of several numbers may share one string: each way forgets what the others last wrote.
 local floor, format = math.floor, string.format
 function ns.Text(fs, text)
 	if fs.shyText ~= text then
-		fs.shyText = text
+		fs.shyText, fs.shyKey, fs.shyFmt = text, nil, nil
 		fs:SetText(text)
 	end
 end
@@ -34,10 +35,17 @@ end
 -- integer, the digits past the point as a power of ten).
 function ns.Num(fs, value, fmt, steps)
 	local key = floor(value * (steps or 1) + 0.5)
-	if fs.shyKey ~= key then
-		fs.shyKey = key
+	if fs.shyKey ~= key or fs.shyFmt ~= fmt then
+		fs.shyKey, fs.shyFmt, fs.shyText = key, fmt, nil
 		fs:SetText(format(fmt, value))
 	end
+end
+-- Words made of several numbers: true once `key` (the digits shown, as one number) has changed, and the
+-- caller writes them again.
+function ns.Stale(fs, key)
+	if fs.shyKey == key and fs.shyFmt == nil then return false end
+	fs.shyKey, fs.shyFmt, fs.shyText = key, nil, nil
+	return true
 end
 function ns.Width(region, w)
 	if region.shyW ~= w then
@@ -68,6 +76,14 @@ function ns.Shown(region, on)
 	if region.shyShown ~= on then
 		region.shyShown = on
 		region:SetShown(on)
+	end
+end
+-- A bar filled to `share` (0 to 1), in steps of a `steps`th: finer than a pixel of it, so it looks the same.
+function ns.Fill(bar, share, steps)
+	local key = floor(share * steps + 0.5)
+	if bar.shyFill ~= key then
+		bar.shyFill = key
+		bar:SetValue(key / steps)
 	end
 end
 

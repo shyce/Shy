@@ -101,20 +101,36 @@ local looks = setmetatable({}, { __mode = "k" })
 -- a tooltip over a mob you stand still at is left where it is. `again`: the game has just placed it.
 local placed = setmetatable({}, { __mode = "k" })   -- tooltip -> { x, y, scale, point, dx, dy } it was put at
 
+-- A unit's card hangs below and right of the cursor, clear of its pointer: the pointer never covers the card, and
+-- the card covers the ground under what you point at rather than it. Its top left corner is this far across and down
+-- from the cursor's point, in the cursor's size (the game draws it a square, its pointer down to the right).
+local UNDER = { across = 0.4, down = 0.85 }
+local underCursor = setmetatable({}, { __mode = "k" })   -- tooltip -> the cursor's side, in screen units, while a unit's
+
 local function PlaceAtCursor(tip, again)
 	local x, y = GetCursorPosition()
 	local scale = tip:GetEffectiveScale()
+	local point, dx, dy = db.point, db.x, db.y
+	local side = underCursor[tip]
+	if side then point, dx, dy = "TOPLEFT", side * UNDER.across / scale, -side * UNDER.down / scale end
 	local at = placed[tip]
-	if not again and at and at[1] == x and at[2] == y and at[3] == scale and at[4] == db.point and at[5] == db.x and at[6] == db.y then
+	if not again and at and at[1] == x and at[2] == y and at[3] == scale and at[4] == point and at[5] == dx and at[6] == dy then
 		return
 	end
 	if not at then
 		at = {}
 		placed[tip] = at
 	end
-	at[1], at[2], at[3], at[4], at[5], at[6] = x, y, scale, db.point, db.x, db.y
+	at[1], at[2], at[3], at[4], at[5], at[6] = x, y, scale, point, dx, dy
 	tip:ClearAllPoints()
-	tip:SetPoint(db.point, UIParent, "BOTTOMLEFT", x / scale + db.x, y / scale + db.y)
+	tip:SetPoint(point, UIParent, "BOTTOMLEFT", x / scale + dx, y / scale + dy)
+end
+
+-- Said as the game writes a unit into a tooltip at the cursor, before it shows: the card stands from the new corner.
+local function UnderCursor(tip)
+	if not (db.enabled and db.replace and defaultAnchored[tip]) then return end
+	underCursor[tip] = UI.CursorSide() * UIParent:GetEffectiveScale()
+	PlaceAtCursor(tip, true)
 end
 
 -- Look: border, background, name and health bar colors
@@ -345,7 +361,7 @@ local function Mark(tip)
 	m.hid = -1
 	m:Hide()
 	m:SetScript("OnHide", function(self) self.hid = GetTime() end)
-	m:SetScript("OnUpdate", Run)
+	m:SetScript("OnUpdate", Shy.Clocked("tip: a danger mark's light", Run))
 	l.mark = m
 	return m
 end
@@ -445,7 +461,9 @@ Shy.Tip = {
 }
 
 local function OnTooltipUnit(tip)
-	if tip ~= GameTooltip or not db or not (db.theme or db.danger) then return end
+	if tip ~= GameTooltip or not db then return end
+	UnderCursor(tip)
+	if not (db.theme or db.danger) then return end
 	local _, unit = tip:GetUnit()
 	-- The unit can be secret; unit functions can also error on a readable one, hence the pcall.
 	if issecretvalue(unit) or not unit then return end
@@ -592,7 +610,10 @@ function T:OnLoad()
 
 	Shy.OnTip(Enum.TooltipDataType.Unit, "a unit", OnTooltipUnit)
 	GameTooltip:HookScript("OnTooltipCleared", ResetLook)
-	GameTooltip:HookScript("OnTooltipCleared", function(tip) glances[tip] = nil end)
+	GameTooltip:HookScript("OnTooltipCleared", function(tip)
+		glances[tip] = nil
+		underCursor[tip] = nil
+	end)
 	-- Blizzard recolors the health bar as it updates; keep ours.
 	GameTooltip.StatusBar:HookScript("OnValueChanged", function(bar)
 		local c = looks[GameTooltip].health

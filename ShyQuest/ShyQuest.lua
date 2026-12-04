@@ -85,6 +85,7 @@ local T = Shy:NewAddon(ADDON, {
 			dungeonPlan = "ticked",    -- which dungeons you are asked about: ticked | ready (any at your level too) | never
 			xprate = 1,                -- the server's XP rate
 			nearby = true,             -- a turn-in or objective close by goes before the guide's step (Route.lua)
+			aside = true,              -- a far trip that pays poorly waits until it is worth it (Choice.lua)
 			buttons = true,            -- use and target buttons for the current step (GuideButtons.lua)
 			marks = true,              -- raid marker on whoever those buttons target, when solo
 			scan = true,               -- alert when a creature a step waits for appears
@@ -140,9 +141,10 @@ function ns.Pickups()
 end
 
 -- The card's right-click menu takes switches from the files that own them (Card.lua, "Errands"):
---   ns.CardSwitch(section, write, kept)   write(root) adds the entries; section: "errands" (what the route
---                                   adds on its own), "suggestions" (what the card speaks up about), "offers"
---                                   ("Take me to"). kept: an errand's switch that still acts without levelling
+--   ns.CardSwitch(section, write, kept)   write(root) adds the entries; section: "route" (what leads on its
+--                                   own when it's worth it), "errands" (what the route adds on its own),
+--                                   "suggestions" (what the card speaks up about).
+--                                   kept: an errand's switch that still acts without levelling
 --                                   help (the quests you have, getting back to life).
 ns.cardSwitches = {}
 function ns.CardSwitch(section, write, kept)
@@ -213,7 +215,7 @@ teller:Hide()
 -- (Route.lua, "Looking ahead of a change"). One piece a frame while there is any, as much as fits in SHARE;
 -- never in a fight, while a new route is being told, nor in a frame that built or told one. ns.Idle(nil)
 -- drops what waits: a new route has its own guesses.
-local idle = { jobs = {}, busy = -1 }
+local idle = { jobs = {}, busy = -1, pulsed = 0 }   -- (pulsed: when the pulse under way began, on the stopwatch)
 local idler = CreateFrame("Frame")
 idler:Hide()
 idler:SetScript("OnUpdate", Shy.Clocked("frame: ahead of a change", function()
@@ -250,11 +252,18 @@ end
 teller:SetScript("OnUpdate", Shy.Clocked("frame: a new route told", TellOn))
 
 -- A re-measure goes to those told of the route as it stands.
+-- (A build that took its frame's share already tells nobody in it: the card and the rest redraw from the
+-- next frame on, so one frame never pays for the build and a redraw both.)
 local function Tell(rebuilt, measured)
 	if rebuilt then
 		if #listeners == 0 then return end
 		telling = 1
-		TellOn()
+		if debugprofilestop() - idle.pulsed >= SHARE then
+			idle.busy = GetTime()
+			teller:Show()
+		else
+			TellOn()
+		end
 		return
 	end
 	local quiet = measured == false and listeners.quiet or nil
@@ -461,6 +470,7 @@ end
 
 local function Pulse()
 	local W, L, R = ns.World, ns.Log, ns.Route
+	idle.pulsed = debugprofilestop()
 	local known = W.Update()
 	R.Moved(ns.Carried(), known and W.north or nil, known and W.west or nil)
 	local fighting = InCombatLockdown() and not UnitIsDeadOrGhost("player")
@@ -581,6 +591,11 @@ local function Pulse()
 		local ok, err = pcall(function()
 			-- (Asked again only when what it reads may have changed: a fight or an aura is nothing to it.)
 			if askGuide then ns.Guide.Refresh() end
+			-- (A poor far trip is set aside before the route is built on it: Choice.lua. The route is then built whole.)
+			if ns.Choice and ns.Choice.Decide(R.held) then
+				ns.Guide.Refresh()
+				rides = false
+			end
 			guided = debugprofilestop()
 			-- (In the air, from where the flight lands. Within the build's share of the ground: W.Budgeted.)
 			W.Budgeted(function() W.FromLanding(rides and R.Rejourney or R.Build) end)
@@ -1082,6 +1097,14 @@ function T:SetQuestStyle(style)
 	ns.Apply()
 end
 
+-- Guided again, from the simple tracker or for a run: the quest window, your guide's way or the zone's (the way you
+-- had it, unless said). At the top level this character takes the help back.
+function ns.ToGuided(style)
+	style = style or ((T.db.guide.follow and T:HasGuide()) and "guide" or "zone")
+	T:SetQuestStyle(style)
+	if ns.AtTop() and not ns.Levelling() then ns.SetTopHelp(true) end
+end
+
 function T:InstantTurnIn()
 	return self.db.giver.auto == true
 end
@@ -1313,22 +1336,66 @@ function ns.Snoozed(short)
 	return "for " .. (left >= 3600 and (math.ceil(left / 3600) .. " h") or (math.ceil(left / 60) .. " min"))
 end
 
--- how: "hours" (a couple of hours), "level" (until `level`), "off" (for good, whatever the plan;
--- ticking it in the options brings it back).
-function ns.Snooze(dungeon, how, level)
+-- How long a dungeon can be put off: a while, or until a level. ns.LaterChoices(dungeon) lists them for it as
+-- { key, text, seconds or level }: the whiles, then your next level, the one after, and the dungeon's lowest when
+-- that is further off (never past the level cap). ns.LATER is the while picked until you pick another.
+local WHILES = {
+	{ key = "30m", seconds = 1800, text = "For 30 minutes" },
+	{ key = "1h", seconds = 3600, text = "For an hour" },
+	{ key = "2h", seconds = 7200, text = "For 2 hours" },
+	{ key = "4h", seconds = 14400, text = "For 4 hours" },
+	{ key = "1d", seconds = 86400, text = "For a day" },
+}
+ns.LATER = "2h"
+
+function ns.LaterChoices(dungeon)
+	local out = {}
+	for i, one in ipairs(WHILES) do out[i] = one end
+	local level, cap = UnitLevel("player"), GetMaxPlayerLevel()
+	local function Until(key, at)
+		if at > level and at <= cap then out[#out + 1] = { key = key, level = at, text = ("Until level %d"):format(at) } end
+	end
+	Until("next", level + 1)
+	Until("next2", level + 2)
+	local low = dungeon and ns.DungeonRange(dungeon) or 0
+	if low > level + 2 then Until("low", low) end
+	return out
+end
+
+-- Puts a dungeon off by one of its LaterChoices (`key`; one it doesn't have is ns.LATER). `quiet`: nothing said and
+-- the guide not laid again (the caller does both). Returns the choice.
+function ns.SnoozeFor(dungeon, key, quiet)
+	local pick, usual
+	for _, one in ipairs(ns.LaterChoices(dungeon)) do
+		if one.key == key then pick = one end
+		if one.key == ns.LATER then usual = one end
+	end
+	pick = pick or usual
+	ns.char.snoozed = ns.char.snoozed or {}
+	ns.char.snoozed[dungeon.short] = pick.level and { level = pick.level } or { till = time() + pick.seconds }
+	if not quiet then
+		T:Print(("put off |cffffffff%s|r %s."):format(dungeon.name, pick.text:lower()))
+		ns.Apply()
+	end
+	return pick
+end
+
+-- how: "hours" (the usual while), "level" (until `level`), "off" (for good, whatever the plan; ticking it in the
+-- options brings it back). `quiet`: as SnoozeFor's.
+function ns.Snooze(dungeon, how, level, quiet)
+	if how ~= "off" and how ~= "level" then return ns.SnoozeFor(dungeon, ns.LATER, quiet) end
 	ns.char.snoozed = ns.char.snoozed or {}
 	if how == "off" then
 		T.db.guide.dungeons[dungeon.short] = nil
 		ns.char.snoozed[dungeon.short] = { always = true }
-		T:Print(("took the quests for |cffffffff%s|r out of your guide. Tick it in the options to put them back."):format(dungeon.name))
-	elseif how == "level" then
-		ns.char.snoozed[dungeon.short] = { level = level }
-		T:Print(("skipping |cffffffff%s|r until level %d."):format(dungeon.name, level))
+		if not quiet then
+			T:Print(("took the quests for |cffffffff%s|r out of your guide. Tick it in the options to put them back."):format(dungeon.name))
+		end
 	else
-		ns.char.snoozed[dungeon.short] = { till = time() + 2 * 3600 }
-		T:Print(("skipping |cffffffff%s|r for a couple of hours."):format(dungeon.name))
+		ns.char.snoozed[dungeon.short] = { level = level }
+		if not quiet then T:Print(("put off |cffffffff%s|r until level %d."):format(dungeon.name, level)) end
 	end
-	ns.Apply()
+	if not quiet then ns.Apply() end
 end
 
 function ns.Unsnooze(short)

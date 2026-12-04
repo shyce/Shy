@@ -180,13 +180,34 @@ end
 -- panel's top edge (the one standing highest serves for all of them). Along the foot, Blizzard's
 -- edit box, to its right end, corners included (the open window's box, or the first window's:
 -- whichever is on screen). Nothing lies on the sides.
+-- (Asked for every handle several times a second: nothing is made to answer.)
+local gripTabs = setmetatable({}, { __mode = "k" })   -- chat frame -> its tab, once found
+local NONE = {}
+
+local function GripTab(frame)
+	local tab = gripTabs[frame]
+	if not tab then
+		tab = _G[frame:GetName() .. "Tab"]
+		gripTabs[frame] = tab
+	end
+	return tab
+end
+
+local function GripBox(frame)
+	local box = frame.editBox
+	if not box then return nil end
+	local visible = box:IsVisible()
+	if not issecretvalue(visible) and visible == true then return box end
+	return nil
+end
+
 local function GripAbove(point)
 	if point == "LEFT" or point == "RIGHT" then return nil end
 	if point == "TOP" or point == "TOPLEFT" or point == "TOPRIGHT" then
 		local docked = GeneralDockManager.DOCKED_CHAT_FRAMES
 		local highest, level
-		for _, frame in ipairs(type(docked) == "table" and docked or {}) do
-			local tab = _G[frame:GetName() .. "Tab"]
+		for _, frame in ipairs(type(docked) == "table" and docked or NONE) do
+			local tab = GripTab(frame)
 			local at = tab and tab:IsShown() and tab:GetFrameLevel()
 			if at and (not level or at > level) then highest, level = tab, at end
 		end
@@ -196,14 +217,7 @@ local function GripAbove(point)
 		if at and (not level or at > level) then highest = ours end
 		return highest
 	end
-	for _, frame in ipairs({ GeneralDockManager.selected or DEFAULT_CHAT_FRAME, DEFAULT_CHAT_FRAME }) do
-		local box = frame.editBox
-		if box then
-			local visible = box:IsVisible()
-			if not issecretvalue(visible) and visible == true then return box end
-		end
-	end
-	return nil
+	return GripBox(GeneralDockManager.selected or DEFAULT_CHAT_FRAME) or GripBox(DEFAULT_CHAT_FRAME)
 end
 
 -- A window taken out of the dock is held all the way round as the docked piece is, and sized as

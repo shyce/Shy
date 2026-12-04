@@ -17,7 +17,8 @@
 --   head:Set(open)        the caret
 --   head:SetTitle(text)   head:SetLead(x)   head:SetShown(on)   head:SetFoldable(on) (off: the title alone, no click)
 --   head:Width()          from the header's left edge to past the caret: where a next tab may stand
---   UI.FoldLine(house, open)   the header's accent line (and what a look lays over it) while open; none folded
+--   UI.FoldLine(house, open)   the header's accent line (and what a look lays over it) while open; none folded,
+--                              in every look (the game's own too, which puts other pieces' lines away)
 --   UI.FOLDED             a folded piece's height
 
 local Shy = Shy
@@ -111,6 +112,11 @@ function UI.FoldHead(button, house, opts)
 	self.caret:SetRotation(OPEN)
 	UI.Tint(self.caret, C.text, 1)
 	self:Place()
+	-- (Its line is the fold's in every look: shown open, none folded. A look that put it away gives it back.)
+	if house.shyLine then
+		house.shyLine.shyFold = true
+		UI.LineAway(house.shyLine, false)
+	end
 	button:HookScript("OnEnter", function() self:SetHot(true) end)
 	button:HookScript("OnLeave", function() self:SetHot(false) end)
 	heads[self] = true
@@ -123,5 +129,5 @@ Shy:On("SHY_THEME", function()
 end)
 
 function UI.FoldLine(house, open)
-	if house.shyLine then house.shyLine:SetShown(open and true or false) end
+	if house.shyLine then UI.LineWanted(house.shyLine, open) end
 end

@@ -159,6 +159,19 @@ local function Stats(key)
 	return least, sum / n, most
 end
 
+-- The runs measured, summed once: they stand until the next measure.
+local sums = { n = -1 }
+local function Sums()
+	local n = #results
+	if sums.n ~= n or sums.first ~= results[1] then
+		sums.n, sums.first = n, results[1]
+		sums[1], sums[2], sums[3] = Stats("elapsedMilliseconds")
+		sums[4], sums[5], sums[6] = Stats("allocatedBytes")
+		sums[7], sums[8], sums[9] = Stats("deallocatedBytes")
+	end
+	return sums
+end
+
 local function Measured()
 	local n = #results
 	if measured.running then
@@ -174,24 +187,17 @@ local function Measured()
 		ns.Text(measured.note, "")
 		return
 	end
-	local a, b, c = Stats("elapsedMilliseconds")
-	ns.Num(measured.rows[1].cells[1], a, "%.2f ms", 100)
-	ns.Num(measured.rows[1].cells[2], b, "%.2f ms", 100)
-	ns.Num(measured.rows[1].cells[3], c, "%.2f ms", 100)
-	local d, e, f = Stats("allocatedBytes")
-	ns.Num(measured.rows[2].cells[1], d, "%.0f bytes", 1)
-	ns.Num(measured.rows[2].cells[2], e, "%.0f bytes", 1)
-	ns.Num(measured.rows[2].cells[3], f, "%.0f bytes", 1)
-	local g, h, i = Stats("deallocatedBytes")
-	ns.Num(measured.rows[3].cells[1], g, "%.0f bytes", 1)
-	ns.Num(measured.rows[3].cells[2], h, "%.0f bytes", 1)
-	ns.Num(measured.rows[3].cells[3], i, "%.0f bytes", 1)
+	local s = Sums()
+	for j = 1, 3 do
+		ns.Num(measured.rows[1].cells[j], s[j], "%.2f ms", 100)
+		ns.Num(measured.rows[2].cells[j], s[3 + j], "%.0f bytes", 1)
+		ns.Num(measured.rows[3].cells[j], s[6 + j], "%.0f bytes", 1)
+	end
+	local d, e, f = s[4], s[5], s[6]
 	local calls = clock and clock.calls or 0
 	local seconds = max(1, GetTime() - Shy.ClocksSince())
 	local perSecond = calls / seconds
-	local key = math.floor(e) * 1000 + math.floor(perSecond)
-	if measured.note.shyKey ~= key then
-		measured.note.shyKey = key
+	if ns.Stale(measured.note, math.floor(e) * 1000 + math.floor(perSecond)) then
 		if e < 64 then
 			measured.note:SetText("A run makes next to nothing: whatever it builds is reused.")
 		elseif d == f and d > 0 then
@@ -218,9 +224,7 @@ function view.refresh()
 	ns.Num(facts[3].v, clock.calls > 0 and clock.ms / clock.calls or 0, "%.2f ms", 100)
 	ns.Num(facts[4].v, clock.most, "%.1f ms", 10)
 	local ago = clock.mostAt > 0 and (now - clock.mostAt) or nil
-	local k = ago and math.floor(ago / 30) or -1
-	if facts[4].k.shyKey ~= k then
-		facts[4].k.shyKey = k
+	if ns.Stale(facts[4].k, ago and math.floor(ago / 30) or -1) then
 		facts[4].k:SetText(ago and (ago < 60 and format("worst, %.0f s ago", ago) or format("worst, %.0f min ago", ago / 60)) or "worst")
 	end
 	local runs = clock.calls - clock.collected
@@ -235,9 +239,7 @@ function view.refresh()
 	local a = S.by[clock.addon]
 	local fps = GetFramerate and GetFramerate() or 60
 	local perFrame = fps > 0 and (clock.ms / seconds) / fps or 0
-	local key = math.floor(perFrame * 1000) * 1000 + math.floor((a and a.now or 0) * 100)
-	if charged.text.shyKey ~= key then
-		charged.text.shyKey = key
+	if ns.Stale(charged.text, math.floor(perFrame * 1000) * 1000 + math.floor((a and a.now or 0) * 100)) then
 		charged.text:SetText(a and not a.data and format("%s, a frame now: %.2f ms. This clock is %.3f ms of every frame.", clock.addon, a.now, perFrame)
 			or format("This clock is %.3f ms of every frame.", perFrame))
 	end
@@ -250,6 +252,10 @@ end
 
 function view.title(key)
 	return key or "Clock"
+end
+
+function view.only()
+	return clock and clock.addon or nil
 end
 
 function view.copy()

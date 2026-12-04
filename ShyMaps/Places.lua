@@ -240,6 +240,7 @@ end
 -- The levels the Group Finder suggests for each dungeon, by its journal entry (the entrances name theirs)
 -- and by name: { low, high }. Read once the finder has its activities.
 local ranges
+local rangesAsked = false   -- a door asked for its levels since the marks were last laid
 local function Ranges()
 	if ranges then return ranges end
 	local found, any = { journal = {}, name = {} }, false
@@ -270,6 +271,7 @@ local function Ranges()
 end
 
 local function DungeonLevels(door)
+	rangesAsked = true
 	local all = Ranges()
 	local range = all.journal[door.journalInstanceID] or all.name[door.name]
 	if range then return range[1], range[2] end
@@ -660,25 +662,54 @@ local KINDS = {
 	{ key = "links", fill = Links },
 }
 
+-- What the marks say beyond the map and the settings: your level (a door's light) and the flight points you know.
+local function Sign()
+	local known = 0
+	for _ in pairs(Shy.Way.Flights()) do known = known + 1 end
+	return (UnitLevel("player") or 0) * 4096 + known
+end
+
+local run = 0               -- the laying under way: one begun again ends the last
+local signed                -- Sign() as the marks were laid
+
+-- Lays the first kind, and returns what lays the next (nil once all are in): the view gives each a turn as
+-- the map opens.
 local function Refresh()
 	local map = View.Map()
 	Fold(true)
 	wipe(shown)
-	if map and View.IsOpen() then
-		local hideIcons = C_Map.GetMapDisplayInfo(map)
-		if not hideIcons then
-			for _, kind in ipairs(KINDS) do
-				if kind.on and kind.on() or not kind.on and T.db[kind.key] then
-					local ok, err = pcall(kind.fill, map)
-					if not ok then geterrorhandler()(err) end
-				end
-			end
+	rangesAsked = false
+	run = run + 1
+	local mine, at = run, 0
+	local function Done()
+		for kind, pool in pairs(pools) do
+			for i = (shown[kind] or 0) + 1, #pool do pool[i]:Hide() end
 		end
+		Group(true)
+		-- (The level ranges not in yet: the doors' lights are laid again once they are.)
+		signed = (ranges or not rangesAsked) and Sign() or nil
+		return nil
 	end
-	for kind, pool in pairs(pools) do
-		for i = (shown[kind] or 0) + 1, #pool do pool[i]:Hide() end
+	if not (map and View.IsOpen()) or C_Map.GetMapDisplayInfo(map) then return Done() end
+	local function Next()
+		if mine ~= run then return nil end
+		local kind
+		repeat
+			at = at + 1
+			kind = KINDS[at]
+		until not kind or (kind.on and kind.on() or not kind.on and T.db[kind.key])
+		if not kind then return Done() end
+		local ok, err = pcall(kind.fill, map)
+		if not ok then geterrorhandler()(err) end
+		return Next
 	end
-	Group(true)
+	return Next()
+end
+
+-- ... and all of them at once.
+local function RefreshNow()
+	local more = Refresh()
+	while more do more = more() end
 end
 
 local function Restand()
@@ -699,27 +730,33 @@ local function Restand()
 	end
 end
 
-ns.Layer({
+-- (Kept while the map is closed: laid again only for another map, or once something of theirs changed.)
+local layer = ns.Layer({
 	id = "places",
 	later = true,
+	keep = true,
+	Kept = function() return signed ~= nil and signed == Sign() end,
 	Map = Refresh,
 	Scale = Restand,
-	Use = function(on) if not on then Refresh() end end,
+	Close = function() Fold() end,
+	Use = function(on) if not on then RefreshNow() end end,
 })
 
 ns.OnApply(function()
-	if View.IsOpen() then Refresh() end
+	if View.Again(layer) then RefreshNow() end
 end)
 
 -- The town services switched on changed (ShyQuest's finder or this map's menu).
 Shy:On("SHY_TOWN_SERVICES", function()
-	if View.IsOpen() then Refresh() end
+	if View.Again(layer) then RefreshNow() end
 end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("TAXI_NODE_STATUS_CHANGED")
 events:RegisterEvent("AREA_POIS_UPDATED")
 events:RegisterEvent("DYNAMIC_GOSSIP_POI_UPDATED")
+-- (A loading screen: a dungeon's door may have been learned.)
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
 
 -- A choice picked in a talk (the guard's list of places among them) is what a new marked place answers.
 local askedAt = 0
@@ -762,5 +799,5 @@ events:SetScript("OnEvent", function(_, event)
 			Track({ map = map, x = x, y = y, name = info.name })
 		end
 	end
-	if View.IsOpen() then Refresh() end
+	if View.Again(layer) then RefreshNow() end
 end)

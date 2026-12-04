@@ -569,6 +569,12 @@ function K.Plans()
 	return plans
 end
 
+-- A row was told something that may size it again: its housing follows it (K.Stir).
+local function Stirred(c)
+	local s = plans[c].shell
+	if s then K.Stir(s) end
+end
+
 -- A container on `parent`, not yet watching anyone.
 -- flow: { point (where the first icon stands), across, up ("Left" | "Right", "Up" | "Down"), line (a row's width) }
 function K.Container(parent, flow)
@@ -594,6 +600,7 @@ function K.Line(c, line)
 	if flow.line == line then return end
 	c:SetFlowLayoutMaximumLineSize(line)
 	flow.line = line
+	Stirred(c)
 end
 
 function K.Scale(c, scale)
@@ -619,6 +626,7 @@ function K.Filters(c, key, filters)
 	K.Hush()   -- new filters rebuild the container: what shows stays as it is
 	c:SetAuraGroupCandidateFilters(key, filters)
 	GroupOf(c, key).filters = filters
+	Stirred(c)
 end
 
 -- How many icons a group shows at most, told again. The game hands its icons out afresh: hushed, as for filters.
@@ -628,6 +636,7 @@ function K.Most(c, key, most)
 	K.Hush()
 	c:SetAuraGroupMaxFrameCount(key, most)
 	group.options.maxFrameCount = most
+	Stirred(c)
 end
 
 -- A slot: one aura in one place of its own (the first the filter and `filters` let through), where a group is a
@@ -649,6 +658,7 @@ function K.Enable(c, key, on)
 	if group.on == on then return end
 	c:SetAuraGroupEnabled(key, on)
 	group.on = on
+	Stirred(c)
 end
 
 -- A weapon's coating. `maker`: Kit.Maker's or Kit.BarMaker's function; `hit`: { width, height } of its button.
@@ -662,6 +672,7 @@ end
 function K.CoatingLayout(c, layout)
 	c:SetItemEnchantmentLayout(layout)
 	plans[c].coating.layout = layout
+	Stirred(c)
 end
 
 function K.EnableCoating(c, slot, on)
@@ -669,6 +680,7 @@ function K.EnableCoating(c, slot, on)
 	if coating.on[slot] == on then return end
 	c:SetItemEnchantmentEnabled(slot, on)
 	coating.on[slot] = on
+	Stirred(c)
 end
 
 -- Starts or stops a container watching `unit`.
@@ -683,7 +695,15 @@ function K.Watch(c, unit, on)
 		c:Hide()
 	end
 	local shell = plans[c].shell
-	if shell then shell.holder:SetShown(on and true or false) end
+	if shell then
+		shell.holder:SetShown(on and true or false)
+		-- Its unit's auras are heard while it watches.
+		shell.ears:UnregisterAllEvents()
+		if on then
+			shell.ears:RegisterUnitEvent("UNIT_AURA", unit)
+			K.Stir(shell)
+		end
+	end
 end
 
 -- The housing round a row of icons on a frame's edge: the look's mini make (UI.Panel's `mini`), one piece round
@@ -708,6 +728,57 @@ local SHELL_BAR = 30   -- the bars and windows stand this far down inside the fr
 local SHELL_TALL = 600 -- a window's height, up from the housing's foot: over the housing wherever it is
 local shells = {}
 
+-- The bars are told the row's size only while it may be changing. The game sizes a row a frame or two after what
+-- changes it and tells nobody, so a shell follows its row for a few frames after anything stirs it (K.Stir: its
+-- unit's auras, who the unit is, a fight starting or ending, the row shown or told something), then rests. Once a
+-- beat every row in sight is told anyway, for what the game changes with no word.
+local FOLLOW = 6       -- frames a shell follows its row after it is stirred
+local BEAT = 1         -- seconds between the tellings made anyway
+
+local function Tell(s)
+	local c = s.c
+	s.wide:SetValue(c:GetWidth())
+	s.tall:SetValue(c:GetHeight())
+end
+
+local Follow = Shy.Clocked("buffs: a row's housing fitted", function(holder)
+	local s = holder.shell
+	Tell(s)
+	s.left = s.left - 1
+	if s.left <= 0 then holder:SetScript("OnUpdate", nil) end
+end)
+
+function K.Stir(s)
+	if s.left <= 0 then s.holder:SetScript("OnUpdate", Follow) end
+	s.left = FOLLOW
+end
+
+local function Shown(holder) K.Stir(holder.shell) end
+local Heard = Shy.Clocked("buffs: a row's auras changed", function(ears) K.Stir(ears.shell) end)
+
+-- What stirs every row: whoever your target or your party is now, a fight's start and end, a new place, a weapon's
+-- coating, the auras Edit Mode shows in their place, and the flags the game rebuilds its rows on.
+local stirs
+local function StirAll()
+	for _, s in ipairs(shells) do K.Stir(s) end
+end
+local function Stirs()
+	if stirs then return end
+	stirs = CreateFrame("Frame")
+	for _, event in ipairs({ "PLAYER_TARGET_CHANGED", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+		"PLAYER_ENTERING_WORLD", "WEAPON_ENCHANT_CHANGED", "WEAPON_SLOT_CHANGED", "AURA_DATA_PROVIDER_SWITCH" }) do
+		stirs:RegisterEvent(event)
+	end
+	stirs:RegisterUnitEvent("UNIT_FLAGS", "player")
+	stirs:RegisterUnitEvent("UNIT_FACTION", "player")
+	stirs:SetScript("OnEvent", Shy.Clocked("buffs: the rows' housings stirred", StirAll))
+	C_Timer.NewTicker(BEAT, Shy.Clocked("buffs: the rows' housings checked", function()
+		for _, s in ipairs(shells) do
+			if s.left <= 0 and s.holder:IsVisible() then Tell(s) end
+		end
+	end))
+end
+
 local function ShellBar(s)
 	local bar = CreateFrame("StatusBar", nil, s.holder)
 	bar:SetStatusBarTexture(SOLID)
@@ -722,19 +793,24 @@ end
 
 function K.Shell(c, o)
 	-- Over the frame and its rim, under the icons (the container stands higher still).
-	local s = { c = c, o = o, shapes = {}, level = o.edge:GetFrameLevel() + 3 }
+	local s = { c = c, o = o, shapes = {}, level = o.edge:GetFrameLevel() + 3, left = 0 }
 	s.holder = CreateFrame("Frame", nil, o.edge)
+	s.holder.shell = s
 	s.holder:SetFrameLevel(s.level)
 	s.holder:SetPoint("TOPLEFT", o.edge, "TOPLEFT")
 	s.holder:SetSize(1, 1)
 	s.holder:Hide()
 	s.wide, s.tall = ShellBar(s), ShellBar(s)
-	s.holder:SetScript("OnUpdate", function()
-		s.wide:SetValue(c:GetWidth())
-		s.tall:SetValue(c:GetHeight())
-	end)
+	-- Its frame comes into sight (a target taken): the row is laid out for it.
+	s.holder:SetScript("OnShow", Shown)
+	-- Its unit's auras, heard for the unit it watches (K.Watch).
+	s.ears = CreateFrame("Frame")
+	s.ears.shell = s
+	s.ears:SetScript("OnEvent", Heard)
 	plans[c].shell = s
 	shells[#shells + 1] = s
+	Stirs()
+	K.Stir(s)
 	return s
 end
 
@@ -767,11 +843,7 @@ end
 -- A length in whole screen pixels where `frame` stands (the nearest), so an edge and the room round it round the same
 -- way on every side; as it is where the screen can't be read.
 local function Whole(frame, length)
-	local scale = frame:GetEffectiveScale()
-	local factor = PixelUtil.GetPixelToUIUnitFactor()
-	if issecretvalue(scale) or not scale or scale <= 0 or not factor or factor <= 0 then return length end
-	local per = scale / factor
-	return math.floor(length * per + 0.5) / per
+	return Shy.UI.Px(length, Shy.UI.Per(frame))
 end
 K.Whole = Whole
 
@@ -822,6 +894,7 @@ function K.FitShell(s, cols, rows)
 		shape.tall:Show()
 	end
 	for i = #shapes + 1, #s.shapes do s.shapes[i].tall:Hide() end
+	K.Stir(s)
 end
 
 -- A new look: new borders, so new room round the icons.

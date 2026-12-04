@@ -1640,8 +1640,8 @@ local function Build()
 		UI.TipHide(self, true)
 		UI.Menu(self, Window.Menu, {
 			side = "right", join = true, width = 200,
-			onShow = function(owner) owner:SetOn(true) end,
-			onHide = function(owner) owner:SetOn(false) end,
+			onShow = function(owner) owner:SetOpen(true) end,
+			onHide = function(owner) owner:SetOpen(false) end,
 		})
 	end)
 	P.menu:HookScript("OnEnter", function(self)

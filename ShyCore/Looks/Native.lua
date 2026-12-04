@@ -157,17 +157,8 @@ local WHITE = { 1, 1, 1 }
 -- strength while the switch is on; else in its metal (silver, or nil: as the game ships it). `k` lights it only that
 -- far toward the color (its grounds take half). nil while another look is worn. (A table per strength, filled anew.)
 local nativeMetals = {}
-function UI.NativeMetal(k)
-	if Shy.Theme.Look() ~= "native" then return nil end
+local function LitMetal(k, r, g, b)
 	k = k or 1
-	local r, g, b
-	if Tinted() then
-		r, g, b = Shy.Theme.Accent()
-	elseif UI.NativeSilver() then
-		r, g, b = SILVER[1], SILVER[2], SILVER[3]
-	else
-		return nil
-	end
 	local t = nativeMetals[k]
 	if not t then
 		t = {}
@@ -176,6 +167,18 @@ function UI.NativeMetal(k)
 	local top = max(r, g, b, 0.01)
 	t[1], t[2], t[3] = 1 + (r / top - 1) * k, 1 + (g / top - 1) * k, 1 + (b / top - 1) * k
 	return t
+end
+function UI.NativeMetal(k)
+	if Shy.Theme.Look() ~= "native" then return nil end
+	if Tinted() then return LitMetal(k, Shy.Theme.Accent()) end
+	if UI.NativeSilver() then return LitMetal(k, SILVER[1], SILVER[2], SILVER[3]) end
+	return nil
+end
+-- Forever's art picked in any look (a frame's): greyed and lit in your color, as this look lights its own. In this
+-- look, its own metal (UI.NativeMetal).
+function UI.ForeverMetal(k)
+	if Shy.Theme.Look() == "native" then return UI.NativeMetal(k) end
+	return LitMetal(k, Shy.Theme.Accent())
 end
 -- The switch turns itself on as you leave the presets' Bronze or Silver for a color of your own. Only then: off
 -- again, it stays off.
@@ -537,17 +540,17 @@ end
 
 -- A housing's accent line, and what any look laid over it, put away while this look is worn: the game's windows and
 -- pieces (its chat) wear none, a window's title bar has the frame's own line. Given back when another look is worn.
+-- (The look's half of it alone, UI.LineAway: a fold or a head that wants it shows it again once another look is worn.
+-- A fold's line isn't the look's to put away: it shows the piece is open.)
 local function Line(h, on)
 	if not Mine(h) then return end
 	local owner = h.owner
 	local line = owner and owner.shyLine
 	if not line then return end
 	if on then
-		line.nativeHid = true
-		line:Hide()
-	elseif line.nativeHid then
-		line.nativeHid = nil
-		line:SetShown(not owner.shyHeadless)
+		UI.LineAway(line, true)
+	elseif line.shyAway then
+		UI.LineAway(line, false)
 	end
 end
 

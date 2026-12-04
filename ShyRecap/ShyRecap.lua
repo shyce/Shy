@@ -157,21 +157,59 @@ function ns.Where(death)
 	if death.map and death.x and death.y then return death.map, death.x, death.y end
 end
 
--- `spot` ("45, 62") follows the place; the record's own when not given.
+-- Who a told death names, in order: the players among them, the highest level first (a skull above all), then the
+-- rest as the record keeps them (the last blow's, then by damage).
+local TOLD = { players = 3, skull = 1000 }   -- players named at most; a skull's level, as the order counts it
+
+local function Told(death)
+	local order, at = {}, {}
+	for i, a in ipairs(death.who) do
+		order[i], at[a] = a, i
+	end
+	local function Rank(a)
+		if not a.player then return -1 end
+		local level = a.level or 0
+		return level < 0 and TOLD.skull or level
+	end
+	table.sort(order, function(x, y)
+		local rx, ry = Rank(x), Rank(y)
+		if rx ~= ry then return rx > ry end
+		return at[x] < at[y]
+	end)
+	return order
+end
+
+-- A name, and who they are where that's known: "Zugg (14 Orc Rogue)".
+local function Named(a)
+	local line = ns.Describe(a)
+	return line ~= "" and (a.name .. " (" .. line .. ")") or a.name
+end
+
+-- `spot` ("45, 62") follows the place; the record's own when not given. Players lead, even among a crowd of
+-- creatures: each named with who they are, then the rest counted.
 function ns.ShareText(death, spot)
 	if not spot and death.x and death.y then spot = ("%.0f, %.0f"):format(death.x * 100, death.y * 100) end
 	local killer = ns.Killer(death)
 	local world = death.env and WORLD[death.env]
 	local text = "Died"
 	if killer then
-		text = "Killed by " .. killer.name
-		local line = ns.Describe(killer)
-		if line ~= "" then text = text .. " (" .. line .. ")" end
-		local others = #death.who - 1
+		local who = Told(death)
+		local names = { Named(who[1]) }
+		for i = 2, #who do
+			if not (who[i].player and #names < TOLD.players) then break end
+			names[#names + 1] = Named(who[i])
+		end
+		local others = #who - #names
 		if others == 1 then
-			text = text .. " and " .. death.who[2].name
+			names[#names + 1] = who[#who].name
 		elseif others > 1 then
-			text = text .. " and " .. others .. " others"
+			names[#names + 1] = others .. " others"
+		end
+		text = "Killed by " .. names[1]
+		if #names == 2 then
+			text = text .. " and " .. names[2]
+		elseif #names > 2 then
+			text = text .. ", " .. table.concat(names, ", ", 2, #names - 1) .. " and " .. names[#names]
 		end
 	elseif world then
 		text = world[2]
@@ -188,6 +226,7 @@ function ns.Share(death)
 	local map, x, y = ns.Where(death)
 	local link = map and UI.PinLink(map, x, y)
 	if link then text = text .. " " .. link end
+	text = text .. " " .. UI.CHAT_TAG
 	local editBox = ChatFrameUtil.GetActiveWindow()
 	if editBox then editBox:Insert(text) else ChatFrameUtil.OpenChat(text) end
 end

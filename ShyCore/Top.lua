@@ -213,8 +213,12 @@ local function Home(box, pos)
 	elseif box.leader then
 		scale = box.leader:GetScale()
 	end
-	local home = { "TOP", "TOP", x + shift * (scale or 1), -y }
-	gave[box] = home
+	-- (The home it was given last, while it is the same one: no new table for a piece that stays.)
+	local px, home = x + shift * (scale or 1), gave[box]
+	if not (home and home[3] == px and home[4] == -y) then
+		home = { "TOP", "TOP", px, -y }
+		gave[box] = home
+	end
 	giving = true
 	if not Same(box.defaultPoint, home) or box.givenScale ~= scale then HUD.SetHome(box, home, scale) end
 	giving = false
@@ -273,10 +277,11 @@ function Top.Apply()
 	for _, piece in ipairs(plan) do
 		local box = piece.box
 		local pos = piece.y - column.base
-		local was, g = at[box], gliding[box]
+		local kept, g = at[box], gliding[box]
+		local was = kept and kept.pos
 		-- (Planned from another base: the column was moved, or put back. It stands there at once.)
-		if was and math.abs(was.base - column.base) > 0.01 then was, g, gliding[box] = nil, nil, nil end
-		at[box] = { pos = pos, base = column.base }
+		if kept and math.abs(kept.base - column.base) > 0.01 then was, g, gliding[box] = nil, nil, nil end
+		if kept then kept.pos, kept.base = pos, column.base else at[box] = { pos = pos, base = column.base } end
 		local up = Showing(box)
 		local arriving = up and wasUp[box] == false
 		wasUp[box] = up
@@ -289,8 +294,8 @@ function Top.Apply()
 			glider:SetScript("OnUpdate", Glide)
 		elseif g and math.abs(g.to - pos) < 0.01 then
 			-- (Already on its way there.)
-		elseif was and not quiet and box:IsVisible() and math.abs(was.pos - pos) > 0.5 then
-			gliding[box] = { from = g and Along(g, now) or was.pos, to = pos, at = now }
+		elseif was and not quiet and box:IsVisible() and math.abs(was - pos) > 0.5 then
+			gliding[box] = { from = g and Along(g, now) or was, to = pos, at = now }
 			glider = glider or CreateFrame("Frame")
 			glider:SetScript("OnUpdate", Glide)
 		else
@@ -512,7 +517,8 @@ end
 -- missing, shade one texture or Make.Shade's) and where it stands (`area`, a region).
 --   Top.Make.Material(f, p, area) -> p
 --   Top.Make.Fill(p, frame)   a fill (Make.Drain, a status bar) laid to the plaque: inside its housing's frame
---   Top.Make.FillIn()         how far inside the plaque that is, for a fill its owner lays itself (the head's alarm)
+--   Top.Make.FillIn(p)        left, top, right, bottom: how far inside the plaque that is, for a fill its owner lays
+--                             itself (the head's alarm)
 local plaques = setmetatable({}, { __mode = "k" })   -- every plaque made, dressed again whenever the theme changes
 function Make.Material(f, p, area)
 	p.owner, p.area, p.kit, p.fills = f, area, Skin.NewKit(), {}
@@ -534,18 +540,21 @@ function Make.Fill(p, d)
 	Make.Look(p)
 end
 
--- The fills: flush inside the plaque's own frame (its body lies as far in over its edge as the look says, UI.LookFillInset:
--- a bar keeps the rest of the plaque, and never shows past a frame's cut corners).
-function Make.FillIn()
-	return UI.LookFillInset()
+-- The fills: flush inside the plaque's own frame on each side, where the look's frame ends (UI.LookInside of its
+-- housing, in its mini make). A fill stands over the frame, so it never reaches into it; nor past a frame's cut corners
+-- (UI.LookFillInset, the least).
+function Make.FillIn(p)
+	local l, t, r, b = UI.LookInside(p and p.look)
+	local least = UI.LookFillInset()
+	return math.max(l, least), math.max(t, least), math.max(r, least), math.max(b, least)
 end
 
 local function LayFills(p)
-	local i = Make.FillIn()
+	local l, t, r, b = Make.FillIn(p)
 	for d in pairs(p.fills) do
 		d:ClearAllPoints()
-		d:SetPoint("TOPLEFT", p.area, "TOPLEFT", i, -i)
-		d:SetPoint("BOTTOMRIGHT", p.area, "BOTTOMRIGHT", -i, i)
+		d:SetPoint("TOPLEFT", p.area, "TOPLEFT", l, -t)
+		d:SetPoint("BOTTOMRIGHT", p.area, "BOTTOMRIGHT", -r, b)
 	end
 end
 
@@ -837,12 +846,13 @@ function Make.Look(p)
 		if s.cap then Make.ShadeAlpha(s, 0) else s:SetAlpha(0) end
 	end
 	if not p.kit or p.dressed == themed then return end
-	p.kit:Plate(p.owner, p.housing)
+	local set = p.kit:Plate(p.owner, p.housing)
+	p.look = set and set.look   -- (its housing in the look: what its fills are measured by)
 	p.wore, p.dressed = true, themed
 	LayFills(p)
 	-- The look's own ground under the words, inside its frame (the game's: the rock of its windows), or none.
 	if not p.floor then p.floor = p.owner:CreateTexture(nil, "BACKGROUND", nil, 7) end
-	UI.LookFloor(p.floor, p.area, Make.FillIn())
+	UI.LookFloor(p.floor, p.area, UI.LookFillInset())
 end
 
 -- The weave: tall, the head's 34 unit plaque's (Skin.HATCH_TALL, drawn for it).
@@ -874,7 +884,9 @@ end
 function Make.Drain(f, tall)
 	local d = CreateFrame("Frame", nil, f)
 	d.mask = Make.PlateMask(d, tall)
-	d.mask:SetPoint("RIGHT", d, "RIGHT")
+	-- (As tall as the fill is laid, inside the frame of any look.)
+	d.mask:SetPoint("TOPRIGHT", d, "TOPRIGHT")
+	d.mask:SetPoint("BOTTOMRIGHT", d, "BOTTOMRIGHT")
 	Skin.DrainClip(d)
 	d.measure:SetMinMaxValues(0, 1)
 	d.measure:SetValue(1)
@@ -1045,11 +1057,18 @@ function CellOf:Set(d)
 		self.right:SetText(d.right or "")
 		UI.Ink(self.name, d.nameColor or C.text)
 		UI.Ink(self.right, d.rightColor or C.head)
+		-- The name ends where its room was measured: a gap before what stands at the right (it may change after,
+		-- a clock), or at the pad with nothing there. (A gap short of an empty right cut a cell's name short.)
+		local said = Wide(self.right)
+		local name = Wide(self.name)
+		local right = math.max(said or 0, d.room or 0)
 		self.name:ClearAllPoints()
 		self.name:SetPoint("LEFT", self, "LEFT", indent + CELL.TAB + CELL.PAD, CELL.NAME_Y)
-		self.name:SetPoint("RIGHT", self.right, "LEFT", -CELL.GAP, CELL.NAME_Y - CELL.RIGHT_Y)
-		local name = Wide(self.name)
-		local right = math.max(Wide(self.right) or 0, d.room or 0)
+		if right > 0 or said == nil then
+			self.name:SetPoint("RIGHT", self.right, "LEFT", -CELL.GAP, CELL.NAME_Y - CELL.RIGHT_Y)
+		else
+			self.name:SetPoint("RIGHT", self, "RIGHT", -CELL.PAD, CELL.NAME_Y)
+		end
 		need = name and indent + CELL.TAB + CELL.PAD + name + (right > 0 and CELL.GAP + right or 0) + CELL.PAD
 	else
 		self.said:SetText(d.said)

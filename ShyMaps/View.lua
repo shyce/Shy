@@ -44,6 +44,8 @@
 --   View.Fly(map, done)   in one move to the whole of `map`    View.Flying() -> the map it is flying to
 --   View.Moving()   on its way somewhere of its own    View.Outward()   the zoom is going down
 --   ns.Layer{ id, Map(map), Scale(s), Tick(dt), Open(), Close(), Use(on) }   told as the view changes
+--     later, keep, Kept(map): how it comes in as the map opens, and what it keeps while closed (the opening, below)
+--   View.Again(layer) -> open   its own state changed: true to lay it again now, else it is laid as the map opens
 
 local ADDON, ns = ...
 local T = ns.T
@@ -88,12 +90,15 @@ local LEVELS = {            -- frame levels on the canvas, above LEVEL
 	PIN_FRAME_LEVEL_MAP_EXPLORATION = 8,
 	PIN_FRAME_LEVEL_MAP_HIGHLIGHT = 11,
 	PIN_FRAME_LEVEL_FLIGHT_ROUTES = 12,    -- the lines between the flight points you know
-	PIN_FRAME_LEVEL_ZONE_NAMES = 13,       -- the zones' names and levels on a continent: over the routes, under the pins
-	PIN_FRAME_LEVEL_FLIGHT_POINT = 14,
-	PIN_FRAME_LEVEL_TRAVEL = 15,           -- docks and the tram
-	PIN_FRAME_LEVEL_AREA_POI = 16,
-	PIN_FRAME_LEVEL_SPIRIT_HEALER = 17,
-	PIN_FRAME_LEVEL_MAP_LINK = 18,
+	-- A guide's lines and lit ground (Shy.Maps.LineLayer): over the routes, under every name and marker. The three
+	-- levels under it are that layer's own, and the one over it a second such layer's.
+	PIN_FRAME_LEVEL_GUIDE_LINES = 16,
+	PIN_FRAME_LEVEL_ZONE_NAMES = 18,       -- the zones' names and levels on a continent: over the lines, under the pins
+	PIN_FRAME_LEVEL_FLIGHT_POINT = 19,
+	PIN_FRAME_LEVEL_TRAVEL = 20,           -- docks and the tram
+	PIN_FRAME_LEVEL_AREA_POI = 21,
+	PIN_FRAME_LEVEL_SPIRIT_HEALER = 22,
+	PIN_FRAME_LEVEL_MAP_LINK = 23,
 	PIN_FRAME_LEVEL_ACTIVE_QUEST = 40,
 	PIN_FRAME_LEVEL_GROUP_MEMBER = 80,
 	PIN_FRAME_LEVEL_CORPSE = 90,
@@ -144,9 +149,11 @@ local OPEN_FRAMES = 6          -- frames after an opening whose whole length the
 local sinceOpen                -- frames since the map opened, while those are still counted
 
 local layers, watchers = {}, {}
+local ticking = {}             -- the layers with something to do each frame
 
 function ns.Layer(def)
 	layers[#layers + 1] = def
+	if def.Tick then ticking[#ticking + 1] = def end
 	return def
 end
 
@@ -186,20 +193,94 @@ local function LayerClock(layer, why)
 end
 
 -- The opening: the map shows at once with what is needed to see it (its art and ground, you, its
--- controls); the layers marked `later` come in one a frame after it, then whatever else watches the view,
--- under a spinner if that takes long enough to notice.
-local loading               -- { step = the next layer, told = the watchers have been told, at = when it began }
+-- controls). The layers marked `later` come in after the frame it opens in, a few milliseconds' worth a
+-- frame (LOAD.BUDGET), then whatever else watches the view, in a frame of its own; a spinner shows if
+-- that takes long enough to notice.
+--
+-- A layer marked `keep` stays as it was laid while the map is closed, and is not laid again while that
+-- still stands: the same map opened, nothing of its own changed since (View.Again), and its own word
+-- that it holds (layer.Kept(map), where it has one). It is only stood at the zoom, if that changed.
+--
+-- A layer's Map may lay in parts: it returns a function that lays the next part and returns the one
+-- after it (nil once done). In the opening's turns each part is a turn; told at once, all of them run.
+--
+-- What the view keeps on a layer: on (the map what it laid stands for; nil: nothing of it stands), stale
+-- (its own state changed since), more (the next part of its map), wait (still to come in at this
+-- opening: "map" to be laid, "open" kept as it is).
+local loading               -- { told = the watchers have been told, at = when it began, zoomed = the zoom
+                            --   is another than the kept layers stand at }
+local LOAD = {
+	BUDGET = 3,             -- milliseconds of a frame the layers still to come in may take
+	KEEP = 300,             -- seconds a layer's work is kept at most
+	SAME = 1e-6,            -- zooms this near are the same (a share)
+	s = nil,                -- the zoom every layer was last stood at
+}
 
 -- (A size is a change of zoom to the layers.)
 local HANDLER = { map = "Map", scale = "Scale", size = "Scale", pan = "Pan", open = "Open", close = "Close", use = "Use" }
 
+-- A layer told; what its handler answered.
 local function TellLayer(layer, why)
 	local fn = layer[HANDLER[why]]
-	if not fn then return end
+	if not fn then return nil end
 	local from = debugprofilestop()
-	local ok, err = pcall(fn, (why == "map" and map) or ((why == "scale" or why == "size") and s) or (why == "use" and using) or nil)
-	if not ok then geterrorhandler()(err) end
+	local ok, said = pcall(fn, (why == "map" and map) or ((why == "scale" or why == "size") and s) or (why == "use" and using) or nil)
 	LayerClock(layer, why):Lap(debugprofilestop() - from)
+	if not ok then
+		geterrorhandler()(said)
+		return nil
+	end
+	return said
+end
+
+-- The next part of a layer's map; the one after it, or nil.
+local function Part(layer, fn)
+	local from = debugprofilestop()
+	local ok, more = pcall(fn)
+	LayerClock(layer, "map"):Lap(debugprofilestop() - from)
+	if not ok then
+		geterrorhandler()(more)
+		return nil
+	end
+	return type(more) == "function" and more or nil
+end
+
+-- A layer's map begun: its first part. True while more of it is to come.
+-- (Told while the map is closed, a layer clears what it laid.)
+local function Begin(layer)
+	layer.stale = nil
+	layer.on = using and open and map or nil
+	layer.at = GetTime()
+	local more = TellLayer(layer, "map")
+	layer.more = type(more) == "function" and more or nil
+	return layer.more ~= nil
+end
+
+-- ... and all of it at once.
+local function LayNow(layer)
+	local more = Begin(layer)
+	while more do
+		layer.more = Part(layer, layer.more)
+		more = layer.more ~= nil
+	end
+end
+
+-- What a layer laid still stands for the map shown.
+local function Kept(layer)
+	if not (layer.keep and layer.on == map and not layer.more and not layer.stale) then return false end
+	if GetTime() - layer.at > LOAD.KEEP then return false end
+	if not layer.Kept then return true end
+	local ok, holds = pcall(layer.Kept, map)
+	if not ok then geterrorhandler()(holds) end
+	return ok and holds == true
+end
+
+-- A layer's own change (a setting, an event): true while the map is open, to lay it again now. Closed,
+-- what it keeps is laid again as the map next opens.
+function View.Again(layer)
+	if using and open then return true end
+	if layer.on ~= nil then layer.stale = true end
+	return false
 end
 
 local function TellWatchers(why)
@@ -212,14 +293,18 @@ local function TellWatchers(why)
 end
 
 local function Tell(why)
-	for _, layer in ipairs(layers) do TellLayer(layer, why) end
-	if why == "map" and loading then
-		-- (Every layer has the map now: those still to come in have only their opening left.)
-		for i = loading.step, #layers do
-			if layers[i].later then TellLayer(layers[i], "open") end
+	if why == "map" then
+		-- (Every layer has the map at once: one still to come in is in with it.)
+		for _, layer in ipairs(layers) do
+			local waited = layer.wait
+			layer.wait = nil
+			LayNow(layer)
+			if waited then TellLayer(layer, "open") end
 		end
-		loading.step = #layers + 1
+	else
+		for _, layer in ipairs(layers) do TellLayer(layer, why) end
 	end
+	if why == "map" or why == "scale" or why == "size" then LOAD.s = s end
 	-- (What watches the view is told of the opening once, last: it then lays everything as it is.)
 	if not (loading and not loading.told) then TellWatchers(why) end
 	-- (A new map's pins on the overlay are kept from the mouse on the next frame.)
@@ -1210,18 +1295,33 @@ local SPIN_FADE = 0.2       -- seconds the spinner takes to come and go
 local SPIN = 22             -- the spinner, units on screen
 local status, statusAlpha = nil, 0
 
--- One step of the opening a frame: the next layer still to come in, then what watches the view, then
--- the wait for the map's pictures.
-local function Load()
-	local step = loading.step
-	while layers[step] and not layers[step].later do step = step + 1 end
-	if layers[step] then
-		loading.step = step + 1
-		TellLayer(layers[step], "map")
-		TellLayer(layers[step], "open")
-		return
+-- A turn of a layer still to come in: the next part of its map, or all a kept one needs. True once it is in.
+local function Turn(layer)
+	if layer.more then
+		layer.more = Part(layer, layer.more)
+		if layer.more then return false end
+	elseif layer.wait == "open" then
+		if loading.zoomed then TellLayer(layer, "scale") end
+	elseif Begin(layer) then
+		return false
 	end
-	loading.step = step
+	layer.wait = nil
+	TellLayer(layer, "open")
+	return true
+end
+
+-- A frame of the opening: the layers still to come in, in turns until the frame's share is used; then, in
+-- a frame of its own, what watches the view; then the wait for the map's pictures.
+local function Load()
+	local from, served = debugprofilestop(), false
+	for _, layer in ipairs(layers) do
+		while layer.wait do
+			if served and debugprofilestop() - from >= LOAD.BUDGET then return end
+			served = true
+			Turn(layer)
+		end
+	end
+	if served then return end
 	if not loading.told then
 		loading.told = true
 		TellWatchers("open")
@@ -1428,14 +1528,20 @@ function Step(_, dt)
 		Crowd(crowded > focus.alpha and math.min(crowded, focus.alpha + step) or math.max(crowded, focus.alpha - step))
 	end
 
-	for _, layer in ipairs(layers) do
-		if layer.Tick then
-			local from = debugprofilestop()
-			local ok, err = pcall(layer.Tick, dt)
-			if not ok then geterrorhandler()(err) end
-			LayerClock(layer, "each frame"):Lap(debugprofilestop() - from)
+	-- (Each layer timed apart only while the task manager looks closely: one clock for them all otherwise.)
+	local detail = Shy.ClockDetail()
+	local from = debugprofilestop()
+	for i = 1, #ticking do
+		local layer = ticking[i]
+		local ok, err = pcall(layer.Tick, dt)
+		if not ok then geterrorhandler()(err) end
+		if detail then
+			local now = debugprofilestop()
+			LayerClock(layer, "each frame"):Lap(now - from)
+			from = now
 		end
 	end
+	if not detail then Clock("layers each frame", debugprofilestop() - from) end
 	if loading then Load() end
 	Spin(dt)
 end
@@ -1654,18 +1760,25 @@ local function Opened()
 		end
 	end
 	if not shown then View.Show(zone, "here") end
+	local from = debugprofilestop()
+	-- (Still closed: what a layer kept for another map, or of what has changed since, goes before it is seen.)
+	for _, layer in ipairs(layers) do
+		if layer.later and layer.on ~= nil and not Kept(layer) then LayNow(layer) end
+	end
 	open = true
 	touched = 0
 	sinceOpen = 0
 	-- At once, what it takes to see the map; the rest comes in over the next frames (Load).
-	local from = debugprofilestop()
-	loading = { step = 1, told = false, at = GetTime() }
+	loading = { told = false, at = GetTime(), zoomed = not (LOAD.s and math.abs(LOAD.s - s) <= LOAD.s * LOAD.SAME) }
 	for _, layer in ipairs(layers) do
-		if not layer.later then
-			TellLayer(layer, "map")
+		if layer.later then
+			layer.wait = layer.on ~= nil and "open" or "map"
+		else
+			LayNow(layer)
 			TellLayer(layer, "open")
 		end
 	end
+	LOAD.s = s
 	-- (Its pictures already in, as when it reopens on the map left: no fade up from dark.)
 	if ns.Art and ns.Art.Loaded() then
 		canvas:SetAlpha(1)
@@ -1686,9 +1799,12 @@ local function Closed()
 	status:SetAlpha(0)
 	status:Hide()
 	Tell("close")
-	-- What comes in after the map goes with it, so the next opening never shows it as it was.
+	-- What comes in after the map goes with it, so the next opening never shows it as it was; but what a
+	-- layer keeps, laid whole.
 	for _, layer in ipairs(layers) do
-		if layer.later then TellLayer(layer, "map") end
+		local kept = layer.keep and layer.on ~= nil and not layer.more and not layer.wait
+		layer.wait = nil
+		if layer.later and not kept then LayNow(layer) end
 	end
 end
 
@@ -1792,7 +1908,14 @@ local function Use(on)
 	end
 	chrome:SetShown(on)
 	port:SetShown(on)
-	if not on then loading = nil end
+	if not on then
+		-- (Given up: nothing is still to come in, and what a layer kept is laid anew when taken up again.)
+		loading = nil
+		for _, layer in ipairs(layers) do
+			layer.wait, layer.more = nil, nil
+			if layer.on ~= nil then layer.stale = true end
+		end
+	end
 	Tell("use")
 	if on and own then
 		Opened()

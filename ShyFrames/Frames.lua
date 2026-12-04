@@ -25,10 +25,11 @@ end
 F.SELF = "partyself"
 UNITS[#UNITS + 1] = { key = F.SELF, unit = "player", kind = "party", index = 0 }
 
-local function OnEnter(self)
+-- The game's own tooltip for the unit (and whatever is added to every unit's tooltip), under its own clock.
+local OnEnter = Shy.Clocked("frames: a unit's tooltip", function(self)
 	GameTooltip_SetDefaultAnchor(GameTooltip, self)
 	GameTooltip:SetUnit(self:GetAttribute("unit"))
-end
+end)
 
 local function OnLeave()
 	GameTooltip:Hide()
@@ -56,13 +57,19 @@ local function Make(def)
 		button:SetFrameLevel(button:GetFrameLevel() + Plate.LEVELS.texts + 2)
 	end
 	-- ShyDock listens for "SHY_PLATE" (kind, shown).
-	button:HookScript("OnShow", function()
+	-- On screen its plate listens to its unit; off it, to nothing.
+	button:HookScript("OnShow", Shy.Clocked("frames: a frame comes or goes", function()
 		-- The fader first: a party member's plate then fades itself by reach.
 		ns.Fader.Shown(frame)
+		frame.plate:Wake()
 		frame.plate:Update(true)
+		frame.plate:Shown()
 		Shy:Fire("SHY_PLATE", def.kind, true)
-	end)
-	button:HookScript("OnHide", function() Shy:Fire("SHY_PLATE", def.kind, false) end)
+	end))
+	button:HookScript("OnHide", Shy.Clocked("frames: a frame comes or goes", function()
+		frame.plate:Sleep()
+		Shy:Fire("SHY_PLATE", def.kind, false)
+	end))
 	frame.plate:SetUnit(def.unit)
 	F.list[#F.list + 1] = frame
 	F.byKey[def.key] = frame

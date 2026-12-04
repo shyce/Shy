@@ -569,7 +569,9 @@ local function Paint()
 	end
 end
 
+local lookedAt   -- the frame (GetTime) it last looked on
 local function Look()
+	lookedAt = GetTime()
 	if trying and GetTime() - trying > TRY then trying = nil end
 	if not On() and not trying then
 		live = false
@@ -678,13 +680,13 @@ function M.Start()
 	driver = CreateFrame("Frame")
 	driver:Hide()
 	local wait = 0
-	driver:SetScript("OnUpdate", function(_, dt)
+	driver:SetScript("OnUpdate", Shy.Clocked("threat: the meter in a fight", function(_, dt)
 		if card and card.trouble then card:Breathe() end
 		wait = wait - dt
 		if wait > 0 then return end
 		wait = EVERY
 		Look()
-	end)
+	end))
 	-- Woken, and asked again at once, when what it reads changes: a fight begins or ends, a mob's threat list
 	-- changes (anyone in the group pulling what you target), the mob or the group changes.
 	local events = CreateFrame("Frame")
@@ -692,13 +694,21 @@ function M.Start()
 		"UPDATE_MOUSEOVER_UNIT", "GROUP_ROSTER_UPDATE", "PLAYER_ROLES_ASSIGNED", "EDIT_MODE_LAYOUTS_UPDATED" }) do
 		events:RegisterEvent(event)
 	end
-	events:SetScript("OnEvent", function(_, event)
+	events:SetScript("OnEvent", Shy.Clocked("threat: a fight, a target or the group changes", function(_, event)
 		-- The damage meter's rows may have changed size in Edit Mode: these follow.
 		if event == "EDIT_MODE_LAYOUTS_UPDATED" then return ns.Apply() end
+		-- Switched off and not being placed: there is nothing to read or draw.
+		if not (On() or trying or HUD.IsUnlocked()) then return end
+		-- The mouse is read only in a fight, and only where the setting has it (Read's Mob).
+		if event == "UPDATE_MOUSEOVER_UNIT" and not (T.db.hover and Fighting()) then return end
+		-- The game says one change of a mob's list once for each unit that mob is (your target, its nameplate, the
+		-- mouse): the first is looked at, and the rest of that frame have nothing new. (Only while the meter is
+		-- awake: it looks again within moments anyway. Asleep, any of them wakes it.)
+		if event == "UNIT_THREAT_LIST_UPDATE" and lookedAt == GetTime() and driver:IsShown() then return end
 		wait = 0
 		if On() then driver:Show() end
 		Look()
-	end)
+	end))
 	Shy:On("SHY_HUD_LAYOUT", Look)
 	Shy:On("SHY_ROLE", Look)   -- a tank's or healer's layout put on or taken off
 	Shy:On("SHY_THREAT_ROLE", Look)   -- how you are read, picked here or on the nameplates' page

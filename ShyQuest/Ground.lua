@@ -144,7 +144,7 @@ local ORDER = { "kill", "loot", "gather", "talk", "buy", "go", "escort", "farm",
 -- and the word for it where the kind's own doesn't say it.
 local HOW = ns.HOW
 local UNDER = 1        -- the level under the ground (Shy.Way.UNDER), as Data/Levels.lua writes it
-local WORD = { use = "Use", sells = "Buy", start = "Quest" }
+local WORD = { use = "Use", sells = "Buy", auction = "Buy at", start = "Quest" }
 local FOUND = { how = "find" }
 -- What is done to an object (a pine cone, a chest, a totem): it stands where it is, so it is found at
 -- its places, a pointer at each, never ground. Ground is for what wanders round where it stands.
@@ -1051,7 +1051,7 @@ local function Live(id, map, found)
 		local lists, _, whats = R.Ground(id)
 		for index, places in ipairs(lists) do
 			local what = whats[index]
-			if not (what and (what.how == "sells" or what.pinned)) then
+			if not (what and (what.how == "sells" or what.how == "auction" or what.pinned)) then
 				for _, place in ipairs(places) do
 					local points = not place.dungeon and place.map == map and place.points or {}
 					for p = 1, #points, 2 do
@@ -1549,7 +1549,7 @@ end
 -- the ground between the dots of a camp still has its own hover.
 local DOT_REACH = 0.35
 -- How a list serves a quest (GoalPlaces' how) to what its id is of: an NPC or an object.
-local THING = { kill = "n", drops = "n", gives = "n", sells = "n", use = "o", holds = "o" }
+local THING = { kill = "n", drops = "n", gives = "n", sells = "n", auction = "n", use = "o", holds = "o" }
 
 -- The spawn a point is on, of the pointers (`spots`, whose pins stand PIN_LIFT over their places; `up`
 -- the way up in y) and the dots a map shows: the nearest whose picture it is on, as { thing, of (its
@@ -2947,6 +2947,11 @@ function placed.RunJob()
 		if drawn >= most then return end
 	end
 	placed.job = nil
+end
+-- Whether the minimap's ground is at rest: nothing chosen anew, no fill still being laid, no gleam running.
+-- Placed again for the view it was last placed for, it would set nothing.
+function Ground.MiniRests()
+	return not mini.fresh and not placed.job and not miniKept
 end
 function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, square)
 	if not miniSheet then return end

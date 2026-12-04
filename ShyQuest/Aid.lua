@@ -440,8 +440,7 @@ end
 local function Herb(lead)
 	local now = Aid.Now()
 	local plan = now and now.plan
-	-- (Asked for, it need not wait until the potions run low.)
-	if not plan or now.herbalist or (plan.have > plan.low and not R.Asked("aidherb")) then return nil end
+	if not plan or now.herbalist or plan.have > plan.low then return nil end
 	local buy = Herbs(now)
 	if #buy == 0 then return nil end
 	local ids = {}
@@ -553,16 +552,3 @@ end)
 R.AddErrand("aid", Train, "First Aid trainer")
 R.AddErrand("aidmake", Make, "Making First Aid")
 R.AddErrand("aidherb", Herb, "Herbs for First Aid")
--- To ask for: its trainer, while there is something to learn there.
-R.AddOffer("aid", function()
-	local now = Aid.Now()
-	if not now then return {} end
-	if not now.has then return now.level >= LEARN and { { text = "First Aid trainer: learn the skill" } } or {} end
-	return #Due(now) > 0 and { { text = "First Aid trainer: new recipes" } } or {}
-end)
--- ... and an auctioneer, while the potions' herb is short.
-R.AddOffer("aidherb", function()
-	local now = Aid.Now()
-	local buy = now and not now.herbalist and Herbs(now) or {}
-	return buy[1] and { { text = ("Auction house: %d %s"):format(buy[1].count, Name(buy[1].id)) } } or {}
-end)

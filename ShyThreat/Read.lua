@@ -74,10 +74,16 @@ function Rd.Mob()
 	return nil
 end
 
--- Everyone who may be on its list, each once: the raid's units hold you and your pet too.
+-- Everyone who may be on its list, each once: the raid's units hold you and your pet too. The list is kept while
+-- the group is the same size and kind (`listed`): it is asked for at every look.
+local kept, listed
 local function Members()
+	local raid = IsInRaid()
+	local shape = (raid and GetNumGroupMembers() or 0) * 4 + (raid and 2 or 0) + (T.db.pets and 1 or 0)
+	if shape == listed then return kept end
 	local list = {}
-	if IsInRaid() then
+	kept, listed = list, shape
+	if raid then
 		for i = 1, GetNumGroupMembers() do
 			list[#list + 1] = { "raid" .. i }
 			if T.db.pets then list[#list + 1] = { "raidpet" .. i, "raid" .. i } end

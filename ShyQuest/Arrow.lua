@@ -198,54 +198,82 @@ local function Named(stop, leading)
 end
 
 -- The creature an objective is got from, live in the circle once there (a portrait, facing out), in place
--- of the kind's emblem: a square inside the face, so nothing of it reaches the ring. Asked for by the
+-- of the kind's emblem, round in the face. A model takes no mask, so it is drawn in bands of the circle, each
+-- clipped by a frame of its own (Shy.Head.Strips), and nothing of it reaches past the ring. Asked for by the
 -- display it wears where the data knows it (D.Look: drawn at once), else by creature, which comes in only
 -- once the game has met one; until it is in, and for anything else, the emblem stays.
-local PORTRAIT = 28                  -- inside the face's 40: a square that fits the circle
+local HEAD = { r = 19, R = 21.5 }    -- the head's square half-width, and how far out its bands may reach (under the ring)
 local PATIENCE = 1.0                 -- seconds a display is waited for before the creature is asked for instead
+local function Loaded(self)
+	self.loaded = true
+	self:SetPortraitZoom(0.9)
+	self:SetFacing(0)
+	self:SetAlpha(1)
+end
 local function Portrait(frame, d)
-	local model = CreateFrame("PlayerModel", nil, frame)
-	model:SetSize(PORTRAIT, PORTRAIT)
-	model:SetPoint("CENTER", 0, -1)
-	model:SetFrameLevel(frame:GetFrameLevel() + 1)
-	model:Hide()
-	model:SetScript("OnModelLoaded", function(self)
-		self.loaded = true
-		self:SetPortraitZoom(0.9)
-		self:SetFacing(0)
-		self:SetAlpha(1)
-	end)
-	d.portrait = model
+	local host = CreateFrame("Frame", nil, frame)
+	host:SetSize(2 * HEAD.R, 2 * HEAD.R)
+	host:SetPoint("CENTER")
+	host:SetFrameLevel(frame:GetFrameLevel() + 1)
+	host:Hide()
+	local head = { host = host }
+	for i, band in ipairs(Shy.Head.Strips(HEAD.r, HEAD.R)) do
+		local clip = CreateFrame("Frame", nil, host)
+		clip:SetClipsChildren(true)
+		clip:SetFrameLevel(host:GetFrameLevel())
+		clip:SetPoint("BOTTOMLEFT", host, "CENTER", -band[3], band[1])
+		clip:SetPoint("TOPRIGHT", host, "CENTER", band[3], band[2])
+		local model = CreateFrame("PlayerModel", nil, clip)
+		model:SetFrameLevel(host:GetFrameLevel())
+		model:SetPoint("TOPLEFT", host, "CENTER", -HEAD.r, HEAD.r - 1)
+		model:SetPoint("BOTTOMRIGHT", host, "CENTER", HEAD.r, -HEAD.r - 1)
+		model:SetScript("OnModelLoaded", Loaded)
+		head[i] = model
+	end
+	d.portrait = head
 end
 
--- Shows `creature` in the circle (nil: none). Whether its model is in, so it stands in for the emblem.
-local function Face(d, creature)
-	local model = d.portrait
-	if not model then return false end
-	if model.creature ~= creature then
-		model.creature, model.loaded, model.asked = creature, false, GetTime()
-		model:SetAlpha(0)
+-- One band's model asked for `creature`, and followed until it is in.
+local function Ask(model, creature, display)
+	model.loaded, model.asked = false, GetTime()
+	model:SetAlpha(0)
+	model:ClearModel()
+	model.display = display or nil
+	-- (The creature as itself, its display beside it: drawn at once for one the game has met.)
+	if creature then model:SetCreature(creature, display or 0) end
+end
+local function Follow(model)
+	if model.loaded then return true end
+	-- (Some models are in before the frame says so.)
+	local ok, file = pcall(model.GetModelFileID, model)
+	if ok and type(file) == "number" and file > 0 then
+		Loaded(model)
+	elseif model.display and GetTime() - model.asked > PATIENCE then
+		-- Nothing in after a moment (a creature the game hasn't met): its display alone.
+		local display = model.display
+		model.display = nil
 		model:ClearModel()
+		model:SetDisplayInfo(display)
+	end
+	return model.loaded == true
+end
+
+-- Shows `creature` in the circle (nil: none). Whether its every band is in, so it stands in for the emblem.
+local function Face(d, creature)
+	local head = d.portrait
+	if not head then return false end
+	if head.creature ~= creature then
+		head.creature = creature
 		local display = creature and ns.Data.Look("n", creature)
-		model.display = display or nil
-		-- (The creature as itself, its display beside it: drawn at once for one the game has met.)
-		if creature then model:SetCreature(creature, display or 0) end
+		for _, model in ipairs(head) do Ask(model, creature, display) end
 	end
-	model:SetShown(creature ~= nil)
-	if creature and not model.loaded then
-		-- (Some models are in before the frame says so.)
-		local ok, file = pcall(model.GetModelFileID, model)
-		if ok and type(file) == "number" and file > 0 then
-			model:GetScript("OnModelLoaded")(model)
-		elseif model.display and GetTime() - model.asked > PATIENCE then
-			-- Nothing in after a moment (a creature the game hasn't met): its display alone.
-			local display = model.display
-			model.display = nil
-			model:ClearModel()
-			model:SetDisplayInfo(display)
-		end
+	head.host:SetShown(creature ~= nil)
+	if not creature then return false end
+	local all = true
+	for _, model in ipairs(head) do
+		if not Follow(model) then all = false end
 	end
-	return creature ~= nil and model.loaded == true
+	return all
 end
 
 -- With nowhere more to point, what fills the dial in place of the yards: its emblem in its color, the ring
@@ -283,6 +311,7 @@ end
 -- of it: on the ground where what it asks for is found (among), that, in its kind's color, the line naming
 -- what is got from here and what other quests find here too (R.Found); arrived at the stop (yards, within
 -- ARRIVED), what the stop is for (Emblem), the line as it was. Nothing on the way.
+local lighter = setmetatable({}, { __mode = "k" })   -- a shade -> a light of it (asked five times a second: made once)
 local function Here(yards)
 	local among = Among(target)
 	if among then
@@ -290,8 +319,12 @@ local function Here(yards)
 		local leading = target.leading
 		local own = leading and leading.several and leading.shade
 		if own then
-			return ns.ToneSign(among), own, target.found or "Found around here",
-				{ own[1] + (1 - own[1]) * 0.35, own[2] + (1 - own[2]) * 0.35, own[3] + (1 - own[3]) * 0.35 }
+			local light = lighter[own]
+			if not light then
+				light = { own[1] + (1 - own[1]) * 0.35, own[2] + (1 - own[2]) * 0.35, own[3] + (1 - own[3]) * 0.35 }
+				lighter[own] = light
+			end
+			return ns.ToneSign(among), own, target.found or "Found around here", light
 		end
 		return ns.ToneSign(among), ns.ToneColor(among), target.found or "Found around here", C.good
 	end
@@ -687,54 +720,115 @@ function Upper(text)
 end
 ns.Upper = Upper      -- (Route.lua fits the line under the name to the plate as the head says it)
 
+-- (Another theme: the circle is told everything again.)
+Shy:On("SHY_THEME", function()
+	if seat then seat.told = nil end
+end)
+
+-- The line as the head says it: the same one most times it is asked, so the last is kept.
+local lined = {}
+local function Line(text)
+	if issecretvalue(text) then return text end
+	if lined.text ~= text then lined.text, lined.said = text, Upper(text) end
+	return lined.said
+end
+
+-- What the head is working out, said under the name while it spins; nil when nothing is. Said once it has taken
+-- BUSY_SAID seconds, as the spinner waits that long too: what is done at once never flickers.
+local BUSY_SAID = 0.3
+local busySince
+local function Busy()
+	if not target then return nil end
+	local about = target.about
+	if about and about.finding == true then return about.doing or "Finding the quickest way" end
+	if target.north == nil or target.continent == nil then return nil end
+	local trailing, toward = Shy.Way.Trailing(target.continent, target.north, target.west)
+	if not trailing then return nil end
+	return toward and ("Finding the path to " .. toward) or "Finding the path"
+end
+
 -- The plate's line under the name, and what fills the circle while it is found here or carried.
+-- (Asked five times a second: each piece of the circle is told only what changed. d.told: as last given.)
 local function HeadWrite()
 	local d = seat
 	if not (d and target) then return end
 	voice.underColor = nil
 	local sign, color, label, said = Aboard()
 	local yards = Yards()
-	if not sign then sign, color = Here(yards) end
+	local words, ink
+	if not sign then sign, color, words, ink = Here(yards) end
 	-- There (or carried): the emblem over a face of its color, the ring in that color too. On the way the
 	-- circle is the card's lead as it stands while the arrow is up: the ring and the weave in the accent's
 	-- light, the arrow in it, and the stop's mark over the circle's lower right.
 	local there = sign ~= nil
 	-- On its ground, the creature it is got from stands in the circle in place of the emblem, once the game
 	-- has it: the ring in the objective's color is its one bezel, the weave behind it quiet steel.
-	local faced = Face(d, not label and Among(target) and target.leading and target.leading.creature or nil)
-	d.mark:SetShown(there and not faced)
-	if there then
-		d.mark:SetTexCoord(unpack(ns.MarkPicture(sign)))
-		UI.Tint(d.mark, color)
-		UI.Tint(d.face, color)
-		Shy.Skin.WeaveTint(d.weave, faced and Theme.skin.metal or color)
-	else
-		UI.Tint(d.face, C.hot)
-		Shy.Skin.WeaveTint(d.weave, C.hot)
+	local among = Among(target)
+	local faced = Face(d, not label and among and target.leading and target.leading.creature or nil)
+	local told = d.told
+	if not told then
+		told = {}
+		d.told = told
 	end
-	if target.mark and not label then d.tag:Set(target.mark, false, nil, target.tone) end
-	d.tag:SetShown(not there and target.mark ~= nil)
+	local marked = there and not faced
+	if told.marked ~= marked then
+		told.marked = marked
+		d.mark:SetShown(marked)
+	end
+	local hue = there and color or C.hot
+	if told.sign ~= sign or told.hue ~= hue or told.faced ~= faced then
+		told.sign, told.hue, told.faced = sign, hue, faced
+		if there then
+			d.mark:SetTexCoord(unpack(ns.MarkPicture(sign)))
+			UI.Tint(d.mark, color)
+			UI.Tint(d.face, color)
+			Shy.Skin.WeaveTint(d.weave, faced and Theme.skin.metal or color)
+		else
+			UI.Tint(d.face, C.hot)
+			Shy.Skin.WeaveTint(d.weave, C.hot)
+		end
+	end
+	local mark = not label and target.mark or nil
+	if mark and (told.mark ~= mark or told.tone ~= target.tone) then
+		told.mark, told.tone = mark, target.tone
+		d.tag:Set(mark, false, nil, target.tone)
+	end
+	local tagged = not there and target.mark ~= nil
+	if told.tagged ~= tagged then
+		told.tagged = tagged
+		d.tag:SetShown(tagged)
+	end
 	if label then
-		saying = Upper(Landing(said))
+		saying = Line(Landing(said))
 		return
 	end
-	if Among(target) then
+	-- (Working something out for longer than a moment, as the head's spinner waits: what, in place of the yards.)
+	local doing = Busy()
+	if not doing then
+		busySince = nil
+	else
+		busySince = busySince or GetTime()
+		if GetTime() - busySince >= BUSY_SAID then
+			saying = Line(doing)
+			return
+		end
+	end
+	if among then
 		-- (In a quest of several: what the objective at hand is got from, in its color.)
-		local _, _, words, ink = Here(yards)
-		saying = Upper(words or target.found or "Found around here")
+		saying = Line(words or target.found or "Found around here")
 		voice.underColor = ink or C.good
 		return
 	end
 	local offText, offColor = JustOff()
 	if offText then
-		saying = Upper(offText)
+		saying = Line(offText)
 		voice.underColor = offColor
 		return
 	end
 	if yards then
-		saying = Upper(Away(yards, target))
+		saying = Line(Away(yards, target))
 	else
-		saying = Upper(Where(target) .. (W.Known() and "  (another continent)" or ""))
+		saying = Line(Where(target) .. (W.Known() and "  (another continent)" or ""))
 	end
 	-- Close to a cliff the way goes down or water it walks over: the spell to cast, in its picture.
 	local cue = yards and ns.Glide and ns.Glide.Cue(target.continent, target.north, target.west, target.floor, target.up)
@@ -804,12 +898,11 @@ voice = {
 	seat = SeatIn,
 	title = function() return target and (lead or target.title) or "" end,
 	under = function() return saying end,
-	-- The head's spinner, read every frame. It runs while the journey is worked out (Route.lua) or the line to
-	-- the target isn't found yet. Both are table reads.
+	-- The head's spinner, read every frame, and what it is working out (the line under the name says it). It runs
+	-- while the journey is worked out (Route.lua: which walk is being timed) or the line to the target isn't
+	-- found yet (the path, or the next stretch of a long walk: Shy.Way.Trailing). Both are table reads.
 	busy = function()
-		if not target then return false end
-		if target.about and target.about.finding == true then return true end
-		return target.north ~= nil and target.continent ~= nil and Shy.Way.Trailing(target.continent, target.north, target.west)
+		return Busy() or false
 	end,
 	menu = Menu,
 	hover = function(owner)

@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffHits|r
 ## Notes: Damage and healing numbers beside the nameplate |cff888888/shy hits|r
 ## Author: Shyce Cream
-## Version: 5.4.8
-## X-Date: 2026-12-02
+## Version: 5.4.10
+## X-Date: 2026-12-04
 ## IconTexture: Interface\AddOns\ShyHits\Media\ShyHitsMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1

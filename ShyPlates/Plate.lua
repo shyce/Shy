@@ -37,6 +37,14 @@ P.all = setmetatable({}, { __mode = "k" })   -- every plate, the spares too
 -- under the mouse: kept as each plate learns it, so Driver.lua walks these alone.
 P.aimed = setmetatable({}, { __mode = "k" })
 P.hovered = setmetatable({}, { __mode = "k" })
+-- The plates of what is yours (your pet, a totem, a guardian). P.Mine, where set, is told when one comes or goes.
+P.mine = setmetatable({}, { __mode = "k" })
+local function Mine(self, mine)
+	mine = mine or nil
+	if P.mine[self] == mine then return end
+	P.mine[self] = mine
+	if P.Mine then P.Mine() end
+end
 
 local RAID_ICONS = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 -- The plate's states, in its own colors and art (no light laid round it: that washes the art out). Under the mouse
@@ -62,13 +70,17 @@ local FONTS = {
 	game = { roman = "Fonts\\FRIZQT__.TTF", russian = "Fonts\\FRIZQT___CYR.TTF" },
 }
 
--- The plate's parts (db.border, db.bar, db.font): each the game's or ours, or "look": the game's while the look
--- wears the game's art (UI.LookGameArt), ours otherwise. -> "game", or "theme" ("shy" for the font), or "none".
+-- The plate's parts (db.border, db.bar, db.font): each Forever's or ours, or "look": Forever's while the look wears
+-- the game's art (UI.LookGameArt), ours otherwise. -> "game", or "theme" ("shy" for the font), or "none".
+-- A look that wears the game's art is Forever's own, drawn again to take a color: its border and its bar are
+-- Forever's whatever was picked (no border is still no border). Its font stays a pick.
 local OURS = { border = "theme", bar = "theme", font = "shy" }
+function P.PartOf(part, value)
+	if part ~= "font" and value ~= "none" and UI.LookGameArt() then return "game" end
+	return UI.LookPart(value, OURS[part])
+end
 function P.Part(part)
-	local value = ns.T.db[part]
-	if value == "look" then return UI.LookGameArt() and "game" or OURS[part] end
-	return value
+	return P.PartOf(part, ns.T.db[part])
 end
 
 -- The game's nameplate style (its setting, NamePlateConstants.STYLE_CVAR), as its art goes: "classic" (its old border
@@ -92,21 +104,17 @@ function P.GameBar()
 	return C.SMALL_HEALTH_BAR_HEIGHT
 end
 
--- The game's art for each style, as its nameplates lay it round a bar (Blizzard_NamePlateUnitFrame): classic, a
--- border `width` across round a bar its classic height, the bar `left` in from its left, `right` from its right and
--- `over` under its top (`under` past its foot), all growing with the bar; modern, a back from `left` left of the bar and
--- `over` over it to `right` past its right and `under` past its foot, in the game's units whatever the bar's height.
+-- The game's fill for each style, as its nameplates fill a bar (Blizzard_NamePlateUnitFrame): greyed, so the unit's
+-- color tints it.
 local GAME = {
-	classic = { fill = "Interface\\TargetingFrame\\UI-TargetingFrame-BarFill", file = "Interface\\Tooltips\\Nameplate-Border",
-		width = 128, left = 3.5, right = 20.75, over = 2.5, under = 3.5 },
-	modern = { fill = "UI-HUD-CoolDownManager-Bar", atlas = "UI-HUD-CoolDownManager-Bar-BG",
-		left = 2, right = 6, over = 3, under = 6 },
+	classic = { fill = "Interface\\TargetingFrame\\UI-TargetingFrame-BarFill" },
+	modern = { fill = "UI-HUD-CoolDownManager-Bar" },
 }
--- In the look that wears the game's art the modern bar sits in the game's thin line (UI.NativeLine), over the bar:
--- its inside meets the bar on every side. (With air between them, the line's inner shadow hid it top and left, but
--- right and foot a full bar stopped short of its frame.) A dark ground fills the line's inside, from under its
--- keyline (UI.NATIVE_GROUND): nothing of the world shows between the line and the bar, none of the ground past the
--- line's cut corners.
+-- Forever's border is our own drawing of the game's thin line (UI.NativeLine), so it takes the theme's color: over
+-- the bar, its inside meeting the bar on every side. (With air between them, the line's inner shadow hid it top and
+-- left, but right and foot a full bar stopped short of its frame.) A dark ground fills the line's inside, from under
+-- its keyline (UI.NATIVE_GROUND): nothing of the world shows between the line and the bar, none of the ground past
+-- the line's cut corners.
 -- MEET: the line's right and foot that much further in, over the bar's: its inside keyline there lets the ground
 -- through, and a bar ending at it read a pixel short.
 local LINE = { GROUND = { 0.04, 0.04, 0.04, 0.9 }, MEET = 1 }
@@ -128,11 +136,12 @@ end
 -- track (an overlay on the health bar: UpdateNear) takes the fill alone.
 function P.Fill(bar, part)
 	local style = part == "game" and P.GameStyle() or "theme"
-	-- (The game's art worn because the look wears it, not picked: the look's own fill, as a unit's tooltip wears it, so
-	-- the two read as one. The game's nameplate fill is for one who picks it.)
-	if ns.T.db.bar == "look" then style = "theme" end
+	-- (In the look that wears the game's art, its own fill, as a unit's tooltip wears it, so the two read as one. The
+	-- game's nameplate fill is for one who picks Forever in another look.)
+	if UI.LookGameArt() then style = "theme" end
 	if bar.worn == style then return end
 	bar.worn = style
+	bar.toned = nil   -- (another fill: its color told again, Plate:SetTone)
 	local trough = bar.trough
 	if style == "theme" then
 		Skin.HatchBar(bar)
@@ -263,6 +272,10 @@ function P.Create(parent, reader)
 	-- Clear of the game's own fading (far off, behind a wall): a plate is layers over each other, and faded they show
 	-- through one another (the ground through the bar, the frame through the seal). It dims itself, beside your target.
 	root:SetIgnoreParentAlpha(true)
+	-- Clear of its nameplate's scale too: its size is the interface's times its own (Plate:Size). So a pixel on it is
+	-- known without measuring a nameplate, and stays the same wherever it hangs (your pet's, lifted off its
+	-- nameplate) and whatever the game does to its nameplates' size.
+	root:SetIgnoreParentScale(true)
 	self.root = root
 	-- The layer every plate is drawn in. (Nameplates are in the game's own WORLD layer: a frame of ours on one
 	-- keeps the layer it was made in.)
@@ -272,11 +285,12 @@ function P.Create(parent, reader)
 	self.house = house
 	-- The look's own small housing round the bar, as a tooltip's or a bubble's (UI.Panel's mini make), on a shell
 	-- standing out past the plate by as much of the look's border as is wider than the plate's own edge: the bar
-	-- keeps its size in every look. Told its size: nothing on a nameplate may be measured (LayShell).
+	-- keeps its size in every look. Told its size: nothing on a nameplate may be measured (LayShell). Told its scale
+	-- from the start, so its edge is laid once.
 	local shell = CreateFrame("Frame", nil, house)
 	self.shell = shell
 	UI.Panel(shell, { hud = true, mini = true, brackets = false, line = false, fill = UI.colors.panel,
-		told = { L.HOUSING, L.HOUSING, 1 } })
+		told = { L.HOUSING, L.HOUSING, self:Pixel() } })
 
 	self.shade = Sliced(root, "BACKGROUND", -8, L.SHADE, L.SHADE_SLICE)
 
@@ -290,9 +304,7 @@ function P.Create(parent, reader)
 	-- layers are made when a look first lays one (Plate:Sky).
 	self.seed = { math.random(), math.random() }
 
-	local health = Bar(house)
-	health:SetPoint("TOPLEFT", L.INSET, -L.INSET)
-	health:SetHeight(L.HEALTH - 2 * L.INSET)
+	local health = Bar(house)   -- (laid by Arrange)
 	self.health = health
 	-- Faint fill color on the empty part of the bar.
 	health.wash = health:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -323,11 +335,9 @@ function P.Create(parent, reader)
 	self.edge = Sliced(rim, "BORDER", 0, L.EDGE, L.EDGE_SLICE)
 	self.edge:SetAllPoints()
 	self:Shiny(self.edge, rim, "BORDER", 1)
-	-- The game's own art round the bar (LayGame): the modern back under it, the classic border over it.
+	-- Forever's border round the bar (LayGame): our line over it, a dark ground under it.
 	self.gameBack = house:CreateTexture(nil, "BACKGROUND", nil, 3)
 	self.gameBack:Hide()
-	self.gameRim = rim:CreateTexture(nil, "BORDER", nil, 4)
-	self.gameRim:Hide()
 	self.gameLine = CreateFrame("Frame", nil, rim)
 	self.gameLine:Hide()
 	-- A look's mini border as files (its miniArt), laid by the plate's own numbers (LayMini): nothing on a nameplate
@@ -382,8 +392,7 @@ function P.Create(parent, reader)
 
 	-- Runs flashes and the gleam; its OnUpdate is set only while one is active.
 	self.lights = CreateFrame("Frame", nil, root)
-	self.events = CreateFrame("Frame", nil, root)
-	self.events:SetScript("OnEvent", function(_, event) self:OnEvent(event) end)
+	self.lights.plate = self
 	self:Arrange()
 	self:Paint()
 	-- The housing and all in it (the bars, their art and border) laid out to whole pixels, as the game's plate is:
@@ -757,8 +766,9 @@ function Plate:Scale()
 	return self:Look().scale
 end
 
+-- The interface's scale times the plate's (it doesn't take its nameplate's: Create).
 function Plate:Size()
-	self.root:SetScale(self:Scale())
+	self.root:SetScale(UIParent:GetEffectiveScale() * self:Scale())
 end
 
 -- Applies every setting that affects size, position or font.
@@ -769,7 +779,13 @@ function Plate:Arrange()
 	self.width, self.nameSize, self.scaled = width, look.nameSize, look.scale
 	self:Size()
 	root:SetSize(width, L.HEALTH)
-	health:SetSize(L.Fill(width), L.HEALTH - 2 * L.INSET)
+	-- The bar by two corners, each the edge's whole pixels in from the plate's (laid to whole pixels: Create), so
+	-- the frame meets it alike on every side. (Its end by the root's: a tag's compartment runs the housing on past it.)
+	local per = self:Pixel()
+	local inset = L.Px(L.INSET, per)
+	health:ClearAllPoints()
+	health:SetPoint("TOPLEFT", root, "TOPLEFT", inset, -inset)
+	health:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", -inset, inset)
 	self:LayMini()
 	self:LayGame()
 
@@ -781,8 +797,8 @@ function Plate:Arrange()
 	P.MeasureDigit()
 
 	self.execute:ClearAllPoints()
-	self.execute:SetPoint("TOP", health, "TOPLEFT", L.Fill(width) * L.EXECUTE, 0)
-	self.execute:SetPoint("BOTTOM", health, "BOTTOMLEFT", L.Fill(width) * L.EXECUTE, 0)
+	self.execute:SetPoint("TOP", health, "TOPLEFT", L.Fill(width, per) * L.EXECUTE, 0)
+	self.execute:SetPoint("BOTTOM", health, "BOTTOMLEFT", L.Fill(width, per) * L.EXECUTE, 0)
 
 	ns.Cast.Arrange(self)
 	ns.Auras.Arrange(self)
@@ -1025,6 +1041,7 @@ end
 function Plate:Paint()
 	-- The palette's tables changed in place: what was told last is told again.
 	self.edgeColor, self.keelColor, self.markShown = nil, nil, nil
+	if self.said then self.said.glyphColor = nil end
 	local panel = UI.colors.panel
 	self.bg:SetColorTexture(panel[1], panel[2], panel[3], 1)
 	-- The look: its face over the fill (nameplates stay solid), its share of the shadow, and its border: its mini
@@ -1168,12 +1185,11 @@ function Plate:LayHousing()
 	LaySides(self, self.mini, art, self.house, span, L.HEALTH, L.INSET)
 end
 
--- Pixels a unit on a plate, for its housing's whole-pixel art: the interface's, at the plate's own scale (a
--- nameplate's own can't be read).
+-- Pixels a unit on a plate, for its housing's whole-pixel art: the interface's at the plate's own scale, which is all
+-- its scale is (Plate:Size). Worked out, never read off the plate: a nameplate's frames may refuse to be measured.
 function Plate:Pixel()
-	local scale = UIParent:GetEffectiveScale()
-	if not scale or issecretvalue(scale) or scale <= 0 then return nil end
-	return scale * self:Scale() / PixelUtil.GetPixelToUIUnitFactor()
+	local per = UI.Per(UIParent)
+	return per and per * self:Scale()
 end
 
 -- Where the housing's inside ends, in from its outer edge: the plate's edge, or a look's frame where that is thinner.
@@ -1227,15 +1243,21 @@ function Plate:LayShell()
 	end
 	if not housed then return end
 	local h = shell.shyLook
-	local l, t, r, b = UI.LookBorder(h)
-	l, t, r, b = math.max(0, l - L.INSET), math.max(0, t - L.INSET), math.max(0, r - L.INSET), math.max(0, b - L.INSET)
+	local per = self:Pixel()
 	local span = (self.width or ns.T.db.width) + (self.reach or 0)
-	local w, tall, per = span + l + r, L.HEALTH + t + b, self:Pixel()
 	local was = self.shellAt
 	if not was then
 		was = {}
 		self.shellAt = was
 	end
+	-- The frame's inner face on the bar's edge, each a whole number of pixels in (UI.LookFlush): the shell stands out
+	-- past the plate by the difference. Its border is measured at the scale it is told (a crisp frame's art is drawn
+	-- at a whole step there), so a new scale is told first, then the shell laid by the border it gives.
+	if h.per ~= per then UI.LookTell(h, span, L.HEALTH, per) end
+	local l, t, r, b = UI.LookFlush(h, per)
+	local i = UI.Px(L.INSET, per)
+	l, t, r, b = math.max(0, l - i), math.max(0, t - i), math.max(0, r - i), math.max(0, b - i)
+	local w, tall = span + l + r, L.HEALTH + t + b
 	if was[1] ~= l or was[2] ~= t or was[3] ~= r or was[4] ~= b then
 		was[1], was[2], was[3], was[4] = l, t, r, b
 		shell:ClearAllPoints()
@@ -1266,7 +1288,7 @@ function Plate:LayMini()
 		if plaque then WearRim(plaque.rim, art) end
 		if not art.sides and not self.housed then WearRim(self:LookRim(), art) end
 	end
-	-- Your theme's border is the look's own housing round the bar (LayShell): its face, fill and shadow with it.
+	-- ShyUI's border is the look's own housing round the bar (LayShell): its face, fill and shadow with it.
 	self:LayShell()
 	local housed = self.housed
 	-- A look that lays its own face wears it in place of its material's.
@@ -1303,95 +1325,52 @@ function Plate:LayMini()
 	if self.unit then self:UpdateEdge() end
 end
 
--- The game's own art round the bar, in the game's nameplate style, while the border is the game's: laid by the
--- plate's own numbers (a nameplate can't be measured), the game's offsets scaled from its bar's height to ours.
+-- Forever's border round the bar while the plate wears it: our line (LINE), laid by the plate's own numbers (a
+-- nameplate can't be measured), round the housing and a tag's compartment with it.
 function Plate:LayGame()
-	local game = P.Part("border") == "game" and self.mode == "full"
-	local style = game and P.GameStyle() or nil
-	-- In the look that wears the game's art, its metal: the game's frame greyed and lit bronze or silver, as the
-	-- frames and the gryphons beside it. Picked in another look, as the game draws it.
-	local metal = UI.LookGameArt() and UI.LookMetal() or nil
+	local lined = P.Part("border") == "game" and self.mode == "full"
+	-- (Lit in the look's metal where it has one: lit again when that changes.)
+	local metal = UI.LookMetal()
 	if metal ~= self.gameMetal then
 		self.gameMetal = metal
-		self:TintGame()
+		if self.gameLined then self:TintGame() end
 	end
-	-- (Its frame is the plate's one outline: the plate's own edge stands down over it, ShowEdge.)
-	if (style ~= nil) ~= self.gameShown then
-		self.gameShown = style ~= nil
+	-- (Its line is the plate's one outline: the plate's own edge stands down over it, ShowEdge.)
+	if lined ~= self.gameShown then
+		self.gameShown = lined
 		self:ShowEdge()
 	end
-	-- (The look that wears the game's art seats the modern bar in the game's line.)
-	local lined = style == "modern" and metal ~= nil
 	-- (The line stands off the housing by whole pixels, so it, its ground and the bar round alike: laid again at
 	-- another size.)
 	local per = lined and self:Pixel() or nil
-	local key = style and (style .. (self.width or 0) .. ":" .. L.HEALTH .. (lined and ":line" .. (per or "") or "")) or false   -- (name only: none)
+	local key = lined and (L.HEALTH .. ":" .. per) or false   -- (none, or a name: no line)
 	if key == self.gameKey then return end
 	self.gameKey = key
-	local back, rim = self.gameBack, self.gameRim
-	back:SetShown(style == "modern")
-	rim:SetShown(style == "classic")
-	self.gameLine:SetShown(lined)
+	local back, line = self.gameBack, self.gameLine
+	back:SetShown(lined)
+	line:SetShown(lined)
 	self.gameLined = lined
-	if lined then
-		-- (Whole pixels, rounded down: its inside never falls short of the bar, at most a pixel over its edge.)
-		local out = UI.NATIVE_LINE - L.INSET
-		if per then out = math.floor(out * per) / per end
-		local line = self.gameLine
-		line:ClearAllPoints()
-		line:SetPoint("TOPLEFT", self.house, "TOPLEFT", -out, out)
-		line:SetPoint("BOTTOMRIGHT", self.house, "BOTTOMRIGHT", out - LINE.MEET, LINE.MEET - out)
-		self.gameLineTall = L.HEALTH + 2 * out - LINE.MEET
-		back:SetColorTexture(LINE.GROUND[1], LINE.GROUND[2], LINE.GROUND[3], LINE.GROUND[4])
-		back:SetSnapToPixelGrid(true)
-		back:SetTexelSnappingBias(0)
-		back:ClearAllPoints()
-		local inside = UI.NATIVE_GROUND - out
-		back:SetPoint("TOPLEFT", self.house, "TOPLEFT", inside, -inside)
-		back:SetPoint("BOTTOMRIGHT", self.house, "BOTTOMRIGHT", -inside, inside)
-		self:TintGame()
-		return
-	end
-	if not style then return end
-	local art, health = GAME[style], self.health
-	-- (Classic's border grows with its bar: its height to the game's classic one, its length to the bar's between
-	-- its ends. Modern's back stands off the bar by the same units at any height.)
-	local classic = style == "classic"
-	local k = classic and (L.HEALTH - 2 * L.INSET) / NamePlateConstants.CLASSIC_HEALTH_BAR_HEIGHT or 1
-	local t = style == "modern" and back or rim
-	if style == "modern" then
-		t:SetAtlas(art.atlas)
-	else
-		t:SetTexture(art.file)
-		t:SetTexCoord(0, 1, 0.5, 1)
-	end
-	-- (Classic's border is one picture: its ends scale across as the bar's length is to the game's.)
-	local kx = classic and L.Fill(self.width or ns.T.db.width) / (art.width - art.left - art.right) or k
-	t:ClearAllPoints()
-	t:SetPoint("TOPLEFT", health, "TOPLEFT", -art.left * kx, art.over * k)
-	if classic then
-		t:SetPoint("BOTTOMRIGHT", health, "BOTTOMRIGHT", art.right * kx, -art.under * k)
-	else
-		-- (Modern's back runs on round a tag's compartment, as far past the housing's end as past the bar's: the tag
-		-- stands inside the one frame, not under its right side.)
-		t:SetPoint("BOTTOMRIGHT", self.house, "BOTTOMRIGHT", art.right - L.INSET, L.INSET - art.under)
-	end
+	if not lined then return end
+	-- (Whole pixels, rounded down: its inside never falls short of the bar, at most a pixel over its edge.)
+	local out = math.floor((UI.NATIVE_LINE - L.INSET) * per) / per
+	line:ClearAllPoints()
+	line:SetPoint("TOPLEFT", self.house, "TOPLEFT", -out, out)
+	line:SetPoint("BOTTOMRIGHT", self.house, "BOTTOMRIGHT", out - LINE.MEET, LINE.MEET - out)
+	self.gameLineTall = L.HEALTH + 2 * out - LINE.MEET
+	back:SetColorTexture(LINE.GROUND[1], LINE.GROUND[2], LINE.GROUND[3], LINE.GROUND[4])
+	back:SetSnapToPixelGrid(true)
+	back:SetTexelSnappingBias(0)
+	back:ClearAllPoints()
+	local inside = UI.NATIVE_GROUND - out
+	back:SetPoint("TOPLEFT", self.house, "TOPLEFT", inside, -inside)
+	back:SetPoint("BOTTOMRIGHT", self.house, "BOTTOMRIGHT", -inside, inside)
+	self:TintGame()
 end
 
--- The game's art in its metal, or in a meaning's color while the plate carries one (your target, a rank): its frame
--- is then the plate's one outline, as a look's own border carries it.
+-- Forever's line lit in its own color, or a meaning's while the plate carries one (your target, a rank): it is then
+-- the plate's one outline, as a look's own border carries it.
 function Plate:TintGame()
-	if self.gameLined then
-		UI.NativeLine(self.gameLine, self.gameMeaning, self.gameLineTall)
-		self.gameBack:SetDesaturated(false)
-		self.gameBack:SetVertexColor(1, 1, 1)
-		return
-	end
-	local c = self.gameMeaning or self.gameMetal
-	for _, t in ipairs({ self.gameBack, self.gameRim }) do
-		t:SetDesaturated(c ~= nil)
-		if c then t:SetVertexColor(c[1], c[2], c[3]) else t:SetVertexColor(1, 1, 1) end
-	end
+	if self.gameLined then UI.NativeLine(self.gameLine, self.gameMeaning, self.gameLineTall) end
 end
 
 -- The plaque's mini border, laid by its length: the name's width, read off a font string of our own (a nameplate's
@@ -1690,56 +1669,189 @@ local UNIT_EVENTS = {
 local HANDLERS = {
 	UNIT_HEALTH = "UpdateHealth", UNIT_MAXHEALTH = "UpdateHealth",
 	UNIT_NAME_UPDATE = "UpdateName", UNIT_LEVEL = "UpdateName",
-	UNIT_THREAT_LIST_UPDATE = "UpdateColor", UNIT_THREAT_SITUATION_UPDATE = "UpdateColor", UNIT_TARGET = "UpdateColor",
+	UNIT_THREAT_LIST_UPDATE = "ColorSoon", UNIT_THREAT_SITUATION_UPDATE = "ColorSoon", UNIT_TARGET = "ColorSoon",
+}
+
+-- A plate's color told once a frame, however often it's asked for: in a pull one plate hears its threat list, its
+-- standing and its target, and the group's news on top, all before the frame is drawn. `soon`: the plates waiting.
+-- (One timer a frame at most: the first plate to wait asks for it.)
+local soon = {}
+local Paint = Shy.Clocked("plates: colors told this frame", function()
+	for plate in pairs(soon) do
+		soon[plate] = nil
+		local unit = plate.unit
+		if unit and plate.read.Exists(unit) then plate:UpdateColor() end
+	end
+end)
+function Plate:ColorSoon()
+	if soon[self] then return end
+	if not next(soon) then C_Timer.After(0, Paint) end
+	soon[self] = true
+end
+
+-- A unit's events come through one listener a unit, registered once and kept: the game hands the same few
+-- nameplate units round, so a plate that comes or goes registers nothing. `heard`: the plate on each unit now.
+-- A plate read through another reader than the game's hears its casts alone.
+local ears, heard, casts = {}, {}, nil
+local Hear = Shy.Clocked("plates: a unit's events", function(ear, event, _, _, _, by)
+	local plate = heard[ear.unit]
+	if not plate then return end
+	if casts[event] then
+		ns.Cast.OnEvent(plate, event, by)
+	elseif plate.read == U then
+		plate:OnEvent(event)
+	end
+end)
+local function Ear(unit)
+	local ear = ears[unit]
+	if not ear then
+		if not casts then
+			casts = {}
+			for _, event in ipairs(ns.Cast.EVENTS) do casts[event] = true end
+		end
+		ear = CreateFrame("Frame")
+		ear.unit = unit
+		ear:SetScript("OnEvent", Hear)
+		ears[unit] = ear
+	end
+	if not ear.on then
+		ear.on = true
+		for _, event in ipairs(UNIT_EVENTS) do ear:RegisterUnitEvent(event, unit) end
+		for _, event in ipairs(ns.Cast.EVENTS) do ear:RegisterUnitEvent(event, unit) end
+	end
+end
+
+-- Every listener let go (the plates switched off): none hears a thing until a plate comes again.
+function P.Deafen()
+	for _, ear in pairs(ears) do
+		if ear.on then
+			ear.on = nil
+			ear:UnregisterAllEvents()
+		end
+	end
+end
+
+-- Behind a wall a plate glides to its share (Fade: none hidden, L.WALL.alpha faded, all in sight) over L.WALL.glide
+-- seconds, so an edge the game can't make up its mind about never pops. self.veil: the share now; self.veilTo: where
+-- it is going. One frame runs while any plate is on its way.
+local veiling = {}
+local veiler
+local Veil = Shy.Clocked("plates: behind walls, fading", function(_, elapsed)
+	local step = elapsed / L.WALL.glide
+	for plate, to in pairs(veiling) do
+		local now = plate.veil or to
+		now = now < to and math.min(to, now + step) or math.max(to, now - step)
+		plate.veil = now
+		if now == to then veiling[plate] = nil end
+		plate:Fade()
+	end
+	if not next(veiling) then veiler:SetScript("OnUpdate", nil) end
+end)
+
+-- Every plate on its way is put where it is going (tests; drawings of the screen).
+function P.Settle()
+	for plate, to in pairs(veiling) do
+		veiling[plate] = nil
+		plate.veil = to
+		plate:Fade()
+	end
+	if veiler then veiler:SetScript("OnUpdate", nil) end
+end
+
+-- The share the plate shows behind its wall, gliding to `to` (at once the first time it is told).
+local function Veiled(self, to)
+	if self.veil == nil then
+		self.veil, self.veilTo = to, to
+		return to
+	end
+	if self.veilTo ~= to then
+		self.veilTo = to
+		if self.veil ~= to then
+			veiling[self] = to
+			veiler = veiler or CreateFrame("Frame")
+			veiler:SetScript("OnUpdate", Veil)
+		else
+			veiling[self] = nil
+		end
+	end
+	return self.veil
+end
+
+-- The rest of a dress, each part under its own clock (Update's parts have theirs: WHOLE).
+local DRESSED = {
+	forget = Shy.Clocked("plates: dressed, the last unit's marks put out", function(self)
+		self.health.light:Hide()
+		self.combo.points = nil
+		wipe(self.combo.flashes)
+		self:SetTargetMark(false)
+	end),
+	show = Shy.Clocked("plates: dressed, shown", function(self) self.root:Show() end),
+	cast = Shy.Clocked("plates: dressed, its cast read", function(self) ns.Cast.Attach(self) end),
+	hide = Shy.Clocked("plates: put away, hidden", function(self) self.root:Hide() end),
+	off = Shy.Clocked("plates: put away, its cast, debuffs and dots let go", function(self)
+		ns.Cast.Detach(self)
+		ns.Auras.Detach(self)
+		if ns.Doom then ns.Doom.Clear(self) end
+	end),
 }
 
 function Plate:SetUnit(unit)
+	if self.unit and heard[self.unit] == self then heard[self.unit] = nil end
 	self.unit = unit
-	self.guid = self.read.Guid(unit)
+	local guid = self.read.Guid(unit)
+	self.guid = guid
 	self.fresh = true   -- first update: no smoothing, no flashes
 	-- (Lifted for the last unit: its nameplate is another now, so the layer is told again.)
 	if self.lifted then self.lifted, self.relayer = nil, true end
-	local events = self.events
-	events:UnregisterAllEvents()
-	if self.read == U then
-		for _, event in ipairs(UNIT_EVENTS) do events:RegisterUnitEvent(event, unit) end
-	end
+	Ear(unit)
+	heard[unit] = self
 	self.locked, self.lock = nil, nil
 	self.tone, self.glide, self.hold, self.margin = nil, nil, nil, nil
 	if self.health.near then self.health.near:Hide() end
-	self.guild, self.guildLine, self.guildKin = nil, nil, nil
-	self.minion, self.kin = nil, nil
-	self.health.light:Hide()
-	self.combo.points = nil
-	wipe(self.combo.flashes)
-	self:SetTargetMark(false)
-	self:ArrangeMode()   -- clears the last unit's tag layout
-	self.root:Show()
-	ns.Cast.Attach(self)
+	-- What is known of the unit is kept while it is the one this plate last showed (back in sight); another forgets
+	-- it. (A GUID the game keeps can't be told apart: forgotten.)
+	if guid == nil or guid ~= self.shown then
+		self.shown = guid
+		self.guild, self.guildLine, self.guildKin = nil, nil, nil
+		self.kin = nil
+		self.tagInfo = nil
+		self.seal.said = nil   -- (the next unit's level is written whatever this one's was)
+	end
+	self.minion = nil
+	DRESSED.forget(self)
+	self.stale = true   -- the last unit's tag layout: cleared as the mode is picked (UpdateMode)
+	DRESSED.show(self)
+	DRESSED.cast(self)
 	self:Update()
+	if self.stale then   -- (no such unit yet: nothing was picked)
+		self.stale = nil
+		self:ArrangeMode()
+	end
 	self.fresh = false
 end
 
 function Plate:Clear()
+	if self.unit and heard[self.unit] == self then heard[self.unit] = nil end
+	-- (What is known of the unit stays, for its return: SetUnit.)
 	self.unit = nil
 	self.guid = nil
-	self.tagInfo = nil
 	self.aimed, self.hovered = nil, nil
 	P.aimed[self], P.hovered[self] = nil, nil
+	Mine(self, false)
 	self.locked, self.lock = nil, nil
 	self.tone, self.glide, self.hold, self.margin = nil, nil, nil, nil
 	if self.health.near then self.health.near:Hide() end
-	self.guild, self.guildLine, self.guildKin = nil, nil, nil
-	self.minion, self.kin = nil, nil
-	self.behind, self.wallReads = nil, nil
-	self.seal.said = nil   -- (the next unit's level is written whatever this one's was)
-	self.events:UnregisterAllEvents()
-	self.lights:SetScript("OnUpdate", nil)
-	ns.Cast.Detach(self)
-	ns.Auras.Detach(self)
-	if ns.Doom then ns.Doom.Clear(self) end
+	self.minion = nil
+	self.behind, self.wallReads, self.gone, self.unseen = nil, nil, nil, nil
+	self.veil, self.veilTo, veiling[self] = nil, nil, nil
+	soon[self] = nil
+	if self.animating then
+		self.animating = nil
+		self.lights:SetScript("OnUpdate", nil)
+	end
+	DRESSED.off(self)
 	if self.tether then self.tether:Hide() end   -- (the nameplate it hangs from is another unit's now)
-	self.root:Hide()
+	DRESSED.hide(self)
 end
 
 function Plate:OnEvent(event)
@@ -1753,8 +1865,40 @@ function Plate:OnEvent(event)
 		self:UpdateName()
 		self:UpdateEdge()
 	else
-		self:UpdateStance()   -- UNIT_FACTION, UNIT_FLAGS
+		-- UNIT_FACTION, UNIT_FLAGS. (Always read first: what is kept stays what the plate was laid by.)
+		local moved = self:StanceMoved()
+		if moved == "stance" or self.lineWaits then
+			self:UpdateStance()
+		elseif moved == "fight" then
+			self:Remode()
+		end
 	end
+end
+
+-- What a unit's flags or its faction can change on its plate, read cheaply. Most UNIT_FLAGS in a pull change none
+-- of it, and then nothing shown changes. Kept as the plate was last laid by it (Update reads it all, UpdateMode the
+-- fight). "stance": how it stands with you, whether you can fight it, a tap, a PvP flag, whose minion it is; the
+-- plate is told whole. "fight": a fight begun or ended, or a player who can attack you now; that only picks the
+-- mode. nil: nothing moved.
+local STANCE = { "Stance", "CanAttack", "Bystander", "Tapped", "Crest", "Minion" }
+local FIGHT = { "Fighting", "Threatens" }
+local function Moved(R, unit, kept, reads)
+	local moved = false
+	for _, read in ipairs(reads) do
+		local now = R[read](unit)
+		if now ~= kept[read] then
+			kept[read], moved = now, true
+		end
+	end
+	return moved
+end
+function Plate:StanceMoved()
+	local R, unit = self.read, self.unit
+	local kept = self.stanceKept or {}
+	self.stanceKept = kept
+	local stance = Moved(R, unit, kept, STANCE)
+	local fight = Moved(R, unit, kept, FIGHT)
+	return stance and "stance" or fight and "fight" or nil
 end
 
 -- A fight begun or ended, tapped, attackable, another reaction: these fire for every mob a pull wakes. What
@@ -1762,27 +1906,42 @@ end
 -- raid mark, hover, or whether it is your target or focus.
 function Plate:UpdateStance()
 	local mode = self.mode
-	self:UpdateMode()
+	self:UpdateMode(true)
 	self:UpdateName()
 	self:UpdateHealth()
 	self:UpdateColor()
-	if self.mode ~= mode then self:UpdateTarget() end   -- the target's mark needs a housing
+	if self.mode ~= mode then self:UpdateTarget(true) end   -- the target's mark needs a housing
 	ns.Auras.Attach(self)
 	self:Berth()   -- a friend has no row of debuffs to keep room for
 end
 
+-- The whole plate, each part once: the mode is picked first, and what follows it is told here.
+-- Each part under its own clock: the monitor says which of them a plate that comes pays for.
+local WHOLE = {
+	mode = Shy.Clocked("plates: told whole, its mode and layout", function(self) self:UpdateMode(true) end),
+	name = Shy.Clocked("plates: told whole, its name", function(self) self:UpdateName() end),
+	bar = Shy.Clocked("plates: told whole, its edge and bar", function(self)
+		self:UpdateEdge()
+		self:UpdateHealth()
+		self:UpdateColor()
+	end),
+	marks = Shy.Clocked("plates: told whole, its marks and alpha", function(self)
+		self:UpdateMark()
+		self:UpdateTarget(true)
+		self:UpdateHover()
+	end),
+	debuffs = Shy.Clocked("plates: told whole, its debuffs", function(self) ns.Auras.Attach(self) end),
+}
 function Plate:Update()
 	local unit = self.unit
 	if not unit or not self.read.Exists(unit) then return end
-	self:UpdateMode()
-	self:UpdateName()
-	self:UpdateEdge()
-	self:UpdateHealth()
-	self:UpdateColor()
-	self:UpdateMark()
-	self:UpdateTarget()
-	self:UpdateHover()
-	ns.Auras.Attach(self)
+	WHOLE.mode(self)
+	WHOLE.name(self)
+	WHOLE.bar(self)
+	WHOLE.marks(self)
+	WHOLE.debuffs(self)
+	-- (Told whole on what the unit is now: a flag that changes nothing of it is passed over, OnEvent.)
+	if self.read == U then self:StanceMoved() end
 end
 
 -- A friend, or a bystander you can't fight: a health bar says nothing about either.
@@ -1792,8 +1951,11 @@ function Plate:IsFriend()
 end
 
 -- Picks "full" or "name". A secret IsTarget keeps the plate full. self.chosen: the mode it has in sight. Behind a
--- wall it is a name unless it's in a fight, and says no more than it does in sight (UpdateName).
-function Plate:UpdateMode()
+-- wall it is a name unless it's in a fight, and says no more than it does in sight (UpdateName). Hidden behind
+-- walls (db.walls "hide"), it is gone unless it's in a fight (self.gone; your target shows anyway, Fade), in the mode
+-- it has in sight.
+-- told: the caller tells the name and the debuffs itself right after, so a change of mode doesn't tell them twice.
+function Plate:UpdateMode(told)
 	local R, unit, db = self.read, self.unit, ns.T.db
 	self:Fit()
 	local kind = self.kind
@@ -1813,14 +1975,33 @@ function Plate:UpdateMode()
 		end
 	end
 	self.chosen = mode
-	if self.behind and mode == "full" and not secret and not isTarget and not R.Fighting(unit) then mode = "name" end
+	-- (The mode picked by the fight as it is now: StanceMoved.)
+	local kept = self.stanceKept
+	if kept then kept.Fighting, kept.Threatens = R.Fighting(unit), R.Threatens(unit) end
+	-- (A player who can attack you counts as in a fight: no one jumps you from behind a tree.)
+	local fighting = self.behind and (R.Fighting(unit) or (db.wallFoes and R.Threatens(unit)))
+	local gone = (self.behind and db.walls == "hide" and not fighting) or nil
+	-- (Hidden, it keeps the mode it has in sight: going and coming back is its alpha alone, nothing laid again.)
+	if self.behind and not gone and mode == "full" and not secret and not isTarget and not fighting then mode = "name" end
+	if gone ~= self.gone then
+		self.gone = gone
+		self:Fade()
+	end
+	local stale = self.stale
+	self.stale = nil
 	if mode ~= self.mode then
 		self.mode = mode
 		if mode == "name" then ns.Cast.Stop(self) else ns.Cast.Read(self) end
 		self:ArrangeMode()
-		self:UpdateName()   -- name color and position depend on the mode
-		ns.Auras.Attach(self)
+		if not told then
+			self:UpdateName()   -- name color and position depend on the mode
+			ns.Auras.Attach(self)
+			-- (Its bar back: the health it missed as a name. A caller that tells it all tells the health itself.)
+			if mode == "full" and self.healthStale then self:UpdateHealth() end
+		end
 		if ns.Doom then ns.Doom.Update(self) end
+	elseif stale then
+		self:ArrangeMode()
 	end
 end
 
@@ -1858,10 +2039,14 @@ local function LevelPattern(R, level, quiet)
 end
 
 -- A player's guild as the line under their name says it: `"<Guild>", yours`. A secret answer is never read: the
--- last plain one this unit gave stands, so the line doesn't come and go with a fight.
+-- last plain one this unit gave stands, so the line doesn't come and go with a fight. (Then it waits for a plain one:
+-- lineWaits.)
 function Plate:Guild()
 	local guild, yours, secret = self.read.Guild(self.unit)
-	if secret then return self.guildLine, self.guildKin end
+	if secret then
+		self.lineWaits = true
+		return self.guildLine, self.guildKin
+	end
 	if guild ~= self.guild then
 		self.guild = guild
 		self.guildLine = guild and ("<" .. guild .. ">") or nil
@@ -1871,11 +2056,15 @@ function Plate:Guild()
 end
 
 -- Whose a minion is, as the line under its name says it. Asked once a unit (the game builds a tooltip's lines to
--- answer), and again when the unit's name is told anew; a secret answer is never read, and is asked again.
+-- answer), and again when the unit's name is told anew; a secret answer is never read, and is asked again
+-- (lineWaits).
 function Plate:Kin()
 	if self.kin == nil then
 		local line, secret = self.read.Owner(self.unit)
-		if secret then return nil end
+		if secret then
+			self.lineWaits = true
+			return nil
+		end
 		self.kin = line or false
 	end
 	return self.kin or nil
@@ -1888,8 +2077,11 @@ local function Both(pattern)
 	return (pattern:gsub("%%s", "%%s" .. SURNAME:gsub("%%", "%%%%") .. "%%s", 1))
 end
 
+-- lineWaits: the line under the name met a secret, so the next flags or faction news tells the plate whole, in case
+-- it lifted (OnEvent).
 function Plate:UpdateName()
 	local R, unit, db = self.read, self.unit, ns.T.db
+	self.lineWaits = nil
 	local name, _, surname, both = R.Name(unit)
 	local full = self.mode == "full"
 	local attackable = R.CanAttack(unit)
@@ -1898,6 +2090,7 @@ function Plate:UpdateName()
 	-- A player's pet, totem or guardian: "mine", "theirs", or nil for anything else.
 	local minion = not player and R.Minion(unit) or nil
 	self.minion = minion
+	Mine(self, minion == "mine")
 	self:Layer()
 	-- As a name it is a size smaller than a player's: it is someone's, and quieter than they are. (Not on a plaque,
 	-- whose length goes by the name's size, nor where the game draws a minion's nameplate smaller already.)
@@ -1919,18 +2112,30 @@ function Plate:UpdateName()
 	local quiet = (level and level > 0 and not attackable) and true or false
 	self.quiet = quiet or nil
 
-	if level and level > 0 then
-		-- The level goes into the format pattern because the name may be secret (no concatenation).
-		local pattern = LevelPattern(R, level, quiet)
-		if both then
-			self.name:SetFormattedText(Both(pattern), name, surname)
+	-- The level goes into the format pattern because the name may be secret (no concatenation). Written only when it
+	-- reads otherwise: a unit back in sight, a stance or a fight tells the name again. A secret is always written.
+	local pattern = (level and level > 0) and LevelPattern(R, level, quiet) or nil
+	local said = self.said
+	if Secret(name) or Secret(surname) or not said or said.name ~= name or said.surname ~= surname
+		or said.pattern ~= pattern or said.both ~= both then
+		if pattern then
+			if both then
+				self.name:SetFormattedText(Both(pattern), name, surname)
+			else
+				self.name:SetFormattedText(pattern, name)
+			end
+		elseif both then
+			self.name:SetFormattedText(Both("%s"), name, surname)
 		else
-			self.name:SetFormattedText(pattern, name)
+			self.name:SetText(name)
 		end
-	elseif both then
-		self.name:SetFormattedText(Both("%s"), name, surname)
-	else
-		self.name:SetText(name)
+		said = said or {}
+		self.said = said
+		if Secret(name) or Secret(surname) then
+			said.name = nil
+		else
+			said.name, said.surname, said.pattern, said.both = name, surname, pattern, both
+		end
 	end
 	-- (Only what you can attack has a level the game may hide: no skull after a friend's name.)
 	if not attackable then level = nil end
@@ -1965,7 +2170,13 @@ function Plate:UpdateName()
 		end
 		r, g, b = c[1], c[2], c[3]
 	end
-	self.name:SetTextColor(r, g, b)
+	if Secret(r) or Secret(g) or Secret(b) then
+		said.r = nil
+		self.name:SetTextColor(r, g, b)
+	elseif said.r ~= r or said.g ~= g or said.b ~= b then
+		said.r, said.g, said.b = r, g, b
+		self.name:SetTextColor(r, g, b)
+	end
 
 	-- Their PvP flag's crest.
 	local crest = R.Crest and R.Crest(unit) or nil
@@ -1998,10 +2209,13 @@ function Plate:UpdateName()
 		glyph, color = "star", C.silver
 	end
 	local ranked = self.rank:IsShown()
-	self.rank:SetShown(glyph ~= nil)
-	if glyph then
-		self.rank:SetTexCoord(L.GlyphCoords(glyph))
-		self.rank:SetVertexColor(color[1], color[2], color[3])
+	if glyph ~= said.glyph or color ~= said.glyphColor then
+		said.glyph, said.glyphColor = glyph, color
+		self.rank:SetShown(glyph ~= nil)
+		if glyph then
+			self.rank:SetTexCoord(L.GlyphCoords(glyph))
+			self.rank:SetVertexColor(color[1], color[2], color[3])
+		end
 	end
 
 	-- The line under a name: a player's guild (green, in your color when it is yours too), what an NPC does, whose
@@ -2018,9 +2232,10 @@ function Plate:UpdateName()
 		if db.titles and minion == "theirs" and (self.plaqued or self:IsFriend()) then title, ink = self:Kin(), C.kin end
 	elseif named and not player and db.titles and (self.plaqued or self:IsFriend()) then
 		title = R.Title(unit, name)
+		if Secret(name) then self.lineWaits = true end   -- (no title read off a secret name)
 	end
 	local had = self.title:IsShown()
-	self.title:SetShown(title ~= nil)
+	if had ~= (title ~= nil) then self.title:SetShown(title ~= nil) end
 	if title and title ~= self.titleText then
 		self.titleText = title
 		self.title:SetText(title)
@@ -2143,8 +2358,15 @@ function Plate:UpdateEdge()
 end
 
 function Plate:UpdateHealth()
+	-- A name has no bar to fill: its health is read when the bar shows again (UpdateMode), at once, not glided.
+	if self.mode == "name" then
+		self.healthStale = true
+		return
+	end
+	local stale = self.healthStale
+	self.healthStale = nil
 	local R, unit, db = self.read, self.unit, ns.T.db
-	R.FillHealth(self.health, unit, not self.fresh and SMOOTH or nil)
+	R.FillHealth(self.health, unit, not (self.fresh or stale) and SMOOTH or nil)
 	self:WriteHealth(self.healthText)
 	local execute = (db.execute and L.FINISHERS[playerClass] == true and R.CanAttack(unit)) and true or false
 	if execute ~= self.executeShown then
@@ -2186,14 +2408,22 @@ end
 -- color, a threat the game answers only as a boolean) goes straight to the setters.
 function Plate:SetTone(r, g, b)
 	if Secret(r) or Secret(g) or Secret(b) then
-		self.tone = nil
+		self.tone, self.health.toned = nil, nil
 		self.health:SetStatusBarColor(r, g, b)
 		self.health.wash:SetColorTexture(r, g, b, 0.10)
 		return
 	end
-	self.tone = self.tone or {}
-	self.tone[1], self.tone[2], self.tone[3] = r, g, b
+	-- (One table a plate, kept through every unit it shows.)
+	local tone = self.toneKept or {}
+	self.toneKept, self.tone = tone, tone
+	tone[1], tone[2], tone[3] = r, g, b
 	r, g, b = Theme.Lift(r, g, b, self.lift)
+	-- (The bar's color as drawn: a plate that comes on a unit of the same color, or the same unit back, asks nothing.)
+	local toned = self.health.toned
+	if toned and toned[1] == r and toned[2] == g and toned[3] == b then return end
+	toned = toned or {}
+	self.health.toned = toned
+	toned[1], toned[2], toned[3] = r, g, b
 	self.health:SetStatusBarColor(r, g, b)
 	self.health.wash:SetColorTexture(r, g, b, 0.10)
 end
@@ -2228,6 +2458,7 @@ function Plate:UpdateNear()
 end
 
 function Plate:UpdateColor()
+	soon[self] = nil   -- (told now: not again at the frame's end)
 	self:UpdateNear()
 	local r, g, b, margin = U.Color(self.unit, ns.T.db, self.read)
 	local was = self.margin
@@ -2245,7 +2476,10 @@ function Plate:UpdateColor()
 		self:SetTone(r, g, b)
 		return
 	end
-	self.glide = { tone[1], tone[2], tone[3], r, g, b, at = 0 }
+	local glide = self.glided or {}   -- (one list a plate, written over)
+	self.glided = glide
+	glide[1], glide[2], glide[3], glide[4], glide[5], glide[6], glide.at = tone[1], tone[2], tone[3], r, g, b, 0
+	self.glide = glide
 	-- Threat becoming secure is good news: the bar lights once.
 	if margin == 1 and was < 1 then self.hold = HOLD end
 	self:Animate()
@@ -2257,6 +2491,14 @@ function Plate:UpdateMark()
 	local info = self.tagInfo
 	if there and info and info.mark and not Secret(index) and index == info.mark then there = false end
 	self.marked = there == true
+	-- (Told again only when it changed: every plate that comes asks. A secret mark is always told.)
+	if Secret(there) or Secret(index) then
+		self.markSaid = nil
+	elseif self.markSaid == (there and index or false) then
+		return
+	else
+		self.markSaid = there and index or false
+	end
 	self.mark:SetShown(there)
 	if there then SetRaidTargetIconTexture(self.mark, index) end
 end
@@ -2265,7 +2507,7 @@ end
 -- whether there is a housing; how far the plate's pieces reach past the housing's left end, right end
 -- and top (for a name-only plate, the name's top relative to the housing's position; may be negative);
 -- then the housing's half width, its height above the nameplate's bottom, and its height.
--- In UI units at the plate's size. Computed, not measured, so the game's distance scaling isn't included.
+-- In UI units at the plate's size: computed, not measured (the game's own nameplate scaling never reaches a plate).
 function Plate:Room()
 	local db = ns.T.db
 	local s, full = self:Scale(), self.mode == "full"
@@ -2320,9 +2562,10 @@ function Plate:SetTargetMark(shown, r, g, b)
 end
 
 -- Marks the target (accent) or the focus (gold), and dims the others.
-function Plate:UpdateTarget()
+-- picked: the mode was picked just now (Update), and is not picked again.
+function Plate:UpdateTarget(picked)
 	local R, unit, db = self.read, self.unit, ns.T.db
-	self:UpdateMode()   -- the target is never name only
+	if not picked then self:UpdateMode() end   -- the target is never name only
 	local isTarget, secret = R.IsTarget(unit)
 	local dim = (R.Exists("target") and not self.alone) and db.dim or 1
 	local full = self.mode == "full"   -- has a housing to mark
@@ -2373,23 +2616,27 @@ function Plate:UpdateTarget()
 	end
 end
 
--- Behind a wall or in sight again (Driver.lua): its mode and its alpha.
-function Plate:Wall(behind)
+-- Behind a wall or in sight again (Driver.lua): its mode and its alpha. again: told even if it stays behind (the
+-- setting changed).
+function Plate:Wall(behind, again)
 	behind = behind or nil
-	if behind == self.behind then return end
+	if behind == self.behind and not again then return end
 	self.behind = behind
 	if not self.unit or not self.read.Exists(self.unit) then return end
+	if not self:Remode() then self:Fade() end
+end
+
+-- The mode picked again (a wall, a fight begun or ended). A plate that changes it is told what goes with it, as a
+-- change of stance does: the bar back with its health (UpdateMode), its color, the alpha with the target's mark,
+-- its berth. True if it changed.
+function Plate:Remode()
 	local mode = self.mode
 	self:UpdateMode()
-	if self.mode ~= mode then
-		-- (As a change of stance does: the bar back with its health, and the alpha told with the target's mark.)
-		self:UpdateHealth()
-		self:UpdateColor()
-		self:UpdateTarget()
-		self:Berth()
-	else
-		self:Fade()
-	end
+	if self.mode == mode then return false end
+	self:UpdateColor()
+	self:UpdateTarget(true)
+	self:Berth()
+	return true
 end
 
 -- A target came or went and this plate is neither (Driver.lua): only its alpha changes. One whose last answer
@@ -2466,13 +2713,14 @@ function Plate:Layer()
 	end
 end
 
--- The plate's alpha: dimmed beside a target, faded behind a wall unless it is your target, and quieted while a
--- dialog has the screen (ns.quiet, 0 to 1).
+-- The plate's alpha: dimmed beside a target, faded or gone behind a wall unless it is your target, and quieted while
+-- a dialog has the screen (ns.quiet, 0 to 1).
 -- alphas = { alpha, isTarget }: a target known only as a secret (isTarget given) picks full or alpha itself.
 function Plate:Fade()
 	local shade, quiet = self.alphas, ns.quiet or 1
 	if not shade then return end
-	local wall = self.behind and L.WALL.alpha or 1
+	-- (Unseen: just come up, not yet looked at. Hidden behind walls, it waits for the look: Driver.lua.)
+	local wall = Veiled(self, (self.unseen or self.gone) and 0 or self.behind and L.WALL.alpha or 1)
 	if shade.secret then
 		self.faded = nil
 		self.root:SetAlphaFromBoolean(shade[2], quiet, shade[1] * quiet * wall)
@@ -2677,20 +2925,25 @@ local function Lights(self, elapsed)
 		end
 	end
 
-	if not busy then self.lights:SetScript("OnUpdate", nil) end
+	if not busy then
+		self.animating = nil
+		self.lights:SetScript("OnUpdate", nil)
+	end
 end
+
+local Lit = Shy.Clocked("plates: flashes", function(lights, elapsed) Lights(lights.plate, elapsed) end)
 
 function Plate:Animate()
 	Lights(self, 0)
 	if self.lock or self.glide or self.hold or next(self.combo.flashes) or self.combo.points == L.COMBO.count then
-		self.lights:SetScript("OnUpdate", function(_, elapsed) Lights(self, elapsed) end)
+		self.animating = true
+		self.lights:SetScript("OnUpdate", Lit)
 	end
 end
 
--- The game's nameplate style changed: a plate wearing the game's art or fill wears that style's now, at its height.
-local styled = CreateFrame("Frame")
-styled:RegisterEvent("CVAR_UPDATE")
-styled:SetScript("OnEvent", function(_, _, name)
+-- The game's nameplate style changed (Driver.lua hears the game's settings change): a plate wearing the game's art
+-- or fill wears that style's now, at its height.
+function P.Styled(name)
 	if type(name) ~= "string" or name:lower() ~= "nameplatestyle" then return end
 	if ns.Driver and ns.Driver.Restyle then ns.Driver.Restyle() end
-end)
+end

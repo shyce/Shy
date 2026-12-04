@@ -38,8 +38,9 @@ L.PET = { step = 1, least = 9 }
 L.PET_OVER = { strata = "LOW", level = 100 }
 -- Behind a wall. The game fades a nameplate it can't see to `mult` of its alpha. While the plates are on, its other
 -- fades are held at none, so a nameplate under `cut` is behind something. It must read so `reads` times in a row,
--- one each `tick` seconds. Ours then keeps `alpha` of its own.
-L.WALL = { tick = 0.1, reads = 2, cut = 0.7, alpha = 0.45,
+-- one each `tick` seconds. Ours then keeps `alpha` of its own. A hidden plate shows again only after `reveal` reads in
+-- sight (the game's test flickers at a wall's edge). Hidden or shown, it fades over `glide` seconds.
+L.WALL = { tick = 0.1, reads = 2, reveal = 4, cut = 0.7, alpha = 0.45, glide = 0.25,
 	cvars = { nameplateOccludedAlphaMult = "0.4", nameplateMinAlpha = "1", nameplateMaxAlpha = "1",
 		nameplateSelectedAlpha = "1", nameplateNotSelectedAlpha = "1" } }
 L.EXECUTE = 0.2      -- health share of the execute line
@@ -71,9 +72,7 @@ L.SEAL_CLASS_DEEP = 70
 L.SEAT_GAP = 3
 
 -- A measure in units as a whole number of pixels, where `per` (pixels a unit on the plate) is known.
-function L.Px(units, per)
-	return per and math.floor(units * per + 0.5) / per or units
-end
+L.Px = Shy.UI.Px
 
 -- The compartment's measures, each whole pixels: its gap, its picture, the count's room (as many of the widest digit
 -- as it has) and the width of them all, the housing's edge past it left out.
@@ -138,8 +137,10 @@ L.COLORS = {
 	unknown  = { 1.00, 0.30, 0.25 },   -- a level the game won't tell
 }
 
-function L.Fill(width)
-	return width - 2 * L.INSET
+-- The bar's length (or its height) in a housing `span` long: less the edge each side, whole pixels at `per` as the bar
+-- is set in (Plate:Arrange). As written without one.
+function L.Fill(span, per)
+	return span - 2 * L.Px(L.INSET, per)
 end
 
 -- The threat color at a margin from 0 (lost) through 0.5 (slipping) to 1 (held).

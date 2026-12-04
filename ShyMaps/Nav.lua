@@ -472,7 +472,7 @@ local function LaySoon()
 	laying = true
 	C_Timer.After(0, function()
 		laying = false
-		if Lay then Lay() end
+		if Lay then Lay(true) end
 	end)
 end
 
@@ -560,12 +560,23 @@ local function Fill(b, info, here, map)
 	b:OnLook(b.shyPress)
 end
 
-function Lay()
+-- What the row was last laid for: laid for the same again, it stands as it is.
+local laidFor = {}
+
+-- anew: laid even so (a crumb's size, the theme or a setting changed).
+function Lay(anew)
 	if not row then return end
+	local map = View.Map()
+	local lead = sides and sides:IsShown() and sides:GetWidth() + SIDES_GAP or 0
+	local room = row:GetWidth() - lead
+	local far = map ~= nil and Astray()
+	local terrain = map ~= nil and ns.Terrain ~= nil and ns.Terrain.Covers(map) == true
+	local was = laidFor
+	if anew ~= true and was.map == map and was.room == room and was.lead == lead and was.far == far and was.terrain == terrain then return end
+	was.map, was.room, was.lead, was.far, was.terrain = map, room, lead, far, terrain
 	for _, b in ipairs(crumbs) do b:Hide() end
 	for _, text in ipairs(slashes) do text:Hide() end
 	more:Hide()
-	local map = View.Map()
 	if not map then return end
 	local chain = Chain(map)
 	for i, info in ipairs(chain) do
@@ -577,8 +588,6 @@ function Lay()
 	-- the city's zone in the overflow); then the world too ("... / Eastern Kingdoms / Stormwind City": where you
 	-- are on which continent reads before the world's name); then the continent, the world kept; then all but the
 	-- map shown. The overflow stands where the first crumb it holds would. (They begin after the side switch.)
-	local lead = sides and sides:IsShown() and sides:GetWidth() + SIDES_GAP or 0
-	local room = row:GetWidth() - lead
 	local n = #chain
 	local function Fold(list)
 		local folded = {}
@@ -681,7 +690,7 @@ local function BuildRow()
 		sides = ns.Sides.Switch(row, "world")
 		sides:SetPoint("LEFT", row, "LEFT", 0, CRUMB_Y)
 	end
-	row:SetScript("OnSizeChanged", Lay)
+	row:SetScript("OnSizeChanged", function() Lay() end)
 end
 
 local function Use(on)
@@ -698,6 +707,11 @@ local function Use(on)
 end
 
 local astray = false
+
+-- (A setting or the theme changed: the crumbs are laid anew the next time.)
+local function Stale() laidFor.map = false end
+ns.OnApply(Stale)
+Shy:On("SHY_THEME", Stale)
 
 ns.Layer({
 	id = "nav",

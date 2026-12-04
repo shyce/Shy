@@ -159,6 +159,7 @@ local function Hitches(lines)
 end
 
 function CP.Addon(name)
+	S.Tick(GetTime())   -- (every number as it stands now: the beats read the slow ones in turns)
 	local lines = { Stamp(name or "an addon"), "" }
 	ToDo(lines)
 	local a = S.by[name]
@@ -205,6 +206,7 @@ function CP.Clock(name, results)
 end
 
 function CP.Addons()
+	S.Tick(GetTime())
 	local lines = { Stamp("all addons"), "" }
 	ToDo(lines)
 	if S.off then

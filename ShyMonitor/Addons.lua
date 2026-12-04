@@ -1,12 +1,13 @@
 -- All addons, the home view: three gauges (the frame, memory, the errors) and the table of every loaded
 -- Shy addon under them, sorted by the lit column, with the costliest addons of all at its foot. Rows are
--- pooled and given a value only when it changed.
+-- pooled and given a value only when it changed. A beat writes the rows in sight; the rest are written as
+-- they scroll in. The order, the sums and the foot are made again every few beats.
 
 local _, ns = ...
 local UI, C, Theme, Skin = Shy.UI, Shy.UI.colors, Shy.Theme, Shy.Skin
 local S = ns.Samples
 local W = ns.Window
-local floor, format, max, min = math.floor, string.format, math.max, math.min
+local floor, ceil, format, max, min = math.floor, math.ceil, string.format, math.max, math.min
 
 local GAUGE = 64          -- the gauges' height
 local GAP = 8             -- between gauges
@@ -20,10 +21,18 @@ local ROW = 22            -- a row's pitch
 local BARS = 60           -- a gauge's sparkline, in bars
 local TOP_ROWS = 8        -- the costliest addons of all
 
-local view = {}
+local BAR_STEPS = 128     -- a row's share bar is 64 wide: half a unit a step
+local GAUGE_STEPS = 512   -- the frame gauge's bar, the same
+
+local view = { memory = true }
 local gauges, header, scroll, content, sub
 local rows, tops, order, iconOf, churn = {}, {}, {}, {}, {}
 local sortKey, sortDown = "share", true
+local beat = 0                 -- goes up with every refresh: a row written in this one waits for the next
+local scrollAt, sight = 0, 0   -- where the table is scrolled to, and how much of it shows
+local placed = 0               -- the rows placed: an addon each
+local seconds = 1              -- the window open since the clocks were reset
+local offDrawn
 
 -- Columns: key, label, left, width, aligned right
 local COLS = {
@@ -48,39 +57,6 @@ local MEANS = {
 	churn = "New memory it uses each second: at least what its clocks saw, or the ten-second measure if you ran one.",
 	errors = "Errors it has caused.",
 }
-
--- A sparkline: n bars standing on the plate's foot, the tallest the ring's largest value.
-local function Spark(parent, n, color)
-	local s = CreateFrame("Frame", nil, parent)
-	s.bars = {}
-	for i = 1, n do
-		local t = s:CreateTexture(nil, "ARTWORK")
-		UI.Paint(t, color, 0.8)
-		s.bars[i] = t
-	end
-	function s:Lay(width, height)
-		local step = width / n
-		for i, t in ipairs(self.bars) do
-			t:ClearAllPoints()
-			t:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", (i - 1) * step, 0)
-			t:SetWidth(max(1, step - 1))
-		end
-		self.h = height
-		self:SetSize(width, height)
-	end
-	-- The last n of the ring, every `every`th.
-	function s:Draw(ring, every)
-		every = every or 1
-		local most = ring:Max()
-		local count = ring.count
-		for i = 1, n do
-			local at = count - (n - i) * every
-			local v = at >= 1 and ring:Get(at) or 0
-			ns.Height(self.bars[i], most > 0 and max(1, v / most * self.h) or 1)
-		end
-	end
-	return s
-end
 
 -- A gauge: its label at the top left and a note across from it on the same line, the value under the
 -- label, its line (where it has one) in the band to the value's right.
@@ -304,8 +280,8 @@ function view.build(frame)
 	gauges.frame.bar:SetMinMaxValues(0, 1)
 	UI.Skin(gauges.frame.bar, C.bg, C.rowEdge)
 	gauges.frame.fill = gauges.frame.bar:GetStatusBarTexture()
-	gauges.frame.spark = Spark(gauges.frame, BARS, Theme.Accent)
-	gauges.memory.spark = Spark(gauges.memory, BARS, C.dim)
+	gauges.frame.spark = ns.Spark(gauges.frame, BARS, Theme.Accent)
+	gauges.memory.spark = ns.Spark(gauges.memory, BARS, C.dim)
 	-- The errors: the bug where the others' value starts, the count after it.
 	gauges.errors.bug = gauges.errors:CreateTexture(nil, "ARTWORK")
 	gauges.errors.bug:SetTexture(Shy.MEDIA .. "GlyphBugLarge")
@@ -322,7 +298,7 @@ function view.build(frame)
 	gauges.memory:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 
 	-- The table.
-	scroll = UI.ScrollArea(frame, 100, 100)
+	scroll = UI.ScrollArea(frame, 100, 100, { onScroll = function(_, at) view.scrolled(at) end })
 	scroll:SetPoint("TOPLEFT", 0, -GAUGE - 10)
 	content = scroll.content
 	header = Header(content)
@@ -356,7 +332,8 @@ function view.lay(w, h)
 	gauges.frame.bar:SetWidth(value)
 	gauges.errors.note:SetWidth(ERRORS_W - IN * 3 - gauges.errors.name:GetStringWidth())
 	gauges.errors.unit:SetWidth(ERRORS_W - IN * 2 - 26 - 30)
-	scroll:SetSize(w, h - GAUGE - 10)
+	sight = h - GAUGE - 10
+	scroll:SetSize(w, sight)
 	content:SetWidth(w - 14)
 end
 
@@ -370,10 +347,8 @@ local function Gauges()
 		ns.Num(f.value, S.game, "%.1f ms", 10)
 		ns.Text(f.unit, "a frame")
 		local share = S.game > 0 and S.all / S.game or 0
-		f.bar:SetValue(share)
-		local key = floor(S.all * 100) * 1000 + floor(share * 100)
-		if f.note.shyKey ~= key then
-			f.note.shyKey = key
+		ns.Fill(f.bar, share, GAUGE_STEPS)
+		if ns.Stale(f.note, floor(S.all * 100) * 1000 + floor(share * 100)) then
 			f.note:SetText(format("addons take %.2f ms, %.0f%%", S.all, share * 100))
 		end
 	end
@@ -392,10 +367,7 @@ local function Gauges()
 		ns.Num(m.note, M.churnTotal or 0, "churn %.0f KB/s over 10 s", 1)
 	elseif M and M.keptAt then
 		local ago = GetTime() - M.keptAt
-		local k = math.floor(ago / 10)
-		if m.note.shyKey ~= k then
-			m.note.shyKey = k
-			m.note.shyText = nil
+		if ns.Stale(m.note, floor(ago / 10) * 2 + (M.watch and 1 or 0)) then
 			m.note:SetText(format("cleaned up %.0f s ago%s", ago, M.watch and ", watching" or ""))
 		end
 	else
@@ -404,67 +376,75 @@ local function Gauges()
 	m.spark:Draw(S.heap, 10)
 	ns.Num(e.value, S.errorsFresh, "%d", 1)
 	local key = S.errorsTotal
-	if e.unit.shyKey ~= key then
-		e.unit.shyKey = key
+	if ns.Stale(e.unit, key) then
 		e.unit:SetText(key > 0 and format("new, %d in all", key) or "")
 	end
 	ns.Text(e.note, S.errorsFresh > 0 and "click to read" or (S.errorsTotal > 0 and "none new" or "none caught"))
 end
 
-function view.refresh()
-	local now = GetTime()
-	if openAt then openSeconds = openSeconds + (now - openAt) end
-	openAt = now
-	Churn()
-	Gauges()
-	header:Look()
-	-- The rows, in the lit column's order.
-	for i = #order, 1, -1 do order[i] = nil end
-	for i, name in ipairs(S.names) do order[i] = name end
-	table.sort(order, Before)
-	local seconds = max(openSeconds, 1)
-	local y = HEAD + 2
-	for i, name in ipairs(order) do
-		local row = Row(i)
-		local a = S.by[name]
+-- A row written for the addon it stands for now. A row keeps what it was last given, so a number that
+-- stands still costs a comparison.
+local function Write(row, name)
+	local a = S.by[name]
+	row.beat = beat
+	if row.addon ~= name then
 		row.addon = name
 		ns.Text(row.name, ShownName(name))
 		SetIcon(row.icon, name)
-		local data = a.data or S.off
+	end
+	local data = a.data or S.off
+	if row.bare ~= data then
+		row.bare = data
 		ns.Shown(row.data, data)
 		ns.Shown(row.bar, not data)
 		ns.Shown(row.share, not data)
 		ns.Shown(row.now, not data)
 		ns.Shown(row.avg, not data)
 		ns.Shown(row.peak, not data)
-		if not data then
-			row.bar:SetValue(min(1, a.share / 35))
-			local gold = a.share > 20
-			if row.gold ~= gold then
-				row.gold = gold
-				UI.Tint(row.barFill, gold and C.alert or Theme.Accent)
-			end
-			ns.Num(row.share, a.share, "%.1f%%", 10)
-			ns.Num(row.now, a.now, "%.2f", 100)
-			ns.Num(row.avg, a.avg, "%.2f", 100)
-			ns.Num(row.peak, a.peak, "%.0f", 1)
-		end
-		local held = ns.Memory and ns.Memory.kept[name]
-		local k = math.floor(a.inUse / 102.4) * 100000 + (held and math.floor(held / 102.4) or 0)
-		if row.mem.shyKey ~= k then
-			row.mem.shyKey = k
-			row.mem:SetText(held and format("%.1f MB |cff%s%.1f held|r", a.inUse / 1024, UI.Hex(C.dim), held / 1024) or format("%.1f MB", a.inUse / 1024))
-		end
-		local exact = ns.Memory and ns.Memory.churnBy[name]
-		local made = exact or (churn[name] or 0) / seconds
-		if made >= 0.5 then ns.Num(row.churn, made, "%.0f KB/s", 1) else ns.Text(row.churn, "") end
-		if a.errors > 0 then ns.Num(row.errors, a.errors, "%d", 1) else ns.Text(row.errors, "") end
-		ns.Text(row.flag, ns.FlagOf and ns.FlagOf(name) or "")
-		ns.Shown(row, true)
-		y = y + ROW
 	end
-	for i = #order + 1, #rows do ns.Shown(rows[i], false) end
-	-- The costliest of all.
+	if not data then
+		ns.Fill(row.bar, min(1, a.share / 35), BAR_STEPS)
+		local gold = a.share > 20
+		if row.gold ~= gold then
+			row.gold = gold
+			UI.Tint(row.barFill, gold and C.alert or Theme.Accent)
+		end
+		ns.Num(row.share, a.share, "%.1f%%", 10)
+		ns.Num(row.now, a.now, "%.2f", 100)
+		ns.Num(row.avg, a.avg, "%.2f", 100)
+		ns.Num(row.peak, a.peak, "%.0f", 1)
+	end
+	local M = ns.Memory
+	local held = M and M.kept[name]
+	if ns.Stale(row.mem, floor(a.inUse / 102.4) * 100000 + (held and floor(held / 102.4) + 1 or 0)) then
+		row.mem:SetText(held and format("%.1f MB |cff%s%.1f held|r", a.inUse / 1024, UI.Hex(C.dim), held / 1024) or format("%.1f MB", a.inUse / 1024))
+	end
+	local made = M and M.churnBy[name] or (churn[name] or 0) / seconds
+	if made >= 0.5 then ns.Num(row.churn, made, "%.0f KB/s", 1) else ns.Text(row.churn, "") end
+	if a.errors > 0 then ns.Num(row.errors, a.errors, "%d", 1) else ns.Text(row.errors, "") end
+	ns.Text(row.flag, ns.FlagOf and ns.FlagOf(name) or "")
+end
+
+-- The rows in sight, but those this refresh has written already.
+local function WriteInSight()
+	local first = max(1, floor((scrollAt - HEAD - 2) / ROW) + 1)
+	local last = min(placed, ceil((scrollAt + sight - HEAD - 2) / ROW))
+	for i = first, last do
+		local row = rows[i]
+		if row.beat ~= beat then Write(row, order[i]) end
+	end
+end
+
+-- The order, a row for each addon, the costliest of all under them and the height of it all.
+local function Place()
+	offDrawn = S.off
+	for i = #order, 1, -1 do order[i] = nil end
+	for i, name in ipairs(S.names) do order[i] = name end
+	table.sort(order, Before)
+	placed = #order
+	for i = 1, placed do ns.Shown(Row(i), true) end
+	for i = placed + 1, #rows do ns.Shown(rows[i], false) end
+	local y = HEAD + 2 + placed * ROW
 	local n = 0
 	local some = not S.off and #S.top > 0
 	ns.Shown(sub, some)
@@ -473,7 +453,7 @@ function view.refresh()
 		ns.At(sub, 0, y + 6)
 		if ns.At(sub.edge, 0, y + ROW) then sub.edge:SetPoint("RIGHT", content, "RIGHT", 0, 0) end
 		y = y + ROW + 2
-		for _, result in ipairs(S.top) do
+		for i, result in ipairs(S.top) do
 			if n >= TOP_ROWS then break end
 			n = n + 1
 			local row = TopRow(n)
@@ -481,13 +461,34 @@ function view.refresh()
 			ns.Text(row.name, result.addOnName)
 			SetIcon(row.icon, result.addOnName)
 			ns.Num(row.now, result.metricValue, "%.2f", 100)
-			ns.Num(row.share, S.Share(result.addOnName), "%.1f%%", 10)
+			ns.Num(row.share, S.topShare[i] or 0, "%.1f%%", 10)
 			ns.Shown(row, true)
 			y = y + ROW
 		end
 	end
 	for i = n + 1, #tops do ns.Shown(tops[i], false) end
 	if ns.Height(content, y + 4) then scroll:Update() end
+end
+
+function view.refresh(fast)
+	local now = GetTime()
+	if openAt then openSeconds = openSeconds + (now - openAt) end
+	openAt = now
+	seconds = max(openSeconds, 1)
+	beat = beat + 1
+	Gauges()
+	header:Look()
+	if not fast or S.off ~= offDrawn then
+		Churn()
+		Place()
+	end
+	WriteInSight()
+end
+
+-- Scrolled: the rows that came into sight are written from what the last refresh read.
+function view.scrolled(at)
+	scrollAt = at
+	if placed > 0 and select(4, W.Box()) == view then WriteInSight() end
 end
 
 function view.show()

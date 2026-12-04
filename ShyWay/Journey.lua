@@ -24,8 +24,10 @@
 --        A ride's ends are stops: places with by, name, whose ("A", "H", "" anyone's) and, for a flight
 --        point, node.
 --        state: nil, known. "working": being worked out; journey is the quickest found so far (or nil; a
---        walk that is known rather than a ride whose walks are not yet), and SHY_TERRAIN is sent when there
---        is more. "far": a walk on it is too long to work out. A nil
+--        walk that is known rather than a ride whose walks are not yet), a reckoning and not yet the way:
+--        journey.doing = { from = place, to = place } is the walk on it the ground is working out, and
+--        SHY_TERRAIN is sent when there is more. "far": a walk on it is too long to work out, and no
+--        other way reaches. A nil
 --        journey with a nil state: no way at all is known (a place the ground doesn't reach).
 --        opts.lead: the journey being followed; it is kept until another is clearly quicker (STAY)
 --        opts.by: { flight = false, boat = false, ... }: ways not to take
@@ -55,15 +57,22 @@
 --   T.Via(ride) -> { stop, ... }                       the stops its boat calls at on the way
 --   T.RideSeconds(ride [, aboard]) -> seconds, sure    a ride as the character takes it, its wait in it (aboard: none)
 --
--- How: the stops (every flight point, dock, zeppelin tower, airboat landing, tram door and portal) are a
--- graph, shipped (Data\Transit.lua): the rides between them, and the seconds on foot between two stops of
--- one ground, worked out over its floors when the ground was made. A journey adds the place it starts from
--- and the places it may end at, joined to every stop by the straight line at a runner's best pace, which
--- no walk beats. The quickest way over that graph is found; each straight line on it is then asked of the
--- ground (Ground.lua), and the way is found again, until the quickest is walked all over ground known:
--- it is then the quickest there is, and only the few walks that could have been quicker were asked. A
--- walk from where someone stands to a stop is searched from the stop, and a walk to the goal from the
--- goal, so each search is kept however the player moves, and shared by every journey to that goal.
+-- How: two levels. The stops (every flight point, dock, zeppelin tower, airboat landing, tram door and
+-- portal) are a graph, shipped (Data\Transit.lua): the rides between them, and the seconds on foot between
+-- two stops of one ground up to REACH yards apart, worked out over its floors when the ground was made. That
+-- graph carries every long way, by ride, flight or foot, and costs nothing to look up. The ground itself
+-- (Ground.lua) is asked only for the short walks at the ends: from the place a journey starts to the stops
+-- within REACH of it, from those within REACH of where it ends, and straight there where the two are that
+-- near. A place with no stop so near is joined to its NEAREST few. Each of those walks starts as the
+-- straight line at a runner's best pace, which no walk beats; the quickest way is found, each walk on it is
+-- asked of the ground, and the way is found again, until the quickest is walked all over ground known. Only
+-- the few walks that could have been quicker are asked. A walk the ground can't work out (too far, round
+-- a mountain) is a last resort: taken only where no other way reaches at all. A walk from where someone
+-- stands to a stop is searched from the stop, and a walk to the goal from the goal, so each search is kept
+-- however the player moves, and shared by every journey to that goal.
+--
+-- Far apart on foot, a journey walks from stop to stop (journey legs of walks one after another): each a
+-- chunk the ground finds quickly, and a trail leads along them one at a time (Trail.lua).
 
 local T = Shy.Way
 local Flight = T.Flight
@@ -80,6 +89,11 @@ local SPARE = 45             -- ... and spares this many seconds of it
 local LONGEST = 1800         -- seconds: a ride timed longer than this was something else
 local RUNS = 5               -- rides a kept time is the mean of
 local BIG = 1e12
+-- Yards: the longest walk asked of the ground. The shipped walks between stops reach as far, and the ground
+-- finds most walks this long in a few thousand nodes. Further goes from stop to stop.
+T.REACH = 4000
+local NEAREST = 3            -- stops a place is joined to on foot where none is within REACH
+local LANDMARK = 1500        -- yards: ends further apart than this have the walk to their nearest stop asked first
 
 local SIDE = { Alliance = "A", Horde = "H" }
 
@@ -138,6 +152,47 @@ end
 
 local made                   -- the stops and rides as places, made from Shy.Way.data.transit once
 local version = 0            -- what is known has changed: flight points learned, a ride timed
+
+-- The walks between stops as the data has them, less those that can't be walks: an end that is no stop or is
+-- on another world, further apart than any is worked out (WALK.far), or quicker than a runner over the
+-- straight line (less the world's longest lift: a portal carries you most of the way). Such a walk is a
+-- fault in the data. Left out it costs a link; left in it sends you the wrong way round. Counted in
+-- made.dropped.
+local WALK = { far = 4000, slack = 5 }
+local function Walks(made, data)
+	local reach = {}
+	local function Reach(world)
+		local far = reach[world]
+		if not far then
+			far = 0
+			local lifts = T.data.lifts and T.data.lifts[world]
+			for at = 1, lifts and #lifts - 4 or 0, 5 do
+				local yards = math.sqrt((lifts[at] - lifts[at + 2]) ^ 2 + (lifts[at + 1] - lifts[at + 3]) ^ 2)
+				if yards > far then far = yards end
+			end
+			reach[world] = far
+		end
+		return far
+	end
+	local walks, walkTo, dropped = {}, {}, 0
+	for index, list in pairs(data.walks or {}) do
+		local from, out, n, to_ = made.stops[index], {}, 0, {}
+		for at = 1, #list, 2 do
+			local to, seconds = made.stops[list[at]], list[at + 1]
+			local yards = from and to and from.world == to.world and Straight(from, to)
+			if yards and yards <= WALK.far and seconds + WALK.slack >= (yards - Reach(from.world)) / (FOOT * BOUND) then
+				out[n + 1], out[n + 2] = list[at], seconds
+				n = n + 2
+				to_[list[at]] = seconds
+			else
+				dropped = dropped + 1
+			end
+		end
+		if n > 0 then walks[index], walkTo[index] = out, to_ end
+	end
+	-- (walkTo[from][to]: the same walks looked up by their ends, a runner's seconds.)
+	made.walks, made.walkTo, made.dropped = walks, walkTo, dropped
+end
 
 local function Made()
 	local data = T.data.transit
@@ -204,6 +259,7 @@ local function Made()
 			end
 		end
 	end
+	Walks(made, data)
 	return made
 end
 
@@ -330,9 +386,11 @@ function T.Rides()
 	return m and m.rides or {}
 end
 
+-- (And how many of the data's walks were left out as none anyone could walk: Walks. 0 in a sound file.)
 function T.Stops()
 	local m = Made()
-	return m and m.stops or {}
+	if not m then return {}, 0 end
+	return m.stops, m.dropped
 end
 
 -- Every boat, zeppelin and airboat ({ by, whose, calls = { { stop, halted, sailed, line }, ... }, legs, index }),
@@ -453,8 +511,7 @@ local function Graph(by)
 	graph = { m = m, stamp = stamp, links = {} }
 	local links = graph.links
 	for index = 1, #m.stops do links[index] = {} end
-	local walks = m.data.walks or {}
-	for index, list in pairs(walks) do
+	for index, list in pairs(m.walks) do
 		local from = m.stops[index]
 		if from and Mine(from.whose, side) then
 			for at = 1, #list, 2 do
@@ -547,8 +604,9 @@ end
 
 -- The journey ---------------------------------------------------------------------------------------
 
--- The ends' links: from the start to every stop of its world, and from every stop of a goal's world to that
--- goal, and from the start to each goal of its world: { kind = "walk", from, to, seconds, exact, state }.
+-- The ends' links: from the start to the stops near it (Near), from the stops near each goal to that goal, and
+-- from the start straight to each goal of its world: { kind = "walk", from, to, seconds, exact, state }. A
+-- walk longer than REACH (beyond) is never asked of the ground while another way reaches.
 -- Found over the graph with every walk not yet asked at its least; each walk on the quickest way is asked;
 -- again, until the quickest is all known (or what is left on it is being worked out).
 -- The links out of a start and into a goal are kept, on the graph they were made on: a route asks a journey to
@@ -592,55 +650,196 @@ local function Fresh(link, frame)
 	return link
 end
 
+-- Whether a walk is longer than the ground is asked for (REACH), on a world whose ground is kept. (With no ground
+-- every walk is the straight line, and costs nothing.)
+local function Beyond(a, b)
+	return Straight(a, b) > T.REACH and T.Has(a.world)
+end
+
+-- A walk taken only where no other way reaches: beyond REACH, or asked and too far to work out.
+local function Last(link)
+	return link.beyond or link.state == "far" or (link.spared and not link.exact) or false
+end
+
+-- The stops of the character's side a place is joined to on foot: those within REACH, or where none is, the
+-- NEAREST nearest (a place far from every stop still has a way). { stop, ... }, and as a set { [index] = true };
+-- then every stop of the side on that world, for a last resort (where the shipped walks don't join them up).
+local function Near(m, place, side)
+	local out, spare, every = {}, nil, {}
+	for _, stop in ipairs(m and m.byWorld[place.world] or NONE) do
+		if Mine(stop.whose, side) then
+			every[#every + 1] = stop
+			if not Beyond(stop, place) then
+				out[#out + 1] = stop
+			else
+				spare = spare or {}
+				spare[#spare + 1] = stop
+			end
+		end
+	end
+	if #out == 0 and spare then
+		table.sort(spare, function(a, b) return Straight(a, place) < Straight(b, place) end)
+		for index = 1, math.min(NEAREST, #spare) do out[index] = spare[index] end
+	end
+	local near = {}
+	for _, stop in ipairs(out) do near[stop.index] = true end
+	return out, near, every
+end
+
+-- The nearest of a place's stops (Near): its walk is asked first, and is the place's landmark (Bound).
+local function Nearest(list, place)
+	local best, least
+	for _, stop in ipairs(list) do
+		local yards = Straight(stop, place)
+		if not least or yards < least then best, least = stop, yards end
+	end
+	return best
+end
+
+-- The least a walk not yet asked of the ground can take, from the shipped walks. A walk from S to X is no
+-- longer than S to the start and on from there, so the start to X takes at least S to X less S to the start; and
+-- the start to S no longer than the start to X and on to S, so at least the start to S less X to S. Each stop near
+-- the start whose walk from it is known is such an S; and so for a goal, by the stops near it whose walk to it is
+-- known. (A walk one way is taken for the walk back: SURE of a shipped walk is counted, for the slopes.) These
+-- bounds sit far closer than the straight line: a stop round a mountain is known to be, and isn't asked.
+local SURE = 0.9
+local function Shipped(m, a, b)
+	local row = m.walkTo[a]
+	local seconds = row and row[b]
+	return seconds and T.Paced(seconds) * SURE
+end
+-- least: what the walk is known to take at least so far; side: the links known at one end (starts, or a goal's into); out: whether the walk leaves that
+-- end (from the start) or comes into it (into a goal). other: the stop at the walk's other end, if it is one.
+-- Returns the least, and whether the walk is spared: the way by such a stop (the shipped walk and the known one)
+-- takes no more than SPARED seconds, or SPARED_SHARE of it, over that least. Asking the ground could gain no more:
+-- the way goes by the stop, and the ground is never asked.
+local SPARED, SPARED_SHARE = 60, 0.15
+local function Bound(m, least, side, out, other)
+	-- (No ground kept there: every walk is the straight line, known at once.)
+	if not (m and other and T.Has(other.world)) then return least end
+	local most
+	for _, landmark in ipairs(side.list) do
+		local known = side[landmark.index]
+		local w = known and known.exact and known.seconds
+		if w and landmark ~= other then
+			local a, b = landmark.index, other.index
+			-- (Out of the start: start to X >= S to X - S to start, and >= start to S - X to S. Into a goal: X to goal
+			-- >= X to G - goal to G, and >= G to goal - G to X.)
+			local through = out and Shipped(m, a, b) or Shipped(m, b, a)
+			local back = out and Shipped(m, b, a) or Shipped(m, a, b)
+			if through and through - w > least then least = through - w end
+			if back and w - back > least then least = w - back end
+			if through and (not most or through / SURE + w < most) then most = through / SURE + w end
+		end
+	end
+	return least, most ~= nil and most - least <= math.max(SPARED, SPARED_SHARE * most) or nil
+end
+
+-- Returns the path (links), its seconds, which goal, whether a walk on it is still worked out, whether one is
+-- too far to work out, and the first walk being worked out (a link).
 local function Solve(from, goals, opts)
 	local g = Graph(opts and opts.by)
+	local m = g and g.m
 	local now, done = opts and opts.now, opts and opts.done
-	local stops = g and g.m.byWorld[from.world] or {}
+	local side = Side()
 	local kept = Linked(g)
 	local frame, turn = GetTime(), T.worked or 0
-	local ends = {}              -- [goal] = { links into it, by stop: false for a stop of another world }
+	local ends = {}              -- [goal] = { links into it, by stop: false for a stop it isn't joined to; near = { [stop] = true } }
 	local fromKey = from.world .. ":" .. from.north .. ":" .. from.west
 	-- The links out of the start, by stop, and into each goal: each made when a search first takes it (a hop
 	-- between two places near each other takes few of them, and a journey is asked for every place of a way).
 	local starts = kept.starts[fromKey]
 	if not starts then
-		starts = { least = {}, direct = {} }   -- least: the straight line to each stop, in seconds, kept for the ones not taken
+		-- least: the straight line to each stop, in seconds, kept for the ones not taken. near: the stops it is
+		-- joined to on foot.
+		local list, _, every = Near(m, from, side)
+		starts = { least = {}, direct = {}, near = list, list = list, every = every }
 		kept.starts[fromKey] = starts
 		kept.nStarts = kept.nStarts + 1
 	end
-	local least = starts.least
+	local least, near = starts.least, starts.near
 	local direct, directTo = {}, {}   -- links out of the start straight to a goal, and which goal each leads to
+	local straightTo = {}             -- [goal] = the link straight there from the start, where it is on the same world
 	for index, goal in ipairs(goals) do
 		local goalKey = goal.world .. ":" .. goal.north .. ":" .. goal.west .. ":" .. tostring(goal.level) .. ":" .. tostring(goal.up)
 			.. ":" .. tostring(goal.name)
 		if goal.world == from.world then
 			local link = starts.direct[goalKey]
 			if not link then
-				link = { from = from, to = goal, seconds = Straight(from, goal) / RUN, kind = "walk" }
+				link = { from = from, to = goal, seconds = Straight(from, goal) / RUN, kind = "walk", beyond = Beyond(from, goal) or nil }
 				starts.direct[goalKey] = link
 			end
 			direct[#direct + 1], directTo[#direct + 1] = Fresh(link, frame), index
+			straightTo[index] = link
 		end
 		local into = kept.ends[goalKey]
 		if not into then
-			into = {}
+			local list, set = Near(m, goal, side)
+			into = { near = set, list = list }
 			kept.ends[goalKey] = into
 			kept.nEnds = kept.nEnds + 1
 		end
 		ends[index] = into
 	end
-	local links = g and g.links or {}
-	local all = g and g.m.stops or {}
+	local links = g and g.links or NONE
+	local all = m and m.stops or NONE
 	local count = #all
 	-- Node numbers: stops 1..count; the same stops count + 1..2 * count as landed at by a flight (from which
 	-- no flight leads on: the flight there would have flown on through it, with no landing and no word with
 	-- the flight master between); and 2 * count + 1..3 * count as walked to from the start with no ride yet
-	-- (from which no walk leads to a goal: a walk there and a walk on is no quicker than the walk straight to
-	-- the goal, and each would be a search of its own over the ground); the start 3 * count + 1; goal i
-	-- 3 * count + 1 + i.
+	-- (from which a walk leads to a goal only where the walk straight there is a last resort: else a walk
+	-- there and a walk on is no quicker, and each would be a search of its own over the ground); the start
+	-- 3 * count + 1; goal i 3 * count + 1 + i.
 	local START = 3 * count + 1
 	local WALKED = 2 * count
 	local working, far = false, false
+	-- The walks to the nearest stop at each end first, where the ends are far apart: each is short, and once known
+	-- it bounds every other walk at that end (Bound). Until they are, no other walk is asked.
+	local firsts = {}
+	local farApart = false
+	for _, goal in ipairs(goals) do
+		if goal.world ~= from.world or Straight(from, goal) > LANDMARK then farApart = true end
+	end
+	if farApart then
+		local stop = T.Has(from.world) and Nearest(near, from)
+		if stop then
+			local link = starts[stop.index]
+			if not link then
+				link = { from = from, to = stop, seconds = Straight(from, stop) / RUN, kind = "walk", beyond = Beyond(from, stop) or nil }
+				starts[stop.index] = link
+			end
+			firsts[#firsts + 1] = Fresh(link, frame)
+		end
+		for index, into in pairs(ends) do
+			stop = T.Has(goals[index].world) and Nearest(into.list, goals[index])
+			if stop then
+				local link = into[stop.index]
+				if link == nil then
+					link = { from = stop, to = goals[index], seconds = Straight(stop, goals[index]) / RUN, kind = "walk", beyond = Beyond(stop, goals[index]) or nil }
+					into[stop.index] = link
+				end
+				if link then firsts[#firsts + 1] = Fresh(link, frame) end
+			end
+		end
+	end
+	local waiting = false
+	for _, link in ipairs(firsts) do
+		if not link.exact and not link.beyond then
+			local seconds, state
+			if link.open == frame and link.turn == turn then
+				state = "working"
+			else
+				seconds, state = Walk(link.from, link.to, now, done)
+			end
+			if state == "working" then
+				link.open, link.turn, waiting = frame, turn, true
+			else
+				link.exact, link.state, link.seconds, link.at = true, state, seconds, frame
+			end
+		end
+	end
+	-- (Last resorts are left out until nothing else reaches: lastly, they are taken too.)
+	local lastly = false
 	for _ = 1, 64 do
 		wipe(best)
 		wipe(via)
@@ -663,35 +862,56 @@ local function Solve(from, goals, opts)
 					-- way by a stop no nearer than a goal is no quicker than the straight line to that goal).
 					local bound = BIG
 					for at, link in ipairs(direct) do
+						if link.seconds and not link.exact then
+							-- (No quicker than a stop near the start to the goal, less the start to that stop.)
+							local into = ends[directTo[at]]
+							for _, s in ipairs(near) do
+								local a, b = starts[s.index], into[s.index]
+								if a and b and a.exact and b.exact and a.seconds and b.seconds and b.seconds - a.seconds > link.seconds then
+									link.seconds = b.seconds - a.seconds
+								end
+							end
+						end
 						if link.seconds then
-							if link.seconds < bound then bound = link.seconds end
-							local to = START + directTo[at]
-							if link.seconds < (best[to] or BIG) then
-								best[to], via[to], back[to] = link.seconds, link, node
-								Push(link.seconds, to)
+							if not Last(link) or lastly then
+								if link.seconds < bound then bound = link.seconds end
+								local to = START + directTo[at]
+								if link.seconds < (best[to] or BIG) then
+									best[to], via[to], back[to] = link.seconds, link, node
+									Push(link.seconds, to)
+								end
 							end
 						end
 					end
-					for _, at in ipairs(stops) do
+					-- (Lastly, every stop of its world: beyond REACH, each a last resort.)
+					for _, at in ipairs(lastly and starts.every or near) do
 						local link = starts[at.index]
 						local walk
 						if link then
 							walk = Fresh(link, frame).seconds
+							if walk and not link.exact then
+								walk, link.spared = Bound(m, walk, starts, true, at)
+								link.seconds = walk
+							end
 						else
 							walk = least[at.index]
 							if not walk then
 								walk = Straight(from, at) / RUN
 								least[at.index] = walk
 							end
+							local spared
+							walk, spared = Bound(m, walk, starts, true, at)
 							if walk < bound then
-								link = { from = from, to = at, seconds = walk, kind = "walk" }
+								link = { from = from, to = at, seconds = walk, kind = "walk", beyond = Beyond(from, at) or nil, spared = spared }
 								starts[at.index] = link
 							end
 						end
 						local to = WALKED + at.index
 						if link and walk and walk < bound and walk < (best[to] or BIG) then
-							best[to], via[to], back[to] = walk, link, node
-							Push(walk, to)
+							if not Last(link) or lastly then
+								best[to], via[to], back[to] = walk, link, node
+								Push(walk, to)
+							end
 						end
 					end
 				else
@@ -705,71 +925,104 @@ local function Solve(from, goals, opts)
 							end
 						end
 					end
-					for index, into in pairs(walked and NONE or ends) do
-						local link = into[stop]
-						if link == nil then
-							local at, goal = all[stop], goals[index]
-							link = at.world == goal.world and { from = at, to = goal, seconds = Straight(at, goal) / RUN, kind = "walk" } or false
-							into[stop] = link
-						end
-						if link and Fresh(link, frame).seconds then
-							local to, total = START + index, seconds + link.seconds
-							if total < (best[to] or BIG) then
-								best[to], via[to], back[to] = total, link, node
-								Push(total, to)
+					for index, into in pairs(ends) do
+						-- (Walked here with no ride yet: on to a goal only where the walk straight there is a last resort.)
+						local straight = straightTo[index]
+						if not walked or not straight or Last(straight) then
+							local link = into[stop]
+							if link == nil then
+								-- (A stop it isn't joined to is lastly, as a last resort: until then, none, and not kept.)
+								local at, goal = all[stop], goals[index]
+								if at.world ~= goal.world then
+									link = false
+									into[stop] = link
+								elseif into.near[stop] or lastly then
+									link = { from = at, to = goal, seconds = Straight(at, goal) / RUN, kind = "walk", beyond = Beyond(at, goal) or nil }
+									into[stop] = link
+								end
+							end
+							if link and Fresh(link, frame).seconds then
+								if not link.exact then link.seconds, link.spared = Bound(m, link.seconds, into, false, all[stop]) end
+								if not Last(link) or lastly then
+									local to, total = START + index, seconds + link.seconds
+									if total < (best[to] or BIG) then
+										best[to], via[to], back[to] = total, link, node
+										Push(total, to)
+									end
+								end
 							end
 						end
 					end
 				end
 			end
 		end
-		if not reached then return nil end
-		-- The walks on it not yet asked of the ground: ask them; found again when any was longer.
-		local asked, open = false, false
-		local node = reached
-		while node ~= START do
-			local link = via[node]
-			if link.kind == "walk" and not link.exact then
-				local seconds, state
-				-- (Being worked out when last asked, in this frame and with no work done on the ground since:
-				-- still so. A route's journeys cross the same few walks dozens of times a build.)
-				if link.open == frame and link.turn == turn then
-					state = "working"
-				else
-					seconds, state = Walk(link.from, link.to, now, done)
-				end
-				if state == "working" then
-					open = true
-					link.open, link.turn = frame, turn
-				else
-					link.exact, link.state, link.seconds, link.at = true, state, seconds, frame
-					asked = true
-				end
-			end
-			node = back[node]
-		end
-		if not asked then
-			-- All known but what is still being worked out: this is the quickest found so far.
-			working = open
-			local path = {}
-			node = reached
+		if not reached then
+			-- (Nothing reached without the last resorts: once more with them.)
+			if lastly then return nil end
+			lastly = true
+		else
+			-- The walks on it not yet asked of the ground: ask them; found again when any was longer.
+			local asked, open = false, false
+			local node = reached
 			while node ~= START do
 				local link = via[node]
-				table.insert(path, 1, link)
-				if link.state == "far" then far = true end
+				if link.kind == "walk" and not link.exact then
+					local seconds, state
+					-- (Being worked out when last asked, in this frame and with no work done on the ground since:
+					-- still so. A route's journeys cross the same few walks dozens of times a build.)
+					if (link.open == frame and link.turn == turn) or (waiting and not link.beyond) then
+						state = "working"
+					else
+						seconds, state = Walk(link.from, link.to, now, done)
+					end
+					if state == "working" then
+						open = link
+						link.open, link.turn = frame, turn
+					else
+						link.exact, link.state, link.seconds, link.at = true, state, seconds, frame
+						asked = true
+					end
+				end
 				node = back[node]
 			end
-			-- (Too far to work out from here, while a stop nearer is known to have no way to it at all: the
-			-- ground has them nowhere real. No way, not one by a far town and back.)
-			local first = path[1]
-			if first.from == from and first.state == "far" then
-				local reach = Straight(from, first.to)
-				for _, at in ipairs(stops) do
-					local link = starts[at.index]
-					if link and link.exact and not link.seconds and not link.state and Straight(from, at) < reach then return nil end
+			if not asked then
+				-- All known but what is still being worked out: this is the quickest found so far.
+				working = open ~= false
+				local path = {}
+				node = reached
+				while node ~= START do
+					local link = via[node]
+					table.insert(path, 1, link)
+					if link.state == "far" then far = true end
+					node = back[node]
 				end
+				-- (Too far to work out from here, while a stop nearer is known to have no way to it at all: the
+				-- ground has them nowhere real. No way, not one by a far town and back.)
+				local first = path[1]
+				if first.from == from and first.state == "far" then
+					local reach = Straight(from, first.to)
+					for _, at in ipairs(near) do
+						local link = starts[at.index]
+						if link and link.exact and not link.seconds and not link.state and Straight(from, at) < reach then return nil end
+					end
+				end
+				-- (The walk being worked out nearest the start: what the journey waits on first. The walks to the
+				-- nearest stops come before any.)
+				local doing
+				for _, link in ipairs(firsts) do
+					if link.open == frame and link.turn == turn and not link.exact then
+						doing = link
+						break
+					end
+				end
+				for _, link in ipairs(doing and NONE or path) do
+					if link.open == frame and link.turn == turn and not link.exact then
+						doing = link
+						break
+					end
+				end
+				return path, best[reached], reached - START, working, far, doing
 			end
-			return path, best[reached], reached - START, working, far
 		end
 	end
 	return nil
@@ -786,23 +1039,45 @@ local function Keyed(path)
 	return #parts == 0 and "walk" or table.concat(parts, ",")
 end
 
+-- Walks one after another are one leg while it is no longer than REACH, straight: the stops between are only
+-- places on the way. Further, each is a leg of its own, a chunk to be led along in turn (leg.chain: one of a
+-- walk's chunks; leg.via: the stops a leg of several walks goes by, leg.parts: each walk's seconds).
 local function Legs(path, seconds, goal)
-	local journey = { seconds = seconds, goal = goal, key = Keyed(path), n = #path }
-	for index, link in ipairs(path) do
-		local leg = { from = link.from, to = link.to, seconds = link.seconds }
-		if link.kind == "walk" then
-			leg.by = "walk"
-			if link.state == "far" then leg.far = true end
-		elseif link.kind == "flight" then
-			leg.by, leg.aboard, leg.wait, leg.sure = "flight", link.aboard, 0, link.sure
+	local journey = { seconds = seconds, goal = goal, key = Keyed(path), n = 0 }
+	local last
+	for _, link in ipairs(path) do
+		if link.kind == "walk" and last and last.by == "walk" and not last.far and link.state ~= "far"
+			and not Beyond(last.from, link.to) then
+			last.via = last.via or {}
+			last.via[#last.via + 1] = last.to
+			last.parts[#last.parts + 1] = link.seconds
+			last.to, last.seconds = link.to, last.seconds + link.seconds
 		else
-			local ride = link.ride
-			leg.by, leg.ride, leg.sure = ride.by, ride.key, link.sure
-			leg.wait = link.sure and nil or ride.wait
-			leg.aboard = link.sure and link.seconds or ride.aboard
-			leg.every = ride.wait > 0 and ride.wait * 2 or nil
+			last = nil
 		end
-		journey[index] = leg
+		if not last then
+			local leg = { from = link.from, to = link.to, seconds = link.seconds }
+			journey.n = journey.n + 1
+			journey[journey.n] = leg
+			last = leg
+			if link.kind == "walk" then
+				leg.by, leg.parts = "walk", { link.seconds }
+				if link.state == "far" then leg.far = true end
+			elseif link.kind == "flight" then
+				leg.by, leg.aboard, leg.wait, leg.sure = "flight", link.aboard, 0, link.sure
+			else
+				local ride = link.ride
+				leg.by, leg.ride, leg.sure = ride.by, ride.key, link.sure
+				leg.wait = link.sure and nil or ride.wait
+				leg.aboard = link.sure and link.seconds or ride.aboard
+				leg.every = ride.wait > 0 and ride.wait * 2 or nil
+			end
+		end
+	end
+	-- (Walks one after another left as chunks: each is one of a long walk's.)
+	for index = 1, journey.n do
+		local leg, after = journey[index], journey[index + 1]
+		if leg.by == "walk" and after and after.by == "walk" then leg.chain, after.chain = true, true end
 	end
 	return journey
 end
@@ -825,8 +1100,27 @@ local function Again(from, goal, journey, opts)
 			if index == 1 then leg.from = from end
 			if index == journey.n then leg.to = goal end
 			if index == 1 or index == journey.n then
-				local seconds, state = Walk(leg.from, leg.to, opts and opts.now, opts and opts.done)
+				-- (Only the walk of it whose end moved: one by stops goes by them as it did.)
+				local via, parts = leg.via, leg.parts
+				local count = parts and #parts or 1
+				local at = index == 1 and 1 or count
+				local a = at == 1 and leg.from or via[at - 1]
+				local b = at == count and leg.to or via[at]
+				local seconds, state = Walk(a, b, opts and opts.now, opts and opts.done)
 				if not seconds then return nil end
+				if parts and count > 1 then
+					parts = { unpack(parts) }
+					parts[at] = seconds
+					if index == 1 and index == journey.n and count > 1 then
+						local tail, tailState = Walk(via[count - 1], leg.to, opts and opts.now, opts and opts.done)
+						if not tail then return nil end
+						parts[count] = tail
+						if tailState == "far" then state = "far" end
+					end
+					seconds = 0
+					for _, each in ipairs(parts) do seconds = seconds + each end
+					leg.parts = parts
+				end
 				leg.seconds, leg.far = seconds, state == "far" or nil
 				if leg.far then least = true end
 			end
@@ -865,7 +1159,7 @@ function T.Journey(from, to, opts)
 	PACE = T.Pace()
 	RUN = PACE * BOUND
 	local goals = to.world and { to } or to
-	local path, seconds, goal, working, far = Solve(from, goals, opts)
+	local path, seconds, goal, working, far, doing = Solve(from, goals, opts)
 	if not path then return nil, working and "working" or nil end
 	-- Walking all the way, where that is known and the ride spares too little of it.
 	if Ridden(path) then
@@ -877,7 +1171,7 @@ function T.Journey(from, to, opts)
 		-- already takes too long would be a search across the continent for nothing.)
 		local worth = math.max(seconds / GAIN, seconds + SPARE)
 		for index, place in ipairs(goals) do
-			if place.world == from.world and Straight(from, place) / RUN < worth then
+			if place.world == from.world and Straight(from, place) / RUN < worth and not Beyond(from, place) then
 				local s, state = Walk(from, place, opts and opts.now, opts and opts.done)
 				if state == "working" then working = true end
 				if s and not state and (not walked or s < walked) then walked, which = s, index end
@@ -897,6 +1191,7 @@ function T.Journey(from, to, opts)
 		if held and held.seconds <= journey.seconds * STAY and (far or not least) then journey = held end
 	end
 	local state = (working and "working") or (far and "far") or nil
+	if working and doing then journey.doing = { from = doing.from, to = doing.to } end
 	return journey, state
 end
 

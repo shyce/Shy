@@ -1,8 +1,8 @@
 -- Shy.Hover: the tooltip every addon uses for its own content (GameTooltip is left for what the game describes).
 --
 -- A hover is a cut-corner housing with a soft shadow and the accent as light in its top edge. Docked
--- (opts.dock) it opens from that frame's edge and stays put while the mouse moves between rows;
--- otherwise it is placed beside its owner. Its height follows its content. The foot (lines not needed at a
+-- (opts.dock) it opens from that frame's edge, level with the row it is about, so nothing in the frame
+-- is covered; otherwise it is placed beside its owner. Its height follows its content. The foot (lines not needed at a
 -- glance) slides down after the mouse has rested (the Hover delay setting in the /shy window, a second by
 -- default; everything that waits for a rest waits a share of it). A click on a hover that asks for it
 -- (opts.keep = true) keeps it up, while Hover.pinning is on (it is off); another closes it. What the mouse does is never said: clicking, pinning and the menus are plain to anyone using
@@ -48,7 +48,8 @@
 --   tint (glyph color), color (text color), rightColor, count = { have, need } (the numbers at the right),
 --   wrap = false (one line, truncated), name = true (its words are a name: one too long for its line keeps
 --   its last word and the initials of the rest, UI.ShortName, and stays on one line),
---   caption = true (its words alone, in small dim capitals: what something is, above what it says).
+--   caption = true (its words alone, in small dim capitals: what something is, above what it says; too long for the
+--   card, it breaks at its dots onto more lines).
 --
 --   opts = { dock = frame, side = "LEFT" | "RIGHT" | "TOP" | "BOTTOM" (default: where there is room)
 --            | "CURSOR" (goes with the cursor, on whichever side of it has room),
@@ -222,6 +223,18 @@ local mouse = { still = 0, stepX = 0, stepY = 0 }   -- the cursor: x, y, its las
 local away                   -- while the mouse is taken to be gone: by, content, opts, at bring the closed hover back
 
 -- Every frame, hover or none: the hover of a mouse on its way out is raised after its last step.
+-- This is the family's one look at the cursor a frame. What must know the mouse moved asks to be told
+-- (Hover.OnCursor) and rests until it is, with no look of its own.
+--   Shy.Hover.OnCursor(fn)   fn() on each frame the cursor stands somewhere else than the frame before
+--   Shy.Hover.Cursor()       where it stood at this frame's look: x, y in screen pixels
+local movers = {}
+function Hover.OnCursor(fn)
+	movers[#movers + 1] = fn
+end
+function Hover.Cursor()
+	if not mouse.x then return GetCursorPosition() end
+	return mouse.x, mouse.y
+end
 local cursor = CreateFrame("Frame")
 cursor:SetScript("OnUpdate", Shy.Clocked("hover: the cursor", function(_, elapsed)
 	local x, y = GetCursorPosition()
@@ -231,6 +244,7 @@ cursor:SetScript("OnUpdate", Shy.Clocked("hover: the cursor", function(_, elapse
 	end
 	if mouse.x then mouse.stepX, mouse.stepY = x - mouse.x, y - mouse.y end
 	mouse.x, mouse.y, mouse.still = x, y, 0
+	for i = 1, #movers do movers[i]() end
 	local back = away
 	away = nil
 	-- The mouse moved and nothing was shown meanwhile: still on the thing, its hover is up again.
@@ -805,7 +819,9 @@ local function Text(card, size, face, color)
 		local made = c:CreateFontString(nil, "OVERLAY")
 		made:SetFontObject(Face(size, face))
 		UI.Follow(made)   -- a title keeps up with the theme's font
-		made:SetShadowOffset(1, -1)
+		-- (Outlined words over the world take the world's fine shadow: a full one doubles the outline.)
+		local cast = face == "lined" and UI.WORLD_SHADOW or 1
+		made:SetShadowOffset(cast, -cast)
 		made:SetShadowColor(0, 0, 0, 1)
 		made:SetJustifyV("TOP")
 		return made
@@ -840,6 +856,54 @@ local function Measure(card, size, face, text)
 	end
 	ruler:SetText(text)
 	return ruler:GetStringWidth()
+end
+
+-- A caption broken at its dots onto lines: as many of its pieces on a line as fit, a dot between them. A piece wider
+-- than a line gets a line of its own and is cut short where it is drawn. Each piece is measured once (Pieces), then
+-- packed for a width (Pack). The tables are reused.
+local Broken = { dot = " \194\183 ", pieces = {}, wides = {}, lines = {}, n = 0, gap = 0 }
+
+-- Measures the pieces; returns the widest.
+function Broken.Pieces(text, card, size, face)
+	local dot, pieces, wides, n, widest = Broken.dot, Broken.pieces, Broken.wides, 0, 0
+	for piece in (text .. dot):gmatch("(.-)" .. dot) do
+		if piece ~= "" then
+			n = n + 1
+			pieces[n], wides[n] = piece, Measure(card, size, face, piece)
+			widest = math.max(widest, wides[n])
+		end
+	end
+	Broken.n, Broken.gap = n, Measure(card, size, face, dot)
+	return widest
+end
+
+-- A card's captions, laid by their capitals' ink: the room over the first, between lines, and after the last before
+-- what follows; and where capitals stand in a string of their size where the face can't be told (Theme.Capitals).
+local CAPTION = { above = 2, between = 3, after = 2, top = 0.3, foot = 1 }
+
+-- A block of captions alone.
+local function Leading(block)
+	if not block.rows or #block.rows == 0 or block.title then return false end
+	for _, row in ipairs(block.rows) do
+		if not row.caption then return false end
+	end
+	return true
+end
+
+-- The measured pieces packed `room` wide: the lines.
+function Broken.Pack(room)
+	local dot, pieces, wides, lines, gap = Broken.dot, Broken.pieces, Broken.wides, Broken.lines, Broken.gap
+	local n, at = 0, 0
+	for i = 1, Broken.n do
+		if n > 0 and at + gap + wides[i] <= room then
+			lines[n], at = lines[n] .. dot .. pieces[i], at + gap + wides[i]
+		else
+			n = n + 1
+			lines[n], at = pieces[i], wides[i]
+		end
+	end
+	for i = n + 1, #lines do lines[i] = nil end
+	return lines
 end
 
 local function Arrow(card, way, color, size, x, y)
@@ -1028,7 +1092,15 @@ local function Line(card, about, x, y, room, inset)
 	local words = about.text or ""
 	if about.name then words = Named(card, words, wide) end
 	text:SetText(UI.MoneyFit(words, text))   -- (spaced lines raise a coin: set for this one)
-	local tall = (single and CARD.line or math.max(CARD.line, math.ceil(text:GetStringHeight()) + 2.5)) + more
+	local high = text:GetStringHeight()
+	local ink = card.ink
+	-- One line is the card's pitch, as a single row's; lines it wraps to add theirs as the font spaces them. (Its
+	-- whole box would also count the room under the last line's letters, and loosen every row.)
+	local tall = single and CARD.line or (ink and math.max(CARD.line, high - ink.line + CARD.line))
+		or math.max(CARD.line, math.ceil(high) + 2.5)
+	tall = tall + more
+	-- Where its last line's letters stand on their baseline, for the card's foot (Blocks).
+	card.base = ink and (y + (single and ink.line or high) - ink.line + ink.foot) or nil
 	if about.lit then
 		Flat(card, "BACKGROUND", C.hot, 0.10, 0, top - 2, x + room + CARD.side, tall)
 		Flat(card, "ARTWORK", C.hot, 1, 0, top - 2, 2, tall)
@@ -1058,7 +1130,8 @@ local function Natural(card, block)
 		for _, row in ipairs(block.rows or band.rows or {}) do
 			local inset
 			inset, under = Hang(row, under)
-			local wide = row.caption and Measure(card, CARD.small, nil, Caps(row.text))
+			-- (A caption asks only for its widest piece: it breaks at its dots on a narrower card.)
+			local wide = row.caption and Broken.Pieces(Caps(row.text), card, CARD.small)
 				or (row.indent or 0) * 8 + inset + (Led(row) and LeadSize(row) + 4 or 0) + Measure(card, CARD.text, nil, row.text)
 			if row.right and row.right ~= "" and not row.caption then wide = wide + Measure(card, CARD.text, nil, row.right) + 12 end
 			widest = math.max(widest, wide)
@@ -1231,6 +1304,19 @@ end
 -- begin (nil with none), padded as the end of the body is.
 local function Blocks(card, blocks, y, wide)
 	local x, room = CARD.side, wide - CARD.side * 2
+	-- A row's line, as its words stand in it (Theme.Capitals): its height and its baseline. nil where the face
+	-- can't be told: the card then ends as it always did.
+	Measure(card, CARD.text, nil, "H")
+	local ruler = card.rulers["" .. CARD.text]
+	local _, foot = Theme.Capitals(ruler)
+	local line = ruler:GetStringHeight()
+	card.ink = card.ink or {}
+	if foot and type(line) == "number" and not issecretvalue(line) and line > 0 then
+		card.ink.line, card.ink.foot = line, foot
+	else
+		card.ink = false
+	end
+	card.base = nil
 	local last, split
 	local staged, pictured, storied = false, false, false
 	for _, block in ipairs(blocks) do
@@ -1303,7 +1389,10 @@ local function Blocks(card, blocks, y, wide)
 				y = y + Story(area, block, card, x, y, room)
 			end
 		elseif block.rows then
-			y = y + ((last and last.rows) and 6 or 4)
+			-- A block of captions alone (what a unit is, over what its card says) leads into the next one: no room
+			-- of its own before it, little after.
+			local lead = Leading(block)
+			y = y + ((last and Leading(last)) and CAPTION.after or (last and last.rows) and 6 or lead and 0 or 4)
 			-- A heading over its rows: dim capitals, and a hairline running on to the right.
 			if block.title then
 				local heading = Text(card, CARD.small, nil, C.dim)
@@ -1313,14 +1402,28 @@ local function Blocks(card, blocks, y, wide)
 				if after < room then Flat(card, "BORDER", C.border, 0.6, x + after, y + 5, room - after, 1) end
 				y = y + CARD.small + 6
 			end
-			local under = 0
+			local under, capped = 0, false
 			for _, row in ipairs(block.rows) do
 				if row.caption then
-					local caption = Text(card, CARD.small, nil, C.dim)
-					caption:SetText(Caps(row.text))
-					caption:SetPoint("TOPLEFT", card, "TOPLEFT", x, -(y + 1))
-					y = y + CARD.small + 5
+					-- Laid by the capitals' ink, not the string's box (which keeps room for what capitals never
+					-- reach): CAPTION.above over them, CAPTION.between from one line to the next.
+					Broken.Pieces(Caps(row.text), card, CARD.small)
+					y = y + CAPTION.above
+					for i, line in ipairs((Broken.Pack(room))) do
+						local caption = Text(card, CARD.small, nil, C.dim)
+						caption:SetText(line)
+						local top, foot = Theme.Capitals(caption)
+						top, foot = top or CARD.small * CAPTION.top, foot or CARD.small * CAPTION.foot
+						if i > 1 then y = y + CAPTION.between end
+						caption:SetPoint("TOPLEFT", card, "TOPLEFT", x, -(y - top))
+						-- (A piece wider than the card is cut short.)
+						if caption:GetStringWidth() > room then caption:SetWidth(room) end
+						y = y + foot - top
+					end
+					capped = true
 				else
+					-- (Words under a caption in its own block stand CAPTION.after under its ink.)
+					if capped then y, capped = y + CAPTION.after, false end
 					local inset
 					inset, under = Hang(row, under)
 					y = y + Line(card, row, x, y, room, inset)
@@ -1447,7 +1550,19 @@ local function Blocks(card, blocks, y, wide)
 	-- A band or a stage last runs the card's whole width to its end: no padding under it, and the stage's
 	-- rule is the housing's own edge there.
 	if card.stage and staged then card.stage.rule:SetShown(not (last and last.model)) end
-	if last and not (last.band or last.model) then y = y + 7 end
+	if last and not (last.band or last.model) then
+		-- Under rows, the card ends by its words' ink, as at its sides: CARD.side under the last line's baseline (a
+		-- descender hangs into it), not under the room a line keeps below its letters. Under a caption, CARD.side
+		-- under its capitals (y stands there). Anything else: 7 under it.
+		local row = last.rows and last.rows[#last.rows]
+		if row and row.caption then
+			y = y + CARD.side
+		elseif row and card.base then
+			y = card.base + CARD.side
+		else
+			y = y + 7
+		end
+	end
 	return y, split
 end
 
@@ -1567,7 +1682,7 @@ PLATE = {
 	crest = 16,                    -- a PvP flag's crest before the name: its height
 	mark = 16, gap = 4, check = 0.2,   -- marks: size, gap between them, seconds between asking `live` again
 	said = 6,                      -- the percent's right end, in from the bar's
-	caption = 9,                   -- the line under the plate, in small capitals
+	caption = 9, row = 11,         -- the line under the plate, in small capitals, and the step to its next line
 	from = 3, short = -1,          -- the card starts this far in from the plate's left and ends this far short of its end:
 	                               -- its housing (PLATE.house past it) flush with the plate's frame on both sides
 	hang = 13,                     -- the card's top is this far below the plate's (behind the plaque)
@@ -1755,6 +1870,14 @@ local function PlateCap(plate, about, dead)
 	plate.rankMark = UI.LevelTabMark(plate.rank, not dead and about.rank or nil)
 end
 
+-- A plate up looks at its marks again now and then.
+PLATE.Watch = Shy.Clocked("hover: a unit's marks", function(self, elapsed)
+	self.since = (self.since or 0) + elapsed
+	if self.since < PLATE.check then return end
+	self.since = 0
+	PlateMarks(self)
+end)
+
 local function NewPlate(f)
 	local plate = CreateFrame("Frame", nil, f)
 	plate:SetFrameLevel(f:GetFrameLevel() + 6)
@@ -1763,12 +1886,7 @@ local function NewPlate(f)
 	plate.reach = CreateFrame("Frame", nil, plate)
 	plate.reach:SetPoint("TOPLEFT")
 	plate.reach:SetPoint("BOTTOMRIGHT")
-	plate:SetScript("OnUpdate", function(self, elapsed)
-		self.since = (self.since or 0) + elapsed
-		if self.since < PLATE.check then return end
-		self.since = 0
-		PlateMarks(self)
-	end)
+	plate:SetScript("OnUpdate", PLATE.Watch)
 	plate.tip = plate:CreateTexture(nil, "BACKGROUND")
 	plate.tip:SetTexture(MEDIA .. "HoverPlaqueEnd")
 	plate.tip:SetSize(PLATE.point, PLATE.tall)
@@ -1915,6 +2033,12 @@ local function NewPlate(f)
 	plate.under = CreateFrame("Frame", nil, plate)
 	plate.under:SetAllPoints()
 	plate.under.pools, plate.under.rulers = {}, {}
+	-- Its soft shade (UI.WordShade) fades with it, under the plate's frame where the two meet.
+	local shaded = CreateFrame("Frame", nil, plate.under)
+	shaded:SetAllPoints()
+	shaded:SetFrameLevel(plate:GetFrameLevel() - 1)
+	plate.pool = UI.WordShade(shaded)
+	plate.pool:Hide()
 	f.plate = plate
 	return plate
 end
@@ -1964,8 +2088,7 @@ local function Plate(f, about, wide)
 	-- The crest stands on the same middle as the name's capitals (not the plaque's, which a resource line moves
 	-- the words off), its corner on a screen pixel so its edges stay sharp.
 	if crest then
-		local scale = plate:GetEffectiveScale()
-		local per = scale and not issecretvalue(scale) and scale > 0 and scale / PixelUtil.GetPixelToUIUnitFactor() or 1
+		local per = UI.Per(plate) or 1
 		local floor = math.floor
 		plate.crest:ClearAllPoints()
 		plate.crest:SetPoint("TOPLEFT", plate, "TOPLEFT", floor((PLATE.at + 4) * per + 0.5) / per,
@@ -1980,9 +2103,12 @@ local function Plate(f, about, wide)
 	bar.said:ClearAllPoints()
 	bar.said:SetPoint("RIGHT", plate, "TOPRIGHT", -PLATE.said,
 		middle - (PLATE.name - PLATE.percent) * PLATE.capital / 2 + UI.NameLift(PLATE.percent))
+	-- The plate is as long as the name needs, and never shorter than the card under it.
+	local named = plate.name:GetStringWidth()
+	local long = math.max(PLATE.least, lead + named + after)
 	-- The line under the plate: a caption in small capitals, under the start of the name (a player's class keeps its
-	-- color). Laid first: the plate runs on past its end (a short name over a long owner's or guild's name), up to the
-	-- plate's longest, where the caption is cut short instead.
+	-- color). It breaks at its dots onto more lines rather than stretch the plate: "Night Elf Rogue" over their guild.
+	-- Only a piece wider than the name's plate runs it on, up to the plate's longest, and is cut short past that.
 	local under = plate.under
 	for _, pool in pairs(under.pools) do
 		for i = 1, #pool do pool[i]:Hide() end
@@ -1993,7 +2119,8 @@ local function Plate(f, about, wide)
 		Lead(under, about, x, PLATE.high - 1.5)
 		x = x + CARD.lead + 3
 	end
-	local reach = 0   -- where the caption ends, from the plate's left
+	local lines, said = 0, 0   -- the caption's lines, and how far its widest runs from `from`
+	local from = about.seat and x or lead
 	if about.line then
 		local parts = type(about.line) == "string" and { { text = about.line } } or about.line
 		local caps = plate.caps or {}
@@ -2004,12 +2131,49 @@ local function Plate(f, about, wide)
 			cap.text, cap.color, cap.arrow = (part.text or ""):upper(), part.color or LINE_INK, part.arrow
 		end
 		for i = #parts + 1, #caps do caps[i] = nil end
-		local from = about.seat and x or lead
-		reach = from + Phrase(under, caps, PLATE.caption, from, PLATE.high + 0.5, PLATE.most - PLATE.point - CAPTION_CLEAR - from, "lined")
+		local clear = PLATE.point + CAPTION_CLEAR
+		local joined = Joined(caps)
+		if #joined == 1 then
+			local text, ink = joined[1].text, joined[1].color
+			long = math.max(long, from + Broken.Pieces(text, under, PLATE.caption, "lined") + clear)
+			local room = math.min(PLATE.most, math.ceil(long)) - from - clear
+			local one = plate.caption or { {} }
+			plate.caption = one
+			-- Packed for the plate's room, but drawn with all the room there is: the plate then runs on to what is
+			-- drawn, so a line packed to fit is never cut by a hair of measuring.
+			for i, line in ipairs((Broken.Pack(room))) do
+				one[1].text, one[1].color = line, ink
+				said = math.max(said, Phrase(under, one, PLATE.caption, from, PLATE.high + 0.5 + (i - 1) * PLATE.row,
+					PLATE.most - clear - from, "lined"))
+				lines = i
+			end
+			long = math.max(long, from + said + clear)
+		else
+			-- (Parts with an arrow between them stay on one line.)
+			said = Phrase(under, caps, PLATE.caption, from, PLATE.high + 0.5, PLATE.most - clear - from, "lined")
+			long = math.max(long, from + said + clear)
+			lines = 1
+		end
 	end
-	local named = plate.name:GetStringWidth()
-	local long = math.max(lead + named + after, reach + PLATE.point + CAPTION_CLEAR)
-	long = math.max(PLATE.least, math.min(PLATE.most, math.ceil(long)), wide + 4 + PLATE.from + PLATE.short)
+	-- A soft shade under the line, for whatever the world is behind it; laid only as the line changes. It is laid by
+	-- the capitals' ink, not the strings' boxes: as much shade shows under the letters and past their ends as between
+	-- the plate's frame and their tops. Its top runs on under the frame, out of sight.
+	local pool = plate.pool
+	pool:SetShown(lines > 0)
+	if lines > 0 then
+		local ruler = under.rulers["lined" .. PLATE.caption]
+		local top, foot
+		if ruler then top, foot = Theme.Capitals(ruler) end
+		top, foot = top or 2, foot or PLATE.caption
+		local y = PLATE.high + 0.5
+		local frame = PLATE.top + PLATE.tall + plate.out[4]
+		local gap = math.max(1, y + top - frame) + UI.WORD_SHADE.fade / 2
+		local start = about.seat and PLATE.at + 3 or from
+		pool:ClearAllPoints()
+		pool:SetPoint("TOPLEFT", plate, "TOPLEFT", start - gap, -(frame - UI.WORD_SHADE.fade))
+		pool:SetPoint("BOTTOMRIGHT", plate, "TOPLEFT", from + said + gap, -(y + (lines - 1) * PLATE.row + foot + gap))
+	end
+	long = math.max(math.min(PLATE.most, math.ceil(long)), wide + 4 + PLATE.from + PLATE.short)
 	plate.name:SetWidth(long - lead - after)
 	plate:SetSize(long, PLATE.high)
 	plate:ClearAllPoints()
@@ -2074,7 +2238,7 @@ local function Plate(f, about, wide)
 	local past = PlateMarks(plate)
 	-- Place positions and clamps by the plate's box, not the card's.
 	local card = long - PLATE.from - PLATE.short
-	f.plateBox = { wide = long + past, tall = PLATE.high + ((about.line or about.seat) and 13.5 or 0) }
+	f.plateBox = { wide = long + past }
 	f:SetClampRectInsets(-PLATE.from, math.max(PLATE.house, PLATE.short + past), PLATE.hang, -PLATE.house)
 	return card - 4
 end
@@ -2372,10 +2536,11 @@ local function Place(f, to, opts, width)
 		f.side = nil
 		local box = f.plateBox
 		if box then
-			-- The plate goes at the point; the frame (the dropping card) hangs from the plate's top.
+			-- The plate goes at the point; the frame (the dropping card) hangs from the plate's top. The plate itself
+			-- stands on the point, not the line under it: that hangs down beside the cursor, so the name stays close.
 			local point = at[1]
 			local x = point:find("LEFT", 1, true) and 0 or point:find("RIGHT", 1, true) and -box.wide or -box.wide / 2
-			local y = point:find("TOP", 1, true) and 0 or point:find("BOTTOM", 1, true) and box.tall or box.tall / 2
+			local y = point:find("TOP", 1, true) and 0 or point:find("BOTTOM", 1, true) and PLATE.high or PLATE.high / 2
 			f:SetPoint("TOPLEFT", at[2], at[3] or point, (at[4] or 0) + x + PLATE.from, (at[5] or 0) + y - PLATE.hang)
 			return
 		end
@@ -2407,20 +2572,27 @@ local function Place(f, to, opts, width)
 	end
 	f.side = side
 	local gap = dock and -1 or opts.gap or GAP
+	-- Docked: out from the dock's edge, level with the top of the row it is about (`f.owner`, in the dock's units).
+	local rise = 0
+	local row = dock and (side == "LEFT" or side == "RIGHT") and f.owner
+	if row and row ~= to and row.GetTop then
+		local top, own = to:GetTop(), row:GetTop()
+		if top and own then rise = own * row:GetEffectiveScale() / to:GetEffectiveScale() - top end
+	end
 	if side == "CURSOR" then
 		AtCursor(f)
 	elseif side == "LEFT" then
-		f:SetPoint("TOPRIGHT", to, "TOPLEFT", -gap, 0)
+		f:SetPoint("TOPRIGHT", to, "TOPLEFT", -gap, rise)
 	elseif side == "TOP" then
 		f:SetPoint("BOTTOM", to, "TOP", 0, GAP)
 	elseif side == "BOTTOM" then
 		f:SetPoint("TOP", to, "BOTTOM", 0, -GAP)
 	else
-		f:SetPoint("TOPLEFT", to, "TOPRIGHT", gap, 0)
+		f:SetPoint("TOPLEFT", to, "TOPRIGHT", gap, rise)
 	end
 	if side == "CURSOR" or not next(staying) then return end
 	-- Where it stands now, to see whether a card that stays is there.
-	local top, bottom = (to:GetTop() or 0) * unit, (to:GetBottom() or 0) * unit
+	local top, bottom = ((to:GetTop() or 0) + rise) * unit, (to:GetBottom() or 0) * unit
 	local wide, tall = width * ratio, f:GetHeight() * ratio
 	local l, t
 	if side == "LEFT" then

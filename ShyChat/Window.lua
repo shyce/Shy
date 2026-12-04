@@ -15,6 +15,17 @@ local lastScroll = {}
 
 local function Each(fn) for frame in pairs(frames) do fn(frame) end end
 
+-- The windows are looked at (W.Tick) only when something may have changed: the mouse moved, a toolbar is fading,
+-- something stirred (W.Wake), a time came due, and once a beat for what moves without a word. W.Watch decides.
+W.STEP = 0.05   -- seconds between looks while there is something to look at
+W.BEAT = 1      -- seconds between the looks made anyway
+local rest = { stirred = 3, moving = false, over = false, due = 0, x = nil, y = nil }
+
+-- Something the windows' look reads has changed: looked at over the next few steps (the game lays out a step late).
+function W.Wake()
+	rest.stirred = 3
+end
+
 -- Font
 
 local OUTLINES = { OUTLINE = "OUTLINE", THICKOUTLINE = "OUTLINE, THICK" }
@@ -361,7 +372,10 @@ local function StripGap()
 	end
 	return stripGap
 end
-Shy:On("SHY_THEME", function() stripGap = nil end)
+Shy:On("SHY_THEME", function()
+	stripGap = nil
+	W.Wake()
+end)
 local TOOL_OFFSET = { RIGHT = 4, LEFT = -6 }     -- beside the window, from Blizzard's background
 local STRIP_END = 3                              -- last button ends this far inside Blizzard's background
 local ARROW = 18                                 -- Blizzard's overflow arrow: 16 wide plus 2 clear
@@ -558,6 +572,7 @@ end
 
 local function OnWheel(frame, delta)
 	lastScroll[frame] = GetTime()
+	W.Wake()
 	if IsShiftKeyDown() then
 		if delta > 0 then frame:ScrollToTop() else frame:ScrollToBottom() end
 	elseif IsControlKeyDown() then
@@ -679,6 +694,7 @@ Shy:On("SHY_WINGS", function()
 		if box and not (frame:IsProtected() and InCombatLockdown()) then Shy.HUD.Settle(box) end
 		Reclamp(frame)
 	end
+	W.Wake()
 end)
 -- The game lays its chat windows out after login, past the hooks: once that has settled, each stands from there.
 do
@@ -693,6 +709,7 @@ do
 				if box and not (frame:IsProtected() and InCombatLockdown()) then Shy.HUD.Settle(box) end
 				Reclamp(frame)
 			end
+			W.Wake()
 		end)
 	end)
 end
@@ -718,12 +735,24 @@ local function Setup(frame)
 			self:Hide()
 		end
 	end)
+	-- What the look reads of a window, as it changes: in sight or not, its size, how far it is scrolled, its tab's
+	-- width (a new name) and whether the tab stands.
+	frame:HookScript("OnShow", W.Wake)
+	frame:HookScript("OnHide", W.Wake)
+	frame:HookScript("OnSizeChanged", W.Wake)
+	if frame.SetScrollOffset then hooksecurefunc(frame, "SetScrollOffset", W.Wake) end
+	if tab then
+		tab:HookScript("OnShow", W.Wake)
+		tab:HookScript("OnHide", W.Wake)
+		tab:HookScript("OnSizeChanged", W.Wake)
+	end
 	ApplyFrame(frame)
 end
 
 function W.SetupAll()
 	ChatFrameUtil.ForEachChatFrame(Setup)
 	ns.Look.Apply()
+	W.Wake()
 end
 
 -- The windows' own settings alone: face, spacing, fading, how much they keep.
@@ -740,11 +769,13 @@ function W.ApplyAll()
 	Each(function(frame)
 		if frame.UpdateClampOffsets then frame:UpdateClampOffsets() end
 	end)
+	W.Wake()
 end
 
 -- Hover: the toolbar, Blizzard's button column and jumping back to the newest line
 
 local lastOver = 0
+local LINGER = 0.6   -- seconds the button columns stay after the mouse leaves the chat
 
 -- The button columns, in a list kept while the windows are the same (asked twenty times a second).
 local columns, columnsOf = {}, -1
@@ -760,9 +791,14 @@ local function ButtonFrames()
 	return columns
 end
 
+-- One look at every window. It leaves what W.Watch rests on: whether anything is still moving (a toolbar fading, a
+-- menu holding its row up) and when the next thing comes due.
 function W.Tick()
 	local now = GetTime()
 	local over = false
+	local moving = false
+	local due = now + W.BEAT
+	local back = db.autoBottom
 	local dockRight   -- how far the docked tabs reach: asked once, by the first docked window in a strip
 	for frame in pairs(frames) do
 		local visible = frame:IsVisible()
@@ -785,6 +821,7 @@ function W.Tick()
 			local wanted
 			if menuOwner and menuOwner:GetParent() == bar then
 				wanted = true
+				moving = true   -- (the menu closes with no word, and the mouse may not move)
 			elseif db.toolbar == "hide" then
 				wanted = false
 			elseif crowded then
@@ -804,20 +841,29 @@ function W.Tick()
 				if math.abs(target - alpha) < 0.02 then alpha = target end
 				bar:SetAlpha(alpha)
 				bar:SetShown(alpha > 0)
+				if alpha ~= target then moving = true end
 			elseif bar:IsShown() ~= (target > 0) then
 				bar:SetShown(target > 0)
 			end
 		end
 
-		if db.autoBottom > 0 and not frame:AtBottom() and not hovered
-			and now - (lastScroll[frame] or 0) > db.autoBottom then
-			frame:ScrollToBottom()
+		-- (Pointed at, it stays where it was scrolled: the mouse moves before that changes.)
+		if back > 0 and not hovered and not frame:AtBottom() then
+			local at = (lastScroll[frame] or 0) + back
+			if now > at then
+				frame:ScrollToBottom()
+			elseif at < due then
+				due = at
+			end
 		end
 	end
 	if QuickJoinToastButton:IsShown() and QuickJoinToastButton:IsMouseOver() then over = true end
 	if over then lastOver = now end
 
-	local show = db.sidebar == "show" or (db.sidebar == "hover" and now - lastOver < 0.6)
+	local show = db.sidebar == "show" or (db.sidebar == "hover" and now - lastOver < LINGER)
+	-- The columns linger after the mouse has left: looked at again as that runs out.
+	if show and not over and db.sidebar == "hover" and lastOver + LINGER < due then due = lastOver + LINGER end
+	rest.moving, rest.over, rest.due = moving, over, due
 	local changed = false
 	for _, bf in ipairs(ButtonFrames()) do
 		unwanted[bf] = not show or nil
@@ -836,6 +882,24 @@ function W.Tick()
 	-- OnShow/OnHide don't fire for columns of windows that aren't visible, so refit by hand.
 	if changed then ns.Look.Refit() end
 	StandAlerts()
+end
+
+-- A step: the windows looked at, or left alone while nothing can have changed. With the mouse still, nothing fading,
+-- nothing stirred and nothing due, a window's hover and its toolbar are as the last look left them.
+local look = Shy.Clocked("chat: the windows looked at", function() W.Tick() end)
+
+function W.Watch()
+	local x, y = GetCursorPosition()
+	local now = GetTime()
+	if rest.stirred == 0 and not rest.moving and x == rest.x and y == rest.y and now < rest.due then
+		-- (Still on the chat: the columns' lingering counts from when the mouse leaves.)
+		if rest.over then lastOver = now end
+		return false
+	end
+	rest.x, rest.y = x, y
+	if rest.stirred > 0 then rest.stirred = rest.stirred - 1 end
+	look()
+	return true
 end
 
 -- Links: copy URLs and lines, tooltips when hovering item-style links
@@ -932,6 +996,8 @@ function W.RestoreHistory()
 				local line = lines[i]
 				F.BackFill(frame, line.m, line.r, line.g, line.b, line.t, line.e, line.a)
 			end
+			-- The window holds them now, and they are saved from it again: the saved copy is let go.
+			ShyChatHistory[name] = nil
 		end
 	end
 end
@@ -1095,14 +1161,17 @@ function W.Init(settings)
 		ChatFrameUtil.AddMessageEventFilter(event, SpamFilter)
 	end
 
-	local elapsed = 0
-	local driver = CreateFrame("Frame")
-	local look = Shy.Clocked("chat: the windows looked at", function() W.Tick() end)
-	driver:SetScript("OnUpdate", function(_, dt)
-		elapsed = elapsed + dt
-		if elapsed < 0.05 then return end
-		elapsed = 0
-		look()
-	end)
-	C_Timer.NewTicker(60, PruneSpam)
+	-- What the look reads that the game changes with no word to a window: the docked tabs laid out again or
+	-- scrolled, a window renamed, its buttons crossing to the other side, the social button coming up.
+	hooksecurefunc("FCFDock_UpdateTabs", W.Wake)
+	hooksecurefunc("FCF_SetWindowName", W.Wake)
+	hooksecurefunc("FCF_SetButtonSide", W.Wake)
+	hooksecurefunc(GeneralDockManager.scrollFrame, "SetHorizontalScroll", W.Wake)
+	QuickJoinToastButton:HookScript("OnShow", W.Wake)
+	local after = CreateFrame("Frame")
+	after:RegisterEvent("PLAYER_REGEN_ENABLED")   -- what a fight kept from being placed
+	after:SetScript("OnEvent", Shy.Clocked("chat: a fight over", W.Wake))
+
+	C_Timer.NewTicker(W.STEP, Shy.Clocked("chat: the windows watched", function() W.Watch() end))
+	C_Timer.NewTicker(60, Shy.Clocked("chat: old repeats forgotten", PruneSpam))
 end

@@ -263,7 +263,7 @@ function W.Way(continent, north, west, level, up)
 end
 
 -- Which way to go now
--- An arrow points along the way the maps draw, not through what lies between: at the point LOOK yards
+-- An arrow points along the line the maps draw, not through what lies between: at the point LOOK yards
 -- on along it from where the player is, so it comes round a bend as the bend comes near. Only the trail
 -- already kept is read (Shy.Way.Trailed), so pointing asks the ground nothing.
 local LOOK = 15              -- yards along the way an arrow points at
@@ -279,16 +279,14 @@ function W.Here()
 	return W.north, W.west
 end
 
--- The point `yards` on along a way from where someone at north, west stands by it (the nearest point
--- of the stretch that ends at its point `at`): north, west, the way's point it lies before, and whether
--- the way ran out first (then it is the way's last point).
+-- The point `yards` on along the line the maps draw for someone at north, west: from where they stand
+-- straight to the end of the stretch they walk (the way's point `at`), and along the way from there. On the
+-- way that is along it. Off it, it is on toward its next corner, never back to the nearest point of it.
+-- Returns north, west, the way's point it lies before, and whether the way ran out first (then it is the
+-- way's last point).
 function W.Ahead(way, at, north, west, yards)
 	at = math.max(2, math.min(at, way.n))
-	local an, aw = way[at * 3 - 5], way[at * 3 - 4]
-	local dn, dw = way[at * 3 - 2] - an, way[at * 3 - 1] - aw
-	local whole = dn * dn + dw * dw
-	local share = whole > 0 and math.max(0, math.min(1, ((north - an) * dn + (west - aw) * dw) / whole)) or 1
-	local fromNorth, fromWest = an + dn * share, aw + dw * share
+	local fromNorth, fromWest = north, west
 	local left, point = yards, at
 	while true do
 		local toNorth, toWest = way[point * 3 - 2], way[point * 3 - 1]

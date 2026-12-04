@@ -225,15 +225,22 @@ end
 -- The line
 
 -- A line (Shy.Maps.Smooth) with: flight, key, continent, ends (each hop's last point), hops (the node each
--- hop lands at), before (yards flown on another map before it), at (the point the player was last at) and
--- seen (when).
+-- hop lands at), masters (where each hop's master stands), before (yards flown on another map before it), at (the
+-- point the player was last at) and seen (when).
 local line
+
+-- Passing a flight master without landing, the game doesn't fly the points of either path within PASS yards of
+-- it: no landing, no climb out, and none of the way back over points already flown.
+local PASS = 40
+local function Apart(an, aw, bn, bw)
+	return (an - bn) ^ 2 + (aw - bw) ^ 2 > PASS * PASS
+end
 
 -- The line of a flight by its node chain ("2>4>6"); nil when a path of it is unknown.
 local function Lined(key)
 	local all = Shy.Way.data.flightWays
 	if not all then return nil end
-	local hops, points, last, continent, before = {}, {}, {}, nil, 0
+	local hops, points, last, masters, continent, before = {}, {}, {}, {}, nil, 0
 	for node in key:gmatch("%d+") do hops[#hops + 1] = tonumber(node) end
 	for i = 2, #hops do
 		local way = all[hops[i - 1]] and all[hops[i - 1]][hops[i]]
@@ -245,17 +252,35 @@ local function Lined(key)
 			end
 			wipe(points)
 			wipe(last)
+			wipe(masters)
 		end
 		continent = way[1]
-		local from, count = 2, #points
-		-- (A hop sets out where the last one ended.)
-		if count > 0 and (points[count - 1] - way[2]) ^ 2 + (points[count] - way[3]) ^ 2 < 25 then from = 4 end
-		for j = from, #way do points[#points + 1] = way[j] end
+		-- (The points flown of this path, as the game picks them: the first path's from its start, the last's to
+		-- its end. Between, those clear of the master passed; and while this path still runs back over the last
+		-- one's points, those of the last are let go.)
+		local first, final = i == 2 or #points == 0, i == #hops
+		local count = (#way - 1) / 2
+		local sn, sw, en, ew = way[2], way[3], way[#way - 1], way[#way]
+		local passed = false
+		for k = 1, count do
+			local n, w = way[2 * k], way[2 * k + 1]
+			local tail = #points
+			if passed or first or tail == 0 or Apart(points[tail - 1], points[tail], n, w) then
+				if (first or (k >= 3 and Apart(sn, sw, n, w))) and (final or (k < count and Apart(en, ew, n, w))) then
+					passed = true
+					points[tail + 1], points[tail + 2] = n, w
+				end
+			else
+				points[tail], points[tail - 1] = nil, nil
+				if last[#last] and last[#last] > (tail - 2) / 2 then last[#last] = (tail - 2) / 2 end
+			end
+		end
 		last[#last + 1] = #points / 2
+		masters[#masters + 1] = { en, ew }
 	end
 	local made = Maps.Smooth(points, BEND)
 	if not made then return nil end
-	made.key, made.continent, made.ends, made.hops, made.before = key, continent, {}, {}, before
+	made.key, made.continent, made.ends, made.hops, made.before, made.masters = key, continent, {}, {}, before, masters
 	for hop, point in ipairs(last) do made.ends[hop] = made.point[point] end
 	-- (A path onto another map drops the hops before it.)
 	for i = #hops - #last + 1, #hops do made.hops[#made.hops + 1] = hops[i] end
@@ -288,6 +313,7 @@ end
 -- Seconds a yard of the line takes: the flight's own time over its length where that is known (on another
 -- map first, those yards too), else a flight's speed at the pace flights have kept.
 local function Rate()
+	if flight.rate then return flight.rate end
 	if flight.seconds and line and line.n and line.along[line.n] > 0 then
 		return flight.seconds / (line.along[line.n] + (line.before or 0))
 	end
@@ -383,16 +409,35 @@ end
 
 -- Asked to land early: the flight lands where the hop it is on ends. It is now a flight there, counted down
 -- from how far that is along the line (flight.stopAt: the line's point there; earlyLeft: the seconds it
--- had to go when asked). With the line unknown, where it lands isn't known either.
+-- had to go when asked). With the line unknown, where it lands isn't known either. The master it was to pass it
+-- now lands at: the line is the one to there, flown into it (the same up to where it would have cut across).
+-- The pace stays the whole flight's (flight.rate).
 local function Early()
 	flight.early = true
 	local at = Here()
 	if not at then return end
 	for hop, last in ipairs(line.ends) do
-		if last >= at then
-			local node = line.hops[hop]
+		-- (Beside the master a hop ends at is still on that hop: the line cuts past it, the flight can land there.)
+		local master = line.masters and line.masters[hop]
+		if last >= at or (master and (line.north[at] - master[1]) ^ 2 + (line.west[at] - master[2]) ^ 2 <= NEAR * NEAR) then
+			local node, final = line.hops[hop], hop == #line.ends
+			flight.rate = Rate()
+			if not final then
+				local chain = {}
+				for each in flight.key:gmatch("%d+") do
+					chain[#chain + 1] = each
+					if #chain > 1 and tonumber(each) == node then break end
+				end
+				local made = Lined(table.concat(chain, ">"))
+				if made and made.n then
+					-- (Where the player is on it, found afresh: past the cut, the old line's points aren't its own.)
+					made.flight = flight
+					line, last = made, made.n
+					at = math.min(Here() or last, last)
+				end
+			end
 			flight.stopAt = last
-			flight.to = flight.names[node] or (hop == #line.ends and flight.to) or "the next flight point"
+			flight.to = flight.names[node] or (final and flight.to) or "the next flight point"
 			flight.earlyLeft, flight.earlyAt = (line.along[last] - line.along[at]) * Rate(), GetTime()
 			return
 		end

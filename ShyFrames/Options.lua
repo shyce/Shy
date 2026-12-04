@@ -53,10 +53,12 @@ T:Settings({
 	{ key = "size", label = "Size", min = 0.6, max = 1.4, step = 0.02, settle = true, format = Percent, words = "scale big small",
 		desc = "How big every frame is." },
 	{ note = "At 94% your frame and your target's are as wide as the console.", needs = "Dock" },
-	-- (The theme picks a size that suits its letters; any other is yours, kept whatever the theme.)
+	-- (Until you pick, the theme picks a size that suits its letters, and that size shows. Any other is yours, kept
+	-- whatever the theme.)
 	{ key = "nameSize", label = "Name size", words = "names text font big bigger larger readable see read pet small",
+		shows = function(v) if v == "theme" then return Shy.Theme.NameBoost() end return v end,
 		items = {
-			{ value = "theme", text = "Your theme's" }, { value = -1, text = "Small" }, { value = 0, text = "Normal" },
+			{ value = -1, text = "Small" }, { value = 0, text = "Normal" },
 			{ value = 1, text = "Large" }, { value = 2, text = "Larger" }, { value = 3, text = "Largest" },
 		},
 		apply = function()
@@ -110,21 +112,21 @@ T:Settings({
 		apply = function() if ns.Mood then ns.Mood.Update() end end,
 		desc = "Your pet's mood leads its name. Its ring turns gold when it's content and red when it's unhappy." },
 	{ key = "units.focus", label = "Focus", desc = "Your focus, in a small frame beside yours." },
-	-- Each part the game's or ours, where your frames stand in the game's places: "As your look" is the game's while
-	-- your look wears the game's art.
-	{ key = "border", label = "Border", words = "frame art game blizzard native theme", apply = Redrawn,
+	-- Each part Forever's or ours, where your frames stand in the game's places. Until you pick, it follows your theme
+	-- ("look": Forever's with a Native one) and shows what that gives; the row's way back returns to it.
+	{ key = "border", label = "Border", words = "frame art game blizzard native theme forever shyui", apply = Redrawn,
+		dropdown = true, shows = function(v) return Shy.UI.LookPart(v) end,
 		items = {
-			{ value = "look", text = "As your look" },
-			{ value = "game", text = "The game's" },
-			{ value = "theme", text = "Your theme's" },
+			{ value = "game", text = "Forever" },
+			{ value = "theme", text = "ShyUI" },
 			{ value = "none", text = "None" },
 		},
-		desc = "What frames yours, your target's and your pet's in the game's places. The game's is its own frame art." },
-	{ key = "fill", label = "Bars", words = "fill texture game blizzard native hatch", apply = Redrawn,
+		desc = "What frames yours, your target's and your pet's in the game's places." },
+	{ key = "fill", label = "Bars", words = "fill texture game blizzard native hatch theme forever shyui", apply = Redrawn,
+		dropdown = true, shows = function(v) return Shy.UI.LookPart(v) end,
 		items = {
-			{ value = "look", text = "As your look" },
-			{ value = "game", text = "The game's" },
-			{ value = "theme", text = "Your theme's" },
+			{ value = "game", text = "Forever" },
+			{ value = "theme", text = "ShyUI" },
 		},
 		desc = "How their health and power bars are filled." },
 	{ key = "hideBlizzard", label = "Hide default frames", words = "blizzard unit",

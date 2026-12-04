@@ -771,9 +771,3 @@ if R and R.AddErrand then
 	R.AddErrand("spec", Find, "Talent points")
 	R.AddErrand("reset", Reset, "Talent resets")
 end
-if R and R.AddOffer then
-	R.AddOffer("reset", function()
-		local now = T.db.spec.on and ns.char and Spec.Now()
-		return now and now.chosen and now.off > STRAYED and { { text = "Class trainer: reset talents" } } or {}
-	end)
-end

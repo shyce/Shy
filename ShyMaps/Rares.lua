@@ -62,6 +62,7 @@ local K = {
 	STEP = 150,             -- yards between the places checked along the path of one that walks
 	LED = 0.55,             -- the light kept behind the place you are led to (as much of a mark under the mouse)
 	CHECKED = 0.45,         -- a place already checked, this plain
+	EACH = 4,               -- rares whose marks are laid in one turn of the map's opening
 	BUTTON = 24,            -- the buttons under the creature's words: their height
 }
 
@@ -817,47 +818,80 @@ function Stand()
 	Spread()
 end
 
-local function Lay()
+local laidAt                -- your level as the marks were laid (their colors go by it)
+
+local laying = 0            -- the laying under way: one begun again ends the last
+
+-- A rare's marks.
+local function PutRare(rare, map, now)
+	local led = now and now.map == map and now.rare.id == rare.id and now or nil
+	if rare.path then
+		local first = rare.path[1]
+		local at = 2 * math.floor(#first / 4) + 1
+		local mark = Put(rare, first[at] / 9999, first[at + 1] / 9999, {}, false, nil, false, led ~= nil)
+		mark.path = rare.path
+	elseif led and not led.walks then
+		-- (You are led to it: each place its own mark, in the order you go to them.)
+		local spots = Spots(rare.points)
+		for i, place in ipairs(led.places) do
+			Put(rare, place.x, place.y, spots, false, #led.places > 1 and i or nil, place.done, i == led.at)
+		end
+	else
+		local spots = Spots(rare.points)
+		if #spots / 2 >= K.SPREAD then
+			local x, y = Middle(spots)
+			Put(rare, x, y, spots, true)
+		else
+			for i = 1, #spots - 1, 2 do Put(rare, spots[i], spots[i + 1], spots, false) end
+		end
+	end
+end
+
+-- Lays the first few rares' marks, and returns what lays the next few (nil once all stand): the view gives
+-- each a turn as the map opens. The marks show once all are in.
+local function LaySome()
 	Let(false)
 	if leaving then Unfocus() end
 	fly.t, fly.want, fly.from, show.t, show.want = 0, 0, nil, 0, 0
 	Present()
 	usedMarks, usedCopies = 0, 0
+	laying = laying + 1
+	local mine, at = laying, 0
 	local map = View.Map()
 	local quest = Shy.addons.Quest
 	local info = map and C_Map.GetMapInfo(map)
+	local list, now
 	if View.IsOpen() and T.db.rares and quest and quest.Rares and info and info.mapType == Enum.UIMapType.Zone then
-		local now = ns.Hunt and ns.Hunt.Now()
-		for _, rare in ipairs(quest:Rares(map)) do
-			local led = now and now.map == map and now.rare.id == rare.id and now or nil
-			if rare.path then
-				local first = rare.path[1]
-				local at = 2 * math.floor(#first / 4) + 1
-				local mark = Put(rare, first[at] / 9999, first[at + 1] / 9999, {}, false, nil, false, led ~= nil)
-				mark.path = rare.path
-			elseif led and not led.walks then
-				-- (You are led to it: each place its own mark, in the order you go to them.)
-				local spots = Spots(rare.points)
-				for i, place in ipairs(led.places) do
-					Put(rare, place.x, place.y, spots, false, #led.places > 1 and i or nil, place.done, i == led.at)
-				end
-			else
-				local spots = Spots(rare.points)
-				if #spots / 2 >= K.SPREAD then
-					local x, y = Middle(spots)
-					Put(rare, x, y, spots, true)
-				else
-					for i = 1, #spots - 1, 2 do Put(rare, spots[i], spots[i + 1], spots, false) end
-				end
-			end
+		list, now = quest:Rares(map), ns.Hunt and ns.Hunt.Now()
+	end
+	local function Done()
+		for i = usedMarks + 1, #marks do
+			marks[i].rare = nil
+			marks[i]:Hide()
 		end
+		Stand()
+		if sheet then LayLines() end
+		laidAt = UnitLevel("player")
+		return nil
 	end
-	for i = usedMarks + 1, #marks do
-		marks[i].rare = nil
-		marks[i]:Hide()
+	if not list then return Done() end
+	local function Next()
+		if mine ~= laying then return nil end
+		for _ = 1, K.EACH do
+			at = at + 1
+			local rare = list[at]
+			if not rare then return Done() end
+			PutRare(rare, map, now)
+		end
+		return Next
 	end
-	Stand()
-	if sheet then LayLines() end
+	return Next()
+end
+
+-- ... and all of them at once.
+local function Lay()
+	local more = LaySome()
+	while more do more = more() end
 end
 
 -- Every frame while the map is open: the copies and the creature on their way, the places breathing, the lines
@@ -962,14 +996,17 @@ local function Build()
 	catch:Hide()
 end
 
-ns.Layer({
+-- (Kept while the map is closed: laid again only for another map, or once something of theirs changed.)
+local layer = ns.Layer({
 	id = "rares",
 	later = true,
+	keep = true,
+	Kept = function() return laidAt == UnitLevel("player") end,
 	Use = function(on)
 		if on and not sheet then Build() end
 		if not on then Lay() end
 	end,
-	Map = Lay,
+	Map = LaySome,
 	Scale = function()
 		-- (In a focus the marks are out of sight: stood as it ends. Its copies are stood at each step.)
 		if View.Focused() then
@@ -992,13 +1029,13 @@ ns.Layer({
 })
 
 ns.OnApply(function()
-	if View.IsOpen() then Lay() end
+	if View.Again(layer) then Lay() end
 end)
 
 -- Who you are led to changed: the marks say so. With one looked at, its words now and the marks once it is let go.
 if ns.Hunt then
 	ns.Hunt.Watch(function()
-		if not (sheet and View.IsOpen()) then return end
+		if not (sheet and View.Again(layer)) then return end
 		if held and plate and plate.rect then
 			LayPlate(held, { side = plate.side, rect = plate.rect }, true)
 			relay = true

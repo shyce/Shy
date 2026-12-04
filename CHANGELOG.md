@@ -1,5 +1,60 @@
 # Changelog
 
+## 5.4.10 (4 Dec 2026)
+
+### Added
+- **ShyCore:** The minimap menu has Change theme under the setup entry. It's the page you go back to most
+
+### Changed
+- **ShyCore:** Buttons light up on hover the way each look draws them. Comic headers get their brush stroke through the caption
+- **ShyCore:** In the Native look, the ShyUI button in the Esc menu has a steel divider before its arrow. You can see where the menu opens
+- **ShyCore:** A header's click folds its panel in one go. What hangs under it moves with it instead of jumping after
+- **ShyCore:** Borders and lines in every look sit on whole pixels. Edges stay sharp at any screen size
+- **ShyCore:** Border, bar and font choices read Forever or ShyUI. Until you pick, they show what your theme gives
+- **ShyPlates:** Forever's plate border takes your color in every look. Pick Forever and it's drawn the same everywhere
+- **ShyPlates:** Plates behind walls hide until something happens. Players who can attack you stay in view
+- **ShyQuest:** Walking into a zone your guide skips doesn't ask about it. Zone mode is there for that
+- **ShyQuest:** One window lists your dungeons. Add, put off or skip each, or run one. Put-off times run from 30 minutes to a day
+- **ShyQuest:** A quest that pays little but opens a good chain is worth the walk. The levelling guides are planned with that in mind
+- **ShyQuest:** The levelling guides are planned again from how long fights really take. Some now start and end in different towns
+- **ShyRecap:** When you tell chat who killed you, players come first with their level and class. Every line the family says for you ends in <<ShyUI>>
+- **ShyWay:** Long trips on foot go from stop to stop. The arrow tells you which stretch it's working out while it thinks
+
+### Fixed
+- **ShyCore:** The quest window's errand hovers opened up at the window's top. They open level with the row you point at now
+- **ShyCore:** Sliding panels stuttered on a fast screen. They glide every frame now
+
+### Removed
+- **ShyQuest:** The Take me to menu on the card. Right-click the header for the simple tracker, and a run brings the quest window back
+
+## 5.4.9 (4 Dec 2026)
+
+### Added
+- **ShyBuffs:** Pick the blessing you'd like. Paladins in your group give you that one first, and they see what you asked for
+- **ShyBuffs:** A row of buffs beside the minimap. Cast what a friend lacks, give your group a buff, or ask someone who can
+- **ShyCore:** A slot can carry a small tab with a dropdown arrow. It shows when a click opens a list to pick from
+- **ShyQuest:** The guide sends you to the auctioneer for a quest item that drops rarely. The card says what it costs
+- **ShyQuest:** The guide sets aside a far trip that pays little. It waits under your steps until it's worth the walk
+- **ShyQuest:** The card warns you when the way to a stop crosses ground far above your level and there's no kinder way round
+
+### Changed
+- **ShyChat:** Chat bubbles and whispers stop checking when nothing is said. A quiet chat costs next to nothing
+- **ShyCore:** Drawers, handles and themed pieces rest while nothing moves. The game spends less on them
+- **ShyDock:** The bars and the console redo their layout only when something they depend on changed
+- **ShyMonitor:** The monitor window only redraws the rows you can see. Watching your addons costs less
+- **ShyPlates:** Plates and unit frames listen only while they're on screen. Crowded towns cost you less
+- **ShyQuest:** A camp with one fighter too high in it still leads. You work the rest, and the card says who to leave for later
+- **ShyQuest:** The creature on the guide's circle sits round in it. Before, its head was a square cut to fit
+- **ShySkin:** The zone text, threat meter, tooltip and cooldown icons skip work when nothing changed
+- **ShyTip:** A unit's tooltip hangs below and right of your cursor. The pointer no longer covers it
+- **ShyWay:** Your route asks the ground less when you step aside. It joins the way it had instead of drawing a new one
+- **ShyWay:** Your route plans flights from where you stand. It goes round dangerous ground when the detour adds a minute or three, not a share of the walk
+
+### Fixed
+- **ShyCore:** The top plate's weave and lights spilled over the frame in some looks. They sit inside it now, in every look
+- **ShyHunter:** Your pet key calls it, mends it or revives it when it's dead. Shots send it at what you're hitting, not at a corpse
+- **ShyQuest:** Your place in the guide was lost when several travel steps in a row were cut. It picks up at the nearest step that's left
+
 ## 5.4.8 (2 Dec 2026)
 
 ### Added

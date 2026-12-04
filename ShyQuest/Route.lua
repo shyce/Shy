@@ -40,6 +40,8 @@ local RULES = {
 	ownHere = 40,  -- yards: an errand this near is done before your own route's first stop (YourWay)
 	ownWay = 60,  -- ... and one that adds no more than this to the walk to it
 	above = 2,  -- ... when it is no more than this many levels above the player
+	shop = { sells = true, auction = true },  -- how a place gives a thing you pay for there: someone to go to, never ground
+	house = "the auction house",  -- what an auctioneer's list is named for: any of them will do
 }
 
 -- The singled-out quest
@@ -308,6 +310,9 @@ end
 -- reward of a quest they take (item.given), `quest` is that quest. With that quest in your log and not done,
 -- they're left out, unless `owed`.
 -- `needs`: the list is of an item the quest needs and doesn't count, by its name.
+-- An item's lists say which item (`item`). One bought at auction (R.Bought) has the auctioneers' places and no
+-- others: how = "auction", id the auctioneer, `count` how many are still to buy. `farmed`: where it is fought
+-- for or found, whatever is bought (what farming it would take is reckoned from those).
 local function RewardOf(item, npc)
 	if not item.given then return nil end
 	for _, quest in ipairs(item.given) do
@@ -321,12 +326,14 @@ local function RewardOf(item, npc)
 	return nil
 end
 
-function GoalPlaces(token, out, ground, from, every, owed)
-	local needs
+function GoalPlaces(token, out, ground, from, every, owed, farmed)
+	local needs, wanted
 	-- chance: the percent of kills an item drops from, where the data says.
 	local function Add(thing, how, chance, quest)
 		out[#out + 1] = ground and D.Ground(thing) or thing.places
-		if from then from[#out] = { name = thing.name, how = how, id = thing.id, chance = chance, needs = needs, quest = quest } end
+		if from then
+			from[#out] = { name = thing.name, how = how, id = thing.id, chance = chance, needs = needs, quest = quest, item = wanted }
+		end
 	end
 	if token.kind == "c" or token.kind == "o" then
 		local thing = D.Thing(token.kind, token.id)
@@ -339,7 +346,18 @@ function GoalPlaces(token, out, ground, from, every, owed)
 	else
 		local item = D.Item(token.id)
 		if item then
+			wanted = item.id
 			if token.kind == "s" then needs = item.name end
+			-- Bought at auction: the auctioneers are where it is had.
+			local bought, count = false, nil
+			if item.hands and not every and not farmed then bought, count = R.Bought(item.id) end
+			if bought then
+				for _, npc in ipairs(ns.Stock.Auctioneers(true)) do
+					Add(npc, "auction")
+					if from then from[#out].name, from[#out].who, from[#out].count = RULES.house, npc.name, count end
+				end
+				return
+			end
 			-- A dropper the data gives no chance for, where others of the item have one, is taken to drop it as
 			-- seldom as the least of those: a guess must not make it the quickest way to the item.
 			local least
@@ -410,9 +428,11 @@ end
 -- How high what a stop's work is done on stands, when that is a fight out of the player's reach: a creature three
 -- or more levels above them (RULES.above), by the higher of the levels it comes in. nil for what is in reach, and
 -- for someone to talk to: one of the player's own side alone, or one who gives or takes quests (the data has a
--- goal to "speak with" someone as a creature like any other, and Tirion Fordring is 61).
-local function Steep(source)
+-- goal to "speak with" someone as a creature like any other, and Tirion Fordring is 61), or one the quest only
+-- sends you to (D.Visits: a guard to stand by is no fight).
+local function Steep(source, quest)
 	if not source or not source.id or (source.how ~= "kill" and source.how ~= "drops") then return nil end
+	if source.how == "kill" and D.Visits(quest, source.id) then return nil end
 	local npc = D.Npc(source.id)
 	if not npc or (npc.maxLevel or 0) <= L.Level() + RULES.above then return nil end
 	if npc.gives or npc.takes or (npc.side ~= "" and npc.side == L.Side()) then return nil end
@@ -422,6 +442,8 @@ end
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, function(stop)
 	if stop.steep then return ("Level %d fight: %d above you"):format(stop.steep, stop.steep - L.Level()) end
+	-- (A camp worked now with one too high among it: SteepAt.)
+	if stop.later then return ("Leave %s for later: level %d"):format(stop.later.name, stop.later.level) end
 end)
 -- A fight at spots shared with creatures nothing asks for (Index.lua, I.Rivals): kill those too.
 table.insert(ns.cardNotes, function(stop)
@@ -492,13 +514,18 @@ local EFFORT = {
 	stride = 7,  -- yards a second on foot (from one spawn to the next nobody rides)
 	apart = 300,  -- yards from one spawn to the next, at most: farther is another place
 }
+-- Seconds a kill takes you: by your level and class where the data has it, else EFFORT.fight.
+function EFFORT.Fight()
+	return D.KillSeconds(L.Level(), L.Class()) or EFFORT.fight
+end
 
 -- What getting `left` of what a list's spawns give asks for: { need = how many of them, each = seconds
 -- a one }. As many as are left; for an item that drops, as many kills as its chance asks for.
 local function Asks(how, chance, left)
 	local need = math.max(1, left or 1)
 	if how == "drops" then need = math.min(EFFORT.most, need / (math.max(1, chance or 100) / 100)) end
-	return { need = need, each = (how == "kill" or how == "drops" or how == "loot") and EFFORT.fight or EFFORT.handle }
+	local fight = how == "kill" or how == "drops" or how == "loot"
+	return { need = need, each = fight and EFFORT.Fight() or EFFORT.handle, fight = fight }
 end
 
 -- Seconds to get `need` from a camp of `supply` spawns at `each` seconds a one: the camp once over,
@@ -790,7 +817,7 @@ local function Yields(lists, solid, inner, asks, groups)
 		-- (Of what is not ground, only work at exact places: the fights and loot there. Someone to buy it from or
 		-- talk to is no work of that kind, and is weighed by the walk alone, as ever.)
 		local ask = asks and asks[index]
-		if group ~= nil and (solid[index] or (ask and ask.each == EFFORT.fight)) then
+		if group ~= nil and (solid[index] or (ask and ask.fight)) then
 			local base = Base(ground, solid[index] and inner and inner[index] or nil, ask)
 			bases[index] = base
 			if base and (not best[group] or base < best[group]) then best[group] = base end
@@ -1012,7 +1039,7 @@ local function Pinned(lists, from, first, last)
 	local any = false
 	for i = first, last do
 		local what = from[i]
-		if not (what and what.how == "sells") then
+		if not (what and RULES.shop[what.how]) then
 			if (what and what.game) or not Exact(lists[i]) then return false end
 			any = true
 		end
@@ -1119,7 +1146,7 @@ local function NearestGoal(id, quest)
 	-- the area stands in only while some objective has none.
 	local spawned, bare = {}, false   -- by objective: some of what it asks for has spawns here
 	for i, ground in ipairs(grounds) do
-		if whose[i] and not (sources[i] and sources[i].how == "sells") and Spawned(ground) then spawned[whose[i]] = true end
+		if whose[i] and not (sources[i] and RULES.shop[sources[i].how]) and Spawned(ground) then spawned[whose[i]] = true end
 	end
 	for index, goal in ipairs(L.Goals(id)) do
 		if not goal.finished and not pinned[index] and not spawned[index] then bare = true end
@@ -1131,7 +1158,7 @@ local function NearestGoal(id, quest)
 	local goals = L.Goals(id)
 	for i, ground in ipairs(grounds) do
 		local near = whose[i] and sold[whose[i]]
-		local sells = sources[i] ~= nil and sources[i].how == "sells"
+		local sells = sources[i] ~= nil and RULES.shop[sources[i].how] == true
 		local exact = not sells and whose[i] ~= nil and pinned[whose[i]] == true
 		local goal = whose[i] and goals[whose[i]]
 		local ask = sources[i] and Asks(sources[i].how, sources[i].chance, goal and (goal.need or 1) - (goal.have or 0))
@@ -1290,7 +1317,7 @@ function R.Found(stop)
 		if kind ~= "kill" then kill = false end
 		names[#names + 1] = name
 	end
-	if stop.source and stop.source.how ~= "sells" then Add(stop.among, stop.source.name) end
+	if stop.source and not RULES.shop[stop.source.how] then Add(stop.among, stop.source.name) end
 	for _, each in ipairs(stop.also or {}) do
 		if each.objective == nil or stop.objective == nil or each.objective == stop.objective then Add(each.kind, each.name) end
 	end
@@ -1335,8 +1362,8 @@ local function ObjectiveAt(id, stop, skip)
 			local lists, sources = {}, {}
 			for _, token in ipairs(L.Asked(goal)) do GoalPlaces(token, lists, nil, sources) end
 			for n, places in ipairs(lists) do
-				-- Vendors are skipped: the client marks kill and gather areas.
-				for _, place in ipairs(sources[n] and sources[n].how == "sells" and {} or places) do
+				-- Vendors and auctioneers are skipped: the client marks kill and gather areas.
+				for _, place in ipairs(sources[n] and RULES.shop[sources[n].how] and {} or places) do
 					for i = 1, #place.points, 2 do
 						local continent, north, west = W.ToWorld(place.map, place.points[i], place.points[i + 1])
 						if continent == stop.continent and north then
@@ -1349,6 +1376,98 @@ local function ObjectiveAt(id, stop, skip)
 		end
 	end
 	if least and least <= SAME_PLACE then return best, what end
+end
+
+-- How high the fight out of reach at a quest's stop stands (Steep), and who to leave for later there.
+-- A stop that is no fight itself is as high as what else of the quest is fought right there: The Affray's stop
+-- is where its challengers come, and Big Will after them. A camp isn't held back: you work what's in reach, and
+-- the one too high among it waits for its own stop. The second return names that one for the card.
+local function SteepAt(id, stop)
+	local steep = Steep(stop.source, id)
+	if not stop.north then return steep end
+	local camp = stop.source and (stop.source.how == "kill" or stop.source.how == "drops")
+	local later
+	local reach = L.Level() + RULES.above
+	for index, goal in ipairs(L.Goals(id)) do
+		local count = (goal.finished or index == stop.objective) and 0 or #L.Asked(goal)
+		for n = 1, count do
+			local token = L.Asked(goal)[n]
+			-- (Of several creatures that count, the lowest is the fight.)
+			local ids = token.kind == "k" and token.ids or nil
+			local low, who
+			for n = 1, ids and #ids or (token.kind == "c" and 1 or 0) do
+				local npc = ids and ids[n] or token.id
+				local data = D.Npc(npc)
+				local high = data and (data.maxLevel or 0) > reach and Steep({ id = npc, how = "kill" }, id) or 0
+				if not low or high < low then low, who = high, data end
+			end
+			if low and low > reach and low > (steep or 0) then
+				local lists = {}
+				GoalPlaces(token, lists)
+				for _, places in ipairs(lists) do
+					for _, place in ipairs(places) do
+						for i = 1, #place.points, 2 do
+							local continent, north, west = W.ToWorld(place.map, place.points[i], place.points[i + 1])
+							if continent == stop.continent and north and W.Between(stop.north, stop.west, north, west) <= SAME_PLACE then
+								if camp then later = { name = who.name, level = low } else steep = low end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return steep, not steep and later or nil
+end
+
+-- How high the fight for one thing a quest asks stands, when every way to it is a fight out of reach (Steep):
+-- the lowest of them. nil when any of it is in reach, or is no fight.
+local function SteepToken(token, id)
+	local lists, sources = {}, {}
+	GoalPlaces(token, lists, nil, sources)
+	local low
+	for n = 1, #lists do
+		local high = Steep(sources[n], id)
+		if not high then return nil end
+		if not low or high < low then low = high end
+	end
+	return low
+end
+
+-- The same for an objective of a quest (without `index`: the highest of those still open), and the level it
+-- is in reach from. nil: in reach, or no fight. Choice.lua has the guide wait for that level.
+function R.SteepOf(id, index)
+	local steep
+	local function Read(tokens)
+		local low
+		for _, token in ipairs(tokens) do
+			local high = token.kind ~= "s" and SteepToken(token, id)
+			if not high then return end
+			if not low or high < low then low = high end
+		end
+		if low and (not steep or low > steep) then steep = low end
+	end
+	if L.Has(id) then
+		for at, goal in ipairs(L.Goals(id)) do
+			if (not index or at == index) and not goal.finished then Read(L.Asked(goal)) end
+		end
+	else
+		local quest = D.Quest(id)
+		for at, token in ipairs(quest and quest.goals or {}) do
+			if not index or at == index then Read({ token }) end
+		end
+	end
+	if steep then return steep, steep - RULES.above end
+end
+
+-- ... for an item, whatever it is for, and for one creature.
+function R.SteepFor(item, quest)
+	local steep = SteepToken({ kind = "i", id = item }, quest)
+	if steep then return steep, steep - RULES.above end
+end
+
+function R.SteepKill(npc)
+	return Steep({ id = npc, how = "kill" }, 0)
 end
 
 local function GoalNames(token, out)
@@ -1827,6 +1946,9 @@ local function Build()
 		-- (Not one sent for an item first, R.Needs: the loot may be that item, and the stop goes on. Nor one
 		-- that says what else is found on its ground, stop.also: that may be another quest's, gone since.)
 		if kept and (kept.needs or (kept.source and kept.source.needs) or (kept.also and #kept.also > 0)) then kept = nil end
+		-- (Nor one whose quest has something else bought at auction than when it was made: R.Bought.)
+		local buying = shape and EFFORT.Buying(id)
+		if kept and kept.buying ~= buying then kept = nil end
 		-- (A dungeon quest's work is left to its dungeon run: only its hand-in is a stop. With a guide too, until
 		-- you added that dungeon to it when asked, ns.DungeonWaits: two quests in the log led into the Hall of
 		-- Thanes "on your way" to a boat.)
@@ -1852,14 +1974,14 @@ local function Build()
 				if stop.map then stop.objective, stop.source = ObjectiveAt(id, stop) end
 				-- The data's nearest area (NearestGoal) where the client has no place, where its place
 				-- is one of the data's own (the nearest of those is as good, and nearer), where the game
-				-- has an area for the quest, or where what is left is bought from a vendor (the client
-				-- never marks vendors).
+				-- has an area for the quest, or where what is left is bought from a vendor or at auction
+				-- (the client never marks those).
 				-- ... or where it is an item the quest can't go on without (the client marks where the
 				-- objective is done, never where that is had).
 				local goal = NearestGoal(id, quest)
 				if goal and (goal.yards or not stop.map)
 					and (not stop.map or stop.objective or goal.game
-						or (goal.source and (goal.source.how == "sells" or goal.source.needs ~= nil))) then
+						or (goal.source and (RULES.shop[goal.source.how] or goal.source.needs ~= nil))) then
 					Place(stop, goal.map, goal.x, goal.y, goal.yards or stop.yards, goal.dungeon)
 					stop.objective, stop.source, stop.stands, stop.among = goal.objective, goal.source, goal.stands, goal.among
 					stop.also = goal.also
@@ -1873,11 +1995,14 @@ local function Build()
 						stop.among = Among(goal.stands, ns.HOW[stop.source.how], goal.game)
 					end
 				end
-				-- A vendor stop gets the "buy" mark (Marks.lua); `seller` is the vendor's id (Plates.lua).
-				if stop.source and stop.source.how == "sells" then stop.mark, stop.seller = "buy", stop.source.id end
+				-- A vendor stop gets the "buy" mark (Marks.lua); `seller` is the vendor's id (Plates.lua). An
+				-- auctioneer's the same; `buys` is all of the quest's that is bought there (Stock.lua).
+				if stop.source and RULES.shop[stop.source.how] then stop.mark, stop.seller = "buy", stop.source.id end
+				if stop.source and stop.source.how == "auction" then stop.buys = ns.Stock.Buys({ kind = "goal", actions = { action } }) end
 				-- A fight out of the player's reach waits behind the rest of the route (R.Build): how high it is.
-				stop.steep = Steep(stop.source)
-				stop.shape = shape
+				-- (The stop has no actions yet: they are given once it is placed. The quest is this one.)
+				stop.steep, stop.later = SteepAt(id, stop)
+				stop.shape, stop.buying = shape, buying
 				return stop
 			end)
 		else
@@ -2233,7 +2358,8 @@ local function Work(view, ground)
 					-- what is found at its exact places.)
 					local spawned = false
 					for i = before + 1, ground and #lists or 0 do
-						if from[i].how ~= "sells" and Spawned(lists[i]) then spawned = true end
+						-- (Bought at auction: the auctioneers are its place, whatever area the game has.)
+						if from[i].how == "auction" or (not RULES.shop[from[i].how] and Spawned(lists[i])) then spawned = true end
 					end
 					local game = ground and goal and not goal.finished and not goal.lacks and not spawned and GameArea(line.id)
 					if game and not Pinned(lists, from, before + 1, #lists) then
@@ -2241,7 +2367,7 @@ local function Work(view, ground)
 						-- (And what the rest asks: of the source that asks the most.)
 						local inner, most = {}, nil
 						for i = #lists, before + 1, -1 do
-							if from[i].how ~= "sells" and Solid(ns.HOW[from[i].how]) then
+							if not RULES.shop[from[i].how] and Solid(ns.HOW[from[i].how]) then
 								inner[#inner + 1] = lists[i]
 								local ask = Asks(from[i].how, from[i].chance, left)
 								if not most or ask.need * ask.each > most.need * most.each then most = ask end
@@ -2273,6 +2399,38 @@ local function NearerPlace(view, yards, only)
 	-- A task that names an NPC is never redirected.
 	local lists, whose, _, from = Work(view, true)
 	if not lists then return nil end
+	-- What the step has you buy at auction waits for its other work: the step stands at the auctioneer once
+	-- that is all there is left of it, however far, whatever place the guide wrote for it.
+	local bought, rest = 0, 0
+	local moved = false          -- the guide's own spot is no place for what is left: another leads, however far
+	for i in ipairs(lists) do
+		if from[i].how == "auction" then
+			bought = bought + 1
+			-- (The spot is where the task that is bought was fought for.)
+			if view.led ~= nil and whose[i] == view.led then moved = true end
+		else
+			rest = rest + 1
+		end
+	end
+	if bought > 0 and rest == 0 then
+		local spot = Stand(lists, "buy" .. view.step.index, {})
+		if not spot then return nil end
+		spot.number, spot.buys, spot.others = whose[spot.list], from[spot.list], {}
+		return spot
+	elseif bought > 0 then
+		-- (Left out of the weighing: no camp is passed by for a walk to town.)
+		local keptLists, keptWhose, keptFrom = {}, {}, {}
+		for i in ipairs(lists) do
+			if from[i].how ~= "auction" then
+				keptLists[#keptLists + 1] = lists[i]
+				keptWhose[#keptLists], keptFrom[#keptLists] = whose[i], from[i]
+			end
+		end
+		lists, whose, from = keptLists, keptWhose, keptFrom
+	end
+	-- The guide wrote the step's place at an auctioneer, and what it asks is not bought (someone who plays
+	-- without the auction house, or said to farm it): where it is fought for leads, however far.
+	if rest > 0 and ns.Stock and ns.Stock.Beside(view) then moved = true end
 	local kinds, solid, exact = {}, {}, {}
 	-- A task found only at exact places (Pinned) is somewhere to go to, whatever its kind.
 	local head = 1
@@ -2280,7 +2438,7 @@ local function NearerPlace(view, yards, only)
 		local last = head
 		while last < #lists and whose[last + 1] == whose[head] do last = last + 1 end
 		local pinned = Pinned(lists, from, head, last)
-		for i = head, last do exact[i] = pinned and from[i].how ~= "sells" end
+		for i = head, last do exact[i] = pinned and not RULES.shop[from[i].how] end
 		head = last + 1
 	end
 	local asks = {}              -- by list, what the rest of its task asks of it (Asks)
@@ -2306,7 +2464,7 @@ local function NearerPlace(view, yards, only)
 		first.found = Among(first, kinds[i])
 		return first
 	end
-	if only then return nil end
+	if only and not moved then return nil end
 	local inner = {}
 	for i in ipairs(lists) do inner[i] = from[i].inner end
 	local spot = Stand(lists, "aim" .. view.step.index, solid, inner, asks)
@@ -2332,7 +2490,7 @@ local function NearerPlace(view, yards, only)
 	-- kills are a long wait for it to stand again, loses to a camp down the road.
 	local own = yards
 	if yards and spot.solid and view.north and view.continent == W.continent then own = spot.Price(view.north, view.west, yards) end
-	if spot.found or (spot.yards <= AIM.reach * ease and (not own or spot.cost < own * AREA.better * ease)) then return spot end
+	if spot.found or moved or (spot.yards <= AIM.reach * ease and (not own or spot.cost < own * AREA.better * ease)) then return spot end
 	-- Left at the guide's spot: the area is still watched for the player stepping onto it (R.Wandered).
 	return nil, spot
 end
@@ -2411,6 +2569,12 @@ local function GuideStops(offered, taken)
 				-- needs: what it is sent for first ({ needs = the item, name, how }; R.Needs says it).
 				stop.needs = nearer.needs
 				if nearer.number then stop.led, stop.who = nearer.number, G.Who(view, nearer.number) end
+				-- buys: it stands at an auctioneer, for what the step has you buy there (Stock.lua), as a quest's
+				-- own stop does (`source`, `seller`).
+				if nearer.buys then
+					stop.source, stop.seller, stop.who = nearer.buys, nearer.buys.id, nearer.buys.who
+					stop.buys = ns.Stock.Buys(stop)
+				end
 				near[entry.step.index] = true
 			end
 		end
@@ -2728,9 +2892,14 @@ local Owed   -- below
 -- Seconds for `count` of what a goal token asks, whether its creature stands alone, and the
 -- fights that takes. A thing had as another quest's reward costs that quest, where it isn't done yet
 -- (`inner`: this is that quest's own cost, and a reward it needs in turn is not followed).
-local function Effort(token, count, inner)
+-- Bought at auction (R.Bought), it is a handle each and a walk to the mailbox, with nothing to fight. `farmed`:
+-- what fighting for it or finding it takes, whatever is bought.
+local function Effort(token, count, inner, farmed)
+	if not farmed and token.kind ~= "c" and token.kind ~= "o" and token.kind ~= "k" and R.Bought(token.id, nil, count) then
+		return count * EFFORT.handle + EFFORT.mail, false, 0
+	end
 	local lists, from = {}, {}
-	GoalPlaces(token, lists, true, from, nil, true)
+	GoalPlaces(token, lists, true, from, nil, true, true)
 	local best, alone, fights
 	for i, places in ipairs(lists) do
 		local how, chance, quest = from[i].how, from[i].chance, from[i].quest
@@ -2738,7 +2907,7 @@ local function Effort(token, count, inner)
 		if how ~= "sells" and how ~= "gives" then
 			units = count
 			if how == "drops" then units = math.min(EFFORT.most, count / (math.max(1, chance or 100) / 100)) end
-			seconds = units * (((how == "kill" or how == "drops") and EFFORT.fight or EFFORT.handle) + Hop(places) / EFFORT.stride * EFFORT.crowd)
+			seconds = units * (((how == "kill" or how == "drops") and EFFORT.Fight() or EFFORT.handle) + Hop(places) / EFFORT.stride * EFFORT.crowd)
 			if how ~= "kill" and how ~= "drops" then units = 0 end
 		elseif quest and not inner and not L.Done(quest) then
 			local data = D.Quest(quest)
@@ -2769,8 +2938,10 @@ function Owed(id, index, inner)
 	local quest = D.Quest(id)
 	local token = quest and quest.goals[index]
 	if not token or token.kind == "s" then return 0, 0 end
-	local seconds, alone, fights = Effort(token, EFFORT.asked, inner)
-	if alone then
+	-- (How many it asks, where the data knows: Data/Facts.lua.)
+	local asked = D.Asked(id, index)
+	local seconds, alone, fights = Effort(token, asked or EFFORT.asked, inner)
+	if alone and not asked then
 		local one, _, few = Effort(token, 1, inner)
 		seconds, fights = one, few
 	end
@@ -2794,6 +2965,136 @@ end
 function R.FightsOf(item, count)
 	return select(3, Effort({ kind = "i", id = item }, count or 1))
 end
+
+-- Bought at auction
+-- Something players sell that is slow to fight for is bought at the auction house: its place is the nearest
+-- auctioneer (GoalPlaces), its stop one like any other, in the route's own order. Stock.lua has the auctioneers,
+-- the price book and what you said of it.
+--   R.Bought(item[, quest[, count]]) -> true and how many are still to buy, when all of this holds; else false
+--   and why not:
+--     "bound"      it doesn't change hands (Data.lua: an item's `hands`)
+--     "selfFound"  you play without the auction house (the guide's setting)
+--     "nowhere"    no auctioneer you can use stands on this continent
+--     "early"      you are under Weights.lua's buy_from: early gold is the trainer's
+--     "farm"       you said to farm it instead; "none": nobody was selling one a moment ago, and you said later
+--     "quick"      fighting for what is left takes no longer than Weights.lua's buy_over seconds a one, by where it
+--                  drops (never by the auction itself)
+--     "short"      your gold to spare doesn't cover what is left: your gold less what the class trainer is owed
+--                  (Train.Reserve), against the price book's price, or buy_spare each while nobody knows one. With
+--                  it: the copper you lack (nil with no price known), and what the trainer is owed
+--   count: how many, where the caller knows; else what `quest` still lacks of it, else what the log does, else one.
+--   R.Sold(item): it changes hands at all.
+-- Worked out once for each item between two builds of the route. R.buys counts the answers that changed.
+EFFORT.mail = 90         -- seconds: the walk to a mailbox for what was bought, and the taking
+EFFORT.known = 400       -- answers remembered from one build to the next, at most
+EFFORT.bought = { built = -1 }
+R.buys = 0
+function R.Sold(item)
+	local data = D.Item(item)
+	return data ~= nil and data.hands == true
+end
+-- Seconds fighting for `count` of an item takes, whatever is bought.
+function R.Farming(item, count)
+	return (Effort({ kind = "i", id = item }, count or 1, nil, true))
+end
+function EFFORT.Left(item, quest)
+	for _, goal in ipairs(quest and L.Has(quest) and L.Goals(quest) or {}) do
+		for _, token in ipairs(goal.finished and {} or goal.tokens) do
+			if token.id == item and token.kind ~= "c" and token.kind ~= "o" and token.kind ~= "k" then
+				return math.max(1, (goal.need or 1) - (goal.have or 0))
+			end
+		end
+	end
+	return T.Wanted and T:Wanted(item) or 1
+end
+-- Which of a quest's open objectives are bought, as a word: a kept stop stands while it says the same.
+function EFFORT.Buying(id)
+	local word = ""
+	for index, goal in ipairs(L.Has(id) and L.Goals(id) or {}) do
+		for _, token in ipairs(goal.finished and {} or L.Asked(goal)) do
+			if (token.kind == "i" or token.kind == "s") and R.Sold(token.id) then
+				word = word .. index .. (R.Bought(token.id) and "b" or "f")
+			end
+		end
+	end
+	return word
+end
+function R.Bought(item, quest, count)
+	local S = ns.Stock
+	if not (S and R.Sold(item)) then return false, "bound" end
+	local kept = EFFORT.bought
+	local uses = S.UsesAuctions()
+	if kept.built ~= R.built or kept.stamp ~= L.stamp or kept.continent ~= W.continent or kept.uses ~= uses
+		or kept.said ~= S.version or kept.drops ~= D.dropsVersion or kept.level ~= L.Level() then
+		-- (was: each answer as it last stood, a few hundred at most. costs: what your gold is held against.
+		-- reserve: what the trainer is owed, asked once, and only where something comes down to gold.)
+		local was = kept.was or {}
+		if (kept.known or 0) > EFFORT.known then was = {} end
+		kept = { built = R.built, stamp = L.stamp, continent = W.continent, uses = uses, said = S.version, drops = D.dropsVersion,
+			level = L.Level(), answers = {}, was = was, known = was == kept.was and kept.known or 0, costs = {} }
+		EFFORT.bought = kept
+		Shy.MoneyEdges("ShyQuest auction", EFFORT.Gold)
+	end
+	-- (One number for the three: an item, a quest and a count each have room in it.)
+	local key = (item * 1000000 + (quest or 0)) * 1000 + math.min(count or 0, 999)
+	local answer = kept.answers[key]
+	if not answer then
+		local left = count or EFFORT.Left(item, quest)
+		local said = S.Said(item)
+		local weights = ns.data.weights or NONE
+		-- (Kept before it is reckoned: what it is a reward of may ask for it again.)
+		answer = { left = left, why = "quick" }
+		kept.answers[key] = answer
+		if not uses then
+			answer.why = "selfFound"
+		elseif not S.AuctionHere() then
+			answer.why = "nowhere"
+		elseif weights.buy_from and kept.level < weights.buy_from then
+			answer.why = "early"
+		elseif said then
+			answer.why = said
+		elseif weights.buy_over and Effort({ kind = "i", id = item }, left, nil, true) > weights.buy_over * left then
+			-- What it comes to: the book's price, or what the weights say to have spare while nobody knows one.
+			local each = S.Cost(item)
+			answer.why, answer.priced = nil, each ~= nil
+			answer.cost = (each or weights.buy_spare or 0) * left
+			if kept.reserve == nil then kept.reserve = EFFORT.Reserve() end
+			if not kept.costs[answer.cost] then
+				-- Your gold crossing that, over what the trainer is owed, is heard: the list is told whole, so the core
+				-- weighs it again.
+				kept.costs[answer.cost] = true
+				local edges = Shy.MoneyEdges("ShyQuest auction", EFFORT.Gold)
+				for cost in pairs(kept.costs) do edges[#edges + 1] = cost + kept.reserve end
+			end
+		end
+	end
+	local why, short, owed = answer.why, nil, nil
+	if not why and answer.cost then
+		local spare = Shy.Money() - kept.reserve
+		if answer.cost > spare then why, short, owed = "short", answer.priced and answer.cost - spare or nil, kept.reserve end
+	end
+	local now = why or true
+	if kept.was[key] ~= now then
+		if kept.was[key] == nil then kept.known = kept.known + 1 end
+		kept.was[key] = now
+		R.buys = R.buys + 1
+	end
+	if why then return false, why, short, owed end
+	return true, answer.left
+end
+-- Copper kept for the class trainer (Train.lua): the spells due now, and the next level's once it is near.
+function EFFORT.Reserve()
+	local train = ns.Train
+	return train and train.Reserve and train.Reserve() or 0
+end
+-- What the trainer is owed may have moved (a spell learned, or come due): where your gold was weighed against it,
+-- it is weighed again.
+function R.Owing()
+	local reserve = EFFORT.bought.reserve
+	if reserve ~= nil and EFFORT.Reserve() ~= reserve then ns.Refresh(nil, "trainer") end
+end
+-- (Gold that crosses what one costs: bought, or farmed after all.)
+function EFFORT.Gold() ns.Refresh(nil, "gold") end
 
 -- The guide's next steps, live one first, as a walk sees them: { index, north, west, lists =
 -- where its work can be done when that is all it asks (Work), whose = the step task each of
@@ -3248,6 +3549,17 @@ local function RideStop(leg)
 	return stop
 end
 
+-- What a journey still being found waits on, as the head says it: the walk the ground is timing, by the stop at
+-- one end ("Timing the walk to Ironforge").
+function R.Doing(journey)
+	local doing = journey and journey.doing
+	local from, to = doing and doing.from, doing and doing.to
+	if from and from.by then return "Timing the walk from " .. Town(from) end
+	if to and to.by then return "Timing the walk to " .. Town(to) end
+	if doing then return "Timing the walk there" end
+	return "Finding the quickest way"
+end
+
 -- What a stop is from one route to the next: its kind and its quest, the guide's step, or the zone.
 local function Key(stop)
 	local first = stop.actions and stop.actions[1]
@@ -3285,7 +3597,7 @@ local function WithJourneys(route)
 	R.journeysOpen = nil
 	if not W.Known() or UnitOnTaxi("player") then
 		journeys = {}
-		for _, stop in ipairs(route) do stop.finding = nil end
+		for _, stop in ipairs(route) do stop.finding, stop.doing = nil, nil end
 		return route
 	end
 	local guided = false
@@ -3309,7 +3621,7 @@ local function WithJourneys(route)
 		local leadingErrand = stop.kind == "errand" and #out == 0 and stop.north
 			and W.Between(W.north, W.west, stop.north, stop.west) > R.ERRAND_FLY
 		-- (stop.finding: its way is still being worked out. The arrow says so in the head.)
-		stop.finding = nil
+		stop.finding, stop.doing = nil, nil
 		if on and stop.north and (stop.kind ~= "zone" or stop.chosen) and (stop.kind ~= "errand" or leadingErrand)
 			and not (stop.kind == "guide" and last == "guide") then
 			local from = debugprofilestop()
@@ -3339,11 +3651,13 @@ local function WithJourneys(route)
 			else
 				journey, state = Way.Journey(here, Way.Place(stop.continent, stop.north, stop.west, { level = level, up = up }),
 					{ lead = journeys[key], done = ns.JourneyKnown })
-				-- (One still being worked out is the quickest known so far, not yet the journey: never kept, and
-				-- the route is built again once more is known, R.journeysOpen.)
+				-- (One still being worked out is the quickest known so far, not yet the journey: never kept, never
+				-- shown as the way, and the route is built again once more is known, R.journeysOpen. The journey
+				-- last found to this stop stands meanwhile, or none: the stop itself, saying what is worked out.)
 				if state == "working" then
 					R.journeyKept[key], R.journeysOpen = nil, true
-					stop.finding = true
+					stop.finding, stop.doing = true, R.Doing(journey)
+					journey = journeys[key]
 					-- (Since when: the walk there is held back only a moment, W.Finding.)
 					R.finds[key] = R.finds[key] or GetTime()
 					stop.findingSince = R.finds[key]
@@ -3368,7 +3682,7 @@ local function WithJourneys(route)
 						ride.color = stop.color
 						-- (Whose ride it is: R.RefitErrands keeps it with that stop.)
 						ride.toward = R.Ident(stop)
-						ride.finding, ride.findingSince = stop.finding, stop.findingSince
+						ride.finding, ride.findingSince, ride.doing = stop.finding, stop.findingSince, stop.doing
 						out[#out + 1] = ride
 					end
 				end
@@ -3432,7 +3746,7 @@ end)
 --         mark          the NPC's sign (Marks.lua SIGN: "sell", "train"), also on their nameplate
 --         first         worth doing now (see R.Passing, which says when a place is worth going to):
 --                       it heads the card's errands. It never moves the route. Only an errand you
---                       take (R.Take) or asked for (R.Ask) goes before the guide's step.
+--                       take (R.Take) goes before the guide's step.
 --         route         part of the way, not a suggestion: worth doing now (`first`), it leads as if taken. For
 --                       what stands in for a guide's own step (the hearthstone, a home inn, a flight path:
 --                       their steps count as done meanwhile), and what the lead can't be done without (a quest
@@ -3512,52 +3826,6 @@ function R.FightMatters()
 	return errandsFound
 end
 
--- Asked for
--- An errand the player asked to be taken to (the card's "Take me to" menu) counts as on the way
--- however far it is, so it leads until its finder has nothing left or the player says stop.
---   R.AddOffer(id, list)   list() returns what can be asked of errand `id` now: { { text, what }, ... }
---                          (what: a detail its finder understands, such as a weapon's name; none: true)
---   R.Ask(id, what)        ask for it; nil takes the asking back
---   R.Asked(id)            what was asked of it, or nil
-local offers, offerIds = {}, {}
-
-function R.AddOffer(id, list)
-	if not offers[id] then offerIds[#offerIds + 1] = id end
-	offers[id] = list
-end
-
-function R.Asked(id)
-	local asked = ns.char and ns.char.asked
-	return asked and asked[id] or nil
-end
-
-function R.Ask(id, what)
-	if not ns.char then return end
-	ns.char.asked = ns.char.asked or {}
-	ns.char.asked[id] = what
-	ns.Refresh()
-end
-
-ns.CardSwitch("offers", function(root)
-	local menu
-	for _, id in ipairs(offerIds) do
-		-- pcall: one list's error must not break the menu.
-		local ok, found = pcall(offers[id])
-		for _, offer in ipairs(ok and found or {}) do
-			local what = offer.what or true
-			if not menu then
-				menu = root:CreateButton("Take me to")
-				-- (A test's stand-in root gives back a bare list.)
-				if menu.SetSub then menu:SetSub("A trainer, vendor or flight point") end
-				if menu.SetIcon then menu:SetIcon(Shy.UI.MenuGlyph("route")) end
-			end
-			menu:CreateCheckbox(offer.text, function() return R.Asked(id) == what end, function()
-				R.Ask(id, R.Asked(id) ~= what and what or nil)
-			end)
-		end
-	end
-end)
-
 -- The way soon
 -- An errand off the way is weighed against the guide's way ahead: the walk it adds now, against
 -- the least it adds between two of the guide's next places. Looked at as far as WAIT.soon yards on,
@@ -3632,12 +3900,12 @@ local passed = {}
 --   adds now is within that and the guide's way soon (Least) does not come a good deal nearer
 --   (WAIT.nearer); `strong` as there. Without `worth` an errand only ever goes in passing, so one that
 --   matters has to say what it is worth: a trainer 400 yards off every way was never led to.
--- An errand that was asked for is always on the way.
+-- An errand you took is always on the way.
 function R.Passing(id, map, x, y, lead, reach, worth, strong)
 	if not map or not W.Known() then return false end
 	local yards, known = W.WalkSure(map, x, y)
 	if not yards then return false end
-	if R.Asked(id) or R.errandLed == id then return true, yards end
+	if R.errandLed == id then return true, yards end
 	local continent, north, west = W.ToWorld(map, x, y)
 	if not north or continent ~= W.continent then return false, yards end
 	local hold = ranFirst[id] and RULES.stay or 1
@@ -3694,16 +3962,7 @@ local function Errands(lead, route)
 		Shy.Clock("errand: " .. tostring(id)):Lap(debugprofilestop() - tick)
 		if not ok then
 			geterrorhandler()(stop)
-		elseif not stop then
-			-- What was asked for and is no longer on offer is done with. (No stop alone says little: in a
-			-- fight, on a flight or across the sea there is none for a while.)
-			local asked, still = R.Asked(id), false
-			local known, found = pcall(offers[id] or function() return {} end)
-			for _, offer in ipairs(asked and known and found or {}) do
-				if (offer.what or true) == asked then still = true end
-			end
-			if asked and not still then ns.char.asked[id] = nil end
-		else
+		elseif stop then
 			errandsFound = true
 			stop.kind, stop.errand, stop.actions = "errand", id, {}
 			-- Short of gold for it: still a row, grey, and its menu says so (Card.lua). It's never on the way, and it
@@ -3717,13 +3976,6 @@ local function Errands(lead, route)
 					stop.caption = "NOT ENOUGH GOLD  \194\183  CAN'T BUY YET"
 				end
 			end
-			if R.Asked(id) then
-				local menu = stop.menu
-				stop.menu = function(root)
-					root:CreateButton("Stop taking me there", function() R.Ask(id, nil) end)
-					if menu then menu(root) end
-				end
-			end
 			if stop.map then
 				Place(stop, stop.map, stop.x, stop.y, W.Known() and W.Walk(stop.map, stop.x, stop.y) or nil)
 			end
@@ -3732,10 +3984,10 @@ local function Errands(lead, route)
 			if stop.short then soon = false end
 			if soon then now[id] = true end
 			stop.soon = soon or nil
-			-- (What you took leads until it is done or no longer offered. What you asked for leads too, and what is
-			-- part of the way while it is worth doing now.)
+			-- (What you took leads until it is done or no longer offered. So does what is part of the way while it is
+			-- worth doing now.)
 			-- (A step of the guide you took goes before what would lead only for being worth it.)
-			local taken = stop.yours or R.errandLed == id or R.Asked(id) ~= nil or (stop.route and soon and not stepTaken)
+			local taken = stop.yours or R.errandLed == id or (stop.route and soon and not stepTaken)
 			-- (One that waits for what is done right here stands behind it.)
 			if stop.waits then taken = false end
 			stop.taken = taken or nil
@@ -4410,9 +4662,11 @@ end
 local VERBS = { turnin = "Turn in", pickup = "Pick up" }
 -- Where an objective's item comes from, when the objective text doesn't name it.
 local FROM = { sells = "Sold by %s", holds = "Found in %s", drops = "Dropped by %s", gives = "From %s",
-	reward = "%s gives it for %s" }
+	reward = "%s gives it for %s", auction = "Buy at auction" }
 -- A source as text ("Sold by Narret Shadowgrove"; "Grimbooze Thunderbrew gives it for Thunderbrew"), or nil.
 function FROM.Text(source)
+	-- (Bought at auction: so said, with what the price book says it goes for.)
+	if source and source.how == "auction" then return ns.Stock.Words(source.item) end
 	if not source or source.name == "" or not FROM[source.how] then return nil end
 	local quest = source.quest and D.Quest(source.quest)
 	if quest then return FROM.reward:format(source.name, quest.name) end

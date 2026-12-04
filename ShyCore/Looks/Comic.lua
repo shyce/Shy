@@ -326,14 +326,16 @@ local function Unletter(fs)
 	Theme.Ink(fs, C.head)
 end
 
--- The head's line: one swipe of the brush across its foot, its row and how far it reaches the piece's own.
-local function Swipe(h, g)
+-- The head's line: one swipe of the brush across its foot, its row and how far it reaches the piece's own. Under a
+-- caption it runs through the caption's middle instead, the box sitting on the stroke (`through`: units down from
+-- the top).
+local function Swipe(h, g, through)
 	local t, head = h.comicRule, g.head or 0
 	if head <= 0 then t:Hide() return end
 	local u, v = UI.LookSeed(h, "swipe")
 	local row = floor(u * SWIPES) % SWIPES
 	local half = SWIPE_BAND * (Option("ink") == "fine" and SWIPE_FINE or 1) / 2
-	local at = head - UI.LINE / 2
+	local at = through or head - UI.LINE / 2
 	local short = (1 - (REACH[1] + (REACH[2] - REACH[1]) * v)) * max(0, (g.w or 0) - 2 * EDGE)
 	Rect(t, g, EDGE, "L", at - half, "T", EDGE + short, "R", at + half, "T")
 	t:SetTexCoord(0, 1, row / SWIPES, (row + 1) / SWIPES)
@@ -389,8 +391,18 @@ local function Caption(h, g)
 		dots:Hide()
 		ink:Hide()
 	end
-	-- The head's line, where the accent line stands in the other looks.
-	Swipe(h, g)
+	-- The head's line, where the accent line stands in the other looks; through the caption while one is up (the
+	-- words' middle as laid, half the head until they can be measured).
+	local through
+	if sw then
+		local top, _, mid = g.to:GetTop(), fs:GetCenter()
+		if top and mid and not issecretvalue(top) and not issecretvalue(mid) and top > mid then
+			through = top - mid
+		else
+			through = head / 2
+		end
+	end
+	Swipe(h, g, through)
 end
 
 -- A button (UI.KEY_MAKES): its edge inked by hand as the panels are, light along the top and the left, heavy down
@@ -435,9 +447,8 @@ local function ScrollLay(s)
 	s.ink:SetShown(on and s.thumb:IsShown())
 	if not on then return end
 	local _, tall = s.track:GetSize()
-	local scale = area:GetEffectiveScale()
-	if issecretvalue(tall) or issecretvalue(scale) or not (tall and scale and scale > 0) then return end
-	local per = scale / PixelUtil.GetPixelToUIUnitFactor()
+	local per = UI.Per(area)
+	if issecretvalue(tall) or not (tall and per) then return end
 	s.dots:SetTexCoord(0, SCROLL_W * per / DOTS_N, 0, tall * per / DOTS_N)
 end
 local function Scroll(area, thumb, track, on)

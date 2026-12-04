@@ -46,13 +46,8 @@ local CALM = { wear = 0.35, bolt = 0.6, grime = 0.7, scratch = 0.6, foot = 0.35 
 local function Through(h) return h.solid and 1 or Theme.Strength() ^ 0.5 end
 local function StripAlpha(h) return h.solid and 1 or UI.LookAlpha("salvage", C.hudStrip[4]) end
 
--- A region laid `l`, `t`, `r`, `b` units in from the plate's edges.
-local function Place(t, g, l, top, r, b)
-	local to, inset = g.to, g.inset
-	t:ClearAllPoints()
-	t:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + l, -inset[2] - top)
-	t:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -inset[3] - r, inset[4] + b)
-end
+-- A region laid `l`, `t`, `r`, `b` units in from the plate's edges, on whole pixels.
+local Place = UI.LookBox
 
 -- Every other piece is laid from the edge or the corner it belongs to, at its own size there, so it stays where it is
 -- and as big as it is whatever the housing's size until it is fitted again.
@@ -60,26 +55,27 @@ end
 local function Stick(t, g, corner, x, y, w, h)
 	local to, inset = g.to, g.inset
 	local right, bottom = corner:find("RIGHT") ~= nil, corner:find("BOTTOM") ~= nil
+	local per, Px = g.per, UI.Px
 	t:ClearAllPoints()
-	t:SetPoint(corner, to, corner, right and -inset[3] - x or inset[1] + x, bottom and inset[4] + y or -inset[2] - y)
-	t:SetSize(w, h)
+	t:SetPoint(corner, to, corner, Px(right and -inset[3] - x or inset[1] + x, per), Px(bottom and inset[4] + y or -inset[2] - y, per))
+	t:SetSize(Px(w, per, 1), Px(h, per, 1))
 end
 
 -- A band `thick` units along one side of the plate ("TOP", "BOTTOM", "LEFT", "RIGHT"), `off` in from it, running from
 -- `from` in from the side's first end (its left, or its top) to `upto` in from its other.
 local function Band(t, g, side, off, thick, from, upto)
-	local to, inset = g.to, g.inset
+	local to, inset, per, Px = g.to, g.inset, g.per, UI.Px
 	t:ClearAllPoints()
 	if side == "TOP" or side == "BOTTOM" then
-		local y = side == "TOP" and -inset[2] - off or inset[4] + off
-		t:SetPoint(side .. "LEFT", to, side .. "LEFT", inset[1] + from, y)
-		t:SetPoint(side .. "RIGHT", to, side .. "RIGHT", -inset[3] - upto, y)
-		t:SetHeight(thick)
+		local y = Px(side == "TOP" and -inset[2] - off or inset[4] + off, per)
+		t:SetPoint(side .. "LEFT", to, side .. "LEFT", Px(inset[1] + from, per), y)
+		t:SetPoint(side .. "RIGHT", to, side .. "RIGHT", -Px(inset[3] + upto, per), y)
+		t:SetHeight(Px(thick, per, 1))
 	else
-		local x = side == "LEFT" and inset[1] + off or -inset[3] - off
-		t:SetPoint("TOP" .. side, to, "TOP" .. side, x, -inset[2] - from)
-		t:SetPoint("BOTTOM" .. side, to, "BOTTOM" .. side, x, inset[4] + upto)
-		t:SetWidth(thick)
+		local x = Px(side == "LEFT" and inset[1] + off or -inset[3] - off, per)
+		t:SetPoint("TOP" .. side, to, "TOP" .. side, x, -Px(inset[2] + from, per))
+		t:SetPoint("BOTTOM" .. side, to, "BOTTOM" .. side, x, Px(inset[4] + upto, per))
+		t:SetWidth(Px(thick, per, 1))
 	end
 end
 
@@ -423,8 +419,7 @@ local function KeyLay(f)
 		and w and tall and not issecretvalue(w) and not issecretvalue(tall) and w > 2 * KEY_CHIP and tall > 2 * KEY_FACE
 	s.grime:SetShown(on)
 	for _, t in ipairs(s.chips) do t:SetShown(on) end
-	local scale = f:GetEffectiveScale()
-	local per = scale and not issecretvalue(scale) and scale > 0 and scale / PixelUtil.GetPixelToUIUnitFactor() or nil
+	local per = UI.Per(f)
 	local bolted = on and per and w >= KEY_WIDE and tall >= KEY_TALL
 	for _, t in ipairs(s.bolts) do t:SetShown(bolted or false) end
 	if not on then return end

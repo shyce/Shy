@@ -132,7 +132,6 @@ local ARROW = "Interface\\Cursor\\UIResizeCursor2x"
 local SHEET_W, SHEET_H = 512, 256
 -- The arrow's squares on that sheet, small to large: left, top, side. It runs corner to corner of each.
 local CELLS = { { 260, 66, 29 }, { 392, 0, 44 }, { 260, 0, 58 }, { 0, 130, 86 }, { 0, 0, 114 } }
-local CURSOR_SIZE = { [0] = 32, 48, 64, 96, 128 }   -- screen pixels, by the cursorSizePreferred setting
 local ARROW_PART = 0.72                             -- the arrow's side to a cursor's: under the game's own 0.9
 local QUARTER = math.pi / 4
 local TURN = {                                      -- counter-clockwise from the art's own diagonal
@@ -189,7 +188,7 @@ function HUD.Sizing()
 end
 
 -- The light comes up and goes down; a gleam crosses as the lock turns.
-local function Animate(h, elapsed)
+local Animate = Shy.Clocked("grip: a handle lighting", function(h, elapsed)
 	local level, target = h.level, h.target
 	if level < target then
 		level = math.min(target, level + elapsed / FADE)
@@ -203,11 +202,11 @@ local function Animate(h, elapsed)
 		h.spark:SetAlpha(h.flash)
 	end
 	if level == target and h.flash == 0 then h:SetScript("OnUpdate", nil) end
-end
+end)
 
 local function Fade(h, target)
 	h.target = target
-	if h.level ~= target or h.flash > 0 then h:SetScript("OnUpdate", Shy.Clocked("grip: a handle lighting", Animate)) end
+	if h.level ~= target or h.flash > 0 then h:SetScript("OnUpdate", Animate) end
 end
 
 -- What stands in a corner: the strokes on a piece that can be resized, the padlock on a locked one.
@@ -242,8 +241,8 @@ arrow:SetScript("OnUpdate", OnMouse)
 
 -- As large as the game draws its own: the size the player chose, or by the screen where the game picks.
 local function ShowArrow(point)
-	local _, high = GetPhysicalScreenSize()
-	local pixels = (CURSOR_SIZE[tonumber(C_CVar.GetCVar("cursorSizePreferred")) or -1] or (high >= 2000 and 48 or 32)) * ARROW_PART
+	local pixels, high = UI.CursorPixels()
+	pixels = pixels * ARROW_PART
 	local cell = CELLS[#CELLS]
 	for _, c in ipairs(CELLS) do
 		if c[3] >= pixels * 1.5 then   -- drawn from a larger one where there is one, to turn cleanly
@@ -529,9 +528,8 @@ end
 
 -- Units a pixel on the screen (UIParent's).
 local function Pixel()
-	local scale = UIParent:GetEffectiveScale()
-	if issecretvalue(scale) or not scale or scale <= 0 then return 1 end
-	return PixelUtil.GetPixelToUIUnitFactor() / scale
+	local per = UI.Per(UIParent)
+	return per and 1 / per or 1
 end
 
 -- Where a moving edge at `edge` lands, as a move's do: on a line of `lines` within reach (HUD.EdgeLines: the screen's
@@ -1011,7 +1009,7 @@ local function Release()
 	if g and h.box.foreign then Follow(g) end
 end
 
-local function Watch()
+local Watch = Shy.Clocked("grip: a handle pressed", function()
 	if drag then
 		if drag.mode == "scale" then
 			StepScale()
@@ -1058,7 +1056,7 @@ local function Watch()
 		Shy.Grid.Show("drag")
 		Shy.Grid.See(h.box.foreign or h.box, true)
 	end
-end
+end)
 
 driver:SetScript("OnEvent", function(_, event)
 	if event == "GLOBAL_MOUSE_UP" then
@@ -1075,7 +1073,7 @@ local function Down(h, button)
 	pressed = { grip = h, x = x, y = y }
 	h.rest = nil
 	UI.TipHide(h, true)
-	driver:SetScript("OnUpdate", Shy.Clocked("grip: a handle pressed", Watch))
+	driver:SetScript("OnUpdate", Watch)
 	driver:RegisterEvent("GLOBAL_MOUSE_UP")
 end
 
@@ -1151,6 +1149,13 @@ function Follow(g)
 		return
 	end
 	local held = drag ~= nil and drag.box == box
+	-- (Away at the last look and still out of sight: one question, and no more. Most game windows are closed most
+	-- of the time, and every one of them is looked at each POLL. A piece of the screen that stands on another region
+	-- is asked in full: that region may show without it.)
+	if g.away and not held and (box.loose or not g.opts.over) then
+		local visible = box.foreign:IsVisible()
+		if not issecretvalue(visible) and visible ~= true then return end
+	end
 	local show, region = held, nil
 	if not show and Mode(g) and not (box.editMode and EditModeManagerFrame:IsEditModeActive())
 		and (not g.opts.shown or g.opts.shown()) then
@@ -1183,6 +1188,25 @@ function Follow(g)
 		end
 		top = g.top
 	end
+	-- On screen as it stood at the last look (the same region, layer and lock, nothing in hand, the screen not being
+	-- arranged): its handles stand as they did. One whose handles ask each time (`above`, `points` as a function)
+	-- is laid in full.
+	local saw = g.saw
+	if not saw then
+		saw = {}
+		g.saw = saw
+	end
+	local opts = g.opts
+	local plain = show and drag == nil and not HUD.IsUnlocked() and not opts.above and type(opts.points) ~= "function"
+	if plain then
+		local strata, level = box.foreign:GetFrameStrata(), box.foreign:GetFrameLevel()
+		if saw.on and saw.region == region and saw.locked == locked and saw.top == top and saw.strata == strata
+			and saw.level == level and saw.opts == opts then
+			return
+		end
+		saw.region, saw.locked, saw.top, saw.strata, saw.level, saw.opts = region, locked, top, strata, level, opts
+	end
+	saw.on = plain
 	for _, h in ipairs(g.all) do
 		local on = show and not (h.edge and locked and not Held(h)) and (Held(h) or Offered(h))
 		if on then
@@ -1560,16 +1584,20 @@ function HUD.GripFrame(frame, opts)
 	local box = stand[frame]
 	if not box then
 		-- A stand-in, as HUD.Adopt's: our fields on this table, the frame's methods forwarded.
+		-- (One forwarder a method, kept: a stand-in is asked whether it shows every time the windows are looked at.)
 		box = setmetatable({ id = opts.id or ("frame:" .. tostring(frame:GetName())), foreign = frame, loose = true, window = true, home = {} },
-			{ __index = function(_, key)
+			{ __index = function(proxy, key)
 				local value = frame[key]
 				if type(value) ~= "function" then return value end
-				return function(_, ...) return value(frame, ...) end
+				local forward = function(_, ...) return frame[key](frame, ...) end
+				rawset(proxy, key, forward)
+				return forward
 			end })
 		stand[frame] = box
 		HUD.Window(box)   -- what stands over the game's frames gives way under it, as under a window of ours
 		-- Its handles come and go with it at once, not at the next look.
 		local function Look()
+			if HUD.WindowsChanged then HUD.WindowsChanged() end
 			local g = byBox[box]
 			if g then Follow(g) end
 		end

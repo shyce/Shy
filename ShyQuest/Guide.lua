@@ -783,7 +783,8 @@ end
 -- A place (start, left, floor) is saved as its step id plus the AROUND ids before it; if its
 -- own step is gone it resumes just past the nearest survivor, else it is found again (Scan).
 
-local AROUND = 3      -- ids saved before a place, in case its own step is removed
+local AROUND = 6      -- ids saved before a place, in case its own step is removed (and those before it: travel
+                      -- steps come several in a row)
 local thawed = {}     -- guide key -> thawed this session (keyed by step index)
 
 -- step id -> index.
@@ -861,7 +862,7 @@ local function Freeze()
 			local function Place(index)
 				if not index then return nil end
 				local kept = { IdOf(guide, index) or false }
-				for off = 1, AROUND do kept[off + 1] = IdOf(guide, index - off) or false end
+				for off = 1, math.min(AROUND, index - 1) do kept[off + 1] = IdOf(guide, index - off) or false end
 				return kept
 			end
 			saved.done, saved.latched, saved.held = Keep(saved.done), Keep(saved.latched), Keep(saved.held)
@@ -945,8 +946,8 @@ end
 -- (ChainGone), its accept skipped, passed by where the player chose to go on from (saved.left), or handed in
 -- here never accepted; or so for a quest it needs first.
 local function Gone(guide, saved, quest, index, depth)
-	-- (Set aside while a vendor is out of what it needs, Stock.lua: what waits on it waits with it.)
-	if ns.Stock and not L.Done(quest) and ns.Stock.Aside(quest) then return true end
+	-- (Set aside for now, Aside.lua: what waits on it waits with it.)
+	if ns.Aside and not L.Done(quest) and ns.Aside.Of(quest) then return true end
 	if L.Has(quest) or L.Done(quest) then return false end
 	if saved.dropped[quest] or ChainGone(quest, guide) then return true end
 	local asks = Asks(guide)
@@ -972,11 +973,11 @@ end
 local function Dropped(saved, element, index, guide)
 	local command = element.command
 	local list = Ids(element)
-	-- (A quest set aside while a vendor is out of what it needs, Stock.lua: its steps stand aside with it.)
-	local stock = ns.Stock
+	-- (A quest set aside for now, Aside.lua: its steps stand aside with it.)
+	local aside = ns.Aside
 	if command == "collect" then
 		local quest = list[3]
-		if quest and quest > 0 and stock and stock.Aside(quest) then return index end
+		if quest and quest > 0 and aside and aside.Of(quest) then return index end
 		if not quest or quest <= 0 or L.Has(quest) or L.Done(quest) then return nil end
 		local by = saved.dropped[quest]
 		if by and by ~= index then return by end
@@ -988,7 +989,7 @@ local function Dropped(saved, element, index, guide)
 	-- "Only if in the log" lines (element.held) are Judge's to answer.
 	if not QUEST[command] or element.held then return nil end
 	local id = list[1]
-	if id and stock and not L.Done(id) and stock.Aside(id) then return index end
+	if id and aside and not L.Done(id) and aside.Of(id) then return index end
 	if not id or L.Has(id) or L.Done(id) then return nil end
 	local by = saved.dropped[id]
 	if by and by ~= index then return by end
@@ -1248,21 +1249,6 @@ end
 -- ShyWay's (Shy.Way.KnowsFlight).
 local function HasFlight(name)
 	return Shy.Way.KnowsFlight(name)
-end
-
--- Whether the flight a step asks for can be taken from its flight master (the step's place), as ShyWay's
--- journeys take flights (Shy.Way.CanFly): to a point the character knows, over points they know. nil where
--- that can't be told (ShyWay off, or no flight point of that name).
-local function CanFly(step, name)
-	local from
-	for _, element in ipairs(step.elements) do
-		local at = element.command == "goto" and Place(element)
-		if at and at.continent and at.north then
-			from = Shy.Way.Place(at.continent, at.north, at.west)
-			break
-		end
-	end
-	return Shy.Way.CanFly(from, name and strtrim(name))
 end
 
 -- Profession skill by the guides' name ("cooking", "firstaid"); -1 when not learned.
@@ -1592,10 +1578,10 @@ local function Judge(guide, step, number, element, latched)
 	elseif command == "fp" then
 		-- Flight points are the route's to send for (Flights.lua): with it, never a step to wait on.
 		return true, latched[number] == true or ns.Flights ~= nil or HasFlight(Args(element)[1])
-	elseif command == "fly" and latched[number] ~= true and CanFly(step, Args(element)[1]) == false then
-		-- A flight the character can't take (a point they don't have yet) is never a step to wait on: the
-		-- way on is the route's, by the ways they have, and the flight point Flights.lua's to send for.
-		return true, true, "grounded"
+	elseif command == "fly" and not Shy.Way.missing then
+		-- Flights are the route's to plan (its journeys: Route.lua), from where you stand and by the flight
+		-- points you have. With ShyWay there, never a step to wait on, and no line of the step's (G.Describe).
+		return true, true
 	elseif LATCH.once[command] then
 		-- A .bindlocation in the step answers for .home.
 		if command == "home" and Shape(step).binds then return false end
@@ -1648,7 +1634,7 @@ local function Evaluate(guide, step, bare)
 				end
 				if can or element.text then said = true end
 				part = { element = element, number = number, can = can and not soft, done = done and true or false,
-					soft = soft or nil, parent = shape.parent[number], grounded = how == "grounded" or nil }
+					soft = soft or nil, parent = shape.parent[number] }
 			end
 			parts[#parts + 1] = part
 			parts.of[number] = part
@@ -1868,7 +1854,11 @@ local function Select(guide, picked)
 	state.picked = picked or nil
 	if guide then
 		local saved = Saved(guide)
-		if saved.start == nil then saved.start = Frontier(guide) + 1 end
+		if saved.start == nil then
+			saved.start = Frontier(guide) + 1
+			-- (Joined with no place saved: where it opens is chosen. Choice.lua.)
+			if ns.Choice and not saved.floor then ns.Choice.Joined(guide) end
+		end
 	end
 	-- Clear the old guide's live steps so nothing is latched against the new one before Refresh.
 	if guide ~= G.current then G.active = {} end
@@ -2615,7 +2605,11 @@ local function Scan(guide)
 	local saved = Saved(guide)
 	local labels = Labels(guide)
 	-- The start was lost with a removed step (Thaw): find it again.
-	if saved.start == nil then saved.start = Frontier(guide) + 1 end
+	if saved.start == nil then
+		saved.start = Frontier(guide) + 1
+		-- (No place saved either: where it opens is chosen. Choice.lua.)
+		if ns.Choice and not saved.floor then ns.Choice.Joined(guide) end
+	end
 	local from = math.max(saved.start or 1, saved.floor or 1)
 	local active, main, waiting = {}, nil, nil
 
@@ -2900,6 +2894,8 @@ local function FindLive()
 	-- A finished guide hands over to the next; at most four hops per call.
 	for _ = 1, 4 do
 		if not guide then return end
+		-- (What waited for a level you have reached is back before the guide is read: Choice.lua.)
+		if ns.Choice and ns.Choice.Before then ns.Choice.Before(guide) end
 		local live, main, waiting, behind, offered = Scan(guide)
 		if main or waiting then
 			G.active, G.waiting, G.behind, G.offered = live, waiting, behind, offered
@@ -3032,59 +3028,8 @@ function G.Happened(command)
 	return Latch(function(element) return element.command == command end)
 end
 
--- Whether the flight being flown (Shy.Way.Flight.Now) lands where a "fly" step says, by the flight point's
--- name or its zone ("Sentinel Hill" or "Westfall" for "Sentinel Hill, Westfall"): a flight elsewhere ticks
--- no step. True where the flight or the step says nothing of where.
-local function FliesTo(wanted)
-	wanted = strtrim(wanted or ""):lower()
-	if wanted == "" then return true end
-	local flight = Shy.Way.Flight and Shy.Way.Flight.Now and Shy.Way.Flight.Now()
-	if not flight then return true end
-	-- (The flight point's full name, with its zone, is the transit stop's; the flight itself keeps the name
-	-- alone. A point the stops don't have: nothing is known of its zone, so the flight counts.)
-	local full
-	local last = tonumber((flight.key or ""):match("(%d+)$"))
-	if last and Shy.Way.Stops then
-		for _, stop in ipairs(Shy.Way.Stops()) do
-			if stop.node == last and stop.name then
-				full = stop.name
-				break
-			end
-		end
-	end
-	if not full or full == "" then return true end
-	for part in full:lower():gmatch("[^,]+") do
-		local piece = strtrim(part)
-		if piece ~= "" and (piece:find(wanted, 1, true) or wanted:find(piece, 1, true)) then return true end
-	end
-	return false
-end
-
--- Whether you stand where a "fly" step would take you already: within FLY.there yards of a flight point its words
--- name (by its name or its zone, as FliesTo reads them). Got there another way (the stone, a boat, on foot), the
--- flight is no step to take: the route would send you to its flight master to fly back where you are.
 -- brought: yards from the step before it within which a flight's own step is where you'd be anyway.
-local FLY = { there = 400, brought = 1000 }
-local function FlyThere(wanted)
-	wanted = strtrim(wanted or ""):lower()
-	if wanted == "" or not (Shy.Way.Stops and W.Known()) then return false end
-	for _, stop in ipairs(Shy.Way.Stops()) do
-		if stop.by == "flight" and stop.name and stop.world == W.continent and stop.north then
-			local named = false
-			for part in stop.name:lower():gmatch("[^,]+") do
-				local piece = strtrim(part)
-				if piece ~= "" and (piece:find(wanted, 1, true) or wanted:find(piece, 1, true)) then named = true end
-			end
-			if named and W.Between(W.north, W.west, stop.north, stop.west) <= FLY.there then return true end
-		end
-	end
-	return false
-end
-G.FlyThere = FlyThere
-
-function G.Flew()
-	return Latch(function(element) return element.command == "fly" and FliesTo(element.args) end)
-end
+local FLY = { brought = 1000 }
 
 local INN = 60               -- yards from a step's place that count as being at its inn
 local function BoundHere()
@@ -3130,13 +3075,6 @@ function G.Watch()
 				end
 			end
 		end
-		-- A flight to where you stand already (G.FlyThere: you came another way) is done: no flying back to it.
-		for _, part in ipairs(entry.parts) do
-			if part.element.command == "fly" and part.can and not part.done and FlyThere(part.element.args) then
-				Remember(saved, index, part.number)
-				changed = true
-			end
-		end
 		-- Waypoints are passed in order.
 		local lead = Leads(list)
 		if lead and not lead.at.task and Arrived(lead.at) then
@@ -3153,7 +3091,8 @@ function G.Watch()
 		end
 	end)
 	if changed then ns.Refresh() end
-	if UnitOnTaxi("player") then G.Flew() end
+	-- (With ShyWay off, a flight taken is the step's flight taken: there is no telling where it lands.)
+	if UnitOnTaxi("player") then G.Happened("fly") end
 end
 
 -- Player controls
@@ -3205,12 +3144,15 @@ function G.BackTo(index)
 end
 
 -- Reopens a step of the current guide for the next build to come to: nothing is built now, so it can be asked
--- for while the route is being built (Stock.lua).
+-- for while the route is being built (Aside.lua). Never one behind where you chose to carry on from.
 function G.Reopen(index)
 	local guide = G.current
 	if not guide or not guide.raw[index] then return false end
+	local saved = Saved(guide)
+	if saved.left and index < saved.left then return false end
+	-- (With no live step to go by, the place is where it last stood.)
 	local main = Head()
-	Reopen(Saved(guide), index, main and main.step.index)
+	Reopen(saved, index, main and main.step.index or saved.floor)
 	ns.Refresh()
 	return true
 end
@@ -3362,12 +3304,6 @@ local function Words(part)
 		if said then return ("%s (%d/%d)"):format(said, have, need) end
 		-- Always a line, so a collect-only step has something to show.
 		return id and ("%s: %d/%d"):format(ItemName(id) or "Item", have, need) or nil
-	end
-	if part.grounded then
-		-- Before a flight master's map has opened, the guide doesn't know your flight paths yet.
-		if not Shy.Way.FlightsRead() then return "Talk to a flight master once so the guide knows your flight paths" end
-		local to = strtrim(element.args or "")
-		return to ~= "" and ("You can't fly to %s from here yet"):format(to) or "You can't fly there from here yet"
 	end
 	if command == "accept" and id and part.can and not part.done then
 		if L.Failed(id) then return "Failed: abandon and retake " .. QuestName(id) end
@@ -3564,6 +3500,8 @@ function G.Describe(guide, step, parts, whole, ghosts)
 		local command = element.command
 		local quest = command == "complete" and Ids(element)[1] or command == "collect" and Ids(element)[3]
 		if part.dropped or (quest and quest > 0 and L.Done(quest)) then gone[part] = true end
+		-- (A flight the route plans is no line of the step's.)
+		if command == "fly" and not Shy.Way.missing then gone[part] = true end
 		if command == "" and element.text then
 			note = part
 		else
@@ -3631,10 +3569,12 @@ function G.Describe(guide, step, parts, whole, ghosts)
 		local open = shown and not quiet
 		if command == "target" or command == "mob" or command == "unitscan" then
 			if open then
-				-- (A creature named for an item the game showed it doesn't drop is nobody to fight for it.)
+				-- (A creature named for an item the game showed it doesn't drop is nobody to fight for it. Nor is any
+				-- for one bought at auction: Route.lua, R.Bought.)
 				local wants = owner and owner.element.counts
 				local item = wants and wants.kind == "i" and wants.id
-				for _, named in ipairs(Named(element)) do
+				local bought = item and command ~= "target" and ns.Route and ns.Route.Bought and ns.Route.Bought(item)
+				for _, named in ipairs(bought and NOTHING or Named(element)) do
 					-- (The game's own kill credits are nobody to target: D.Internal.)
 					if not D.Internal(named.name) and not (item and named.npc and D.Dropless(named.npc, item)) then
 						view.targets[#view.targets + 1] = { name = named.name, npc = named.npc,
@@ -4083,15 +4023,20 @@ function G.Places(count)
 				local quest = COMES[element.command] and Ids(element)[COMES[element.command]]
 				if quest and quest > 0 and not L.Done(quest) then open = true end
 				if element.command == "complete" and quest then
-					tasks[#tasks + 1] = { quest = quest, objective = Objective(element) }
+					local counts = element.counts
+					tasks[#tasks + 1] = { quest = quest, objective = Objective(element), counts = counts and counts.kind == "i" and counts.id or nil }
 				elseif element.command == "collect" and Ids(element)[1] then
 					tasks[#tasks + 1] = { item = Ids(element)[1], need = tonumber(Args(element)[2]) }
 				elseif element.command == "fly" or element.command == "hs" then
 					carried = true
+				elseif element.command == "accept" or element.command == "turnin" then
+					tasks.people = true
 				end
 				local place = not at and element.command == "goto" and Place(element)
 				if place and place.north then at = place end
 			end
+			-- (All of it bought at auction: the place is the auctioneer, whatever the step was written with. Stock.lua.)
+			at = at and ns.Stock and ns.Stock.At(tasks) or at
 			if open and at then
 				out[#out + 1] = { index = index, continent = at.continent, north = at.north, west = at.west, tasks = tasks, carried = carried }
 				if #out >= count then break end

@@ -289,9 +289,9 @@ local function Dress(h)
 	for _, set in ipairs(lines[h.owner] or {}) do set.lay() end
 end
 
--- A region hung from one corner of the plate: its `point` on the plate's `at`, x and y from there.
+-- A region hung from one corner of the plate: its `point` on the plate's `at`, x and y from there, on whole pixels.
 local function Hang(t, g, point, at, x, y)
-	t:SetPoint(point, g.to, at, x, y)
+	t:SetPoint(point, g.to, at, UI.Px(x, g.per), UI.Px(y, g.per))
 end
 
 -- The sides' runs laid along their edges, each a band OUT outside its edge and IN inside, running J on past each
@@ -376,8 +376,8 @@ local function Fit(h, g)
 		was = {}
 		h.groveLaid = was
 	end
-	if was.bands ~= dressed then
-		was.bands, was.sides = dressed, nil
+	if was.bands ~= dressed or was.per ~= g.per then
+		was.bands, was.per, was.sides = dressed, g.per, nil
 		Bands(h, g, OUT, IN, J)
 	end
 	local wide, high = (w + 2 * J) / RUN, (tall + 2 * J) / RUN

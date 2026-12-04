@@ -3,6 +3,7 @@ local _, ns = ...
 ns.data = ns.data or {}
 -- The item sets a dungeon's drops belong to: each set's pieces.
 ns.data.dungeonSets = {
+[1]="11729,11726,11728,11731,11730,277117",
 [41]="12940,12939",
 [65]="13218,13183",
 [81]="13390,13388,13391,13392,13389",

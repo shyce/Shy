@@ -482,6 +482,7 @@ function Homes()
 	local cockpit = dock and dock.Cockpit and select(4, dock:Cockpit())
 	if cockpit and not issecretvalue(cockpit) then over = math.max(over, cockpit + P.Lift()) end
 	local homes = {
+		under = y + lift + height,   -- what the party's row stands over, the cockpit aside (Moved)
 		player = { "BOTTOMRIGHT", "BOTTOM", x - half, y + lift },
 		target = { "BOTTOMLEFT", "BOTTOM", x + half, y + lift },
 		pet = { "BOTTOMRIGHT", "BOTTOM", x - out, y + ArtFoot("pet") },
@@ -545,6 +546,11 @@ local function GiveWay(homes)
 	end
 end
 
+-- How the boxes were last stood (P.Home): `kind`, "game" (the game's own places), "classic" (on the console's
+-- housing) or "role" (a layout by role); in a classic layout the party's home as its box has it and what its row
+-- stands over (`under`).
+local stood = {}
+
 -- Each box at its home; standing in for the game's frames, at their size (the party keeps its own).
 function P.Home()
 	local homes = P.Homes()
@@ -555,13 +561,40 @@ function P.Home()
 		homes = P.Homes()
 		F.Redraw()
 	end
+	stood.kind = homes.game and "game" or homes.under and "classic" or "role"
+	stood.party, stood.under = homes.party, homes.under
 	for kind, box in pairs(P.boxes) do HUD.SetHome(box, homes[kind], kind ~= "party" and homes.fit or nil) end
 	GiveWay(homes)
 	-- (Your pet's seat is read from where both frames' bars end: once laid out, read again the next frame.)
 	if homes.game and not P.measured then
 		P.measured = true
-		C_Timer.After(0, function() if not InCombatLockdown() then P.Home() end end)
+		C_Timer.After(0, Shy.Clocked("frames: your pet's seat", function() if not InCombatLockdown() then P.Home() end end))
 	end
+end
+
+-- The cockpit came, went or moved (it says so at every row that opens or shuts in a fight). Only what goes by it
+-- is looked at: nothing is built, and a box is told only where its home is another.
+--   the game's own places     go by nothing of the cockpit's
+--   on the console's housing  the party's row alone: over the plates, and over the cockpit where that is higher
+--   a layout by role          every frame stands round it: laid again
+local function Moved()
+	local dock = Shy.addons.Dock
+	local active = dock and dock.ConsoleActive and dock:ConsoleActive() or false
+	local kind = stood.kind
+	if kind == "game" and not active then return end
+	local box, at = P.boxes.party, stood.party
+	if kind == "classic" and active and box and at and stood.under and not (held and HUD.Sizing and HUD.Sizing())
+		and not (dock.UnitHomes and dock:UnitHomes()) then
+		local over = stood.under + P.Lift()
+		local top = dock.Cockpit and select(4, dock:Cockpit())
+		if top and not issecretvalue(top) then over = math.max(over, top + P.Lift()) end
+		if at[4] ~= over then
+			at[4] = over
+			HUD.SetHome(box, at, nil)
+		end
+		return
+	end
+	P.Home()
 end
 
 function P.Apply()
@@ -753,23 +786,23 @@ function P.Start()
 	-- (The cooldown manager came, went or changed size: your frames by role stand round it, and the party's row over
 	-- the plates of a classic layout stands clear of it. Either way, laid again.)
 	Shy:On("SHY_COCKPIT", function()
-		ns.AfterCombat("home", P.Home)
+		ns.AfterCombat("moved", Moved)
 	end)
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("UI_SCALE_CHANGED")
 	events:RegisterEvent("DISPLAY_SIZE_CHANGED")
-	events:SetScript("OnEvent", function() P.Home() end)
+	events:SetScript("OnEvent", Shy.Clocked("frames: the screen's size", function() P.Home() end))
 	-- Another Edit Mode layout came into use, or the one in use was changed: the game's frames may stand elsewhere,
 	-- and the console may be in use now or no longer. Next frame, once the game has laid its frames out.
 	local layouts = CreateFrame("Frame")
 	layouts:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 	local again = Shy.Clocked("frames: another layout", P.Apply)
-	layouts:SetScript("OnEvent", function() C_Timer.After(0, again) end)
+	layouts:SetScript("OnEvent", Shy.Clocked("frames: another layout", function() C_Timer.After(0, again) end))
 	-- Who stands where in the party's box, and whether it is the healing grid.
 	local roster = CreateFrame("Frame")
 	roster:RegisterEvent("GROUP_ROSTER_UPDATE")
 	roster:RegisterEvent("PLAYER_ROLES_ASSIGNED")
-	roster:SetScript("OnEvent", P.Reseat)
+	roster:SetScript("OnEvent", Shy.Clocked("frames: who is in your group", P.Reseat))
 	Shy:On("SHY_ROLE", P.Reseat)
 	-- The screen is being arranged, or no longer: the test party comes and goes with it, and the party's handles.
 	Shy:On("SHY_HUD_LAYOUT", function()

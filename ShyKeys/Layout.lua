@@ -328,8 +328,18 @@ local function Seat(jobs, opts, made, best, learns, known, pinned, last)
 	return seats, waits, taken
 end
 
--- Empties a button of a macro made here that no longer stands there: what stood there before comes back.
-local function Empty(slot, before, made)
+-- Whether what stood on a button waits on a free button a job moved it to.
+local function Housed(slot, before, held)
+	for home, from in pairs(before.homes) do
+		if from == slot and Holds(home, held) then return true end
+	end
+	return false
+end
+
+-- Empties a button of a macro made here that no longer stands there. The button stays blank while what stood
+-- there before is safe: on the free button it moved to, or on a key now (covered(held): a key casts or uses it).
+-- Anything else of yours comes back.
+local function Empty(slot, before, made, covered)
 	local text = C_ActionBar.GetActionText(slot)
 	if text then
 		if not made[text] then return end      -- a macro of the player's own
@@ -354,6 +364,11 @@ local function Empty(slot, before, made)
 	end
 	local held = before.slots[slot]
 	if held and held[3] then return end        -- tidied away: it comes back with the rest, not before
+	if held and Housed(slot, before, held) then return end
+	if held and covered and covered(held) then
+		held[3] = true                         -- (tidied: back where it stood when the keys are put back)
+		return
+	end
 	if held then
 		Unhome(slot, before)
 		Restore(slot, held)
@@ -562,6 +577,7 @@ end
 
 -- What the files after this one use.
 ns.Action, ns.Base, ns.Empty, ns.Holds = Action, Base, Empty, Holds
+ns.Housed = Housed
 ns.JobButton, ns.Keep, ns.KeyAt, ns.Moved = JobButton, Keep, KeyAt, Moved
 ns.Press, ns.Pressable, ns.Put, ns.Restore = Press, Pressable, Put, Restore
 ns.Seat, ns.Standing, ns.KeyOf = Seat, Standing, KeyOf

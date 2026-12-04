@@ -22,6 +22,8 @@
 --           wanted = function() return run end,      -- optional: offer the switch only while true
 --           caret = true,                             -- optional: the tab is a fold, as the menu's rows are: its name
 --                                                    -- and a caret down while on, turned onward while off
+--           menu = function(root) end,               -- optional, with caret: the box's header entries, which the
+--                                                    -- deck's header offers while it stands for the box's
 --           onText = "Just what's next",              -- optional: two or three words for what a click does
 --           offText = "The whole guide" },            -- while on / off, when it isn't plain show / hide
 --       switch = { get = function() return on end,  -- optional: it can be switched off. Its layout panel has an
@@ -181,7 +183,9 @@ local HUD = {}
 Shy.HUD = HUD
 
 local boxes = {}
-local windows = {}         -- the windows: ours, and the game's held by their corners (HUD.Window)
+-- The windows: ours, and the game's held by their corners (HUD.Window). seen: those on screen as last looked up,
+-- at: when, stale: one came or went since, KEEP: seconds they are kept at most.
+local windows = { seen = {}, at = 0, stale = true, KEEP = 0.5 }
 local owners = {}          -- Blizzard frame -> the box it was adopted as
 local unlocked = false
 local alongside = false    -- unlocked because Edit Mode is open
@@ -1200,6 +1204,17 @@ local function StopDrag()
 	end
 end
 
+-- The guides for a box of ours in hand (the engine moves it): looked for again only as it moves, or Shift changes.
+local Guides = Shy.Clocked("hud: guides for a box in hand", function(self)
+	local box = dragging
+	if not box then return end
+	local left, bottom, width, height = Rect(box)
+	local shift = IsShiftKeyDown()
+	if left == self.left and bottom == self.bottom and shift == self.shift then return end
+	self.left, self.bottom, self.shift = left, bottom, shift
+	Snap(box, left, bottom, width, height)
+end)
+
 -- Our own boxes are moved by the engine (StartMoving) and snap on release: re-anchoring a frame on
 -- every frame of a drag draws its text one frame behind its art on this client. An adopted frame is
 -- moved by re-anchoring, since it isn't set movable; from where the press began (cx, cy), so it
@@ -1240,7 +1255,8 @@ local function StartDrag(box, cx, cy)
 			end
 		end
 		box:StartMoving()
-		driver:SetScript("OnUpdate", function() Snap(box, Rect(box)) end)   -- guides only
+		driver.left, driver.shift = nil, nil
+		driver:SetScript("OnUpdate", Guides)
 	end
 	-- What it leads hangs from it where it stands, so the engine moves them as one.
 	local bl, bb = Rect(box)
@@ -1270,10 +1286,13 @@ local strays = {}   -- game window -> its stand-in
 function HUD.Guide(frame)
 	local box = strays[frame]
 	if not box then
-		box = setmetatable({ foreign = frame, home = {} }, { __index = function(_, key)
+		-- (One forwarder a method, kept: this is asked on every frame of a drag.)
+		box = setmetatable({ foreign = frame, home = {} }, { __index = function(proxy, key)
 			local value = frame[key]
 			if type(value) ~= "function" then return value end
-			return function(_, ...) return value(frame, ...) end
+			local forward = function(_, ...) return frame[key](frame, ...) end
+			rawset(proxy, key, forward)
+			return forward
 		end })
 		strays[frame] = box
 	end
@@ -1722,6 +1741,7 @@ function HUD.Create(def)
 		-- and menu with the rest: as the game's own windows do.
 		box:SetToplevel(true)
 		windows[#windows + 1] = box
+		windows.stale = true
 		-- It may be carried partly off the screen (to lay it on what stands at the edge), never past its top edge
 		-- and never past REACH of it each other way: its header can always be taken hold of again.
 		Reach(box)
@@ -1730,9 +1750,11 @@ function HUD.Create(def)
 		box:HookScript("OnShow", function(self)
 			opened = opened + 1
 			self.openedAt = opened
+			HUD.WindowsChanged()
 			if DockSide(self) then HUD.Apply(self) end
 		end)
 		box:HookScript("OnHide", function(self)
+			HUD.WindowsChanged()
 			local host = self.dockedOn and RawHost(self)
 			if host then Follow(host) end
 		end)
@@ -1754,26 +1776,44 @@ function HUD.Window(box)
 		if each == box then return end
 	end
 	windows[#windows + 1] = box
+	HUD.WindowsChanged()
+end
+
+-- A window came or went (its own OnShow and OnHide say so): the windows on screen are read again when next asked for.
+function HUD.WindowsChanged()
+	windows.stale = true
+end
+
+-- The windows on screen now: looked up once and kept until one comes or goes, or a moment has passed (one that came
+-- unsaid). What asks as the mouse moves asks these few, not every window there is.
+local function Showing()
+	local seen, now = windows.seen, GetTime()
+	if windows.stale or now - windows.at > windows.KEEP then
+		wipe(seen)
+		for _, box in ipairs(windows) do
+			if Visible(box) then seen[#seen + 1] = box end
+		end
+		windows.stale, windows.at = false, now
+	end
+	return seen
 end
 
 -- The mouse is on a window that shows.
 function HUD.OverWindow()
-	for _, box in ipairs(windows) do
-		if Visible(box) then
-			local over = box:IsMouseOver()
-			if not issecretvalue(over) and over == true then return true end
-		end
+	local seen = Showing()
+	for i = 1, #seen do
+		local over = seen[i]:IsMouseOver()
+		if not issecretvalue(over) and over == true then return true end
 	end
 	return false
 end
 
 -- A window that shows lies over some of that rectangle (UIParent units).
 function HUD.WindowOn(left, bottom, right, top)
-	for _, box in ipairs(windows) do
-		if Visible(box) then
-			local l, b, w, h = Rect(box)
-			if l and l < right and l + w > left and b < top and b + h > bottom then return true end
-		end
+	local seen = Showing()
+	for i = 1, #seen do
+		local l, b, w, h = Rect(seen[i])
+		if l and l < right and l + w > left and b < top and b + h > bottom then return true end
 	end
 	return false
 end

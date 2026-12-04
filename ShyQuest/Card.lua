@@ -485,7 +485,9 @@ local function Objectives(out, id, all, whole, stop)
 				done = goal.finished, color = goal.finished and C.dim or C.text, letter = one, unit = whole or nil,
 				objective = { id = id, index = index } }
 			if whole then
-				local source = at.source and at.source.name ~= "" and at.source.name or SourceOf(L.Goals(id)[index] or goal)
+				-- (Bought at auction: so said, with what it goes for. Stock.lua.)
+				local source = at.source and at.source.how == "auction" and ns.Stock.Words(at.source.item)
+					or at.source and at.source.name ~= "" and at.source.name or SourceOf(L.Goals(id)[index] or goal)
 				entry.sub = source
 				if here then
 					entry.where, entry.whereColor = "Here", { one.shade[1] + (1 - one.shade[1]) * 0.35,
@@ -648,9 +650,11 @@ local function Lines(stop, whole, here, rooms)
 		end
 		-- (`said`: a further step of a place, written under its own name, Lines below.)
 		local title = (stop.said or Describe(stop)):lower()
-		local function Under(line)
+		-- (What the line counts is bought at auction: said under it, with what it goes for. Stock.lua.)
+		local function Under(line, goal)
 			if not whole then return nil end
-			return ZONE.Under(folds[line], title, rooms and rooms[G.TaskKey(stop.view, line.number)], line.text)
+			local buy = ns.Stock and ns.Stock.Under(goal, not goal and line.command == "collect" and line.id or nil)
+			return buy or ZONE.Under(folds[line], title, rooms and rooms[G.TaskKey(stop.view, line.number)], line.text)
 		end
 		for _, line in ipairs(stop.view.lines) do
 			-- (What a hand-in is worth stands at the line's right, in the column the counts and the distances
@@ -680,7 +684,7 @@ local function Lines(stop, whole, here, rooms)
 				out[#out + 1] = { text = asked .. Counted(line.text), have = goal.have, need = goal.need, done = done,
 					color = done and C.dim or C.text, task = task, asked = task ~= nil and stop.aimed == task,
 					letter = ns.Objective and ns.Objective(line.id, index) or nil, objective = { id = line.id, index = index },
-					number = line.number, sub = not done and Under(line) or nil }
+					number = line.number, sub = not done and Under(line, goal) or nil }
 			elseif need and (whole or not line.done) then
 				out[#out + 1] = { text = asked .. Counted(line.text), have = math.min(have, need), need = need, done = line.done,
 					color = line.done and C.dim or C.text, task = task, asked = task ~= nil and stop.aimed == task,
@@ -1266,6 +1270,20 @@ end
 
 ns.QUESTS_TIP = "Your quests and where to go for them."   -- the card's hover, and its tab's in the deck
 
+-- The other tracker, from a right-click on either (the card's menu, the simple tracker's header): the simple one
+-- (your quests in a plain list), or the quest window (Zone, Guide, Dungeon), the way you had it.
+function ns.SwapMenu(root)
+	if T:QuestStyle() == "quests" and not T.db.card.shown then
+		local entry = root:CreateButton("Guided quest window", function() ns.ToGuided() end)
+		entry:SetSub("Zone, guide and dungeons, step by step")
+		entry:SetIcon(UI.MenuGlyph("guide", C.dim))
+	else
+		local entry = root:CreateButton("Simple tracker", function() T:SetQuestStyle("quests") end)
+		entry:SetSub("Just your quests, in a plain list")
+		entry:SetIcon(UI.MenuGlyph("track", C.dim))
+	end
+end
+
 function ns.CreateCard(parent, onResize)
 	local width = WIDTH   -- current width; changed by card:Fit
 	local card = CreateFrame("Frame", nil, parent)
@@ -1423,14 +1441,15 @@ function ns.CreateCard(parent, onResize)
 	UI.GlyphFit(card.find.glyph, 12)
 	Shy:On("SHYQUEST_FINDER", function(open) card.find:Lit(open) end)
 
-	-- The controls at the top of the open card: a switch between the two ways the card works (live: the setting
+	-- The controls at the top of the open card: a switch between the ways the card works (live: the setting
 	-- is swapped at once), and a box that filters your own quests as you type. (The lens in the header is the
-	-- other search: anything in the game.) Only the on-screen card has them (Lay).
+	-- other search: anything in the game.) Only the on-screen card has them (Lay). The simple tracker is the
+	-- card's menu's (ns.SwapMenu).
 	card.controls = CreateFrame("Frame", nil, card)
 	card.controls:SetHeight(ZONE.controls)
-	-- Dungeon: a mode of its own (Run.lua), only the steps to get one dungeon's quests. Picked, it asks which dungeon;
-	-- Zone or Guide picked during a run ends it. (Without Run.lua loaded it does nothing: a file new to the TOC needs
-	-- a restart.)
+	-- Dungeon: a mode of its own (Run.lua), only the steps to get one dungeon's quests. Picked, it opens your dungeons
+	-- (Run.Dungeons): add, put off or skip each, or run one; Zone or Guide picked during a run ends it. (Without
+	-- Run.lua loaded it does nothing: a file new to the TOC needs a restart.)
 	card.style = UI.Segmented(card.controls, { "Zone", "Guide", "Dungeon" },
 		function()
 			-- (A quest chain followed stands in for your guide: Guide stays lit, and picking it again ends the chain.)
@@ -1439,7 +1458,7 @@ function ns.CreateCard(parent, onResize)
 		end,
 		function(index)
 			if index == 3 then
-				if ns.Run then ns.Run.Pick(card.style) end
+				if ns.Run then ns.Run.Dungeons() end
 				card.style:Refresh()
 				return
 			end
@@ -1449,7 +1468,7 @@ function ns.CreateCard(parent, onResize)
 		{ width = ZONE.switch, height = 24, tips = {
 			"The quests where you are, in the order you'll do them.",
 			"Follow your leveling guide. Its steps come first, then nearby quests.",
-			"Just the steps for one dungeon's quests, in that dungeon's colors." } })
+			"Your dungeons: add, put off or skip each one, or run one now." } })
 	card.style:SetPoint("LEFT", PAD, 0)
 	card.search = UI.Input(card.controls, nil, function() return card.filter or "" end, function(text)
 		text = text:gsub("^%s+", ""):gsub("%s+$", "")
@@ -2659,14 +2678,16 @@ function ns.CreateCard(parent, onResize)
 				-- (The switch between ways only with levelling help, or a dungeon run under way: else the filter has the row.)
 				local ways = ns.T.db.levelling == true or (ns.Run ~= nil and ns.Run.Doing() and true or false)
 				self.style:SetShown(ways)
-				local said = ("%s|%s|%s|%s"):format(top, barTall, width, tostring(ways))
+				-- (The switch grows past ZONE.switch where a font's words need it: the filter takes what is left.)
+				local switch = ways and math.ceil(self.style:GetWidth()) + 8 or 0
+				local said = ("%s|%s|%s|%s"):format(top, barTall, width, switch)
 				if bar.said ~= said then
 					bar.said = said
 					bar:ClearAllPoints()
 					bar:SetPoint("TOPLEFT", 0, -top)
 					bar:SetPoint("TOPRIGHT", 0, -top)
 					bar:SetHeight(barTall)
-					self.search:SetWidth(width - PAD * 2 - (ways and (ZONE.switch + 8) or 0))
+					self.search:SetWidth(width - PAD * 2 - switch)
 				end
 				self.style:Refresh()
 				self.search:Refresh()
@@ -2957,6 +2978,8 @@ function ns.CreateCard(parent, onResize)
 		end
 		Ahead()
 		List()
+		-- What the guide set aside for now, under its steps (GuideWindow.lua).
+		if lister and lister.Asides then y = y + lister.Asides(self, y, self.filter ~= nil) end
 		-- (Those headings not laid this time go; the rest stand as they were laid, or as Heading and Rule left them.)
 		for _, heading in ipairs(self.headings) do
 			if not heading.used and heading.said ~= false then
@@ -3141,11 +3164,10 @@ end
 
 -- The right-click menu, in sections. First the row's own, under a heading naming what it stands for
 -- (the step, the errand, the quests): what changes your route (take it, go here next, done, skipped),
--- a group for it, its quests. Then "Card": where to be taken, the guide, the errands it adds on its own,
--- the options. The box's own (size, lock, place) follow under "Window" (Shy.HUD). A file that
--- adds a switch registers it through ns.CardSwitch(section, write) (ShyQuest.lua): section "errands"
--- (what the route adds on its own), "suggestions" (what the card speaks up about) or "offers" ("Take
--- me to"). Section headings with nothing under them are dropped by the menu itself.
+-- a group for it, its quests. Then "Card": the group quests, the errands it adds on its own, the options.
+-- The box's own (size, lock, place) follow under "Window" (Shy.HUD). A file that adds a switch registers
+-- it through ns.CardSwitch(section, write) (ShyQuest.lua). Section headings with nothing under them are
+-- dropped by the menu itself. The header's right-click alone swaps to the simple tracker (HeadMenu).
 
 -- A glyph on a menu row's rail (UI.MenuGlyph's sheet), so each entry is known at a glance.
 local function Glyph(name)
@@ -3188,17 +3210,29 @@ local function HelpLine(id, title, stop)
 	return words
 end
 
+-- Why a quest in the log is hard, said under its help: one the game says needs a group, or one levels above
+-- you (HELP.above or more). nil when it isn't.
+local HELP = { above = 3 }
+local function Hard(id)
+	local n = GroupSize(id)
+	if n > 1 then return ("Needs a group of %d"):format(n) end
+	local quest = L.Has(id) and D.Quest(id)
+	local over = quest and quest.level and quest.level - UnitLevel("player") or 0
+	if over >= HELP.above then return ("%d levels above you"):format(over) end
+end
+ns.HardQuest = Hard
+
 -- Help with a quest: a tell menu over the chats, the usual one first (T.db.help.chat, remembered from the
--- last pick), and a group for it through ShyGroup when it is loaded. A quest the game says needs a
--- group says so under the entry. `named`: the entries name the quest (they stand among other quests');
+-- last pick), its line ending in the family's mark, and a group for it through ShyGroup when it is loaded. A
+-- hard quest says why under the entry. `named`: the entries name the quest (they stand among other quests');
 -- else they stand under the quest's own heading or in its own submenu.
 local function HelpMenu(root, id, title, stop, named)
 	local tell = UI.TellMenu(root, named and ("Ask for help with " .. title) or "Ask for help",
 		function() return HelpLine(id, title, stop) end, function() return Spot(stop) end,
-		{ usual = T.db.help.chat, remember = function(key) T.db.help.chat = key end })
+		{ usual = T.db.help.chat, remember = function(key) T.db.help.chat = key end, tag = true })
 	tell:SetIcon(Glyph("help"))
-	local n = GroupSize(id)
-	if n > 1 and not UI.ChatLocked() then tell:SetSub(("Needs a group of %d"):format(n)) end
+	local hard = Hard(id)
+	if hard and not UI.ChatLocked() then tell:SetSub(hard) end
 	if Shy.addons.Group then
 		Row(root, named and ("Find a group for " .. title) or "Find a group", "group", function() ns.RecruitFor(id, title, stop) end)
 	end
@@ -3218,6 +3252,8 @@ end
 ns.OpenQuest = OpenQuest
 local function QuestActions(root, id, title, stop, page)
 	if not page then Row(root, "Open quest page", "log", function() OpenQuest(id) end) end
+	-- (Help near the top: what you reach for when a quest is too hard.)
+	HelpMenu(root, id, title, stop, false)
 	-- Its objectives folded away, its name kept: this character's, until shown again.
 	Row(root, ns.Folded(id) and "Show its objectives" or "Fold its objectives", "track", function()
 		ns.char.folded = ns.char.folded or {}
@@ -3238,7 +3274,6 @@ local function QuestActions(root, id, title, stop, page)
 		share:SetEnabled(not fight)
 		if fight then share:SetSub("After the fight") end
 	end
-	HelpMenu(root, id, title, stop, false)
 	root:CreateDivider()
 	Row(root, "Abandon", "abandon", function() QuestMapQuestOptions_AbandonQuest(id) end)
 end
@@ -3254,8 +3289,8 @@ end
 -- The quests a stop is for, once each however many of its lines the stop holds (a step may both work a
 -- quest and hand it in). A row that stands for one quest in the log has the quest's actions right under
 -- its own heading; a row with several folds each into its own submenu, two of a chain that share a name
--- told apart by their level, and one the game says needs a group has its help lifted out to stand on
--- its own. `heading`: what the row's section is already called.
+-- told apart by their level, and a hard one (Hard: a group's, or levels above you) has its help lifted out to
+-- stand on its own. `heading`: what the row's section is already called.
 local function QuestMenus(root, stop, heading)
 	local seen, named, twice = {}, {}, {}
 	local quests = {}
@@ -3274,7 +3309,7 @@ local function QuestMenus(root, stop, heading)
 		return
 	end
 	for _, action in ipairs(quests) do
-		if action.kind ~= "pickup" and GroupSize(action.id) > 1 then HelpMenu(root, action.id, action.title, stop, true) end
+		if action.kind ~= "pickup" and Hard(action.id) then HelpMenu(root, action.id, action.title, stop, true) end
 	end
 	for _, action in ipairs(quests) do
 		local entry
@@ -3361,7 +3396,7 @@ function ns.TakeHint(stop)
 		if leads then return nil end
 		return stop.map and "Take me there" or "Do this now"
 	end
-	if not (stop and stop.kind == "errand") or stop.urgent or stop.yours or R.Asked(stop.errand) then return nil end
+	if not (stop and stop.kind == "errand") or stop.urgent or stop.yours then return nil end
 	if stop.route and stop.soon and R.errandLed ~= stop.errand then return nil end
 	if stop.taken then return "Back to my route" end
 	if stop.short then return stop.map and "Take me there anyway" or nil end
@@ -3427,18 +3462,18 @@ local function StopMenu(root, stop)
 		if G.current and G.current.run and ns.Run then
 			Row(root, ns.Run.BackWords(), "back", ns.Run.Stop)
 		elseif dungeon then
-			local low = ns.DungeonRange(dungeon)
-			local level = UnitLevel("player")
-			local until_ = level < low and low or level + 2
 			local later = Row(root, "Put off " .. dungeon.name, "later")
-			later:CreateButton("For a couple of hours", function() ns.Snooze(dungeon, "hours") end)
-			later:CreateButton("Until level " .. until_, function() ns.Snooze(dungeon, "level", until_) end)
+			for _, pick in ipairs(ns.LaterChoices(dungeon)) do
+				later:CreateButton(pick.text, function() ns.SnoozeFor(dungeon, pick.key) end)
+			end
 			later:CreateButton("For good: skip its quests", function() ns.Snooze(dungeon, "off") end)
 				:SetSub("Turn it back on in Settings, under Dungeon quests")
 		end
 		for _, link in ipairs(stop.view.links or {}) do
 			Row(root, "Copy the link: " .. link.text, "link", function() UI.ShowCopyBox("A link from your guide", link.url) end)
 		end
+		-- (What the step has you buy at auction: farm it instead, or buy it after all. Stock.lua.)
+		if ns.Stock then ns.Stock.StopMenu(root, stop) end
 		QuestMenus(root, stop, heading)
 	elseif stop.kind == "errand" or stop.kind == "way" then
 		-- An errand leads only when you take it. One you asked for has its own way back (stop.menu).
@@ -3457,6 +3492,7 @@ local function StopMenu(root, stop)
 		if stop.menu then stop.menu(root) end
 	elseif stop.kind ~= "fly" then
 		Row(root, stop.chosen and "Remove from my route" or "Go here next", stop.chosen and "hide" or "route", function() R.Go(stop) end)
+		if ns.Stock then ns.Stock.StopMenu(root, stop) end
 		QuestMenus(root, stop, heading)
 	end
 	-- Any stop with a place can go to someone as a route of theirs.
@@ -3479,7 +3515,6 @@ end
 -- The card's section: each entry says what it holds on a second line.
 local function CardMenu(root)
 	root:CreateSection("Card")
-	Switches(root, "offers")
 
 	-- The quests in the log that need a group: help with any of them, from any row.
 	local groups = GroupQuests()
@@ -3490,46 +3525,9 @@ local function CardMenu(root)
 		for _, quest in ipairs(groups) do QuestMenu(menu, quest.id, quest.title, quest.stop) end
 	end
 
-	-- Levelling help (the guide or the zone's route, quests to pick up, zones and errands): yours to turn on here; at
-	-- the top level this character's to take back. Without it the Guide entry is left out, and Errands keeps what
-	-- still acts.
-	local help = root:CreateCheckbox("Leveling help", ns.Levelling, function()
-		if ns.Levelling() then return T:SetQuestStyle("quests") end
-		T:SetQuestStyle("zone")
-		if ns.AtTop() then ns.SetTopHelp(true) end
-	end)
-	help:SetSub("Your steps in order, quests to pick up and a guide")
+	-- (No entries for the guide: following one is the card's switch, picking one its name in the whole guide or
+	-- Find, the quests it skips the header's notes, and a zone's other quests Zone.)
 	local levelling = ns.Levelling()
-
-	if levelling then
-		-- The guide: whole or next steps, which one, your place in it, and what it leaves out here.
-		local guide = root:CreateButton("Guide")
-		guide:SetSub("Pick a guide, find your place, see what it skips")
-		guide:SetIcon(Glyph("guide"))
-		-- (Written as it opens: the picker reads every guide's steps to say where you are in each.)
-		guide:SetLater(function(guide)
-			guide:CreateCheckbox("Follow a leveling guide", function() return T:QuestStyle() == "guide" end, function()
-				T:SetQuestStyle(T:QuestStyle() == "guide" and "zone" or "guide")
-			end)
-			if T:QuestStyle() == "guide" and G.current ~= nil then
-				guide:CreateCheckbox("Show the whole guide", function() return ns.char.guideFull == true end, function()
-					ns.ToggleGuideWindow()
-				end)
-			end
-			if ns.GuideList then
-				guide:CreateDivider()
-				ns.GuideList.Menu(guide)
-			end
-			if G.current and not G.finished then
-				guide:CreateDivider()
-				guide:CreateCheckbox("This zone's other quests too", function() return R.Extras() end, function()
-					if W.map then ns.char.zones[W.map] = not R.Extras() end
-					ns.Apply()
-				end)
-				guide:CreateButton("Quests my guide skips...", function() ns.OffGuide(true) end)
-			end
-		end)
-	end
 
 	-- What the route adds on its own, and what the card speaks up about (registered by the files that do it).
 	-- Without levelling help only the errands for the quests you have and getting back to life are left.
@@ -3547,6 +3545,13 @@ local function CardMenu(root)
 
 	root:CreateDivider()
 	Row(root, "Settings", "options", function() T:OpenOptions() end)
+end
+
+-- The header's right-click, on the card's own and on ShyDock's deck while it holds the card: the simple
+-- tracker instead (ns.SwapMenu), then the card's section.
+local function HeadMenu(root)
+	ns.SwapMenu(root)
+	CardMenu(root)
 end
 
 local function RowMenu(root, row)
@@ -3807,6 +3812,7 @@ function ns.SetupCard()
 			get = function() return ns.char.questsShut ~= true end,
 			-- (A tab in the deck only while the quest window is on: Simple stands in the deck's seat, not in it.)
 			wanted = function() return T.db.card.shown ~= false end,
+			menu = HeadMenu,   -- (the deck's header stands for the card's: its right-click too)
 			set = function(on) ns.CollapseQuests(not on) end,
 		},
 		-- ShyDock's column says how wide it is while it stands in it (own: no longer; it wears its own again).
@@ -3873,7 +3879,7 @@ function ns.SetupCard()
 			CardMenu(root)
 		end)
 	end
-	card.manage(card.titlebar)
+	Shy.HUD.Manage(box, card.titlebar, HeadMenu)
 	if ns.GuideList then ns.GuideList.Create(card) end
 	-- The height the card may reach. The height you made it (Most), wherever it stands: in ShyDock's deck what is
 	-- under it moves down. Until you size it, what its place leaves it: ShyDock's column says how much; standing

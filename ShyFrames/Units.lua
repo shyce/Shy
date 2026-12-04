@@ -174,11 +174,11 @@ local function FromLab(L, a, b)
 		Display(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
 end
 
-local tones = {}   -- "r g b" -> { fill r, g, b, missing r, g, b }
+local tones = {}   -- a color, to a thousandth a part, as one number -> { fill r, g, b, missing r, g, b }
 
 -- A color as a bar wears it: the fill, then the missing part.
 function U.Tone(r, g, b)
-	local key = format("%.3f %.3f %.3f", r, g, b)
+	local key = (math.floor(r * 1000 + 0.5) * 1001 + math.floor(g * 1000 + 0.5)) * 1001 + math.floor(b * 1000 + 0.5)
 	local tone = tones[key]
 	if not tone then
 		local L, a, bb = ToLab(r, g, b)

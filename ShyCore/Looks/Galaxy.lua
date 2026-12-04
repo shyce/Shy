@@ -292,10 +292,9 @@ local function Fit(h, g)
 	-- The sky behind its place on the screen, each layer by its own depth.
 	h.galaxyW, h.galaxyH = w, tall
 	Lay(h)
-	local shown = w >= 2 * M.DEPTH_SLICE and tall >= 2 * M.DEPTH_SLICE
-	h.galaxyDepth:SetShown(shown)
+	h.galaxyDepth:SetShown(UI.LookRoom(h, w, tall, 2 * M.DEPTH_SLICE))
 	local slice = h.mini and M.MINI_SLICE or M.BEZEL_SLICE
-	h.galaxyBezel:SetShown(w >= 2 * slice and tall >= 2 * slice)
+	h.galaxyBezel:SetShown(UI.LookRoom(h, w, tall, 2 * slice))
 	-- Stars twinkling over the sky, each from a place and at a pace of its own. A star is dressed once a dress (its
 	-- art, its light, its size) and left twinkling: a fit only puts it where the piece's size has it now.
 	local glints = UI.LookPool(h, "galaxyGlint", "BACKGROUND", -2, true)
@@ -464,6 +463,7 @@ UI.LookKind("galaxy", {
 	shade = 0.9,
 	inset = 1,
 	border = function(h) return h and h.mini and M.MINI_BORDER or Weight(h)[2] end,
+	crisp = true,   -- (its bezel is a nine slice: UI.LookKind)
 	-- A piece that can't wear a housing (a nameplate): the mini rim, and the sky laid in layers by the piece's own size
 	-- (no place on the screen to look through, so each piece shows a part of its own; no parallax, no stars coming and
 	-- going). Each layer: its file, its tile (units; none: stretched over the face), its alpha, `accent` (in your

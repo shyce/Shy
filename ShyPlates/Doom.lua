@@ -78,7 +78,8 @@ end
 
 function Doom.Arrange(plate)
 	local doom, side = plate.doom, L.DOOM
-	for _, seg in ipairs(doom.segs) do seg:SetWidth(L.Fill(plate.width)) end
+	local fill = L.Fill(plate.width, plate:Pixel())
+	for _, seg in ipairs(doom.segs) do seg:SetWidth(fill) end
 	-- (The window, its bar, the light and the check by the housing's height now: L.DOOM.)
 	if doom.side == side then return end
 	doom.side = side

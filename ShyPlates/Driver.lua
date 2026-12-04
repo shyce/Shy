@@ -19,7 +19,17 @@ local HOVER_TICK = 0.1     -- there is an event for mouseover gained, none for l
 
 local active = {}          -- nameplate -> our plate on it
 local byUnit = {}          -- unit token -> our plate
-local spares = {}
+local spares = {}          -- plates in the store, never on a nameplate yet
+-- A plate let go stays on its nameplate, hidden. The game hands its few nameplates round, so the next unit there
+-- takes it as it stands: nothing moves. A unit back in sight (a turn of the camera) takes the plate it had,
+-- dressed as it was.
+local idle, idling = {}, 0 -- plates let go, each still on the nameplate it had (plate.home)
+local seated = {}          -- nameplate -> a plate let go there
+local parked = {}          -- GUID -> the plate let go that last showed it
+-- A unit come up while plates hide behind walls is unseen until the first look anyway. Its plate is dressed at that
+-- look, not before: while the camera turns most are gone again by then, and cost nothing.
+local waiting = {}         -- unit token -> the nameplate it came on, its plate not dressed yet
+local waitingOn = {}       -- nameplate -> the unit waiting on it
 local stood = {}           -- nameplate -> the Blizzard UnitFrame hidden on it
 local owner = setmetatable({}, { __mode = "k" })    -- Blizzard UnitFrame -> its nameplate
 local hooked = setmetatable({}, { __mode = "k" })   -- Blizzard UnitFrames with our UpdateHitTestArea hook
@@ -43,22 +53,23 @@ end
 -- its end, as it always did, and is said once.
 local stocking, refused = false, false
 local onScreen = 0   -- plates of ours on nameplates now
+local Restock        -- Stock under its clock, for its timers
 local function Stock()
 	-- In a fight the store grows toward what is on screen (a second pull as large as this one), up to twice its size.
 	-- (PLAYER_REGEN_DISABLED comes a moment before the lockdown does: the fight is yours already.)
 	local fighting = InCombatLockdown() or UnitAffectingCombat("player")
 	local want = SPARES
 	if fighting then want = math.min(math.max(SPARES, onScreen), SPARES * 2) end
-	if #spares >= want then
+	if #spares + idling >= want then
 		stocking = false
 		return
 	end
 	stocking = true
 	if not fighting then
 		for _ = 1, 2 do spares[#spares + 1] = NewPlate() end
-		C_Timer.After(0.1, Stock)
+		C_Timer.After(0.1, Restock)
 	elseif refused then
-		C_Timer.After(0.1, Stock)
+		C_Timer.After(0.1, Restock)
 	else
 		if builtAt ~= GetTime() then
 			local ok, plate = pcall(NewPlate)
@@ -69,16 +80,37 @@ local function Stock()
 				geterrorhandler()(plate)
 			end
 		end
-		C_Timer.After(0, Stock)
+		C_Timer.After(0, Restock)
 	end
 end
+Restock = Shy.Clocked("plates: spare plates", Stock)
 
-local function Acquire()
-	local plate = table.remove(spares) or NewPlate()
+-- A plate let go no longer: off the lists that find one.
+local function Wake(plate)
+	idle[plate] = nil
+	idling = idling - 1
+	if seated[plate.home] == plate then seated[plate.home] = nil end
+	if plate.parked and parked[plate.parked] == plate then parked[plate.parked] = nil end
+	plate.parked = nil
+end
+
+-- The plate for a unit come on `nameplate`: the one that last showed it, then the one let go there, then a spare,
+-- then any let go elsewhere. The caller moves it onto the nameplate where plate.home says it is elsewhere.
+local function Acquire(nameplate, guid)
+	local plate = guid and parked[guid] or seated[nameplate]
+	if plate then
+		Wake(plate)
+		return plate
+	end
+	plate = table.remove(spares)
+	if not plate then
+		plate = next(idle)
+		if plate then Wake(plate) else plate = NewPlate() end
+	end
 	-- Stocked from the next frame: this one is already busy with the plate that came.
 	if not stocking then
 		stocking = true
-		C_Timer.After(0, Stock)
+		C_Timer.After(0, Restock)
 	end
 	return plate
 end
@@ -96,13 +128,27 @@ local function Unindex(plate)
 	blind[plate] = nil
 end
 
+-- Let go: hidden where it stands, kept for the next unit on that nameplate and for this unit's return. Your pet's,
+-- lifted off its nameplate (Plate:Layer), goes back to the store.
 local function Release(plate)
+	local guid = plate.guid
 	Unindex(plate)
 	plate:Clear()
 	plate.nameplate = nil
-	plate.root:SetParent(store)
-	plate.root:ClearAllPoints()
-	spares[#spares + 1] = plate
+	if plate.lifted then
+		plate.home = nil
+		plate.root:SetParent(store)
+		plate.root:ClearAllPoints()
+		spares[#spares + 1] = plate
+		return
+	end
+	idle[plate] = true
+	idling = idling + 1
+	seated[plate.home] = plate
+	if guid then
+		parked[guid] = plate
+		plate.parked = guid
+	end
 end
 
 -- Blizzard's frame
@@ -114,9 +160,10 @@ end
 local function StandDown(nameplate)
 	local frame = nameplate.UnitFrame
 	if not frame or frame:IsForbidden() then return false end
-	frame:SetParent(hidden)
+	-- (Its two pieces come off first: hidden with it, they would be shown again at once, their scripts run twice.)
 	frame.WidgetContainer:SetParent(nameplate)
 	frame.SoftTargetFrame:SetParent(nameplate)
+	frame:SetParent(hidden)
 	stood[nameplate] = frame
 	owner[frame] = nameplate
 	if not hooked[frame] then
@@ -156,6 +203,8 @@ end
 
 -- Units added and removed
 
+local Watch   -- what runs only while a plate is up (below)
+
 -- The player's own nameplate is found by frame, as Blizzard does: UnitIsUnit can be secret.
 local function Ours(unit, nameplate)
 	if nameplate == C_NamePlate.GetNamePlateForUnit("player") then return false end
@@ -163,7 +212,33 @@ local function Ours(unit, nameplate)
 	return true
 end
 
+-- A plate's coming and going, each step under its own clock: the monitor says which of them costs (the steps' own
+-- clocks are inside "nameplates come and go").
+local STEPS = {
+	stand = Shy.Clocked("plates: one comes, the game's frame stood down", StandDown),
+	move = Shy.Clocked("plates: one comes, moved onto its nameplate", function(plate, nameplate)
+		plate.root:SetParent(nameplate)
+		plate.root:ClearAllPoints()
+		plate.root:SetPoint("BOTTOM", nameplate, "BOTTOM", 0, L.LIFT)
+	end),
+	dress = Shy.Clocked("plates: one comes, dressed for its unit", function(plate, unit) plate:SetUnit(unit) end),
+	place = Shy.Clocked("plates: one comes, its room among the others", function(plate, nameplate)
+		Claim(nameplate, plate)
+		nameplate:SetStackingBoundsFrame(plate.berth)
+	end),
+	back = Shy.Clocked("plates: one goes, the game's pieces given back", StandUp),
+	away = Shy.Clocked("plates: one goes, put away", Release),
+	-- (Its calls a second: how many plates were never dressed at all.)
+	unworn = Shy.Clocked("plates: one goes before it was dressed", StandUp),
+}
+
 local function Removed(unit)
+	local waited = waiting[unit]
+	if waited then
+		waiting[unit], waitingOn[waited] = nil, nil
+		STEPS.unworn(waited, false)
+		return
+	end
 	local plate = byUnit[unit]
 	if not plate then return end
 	byUnit[unit] = nil
@@ -171,41 +246,77 @@ local function Removed(unit)
 	active[nameplate] = nil
 	-- Fired before the plate detaches, so listeners anchored to it (ShyHits) can let go first.
 	Shy:Fire("SHY_NAMEPLATE_GONE", nameplate, unit)
-	StandUp(nameplate, false)   -- Blizzard is releasing the frame itself
-	Release(plate)
-	if not next(active) then D.Walls() end   -- (nothing left to look at: the look rests)
+	STEPS.back(nameplate, false)   -- Blizzard is releasing the frame itself
+	STEPS.away(plate)
+	if not next(active) then Watch() end   -- (nothing left to look at: the look rests)
+end
+
+-- What shows the moment it comes, behind a wall or not: your own minion, and a player who can attack you.
+local function Urgent(unit)
+	if T.db.walls ~= "hide" then return true end
+	local minion = UnitIsMinion(unit)
+	if not Secret(minion) and minion then
+		local mine = UnitIsOwnerOrControllerOfUnit("player", unit)
+		if not Secret(mine) and mine then return true end
+	end
+	return T.db.wallFoes and U.Threatens(unit)
+end
+
+-- The plate put on: found, moved onto the nameplate, dressed for its unit and given its room.
+local function Dress(unit, nameplate)
+	local plate = Acquire(nameplate, U.Guid(unit))
+	plate.nameplate = nameplate
+	active[nameplate], byUnit[unit] = plate, plate
+	if plate.home ~= nameplate then
+		plate.home = nameplate
+		STEPS.move(plate, nameplate)
+	end
+	-- Hidden behind walls, a new plate is unseen until the look's first read (Look), so one that comes up behind a
+	-- wall never flashes first. Your own pet's shows at once, and so does a player who can attack you.
+	plate.unseen = T.db.walls == "hide" or nil
+	STEPS.dress(plate, unit)
+	if plate.unseen and (plate.minion == "mine" or (T.db.wallFoes and plate.read.Threatens(unit))) then
+		plate.unseen, plate.veil = nil, nil   -- (at once, no fade in)
+		plate:Fade()
+	end
+	Index(plate)
+	STEPS.place(plate, nameplate)
+	Shy:Fire("SHY_NAMEPLATE", unit)
+	Watch()
 end
 
 local function Added(unit)
 	if Secret(unit) or type(unit) ~= "string" then return end
-	if byUnit[unit] then Removed(unit) end
+	if byUnit[unit] or waiting[unit] then Removed(unit) end
 	local nameplate = C_NamePlate.GetNamePlateForUnit(unit)
 	if not nameplate or nameplate:IsForbidden() then return end
-	if not T:IsOn() or not Ours(unit, nameplate) or not StandDown(nameplate) then
+	if not T:IsOn() or not Ours(unit, nameplate) or not STEPS.stand(nameplate) then
 		Unclaim(nameplate)
 		return
 	end
 	claimed[nameplate] = true
-
-	local plate = Acquire()
-	plate.nameplate = nameplate
-	active[nameplate], byUnit[unit] = plate, plate
-	plate.root:SetParent(nameplate)
-	plate.root:ClearAllPoints()
-	plate.root:SetPoint("BOTTOM", nameplate, "BOTTOM", 0, L.LIFT)
-	plate:SetUnit(unit)
-	Index(plate)
-	Claim(nameplate, plate)
-	nameplate:SetStackingBoundsFrame(plate.berth)
-	Shy:Fire("SHY_NAMEPLATE", unit)
-	D.Walls()
+	if Urgent(unit) then return Dress(unit, nameplate) end
+	waiting[unit], waitingOn[nameplate] = nameplate, unit
+	Watch()
 end
+
+-- Every plate still waiting dressed now (`which`: only the one that is this unit, your new target).
+local function Hurry(which)
+	for unit, nameplate in pairs(waiting) do
+		local same = not which or UnitIsUnit(unit, which)
+		if Secret(same) or same then
+			waiting[unit], waitingOn[nameplate] = nil, nil
+			Dress(unit, nameplate)
+		end
+	end
+end
+D.Hurry = Hurry
 
 -- Brings every nameplate in line with the on/off switch. Switching off resets hit test points,
 -- which can't be done in combat, so it waits for PLAYER_REGEN_ENABLED.
 local syncWaiting = false
 local function Sync()
-	if not T:IsOn() and InCombatLockdown() and next(active) then
+	if not T:IsOn() and InCombatLockdown() and (next(active) or next(waiting)) then
 		syncWaiting = true
 		return
 	end
@@ -214,8 +325,13 @@ local function Sync()
 		if not nameplate:IsForbidden() then
 			local unit = nameplate.unitToken   -- set by NamePlateBaseMixin:SetUnit
 			local plate = active[nameplate]
+			local waited = waitingOn[nameplate]
 			if T:IsOn() then
-				if unit and not plate then Added(unit) end
+				if unit and not plate and not waited then Added(unit) end
+			elseif waited then
+				waiting[waited], waitingOn[nameplate] = nil, nil
+				claimed[nameplate] = nil
+				StandUp(nameplate, true)
 			elseif plate then
 				byUnit[plate.unit] = nil
 				active[nameplate] = nil
@@ -226,6 +342,7 @@ local function Sync()
 			end
 		end
 	end
+	if not T:IsOn() then P.Deafen() end   -- (no plate of ours left: no unit is listened to)
 	D.Walls()
 	Shy:Fire("SHY_NAMEPLATES")
 end
@@ -376,7 +493,7 @@ local function Settings()
 	end
 	Hold(db, FRIEND_PLATES, held and not db.friendsOff, "1")
 	Hold(db, MIN_SCALE, db.on, "1")
-	for name, value in pairs(L.WALL.cvars) do Hold(db, name, db.on and db.walls, value) end
+	for name, value in pairs(L.WALL.cvars) do Hold(db, name, db.on and db.walls ~= "full", value) end
 	Stacking(db)
 	Unsimplified(db)
 	AllOff(db)
@@ -405,10 +522,10 @@ local function Each(method, ...)
 	for _, plate in pairs(active) do plate[method](plate, ...) end
 end
 
--- Your own pet's plate, or nil.
+-- Your own pet's plate, or nil. (P.mine: the plates of what is yours, kept as each learns it.)
 local function Own()
-	for _, plate in pairs(active) do
-		if plate.minion == "mine" then return plate end
+	for plate in pairs(P.mine) do
+		if active[plate.nameplate] == plate then return plate end
 	end
 end
 D.Own = Own
@@ -438,6 +555,7 @@ end
 
 local hadTarget
 local function Retarget(token)
+	if next(waiting) then Hurry(token) end   -- (what you pick out shows at once)
 	local exists = UnitExists("target") and true or false
 	local guid = UnitGUID(token)
 	if Secret(guid) or hadTarget == nil then
@@ -468,7 +586,7 @@ end
 -- alone, so no other exists), so the plates hovered (P.hovered) are polled while there are any. The event names
 -- the one gained: by GUID as for the target, every plate when that can't be told.
 local Hover
-local function Poll() Hover(true) end
+local Poll = Shy.Clocked("plates: under the mouse", function() Hover(true) end)
 function Hover(polled)
 	local list
 	if polled then
@@ -479,8 +597,10 @@ function Hover(polled)
 	else
 		local guid = UnitGUID("mouseover")
 		if Secret(guid) then
-			list = {}
-			for _, plate in pairs(active) do list[#list + 1] = plate end
+			wipe(picked)
+			wipe(order)
+			for _, plate in pairs(active) do order[#order + 1] = plate end
+			list = order
 		else
 			list = Pick(P.hovered, guid)
 		end
@@ -501,15 +621,22 @@ end
 local wallTicker
 local function Look()
 	local wall = L.WALL
+	-- (The plates still waiting are dressed first: this look is their first.)
+	if next(waiting) then Hurry() end
 	for nameplate, plate in pairs(active) do
 		local alpha = nameplate:GetAlpha()
 		-- (Your own pet's plate stands over the rest wherever it is. An alpha the game keeps reads as in sight.)
 		local behind = plate.minion ~= "mine" and not Secret(alpha) and alpha < wall.cut
-		if behind == (plate.behind == true) then
+		if plate.unseen then
+			-- (Just come up: the first look says. In sight it fades in; behind a wall the wall has it.)
+			plate.unseen, plate.wallReads = nil, nil
+			if behind then plate:Wall(true) else plate:Fade() end
+		elseif behind == (plate.behind == true) then
 			plate.wallReads = nil
 		else
 			plate.wallReads = (plate.wallReads or 0) + 1
-			if plate.wallReads >= wall.reads then
+			-- (A hidden plate waits longer to show again: the game's test flickers at a wall's edge.)
+			if plate.wallReads >= (plate.gone and wall.reveal or wall.reads) then
 				plate.wallReads = nil
 				plate:Wall(behind)
 			end
@@ -517,19 +644,48 @@ local function Look()
 	end
 end
 
-function D.Walls()
-	local fade = T.db.on and T.db.walls
-	local want = fade and next(active) ~= nil
+-- What runs only while a plate is up: the look behind walls, and your combo points on your target's plate (the
+-- game says every change of your energy or mana with them). With no plate on screen nothing is listened for.
+local Looked = Shy.Clocked("plates: behind walls", Look)
+local combos, listening
+function Watch()
+	local db = T.db
+	local any = db.on and (next(active) ~= nil or next(waiting) ~= nil)
+	local want = any and db.walls ~= "full"
 	if want and not wallTicker then
-		wallTicker = C_Timer.NewTicker(L.WALL.tick, Shy.Clocked("plates: behind walls", Look))
+		wallTicker = C_Timer.NewTicker(L.WALL.tick, Looked)
 	elseif not want and wallTicker then
 		wallTicker:Cancel()
 		wallTicker = nil
 	end
-	if not fade then
-		for _, plate in pairs(active) do
+	want = any and db.combo and true or false
+	if combos and want ~= listening then
+		listening = want
+		if want then
+			combos:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")
+			combos:RegisterUnitEvent("UNIT_DISPLAYPOWER", "player")
+		else
+			combos:UnregisterAllEvents()
+		end
+	end
+end
+
+-- The settings changed, or every nameplate did: the same, and no plate stays faded once walls are off. One behind
+-- a wall is told again: hidden or faded, as the setting now says.
+function D.Walls()
+	local look = T.db.on and T.db.walls ~= "full"
+	if T.db.walls ~= "hide" then Hurry() end   -- (seen at once now: nothing waits for a look)
+	Watch()
+	for _, plate in pairs(active) do
+		if plate.unseen and T.db.walls ~= "hide" then
+			plate.unseen = nil
+			plate:Fade()
+		end
+		if not look then
 			plate.wallReads = nil
 			plate:Wall(false)
+		elseif plate.behind then
+			plate:Wall(true, true)
 		end
 	end
 end
@@ -542,6 +698,7 @@ local function Rearrange()
 		plate:Update()
 	end
 	for _, plate in ipairs(spares) do plate:Arrange() end
+	for plate in pairs(idle) do plate:Arrange() end
 end
 
 -- The plate's parts or the game's style changed: the housing's height again (P.Measure: every plate laid out again
@@ -562,7 +719,10 @@ end
 
 local HANDLERS = {
 	CVAR_UPDATE = function(name)
+		P.Styled(name)
 		if name == GUILD_LINE then return D.Guilds() end
+		-- Minions drawn smaller by the game or not: their names take the size that goes with it (Plate:UpdateName).
+		if name == SIMPLE then return Each("UpdateName") end
 		if switching or not SWITCHES[name] then return end
 		switching = true
 		C_Timer.After(0, Switched)
@@ -581,23 +741,20 @@ local HANDLERS = {
 	UNIT_DISPLAYPOWER = Combos,
 	-- Someone joined or left a guild, you among them: the line under a player's name, and whether it is yours.
 	PLAYER_GUILD_UPDATE = function() Each("UpdateName") end,
-	-- Threat colors depend on group and role.
-	GROUP_ROSTER_UPDATE = function() Each("UpdateColor") end,
-	-- A pet come or gone: the game's setting for minions' nameplates goes with it (out of a fight).
-	UNIT_PET = function(unit)
-		if unit == "player" then Settings() end
-	end,
+	-- Threat colors depend on group and role. (Told at the frame's end with the rest of a burst: Plate:ColorSoon.)
+	GROUP_ROSTER_UPDATE = function() Each("ColorSoon") end,
+	-- A pet come or gone (yours: the only one listened for): the game's setting for minions' nameplates goes with
+	-- it (out of a fight).
+	UNIT_PET = function() Settings() end,
 	-- How your pet stands with what it fights moves with that unit's threat list and with your own standing: no
-	-- event of the pet's plate says so. Its bar is looked at again whenever anyone's does.
+	-- event of the pet's plate says so. Its bar is looked at again whenever anyone's does: once a frame, however
+	-- many lists moved in it. (Listened for only while something of yours has a plate: Mine.)
 	UNIT_THREAT_LIST_UPDATE = function()
-		local plate = Own()
-		if plate then plate:UpdateColor() end
+		for plate in pairs(P.mine) do
+			if active[plate.nameplate] == plate then plate:ColorSoon() end
+		end
 	end,
-	UNIT_THREAT_SITUATION_UPDATE = function()
-		local plate = Own()
-		if plate then plate:UpdateColor() end
-	end,
-	PLAYER_ROLES_ASSIGNED = function() Each("UpdateColor") end,
+	PLAYER_ROLES_ASSIGNED = function() Each("ColorSoon") end,
 	-- A fight begins: the store grows toward what is on screen, a plate a frame.
 	PLAYER_REGEN_DISABLED = function()
 		if not stocking then
@@ -631,6 +788,33 @@ local HANDLERS = {
 		Settings()
 	end,
 }
+HANDLERS.UNIT_THREAT_SITUATION_UPDATE = HANDLERS.UNIT_THREAT_LIST_UPDATE
+
+-- The game's events by what they are about, each lot under its own clock. Your pet's (`player`) are yours alone.
+local HEARD = {
+	{ clock = "plates: nameplates come and go", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" },
+	{ clock = "plates: target, focus and mouse", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UPDATE_MOUSEOVER_UNIT",
+		"RAID_TARGET_UPDATE" },
+	{ clock = "plates: the game's settings and your group", "CVAR_UPDATE", "PLAYER_GUILD_UPDATE", "GROUP_ROSTER_UPDATE",
+		"PLAYER_ROLES_ASSIGNED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "ADDON_RESTRICTION_STATE_CHANGED",
+		"PLAYER_ENTERING_WORLD" },
+	{ clock = "plates: your pet comes or goes", player = true, "UNIT_PET" },
+}
+local function Heard(_, event, ...) HANDLERS[event](...) end
+
+-- The plates of what is yours came or went (Plate.lua): anyone's threat is listened to only while there is one.
+local threats, minding
+local function Mine()
+	local want = next(P.mine) ~= nil
+	if not threats or want == minding then return end
+	minding = want
+	if want then
+		threats:RegisterEvent("UNIT_THREAT_LIST_UPDATE")
+		threats:RegisterEvent("UNIT_THREAT_SITUATION_UPDATE")
+	else
+		threats:UnregisterAllEvents()
+	end
+end
 
 function D.Start()
 	if started then return end
@@ -641,16 +825,26 @@ function D.Start()
 	store = CreateFrame("Frame")
 	store:Hide()
 
-	local events = CreateFrame("Frame")
-	for event in pairs(HANDLERS) do
-		if event == "UNIT_POWER_FREQUENT" or event == "UNIT_DISPLAYPOWER" then
-			events:RegisterUnitEvent(event, "player")
-		else
-			events:RegisterEvent(event)
+	for _, lot in ipairs(HEARD) do
+		local events = CreateFrame("Frame")
+		for _, event in ipairs(lot) do
+			if lot.player then events:RegisterUnitEvent(event, "player") else events:RegisterEvent(event) end
 		end
+		events:SetScript("OnEvent", Shy.Clocked(lot.clock, Heard))
 	end
-	events:SetScript("OnEvent", function(_, event, ...) HANDLERS[event](...) end)
+	-- Registered only while they are read: your combo points (Watch), your own minions' threat (Mine).
+	combos = CreateFrame("Frame")
+	combos:SetScript("OnEvent", Shy.Clocked("plates: combo points", Heard))
+	threats = CreateFrame("Frame")
+	threats:SetScript("OnEvent", Shy.Clocked("plates: your pet's threat", Heard))
+	P.Mine = Mine
+	Mine()
 
+	-- A new scale for the screen: every plate laid on its new whole pixels (its bar, its look's frame).
+	local rescaled = CreateFrame("Frame")
+	rescaled:RegisterEvent("UI_SCALE_CHANGED")
+	rescaled:RegisterEvent("DISPLAY_SIZE_CHANGED")
+	rescaled:SetScript("OnEvent", Shy.Clocked("plates: laid again for the screen's scale", Rearrange))
 	-- Plates set colors directly (restricted regions), so repaint on a theme change. The spares too.
 	-- The target's mark follows the look too, when the look picks it.
 	Shy:On("SHY_THEME", function()
@@ -742,7 +936,8 @@ end
 -- Public API (see ShyPlates.lua).
 function T:Tag(nameplate, info)
 	local plate = active[nameplate]
-	if not plate then return false end
+	-- (A plate still waiting takes its tag as it's put on: SHY_NAMEPLATE asks again.)
+	if not plate then return waitingOn[nameplate] ~= nil end
 	plate:SetTag(info)
 	return true
 end

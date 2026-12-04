@@ -404,20 +404,21 @@ local function Run(list)
 	end
 end
 
-local function Step(_, dt)
-	local over = {}
+local Step = Shy.Clocked("talk: pieces moving", function(_, dt)
+	local over
 	for key, tween in pairs(tweens) do
 		tween.t = tween.t + dt
 		if tween.t >= tween.dur then
 			tweens[key] = nil
+			over = over or {}
 			over[#over + 1] = tween
 		else
 			tween.fn(tween.t / tween.dur)
 		end
 	end
-	Run(over)
+	if over then Run(over) end
 	if not next(tweens) then animator:SetScript("OnUpdate", nil) end
-end
+end)
 
 local function Tween(key, dur, fn, done)
 	tweens[key] = { t = 0, dur = dur, fn = fn, done = done }

@@ -19,10 +19,12 @@ local C = UI.colors
 
 -- WIDTH, PAD, GUTTER, RAIL, MARK: as Card.lua has them. ROW: a row, its name over one line. NODE: its mark's middle
 -- under its top. HEAD: its line's top. STRIP, PERCENT: the progress strip and its share. SLICE: ms a frame spent
--- sweeping or indexing. FADE: the body coming back after a jump to its top.
+-- sweeping or indexing. FADE: the body coming back after a jump to its top. HEADING, LIP: a heading's row and its
+-- words' drop into it, as the card's. GO, GO_TALL: the button on a row of what is set aside.
 local K = {
 	WIDTH = 270, PAD = 10, GUTTER = 46, RAIL = 23, MARK = 22,
 	ROW = 30, NODE = 12, HEAD = 16, STRIP = 14, PERCENT = 28, SLICE = 1.5, FADE = 0.18, CUT = 44,
+	HEADING = 14, LIP = 3, GO = 76, GO_TALL = 22,
 }
 K.BAR = K.WIDTH - K.PAD * 2 - K.PERCENT - 4
 local FILL = Shy.MEDIA .. "Bar"
@@ -569,6 +571,92 @@ function GL.Layout(owner, y)
 	list:SetHeight(count * K.ROW)
 	list:Show()
 	return count * K.ROW
+end
+
+-- What is set aside for now (Choice.lua), under the steps: a row a quest with why it waits, and a button that
+-- brings it back to stay.
+local asides = { rows = {}, shown = 0 }
+
+local function AsideRow(i)
+	local row = CreateFrame("Frame", nil, card.body.content)
+	row:SetHeight(K.ROW)
+	row.light = UI.RowLight(row)
+	-- (Off the rail, its emblem alone: it is on no route now.)
+	row.mark = ns.CreateMark(row, K.MARK)
+	row.mark:SetPoint("CENTER", row, "LEFT", K.RAIL, 0)
+	row.mark:SetFlat(true)
+	row.go = UI.Button(row, "Do it now", K.GO, function() ns.Choice.Now(row.quest) end)
+	row.go:SetHeight(K.GO_TALL)
+	row.go:SetPoint("RIGHT", -K.PAD, 0)
+	row.title = UI.Text(row, "", 12, true)
+	row.title:SetPoint("TOPLEFT", K.GUTTER, -3)
+	row.title:SetWordWrap(false)
+	row.title:SetJustifyH("LEFT")
+	row.line = UI.Text(row, "", 11, false, C.dim)
+	row.line:SetPoint("TOPLEFT", K.GUTTER, -K.HEAD)
+	row.line:SetWordWrap(false)
+	row.line:SetJustifyH("LEFT")
+	row:EnableMouse(true)
+	row:SetScript("OnEnter", function(self) self.light:Set(true, false) end)
+	row:SetScript("OnLeave", function(self) self.light:Set(false, false) end)
+	card.manage(row)
+	asides.rows[i] = row
+	return row
+end
+
+local function AsideHead()
+	local body = card.body.content
+	local head = UI.Text(body, "SET ASIDE", 10, false, C.dim)
+	head:SetWordWrap(false)
+	head.rule = body:CreateTexture(nil, "ARTWORK")
+	head.rule:SetHeight(1)
+	UI.Paint(head.rule, C.rowEdge, 0.8)
+	asides.head = head
+	return head
+end
+
+-- Places what is set aside at y in the body, under a heading; returns its height (0 with nothing waiting).
+-- hide: none is listed now (a filter is typed).
+function GL.Asides(owner, y, hide)
+	local guide = ns.Following() and G.current
+	local rows = not hide and ns.Choice and owner.list and guide and not guide.run and ns.Choice.List()
+	local n = rows and #rows or 0
+	for i = n + 1, asides.shown do asides.rows[i]:Hide() end
+	asides.shown = n
+	local head = asides.head
+	if n == 0 then
+		if head then
+			head:Hide()
+			head.rule:Hide()
+		end
+		return 0
+	end
+	head = head or AsideHead()
+	local width = owner:GetWidth()
+	head:ClearAllPoints()
+	head:SetPoint("TOPLEFT", K.PAD, -y - K.LIP)
+	head:Show()
+	head.rule:ClearAllPoints()
+	head.rule:SetPoint("TOPLEFT", owner.body.content, "TOPLEFT", K.PAD + head:GetStringWidth() + 6, -y - K.LIP - 5)
+	head.rule:SetPoint("TOPRIGHT", owner.body.content, "TOPRIGHT", -K.PAD, -y - K.LIP - 5)
+	head.rule:Show()
+	for i, each in ipairs(rows) do
+		local row = asides.rows[i] or AsideRow(i)
+		local at = y + K.HEADING + (i - 1) * K.ROW
+		row.quest = each.quest
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", 0, -at)
+		row:SetPoint("TOPRIGHT", 0, -at)
+		row.title:SetText(each.title)
+		row.title:SetWidth(width - K.GUTTER - K.PAD - K.GO - 6)
+		row.line:SetText(each.words)
+		row.line:SetWidth(width - K.GUTTER - K.PAD - K.GO - 6)
+		-- A quest you hold is one to hand in or work on; one you don't is one to take.
+		row.mark:Set(ns.Log.Has(each.quest) and "turnin" or "pickup")
+		row.mark:SetMood("aside")
+		row:Show()
+	end
+	return K.HEADING + n * K.ROW
 end
 
 -- Where the step at the top of the body stands now: { index, off } to keep it there (GL.Kept), or nil when the body

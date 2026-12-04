@@ -201,6 +201,9 @@ local function Make()
 	return box
 end
 
+-- (Made ahead of its first opening.)
+if ns.Ahead then ns.Ahead(function() Make() end) end
+
 function Window.Shown() return box ~= nil and box:IsShown() end
 
 -- A line beside the window's title: what is being worked out for the map ("Finding the way  1/3"). nil: none.

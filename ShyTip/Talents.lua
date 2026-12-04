@@ -57,12 +57,23 @@ local function Taken()
 	return taken
 end
 
+-- A count that goes up as your talents may have changed: a card that says them stands while it is the same.
+local stamp = 0
+local function Changed()
+	taken = nil
+	stamp = stamp + 1
+end
+
+function Talents.Stamp()
+	return stamp
+end
+
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "TRAIT_CONFIG_UPDATED", "TRAIT_CONFIG_LIST_UPDATED", "PLAYER_TALENT_UPDATE" }) do
 	events:RegisterEvent(event)
 end
-events:SetScript("OnEvent", function() taken = nil end)
-Shy:On("SHY_SPELLS", function() taken = nil end)
+events:SetScript("OnEvent", Shy.Clocked("tip: your talents changed", Changed))
+Shy:On("SHY_SPELLS", Changed)
 
 function Talents.For(spell)
 	local list = type(spell) == "number" and Changes(spell)

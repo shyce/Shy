@@ -777,19 +777,17 @@ local function Taken(into)
 		n = n + 1
 		into[n] = toggle and not (toggle.wanted and not toggle.wanted()) and true or false
 	end
-	local function Push(...)
-		for i = 1, select("#", ...) do
-			n = n + 1
-			into[n] = (select(i, ...))
-		end
-	end
 	local base = ns.Deck.base
 	local placed = HUD.IsPlaced(base)
-	Push(placed, placed and math.floor(base:GetLeft() + 0.5) or false,
-		placed and math.floor(base:GetBottom() + 0.5) or false, placed and base:GetScale() or false)
+	into[n + 1] = placed
+	into[n + 2] = placed and math.floor(base:GetLeft() + 0.5) or false
+	into[n + 3] = placed and math.floor(base:GetBottom() + 0.5) or false
+	into[n + 4] = placed and base:GetScale() or false
 	local left, bottom, right = Panel()
-	Push(left and math.floor(left + 0.5) or false, left and math.floor(bottom + 0.5) or false,
-		left and math.floor(right + 0.5) or false)
+	into[n + 5] = left and math.floor(left + 0.5) or false
+	into[n + 6] = left and math.floor(bottom + 0.5) or false
+	into[n + 7] = left and math.floor(right + 0.5) or false
+	n = n + 7
 	for i = n + 1, #into do into[i] = nil end
 	return into
 end
@@ -816,10 +814,15 @@ function T:DeckRoom(box)
 	return math.max(A.DECK_LEAST, room / box:GetScale())
 end
 
-local function Stack()
+-- The plans the screen was last arranged by (the console's, the cockpit's, its fight's). A docked box that only
+-- changed size is stacked again by them: nothing a plan reads changed, and reading it all again is most of a pass.
+local kept = {}
+
+local function Stack(again)
 	for _, fn in ipairs(also) do fn() end
 	if not (On() and T.db.deck) then ns.Deck.Hide() end
 	if not On() then
+		kept.g, kept.now = nil, nil
 		if InCombatLockdown() then
 			waiting = true
 			return
@@ -831,7 +834,13 @@ local function Stack()
 	end
 	if MarginsBack() then ns.Rack.Touch() end
 	Taken(taken)
-	local g, now = ns.Layout.Plan()
+	local g, now = kept.g, kept.now
+	if not (again and g) then
+		g, now = ns.Layout.Plan()
+		kept.g, kept.now, kept.c, kept.fight = g, now, nil, nil
+	end
+	ns.Console.Pass(now, g)
+	ns.Console.pass.c, ns.Console.pass.fight = kept.c, kept.fight
 	Racks(g)
 	-- y: above the chat wing, clear of the small unit frames on it. In the corner
 	-- layouts chat's top is on the corners' line; the small frames stand on it too where the screen is too
@@ -855,7 +864,7 @@ local function Stack()
 	-- (The objectives under the rows keep their least: the deck lays itself out in what is left.)
 	columnRoom = T.db.deck and panelLeft and panelBottom - COLUMN_GAP - rowsTall - (TRACKER_MIN + COLUMN_GAP) - columnFoot or nil
 	if panelLeft then
-		local foot
+		local foot, deckFoot   -- (deckFoot: the deck's foot, where it stands in the column)
 		local onPanel = OnPanel(now, panelLeft, panelRight)
 		local base = T.db.deck and ns.Deck.Show(Boxes(TABS))
 		if base then
@@ -876,27 +885,29 @@ local function Stack()
 			tall = tall + ns.Deck.Head(open) * scale
 			local bottom = panelBottom - COLUMN_GAP - tall
 			-- Where it was put (not moved by the player): the rows under it, the objectives under them.
-			if Deck(panelRight - width - now.screen / 2, bottom) > bottom then
-				local under = Rows(onPanel, bottom)   -- (a seam under it: Console.Column keeps it)
-				foot = (under and under.foot or bottom) - COLUMN_GAP
-			end
+			if Deck(panelRight - width - now.screen / 2, bottom) > bottom then deckFoot = bottom end
 		end
-		-- No deck: ShyQuest's own tracker takes its seat, a seam under the map's panel, as wide as it, with room down to
-		-- the floor less the rows' (they hang under it, as under the deck). Laid again as it grows (Watch).
-		local list = not base and HUD.Find(LIST)
+		-- ShyQuest's own tracker (the quest window off) takes the quest window's seat, over the rows: a seam under the
+		-- deck where that stands in the column, else under the map's panel. As wide as the panel, with room down to
+		-- the floor less the rows' (they hang under it, as under the deck). Laid again as it shows, goes or grows
+		-- (Watch): it shows a moment after the switch to it, once this has laid the column out.
+		local list = HUD.Find(LIST)
+		if list and list.room then Watch(list) end
 		local seated = false
-		if not foot and list and list.room and list:IsShown() and not HUD.IsPlaced(list) then
-			local top = panelBottom - COLUMN_GAP
+		if list and list.room and list:IsShown() and not HUD.IsPlaced(list) then
+			local top = (deckFoot or panelBottom) - COLUMN_GAP
 			list.arranged = true
 			list.room(math.max(TRACKER_MIN, top - columnFoot - rowsTall))
 			HUD.Fit(list, (panelRight - panelLeft) / list:GetScale())
 			local point = { "TOPRIGHT", "TOPRIGHT", panelRight - UIParent:GetWidth(), top - UIParent:GetHeight() }
 			if not (list.defaultPoint and Same(list.defaultPoint, point)) then HUD.SetHome(list, point) end
-			Watch(list)
 			local listFoot = top - list:GetHeight() * list:GetScale()
 			local under = Rows(onPanel, listFoot)
 			foot = (under and under.foot or listFoot) - COLUMN_GAP
 			seated = true
+		elseif deckFoot then
+			local under = Rows(onPanel, deckFoot)   -- (a seam under it: Console.Column keeps it)
+			foot = (under and under.foot or deckFoot) - COLUMN_GAP
 		end
 		-- No deck and nothing in its seat (off, none to show, or the player moved it): the rows under the map.
 		if not foot then
@@ -1007,9 +1018,16 @@ end
 
 local stacking   -- inside A.Apply: a box it resizes is looked at again next frame, not at once
 
+local again   -- the next pass stacks by the plans kept (Resized)
+
 function A.Apply()
+	local byKept = again
+	again = false
 	stacking = true
-	Stack()
+	Stack(byKept)
+	local pass = ns.Console.pass
+	kept.c, kept.fight = pass.c, pass.fight
+	ns.Console.Pass(nil)
 	stacking = false
 	-- The rows may have moved: their drawer's handle follows.
 	if ns.Drawers then ns.Drawers.Touch() end
@@ -1022,7 +1040,12 @@ local function Resized(box)
 	if box.id == FARM then return A.Soon() end
 	for _, id in ipairs(DECK) do
 		if box.id == id then
-			if stacking or not box.docked then A.Soon() else A.Apply() end
+			if stacking or not box.docked then
+				A.Soon()
+			else
+				again = true
+				A.Apply()
+			end
 			return
 		end
 	end
@@ -1047,13 +1070,14 @@ function A.TakeIn()
 end
 
 -- Apply next frame, once: a box being filled resizes several times in a frame.
+local Sooner = Shy.Clocked("ShyDock arrange: the screen arranged", function()
+	soon = nil
+	A.Apply()
+end)
 function A.Soon()
 	if soon then return end
 	soon = true
-	C_Timer.After(0, function()
-		soon = nil
-		A.Apply()
-	end)
+	C_Timer.After(0, Sooner)
 end
 
 -- The cockpit moved or changed shape (a fight's cooldowns came, a cast opened its row): what is docked to it
@@ -1072,10 +1096,14 @@ local function Pieces()
 	end
 	if waiting == "pieces" then waiting = nil end
 	local g, now = ns.Layout.Plan()
+	local pass = ns.Console.pass
+	ns.Console.Pass(now, g)
 	for _, def in ipairs(HOMES) do
 		local box = (def.piece or def.follows) and HUD.Find(def.id)
 		if box and def.piece then Piece(box, def, now, g) elseif box then Free(box, def, now, g) end
 	end
+	kept.g, kept.now, kept.c, kept.fight = g, now, pass.c, pass.fight
+	ns.Console.Pass(nil)
 end
 function A.PiecesSoon()
 	if piecesSoon or soon then return end
@@ -1090,13 +1118,13 @@ function A.Start()
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:RegisterEvent("UI_SCALE_CHANGED")
 	events:RegisterEvent("DISPLAY_SIZE_CHANGED")
-	events:SetScript("OnEvent", function(_, event)
+	events:SetScript("OnEvent", Shy.Clocked("ShyDock arrange: the game's news", function(_, event)
 		if event == "PLAYER_REGEN_ENABLED" then
 			if waiting == "pieces" then Pieces() elseif waiting then A.Apply() end
 		else
 			A.Soon()
 		end
-	end)
+	end))
 	Shy:On("SHY_LOGIN", A.Apply)
 	EventRegistry:RegisterCallback("EditMode.Exit", A.Soon, A)
 	EventRegistry:RegisterCallback("EditMode.Enter", A.Soon, A)   -- (what stepped in off the edges goes back for it)

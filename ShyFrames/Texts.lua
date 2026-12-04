@@ -181,8 +181,14 @@ function T.HealthText(s)
 	return table.concat(parts, " ")
 end
 
+local inks = {}   -- hex -> { r, g, b }: a handful, read once each
 local function Rgb(hex)
-	return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
+	local ink = inks[hex]
+	if not ink then
+		ink = { tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255 }
+		inks[hex] = ink
+	end
+	return ink[1], ink[2], ink[3]
 end
 
 -- Curves the game evaluates on a secret percent.
@@ -250,8 +256,16 @@ end
 
 local reading = {}   -- T.HealthText's question, asked again on every health event
 
+-- A secret health's pieces, written one after another from the right: which row, and which piece is next.
+local pieces = { n = 1 }
+local function Next(...)
+	Segment(pieces.segs[pieces.n], ...)
+	pieces.n = pieces.n + 1
+end
+
 -- A sample member's health in a party cell's words: what is missing.
 function T.WriteSampleHealth(segs, s)
+	if segs.told then segs.told.hp = nil end
 	for i = 2, #segs do Segment(segs[i], 1, 1, 1, 1, "") end
 	local words = reading
 	words.hp, words.max, words.dead, words.offline, words.friend, words.own, words.rez, words.short = s.hp, s.max, false, false, true, false, false, true
@@ -266,14 +280,26 @@ function T.WriteHealth(segs, unit, short, mode)
 	local own = unit == "player"
 	local rez = dead and UnitHasIncomingResurrection(unit)
 	if Secret(rez) then rez = false end
-	for i = 2, #segs do Segment(segs[i], 1, 1, 1, 1, "") end
+	-- What was last written here from plain numbers (segs.told): the same again writes nothing.
+	local told = segs.told
 	if not secret then
+		if not told then
+			told = {}
+			segs.told = told
+		end
+		if told.hp == hp and told.max == max and told.dead == dead and told.offline == offline and told.friend == friend
+			and told.rez == rez and told.short == short and told.mode == mode then return end
+		told.hp, told.max, told.dead, told.offline, told.friend = hp, max, dead, offline, friend
+		told.rez, told.short, told.mode = rez, short, mode
+		for i = 2, #segs do Segment(segs[i], 1, 1, 1, 1, "") end
 		local s = reading
 		s.hp, s.max, s.dead, s.offline, s.friend, s.own, s.rez, s.short = hp, max, dead, offline, friend, own, rez, short
 		s.mode = mode
 		Segment(segs[1], 1, 1, 1, 1, T.HealthText(s))
 		return
 	end
+	if told then told.hp = nil end
+	for i = 2, #segs do Segment(segs[i], 1, 1, 1, 1, "") end
 
 	-- Dead and offline are never secret.
 	if dead then
@@ -285,11 +311,7 @@ function T.WriteHealth(segs, unit, short, mode)
 	local r, g, b = Unpack(UnitHealthPercent(unit, true, c.ink))
 	local dr, dg, db = Rgb(DIM)
 	local lr, lg, lb = Rgb(LOST)
-	local n = 1
-	local function Next(...)   -- the next piece to the left
-		Segment(segs[n], ...)
-		n = n + 1
-	end
+	pieces.segs, pieces.n = segs, 1   -- (Next: the next piece to the left)
 	if short then
 		if offline then
 			Next(1, 1, 1, 1, OFFLINE)
@@ -351,9 +373,9 @@ function T.WriteClass(fs, unit, apart)
 	local text = T.ClassText(Units.Classification(unit), not apart and level or nil, r, g, b, Units.DruidForm(unit),
 		not secret and race or nil)
 	if secret then
-		fs:SetFormattedText(text:gsub("%%", "%%%%") .. " %s", race)
+		SayFormatted(fs, text:gsub("%%", "%%%%") .. " %s", race)
 	else
-		fs:SetText(text)
+		Say(fs, text)
 	end
 end
 
@@ -371,11 +393,15 @@ end
 function T.WritePower(fs, unit)
 	local power, max, secret = Units.Power(unit)
 	if not secret then
-		fs:SetText(T.PowerText(power, max))
+		-- (The same numbers as last time say the same: nothing is written.)
+		if fs.shyPower == power and fs.shyPowerMax == max then return end
+		fs.shyPower, fs.shyPowerMax = power, max
+		Say(fs, T.PowerText(power, max))
 		fs:SetTextColor(1, 1, 1, 1)
 		return
 	end
-	fs:SetFormattedText("%s", power)
+	fs.shyPower = nil
+	SayFormatted(fs, "%s", power)
 	fs:SetTextColor(Unpack(UnitPowerPercent(unit, nil, false, Curves().power)))
 end
 

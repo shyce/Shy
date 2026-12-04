@@ -1268,8 +1268,7 @@ local function Check(lead)
 		caption = "WORTH A LOOK  \194\183  MAY BE SOLD OUT",
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "potion",
-		-- (It leads only when asked for: the card's "Take me to" menu.)
-		first = (not busy and R.Asked and R.Asked("potions")) and true or nil,
+		-- (It leads only when you take it.)
 		hover = function()
 			local buy, bags = {}, {}
 			for i, pick in ipairs(picks) do
@@ -1331,8 +1330,7 @@ local function Upgrade(lead)
 		caption = (worn and "MORE ROOM FOR %s" or "SOMETHING TO HOLD YOUR %s"):format(plan.ammo:upper()) .. "  \194\183  BUY HERE",
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "buy",
-		-- (It leads only when asked for: the card's "Take me to" menu.)
-		first = (not busy and R.Asked and R.Asked("quiver")) and true or nil,
+		-- (It leads only when you take it.)
 		hover = function()
 			local wears = worn and { icon = C_Item.GetItemIconByID(worn.id), glyph = "bag", text = Name(worn.id),
 				right = ("%d slots"):format(worn.slots), rightColor = UI.colors.dim }
@@ -1694,17 +1692,4 @@ if R and R.AddErrand then
 	R.AddErrand("supplies", Find, "Restocking supplies")
 	R.AddErrand("potions", Check, "Checking for potions")
 	R.AddErrand("quiver", Upgrade, "Getting a better quiver")
-end
--- To ask for: a vendor who may have the potions that are short, and one with a better quiver.
-if R and R.AddOffer then
-	R.AddOffer("potions", function()
-		local now = T.db.supplies.on and Supplies.Now()
-		local plan = now and now.checks[1]
-		return plan and { { text = "Vendor that may sell " .. plan.word } } or {}
-	end)
-	R.AddOffer("quiver", function()
-		local now = T.db.supplies.on and T.db.supplies.quiver ~= false and Supplies.Now()
-		local plan = now and now.quiver
-		return plan and { { text = ("Vendor with a better %s"):format(plan.word) } } or {}
-	end)
 end

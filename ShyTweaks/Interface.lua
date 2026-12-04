@@ -99,9 +99,9 @@ local FRIENDLY_NAMES = {
 local ALLY_ATLAS = "friendslist-recentallies-yellow"
 -- UI.NameFont families: the chosen face for Latin and Cyrillic, Blizzard's fonts for Korean and Chinese.
 local FONTS = {
-	{ value = "shy", text = "Rounded", font = Shy.FONT_ROUNDED,
+	{ value = "shy", text = "ShyUI", font = Shy.FONT_ROUNDED,
 		files = { roman = Shy.FONT_ROUNDED, russian = Shy.FONT_ROUNDED } },
-	{ value = "game", text = "Game font", font = "Fonts\\FRIZQT__.TTF",
+	{ value = "game", text = "Forever", font = "Fonts\\FRIZQT__.TTF",
 		files = { roman = "Fonts\\FRIZQT__.TTF", russian = "Fonts\\FRIZQT___CYR.TTF" } },
 }
 local OUTLINES = { none = "", thin = "OUTLINE", thick = "OUTLINE, THICK" }

@@ -485,7 +485,9 @@ function R.Post()
 		T:Print("no channel to post in. Join LookingForGroup or pick channels in the settings.")
 		return
 	end
-	local text = R.PostText()
+	-- (Ending in the family's mark, kept when the words are long.)
+	local tag = " " .. Shy.UI.CHAT_TAG
+	local text = R.PostText():sub(1, 255 - #tag) .. tag
 	for _, channel in ipairs(channels) do
 		C_ChatInfo.SendChatMessage(text, "CHANNEL", nil, channel.id)
 	end

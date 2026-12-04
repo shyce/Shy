@@ -108,10 +108,12 @@ local function RackGrip(key, side)
 		return nil
 	end
 	-- The host is what the rack is docked beside now (Rack.lua: the wing, or the action bars while the wing
-	-- is out of its place).
-	local host = ns.Rack.Dock(ns.Layout.Plan(), side).host
+	-- is out of its place), by the plan the rack was stood by.
+	local host = ns.Rack.Dock(ns.Rack.plan or ns.Layout.Plan(), side).host
 	local half = UIParent:GetWidth() / 2
-	hosts[key] = { host[1] + half, host[2], host[3] + half, host[4], side = side }
+	local at = hosts[key] or {}
+	at[1], at[2], at[3], at[4], at.side = host[1] + half, host[2], host[3] + half, host[4], side
+	hosts[key] = at
 	local centre = (side > 0 and l or r) - side * Console.SEAM / 2
 	return centre - Console.GRIP / 2, host[2], centre + Console.GRIP / 2, host[4]
 end
@@ -157,6 +159,7 @@ end
 -- The racks moved, came or went: their drawers follow, as they are (one out under the mouse stays out).
 function W.Sync()
 	for _, d in pairs(racks) do d:Sync() end
+	W.Reveal()   -- (the reveal's list of bars and their rectangles with them)
 end
 
 function W.Apply()
@@ -196,19 +199,48 @@ end
 -- bar, and in Edit Mode. The racks' drawers stand down meanwhile: the reveal has the side bars.
 local REVEAL = { fade = 0.15, linger = 0.6, look = 0.05 }   -- seconds: in or out; after you leave; between looks
 local ROWS = { "MultiBarBottomLeft", "MultiBarBottomRight" }
-local shown = { on = false, level = 0, want = 0, left = 0, wait = 0 }
+local SIDES = { right = 1, left = -1 }
+-- x, y: the mouse as last looked at, and `over` what was found there (looked for again only once it moves).
+-- dirty: a faded frame was given another alpha than ours. poll: one of them can't say so yet.
+local shown = { on = false, level = 0, want = 0, left = 0, wait = 0, over = false, dirty = false, writing = false }
 local revealer
+local faded, followed, rowsAt = {}, {}, {}
 
--- The frames the reveal fades: bars 2 and 3, the side bars and their racks. (The housing grows over bars 2 and 3
--- as they come: H.Grow.)
+-- Someone else set a faded frame's alpha (a drawer, the game): ours is laid again at the next look.
+local Alpha = Shy.Clocked("ShyDock reveal: a bar's alpha set", function()
+	if shown.on and not shown.writing then shown.dirty = true end
+end)
+
+-- The frames the reveal fades: bars 2 and 3, the side bars and their racks, listed anew. (The housing grows over
+-- bars 2 and 3 as they come: H.Grow.)
 local function Faded()
-	local list = {}
-	for _, name in ipairs(ROWS) do list[#list + 1] = _G[name] end
-	for key, side in pairs({ right = 1, left = -1 }) do
-		list[#list + 1] = ns.Layout.RackBar(side)
-		list[#list + 1] = ns.Rack.frames and ns.Rack.frames[key]
+	local n = 0
+	for _, name in ipairs(ROWS) do
+		local frame = _G[name]
+		if frame then n = n + 1; faded[n] = frame end
 	end
-	return list
+	for key, side in pairs(SIDES) do
+		local bar = ns.Layout.RackBar(side)
+		if bar then n = n + 1; faded[n] = bar end
+		local rack = ns.Rack.frames and ns.Rack.frames[key]
+		if rack then n = n + 1; faded[n] = rack end
+	end
+	for i = n + 1, #faded do faded[i] = nil end
+	-- (A bar of the game's is left unhooked in a fight: until it ends, every look lays ours again.)
+	local fight = InCombatLockdown()
+	shown.poll = false
+	for i = 1, n do
+		local frame = faded[i]
+		if not followed[frame] then
+			if fight and frame:IsProtected() then
+				shown.poll = true
+			else
+				followed[frame] = true
+				hooksecurefunc(frame, "SetAlpha", Alpha)
+			end
+		end
+	end
+	return faded
 end
 
 -- Where bars 2 and 3 stand, wrapped as the housing is (the bars' own rectangles, read, never anchored to: they are
@@ -227,48 +259,59 @@ local function Rows()
 		shown.rows = nil
 		return
 	end
-	l, b, r, t = Console.Wrap(l, b, r, t)
-	shown.rows = { l, b, r, t }   -- (where the mouse calls them, and how far the housing grows)
+	-- (Where the mouse calls them, and how far the housing grows.)
+	rowsAt[1], rowsAt[2], rowsAt[3], rowsAt[4] = Console.Wrap(l, b, r, t)
+	shown.rows = rowsAt
+end
+
+local function In(x, y, l, b, r, t)
+	return l ~= nil and x >= l and x <= r and y >= b and y <= t
 end
 
 -- Is the mouse over the bars: the housing, the rows' housing, a rack (each as the console keeps its rectangle)?
-local function Over()
-	local x, y = GetCursorPosition()
-	if x == nil or issecretvalue(x) or issecretvalue(y) then return false end
+local function Over(x, y)
 	local scale = UIParent:GetEffectiveScale()
 	x, y = x / scale, y / scale
-	local function In(l, b, r, t)
-		return l ~= nil and x >= l and x <= r and y >= b and y <= t
-	end
-	local housing, rowsAt = ns.Housing.rect, shown.rows
-	return (housing ~= nil and In(housing[1], housing[2], housing[3], housing[4]))
-		or (rowsAt ~= nil and In(rowsAt[1], rowsAt[2], rowsAt[3], rowsAt[4]))
-		or In(RackRect("right")) or In(RackRect("left"))
+	local housing, rows = ns.Housing.rect, shown.rows
+	return (housing ~= nil and In(x, y, housing[1], housing[2], housing[3], housing[4]))
+		or (rows ~= nil and In(x, y, rows[1], rows[2], rows[3], rows[4]))
+		or In(x, y, RackRect("right")) or In(x, y, RackRect("left"))
 end
 
+-- (The mouse where it was last looked at: what was found there stands. What moves a rectangle forgets it.)
 local function Wanted()
-	return Over() or GetCursorInfo() ~= nil or EditModeManagerFrame:IsEditModeActive()
+	if GetCursorInfo() ~= nil or EditModeManagerFrame:IsEditModeActive() then return true end
+	local x, y = GetCursorPosition()
+	if x == nil or issecretvalue(x) or issecretvalue(y) then
+		shown.x, shown.over = nil, false
+	elseif x ~= shown.x or y ~= shown.y then
+		shown.x, shown.y, shown.over = x, y, Over(x, y)
+	end
+	return shown.over
 end
 
 -- Every faded frame at the reveal's level (set only where it differs: a drawer or the game may have set another).
 local function Level(level)
-	for _, frame in ipairs(Faded()) do
+	shown.dirty, shown.writing = false, true
+	for _, frame in ipairs(faded) do
 		if frame:GetAlpha() ~= level then frame:SetAlpha(level) end
 	end
+	shown.writing = false
 	ns.Housing.Grow(shown.rows and shown.rows[4] or nil, shown.on and level or 0)
 end
 
+-- A look every REVEAL.look: at rest it reads the mouse and nothing else.
 local function Step(_, elapsed)
 	shown.wait = shown.wait - elapsed
 	if shown.wait <= 0 then
 		shown.wait = REVEAL.look
 		if Wanted() then
 			shown.want, shown.left = 1, REVEAL.linger
-		else
+		elseif shown.want ~= 0 then
 			shown.left = shown.left - REVEAL.look
 			if shown.left <= 0 then shown.want = 0 end
 		end
-		Level(shown.level)
+		if shown.dirty or shown.poll then Level(shown.level) end
 	end
 	if shown.level ~= shown.want then
 		local step = elapsed / REVEAL.fade
@@ -298,7 +341,9 @@ function W.Reveal()
 		for _, d in pairs(racks) do d:Apply() end
 	end
 	Rows()
+	shown.x = nil
 	if on then
+		Faded()
 		Level(shown.level)
 		revealer:Show()
 	else
@@ -359,7 +404,7 @@ function W.Start()
 	driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
 	Shy.Entered(driver)
-	driver:SetScript("OnEvent", function(_, event)
+	driver:SetScript("OnEvent", Shy.Clocked("ShyDock drawers: the game's news", function(_, event)
 		-- A fight begins: the parked rows are brought back while they still may be; after it they are parked again.
 		-- Rows that aren't parked (the drawer pinned out, or no drawer) have nothing to change as it begins.
 		-- (Only their scale changes: Arrange.Park sets that alone, and nothing else is arranged again.)
@@ -376,7 +421,7 @@ function W.Start()
 			end
 		end
 		W.Touch()
-	end)
+	end))
 	EventRegistry:RegisterCallback("EditMode.SavedLayouts", W.Touch, W)
 	EventRegistry:RegisterCallback("EditMode.Exit", W.Touch, W)
 	Shy:On("SHY_HUD_MOVED", W.Touch)

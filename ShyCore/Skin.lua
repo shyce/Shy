@@ -82,6 +82,8 @@
 --   slot:Quality(quality) / slot:Quality()  -- the quality of the item in it (Enum.ItemQuality): a line of its color
 --                                       -- round the rim and a light round the slot, a grey item's frame dull
 --   slot:Dim(bool)                      -- not what is looked for: frame and quality faint
+--   slot:Drop(shown, lit)               -- a choice behind it: a tab on its foot with a dropdown's vee, in the mark's
+--                                       -- color (else your accent); lit while the list it opens is open
 --   Shy.Slot.Pin(host, anchor, corner)  -- a pin on a slot's corner (a quest's item, junk, an upgrade): pin:Set(kind)
 --   slot:Empty(empty)                   -- dim frame
 --   slot:SetShown(shown), :Show(), :Hide()  -- every piece, kept as set for when it shows
@@ -1013,9 +1015,9 @@ local SHADE = { 0, 0, 0, 0.64 }   -- the default swipe color (CooldownFrameTempl
 --   quality, glint      an item's quality (slot:Quality): a line of its color round the slot's outer edge, and the
 --                       light that line catches (the pocket has no line: its lip carries the color)
 local EVERY = { TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
-local DRAWN_PIECES = { "flat", "new", "ring", "halo", "band", "glass", "obsidian", "double", "corners", "inset", "stitch", "plate", "ink", "inkTone",
+local DRAWN_PIECES = { "flat", "new", "ring", "drop", "halo", "band", "glass", "obsidian", "double", "corners", "inset", "stitch", "plate", "ink", "inkTone",
 	"lace", "saddle", "gilt", "neon", "phosphor", "vine", "markBand", "quality", "glint" }
-local FILES = { flat = "Flat", new = "New", ring = "Ring", halo = "Halo", band = "Band", glass = "Glass", obsidian = "Obsidian",
+local FILES = { flat = "Flat", new = "New", ring = "Ring", drop = "Drop", halo = "Halo", band = "Band", glass = "Glass", obsidian = "Obsidian",
 	double = "Double", corners = "Corners", inset = "Inset", stitch = "Stitch", plate = "Plate", ink = "Ink", inkTone = "InkTone",
 	lace = "Lace", saddle = "Saddle", gilt = "Gilt", neon = "Neon", phosphor = "Phosphor", vine = "Vine", markBand = "MarkBand",
 	quality = "Quality", glint = "Glint",
@@ -1545,6 +1547,22 @@ local function Colors(slot)
 	slot.halo:SetAlpha(bloom or HALO_ALPHA)
 	if halo == "hover" and not bloom then slot.halo:SetDrawLayer("HIGHLIGHT", 1) else slot.halo:SetDrawLayer("ARTWORK", 6) end
 	slot.halo:SetShown(not off and not slot.bare and (bloom ~= nil or (halo ~= nil and (halo ~= "hover" or slot.showHover))))
+	-- The drop tab (slot:Drop): the mark's color, else your accent; lit, a step toward white.
+	local tab = slot.dropTab
+	if tab then
+		local show = slot.drops == true and not off and not slot.bare
+		if show then
+			local r, g, b
+			if mark then r, g, b = mark[1], mark[2], mark[3] else r, g, b = Shy.Theme.Accent() end
+			if slot.dropLit then
+				local k = Slot.DROP_LIT
+				r, g, b = r + (1 - r) * k, g + (1 - g) * k, b + (1 - b) * k
+			end
+			tab:SetVertexColor(r, g, b)
+			tab:SetAlpha(slot.dim and QUALITY.faint or 1)
+		end
+		tab:SetShown(show)
+	end
 end
 
 local function PlaceCount(slot)
@@ -1605,6 +1623,7 @@ local function Dress(slot)
 	slot.markPiece = MarkPiece(shape, style, slot.flat)
 	if slot.markPiece then Lay(slot.lip, shape, slot.markPiece, to, x, y, level) end
 	if slot.gem then QUALITY.Lay(slot) end
+	if slot.dropTab then Lay(slot.dropTab, shape, "drop", to, x, y, level) end
 	Clip(slot)
 	PlaceCount(slot)
 	Colors(slot)
@@ -1736,6 +1755,22 @@ function SlotMixin:Dim(dim)
 	Colors(self)
 end
 
+-- A choice behind the slot: a click opens a list to pick from (ShyBuffs: whom to ask, when several could give it).
+-- A tab on the frame's foot with a dropdown's vee, made the first time it shows. lit: the list is open.
+Slot.DROP_LIT = 0.45   -- how far toward white the tab goes while its list is open
+function SlotMixin:Drop(shown, lit)
+	shown, lit = shown and true or false, lit and true or false
+	if (self.drops or false) == shown and (self.dropLit or false) == lit then return end
+	self.drops, self.dropLit = shown, lit
+	if shown and not self.dropTab then
+		-- (Over the frame and the new line, under the pins.)
+		self.dropTab = self.owner:CreateTexture(nil, "OVERLAY", nil, -6)
+		self[#self + 1] = self.dropTab
+		if self.shape then Lay(self.dropTab, self.shape, "drop", self.to, self.x, self.y, self.level) end
+	end
+	Colors(self)
+end
+
 function SlotMixin:Steel(color)
 	if self.steel == color then return end
 	self.steel = color
@@ -1796,6 +1831,7 @@ function SlotMixin:Hide() self:SetShown(false) end
 function SlotMixin:Undress()
 	self.off = true
 	self.mark, self.quality, self.empty, self.bare, self.fresh = nil, nil, false, false, false
+	self.drops, self.dropLit = false, false
 	Clip(self)
 	wipe(self.clipped)
 	Colors(self)
@@ -2330,6 +2366,15 @@ function Kit:Plate(owner, opts)
 			-- the whole header, edge to line); a plate fitted to another rect says its own (`looks.head`).
 			local rim = opts.panel and 2 or 1
 			s.look.zoneHead = (fit and fit.head) or (opts.title and not fit and ((opts.panel and opts.cap) and opts.title or rim + opts.title) + UI.LINE) or 0
+			-- The forged make's edge drawn crisp with the look's own, the strip inside it on the same pixels (its line
+			-- hangs from the strip's foot): UI.LookLay, UI.HeadParts.
+			if s.edge and not fit then
+				UI.LookWear(s.edge, UI.EDGE, nil, nil, UI.EDGE_SLICE)
+				UI.LookLay(s.look, s.edge, 0)
+			end
+			if s.strip then
+				UI.HeadParts(s.look, { strip = s.strip, to = to, inset = inset, rim = rim, height = s.headStripH, under = true })
+			end
 		end
 		return s
 	end)
@@ -2418,7 +2463,9 @@ end
 -- icon = a glyph's file in the middle (iconSize, 12): dim at rest, the head's ink under the mouse (a twin in
 -- the HIGHLIGHT layer). The set's .icon and .iconHot are those two; set:Turn(radians) turns both and
 -- set:Stand(point, ...) stands both elsewhere. label = words in the middle instead (labelSize, 12), the same way.
-local KEY_LIGHT, KEY_GLOW, KEY_WASH = 0.9, 0.35, 0.14
+-- (Its stack is our own button's, a few sublevels down: the face at FACE, what lies under it at UNDER.)
+local KEY_LIGHT, KEY_ON, KEY_WASH = 0.9, 0.3, 0.08   -- light along its top: the primary's, on; the hover's wash
+local KEY_SUB = { UNDER = -8, FACE = -7, TEXTURE = -6, SHEEN = -5, GLOSS = -4 }
 
 local function KeyLight(s, name, owner, layer, sub, plate)
 	local t = Add(s, name, owner:CreateTexture(nil, layer, nil, sub))
@@ -2440,6 +2487,13 @@ local function KeyFace(s)
 	s.gloss:SetVertexColor(1, 1, 1, s.held and gloss / 3 or gloss)
 	s.gloss:SetShown(make.gloss and true or false)   -- the look's finish: glossed or matte
 	s.inset:SetShown(s.held == true)                 -- held: the face pushed below its edge
+	-- The light round it (Eclipse's): a little at rest, up under the mouse, steadier on, as on our own.
+	if s.halo and make.halo then
+		local hover = UI.KeyHover(make)
+		local a = (s.held and 0.3) or (s.over and (hover.halo or 0.6)) or ((s.on or s.primary) and 0.35) or make.haloRest or 0
+		if s.primary and make.prime == "halo" then a = 1 end
+		s.halo:SetAlpha(a)
+	end
 end
 
 -- The look's button make on a game button's set (UI.KEY_MAKES): the edge and its hot twin in the make's art, its
@@ -2472,24 +2526,25 @@ end
 local function KeyPieces(set, make)
 	local M, fill = UI.KEY_MEASURES, set.fill
 	if (make.grain or make.brushed or make.frost) and not set.face then
-		local face = KeyPiece(set, "face", "BACKGROUND", -7)
+		local face = KeyPiece(set, "face", "BACKGROUND", KEY_SUB.TEXTURE)
 		face:SetPoint("TOPLEFT", fill, "TOPLEFT", M.FACE_IN, -M.FACE_IN)
 		face:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", -M.FACE_IN, M.FACE_IN)
 	end
 	if make.brushed and not set.sheen then
-		local sheen = KeyPiece(set, "sheen", "BACKGROUND", -6)
+		local sheen = KeyPiece(set, "sheen", "BACKGROUND", KEY_SUB.SHEEN)
 		sheen:SetAllPoints(set.face)
 		sheen:SetTexture(UI.LookArt.METAL_SHEEN)
 		sheen:SetVertexColor(1, 1, 1, 0.35)
 	end
+	-- (Behind the face, as on our own: only what gets round its edge is seen.)
 	if make.halo and not set.halo then
-		local halo = KeyPiece(set, "halo", "HIGHLIGHT", -1)
+		local halo = KeyPiece(set, "halo", "BACKGROUND", KEY_SUB.UNDER)
 		halo:SetTexture(UI.KEY_HALO)
 		halo:SetTextureSliceMargins(M.HALO_SLICE, M.HALO_SLICE, M.HALO_SLICE, M.HALO_SLICE)
 		halo:SetPoint("TOPLEFT", fill, "TOPLEFT", -M.HALO, M.HALO)
 		halo:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", M.HALO, -M.HALO)
 		halo:SetBlendMode("ADD")
-		Shy.Theme.Tint(halo, Shy.Theme.Accent, 0.55)
+		Shy.Theme.Tint(halo, Shy.Theme.Accent, 1)
 	end
 	if make.trim == "bracket" and not set.brackets then
 		set.brackets = {}
@@ -2516,7 +2571,7 @@ local function KeyPieces(set, make)
 		end)
 	end
 	if make.foot and not set.footBand then
-		local band = KeyPiece(set, "footBand", "BACKGROUND", -6)
+		local band = KeyPiece(set, "footBand", "BACKGROUND", KEY_SUB.SHEEN)
 		band:SetColorTexture(1, 1, 1, 1)
 		band:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", M.FACE_IN, M.FACE_IN)
 		band:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", -M.FACE_IN, M.FACE_IN)
@@ -2596,6 +2651,9 @@ local function KeyBuilt(set, make)
 		host.shyBuilt[make] = parts
 		for _, t in ipairs(parts) do
 			t:SetParent(set.owner)
+			-- (Laid for our own button, whose face is at sublevel 0: what goes under that face goes under this one.)
+			local layer, sub = t:GetDrawLayer()
+			if layer == "BACKGROUND" and (sub or 0) < 0 then t:SetDrawLayer("BACKGROUND", KEY_SUB.UNDER) end
 			set.built = (set.built or 0) + 1
 			Add(set, "built" .. set.built, t)
 		end
@@ -2615,7 +2673,7 @@ end
 -- marked for hover and press. Only on a text button that asks (opts.own): other kit:Key buttons wear forged there.
 local function KeyOwnArt(set, make)
 	KeyBuilt(set, make)
-	for _, name in ipairs({ "fill", "edge", "gloss", "light", "wash", "hot", "glow", "inset", "face", "sheen", "halo" }) do
+	for _, name in ipairs({ "fill", "edge", "gloss", "light", "lift", "wash", "hot", "glow", "inset", "face", "sheen", "halo" }) do
 		if set[name] then set[name]:Hide() end
 	end
 	KeyMarks(set)
@@ -2636,7 +2694,6 @@ local function KeyMake(set)
 	set.fill:Show()
 	set.edge:Show()
 	set.wash:Show()
-	set.glow:SetShown(not set.primary)
 	local M = UI.KEY_MEASURES
 	local m = make.edge[2]
 	local w, h = set.fill:GetSize()
@@ -2648,6 +2705,15 @@ local function KeyMake(set)
 	local lit = set.primary or set.on
 	Theme.Tint(set.edge, UI.KeyRim(make, lit, Theme.skin.metal))
 	set.hot:SetShown(make.hot == true)
+	-- Its hover as the make has it (UI.KeyHover): a lift of its color over the face, light along its top, the
+	-- accent's wash (none where the make says none: paper isn't lit, a slab stays dark).
+	local hover = UI.KeyHover(make)
+	Theme.Tint(set.lift, hover.color or UI.KEY_MEASURES.WHITE, 1)
+	set.lift:SetAlpha(hover.lift or 0)
+	set.lift:SetShown((hover.lift or 0) > 0)
+	Theme.Tint(set.glow, Theme.light, hover.light or 0.4)
+	set.glow:SetShown(not set.primary and (hover.light or 0.4) > 0)
+	Theme.Tint(set.wash, Theme.AccentSolid, set.primary and KEY_WASH * 0.7 or KEY_WASH)
 	KeyPieces(set, make)
 	local file = (make.face and make.face()) or (make.grain and UI.LookArt.GRAIN) or (make.brushed and UI.LookArt.BRUSHED) or (make.frost and UI.FROST) or nil
 	if file then
@@ -2691,7 +2757,7 @@ function Kit:Key(owner, opts)
 	local set = Own(self, owner, opts.key or "key", function()
 		local s = { plate = true }
 		-- The face is the plate: every other piece stands on it.
-		local fill = Add(s, "fill", Sliced(owner, "BACKGROUND", -8, UI.KEY_FACE, UI.KEY_SLICE))
+		local fill = Add(s, "fill", Sliced(owner, "BACKGROUND", KEY_SUB.FACE, UI.KEY_FACE, UI.KEY_SLICE))
 		if opts.size then
 			fill:SetPoint("CENTER", owner, "CENTER", (inset[1] - inset[3]) / 2, (inset[4] - inset[2]) / 2)
 			fill:SetSize(opts.size, opts.size)
@@ -2705,12 +2771,13 @@ function Kit:Key(owner, opts)
 			return t
 		end
 		-- The gloss from just under the top edge to the middle.
-		local gloss = Add(s, "gloss", owner:CreateTexture(nil, "BACKGROUND", nil, -7))
+		local gloss = Add(s, "gloss", owner:CreateTexture(nil, "BACKGROUND", nil, KEY_SUB.GLOSS))
 		gloss:SetTexture(UI.GLOSS)
 		gloss:SetPoint("TOPLEFT", fill, "TOPLEFT", 3, -2)
 		gloss:SetPoint("BOTTOMRIGHT", fill, "RIGHT", -3, 0)
 		Piece("edge", UI.KEY_EDGE, "BORDER", 0)
 		KeyLight(s, "light", owner, "ARTWORK", 0, fill)
+		Piece("lift", UI.KEY_FACE, "HIGHLIGHT", -1)
 		Piece("wash", UI.KEY_FACE, "HIGHLIGHT", 0)
 		Piece("hot", UI.KEY_EDGE, "HIGHLIGHT", 1)
 		KeyLight(s, "glow", owner, "HIGHLIGHT", 2, fill)
@@ -2786,15 +2853,12 @@ function Kit:Key(owner, opts)
 	-- on: lit at rest (a tool in use): the hot edge and a softer light along its top.
 	local on = opts.on == true
 	set.on = on
-	Theme.Tint(set.light, Theme.light, set.primary and KEY_LIGHT or KEY_GLOW)
+	Theme.Tint(set.light, Theme.light, set.primary and KEY_LIGHT or KEY_ON)
 	set.light:SetShown(set.primary or on)
 	-- The look's make (its edge's color at rest among it), and again when the look changes.
 	keys[set] = kit
 	KeyMake(set)
-	Theme.Tint(set.wash, Theme.AccentSolid, set.primary and KEY_WASH * 0.7 or KEY_WASH)
 	Theme.Tint(set.hot, UI.colors.hot)
-	Theme.Tint(set.glow, Theme.light, KEY_GLOW)
-	set.glow:SetShown(not set.primary)
 	if set.icon and opts.icon then
 		local size = opts.iconSize or 12
 		for _, t in ipairs({ set.icon, set.iconHot, set.iconShade }) do

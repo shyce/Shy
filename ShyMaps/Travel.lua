@@ -1139,16 +1139,26 @@ local function Build()
 	lit = { pen = Maps.Pen(sheet, "TOPLEFT", sheet, true, true) }
 end
 
-ns.Layer({
+-- (Kept while the map is closed: laid again only for another map, or once something of theirs changed.)
+local layer = ns.Layer({
 	id = "travel",
 	Use = function(on)
 		if on and not pen then Build() end
 		if not on then Refresh() end
 	end,
 	later = true,
+	keep = true,
 	Map = function()
 		Look()
 		Refresh()
+	end,
+	-- (Whether you are dead, and the healer nearest, in the first frame.)
+	Open = function() lookIn = 0 end,
+	Close = function()
+		if lit and lit.owner then
+			lit.owner = nil
+			LayLit()
+		end
 	end,
 	Scale = Restand,
 	Tick = function(dt)
@@ -1166,14 +1176,14 @@ ns.Layer({
 })
 
 ns.OnApply(function()
-	if View.IsOpen() then Refresh() end
+	if View.Again(layer) then Refresh() end
 end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("TAXI_NODE_STATUS_CHANGED")
 events:SetScript("OnEvent", function()
 	wipe(routesFor)
-	if View.IsOpen() then Refresh() end
+	if View.Again(layer) then Refresh() end
 end)
 
 Shy:On("SHY_TERRAIN", function()

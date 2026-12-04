@@ -162,6 +162,21 @@ local function Take(p, sub)
 	return t
 end
 
+-- A picture `span` blocks across stood on the painter's canvas, its top left the block x, y of its own grid.
+-- (kx, ky: art pixels a yard; n0, w0: the art's top left, yards.)
+local function Stand(p, t, x, y, span, kx, ky, n0, w0)
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", p.canvas, "TOPLEFT", (w0 - (32 - x * span) * BLOCK) * kx - SEAM / 2, -((n0 - (32 - y * span) * BLOCK) * ky - SEAM / 2))
+	t:SetSize(span * BLOCK * kx + SEAM, span * BLOCK * ky + SEAM)
+end
+
+-- The pictures `span` blocks across under the yards westL..westR, northT..northB: x from, to; y from, to.
+local function Range(span, westL, westR, northT, northB)
+	local size = span * BLOCK
+	return math.max(0, math.floor((32 * BLOCK - westL) / size) - MARGIN), math.min(64 / span - 1, math.floor((32 * BLOCK - westR) / size) + MARGIN),
+		math.max(0, math.floor((32 * BLOCK - northT) / size) - MARGIN), math.min(64 / span - 1, math.floor((32 * BLOCK - northB) / size) + MARGIN)
+end
+
 -- Lays the pictures under the shares left..right, top..bottom of `id`'s art on the painter's canvas (the
 -- canvas being that art's size, w by h), close ones only while a block takes CLOSE port units or more.
 function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
@@ -177,28 +192,18 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 		return false
 	end
 	local kx, ky = w / (w0 - w1), h / (n0 - n1)    -- art pixels a yard
-	local function Stand(t, x, y, span)
-		t:ClearAllPoints()
-		t:SetPoint("TOPLEFT", p.canvas, "TOPLEFT", (w0 - (32 - x * span) * BLOCK) * kx - SEAM / 2, -((n0 - (32 - y * span) * BLOCK) * ky - SEAM / 2))
-		t:SetSize(span * BLOCK * kx + SEAM, span * BLOCK * ky + SEAM)
-	end
 	-- A new map of the same world: the pictures laid stay, standing where they lie on it.
 	if p.map ~= id then
 		if p.world ~= world then
 			Terrain.Clear(p)
 		else
-			for _, t in pairs(p.laid) do Stand(t, t.bx, t.by, 1) end
-			for _, t in pairs(p.far) do Stand(t, t.tx, t.ty, t.span) end
+			for _, t in pairs(p.laid) do Stand(p, t, t.bx, t.by, 1, kx, ky, n0, w0) end
+			for _, t in pairs(p.far) do Stand(p, t, t.tx, t.ty, t.span, kx, ky, n0, w0) end
 		end
 		p.map, p.world = id, world
 	end
 	local westL, westR = w0 - left * (w0 - w1), w0 - right * (w0 - w1)
 	local northT, northB = n0 - top * (n0 - n1), n0 - bottom * (n0 - n1)
-	local function Range(span)
-		local size = span * BLOCK
-		return math.max(0, math.floor((32 * BLOCK - westL) / size) - MARGIN), math.min(64 / span - 1, math.floor((32 * BLOCK - westR) / size) + MARGIN),
-			math.max(0, math.floor((32 * BLOCK - northT) / size) - MARGIN), math.min(64 / span - 1, math.floor((32 * BLOCK - northB) / size) + MARGIN)
-	end
 	local each = scale and BLOCK * kx * scale or CLOSE    -- port units a block
 	-- (The capitals' rooms over the ground, Indoors.lua: they follow where you are as well as the view.)
 	if ns.Rooms then ns.Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, each / BLOCK) end
@@ -210,10 +215,10 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	-- A pan or a zoom that brings no other picture into the room (the canvas moves, the pictures with it):
 	-- nothing to lay. What is laid goes by the level, the ranges of blocks and whether close ones are in.
 	local fx1, fx2, fy1, fy2 = 0, -1, 0, -1
-	if level and lod[level] then fx1, fx2, fy1, fy2 = Range(lod[level][2]) end
+	if level and lod[level] then fx1, fx2, fy1, fy2 = Range(lod[level][2], westL, westR, northT, northB) end
 	local close = each >= CLOSE
 	local cx1, cx2, cy1, cy2 = 0, -1, 0, -1
-	if close then cx1, cx2, cy1, cy2 = Range(1) end
+	if close then cx1, cx2, cy1, cy2 = Range(1, westL, westR, northT, northB) end
 	local was = p.laidFor
 	if was and not p.short and was.level == level and was.close == close and was.most == most
 		and was[1] == fx1 and was[2] == fx2 and was[3] == fy1 and was[4] == fy2
@@ -226,7 +231,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	local wantFar, farShort = {}, false
 	if level and lod[level] then
 		local span, tiles = lod[level][2], lod[level][3]
-		local x1, x2, y1, y2 = Range(span)
+		local x1, x2, y1, y2 = Range(span, westL, westR, northT, northB)
 		local missing, dist, n = p.farMissing or {}, p.farDist or {}, 0
 		p.farMissing, p.farDist = missing, dist
 		local mx = (32 * BLOCK - (westL + westR) / 2) / (span * BLOCK)
@@ -258,7 +263,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 			local t = Take(p, -3)
 			t:SetTexture(LOD .. world .. "_" .. level .. "_" .. tx .. "_" .. ty, nil, nil, "LINEAR")
 			t.tx, t.ty, t.span = tx, ty, span
-			Stand(t, tx, ty, span)
+			Stand(p, t, tx, ty, span, kx, ky, n0, w0)
 			p.far[key] = t
 		end
 	end
@@ -274,7 +279,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	local want = {}
 	p.short = false
 	if each >= CLOSE then
-		local x1, x2, y1, y2 = Range(1)
+		local x1, x2, y1, y2 = Range(1, westL, westR, northT, northB)
 		if (x2 - x1 + 1) * (y2 - y1 + 1) <= MOST then
 			local missing = p.missing
 			local n = 0
@@ -306,7 +311,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 				local t = Take(p, -2)
 				t:SetTexture(blocks[block], nil, nil, "TRILINEAR")
 				t.bx, t.by = bx, by
-				Stand(t, bx, by, 1)
+				Stand(p, t, bx, by, 1, kx, ky, n0, w0)
 				p.laid[block] = t
 			end
 		end

@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffQuest|r
 ## Notes: Your next quest step, the way there, and leveling guides |cff888888/shy quest|r
 ## Author: Shyce Cream
-## Version: 5.4.8
-## X-Date: 2026-12-02
+## Version: 5.4.10
+## X-Date: 2026-12-04
 ## IconTexture: Interface\AddOns\ShyQuest\Media\ShyQuestMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -41,9 +41,13 @@ Data\Spots.lua
 Data\Offers.lua
 Data\Stories.lua
 Data\MustDo.lua
+Data\Facts.lua
+Data\Pace.lua
+Data\Weights.lua
 Data.lua
 World.lua
 Log.lua
+Weigh.lua
 Zones.lua
 Guide.lua
 Route.lua
@@ -89,7 +93,9 @@ Dungeons.lua
 Run.lua
 Legacy.lua
 Supplies.lua
+Aside.lua
 Stock.lua
+Choice.lua
 Aid.lua
 Hearth.lua
 Teleport.lua

@@ -155,8 +155,8 @@ function Trip:Clocked(holder)
 		tag:Hide()
 		return
 	end
-	local per = tag:GetEffectiveScale() / PixelUtil.GetPixelToUIUnitFactor()
-	if not (per > 0) then return end
+	local per = UI.Per(tag)
+	if not per then return end
 	local unit = 1 / per
 	-- (An even height, so its round ends are whole pixels: the capsule sheet's rows run least to most.)
 	local h = math.max(CAPSULE.least + 2 * TAG.rim, math.min(CAPSULE.most, 2 * math.floor(TAG.tall * per / 2 + 0.5)))
@@ -520,10 +520,11 @@ end
 
 function Trip:SetupMap()
 	if self.map or not WorldMapFrame then return end
-	local map = { frame = Maps.MapLayer(1), on = { fx = {}, fy = {} } }
+	-- (Its line under every marker on the map, its own mark over them.)
+	local map = { frame = Maps.LineLayer(1), over = Maps.MapLayer(1), on = { fx = {}, fy = {} } }
 	self.map = map
 	map.pen = Maps.Pen(map.frame, "TOPLEFT", map.frame, true, true)
-	map.mark = self:NewMark(map.frame, MAP_SIZE)
+	map.mark = self:NewMark(map.over, MAP_SIZE)
 	map.mark:Hide()
 	-- A zoom's steps: the line stands on the map, which carries it, a little too broad or fine meanwhile. It is laid
 	-- as it should be once the zoom has been still a moment, and nothing is laid while it moves.

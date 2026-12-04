@@ -336,20 +336,27 @@ function SyncArmed(h)
 end
 
 local sinceWatch = 0
-watch:SetScript("OnUpdate", function(_, elapsed)
+watch:SetScript("OnUpdate", Shy.Clocked("ShyTweaks armed: lit buttons looked at", function(_, elapsed)
 	sinceWatch = sinceWatch + elapsed
 	if sinceWatch < RECHECK then return end
 	sinceWatch = 0
 	for h in pairs(lit) do SyncArmed(h) end
-end)
+end))
 
-local function SyncArmedItems()
+local function ArmedItems()
 	EachItem(SyncArmed)
+end
+-- (The game says these several times a frame: the cooldown manager's icons are looked at once, the frame after.)
+local function ArmedLater()
+	if armed.running then ArmedItems() end
+end
+local function SyncArmedItems()
+	Later("armed", ArmedLater)
 end
 
 local function SyncArmedAll()
 	for _, h in ipairs(Buttons()) do SyncArmed(h) end
-	SyncArmedItems()
+	ArmedItems()
 end
 
 armed = ns.Feature({
@@ -374,7 +381,7 @@ armed = ns.Feature({
 			armedKit:Hide(h.frame.CheckedTexture)
 			SyncArmed(h)
 		end
-		SyncArmedItems()
+		ArmedItems()
 		if ns.WarmIcons then ns.WarmIcons() end
 	end,
 	Disable = function()
@@ -601,6 +608,7 @@ afford = ns.Feature({
 			},
 			desc = "The fill takes your accent color, or the color of the power it waits for." },
 	},
+	units = { UNIT_POWER_FREQUENT = "player" },
 	events = {
 		UNIT_POWER_FREQUENT = Power,
 		ACTIONBAR_SLOT_CHANGED = Reread,
@@ -757,7 +765,7 @@ function FollowItem(h)
 end
 
 function SyncItems()
-	if armed.running then SyncArmedItems() end
+	if armed.running then ArmedItems() end
 	if afford.running then EachItem(Read) end
 end
 
@@ -777,7 +785,7 @@ local function Warm(h)
 		art.ring:SetShown(h.far or false)
 	end
 end
-warmer:SetScript("OnUpdate", function(self)
+warmer:SetScript("OnUpdate", Shy.Clocked("ShyTweaks icons: art made ahead", function(self)
 	if InCombatLockdown() then return end
 	local list = Buttons()
 	local done = 0
@@ -798,7 +806,7 @@ warmer:SetScript("OnUpdate", function(self)
 		end
 		self:Hide()
 	end
-end)
+end))
 local function WarmAll()
 	warmAt, warmItems = 1, true
 	warmer:Show()

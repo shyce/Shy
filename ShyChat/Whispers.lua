@@ -705,8 +705,9 @@ function HostLay()
 	end
 	Cover(up)
 	if up and host.current then Read(talks[host.current]) end
-	-- Ours came, went or opened: the row as the chat's look keeps it (the open tab in view).
+	-- Ours came, went or opened: the row as the chat's look keeps it (the open tab in view), and its toolbar.
 	ns.Look.SettleTabs()
+	ns.Window.Wake()
 	Keys()
 end
 

@@ -35,6 +35,9 @@
 --   confirm    a button that asks first.        placeholder, maxLetters: of words you type
 --   height     of a piece of your own: a number, or function(width) (asked again whenever a setting changes)
 --   sub        it hangs on the setting above it: stood in a little
+--   shows(v)   a choice kept as one that follows something (the theme: "look"): the choice it gives now, shown and
+--              ticked. Picking that one follows it again; any other is yours, marked as changed
+--   dropdown   true: a choice in a dropdown, however few and short its words
 --   kind       only where the rest doesn't say it: "toggle", "slider", "choice", "color", "text", "action",
 --              "note", "custom"
 -- The list itself may say:
@@ -218,6 +221,11 @@ end
 
 function Settings.Set(m, ...)
 	local e, db = m.e, m.group.addon.db
+	-- (One that follows something, set to what it gives now: it follows again, as it shipped.)
+	if e.shows then
+		local value, default = ..., Settings.Default(m)
+		if default ~= nil and value ~= default and e.shows(default) == value then return Settings.Set(m, default) end
+	end
 	if e.set then
 		e.set(...)
 	elseif m.path and db then
@@ -507,7 +515,7 @@ local function Searching() return drawing.query ~= "" end
 -- Returns how wide the row of them is, or nil for a dropdown.
 local function Side(e)
 	local items = e.items
-	if type(items) ~= "table" or #items > S.FEW then return nil end
+	if e.dropdown or type(items) ~= "table" or #items > S.FEW then return nil end
 	-- (Every side is as wide as the longest word needs: a word must never be cut. Too wide, it is a dropdown.)
 	local longest = 0
 	for _, item in ipairs(items) do longest = max(longest, #item.text) end
@@ -781,6 +789,13 @@ local function Items(e)
 	return items or {}
 end
 
+-- The choice a row shows: the one it holds, or the one that gives now (e.shows).
+local function Showing(m)
+	local value = Settings.Get(m)
+	if m.e.shows then return m.e.shows(value) end
+	return value
+end
+
 function Make.choice(m)
 	local row = Base(m)
 	Says(row)
@@ -794,7 +809,7 @@ function Make.choice(m)
 		local labels = {}
 		for i, item in ipairs(items) do labels[i] = item.text end
 		row.control = UI.Segmented(row, labels, function()
-			local now = Settings.Get(m)
+			local now = Showing(m)
 			for i, item in ipairs(items) do
 				if item.value == now then return i end
 			end
@@ -808,7 +823,7 @@ function Make.choice(m)
 			self:SetAlpha(Enabled(m) and 1 or 0.4)
 		end
 	else
-		row.control = UI.Dropdown(row, nil, items, function() return Settings.Get(m) end, function(value) Settings.Set(m, value) end,
+		row.control = UI.Dropdown(row, nil, items, function() return Showing(m) end, function(value) Settings.Set(m, value) end,
 			{ width = S.PICK, enabled = enabled })
 		if type(e.items) == "function" then
 			-- A list that changes is read again with the row. (SetItems reads the dropdown itself: once.)
@@ -1268,7 +1283,7 @@ local function Fill(fresh)
 		if total == 0 then room.empty:SetText("Nothing found for \"" .. room.query .. "\". Try another word.") end
 	else
 		items = Browse()
-		room.count:SetText(model.count .. " settings")
+		room.count:SetText(Settings.Count() .. " settings")   -- (counted again if the list was told anew)
 		room.empty:Hide()
 	end
 	room.at = nil

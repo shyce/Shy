@@ -6,11 +6,12 @@
 --
 --   M.Collect(now)            a full clean-up now: M.heapKept, M.kept[addon], the rings, then the judgement
 --   M.SetWatch(on)            a clean-up every T.db.watch seconds while the window is open
+--   M.WatchDue(now)           the next of them is due
 --   M.Empty(cache)            empties one cache; M.freed[cache] = KB it freed
 --   M.Weigh(root, seen)       entries and tables under a table (each once; frames are the game's and not walked)
 --   M.WeighAddon(name)        weighs what the addon registered to keep: M.weighed[name] = { { name, entries, tables } }
 --   M.StartChurn(seconds)     the clean-up held off that long; M.churnBy[addon] = KB a second once it ends
---   M.Tick(now)               the refresh's share: stillness, Watch, the idle check, the churn's countdown
+--   M.Tick(now)               the refresh's share: stillness, and the idle check every few seconds
 --   M.flags[addon] -> a few words; M.cacheFlags[cache]; ns.Flags the sentences for Copy; ns.FlagOf(name)
 
 local _, ns = ...
@@ -139,6 +140,7 @@ function M.Collect(now)
 		end
 		ring:Push(kb)
 	end
+	S.Walked(now)   -- (the one walk tells what is in use too)
 	for _, cache in ipairs(Shy.Memory.Caches()) do
 		if cache.size then
 			local ring = M.cacheRings[cache]
@@ -304,11 +306,13 @@ local function IdleCheck(now)
 	if flagsDirty then Judge() end
 end
 
+-- Watch's next clean-up is due. The window makes it, on the memory walk's clock.
+function M.WatchDue(now)
+	return M.watch and (not M.keptAt or now - M.keptAt >= (T.db and T.db.watch or 30)) and not InCombatLockdown()
+end
+
 function M.Tick(now)
 	Still(now)
-	if M.watch and (not M.keptAt or now - M.keptAt >= (T.db and T.db.watch or 30)) and not InCombatLockdown() then
-		M.Collect(now)
-	end
 	if now - lastIdle >= IDLE_EVERY then
 		lastIdle = now
 		IdleCheck(now)

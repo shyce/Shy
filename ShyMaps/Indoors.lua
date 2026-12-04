@@ -292,7 +292,7 @@ function Rooms.Clear(p)
 		Free(p, t)
 	end
 	wipe(p.roomsSeen)
-	p.roomsMap, p.roomsStamp = nil, nil
+	p.roomsMap, p.roomsStamp, p.roomsSlack = nil, nil, nil
 end
 
 function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, nearBy)
@@ -317,12 +317,33 @@ function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, n
 		for _, t in pairs(laid) do Paint(t, size) end
 	end
 	local wide, tall = (westL - westR) * MARGIN, (northT - northB) * MARGIN
-	local deep = Deep()
-	for _, b in ipairs(list) do
-		Ready(b)
-		local inView = b.nlo <= northT + tall and b.nhi >= northB - tall and b.wlo <= westL + wide and b.whi >= westR - wide
+	local near = nearBy >= CAVE.near and Deep()
+	-- The edges a building is in view within. While each has moved less than the slack since the buildings
+	-- were last looked over, none has come into view or gone out of it. (The slack: the least any edge must
+	-- move for one to. One in view goes as its nearest edge is crossed; one out of view comes in only once
+	-- the furthest of the edges it is past is.)
+	local nT, nB, wL, wR = northT + tall, northB - tall, westL + wide, westR - wide
+	local slack = p.roomsSlack
+	if slack and not (moved or swapped) and near == p.roomsNear
+		and math.abs(nT - p.roomsNT) < slack and math.abs(nB - p.roomsNB) < slack
+		and math.abs(wL - p.roomsWL) < slack and math.abs(wR - p.roomsWR) < slack then
+		return
+	end
+	slack = math.huge
+	for i = 1, #list do
+		local b = list[i]
+		if not b.rooms then Ready(b) end
+		local a, c, d, e = b.nlo - nT, b.nhi - nB, b.wlo - wL, b.whi - wR
+		local inView = a <= 0 and c >= 0 and d <= 0 and e >= 0
+		local least
+		if inView then
+			least = math.min(-a, c, -d, e)
+		else
+			least = math.max(a, -c, d, -e)
+		end
+		if least < slack then slack = least end
 		-- (A cave in view is laid again as it comes close enough to show, and as it goes.)
-		local close = inView and b[7] == KIND.cave and nearBy >= CAVE.near and deep
+		local close = inView and b[7] == KIND.cave and near
 		local state = inView and (close and 2 or 1) or false
 		local was = seen[b] or false
 		if moved or swapped or state ~= was then
@@ -354,6 +375,26 @@ function Rooms.Lay(p, id, world, kx, ky, n0, w0, westL, westR, northT, northB, n
 		end
 	end
 	p.roomsMap, p.roomsWorld, p.roomsStamp = id, world, here.stamp
+	p.roomsSlack, p.roomsNear, p.roomsNT, p.roomsNB, p.roomsWL, p.roomsWR = slack, near, nT, nB, wL, wR
+end
+
+-- The buildings of the world you are in made ready ahead of the map's first opening, a few at a time.
+if ns.Ahead then
+	local EACH = 8
+	local list, at
+	ns.Ahead(function()
+		if not list then
+			local world = Shy.Here()
+			list, at = world and ns.indoors and ns.indoors[world], 0
+			if not list then return false end
+		end
+		for _ = 1, EACH do
+			at = at + 1
+			if not list[at] then return false end
+			Ready(list[at])
+		end
+		return true
+	end)
 end
 
 -- While the map is open, where you are is looked at every LOOK seconds; a change lays the rooms again.

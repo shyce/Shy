@@ -1,6 +1,5 @@
 -- Weapon skills as part of the route. A weapon master nearby or on the way is a stop when they can
--- teach a weapon the character's class may use and hasn't learned. A weapon asked for by name (the
--- card's "Take me to" menu) is a stop wherever on the continent it is taught.
+-- teach a weapon the character's class may use and hasn't learned.
 --   What a class of a race can be taught: Data/Supplies.lua (ns.data.weapons). What the character
 --     has: the game's skills window (C_SkillInfo).
 --   Who teaches what: the old world's masters come from Data/Supplies.lua (ns.data.masters). The
@@ -80,12 +79,11 @@ local function Line(entry, all)
 end
 
 -- What a master whose list is known would teach now: { { name, cost }, ... } and the gold for it.
---   want: only the entry for that skill.
-local function Teaches(list, has, all, want)
+local function Teaches(list, has, all)
 	local mine, level, due, cost = Mine(), UnitLevel("player"), {}, 0
 	for name, entry in pairs(list) do
 		local line = Line(name, all)
-		if not has[line or name] and not mine.known[name] and entry[1] <= level and (not want or line == want) then
+		if not has[line or name] and not mine.known[name] and entry[1] <= level then
 			due[#due + 1] = { name = name, cost = entry[2] }
 			cost = cost + entry[2]
 		end
@@ -95,11 +93,11 @@ local function Teaches(list, has, all, want)
 end
 
 -- The same for a master known by the data alone: no prices.
-local function Told(id, lacks, all, want)
+local function Told(id, lacks, all)
 	local due = {}
 	for skill in ((ns.data.masters or {})[id] or ""):gmatch("%d+") do
 		local name = all[tonumber(skill)]
-		if name and lacks[name] and (not want or name == want) then due[#due + 1] = { name = name, cost = 0 } end
+		if name and lacks[name] then due[#due + 1] = { name = name, cost = 0 } end
 	end
 	table.sort(due, function(a, b) return a.name < b.name end)
 	return due, 0
@@ -186,14 +184,7 @@ local function Find(lead)
 	if not T.db.weapons.on or not ns.char or not W.Known() then return nil end
 	local level = UnitLevel("player")
 	local lacks, has, all, class = Skills()
-	-- A weapon asked for by name, until it is learned.
-	local asked = R.Asked("weapons")
-	local want = type(asked) == "string" and asked or nil
-	if want and has[want] then
-		ns.char.asked.weapons = nil
-		asked, want = nil, nil
-	end
-	if #lacks == 0 or (not asked and (Mine().skip or 0) >= level) then return nil end
+	if #lacks == 0 or (Mine().skip or 0) >= level then return nil end
 	-- (The gold to spare: what the class trainer will want soon is kept for it, Train.Reserve.)
 	local keep = ns.Train and ns.Train.Reserve and ns.Train.Reserve() or 0
 	local lists, money = T.db.masters[class] or {}, math.max(0, Shy.Money() - keep)
@@ -202,9 +193,8 @@ local function Find(lead)
 	local told, ids = ns.data.masters or {}, {}
 	for _, id in ipairs(D.Town(nil, TITLE)) do ids[id] = true end
 	for id in pairs(lists) do ids[id] = true end
-	-- The nearest who has something to teach: by their list, or for all anyone knows. `far`: one
-	-- across the sea who would do for the weapon asked for.
-	local at, due, far
+	-- The nearest who has something to teach: by their list, or for all anyone knows.
+	local at, due
 	-- (The nearest who teaches something you can't pay for yet: offered grey when nobody else is. needs: the gold
 	-- the row waits on, what's kept for the class trainer in it.)
 	local short, needs
@@ -214,9 +204,9 @@ local function Find(lead)
 		if npc and L.Friendly(npc) then
 			local teaches, price
 			if lists[id] then
-				teaches, price = Teaches(lists[id], has, all, want)
+				teaches, price = Teaches(lists[id], has, all)
 			elseif told[id] then
-				teaches, price = Told(id, lacks, all, want)
+				teaches, price = Told(id, lacks, all)
 			end
 			-- Prices not read yet: enough for one weapon is enough to go.
 			local worth
@@ -233,27 +223,13 @@ local function Find(lead)
 			if not worth and lists[id] and #teaches > 0 and place and (not short or yards < short.place.yards) then
 				short = { place = place, teaches = teaches, price = price }
 			end
-			if worth and place and (not at or yards < at.yards) then
-				at, due = place, teaches
-			elseif worth and map and not yards and (not far or (teaches and not far.sure)) then
-				-- (No distance: W.Nearest's place for somebody on another continent.)
-				far = { npc = npc, map = map, sure = teaches ~= nil }
-			end
+			if worth and place and (not at or yards < at.yards) then at, due = place, teaches end
 		end
 	end
 	if not at and short then
 		at, due, needs = short.place, short.teaches, keep + short.price
 	end
-	if not at then
-		if not want or not far then return nil end
-		return {
-			title = "Learn " .. want,
-			lines = { far.npc.title and ("%s, %s"):format(far.npc.name, far.npc.title) or far.npc.name,
-				("In %s%s"):format(W.MapName(far.map) or "another land", far.sure and "" or ": they may teach it") },
-			caption = "WEAPON MASTER  \194\183  ACROSS THE SEA",
-			mark = "weapon",
-		}
-	end
+	if not at then return nil end
 	-- Who of the masters standing there to speak to, and for what.
 	local spoken, aside = {}, nil
 	if due and not needs then spoken, aside = Speak(at, others, all) end
@@ -295,9 +271,9 @@ local function Find(lead)
 	if not passing and at.yards > LISTED then return nil end
 	local title, lines
 	if not due then
-		title = want and ("Learn " .. want) or "See the weapon master"
+		title = "See the weapon master"
 		lines = { at.npc.title and ("%s, %s"):format(at.npc.name, at.npc.title) or at.npc.name,
-			want and "They may teach it" or #lacks == 1 and "A weapon your class can learn" or ("%d weapons your class can learn"):format(#lacks) }
+			#lacks == 1 and "A weapon your class can learn" or ("%d weapons your class can learn"):format(#lacks) }
 	else
 		title = #due == 1 and ("Learn " .. due[1].name) or ("Learn %d weapon skills"):format(#due)
 		if #spoken > 1 then
@@ -342,7 +318,7 @@ local function Find(lead)
 		menu = function(root)
 			root:CreateButton("Ask me next level", function()
 				Mine().skip = UnitLevel("player")
-				if R.Asked("weapons") then R.Ask("weapons", nil) else ns.Refresh() end
+				ns.Refresh()
 			end)
 		end,
 	}
@@ -399,10 +375,3 @@ ns.CardSwitch("errands", function(root)
 end)
 
 R.AddErrand("weapons", Find, "Weapon trainer")
--- To ask for: each weapon the character can be taught now.
-R.AddOffer("weapons", function()
-	local list = {}
-	if not T.db.weapons.on or not ns.char then return list end
-	for i, name in ipairs((Skills())) do list[i] = { text = "Weapon master: " .. name, what = name } end
-	return list
-end)

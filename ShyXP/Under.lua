@@ -43,9 +43,8 @@ end
 
 -- Units a pixel where the piece stands (UIParent's scale).
 local function Pixel()
-	local scale = UIParent:GetEffectiveScale()
-	if issecretvalue(scale) or not scale or scale <= 0 then return 1 end
-	return PixelUtil.GetPixelToUIUnitFactor() / scale
+	local per = Shy.UI.Per(UIParent)
+	return per and 1 / per or 1
 end
 
 -- In pixels: a bar, and the whole piece (an edge, a bar, the hairline, a bar, an edge).

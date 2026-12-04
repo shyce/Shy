@@ -129,7 +129,8 @@ end
 local function Menu(root)
 	if not trial then
 		local _, named = Told()
-		UI.TellMenu(root, named and "Tell who killed you" or "Tell where you died", function() return (Told()) end, Where)
+		UI.TellMenu(root, named and "Tell who killed you" or "Tell where you died", function() return (Told()) end, Where,
+			{ tag = true })
 	end
 	root:CreateCheckbox("Quote with each death", function() return T.db.death.quotes end, function()
 		T.db.death.quotes = not T.db.death.quotes

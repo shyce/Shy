@@ -44,6 +44,8 @@ local ADDON, ns = ...
 -- beside a supply come after it (the spell that makes one). item = true: the job stands as the item itself, no
 -- macro (the first of its kinds the bags hold): its button shows the item and how many you have. hand = a spell:
 -- the supply isn't used, it is handed to that spell (a hunter's Feed Pet, which waits for the food: Keys.Hand).
+-- live = true: the class addon changes the job's lines as things change (a hunter's dead pet), then calls
+-- Keys.Follow, and its macro is written again (after a fight, if in one).
 -- An ability stands on one key: a job that could only cast what earlier jobs already have waits
 -- (shared = true: it stands all the same, as an attack key named for a strike). early = a key (asdfEarly: for
 -- ASDF): the easy key it stands on until that key's own job arrives (it made way there for the stop, which

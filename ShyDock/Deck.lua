@@ -39,20 +39,21 @@ local seams = {}                        -- hairlines between docked boxes
 
 -- Light: accent while the box shows or another piece shows its content (HUD's `away`), gold on
 -- alert, dim when on but empty, dark when off.
+-- (Looked at twice a second: painted only when what it shows changed.)
 local function Paint(tab)
 	local toggle, box = tab.box.toggle, tab.box
 	local on = toggle.get() and true or false
-	local alert = toggle.alert and toggle.alert() or false
+	local alert = toggle.alert and toggle.alert() and true or false
 	local showing = box:IsShown() or (box.awayFn ~= nil and box.awayFn() == true)
-	UI.Ink(tab.text, (tab.hover and C.hot) or (on and C.text) or C.dim)
-	if alert then
-		UI.Paint(tab.light, C.alert)
-	elseif on and showing then
-		UI.Paint(tab.light, Shy.Theme.Accent)
-	elseif on then
-		UI.Paint(tab.light, C.dim)
-	else
-		UI.Paint(tab.light, C.bg)
+	local words = (tab.hover and C.hot) or (on and C.text) or C.dim
+	local light = (alert and C.alert) or (on and showing and Shy.Theme.Accent) or (on and C.dim) or C.bg
+	if tab.words ~= words then
+		tab.words = words
+		UI.Ink(tab.text, words)
+	end
+	if tab.lit ~= light then
+		tab.lit = light
+		UI.Paint(tab.light, light)
 	end
 end
 
@@ -218,6 +219,16 @@ local function Menu(root)
 	root:CreateButton("Console settings", function() T:OpenOptions() end)
 end
 
+-- The header stands for the folding box's own (ShowTabs): its header entries (toggle.menu) come first.
+local function HeadMenu(root)
+	local menu = D.fold and D.fold.toggle.menu
+	if menu then
+		menu(root)
+		root:CreateDivider()
+	end
+	Menu(root)
+end
+
 function D.Start()
 	base = Shy.HUD.Create({
 		id = "shydock-deck", title = "Deck", name = "ShyDockDeck",
@@ -247,7 +258,7 @@ function D.Start()
 		if button ~= "LeftButton" or Shy.HUD.WasDragged(base) or not D.fold then return end
 		Flip(D.fold)
 	end)
-	Shy.HUD.Manage(base, hit, Menu)
+	Shy.HUD.Manage(base, hit, HeadMenu)
 	hit:Hide()
 	column.hit = hit
 	D.Stand(0)
@@ -255,7 +266,7 @@ function D.Start()
 
 	-- Tab state changes with no event, so poll while shown.
 	local since = 0
-	base:SetScript("OnUpdate", function(_, elapsed)
+	base:SetScript("OnUpdate", Shy.Clocked("ShyDock deck: its tabs looked at", function(_, elapsed)
 		since = since + elapsed
 		if since < WATCH then return end
 		since = 0
@@ -264,5 +275,5 @@ function D.Start()
 			if tab:IsShown() then Paint(tab) end
 		end
 		if D.fold then D.head:Set(D.fold.toggle.get()) end
-	end)
+	end))
 end

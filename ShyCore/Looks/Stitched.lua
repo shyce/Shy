@@ -39,7 +39,8 @@ local FACE_A = 0.9   -- the face's strength, unless the leather says its own (`f
 -- BREATH[1] and 1 of that every BREATH[2] seconds; Tooled's saddle stitch
 -- a stitch SADDLE long, SADDLE_BAND tall, its middle SADDLE_AT in, and its carved band CARVE a turn, CARVE_BAND across,
 -- CARVE_IN in (under a head, CARVE_HEAD below its line), on a piece at least CARVE_LEAST wide and tall; Bound's gilt
--- a nine slice, its margin GILT_SLICE. No lace or stitch on a piece under LEAST either way.
+-- a nine slice, its margin GILT_SLICE. No lace or stitch on a piece under LEAST either way. A mini piece (a plate's, a
+-- tooltip's) is thin by nature: it gets both wherever the neon's two corners have room.
 local E = {
 	LEAST = 20, NEON_SLICE = 8, NEON_A = 0.85, VEINS = 56, VEINS_LEAST = 40, VEINS_A = 0.85, BREATH = { 0.62, 3.6 }, SADDLE = 3, SADDLE_BAND = 4, SADDLE_AT = 3.4,
 	CARVE = 16, CARVE_BAND = 8, CARVE_IN = 6, CARVE_HEAD = 4, CARVE_LEAST = 64, CARVE_WIDE = 120, GILT_SLICE = 8,
@@ -74,12 +75,7 @@ local function Through(h)
 	return h.solid and 1 or Theme.Strength() ^ 0.5
 end
 
--- A region `l`, `t`, `r`, `b` units in from the plate's left, top, right and foot.
-local function Box(t, g, l, top, r, b)
-	t:ClearAllPoints()
-	t:SetPoint("TOPLEFT", g.to, "TOPLEFT", g.inset[1] + l, -g.inset[2] - top)
-	t:SetPoint("BOTTOMRIGHT", g.to, "BOTTOMRIGHT", -g.inset[3] - r, g.inset[4] + b)
-end
+local Box = UI.LookBox   -- (on whole pixels; what stands along the welt measured in its texels, g.texel)
 
 -- Whole periods along a run `long` units: at least one.
 local function Whole(long, period)
@@ -259,7 +255,8 @@ local function Fit(h, g)
 	h.leatherFace:SetTexCoord(u, u + fw, v, v + tall / 128)
 	-- Scaled: the neon round the edge, and the veins creeping in from each corner (turned to it), as big as the
 	-- corner has room for.
-	local menace = key == "scaled" and w >= E.LEAST and tall >= E.LEAST
+	local roomy = h.mini and UI.LookRoom(h, w, tall, 2 * E.NEON_SLICE) or not h.mini and w >= E.LEAST and tall >= E.LEAST
+	local menace = key == "scaled" and roomy
 	h.leatherNeon:SetShown(menace)
 	local side = floor(min(E.VEINS, min(w, tall) / 2))
 	local veined = menace and min(w, tall) >= E.VEINS_LEAST
@@ -276,11 +273,12 @@ local function Fit(h, g)
 	end
 	for _, t in ipairs(h.leatherVeins) do t:SetShown(veined) end
 	-- Tooled: the saddle stitch round the edge; the carved band inside it on a window big enough.
-	local AT, SB = E.SADDLE_AT, E.SADDLE_BAND / 2
-	local stitched = key == "tooled" and w >= E.LEAST and tall >= E.LEAST
+	local x = g.texel or 1
+	local AT, SB = E.SADDLE_AT * x, E.SADDLE_BAND / 2 * x
+	local stitched = key == "tooled" and roomy
 	if stitched then
 		local top, foot, left, right = h.leatherSaddle[1], h.leatherSaddle[2], h.leatherSaddle[3], h.leatherSaddle[4]
-		local across, down = Whole(w - 2 * AT, E.SADDLE), Whole(tall - 2 * AT, E.SADDLE)
+		local across, down = Whole(w - 2 * AT, E.SADDLE * x), Whole(tall - 2 * AT, E.SADDLE * x)
 		Box(top, g, AT, AT - SB, AT, tall - AT - SB)
 		Along(top, across, true, false)
 		Box(foot, g, AT, tall - AT - SB, AT, AT - SB)
@@ -291,14 +289,14 @@ local function Fit(h, g)
 		Along(right, down, false, true)
 	end
 	for _, t in ipairs(h.leatherSaddle) do t:SetShown(stitched) end
-	local CI, CB = E.CARVE_IN, E.CARVE_BAND
-	local ctop = head > 0 and head + E.CARVE_HEAD or CI
+	local CI, CB = E.CARVE_IN * x, E.CARVE_BAND * x
+	local ctop = head > 0 and head + E.CARVE_HEAD * x or CI
 	-- (only round a content that stands clear of it, a window's body: on any other piece it would lie under what
 	-- the piece holds, the game's chat lines, a meter's bars)
 	local carved = key == "tooled" and g.cleared and w >= E.CARVE_WIDE and tall - ctop - CI >= E.CARVE_LEAST
 	if carved then
 		local top, foot, left, right = h.leatherCarve[1], h.leatherCarve[2], h.leatherCarve[3], h.leatherCarve[4]
-		local across, down = Whole(w - 2 * CI - 2 * CB, E.CARVE), Whole(tall - ctop - CI - 2 * CB, E.CARVE)
+		local across, down = Whole(w - 2 * CI - 2 * CB, E.CARVE * x), Whole(tall - ctop - CI - 2 * CB, E.CARVE * x)
 		Box(top, g, CI + CB, ctop, CI + CB, tall - ctop - CB)
 		Along(top, across, true, false)
 		Box(foot, g, CI + CB, tall - CI - CB, CI + CB, CI)
@@ -377,6 +375,7 @@ UI.LookKind("stitched", {
 	shade = 0.85,
 	inset = 1,
 	border = function(h) return LEATHERS[Leather(h)].border end,
+	crisp = true,   -- (its welt is a nine slice: UI.LookKind)
 	-- A window's content stands clear of the carved band (Tooled's): past it at the sides and the foot, and past it
 	-- under the head.
 	content = function(h)

@@ -27,7 +27,7 @@ local WORTH = 2              -- points of skill the food must be good for
 local recipes                -- { spell, item, count, yellow, grey, auto, needs = { { id, count } } }
 local fires = {}             -- campfire kits, by item
 local put                    -- "Not now": no fire row until the fire is gone
-local seen                   -- what the auras said last: "near:benefits:sitting"
+local seen                   -- what the auras said last (Says)
 
 local function Data()
 	return ns.data.camp
@@ -59,11 +59,17 @@ end
 
 -- By the fire
 
+-- What three auras say, as one number; nil while any can't be told (a fight): that is no change.
+local function Says(near, benefits, sitting)
+	if near == nil or benefits == nil or sitting == nil then return nil end
+	return (near and 4 or 0) + (benefits and 2 or 0) + (sitting and 1 or 0)
+end
+
 local function Fire()
 	local camp = Data()
 	if not camp or not T.db.camp.on or UnitIsDeadOrGhost("player") or UnitOnTaxi("player") then return nil end
 	local near, benefits, sitting = Aura(camp.near), Aura(camp.benefits), Aura(camp.sitting)
-	seen = ("%s:%s:%s"):format(tostring(near and true), tostring(benefits and true), tostring(sitting and true))
+	seen = Says(near, benefits, sitting) or seen
 	-- (Gone from the fire: "Not now" is over. In a fight it can't be told.)
 	if near == false then put = nil end
 	if not near then return nil end
@@ -167,25 +173,22 @@ local function Aboard()
 	}
 end
 
--- The auras change often: the route is asked again only when what they say for these rows differs from what
--- the route was last built with (Fire keeps that).
+-- The auras change often: the errands are fitted again only when what they say for these rows differs from
+-- what the rows were last made from (Fire keeps that). The stops and the guide read none of it: they stand.
+-- (The bags are the route's own to hear, ShyQuest.lua, cooking aboard among its errands.)
 local events = CreateFrame("Frame")
 events:RegisterUnitEvent("UNIT_AURA", "player")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
-events:RegisterEvent("BAG_UPDATE_DELAYED")
-events:SetScript("OnEvent", function(_, event)
+events:SetScript("OnEvent", Shy.Clocked("camp: your auras looked at", function()
 	if not ns.char then return end
-	-- (A change in the bags builds the route again already, ShyQuest.lua, cooking aboard among its errands.)
-	if event == "BAG_UPDATE_DELAYED" then return end
 	local camp = Data()
 	if not camp or not T.db.camp.on or InCombatLockdown() then return end
-	local now =("%s:%s:%s"):format(tostring(Aura(camp.near) and true), tostring(Aura(camp.benefits) and true),
-		tostring(Aura(camp.sitting) and true))
-	if now ~= seen then
+	local now = Says(Aura(camp.near), Aura(camp.benefits), Aura(camp.sitting))
+	if now and now ~= seen then
 		seen = now
-		ns.RefreshRoute()
+		ns.RefreshErrands()
 	end
-end)
+end))
 
 ns.CardSwitch("errands", function(root)
 	root:CreateCheckbox("Campfire and cooking aboard", function() return T.db.camp.on end, function()

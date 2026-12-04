@@ -94,6 +94,15 @@ function U.CanAttack(unit)
 	return UnitCanAttack("player", unit) and true or false
 end
 
+-- A player who can attack you now: an enemy in a contested zone on a PvP server, one flagged as you are, a duel. One
+-- the game keeps secret is taken as one who can.
+function U.Threatens(unit)
+	if not U.IsPlayer(unit) then return false end
+	local can = UnitCanAttack(unit, "player")
+	if Secret(can) then return true end
+	return can and true or false
+end
+
 -- An NPC that is neither friend nor foe and that you can't fight, as a goblin port's guards.
 function U.Bystander(unit)
 	return not UnitPlayerControlled(unit) and U.Stance(unit) == "neutral" and not U.CanAttack(unit)
@@ -250,26 +259,40 @@ end
 
 -- The line the game writes under a unit's name: the second tooltip line unless that is its level. `text, isSecret`.
 local LEVEL_LINE = TOOLTIP_UNIT_LEVEL:match("^(.-)%%s") or ""
-local function Under(unit)
+-- (The game builds a whole tooltip to answer: its own clock, so the monitor says what it costs a crowd.)
+local Under = Shy.Clocked("plates: the line under a name, read off its tooltip", function(unit)
 	local data = C_TooltipInfo.GetUnit(unit)
 	local line = data and data.lines and data.lines[2]
 	local text = line and line.leftText
 	if Secret(text) then return nil, true end
 	if text and text ~= "" and not (LEVEL_LINE ~= "" and text:sub(1, #LEVEL_LINE) == LEVEL_LINE) then return text, false end
 	return nil, false
-end
+end)
 
--- An NPC's title. Cached per name.
-local titles = {}
+-- An NPC's title. Cached per name: the names met lately, emptied once it holds TITLES of them.
+local TITLES = 400
+local titles, held = {}, 0
 
 function U.Title(unit, name)
 	if Secret(name) or name == "" or UnitIsPlayer(unit) then return nil end
 	local title = titles[name]
 	if title == nil then
 		title = Under(unit) or false
+		if held >= TITLES then
+			wipe(titles)
+			held = 0
+		end
 		titles[name] = title
+		held = held + 1
 	end
 	return title or nil
+end
+
+if Shy.Memory then
+	Shy.Memory.Cache("NPC titles on nameplates", function()
+		wipe(titles)
+		held = 0
+	end, function() return held end)
 end
 
 -- Minions
@@ -333,10 +356,34 @@ function U.PetNear(unit, db)
 	return nil
 end
 
--- Whose a minion is, as the game says it ("Ilse Varga's Pet"): `line, isSecret`. Never kept by name, as an NPC's
--- title is: two pets of one name have two owners (the plate keeps its unit's: Plate:Kin).
+-- Whose a minion is, as the game says it ("Ilse Varga's Pet"): `line, isSecret`. Kept by GUID, not by name as an
+-- NPC's title is: two pets of one name have two owners. A crowd's pets come into view again and again, and each
+-- answer costs a tooltip. Emptied once it holds TITLES of them; a GUID the game keeps is never kept.
+local owners, owned = {}, 0
 function U.Owner(unit)
-	return Under(unit)
+	local guid = UnitGUID(unit)
+	if guid == nil or Secret(guid) then return Under(unit) end
+	local line = owners[guid]
+	if line then return line, false end
+	local secret
+	line, secret = Under(unit)
+	if secret then return nil, true end
+	-- (None yet: the game may not know the owner yet, and is asked again when it names them.)
+	if not line then return nil, false end
+	if owned >= TITLES then
+		wipe(owners)
+		owned = 0
+	end
+	owners[guid] = line
+	owned = owned + 1
+	return line, false
+end
+
+if Shy.Memory then
+	Shy.Memory.Cache("Pets' owners on nameplates", function()
+		wipe(owners)
+		owned = 0
+	end, function() return owned end)
 end
 
 -- True while the game draws a minion's nameplate smaller itself (its "simplified nameplates" setting, which its

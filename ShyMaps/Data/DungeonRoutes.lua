@@ -1,4 +1,4 @@
--- Data: ForeverDungeonRoutes, by Checkov23 (https://github.com/Checkov23/ForeverDungeonRoutes). Copyright (c) 2026 Checkov23 MIT license: DungeonRoutes-LICENSE.txt, beside this file.
+-- Data: ForeverDungeonRoutes, by Checkov23 (https://github.com/Checkov23/ForeverDungeonRoutes). Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/> MIT license: DungeonRoutes-LICENSE.txt, beside this file.
 -- Generated file. Do not edit by hand.
 local _, ns = ...
 ns.data = ns.data or {}

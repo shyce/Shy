@@ -13,18 +13,32 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = MEDIA .. "ShyBuffsSmall",
 	savedVariables = "ShyBuffsDB",
 	-- Off with no reload: the game's own buff and debuff rows, nothing missing said, nothing of ours on the frames.
-	rest = { look = "off", debuffs = false, missing = false, frames = false },
+	rest = { look = "off", debuffs = false, missing = false, give = false, offer = false, frames = false },
 	defaults = {
 		shelf = true,          -- long buffs beside the minimap
 		look = "run",          -- how they stand there: "run", "pills", "bars" or "watch" (Shelf.lua)
 		debuffs = true,        -- every debuff on you in a row under them
 		frames = true,         -- buffs and debuffs on the unit frames
 		missing = true,        -- what you lack that someone with you can cast
+		-- Asking for buffs (Ask.lua)
+		askNear = true,        -- people near you can be asked too, not just your group and target
+		askRank = "close",     -- who's worth asking: "close" to your best, your "best" only, or "any"
+		askVoice = "friendly", -- how you ask: "friendly", "short" or "polite"
+		askThanks = true,      -- a thank-you once what you asked for comes
+		askNext = 60,          -- seconds after an ask before the ask button lights again
+		askAgain = 2,          -- minutes someone you asked stays marked in the list
+		askBlessings = true,   -- offered to ask for: blessings
+		askNowThen = true,     -- breathing under water, walking on it, Fear Ward, seeing the unseen
+		askFare = true,        -- water and food
+		askStones = true,      -- healthstones
+		give = true,           -- the buffs you can give, with how many near you need each
+		offer = true,          -- what you could cast on the friend you target, in a row under that one
+		wish = "auto",         -- the blessing you'd like: "auto" (as your build has it), or "kings", "might", "wisdom"
 		size = 32,             -- an icon beside the minimap
 		-- Learned while auras can be read, by spell: buffs that never run out.
 		known = { forever = {} },
 	},
-	keep = { known = true },
+	keep = { known = true, assign = true },
 })
 ns.T = T
 
@@ -87,7 +101,10 @@ function T:Apply()
 	ns.Shelf.Apply()
 	ns.Plates.Apply()
 	ns.Missing.Apply()
+	if ns.Give then ns.Give.Apply() end
+	if ns.Offer then ns.Offer.Apply() end
 	if ns.Grid then ns.Grid.Apply() end
+	if ns.Wish then ns.Wish.Changed() end
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
@@ -117,6 +134,11 @@ function T:OnLoad()
 	end
 end
 
+-- Another copy of ShyBuffs: which blessing someone would like (Wish.lua).
+function T:OnComm(msg, sender, channel)
+	if started and ns.Wish then ns.Wish.Heard(msg, sender, channel) end
+end
+
 function T:OnLogin()
 	-- After every addon's login: ShyFrames has made its frames by then.
 	Shy:On("SHY_LOGIN", function()
@@ -126,6 +148,10 @@ function T:OnLogin()
 		ns.Shelf.Start()
 		ns.Plates.Start()
 		ns.Missing.Start()
+		if ns.Give then ns.Give.Start() end
+		if ns.Offer then ns.Offer.Start() end
+		if ns.Wish then ns.Wish.Start() end
+		if ns.Ask then ns.Ask.Start() end
 		ns.Caster.Start()
 		if ns.Grid then ns.Grid.Start() end
 		T:Apply()

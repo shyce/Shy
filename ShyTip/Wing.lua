@@ -18,7 +18,8 @@ local Wing = {}
 ns.Wing = Wing
 
 local LONG = 48              -- characters: a longer (or wrapped) line is prose
-local CHECK = 0.2            -- seconds between re-reads of a shown tooltip
+local CHECK = 0.2            -- seconds between looks at a shown tooltip, for anything new
+local WHOLE = 2              -- seconds an item's or a spell's card is trusted before its tooltip is read whole again
 local LINGER = 0.4           -- seconds a world tooltip's card takes to fade
 local TEXTURES = 30          -- line textures per tooltip (SharedTooltipArtTemplate)
 local LEAST = 170            -- an item card's narrowest width, the worn one's too, so the two stand alike
@@ -364,8 +365,10 @@ local function Comparing(tip)
 end
 
 -- Flattens content into a signature so a changed tooltip can be told from a refreshed one.
--- The key names of a table are sorted in a list kept for its depth, so a re-read makes none.
+-- The key names of a table are sorted in a list kept for its depth, so a re-read makes none; the signature's
+-- pieces are gathered in one list, used again (Signed).
 local depths = {}
+local pieces = {}
 
 local function Sign(value, out, depth)
 	local kind = type(value)
@@ -402,6 +405,12 @@ local function Sign(value, out, depth)
 	else
 		out[#out + 1] = tostring(value)
 	end
+end
+
+local function Signed(content)
+	wipe(pieces)
+	Sign(content, pieces)
+	return table.concat(pieces, "\031")
 end
 
 -- A color the game's data gives a line, read as Meaning reads a drawn one; the game writes gold where it gives none.
@@ -458,9 +467,7 @@ local function Worn(item)
 	if not content.title then return nil end
 	local icon = Open(C_Item.GetItemIconByID(id))
 	if icon then content.seat = IconSeat(icon, content.titleColor, true) end
-	local out = {}
-	Sign(content, out)
-	return content, table.concat(out, "\031")
+	return content, Signed(content)
 end
 
 -- An item's price line split into its label and its coins ("" for a range's heading), so the coins stand
@@ -666,9 +673,7 @@ local function Say(tip, label, open)
 
 	-- Identity: a refresh of the same thing (a cooldown ticking) keeps the card as open as it was.
 	content.about = (word or "") .. ":" .. tostring(Open(data and data.id) or first.text) .. ":" .. tostring(Open(tip:GetOwner()))
-	local out = {}
-	Sign(content, out)
-	return content, table.concat(out, "\031")
+	return content, Signed(content)
 end
 
 -- Replacing a tooltip
@@ -855,9 +860,17 @@ end
 -- only when these change (Fresh): not for the Show that follows the OnShow which has just said it, nor, for a
 -- unit, when the game writes the same tooltip again or the card looks again with nothing new.
 -- A secret anywhere and nothing is taken as unchanged.
+-- An item's or a spell's card says more than its tooltip shows: what you wear in its place, the talents of yours
+-- that change it, the key it is on, what addons add. Those are in the list too: a count that goes up as any of
+-- what you wear, your talents, your keys or your gear's weights change (`beyond`), whether the game is comparing,
+-- and each added section as its addon stamps it. So the card stands while all of it does, and its tooltip is read
+-- whole again only when something has changed, or after WHOLE seconds for what none of these tell.
 local SECRET = {}
 local held, count = {}, 0
 local targets = {}           -- unit token -> its target's token
+local beyond = 0
+
+local function Beyond() beyond = beyond + 1 end
 
 local Secret = issecretvalue
 
@@ -927,11 +940,13 @@ local function Shows(host)
 		end
 	end
 	local list = tip.infoList
+	local first   -- the tooltip's own data, for what addons add to it
 	Put(type(list) == "table")
 	if type(list) == "table" then
-		for _, info in ipairs(list) do
+		for index, info in ipairs(list) do
 			local data = info.tooltipData
 			if Secret(data) then error(SECRET, 0) end
+			if index == 1 and type(data) == "table" then first = data end
 			Put(type(data) == "table")
 			Put(info.getterName)
 			if type(data) == "table" then
@@ -1021,12 +1036,25 @@ local function Shows(host)
 			Put(UnitName(theirs))
 		end
 	end
+	-- What a card that isn't a unit's says beyond its tooltip.
+	if not host.keptUnit then
+		Put(beyond)
+		Put(ns.Talents ~= nil and ns.Talents.Stamp())
+		Put(ns.GearSays() ~= nil)
+		Put(TooltipUtil.ShouldDoItemComparison(tip))
+		local sections = first and Shy.Tips and Shy.Tips.For(tip, first)
+		Put(sections ~= nil and #sections)
+		if sections then
+			for _, block in ipairs(sections) do Put(block.sig or block) end
+		end
+	end
 	return count
 end
 
 -- Notes what the host's tooltip shows as its card is said.
 function Keep(host)
 	local from = debugprofilestop()
+	host.keptUnit = host.content ~= nil and host.content.plate ~= nil
 	local ok = pcall(Shows, host)
 	SHOWS:Lap(debugprofilestop() - from)
 	if not ok then
@@ -1041,15 +1069,14 @@ function Keep(host)
 	for i = 1, count do kept[i] = held[i] end
 	for i = count + 1, kept.n or 0 do kept[i] = nil end
 	kept.n, host.keptAt = count, GetTime()
-	host.keptUnit = host.content ~= nil and host.content.plate ~= nil
 end
 
--- The card stands for what the tooltip shows now. Across frames only a unit's is trusted: an item's or a
--- spell's card also says what you wear and which talents you have, which a tooltip doesn't show.
+-- The card stands for what the tooltip shows now. A unit's is trusted for as long as that holds; any other, which
+-- also says what a tooltip doesn't show, for WHOLE seconds at a time.
 -- placed: the caller has seen the card standing.
 function Fresh(host, placed)
 	if not host.keptAt or not host.up then return false end
-	if host.keptAt ~= GetTime() and not host.keptUnit then return false end
+	if not host.keptUnit and GetTime() - host.keptAt >= WHOLE then return false end
 	if not placed and not (host.tip:IsShown() and Mine(host)) then return false end
 	local from = debugprofilestop()
 	local ok = pcall(Shows, host)
@@ -1124,17 +1151,18 @@ local function Host(tip, stay)
 	if not stay then host.holder = CreateFrame("Frame") end
 	local function Shown() Safe(Sync, host) end
 	-- Showing a hidden tooltip runs its OnShow, then the Show that called it, which finds the card said;
-	-- and the game writes a unit's tooltip again as it learns more, mostly the same. (A link's card is
-	-- gripped at the size each Show ends with.)
+	-- and the game writes a tooltip again as it learns more or as time passes (a button's, five times a
+	-- second), mostly the same. (A card that is fading is said again: it comes back. A link's card is gripped
+	-- at the size each Show ends with.)
 	local function Again()
-		if Fresh(host) then
+		if not host.leaving and Fresh(host) then
 			host.since = 0
 			Veil(tip)
 			return
 		end
 		Safe(Sync, host)
 	end
-	tip:HookScript("OnShow", Shown)
+	tip:HookScript("OnShow", stay and Shown or Again)
 	hooksecurefunc(tip, "Show", stay and Shown or Again)
 	hooksecurefunc(tip, "SetShown", stay and Shown or Again)
 	tip:HookScript("OnHide", function(self)
@@ -1189,6 +1217,13 @@ function Wing.Start()
 	if Shy.Keys then Shy.Keys.Carded = function() return true end end
 	clock = CreateFrame("Frame")
 	clock:SetScript("OnUpdate", Shy.Clocked("tip: a frame's work", Watch))
+	-- What a card says that its tooltip doesn't show, as it changes (Shows).
+	local more = CreateFrame("Frame")
+	for _, event in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "UPDATE_BINDINGS", "GET_ITEM_INFO_RECEIVED", "PLAYER_LEVEL_UP" }) do
+		more:RegisterEvent(event)
+	end
+	more:SetScript("OnEvent", Shy.Clocked("tip: what a card adds changed", Beyond))
+	for _, word in ipairs({ "SHY_KEYS_MODE", "SHY_GEAR", "SHY_BUILD", "SHY_SPELLS", "SHY_THEME" }) do Shy:On(word, Beyond) end
 	for _, name in ipairs(HOVERS) do
 		if _G[name] then Host(_G[name]) end
 	end

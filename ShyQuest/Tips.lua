@@ -102,7 +102,16 @@ local function GoalLines(tip, token, most, indent)
 		local item = D.Item(token.id)
 		if not item then return end
 		if token.kind == "s" then Line(tip, "Also needs " .. item.name, DIM, indent) end
-		if item.trade and not T.db.guide.selfFound then Line(tip, "Trade good: check the AH", DIM, indent) end
+		-- (Players sell it: said to whoever uses the auction house. Bought there for the quest: where the route leads.)
+		if not T.db.guide.selfFound then
+			if ns.Route and ns.Route.Bought and ns.Route.Bought(item.id) then
+				Line(tip, "Buy it at the AH", DIM, indent)
+			elseif item.trade then
+				Line(tip, "Trade good: check the AH", DIM, indent)
+			elseif item.hands then
+				Line(tip, "Players sell it: check the AH", DIM, indent)
+			end
+		end
 		-- Nearest sources first. Records with the same name (the data has duplicates) share one
 		-- line, with the nearest distance and the best drop chance among them.
 		local near, by = {}, {}

@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffXP|r
 ## Notes: XP an hour, time to level and your reputation |cff888888/shy xp|r
 ## Author: Shyce Cream
-## Version: 5.4.10
-## X-Date: 2026-12-04
+## Version: 5.7.1
+## X-Date: 2026-12-07
 ## IconTexture: Interface\AddOns\ShyXP\Media\ShyXPMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -19,6 +19,7 @@ ShyXP.lua
 Data\Rest.lua
 Rest.lua
 Rep.lua
+Tracks.lua
 XPBar.lua
 Bar.lua
 Box.lua

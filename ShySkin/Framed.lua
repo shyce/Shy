@@ -23,6 +23,13 @@ local FRAMES = {
 
 local GAME_TITLE = 21   -- the game's title bar, while the game's own look isn't loaded to say (UI.NATIVE.BAR.H)
 
+-- Every window it may frame, from the i-th on.
+local function Frames(i)
+	local def = FRAMES[i]
+	if not def then return end
+	return _G[def.frame], Frames(i + 1)
+end
+
 -- A window framed while it is in your theme and its own made new is off.
 local function Dress(kit, def)
 	local frame = _G[def.frame]
@@ -41,6 +48,7 @@ local framed = ns.Module({
 	words = "trainer professions mail vendor merchant gossip quest guild friends spellbook frame border title",
 
 	Ready = function() return ns.Window ~= nil end,
+	opens = function() return Frames(1) end,
 
 	-- (A part of the game loaded later: what it makes is framed then.)
 	Hook = function(m)

@@ -8,6 +8,7 @@
 --                          The list is kept as given, and one that draws as the last did asks nothing of the game:
 --                          give another list for a change, never the same one written to
 --   :Room(nameplate)       frame, full, left, right, top, half, lift, tall (see Plate:Room); nil if not our plate
+--   :Test(on), :Testing()  sample plates on the screen, one for each thing a plate says (Test.lua); gone in a fight
 -- Bus: SHY_NAMEPLATE (unit) plate attached, SHY_NAMEPLATES all plates switched,
 -- SHY_NAMEPLATE_GONE (nameplate, the unit leaving it if one is) fired before a plate detaches. SHY_PLATE belongs to ShyFrames.
 
@@ -20,6 +21,11 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyPlates\\Media\\ShyPlates",
 	smallIcon = "Interface\\AddOns\\ShyPlates\\Media\\ShyPlatesSmall",
 	savedVariables = "ShyPlatesDB",
+	-- What a code of your setup carries. `mine` stays yours.
+	share = { settings = "always auraMost auraSize auras bar border calm castTarget castTime casts classColors combo control controlMost "
+		.. "dim doom execute font friendNames friendPlayers health level nameSize never npc on ownPet pet pets player room scale stack "
+		.. "steal stealMost stops target threat threatText threatWarn titles wallFoes walls width",
+		mine = "revealed" },
 	-- (The game's settings are the account's: what they were before is too, whatever profile is in use.)
 	keep = { cvars = true },
 	defaults = {
@@ -58,6 +64,15 @@ local T = Shy:NewAddon(ADDON, {
 		control = true,         -- crowd control from anyone, larger
 		steal = true,           -- its buffs you could take off it
 		auraSize = 1,
+		auraMost = 5,           -- how many of your debuffs a plate shows at most
+		controlMost = 1,        -- how many crowd control effects
+		stealMost = 2,          -- how many buffs you can remove
+		always = {},            -- debuffs shown whoever cast them: first rank -> true
+		never = {},             -- debuffs never shown
+		stops = true,           -- the cast bar says whether you can stop the cast
+		castTarget = true,      -- who a cast is aimed at, past the bar's end
+		threatWarn = true,      -- the bar's light breathes just before a mob changes hands
+		threatText = false,     -- your threat on your target as a number (with the threat meter)
 		combo = true,
 		doom = true,            -- what your damage over time still has to deal, and a check once it is enough
 		calm = false,           -- enemies are a name until they matter

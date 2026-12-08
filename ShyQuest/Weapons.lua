@@ -103,6 +103,38 @@ local function Told(id, lacks, all)
 	return due, 0
 end
 
+-- What the class can be taught and who teaches what of it, worked out once for what it reads: your level, your
+-- skills and the masters' lists (the events below move `version`, and so does a setting applied). Every fit of
+-- the errands reads it. teaches[id], prices[id]: a master's, false for one with neither list.
+local taught = { version = 0, at = false }
+local function Taught()
+	local level = UnitLevel("player")
+	if taught.at ~= taught.version or taught.level ~= level then
+		taught.lacks, taught.has, taught.all, taught.class = Skills()
+		taught.teaches, taught.prices, taught.at, taught.level = {}, {}, taught.version, level
+		local ids = {}
+		for _, id in ipairs(D.Town(nil, TITLE)) do ids[id] = true end
+		for id in pairs(T.db.masters[taught.class] or {}) do ids[id] = true end
+		taught.ids = ids
+	end
+	return taught
+end
+-- A master's teaching, from the list read off their window or else the data's.
+local function TaughtBy(id)
+	local t = Taught()
+	local teaches = t.teaches[id]
+	if teaches == nil then
+		local lists, price = T.db.masters[t.class] or {}, nil
+		if lists[id] then
+			teaches, price = Teaches(lists[id], t.has, t.all)
+		elseif (ns.data.masters or {})[id] then
+			teaches, price = Told(id, t.lacks, t.all)
+		end
+		t.teaches[id], t.prices[id] = teaches or false, price
+	end
+	return teaches or nil, t.prices[id]
+end
+
 -- "Bows, Fist Weapons, Staves and 1 more".
 local function Names(due)
 	local names = {}
@@ -183,16 +215,15 @@ local function Find(lead)
 	local weighs = ns.Weighed("weapons")
 	if not T.db.weapons.on or not ns.char or not W.Known() then return nil end
 	local level = UnitLevel("player")
-	local lacks, has, all, class = Skills()
+	local t = Taught()
+	local lacks, all = t.lacks, t.all
 	if #lacks == 0 or (Mine().skip or 0) >= level then return nil end
 	-- (The gold to spare: what the class trainer will want soon is kept for it, Train.Reserve.)
 	local keep = ns.Train and ns.Train.Reserve and ns.Train.Reserve() or 0
-	local lists, money = T.db.masters[class] or {}, math.max(0, Shy.Money() - keep)
+	local lists, money = T.db.masters[t.class] or {}, math.max(0, Shy.Money() - keep)
 	-- (Each price held against the gold to spare: crossing one is what changes this row.)
 	local function Weigh(price) weighs[#weighs + 1] = keep + price end
-	local told, ids = ns.data.masters or {}, {}
-	for _, id in ipairs(D.Town(nil, TITLE)) do ids[id] = true end
-	for id in pairs(lists) do ids[id] = true end
+	local ids = t.ids
 	-- The nearest who has something to teach: by their list, or for all anyone knows.
 	local at, due
 	-- (The nearest who teaches something you can't pay for yet: offered grey when nobody else is. needs: the gold
@@ -202,12 +233,7 @@ local function Find(lead)
 	for id in pairs(ids) do
 		local npc = D.Npc(id)
 		if npc and L.Friendly(npc) then
-			local teaches, price
-			if lists[id] then
-				teaches, price = Teaches(lists[id], has, all)
-			elseif told[id] then
-				teaches, price = Told(id, lacks, all)
-			end
+			local teaches, price = TaughtBy(id)
 			-- Prices not read yet: enough for one weapon is enough to go.
 			local worth
 			if lists[id] then
@@ -361,11 +387,14 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "SKILL_LINE
 end
 Shy.Entered(events)
 events:SetScript("OnEvent", function(_, event)
+	taught.version = taught.version + 1
 	if not ns.char then return end
 	if event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then Read() end
 	-- (A master's list is the weapon errand's alone: the errands are fitted again, not the route.)
 	ns.RefreshErrands()
 end)
+
+ns.OnApply(function() taught.version = taught.version + 1 end)
 
 ns.CardSwitch("errands", function(root)
 	root:CreateCheckbox("Weapon master for new weapons", function() return T.db.weapons.on end, function()
@@ -374,4 +403,4 @@ ns.CardSwitch("errands", function(root)
 	end)
 end)
 
-R.AddErrand("weapons", Find, "Weapon trainer")
+R.AddErrand("weapons", Find, "Weapon trainer", { bags = false })

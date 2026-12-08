@@ -1,11 +1,19 @@
 -- What a kill is worth: the coin a creature carries and everything it drops, each by how often (Data/Loot.lua), at
 -- what you value each thing (Prices.lua). Your own corpses (T.db.seen) weigh in as you loot more of a creature.
+-- Each thing's value is kept, and each table's and creature's worth from them. A price that moves lets go of only
+-- the worths that hold that thing, and only when its number changed.
 --
 --   K.Creature(id)     { coin, respawn, drops = { { item, chance, count } }, tables = { { table, chance, times } } } or nil
 --   K.Table(id)        a shared table's drops, each given it is rolled once: { { item, chance, count } }
 --   K.Item(id)         { sell, quality, bound } from the data, or nil
 --   K.Worth(id)        copper a kill brings on average (coin, then loot at your prices), or nil for no creature we know
 --   K.Best(id, n)      what brings most of it: { { item, per (how many a kill), copper (a kill's share) } }, best first
+--   K.Ready(id, over)  every value a creature's worth reads, reckoned until over() says the time is up: true once all are
+--   K.Priced(item)     a thing's price may have moved: what holds it is reckoned again if its value did
+--   K.Recheck()        every price may have moved (a scan, a setting): each value looked at again, the same way
+--   K.Seen(id)         your own corpses of a creature changed
+--   K.Stale()          everything reckoned again
+--   K.Stamp()          moves when a worth kept changes: an answer weighed by the same stamp holds
 
 local ADDON, ns = ...
 local T = ns.T
@@ -17,8 +25,13 @@ local SCALE = 10000          -- the data's chances are in hundredths of a percen
 local TRUST = 20             -- corpses of your own that weigh as much as the data's word
 local loot = ns.loot or { creatures = {}, tables = {}, items = {} }
 local creatures, tables, items = {}, {}, {}
-local stamp = 0              -- K.Stale() moves it: every price is asked again
-local tableWorth = {}        -- table -> { stamp, copper a roll }
+local stamp = 0
+local values = {}            -- thing -> copper (0: none), as last reckoned
+local rolls = {}             -- table -> copper a roll
+local worths = {}            -- creature -> copper a kill
+-- Who reads what, learned as each worth is reckoned: a thing's tables and creatures, and a table's creatures.
+local inTables, inCreatures, rolledBy = {}, {}, {}
+local kept = 0
 
 -- A record's fields, "a^b^c": the first four.
 local function Fields(text)
@@ -35,81 +48,175 @@ local function Drops(text, whole)
 end
 
 function K.Creature(id)
-	local kept = creatures[id]
-	if kept == nil then
+	local c = creatures[id]
+	if c == nil then
 		local text = loot.creatures[id]
 		if text then
-			local coin, respawn, drops, rolls = Fields(text)
-			kept = { coin = tonumber(coin) or 0, respawn = tonumber(respawn) or 300, drops = Drops(drops), tables = {} }
-			for _, roll in ipairs(Drops(rolls, true)) do
-				kept.tables[#kept.tables + 1] = { table = roll.item, chance = roll.chance, times = roll.count }
+			local coin, respawn, drops, rolled = Fields(text)
+			c = { coin = tonumber(coin) or 0, respawn = tonumber(respawn) or 300, drops = Drops(drops), tables = {} }
+			for _, roll in ipairs(Drops(rolled, true)) do
+				c.tables[#c.tables + 1] = { table = roll.item, chance = roll.chance, times = roll.count }
 			end
 		end
-		creatures[id] = kept or false
+		creatures[id] = c or false
 	end
-	return kept or nil
+	return c or nil
 end
 
 -- A shared table's drops, each given the table is rolled once: { { item, chance, count } }.
 local function Table(id)
-	local kept = tables[id]
-	if not kept then
-		kept = Drops(loot.tables[id])
-		tables[id] = kept
+	local t = tables[id]
+	if not t then
+		t = Drops(loot.tables[id])
+		tables[id] = t
 	end
-	return kept
+	return t
 end
 
 K.Table = Table
 
 function K.Item(id)
-	local kept = items[id]
-	if kept == nil then
+	local item = items[id]
+	if item == nil then
 		local text = loot.items[id]
 		if text then
 			local sell, quality, bound = Fields(text)
-			kept = { sell = tonumber(sell) or 0, quality = tonumber(quality) or 1, bound = bound == "b" }
+			item = { sell = tonumber(sell) or 0, quality = tonumber(quality) or 1, bound = bound == "b" }
 		end
-		items[id] = kept or false
+		items[id] = item or false
 	end
-	return kept or nil
+	return item or nil
 end
-
--- Prices changed: every worth is reckoned again as it is next asked.
-function K.Stale() stamp = stamp + 1 end
 
 local function Value(item)
-	return ns.Prices.Value(item) or 0
-end
-
-local function RollWorth(id)
-	local kept = tableWorth[id]
-	if kept and kept.stamp == stamp then return kept.copper end
-	local copper = 0
-	for _, drop in ipairs(Table(id)) do copper = copper + drop.chance * drop.count * Value(drop.item) end
-	tableWorth[id] = { stamp = stamp, copper = copper }
+	local copper = values[item]
+	if copper == nil then
+		copper = ns.Prices.Value(item) or 0
+		values[item] = copper
+		kept = kept + 1
+	end
 	return copper
 end
 
--- The data's word: copper of loot a kill brings (the coin apart).
-local function Loot(c)
-	local copper = 0
-	for _, drop in ipairs(c.drops) do copper = copper + drop.chance * drop.count * Value(drop.item) end
-	for _, roll in ipairs(c.tables) do copper = copper + roll.chance * roll.times * RollWorth(roll.table) end
+local function Note(by, key, who)
+	local set = by[key]
+	if not set then
+		set = {}
+		by[key] = set
+	end
+	set[who] = true
+end
+
+local function RollWorth(id)
+	local copper = rolls[id]
+	if copper then return copper end
+	copper = 0
+	for _, drop in ipairs(Table(id)) do
+		copper = copper + drop.chance * drop.count * Value(drop.item)
+		Note(inTables, drop.item, id)
+	end
+	rolls[id] = copper
 	return copper
 end
 
 function K.Worth(id)
+	local copper = worths[id]
+	if copper then return copper end
 	local c = K.Creature(id)
 	if not c then return nil end
-	local copper = Loot(c)
+	local made = 0
+	for _, drop in ipairs(c.drops) do
+		made = made + drop.chance * drop.count * Value(drop.item)
+		Note(inCreatures, drop.item, id)
+	end
+	for _, roll in ipairs(c.tables) do
+		made = made + roll.chance * roll.times * RollWorth(roll.table)
+		Note(rolledBy, roll.table, id)
+	end
 	local seen = T.db.seen[id]
 	if seen and seen.n and seen.n > 0 then
 		local own = 0
 		for item, count in pairs(seen.i or {}) do own = own + count * Value(item) end
-		copper = (copper * TRUST + own) / (TRUST + seen.n)
+		made = (made * TRUST + own) / (TRUST + seen.n)
 	end
-	return c.coin + copper
+	copper = c.coin + made
+	worths[id] = copper
+	return copper
+end
+
+-- Each value a creature's worth reads, reckoned one at a time while there is time: a creature that drops hundreds of
+-- things is worked out over turns, never in one long one.
+function K.Ready(id, over)
+	if worths[id] then return true end
+	local c = K.Creature(id)
+	if not c then return true end
+	for _, drop in ipairs(c.drops) do
+		if values[drop.item] == nil then
+			Value(drop.item)
+			if over() then return false end
+		end
+	end
+	for _, roll in ipairs(c.tables) do
+		if not rolls[roll.table] then
+			for _, drop in ipairs(Table(roll.table)) do
+				if values[drop.item] == nil then
+					Value(drop.item)
+					if over() then return false end
+				end
+			end
+		end
+	end
+	return true
+end
+
+-- A creature's worth let go: the answers weighed by it are old.
+local function Forget(id)
+	if worths[id] then
+		worths[id] = nil
+		stamp = stamp + 1
+	end
+end
+
+function K.Priced(item)
+	local was = values[item]
+	if was == nil then return end
+	local now = ns.Prices.Value(item) or 0
+	if now == was then return end
+	values[item] = now
+	for id in pairs(inTables[item] or {}) do
+		if rolls[id] then
+			rolls[id] = nil
+			for npc in pairs(rolledBy[id] or {}) do Forget(npc) end
+		end
+	end
+	for npc in pairs(inCreatures[item] or {}) do Forget(npc) end
+	-- (Your own corpses count it too.)
+	for npc in pairs(worths) do
+		local seen = T.db.seen[npc]
+		if seen and seen.i and seen.i[item] then Forget(npc) end
+	end
+end
+
+function K.Recheck()
+	for item in pairs(values) do K.Priced(item) end
+end
+
+function K.Seen(id)
+	Forget(id)
+end
+
+function K.Stale()
+	wipe(values)
+	wipe(rolls)
+	wipe(worths)
+	kept = 0
+	stamp = stamp + 1
+end
+
+function K.Stamp() return stamp end
+
+if Shy.Memory and Shy.Memory.Cache then
+	Shy.Memory.Cache("farm: what things are worth", K.Stale, function() return kept end)
 end
 
 function K.Best(id, most)

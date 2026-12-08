@@ -196,6 +196,7 @@ end
 function W.Start()
 	box = HUD.Create({
 		id = "shyhits-you", title = "Hits on you",
+		group = "alerts",
 		width = YOU.width, height = YOU.height, point = YOU.point,
 		shown = function() return false end,   -- visible in layout mode only
 		-- Its setting, "On you" (and the numbers with it, turned on). Applying tells the settings' rows.

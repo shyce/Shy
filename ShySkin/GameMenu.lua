@@ -1,6 +1,7 @@
 -- The game menu (Esc) as a Shy window: its buttons as plates, and a Shy button on a row of its own above
--- them. The Shy button's words open the settings; its caret, or a right click, opens the Shy menu (ShyCore's
--- Shy.WriteMenu, as the minimap button's), and picking from it closes the game menu.
+-- them. The Shy button is split in two plates: its words open setup; its caret's plate, or a right click, drops the
+-- Shy menu (ShyCore's Shy.WriteMenu, as the minimap button's: Settings at its top) from under the caret, the caret's
+-- plate held lit while it hangs, and picking from it closes the game menu.
 -- The menu is a vertical layout frame that makes its buttons again on every show (InitButtons). The plate
 -- goes on its border, which the layout ignores, and grows up over the Shy row; the Shy button is ours, on
 -- the border too, so the layout never measures it and Blizzard's code never reads it. The plate is the
@@ -9,7 +10,6 @@
 local ADDON, ns = ...
 local UI = Shy.UI
 local Skin = Shy.Skin
-local C = Skin.colors
 
 local W, H = 200, 28            -- a menu button: Blizzard's are 36 tall (MainMenuFrameButtonTemplate), stood at H
 local BUTTON = { 2, 2, 2, 2 }   -- the plate in a button: rows of 24 with 4 between (the layout stacks them flush)
@@ -21,7 +21,9 @@ local ROOM = 14                 -- the plate's margin round the rows, and the ti
 -- its buttons out by their heights just after it makes them (InitButtons, then the layout on show).
 local tall = setmetatable({}, { __mode = "k" })
 local GLYPH = 16                -- the Shy glyph before its words
-local TAIL = 28                 -- the Shy button's caret part, at its right end
+-- The Shy button is split: the words' plate, then a seam, then the caret's plate at its right end (the tail), each
+-- lit and pressed alone. TAIL: the tail plate's width; SEAM: between the two; CARET: its glyph.
+local TAIL, SEAM, CARET = 36, 2, 10
 
 -- The plate's inset on the menu: round the rows, and up over the Shy row and the title strip.
 local function Inset(frame)
@@ -41,25 +43,23 @@ local function Leave()
 	if GameMenuFrame:IsShown() and not InCombatLockdown() then HideUIPanel(GameMenuFrame) end
 end
 
-local function OnTail(button)
-	local x = GetCursorPosition() / button:GetEffectiveScale()
-	return x >= button:GetRight() - TAIL
+-- The tail's plate as it is now: lit at rest and held lit while its menu hangs, its caret turned up then.
+local function TailLook(tail)
+	if not tail.kit or ns.GameArt() then return end
+	local open = tail.open == true
+	local set = tail.kit:Key(tail, { own = true, icon = Skin.GLYPH.caret, iconSize = CARET, on = open })
+	if set and set.Turn then set:Turn(open and math.pi or 0) end
+	if open then tail:LockHighlight() else tail:UnlockHighlight() end
 end
 
--- The caret: bright while the mouse is on its part or the menu is open, flipped while open.
-local function Look(button)
-	local lit = button.open or (button:IsMouseOver() and OnTail(button))
-	local c = lit and UI.colors.text or C.glyph
-	button.caret:SetVertexColor(c[1], c[2], c[3])
-	if button.open then button.caret:SetTexCoord(0, 1, 1, 0) else button.caret:SetTexCoord(0, 1, 0, 1) end
-	button.split:SetShown(button.open or button:IsMouseOver())
-end
-
-local function OpenList(button)
-	UI.DropMenu(button, function(root) Shy.WriteMenu(root, Leave) end, {
-		fit = true,
-		onShow = function(self) self.open = true; Look(self) end,
-		onHide = function(self) self.open = nil; Look(self) end,
+-- The menu drops from the tail, flush under it, its right edge on the tail's: the tab on its top edge under it.
+local function OpenList(tail)
+	UI.DropMenu(tail, function(root) Shy.WriteMenu(root, Leave) end, {
+		from = tail,
+		width = Shy.MENU_WIDTH,
+		align = "RIGHT",
+		onShow = function(self) self.open = true; TailLook(self) end,
+		onHide = function(self) self.open = nil; TailLook(self) end,
 	})
 end
 
@@ -71,47 +71,44 @@ local function Build(owner)
 	b:SetSize(W, H)
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	local text = b:CreateFontString(nil, "OVERLAY")
-	text:SetPoint("CENTER", (GLYPH + 6) / 2, 0)
+	-- (The words in the middle of the button, in line with the menu's own; the glyph at the left end, the caret's mirror.)
+	text:SetPoint("CENTER")
 	b:SetFontString(text)
 	b:SetNormalFontObject(GameFontHighlight)
 	b:SetText(Shy.Brand.FAMILY)
 	b.glyph = b:CreateTexture(nil, "OVERLAY")
-	b.glyph:SetTexture(Shy.MEDIA .. "ShyGlyph")
+	UI.Mipped(b.glyph, Shy.MEDIA .. "ShyGlyph")
 	b.glyph:SetSize(GLYPH, GLYPH)
-	b.glyph:SetPoint("RIGHT", text, "LEFT", -6, 0)
-	b.caret = b:CreateTexture(nil, "OVERLAY")
-	b.caret:SetTexture(Skin.GLYPH.caret)
-	b.caret:SetSize(10, 10)
-	b.caret:SetPoint("CENTER", b, "RIGHT", -(BUTTON[3] + TAIL / 2), -1)
-	b.split = b:CreateTexture(nil, "OVERLAY")
-	b.split:SetWidth(1)
-	b.split:SetPoint("TOP", b, "TOPRIGHT", -(BUTTON[3] + TAIL), -(BUTTON[2] + 5))
-	b.split:SetPoint("BOTTOM", b, "BOTTOMRIGHT", -(BUTTON[3] + TAIL), BUTTON[4] + 5)
+	b.glyph:SetPoint("CENTER", b, "LEFT", BUTTON[1] + TAIL / 2, 0)
+	-- The tail: a button of its own over the plate's right end, so it lights and presses alone.
+	local tail = CreateFrame("Button", nil, b)
+	b.tail = tail
+	tail:SetPoint("TOPRIGHT", b, "TOPRIGHT", -BUTTON[3], -BUTTON[2])
+	tail:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -BUTTON[3], BUTTON[4])
+	tail:SetWidth(TAIL)
+	tail:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
 	b:SetScript("OnEnter", function(self)
-		self:SetScript("OnUpdate", Look)
-		Look(self)
-		UI.Tip(self, Shy.Brand.FAMILY, nil, { side = "RIGHT", hints = { { "left", "Home" }, { "right", "Menu" } } })
+		UI.Tip(self, Shy.Brand.FAMILY, nil, { side = "RIGHT", hints = { { "left", "Set up" }, { "right", "Settings and more" } } })
 	end)
-	b:SetScript("OnLeave", function(self)
-		self:SetScript("OnUpdate", nil)
-		Look(self)
-		UI.TipHide(self)
-	end)
+	b:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	b:SetScript("OnClick", function(self, mouseButton)
 		UI.TipHide(self, true)
-		if mouseButton == "RightButton" or OnTail(self) then
+		if mouseButton == "RightButton" then
 			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-			OpenList(self)
+			OpenList(tail)
 			return
 		end
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION)
 		Leave()
-		Shy.Hub.Open("home")
+		if Shy.Setup then Shy.Setup.Start() else Shy.Hub.Open("settings") end
 	end)
-	b:SetScript("OnHide", function(self)
-		self:SetScript("OnUpdate", nil)
-		if UI.MenuOwner() == self then UI.CloseMenu() end
+	tail:SetScript("OnClick", function()
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		OpenList(tail)
+	end)
+	b:SetScript("OnHide", function()
+		if UI.MenuOwner() == tail then UI.CloseMenu() end
 	end)
 	return holder
 end
@@ -127,11 +124,12 @@ local function PaintShy(kit, frame, inset)
 	local b = holder.button
 	b:ClearAllPoints()
 	b:SetPoint("BOTTOM", frame, "TOP", 0, -((frame.topPadding or 48) - SECTION))
-	ns.Button(kit, b, BUTTON, TEXT)
+	-- The words' plate ends a seam before the tail's.
+	ns.Button(kit, b, { BUTTON[1], BUTTON[2], BUTTON[3] + TAIL + SEAM, BUTTON[4] }, TEXT)
 	b.glyph:SetVertexColor(Shy.Theme.Accent())
-	local edge = C.edge
-	b.split:SetColorTexture(edge[1], edge[2], edge[3], 1)
-	Look(b)
+	b.tail:SetFrameLevel(b:GetFrameLevel() + 1)
+	b.tail.kit = kit
+	TailLook(b.tail)
 end
 
 -- Blizzard's buttons, made again on every show.
@@ -146,16 +144,20 @@ end
 ns.Module({
 	id = "gamemenu",
 	title = "Game menu",
-	desc = "The Esc menu becomes a steel panel, with a button on top that opens these settings.",
+	desc = "The Esc menu becomes a steel panel, with a button on top that opens setup.",
 	group = "window",
 	keepsGameArt = true,   -- (under the game's own look the menu is the game's, its ShyUI button the core's in the game's make)
 	words = "escape main",
 
 	Ready = function() return GameMenuFrame ~= nil end,
+	-- Dressed as it first opens: the game sets its buttons up as it shows (InitButtons), then lays it out.
+	opens = function() return GameMenuFrame end,
+	-- (The core's own button over the menu stands down while this is on.)
+	Switch = function(_, on) ns.Claim("gamemenu", on) end,
 
 	Hook = function(mod)
 		hooksecurefunc(GameMenuFrame, "InitButtons", function()
-			if mod.on then PaintButtons(mod.kit) end
+			if mod.owed then ns.Open(mod) elseif mod.on then PaintButtons(mod.kit) end
 		end)
 	end,
 
@@ -177,11 +179,9 @@ ns.Module({
 		Shy.HUD.SetHousing(frame, kit:Outline(set))
 		PaintShy(kit, frame, inset)
 		PaintButtons(kit)
-		ns.Claim("gamemenu", true)   -- (the core's own button over the menu stands down)
 	end,
 
 	Clear = function()
-		ns.Claim("gamemenu", false)
 		Shy.HUD.SetHousing(GameMenuFrame, nil)
 		for button, height in pairs(tall) do button:SetHeight(height) end
 		wipe(tall)

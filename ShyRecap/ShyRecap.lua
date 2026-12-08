@@ -21,6 +21,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyRecap",
 	smallIcon = MEDIA .. "ShyRecapSmall",
 	savedVariables = "ShyRecapDB",
+	share = { settings = "creatures on stay" },   -- what a code of your setup carries
 	defaults = {
 		on = true,
 		stay = "closed",     -- "closed" (until closed) | "alive" (until alive again)

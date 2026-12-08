@@ -7,6 +7,7 @@ local UI = Shy.UI
 local C = UI.colors
 
 local WIDTH, PAD, ROW = 290, 10, 40
+local LEAST, MOST, SIDE = 220, 480, 80   -- as narrow and as wide as you make it; a row's room beside its words
 local TOP = UI.HEAD.piece.line + UI.LINE + 8   -- the first row, under the header
 
 local SLOTS = {
@@ -15,6 +16,7 @@ local SLOTS = {
 }
 
 local box, rows, lowStock
+local laying   -- the box is being told its height: its rows aren't laid again for that
 local state = {}
 
 local function PoisonKind(key)
@@ -49,7 +51,7 @@ local function Coating(weaponSlot)
 end
 
 -- The name comes from the weapon's tooltip line, "Instant Poison VI (29 min)".
--- A tooltip is built to read it, so a name found is kept by the enchant's ID: a scan runs every few seconds.
+-- A tooltip is built to read it, so a name found is kept by the enchant's ID: a scan runs at every bag change.
 local coatingNames = {}
 local function CoatingName(slot, enchant)
 	local id = enchant and enchant.enchantID
@@ -108,11 +110,11 @@ local function CreateRow(i, s)
 	row.weapon:SetSize(28, 28)
 	row.weapon:SetPoint("LEFT")
 	Shy.Slot.New(row, { to = row.weapon, icon = row.weapon, hover = false })
-	row.label = UI.Text(row, s.label, 13, true)
+	row.label = UI.Text(row, s.label, UI.TYPE.label, true)
 	row.label:SetPoint("TOPLEFT", row.weapon, "TOPRIGHT", 8, 0)
-	row.status = UI.Text(row, "", 11)
+	row.status = UI.Text(row, "", UI.TYPE.note)
 	row.status:SetPoint("TOPLEFT", row.label, "BOTTOMLEFT", 0, -2)
-	row.status:SetWidth(WIDTH - PAD * 2 - 80)
+	row.status:SetWidth(WIDTH - PAD * 2 - SIDE)
 	row.status:SetWordWrap(false)
 
 	local button = CreateFrame("Button", nil, row, "SecureActionButtonTemplate")
@@ -138,7 +140,7 @@ local function CreateRow(i, s)
 	button:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	row.button = button
 
-	row.missing = UI.Text(row, "", 11, false, C.dim)
+	row.missing = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.missing:SetPoint("RIGHT")
 	return row
 end
@@ -147,6 +149,8 @@ local function Layout()
 	if InCombatLockdown() then return end
 	local db = T.db.poisons
 	local shown = 0
+	-- (As wide as you made the box: its rows run from side to side.)
+	local wide = math.max(LEAST, box:GetWidth()) - PAD * 2
 	for i, s in ipairs(SLOTS) do
 		local st, row = state[s.key], rows[i]
 		row:SetShown(st.weapon)
@@ -154,6 +158,8 @@ local function Layout()
 			shown = shown + 1
 			row:ClearAllPoints()
 			row:SetPoint("TOPLEFT", PAD, -TOP - (shown - 1) * ROW)
+			row:SetWidth(wide)
+			row.status:SetWidth(wide - SIDE)
 			row.weapon:SetTexture(GetInventoryItemTexture("player", s.slot))
 			local text, color = Status(st)
 			row.status:SetText(text)
@@ -188,30 +194,72 @@ local function Layout()
 	lowStock:ClearAllPoints()
 	lowStock:SetPoint("TOPLEFT", PAD, -TOP - shown * ROW)
 
-	box:SetHeight(TOP + shown * ROW + (#lowText > 0 and 20 or 4))
+	-- Its height is its rows'. The width is yours: the box is told the size it comes to and wears the width you kept.
+	local tall = TOP + shown * ROW + (#lowText > 0 and 20 or 4)
+	if Shy.HUD.Made then
+		laying = true
+		Shy.HUD.Made(box, WIDTH, tall)
+		laying = false
+	end
+	if math.abs(box:GetHeight() - tall) > 0.5 then box:SetHeight(tall) end
 end
 
-local function Update()
+-- No event fires as a poison's time runs down: the next moment anything on show changes is waited for. That is
+-- the next minute (or second) of a time the box shows, a poison coming within the warning, or one wearing off.
+local due = { token = 0 }
+local Update
+local function Next()
+	if not (T.db.poisons.shown and UnitLevel("player") >= 20) then return nil end
+	local shown, warn, wait = Needed(), T.db.poisons.warnMinutes * 60, nil
+	local function Soonest(s)
+		if s > 0 and (not wait or s < wait) then wait = s end
+	end
+	for _, st in pairs(state) do
+		if st.weapon and st.coated then
+			local left = st.timeLeft
+			Soonest(left)
+			Soonest(left - warn)
+			if shown then Soonest(left >= 60 and (left % 60) or (left - math.floor(left))) end
+		end
+	end
+	return wait
+end
+local function Plan()
+	local wait = Next()
+	due.token = due.token + 1
+	if not wait then return end
+	local token = due.token
+	C_Timer.After(wait + 0.05, function()
+		if token == due.token then Update() end
+	end)
+end
+
+Update = Shy.Clocked("poisons: a look", function()
 	if InCombatLockdown() then return end
 	Scan()
 	Layout()
 	Shy.HUD.Update(box)
-end
+	Plan()
+end)
 
 function ns.SetupPoisons()
 	box = Shy.HUD.Create({
 		id = "shyrogue-poisons",
+		group = "alerts",
 		title = "Poisons",
 		width = WIDTH,
 		height = 120,
 		point = { "CENTER", "CENTER", 0, 180 },
 		shown = Needed,
 		secure = true,
+		-- Its two sides make it wider or narrower. Its height is its rows'.
+		grip = { wide = true, points = { "LEFT", "RIGHT" }, min = { LEAST, ROW }, max = { MOST },
+			flow = function() if rows and not laying then Layout() end end },
 	})
 	local head = UI.Head(box, { title = "Poisons", panel = { hud = true } })
-	local hint = UI.Text(head, "click to reapply", 11, false, C.dim)
+	local hint = UI.Text(head, "click to reapply", UI.TYPE.note, false, C.dim)
 	hint:SetPoint("RIGHT", head, "TOPRIGHT", -PAD, -head.mid)
-	lowStock = UI.Text(box, "", 11, false, C.alert)
+	lowStock = UI.Text(box, "", UI.TYPE.note, false, C.alert)
 
 	rows = {}
 	for i, s in ipairs(SLOTS) do rows[i] = CreateRow(i, s) end
@@ -222,9 +270,7 @@ function ns.SetupPoisons()
 	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP" }) do
 		events:RegisterEvent(event)
 	end
-	events:SetScript("OnEvent", Update)
-	-- No event fires as a poison's time runs down, so poll.
-	C_Timer.NewTicker(5, Update)
+	events:SetScript("OnEvent", function() Update() end)
 	table.insert(ns.refreshers, Update)
 	Update()
 end

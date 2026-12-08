@@ -1,7 +1,7 @@
 -- Levelling splits: how long each level took, where its experience came from (quests, kills, everything
 -- else) and how many deaths it cost, kept for every character on the account (ShyXPDB.runs, by GUID), and
 -- set against another character's run: the one picked (T.db.compare), else the one that got furthest.
--- Time counts as the stats' own does (ShyXP.lua): played time while experience can be had.
+-- Time counts as the stats' own does (ShyXP.lua's count): played time while experience can be had.
 
 local ADDON, ns = ...
 local T, S = ns.T, ns.Stats
@@ -11,8 +11,7 @@ local C = UI.colors
 local Splits = {}
 ns.Splits = Splits
 
-local TICK = 5               -- seconds between counts of played time
-local SHOWN = 5              -- finished levels listed in the hover
+local SHOWN = 5             -- finished levels listed in the hover
 
 local run                    -- this character's record: { name, class, realm, levels = { [n] = { t, x, q, k, d } } }
 local mine                   -- this character's GUID
@@ -128,6 +127,7 @@ end
 -- finished: the finished levels only (the hover says the level under way in its own section).
 function Splits.Rows(finished)
 	if not run then return nil end
+	ns.CountTime()
 	local _, _, level = S.Progress()
 	local other = Splits.Against()
 	local rows = {}
@@ -173,6 +173,7 @@ end
 -- Every level, as text: for the copy box.
 function Splits.Report()
 	if not run then return "No levels recorded yet." end
+	ns.CountTime()
 	local other = Splits.Against()
 	local lines = { ("%s's levels%s"):format(run.name or "?", other and (", against " .. (other.name or "?")) or "") }
 	local levels = {}
@@ -208,6 +209,7 @@ end
 local events = CreateFrame("Frame")
 events:SetScript("OnEvent", function(_, event, a, b)
 	if not run then return end
+	ns.CountTime()
 	local _, _, level = S.Progress()
 	if event == "PLAYER_XP_UPDATE" then
 		OnXP()
@@ -236,10 +238,11 @@ function Splits.Start()
 	for _, event in ipairs({ "PLAYER_XP_UPDATE", "QUEST_TURNED_IN", "CHAT_MSG_COMBAT_XP_GAIN", "PLAYER_DEAD" }) do
 		events:RegisterEvent(event)
 	end
-	C_Timer.NewTicker(TICK, function()
-		if S.Active() then
-			local _, _, level = S.Progress()
-			Level(level).t = Level(level).t + TICK
-		end
-	end)
+end
+
+-- Time played on the level it was played at (ShyXP.lua's count of time played calls this). The level as last read: a
+-- level just reached is read after the time before it is counted.
+function Splits.Count(seconds)
+	if not (mine and lastLevel and S.Active()) then return end
+	Level(lastLevel).t = Level(lastLevel).t + seconds
 end

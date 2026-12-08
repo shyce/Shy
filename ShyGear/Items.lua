@@ -240,7 +240,7 @@ function ns.Read(link)
 		end
 		-- No tooltip yet: don't cache, and ask again soon.
 		if not ReadTooltip(item) then
-			ns.Later()
+			ns.Later(link)
 			return
 		end
 	end

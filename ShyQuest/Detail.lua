@@ -28,7 +28,7 @@ ns.Detail = Detail
 
 local P = {
 	wide = 330, pad = 14, top = 10,
-	title = 15, text = 11, caps = 10, small = 10,
+	title = UI.TYPE.card, text = UI.TYPE.note, caps = UI.TYPE.small, small = UI.TYPE.small,
 	gap = 14, after = 4, row = 26, icon = 20,
 	sign = 20,                       -- a goal's glyph beside its name
 	rail = 8, dot = 6, now = 10, tick = 12, link = 1, names = 24, step = 20,   -- the steps' rail
@@ -96,7 +96,7 @@ local function Heading(parent, y, wide, words)
 	text:SetText(words:upper())
 	local rule = Mark(parent)
 	rule:SetTexture(P.solid)
-	UI.Paint(rule, C.border, 0.6)
+	UI.Paint(rule, C.border, UI.RULE.faint)
 	rule:SetHeight(1)
 	rule:SetPoint("LEFT", text, "RIGHT", 6, 0)
 	rule:SetPoint("RIGHT", parent, "TOPLEFT", wide, -(y + P.caps / 2))
@@ -124,7 +124,7 @@ local function Item(parent, y, wide, row)
 		item.right:SetJustifyH("RIGHT")
 		item.light = item:CreateTexture(nil, "BACKGROUND")
 		item.light:SetAllPoints()
-		UI.Paint(item.light, C.hot, 0.08)
+		UI.Paint(item.light, C.hot, UI.HOVER.row)
 		item.light:Hide()
 		item:SetScript("OnEnter", function(self)
 			self.light:Show()
@@ -218,7 +218,7 @@ local function Steps(parent, y, wide, steps, lit)
 			dot:SetSize(P.tick, P.tick)
 			UI.Tint(dot, C.good, 1)
 		else
-			dot:SetTexture(Shy.MEDIA .. "GlyphDot")
+			UI.Mipped(dot, Shy.MEDIA .. "GlyphDot")
 			local size = current and P.now or P.dot
 			dot:SetSize(size, size)
 			UI.Tint(dot, current and C.alert or C.dim, current and 1 or 0.55)
@@ -417,8 +417,7 @@ local function Make()
 	local top = UI.HEAD.window.line + UI.HEAD.window.lip + P.top
 	-- The gold wash down from the head while it shows a goal, or a chain being followed.
 	win.wash = body:CreateTexture(nil, "BACKGROUND")
-	win.wash:SetPoint("TOPLEFT", body, "TOPLEFT", 1, -(top - P.top))
-	win.wash:SetPoint("RIGHT", body, "RIGHT", -1, 0)
+	win.washTop = top - P.top   -- (its sides inside the look's frame, laid as it is drawn)
 	win.wash:SetHeight(110)
 	win.wash:SetColorTexture(1, 1, 1, 1)
 	win.wash:Hide()
@@ -546,6 +545,14 @@ Fill = function()
 		local gold = C.alert
 		win.wash:SetGradient("VERTICAL", CreateColor(gold[1], gold[2], gold[3], 0), CreateColor(gold[1], gold[2], gold[3], wash))
 		win.wash:SetShown(wash > 0)
+	end
+	-- (Its sides inside the look's frame and its work round the edge: UI.BodyFlush.)
+	if wash > 0 then
+		local l, r = UI.BodyFlush(win)
+		local face = UI.Body(win)
+		win.wash:ClearAllPoints()
+		win.wash:SetPoint("TOPLEFT", face, "TOPLEFT", math.max(1, l), -win.washTop)
+		win.wash:SetPoint("RIGHT", face, "RIGHT", -math.max(1, r), 0)
 	end
 	-- The foot: following a chain leads where there is one; else going there.
 	local count = 0

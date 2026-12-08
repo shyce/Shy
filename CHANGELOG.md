@@ -1,5 +1,117 @@
 # Changelog
 
+## 5.7.0 (7 Dec 2026)
+
+### Added
+- **ShyChat:** Drag a chat window onto another to join them as tabs. Pull a tab away to set it free again
+- **ShyPanel:** Drag a plugin from one bar to the other, or off the bars to remove it. A narrow bar shows +3 and a click lists what didn't fit
+
+### Changed
+- **ShyDock:** The deck keeps one header, and the other boxes switch from its menu. Pieces now dock to the action bars' housing as one panel
+- **ShyGroup:** The Group Finder board has more filters and lays rows out so nothing gets cut. Runs show what role they still need as marks
+- **ShyMaps:** The map is sharper up close, and dungeon rooms and ground tiles are redrawn. Pins, quest words and speed tests came along
+- **ShyQuest:** The quest card's title never gets cut. When the card is narrow, its small buttons step aside into the header menu
+- **ShySkin:** The profession window handles enchants properly. Pick the item to enchant from your bags and recipe names are shorter
+
+### Fixed
+- **ShyBuffs:** Buffs someone else can give you showed no gold edge or list tab on the pill. They do now
+- **ShyChat:** A chat window lying over another let the lower one's words show through. Its background is solid now, and a tab you drag carries its name
+
+## 5.6.1 (6 Dec 2026)
+
+### Added
+- **ShyChat:** Whisper windows get a minimize button beside maximize. In the game's look it wears the game's own hide button
+- **ShyCore:** Pieces on your screen's edge can drop their corner and side art. Joined pieces now line up by the border you see
+
+### Changed
+- **ShyBuffs:** A debuff you can remove lights its cell with a glow and a wash. The line round it is gone, since that's your target's
+- **ShyCore:** Corner accents on your screen's edge are off until you ask. Settings has a Corners on the edge row
+- **ShyCore:** Yule string lights hang in swags with a bulb low in each. Grove's mini vines match the piece they dock to
+- **ShyDock:** Your info bars find their own spot. They sit where your console layout keeps room, and gold, bags and repairs share the left one
+
+### Fixed
+- **ShyCore:** Menu buttons stayed lit after your mouse left them or the menu closed. They go back to rest now
+- **ShyKeys:** Layouts left copies of your own spells and macros piling up on your bars. Each one stays on its first button now
+
+## 5.6.0 (6 Dec 2026)
+
+### Added
+- **ShyBags:** New items show how many came in since you last looked. Search "new" finds them all
+- **ShyBuffs:** A reminder row for what you forgot to put up before a pull. Hide any buff you don't care about
+- **ShyChat:** Choose when chat shows. It hides until something is said, and stays up while you type
+- **ShyCore:** Share your whole setup as a code. Paste one in and it lands beside your own, which stays untouched
+- **ShyCore:** Every addon's settings travel in a shared setup code. What's yours alone stays home
+- **ShyCore:** Edit Mode layouts get a picker you can switch, copy, rename and share. Pieces keep their own spot in each layout
+- **ShyDock:** Your power bar marks what your main ability costs. It also shows the five seconds after a cast when spirit gives no mana
+- **ShyFrames:** Your raid gets its own cells. Pick it in settings, and it keeps a home in every console layout
+- **ShyPlates:** Plates tell you what to do. Your interrupt shows on the cast bar, and you can see who a cast is aimed at
+- **ShySkin:** Loot rolls, the ready check and trade get a proper card. Inspect, warnings and procs match your look too
+- **ShyTip:** Choose when the pings and markers strip shows. Off the cockpit it fades out until you need it
+- **ShyTweaks:** A loot record. See what you got, who won the rest and what each outing was worth
+- **ShyXP:** Your PvP rank and Legacy track get a bar like a faction's. A quiet line under your bars shows gold, ping and the clock
+
+### Changed
+- **ShyBuffs:** Drag your buffs or debuffs back near each other and they pair up again. With no buffs on you, the debuffs sit at the top
+- **ShyCore:** The little tool buttons in headers wear the same red button as the big ones. They're just smaller, and dark while off
+- **ShyFrames:** Your party stands over your plates as a square now, two cells across and two down. Each cell is bigger and easier to read
+- **ShyPaladin:** The twist box takes the sounds you picked for alerts. Its settings ride along when you share your setup
+- **ShyQuest:** Spirit healers wear the family's winged figure on both maps. The card keeps up while you're dead
+- **ShyQuest:** Your body is a bone-white skull with glowing red eyes now, the same on both maps. It fades out when your arrow comes over it
+- **ShyQuest:** Your body shows as the game's skull on both maps. Spirit healers wear a winged sigil, not a gravestone
+- **ShyRogue:** Stretch the lockbox row by any corner or side. The icon grows with its height
+- **ShyWarrior:** Drag the openings box wider or narrower and its rows follow. Your openings and rage ride along when you share your setup
+
+### Fixed
+- **ShyBuffs:** Debuffs only docked under your buffs when you let go near the bottom. Drop them anywhere under the buff rows and they hook on
+- **ShyCore:** A card's distance got cut off or shoved its neighbors as you walked. The card keeps room for the longest one now
+- **ShyKeys:** The number row lost its bar when you turned a side bar in Edit Mode. It follows the bar's new shape now
+
+## 5.5.1 (5 Dec 2026)
+
+### Changed
+- **ShyCore:** Every alert at the top can be dismissed. Right-click it, or open the list and hit the ├ù. One button clears them all
+- **ShyQuest:** While a guide leads you, the waypoint arrow stays on your next step. Only Settings turns it off
+
+### Fixed
+- **ShyBuffs:** The buffs' handle stood taller than the icons it sat beside. It matches their height now
+- **ShyCore:** Fold the menu while it sits at the bottom of the screen and it vanished. The header stays put now, and it opens upward
+
+## 5.5.0 (5 Dec 2026)
+
+### Added
+- **ShyCore:** Click the map's or the quest list's header and it folds away to just that bar. Low on the screen, it opens upward
+- **ShyCore:** A padlock by the minimap locks the screen. Shut, nothing moves until you open it
+- **ShySkin:** The minimap strip has a clock and a calendar. Point at one for the date, your time and the realm's, and what's on today
+- **ShyWay:** Paths and suggested routes live on ShyWay's settings page. You can switch ShyWay off from Home without a reload
+
+### Changed
+- **ShyBuffs:** Drag your buffs by their handle and they stay on the side you grabbed. Let go alone and they grow toward the screen's middle
+- **ShyBuffs:** Your debuffs dock under your buffs. Drag them away and they run toward the screen's middle. With none on you, a quiet line holds their place
+- **ShyBuffs:** Carry your buffs across the middle of the screen and they turn to grow inward. The handle stays under your mouse
+- **ShyCore:** The Shy menu opens with Settings, then a list of your addons. The Esc menu's ShyUI button splits in two, its arrow pressing on its own
+- **ShyCore:** Menus split their sections with a thin carved groove. The game's own menus get the same line
+- **ShyCore:** Small buttons in headers and pagers wear the game's little square button. They press in when you hold them
+- **ShyCore:** The Matrix look is the Terminal look now, with a calmer glow. Every look's art is redrawn to stay crisp at any size
+- **ShyCore:** Every window writes its name in the same plain letters at one size. The big glowing logo titles are gone
+- **ShyCore:** Nothing pops up while you're dragging a piece. No tooltips, no hovers, until you let go
+- **ShyDock:** The menu hangs under your quests now. Move the quests and it follows. Drag it off and it stays where you drop it
+- **ShyFrames:** Your pet and focus hang under your frame the way the game hangs them. Your target's target hangs under your target
+- **ShyMaps:** Leave the map out on a continent and it opens on your zone next time. You see the whole zone at least
+- **ShyQuest:** While you run a dungeon, the minimap marks only the quests that run needs
+- **ShyQuest:** In a dungeon run, the card keeps your look and your accent. Only what's inside takes the dungeon's colors
+- **ShyQuest:** The levelling guides time each walk round the hills and lakes in the way. Some level ranges moved to other zones
+- **ShyQuest:** The levelling guides count what you kill while a camp's quest creatures respawn. Several routes changed towns
+- **ShyQuest:** The levelling guides are planned again. Each few levels takes the quickest of three ways to play, and finding a new area counts
+
+### Fixed
+- **ShyCore:** Picking a new theme could stop halfway once your talent tabs were dressed. The whole screen repaints now
+- **ShyCore:** Turning a part off from Home left bits of it on screen until you reloaded. Everything it drew goes at once now
+- **ShyDock:** The menu's header and tray lagged a beat behind when you dragged the quests or the map. They move together now
+- **ShyQuest:** With side bars under the map, the quest card sat on top of them. It stands beside them now
+- **ShyQuest:** While you walked an escort, the minimap drew a second trail over the escort's own. It steps aside until the escort's done
+- **ShyQuest:** On a narrow card the dungeon run banner's words ran into each other. It keeps just the step you're on when space is tight
+- **ShySkin:** Turning your frames off with the talent page open threw an error. The page carries on without them
+
 ## 5.4.10 (4 Dec 2026)
 
 ### Added

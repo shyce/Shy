@@ -116,8 +116,32 @@ end
 -- What a story was worked out for, and what it is kept against: a story stands until one of these changes.
 -- Keys.gen goes up when the keys are laid out or put back, the build or the talents change, or how you move.
 Keys.gen = 0
+-- Keys.bars goes up when what stands on your bars may have: a button filled or emptied, a macro written, a key
+-- bound, the bags (what you seldom press takes its button as they stand). With Keys.gen, it is what the keys drawn
+-- are kept against.
+Keys.bars = 0
+do
+	local bars = CreateFrame("Frame")
+	for _, event in ipairs({ "ACTIONBAR_SLOT_CHANGED", "UPDATE_MACROS", "UPDATE_BINDINGS", "BAG_UPDATE_DELAYED" }) do
+		bars:RegisterEvent(event)
+	end
+	bars:SetScript("OnEvent", function() Keys.bars = Keys.bars + 1 end)
+end
 local told = {}              -- the last story: { stamp, levels, changes, story, jobs }
 local function Bump() Keys.gen = Keys.gen + 1 end
+-- What a story was last asked with, cheap to compare: while all of it stands, the last story is the answer, without
+-- laying the jobs out again to stamp them.
+local asked = {}
+local function Asked(jobs, opts, addon, build)
+	return asked.jobs == jobs and asked.opts == opts and asked.addon == addon and asked.build == build
+		and asked.gen == Keys.gen and asked.bars == Keys.bars and asked.look == Keys.look and asked.scheme == Keys.Scheme()
+		and asked.level == UnitLevel("player") and asked.told == told and asked.live == ns.live
+end
+local function Ask(jobs, opts, addon, build)
+	asked.jobs, asked.opts, asked.addon, asked.build = jobs, opts, addon, build
+	asked.gen, asked.bars, asked.look, asked.scheme = Keys.gen, Keys.bars, Keys.look, Keys.Scheme()
+	asked.level, asked.told, asked.live = UnitLevel("player"), told, ns.live
+end
 local function Stamp(jobs, build, addon)
 	-- The jobs by what they are, never by the table holding them: Keys.Jobs lays them out afresh on every call
 	-- (what you seldom press takes its key as the bars stand), so that table is a new one each time and a stamp
@@ -142,13 +166,19 @@ local NONE = {}
 function Keys.Story(jobs, opts, addon)
 	opts = opts or {}
 	local build = opts.build and (opts.build())
+	if told.stamp and Asked(jobs, opts, addon, build) then return told.levels, told.changes, told.story, told.jobs end
+	local given = jobs
 	jobs = Keys.Jobs(jobs, build)
 	local stamp = Stamp(jobs, build, addon)
-	if told.stamp == stamp then return told.levels, told.changes, told.story, told.jobs end
+	if told.stamp == stamp then
+		Ask(given, opts, addon, build)
+		return told.levels, told.changes, told.story, told.jobs
+	end
 	-- (one of the last few: your own hotkeys and the board's, looked at in turn)
 	local kept = HOT.stories[stamp]
 	if kept then
 		told = kept
+		Ask(given, opts, addon, build)
 		return told.levels, told.changes, told.story, told.jobs
 	end
 	local top = GetMaxLevelForPlayerExpansion()
@@ -163,6 +193,7 @@ function Keys.Story(jobs, opts, addon)
 		if not turning[level] then
 			levels[level], changes[level] = was, NONE
 		else
+			if ns.Pause then ns.Pause() end   -- (worked out ahead in turns: a level at a time)
 			local at = Keys.At(jobs, opts, level, addon, level <= current and real or nil)
 			local here = {}
 			for _, job in ipairs(jobs) do
@@ -201,6 +232,7 @@ function Keys.Story(jobs, opts, addon)
 		could = Keys.At(jobs, opts, current, addon) }
 	if HOT.told >= HOT.tells then HOT.stories, HOT.told = {}, 0 end
 	HOT.stories[stamp], HOT.told = told, HOT.told + 1
+	Ask(given, opts, addon, build)
 	return levels, changes, story, jobs
 end
 
@@ -248,10 +280,11 @@ end
 -- the first of its list that is had by then (at your level and below, what you really know). Where it stands on the
 -- stance bar is read by its name (any rank), with the key that presses it; at your level, whether it is on (unknown
 -- while the game keeps that secret). As a step of the guide: { name, spell, icon, key, when, alert, word, on }, or nil.
-local function StayKey(opts, spell)
+-- (laid: the jobs as Keys.Jobs laid them out already, for the same build; else they are laid out here)
+local function StayKey(opts, spell, laid)
 	for _, entry in ipairs(watched) do
 		if entry.opts == opts then
-			for _, job in ipairs(Keys.Jobs(entry.jobs, opts.build and (opts.build()))) do
+			for _, job in ipairs(laid or Keys.Jobs(entry.jobs, opts.build and (opts.build()))) do
 				local stands = job.spell
 				for _, id in ipairs(type(stands) == "table" and stands or { stands }) do
 					if id == spell then return job.key end
@@ -261,7 +294,7 @@ local function StayKey(opts, spell)
 	end
 end
 
-function Keys.Keep(opts, level)
+function Keys.Keep(opts, level, laid)
 	local lists = opts and opts.keep
 	if not lists then return nil end
 	local build = opts.build and (opts.build())
@@ -279,7 +312,7 @@ function Keys.Keep(opts, level)
 	end
 	if not spell then return nil end
 	local step = { name = name, spell = spell, job = true, icon = C_Spell.GetSpellTexture(spell), word = opts.keeps or "stance" }
-	step.key = StayKey(opts, spell)   -- (its key of 1 2 3, where it stands as the spell itself)
+	step.key = StayKey(opts, spell, laid)   -- (its key of 1 2 3, where it stands as the spell itself)
 	for i = 1, GetNumShapeshiftForms() do
 		local _, active, _, id = GetShapeshiftFormInfo(i)
 		local found = id ~= nil and not issecretvalue(id) and C_Spell.GetSpellName(id)
@@ -308,6 +341,14 @@ function Keys.Play(jobs, opts, level, addon)
 	local bracket = Bracket(opts.play, build, level)
 	if not bracket then return nil end
 	local levels, _, _, laid = Keys.Story(jobs, opts, addon)
+	-- (kept with its story: the same level of the same story is the same guide)
+	local plays = told.plays
+	if not plays then
+		plays = {}
+		told.plays = plays
+	end
+	local kept = plays[level]
+	if kept and kept.bracket == bracket then return kept.play end
 	local at = levels[level] or NONE
 	local named = {}
 	for _, job in ipairs(laid) do named[job.name] = job end
@@ -330,8 +371,10 @@ function Keys.Play(jobs, opts, level, addon)
 		end
 		return out
 	end
-	return { tip = bracket.tip, from = bracket.from, build = bracket.build, single = Steps(bracket.single), cleave = Steps(bracket.cleave),
-		keep = Keys.Keep(opts, level) }
+	local play = { tip = bracket.tip, from = bracket.from, build = bracket.build, single = Steps(bracket.single), cleave = Steps(bracket.cleave),
+		keep = Keys.Keep(opts, level, laid) }
+	plays[level] = { bracket = bracket, play = play }
+	return play
 end
 
 ---------------------------------------------------------------------------
@@ -470,6 +513,7 @@ end
 -- Lays your keys out again for the way you move now: put back as they were, then laid out on the new keys (a
 -- key you moved goes back with the rest). Out of a fight.  -> true when done
 function Keys.Rescheme()
+	if ns.T.asleep then return false end
 	local mine = watched[1]
 	local laid = mine ~= nil and Keys.Has(mine.addon)
 	if not laid and not Hot.On() then return true end

@@ -56,7 +56,7 @@ local M = {
 	-- Your build: how many next talents are numbered, a turn's badge and its middle (in from the icon's corner)
 	steps = 6, turn = 20, turnIn = 2,
 }
-local ICON = { 0.08, 0.92, 0.08, 0.92 }
+local ICON = UI.ICON_TRIM
 -- The game's own talent art (its square set, Blizzard_TalentButtonArt), its arrows, and what its window plays.
 local ART = {
 	shadow = "talents-node-square-shadow", maxed = "talents-node-square-yellow", normal = "talents-node-square-yellow",
@@ -580,7 +580,7 @@ local function Card(i)
 		card.burns[j] = { t = t, side = side, alpha = alpha }
 	end
 	card.rim = card:CreateTexture(nil, "BORDER")
-	card.rim:SetTexture(UI.EDGE)
+	UI.Mipped(card.rim, UI.EDGE)
 	card.rim:SetTextureSliceMargins(UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE)
 	card.rim:SetPoint("TOPLEFT", -1, 1)
 	card.rim:SetPoint("BOTTOMRIGHT", 1, -1)
@@ -591,15 +591,15 @@ local function Card(i)
 	card.icon:SetPoint("TOPLEFT", 12, -10)
 	card.icon:SetTexCoord(unpack(ICON))
 	card.slot = Slot.New(card, { to = card.icon, icon = card.icon, hover = false })
-	card.name = Text(card, UI.TitleFont(18))
-	card.points = Text(card, UI.TitleFont(26))
+	card.name = Text(card, UI.TitleFont(UI.TYPE.heading))
+	card.points = Text(card, UI.TitleFont(UI.TYPE.display))
 	card.points:SetPoint("RIGHT", card, "TOPRIGHT", -14, -(10 + M.icon / 2))
 	-- Under the name while a row is still shut: a lock and the points it opens at.
 	card.lock = card:CreateTexture(nil, "ARTWORK")
-	card.lock:SetTexture(Skin.GLYPH.lock)
+	UI.Mipped(card.lock, Skin.GLYPH.lock)
 	UI.GlyphFit(card.lock, 10)
 	card.lock:SetPoint("BOTTOMLEFT", card.icon, "BOTTOMRIGHT", 9, 2)
-	card.gate = Text(card, UI.TextFont(11))
+	card.gate = Text(card, UI.TextFont(UI.TYPE.note))
 	card.gate:SetPoint("LEFT", card.lock, "RIGHT", 4, 0)
 	card.line = Fill(card, "ARTWORK")
 	card.line:SetHeight(1)
@@ -793,7 +793,8 @@ local function LayAir(first, last)
 end
 
 -- Points applied: each talent they went into plays the game's effect while they go; once they have, a moment later,
--- the game's second effect on each, its sound, and the burst over the trees.
+-- the game's second effect on each, its sound, and the burst over the trees. The first effect loops: it ends with
+-- the apply even when the window was shut meanwhile, or it would still be playing when you open it again.
 local applying                  -- the talents whose points are being applied
 local function Working(nodes)
 	applying = nodes
@@ -809,8 +810,8 @@ local function Applied()
 	applying = nil
 	if not nodes then return end
 	C_Timer.After(FX.after, function()
-		if not (box and box:IsVisible()) then return end
 		box.fx:ClearEffects()
+		if not box:IsVisible() then return end
 		for _, id in ipairs(nodes) do
 			local b = buttons[id]
 			if b and b:IsVisible() then box.fx:AddEffect(FX.done, b, b, nil, nil, b:GetEffectiveScale() / box.fx:GetEffectiveScale()) end
@@ -860,14 +861,14 @@ local function Build()
 	foot:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -M.margin, 4)
 	foot:SetHeight(M.foot - 4)
 	box.foot = foot
-	foot.label = Text(foot, UI.TitleFont(13))
+	foot.label = Text(foot, UI.TitleFont(UI.TYPE.label))
 	foot.label:SetPoint("LEFT", 4, 0)
 	foot.label:SetText("Points left")
 	foot.plate = CreateFrame("Frame", nil, foot)
 	foot.plate:SetSize(28, 22)
 	foot.plate:SetPoint("LEFT", foot.label, "RIGHT", 7, 0)
 	UI.Skin(foot.plate, C.bg, C.border)
-	foot.left = Text(foot.plate, UI.TitleFont(16))
+	foot.left = Text(foot.plate, UI.TitleFont(UI.TYPE.lead))
 	foot.left:SetPoint("CENTER", 0, 0)
 	foot.apply = UI.Button(foot, "Apply changes", 150, function()
 		if not data then return end
@@ -889,7 +890,7 @@ local function Build()
 		else
 			PlaySound(SOUNDKIT.UI_CLASS_TALENT_APPLY_CHANGES)
 			C_Timer.After(6, function()
-				if committing and GetTime() - committing >= 5.9 then committing = nil; Soon() end
+				if committing and GetTime() - committing >= 5.9 then committing = nil; Failed(); Soon() end
 			end)
 		end
 		Soon()

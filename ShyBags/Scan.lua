@@ -37,11 +37,12 @@ local function Slot(bag, slot)
 	return Store.Pack(item, info.stackCount, flags, name)
 end
 
--- A bag's slots in order, or nil for no bag. The key ring is trimmed to its last key.
-function Scan.Read(bag)
+-- A bag's slots in order, written into `into` when given, or nil for no bag. The key ring is trimmed to its last key.
+function Scan.Read(bag, into)
 	local size = C_Container.GetContainerNumSlots(bag)
 	if size == 0 then return nil end
-	local slots, last = {}, 0
+	if into then wipe(into) end
+	local slots, last = into or {}, 0
 	for slot = 1, size do
 		slots[slot] = Slot(bag, slot)
 		if slots[slot] ~= "" then last = slot end
@@ -53,8 +54,22 @@ function Scan.Read(bag)
 	return slots
 end
 
+-- A bag that reads as it did keeps its list: what was worked out from it (the counts by item) still stands.
+local spare = {}
 local function ReadInto(bags, bag)
-	bags[bag] = Scan.Read(bag)
+	local slots, was = Scan.Read(bag, spare), bags[bag]
+	if slots and type(was) == "table" and #was == #slots then
+		local same = true
+		for i = 1, #slots do
+			if slots[i] ~= was[i] then
+				same = false
+				break
+			end
+		end
+		if same then return end
+	end
+	if slots then spare = {} end
+	bags[bag] = slots
 end
 
 local function Flush()

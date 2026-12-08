@@ -288,4 +288,4 @@ ns.CardSwitch("suggestions", function(root)
 	end)
 end)
 
-if R and R.AddErrand then R.AddErrand("legacy", Find, "Legacy talents") end
+if R and R.AddErrand then R.AddErrand("legacy", Find, "Legacy talents", { bags = false }) end

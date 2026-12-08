@@ -63,8 +63,8 @@ local TAB = ns.SIDE_TAB             -- a side tab on the spine, as the character
 local TAB_ICON, TAB_PITCH = TAB.slot, TAB.h + 2   -- 2 between two, as Blizzard's are
 local SEARCH_W = 136
 local CONTROL = UI.HEAD.window.control   -- the search box's and the cog's height, as every window header's controls
-local ICON = { 0.08, 0.92, 0.08, 0.92 }
-local DIM = 0.74                   -- a tab's icon while it isn't the open page
+local ICON = UI.ICON_TRIM
+local DIM = UI.TAB_DIM             -- a tab's icon while it isn't the open page
 local ART = { alpha = 0.55, top = 0.4 }    -- the page's painting: its strength; how far down the spare height its cut starts
 local BURNS = { "TOP", "BOTTOM", "LEFT", "RIGHT", "MIDDLE" }
 local CVAR = { ranks = "ShowAllSpellRanks", passives = "spellBookHidePassives", flyouts = "spellBookHideFlyouts" }
@@ -83,7 +83,7 @@ local Draw, Bake, Stale
 local function Binder()
 	local frames = Shy.addons.Frames
 	return frames and frames.BindClick and frames.ClickInput and frames.ClickKeyInput and frames.ClicksOf and frames.ClickWords
-		and frames.ClickPanel and frames.ClickIcon and frames or nil
+		and frames.ClickPanel and frames.ClickIcon and frames.ClickArt and frames or nil
 end
 
 -- How a spell of the book is bound: a lower rank as itself (by its ID), the highest by name, so it stays the
@@ -459,7 +459,7 @@ local PAGE = {
 	pad = 88,              -- the pad's height
 	checks = 30,           -- the list's checks, under it
 	gutter = 20,           -- between the two columns, the rule in its middle
-	fade = 0.22, slide = 22,   -- arriving: the page fades in, the right column slides in from the right
+	fade = UI.MOTION.slow, slide = 22,   -- arriving: the page fades in, the right column slides in from the right
 	beat = 0.8,            -- the pad's light, while it listens
 }
 -- (The page is laid out by the room the book has, LayPage: the two columns share its width, the list is as
@@ -568,11 +568,12 @@ end
 -- The pad: the spell picked, and where its click is made.
 local function DrawPad()
 	local page, frames = own.page, Binder()
+	if not frames then return end   -- (ShyFrames turned off with the page open)
 	local pad, item = page.pad, page.picked
 	local picture = item and (item.icon or (item.what and frames:ClickIcon(item.what))) or nil
 	pad.icon:SetShown(picture ~= nil)
 	pad.slot:Empty(picture == nil)
-	if picture then pad.icon:SetTexture(picture) end
+	if picture then UI.Mipped(pad.icon, picture) end
 	if not item then
 		pad.name:SetText("No spell picked")
 		UI.Ink(pad.name, C.dim)
@@ -630,13 +631,13 @@ local function Pad(page)
 	pad.icon:SetPoint("TOPLEFT", 10, -10)
 	pad.icon:SetTexCoord(unpack(ICON))
 	pad.slot = Slot.New(pad, { to = pad.icon, icon = pad.icon, hover = false })
-	pad.name = Text(pad, UI.TitleFont(14))
+	pad.name = Text(pad, UI.TitleFont(UI.TYPE.title))
 	pad.name:SetPoint("TOPLEFT", pad.icon, "TOPRIGHT", 8, -2)
 	pad.name:SetWordWrap(false)
-	pad.words = Text(pad, UI.TextFont(11), C.dim)
+	pad.words = Text(pad, UI.TextFont(UI.TYPE.note), C.dim)
 	pad.words:SetPoint("TOPLEFT", pad.name, "BOTTOMLEFT", 0, -2)
 	pad.words:SetWordWrap(false)
-	pad.hint = Text(pad, UI.TextFont(11), C.dim)
+	pad.hint = Text(pad, UI.TextFont(UI.TYPE.note), C.dim)
 	pad.hint:SetPoint("BOTTOMLEFT", 10, 8)
 	pad.hint:SetJustifyV("BOTTOM")
 	pad:RegisterForClicks("AnyUp")
@@ -674,14 +675,14 @@ local function PageRow(page, i)
 	row.mark:SetWidth(2)
 	row.mark:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
 	row.mark:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
-	row.name = Text(row, UI.TitleFont(13))
+	row.name = Text(row, UI.TitleFont(UI.TYPE.label))
 	row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, -1)
 	row.name:SetWordWrap(false)
-	row.sub = Text(row, UI.TextFont(11), C.dim)
+	row.sub = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
 	row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -1)
 	row.sub:SetWordWrap(false)
 	-- A skill line's name, where the list is every spell: its own row, no picture.
-	row.head = Text(row, UI.TitleFont(12), C.head)
+	row.head = Text(row, UI.TitleFont(UI.TYPE.body), C.head)
 	row.head:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 4)
 	row.rule = row:CreateTexture(nil, "ARTWORK")
 	row.rule:SetHeight(1)
@@ -698,11 +699,20 @@ local function PageRow(page, i)
 	return row
 end
 
+-- The page over the window, under its head and inside the look's frame and its work round the edge (UI.LookInside:
+-- the window's head's look, the game's own frame in its look). Again as the look changes (PaintBook).
+local function PlacePage()
+	local page, frame, head = own.page, Frame(), own.head
+	if not page then return end
+	local l, _, r, b = UI.LookInside(head and (head.look or head.native and Theme.GAME_LOOK) or nil)
+	page:ClearAllPoints()
+	page:SetPoint("TOPLEFT", frame, "TOPLEFT", math.max(2, l), -WIN.head)
+	page:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -math.max(2, r), math.max(2, b))
+end
+
 local function BuildPage()
-	local frame, frames = Frame(), Binder()
+	local frames = Binder()
 	local page = CreateFrame("Frame", nil, own.body)
-	page:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -WIN.head)
-	page:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
 	page:SetFrameLevel(own.holder:GetFrameLevel() + 10)
 	page:EnableMouse(true)          -- nothing under it is clicked
 	page:EnableMouseWheel(true)
@@ -720,27 +730,27 @@ local function BuildPage()
 	under:SetHeight(1)
 	under:SetPoint("TOPLEFT", page, "TOPLEFT", 10, -(PAGE.top - 12))
 	under:SetPoint("TOPRIGHT", page, "TOPRIGHT", -10, -(PAGE.top - 12))
-	UI.Paint(under, C.border, 0.9)
+	UI.Paint(under, C.border, UI.RULE.line)
 	page.between = page:CreateTexture(nil, "BORDER")
 	page.between:SetWidth(1)
-	UI.Paint(page.between, C.border, 0.6)
+	UI.Paint(page.between, C.border, UI.RULE.faint)
 
 	-- Its head: click casting's picture, its name, what it is for; Done at the far end, clear of the words.
 	page.icon = page:CreateTexture(nil, "ARTWORK")
 	page.icon:SetSize(36, 36)
 	page.icon:SetPoint("TOPLEFT", GRID_X, -14)
 	page.icon:SetTexCoord(unpack(ICON))
-	page.icon:SetTexture(frames:ClickIcon())
+	frames:ClickArt(page.icon)
 	Slot.New(page, { to = page.icon, icon = page.icon, hover = false })
 	page.done = UI.Button(page, "Done", 58, function()
 		binding = false
 		Draw()
 	end)
 	page.done:SetPoint("RIGHT", page, "TOPRIGHT", -GRID_X, -32)
-	page.title = Text(page, UI.TitleFont(18), C.head)
+	page.title = Text(page, UI.TitleFont(UI.TYPE.heading), C.head)
 	page.title:SetPoint("TOPLEFT", page.icon, "TOPRIGHT", 10, 2)
 	page.title:SetText("Click casting")
-	page.note = Text(page, UI.TextFont(12), C.dim)
+	page.note = Text(page, UI.TextFont(UI.TYPE.body), C.dim)
 	page.note:SetPoint("TOPLEFT", page.title, "BOTTOMLEFT", 0, -3)
 	page.note:SetPoint("RIGHT", page.done, "LEFT", -12, 0)
 	page.note:SetWordWrap(false)
@@ -748,10 +758,10 @@ local function BuildPage()
 
 	-- The two steps, named over their columns.
 	local function Step(number, words)
-		local n = Text(page, UI.TitleFont(14), C.head)
+		local n = Text(page, UI.TitleFont(UI.TYPE.title), C.head)
 		n:SetText(number)
 		UI.Ink(n, C.alert)
-		local w = Text(page, UI.TitleFont(13), C.head)
+		local w = Text(page, UI.TitleFont(UI.TYPE.label), C.head)
 		w:SetPoint("LEFT", n, "RIGHT", 7, 0)
 		w:SetText(words)
 		w.number = n
@@ -763,7 +773,7 @@ local function BuildPage()
 
 	-- The list, and what it lists.
 	page.rows = {}
-	page.none = Text(page, UI.TextFont(12), C.dim)
+	page.none = Text(page, UI.TextFont(UI.TYPE.body), C.dim)
 	page.none:SetPoint("TOPLEFT", page, "TOPLEFT", GRID_X, -(PAGE.top + PAGE.step + 8))
 	page.none:SetText("Nothing in your book by that name can go on a click.")
 	page.thumb = page:CreateTexture(nil, "ARTWORK")
@@ -837,6 +847,7 @@ local function BuildPage()
 		Draw()
 	end)
 	own.page = page
+	PlacePage()
 end
 
 -- The page laid out for the book's size: the two columns share its width (the list a little the wider), the
@@ -918,9 +929,9 @@ DrawPage = function()
 			row.mark:SetShown(picked)
 			if head then
 				row.head:SetText(item.name)
-				UI.Paint(row.rule, C.border, 0.7)
+				UI.Paint(row.rule, C.border, UI.RULE.faint)
 			else
-				if picture then row.icon:SetTexture(picture) end
+				if picture then UI.Mipped(row.icon, picture) end
 				row.name:SetText(item.name)
 				UI.Ink(row.name, C.text)
 				local hot = C.hot
@@ -1039,11 +1050,11 @@ local function Cell(holder, i)
 	cell.cooldown:SetAllPoints(cell.icon)
 	cell.cooldown:SetDrawEdge(false)
 	Slot.Swipe(cell.cooldown)
-	cell.name = Text(cell, UI.TitleFont(14))
+	cell.name = Text(cell, UI.TitleFont(UI.TYPE.title))
 	cell.name:SetWidth(TEXT_W)
 	cell.name:SetMaxLines(2)
 	cell.name:SetWordWrap(true)
-	cell.sub = Text(cell, UI.TextFont(12), C.dim)
+	cell.sub = Text(cell, UI.TextFont(UI.TYPE.body), C.dim)
 	cell.sub:SetWidth(TEXT_W)
 	cell.sub:SetWordWrap(false)
 
@@ -1149,7 +1160,7 @@ local function Arrow(holder, step)
 	arrow:SetAttribute("_turn", PICK_TURN)
 	arrow:SetAttribute("step", step)
 	arrow.glyph = arrow:CreateTexture(nil, "OVERLAY")
-	arrow.glyph:SetTexture(Skin.GLYPH.caret)
+	UI.Mipped(arrow.glyph, Skin.GLYPH.caret)
 	arrow.glyph:SetSize(10, 10)
 	arrow.glyph:SetPoint("CENTER")
 	arrow.glyph:SetRotation(step < 0 and -math.pi / 2 or math.pi / 2)
@@ -1171,7 +1182,7 @@ local function Search(body)
 	local box = CreateFrame("EditBox", nil, body)
 	box:SetSize(SEARCH_W, CONTROL)
 	box:SetAutoFocus(false)
-	box:SetFontObject(UI.TextFont(11))
+	box:SetFontObject(UI.TextFont(UI.TYPE.note))
 	box:SetTextInsets(19, 4, 0, 0)
 	box:SetMaxLetters(40)
 	UI.Skin(box, C.bg, C.border)
@@ -1181,7 +1192,7 @@ local function Search(body)
 	box.glass:SetAtlas("common-search-magnifyingglass")
 	box.glass:SetDesaturated(true)
 	UI.Tint(box.glass, C.dim)
-	box.hint = Text(box, UI.TextFont(11), C.dim)
+	box.hint = Text(box, UI.TextFont(UI.TYPE.note), C.dim)
 	box.hint:SetPoint("LEFT", 19, 0)
 	box.hint:SetText(SEARCH)
 	box:SetScript("OnEscapePressed", function(self)
@@ -1240,7 +1251,7 @@ local function Build()
 	body:SetAllPoints(frame)
 	own.body = body
 
-	own.lead = Text(body, UI.TitleFont(18), C.head)
+	own.lead = Text(body, UI.TitleFont(UI.TYPE.heading), C.head)
 	own.lead:SetPoint("TOPLEFT", body, "TOPLEFT", GRID_X, -(WIN.head + 12))
 	own.lead:SetWidth(W - 2 * GRID_X - LEAD_ROOM)
 	own.lead:SetWordWrap(false)
@@ -1253,7 +1264,7 @@ local function Build()
 	-- On the tree's name's middle line.
 	own.ranks:SetPoint("RIGHT", body, "TOPRIGHT", -GRID_X, -(WIN.head + 12 + 9))
 
-	own.none = Text(body, UI.TextFont(12), C.dim)
+	own.none = Text(body, UI.TextFont(UI.TYPE.body), C.dim)
 	own.none:SetPoint("TOP", body, "TOP", 0, -(GRID_Y + 2 * ROW))
 	own.none:SetText("Nothing in your book by that name.")
 
@@ -1261,7 +1272,7 @@ local function Build()
 	own.rule:SetHeight(1)
 	own.rule:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 10, FOOT)
 	own.rule:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -10, FOOT)
-	own.pageText = Text(body, UI.TitleFont(14), C.head)
+	own.pageText = Text(body, UI.TitleFont(UI.TYPE.title), C.head)
 	own.pageText:SetJustifyH("CENTER")
 	own.pageText:SetPoint("CENTER", body, "BOTTOM", 0, PAD + ARROW / 2)
 
@@ -1529,7 +1540,7 @@ local function DrawTabs(at)
 			clicks:ClearAllPoints()
 			clicks:SetPoint("TOPLEFT", Frame(), "TOPRIGHT", 0, -(TAB.top + count * TAB_PITCH))
 			if last then ns.SideRule(last.rule, true) end   -- the rule between it and the tab over it
-			clicks.icon:SetTexture(frames:ClickIcon())
+			frames:ClickArt(clicks.icon)
 			clicks.slot:Steel(binding and SC.hover or nil)
 			local r, g, b = Theme.Accent()
 			clicks.wash:SetShown(binding)
@@ -1540,7 +1551,7 @@ local function DrawTabs(at)
 			clicks.line:SetColorTexture(1, 1, 1, 1)
 			clicks.line:SetGradient("VERTICAL", CreateColor(Shy.Brand.Ramp(0)), CreateColor(Shy.Brand.Ramp(1)))
 			local v = (binding or clicks.over) and 1 or DIM
-			clicks.icon:SetVertexColor(v, v, v)
+			clicks.icon:SetAlpha(v)   -- (its color is the theme's)
 			last = clicks
 		end
 	end
@@ -1583,7 +1594,7 @@ Draw = function()
 	own.pageText:SetShown(pages > 1 or #items > 0)
 	own.prev:SetOff(page <= 1)
 	own.next:SetOff(page >= pages)
-	UI.Paint(own.rule, C.border, 0.9)
+	UI.Paint(own.rule, C.border, UI.RULE.line)
 	-- The ranks check: not for a class whose spells have no ranks, nor a pet's book (as the game's).
 	local _, class = UnitClass("player")
 	own.ranks:SetShown(not (tab and tab.pet) and class ~= "ROGUE" and class ~= "WARRIOR")
@@ -1838,6 +1849,8 @@ end
 
 local function PaintBook(kit, head)
 	local spells = Book()
+	own.head = head
+	PlacePage()
 	if not own.body then
 		-- Secure buttons are set up out of a fight: until it ends, the game's book stays as it is.
 		if InCombatLockdown() then

@@ -34,7 +34,7 @@ local FRESH_W = 5 * STEP - Tile.GAP
 local SOCKETS = Enum.BagIndex.Characterbanktab   -- the container holding the bank's bag slots
 local EMPTY_SAY = { empty = "Right-click: empty it into the rest of your bank.", stop = "Right-click: stop emptying it." }
 local FIRST = Enum.BagIndex.CharacterBankTab_1   -- the bank's first tab; bag slot n holds tab n
-local GOLD = { 1.0, 0.80, 0.38 }                 -- the vault's gold: the slot that buys the next one
+local GOLD = C.alert                             -- the vault's gold: the slot that buys the next one
 local JOB = { tall = 17, gap = 3, pad = 5, pin = 14, seat = 12, between = 2 }   -- a job's line; its pin, and the room it sits in
 
 local box, win
@@ -183,7 +183,7 @@ local function PaintSocket(e, socket)
 	e.light:SetShown(ns.Empty.Bag() == e.bag)   -- (lit while it is being emptied)
 	-- Locked until the one before it is bought.
 	e.mark:SetShown(not socket.bought)
-	e.mark:SetTexture(Skin.GLYPH.lock)
+	UI.Mipped(e.mark, Skin.GLYPH.lock)
 	UI.Tint(e.mark, SC.idle)
 	e.mark:SetAlpha(0.6)
 	e.button:SetAlpha(socket.bought and 1 or 0.7)
@@ -517,7 +517,7 @@ local function Build()
 	P.sockets = {}
 	P.rule = win:CreateTexture(nil, "ARTWORK")
 	P.rule:SetWidth(1)
-	UI.Paint(P.rule, C.border, 0.9)
+	UI.Paint(P.rule, C.border, UI.RULE.line)
 	P.rule:Hide()
 	P.buy = BagBar.NewSlot(win, nil, Bank.PURCHASE)
 	Bank.Arm(P.buy.button)
@@ -525,7 +525,7 @@ local function Build()
 	P.buy.mark = P.buy.button:CreateTexture(nil, "OVERLAY")
 	P.buy.mark:SetSize(12, 12)
 	P.buy.mark:SetPoint("CENTER")
-	P.buy.mark:SetTexture(Skin.GLYPH.plus)
+	UI.Mipped(P.buy.mark, Skin.GLYPH.plus)
 	P.buy.button:SetMotionScriptsWhileDisabled(true)
 	P.buy.button:SetScript("OnEnter", BuyTip)
 	P.buy.button:SetScript("OnLeave", function(self) UI.TipHide(self) end)
@@ -534,7 +534,7 @@ local function Build()
 	-- A bank never opened: what it is, and the game's button to open it.
 	P.fresh = CreateFrame("Frame", nil, win)
 	P.fresh:Hide()
-	P.freshText = UI.Text(P.fresh, "", 11, false, C.dim)
+	P.freshText = UI.Text(P.fresh, "", UI.TYPE.note, false, C.dim)
 	P.freshText:SetPoint("BOTTOM", P.fresh, "CENTER", 0, 6)
 	P.freshText:SetWidth(FRESH_W - 16)
 	P.freshText:SetJustifyH("CENTER")
@@ -604,9 +604,11 @@ function T:RefreshBank()
 	if Bank.IsLive() then BankWindow.Refresh() end
 end
 
-function BankWindow.Init()
-	if not (Window.Looked and Shy.HUD.Find("shybags")) then return end   -- the bags window failed to build
+local function Made()
+	-- (Made at a banker, it may be told to lay out while it is still being made: it lays out once, at the end.)
+	building = true
 	local ok, err = pcall(Build)
+	building = false
 	if not ok then
 		win = nil
 		T:Print("the bank window failed to load. See your error log.")
@@ -626,4 +628,12 @@ function BankWindow.Init()
 		if Bank.IsLive() then BankWindow.Refresh() end
 	end)
 	BankWindow.Refresh()
+end
+
+-- Made in the turns after login (Window.Ahead): it stands only at a banker, with the bags open.
+function BankWindow.Init()
+	-- (Made after the bags window: not at all if it failed to build.)
+	Window.Ahead(function()
+		if Window.Looked and Shy.HUD.Find("shybags") then Made() end
+	end)
 end

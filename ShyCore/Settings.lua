@@ -1,5 +1,6 @@
 -- Shy.Settings: every setting of every addon in one list, the /shy window's Settings room. An addon column down
--- its left, the list beside it, a field over both that finds a setting as you type.
+-- its left, the list beside it. The window's one field, over its rail, looks through this list from any room: a
+-- setting, an addon's command, a page of the window (a door) and a part to turn on (its own row of the Parts page).
 --
 -- An addon tells its settings as a list, top down, in its own Options.lua:
 --
@@ -14,7 +15,10 @@
 --       { note = "..." },                                         a quiet sentence
 --       { build = function(parent, width) return frame end, height = 120 },    a piece of your own: a list
 --                                                                 to edit, never a preview. A setting shows on
---                                                                 the thing it changes, on your screen
+--                                                                 the thing it changes, on your screen.
+--                                                                 build(parent, width, step): a piece of many
+--                                                                 parts calls step() between two; the rest may
+--                                                                 be made the next frame (from build's own loop)
 --   })
 --
 -- What an entry may say:
@@ -28,9 +32,14 @@
 --   shown()    false: left out.                 needs = "Frames": left out without that addon
 --   enabled()  false: dimmed. false and a few words: dimmed, and the row says why under the mouse
 --   apply(v)   after a change, instead of the list's own `apply`
---   format(v)  a slider's value in words.       settle = true: taken when the knob is let go
+--   format(v)  a slider's value in words. The row makes room for the widest, read at its ends
+--   widest     the value whose words are widest, for a slider of many steps where that is at neither end (a word
+--              for nought in the middle)
+--   settle     true: a slider's value is taken when the knob is let go
 --   says()     a few words after the label: what it holds now (a button's row)
 --   run(button)   what a button does.           button: its word ("Go")
+--   secure     a button that opens a game window: the game's own button it presses first (Shy.GameClick: a name,
+--              or function() -> one, nil for none now); run then follows. open: as GameClick's opts.open
 --   alert      a quiet sentence that is a warning: in gold
 --   confirm    a button that asks first.        placeholder, maxLetters: of words you type
 --   height     of a piece of your own: a number, or function(width) (asked again whenever a setting changes)
@@ -44,9 +53,14 @@
 --   apply()    after any change (T:Apply() unless told)      reset()   what Defaults does (T:ResetDB(), then apply)
 --
 --   Shy.Settings.Open()            the room             Shy.Settings.Show(addon)   the room, at that addon
---   Shy.Settings.Find(words)       the room, looking for them
+--   Shy.Settings.Find(words)       the room, looking for them (the window's field typed for you: Shy.Hub.Find)
+--   Shy.Settings.Query(text)       what the window's field holds: the list shows what matches, all of it for ""
+--   Shy.Settings.Undo()            the last change your hand made in the list, put back; false: none
+--   Shy.Settings.Undoes()          that step: its addon's name, the setting's, what it goes back to (nil: none)
+--   Shy.Settings.Hand(on) / HandBack(addons) / HandNow() / HandMoved()   what your hand changes kept, for a walk
+--                                  that keeps nothing until Finish (see them below)
 --   Shy.Settings.Refresh()         something changed a setting from outside the list (a command, a menu on the
---                                  piece, layout mode): the rows in sight read again on the next frame. Nothing
+--                                  piece, Edit Mode): the rows in sight read again on the next frame. Nothing
 --                                  while the room is closed. The room hears the game's own settings change by itself
 --   Shy.Settings.Groups()          every addon's settings as the list holds them: { key, addon, title, entries }
 --   Shy.Settings.Get(m) / Set(m, value) / Default(m) / Changed(m) / Reset(m) / Shown(m)   m: one of a group's entries
@@ -66,20 +80,21 @@ local Settings = Shy.Settings
 local C = UI.colors
 local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, math.abs
 
--- TOP: the field's strip. NAV: the addon column; GAP: between it and the list; BAR: the list's scroll bar.
+-- TOP: the strip over the list (what it shows, how many, Undo). NAV: the addon column; GAP: between it and the list; BAR: the list's scroll bar.
 -- LINE, CAP: a line and a caption of the column. HEAD: an addon's heading; SECTION: a caption; ROW: a setting
 -- with no sentence; SAYS: a sentence's line; TAIL: under an addon's last row. PAD: a row's own margin.
 -- FEW: a choice of this many at most stands side by side, where every word fits; SEG, SEG_LETTER: a side's
--- width, and what each letter of its longest word adds. CONTROL: the widest a control is; ROOM: between a row's words and its
--- control. EASE: how fast the column's mark glides, per second. LETTER: about how wide a letter of a sentence is, to cut one to its line. READ: ms a
+-- width, and what each letter of its longest word adds. CONTROL: the widest a choice side by side is; GROOVE: a slider's
+-- groove (its value stands before it, as wide as it needs); ROOM: between a row's words and its control; BACK: what
+-- a row's way back takes of its label's line. EASE: how fast the column's mark glides, per second. LETTER: about how wide a letter of a sentence is, to cut one to its line. READ: ms a
 -- frame spent reading words into the search. SURE: a sentence this many times shorter or longer than its line,
--- by its letters, is one line or two without being measured.
+-- by its letters, is one line or two without being measured. STEP: ms a frame a piece of your own of many parts
+-- is made in.
 local S = { TOP = 40, NAV = 164, GAP = 20, BAR = 14, LINE = 22, CAP = 24, HEAD = 50, SECTION = 30, ROW = 28, SAYS = 13,
-	TAIL = 18, PAD = 14, CONTROL = 220, ROOM = 18, FIELD = 28, COUNT = 96, EASE = 14, MARK = 2, LETTER = 5.6, READ = 1, SURE = 1.3,
-	SWITCH = 36, SWATCH = 38, PICK = 180, BUTTON = 96, NOTE = 8, SUB = 16, FEW = 3, SEG = 22, SEG_LETTER = 8 }
+	TAIL = 18, PAD = 14, CONTROL = 220, GROOVE = 168, ROOM = 18, BACK = 6, FIELD = 28, COUNT = 96, EASE = 14, MARK = 2, LETTER = 5.6, READ = 1, SURE = 1.3,
+	SWITCH = 36, SWATCH = 38, PICK = 180, BUTTON = 96, NOTE = 8, SUB = 16, FEW = 3, SEG = 22, SEG_LETTER = 8, STEP = 2 }
 local KEPT = { toggle = true, slider = true, choice = true, color = true, text = true }
-local WIDE = { toggle = S.SWITCH, slider = S.CONTROL, choice = S.PICK, color = S.SWATCH, text = S.PICK, action = S.BUTTON,
-	door = S.BUTTON }
+local WIDE = { toggle = S.SWITCH, color = S.SWATCH, text = S.PICK, action = S.BUTTON, door = S.BUTTON }
 
 ---------------------------------------------------------------------------
 -- What was told, as the list holds it
@@ -136,7 +151,8 @@ local function Record(group, e, section)
 		records[e] = m
 	end
 	m.group, m.kind, m.under = group, KindOf(e), section
-	m.path = e.key and Path(e.key) or nil
+	-- (Read once for its key: the list is told again whenever an addon wakes.)
+	if m.pathOf ~= e.key then m.path, m.pathOf = e.key and Path(e.key) or nil, e.key end
 	m.label = e.label or e.section or ""
 	m.desc = e.desc or e.note
 	-- (A sentence that says how things stand now: asked for whenever the row is written.)
@@ -146,7 +162,7 @@ local function Record(group, e, section)
 	else
 		m.says = nil
 	end
-	m.hw = nil
+	m.hw, m.columnAt, m.sideAt = nil, nil, nil
 	return m
 end
 
@@ -196,6 +212,13 @@ end
 
 -- batch: while Settings.Batch runs, the groups whose own apply waits for its end.
 local batch
+-- byCode: how deep in Settings.Change we are (code's way in). undo: what your own hand changed in the list, the
+-- latest last, each with what it held before: Undo steps back through them. A run on one setting (a slider dragged)
+-- is one step. STEPS: how many are kept; RUN: seconds within which the same setting is the same step.
+local byCode = 0
+local undo = { stack = {}, STEPS = 50, RUN = 1 }
+-- hand: while kept (Settings.Hand), each setting your hand changed with what it held first.
+local hand
 
 local function GroupApply(group)
 	local told, addon = group.told, group.addon
@@ -225,6 +248,22 @@ function Settings.Set(m, ...)
 	if e.shows then
 		local value, default = ..., Settings.Default(m)
 		if default ~= nil and value ~= default and e.shows(default) == value then return Settings.Set(m, default) end
+	end
+	if byCode == 0 and KEPT[m.kind] and hand and hand[m] == nil then hand[m] = { Settings.Get(m) } end
+	-- (While a walk keeps your hand's changes, closing is the way back: no steps to undo beside it.)
+	if byCode == 0 and not undo.running and not hand and KEPT[m.kind] then
+		local stack, now = undo.stack, GetTime()
+		local top = stack[#stack]
+		if top and top.m == m and now - top.at < undo.RUN then
+			top.at = now
+		else
+			local step = { m = m, at = now, Settings.Get(m) }
+			-- (Set to what it holds: nothing to step back to.)
+			if m.kind == "color" or not Same(step[1], (...)) then
+				if #stack >= undo.STEPS then table.remove(stack, 1) end
+				stack[#stack + 1] = step
+			end
+		end
 	end
 	if e.set then
 		e.set(...)
@@ -274,6 +313,25 @@ local function Synthetic(cache, key, make)
 	return e
 end
 
+-- What a setting is found by: its name (a row that draws its own: what it names), its other words, its sentence.
+local function Sought(m)
+	return m.e.named or m.label, m.e.words or "", m.desc or ""
+end
+
+-- Whether the words read off the last list hold for this one: each read is the same setting, saying the same.
+-- (The rest are read in turn, as ever.)
+local function Kept(was, docs)
+	local read = model.indexed
+	if not (was and model.index) or read > #docs then return false end
+	for i = 1, read do
+		local m = docs[i]
+		if m ~= was[i] then return false end
+		local name, words, desc = Sought(m)
+		if m.read ~= name or m.readWords ~= words or m.readWhere ~= m.where or m.readDesc ~= desc then return false end
+	end
+	return true
+end
+
 local function Model()
 	local listed = Hub.Commands()
 	if model.stamp == Settings.stamp and model.commands == #listed then return model end
@@ -281,8 +339,8 @@ local function Model()
 	local groups, byKey = {}, {}
 	model.groups, model.byKey, model.count = groups, byKey, nil
 	-- What can be looked for, in the list's order. The words are read off them later, a few a frame (Index).
-	local docs = {}
-	model.index, model.docs, model.indexed = Search.New(), docs, 0
+	local docs, was = {}, model.docs
+	model.docs = docs
 
 	local function Add(group, e, section)
 		local m = Record(group, e, section)
@@ -411,7 +469,7 @@ local function Model()
 			group.head.group, group.head.h, group.tail.group = group, S.HEAD, group
 			group.key, group.addon, group.door, group.room = key, Shy.core, true, door.room
 			group.title, group.mark = rooms[door.room] or door.room, Shy.core.mark
-			group.tagline = "A room of this window."
+			group.tagline = "A page of this window."
 			group.where = group.title
 			group.entries, group.ids = {}, {}
 			groups[#groups + 1] = group
@@ -423,18 +481,39 @@ local function Model()
 			Add(group, e, nil)
 		end
 	end
+	-- The parts, found by their names: each is its own row of the Parts page, picked right here.
+	local parts, group = Shy.Parts, byKey["room parts"]
+	if parts and group then
+		for _, item in ipairs(parts.Keys()) do
+			local key = item.key
+			local e = Synthetic(doorEntries, "part " .. key, function()
+				return { kind = "custom", id = key, height = parts.H,
+					build = function(parent, width) return parts.Row(parent, width, key) end,
+					shown = function() return parts.Has(key) end }
+			end)
+			e.named, e.words, e.desc = item.title, "feature part addon turn on off", item.words
+			Add(group, e, nil)
+		end
+	end
 	model.kept = byKey
+	-- (The words read stand while what they were read from does: a list told again the same is read no more.)
+	if not Kept(was, docs) then model.index, model.indexed = Search.New(), 0 end
 	return model
 end
 
 -- The words of every setting read into the search, as far as `ms` allows (all of them unless told). Done a
 -- little a frame once the room is open, and finished at the first letter typed if it isn't yet. True when done.
+local READ = { { "", 1 }, { "", 0.7 }, { "", 0.5 }, { "", 0.4 } }
 local function Index(ms)
 	local docs, index = model.docs, model.index
 	local from = debugprofilestop()
 	while model.indexed < #docs do
 		local m = docs[model.indexed + 1]
-		index:Add(m, { { m.label, 1 }, { m.e.words or "", 0.7 }, { m.where, 0.5 }, { m.desc or "", 0.4 } })
+		-- (named: the name of a row that draws its own, a part's.)
+		local name, words, desc = Sought(m)
+		m.read, m.readWords, m.readWhere, m.readDesc = name, words, m.where, desc
+		READ[1][1], READ[2][1], READ[3][1], READ[4][1] = name, words, m.where, desc
+		index:Add(m, READ)
 		model.indexed = model.indexed + 1
 		if ms and debugprofilestop() - from >= ms then break end
 	end
@@ -467,7 +546,6 @@ end
 -- (A value it holds already changes nothing, as a click on the lit choice doesn't.)
 -- Change is code's way in (setup, a theme, another part); the room's rows set by hand (Settings.Set). While code
 -- changes one, Settings.ByCode() says so: a part switched off wakes for your hand alone, never for code.
-local byCode = 0
 function Settings.ByCode() return byCode > 0 end
 function Settings.Change(suffix, key, ...)
 	local m = Settings.Entry(suffix, key)
@@ -478,6 +556,98 @@ function Settings.Change(suffix, key, ...)
 	byCode = byCode - 1
 	if not ok then geterrorhandler()(err) end
 	return true
+end
+
+-- What your hand changes in the list, kept from now with what each held first (setup's walk, where nothing is kept
+-- until Finish): Shy.Settings.Hand(true) starts afresh, Hand(false) stops, Hand() is what was kept so far.
+--   Shy.Settings.HandBack(addons)   each of them back as it was, and the keeping afresh. addons: only the addons'
+--                              own, which a profile holds (the game's settings aren't a profile's: they stay)
+--   Shy.Settings.HandNow()     what each holds now: { { suffix, key, values }, ... }, to set again elsewhere
+--   Shy.Settings.HandMoved()   whether any of them holds something else than it did first
+function Settings.HandMoved()
+	for m, values in pairs(hand or {}) do
+		local a, b, c = Settings.Get(m)
+		if not Same(a, values[1]) or (m.kind == "color" and (b ~= values[2] or c ~= values[3])) then return true end
+	end
+	return false
+end
+function Settings.Hand(on)
+	if on == nil then return hand end
+	hand = on and {} or nil
+	if on then wipe(undo.stack) end
+end
+function Settings.HandBack(addons)
+	local was = hand
+	if not was then return end
+	hand = {}
+	Model()
+	byCode = byCode + 1
+	local ok, err = pcall(Settings.Batch, function()
+		for m, values in pairs(was) do
+			if model.byKey[m.group.key] == m.group and (m.group.told or not addons) then
+				Settings.Set(m, unpack(values, 1, m.kind == "color" and 3 or 1))
+			end
+		end
+	end)
+	byCode = byCode - 1
+	if not ok then geterrorhandler()(err) end
+end
+function Settings.HandNow()
+	local out = {}
+	for m in pairs(hand or {}) do
+		local key = m.e.key or m.e.id
+		if key and m.group.told then out[#out + 1] = { m.group.key, key, { Settings.Get(m) } } end
+	end
+	return out
+end
+
+-- Undo: the last thing your hand changed in the list goes back to what it held, then the one before it. What code
+-- changed (setup, a theme) is no step: each of those has its own way back. False when there is nothing to undo.
+--   Shy.Settings.Undoes()   the step a press would take: its addon's name, the setting's, and what it goes back to
+local function Step()
+	local stack = undo.stack
+	local step = stack[#stack]
+	-- (Its addon gone since: nothing of it to put back.)
+	while step and model.byKey[step.m.group.key] ~= step.m.group do
+		stack[#stack] = nil
+		step = stack[#stack]
+	end
+	return step
+end
+function Settings.Undo()
+	Model()
+	local step = Step()
+	if not step then return false end
+	undo.stack[#undo.stack] = nil
+	undo.running = true
+	local m = step.m
+	local ok, err
+	if m.kind == "color" then ok, err = pcall(Settings.Set, m, step[1], step[2], step[3]) else ok, err = pcall(Settings.Set, m, step[1]) end
+	undo.running = nil
+	if not ok then geterrorhandler()(err) end
+	return true
+end
+function Settings.Undoes()
+	Model()
+	local step = Step()
+	if not step then return nil end
+	local m, value = step.m, step[1]
+	local e, was = m.e, nil
+	if m.kind == "toggle" then
+		was = value and "on" or "off"
+	elseif m.kind == "color" then
+		was = "the color it had"
+	elseif m.kind == "choice" then
+		local items = type(e.items) == "function" and e.items() or e.items
+		for _, item in ipairs(items or {}) do
+			if item.value == value then was = item.text end
+		end
+	elseif m.kind == "slider" and e.format then
+		was = e.format(value)
+	elseif m.kind == "text" then
+		was = "\"" .. tostring(value or "") .. "\""
+	end
+	return m.group.title, m.label, was or tostring(value)
 end
 
 ---------------------------------------------------------------------------
@@ -524,9 +694,34 @@ local function Side(e)
 	return wide
 end
 
--- How wide a row's control is: what its words must stop short of.
+-- The font on screen, counted: what was measured in another is measured again.
+local face = 0
+
+-- The column a slider's value stands in: as wide as its widest value.
+local function Column(m)
+	if m.columnAt ~= face then
+		local e = m.e
+		m.column, m.columnAt = UI.SliderSays(e.min, e.max, e.step or 1, e.format, e.widest), face
+	end
+	return m.column
+end
+
+-- How wide a row's control is: what its words must stop short of. A slider's value and a choice's words are
+-- measured, so neither runs out of its control into the row's words.
 local function ControlWidth(m)
-	if m.kind == "choice" then return Side(m.e) or S.PICK end
+	if m.kind == "slider" then return S.GROOVE + Column(m) end
+	if m.kind == "choice" then
+		if m.sideAt ~= face then
+			local side = Side(m.e)
+			if side then
+				local labels = {}
+				for i, item in ipairs(m.e.items) do labels[i] = item.text end
+				side = max(side, UI.SegmentedNeeds(labels))
+			end
+			m.side, m.sideAt = side or false, face
+		end
+		return m.side or S.PICK
+	end
 	return WIDE[m.kind]
 end
 
@@ -542,8 +737,8 @@ local function Height(m)
 		local now = m.says() or ""
 		if now ~= m.desc then m.desc, m.hw = now, nil end
 	end
-	if m.hw == drawing.listW and not (kind == "custom" and type(e.height) == "function") then return m.h end
-	m.hw = drawing.listW
+	if m.hw == drawing.listW and m.hf == face and not (kind == "custom" and type(e.height) == "function") then return m.h end
+	m.hw, m.hf = drawing.listW, face
 	if kind == "section" then
 		m.h = S.SECTION
 	elseif kind == "custom" then
@@ -647,17 +842,59 @@ local function Tell(row)
 	local label, desc = m.label, m.desc or ""
 	local finding = Searching() and model.index:Score(m) ~= nil
 	local wide = TextWidth(m)
+	-- (Its control as wide as its words were measured: another font may have changed what they need.)
+	if row.face ~= face then
+		row.face = face
+		row.told = nil
+		if m.kind == "slider" then
+			row.control:SetSays(Column(m))
+		elseif m.kind == "choice" and Side(m.e) then
+			row.control:SetLeast(ControlWidth(m))
+		end
+	end
+	local text
 	if row.where then
 		local says = m.e.says
-		row.where:SetText(Searching() and m.under and m.under.label or says and says() or "")
+		text = Searching() and m.under and m.under.label or says and says() or ""
+	end
+	-- (Its words as they were last written, for the same search: nothing to write or measure again.)
+	local query = finding and drawing.query or false
+	local told = row.told
+	if told and told.label == label and told.desc == desc and told.wide == wide and told.where == text
+		and told.query == query and told.index == model.index and told.lines == m.lines then
+		return
+	end
+	if not told then
+		told = {}
+		row.told = told
+	end
+	told.label, told.desc, told.wide, told.where, told.query, told.index = label, desc, wide, text, query, model.index
+	told.lines = m.lines
+	local held = 0
+	if row.where then
+		row.where:SetText(text)
+		if row.cut then
+			row.where:SetWidth(0)
+			row.cut = nil
+		end
+		if text ~= "" then held = row.where:GetUnboundedStringWidth() or 0 end
 	end
 	-- (A label is cut where the control begins. One that fits keeps no width of its own: a box pinned to its
 	-- measured width snaps to the pixel where the row stands, and may lose its last letter to "...".)
+	local line = wide - (row.back and S.BACK or 0)
 	row.label:SetWidth(0)
 	row.label:SetText(label)
-	local space = max(40, wide - (row.where and row.where:GetStringWidth() + 8 or 0))
 	local need = row.label:GetUnboundedStringWidth() or 0
+	local space = max(min(need, 40), line - (held > 0 and held + 8 or 0))
 	if need > space then row.label:SetWidth(space) end
+	-- (What it holds now is cut there too, where the label left it too little.)
+	if held > 0 then
+		local left = line - min(need, space) - 8
+		if held > left then
+			row.where:SetWidth(max(1, left))
+			row.cut = true
+		end
+	end
 	row.marks:Set(label, finding and model.index:Ranges(m, 1, drawing.ranges, true) or nil)
 	if not row.desc then return end
 	row.desc:SetWidth(wide)
@@ -676,15 +913,43 @@ local function Tell(row)
 	end
 end
 
+-- What a row's control shows, to tell whether it must be written again: its value (a choice: the one it shows; an
+-- action: its word). ALWAYS: no way to tell from here (a list that changes, a piece of the addon's own).
+local ALWAYS = {}
+local Showing
+local function Holds(m)
+	local kind, e = m.kind, m.e
+	if kind == "choice" then
+		if type(e.items) == "function" then return ALWAYS end
+		return Showing(m)
+	elseif kind == "action" then
+		local word = e.button
+		return type(word) == "function" and (word() or "") or false
+	elseif kind == "custom" then
+		return ALWAYS
+	elseif KEPT[kind] then
+		return Settings.Get(m)
+	end
+	return false
+end
+
+-- Its control, its marks and how bright it stands, as they are now: each asked at every showing, and written
+-- only where it differs from what the row last showed.
 local function Fresh(row)
 	local m = row.m
 	local on, why = Enabled(m)
 	row.off, row.why = not on, why
+	local v1, v2, v3 = Holds(m)
+	local changed = row.dot ~= nil and Settings.Changed(m) or false
+	local back = row.back ~= nil and drawing.lit == row and changed or false
+	if row.shows and v1 ~= ALWAYS and row.v1 == v1 and row.v2 == v2 and row.v3 == v3 and row.on == on
+		and row.changed == changed and row.lit == back and row.inked == room.inked then return end
+	row.shows, row.v1, row.v2, row.v3, row.on, row.changed, row.lit, row.inked = true, v1, v2, v3, on, changed, back, room.inked
 	if row.control and row.control.Refresh then row.control:Refresh() end
 	if row.piece and row.piece.Refresh then row.piece:Refresh() end
 	row.label:SetAlpha(on and 1 or 0.45)
-	if row.dot then row.dot:SetShown(Settings.Changed(m)) end
-	if row.back then row.back:SetShown(drawing.lit == row and Settings.Changed(m)) end
+	if row.dot then row.dot:SetShown(changed) end
+	if row.back then row.back:SetShown(back) end
 end
 
 local function Base(m)
@@ -693,7 +958,7 @@ local function Base(m)
 	row:Hide()
 	row.m = m
 	row.light = UI.RowLight(row)
-	row.label = UI.Text(row, "", 13)
+	row.label = UI.Text(row, "", UI.TYPE.label)
 	row.label:SetPoint("TOPLEFT", S.PAD + (m.e.sub and S.SUB or 0), -6)
 	row.label:SetWordWrap(false)
 	row.marks = UI.Marks(row.label)
@@ -702,11 +967,11 @@ local function Base(m)
 end
 
 local function Says(row)
-	row.desc = UI.Text(row, "", 11, false, C.dim)
+	row.desc = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.desc:SetPoint("TOPLEFT", row.label, "BOTTOMLEFT", 0, -3)
 	row.desc:SetWordWrap(true)
 	row.says = UI.Marks(row.desc)
-	row.where = UI.Text(row, "", 10, false, C.dim)
+	row.where = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 	row.where:SetPoint("LEFT", row.label, "RIGHT", 8, -1)
 	row.where:SetWordWrap(false)
 end
@@ -715,7 +980,7 @@ end
 local function Marks(row)
 	local m = row.m
 	row.dot = row:CreateTexture(nil, "ARTWORK")
-	row.dot:SetTexture(Shy.Skin.GLYPH.dot)
+	UI.Mipped(row.dot, Shy.Skin.GLYPH.dot)
 	row.dot:SetSize(6, 6)
 	row.dot:SetPoint("CENTER", row, "TOPLEFT", 6, -13)
 	Theme.Tint(row.dot, Theme.Accent)
@@ -767,7 +1032,8 @@ function Make.slider(m)
 	Marks(row)
 	local e = m.e
 	local held
-	local opts = { width = S.CONTROL, bare = true, wheel = false, format = e.format, enabled = function() return Enabled(m) end }
+	local opts = { width = ControlWidth(m), says = Column(m), bare = true, wheel = false, format = e.format,
+		enabled = function() return Enabled(m) end }
 	local get, set = function() return Settings.Get(m) or e.min end, function(value) Settings.Set(m, value) end
 	if e.settle then
 		-- Taken when the knob is let go: until then the knob shows where it is held, and nothing changes.
@@ -790,7 +1056,7 @@ local function Items(e)
 end
 
 -- The choice a row shows: the one it holds, or the one that gives now (e.shows).
-local function Showing(m)
+function Showing(m)
 	local value = Settings.Get(m)
 	if m.e.shows then return m.e.shows(value) end
 	return value
@@ -816,7 +1082,7 @@ function Make.choice(m)
 			return false
 		end, function(i)
 			if Enabled(m) then Settings.Set(m, items[i].value) end
-		end, { width = side, height = 22 })
+		end, { width = ControlWidth(m), height = 22 })
 		local read = row.control.Refresh
 		function row.control:Refresh()
 			read(self)
@@ -876,6 +1142,14 @@ function Make.action(m)
 	local says = type(word) == "function" and word or nil
 	row.control = UI.Button(row, says and (says() or "") or word, S.BUTTON, e.confirm and function() end or Run)
 	if e.confirm then UI.Twice(row.control, Run) end
+	-- A button that opens a game window presses the game's own button for it (Shy.GameClick); run follows.
+	if e.secure and Shy.GameClick then
+		Shy.GameClick.Dress(row.control, function()
+			local what = e.secure
+			if type(what) == "function" then what = what() end
+			return Enabled(m) and what or nil
+		end, { open = e.open })
+	end
 	row.control:SetPoint("RIGHT", -S.PAD, 0)
 	-- (A word that changes with how things stand: "Show" while it is hidden, "Hide" while it shows.)
 	function row.control:Refresh()
@@ -906,7 +1180,7 @@ end
 function Make.note(m)
 	local row = Base(m)
 	row.label:Hide()
-	row.desc = UI.Text(row, "", 11, false, C.dim)
+	row.desc = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.desc:SetPoint("TOPLEFT", S.PAD, -S.NOTE)
 	row.desc:SetWordWrap(true)
 	row.says = UI.Marks(row.desc)
@@ -915,12 +1189,17 @@ function Make.note(m)
 	return row
 end
 
+-- A piece's step: the frame's share spent, the rest of it is made the next frame (Draw).
+local stepping
+local function Step()
+	if stepping and debugprofilestop() > stepping.due and coroutine.running() == stepping.co then coroutine.yield() end
+end
 function Make.custom(m)
 	local row = Base(m)
 	local e = m.e
 	local wide = drawing.listW - S.PAD * 2
 	row.label:SetShown(e.label ~= nil)
-	row.piece = e.build(row, wide)
+	row.piece = e.build(row, wide, Step)
 	row.piece:SetPoint("TOPLEFT", S.PAD, -(e.label and 26 or 4))
 	row.light = nil
 	function row:Wide(to)
@@ -953,7 +1232,7 @@ local function Head(item)
 	row.icon:SetSize(22, 22)
 	row.icon:SetPoint("TOPLEFT", S.PAD - 2, -13)
 	Theme.Icon(row.icon, group.mark)
-	row.title = UI.TitleText(row, group.title, 16)
+	row.title = UI.TitleText(row, group.title, UI.TYPE.lead)
 	row.title:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
 	-- (A still stub of your color: a heading is one of thirty, and a line that glimmers is a dozen pieces each.)
 	local stub = row:CreateTexture(nil, "ARTWORK")
@@ -962,14 +1241,14 @@ local function Head(item)
 	stub:SetColorTexture(1, 1, 1, 1)
 	Theme.Tint(stub, Theme.Accent)
 	local rule = row:CreateTexture(nil, "ARTWORK")
-	Theme.Paint(rule, C.border, 0.7)
+	Theme.Paint(rule, C.border, UI.RULE.faint)
 	rule:SetHeight(1)
 	rule:SetPoint("LEFT", stub, "RIGHT", 0, 0)
 	rule:SetPoint("RIGHT", row, "RIGHT", -S.PAD, 0)
 	rule:SetPoint("TOP", stub, "TOP", 0, 0)
-	row.found = UI.Text(row, "", 11, false, C.dim)
+	row.found = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.found:SetPoint("RIGHT", row, "TOPRIGHT", -S.PAD, -24)
-	row.line = UI.Text(row, group.tagline or "", 11, false, C.dim)
+	row.line = UI.Text(row, group.tagline or "", UI.TYPE.note, false, C.dim)
 	row.line:SetPoint("LEFT", row.title, "RIGHT", 10, -1)
 	row.line:SetPoint("RIGHT", row.found, "LEFT", -10, 0)
 	row.line:SetWordWrap(false)
@@ -1008,14 +1287,26 @@ local function Head(item)
 		local finding = Searching()
 		local buttons = group.door or not finding
 		if buttons then Buttons() end
+		-- (One Open for a page: a row under it that opens it has the button, so the heading has none.)
+		local go = self.go ~= nil and (group.doors or 0) == 0
+		local found = finding and not group.door and group.found or false
+		local off = group.addon ~= nil and not group.door and not group.plain and Shy.Asleep(group.addon)
+		-- (Written again only when what it shows changed: every heading in sight is asked as the list is read.)
+		if self.finding == finding and self.going == go and self.counted == found and self.off == off then return end
+		self.finding, self.going, self.counted = finding, go, found
 		if self.defaults then self.defaults:SetShown(not finding) end
 		if self.open then self.open:SetShown(not finding) end
-		if self.go then self.go:SetShown(true) end
-		local found = finding and not group.door
-		self.found:SetShown(found)
-		self.found:SetText(found and (group.found == 1 and "1 found" or (group.found .. " found")) or "")
+		if self.go then self.go:SetShown(go) end
+		-- (A part turned off with no reload: its rows stay to read, and its few words say it's off.)
+		if self.off ~= off then
+			self.off = off
+			self.line:SetText(off and "Off now. Turn it on under Features." or (group.tagline or ""))
+			UI.Ink(self.line, off and C.alert or C.dim)
+		end
+		self.found:SetShown(found ~= false)
+		self.found:SetText(found and (found == 1 and "1 found" or (found .. " found")) or "")
 		-- (Its few words end before whatever stands at its right now.)
-		local ends = (buttons and self.last) or self.found
+		local ends = (buttons and (not self.go or go) and self.last) or self.found
 		if self.ends ~= ends then
 			self.ends = ends
 			self.line:SetPoint("RIGHT", ends, "LEFT", -10, 0)
@@ -1025,13 +1316,50 @@ local function Head(item)
 	return row
 end
 
+-- A piece of your own is made in a coroutine of its own, so one of many parts (Step) can take a few frames: its
+-- row shows once whole. One that fails is told, and stands as its label alone.
+local function Piece(item)
+	local job = item.making
+	if not job then
+		job = { co = coroutine.create(Make.custom), wide = room.listW }
+		item.making = job
+	end
+	-- (one share a frame, however often the list is placed in it)
+	local now = GetTime()
+	if job.at ~= now then
+		job.at, job.due = now, debugprofilestop() + S.STEP
+	elseif debugprofilestop() > job.due then
+		return nil
+	end
+	local was = stepping
+	stepping = job
+	local ok, row = coroutine.resume(job.co, item)
+	stepping = was
+	if ok and coroutine.status(job.co) ~= "dead" then return nil end
+	item.making = nil
+	if not ok then
+		geterrorhandler()(row)
+		row = Base(item)
+		row.light = nil
+	end
+	return row, job.wide
+end
+
 local function Draw(item, may)
 	local row, made = item.row, false
 	if not row then
 		if not may then return nil end
-		row = item.isHead and Head(item) or Make[item.kind](item)
+		local wide = room.listW
+		if item.isHead then
+			row = Head(item)
+		elseif item.kind == "custom" then
+			row, wide = Piece(item)
+			if not row then return nil end
+		else
+			row = Make[item.kind](item)
+		end
 		item.row = row
-		row.wide = room.listW
+		row.wide = wide
 		made = true
 	end
 	if row.wide ~= room.listW then
@@ -1042,7 +1370,10 @@ local function Draw(item, may)
 	end
 	if row.epoch ~= room.epoch then
 		row.epoch = room.epoch
-		if item.h and row:GetHeight() ~= item.h then row:SetHeight(item.h) end
+		if item.h and row.tall ~= item.h then
+			row.tall = item.h
+			row:SetHeight(item.h)
+		end
 		row:Tell()
 		row:Fresh()
 	end
@@ -1072,18 +1403,29 @@ end
 -- What the list holds ----------------------------------------------------
 
 -- Every addon in turn: its heading, its settings under their captions, a little air.
-local function Browse()
-	local items, n = room.items, 0
+-- cut: read in the room's build, which may end its turn between two settings (Shy.HubTurn); nil if the list was
+-- read again whole meanwhile.
+local function Browse(cut)
+	local items, n, count, epoch = room.items, 0, 0, room.epoch
 	for _, group in ipairs(model.groups) do
 		group.found = 0
-		if not group.door then
+		if group.door then
+			for _, m in ipairs(group.entries) do
+				if KEPT[m.kind] and Settings.Shown(m) then count = count + 1 end
+			end
+		else
 			local first, any, caption = n, false, nil
 			n = n + 1
 			items[n] = group.head
 			for _, m in ipairs(group.entries) do
+				if cut then
+					Shy.HubTurn()
+					if room.epoch ~= epoch then return nil end
+				end
 				if m.kind == "section" then
 					caption = Settings.Shown(m) and m or nil
 				elseif Settings.Shown(m) then
+					if KEPT[m.kind] then count = count + 1 end
 					if caption then
 						Height(caption)
 						n = n + 1
@@ -1104,6 +1446,8 @@ local function Browse()
 		end
 	end
 	for i = #items, n + 1, -1 do items[i] = nil end
+	-- (Counted on the way: Settings.Count need not walk them all again.)
+	model.count, model.countedAt = count, room.epoch
 	return items
 end
 
@@ -1114,7 +1458,7 @@ local function Results()
 	Index()
 	local hits, count = model.index:Find(room.query)
 	Shy.Clock("settings: looked for"):Lap(debugprofilestop() - from)
-	for _, group in ipairs(model.groups) do group.found, group.shown = 0, false end
+	for _, group in ipairs(model.groups) do group.found, group.shown, group.doors = 0, false, 0 end
 	for i = #order, 1, -1 do order[i] = nil end
 	local total = 0
 	for i = 1, count do
@@ -1124,6 +1468,7 @@ local function Results()
 			if group.found == 0 then order[#order + 1] = group end
 			group.found = group.found + 1
 			group.hits[group.found] = m
+			if m.kind == "door" then group.doors = group.doors + 1 end
 			total = total + 1
 		end
 	end
@@ -1158,10 +1503,10 @@ local function NavLine(parent)
 	line.icon = line:CreateTexture(nil, "ARTWORK")
 	line.icon:SetSize(14, 14)
 	line.icon:SetPoint("LEFT", 10, 0)
-	line.name = UI.Text(line, "", 12, false, C.dim)
+	line.name = UI.Text(line, "", UI.TYPE.body, false, C.dim)
 	line.name:SetPoint("LEFT", 30, 0)
 	line.name:SetWordWrap(false)
-	line.count = UI.Text(line, "", 10, false, C.dim)
+	line.count = UI.Text(line, "", UI.TYPE.small, false, C.dim)
 	line.count:SetPoint("RIGHT", -8, 0)
 	line:SetScript("OnEnter", function(self)
 		self.over = true
@@ -1178,11 +1523,16 @@ local function NavLine(parent)
 	end)
 	function line:Paint()
 		local group = self.group
-		local on, there = room.at == group, group.shown
-		self.lift:SetShown(self.over and there or false)
-		UI.Ink(self.name, on and C.head or (self.over and there) and C.text or C.dim)
-		self:SetAlpha(there and 1 or 0.35)
+		local on, there = room.at == group, group.shown and true or false
+		local lit = (self.over and there) or false
 		local count = Searching() and group.found or 0
+		-- (Painted again only when something changed: every line is asked as the list is read again.)
+		if self.painted == group and self.on == on and self.there == there and self.lit == lit and self.counted == count
+			and self.inked == room.inked then return end
+		self.painted, self.on, self.there, self.lit, self.counted, self.inked = group, on, there, lit, count, room.inked
+		self.lift:SetShown(lit)
+		UI.Ink(self.name, on and C.head or lit and C.text or C.dim)
+		self:SetAlpha(there and 1 or 0.35)
 		self.count:SetText(count > 0 and tostring(count) or "")
 	end
 	return line
@@ -1190,6 +1540,10 @@ end
 
 -- The column as the model stands: a caption a category, a line an addon.
 local function Nav()
+	-- (Laid for the list as it was told: shown again, it stands as it was.)
+	Model()
+	if room.navOf == model.groups then return end
+	room.navOf = model.groups
 	local nav = room.nav
 	local content = nav.content
 	local lines, captions, y, l, c = room.lines, room.captions, 0, 0, 0
@@ -1200,7 +1554,7 @@ local function Nav()
 				c = c + 1
 				local caption = captions[c]
 				if not caption then
-					caption = UI.Text(content, "", 10, true, C.dim)
+					caption = UI.Text(content, "", UI.TYPE.small, true, C.dim)
 					captions[c] = caption
 				end
 				caption:SetText(group.category:upper())
@@ -1226,6 +1580,7 @@ local function Nav()
 			y = y + S.LINE
 		end
 	end
+	room.navN = l
 	for i = l + 1, #lines do lines[i]:Hide() end
 	for i = c + 1, #captions do captions[i]:Hide() end
 	content:SetHeight(max(1, y + 8))
@@ -1233,7 +1588,7 @@ local function Nav()
 end
 
 -- The addon in sight is the one marked in the column: a bar of your color that glides to it.
-local function Glide(self, elapsed)
+local Glide = Shy.Clocked("settings: the addon's mark glides", function(self, elapsed)
 	local mark = room.mark
 	local gap = mark.goal - mark.at
 	if abs(gap) < 0.5 then
@@ -1243,7 +1598,7 @@ local function Glide(self, elapsed)
 		mark.at = mark.at + gap * min(1, elapsed * S.EASE)
 	end
 	mark:SetPoint("TOPLEFT", 0, -(mark.at + 4))
-end
+end)
 
 local function Spy(offset)
 	local item = room.list:ItemAt(offset + 4)
@@ -1271,31 +1626,75 @@ end
 
 -- Laying it out ---------------------------------------------------------------
 
+-- Words written only when they differ from what stands.
+local function Write(words, text)
+	if words.wrote == text then return end
+	words.wrote = text
+	words:SetText(text)
+end
+
+-- Whether the list holds what it last laid, row for row at the same heights (kept in `flowed`).
+local function Unmoved(items)
+	local flowed = room.flowed
+	if not flowed or flowed.n ~= #items then return false end
+	for i = 1, #items do
+		local item = items[i]
+		if flowed[i] ~= item or flowed[-i] ~= item.h then return false end
+	end
+	return true
+end
+local function Flowed(items)
+	local flowed = room.flowed or {}
+	room.flowed = flowed
+	for i = 1, #items do flowed[i], flowed[-i] = items[i], items[i].h end
+	for i = #items + 1, flowed.n or 0 do flowed[i], flowed[-i] = nil, nil end
+	flowed.n = #items
+end
+
 -- The list as it stands now. fresh: what it holds changed (a word typed), so rows fade in from the top.
-local function Fill(fresh)
+-- Every row's answers are asked again; the list is laid again only if what it holds moved, and a row in sight is
+-- written only where it shows something else now (Tell, Fresh).
+-- cut: the room's first reading, in its build (Browse).
+local function Fill(fresh, cut)
 	Model()
 	room.epoch = room.epoch + 1
 	local items, total
-	if Searching() then
+	local searching = Searching()
+	if searching then
 		items, total = Results()
-		room.count:SetText(total == 0 and "" or total == 1 and "1 found" or (total .. " found"))
-		room.empty:SetShown(total == 0)
-		if total == 0 then room.empty:SetText("Nothing found for \"" .. room.query .. "\". Try another word.") end
+		Write(room.said, "Looking for \"" .. room.query .. "\"")
+		Write(room.count, total == 0 and "" or total == 1 and "1 found" or (total .. " found"))
+		if total == 0 then Write(room.empty, "Nothing found for \"" .. room.query .. "\". Try another word.") end
 	else
-		items = Browse()
-		room.count:SetText(Settings.Count() .. " settings")   -- (counted again if the list was told anew)
-		room.empty:Hide()
+		items = Browse(cut)
+		if not items then return false end   -- (read again whole while this one waited its turn)
+		Write(room.said, "Every setting, addon by addon")
+		Write(room.count, Settings.Count() .. " settings")   -- (counted again if the list was told anew)
 	end
-	room.at = nil
-	room.mark:Hide()
-	if fresh then
-		room.list.at = 0
-		room.list.scroll:SetVerticalScroll(0)
+	local empty = searching and total == 0 or false
+	if room.emptied ~= empty then
+		room.emptied = empty
+		room.empty:SetShown(empty)
 	end
-	room.list:SetItems(items, fresh)
-	for _, line in ipairs(room.lines) do
-		if line:IsShown() then line:Paint() end
+	-- (Undo shows once your hand has changed something here.)
+	local undo = Step() ~= nil
+	if room.undone ~= undo then
+		room.undone = undo
+		room.undo:SetShown(undo)
 	end
+	if fresh or not Unmoved(items) then
+		Flowed(items)
+		room.at = nil
+		room.mark:Hide()
+		if fresh then
+			room.list.at = 0
+			room.list.scroll:SetVerticalScroll(0)
+		end
+		room.list:SetItems(items, fresh)
+	else
+		room.list:Place()
+	end
+	for i = 1, room.navN or 0 do room.lines[i]:Paint() end
 end
 
 local function Lay(wide, tall)
@@ -1305,7 +1704,6 @@ local function Lay(wide, tall)
 	local widened = room.listW ~= listW
 	room.wide, room.tall, room.listW = wide, tall, listW
 	room.host:SetSize(wide, tall)
-	room.search:SetWidth(wide - S.COUNT)
 	room.nav:SetSize(S.NAV, under)
 	room.nav.content:SetWidth(S.NAV - S.BAR)
 	room.nav:Update()
@@ -1325,18 +1723,24 @@ local function Create()
 	local host = CreateFrame("Frame")
 	room.host = host
 	room.lines, room.captions = {}, {}
-	room.search = UI.SearchBox(host, 400, {
-		height = S.FIELD, placeholder = "Find a setting",
-		onChange = function(text)
-			local query = strtrim(text)
-			if query == room.query then return end
-			room.query = query
-			Fill(true)
-		end,
-	})
-	room.search:SetPoint("TOPLEFT")
-	room.count = UI.Text(host, "", 11, false, C.dim)
+	-- Over the list: what it shows now (every setting, or what the window's field found), how many, and Undo.
+	-- The field itself is the window's, over its rail: one search for everything, from any room.
+	room.said = UI.Text(host, "", UI.TYPE.body, false, C.dim)
+	room.said:SetPoint("LEFT", host, "TOPLEFT", 2, -S.FIELD / 2)
+	room.said:SetWordWrap(false)
+	room.count = UI.Text(host, "", UI.TYPE.note, false, C.dim)
 	room.count:SetPoint("RIGHT", host, "TOPRIGHT", -2, -S.FIELD / 2)
+	room.undo = UI.Button(host, "Undo", 64, function() Settings.Undo() end)
+	room.undo:SetHeight(22)
+	room.undo:SetPoint("RIGHT", host, "TOPRIGHT", -S.COUNT, -S.FIELD / 2)
+	-- (Its hover names what a press puts back: that can't be seen on the button.)
+	room.undo:HookScript("OnEnter", function(self)
+		local whose, label, was = Settings.Undoes()
+		if whose then UI.Tip(self, "Undo", ("%s, %s: back to %s."):format(whose, label, was), { side = "TOP" }) end
+	end)
+	room.undo:HookScript("OnLeave", function(self) UI.TipHide(self) end)
+	room.undo:Hide()
+	room.said:SetPoint("RIGHT", room.undo, "LEFT", -12, 0)
 
 	room.nav = UI.ScrollArea(host, S.NAV, 300, { smooth = true })
 	room.nav:SetPoint("TOPLEFT", 0, -S.TOP)
@@ -1348,7 +1752,7 @@ local function Create()
 	mark.at, mark.goal = 0, 0
 	room.mark = mark
 	local rule = host:CreateTexture(nil, "ARTWORK")
-	Theme.Paint(rule, C.border, 0.6)
+	Theme.Paint(rule, C.border, UI.RULE.faint)
 	rule:SetWidth(1)
 	rule:SetPoint("TOPLEFT", S.NAV + S.GAP / 2, -S.TOP)
 	rule:SetPoint("BOTTOM", host, "BOTTOM", 0, 0)
@@ -1356,10 +1760,10 @@ local function Create()
 	room.listW = 400
 	room.list = UI.List(host, 400, 300, { draw = Draw, over = Over, onPlace = Spy })
 	room.list.scroll:SetPoint("TOPLEFT", S.NAV + S.GAP, -S.TOP)
-	room.empty = UI.Text(host, "", 13, false, C.dim)
+	room.empty = UI.Text(host, "", UI.TYPE.label, false, C.dim)
 	room.empty:SetPoint("TOP", room.list.scroll, "TOP", 0, -60)
 	room.empty:Hide()
-	room.measure = UI.Text(host, "", 11)
+	room.measure = UI.Text(host, "", UI.TYPE.note)
 	room.measure:Hide()
 	-- The search's words, read a millisecond a frame while the room is open and there are some left.
 	room.reader = CreateFrame("Frame", nil, host)
@@ -1367,6 +1771,12 @@ local function Create()
 	room.reader:SetScript("OnUpdate", Shy.Clocked("settings: words read for the search", function(self)
 		if Index(S.READ) then self:Hide() end
 	end))
+	-- (Let go when asked: read again a little a frame while the room is open, or whole at the next letter typed.)
+	if Shy.Memory then Shy.Memory.Cache("settings: the search's words", function()
+		if not model.index then return end
+		model.index, model.indexed = Search.New(), 0
+		if room.host:IsVisible() then room.reader:Show() end
+	end, function() return model.index and model.index:Size() or 0 end) end
 	host:SetScript("OnShow", function() Hears(true) end)
 	host:SetScript("OnHide", function() Hears(false) end)
 
@@ -1390,7 +1800,7 @@ function Settings.Rows(parent, width, suffix, few)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetWidth(width)
 	local host = { listW = width, list = { view = f }, query = "", epoch = 0, parts = {}, ranges = {}, rows = {} }
-	host.measure = UI.Text(f, "", 11)
+	host.measure = UI.Text(f, "", UI.TYPE.note)
 	host.measure:Hide()
 	local open = false
 	f.more = UI.Button(f, "More", S.BUTTON, function()
@@ -1413,7 +1823,7 @@ function Settings.Rows(parent, width, suffix, few)
 		for _, m in ipairs(group and group.entries or {}) do
 			if m.kind == "section" then
 				caption = Settings.Shown(m) and m or nil
-			-- (Settings you pick, and the notes beside them: a button, a way to another window or to layout mode, or a
+			-- (Settings you pick, and the notes beside them: a button, a way to another window or to Edit Mode, or a
 			-- piece of an addon's own stays in the Settings room, out of setup's walk.)
 			elseif Settings.Shown(m) and (KEPT[m.kind] or m.kind == "note") then
 				if KEPT[m.kind] then kept = kept + 1 end
@@ -1468,7 +1878,8 @@ function Settings.Rows(parent, width, suffix, few)
 	return f
 end
 
-function Settings.Refresh()
+-- What shows the settings read again.
+local function Redraw()
 	-- (A page of setup's holding rows reads again with the room: a change made from its piece, a menu, setup.)
 	for page, lay in pairs(hosts) do
 		if page:IsVisible() then lay() end
@@ -1478,7 +1889,22 @@ function Settings.Refresh()
 	room.host:SetScript("OnUpdate", Again)
 end
 
-Shy:On("SHY_THEME", Settings.Refresh)
+function Settings.Refresh()
+	-- (A setting changed: the /shy window's words that no owner keeps up are asked again.)
+	if Shy.HubBriefStale then Shy.HubBriefStale() end
+	Redraw()
+end
+
+Shy:On("SHY_THEME", function()
+	room.inked = (room.inked or 0) + 1   -- (the addon column is inked again)
+	Redraw()
+end)
+-- (Another font: a control whose words are measured may be wider, and its row's words give way.)
+Shy:On("SHY_FONT", function()
+	face = face + 1
+	room.inked = (room.inked or 0) + 1
+	Redraw()
+end)
 
 Shy.HubSection("settings", function(page)
 	page.scrollsItself = true
@@ -1497,16 +1923,26 @@ Shy.HubSection("settings", function(page)
 		Lay(page.width, tall)
 	end
 	return seat, function()
+		local first = not room.filled
 		room.filled = true
+		room.search = ShyHubWindow and ShyHubWindow.find or nil
 		Nav()
-		Fill()
+		-- (The first reading may be cut into the window's turns. An addon asked for meanwhile is gone to after it.)
+		Fill(nil, first)
 		if not Index(0) then room.reader:Show() end
+		local asked = room.asked
+		room.asked = nil
+		if asked then Settings.Show(asked) end
 	end
 end)
 
+-- (Asked again after any setting changes: the words are made again only for another count.)
+local brief = {}
 Shy.HubBrief("settings", function()
 	local count = Settings.Count()
-	return count > 0 and (count .. " settings") or nil
+	if count <= 0 then return nil end
+	if brief.count ~= count then brief.count, brief.words = count, count .. " settings" end
+	return brief.words
 end)
 
 function Settings.Open()
@@ -1516,19 +1952,28 @@ end
 -- The room at an addon's settings: where they stand in the whole list, nothing looked for.
 function Settings.Show(addon)
 	if not (room.host and room.host:IsVisible()) then Hub.Open("settings") end
-	if not room.host then return end
-	room.search:SetText("")
+	-- (Not read yet: the room still being made goes there once it is.)
+	if not (room.host and room.filled and room.list.n > 0) then
+		room.asked = addon
+		return
+	end
+	Hub.Unseek()
 	local group = Model().byKey[addon.suffix]
 	if group and group.head.y then room.list:Go(group.head.y, true) end
 end
 
--- The room looking for some words, the field ready for more.
+-- What the window's field holds, looked for here ("": every setting again). The field is the window's, over its
+-- rail (Shy.Hub.Seek): it brings this room up and tells it the words.
+function Settings.Query(text)
+	local query = strtrim(text or "")
+	-- (The field is the window's own; room.search is it, for whoever reads what is looked for.)
+	room.search = ShyHubWindow and ShyHubWindow.find or room.search
+	if query == room.query then return end
+	room.query = query
+	if room.host and room.filled then Fill(true) end
+end
+
+-- The window looking for some words, its field ready for more.
 function Settings.Find(words)
-	if not (room.host and room.host:IsVisible()) then Hub.Open("settings") end
-	if not room.host then return end
-	room.search:SetText(strtrim(words or ""))
-	room.search:Focus()
-	C_Timer.After(0, function()
-		if room.host:IsVisible() then room.search:Focus() end
-	end)
+	Hub.Find(words)
 end

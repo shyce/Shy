@@ -20,10 +20,13 @@ local function Each(fn) for frame in pairs(frames) do fn(frame) end end
 W.STEP = 0.05   -- seconds between looks while there is something to look at
 W.BEAT = 1      -- seconds between the looks made anyway
 local rest = { stirred = 3, moving = false, over = false, due = 0, x = nil, y = nil }
+-- What runs the looks (W.Init): it rests while nothing can change, and is woken by what can.
+local watch = { driver = nil, at = -math.huge, alarm = nil }
 
 -- Something the windows' look reads has changed: looked at over the next few steps (the game lays out a step late).
 function W.Wake()
 	rest.stirred = 3
+	if watch.driver then watch.driver:Wake() end
 end
 
 -- Font
@@ -351,25 +354,21 @@ function W.CopyFrame(frame)
 	ShowCopy(name, table.concat(lines, "\n"))
 end
 
--- The toolbar: our buttons on each window, replacing Blizzard's button column. Restyled windows:
--- glyphs at the tab strip's right end, shown only on hover when tab names reach them; once they
--- reach it, the row folds to the one gear, whose menu (W.ChatMenu) lists every tab and the tools, so
--- a full row of tabs still has a way to any of them. Default windows: a column of boxed buttons on
--- the side opposite Blizzard's column.
+-- The toolbar: our one button on each window, a gear, in place of Blizzard's button column. Its menu (W.ChatMenu)
+-- lists every tab and the tools, so a full row of tabs still has a way to any of them, and the header is left to
+-- take the window by. Restyled windows: at the tab strip's right end, shown only under the mouse once tab names
+-- reach it. Default windows: boxed, beside the window, on the side opposite Blizzard's column.
 -- Nothing is written onto Blizzard's frames; per-window state lives in tables here.
 
 local Look = ns.Look
 local BESIDE = { size = 22, gap = 2, icon = 14 }
-local IN_STRIP = { size = Look.CHANNEL, gap = 5, icon = 12 }   -- 8 between glyphs
--- In the strip the buttons are bare glyphs, set apart; a look whose buttons are its own art (the game's red buttons:
--- UI.KeyMake's `own`) shows each one's plate, so they stand as close as beside the window.
+-- In the strip they are a header's tools (UI.HeadTool), as every piece header's are: bare glyphs, set apart, closer
+-- where the look's buttons are its own art (UI.HeadToolGap).
+local IN_STRIP = { size = UI.HEAD_TOOL.size, gap = UI.HEAD_TOOL.gap, icon = UI.HEAD_TOOL.glyph }
 -- (Asked every frame the toolbar is laid: kept until the theme changes.)
 local stripGap
 local function StripGap()
-	if stripGap == nil then
-		local make = UI.KeyMake and UI.KeyMake(Shy.Theme.Look())
-		stripGap = (make and make.own) and BESIDE.gap or IN_STRIP.gap
-	end
+	if stripGap == nil then stripGap = UI.HeadToolGap() end
 	return stripGap
 end
 Shy:On("SHY_THEME", function()
@@ -379,50 +378,77 @@ end)
 local TOOL_OFFSET = { RIGHT = 4, LEFT = -6 }     -- beside the window, from Blizzard's background
 local STRIP_END = 3                              -- last button ends this far inside Blizzard's background
 local ARROW = 18                                 -- Blizzard's overflow arrow: 16 wide plus 2 clear
-local OVER_TABS = 30                             -- frame level above Blizzard's tabs (MEDIUM strata)
+-- Frame level over the tabs (MEDIUM strata): over the row's own, what takes their clicks, and the chat's grip,
+-- which stands a step over those along the header's top. OVER_COVER: how far over what takes a header's clicks,
+-- where that stands higher (a window alone: its cover stands on the game's own tab, at whatever level that has).
+local OVER_TABS, OVER_COVER = 45, 16
 
 local tools = setmetatable({}, { __mode = "k" })   -- chat frame -> its toolbar
+local Gear, Shut, ShutAway                          -- what takes the tools' clicks (before W.Tick)
+-- MOST: the lines one macro holds. fight: a fight is on, told by its events.
+-- BANDED: how far over the toolbar what takes a tool's click stands, in its window's band (Order.lua): over the
+-- handles on the window's sides, which stand in it too.
+local SHUT = { MOST = 7, CLICK = "/click %sTab MiddleButton", over = setmetatable({}, { __mode = "k" }), lines = {},
+	gear = setmetatable({}, { __mode = "k" }), fight = false, BANDED = 12 }
+local BACK = { lead = 6, right = 2 }               -- the backing behind bare glyphs: its fade-in before them, past them
 
-function W.Tools(frame) return tools[frame] end
+-- Whether the toolbar wears a backing over the tab names it covers: only while they are bare glyphs.
+local function Backed()
+	return not UI.KeyMake(Shy.Theme.Look()).own
+end
+
+-- The backing over crowded tab names, or none: the lead-in fading from clear into the strip's color.
+local function Back(bar, on)
+	on = on and Backed()
+	bar.back:SetShown(on)
+	bar.lead:SetShown(on)
+	if not on then return end
+	local c = Shy.Skin.colors.strip
+	local a = c[4] or 1
+	bar.lead:SetGradient("HORIZONTAL", CreateColor(c[1], c[2], c[3], 0), CreateColor(c[1], c[2], c[3], a))
+end
+-- (Another look: plates of its own or bare glyphs, and the strip's color.)
+Shy:On("SHY_THEME", function()
+	for _, bar in pairs(tools) do Back(bar, bar.crowded) end
+end)
 
 local function FriendsOnline()
 	local _, battleNet = BNGetNumFriends()
 	return (C_FriendList.GetNumOnlineFriends() + battleNet) .. " online"
 end
 
--- Only a button whose hover tells what can't be seen has one: how many friends are online.
+-- The gear, and a close after it on a window out of the chat's row: the rest of the header is the window's to be
+-- taken by. Copying, channels and friends are rows of the gear's menu (W.ChatMenu). The close's click is the
+-- game's own (Shut, below): the X only shows where it is.
 local TOOLS = {
-	{ icon = ns.MEDIA .. "Copy", click = function(frame) W.CopyFrame(frame) end },
-	{ icon = ns.MEDIA .. "Channels", click = function() ToggleChannelFrame() end },
-	{ icon = ns.MEDIA .. "Friends", tip = "Friends", note = FriendsOnline,
-		click = function() ToggleFriendsFrame() end },
 	{ icon = Shy.Skin.GLYPH.gear, click = function(frame, button) W.ChatMenu(button, frame) end },
+	{ icon = UI.CLOSE_GLYPH, close = true },
 }
-local GEAR = #TOOLS   -- the one button left when the row folds
+local GEAR = 1   -- the one every window has
 
 -- Glyph color at rest: dim in the strip, plain on a boxed button.
 local function AtRest(bar)
 	return bar.side == "STRIP" and UI.colors.dim or UI.colors.head
 end
 
+-- The core's header tool: boxed beside the window, bare in the tab strip (PlaceToolbar).
 local function ToolButton(bar, tool, frame)
-	local b = CreateFrame("Button", nil, bar)
-	b.icon = b:CreateTexture(nil, "OVERLAY")
-	b.icon:SetPoint("CENTER")
-	b.icon:SetTexture(tool.icon)
+	local scripts = {
+		OnClick = function(self)
+			if not tool.click then return end
+			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+			tool.click(frame, self)
+		end,
+	}
 	if tool.tip then
-		b:SetScript("OnEnter", function(self)
+		scripts.OnEnter = function(self)
 			local note = type(tool.note) == "function" and tool.note() or tool.note
 			UI.Tip(self, tool.tip, note, { side = bar.side == "RIGHT" and "RIGHT" or "LEFT" })
-		end)
-		b:SetScript("OnLeave", function(self) UI.TipHide(self) end)
+		end
+		scripts.OnLeave = function(self) UI.TipHide(self) end
 	end
-	b:SetScript("OnClick", function(self)
-		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		tool.click(frame, self)
-	end)
-	-- The family's button make: boxed beside the window, bare in the tab strip (Layout).
-	UI.KeyPress(b, { fill = UI.colors.bg, glyphs = { b.icon }, sink = { b.icon } })
+	local b = UI.HeadTool(bar, tool.icon, { scripts = scripts })
+	b.icon = b.glyph
 	return b
 end
 
@@ -430,14 +456,21 @@ local function Toolbar(frame)
 	local bar = CreateFrame("Frame", nil, frame)
 	bar.buttons = {}
 	for i, tool in ipairs(TOOLS) do bar.buttons[i] = ToolButton(bar, tool, frame) end
-	-- Shown behind the buttons when they cover tab names.
+	-- Shown behind bare glyphs when they cover tab names: under them, and a lead-in before them that a name fades
+	-- into. A look whose buttons are plates of its own wears none (Backed): the plates cover what is under them.
 	bar.back = bar:CreateTexture(nil, "BACKGROUND")
-	bar.back:SetPoint("TOPLEFT", -6, 0)
-	bar.back:SetPoint("BOTTOMRIGHT", 2, 0)
+	bar.back:SetPoint("TOPLEFT", 0, 0)
+	bar.back:SetPoint("BOTTOMRIGHT", BACK.right, 0)
 	UI.Paint(bar.back, Shy.Skin.colors.strip)
 	bar.back:Hide()
-	-- IsMouseOver needs a shown frame: the zone is always shown. It keeps the whole row's room,
-	-- folded or not, so crowding is judged against the same edge every time.
+	bar.lead = bar:CreateTexture(nil, "BACKGROUND")
+	bar.lead:SetColorTexture(1, 1, 1, 1)
+	bar.lead:SetPoint("TOPRIGHT", bar, "TOPLEFT", 0, 0)
+	bar.lead:SetPoint("BOTTOMRIGHT", bar, "BOTTOMLEFT", 0, 0)
+	bar.lead:SetWidth(BACK.lead)
+	bar.lead:Hide()
+	-- IsMouseOver needs a shown frame: the zone is always shown. It keeps the toolbar's room, shown or
+	-- not, so crowding is judged against the same edge every time.
 	bar.zone = CreateFrame("Frame", nil, frame)
 	bar.zone:SetAllPoints(bar)
 	bar:SetAlpha(0)
@@ -445,42 +478,86 @@ local function Toolbar(frame)
 	return bar
 end
 
--- In the strip on restyled windows; else beside the window, opposite Blizzard's column. Folded
--- (tab names reaching the row), only the gear stands, at the row's end.
--- Where the strip's tabs must end to stay clear of the toolbar (the gear it keeps at the row's end once names reach it)
--- and the dock's overflow arrow, as a screen x: the tab row scrolls its last tab to there, not under them.
+-- A window's toolbar, made the first time the window is in sight: most of the game's windows never are.
+local function Bar(frame)
+	local bar = tools[frame]
+	if not bar and frames[frame] then
+		bar = Toolbar(frame)
+		tools[frame] = bar
+	end
+	return bar
+end
+W.Tools = Bar
+
+-- Where the docked tab row is seen to, as a screen x: the strip's end, short of the dock's overflow arrow, and short
+-- of the gear while the toolbar is up on the window in sight (`bar.up`, W.Tick). The row scrolls its last tab to
+-- there, not under them. With the toolbar away, the row has the header's whole length.
 function W.RowEnd(frame)
 	local bg = frame.Background
 	local right = bg and bg:GetRight()
 	if not right or issecretvalue(right) then return nil end
-	local x = right - STRIP_END
-	if frame.isDocked and GeneralDockManager.overflowButton:IsShown() then x = x - ARROW end
-	if db.windowSkin and db.toolbar ~= "hide" then x = x - IN_STRIP.size - StripGap() end
-	return x
+	local arrow = frame.isDocked and GeneralDockManager.overflowButton:IsShown()
+	local bar = tools[frame.isDocked and GeneralDockManager.selected or frame]
+	if bar and bar.up and bar.side == "STRIP" then
+		return right - STRIP_END - (arrow and ARROW or 0) - (bar.long or IN_STRIP.size) - StripGap()
+	end
+	return arrow and right - STRIP_END - ARROW or right
 end
 
-local function PlaceToolbar(frame, folded)
+-- The toolbar's layer on the strip, held: over the tabs and what takes their clicks, whatever its window does. It
+-- stands that far into its window's band (Order.lua), and comes up with the window. A toolbar left under the row's
+-- cover is seen and never clicked. Looked at each time the toolbar is (W.Tick): set only when it is not there.
+local function Layer(frame, bar)
+	local row = ns.Row
+	local level = math.max(OVER_TABS, (row and row.Top and row.Top(frame) or 0) + OVER_COVER)
+	if bar.level ~= level or not bar.banded then
+		bar.level, bar.banded = level, true
+		ns.Order.Keep(bar, frame, level, true)
+	end
+end
+
+-- Whether a window has a close on its header: out of the chat's row, and none of the windows it stands with the
+-- chat itself. Not in a fight, where nothing of the game's kind can be laid over it. Leaves those windows in
+-- `company`.
+local company = {}
+local function Closes(frame)
+	if frame.isDocked or SHUT.fight then return false end
+	local Sh = ns.Shells
+	if Sh and Sh.Company then
+		Sh.Company(frame, company)
+	else
+		wipe(company)
+		company[1] = frame
+	end
+	for _, other in ipairs(company) do
+		if other == DEFAULT_CHAT_FRAME or other == GeneralDockManager.primary then return false end
+	end
+	return true
+end
+
+-- In the strip on restyled windows; else beside the window, opposite Blizzard's column.
+local function PlaceToolbar(frame)
 	local bar = tools[frame]
 	local side = db.windowSkin and "STRIP" or (frame.buttonSide == "right" and "LEFT" or "RIGHT")
 	local strip = side == "STRIP"
-	folded = strip and folded or false
+	local count = Closes(frame) and #bar.buttons or GEAR
 	-- Leave room for Blizzard's overflow arrow at the docked strip's end.
 	local arrow = strip and frame.isDocked and GeneralDockManager.overflowButton:IsShown() or false
 	-- (On the strip it stands on the tab names' middle: down with them under a thick frame, Look.Drop.)
 	local drop = strip and Look.Drop() or 0
 	local lay = strip and IN_STRIP or BESIDE
 	local gap = strip and StripGap() or lay.gap
-	if bar.side == side and bar.arrow == arrow and bar.folded == folded and bar.drop == drop and bar.gap == gap then return end
-	bar.side, bar.arrow, bar.folded, bar.drop, bar.gap = side, arrow, folded, drop, gap
-	local long = #bar.buttons * (lay.size + gap) - gap
+	if strip then Layer(frame, bar) end
+	if bar.side == side and bar.arrow == arrow and bar.count == count and bar.drop == drop and bar.gap == gap then return end
+	bar.side, bar.arrow, bar.count, bar.drop, bar.gap = side, arrow, count, drop, gap
+	local long = count * (lay.size + gap) - gap
+	bar.long, bar.size = long, lay.size
 	bar:ClearAllPoints()
 	bar.zone:ClearAllPoints()
 	if strip then
 		local endX = -STRIP_END - (arrow and ARROW or 0)
-		bar:SetSize(folded and lay.size or long, lay.size)
+		bar:SetSize(long, lay.size)
 		bar:SetPoint("BOTTOMRIGHT", frame.Background, "TOPRIGHT", endX, Look.STRIP_FOOT - drop)
-		bar:SetFrameStrata("MEDIUM")
-		bar:SetFrameLevel(OVER_TABS)
 		bar.zone:SetSize(long, lay.size)
 		bar.zone:SetPoint("BOTTOMRIGHT", frame.Background, "TOPRIGHT", endX, Look.STRIP_FOOT - drop)
 	else
@@ -490,6 +567,11 @@ local function PlaceToolbar(frame, folded)
 		else
 			bar:SetPoint("TOPRIGHT", frame.Background, "TOPLEFT", TOOL_OFFSET.LEFT, 0)
 		end
+		-- (Beside the window it is the window's again: on its layer, a step over it, and goes with it.)
+		bar.level, bar.banded = nil, nil
+		if ns.Order then ns.Order.Forget(bar) end
+		bar:SetFixedFrameStrata(false)
+		bar:SetFixedFrameLevel(false)
 		bar:SetFrameStrata(frame:GetFrameStrata())
 		bar:SetFrameLevel(frame:GetFrameLevel() + 5)
 		bar.zone:SetAllPoints(bar)
@@ -498,14 +580,9 @@ local function PlaceToolbar(frame, folded)
 		local at = (i - 1) * (lay.size + gap)
 		b:SetSize(lay.size, lay.size)
 		b:ClearAllPoints()
-		if folded then
-			b:SetShown(i == GEAR)
-			b:SetPoint("LEFT", 0, 0)
-		else
-			b:Show()
-			if strip then b:SetPoint("LEFT", at, 0) else b:SetPoint("TOP", 0, -at) end
-		end
-		b.icon:SetSize(lay.icon, lay.icon)
+		b:SetShown(i <= count)
+		if strip then b:SetPoint("LEFT", at, 0) else b:SetPoint("TOP", 0, -at) end
+		UI.GlyphFit(b.icon, lay.icon)
 		b:SetRest(AtRest(bar))
 		b:SetBare(strip)
 	end
@@ -528,10 +605,15 @@ end
 -- worked out again for every one of them.
 local function TabRight(frame)
 	local tab = TabOf(frame)
+	-- (Out of the dock its tab is the whole header: its name ends where the words do.)
+	if db.windowSkin and not frame.isDocked then return tab:IsShown() and Look.NameRight(frame) or nil end
 	local right = tab:IsShown() and tab:GetRight()
 	if right and not issecretvalue(right) then return right end
 end
 local function DockRight()
+	-- With the chat's look on, the tabs are the row's own.
+	local row = Look.RowRight and Look.RowRight()
+	if row then return row end
 	local most
 	for other in pairs(frames) do
 		if other.isDocked then
@@ -560,7 +642,9 @@ local function NearWindow(frame)
 	local side = tools[frame].side
 	local reach = BESIDE.size + 6
 	if side == "RIGHT" then right = right + reach elseif side == "LEFT" then left = left + reach end
-	return frame:IsMouseOver(side == "STRIP" and 32 or 28, -8, -left, right)
+	-- (The combat log by its panel: its own top is under its row of filters, a way below its header.)
+	local on = frame == COMBATLOG and frame.Background or frame
+	return on:IsMouseOver(side == "STRIP" and 32 or 28, -8, -left, right)
 end
 
 -- One window, or every window with no frame. History is saved at logout, so cleared lines stay gone.
@@ -618,14 +702,17 @@ local BLIZZARD_LEFT, BLIZZARD_RIGHT = 2, 15   -- Blizzard's background past the 
 
 -- The game holds a window to its clamp only as it is placed: its anchors set again, as they are, so a clamp just
 -- changed takes hold now (where it would wait for the next move: the typing row's first lift).
+-- By the engine's own calls where the frame is Edit Mode's (the first window): it stands as it stood, lifted for the
+-- typing row or not, and nothing takes that for a place the game gave it.
 local function Reclamp(frame)
 	if frame:IsProtected() and InCombatLockdown() then return end
 	local n = frame:GetNumPoints()
 	if n == 0 then return end
 	local points = {}
 	for i = 1, n do points[i] = { frame:GetPoint(i) } end
-	frame:ClearAllPoints()
-	for _, p in ipairs(points) do frame:SetPoint(unpack(p)) end
+	local clear, set = frame.ClearAllPointsBase or frame.ClearAllPoints, frame.SetPointBase or frame.SetPoint
+	clear(frame)
+	for _, p in ipairs(points) do set(frame, unpack(p)) end
 end
 
 local function FreeEdges(frame)
@@ -685,6 +772,35 @@ local function StandAlerts()
 	end
 end
 
+-- The game's notes by the chat (a friend online, the world about to refresh) are on the chat windows' own layer: one
+-- that comes up where a window stands shows through it, the two as one. With the chat's look on they stand a layer
+-- over the chat and all that is on its header. Each has the game's layer back with the look off.
+local NOTES = {
+	names = { "BNToastFrame", "TimeAlertFrame", "ShardTransferImminentFrame", "ShardTransferImminentMinimizeButton",
+		"VoiceChatPromptActivateChannel", "VoiceChatChannelActivatedNotification" },
+	were = {},   -- note -> the layer the game gave it
+	up = nil,
+}
+local function LiftAlerts()
+	local up = db.windowSkin and true or false
+	if up == NOTES.up then return end
+	NOTES.up = up
+	for _, name in ipairs(NOTES.names) do
+		local note = _G[name]
+		if note and note.SetFrameStrata then
+			if note:IsProtected() and InCombatLockdown() then
+				NOTES.up = nil   -- (asked again once the fight is over)
+			elseif up then
+				NOTES.were[note] = NOTES.were[note] or note:GetFrameStrata()
+				note:SetFrameStrata("HIGH")
+			elseif NOTES.were[note] then
+				note:SetFrameStrata(NOTES.were[note])
+				NOTES.were[note] = nil
+			end
+		end
+	end
+end
+
 -- The panel's reach told anew (Look.lua: our look on, off, or another make): each window's edges with it, now.
 Shy:On("SHY_WINGS", function()
 	for frame in pairs(frames) do
@@ -727,7 +843,6 @@ local function Setup(frame)
 	F.Watch(frame)
 	hooksecurefunc(frame, "SetFont", WearChat)
 	frame:HookScript("OnMouseWheel", OnWheel)
-	tools[frame] = Toolbar(frame)
 	-- Blizzard re-shows the column itself (leaving gamepad mode does).
 	frame.buttonFrame:HookScript("OnShow", function(self)
 		if unwanted[self] then
@@ -749,10 +864,15 @@ local function Setup(frame)
 	ApplyFrame(frame)
 end
 
-function W.SetupAll()
+-- Every window followed; painted once, as you log in (T:Apply), and again for a window the game opens later.
+function W.SetupEach()
 	ChatFrameUtil.ForEachChatFrame(Setup)
-	ns.Look.Apply()
 	W.Wake()
+end
+
+function W.SetupAll()
+	W.SetupEach()
+	ns.Look.Apply()
 end
 
 -- The windows' own settings alone: face, spacing, fading, how much they keep.
@@ -775,7 +895,7 @@ end
 -- Hover: the toolbar, Blizzard's button column and jumping back to the newest line
 
 local lastOver = 0
-local LINGER = 0.6   -- seconds the button columns stay after the mouse leaves the chat
+local LINGER = UI.MOTION.linger   -- seconds the button columns stay after the mouse leaves the chat
 
 -- The button columns, in a list kept while the windows are the same (asked twenty times a second).
 local columns, columnsOf = {}, -1
@@ -791,6 +911,162 @@ local function ButtonFrames()
 	return columns
 end
 
+-- Close. The game closes someone's window by a middle click on its tab, and only the game may: a window closed
+-- from addon code would leave what the game keeps of its whisper windows ours, and every whisper after it. So a
+-- button of the game's kind stands over the X and makes that click for each of the people there, a macro's worth
+-- at a click. The chat's own windows there are not closed: they go back to the chat's row (Shells.lua). It is laid
+-- out of a fight only, and away before one locks it in place.
+local function Person(frame)
+	local kind = frame.isTemporary and frame.chatType
+	if not kind or issecretvalue(kind) then return false end
+	return kind == "WHISPER" or kind == "BN_WHISPER"
+end
+
+local function ShutPass(self, script, ...)
+	local x = self.x
+	local fn = x and x:GetScript(script)
+	if fn then fn(x, ...) end
+end
+
+local function ShutButton(frame)
+	local b = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+	b:SetFrameStrata("MEDIUM")
+	b:RegisterForClicks("AnyUp", "AnyDown")
+	b:SetAttribute("type", "macro")
+	b:Hide()
+	b.list, b.person = {}, {}
+	b:SetScript("OnEnter", function(self) ShutPass(self, "OnEnter") end)
+	b:SetScript("OnLeave", function(self) ShutPass(self, "OnLeave") end)
+	b:HookScript("OnMouseDown", function(self, ...) ShutPass(self, "OnMouseDown", ...) end)
+	b:HookScript("OnMouseUp", function(self, ...) ShutPass(self, "OnMouseUp", ...) end)
+	-- After the game's own click, whichever way of the button it took: with the people gone, the rest go home.
+	b:SetScript("PostClick", function(self)
+		for _, other in ipairs(self.list) do
+			if Person(other) and other.inUse and not other.isDocked then return end
+		end
+		local Sh = ns.Shells
+		if not (Sh and Sh.Shut and Sh.Shut(self.list)) then return end
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		wipe(self.list)
+		W.Wake()
+	end)
+	SHUT.over[frame] = b
+	return b
+end
+
+-- Every one of them away: a fight is about to lock them where they stand.
+function ShutAway()
+	SHUT.fight = true
+	for _, b in pairs(SHUT.over) do
+		if b.on then
+			b.on = false
+			b:Hide()
+			if b.x then b.x:EnableMouse(true) end
+		end
+	end
+end
+
+-- The gear's click is taken by a plain button of ours on the screen itself, over the toolbar: whatever of the chat's
+-- lies under the gear on the header (a tab's cover, the header's own), the click is the gear's. It rides the gear.
+function Gear(frame, bar, visible)
+	local b = SHUT.gear[frame]
+	local up = bar.up and visible
+	if not up then
+		if b and b.on then
+			b.on = false
+			b:Hide()
+		end
+		return
+	end
+	if not b then
+		b = CreateFrame("Button", nil, UIParent)
+		b:SetFrameStrata("MEDIUM")
+		b:RegisterForClicks("AnyUp")
+		b:Hide()
+		b.x = bar.buttons[GEAR]
+		b:SetAllPoints(b.x)
+		b:SetScript("OnEnter", function(self) ShutPass(self, "OnEnter") end)
+		b:SetScript("OnLeave", function(self) ShutPass(self, "OnLeave") end)
+		b:SetScript("OnMouseDown", function(self, ...) ShutPass(self, "OnMouseDown", ...) end)
+		b:SetScript("OnMouseUp", function(self, ...) ShutPass(self, "OnMouseUp", ...) end)
+		b:SetScript("OnClick", function(self, ...) ShutPass(self, "OnClick", ...) end)
+		SHUT.gear[frame] = b
+	end
+	local level = (bar.level or OVER_TABS) + SHUT.BANDED
+	if b.level ~= level then
+		b.level = level
+		ns.Order.Keep(b, frame, level)
+	end
+	if not b.on then
+		b.on = true
+		b:Show()
+	end
+end
+
+-- The button over a window's X: laid where the X stands while it shows, for the windows that stand there now. (One
+-- of the game's kind rides nothing of ours: what it hung from could not be moved in a fight.)
+function Shut(frame, bar, visible)
+	local b = SHUT.over[frame]
+	local x = bar.buttons[#bar.buttons]
+	local up = bar.up and visible and bar.count == #bar.buttons and not SHUT.fight and Closes(frame)
+	local l, f
+	if up then
+		l, f = x:GetLeft(), x:GetBottom()
+		up = l ~= nil and f ~= nil and not (issecretvalue(l) or issecretvalue(f))
+	end
+	if not up then
+		if b and b.on and not InCombatLockdown() then
+			b.on = false
+			b:Hide()
+			x:EnableMouse(true)
+		end
+		return
+	end
+	b = b or ShutButton(frame)
+	b.x = x
+	-- (In the game the glyph, on the chat window's own frame, takes the mouse over the cover whatever their levels:
+	-- with the cover up it takes none. The cover hands it the hover.)
+	x:EnableMouse(false)
+	-- (The click it makes, told again only when the windows there are others.)
+	local same = #b.list == #company
+	for i, other in ipairs(company) do
+		if b.list[i] ~= other or b.person[i] ~= Person(other) then same = false end
+	end
+	if not same then
+		local lines, n = SHUT.lines, 0
+		wipe(lines)
+		wipe(b.list)
+		for i, other in ipairs(company) do
+			b.list[i], b.person[i] = other, Person(other)
+			if b.person[i] and n < SHUT.MOST then
+				n = n + 1
+				lines[n] = SHUT.CLICK:format(other:GetName())
+			end
+		end
+		b:SetAttribute("macrotext", table.concat(lines, "\n"))
+	end
+	-- (Its size is the toolbar's, kept as it was laid.)
+	local own, ui = x:GetEffectiveScale(), UIParent:GetEffectiveScale()
+	local k, size = 1, bar.size or IN_STRIP.size
+	if not (issecretvalue(own) or issecretvalue(ui)) and ui > 0 then k = own / ui end
+	local level = (bar.level or OVER_TABS) + SHUT.BANDED
+	l, f = l * k, f * k
+	if b.l ~= l or b.f ~= f or b.size ~= size * k or b.level ~= level then
+		b.l, b.f, b.size, b.level = l, f, size * k, level
+		ns.Order.Keep(b, frame, level)
+		b:ClearAllPoints()
+		b:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l, f)
+		b:SetSize(size * k, size * k)
+	end
+	if not b.on then
+		b.on = true
+		b:Show()
+	end
+end
+
+-- For whoever asks: each window's toolbar, and what takes its X's and its gear's clicks.
+function W.State() return tools, SHUT.over, SHUT.gear end
+
 -- One look at every window. It leaves what W.Watch rests on: whether anything is still moving (a toolbar fading, a
 -- menu holding its row up) and when the next thing comes due.
 function W.Tick()
@@ -800,6 +1076,7 @@ function W.Tick()
 	local due = now + W.BEAT
 	local back = db.autoBottom
 	local dockRight   -- how far the docked tabs reach: asked once, by the first docked window in a strip
+	local rowEnd = false   -- a toolbar came up or went away over the docked row's end
 	for frame in pairs(frames) do
 		local visible = frame:IsVisible()
 		local hovered = visible and frame:IsMouseOver()
@@ -810,12 +1087,11 @@ function W.Tick()
 		-- (The toolbar is the window's own: on a window out of sight, another tab's, it is neither seen nor
 		-- pointed at, and is laid and faded when the window next shows.)
 		if visible then
-			local bar = tools[frame]
-			PlaceToolbar(frame, bar.folded)
-			-- Crowded: the row folds to the gear, and tab names win until the mouse is at that end.
+			local bar = Bar(frame)
+			PlaceToolbar(frame)
+			-- Crowded (tab names reach it): it stands on a patch of the strip, and the row is seen to short of it.
 			if dockRight == nil and frame.isDocked and bar.side == "STRIP" then dockRight = DockRight() end
 			local crowded = Crowded(frame, bar, dockRight)
-			if crowded ~= (bar.folded or false) then PlaceToolbar(frame, crowded) end
 			-- A menu opened from the row keeps the row: the menu closes with the button it hangs from.
 			local menuOwner = UI.MenuOwner()
 			local wanted
@@ -824,14 +1100,17 @@ function W.Tick()
 				moving = true   -- (the menu closes with no word, and the mouse may not move)
 			elseif db.toolbar == "hide" then
 				wanted = false
-			elseif crowded then
-				wanted = visible and bar.zone:IsMouseOver()
 			else
 				wanted = db.toolbar == "show" or (visible and NearWindow(frame))
 			end
 			if bar.crowded ~= crowded then
 				bar.crowded = crowded
-				bar.back:SetShown(crowded)
+				Back(bar, crowded)
+			end
+			-- Up or away over a row's end, or longer or shorter there: the row is seen to short of it only while it is up.
+			if bar.up ~= wanted or bar.told ~= bar.long then
+				bar.up, bar.told = wanted, bar.long
+				if frame.isDocked then rowEnd = true else ns.Look.RowSeen(frame) end
 			end
 			-- Faded toward where it is wanted; told nothing once it is there.
 			local target = wanted and 1 or 0
@@ -845,6 +1124,12 @@ function W.Tick()
 			elseif bar:IsShown() ~= (target > 0) then
 				bar:SetShown(target > 0)
 			end
+			Gear(frame, bar, true)
+			Shut(frame, bar, true)
+		elseif tools[frame] then
+			tools[frame].up = false   -- (out of sight: it is up over nothing)
+			Gear(frame, tools[frame], false)
+			Shut(frame, tools[frame], false)
 		end
 
 		-- (Pointed at, it stays where it was scrolled: the mouse moves before that changes.)
@@ -881,7 +1166,9 @@ function W.Tick()
 	end
 	-- OnShow/OnHide don't fire for columns of windows that aren't visible, so refit by hand.
 	if changed then ns.Look.Refit() end
+	if rowEnd then ns.Look.RowSeen() end
 	StandAlerts()
+	LiftAlerts()
 end
 
 -- A step: the windows looked at, or left alone while nothing can have changed. With the mouse still, nothing fading,
@@ -900,6 +1187,31 @@ function W.Watch()
 	if rest.stirred > 0 then rest.stirred = rest.stirred - 1 end
 	look()
 	return true
+end
+
+-- The looks, a step apart, while anything stirs or moves. Then nothing runs: the mouse moving wakes it (the family's
+-- one look at the cursor), and so does what W.Wake hears, and the next time due (one timer).
+local function Ring()
+	watch.alarm = nil
+	watch.driver:Wake()
+end
+local function Step()
+	local now = GetTime()
+	if now - watch.at < W.STEP then return true end
+	watch.at = now
+	W.Watch()
+	if rest.stirred > 0 or rest.moving then return true end
+	local due = rest.due
+	if not watch.alarm or due < watch.alarm then
+		watch.alarm = due
+		C_Timer.After(math.max(0, due - now), Ring)
+	end
+	return false
+end
+function W.Watching()
+	local frame = CreateFrame("Frame")
+	watch.driver = Shy.Driver(frame, "chat: the windows watched", Step)
+	Shy.Hover.OnCursor(function() watch.driver:Wake() end)
 end
 
 -- Links: copy URLs and lines, tooltips when hovering item-style links
@@ -939,34 +1251,134 @@ function W.LinkEnter(frame, link) OnLinkEnter(nil, frame, link) end
 W.LinkLeave = OnLinkLeave
 
 -- History across reload and relog (per character; secret lines are never saved)
+--
+-- A window's kept lines are side by side lists, a line a place in each, with no table of its own:
+--   { m = { words }, c = { color as 0xRRGGBB, or false }, t = { time or false }, e = { event or false }, a = { author or false } }
+-- An older save, a table a line, is still read: its last lines only.
+
+-- A line's color as one number; one that can't be read is kept as none (shown white, as the game does).
+local function Packed(r, g, b)
+	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) then return false end
+	if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return false end
+	local function Byte(v) return math.max(0, math.min(255, math.floor(v * 255 + 0.5))) end
+	return Byte(r) * 65536 + Byte(g) * 256 + Byte(b)
+end
+local function Unpacked(c)
+	if type(c) ~= "number" then return 1, 1, 1 end
+	return math.floor(c / 65536) / 255, math.floor(c / 256) % 256 / 255, c % 256 / 255
+end
+local function Kept(v) if v == false then return nil end return v end
+-- A fact of a line as saved: false for none, and never a secret.
+local function Plain(v)
+	if issecretvalue(v) or v == nil then return false end
+	return v
+end
+
+-- A window's saved lines back in it, the newest `most` of them: each to `put(words, r, g, b, t, event, author)`,
+-- newest first. A save of either shape; nothing is copied.
+function W.EachKept(lines, most, put)
+	if type(lines) ~= "table" then return end
+	if type(lines.m) == "table" then
+		local m, c, t, e, a = lines.m, lines.c or {}, lines.t or {}, lines.e or {}, lines.a or {}
+		for i = #m, math.max(1, #m - most + 1), -1 do
+			if type(m[i]) == "string" then
+				local r, g, b = Unpacked(c[i])
+				put(m[i], r, g, b, Kept(t[i]), Kept(e[i]), Kept(a[i]))
+			end
+		end
+		return
+	end
+	for i = #lines, math.max(1, #lines - most + 1), -1 do
+		local line = lines[i]
+		if type(line) == "table" and type(line.m) == "string" then put(line.m, line.r, line.g, line.b, line.t, line.e, line.a) end
+	end
+end
+
+-- A list cut to its last `most`, in place.
+local function Last(list, most)
+	local over = #list - most
+	if over <= 0 then return end
+	for i = 1, most do list[i] = list[i + over] end
+	for i = #list, most + 1, -1 do list[i] = nil end
+end
+
+-- A window out of sight gets its saved lines back as it first shows (most of the game's windows never do). Until
+-- then they wait here, cut to what is kept.
+local waiting = setmetatable({}, { __mode = "k" })   -- chat frame -> its saved lines
+local function PutBack(frame)
+	local lines = waiting[frame]
+	if not lines then return end
+	waiting[frame] = nil
+	-- Back-filling pushes each line above what's already there, so newest first.
+	frame:BackFillMessage(UI.Wrap(UI.colors.dim, "- - -   earlier   - - -"), 1, 1, 1)
+	W.EachKept(lines, math.min(db.historyLines, ns.HISTORY), function(...) F.BackFill(frame, ...) end)
+end
+local putBackOnShow = setmetatable({}, { __mode = "k" })
+local function Wait(frame, lines)
+	local most = math.min(db.historyLines, ns.HISTORY)
+	if type(lines.m) == "table" then
+		for _, key in ipairs({ "m", "c", "t", "e", "a" }) do
+			if type(lines[key]) == "table" then Last(lines[key], most) end
+		end
+	else
+		Last(lines, most)
+	end
+	waiting[frame] = lines
+	if frame:IsShown() then return PutBack(frame) end
+	if not putBackOnShow[frame] then
+		putBackOnShow[frame] = true
+		frame:HookScript("OnShow", PutBack)
+	end
+end
 
 function W.SaveHistory()
+	-- What never came back (its window not seen this session) is put back first, then saved with the rest.
+	for frame in pairs(waiting) do PutBack(frame) end
 	-- Conversations and their windows are kept by the whisper windows, whatever this setting says.
-	local whispers, windows = ShyChatHistory.whispers, ShyChatHistory.whisperWindows
+	-- So is the tab row's order, and which windows stand together out of the dock.
+	local whispers, windows, row = ShyChatHistory.whispers, ShyChatHistory.whisperWindows, ShyChatHistory.tabRow
+	local shells = ShyChatHistory.shells
 	wipe(ShyChatHistory)
-	ShyChatHistory.whispers, ShyChatHistory.whisperWindows = whispers, windows
+	ShyChatHistory.whispers, ShyChatHistory.whisperWindows, ShyChatHistory.tabRow = whispers, windows, row
+	ShyChatHistory.shells = shells
 	if not db.history then return end
 	-- No chat window is named "typed", so the key can't clash.
 	if #typed > 0 then ShyChatHistory.typed = typed end
+	local most = math.min(db.historyLines, ns.HISTORY)
 	Each(function(frame)
-		local lines = {}
-		local total = frame:GetNumMessages()
-		for i = math.max(1, total - db.historyLines + 1), total do
-			-- Only lines we know (not the "earlier" divider), and never a secret one.
-			local entry, line = F.Line(frame, i)
-			if line then
-				local original, t, event, author = F.About(line)
-				if not issecretvalue(original) and type(original) == "string" then
-					lines[#lines + 1] = { m = original, r = entry.r, g = entry.g, b = entry.b, t = t, e = event, a = author }
-				end
+		local m, c, t, e, a = {}, {}, {}, {}, {}
+		-- Only lines we know (not the "earlier" divider), and never a secret one: the newest `most` of them.
+		local function Keeps(i)
+			local _, line = F.Line(frame, i)
+			if not line then return nil end
+			local original = F.About(line)
+			return not issecretvalue(original) and type(original) == "string"
+		end
+		local total, from, count = frame:GetNumMessages(), 1, 0
+		for i = total, 1, -1 do
+			if Keeps(i) then
+				count = count + 1
+				if count == most then from = i break end
 			end
 		end
-		if #lines > 0 then ShyChatHistory[frame:GetName()] = lines end
+		for i = from, total do
+			if Keeps(i) then
+				local entry, line = F.Line(frame, i)
+				local original, at, event, author = F.About(line)
+				local n = #m + 1
+				m[n], c[n] = original, Packed(entry.r, entry.g, entry.b)
+				t[n], e[n], a[n] = Plain(at), Plain(event), Plain(author)
+			end
+		end
+		if #m > 0 then ShyChatHistory[frame:GetName()] = { m = m, c = c, t = t, e = e, a = a } end
 	end)
 end
 
 function W.ForgetHistory()
+	local row, shells = ShyChatHistory.tabRow, ShyChatHistory.shells   -- (where your tabs stand is no history)
 	wipe(ShyChatHistory)
+	ShyChatHistory.tabRow, ShyChatHistory.shells = row, shells
+	wipe(waiting)
 	wipe(typed)
 	if ns.Whispers then ns.Whispers.Forget() end
 	Each(function(frame)
@@ -977,7 +1389,8 @@ end
 function W.RestoreHistory()
 	if not db.history then return end
 	local sent = ShyChatHistory.typed
-	if type(sent) == "table" and type(sent[1]) == "string" then
+	-- (Saved this session, the list is the one being kept: nothing to put back.)
+	if type(sent) == "table" and sent ~= typed and type(sent[1]) == "string" then
 		refilling = true
 		for _, text in ipairs(sent) do
 			typed[#typed + 1] = text
@@ -989,15 +1402,12 @@ function W.RestoreHistory()
 	end
 	for name, lines in pairs(ShyChatHistory) do
 		local frame = _G[name]
-		if name ~= "typed" and name ~= "whispers" and name ~= "whisperWindows" and frame and frames[frame] and #lines > 0 then
-			-- Back-filling pushes each line above what's already there, so newest first.
-			frame:BackFillMessage(UI.Wrap(UI.colors.dim, "- - -   earlier   - - -"), 1, 1, 1)
-			for i = #lines, 1, -1 do
-				local line = lines[i]
-				F.BackFill(frame, line.m, line.r, line.g, line.b, line.t, line.e, line.a)
-			end
-			-- The window holds them now, and they are saved from it again: the saved copy is let go.
+		local any = type(lines) == "table" and (lines[1] ~= nil or type(lines.m) == "table" and lines.m[1] ~= nil)
+		if name ~= "typed" and name ~= "whispers" and name ~= "whisperWindows" and frame and frames[frame] and any then
+			-- The window holds them once they're back, and they are saved from it again: the saved copy is let go.
+			-- A bigger old save gives its newest lines only.
 			ShyChatHistory[name] = nil
+			Wait(frame, lines)
 		end
 	end
 end
@@ -1026,11 +1436,10 @@ local function PruneSpam()
 	end
 end
 
--- The tab's right-click menu: the game's is closed as it opens (FCF_Tab_SetupMenu) and ShyChat's
--- takes its place. Locking, undocking, renaming, opening and closing windows change the dock, which
--- only the game may touch (Look.lua), so one row runs the game's own menu through a secure
--- right-click of the tab (/click), and the hook lets that one be.
-local CLICK_TAB = "/click %sTab RightButton"
+-- A tab's right-click menu is the game's own, whole, with the chat's rows after its last (Menu.ModifyMenu, the
+-- game's way for an addon to add to its menus: nothing of the game's is called or closed). Locking, undocking,
+-- renaming, opening and closing windows change the dock, which only the game may touch (Look.lua): they are its
+-- rows. The gear's menu is ours, with rows that press the game's for you (W.TheirRows).
 
 local function SetTextSize(frame, height)
 	local file, _, flags = frame:GetFont()
@@ -1067,7 +1476,7 @@ end
 -- way to any tab once the row is full. The open one says so; one with new lines says so in gold.
 local function TabRows(root)
 	local dock = GeneralDockManager
-	local list = type(dock) == "table" and dock.DOCKED_CHAT_FRAMES
+	local list = type(dock) == "table" and (Look.RowFrames and Look.RowFrames() or dock.DOCKED_CHAT_FRAMES)
 	if type(list) ~= "table" then return end
 	local Wh = ns.Whispers
 	local docked = Wh and Wh.InChat and Wh.InChat() or 0
@@ -1091,29 +1500,153 @@ end
 -- The rows every chat menu shares: this window's tools, then the game's own.
 -- (A conversation docked over the window's text: copying and clearing are the conversation's, and its words wear the
 -- window's size, so the window's size is set as ever.)
-local function MenuRows(root, frame)
+local function ToolRows(root, frame)
 	local Wh = ns.Whispers
 	local over = Wh and Wh.Over and Wh.Over(frame)
 	root:CreateButton("Copy chat", function() if over then Wh.CopyOpen() else W.CopyFrame(frame) end end)
 	root:CreateButton("Clear window", function() if over then Wh.ClearOpen() else W.Clear(frame) end end)
+end
+
+-- What the game keeps on the menu of its own tab and nowhere else: a window's name, a new window, its background and
+-- what it shows. Each works on "the window in hand", which only a right click on that tab says, and each run from
+-- our code would leave our taint on the window (its name, what it hears). So a row of ours makes that right click
+-- (the game's menu comes up, its window in hand) and at once presses the game's own row in it. Both are the game's,
+-- in the one click, and the game's menu shuts as its row is picked: it is never seen. A row the game refuses to
+-- have pressed leaves its menu up, so the way there is never lost.
+-- Closing is the game's middle click on the tab, as the X makes it. A window the game makes itself can't be closed,
+-- and one for a person has no name or page of its own. Not in a fight: nothing can be told what to press then.
+local THEIRS = { made = {}, DEPTH = 4, PRESS = "/click %sTab RightButton\n/click ShyChatGameRow%s" }
+
+-- The game's row of that name in a menu of its own that is up.
+function THEIRS.Row(frame, text, depth)
+	if frame:IsForbidden() then return nil end
+	if frame.GetElementDescription and frame:IsObjectType("Button")
+		and MenuUtil.GetElementText(frame:GetElementDescription()) == text then
+		return frame
+	end
+	if depth < 1 then return nil end
+	for i = 1, select("#", frame:GetChildren()) do
+		local found = THEIRS.Row((select(i, frame:GetChildren())), text, depth - 1)
+		if found then return found end
+	end
+	return nil
+end
+
+-- What presses it: told which row only as it is clicked, when the game's menu is up.
+function THEIRS.Button(key, text)
+	local b = THEIRS.made[key]
+	if b then return b end
+	b = CreateFrame("Button", "ShyChatGameRow" .. key, UIParent, "SecureActionButtonTemplate")
+	b:Hide()
+	b:RegisterForClicks("AnyUp", "AnyDown")
+	b:SetAttribute("type", "click")
+	b:SetAttribute("useOnKeyDown", false)
+	b:SetScript("PreClick", function(self)
+		if InCombatLockdown() then return end
+		local menu = Menu.GetManager():GetOpenMenu()
+		self:SetAttribute("clickbutton", menu and THEIRS.Row(menu, text, THEIRS.DEPTH) or nil)
+	end)
+	b:SetScript("PostClick", function(self)
+		if not InCombatLockdown() then self:SetAttribute("clickbutton", nil) end
+	end)
+	THEIRS.made[key] = b
+	return b
+end
+
+function THEIRS.Add(root, label, key, text, frame)
+	local row = root:CreateButton(label)
+	if InCombatLockdown() then
+		row:SetEnabled(false)
+		return row
+	end
+	THEIRS.Button(key, text)
+	row:SetSecure({ type = "macro", macrotext = THEIRS.PRESS:format(frame:GetName(), key) })
+	return row
+end
+
+function W.TheirRows(root, frame)
+	local own = frame == DEFAULT_CHAT_FRAME or IsBuiltinChatWindow(frame)
+	if not frame.isTemporary then
+		THEIRS.Add(root, "Messages and colors", "Shows", CHAT_CONFIGURATION, frame)
+		THEIRS.Add(root, "Rename", "Name", RENAME_CHAT_WINDOW, frame)
+	end
+	-- (The game starts a new window from its first one's menu. With every window in use its row is greyed, and
+	-- its menu stays up to say so.)
+	THEIRS.Add(root, "New window", "New", NEW_CHAT_WINDOW, DEFAULT_CHAT_FRAME)
+	THEIRS.Add(root, "Background", "Ground", BACKGROUND, frame)
+	if not own then
+		local close = root:CreateButton("Close window")
+		if InCombatLockdown() then
+			close:SetEnabled(false)
+		else
+			close:SetSecure({ type = "macro", macrotext = SHUT.CLICK:format(frame:GetName()) })
+		end
+	end
+end
+
+-- The screen's lock, from a window it could hold. On one it holds: the screen unlocked. On one that came to stand
+-- since: the screen locked again, so this one is held with the rest. Unlocked, the lock on the minimap is the way.
+function W.LockRow(root, frame)
+	local Sh = ns.Shells
+	if not (Sh and Look.Locked()) then return end
+	root:CreateDivider()
+	if Sh.Held(frame) then
+		root:CreateButton("Unlock the screen", function() Shy.HUD.SetLocked(false) end)
+	else
+		root:CreateButton("Lock this window too", function() Sh.Hold() end)
+	end
+end
+
+local function MenuRows(root, frame)
+	ToolRows(root, frame)
 	W.SizeRows(root, frame)
 	root:CreateDivider()
 	root:CreateButton("Settings", function() ns.T:OpenOptions() end)
 	root:CreateButton("Channels", function() ToggleChannelFrame() end)
-	root:CreateButton("Messages and colors", function() ShowUIPanel(ChatConfigFrame) end)
-		:SetSub("The game's own: what each tab shows")
+	root:CreateButton("Friends", function() ToggleFriendsFrame() end):SetDetail(FriendsOnline())
 	root:CreateDivider()
-	if frame == DEFAULT_CHAT_FRAME then
-		root:CreateButton("Layout mode"):SetSecure({ type = "macro", macrotext = SLASH_EDITMODE1 })
-	end
-	local more = root:CreateButton("Window options")
-	more:SetSub("The game's own: lock, rename, background, close")
-	more:SetSecure({ type = "macro", macrotext = CLICK_TAB:format(frame:GetName()) })
+	W.TheirRows(root, frame)
+	W.LockRow(root, frame)
 end
 
-local function TabMenu(tab, frame)
+-- Where the tab stands in the row: a place along, either way. True when there was one to offer.
+local function PlaceRows(root, frame)
+	local Row = ns.Row
+	if not (Row and Row.Place) then return false end
+	local at, count = Row.Place(frame)
+	if not at or count < 2 then return false end
+	if at > 1 then root:CreateButton("Move left", function() Row.Nudge(frame, -1) end) end
+	if at < count then root:CreateButton("Move right", function() Row.Nudge(frame, 1) end) end
+	return true
+end
+
+-- A whisper's own window: that person's rows (Whispers.lua). True when there were any.
+local function PersonRows(root, frame)
+	local Wh = ns.Whispers
+	return Wh ~= nil and Wh.PersonRows ~= nil and Wh.PersonRows(root, frame) == true
+end
+
+-- The chat's rows in the game's own menu for a tab: who it is for, where the tab stands, this window's tools, the
+-- settings.
+local function Extend(tab, root)
+	local frame = tabs[tab]
+	if not frame then return end
+	root:CreateDivider()
+	root:CreateTitle(ns.T.name)
+	PersonRows(root, frame)
+	PlaceRows(root, frame)
+	ToolRows(root, frame)
+	root:CreateButton("Settings", function() ns.T:OpenOptions() end)
+	W.LockRow(root, frame)
+end
+
+-- A tab's menu of ours, for a press nothing could hand to the game (the row, in a fight): where it stands, this
+-- window's tools, then the game's own.
+function W.TabMenu(tab, frame)
 	UI.ContextMenu(tab, function(root)
 		root:CreateTitle(WindowName(tab))
+		if PersonRows(root, frame) then root:CreateDivider() end
+		if PlaceRows(root, frame) then root:CreateDivider() end
 		MenuRows(root, frame)
 	end)
 end
@@ -1130,24 +1663,12 @@ function W.ChatMenu(owner, frame)
 	end)
 end
 
-local function OnTabMenu(tab)
-	local frame = tabs[tab]
-	if not frame then return end
-	-- ShyChat's "Window options" row asked for the game's menu: it stands, ShyChat's goes.
-	if UI.MenuOwner() == tab then
-		UI.CloseMenu()
-		return
-	end
-	Menu.GetManager():CloseMenus()
-	TabMenu(tab, frame)
-end
-
 function W.Init(settings)
 	db = settings
-	W.SetupAll()
+	W.SetupEach()
 	hooksecurefunc("FCF_OpenTemporaryWindow", W.SetupAll)
 	hooksecurefunc("FCF_OpenNewWindow", W.SetupAll)
-	hooksecurefunc("FCF_Tab_SetupMenu", OnTabMenu)
+	Menu.ModifyMenu("MENU_FCF_TAB", Extend)
 
 	EventRegistry:RegisterCallback("SetItemRef", OnLinkClick, W)
 	EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkEnter", OnLinkEnter, W)
@@ -1161,17 +1682,29 @@ function W.Init(settings)
 		ChatFrameUtil.AddMessageEventFilter(event, SpamFilter)
 	end
 
-	-- What the look reads that the game changes with no word to a window: the docked tabs laid out again or
-	-- scrolled, a window renamed, its buttons crossing to the other side, the social button coming up.
-	hooksecurefunc("FCFDock_UpdateTabs", W.Wake)
+	-- What the look reads that the game changes with no word to a window: the docked tabs laid out again, a
+	-- window renamed, its buttons crossing to the other side, the social button coming up. (The tab row says
+	-- when it moves: Row.lua.)
+	-- (The dock is asked every frame while the game's own scroll settles: only a pass that laid its tabs counts.)
+	local laid = ns.Look.DockPass()
+	hooksecurefunc("FCFDock_UpdateTabs", function(_, force)
+		local now = ns.Look.DockPass()
+		if not force and now == laid then return end
+		laid = now
+		W.Wake()
+	end)
 	hooksecurefunc("FCF_SetWindowName", W.Wake)
 	hooksecurefunc("FCF_SetButtonSide", W.Wake)
-	hooksecurefunc(GeneralDockManager.scrollFrame, "SetHorizontalScroll", W.Wake)
 	QuickJoinToastButton:HookScript("OnShow", W.Wake)
 	local after = CreateFrame("Frame")
 	after:RegisterEvent("PLAYER_REGEN_ENABLED")   -- what a fight kept from being placed
-	after:SetScript("OnEvent", Shy.Clocked("chat: a fight over", W.Wake))
+	after:RegisterEvent("PLAYER_REGEN_DISABLED")  -- what a fight would lock in place: away before it does
+	after:SetScript("OnEvent", Shy.Clocked("chat: a fight begun or over", function(_, event)
+		if event == "PLAYER_REGEN_DISABLED" then ShutAway() else SHUT.fight = false end
+		W.Wake()
+	end))
+	SHUT.fight = InCombatLockdown() and true or false
 
-	C_Timer.NewTicker(W.STEP, Shy.Clocked("chat: the windows watched", function() W.Watch() end))
+	W.Watching()
 	C_Timer.NewTicker(60, Shy.Clocked("chat: old repeats forgotten", PruneSpam))
 end

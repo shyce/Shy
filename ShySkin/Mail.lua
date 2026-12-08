@@ -39,7 +39,7 @@ local L = {
 	pad = 12, band = 62, icon = 40, foot = 38, button = 12, between = 8, quiet = 10,
 	pill = 18, pillGap = 6, segW = 112, segH = 22,
 	row = 42, rowGap = 2, rowSlot = Slot.SIZES.compact, rowPin = 12,   -- (a row's pin: the quest's, on its picture's corner)
-	inset = 14, feather = 22, text = 13, page = 120,   -- a page's inset, its feather, its words' size and least height
+	inset = 14, feather = 22, text = UI.TYPE.label, page = 120,   -- a page's inset, its feather, its words' size and least height
 	field = 24, fieldGap = 8,
 	most = 6, kept = 24,                   -- names you send to: offered first, kept for each character
 	offered = 6,                           -- the game's names (friends, guild, group) offered at most
@@ -498,18 +498,6 @@ end
 
 -- Building
 
-local function Groove(frame, top)
-	local groove = frame:CreateTexture(nil, "BORDER")
-	groove:SetColorTexture(0, 0, 0, 0.85)
-	groove:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT")
-	groove:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT")
-	groove:SetHeight(1)
-	local lip = frame:CreateTexture(nil, "BORDER")
-	lip:SetColorTexture(1, 1, 1, 0.07)
-	lip:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT", 0, top and -1 or 1)
-	lip:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT", 0, top and -1 or 1)
-	lip:SetHeight(1)
-end
 
 local function Pill(i)
 	local pill = own.pills[i]
@@ -522,7 +510,7 @@ local function Pill(i)
 	pill.edge:SetPoint("TOPLEFT")
 	pill.edge:SetPoint("BOTTOMLEFT")
 	pill.edge:SetWidth(2)
-	pill.text = Text(pill, UI.TextFont(11), C.text)
+	pill.text = Text(pill, UI.TextFont(UI.TYPE.note), C.text)
 	pill.text:SetPoint("LEFT", 8, 0)
 	own.pills[i] = pill
 	return pill
@@ -585,16 +573,16 @@ local function Row(i)
 	row.slot:Count(row.count)
 	local left = 8 + L.rowSlot + 10
 	row.left = left
-	row.when = Text(row, UI.TextFont(10), C.dim)
+	row.when = Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.when:SetPoint("TOPRIGHT", -8, -7)
 	row.when:SetJustifyH("RIGHT")
-	row.what = Text(row, UI.NameFont(11), C.text)
+	row.what = Text(row, UI.NameFont(UI.TYPE.note), C.text)
 	row.what:SetPoint("BOTTOMRIGHT", -8, 7)
 	row.what:SetJustifyH("RIGHT")
-	row.from = Text(row, UI.NameFont(12), C.head)
+	row.from = Text(row, UI.NameFont(UI.TYPE.body), C.head)
 	row.from:SetPoint("TOPLEFT", left, -6)
 	row.from:SetPoint("RIGHT", row.when, "LEFT", -8, 0)
-	row.subj = Text(row, UI.TextFont(11), C.dim)
+	row.subj = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
 	row.subj:SetPoint("BOTTOMLEFT", left, 7)
 	row.subj:SetPoint("RIGHT", row.what, "LEFT", -8, 0)
 	row:SetScript("OnClick", function(self)
@@ -625,18 +613,18 @@ end
 
 local function Field(parent, key, hint, letters, onEnter)
 	local f = UI.Input(parent, nil, function() return draft[key] end, function(text) draft[key] = text; Stale() end, {
-		live = true, maxLetters = letters, placeholder = function() return hint end,
+		live = true, settle = 0, maxLetters = letters, placeholder = function() return hint end,
 	})
 	f:SetHeight(L.field)
 	f.box:ClearAllPoints()
 	f.box:SetAllPoints()
-	f.box:SetFontObject(UI.TextFont(12))
+	f.box:SetFontObject(UI.TextFont(UI.TYPE.body))
 	f.box:SetScript("OnTabPressed", onEnter)
 	return f
 end
 
 local function BuildSend(box)
-	local area = UI.ScrollArea(box, L.w, L.h, { smooth = true, shades = C.panel })
+	local area = UI.ScrollArea(box, L.w, L.h, { smooth = true, shades = C.hud })
 	area:SetFrameLevel(box:GetFrameLevel() + 3)
 	own.sendArea = area
 	local sheet = area.content
@@ -648,7 +636,7 @@ local function BuildSend(box)
 		Stale()
 	end, { placeholder = function() return WORDS.to end, maxLetters = 77, list = Offer, picked = Next, tab = Next })
 	own.to:SetHeight(L.field)
-	own.to.box:SetFontObject(UI.TextFont(12))
+	own.to.box:SetFontObject(UI.TextFont(UI.TYPE.body))
 	own.to:SetPoint("TOPLEFT", L.inset, -L.inset)
 	own.to:SetPoint("RIGHT", sheet, "RIGHT", -L.inset, 0)
 	own.subject = Field(sheet, "subject", WORDS.subject, 64, function() own.bodyBox:SetFocus() end)
@@ -688,7 +676,7 @@ local function BuildSend(box)
 	own.bodyBox = body
 
 	-- What you attach.
-	own.attachHint = Text(sheet, UI.TextFont(11), C.dim)
+	own.attachHint = Text(sheet, UI.TextFont(UI.TYPE.note), C.dim)
 	own.attachHint:SetText(WORDS.attach)
 	own.attachHint:SetWordWrap(true)
 	for i = 1, ATTACHMENTS_MAX_SEND do
@@ -721,7 +709,7 @@ local function BuildSend(box)
 		c:SetAutoFocus(false)
 		c:SetNumeric(true)
 		c:SetMaxLetters(c.letters)
-		c:SetFontObject(UI.TextFont(12))
+		c:SetFontObject(UI.TextFont(UI.TYPE.body))
 		c:SetJustifyH("RIGHT")
 		c:SetTextInsets(L.coinLeft, L.coinRight, 0, 0)
 		UI.Skin(c, C.bg, C.border)
@@ -742,7 +730,7 @@ local function BuildSend(box)
 end
 
 local function BuildLetter(box)
-	local area = UI.ScrollArea(box, L.w, L.h, { smooth = true, shades = C.panel })
+	local area = UI.ScrollArea(box, L.w, L.h, { smooth = true, shades = C.hud })
 	area:SetFrameLevel(box:GetFrameLevel() + 3)
 	own.letterArea = area
 	local sheet = area.content
@@ -761,12 +749,12 @@ local function BuildLetter(box)
 	own.account = {}
 	for i = 1, 5 do
 		local line = {}
-		line.label = Text(sheet, UI.TextFont(11), C.dim)
-		line.value = Text(sheet, UI.NameFont(11), C.text)
+		line.label = Text(sheet, UI.TextFont(UI.TYPE.note), C.dim)
+		line.value = Text(sheet, UI.NameFont(UI.TYPE.note), C.text)
 		line.value:SetJustifyH("RIGHT")
 		own.account[i] = line
 	end
-	own.attached = Text(sheet, UI.NameFont(11), C.dim)
+	own.attached = Text(sheet, UI.NameFont(UI.TYPE.note), C.dim)
 	own.attached:SetText(WORDS.attached)
 	-- What it holds: its gold, a copy of its words, its items.
 	for i = 1, ATTACHMENTS_MAX_RECEIVE + 2 do
@@ -798,7 +786,7 @@ local function BuildLetter(box)
 	end
 	own.spam = CreateFrame("Button", nil, sheet)
 	own.spam:SetHeight(16)
-	own.spam.text = Text(own.spam, UI.TextFont(10), C.dim)
+	own.spam.text = Text(own.spam, UI.TextFont(UI.TYPE.small), C.dim)
 	own.spam.text:SetPoint("LEFT")
 	own.spam.text:SetText(WORDS.spam)
 	own.spam:SetWidth(math.ceil(own.spam.text:GetStringWidth()) + 2)
@@ -826,13 +814,13 @@ local function Build()
 	own.probe:SetSize(1, 1)
 	own.probe:SetAlpha(0)
 
-	-- The band and the foot stand on the window's body: clear of the look's work round the edge (UI.Body).
-	local body = UI.Body(box)
+	-- The band and the foot stand on the window's body, inside the look's frame and its work round the edge
+	-- (UI.PlaceBand, UI.PlaceFoot); the ground between them with them.
+	UI.Body(box)
 
 	-- The band: your color's wash from the left, a groove along its foot.
 	local band = CreateFrame("Frame", nil, box)
-	band:SetPoint("TOPLEFT", body, "TOPLEFT", 2, -L.head0)
-	band:SetPoint("TOPRIGHT", body, "TOPRIGHT", -2, -L.head0)
+	UI.PlaceBand(band, box, L.head0)
 	band:SetHeight(L.band)
 	band:SetFrameLevel(box:GetFrameLevel() + 2)
 	own.band = band
@@ -844,7 +832,7 @@ local function Build()
 		self:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.12), CreateColor(r, g, b, 0))
 	end
 	own.wash = wash
-	Groove(band, false)
+	UI.Groove(band, "BOTTOM")
 	own.icon = band:CreateTexture(nil, "ARTWORK")
 	own.icon:SetSize(L.icon, L.icon)
 	own.icon:SetPoint("LEFT", L.pad, 0)
@@ -858,22 +846,18 @@ local function Build()
 		Refresh()
 	end, { width = L.segW, height = L.segH })
 	own.switch:SetPoint("TOPRIGHT", band, "TOPRIGHT", -L.pad, -10)
-	own.title = Text(band, UI.TitleFont(15), C.head)
+	own.title = Text(band, UI.TitleFont(UI.TYPE.card), C.head)
 	own.title:SetPoint("TOPLEFT", own.left, -12)
 	own.title:SetPoint("RIGHT", own.switch, "LEFT", -10, 0)
 
 	-- The foot: a hover's foot, its floor under a groove and a lip of light.
 	local foot = CreateFrame("Frame", nil, box)
-	foot:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 2, 2)
-	foot:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -2, 2)
+	UI.PlaceFoot(foot, box)
 	foot:SetHeight(L.foot)
 	foot:SetFrameLevel(box:GetFrameLevel() + 6)
 	own.foot = foot
-	local floor = foot:CreateTexture(nil, "BACKGROUND")
-	floor:SetAllPoints()
-	floor:SetColorTexture(0, 0, 0, 0.30)
-	Groove(foot, true)
-	own.status = Text(foot, UI.TextFont(11), C.dim)
+	UI.FootBand(foot)
+	own.status = Text(foot, UI.TextFont(UI.TYPE.note), C.dim)
 	own.status:SetPoint("LEFT", L.button, 0)
 	own.b = {
 		take = FootButton(WORDS.takeAll, TakeAll),
@@ -897,19 +881,19 @@ local function Build()
 	ground:SetFrameLevel(box:GetFrameLevel() + 1)
 	ground.fill = ground:CreateTexture(nil, "BACKGROUND")
 	ground.fill:SetAllPoints()
-	UI.Paint(ground.fill, C.panel, 1)
+	UI.Paint(ground.fill, UI.GroundColor)   -- (the theme's ground, as every window's)
 	own.ground = ground
 
 	-- The inbox.
-	local list = UI.ScrollArea(box, L.list, L.h, { smooth = true, shades = C.panel })
+	local list = UI.ScrollArea(box, L.list, L.h, { smooth = true, shades = C.hud })
 	list:SetFrameLevel(box:GetFrameLevel() + 3)
 	own.listArea = list
-	own.none = Text(list.content, UI.TextFont(12), C.dim)
+	own.none = Text(list.content, UI.TextFont(UI.TYPE.body), C.dim)
 	own.none:SetPoint("TOP", 0, -30)
 	own.none:SetText(WORDS.empty)
 	own.divide = box:CreateTexture(nil, "ARTWORK")
 	own.divide:SetWidth(1)
-	UI.Paint(own.divide, C.border, 0.9)
+	UI.Paint(own.divide, C.border, UI.RULE.line)
 
 	BuildLetter(box)
 	BuildSend(box)
@@ -917,9 +901,14 @@ end
 
 -- Drawing
 
+-- The band's width: the body less the look's frame each side, as the band and the foot stand.
+local function Across()
+	return UI.BodyAcross(own.box)
+end
+
 local function Pills(list)
 	local x, y = own.left, -36
-	local room = UI.BodySize(own.box) - 4 - L.pad
+	local room = Across() - L.pad
 	local shown = 0
 	for _, fact in ipairs(list) do
 		local pill = Pill(shown + 1)
@@ -1251,7 +1240,7 @@ local function DrawFoot()
 
 	-- Laid from the right: the first filled, the rest quiet; short of room each takes its words' width.
 	local gap = L.between
-	local room = UI.BodySize(own.box) - 4 - 2 * L.button - (status ~= "" and (own.status:GetUnboundedStringWidth() + 12) or 0)
+	local room = Across() - 2 * L.button - (status ~= "" and (own.status:GetUnboundedStringWidth() + 12) or 0)
 	local need = 0
 	for i, b in ipairs(list) do
 		local quiet = i > 1
@@ -1291,8 +1280,10 @@ local function Draw()
 	if issecretvalue(wide) or not wide or wide <= 0 then wide = L.w end
 	if issecretvalue(tall) or not tall or tall <= 0 then tall = L.h end
 	own.split = page == "inbox" and wide >= L.split
-	-- (The room between the band and the foot, less the 2 each side the areas stand clear of them.)
-	local bodyH = tall - L.head0 - L.band - (L.foot + 2) - 2 * 2
+	-- (The room between the band and the foot, the foot inside the look's frame, less the 2 each side the areas stand
+	-- clear of them.)
+	local _, _, under = UI.BodyFlush(box)
+	local bodyH = tall - L.head0 - L.band - (L.foot + under) - 2 * 2
 	local send = page == "send"
 	local showList = not send and (own.split or not letter)
 	local showLetter = not send and letter ~= nil
@@ -1301,7 +1292,8 @@ local function Draw()
 	own.sendArea:SetShown(send)
 	own.divide:SetShown(own.split and showLetter)
 
-	local listW = own.split and L.list or (wide - 4)
+	local across = Across()
+	local listW = own.split and L.list or across
 	own.listArea:ClearAllPoints()
 	own.listArea:SetPoint("TOPLEFT", own.band, "BOTTOMLEFT", 0, -2)
 	own.listArea:SetPoint("BOTTOM", own.foot, "TOP", 0, 2)
@@ -1326,11 +1318,11 @@ local function Draw()
 	DrawBand()
 	if showList then DrawList(listW - 18) end
 	if showLetter then
-		local letterW = own.split and (wide - 4 - listW - L.gap - 4) or (wide - 8)
+		local letterW = own.split and (across - listW - L.gap - 4) or (across - 4)
 		DrawLetter(letterW - 14)
 	end
 	-- The new letter as wide as its room; narrower by its bar's room only when it is too tall to fit.
-	if send and DrawSend(wide - 8, bodyH) > bodyH + 0.5 then DrawSend(wide - 8 - 14, bodyH) end
+	if send and DrawSend(across - 4, bodyH) > bodyH + 0.5 then DrawSend(across - 4 - 14, bodyH) end
 	DrawFoot()
 end
 
@@ -1452,6 +1444,7 @@ M = ns.Module({
 	group = "rebuilt",
 	words = "inbox letters send",
 	Ready = function() return MailFrame ~= nil and Shop ~= nil end,
+	opens = function() return MailFrame end,
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,

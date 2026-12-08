@@ -40,6 +40,12 @@ local function Rect(frame)
 	return l, b, l + w / scale, b + h / scale
 end
 
+-- Its edges as every piece lines up by: the border its look draws (Shy.HUD.Face), else the frame's own.
+local function Edges(frame)
+	local box = frame and HUD.Adopted(frame)
+	return Rect(box and HUD.Face(box) or frame)
+end
+
 local function Visible(frame)
 	if not (frame and frame.IsVisible) then return false end
 	local up = frame:IsVisible()
@@ -51,12 +57,15 @@ local function Taken(meter)
 	local out = {}
 	local function Add(frame)
 		if frame == meter or not Visible(frame) then return end
-		local l, b, r, t = Rect(frame)
+		local l, b, r, t = Edges(frame)
 		if l then out[#out + 1] = { l, b, r, t } end
 	end
 	for _, name in ipairs(GAME) do Add(rawget(_G, name)) end
 	HUD.Each(function(box)
-		if not box.foreign and not box.window then Add(box) end
+		if not box.foreign and not box.window and Visible(box) then
+			local l, b, r, t = Rect(HUD.Face(box))
+			if l then out[#out + 1] = { l, b, r, t } end
+		end
 	end)
 	return out
 end
@@ -77,7 +86,7 @@ end
 -- How far in from the screen's corner chat stands: where it is, or where the game puts it once you moved it.
 local function Inset(l, b)
 	local chat = HUD.Adopted(ChatFrame1)
-	local moved = (chat ~= nil and HUD.IsPlaced(chat)) or ns.Layout.AsShipped({ { Enum.EditModeSystem.ChatFrame } }) == false
+	local moved = (chat ~= nil and ns.Placed(chat)) or ns.Layout.AsShipped({ { Enum.EditModeSystem.ChatFrame } }) == false
 	if not moved then return l, b end
 	local a = ns.Layout.ShippedAnchor(Enum.EditModeSystem.ChatFrame)
 	if a and a.point == "BOTTOMLEFT" and a.relativePoint == "BOTTOMLEFT" and type(a.offsetX) == "number" and type(a.offsetY) == "number" then
@@ -86,14 +95,18 @@ local function Inset(l, b)
 	return l, b
 end
 
--- Where it stands: its left, bottom, right and top in UIParent units, or nil with no room anywhere.
-local function Spot(meter)
-	local cl, cb, cr, ct = Rect(ChatFrame1)
-	if not cl then return nil end
+-- Where its border stands: left, bottom, right and top in UIParent units, or nil with no room anywhere. Chat's
+-- border and the meter's are what line up (Edges), as they do when you drag one to the other.
+local function Place(meter)
+	local cl, cb, cr, ct = Edges(ChatFrame1)
+	local fl, fb = Rect(ChatFrame1)
+	if not (cl and fl) then return nil end
 	local w, h = cr - cl, ct - cb
 	local screen, tall = UIParent:GetWidth(), UIParent:GetHeight()
 	local taken = Taken(meter)
-	local x, y = Inset(cl, cb)
+	-- (Where the game puts chat goes by its frame: its border stands as far off that as it does now.)
+	local x, y = Inset(fl, fb)
+	x, y = x + cl - fl, y + cb - fb
 	-- The bottom right, slid left past what stands there.
 	local right = screen - x
 	for _ = 1, SLIDES do
@@ -110,6 +123,15 @@ local function Spot(meter)
 	local b = top + ns.Console.SEAM
 	if b + h <= tall and cl >= 0 and cl + w <= screen and not Hit(taken, cl, b, cl + w, b + h) then return cl, b, cl + w, b + h end
 	return nil
+end
+
+-- Where the meter's frame stands for its border to stand at Place: left, bottom, right and top, or nil.
+local function Spot(meter)
+	local l, b, r, t = Place(meter)
+	local ml, mb, mr, mt = Rect(meter)
+	local el, eb, er, et = Edges(meter)
+	if not (l and ml and el) then return nil end
+	return l - (el - ml), b - (eb - mb), r + (mr - er), t + (mt - et)
 end
 
 local function Away(box)
@@ -134,13 +156,17 @@ function M.Apply()
 end
 
 local soon = false
+local function Soon()
+	soon = false
+	-- (A piece in your hand: placed once you let go of it.)
+	local A = ns.Arrange
+	if A and A.AfterDrop and A.AfterDrop(M.Apply) then return end
+	M.Apply()
+end
 function M.Soon()
 	if soon then return end
 	soon = true
-	C_Timer.After(0, function()
-		soon = false
-		M.Apply()
-	end)
+	C_Timer.After(0, Soon)
 end
 
 -- Chat or a piece moved or sized, another layout in use, the screen's size, the wings: placed again.

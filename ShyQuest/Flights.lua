@@ -92,10 +92,11 @@ local function Find(lead)
 end
 
 ns.CardSwitch("route", function(root)
+	if Shy.Way.missing then return end
 	root:CreateCheckbox("Flight paths along the way", function() return T.db.flights.on end, function()
 		T.db.flights.on = not T.db.flights.on
 		ns.Apply()
 	end)
 end)
 
-R.AddErrand("flightpath", Find, "New flight paths")
+R.AddErrand("flightpath", Find, "New flight paths", { bags = false })

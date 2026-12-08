@@ -33,12 +33,57 @@ local Plate = {}
 Plate.__index = Plate
 
 P.all = setmetatable({}, { __mode = "k" })   -- every plate, the spares too
+-- The theme's changes and the settings' layouts so far: a plate out of sight since either is in step again as it is
+-- given a unit (P.Fresh).
+P.styled, P.arranged = 0, 0
 -- The plates a change of target or focus can change (your target, your focus, or a secret answer), and those
 -- under the mouse: kept as each plate learns it, so Driver.lua walks these alone.
 P.aimed = setmetatable({}, { __mode = "k" })
 P.hovered = setmetatable({}, { __mode = "k" })
 -- The plates of what is yours (your pet, a totem, a guardian). P.Mine, where set, is told when one comes or goes.
 P.mine = setmetatable({}, { __mode = "k" })
+-- What is made on the spot (a plate, a debuff row) has `slice` ms of a frame: past it the rest waits for the frames
+-- after. The first of a frame is always made. (GetTime is one value through a frame.)
+P.MAKE = { slice = 3, frame = nil, spent = 0 }
+function P.Room()
+	local make, now = P.MAKE, GetTime()
+	if make.frame ~= now then
+		make.frame, make.spent = now, 0
+		return true
+	end
+	return make.spent < make.slice
+end
+-- What is left of this frame's share, in ms.
+function P.Left()
+	local make, now = P.MAKE, GetTime()
+	if make.frame ~= now then make.frame, make.spent = now, 0 end
+	return make.slice - make.spent
+end
+-- What this frame has spent so far, in ms.
+function P.Spent()
+	local make, now = P.MAKE, GetTime()
+	if make.frame ~= now then make.frame, make.spent = now, 0 end
+	return make.spent
+end
+-- Whether work that takes about `ms` goes in this frame: the first of a frame always does, the rest while the share
+-- has that much left.
+function P.Fits(ms)
+	local spent = P.Spent()
+	return spent == 0 or P.MAKE.slice - spent >= ms
+end
+-- Time spent making since `from` (a debugprofilestop), this frame's. `was`: P.Spent() at `from`, for work that
+-- may have counted some of its own time already (a plate put on that was built on the spot): that part isn't
+-- counted twice.
+function P.Spend(from, was)
+	local make, now = P.MAKE, GetTime()
+	if make.frame ~= now then make.frame, make.spent = now, 0 end
+	local took = debugprofilestop() - from
+	if was then
+		make.spent = math.max(make.spent, was + took)
+	else
+		make.spent = make.spent + took
+	end
+end
 local function Mine(self, mine)
 	mine = mine or nil
 	if P.mine[self] == mine then return end
@@ -164,10 +209,18 @@ function P.Fill(bar, part)
 	bar.fill:SetHorizTile(style == "theme")
 end
 
--- A font family, so Cyrillic, Korean and Chinese names render.
+-- A font family, so Cyrillic, Korean and Chinese names render. Kept by the part and the size: every plate asks for
+-- four as it is laid out.
+local families = { shy = {}, game = {} }
 function P.Font(size)
 	local look = P.Part("font")
-	return UI.NameFont(math.floor(size + 0.5), "OUTLINE", FONTS[look], look == "game" and "game" or nil)
+	size = math.floor(size + 0.5)
+	local kept = families[look]
+	local font = kept and kept[size]
+	if font then return font end
+	font = UI.NameFont(size, "OUTLINE", FONTS[look], look == "game" and "game" or nil)
+	if kept then kept[size] = font end
+	return font
 end
 
 -- A digit's width at the count's size, read off a font string of our own (a nameplate's can't be measured): the widest
@@ -209,6 +262,8 @@ P.Sliced = Sliced
 
 local MINI_SIDES = { "Top", "Foot", "Left", "Right" }
 local FACE_LAYERS = 5       -- the most layers a look's face lays (its miniArt's `face`)
+-- A look's ring (UI.LookRingArt): its layers, laid in this order, and the file each wears.
+local RING = { PARTS = { "grey", "base", "key", "light" }, FILES = { grey = "grey", base = "file", key = "key", light = "light" } }
 
 -- A look's face in layers (miniArt's `face`) on `owner`, from sublevel `sub` up, hidden.
 local function FaceSet(owner, sub)
@@ -223,7 +278,7 @@ end
 
 local function Glyph(owner, name, size)
 	local t = owner:CreateTexture(nil, "OVERLAY")
-	t:SetTexture(L.GLYPHS)
+	UI.Mipped(t, L.GLYPHS)
 	t:SetTexCoord(L.GlyphCoords(name))
 	t:SetSize(size, size)
 	return t
@@ -258,9 +313,31 @@ end
 local playerClass
 
 -- reader: what the plate reads its unit through (Units.lua unless given).
+-- A spare is built a slice at a time (Driver.lua): between its parts it may wait for the next frame (P.Pace). It is
+-- one of every plate (P.all) only once it is whole.
+local function Pace()
+	if P.Pace then P.Pace() end
+end
+
+-- A plate's parts, each under its own clock: the monitor splits what a plate costs to build.
+P.PARTS = {
+	housing = Shy.Clocked("plates: a plate built, its housing", function(self, shell)
+		UI.Panel(shell, { hud = true, mini = true, brackets = false, line = false, fill = UI.colors.panel,
+			told = { L.HOUSING, L.HOUSING, self:Pixel() } })
+	end),
+	tag = Shy.Clocked("plates: a plate built, its tag", function(self) self:BuildTag() end),
+	seal = Shy.Clocked("plates: a plate built, its seal", function(self)
+		self:BuildSeal()
+		self:BuildTarget()
+	end),
+	keel = Shy.Clocked("plates: a plate built, its keel", function(self) self:BuildKeel() end),
+	cast = Shy.Clocked("plates: a cast row made", function(self) ns.Cast.Build(self) end),
+	laid = Shy.Clocked("plates: a plate built, laid out", function(self) self:Arrange() end),
+	painted = Shy.Clocked("plates: a plate built, painted", function(self) self:Paint() end),
+}
+
 function P.Create(parent, reader)
 	local self = setmetatable({ parent = parent, read = reader or U, mode = "full", casting = false, shines = {} }, Plate)
-	P.all[self] = true
 	playerClass = playerClass or UnitClassBase("player")
 
 	-- The root has the housing's position and size; the housing fills it. A nameplate moves with the camera by
@@ -289,8 +366,8 @@ function P.Create(parent, reader)
 	-- from the start, so its edge is laid once.
 	local shell = CreateFrame("Frame", nil, house)
 	self.shell = shell
-	UI.Panel(shell, { hud = true, mini = true, brackets = false, line = false, fill = UI.colors.panel,
-		told = { L.HOUSING, L.HOUSING, self:Pixel() } })
+	P.PARTS.housing(self, shell)
+	Pace()
 
 	self.shade = Sliced(root, "BACKGROUND", -8, L.SHADE, L.SHADE_SLICE)
 
@@ -303,6 +380,7 @@ function P.Create(parent, reader)
 	-- A look whose face is its own (a sky) lays it in layers instead (LayMini), from a place of the plate's own: the
 	-- layers are made when a look first lays one (Plate:Sky).
 	self.seed = { math.random(), math.random() }
+	Pace()
 
 	local health = Bar(house)   -- (laid by Arrange)
 	self.health = health
@@ -340,6 +418,7 @@ function P.Create(parent, reader)
 	self.gameBack:Hide()
 	self.gameLine = CreateFrame("Frame", nil, rim)
 	self.gameLine:Hide()
+	Pace()
 	-- A look's mini border as files (its miniArt), laid by the plate's own numbers (LayMini): nothing on a nameplate
 	-- may be measured, so no housing of the look's. Each side's run stands round the bar itself, on the root (under
 	-- the bar, which cuts it clean at its own edge, and under the name over the plate): nothing dark between the two.
@@ -358,6 +437,7 @@ function P.Create(parent, reader)
 	self:Levels()
 	self.healthText = Text(over, L.TEXT, "RIGHT")
 	self.healthText:SetPoint("RIGHT", health, "RIGHT", -L.TEXT_INSET, 0)
+	self.over = over
 
 	-- The name has a single anchor so it sizes to its text; neighbors anchor to its ends.
 	self.name = Text(root, ns.T.db.nameSize)
@@ -380,31 +460,89 @@ function P.Create(parent, reader)
 	-- The nameplate's click area, and the room it keeps among other nameplates (Driver.lua).
 	self.bounds = CreateFrame("Frame", nil, root)
 	self.berth = CreateFrame("Frame", nil, root)
+	Pace()
 
-	self:BuildTag()
-	self:BuildSeal()
-	self:BuildTarget()
-	self:BuildKeel()
-	ns.Cast.Build(self)
-	ns.Auras.Build(self)
+	local parts = P.PARTS
+	parts.tag(self)
+	Pace()
+	parts.seal(self)
+	Pace()
+	parts.keel(self)
+	Pace()
+	-- (The cast row is made the first time a cast shows, Cast.lua; the debuff row the first time it is to show,
+	-- Auras.Attach.)
 	if ns.Doom then ns.Doom.Build(self) end
-	self:Levels()   -- (the tag, the seal and the auras, made since: over the housing too)
+	self:Levels()   -- (the tag and the seal, made since: over the housing too)
 
 	-- Runs flashes and the gleam; its OnUpdate is set only while one is active.
 	self.lights = CreateFrame("Frame", nil, root)
 	self.lights.plate = self
-	self:Arrange()
-	self:Paint()
+	Pace()
+	parts.laid(self)
+	Pace()
+	parts.painted(self)
 	-- The housing and all in it (the bars, their art and border) laid out to whole pixels, as the game's plate is:
 	-- as a plate grows and shrinks with the camera each edge keeps its pixel. (What shares a middle, the tag's and the
 	-- seal's rings, stands outside it.)
 	PixelUtil.SetRoundLayoutToNearestPixelRecursively(house, true)
+	self.styled, self.arranged = P.styled, P.arranged
+	P.all[self] = true
 	return self
+end
+
+-- Laid out and painted again if the settings or the theme changed while it was out of sight.
+function P.Fresh(plate)
+	if plate.arranged ~= P.arranged then
+		plate.arranged = P.arranged
+		plate:Arrange()
+	end
+	if plate.styled ~= P.styled then
+		plate.styled = P.styled
+		plate:Paint()
+	end
 end
 
 
 -- The tag cell (icon, optional `back` and `face` textures under it and `over` over it, optional count) and
 -- the "seat" (the same icon left of a name-only plate's name). A lead's plaque and its ring: BuildPlaque.
+-- Three pieces few plates ever wear, each made the first time one does.
+
+-- Breathes while threat is about to change hands (UpdateColor): its alpha alone moves.
+function Plate:WarnLight()
+	local health = self.health
+	if not health.warn then
+		health.warn = health:CreateTexture(nil, "OVERLAY", nil, 1)
+		health.warn:SetAllPoints()
+		health.warn:SetColorTexture(1, 1, 1, 1)
+		health.warn:SetBlendMode("ADD")
+		health.warn:SetAlpha(0)
+	end
+	return health.warn
+end
+
+-- In range of your finisher: a glow behind the housing (UpdateHealth).
+function Plate:FinishGlow()
+	if not self.finish then
+		local house = self.house
+		self.finish = house:CreateTexture(nil, "BACKGROUND", nil, -7)
+		self.finish:SetTexture(Shy.Brand.GLOW)
+		self.finish:SetBlendMode("ADD")
+		self.finish:SetPoint("TOPLEFT", house, "TOPLEFT", -L.FINISH.reach, L.FINISH.rise)
+		self.finish:SetPoint("BOTTOMRIGHT", house, "BOTTOMRIGHT", L.FINISH.reach, -L.FINISH.rise)
+		self.finish:SetVertexColor(UI.colors.alert[1], UI.colors.alert[2], UI.colors.alert[3], L.FINISH.alpha)
+	end
+	return self.finish
+end
+
+-- Your threat on your target as a number (Threat.lua), past the seal at the bar's left end.
+function Plate:ThreatWords()
+	if not self.threatText then
+		self.threatText = Text(self.over, L.TEXT - 1, "LEFT")
+		self.threatText:SetPoint("LEFT", self.health, "LEFT", L.THREAT_TEXT, 0)
+	end
+	return self.threatText
+end
+
 function Plate:BuildTag()
 	local tag = CreateFrame("Frame", nil, self.root)
 	tag:SetPoint("TOPLEFT", self.root, "TOPRIGHT", L.CELL_GAP, 0)
@@ -427,7 +565,7 @@ function Plate:BuildTag()
 	-- of its own, only a seam where the bar's end was (its edge's room), a dark groove and a line of the edge's color,
 	-- inside the housing's edge top and foot.
 	tag.groove = tag:CreateTexture(nil, "BORDER")
-	tag.groove:SetColorTexture(0, 0, 0, 0.6)
+	tag.groove:SetColorTexture(0, 0, 0, UI.SEAM_DARK)
 	tag.groove:SetSnapToPixelGrid(true)   -- (a unit is not a whole pixel on a plate: kept to whole ones, it never smears)
 	tag.groove:SetTexelSnappingBias(0)
 	tag.groove:SetPoint("TOPLEFT", self.root, "TOPRIGHT", -L.INSET, -L.INSET)
@@ -514,16 +652,15 @@ function Plate:BuildPlaque()
 	plaque.strip:Hide()
 	plaque.rim:Hide()
 	tag.ring = self:Shiny(tag:CreateTexture(nil, "BACKGROUND", nil, -2), tag, "BACKGROUND", -1)
-	tag.ring:SetTexture(def.ring)
+	UI.Mipped(tag.ring, def.ring)
 	tag.ring:SetAllPoints()
 	tag.ring:Hide()
-	-- The look's own ring over the steel one's rim, where the look has one (UI.LookKind's `ring`: as UI.LookRing lays
-	-- it, but colored directly).
+	-- The look's own ring over the steel one's rim (UI.LookRingArt: as UI.LookRing lays it, but colored directly).
 	tag.look = {}
-	for i, name in ipairs({ "base", "key", "light" }) do
+	for i, name in ipairs(RING.PARTS) do
 		local t = tag:CreateTexture(nil, "BACKGROUND", nil, i)
-		-- (Its light is added already: the base and the key shine over all three.)
-		if name ~= "light" then self:Shiny(t, tag, "BACKGROUND", 3 + i) end
+		-- (Its light is added already: the rest shine over all of it.)
+		if name ~= "light" then self:Shiny(t, tag, "BACKGROUND", math.min(6, 4 + i)) end
 		t:SetPoint("CENTER")
 		if name == "light" then t:SetBlendMode("ADD") end
 		t:Hide()
@@ -612,10 +749,10 @@ function Plate:Sealed()
 	local seal = self.seal
 	if not seal.ring then
 		seal.face = seal:CreateTexture(nil, "BACKGROUND")
-		seal.face:SetTexture(L.SEAL_FACE)
+		UI.Mipped(seal.face, L.SEAL_FACE)
 		seal.face:SetAllPoints()
 		seal.ring = seal:CreateTexture(nil, "BORDER")
-		seal.ring:SetTexture(L.SEAL_RIM)
+		UI.Mipped(seal.ring, L.SEAL_RIM)
 		seal.ring:SetAllPoints()
 		seal.dragon = seal:CreateTexture(nil, "ARTWORK")
 		seal.dragon:SetPoint("CENTER")
@@ -633,12 +770,12 @@ function Plate:Sealed()
 	return seal
 end
 
--- The rank's dragon on a texture round a circle `size` across, at a nameplate's density; hides it for no rank.
+-- The rank's dragon on a texture round a circle `size` across; hides it for no rank.
 local function Dragon(t, rank, size)
-	local art = UI.RankDragon(rank, size, 1)
+	local art = UI.RankDragon(rank, size)
 	t:SetShown(art ~= nil)
 	if not art then return end
-	t:SetTexture(art.file)
+	UI.Mipped(t, art.file)
 	t:SetSize(art.span, art.span)
 end
 
@@ -648,7 +785,7 @@ function Plate:BuildTarget()
 	self.corners, self.line, self.pieces = {}, {}, {}
 	for i = 1, 4 do   -- top left, top right, bottom left, bottom right
 		local t = over:CreateTexture(nil, "ARTWORK")
-		t:SetTexture(i <= 2 and corner.top or corner.bottom)
+		UI.Mipped(t, i <= 2 and corner.top or corner.bottom)
 		if i % 2 == 0 then t:SetTexCoord(1, 0, 0, 1) end   -- right side: mirrored
 		t:SetSize(corner.size, corner.size)
 		t:Hide()
@@ -657,7 +794,7 @@ function Plate:BuildTarget()
 	end
 	for i, key in ipairs({ "left", "right", "mid" }) do
 		local t = over:CreateTexture(nil, "ARTWORK")
-		t:SetTexture(key == "mid" and line.mid or line.ending)
+		UI.Mipped(t, key == "mid" and line.mid or line.ending)
 		if key == "right" then t:SetTexCoord(1, 0, 0, 1) end
 		if key ~= "mid" then t:SetSize(line.w, line.h) end
 		t:Hide()
@@ -699,6 +836,16 @@ function Plate:BuildKeel()
 	combo:SetHeight(def.row)
 	combo:Hide()
 	combo.pips, combo.flashes, combo.gleam = {}, {}, 0
+	self.combo = combo
+	-- (A class that builds points has them from the start, so a change of target makes nothing. Anyone else's are
+	-- made the first time the row shows: UpdateCombo.)
+	if P.COMBO_CLASSES[playerClass] then P.Pips(combo) end
+end
+
+-- The combo row's pips, made once, laid to whole pixels as the rest of the housing is (Create).
+P.COMBO_CLASSES = { ROGUE = true, DRUID = true }
+function P.Pips(combo)
+	local K, def = L.KEEL, L.COMBO
 	local first = (K.width - (def.count * def.w + (def.count - 1) * def.gap)) / 2
 	for i = 1, def.count do
 		local r, g, b = Theme.Combo(i, def.count)
@@ -706,7 +853,7 @@ function Plate:BuildKeel()
 		pip.well = combo:CreateTexture(nil, "ARTWORK")
 		pip.well:SetPoint("TOPLEFT", first + (i - 1) * (def.w + def.gap), -def.top)
 		pip.well:SetSize(def.w, def.h)
-		pip.well:SetTexture(def.well)
+		UI.Mipped(pip.well, def.well)
 		pip.well:SetVertexColor(0.05 + r * 0.26, 0.05 + g * 0.26, 0.05 + b * 0.26)
 		pip.glow = combo:CreateTexture(nil, "ARTWORK", nil, 1)
 		pip.glow:SetPoint("TOPLEFT", pip.well, "TOPLEFT", -def.glow, def.glow)
@@ -717,17 +864,17 @@ function Plate:BuildKeel()
 		pip.glow:SetAlpha(0)
 		pip.fill = combo:CreateTexture(nil, "ARTWORK", nil, 2)
 		pip.fill:SetAllPoints(pip.well)
-		pip.fill:SetTexture(def.pip)
+		UI.Mipped(pip.fill, def.pip)
 		pip.fill:SetVertexColor(r, g, b)
 		pip.fill:SetAlpha(0)
 		pip.flash = combo:CreateTexture(nil, "OVERLAY")
 		pip.flash:SetAllPoints(pip.well)
-		pip.flash:SetTexture(def.pip)
+		UI.Mipped(pip.flash, def.pip)
 		pip.flash:SetBlendMode("ADD")
 		pip.flash:SetAlpha(0)
 		combo.pips[i] = pip
 	end
-	self.combo = combo
+	PixelUtil.SetRoundLayoutToNearestPixelRecursively(combo, true)
 end
 
 -- Layout and theme colors
@@ -797,13 +944,16 @@ function Plate:Arrange()
 	P.MeasureDigit()
 
 	self.execute:ClearAllPoints()
-	self.execute:SetPoint("TOP", health, "TOPLEFT", L.Fill(width, per) * L.EXECUTE, 0)
-	self.execute:SetPoint("BOTTOM", health, "BOTTOMLEFT", L.Fill(width, per) * L.EXECUTE, 0)
+	local share = self.read.Finisher() or L.EXECUTE
+	self.execute:SetPoint("TOP", health, "TOPLEFT", L.Fill(width, per) * share, 0)
+	self.execute:SetPoint("BOTTOM", health, "BOTTOMLEFT", L.Fill(width, per) * share, 0)
 
 	ns.Cast.Arrange(self)
 	ns.Auras.Arrange(self)
 	if ns.Doom then ns.Doom.Arrange(self) end
-	self.shape = nil   -- laid out again whatever it shows
+	-- Laid out again whatever it shows. (What was kept is forgotten in place: a new table each time is garbage.)
+	if self.shape then self.shape.mode = nil end
+	self.moved = nil
 	self:ArrangeMode()
 	ns.Cast.Paint(self)   -- db.casts may have changed
 end
@@ -862,6 +1012,12 @@ end
 -- A full plate's is all of it (db.room "all"): the row of debuffs over the name where the unit gets one (a plate
 -- with no unit yet is taken for an enemy's, as most are) and the cast row under the housing; or its name and
 -- bar alone ("bar"), as the click area. A name's is its click area. Told only when it changes.
+-- From the housing's top to the foot of the name: past what the theme's border grows out of the plate's edge (a string
+-- of lights, a vine: UI.LookMargin, kept by LayMini), so the name never stands in it.
+function Plate:NameGap()
+	return L.NAME_GAP + (self.lookMargin or 0)
+end
+
 function Plate:Berth()
 	local db, pad, berth = ns.T.db, L.BERTH, self.berth
 	local kept = self.berthAt
@@ -876,7 +1032,7 @@ function Plate:Berth()
 		berth:SetAllPoints(self.bounds)
 		return
 	end
-	local top, foot = L.NAME_GAP + self.nameSize + pad.air, pad.foot
+	local top, foot = self:NameGap() + self.nameSize + pad.air, pad.foot
 	if self.title:IsShown() then top = top + L.TITLE + L.TITLE_GAP end   -- (a friend's guild under the name)
 	if db.room == "all" then
 		if (db.auras or db.control or db.steal) and not (self.unit ~= nil and self:IsFriend()) then
@@ -988,23 +1144,25 @@ function Plate:ArrangeMode()
 		if self.title:IsShown() then
 			rise = L.TITLE + L.TITLE_GAP
 			self.title:ClearAllPoints()
-			self.title:SetPoint("BOTTOM", root, "TOP", 0, L.NAME_GAP)
+			self.title:SetPoint("BOTTOM", root, "TOP", 0, self:NameGap())
 		end
-		self.name:SetPoint("BOTTOM", root, "TOP", 0, L.NAME_GAP + rise)
+		self.name:SetPoint("BOTTOM", root, "TOP", 0, self:NameGap() + rise)
 		-- The raid mark leaves room for a bracket, so it doesn't move when the unit is targeted.
 		self.mark:SetPoint("LEFT", root, "RIGHT", right + out + L.MARK_GAP, 0)
-		self.bounds:SetPoint("TOPLEFT", root, "TOPLEFT", -4, L.NAME_GAP + rise + self.nameSize + 2)
+		self.bounds:SetPoint("TOPLEFT", root, "TOPLEFT", -4, self:NameGap() + rise + self.nameSize + 2)
 		self.bounds:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", 4 + right, -3)
 	else
 		-- Name only: the name sits low, raised by the title line when there is one.
 		local over = plaqued and math.ceil(def.rise / 2) or 0   -- plaque overhang above and below the name
 		-- The ring reaches lower than the strip, and a title wider than the name must clear it.
 		local foot = plaqued and math.ceil((def.rise + def.round) / 2) or 0
-		local rise = self.title:IsShown() and (L.TITLE + L.TITLE_GAP + foot) or 0
+		-- (A plaque wears the look's border too: the line under it and the mark over it keep clear of that.)
+		local clear = plaqued and (self.lookMargin or 0) or 0
+		local rise = self.title:IsShown() and (L.TITLE + L.TITLE_GAP + foot + clear) or 0
 		self.name:SetPoint("BOTTOM", root, "BOTTOM", 0, L.NAME_LIFT - L.LIFT + rise)
 		self.title:ClearAllPoints()
-		self.title:SetPoint("TOP", self.name, "BOTTOM", 0, -L.TITLE_GAP - foot)
-		self.mark:SetPoint("BOTTOM", self.name, "TOP", 0, 2 + over)
+		self.title:SetPoint("TOP", self.name, "BOTTOM", 0, -L.TITLE_GAP - foot - clear)
+		self.mark:SetPoint("BOTTOM", self.name, "TOP", 0, 2 + over + clear)
 		-- The name's width can't be measured, so the click area is a fixed size: the name, and the line under it.
 		self.bounds:SetPoint("BOTTOM", root, "BOTTOM", 0, L.NAME_LIFT - L.LIFT - 2)
 		self.bounds:SetSize(math.min(self.width, 96), self.nameSize + 6 + rise)
@@ -1039,8 +1197,10 @@ end
 
 -- Sets every theme color; called again on SHY_THEME.
 function Plate:Paint()
-	-- The palette's tables changed in place: what was told last is told again.
-	self.edgeColor, self.keelColor, self.markShown = nil, nil, nil
+	-- The palette's tables changed in place: what was told last is told again. (The keel's kept color is forgotten in
+	-- place, its table kept.)
+	self.edgeColor, self.markShown = nil, nil
+	if self.keelColor then self.keelColor[1] = nil end
 	if self.said then self.said.glyphColor = nil end
 	local panel = UI.colors.panel
 	self.bg:SetColorTexture(panel[1], panel[2], panel[3], 1)
@@ -1054,9 +1214,8 @@ function Plate:Paint()
 		self.surface:Dress(1)
 	end
 	local look = Theme.Look()
-	local kind = UI.LOOK_KINDS[look]
 	local file, slice = L.EDGE, L.EDGE_SLICE
-	if look ~= "forged" and not (kind and kind.miniArt) then
+	if not UI.LookSays("forged", look) and not UI.LookSays("miniArt", look) then
 		local edge = UI.KeyMake(look).edge
 		file, slice = edge[1], math.min(edge[2], L.EDGE_MOST)
 	end
@@ -1077,6 +1236,11 @@ function Plate:Paint()
 	self.shadeAlpha = P.Part("border") == "theme" and UI.LookMaterial(look).shade or 0
 	self.shade:SetAlpha(self.housed and 0 or self.shadeAlpha)
 	self:LayMini()
+	if self.moved then
+		self.moved = nil
+		if self.shape then self.shape.mode = nil end
+		self:ArrangeMode()
+	end
 	self:LayGame()
 	-- The line under the name, in the ink it was last given (UpdateName): an NPC's title's until then.
 	local ink = self.titleInk or UI.colors.head
@@ -1099,7 +1263,7 @@ end
 
 -- A tag's texture: its file and cell (PaintTag), and its color, lifted with the plate (TintTag).
 local function Picture(art, file, coords)
-	art:SetTexture(file)
+	UI.Mipped(art, file)
 	if coords then art:SetTexCoord(unpack(coords)) else art:SetTexCoord(0, 1, 0, 1) end
 end
 local function Tint(art, color, lift)
@@ -1115,22 +1279,22 @@ end
 local function LaySide(t, file, side, box, wide, tall, inset, join, out, share, run)
 	t:ClearAllPoints()
 	if side == "Top" then
-		t:SetTexture(file, "REPEAT", "CLAMP")
+		UI.Mipped(t, file, "REPEAT", "CLAMP")
 		t:SetPoint("BOTTOMLEFT", box, "TOPLEFT", inset - join, -inset)
 		t:SetSize(wide, out)
 		t:SetTexCoord(0, wide / run, 0, share)
 	elseif side == "Foot" then
-		t:SetTexture(file, "REPEAT", "CLAMP")
+		UI.Mipped(t, file, "REPEAT", "CLAMP")
 		t:SetPoint("TOPLEFT", box, "BOTTOMLEFT", inset - join, inset)
 		t:SetSize(wide, out)
 		t:SetTexCoord(0, wide / run, 1 - share, 1)
 	elseif side == "Left" then
-		t:SetTexture(file, "CLAMP", "REPEAT")
+		UI.Mipped(t, file, "CLAMP", "REPEAT")
 		t:SetPoint("TOPRIGHT", box, "TOPLEFT", inset, join - inset)
 		t:SetSize(out, tall)
 		t:SetTexCoord(0, share, 0, tall / run)
 	else
-		t:SetTexture(file, "CLAMP", "REPEAT")
+		UI.Mipped(t, file, "CLAMP", "REPEAT")
 		t:SetPoint("TOPLEFT", box, "TOPRIGHT", -inset, join - inset)
 		t:SetSize(out, tall)
 		t:SetTexCoord(1 - share, 1, 0, tall / run)
@@ -1160,7 +1324,7 @@ local function LayFace(set, face, wide, tall, seed)
 		local layer = face[i]
 		if layer then
 			local tile = layer.tile
-			t:SetTexture(layer.file, tile and "REPEAT" or "CLAMP", tile and "REPEAT" or "CLAMP")
+			UI.Mipped(t, layer.file, tile and "REPEAT" or "CLAMP", tile and "REPEAT" or "CLAMP")
 			t:SetBlendMode(layer.add and "ADD" or "BLEND")
 			if tile then
 				local at = layer.at
@@ -1283,6 +1447,11 @@ function Plate:LayMini()
 	self.themed = themed
 	local art = (themed and kind and kind.miniArt) and kind.miniArt() or nil
 	self.miniArt = art
+	-- How far the look's border stands out past the plate: the name keeps clear of it (NameGap). Another margin lays
+	-- the plate out again (Paint; a plate being laid out is on its way there already).
+	local margin = themed and UI.LookMargin(Theme.Look(), true) or 0
+	self.moved = self.moved or (self.lookMargin ~= nil and margin ~= self.lookMargin)
+	self.lookMargin = margin
 	local plaque = self.plaque
 	if art then
 		if plaque then WearRim(plaque.rim, art) end
@@ -1343,9 +1512,9 @@ function Plate:LayGame()
 	-- (The line stands off the housing by whole pixels, so it, its ground and the bar round alike: laid again at
 	-- another size.)
 	local per = lined and self:Pixel() or nil
-	local key = lined and (L.HEALTH .. ":" .. per) or false   -- (none, or a name: no line)
-	if key == self.gameKey then return end
-	self.gameKey = key
+	local tall = lined and L.HEALTH or false   -- (none, or a name: no line)
+	if tall == self.gameTall and per == self.gamePer then return end
+	self.gameTall, self.gamePer = tall, per
 	local back, line = self.gameBack, self.gameLine
 	back:SetShown(lined)
 	line:SetShown(lined)
@@ -1373,6 +1542,24 @@ function Plate:TintGame()
 	if self.gameLined then UI.NativeLine(self.gameLine, self.gameMeaning, self.gameLineTall) end
 end
 
+-- A player's first name and surname written together (U.Name gives both): the game's own separator between them, in
+-- the format pattern (a secret can't be joined, and a plain pair joined would be a new string a player). Kept by
+-- pattern: there are a few of them, one a level's color.
+local SURNAME = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR:gsub("%%", "%%%%")
+local BOTH = { held = 0, most = 200 }
+local function Both(pattern)
+	local out = BOTH[pattern]
+	if not out then
+		if BOTH.held >= BOTH.most then
+			wipe(BOTH)
+			BOTH.held, BOTH.most = 0, 200
+		end
+		out = pattern:gsub("%%s", "%%s" .. SURNAME:gsub("%%", "%%%%") .. "%%s", 1)
+		BOTH[pattern], BOTH.held = out, BOTH.held + 1
+	end
+	return out
+end
+
 -- The plaque's mini border, laid by its length: the name's width, read off a font string of our own (a nameplate's
 -- can't be measured), and the ring's and the end's room. A secret name has no width: then the rim alone.
 local ruler
@@ -1389,7 +1576,11 @@ function Plate:LayPlaque()
 				ruler:Hide()
 			end
 			ruler:SetFontObject(P.Font(self.nameSize))
-			ruler:SetText(self.nameText)
+			if self.surnameText then
+				ruler:SetFormattedText(Both("%s"), self.nameText, self.surnameText)
+			else
+				ruler:SetText(self.nameText)
+			end
 			local rank = self.rank:IsShown() and L.RANK + 1 or 0
 			plaque.wide = (self.round or tall + def.round) / 2 + def.gap + ruler:GetUnboundedStringWidth() + rank + def.reach
 			LaySides(self, plaque.mini, art, plaque.fill, plaque.wide, tall, L.INSET)
@@ -1486,34 +1677,32 @@ function Plate:ShowPlaque()
 	if came then self:TintAccent() end
 end
 
--- The look's ring over the plaque's (UI.LookKind's `ring`), colored directly: its key in your color, its light a
--- lift of it. None in a look without one, or while the ring carries a meaning's color.
+-- The look's ring over the plaque's (UI.LookRingArt), colored directly: its grey in the look's tint, its key in your
+-- color, its light a lift of it. None while the ring carries a meaning's color.
 function Plate:DressRing(on)
 	local tag = self.tag
 	local parts = tag.look
-	local kind = UI.LOOK_KINDS[Theme.Look()]
-	-- (A nameplate is shown at about a pixel a unit: the look's ring drawn a texel a unit, where it has one.)
-	local art = on and self.round and kind and kind.ring and kind.ring(self.round, 1) or nil
+	local art = on and self.round and UI.LookRingArt(Theme.Look(), self.round) or nil
 	local worn = art ~= nil
-	if worn ~= tag.lookOn then
-		tag.lookOn = worn
-		for _, t in pairs(parts) do t:SetShown(worn) end
+	local id = art and ((art.file or "") .. (art.grey or "")) or nil
+	if worn ~= tag.lookOn or id ~= tag.lookFile then
+		tag.lookOn, tag.lookFile = worn, id
+		for name, t in pairs(parts) do
+			local file = art and art[RING.FILES[name]]
+			t:SetShown(file ~= nil)
+			if file then UI.Mipped(t, file) end
+		end
 	end
 	-- The plaque's own steel ring under a look's: dark glass, so the look's is the one ring that shows.
 	tag.ringDark = worn
 	self:TintRing()
 	if not art then return end
-	if tag.lookFile ~= art.file then
-		tag.lookFile = art.file
-		parts.base:SetTexture(art.file)
-		parts.key:SetTexture(art.key)
-		parts.light:SetTexture(art.light)
-	end
-	tag.lookGlow = art.glow or 0.5
+	tag.lookGlow, tag.lookKey = art.glow or 0.5, art.keyTint
 	if tag.lookSpan ~= art.span then
 		tag.lookSpan = art.span
 		for _, t in pairs(parts) do t:SetSize(art.span, art.span) end
 	end
+	parts.grey:SetVertexColor(UI.LookRingTint(art))
 	self:TintAccent()
 end
 
@@ -1564,7 +1753,14 @@ function Plate:TintAccent()
 	end
 	if tag.lookOn then
 		local parts, glow = tag.look, tag.lookGlow or 0.5
-		parts.key:SetVertexColor(r, g, b, 1)
+		-- (A key in a color of its own, kin to yours: the look's rust or gilt.)
+		local kin = tag.lookKey
+		if kin then
+			local kr, kg, kb = kin()
+			parts.key:SetVertexColor(Theme.Lift(kr, kg, kb, self.lift))
+		else
+			parts.key:SetVertexColor(r, g, b, 1)
+		end
 		parts.light:SetVertexColor(r + (1 - r) * glow, g + (1 - g) * glow, b + (1 - b) * glow, 1)
 	end
 end
@@ -1781,6 +1977,7 @@ end
 local DRESSED = {
 	forget = Shy.Clocked("plates: dressed, the last unit's marks put out", function(self)
 		self.health.light:Hide()
+		if self.health.warn then self.health.warn:SetAlpha(0) end
 		self.combo.points = nil
 		wipe(self.combo.flashes)
 		self:SetTargetMark(false)
@@ -1797,16 +1994,21 @@ local DRESSED = {
 
 function Plate:SetUnit(unit)
 	if self.unit and heard[self.unit] == self then heard[self.unit] = nil end
+	P.Fresh(self)
 	self.unit = unit
 	local guid = self.read.Guid(unit)
 	self.guid = guid
 	self.fresh = true   -- first update: no smoothing, no flashes
 	-- (Lifted for the last unit: its nameplate is another now, so the layer is told again.)
 	if self.lifted then self.lifted, self.relayer = nil, true end
-	Ear(unit)
-	heard[unit] = self
+	if self.read == U then   -- (a sample hears nothing: Test.lua tells it)
+		Ear(unit)
+		heard[unit] = self
+	end
 	self.locked, self.lock = nil, nil
 	self.tone, self.glide, self.hold, self.margin = nil, nil, nil, nil
+	self.warned, self.breath, self.threatSaid = nil, nil, nil
+	if self.threatText then self.threatText:Hide() end
 	if self.health.near then self.health.near:Hide() end
 	-- What is known of the unit is kept while it is the one this plate last showed (back in sight); another forgets
 	-- it. (A GUID the game keeps can't be told apart: forgotten.)
@@ -1840,9 +2042,12 @@ function Plate:Clear()
 	Mine(self, false)
 	self.locked, self.lock = nil, nil
 	self.tone, self.glide, self.hold, self.margin = nil, nil, nil, nil
+	self.warned, self.breath = nil, nil
+	if self.health.warn then self.health.warn:SetAlpha(0) end
 	if self.health.near then self.health.near:Hide() end
 	self.minion = nil
 	self.behind, self.wallReads, self.gone, self.unseen = nil, nil, nil, nil
+	self.titleWaits = nil
 	self.veil, self.veilTo, veiling[self] = nil, nil, nil
 	soon[self] = nil
 	if self.animating then
@@ -2070,13 +2275,6 @@ function Plate:Kin()
 	return self.kin or nil
 end
 
--- A player's first name and surname written together where the name is secret (U.Name gives both): the game's own
--- separator between them, in the format pattern (a secret can't be joined).
-local SURNAME = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR:gsub("%%", "%%%%")
-local function Both(pattern)
-	return (pattern:gsub("%%s", "%%s" .. SURNAME:gsub("%%", "%%%%") .. "%%s", 1))
-end
-
 -- lineWaits: the line under the name met a secret, so the next flags or faction news tells the plate whole, in case
 -- it lifted (OnEvent).
 function Plate:UpdateName()
@@ -2139,10 +2337,11 @@ function Plate:UpdateName()
 	end
 	-- (Only what you can attack has a level the game may hide: no skull after a friend's name.)
 	if not attackable then level = nil end
-	-- The plain name, for the plaque's length (LayPlaque); a secret one is never read.
+	-- The plain name and surname, for the plaque's length (LayPlaque); a secret one is never read.
 	local text = (not Secret(name) and type(name) == "string") and name or nil
-	if text ~= self.nameText then
-		self.nameText = text
+	local second = (text and both and not Secret(surname) and type(surname) == "string") and surname or nil
+	if text ~= self.nameText or second ~= self.surnameText then
+		self.nameText, self.surnameText = text, second
 		if self.plaqued then self:LayPlaque() end
 	end
 
@@ -2182,7 +2381,7 @@ function Plate:UpdateName()
 	local crest = R.Crest and R.Crest(unit) or nil
 	if crest ~= self.crestShown then
 		self.crestShown = crest
-		UI.Crest(self.crest, crest, L.CREST, 1)
+		UI.Crest(self.crest, crest, L.CREST)
 	end
 
 	self:UpdateSeal(sealed and (rank or "player") or nil)
@@ -2202,7 +2401,7 @@ function Plate:UpdateName()
 	elseif rank == "boss" or (level and level == 0) then
 		glyph, color = "skull", C.unknown
 	elseif rank == "elite" then
-		glyph, color = "wings", UI.colors.alert
+		glyph, color = "wings", C.gold
 	elseif rank == "rareelite" then
 		glyph, color = "wings", C.silver
 	elseif rank == "rare" then
@@ -2229,9 +2428,22 @@ function Plate:UpdateName()
 		ink = yours and UI.colors.hot or C.guild
 	elseif named and minion then
 		-- (Quieter than the name over it: a pet's name is soft already, and an NPC's title's ink would outshine it.)
-		if db.titles and minion == "theirs" and (self.plaqued or self:IsFriend()) then title, ink = self:Kin(), C.kin end
+		if db.titles and minion == "theirs" and (self.plaqued or self:IsFriend()) then
+			-- (Not seen yet, behind walls: asked once it is, as an NPC's title.)
+			if self.kin == nil and self.unseen and R.OwnerKnown and not R.OwnerKnown(unit) then
+				self.titleWaits = true
+			else
+				title = self:Kin()
+			end
+			ink = C.kin
+		end
 	elseif named and not player and db.titles and (self.plaqued or self:IsFriend()) then
-		title = R.Title(unit, name)
+		-- (Not seen yet, behind walls: the game's tooltip is built once it is, Fade. Most never are.)
+		if self.unseen and R.TitleKnown and not R.TitleKnown(name) then
+			self.titleWaits = true
+		else
+			title = R.Title(unit, name)
+		end
 		if Secret(name) then self.lineWaits = true end   -- (no title read off a secret name)
 	end
 	local had = self.title:IsShown()
@@ -2273,7 +2485,7 @@ function Plate:UpdateSeal(rank)
 		if rank then self:Sealed() end
 		if seal.dragon then Dragon(seal.dragon, rank, L.SEAL) end
 		-- (How far its dragon reaches past the seal's middle, for the room the plate takes: Room.)
-		local art = UI.RankDragon(rank, L.SEAL, 1)
+		local art = UI.RankDragon(rank, L.SEAL)
 		self.sealReach = rank and (art and art.span / 2 or L.SEAL / 2) or nil
 		seal.said = nil
 	end
@@ -2310,7 +2522,7 @@ function Plate:UpdateEdge()
 	if self.marking then
 		color = ACTIVE
 	elseif rank == "elite" or rank == "boss" then
-		color = UI.colors.alert
+		color = C.gold
 	elseif rank == "rare" or rank == "rareelite" then
 		color = C.silver
 	end
@@ -2368,11 +2580,15 @@ function Plate:UpdateHealth()
 	local R, unit, db = self.read, self.unit, ns.T.db
 	R.FillHealth(self.health, unit, not (self.fresh or stale) and SMOOTH or nil)
 	self:WriteHealth(self.healthText)
-	local execute = (db.execute and L.FINISHERS[playerClass] == true and R.CanAttack(unit)) and true or false
-	if execute ~= self.executeShown then
-		self.executeShown = execute
-		self.execute:SetShown(execute)
+	-- Your finisher: a line where it opens, and under it the plate lights. The light's alpha is the game's own
+	-- answer (health may be kept): handed over, never read.
+	local share = (db.execute and R.CanAttack(unit) and R.Finisher()) or nil
+	if share ~= self.executeAt then
+		self.executeAt = share
+		self.execute:SetShown(share ~= nil)
+		if share or self.finish then self:FinishGlow():SetShown(share ~= nil) end
 	end
+	if share then self.finish:SetAlpha(R.Finish(unit, share)) end
 	if ns.Doom then ns.Doom.Update(self) end
 end
 
@@ -2463,6 +2679,12 @@ function Plate:UpdateColor()
 	local r, g, b, margin = U.Color(self.unit, ns.T.db, self.read)
 	local was = self.margin
 	self.margin = margin
+	-- About to change hands, not yet lost: the bar's light breathes until it is safe again or gone.
+	local warned = (ns.T.db.threatWarn and type(margin) == "number" and margin > 0 and margin < L.WARN.under) or nil
+	if warned ~= self.warned then
+		self.warned = warned
+		if warned then self:Animate() end
+	end
 	local tone = self.tone
 	if self.fresh or not tone or Secret(r) or Secret(g) or Secret(b) then
 		self.glide = nil
@@ -2520,7 +2742,7 @@ function Plate:Room()
 	if self.marked then right = right + L.MARK_GAP + L.MARK end
 	local top
 	if full then
-		top = L.NAME_GAP + self.nameSize + 2
+		top = self:NameGap() + self.nameSize + 2
 		if self.title:IsShown() then top = top + L.TITLE + L.TITLE_GAP end
 		if db.auras or db.control or db.steal then top = top + L.AURA_RISE + L.AURA_H * L.CONTROL * db.auraSize end
 	else
@@ -2719,13 +2941,19 @@ end
 function Plate:Fade()
 	local shade, quiet = self.alphas, ns.quiet or 1
 	if not shade then return end
+	if self.titleWaits and not (self.unseen or self.gone) then
+		self.titleWaits = nil
+		self:UpdateName()
+	end
 	-- (Unseen: just come up, not yet looked at. Hidden behind walls, it waits for the look: Driver.lua.)
 	local wall = Veiled(self, (self.unseen or self.gone) and 0 or self.behind and L.WALL.alpha or 1)
+	-- (A mob that casts is never dimmed beside your target: its cast is yours to answer.)
+	local dim = self.casting and 1 or shade[1]
 	if shade.secret then
 		self.faded = nil
-		self.root:SetAlphaFromBoolean(shade[2], quiet, shade[1] * quiet * wall)
+		self.root:SetAlphaFromBoolean(shade[2], quiet, dim * quiet * wall)
 	else
-		local alpha = shade[1] * quiet * (self.locked and 1 or wall)
+		local alpha = dim * quiet * (self.locked and 1 or wall)
 		if alpha == self.faded then return end
 		self.faded = alpha
 		self.root:SetAlpha(alpha)
@@ -2821,6 +3049,7 @@ function Plate:UpdateCombo(isTarget)
 	local up = (secret or points > 0 or R.BuildsCombo(self.unit)) and true or false
 	if up ~= combo.up then
 		combo.up = up
+		if up and not combo.pips[1] then P.Pips(combo) end
 		combo:SetShown(up)
 	end
 	self:Stack()
@@ -2886,6 +3115,16 @@ local function Lights(self, elapsed)
 		end
 	end
 
+	if self.warned then
+		local breath = ((self.breath or 0) + elapsed) % L.WARN.period
+		self.breath = breath
+		self:WarnLight():SetAlpha(L.WARN.light * (0.5 - 0.5 * math.cos(breath / L.WARN.period * 2 * math.pi)))
+		busy = true
+	elseif self.breath then
+		self.breath = nil
+		self.health.warn:SetAlpha(0)
+	end
+
 	if self.lock then
 		local left = self.lock - elapsed
 		self.lock = left > 0 and left or nil
@@ -2935,7 +3174,7 @@ local Lit = Shy.Clocked("plates: flashes", function(lights, elapsed) Lights(ligh
 
 function Plate:Animate()
 	Lights(self, 0)
-	if self.lock or self.glide or self.hold or next(self.combo.flashes) or self.combo.points == L.COMBO.count then
+	if self.lock or self.glide or self.hold or self.warned or next(self.combo.flashes) or self.combo.points == L.COMBO.count then
 		self.animating = true
 		self.lights:SetScript("OnUpdate", Lit)
 	end

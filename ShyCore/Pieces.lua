@@ -11,7 +11,8 @@ local Pieces = {}
 Shy.Pieces = Pieces
 
 -- The pieces, in the order they are offered, each under its group. A switch: its addon and setting. A choice: one of
--- a few ways, each a tile (glyph, title, what you get; `brief`: its name in a list of what is added), read and set
+-- a few ways (`ask`: the question they answer, said over them where the choice stands alone), each a tile (glyph,
+-- title, what you get; `brief`: its name in a list of what is added), read and set
 -- through settings of its addon's (`get`, `set`).
 Pieces.LIST = {
 	-- (Your quests are the Start page's Quests row. The minimap, square or not, and every piece of the game's own in our
@@ -41,9 +42,8 @@ function Pieces.Add(piece)
 	end
 	Pieces.LIST[#Pieces.LIST + 1] = piece
 end
--- GAP: between two rows or tiles; CAPTION: a group's caption and the room under it; BREAK: under a group; TILE: a
--- choice's tile.
-local PAGE = { GAP = 8, CAPTION = 22, BREAK = 14, TILE = 70 }
+-- GAP: between two rows or tiles; CAPTION: a group's caption and the room under it; BREAK: under a group.
+local PAGE = { GAP = 8, CAPTION = 22, BREAK = 14 }
 
 -- A piece's addon, by its folder's name.
 local function Folder(piece) return "Shy" .. piece.addon end
@@ -99,7 +99,7 @@ function Pieces.Everything()
 			end
 		end
 	end)
-	if #waits > 0 then Shy.Reload(("%s is on. Reload to bring it in."):format(waits[1]), true) end
+	if #waits > 0 then Shy.Reload(("%s is ready after a quick reload."):format(waits[1]), true) end
 end
 
 -- Every pick worn on the screen as `picks` holds it.
@@ -111,7 +111,7 @@ local function Wear(picks)
 			if value ~= nil and not Put(piece, value) then waits[#waits + 1] = Folder(piece) end
 		end
 	end)
-	if #waits > 0 then Shy.Reload(("%s is on. Reload to bring it in."):format(waits[1]), true) end
+	if #waits > 0 then Shy.Reload(("%s is ready after a quick reload."):format(waits[1]), true) end
 	return #waits == 0
 end
 
@@ -158,24 +158,22 @@ function Pieces.Panel(parent, width, plan, list, captions, across)
 					column = 0
 					y = y + tall + PAGE.GAP
 				end
-				-- One of a few ways: a tile each, across.
-				local n = #piece.choices
-				local each = (width - (n - 1) * PAGE.GAP) / n
+				-- One of a few ways: a tile each, in as many rows as their names need (Setup's TileRows).
+				local mine = {}
 				for i, choice in ipairs(piece.choices) do
-					local tile = Shy.Setup.Tile(f, each, nil, choice.title, function()
+					local tile = Shy.Setup.Tile(f, width, nil, choice.title, function()
 						plan.pieces[piece.id] = choice.value
 						Put(piece, choice.value)
 						f:Refresh()
 						if f.changed then f.changed() end
-					end, PAGE.TILE)
+					end)
 					Shy.Hover.Glyph(tile.glyph, choice.glyph)
 					tile.say:SetText(choice.say)
-					tile.say:SetMaxLines(2)
-					tile:SetPoint("TOPLEFT", (i - 1) * (each + PAGE.GAP), -y)
 					tile.piece, tile.value = piece, choice.value
+					mine[i] = tile
 					f.tiles[#f.tiles + 1] = tile
 				end
-				y = y + PAGE.TILE + PAGE.GAP
+				y = y + Shy.Setup.TileRows(mine, width, y, PAGE.GAP) + PAGE.GAP
 			else
 				local Get = function() return plan.pieces[piece.id] == true end
 				local Set = function(v)
@@ -214,7 +212,7 @@ function Pieces.Panel(parent, width, plan, list, captions, across)
 				if piece.group == group then mine[#mine + 1] = piece end
 			end
 			if #mine > 0 then
-				local caption = UI.Text(f, group:upper(), 11, true, C.dim)
+				local caption = UI.Text(f, group:upper(), UI.TYPE.note, true, C.dim)
 				caption:SetPoint("TOPLEFT", 0, -y)
 				y = y + PAGE.CAPTION
 				Lay(mine)

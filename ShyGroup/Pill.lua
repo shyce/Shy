@@ -1,6 +1,6 @@
 -- Your run at the top of the screen and the minimap button. The run (its name, group size, missing roles) and
 -- the replies waiting are rows of ShyCore's group piece (Shy.Party), in the drawer under the head with the
--- routes your friends suggest; a deck shows that piece under its "Group" tab.
+-- routes your friends suggest. A deck holds that piece too, switched from its header's menu.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -12,33 +12,38 @@ ns.Pill = Pl
 
 -- Something to say: a run on, or replies waiting.
 local function Wanted()
-	if not T.db.pill or ns.char.open then return false end
+	if T.asleep or not T.db.pill or ns.char.open then return false end
 	return Run.Get() ~= nil or People.Unread() > 0
 end
 
 function Pl.Init()
 	-- (Without ShyCore's group piece there is nothing at the top to say it in; the minimap button stays.)
 	local Party = Shy.Party or { Setting = function() end, Toggle = function() end, Run = function() end }
+	-- Shown or put away through its setting, so the Settings room says the same at once.
+	local function Show(on)
+		on = on and true or false
+		if Shy.Settings and Shy.Settings.Change("Group", "pill", on) then
+			if Shy.Settings.Refresh then Shy.Settings.Refresh() end
+			return
+		end
+		T.db.pill = on
+		T:Apply()
+	end
+	Pl.Show = Show
 	Party.Setting("run", {
 		label = "Your run", hint = "Your run, group size and replies waiting.",
 		get = function() return T.db.pill end,
-		set = function(on)
-			T.db.pill = on
-			T:Apply()
-		end,
+		set = Show,
 	})
-	-- ShyDock's deck shows the piece as a switch: gold while a reply is unread, offered only while there is a run
-	-- or a reply.
+	-- ShyDock's deck holds the piece, switched by this name in its header's menu, offered only while there is a run
+	-- or a reply. A reply waiting is the piece's own row, in gold.
 	Party.Toggle({
-		label = "Group",
+		label = "Your run",
 		tip = "Your run: group size, roles still needed and unread replies.",
 		get = function() return T.db.pill end,
-		set = function(on)
-			T.db.pill = on
-			T:Apply()
-		end,
+		set = Show,
 		alert = function() return People.Unread() > 0 end,
-		wanted = function() return Run.Get() ~= nil or People.Unread() > 0 end,
+		wanted = function() return not T.asleep and (Run.Get() ~= nil or People.Unread() > 0) end,
 	})
 
 	-- Always from a click: the Group Finder can be asked on the way in.
@@ -117,16 +122,23 @@ function Pl.Init()
 			return
 		end
 		local run = Run.Get()
+		-- (What it still needs as counts by role: the piece draws them as the family's role marks.)
+		local need
+		if run then
+			local missing = Run.Missing()
+			need = { tank = missing.tank or 0, healer = missing.healer or 0, dps = missing.dps or 0 }
+		end
 		Party.Run({
 			name = run and run.name or nil, count = run and Run.Count() or nil, size = run and run.size or nil,
-			need = run and (Run.NeedText() and ("Need " .. Run.NeedText()) or "Recruiting") or nil,
-			full = run ~= nil and Run.IsFull(), unread = People.Unread(),
+			need = need, full = run ~= nil and Run.IsFull(), unread = People.Unread(),
 			open = function(replies)
 				ns.Window.SetOpen(true, (replies or not run) and ns.Window.REPLIES or ns.Window.RUN, true)
 			end,
 			menu = function(root)
 				root:CreateButton("Open ShyGroup", Open)
 				if Run.Get() then root:CreateButton("Finish the run", function() Run.Stop() end) end
+				root:CreateDivider()
+				root:CreateButton("Hide your run", function() Show(false) end)
 			end,
 		})
 	end

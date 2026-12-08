@@ -9,15 +9,21 @@
 --     kind    "item" (the default), "unit" or "object"
 --     on      function() -> whether it adds anything now (its setting); asked each time, never kept
 --     build   function(about, out): about = { tip, data, id, link, owner }; out takes what it adds (below)
---     stamp   function() -> a value; what it built is kept while this is the same
+--     stamp   function(about) -> a value; what it built for that thing is kept while this is the same. Give one wherever
+--             you can: without it what was built is asked again every `fresh` seconds, the one way left to see it
+--             change. Asked at every look: cheap, and of the thing alone where it can (an item's own count, its price)
 --     fresh   seconds what it built is kept without a stamp (default 0.5)
---     per     function(about) -> a key, where what it builds depends on more than the thing (a bag slot's stack)
+--     per     function(about) -> a key, where what it builds depends on more than the thing (a bag slot's stack);
+--             its `about` has a link only where the tooltip's data gives one
+--   Built again and the same (a stamp moved, or `fresh` ran out, with nothing new to say), a section keeps what it was:
+--   its blocks and its sig, so a card that holds it stands as it is.
 --   out, as a tooltip takes lines (read once into a card's rows, the way ShyTip reads a tooltip's: a heading made
 --   with Shy.Hover.Heading starts a section, a leading picture or a mark is the row's lead, "3/5" its count):
 --     out:AddLine(text, r, g, b)   out:AddDoubleLine(left, right, lr, lg, lb, rr, rg, rb)
 --   or as a card's rows, as they are (Shy.Hover's row fields: text, color, right, rightColor, icon, seat, count...):
 --     out:Section(title)   out:Row(row)   out:Text(words, color) a line of its own, wrapped (a note)
---   Shy.Tips.For(tip, data)   the sections for that tooltip's thing, a card's body blocks (each with its .sig), or nil
+--   Shy.Tips.For(tip, data)   the sections for that tooltip's thing, a card's body blocks (each with its .sig), or nil;
+--                             the list is the tooltip's own and is filled again at the next ask: read it, don't keep it
 --   Shy.Tips.Lines(tip, data) the same as the lines written where no card stands in: { { left, right, color, rightColor } }
 --   Shy.Tips.Drawn(fn)        fn(tip) true where a card draws the tooltip (ShyTip's): the lines aren't written there
 --   Shy.Tips.Changed()        what was kept goes (a setting changed what a section says)
@@ -36,8 +42,10 @@ local FRESH = 0.5      -- seconds a section without a stamp is kept
 local MOST = 256       -- sections kept at once, before all are let go
 
 local providers = { item = {}, unit = {}, object = {} }
-local kept, count = {}, 0   -- key -> { at, blocks, lines }
+local kept, count = {}, 0   -- provider id -> the thing (its id or link) -> per -> { at, stamp, sig, blocks, lines }
+local made = 0              -- what was built anew, counted: each new build's sig is its own
 local drawn                 -- ShyTip's: whether its card stands in for a tooltip
+local NONE = false          -- the key for a thing or a per that is nil
 
 local function Ordered(a, b)
 	if (a.order or 50) ~= (b.order or 50) then return (a.order or 50) < (b.order or 50) end
@@ -54,6 +62,7 @@ function Tips.Add(def)
 		end
 	end
 	def.build = Shy.Clocked("tip sections: " .. def.id, def.build)
+	def.owner = def.owner or Shy.AddonOf(2)   -- (the addon whose file added it: none of it while that one sleeps)
 	list[#list + 1] = def
 	table.sort(list, Ordered)
 end
@@ -143,7 +152,9 @@ function Out:Text(words, color)
 	self.lines[#self.lines + 1] = { words, nil, color }
 end
 
--- The thing a tooltip shows: { tip, data, id, link, owner }, or nil for one we don't add to.
+-- The thing a tooltip shows: { tip, data, id, link, owner, kind }, or nil for one we don't add to. Asked at every
+-- look at a tooltip, so it is read into one table used again; a provider's build is given a copy of its own (Given).
+local scratch = {}
 local function About(tip, data)
 	-- (The tooltips sections are added to: the mouse's, and a clicked link's.)
 	if not (tip == GameTooltip or tip == ItemRefTooltip) or issecretvalue(data) or type(data) ~= "table" then return nil end
@@ -155,20 +166,64 @@ local function About(tip, data)
 	if issecretvalue(link) then link = nil end
 	local guid = data.guid
 	if issecretvalue(guid) then return nil end   -- (the game keeps the thing itself back: nothing is said of it)
-	if not link and kind == Enum.TooltipDataType.Item and type(guid) == "string" then
+	if id == nil and not link and kind == Enum.TooltipDataType.Item and type(guid) == "string" then
 		link = C_Item.GetItemLinkByGUID(guid)
 	end
 	local owner = tip:GetOwner()
 	if issecretvalue(owner) then owner = nil end
-	return { tip = tip, data = data, id = id, link = link, owner = owner, kind = KINDS[kind] }
+	scratch.tip, scratch.data, scratch.id, scratch.link, scratch.owner, scratch.guid, scratch.kind = tip, data, id, link, owner, guid, KINDS[kind]
+	return scratch
+end
+
+-- What a provider's build is given: the thing, an item's link found by its GUID where the data has none.
+local function Given(about)
+	local link = about.link
+	if not link and about.kind == "item" and type(about.guid) == "string" then link = C_Item.GetItemLinkByGUID(about.guid) end
+	return { tip = about.tip, data = about.data, id = about.id, link = link, owner = about.owner, kind = about.kind }
+end
+
+-- Whether two builds say the same: their tables alike all through, functions taken as alike, a block's sig left out.
+-- A secret anywhere is a change.
+local DEEP = 8
+local function Same(a, b, depth)
+	if issecretvalue(a) or issecretvalue(b) then return false end
+	if type(a) ~= "table" or type(b) ~= "table" then
+		return a == b or (type(a) == "function" and type(b) == "function")
+	end
+	if a == b then return true end
+	if depth > DEEP then return false end
+	local n = 0
+	for k, v in pairs(a) do
+		if issecretvalue(k) then return false end
+		if k ~= "sig" then
+			n = n + 1
+			if not Same(v, b[k], depth + 1) then return false end
+		end
+	end
+	for k in pairs(b) do
+		if k ~= "sig" then n = n - 1 end
+	end
+	return n == 0
 end
 
 -- One provider's sections for a thing, from what was kept or built now.
 local function Built(def, about)
 	local per = def.per and def.per(about)
-	local key = def.id .. "\031" .. tostring(about.id or about.link) .. "\031" .. tostring(per or "")
-	local stamp = def.stamp and def.stamp()
-	local entry = kept[key]
+	if per == nil then per = NONE end
+	local thing = about.id or about.link
+	if thing == nil then thing = NONE end
+	local stamp = def.stamp and def.stamp(about)
+	local mine = kept[def.id]
+	if not mine then
+		mine = {}
+		kept[def.id] = mine
+	end
+	local pers = mine[thing]
+	if not pers then
+		pers = {}
+		mine[thing] = pers
+	end
+	local entry = pers[per]
 	local now = GetTime()
 	if entry then
 		if def.stamp then
@@ -178,40 +233,76 @@ local function Built(def, about)
 		end
 	end
 	local out = setmetatable({ blocks = {}, lines = {} }, Out)
-	local ok, err = pcall(def.build, about, out)
+	local ok, err = pcall(def.build, Given(about), out)
 	if not ok then geterrorhandler()(err) end
+	-- (The same as before: what was kept stands, its sig and all.)
+	if entry and Same(out.lines, entry.lines, 1) and Same(out.blocks, entry.blocks, 1) then
+		entry.at, entry.stamp = now, stamp
+		return entry
+	end
 	if not entry then
 		count = count + 1
 		if count > MOST then
 			wipe(kept)
 			count = 1
+			mine, pers = {}, {}
+			kept[def.id], mine[thing] = mine, pers
 		end
 	end
-	-- (A block says what it is by its provider and stamp: a card that holds it signs it so, not by its rows.)
-	local sig = key .. "\031" .. tostring(stamp or now)
+	-- (A block says what it is by its provider and build: a card that holds it signs it so, not by its rows.)
+	made = made + 1
+	local sig = def.id .. "\031" .. made
 	for i, block in ipairs(out.blocks) do block.sig = sig .. "\031" .. i end
 	entry = { at = now, stamp = stamp, blocks = out.blocks, lines = out.lines }
-	kept[key] = entry
+	pers[per] = entry
 	return entry
+end
+
+-- The addon a section is of, by its folder's name (nil: the core's, or one not in the family's order).
+local owners = {}
+local function Owner(name)
+	if owners[name] == nil then
+		owners[name] = false
+		for _, a in ipairs(Shy.order) do
+			if a.name == name then owners[name] = a end
+		end
+	end
+	return owners[name] or nil
+end
+
+-- Whether a provider adds anything now: its addon awake, its setting on.
+local function Wanted(def)
+	local a = def.owner and def.owner ~= "ShyCore" and Owner(def.owner)
+	return not (a and Shy.Asleep(a)) and (def.on == nil or def.on())
 end
 
 local function Each(about, fn)
 	for _, def in ipairs(providers[about.kind]) do
-		if def.on == nil or def.on() then fn(Built(def, about)) end
+		if Wanted(def) then fn(Built(def, about)) end
 	end
 end
 
+-- (Asked at every look at a card: filled in place, one list a tooltip.)
+local listed = setmetatable({}, { __mode = "k" })
 function Tips.For(tip, data)
 	local about = About(tip, data)
 	if not about then return nil end
-	local blocks
-	Each(about, function(entry)
-		for _, block in ipairs(entry.blocks) do
-			blocks = blocks or {}
-			blocks[#blocks + 1] = block
+	local blocks = listed[tip]
+	if not blocks then
+		blocks = {}
+		listed[tip] = blocks
+	end
+	local n = 0
+	for _, def in ipairs(providers[about.kind]) do
+		if Wanted(def) then
+			for _, block in ipairs(Built(def, about).blocks) do
+				n = n + 1
+				blocks[n] = block
+			end
 		end
-	end)
-	return blocks
+	end
+	for i = #blocks, n + 1, -1 do blocks[i] = nil end
+	return n > 0 and blocks or nil
 end
 
 function Tips.Lines(tip, data)

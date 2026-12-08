@@ -7,8 +7,10 @@
 --   Cooking aboard: on a boat, a zeppelin or the tram (Shy.Way.Riding). You need Cooking, a way to
 --     build a fire (a campfire kit in your bags, or the wood for the first one) and raw food that a
 --     known recipe can still gain skill from. The row names what to cook and the points it should
---     bring. Clicking it opens the recipe.
--- Auras are read only out of a fight (they are secret in one). Nothing is cooked or built for you.
+--     bring, its count following the bags; a batch begun keeps its row until it's cooked. Clicking it
+--     opens the recipe; "Do this now" cooks them (Card.lua, ns.MakeNow).
+-- Auras are read only out of a fight (they are secret in one). Nothing is built for you, and nothing is
+-- cooked until you ask.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -28,6 +30,7 @@ local recipes                -- { spell, item, count, yellow, grey, auto, needs 
 local fires = {}             -- campfire kits, by item
 local put                    -- "Not now": no fire row until the fire is gone
 local seen                   -- what the auras said last (Says)
+local begun                  -- the recipe you're cooking a batch of: its row stays until the batch is cooked
 
 local function Data()
 	return ns.data.camp
@@ -100,8 +103,9 @@ local function Known(recipe)
 	return recipe.auto or C_SpellBook.IsSpellKnown(recipe.spell)
 end
 
--- What the bags can cook that still raises the skill: { recipe, count, points }, or nil.
-function Camp.Cooking()
+-- What the bags can cook that still raises the skill: { recipe, count, points }, or nil. A batch begun stays
+-- however few points the rest is worth, until it's cooked.
+local function Cooking()
 	local camp = Data()
 	if not camp then return nil end
 	local skill = C_SkillInfo.GetSkillLineInfoByID(camp.cooking)
@@ -122,10 +126,17 @@ function Camp.Cooking()
 					local each = ns.Aid.Chance(recipe, at)
 					points, at = points + each, at + each
 				end
-				if points >= WORTH then return { recipe = recipe, count = count, points = math.floor(points + 0.5) } end
+				if points >= WORTH or recipe.spell == begun then
+					return { recipe = recipe, count = count, points = math.floor(points + 0.5) }
+				end
 			end
 		end
 	end
+end
+function Camp.Cooking()
+	local cook = Cooking()
+	if begun and not (cook and cook.recipe.spell == begun) then begun = nil end
+	return cook
 end
 
 -- A fire can be built: a campfire kit in the bags, or what the first one is made of (its recipe comes with
@@ -147,21 +158,22 @@ local function Aboard()
 	local camp = Data()
 	if not camp or not T.db.camp.on or InCombatLockdown() then return nil end
 	if not Shy.Way.Riding() then return nil end
-	if not Buildable() then return nil end
+	-- (Cooking already: a fire burns, whatever is left to build one.)
 	local cook = Camp.Cooking()
-	if not cook then return nil end
+	if not cook or not (begun or Buildable()) then return nil end
 	local recipe = cook.recipe
 	local name = C_Item.GetItemNameByID(recipe.item) or "food"
+	local make = { spell = recipe.spell, count = cook.count, skill = camp.cooking }
 	return {
 		title = ("Cook %d %s"):format(cook.count * recipe.count, name),
 		lines = { ("About %d Cooking point%s on the way"):format(cook.points, cook.points == 1 and "" or "s") },
 		caption = "ABOARD  \194\183  COOKING",
 		mark = "train",
 		first = true,
+		make = make,
 		hint = "Open the recipe",
-		click = function()
-			if not InCombatLockdown() then C_TradeSkillUI.OpenRecipe(recipe.spell) end
-		end,
+		over = function(row) ns.MakeOver(row, make, "cook") end,
+		click = function() ns.MakeNow(make) end,
 		hover = function()
 			local rows = {}
 			for i, need in ipairs(recipe.needs) do
@@ -178,9 +190,17 @@ end
 -- (The bags are the route's own to hear, ShyQuest.lua, cooking aboard among its errands.)
 local events = CreateFrame("Frame")
 events:RegisterUnitEvent("UNIT_AURA", "player")
+events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
-events:SetScript("OnEvent", Shy.Clocked("camp: your auras looked at", function()
+events:SetScript("OnEvent", Shy.Clocked("camp: your auras and casts looked at", function(_, event, _, _, spell)
 	if not ns.char then return end
+	if event == "UNIT_SPELLCAST_SUCCEEDED" then
+		-- One cooked: a batch of it is begun. (The bags tell the row how many are left.)
+		if issecretvalue(spell) or spell == begun or not (ns.data.cook and ns.data.cook[spell]) then return end
+		begun = spell
+		ns.RefreshErrands()
+		return
+	end
 	local camp = Data()
 	if not camp or not T.db.camp.on or InCombatLockdown() then return end
 	local now = Says(Aura(camp.near), Aura(camp.benefits), Aura(camp.sitting))

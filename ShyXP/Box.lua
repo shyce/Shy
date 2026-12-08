@@ -15,10 +15,10 @@ local K = {
 	tiles = -63,            -- the first row of stats
 	columns = 3, gap = 8,   -- stats to a row, and between them
 	tileH = 27, pitch = 32, -- a stat's height, and from one row to the next
+	least = 220, most = 480, -- how narrow and how wide the window may be dragged
 	foot = 8,               -- under the last row
 }
-local GOLD = { 1, 0.78, 0.25 }   -- quest XP ready; matches the default questColor
-local BRONZE = { 0.82, 0.46, 0.22 }   -- the whole log's quest XP; matches the default logColor
+local GOLD, BRONZE = ns.BANDS.quest, ns.BANDS.log   -- quest XP ready, the whole log's: the bands as they ship
 local HINTS = { { "left", "Move" }, { "right", "Menu" }, { "left", "Shift: share" } }   -- the box's hover
 local DOT = "  \194\183  "
 
@@ -82,8 +82,8 @@ ns.REP_TILES = {
 		return ready > 0 and (ready .. " ready of " .. all) or tostring(all)
 	end },
 	{ key = "time", label = "This standing", color = C.text, value = function()
-		local rec = ns.Rep.Record()
-		return rec and S.Duration(rec.time) or "-"
+		local time = ns.Rep.Time()
+		return time and S.Duration(time) or "-"
 	end },
 }
 
@@ -131,26 +131,31 @@ function ns.CreateCard(parent, onResize, interactive)
 	card:SetWidth(WIDTH)
 	UI.Panel(card, { hud = true })   -- hud: uses the shared background opacity
 
-	card.level = UI.Text(card, "", 16, true)
-	card.percent = UI.Text(card, "", 16, true, C.hot)
-	card.detail = UI.Text(card, "", 12, false, C.dim)
-	card.line = UI.Text(card, "", 11, false, C.dim)
+	card.level = UI.Text(card, "", UI.TYPE.lead, true)
+	card.percent = UI.Text(card, "", UI.TYPE.lead, true, C.hot)
+	card.detail = UI.Text(card, "", UI.TYPE.body, false, C.dim)
+	card.line = UI.Text(card, "", UI.TYPE.note, false, C.dim)
 	card.line:SetWordWrap(false)
 
 	local bar = ns.CreateXPBar(card)
 	card.bar = bar
 
-	local tileW = (WIDTH - PAD * 2 - (K.columns - 1) * K.gap) / K.columns
+	-- As wide as it is given (card.width): the bar and the line reach its edges, the stats share it three to a row.
+	card.width = WIDTH
+	local function TileWidth()
+		return (card.width - PAD * 2 - (K.columns - 1) * K.gap) / K.columns
+	end
+	local tileW = TileWidth()
 	local function MakeTiles(defs)
 		local list = {}
 		for i, def in ipairs(defs) do
 			local tile = CreateFrame("Frame", nil, card)
 			tile:SetSize(tileW, K.tileH)
-			tile.label = UI.Text(tile, def.label:upper(), 9, false, C.dim)
+			tile.label = UI.Text(tile, def.label:upper(), UI.TYPE.tiny, false, C.dim)
 			tile.label:SetPoint("TOPLEFT")
 			tile.label:SetWidth(tileW)
 			tile.label:SetWordWrap(false)
-			tile.value = UI.Text(tile, "", 13, true, def.color)
+			tile.value = UI.Text(tile, "", UI.TYPE.label, true, def.color)
 			tile.value:SetPoint("TOPLEFT", tile.label, "BOTTOMLEFT", 0, -2)
 			tile.value:SetWidth(tileW)
 			tile.value:SetWordWrap(false)
@@ -170,6 +175,8 @@ function ns.CreateCard(parent, onResize, interactive)
 		local db = T.db.box
 		local compact = db.style == "compact"
 		local tiles, switches = Tiles(self)
+		tileW = TileWidth()
+		self:SetWidth(self.width)
 		for _, tile in ipairs(tiles == self.tiles and self.repTiles or self.tiles) do tile:Hide() end
 		self.level:ClearAllPoints()
 		self.percent:ClearAllPoints()
@@ -211,6 +218,9 @@ function ns.CreateCard(parent, onResize, interactive)
 				tile:SetShown(on)
 				if on then
 					local col, row = shown % K.columns, math.floor(shown / K.columns)
+					tile:SetWidth(tileW)
+					tile.label:SetWidth(tileW)
+					tile.value:SetWidth(tileW)
 					tile:ClearAllPoints()
 					tile:SetPoint("TOPLEFT", PAD + col * (tileW + K.gap), K.tiles - row * K.pitch)
 					shown = shown + 1
@@ -220,7 +230,7 @@ function ns.CreateCard(parent, onResize, interactive)
 			height = rows > 0 and (-K.tiles + (rows - 1) * K.pitch + K.tileH + K.foot) or (-K.line + 8 + K.foot)
 		end
 		self:SetHeight(height)
-		if onResize then onResize(WIDTH, height) end
+		if onResize then onResize(self.width, height) end
 	end
 
 	function card:Refresh()
@@ -243,15 +253,28 @@ function ns.CreateCard(parent, onResize, interactive)
 		if self.line:IsShown() then Say(self.line, Line()) end
 
 		local tiles, switches = Tiles(self)
-		local parts = {}
+		-- (A rank or a Legacy track names two of the stats in its own words.)
+		local kind = mode == "rep" and ns.Rep.Kind()
+		local names = kind and kind.words.tiles
+		-- (Only the stats switched on are worked out: the others aren't shown, and a layout says them all again.)
+		local first, second
 		for _, tile in ipairs(tiles) do
-			local value = tile.def.value()
-			Say(tile.value, value)
-			if switches[tile.def.key] and #parts < 2 and value ~= "-" and value ~= "none" then
-				parts[#parts + 1] = value
+			if switches[tile.def.key] then
+				local label = names and names[tile.def.key] or tile.def.label
+				if tile.named ~= label then
+					tile.named = label
+					tile.label:SetText(label:upper())
+				end
+				local value = tile.def.value()
+				Say(tile.value, value)
+				if not second and value ~= "-" and value ~= "none" then
+					if first then second = value else first = value end
+				end
 			end
 		end
-		Say(self.detail, table.concat(parts, DOT))
+		if self.detail:IsShown() then
+			Say(self.detail, second and (first .. DOT .. second) or first or "")
+		end
 	end
 
 	if interactive then
@@ -313,6 +336,7 @@ end
 function ns.SetupBox()
 	box = Shy.HUD.Create({
 		id = "shyxp",
+		group = "screen",
 		title = "XP stats",
 		width = WIDTH,
 		height = 150,
@@ -320,10 +344,30 @@ function ns.SetupBox()
 		shown = Shown,
 		-- Last in the column down from the top's middle, under the zone's name.
 		top = { order = 50 },
+		-- Its sides make it wider or narrower: the card lays out for the width, and its stats give it its height.
+		grip = { flow = function(_, width) ns.BoxWide(width) end, min = { K.least, 40 }, max = { K.most, 400 },
+			points = { "LEFT", "RIGHT" } },
+		shows = true,
 		-- The bars are elsewhere: the box is out of layout mode too.
 		away = function() return not Shown() end,
 	})
-	local card = ns.CreateCard(box, function(w, h) box:SetSize(w, h) end, true)
+	-- The card's size is the box's. It is planned at the width it ships with and the height its stats need, so
+	-- "Reset size" goes back to that. A width of your own is kept; the height always follows the stats.
+	local card
+	local function Sized(_, h)
+		if Shy.HUD.Made then Shy.HUD.Made(box, WIDTH, h) else box:SetSize(WIDTH, h) end
+		if math.abs(box:GetHeight() - h) > 0.5 then box:SetHeight(h) end
+	end
+	local flowing = false
+	function ns.BoxWide(width)
+		if not card or flowing or not width or math.abs(card.width - width) < 0.5 then return end
+		flowing = true
+		card.width = width
+		card:Layout()
+		card:Refresh()
+		flowing = false
+	end
+	card = ns.CreateCard(box, Sized, true)
 	card:SetPoint("TOPLEFT")
 	-- A mouse-up that ends a drag is not a click.
 	card:SetScript("OnMouseUp", function(_, button)

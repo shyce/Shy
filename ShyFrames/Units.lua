@@ -91,8 +91,11 @@ function U.Offline(unit)
 	return (inParty or inRaid) and true or false
 end
 
+-- A unit frame's bar colors by standing: the frames' own hues, not Theme.REACTION's. Each goes through Tone, so
+-- only its hue counts.
 local HOSTILE, NEUTRAL, FRIENDLY = { 226 / 255, 45 / 255, 75 / 255 }, { 1, 1, 34 / 255 }, { 0.2, 0.8, 0.15 }
 local CIVILIAN, TAPPED, UNKNOWN_COLOR = { 48 / 255, 113 / 255, 191 / 255 }, { 0.5, 0.5, 0.5 }, { 0.8, 0.8, 0.8 }
+U.FRIENDLY = FRIENDLY   -- (a friend's pet's bar wears it too)
 
 -- How a unit stands to you, as a color. In a fight the game can keep any of these answers secret
 -- (seen on the target's target): then the grey of an unknown class, so nothing is tested that can't be.
@@ -127,14 +130,22 @@ function U.HostileColor(unit)
 	return c[1], c[2], c[3]
 end
 
+-- A class's color by its plain name (the theme's, read once a class), or grey.
+function U.ClassRGB(class)
+	local r, g, b = Shy.Theme.ClassRGB(class)
+	if r then return r, g, b end
+	return UNKNOWN_COLOR[1], UNKNOWN_COLOR[2], UNKNOWN_COLOR[3]
+end
+
 -- Class color, or grey. The numbers can be secret: pass them straight to SetTextColor.
 function U.ClassColor(unit)
 	local _, class = UnitClass(unit)
-	if Secret(class) or class then
+	if Secret(class) then
 		local color = C_ClassColor.GetClassColor(class)
 		if not Secret(color) and color then return color.r, color.g, color.b end
+		return UNKNOWN_COLOR[1], UNKNOWN_COLOR[2], UNKNOWN_COLOR[3]
 	end
-	return UNKNOWN_COLOR[1], UNKNOWN_COLOR[2], UNKNOWN_COLOR[3]
+	return U.ClassRGB(class)
 end
 
 -- Health bar colors: a unit's own color at one lightness, so no class is louder than another,
@@ -279,6 +290,16 @@ function U.RaidGroup()
 		end
 	end
 	return nil
+end
+
+-- A raid member's standing, as its roster has it: "MAINTANK", "MAINASSIST" or nil, and whether they are the
+-- master looter. Nothing for anyone else, or while the game keeps it.
+function U.Standing(unit)
+	local index = unit and tonumber(unit:match("^raid(%d+)$"))
+	if not index then return nil, false end
+	local _, _, _, _, _, _, _, _, _, duty, loots = GetRaidRosterInfo(index)
+	if Secret(duty, loots) then return nil, false end
+	return (duty == "MAINTANK" or duty == "MAINASSIST") and duty or nil, loots == true
 end
 
 -- Health and power

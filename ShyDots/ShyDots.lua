@@ -20,6 +20,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyDots\\Media\\ShyDots",
 	smallIcon = "Interface\\AddOns\\ShyDots\\Media\\ShyDotsSmall",
 	savedVariables = "ShyDotsDB",
+	share = { settings = "on", mine = "spans ticks" },   -- what a code of your setup carries; what it learned stays
 	defaults = {
 		on = true,
 		ticks = {},     -- learned size of a tick, by spell (and combo points spent)

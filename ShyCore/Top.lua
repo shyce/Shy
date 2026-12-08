@@ -12,13 +12,17 @@
 --                                            -- no room and what stands under it closes up (a preview still
 --                                            -- draws it). Its owner calls Shy.Top.Apply() when that changes
 --   } })
---   Shy.Top.Plan(drawn)   -- the column from the top: { { id, title, box, y, x, rel, width, height, scale, sample,
---                         -- passing }, ... } in screen units, y its top edge's distance under the screen's, x the
---                         -- column's middle across from the screen's, rel its top under the column's first piece's.
---                         -- drawn: as a setup leaves it (every piece in its place, nothing of the game's over it)
+--   Shy.Top.Plan(drawn, into) -- the column from the top: { { id, title, box, y, x, rel, width, height, scale,
+--                         -- sample, passing }, ... } in screen units, y its top edge's distance under the screen's, x
+--                         -- the column's middle across from the screen's, rel its top under the column's first
+--                         -- piece's. drawn: as a setup leaves it (every piece in its place, nothing of the game's over
+--                         -- it). into: a list of the caller's own to fill, its pieces' tables written over (a new
+--                         -- one without)
 --   Shy.Top.Foot()        -- where the column ends, as a distance under the screen's top (nothing of it stands
 --                         -- there while it is Moved)
 --   Shy.Top.Moved()       -- the player put the head somewhere else: the whole column stands there with it
+--   Shy.Top.Up()          -- the column is turned over its head: the head stands in the screen's lower half, and the
+--                         -- rest stands over it (bus SHY_TOP_TURNED (up) when that changes)
 --   Shy.Top.Apply()       -- arranges again
 --   Shy.Top.Look(id, picture, width, height)   -- the game's piece drawn by an addon of ours:
 --                         -- its picture and size stand for it; Shy.Top.Look(id) gives the game's back
@@ -28,6 +32,10 @@
 -- it, moves the whole column; sized, all of it takes the head's size. In layout mode the head's mover lies
 -- over the whole column. Without a head each piece is a place of its own: dragged out of the column the rest
 -- close up, and let go of near its place it is the column's again.
+-- The head knows which half of the screen it stands in (HUD.Turns, its middle against the screen's, measured as you
+-- drag it). In the top half the column hangs down from it; in the lower half it turns over: the head stays where it is
+-- and the rest stands over it, the nearest first, the drawer growing up out of the plate.
+-- All of it stands on the head's layer, the one every piece does (HUD.Create's): every window stands over it.
 -- A piece keeps its place whether it shows or not, so nothing moves because something else came up. The
 -- game's own widgets at the top (a battleground's score) stand over the column while any show.
 --
@@ -41,12 +49,14 @@
 local Shy = Shy
 local HUD, UI, Theme, Skin = Shy.HUD, Shy.UI, Shy.Theme, Shy.Skin
 local C = UI.colors
+-- What a piece of the column was made with (`top`), as HUD.Create keeps it; nil for every other box.
+local Of = HUD.TopOf
 
 local Top = {}
 Shy.Top = Top
 
 local EDGE = 4    -- between the column and the screen's top edge, or the game's widgets there
-local SEAM = 4    -- between two pieces
+local SEAM = Shy.HUD.SEAM    -- between two pieces
 Top.SEAM = SEAM
 local ZONE = { w = 420, h = 84, line = 32 }    -- room for the zone's name, whose land it is and the area; a line of the name
 
@@ -62,6 +72,7 @@ end
 local Soon, Widen      -- (defined below: "Next frame, once" and "One width")
 local Lead, Cover      -- (defined below: "One piece")
 local Under, Indent    -- (defined below, "The drawer": the room a piece leaves under it; how far one in it is set in)
+local Layer            -- (defined below, "The drawer": it stands on the head's layer)
 local Relay            -- (defined below, "The tray": every tray lays its cells again)
 -- The drawer under the head (below, "The drawer"): the pieces hanging in it, the head it hangs from while it
 -- stands, and the last piece in it.
@@ -69,8 +80,8 @@ local wrapping = setmetatable({}, { __mode = "k" })
 local headBox, lastBox
 -- Where the column hangs from now (Apply): its head, which leads it; the column's middle across from the screen's;
 -- `base`, what a piece's place (pos) is measured down from; `home`, how far under the screen's top the head stands
--- at home.
-local column = { x = 0, base = 0, home = 0 }
+-- at home; `up`, turned over its head.
+local column = { x = 0, base = 0, home = 0, up = false }
 local watched = setmetatable({}, { __mode = "k" })
 
 -- A piece coming or going makes room or gives it back: the column is arranged again the next frame.
@@ -84,33 +95,47 @@ end
 -- Where a piece stands among the others: by its order, but what hangs in the head's drawer stands right under the
 -- head, in its own order there, before anything else the column holds (the drawer is one piece with the head).
 local function Rank(box)
-	if headBox and box ~= headBox and wrapping[box] then return headBox.top.order + box.top.order / 1000 end
-	return box.top.order
+	if headBox and box ~= headBox and wrapping[box] then return Of(headBox).order + Of(box).order / 1000 end
+	return Of(box).order
 end
 
--- The boxes standing in the column, from the top.
-local function Members()
-	local list = {}
-	HUD.Each(function(box)
-		if not box.foreign and box.top and not theirs[box] and not (box.awayFn ~= nil and box.awayFn() == true) then
-			list[#list + 1] = box
-			Watch(box)
-		end
-	end)
-	table.sort(list, function(a, b) return Rank(a) < Rank(b) end)
+-- What arranging the column works in, kept: it runs at every change, and makes nothing of its own each time.
+-- (Each asker has its own list: one may ask while another's is still read.)
+local S = { lead = {}, wrap = {}, plan = {}, applied = {}, inside = {}, now = {}, takes = {} }
+
+local function Gather(box)
+	if not box.foreign and Of(box) and not theirs[box] and not (box.awayFn ~= nil and box.awayFn() == true) then
+		local list = S.filling
+		list[#list + 1] = box
+		Watch(box)
+	end
+end
+local function ByRank(a, b) return Rank(a) < Rank(b) end
+
+-- The boxes standing in the column, from the top, into `list` (a new one where none is given).
+local function Members(list)
+	list = list or {}
+	wipe(list)
+	local was = S.filling
+	S.filling = list
+	HUD.Each(Gather)
+	S.filling = was
+	table.sort(list, ByRank)
 	return list
 end
 
 local function Empty(box)
-	return box.top.empty ~= nil and box.top.empty() == true
+	local top = Of(box)
+	return top.empty ~= nil and top.empty() == true
 end
 
--- A piece takes room only while it shows (in layout mode every one does, to be placed): its own word
--- (`empty`), else the game's frame standing on it, else its box.
+-- A piece takes room only while it shows: its own word (`empty`), else the game's frame standing on it, else its
+-- box. In Edit Mode, while it is traced there: play draws it, or it was asked for.
 local function Showing(box)
-	if HUD.IsUnlocked() then return true end
-	if box.top.empty then return not Empty(box) end
-	local game = box.top.game
+	if HUD.IsUnlocked() then return box.traced == true end
+	local top = Of(box)
+	if top.empty then return not Empty(box) end
+	local game = top.game
 	if game then
 		for _, frame in ipairs(game) do
 			if frame:IsShown() then return true end
@@ -134,7 +159,7 @@ end
 
 local function HeadOf(list)
 	for _, box in ipairs(list) do
-		if box.top.head then return box end
+		if Of(box).head then return box end
 	end
 end
 
@@ -161,27 +186,73 @@ local function Origin(head, rel)
 	return 0, Start()
 end
 
-function Top.Plan(drawn)
-	local members = Members()
+-- Turned over its head: what stands after the head stands over it instead, the nearest first, and what stands before
+-- it under it, each as far from the next as it would be the other way (Under, from its other side). The head keeps
+-- its place.
+local function Overturn(list, takes, at)
+	local head = list[at]
+	local top, gap = head.rel, Under(head.box, true)
+	for i = at + 1, #list do
+		local piece = list[i]
+		piece.rel = top - gap - piece.height
+		if takes[i] then top, gap = piece.rel, Under(piece.box, true) end
+	end
+	local foot = head.rel + head.height
+	for i = at - 1, 1, -1 do
+		local piece = list[i]
+		piece.rel = foot + Under(piece.box, true)
+		if takes[i] then foot = piece.rel + piece.height end
+	end
+end
+
+-- The plan into `list`, its pieces' tables kept and written over (Apply's own), or a new one (Top.Plan).
+local function PlanInto(list, members, drawn)
+	members = Members(members)
 	local head = HeadOf(members)
-	local list, y, headAt = {}, 0, 0
-	for _, box in ipairs(members) do
+	-- (The head put in the screen's lower half, or dragged there: the column turns over it. HUD.Turns measures it, below.
+	-- At home it stands at the top.)
+	local up = not drawn and head ~= nil and (Moved(head) or HUD.IsDragging(head)) and HUD.TurnedUp(head)
+	local takes, y, headAt, at = S.takes, 0, 0, nil
+	wipe(takes)
+	for i, box in ipairs(members) do
 		local scale = box:GetScale()
 		local height = box:GetHeight() * scale
-		if box == head then headAt = y end
-		list[#list + 1] = { id = box.id, title = box.title, box = box, rel = y, width = box:GetWidth() * scale, height = height,
-			scale = scale, sample = box.top.sample, passing = box.top.passing }
+		if box == head then headAt, at = y, i end
+		local piece = list[i] or {}
+		list[i] = piece
+		piece.id, piece.title, piece.box, piece.rel, piece.width, piece.height = box.id, box.title, box, y, box:GetWidth() * scale, height
+		local top = Of(box)
+		piece.scale, piece.sample, piece.passing = scale, top.sample, top.passing
 		-- A piece the player has elsewhere takes no room: its place is kept for it, where it would stand. (The head
 		-- always takes its room: the column goes where it goes.) Nor does one with nothing to show now: what
 		-- stands under it closes up (and glides, Apply).
-		if drawn or (Showing(box) and (box == head or not HUD.IsPlaced(box))) then
+		takes[i] = drawn or (Showing(box) and (box == head or not HUD.IsPlaced(box)))
+		if takes[i] then
 			y = y + height + (not drawn and Under(box) or SEAM)
 		end
 	end
+	for i = #list, #members + 1, -1 do list[i] = nil end
+	if up then Overturn(list, takes, at) end
 	local x, start = 0, EDGE
 	if not drawn then x, start = Origin(head, headAt) end
 	for _, piece in ipairs(list) do piece.x, piece.y = x, start + piece.rel end
-	return list, head, headAt
+	return list, head, headAt, up
+end
+
+-- (A caller's list keeps its own list of members, filled again each time.)
+S.membersOf = setmetatable({}, { __mode = "k" })
+function Top.Plan(drawn, into)
+	if not into then return PlanInto({}, nil, drawn) end
+	local members = S.membersOf[into]
+	if not members then
+		members = {}
+		S.membersOf[into] = members
+	end
+	return PlanInto(into, members, drawn)
+end
+
+function Top.Up()
+	return column.up
 end
 
 -- Where the column ends: how far under the screen's top the next piece would begin. For what stands
@@ -190,7 +261,8 @@ end
 function Top.Foot()
 	local foot = Start()
 	if Top.Moved() then return foot end
-	for _, piece in ipairs(Top.Plan()) do
+	S.foot = S.foot or {}
+	for _, piece in ipairs(Top.Plan(nil, S.foot)) do
 		if Showing(piece.box) and not HUD.IsPlaced(piece.box) then foot = math.max(foot, piece.y + piece.height + Under(piece.box)) end
 	end
 	return foot
@@ -255,6 +327,19 @@ local FOLD = 8                 -- a piece coming in folds down into its place fr
 local wasUp = setmetatable({}, { __mode = "k" })
 local arranging, again = false, false
 
+-- In hand, what the head leads hangs from it (HUD.Attach, for the engine to move them as one): each hung again where
+-- the plan has it now, under the head or over it.
+local function Rehang(plan, head, headAt)
+	for _, piece in ipairs(plan) do
+		local box = piece.box
+		if box ~= head and box.leader == head then
+			local _, shift = Indent(box)
+			local k = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+			HUD.Attach(box, head, "TOP", "TOP", shift * head:GetScale() / k, (headAt - piece.rel) / k)
+		end
+	end
+end
+
 -- Who hangs in the drawer is settled first (a tray lays its cells again as that changes), so every piece is planned
 -- at the size it has now. Asked again while it runs (a tray sized), it runs once more the next frame.
 function Top.Apply()
@@ -267,11 +352,12 @@ function Top.Apply()
 	Widen()
 	if Top.Wrap then Top.Wrap() end
 	local now, quiet = GetTime(), InCombatLockdown()
-	local plan, head, headAt = Top.Plan()
+	local plan, head, headAt, up = PlanInto(S.applied, S.plan)
 	-- Measured from the screen's top while the column is at home (the game's widgets push it down, and it glides),
 	-- from the column's own top while the head is elsewhere (dragged, it moves as one).
 	local moved = Moved(head)
-	column.head, column.home = head, Start() + headAt
+	local turned = up ~= column.up
+	column.head, column.home, column.up = head, Start() + headAt, up
 	column.x = moved and plan[1] and plan[1].x or 0
 	column.base = moved and plan[1] and plan[1].y - plan[1].rel or 0
 	for _, piece in ipairs(plan) do
@@ -287,9 +373,10 @@ function Top.Apply()
 		wasUp[box] = up
 		-- (What hangs in the drawer comes with the drawer, which slides out under it: it never folds down over the head.)
 		if arriving and was and not quiet and not HUD.IsUnlocked() and not Top.Hung(box) then
-			-- (Folds down out of the piece over it, as a hover's foot comes down.)
-			gliding[box] = { from = pos - FOLD, to = pos, at = now }
-			Home(box, pos - FOLD)
+			-- (Folds down out of the piece over it, as a hover's foot comes down; turned, up out of the one under it.)
+			local from = column.up and pos + FOLD or pos - FOLD
+			gliding[box] = { from = from, to = pos, at = now }
+			Home(box, from)
 			glider = glider or CreateFrame("Frame")
 			glider:SetScript("OnUpdate", Glide)
 		elseif g and math.abs(g.to - pos) < 0.01 then
@@ -304,6 +391,17 @@ function Top.Apply()
 		end
 	end
 	Cover(plan, head)
+	if head then
+		Layer(head)
+		-- (Dragged across the screen's middle, the column turns in your hand.)
+		if HUD.IsDragging(head) then Rehang(plan, head, headAt) end
+	end
+	-- Turned: every tray is laid again (what opens out of one opens the other way) and the head lays its own list,
+	-- before the drawer is stood round them.
+	if turned then
+		Relay()
+		Shy:Fire("SHY_TOP_TURNED", up)
+	end
 	if Top.Follow then Top.Follow() end
 	arranging = false
 	if again then
@@ -327,7 +425,7 @@ end
 -- A home given by anyone else: theirs, unless it is the place the box was made with or the one the column
 -- gave it last, which is how an arranger hands a box back.
 local function Given(box, point)
-	if giving or box.foreign or not box.top then return end
+	if giving or box.foreign or not Of(box) then return end
 	theirs[box] = not (Same(point, box.madePoint) or Same(point, gave[box])) or nil
 	Soon()
 end
@@ -336,14 +434,32 @@ end
 -- The head leads every other piece standing in the column (HUD.Lead): a press that drags one drags the head, and
 -- the rest are placed from wherever it stands. A piece out of the column (someone else's, or shown elsewhere) is
 -- its own again. Without a head in the column, each piece is.
+-- Which way it hangs is the core's turn (HUD.Turns): the column hangs no further under the head than the screen's
+-- middle, measured from the head's middle, so it turns over the head as that crosses the screen's. Measured as the
+-- head is dragged; told on the bus the moment it turns (below).
+local turns = setmetatable({}, { __mode = "k" })
+local function Half(head)
+	local k = head:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	return (UIParent:GetHeight() - head:GetHeight() * k) / 2
+end
+
+local function Led(box)
+	if Of(box) and not box.foreign then HUD.Lead(box, S.inside[box] and S.head or nil) end
+end
+
 function Lead()
-	local members = Members()
+	local members = Members(S.lead)
 	local head = HeadOf(members)
-	local inside = {}
+	local inside = S.inside
+	wipe(inside)
 	for _, box in ipairs(members) do inside[box] = true end
-	HUD.Each(function(box)
-		if box.top and not box.foreign then HUD.Lead(box, inside[box] and head or nil) end
-	end)
+	S.head = head
+	HUD.Each(Led)
+	S.head = nil
+	if head and not turns[head] then
+		turns[head] = true
+		HUD.Turns(head, head, function() return Half(head) end)
+	end
 end
 
 -- In layout mode the column is the head's: its mover lies over all of it, and what lines up with the column lines
@@ -389,7 +505,7 @@ local width = 0
 function Widen()
 	local most = 0
 	for box, want in pairs(wants) do
-		if box.top and not theirs[box] and Showing(box) and (box == column.head or not HUD.IsPlaced(box))
+		if Of(box) and not theirs[box] and Showing(box) and (box == column.head or not HUD.IsPlaced(box))
 			and not (box.awayFn ~= nil and box.awayFn() == true) then
 			most = math.max(most, want + (Indent(box)))
 		end
@@ -479,12 +595,12 @@ function Make.Plaque(f, tall)
 	local suffix = tall and "Tall" or ""
 	p.shade = Make.Shade(f, tall)
 	p.head = f:CreateTexture(nil, "BORDER")
-	p.head:SetTexture(Shy.MEDIA .. "HoverPlaqueEnd" .. suffix)
+	UI.Mipped(p.head, Shy.MEDIA .. "HoverPlaqueEnd" .. suffix)
 	p.head:SetTexCoord(1, 0, 0, 1)
 	p.tail = f:CreateTexture(nil, "BORDER")
-	p.tail:SetTexture(Shy.MEDIA .. "HoverPlaqueEnd" .. suffix)
+	UI.Mipped(p.tail, Shy.MEDIA .. "HoverPlaqueEnd" .. suffix)
 	p.mid = f:CreateTexture(nil, "BORDER")
-	p.mid:SetTexture(Shy.MEDIA .. "HoverPlaqueMid" .. suffix)
+	UI.Mipped(p.mid, Shy.MEDIA .. "HoverPlaqueMid" .. suffix)
 	-- Where the plaque stands (laid by Shape): the rect its housing is fitted to in the other looks.
 	Make.Material(f, p, CreateFrame("Frame", nil, f))
 	return p
@@ -531,7 +647,9 @@ end
 local themed = 1
 Shy:On("SHY_THEME", function()
 	themed = themed + 1
-	for p in pairs(plaques) do Make.Look(p) end
+	for p in pairs(plaques) do
+		if not Shy.WhenSeen(p.owner, p, Make.Look) then Make.Look(p) end
+	end
 end)
 
 function Make.Fill(p, d)
@@ -568,7 +686,11 @@ end
 -- pieces in it stand right under the head whatever their order (Rank), the head's own list (`top.hangs`) first of
 -- all. The drawer slides out from under the plate as the first cell comes and back as the last goes (at once in a
 -- fight). A piece the player has put elsewhere, or someone else arranges (a deck's), is a tray of its own.
+-- Turned (Top.Up), all of it is the other way up: the drawer runs down under the plate's top and grows up out of it,
+-- the first cell over the plate, each stands on the one under it. Turning puts it there at once.
+-- It stands on the head's layer: its housing just under the head, what hangs on the layer every piece stands on.
 --   top.foot = function() end    -- the head's: how far over its box's foot its plate's foot stands (the box's units)
+--   top.crown = function() end   -- the head's: how far under its box's top its plate's top stands (the box's units)
 --   top.hangs = function() end   -- the head's: a frame of its own hanging in the drawer now (its list), or nil
 --   Top.Hung(box)         -- whether a piece hangs in the head's drawer
 --   Top.Hanging()         -- whether anything does (the drawer stands)
@@ -577,18 +699,21 @@ end
 --   Top.Drawer()          -- the drawer's frame while it stands, else nil
 -- Bus: SHY_TOP_HUNG (standing) when who hangs in it changes.
 local headPlaque                                       -- the head's plate (its tall plaque) while the drawer stands
--- GAP: between the circle and the drawer's side; TUCK: how far it runs up under the plate's foot; INSET: how far its
--- right end stands in from the plate's; STEP: edges on whole half units; SLIDE: how quickly its foot follows what it
--- holds (the share of the way left, a second); NEAR: within this it is there; BORDER: its border where the look says
--- none; LID, SHADE: the plate's shadow on the first cell, how far down it falls and how dark it starts; OVER: the
--- shadow's frame level, over the cells.
-local WRAP = { GAP = 3, TUCK = 4, INSET = 10, STEP = 0.5, SLIDE = 16, NEAR = 0.25, BORDER = 4, LID = 6, SHADE = 0.34, OVER = 200, MEET = 1, MEET_FOOT = 2 }
-local drawer                                           -- { frame, laid = { l, b, r, t }, l, r, t, to, b }
+-- GAP: between the circle and the drawer's side; TUCK: how far it runs in under the plate, at least (its border on the
+-- plate's side all under the plate); INSET: how far its right end stands in from the plate's; SLIDE: how quickly its
+-- far edge follows what it holds (the share of the way left, a second); NEAR: within this it is there; BORDER: its
+-- border where the look says none; LID, SHADE: the plate's shadow on the first cell, how far it falls and how dark it
+-- starts; OVER: the shadow's frame level over the head's, over the cells and the head's own list (its rows stand some
+-- 30 over the head).
+local WRAP = { GAP = 3, TUCK = 4, INSET = 10, SLIDE = 16, NEAR = 0.25, BORDER = 4, LID = 6, SHADE = 0.34, OVER = 40 }
+-- { frame, lid, laid = { l, b, r, t }, l, r, fix (the edge under the plate), at (the far edge now), to (where it goes),
+-- up, on (the head whose layer it stands on) }
+local drawer
 
 local function BoxOf(p)
 	if p.box == nil then
 		local f = p.owner
-		while f and not (f.id and f.top and HUD.Find(f.id) == f) do f = f:GetParent() end
+		while f and not (f.id and Of(f) and HUD.Find(f.id) == f) do f = f:GetParent() end
 		p.box = f or false
 	end
 	return p.box or nil
@@ -599,24 +724,28 @@ function Make.House(f)
 	UI.Panel(f, { hud = true, mini = true, brackets = false, line = false, fill = C.tip })
 end
 
--- A housing's border: its frame's inner face, in from its edge.
-local function Border(f)
+-- Where cells stand in a housing: left, top, right, bottom in from its edge, flush with its frame's inside on whole
+-- pixels (UI.LookBed). A look whose line stands over them lets them run on under it.
+local function Sides(f)
 	local h = f.shyLook
-	if h then return math.max(UI.LookBorder(h)) end
-	return WRAP.BORDER
+	if h then return UI.LookBed(h, UI.Per(f)) end
+	return WRAP.BORDER, WRAP.BORDER, WRAP.BORDER, WRAP.BORDER
+end
+
+-- The plate's shadow falls from the plate: dark on its side (over the cells, or turned under them).
+local function Shade(lid, up)
+	local clear, dark = CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, WRAP.SHADE)
+	if up then lid.shade:SetGradient("VERTICAL", dark, clear) else lid.shade:SetGradient("VERTICAL", clear, dark) end
 end
 
 -- The drawer, made on first need (hidden: Follow shows it while something hangs).
 local function Drawer()
 	if drawer then return drawer end
 	local f = CreateFrame("Frame", nil, UIParent)
-	f:SetFrameStrata("BACKGROUND")
 	f:EnableMouse(false)
-	-- The plate's shadow on what hangs under it: over the first cell's top, on a frame over the cells (theirs is the
-	-- DIALOG strata), so the tray reads as lying under the plate it slides out of.
+	-- The plate's shadow on what hangs from it: over the first cell's edge, on a frame over the cells, so the tray reads
+	-- as lying under the plate it slides out of.
 	local lid = CreateFrame("Frame", nil, f)
-	lid:SetFrameStrata("DIALOG")
-	lid:SetFrameLevel(WRAP.OVER)
 	lid:EnableMouse(false)
 	-- A look's line stands over the cells, as a plate's over its bar: its cut corners and inner shadow fall on them.
 	f.shyLineOver = lid
@@ -625,20 +754,63 @@ local function Drawer()
 	lid.shade = lid:CreateTexture(nil, "OVERLAY")
 	lid.shade:SetAllPoints()
 	lid.shade:SetColorTexture(1, 1, 1, 1)
-	lid.shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, WRAP.SHADE))
-	drawer = { frame = f, lid = lid, laid = {} }
+	Shade(lid, false)
+	drawer = { frame = f, lid = lid, laid = {}, up = false }
 	f:SetScript("OnUpdate", Shy.Clocked("top: the head's drawer", function(_, elapsed) Top.Follow(elapsed) end))
 	return drawer
 end
 
-local function Edge()
-	return Border(Drawer().frame)
+-- The drawer on the head's own layer: its housing a level under the head, so under the plate it slides out from and
+-- under the cells it holds; the plate's shadow and the look's line over what hangs. Set as a head first leads (at
+-- login, before a window is open: a window comes over what stands on its layer as it opens).
+function Layer(head)
+	local d = Drawer()
+	if d.on == head then return end
+	d.on = head
+	local strata, level = head:GetFrameStrata(), head:GetFrameLevel()
+	d.frame:SetFrameStrata(strata)
+	d.frame:SetFrameLevel(math.max(0, level - 1))
+	d.lid:SetFrameStrata(strata)
+	d.lid:SetFrameLevel(level + WRAP.OVER)
 end
 
--- Under the plate's foot the first cell stands clear of the plate's own frame: as far as the look draws a frame past
--- its piece's edge (UI.LookOut), on a whole STEP. A hairline look draws nothing there, and the cell stands on the foot.
+-- The drawer's sides (Sides) and its lip, as its frame stands now (a frame may grow with the piece: Heritage's).
+-- The lip: under the plate's foot the first cell stands clear of the plate's own frame, as far as the look draws a
+-- frame past its piece's edge (UI.LookOut), on whole pixels and never short. A hairline look draws nothing there, and
+-- the cell stands on the foot.
+-- (Kept until the look, the scale or the drawer's size changes: it is asked at every turn of the column.)
+local bed = {}
+local function Bed()
+	local f = Drawer().frame
+	local look, painted, per, own = f.shyLook, Theme.Painted(), UI.Per(UIParent), UI.Per(f)
+	local w, h = f:GetWidth(), f:GetHeight()
+	if bed.l and bed.look == look and bed.painted == painted and bed.per == per and bed.own == own and bed.w == w and bed.h == h then
+		return bed.l, bed.t, bed.r, bed.b, bed.lip
+	end
+	local l, t, r, b = Sides(f)
+	local out = UI.LookOut(look)
+	local lip = (out > 0 and per) and math.ceil(out * per - 0.01) / per or math.max(0, out)
+	bed.look, bed.painted, bed.per, bed.own, bed.w, bed.h = look, painted, per, own, w, h
+	bed.l, bed.t, bed.r, bed.b, bed.lip = l, t, r, b, lip
+	return l, t, r, b, lip
+end
+Shy:On("SHY_THEME", function() bed.l = nil end)
+
 local function Lip()
-	return math.ceil(UI.LookOut(Drawer().frame.shyLook) / WRAP.STEP) * WRAP.STEP
+	local _, _, _, _, lip = Bed()
+	return lip
+end
+
+-- How far the drawer runs in under the plate: its border on the plate's side all under it (its top, or turned its foot).
+local function Tuck(up)
+	local _, t, _, b = Bed()
+	return math.max(WRAP.TUCK, up and b or t)
+end
+
+-- The room past the last cell: the drawer's far border (its foot, or turned its top), its frame past it and the seam.
+local function Below(up)
+	local _, t, _, b, lip = Bed()
+	return (up and t or b) + lip + Top.SEAM
 end
 
 function Top.Hung(box)
@@ -651,8 +823,9 @@ function Top.Hanging()
 end
 
 function Top.Bay()
-	local edge = Edge()
-	return Top.SPINE + WRAP.GAP + edge, WRAP.INSET + edge, Lip()
+	local l, _, r, _, lip = Bed()
+	drawer.bayL, drawer.bayR = l, r   -- (what the column is laid by: Follow lays it again if the frame's sides change)
+	return Top.SPINE + WRAP.GAP + l, WRAP.INSET + r, lip
 end
 
 -- How far a piece in the drawer is set in: narrower than the head's plate by `less`, its box moved over by `shift`,
@@ -665,26 +838,27 @@ end
 
 -- The head's frame of its own hanging in the drawer (its list), while it shows.
 local function Hangs(box)
-	local fn = box and box.top.hangs
+	local fn = box and Of(box).hangs
 	local frame = fn and fn()
 	if frame and frame:IsShown() then return frame end
 end
 
 -- The room a piece leaves under it: the seam. With the drawer standing, the head leaves its plate's foot and the lip
 -- (the first cell begins there, beside the circle's foot) and what hangs of its own; a piece in the drawer none (the
--- next stands right on it), and the last thing in it the drawer's foot and the seam.
-function Under(box)
+-- next stands right on it), and the last thing in it the drawer's foot and the seam. `up`: the room it leaves over it,
+-- the column turned (the head's from its plate's top).
+function Under(box, up)
 	if not headBox then return Top.SEAM end
 	if box == headBox then
 		local scale = box:GetScale()
 		local hangs = Hangs(box)
-		local foot = box.top.foot and box.top.foot() or 0
-		local room = Lip() - foot * scale + (hangs and hangs:GetHeight() * scale or 0)
-		if lastBox == box then room = room + Edge() + Lip() + Top.SEAM end
+		local edge = up and Of(box).crown or Of(box).foot
+		local room = Lip() - (edge and edge() or 0) * scale + (hangs and hangs:GetHeight() * scale or 0)
+		if lastBox == box then room = room + Below(up) end
 		return room
 	end
 	-- (Under the drawer's foot what comes next stands clear of the drawer's own frame, as the first cell of the plate's.)
-	if wrapping[box] then return box == lastBox and Edge() + Lip() + Top.SEAM or 0 end
+	if wrapping[box] then return box == lastBox and Below(up) or 0 end
 	return Top.SEAM
 end
 
@@ -696,79 +870,109 @@ local function RectOf(region)
 	return x * k, y * k, (x + w) * k, (y + h) * k
 end
 
--- Where the drawer stands, in UIParent's units (nil: nothing in it shows): across, from the circle's edge to the
--- plate's right end less INSET; down, from under the plate's foot to its border under the last cell.
-local function Bounds()
-	local p = headPlaque
-	if not (headBox and p and p.owner:IsVisible()) then return end
-	local left, foot, right = RectOf(p.area)
-	if not left then return end
-	local low
-	for box in pairs(wrapping) do
-		if box ~= headBox and box:IsVisible() and box:GetAlpha() > 0.05 then
-			local _, y = RectOf(box)
-			if y then low = math.min(low or y, y) end
-		end
-	end
-	local hangs = Hangs(headBox)
-	if hangs and hangs:IsVisible() then
-		local _, y = RectOf(hangs)
-		if y then low = math.min(low or y, y) end
-	end
-	if not low then return end
-	-- (Its right a unit over the cells and its foot two, under its metal: the line stands over them, as a plate's over
-	-- its bar. Its inside there has no shadow, and air between them would show as a strip of ground.)
-	return left + Top.SPINE + WRAP.GAP, low - Edge() + WRAP.MEET_FOOT, right - WRAP.INSET - WRAP.MEET, foot + WRAP.TUCK
+-- How far out what hangs reaches: its lowest foot, or turned its highest top.
+local function Reach(far, region, up)
+	local _, bottom, _, top = RectOf(region)
+	if not bottom then return far end
+	if up then return math.max(far or top, top) end
+	return math.min(far or bottom, bottom)
 end
 
--- The drawer stands round what hangs, every frame it is up: its sides and top the plate's, its foot gliding to the
--- last cell's (out from under the plate as the first comes, back under it as the last goes; at once in a fight, and
--- wherever no time passes: Top.Settle). All the way in with nothing hanging, it is put away.
+-- Where the drawer stands, in UIParent's units (nil: nothing in it shows): across, from the circle's edge to the
+-- plate's right end less INSET; down, from under the plate's foot to its border under the last cell (turned: up, from
+-- under the plate's top to its border over the last cell).
+local function Bounds(up)
+	local p = headPlaque
+	if not (headBox and p and p.owner:IsVisible()) then return end
+	local left, foot, right, top = RectOf(p.area)
+	if not left then return end
+	local far
+	for box in pairs(wrapping) do
+		if box ~= headBox and box:IsVisible() and box:GetAlpha() > 0.05 then far = Reach(far, box, up) end
+	end
+	local hangs = Hangs(headBox)
+	if hangs and hangs:IsVisible() then far = Reach(far, hangs, up) end
+	if not far then return end
+	-- (Each side as far out of the cells as the look's frame stands in on it (Bed): the cells meet its inside on
+	-- all four sides, the bay's ends being the same measures.)
+	local _, t, _, b = Bed()
+	left, right = left + Top.SPINE + WRAP.GAP, right - WRAP.INSET
+	if up then return left, top - Tuck(true), right, far + t end
+	return left, far - b, right, foot + Tuck()
+end
+
+-- The shadow's two corners on the drawer's side by the plate, and which way its offset goes.
+local LID = { [false] = { "TOPLEFT", "TOPRIGHT", -1 }, [true] = { "BOTTOMLEFT", "BOTTOMRIGHT", 1 } }
+
+-- The drawer stands round what hangs, every frame it is up: its sides and its edge under the plate the plate's, its far
+-- edge gliding to the last cell's (out from under the plate as the first comes, back under it as the last goes; at once
+-- in a fight, and wherever no time passes: Top.Settle). Turned, it grows up out of the plate the same way; turning puts
+-- it there at once. All the way in with nothing hanging, it is put away.
 local function Follow(elapsed)
 	if not drawer and not headBox then return end
 	local d = Drawer()
-	local f, step = d.frame, WRAP.STEP
-	local l, b, r, t = Bounds()
+	local f = d.frame
+	local up = column.up
+	local now = InCombatLockdown() or elapsed == true
+	if d.up ~= up then
+		d.up, d.at, d.fix = up, nil, nil
+		wipe(d.laid)
+		Shade(d.lid, up)
+		now = true
+	end
+	local l, b, r, t = Bounds(up)
 	if l then
-		-- (Right and foot rounded in, never short of the cells.)
-		d.l, d.r, d.t = math.floor(l / step) * step, math.floor(r / step) * step, math.ceil(t / step) * step
-		d.to = math.ceil(b / step) * step
-	elseif not d.t then
+		-- (As they are, not rounded: the cells stand on the same measures, and a side rounded its own way would leave
+		-- a pixel between them and the frame, or cover it.)
+		d.l, d.r = l, r
+		if up then d.fix, d.to = b, t else d.fix, d.to = t, b end
+	elseif not d.fix then
 		f:Hide()
 		return
 	end
-	local shut = d.t - WRAP.TUCK
+	local tuck = Tuck(up)
+	local shut = up and d.fix + tuck or d.fix - tuck
 	local to = l and d.to or shut
-	local at = d.b or shut
-	if InCombatLockdown() or elapsed == true then
+	local at = d.at or shut
+	if now then
 		at = to
 	elseif elapsed then
 		at = at + (to - at) * math.min(1, elapsed * WRAP.SLIDE)
 		if math.abs(to - at) < WRAP.NEAR then at = to end
 	end
-	d.b = at
-	if not l and at >= shut then
-		d.b, d.t = nil, nil
+	d.at = at
+	if not l and (up and at <= shut or not up and at >= shut) then
+		d.at, d.fix = nil, nil
 		wipe(d.laid)
 		f:Hide()
 		return
 	end
 	f:Show()
+	local bottom, top = at, d.fix
+	if up then bottom, top = d.fix, at end
 	local laid = d.laid
-	if laid[1] == d.l and laid[2] == at and laid[3] == d.r and laid[4] == d.t then return end
-	laid[1], laid[2], laid[3], laid[4] = d.l, at, d.r, d.t
+	if laid[1] == d.l and laid[2] == bottom and laid[3] == d.r and laid[4] == top then return end
+	laid[1], laid[2], laid[3], laid[4] = d.l, bottom, d.r, top
 	f:ClearAllPoints()
-	f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", d.l, at)
-	f:SetSize(d.r - d.l, math.max(1, d.t - at))
-	-- The plate's shadow: from where the first cell begins, never past the drawer's inner foot.
-	local edge, lip = Edge(), Lip()
-	local room = d.t - WRAP.TUCK - lip - (at + edge)
+	f:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", d.l, bottom)
+	f:SetSize(d.r - d.l, math.max(1, top - bottom))
+	-- The plate's shadow: across the first cell from where it begins, never past the drawer's inner far edge.
+	local bl, bt, br, bb, lip = Bed()
+	local down = tuck + lip
+	local room = top - bottom - down - (up and bt or bb)
 	d.lid:SetShown(room > 0)
 	if room > 0 then
+		local side = LID[up]
 		d.lid:ClearAllPoints()
-		d.lid:SetPoint("TOPLEFT", f, "TOPLEFT", edge, -(WRAP.TUCK + lip))
-		d.lid:SetPoint("TOPRIGHT", f, "TOPRIGHT", -edge, -(WRAP.TUCK + lip))
+		d.lid:SetPoint(side[1], f, side[1], bl, side[3] * down)
+		d.lid:SetPoint(side[2], f, side[2], -br, side[3] * down)
 		d.lid:SetHeight(math.min(WRAP.LID, room))
+	end
+	-- (A frame as thick as the piece is big stands thinner or thicker once it is out: the cells are laid again by it.)
+	if l and at == to and d.bayL and (bl ~= d.bayL or br ~= d.bayR) then
+		Relay()
+		Widen()
+		Soon()
 	end
 end
 Top.Follow = Follow
@@ -777,10 +981,11 @@ Top.Follow = Follow
 -- the drawer stands while any does, or the head's own list is open. In layout mode too: the column is one piece
 -- there as in play, each piece in it showing what it would say.
 local function Wrap()
-	local now, head, last, n = {}, nil, nil, 0
-	for _, box in ipairs(Members()) do
-		if box.top.wrap and Showing(box) and box:IsShown() then
-			if box.top.head then
+	local now, head, last, n = S.now, nil, nil, 0
+	wipe(now)
+	for _, box in ipairs(Members(S.wrap)) do
+		if Of(box).wrap and Showing(box) and box:IsShown() then
+			if Of(box).head then
 				head = box
 			elseif not HUD.IsPlaced(box) then
 				now[box] = true
@@ -825,8 +1030,15 @@ function Top.Drawer()
 end
 
 Shy:On("SHY_HUD_LAYOUT", function() Top.Apply() end)
--- (The drawer's border is the look's, and a tray's by itself: a change of look lays every tray again.)
+Shy:On("SHY_HUD_GROUPS", function() Top.Apply() end)
+-- (The drawer's border is the look's, and a tray's by itself: a change of look lays every tray again. So do its
+-- options and the font, which its words are measured in. A new accent or Background lays nothing: each tray's owner
+-- paints its own colors.)
+S.worn = {}
 Shy:On("SHY_THEME", function()
+	local worn, look, stamp, font = S.worn, Theme.Look(), Theme.LookStamp(), Theme.FontShown()
+	if worn.look == look and worn.stamp == stamp and worn.font == font then return end
+	worn.look, worn.stamp, worn.font = look, stamp, font
 	Relay()
 	Widen()
 	Soon()
@@ -863,13 +1075,12 @@ function Make.Hatch(f, mask, tall)
 	return t
 end
 
--- The plate's mask: the inside of a plaque, pointed at its right end, MASK units long (longer than any plate
--- up there, so stood on a plate's right end it covers all of it); tall: the head's 34 unit plaque's, whose
--- point is its own. PlateMaskLong / PlateMaskLongTall, two texels a unit.
+-- The plate's mask: the inside of a plaque, MASK units long (longer than any plate up there, so stood on a
+-- plate's right end it covers all of it); tall: the head's 34 unit plaque's.
 function Make.PlateMask(f, tall)
 	local mask = f:CreateMaskTexture()
 	-- (Square: no piece is pointed in any look. Solid art of ours, kept to the mask's own rect.)
-	mask:SetTexture(Shy.MEDIA .. "HoverPlaqueMid", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	UI.Mipped(mask, Shy.MEDIA .. "HoverPlaqueMid", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 	mask:SetSize(Make.MASK, tall and Make.TALL_HIGH or Make.TALL)
 	return mask
 end
@@ -906,7 +1117,7 @@ end
 
 function Make.Ring(f)
 	local ring = f:CreateTexture(nil, "ARTWORK", nil, 1)
-	ring:SetTexture(Shy.MEDIA .. "DialSmall")
+	UI.Mipped(ring, Shy.MEDIA .. "Dial")
 	ring:SetSize(Make.FACE, Make.FACE)
 	ring.look = UI.LookRing(ring, Make.RING)   -- the look's border round it (ring.look:Plain(false) under a meaning's color)
 	return ring
@@ -921,12 +1132,16 @@ end
 --   Top.Tray(box, { least = 150, lay = function() end }) -> tray
 --       a column piece's tray. In the head's drawer the box is its cells and the drawer frames them; by itself
 --       (a place the player gave it, a deck) the box is the tray, the look's mini border round the cells
---       (border-box). `lay`: the piece lays its cells again (the column's width, who hangs or the look changed)
---   tray:Fit(need, tall) -> width, inset
+--       (border-box). `lay`: the piece lays its cells again (the column's width, who hangs, the look changed, or the
+--       column turned). The box keeps the layer every piece has (HUD.Create's), as the head does: windows stand over it
+--   tray:Fit(need, tall) -> width, left, top
 --       need: the widest its cells' words need; tall: its cells' height all together (0: none). Sizes the box and
---       tells the column: a cell is `width` wide, the first `inset` in from the box's top left (tray.width, .inset)
+--       tells the column: a cell is `width` wide, the first `left` in from the box's left and `top` down from its top
+--       (tray.width, .inset, .top), flush with the inside of its border on every side (UI.LookBed)
 --   tray:Fix(width)   the width someone else gives the box (a deck's column), nil: the column's again. Docked in
 --       a deck (HUD.SetDocked) the deck is its housing: it wears none of its own
+--       By itself its sides make it wider or narrower (the grip's `wide`): the width you gave is kept with its
+--       place, and its height is always its cells'. Under the head or in a deck the width is theirs
 --   Top.Make.Cell(parent, kind) -> cell   (kind: "Button" for one that is clicked)
 --   cell:Set({ sign = a hover glyph's name, file = art drawn for GLYPH units, icon = a picture (in a slot),
 --       mark = an item's quality color round its slot, color = its meaning's, name, nameColor, right, rightColor,
@@ -942,23 +1157,26 @@ end
 --   Top.Make.CELL       the measures: ROW a cell's height, RULE between two, HEAD a heading's
 local CELL = {
 	ROW = 20, RULE = 1, TAB = 20, GLYPH = 12, PAD = 8, GAP = 10, INDENT = 14, STRIP = 2, LIGHT = 12,
-	HEAD = 16, HEADING = 10, HAIR = 24, NAME = 13, RIGHT = 12, SAID = 13,
+	HEAD = 16, HEADING = UI.TYPE.small, HAIR = 24, NAME = UI.TYPE.label, RIGHT = UI.TYPE.body, SAID = UI.TYPE.label,
+	LEAST = 120,              -- the narrowest a tray is dragged to, where its piece says no least
 	LINE = 0.22,              -- a hairline's strength, in the look's metal
 	WASH = { 0.10, 0.36 },    -- a tab's wash of its color: at its foot, at its top
 	BAND = 0.14,              -- a heading's wash of its color, at its top (none at its foot)
-	FILL = 0.75, PAUSED = 0.45, TIP = 0.6, GLEAM = 0.45, HOT = 0.08, FLARE = 0.9,
-	-- A line is as tall as its size and its baseline at the font's ascender share of it: the title font's and the
-	-- rounded font's (the title font is the rounded one for Cyrillic).
-	TITLE_SHARE = 0.923 / (0.923 + 0.220), ROUND_SHARE = 1.011 / (1.011 + 0.353),
+	FILL = 0.75, PAUSED = 0.45, TIP = 0.6, GLEAM = 0.45, HOT = UI.HOVER.row, FLARE = 0.9,
 }
 Make.CELL = CELL
-do
-	-- The name and what stands at its right share a baseline: the name's capitals centred on the cell.
-	local share = GetLocale() == "ruRU" and CELL.ROUND_SHARE or CELL.TITLE_SHARE
+-- The name and what stands at its right share a baseline: the name's capitals centred on the cell. A line is as tall
+-- as its size and its baseline at its face's ascender share of it (Theme.FontLine): the title font's, the rounded
+-- font's at its right (and for the name in Cyrillic). Seated again as the font changes; a row reads them as it lays.
+local function SeatCell()
+	local round = Theme.FontLine(nil, Shy.FONT_ROUNDED)
+	local share = GetLocale() == "ruRU" and round or Theme.FontLine(CELL.NAME)
 	local base = math.floor(CELL.NAME * (share - 0.5) + 0.5)
 	CELL.NAME_Y = CELL.NAME * (share - 0.5) - base
-	CELL.RIGHT_Y = CELL.RIGHT * (CELL.ROUND_SHARE - 0.5) - base
+	CELL.RIGHT_Y = CELL.RIGHT * (round - 0.5) - base
 end
+SeatCell()
+Shy:On("SHY_FONT", SeatCell)
 
 local function Hue(color)
 	if type(color) == "function" then return color() end
@@ -1023,7 +1241,7 @@ function CellOf:Set(d)
 	else
 		if self.hold then self.hold:Hide() end
 		if d.file then
-			self.glyph:SetTexture(d.file)
+			UI.Mipped(self.glyph, d.file)
 			self.glyph:SetTexCoord(0, 1, 0, 1)
 		else
 			Shy.Hover.Glyph(self.glyph, d.sign or "note", CELL.GLYPH)
@@ -1062,6 +1280,8 @@ function CellOf:Set(d)
 		local said = Wide(self.right)
 		local name = Wide(self.name)
 		local right = math.max(said or 0, d.room or 0)
+		self.right:ClearAllPoints()   -- (seated again: the font may have changed since the cell was made)
+		self.right:SetPoint("RIGHT", self, "RIGHT", -CELL.PAD, CELL.RIGHT_Y)
 		self.name:ClearAllPoints()
 		self.name:SetPoint("LEFT", self, "LEFT", indent + CELL.TAB + CELL.PAD, CELL.NAME_Y)
 		if right > 0 or said == nil then
@@ -1129,7 +1349,7 @@ function Make.Cell(parent, kind)
 	bar.measure:SetValue(1)
 	Skin.Hatch(bar.fill)
 	bar.gleam = bar.window:CreateTexture(nil, "OVERLAY")
-	bar.gleam:SetTexture(Shy.MEDIA .. "Sheen")
+	UI.Mipped(bar.gleam, Shy.MEDIA .. "Sheen")
 	bar.gleam:SetSize(CELL.ROW * 2, CELL.ROW)
 	bar.gleam:Hide()
 	bar:Hide()
@@ -1177,7 +1397,7 @@ function Make.Cell(parent, kind)
 	c.strip:Hide()
 	-- Lit as it changes: a light along its top in its color, gone at rest.
 	c.flare = over:CreateTexture(nil, "ARTWORK", nil, 4)
-	c.flare:SetTexture(Shy.MEDIA .. "HoverLight")
+	UI.Mipped(c.flare, Shy.MEDIA .. "HoverLight")
 	c.flare:SetHeight(CELL.LIGHT)
 	c.flare:SetPoint("TOPLEFT")
 	c.flare:SetPoint("TOPRIGHT")
@@ -1226,7 +1446,7 @@ function Make.Heading(parent)
 		local color = d.color or C.text
 		local r, g, b = Hue(color)
 		if d.file then
-			self.glyph:SetTexture(d.file)
+			UI.Mipped(self.glyph, d.file)
 			self.glyph:SetTexCoord(0, 1, 0, 1)
 		else
 			Shy.Hover.Glyph(self.glyph, d.sign or "note", CELL.HEADING)
@@ -1251,16 +1471,16 @@ end
 -- and all; it is as tall as they need.
 function Make.Still(f, wide, rows)
 	Make.House(f)
-	local e = Border(f)
-	local y = e
+	local l, t, r, b = Sides(f)
+	local y = t
 	for i, row in ipairs(rows) do
 		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", f, "TOPLEFT", e, -y)
-		row:SetWidth(wide - 2 * e)
+		row:SetPoint("TOPLEFT", f, "TOPLEFT", l, -y)
+		row:SetWidth(wide - l - r)
 		row:Rule(i > 1)
 		y = y + row.tall + (i < #rows and CELL.RULE or 0)
 	end
-	f:SetSize(wide, y + e)
+	f:SetSize(wide, y + b)
 	return f
 end
 
@@ -1280,23 +1500,42 @@ function Top.Tray(box, opts)
 	local tray = setmetatable({ box = box, house = house, least = opts.least or 0, lay = opts.lay, inset = 0,
 		width = opts.least or 0 }, Tray)
 	trays[box] = tray
+	-- Its sides size it while it stands by itself. (The grip finds this once the piece is made: Grip.lua.)
+	tray.grip = {
+		wide = true, points = { "LEFT", "RIGHT" }, min = { math.max(tray.least, CELL.LEAST), CELL.ROW },
+		flow = function() if not tray.fitting and tray.lay then tray.lay() end end,
+		given = function() return box.docked == true or box.leader ~= nil or tray.fixed ~= nil end,
+	}
+	if box.grip == nil then box.grip = tray.grip end
 	return tray
 end
 
+-- -> the cells' width, how far in from the box's left and top they start (Sides: none in the drawer or a deck).
 function Tray:Fit(need, tall)
 	local box = self.box
 	local bare = Top.Hung(box) or box.docked == true
-	local e = bare and 0 or Border(self.house)
+	local l, t, r, b = 0, 0, 0, 0
+	if not bare then l, t, r, b = Sides(self.house) end
 	need = math.max(need or 0, self.least)
 	-- (The column may lay every tray again as it takes this one's want: not this one, which is being laid.)
 	self.fitting = true
-	Top.Want(box, tall > 0 and need + 2 * e or 0)
+	Top.Want(box, tall > 0 and need + l + r or 0)
 	self.fitting = nil
-	local wide = self.fixed or math.max(need + 2 * e, Top.Width(box))
-	self.inset, self.width = e, wide - 2 * e
+	local planned, high = math.max(need + l + r, Top.Width(box)), math.max(tall, CELL.ROW) + t + b
+	local wide = self.fixed or planned
+	-- By itself: the grip is told the size it comes to, and says the width you gave it.
+	local grip = self.grip
+	if HUD.Made and box.grip == grip and not grip.given() then
+		grip.min[1] = math.min(planned, math.max(self.least, CELL.LEAST) + l + r)
+		self.fitting = true
+		HUD.Made(box, planned, high)
+		wide = HUD.OwnWidth(box) or planned
+		self.fitting = nil
+	end
+	self.inset, self.top, self.width = l, t, wide - l - r
 	self.house:SetShown(not bare and tall > 0)
-	HUD.Resize(box, wide, math.max(tall, CELL.ROW) + 2 * e)
-	return self.width, e
+	HUD.Resize(box, wide, high)
+	return self.width, l, t
 end
 
 function Tray:Fix(width)
@@ -1305,9 +1544,13 @@ function Tray:Fix(width)
 	if self.lay then self.lay() end
 end
 
+-- (A tray shut is laid as it next shows.)
+local function LayTray(tray)
+	if tray.lay and not tray.fitting then tray.lay() end
+end
 function Relay()
-	for _, tray in pairs(trays) do
-		if tray.lay and not tray.fitting then tray.lay() end
+	for box, tray in pairs(trays) do
+		if not Shy.WhenSeen(box, tray, LayTray) then LayTray(tray) end
 	end
 end
 
@@ -1328,12 +1571,12 @@ function Make.Sign(texture, sign)
 	local cell = SIGN_CELL[sign]
 	if cell then
 		local col, row = cell % 4, math.floor(cell / 4)
-		texture:SetTexture(Shy.MEDIA .. "HeadSigns")
+		UI.Mipped(texture, Shy.MEDIA .. "HeadSigns")
 		texture:SetTexCoord(col / 4, (col + 1) / 4, row / 2, (row + 1) / 2)
 		return Make.EMBLEM
 	end
 	if sign:find("\\", 1, true) then
-		texture:SetTexture(sign)
+		UI.Mipped(texture, sign)
 		texture:SetTexCoord(0, 1, 0, 1)
 	else
 		Shy.Hover.Glyph(texture, sign, Make.SIGN)
@@ -1353,9 +1596,9 @@ end
 -- says where your body lies). Its hover names it. The game's button stays seated under ours, its pieces
 -- faded and small enough that all of it is under ours, so a click is never its.
 --   Top.Graveyard.New(parent) -> button
-local SPIRIT = { 0.70, 0.88, 1.00 }
+local SPIRIT = Theme.SIGN.spirit
 local SPIRIT_ICON = "Interface\\Icons\\spell_holy_guardianspirit"
-local GRAVE_RING, GRAVE_FACE = 34, 42   -- the ring across (the head's plate's height), its art's size (DialMid)
+local GRAVE_RING, GRAVE_FACE = 34, 42   -- the ring across (the head's plate's height), its art's size (the dial's)
 local GRAVE_ICON = 28                   -- the spirit healer inside the ring: its face (29 across)
 local GRAVE_ZOOM = 0.08                 -- the icon's square frame, cut away so its art fills the round
 local GRAVE_GAP = 10                    -- from the head's point to the ring
@@ -1371,7 +1614,7 @@ function Grave.New(parent)
 	b.glow:SetPoint("CENTER")
 	UI.Tint(b.glow, SPIRIT, 0.35)
 	b.ring = b:CreateTexture(nil, "ARTWORK")
-	b.ring:SetTexture(Shy.MEDIA .. "DialMid")
+	UI.Mipped(b.ring, Shy.MEDIA .. "Dial")
 	b.ring:SetSize(GRAVE_FACE, GRAVE_FACE)
 	b.ring:SetPoint("CENTER")
 	UI.Tint(b.ring, Theme.skin.metal)
@@ -1426,11 +1669,14 @@ local function Ghosted()
 	SitGhost()
 end
 
--- On the head's plate.
+-- On the head's plate, and its layer: over the plate (and the game's button, which stands on that layer under the
+-- head), under every window.
 local function Hang()
 	local plate = Shy.Notices.Plate()
-	own:SetParent(plate:GetParent())
-	own:SetFrameStrata("HIGH")
+	local head = plate:GetParent()
+	own:SetParent(head)
+	own:SetFrameStrata(head:GetFrameStrata())
+	own:SetFrameLevel(plate:GetFrameLevel() + 1)
 	own:ClearAllPoints()
 	own:SetPoint("LEFT", plate, "RIGHT", GRAVE_GAP, 0)
 	Ghosted()
@@ -1487,7 +1733,7 @@ local function Dress(id)
 	if not s then return end
 	local look = looks[id]
 	local picture = look and look.picture or s.own
-	s.box.top.sample = picture
+	Of(s.box).sample = picture
 	local frame = s.frames[picture]
 	if not frame then
 		frame = picture(s.box)
@@ -1513,7 +1759,7 @@ end
 local function Stand(id, title, size, order, picture, game)
 	local box = HUD.Create({
 		id = id, title = title, width = size.w, height = size.h,
-		point = { "TOP", "TOP", 0, -EDGE },
+		point = { "TOP", "TOP", 0, -EDGE }, group = "alerts",
 		shown = function() return false end,
 		away = function() return looks[id] ~= nil and looks[id].away == true end,
 		top = { order = order, sample = picture, passing = true, game = game },
@@ -1556,13 +1802,17 @@ local function Begin()
 		-ZONE.line / 2, { SubZoneTextFrame })
 
 	local function Mine(box)
-		if box and not box.foreign and box.top then Soon() end
+		if box and not box.foreign and Of(box) then Soon() end
 	end
 	Shy:On("SHY_HUD_MOVED", Mine)
 	Shy:On("SHY_HUD_RESIZED", Mine)
 	-- The head moved: the column goes with it now, not a frame later (what it leads hung from it for the drag, and
 	-- is placed again as it is let go of). Sized, the rest take its size.
 	Shy:On("SHY_HUD_MOVED", function(box)
+		if box ~= nil and box == column.head then Top.Apply() end
+	end)
+	-- In hand, the head crossed the screen's middle (HUD.Turns): the column turns over it now, as you drag.
+	Shy:On("SHY_HUD_TURNED", function(box)
 		if box ~= nil and box == column.head then Top.Apply() end
 	end)
 	Shy:On("SHY_HUD_SCALED", Mine)

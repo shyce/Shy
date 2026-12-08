@@ -79,6 +79,24 @@ function W.FromLanding(fn)
 	if not ok then error(err, 0) end
 end
 
+-- A build in turns (ShyQuest.lua) is worked out from one place in every turn: W.Origin() is that place, where the
+-- flight lands or else where you stand now, and W.From(origin, fn) runs fn with W saying you stand there.
+local before = {}            -- where W said you were, while fn runs
+function W.Origin()
+	local there = (W.continent or ns.Carried()) and Landing()
+	local origin = { aloft = there ~= nil }
+	for _, field in ipairs(FIELDS) do origin[field] = (there or W)[field] end
+	return origin
+end
+function W.From(origin, fn)
+	for _, field in ipairs(FIELDS) do before[field], W[field] = W[field], origin[field] end
+	W.aloft = origin.aloft or nil
+	local ok, err = pcall(fn)
+	for _, field in ipairs(FIELDS) do W[field] = before[field] end
+	W.aloft = nil
+	if not ok then error(err, 0) end
+end
+
 -- Yards between two world positions.
 function W.Between(north1, west1, north2, west2)
 	local dn, dw = north1 - north2, west1 - west2
@@ -177,8 +195,9 @@ if Shy.Memory then
 	end, function() return warmCount end)
 end
 
-function W.Budgeted(fn)
-	W.asking, W.askUntil = true, debugprofilestop() + W.ASK_MS
+-- (used: ms of the share a build in turns spent in its turns before this one.)
+function W.Budgeted(fn, used)
+	W.asking, W.askUntil = true, debugprofilestop() + W.ASK_MS - (used or 0)
 	local ok, err = pcall(fn)
 	W.asking, W.askUntil = nil, nil
 	if not ok then error(err, 0) end
@@ -187,6 +206,8 @@ end
 -- Yards of running between two places on a continent; whether the ground said so (false: it is the
 -- straight line, for want of anything better); and whether asking again gives the same: false while the
 -- ground is still working the way out, or the build had no time to ask (and it is asked after).
+-- (W.unsure counts the answers that asking again may change: what is worked out from one is no answer to keep.)
+W.unsure = 0
 function W.Walked(continent, north, west, toNorth, toWest)
 	local straight = W.Between(north, west, toNorth, toWest)
 	if straight < CLOSE then return straight, true, true end
@@ -194,11 +215,15 @@ function W.Walked(continent, north, west, toNorth, toWest)
 	if straight > REACH or (W.asking and straight > W.ASK_NEAR) then return straight, false, true end
 	if W.asking and debugprofilestop() >= W.askUntil and not warm[Goal(continent, toNorth, toWest)] then
 		Later(continent, north, west, toNorth, toWest)
+		W.unsure = W.unsure + 1
 		return straight, false, false
 	end
 	local seconds, state, least = Shy.Way.Ask(continent, north, west, toNorth, toWest)
 	seconds = seconds or (state == "far" and least) or nil
-	if not seconds then return straight, false, state ~= "working" end
+	if not seconds then
+		if state == "working" then W.unsure = W.unsure + 1 end
+		return straight, false, state ~= "working"
+	end
 	return Worth(straight, seconds), true, true
 end
 
@@ -429,7 +454,10 @@ function W.Nearest(places, key)
 			bestMap, bestX, bestY, bestYards, bestDungeon = place.map, place.points[i], place.points[i + 1], math.sqrt(least), place.dungeon
 		end
 	end
-	if bestYards and bestYards >= CLOSE and bestYards <= REACH and W.Spare(bestYards) then
+	local asked = bestYards and bestYards >= CLOSE and bestYards <= REACH
+	-- (Left to the straight line for want of time in a build: asked again at the next.)
+	if asked and not W.Spare(bestYards) and bestYards <= W.ASK_NEAR then W.unsure = W.unsure + 1 end
+	if asked and W.Spare(bestYards) then
 		local seconds, goal, least = Shy.Way.Ask(W.continent, W.north, W.west, all.goals)
 		if seconds then
 			local place, i = all.places[goal], all.at[goal]
@@ -437,7 +465,10 @@ function W.Nearest(places, key)
 			bestYards = Worth(W.Distance(bestMap, bestX, bestY), seconds)
 		elseif goal == "far" then
 			bestYards = math.max(bestYards, least * RUN)
+		elseif goal == "working" then
+			W.unsure = W.unsure + 1
 		end
+		-- (Else "working", not known yet, or no way known to any: as the crow flies. Asked again at the next build.)
 		-- The kept place is held against it by the same measure.
 		if wasYards then
 			local same = hold.map == bestMap and hold.x == bestX and hold.y == bestY
@@ -445,9 +476,22 @@ function W.Nearest(places, key)
 		end
 	end
 	if key and bestMap then
-		local chosen = W.Steady(key, { map = bestMap, x = bestX, y = bestY, yards = bestYards, dungeon = bestDungeon },
-			wasYards and { map = hold.map, x = hold.x, y = hold.y, yards = wasYards, dungeon = wasDungeon })
-		return chosen.map, chosen.x, chosen.y, chosen.yards, chosen.dungeon
+		-- W.Steady by numbers: the kept place filled again in place, not a new one at every build.
+		if wasYards and bestYards and bestYards >= wasYards * STEADY then
+			bestMap, bestX, bestY, bestYards, bestDungeon = hold.map, hold.x, hold.y, wasYards, wasDungeon
+		end
+		local entry = kept[key]
+		if not entry then
+			if keeping > 2000 then
+				wipe(kept)
+				keeping = 0
+			end
+			keeping = keeping + 1
+			entry = {}
+			kept[key] = entry
+		end
+		entry.map, entry.x, entry.y, entry.yards, entry.dungeon = bestMap, bestX, bestY, bestYards, bestDungeon
+		return bestMap, bestX, bestY, bestYards, bestDungeon
 	end
 	if not bestMap then
 		for _, place in ipairs(places) do
@@ -635,7 +679,7 @@ local function Said(stop)
 end
 
 -- Some maps you can only be inside of: Ironforge, the Undercity (Shy.Way.data.inside). A stop on one is
--- in its halls. "On the ground" can't be true there, so that answer is ignored.
+-- in its halls. "Ground" can't be true there, so that answer is ignored.
 function W.Halls(stop)
 	local inside = Shy.Way.data.inside
 	return inside ~= nil and stop.map ~= nil and inside[stop.map] == true
@@ -681,9 +725,12 @@ end
 -- any: the floors are asked however far the stop is. The way there is asked for (W.Prefer), and that
 -- unpacks its ground anyway: a far stop with no known level would be led to the quickest floor (the top
 -- of Ironforge's mountain for its gryphon master) until the player came near enough to ask.
+local LEVEL_SPAN, LEVEL_HALF = 262144, 131072
 local function LevelOf(stop, any)
 	if not stop.north or not stop.continent then return nil end
-	local key = stop.continent .. ":" .. math.floor(stop.north) .. ":" .. math.floor(stop.west)
+	-- (A number, not a string: this is asked once a pin. Yards stay well inside LEVEL_SPAN either way of naught.)
+	local key = (stop.continent * LEVEL_SPAN + math.floor(stop.north) + LEVEL_HALF) * LEVEL_SPAN
+		+ math.floor(stop.west) + LEVEL_HALF
 	local level = levels[key]
 	if level == nil then
 		-- (What you said of it first; then what is known to stand there.)
@@ -705,6 +752,12 @@ local function LevelOf(stop, any)
 	end
 	return level
 end
+-- (ShyWay turned off or on: what its floors said goes or comes.)
+Shy:On("SHY_TERRAIN", function(why)
+	if why ~= "way" then return end
+	wipe(levels)
+	levelCount = 0
+end)
 
 -- "under" (under ground) or "above" (a level up) for a stop that isn't on the ground, nil for one that
 -- is or whose ground isn't known. Then true where it may as well be on the ground: a place has no
@@ -828,7 +881,7 @@ function W.Learn(stop, look)
 end
 
 function W.MapName(map)
-	local info = map and C_Map.GetMapInfo(map)
+	local info = map and Shy.MapInfo(map)
 	return info and info.name or nil
 end
 

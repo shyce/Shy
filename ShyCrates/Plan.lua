@@ -1,5 +1,5 @@
--- What fills each crate, and what you hold. One stamp for both goes up when your bags, a price or a pick change. Every
--- answer is kept until it moves.
+-- What fills each crate, and what you hold. One stamp goes up when your bags, a price, a pick, your mail or bank change;
+-- what is in your bags is read again only when they change. Every answer is kept until it moves.
 --   Plan.Of(crate)     its bundles for every crate of it you hold (at least one), the one to use first leading: each
 --                      { item, need (one crate's), have (in your bags), bought (at the auction house, this visit),
 --                      mailed, banked (what ShyBags last read there: told, never counted), fills (crates it fills
@@ -26,6 +26,7 @@ local Plan = {}
 ns.Plan = Plan
 
 local stamp = 0
+local bagStamp = 0 -- moves only with your bags (Plan.Held)
 local plans = {}   -- crate -> { at = stamp, list = { bundle... } }
 local made = 0
 local held = { at = -1, labels = {}, unread = nil, stacks = {}, counts = {} }
@@ -175,28 +176,61 @@ local function ByLevel(a, b)
 	return a.crate < b.crate
 end
 
+-- What a pass read of your bags, word for word: every slot a crate has to do with, its place, its item, how many and
+-- whether it is locked, four numbers a slot in the bags' order. A change to anything else in your bags leaves it as
+-- it was; any change to these is seen, nothing summed or hashed.
+local KINDS = { wanted, ns.crates, ns.unread }
+local reads = { bags = {}, bagsTold = {}, away = {}, awayTold = {} }
+
+local function Same(a, b)
+	if #a ~= #b then return false end
+	for i = 1, #a do
+		if a[i] ~= b[i] then return false end
+	end
+	return true
+end
+
+local function Copy(from, to)
+	local n = #from
+	for i = 1, n do to[i] = from[i] end
+	for i = #to, n + 1, -1 do to[i] = nil end
+end
+
+local seen, biggest = {}, {}   -- (a pass's own, kept between passes)
+local labelled, stacked = {}, {}   -- (the tables a pass fills, kept for the next: labels by place, stacks by item)
 function Plan.Held()
-	if held.at == stamp then return held end
+	if held.at == bagStamp then return held end
 	wipe(held.labels)
 	wipe(held.stacks)
 	wipe(held.counts)
+	wipe(seen)
+	wipe(biggest)
 	held.unread = nil
-	local seen, biggest = {}, {}
-	-- (Every bag you carry, the reagent bag too: the game counts what is in it as yours.)
+	local read, n = reads.bags, 0
+	wipe(read)
+	-- (Every bag you carry, the reagent bag too: the game counts what is in it as yours. A slot's whole is asked only
+	-- of what a crate has to do with.)
 	for bag = Enum.BagIndex.Backpack, Enum.BagIndex.ReagentBag do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
-			local info = C_Container.GetContainerItemInfo(bag, slot)
+			local id = C_Container.GetContainerItemID(bag, slot)
+			local ours = id and not issecretvalue(id) and (ns.crates[id] or ns.unread[id] or wanted[id])
+			local info = ours and C_Container.GetContainerItemInfo(bag, slot)
 			local item = info and info.itemID
 			if item and not issecretvalue(item) then
 				local count = info.stackCount or 1
+				read[n + 1], read[n + 2], read[n + 3], read[n + 4] = (bag + 8) * 256 + slot, item, count, info.isLocked and 1 or 0
+				n = n + 4
 				if ns.crates[item] then
 					local at = seen[item]
 					if at then
 						at.count = at.count + count
 					else
-						at = { crate = item, bag = bag, slot = slot, count = count }
+						local n = #held.labels + 1
+						at = labelled[n] or {}
+						labelled[n] = at
+						at.crate, at.bag, at.slot, at.count = item, bag, slot, count
 						seen[item] = at
-						held.labels[#held.labels + 1] = at
+						held.labels[n] = at
 					end
 					held.counts[item] = at.count
 				elseif ns.unread[item] then
@@ -205,13 +239,16 @@ function Plan.Held()
 					else held.unread = { item = item, bag = bag, slot = slot, count = count } end
 				elseif wanted[item] and not info.isLocked and count > (biggest[item] or 0) then
 					biggest[item] = count
-					held.stacks[item] = { bag, slot }
+					local at = stacked[item] or {}
+					stacked[item] = at
+					at[1], at[2] = bag, slot
+					held.stacks[item] = at
 				end
 			end
 		end
 	end
 	table.sort(held.labels, ByLevel)
-	held.at = stamp   -- (only once whole: a pass cut short is made again next time)
+	held.at = bagStamp   -- (only once whole: a pass cut short is made again next time)
 	return held
 end
 
@@ -220,11 +257,55 @@ function Plan.Stack(item)
 	if at then return at[1], at[2] end
 end
 
--- Bags and prices change many times a frame (a whole scan, a stack split): told once, next frame.
-local Changed = Shy.Shop.Later(function()
+-- What ShyBags last read of your mailbox and bank, of everything a crate has to do with: its item, how many in each,
+-- three numbers an item it holds anywhere there.
+local function Elsewhere()
+	local read, n = reads.away, 0
+	wipe(read)
+	local mailed, banked = Bags("Mailed"), Bags("Banked")
+	if not (mailed or banked) then return read end
+	for _, set in ipairs(KINDS) do
+		for item in pairs(set) do
+			local m, b = mailed and mailed[item] or 0, banked and banked[item] or 0
+			if m ~= 0 or b ~= 0 then
+				read[n + 1], read[n + 2], read[n + 3] = item, m, b
+				n = n + 3
+			end
+		end
+	end
+	return read
+end
+
+-- Bags and prices change many times a frame (a whole scan, a stack split): told once, next frame, and only where
+-- what the crates read moved. Your bags and what ShyBags read of your mail and bank are weighed then: a change of
+-- anything else in them tells nothing.
+local due, bagsDue, awayDue, bagsKnown, awayKnown = false, false, false, false, false
+local Tell = Shy.Shop.Later(Shy.Clocked("crates: what changed", function()
+	if bagsDue then
+		bagsDue = false
+		Plan.Held()
+		if not (bagsKnown and Same(reads.bags, reads.bagsTold)) then
+			Copy(reads.bags, reads.bagsTold)
+			bagsKnown, due = true, true
+		end
+	end
+	if awayDue then
+		awayDue = false
+		local now = Elsewhere()
+		if not (awayKnown and Same(now, reads.awayTold)) then
+			Copy(now, reads.awayTold)
+			awayKnown, due = true, true
+		end
+	end
+	if not due then return end
+	due = false
 	stamp = stamp + 1
 	Shy:Fire("SHY_CRATES")
-end)
+end))
+local function Changed()
+	due = true
+	Tell()
+end
 Plan.Changed = Changed
 
 function Plan.SetPick(crate, item)
@@ -239,19 +320,27 @@ function Plan.Start()
 	events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 	events:SetScript("OnEvent", Shy.Clocked("crates: bags", function(_, event, item)
 		-- (An item's name came: only ours are worth drawing again for.)
-		if event == "GET_ITEM_INFO_RECEIVED" and not (wanted[item] or Plan.Is(item)) then return end
-		Changed()
+		if event == "GET_ITEM_INFO_RECEIVED" then
+			if wanted[item] or Plan.Is(item) then Changed() end
+			return
+		end
+		bagStamp = bagStamp + 1
+		bagsDue = true
+		Tell()
 	end))
-	-- What ShyBags read of your mailbox or bank changed.
+	-- What ShyBags read of your mailbox or bank.
 	Shy:On("SHY_BAGS_SCANNED", function(_, source)
-		if source == "mail" or source == "bank" or source == "sent" then Changed() end
+		if source ~= "mail" and source ~= "bank" and source ~= "sent" then return end
+		awayDue = true
+		Tell()
 	end)
+	-- (A price, a quote or a purchase of something no crate takes changes nothing here.)
+	local ITEMED = { bought = true, price = true, quote = true, failed = true }
+	local WHOLE = { scan = true, shown = true, closed = true }
 	Shy:On("SHY_AUCTION", function(why, item, count)
 		if why == "bought" and wanted[item] then bought[item] = (bought[item] or 0) + count end
 		if why == "closed" then wipe(bought) end
-		if why == "bought" or why == "scan" or why == "price" or why == "shown" or why == "closed" or why == "quote" or why == "failed" then
-			Changed()
-		end
+		if WHOLE[why] or (ITEMED[why] and (wanted[item] or Plan.Is(item))) then Changed() end
 	end)
 	if Shy.Memory then
 		Shy.Memory.Cache("crates: bundles", function()

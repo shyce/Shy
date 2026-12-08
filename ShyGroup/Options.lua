@@ -67,7 +67,7 @@ local function MessageEditor(parent, width)
 		Set(T.defaults.templates[at.value])
 	end)
 	reset:SetPoint("LEFT", words, "RIGHT", M.GAP, 0)
-	local when = UI.Text(f, "", 11, false, C.dim)
+	local when = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	when:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -M.UNDER)
 	when:SetJustifyH("LEFT")
 	when:SetWordWrap(false)
@@ -307,5 +307,13 @@ T:Settings({
 	{ section = "Group Finder" },
 	{ key = "takeover", label = "Replace the Group Finder", words = "lfg eye keybind",
 		desc = "The Group Finder's key, menu button and minimap eye open your group window instead." },
-	{ note ="The game's own Group Finder is still a click away, in your listing's ... menu." },
+	-- (Your listing's choices. One that's up is sent again by Update on the Run tab: the game takes it from a click there.)
+	{ key = "playstyle", label = "Listing style", words = "playstyle learning relaxed competitive carry",
+		items = function() return ns.Listing.STYLES end,
+		desc = "The style your next listing shows. The game keeps a listing's style while it's up." },
+	{ key = "friendly", label = "New players welcome", words = "newcomer new player friendly",
+		desc = "Your listing tells new players they're welcome." },
+	{ key = "voice", label = "Voice chat", words = "voice discord talk", items = function() return ns.Listing.Voices() end,
+		desc = "Your listing says which voice chat your group uses." },
+	{ note = "The game's own Group Finder is still a click away, in your listing's menu." },
 })

@@ -48,8 +48,8 @@ local BORDER = { x = -2, y = 4 }   -- the game's border (its heads' anchor) roun
 local RANK_H = 13
 local GATE_W = 24
 local CONTROL = 20                 -- a search box's and a small button's plate
-local ICON = { 0.08, 0.92, 0.08, 0.92 }
-local STATE                        -- TalentButtonUtil.BaseVisualState, once loaded
+local ICON = UI.ICON_TRIM
+local STATE                       -- TalentButtonUtil.BaseVisualState, once loaded
 
 local M
 -- The game's window is restyled only while the talent window is ours: with "Game's talent window" on it is the
@@ -138,13 +138,13 @@ local function Points(window)
 		p = CreateFrame("Frame", nil, window)
 		p:SetSize(1, 22)
 		p.label = p:CreateFontString(nil, "OVERLAY")
-		UI.TitleFace(p.label, 13)
+		UI.TitleFace(p.label, UI.TYPE.label)
 		p.label:SetPoint("LEFT", 0, 0)
 		p.label:SetText("Talent points")
 		p.plate = CreateFrame("Frame", nil, p)
 		p.plate:SetHeight(RANK_H + 3)
 		p.plate:SetPoint("LEFT", p.label, "RIGHT", 7, 0)
-		p.number = UI.Words(p.plate, 12)
+		p.number = UI.Words(p.plate, UI.TYPE.body)
 		p.number:SetPoint("CENTER", 0, 0)
 		own.points = p
 	end
@@ -219,7 +219,7 @@ local function RankPlate(button)
 	plate:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 6, -5)
 	plate:SetFrameLevel(button:GetFrameLevel() + 6)
 	UI.Skin(plate, C.panel, C.border)
-	local text = UI.Words(plate, 10)
+	local text = UI.Words(plate, UI.TYPE.small)
 	text:SetPoint("CENTER", 0, 0)
 	return plate, text
 end
@@ -255,7 +255,6 @@ local function DressButton(kit, button)
 		kit:Crop(icon, unpack(ICON))
 	end
 	local slot = kit:Tile(button, { to = icon, icon = icon })
-	if button.DisabledOverlay then slot:Clip(button.DisabledOverlay) end
 	if not d then
 		local plate, text = RankPlate(button)
 		d = { rank = plate, text = text }
@@ -309,7 +308,7 @@ local function DressHead(kit, head)
 		kit:Tile(head, { to = head.Icon, icon = head.Icon })
 	end
 	kit:Text(head.Name, C.head)
-	kit:FontObject(head.Name, UI.TitleFont(15))
+	kit:FontObject(head.Name, UI.TitleFont(UI.TYPE.card))
 	kit:Text(head.Name, C.head)
 	kit:Place(head.Name, nil, nil, { "LEFT", game and head.MainRing or head.Icon, "RIGHT", game and 4 or 9, 0 })
 	-- The points spent, on a plate after the name (ShyQuest's build flag hangs under the name).
@@ -415,7 +414,7 @@ local function Panes(kit, window)
 		-- A hairline round the pane: a tree is a page of its own.
 		local rim = ns.Own(kit, window, "rim" .. k, function(o)
 			local t = o:CreateTexture(nil, "BACKGROUND", nil, 3)
-			t:SetTexture(UI.EDGE)
+			UI.Mipped(t, UI.EDGE)
 			t:SetTextureSliceMargins(UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE)
 			return t
 		end)
@@ -444,7 +443,7 @@ local function Faces()
 	if not faces then
 		faces = { CreateFont("ShySkinTalentTab"), CreateFont("ShySkinTalentTabOn"), CreateFont("ShySkinTalentTabOff") }
 		for _, face in ipairs(faces) do
-			face:SetFontObject(UI.TitleFont(13))
+			face:SetFontObject(UI.TitleFont(UI.TYPE.label))
 			UI.Follow(face)   -- the tabs keep up with the theme's font
 		end
 		Theme.Ink(faces[1], OnPanel(C.dim))
@@ -560,7 +559,7 @@ local function DressChrome(kit, window)
 		kit:Place(box.searchIcon, 10, 10, { "LEFT", box, "LEFT", 2, 0 })
 		if box.Instructions then
 			kit:Text(box.Instructions, C.dim)
-			kit:FontObject(box.Instructions, UI.TextFont(11))
+			kit:FontObject(box.Instructions, UI.TextFont(UI.TYPE.note))
 			kit:Text(box.Instructions, C.dim)
 		end
 	end

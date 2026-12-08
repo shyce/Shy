@@ -17,12 +17,38 @@ local C = Shy.Skin.colors
 local INSET = 3     -- buttons overlap their neighbours by a few pixels
 local OPEN = 0.6    -- alpha of an open window's glow; Blizzard only shows and hides that texture
 
+-- A glyph of ours where the game's doesn't read in one color (the Shop's is a gold "W"): a button's name -> its file.
+-- A file holds the button's four states side by side, each a button's 32 x 40 units in the top of its quarter.
+local OURS = { StoreMicroButton = "Interface\\AddOns\\ShySkin\\Media\\MenuShop" }
+local CELL = {
+	rest = { coords = { 0, 0.25, 0, 0.625 } }, over = { coords = { 0.25, 0.5, 0, 0.625 } },
+	down = { coords = { 0.5, 0.75, 0, 0.625 } }, off = { coords = { 0.75, 1, 0, 0.625 } },
+}
+
+-- Ours goes on the textures the button already shows by state, so the game still picks the state.
+local function Wear(kit, button, art)
+	kit:Art(button:GetNormalTexture(), art, CELL.rest)
+	kit:Art(button:GetPushedTexture(), art, CELL.down)
+	kit:Art(button:GetDisabledTexture(), art, CELL.off)
+	-- (Pressed, the game lights the button with its pressed art.)
+	kit:Art(button:GetHighlightTexture(), art, button:GetButtonState() == "PUSHED" and CELL.down or CELL.over)
+	-- The glyph an alert flashes.
+	kit:Art(button.FlashContent, art, CELL.over)
+	kit:Tint(button.FlashContent, C.hover)
+end
+
+local function PaintGlyph(kit, button)
+	local art = OURS[button:GetName()]
+	if art then Wear(kit, button, art) end
+	kit:Button(button, C.glyph, C.lit, C.hover, button == MainMenuMicroButton)
+end
+
 local function PaintButton(kit, button)
 	kit:Hide(button.Background)
 	kit:Tile(button, { x = INSET, y = INSET })
 	kit:Lit(button.PushedBackground, button, UI.colors.fill, INSET, INSET)
 	kit:Fade(button.PushedBackground, OPEN)
-	kit:Button(button, C.glyph, C.lit, C.hover, button == MainMenuMicroButton)
+	PaintGlyph(kit, button)
 end
 
 -- Blizzard parents every micro button it uses to the menu.
@@ -42,6 +68,9 @@ local alert = {}                -- tip (the game's help tip), button (its micro 
 local deaf = {}                 -- tip -> what it had before it was faded and deafened
 local hooked = {}               -- tips whose OnHide is followed (they are pooled and reused)
 local keys                      -- { face, close }: the secure buttons over the card
+-- How long the keys' watch looks after the cursor moves (a drag moves the menu), and after they are laid (the card's
+-- hints slide down as it opens).
+local WATCH = { cursor = 0.25, laid = 1 }
 
 -- The button's name as its tooltip says it, without the key bound to it.
 local function Name(button)
@@ -138,7 +167,10 @@ local function Lay()
 	else
 		keys.close:Hide()
 	end
-	keys.at = { card:GetRect() }
+	local at = keys.at or {}
+	at[1], at[2], at[3], at[4] = card:GetRect()
+	keys.at = at
+	keys.driver:Wake(WATCH.laid)
 end
 
 -- The card moved or grew (its hints slid down, the menu was dragged): the keys follow.
@@ -170,15 +202,23 @@ local function Keys()
 	end
 	keys.close:SetScript("OnEnter", Pass("OnEnter"))
 	keys.close:SetScript("OnLeave", Pass("OnLeave"))
-	keys.face:SetScript("OnUpdate", Shy.Clocked("frame: menu alert keys", function()
-		if InCombatLockdown() then return end
+	-- The keys follow the card while it moves or grows, and rest once it stands. The watch is a plain frame on the face:
+	-- the face is secure, and nothing of ours is set on it in a fight.
+	keys.watch = CreateFrame("Frame", nil, keys.face)
+	keys.driver = Shy.Driver(keys.watch, "frame: menu alert keys", function()
+		if InCombatLockdown() then return false end
 		local card = Shy.Hover.Staying(CARD)
 		if not (card and alert.tip) then
 			PutKeysAway()
-		elseif Moved(card) then
-			Lay()
+			return false
 		end
-	end))
+		if not Moved(card) then return false end
+		Lay()
+		return true
+	end)
+	Shy.Hover.OnCursor(function()
+		if keys.face:IsShown() then keys.driver:Wake(WATCH.cursor) end
+	end)
 	return keys
 end
 
@@ -232,6 +272,17 @@ ns.Module({
 		hooksecurefunc("UpdateMicroButtons", function()
 			if m.on then PaintButtons(m.kit) end
 		end)
+		-- A press lays the game's art on the button's lit texture again, with no word to the menu: ours goes back on.
+		for name in pairs(OURS) do
+			local button = _G[name]
+			if button and button.SetPushed and button.SetNormal then
+				local function Again()
+					if m.on then PaintGlyph(m.kit, button) end
+				end
+				hooksecurefunc(button, "SetPushed", Again)
+				hooksecurefunc(button, "SetNormal", Again)
+			end
+		end
 		hooksecurefunc(HelpTip, "Show", function(_, _, info)
 			if not (m.on and info and info.system == SYSTEM) then return end
 			for tip in HelpTip.framePool:EnumerateActive() do
@@ -266,6 +317,11 @@ ns.Module({
 		PaintButtons(kit)
 		local tip = Showing()
 		if tip then Take(tip) end
+	end,
+
+	-- A change of theme: the buttons' colors (an alert's card wears the theme by itself).
+	Recolor = function(m, kit)
+		PaintButtons(kit)
 	end,
 
 	Clear = function()

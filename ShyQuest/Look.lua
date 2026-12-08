@@ -45,8 +45,8 @@ local under                  -- the panel's frame
 
 local CLEAR, WHITE = { 0, 0, 0, 0 }, { 1, 1, 1 }
 local GLYPH = Skin.GLYPH
-local CHECK = Shy.MEDIA .. "GlyphCheck"   -- drawn for the tracker's 16 units (the card's Check is for 10)
-local MARKS = ns.MARKS_SMALL
+local CHECK = Shy.MEDIA .. "GlyphCheck"
+local MARKS = ns.MARK_SHEET
 local PLATE, PLATE_LIT, ASK = ns.MarkPicture("badge"), ns.MarkPicture("lit"), ns.MarkPicture("?")
 local EMBLEM = {}            -- an objective's emblem, by kind (Marks.lua, KIND)
 for kind in pairs(ns.KIND) do EMBLEM[ns.ToneSign(kind)] = ns.MarkPicture(ns.ToneSign(kind)) end
@@ -163,6 +163,7 @@ local function Light(button)
 end
 
 -- Replaces Blizzard's check. Any other atlas a section sets on the same texture later is left as it is.
+local CHECKED = {}   -- (filled at each call: the kit keeps none)
 local function PaintCheck(icon)
 	if not icon:IsObjectType("Texture") then return end   -- some sections keep another object under this key
 	local atlas = icon:GetAtlas()
@@ -171,7 +172,8 @@ local function PaintCheck(icon)
 		if kit:Has(icon) then kit:Tint(icon, WHITE, true) end
 		return
 	end
-	kit:Art(icon, CHECK, { color = P.good })
+	CHECKED.color = P.good
+	kit:Art(icon, CHECK, CHECKED)
 end
 
 -- Colors only: all that changes on hover.
@@ -284,8 +286,19 @@ end
 
 -- Markers
 
+-- (One of each, filled again for each marker: a theme change paints every marker in the tracker. The kit reads
+-- them in the call and keeps none.)
+local AT, ART = { "CENTER", false, "CENTER", 0, 0 }, {}
+local function Art(texture, coords, color, blend)
+	ART.coords, ART.color, ART.blend = coords, color, blend
+	kit:Art(texture, MARKS, ART)
+end
+local function Center(region, on)
+	AT[2] = on
+	kit:Place(region, MARK, MARK, AT)
+end
+
 function PaintMarker(button)
-	local center = { "CENTER", button, "CENTER", 0, 0 }
 	local style = button.style
 	local ready = style == POIButtonUtil.Style.QuestComplete
 	local M = ns.MARK
@@ -296,24 +309,23 @@ function PaintMarker(button)
 	local tone = style == POIButtonUtil.Style.QuestInProgress and (button.questID and ns.QuestKind(button.questID) or "go") or nil
 	local worked = tone ~= nil and selected
 	local plate = (ready or worked) and PLATE_LIT or PLATE
-	kit:Art(button.NormalTexture, MARKS, { coords = plate, color = worked and ns.ToneColor(tone) or selected and M.focus or ready and M.gold or M.steel })
-	kit:Place(button.NormalTexture, MARK, MARK, center)
-	kit:Art(button.PushedTexture, MARKS, { coords = plate, color = M.hover })
-	kit:Place(button.PushedTexture, MARK, MARK, center)
-	kit:Art(button.HighlightTexture, MARKS, { coords = plate, color = M.hover, blend = "BLEND" })
-	kit:Place(button.HighlightTexture, MARK, MARK, center)
+	Art(button.NormalTexture, plate, worked and ns.ToneColor(tone) or selected and M.focus or ready and M.gold or M.steel)
+	Center(button.NormalTexture, button)
+	Art(button.PushedTexture, plate, M.hover)
+	Center(button.PushedTexture, button)
+	Art(button.HighlightTexture, plate, M.hover, "BLEND")
+	Center(button.HighlightTexture, button)
 	kit:Hide(button.Glow)
 
 	local display = button.Display
 	local icon = display.Icon
-	local middle = { "CENTER", display, "CENTER", 0, 0 }
 	if ready then
-		kit:Art(icon, MARKS, { coords = ASK, color = selected and WHITE or M.onGold })
-		kit:Place(icon, MARK, MARK, middle)
+		Art(icon, ASK, selected and WHITE or M.onGold)
+		Center(icon, display)
 	elseif tone then
 		-- The emblem of what the quest asks for next, in its color (Marks.lua, KIND).
-		kit:Art(icon, MARKS, { coords = EMBLEM[ns.ToneSign(tone)], color = worked and M.graphite or ns.ToneColor(tone) })
-		kit:Place(icon, MARK, MARK, middle)
+		Art(icon, EMBLEM[ns.ToneSign(tone)], worked and M.graphite or ns.ToneColor(tone))
+		Center(icon, display)
 	elseif kit:Has(icon) then
 		-- Another style (a lock, a direction): Blizzard's picture, untinted.
 		kit:Tint(icon, WHITE, true)
@@ -382,13 +394,20 @@ local function HeaderLine(header, drop, thin)
 	end
 end
 
+-- A header's words, HEAD_IN from the panel's left edge.
+local HEAD_AT = { "LEFT", false, "LEFT", HEAD_IN - GROUND.left, 0 }
+local function HeadWords(header)
+	HEAD_AT[2] = header
+	kit:Place(header.Text, nil, nil, HEAD_AT)
+end
+
 -- A section header ("Quests").
 local function PaintHeader(module)
 	local header = module.Header
 	-- Blizzard animates this background's alpha, so it is given nothing to draw instead of being faded.
 	kit:Art(header.Background, CLEAR)
 	kit:Text(header.Text, C.text)
-	kit:Place(header.Text, nil, nil, { "LEFT", header, "LEFT", HEAD_IN - GROUND.left, 0 })
+	HeadWords(header)
 	kit:Tint(header.Glow, P.hot)
 	kit:Tint(header.Shine, P.hot)
 	PaintFold(header.MinimizeButton, module.isCollapsed, SUB_GLYPH)
@@ -400,7 +419,7 @@ local function PaintTitle(grounded)
 	local header = ObjectiveTrackerFrame.Header
 	kit:Art(header.Background, CLEAR)
 	kit:Text(header.Text, C.text)
-	kit:Place(header.Text, nil, nil, { "LEFT", header, "LEFT", HEAD_IN - GROUND.left, 0 })
+	HeadWords(header)
 	PaintFold(header.MinimizeButton, ObjectiveTrackerFrame.isCollapsed, TOP_GLYPH)
 	-- The panel's title strip has its own line.
 	if not grounded then HeaderLine(header, TOP_LINE) end
@@ -456,9 +475,9 @@ local function PaintGround(strength)
 	kit:Plate(Under(), { key = "ground", panel = true, brackets = 10, title = STRIP, hud = true })
 end
 
--- The core's background strength setting.
+-- How dense the theme's ground is (UI.GroundAlpha).
 local function Strength()
-	return Shy.Theme.Strength()
+	return Shy.UI.GroundAlpha()
 end
 
 local function Paint()
@@ -474,13 +493,24 @@ local function Paint()
 	Refit()
 end
 
--- Restore Blizzard's look.
-local function Clear()
-	kit:Restore()
+-- What the look set outside its kit, let go.
+local function Unset()
 	Unink()
 	ResetBars()
 	for _, light in pairs(lights) do light:Hide() end
 	for _, mark in pairs(owned) do mark:Hide() end
+end
+
+-- Restore Blizzard's look.
+local function Clear()
+	kit:Restore()
+	Unset()
+end
+
+-- Painted again over what it wears (kit:Repaint): only what this paint leaves alone goes back.
+local function Over()
+	Unset()
+	Paint()
 end
 
 local function Hook()
@@ -514,8 +544,7 @@ local function Hook()
 		if not on or textSize < MIN_SIZE or textSize > MAX_SIZE then return end
 		size = textSize
 		Fonts()
-		Clear()
-		Paint()
+		kit:Repaint(Over)
 		Relayout()
 	end)
 end
@@ -527,6 +556,8 @@ function L.Apply(atLogin)
 	local was = on
 	-- Not while the other quest addon's tracker stands in for this one (Yield.lua): it is out of sight.
 	on = T.db.look.on and not (ns.Yield ~= nil and ns.Yield.To("tracker"))
+	-- (On as it was: painted over what it wears, and only what this paint leaves alone goes back, kit:Repaint.)
+	if on and was then return kit:Repaint(Over) end
 	Clear()
 	if on ~= was then
 		if on then ReadSize() end   -- while the fonts are still Blizzard's
@@ -558,5 +589,9 @@ Shy:On("SHY_LOGIN", function()
 	L.Apply(true)
 end)
 
--- What a kit painted keeps its colors: repaint on a theme change.
-Shy:On("SHY_THEME", function() L.Apply() end)
+-- What a kit painted keeps its colors: painted again on a theme change, at once while the tracker is in sight, else
+-- as it shows.
+function L.Themed() L.Apply() end
+Shy:On("SHY_THEME", function()
+	if not (on and ObjectiveTrackerFrame and Shy.WhenSeen(ObjectiveTrackerFrame, "look", L.Themed)) then L.Apply() end
+end)

@@ -5,18 +5,19 @@
 -- restored through DamageMeter:SetSessionWindowMinimized.
 -- Blizzard's header is 32 high. The title strip ends FOOT (25) under the window's top, its accent line
 -- 25..27, then Blizzard's to 34; the strip runs up from there as tall as every piece's header
--- (UI.HEAD_STRIP), so it starts TOP under the window's top (the -TOP in Shy.wings.meter). The words and
--- the three dropdowns stand on the strip's middle (PlaceLabels):
--- the type's name and its caret at the left, the timer, the segment and the cog at the right, the cog
--- where the faded minimize button was. Each dropdown is sized round what it shows, in the make of the
--- family's own (Chooser), and keeps the game's click and menu.
+-- (UI.HEAD_STRIP), so it starts TOP under the window's top (the -TOP in Shy.wings.meter). The header is the
+-- core's (UI.PieceHead), as every piece's: the type's name is its title, and the three dropdowns stand on its
+-- middle between its edges (PlaceLabels): the type's name and its caret at the left, the timer, the segment and
+-- the cog at the right, the cog where the faded minimize button was. Each dropdown is sized round what it shows,
+-- in the make of the family's own (Chooser), and keeps the game's click and menu.
 -- Blizzard resets the buttons' art on every hover, so it is faded and the glyphs are ours.
--- The panel fill is Blizzard's own background texture: Blizzard fades it to the meter's opacity setting.
+-- The panel's ground is the housing's: Blizzard's own background stays hidden, however often the game sets its alpha.
 -- The timer and type name are placed without the kit: in combat the timer's text is secret, and
 -- with it the size and position of everything anchored to it, which the kit would try to read.
 -- Nothing is anchored to the timer: it stands at the segment's dropdown and grows leftward.
 -- A row clips its contents and Blizzard keeps 2 between rows; each bar gets a face that fills its row.
--- Nothing reads a number or a color off the meter: they are secret in combat.
+-- Nothing reads a number or a color off the meter: they are secret in combat. One flag is read off a row,
+-- whether it is you (never secret): your own bar wears a bright line (Mine).
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -26,13 +27,11 @@ local CLASSES = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes" 
 local CROP = 0.018      -- trims each icon's own rim
 local CLEAR = { 0, 0, 0, 0 }
 local GLYPH = Shy.Skin.GLYPH
-local EDGE = 3          -- solid part of a panel's edge
 
 local STRIP = UI.HEAD_STRIP     -- title strip height
 local FOOT = 25                 -- the strip's foot under the window's top: its line then lies over Blizzard's list
 local TOP = FOOT - STRIP        -- the piece starts this far under the window's top
 local HEAD = TOP + STRIP + UI.LINE   -- where the list's background starts
-local HEADER = 32               -- Blizzard's header (DamageMeterSessionWindow.xml)
 ns.METER = { foot = FOOT, top = TOP }   -- (for whoever measures the piece: its tests)
 local TEXT = UI.TITLE_SIZE
 local ICON = 24                 -- a bar's icon box (DamageMeterEntry.xml)
@@ -60,9 +59,10 @@ local function LabelFont(size)
 	return UI.TitleFont(size or TEXT)
 end
 
-local function PaintLabel(kit, fontString)
+-- `color`: the header's words wear the pieces' header ink (UI.colors.text), as the core's title does.
+local function PaintLabel(kit, fontString, color)
 	kit:FontObject(fontString, LabelFont())
-	kit:Text(fontString, C.text)
+	kit:Text(fontString, color or C.text)
 end
 
 -- The class comes from the emblem's atlas, "classicon-<class>", not from the meter's data.
@@ -151,13 +151,59 @@ function PaintShadows(kit, bar)
 	kit:Art(bar.BackgroundEdge, CLEAR)
 end
 
+-- Your own bar: a bright line round it and a faint light over it, so you find yourself whatever the bars' colors
+-- and however short yours is. The game says which row is you (isLocalPlayer, never secret) and marks none.
+-- It fills a row again several times a second in a fight: the mark is set only as it changes.
+local MINE = { on = true, line = 0.75, wash = 0.07, marks = setmetatable({}, { __mode = "k" }),
+	sides = { { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true },
+		{ "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } } }
+
+local function Mine(entry)
+	local mark = MINE.marks[entry]
+	if not mark then return end
+	local mine = entry.isLocalPlayer
+	if issecretvalue(mine) then return end
+	mine = MINE.on and mine == true
+	if mark.on == mine then return end
+	mark.on = mine
+	mark.frame:SetShown(mine)
+end
+
+local function PaintMine(kit, entry)
+	local frame = ns.Own(kit, entry.StatusBar, "mine", function(owner)
+		local f = CreateFrame("Frame", nil, owner)
+		f:SetPoint("TOPLEFT", owner, "TOPLEFT", 0, RIM)
+		f:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", 0, -RIM)
+		local wash = f:CreateTexture(nil, "BACKGROUND")
+		wash:SetAllPoints()
+		Shy.Theme.Paint(wash, C.text, MINE.wash)
+		for _, side in ipairs(MINE.sides) do
+			local line = f:CreateTexture(nil, "ARTWORK")
+			line:SetPoint(side[1])
+			line:SetPoint(side[2])
+			if side[3] then line:SetHeight(1) else line:SetWidth(1) end
+			Shy.Theme.Paint(line, C.text, MINE.line)
+		end
+		return f
+	end)
+	local mark = MINE.marks[entry]
+	if not mark then
+		mark = { frame = frame }
+		MINE.marks[entry] = mark
+	end
+	mark.on = nil   -- (the kit has just shown it: said again)
+	Mine(entry)
+end
+
 -- list: the window the bar is in, for its bar height.
 local function PaintEntry(m, kit, entry, list)
 	local bar = entry.StatusBar
 	if not hooked[entry] then
 		hooked[entry] = true
 		hooksecurefunc(entry, "UpdateIcon", function(self)
-			if m.on then PaintIcon(m.kit, self) end
+			if not m.on then return end
+			PaintIcon(m.kit, self)
+			Mine(self)
 		end)
 		hooksecurefunc(entry, "SetStatusBarColor", function(self)
 			if m.on then FaceColor(self) end
@@ -170,8 +216,10 @@ local function PaintEntry(m, kit, entry, list)
 	PaintIcon(kit, entry)
 	PaintIconBorder(kit, entry, list)
 	if kit:Has(bar) then return end
-	PaintFace(kit, entry, kit:Bar(bar))
+	-- (The empty part of each bar a share of the piece's ground: a full meter is no more solid than the rest.)
+	PaintFace(kit, entry, kit:Bar(bar, { track = "ground" }))
 	PaintShadows(kit, bar)
+	PaintMine(kit, entry)
 	local _, size = bar.Name:GetFont()
 	kit:FontObject(bar.Name, UI.NameFont(math.floor(size + 0.5), "OUTLINE"))   -- player names: a font family
 	ns.Number(kit, bar.Value)
@@ -182,16 +230,14 @@ local function PaintEntries(m, kit, list)
 end
 
 -- The header's three dropdowns, in the family's make (UI.MenuButton's): what each shows, then our caret, a hover
--- box round both, the caret turned over while its menu is open, everything on the strip's middle (MID down from
--- the window's top) as every header's words and controls are. Each stays the game's button with the game's menu:
+-- box round both, the caret turned over while its menu is open, everything on the core header's middle as every
+-- header's words and controls are. Each stays the game's button with the game's menu:
 -- a pick sets what the meter reads back in a fight, and only the game's own click may set it (set from our code
 -- it would be tainted, and the meter could no longer work with its secret numbers).
 --   left:  the type's name and its caret (the type's dropdown, sized round them)
 --   right: the timer, then the segment's glyph and caret, then the cog and its caret
-local MID = TOP + UI.HEAD_MID
 local CONTROL = UI.HEAD.piece.line - UI.HEAD.piece.lip   -- a control's height: the strip under its lip
-local PAD = UI.MENU_BUTTON.pad   -- a chooser's room at each end (ns.Dropdown, "chooser")
-local EDGE_X = 11         -- words and glyphs start and end this far in, clear of the corner brackets
+local PAD = UI.MENU_BUTTON.pad   -- a chooser's room at each end (ns.Dropdown, "chooser"): past the header's edges
 local SPACE = 2           -- between the two choosers
 local TIMER_GAP = 4       -- between the timer and the segment's chooser
 local TIMER_ROOM = 40     -- what the type's name leaves the timer: "10:00" and its gap
@@ -202,6 +248,7 @@ local SEGMENT = { fight = GLYPH.sword, overall = GLYPH.sum, past = GLYPH.clock }
 
 local choosers = setmetatable({}, { __mode = "k" })   -- dropdown -> its chooser (ns.Dropdown)
 local pieces = setmetatable({}, { __mode = "k" })     -- window -> its housing's plate (PaintWindow)
+local heads = setmetatable({}, { __mode = "k" })      -- window -> its header (UI.PieceHead)
 local sized = {}                                       -- dropdown -> the game's size
 
 local function Size(button, width, height)
@@ -278,30 +325,30 @@ end
 local function FitKind(window)
 	local kind = window.DamageMeterTypeDropdown
 	local c, gear = choosers[kind], choosers[window.SettingsDropdown]
-	if not (c and gear) then return end
-	local most = window:GetWidth() - 2 * (EDGE_X - PAD) - 2 * gear.width - SPACE - TIMER_ROOM
+	local head = heads[window]
+	if not (c and gear and head) then return end
+	local most = window:GetWidth() - (head:Left() - PAD) - (head:Right() - PAD) - 2 * gear.width - SPACE - TIMER_ROOM
 	Size(kind, c:Fit(most), CONTROL)
 end
 
--- Stands the words and the three dropdowns on the strip's middle (ours), or all of them back at Blizzard's
--- anchors (DamageMeterSessionWindow.xml). The timer is placed, never measured: it stands at the segment's
--- chooser and grows leftward.
-local function PlaceLabels(window, ours)
+-- Stands the three dropdowns on the core header's middle between its edges (`head`: the type's name is the
+-- header's title, stood by it), or all of them back at Blizzard's anchors (DamageMeterSessionWindow.xml). The
+-- timer is placed, never measured: it stands at the segment's chooser and grows leftward.
+local function PlaceLabels(window, head)
 	local timer, session = window.SessionTimer, window.SessionDropdown
 	local kind = window.DamageMeterTypeDropdown
 	local name = kind.TypeName
 	local gear = window.SettingsDropdown
 	local header = window.Header
-	for _, region in ipairs({ timer, name, gear, session, kind }) do region:ClearAllPoints() end
-	if ours then
-		-- (Down with the chat's and the minimap's under a thick frame: the look the housing wears, UI.HeadDrop.)
-		local mid = MID + UI.HeadDrop(pieces[window])
-		gear:SetPoint("RIGHT", header, "TOPRIGHT", -(EDGE_X - PAD), -mid)
+	for _, region in ipairs({ timer, gear, session, kind }) do region:ClearAllPoints() end
+	if head then
+		-- (A chooser's plate stands its room past the header's edges: its words and glyphs on them.)
+		head:Stand(gear, "RIGHT", "RIGHT", -PAD)
 		session:SetPoint("RIGHT", gear, "LEFT", -SPACE, 0)
 		timer:SetPoint("RIGHT", session, "LEFT", -TIMER_GAP, 0)
-		kind:SetPoint("LEFT", header, "TOPLEFT", EDGE_X - PAD, -mid)
-		name:SetPoint("LEFT", header, "TOPLEFT", EDGE_X, -mid)
+		head:Stand(kind, "LEFT", "LEFT", -PAD)
 	else
+		name:ClearAllPoints()
 		gear:SetPoint("RIGHT", window.MinimizeButton, "LEFT", -2, -2)
 		session:SetPoint("RIGHT", gear, "LEFT", -2, 3)
 		timer:SetPoint("TOPLEFT", header, "TOPLEFT", 1, -9)
@@ -309,8 +356,8 @@ local function PlaceLabels(window, ours)
 		name:SetWidth(0)
 		name:SetPoint("LEFT", kind.Arrow, "RIGHT", 0, 3)
 		name:SetPoint("RIGHT", session, "LEFT", -5, 0)
+		name:SetWordWrap(true)
 	end
-	name:SetWordWrap(not ours)
 end
 
 local function PaintClose(kit, button, inset)
@@ -371,26 +418,20 @@ local function GripWindows(m, window, piece, plate)
 		kept = function(frame) frame:SetUserPlaced(false) end })
 end
 
--- The title strip and its line, in the top of Blizzard's header. The edge and lower brackets are the body's.
-local function PaintHead(kit, window)
-	local header = window.Header
-	-- (An inner piece of the window's housing: the body's plate wears the theme's look for the whole window, its
-	-- fill from the line down. The head has the piece's fill under its strip, as every header has: PaintWindow
-	-- carries it down to the body's.)
-	local head = kit:Plate(window, { key = "head", panel = true, cap = true, title = STRIP, to = header,
-		inset = { 0, TOP, 0, HEADER - HEAD - EDGE }, hud = true, looks = false })
-	head.edge:Hide()
-	head.brackets[3]:Hide()
-	head.brackets[4]:Hide()
-	return head
-end
-
 local function PaintWindow(m, kit, window)
 	kit:Art(window.Header, CLEAR)
 	SetFolding(window, true)
-	local head = PaintHead(kit, window)
-	PaintLabel(kit, window.SessionTimer)
-	PlaceLabels(window, true)
+	local body = window.MinimizeContainer
+	-- Blizzard's own background goes: the ground is the housing's, at the Background strength like every piece on
+	-- screen. The game shows it again whenever the meter's background opacity or style is set (HookWindow).
+	kit:Hide(body.Background)
+	-- One housing, head and body, as every piece: the body covers the whole window at the window's own level
+	-- (DamageMeterSessionWindow.xml), so the header's strip, its ground and its line are the body's too. On the window
+	-- they would draw under the body's look (a galaxy's sky over the header). The look is fitted to the whole window.
+	local piece = kit:Plate(body, { panel = true, cap = true, inset = PIECE, brackets = 10, hud = true, title = STRIP,
+		looks = { to = window, inset = { 0, TOP, 0, 0 }, fill = PIECE, head = HEAD - TOP } })
+	pieces[window] = piece
+	PaintLabel(kit, window.SessionTimer, UI.colors.text)
 
 	local minimize = window.MinimizeButton
 	kit:Hide(minimize:GetNormalTexture())
@@ -406,32 +447,15 @@ local function PaintWindow(m, kit, window)
 	Chooser(kit, session, { icons = SegmentIcon })
 	ShowSegment(window)
 	local kind = window.DamageMeterTypeDropdown
-	PaintLabel(kit, kind.TypeName)
+	-- The header is the core's, as every piece's: the type's name its title (the game's words, in the title's font,
+	-- ink and lettering), the dropdowns stood on its middle, in the look the whole window wears.
+	if heads[window] then heads[window]:Release() end
+	heads[window] = UI.PieceHead(piece, { words = kind.TypeName, kit = kit, fit = false,
+		lay = function(h) PlaceLabels(window, h) end })
 	Chooser(kit, kind, { words = kind.TypeName, icons = TYPE_ICONS })
 	FitKind(window)
-
-	local body = window.MinimizeContainer
-	-- Blizzard's own background (faded to the meter's opacity setting) goes: the fill is the housing's, at
-	-- the Background strength like every piece on screen.
-	kit:Hide(body.Background)
-	-- The edge and the two lower brackets; the upper corners are the head's. The theme's look (its shade, its
-	-- halo, its edge) is fitted to the whole window, head and body as one housing; the fill from the line down.
-	local piece = kit:Plate(body, { panel = true, cap = true, inset = PIECE, brackets = 10, hud = true,
-		looks = { to = window, inset = { 0, TOP, 0, 0 }, fill = { 0, HEAD, 0, 0 }, head = HEAD - TOP } })
-	piece.brackets[1]:Hide()
-	piece.brackets[2]:Hide()
-	-- (The header's words stood again by the look this housing wears now.)
-	pieces[window] = piece
-	PlaceLabels(window, true)
-	-- The head's fill reaches down to the body's, wherever the look sets that in: one fill, top to foot. Its top is
-	-- the body's fill's, carried up to the housing's top: set in from the edge as far as the look sets every fill (the
-	-- game's own look keeps it under its frame's metal), never on the edge itself.
-	head.fill:ClearAllPoints()
-	head.fill:SetPoint("TOPLEFT", piece.fill, "TOPLEFT", 0, HEAD - TOP)
-	head.fill:SetPoint("BOTTOMRIGHT", piece.fill, "TOPRIGHT")
 	-- The primary window's corners and sides are the meter's grip: a drag there sets its width and
-	-- height from that side. Every grip stands on the whole housing, head and body: the fill starts
-	-- under the head in every look but the forged one.
+	-- height from that side. Every grip stands on the whole housing, head and body.
 	if box and Shy.HUD.Grip and window == DamageMeter:GetPrimarySessionWindow() then
 		Shy.HUD.Grip(box, { size = true, over = function() return m.kit:Outline(piece) end })
 	end
@@ -457,6 +481,69 @@ local function PaintWindow(m, kit, window)
 	GripWindows(m, window, piece, plate)
 end
 
+-- A change of theme: what of a window the kit painted in the theme's colors. The housings, their header and your
+-- bar's mark wear the theme by themselves.
+local function RecolorWindow(m, kit, window)
+	local body = window.MinimizeContainer
+	if ns.ChooserColors then
+		ns.ChooserColors(kit, window.SettingsDropdown)
+		ns.ChooserColors(kit, window.SessionDropdown)
+		ns.ChooserColors(kit, window.DamageMeterTypeDropdown)
+	end
+	PaintLabel(kit, window.SessionTimer, UI.colors.text)
+	PaintLabel(kit, body.NotActive)
+	PaintEntry(m, kit, body.LocalPlayerEntry, window)
+	PaintEntries(m, kit, window)
+	local breakdown = body.SourceWindow
+	kit:Art(breakdown.Background, C.panel)
+	PaintClose(kit, breakdown.CloseButton, CLOSE)
+	PaintEntries(m, kit, breakdown)
+end
+
+-- The meter is one piece in the screen's order while it is dressed: the frame Edit Mode places, and each window a
+-- step over it by its index, as the game stacks them. The game sets a window's level anew each time it sets one up
+-- (DamageMeter.lua, SetupSessionWindow), so each is stood again from there. Off, all of it is the game's again.
+local Layer = { opts = { theirs = true } }
+
+function Layer.Back(window)
+	window:SetFrameLevel(window:GetSessionWindowIndex())
+end
+Layer.opts.back = Layer.Back
+
+function Layer.Over(frame)
+	local seen = frame:IsVisible()
+	if issecretvalue(seen) or seen ~= true then return false end
+	local over = frame:IsMouseOver()
+	return not issecretvalue(over) and over == true
+end
+
+function Layer.Under(window)
+	if Layer.Over(window) or Layer.Over(window.MinimizeContainer.SourceWindow) then Layer.hit = true end
+end
+
+-- A press on any of its windows is a press on the meter.
+function Layer.Hit()
+	Layer.hit = false
+	DamageMeter:ForEachSessionWindow(Layer.Under)
+	return Layer.hit
+end
+
+function Layer.Keep(window)
+	if Layer.unit then Layer.unit:Keep(window, window:GetSessionWindowIndex(), Layer.opts) end
+end
+
+function Layer.Set(on)
+	local Layers = Shy.Layers
+	if not Layers then return end
+	if on and not Layer.unit then
+		Layer.unit = Layers.Piece(DamageMeter, { id = "shyskin.meter", theirs = true, hit = Layer.Hit })
+		DamageMeter:ForEachSessionWindow(Layer.Keep)
+	elseif not on and Layer.unit then
+		Layer.unit:Free()
+		Layer.unit = nil
+	end
+end
+
 local function HookWindow(m, window)
 	if hooked[window] then return end
 	hooked[window] = true
@@ -469,6 +556,11 @@ local function HookWindow(m, window)
 	end)
 	hooksecurefunc(window, "SetMinimized", function(self)
 		if m.on then SetFolding(self, true) end
+	end)
+	-- The game sets its background's alpha anew with every change of the meter's background opacity or style (an
+	-- Edit Mode layout applied, ours too): it stays hidden under our ground.
+	hooksecurefunc(window, "UpdateBackground", function(self)
+		if m.on then m.kit:Hide(self:GetBackground()) end
 	end)
 	-- Blizzard gives its corner handle the mouse with the window's: ours stays the only one.
 	hooksecurefunc(window, "SetNonInteractive", function(self, nonInteractive)
@@ -516,15 +608,32 @@ ns.Module({
 	console = true,   -- a wing of the console, as chat is: dressed while it is in use (ModuleMixin:IsOn)
 	words = "dps healing",
 
+	options = {
+		{ key = "mine", piece = "shyskin.meter", label = "Mark your bar", default = true,
+			desc = "Your own bar wears a bright outline, so you find yourself at a glance." },
+	},
+
 	Ready = function()
 		local _, loaded = C_AddOns.IsAddOnLoaded("Blizzard_DamageMeter")
 		return loaded
+	end,
+
+	-- Its "when it shows" rule fades the meter while the game keeps it up. The game's own choice in Edit Mode hides
+	-- it outright, so ours waits for that one to say Always.
+	shows = { id = "shyskin.meter", label = "The damage meter" },
+	Showable = function()
+		local own = DamageMeter and DamageMeter.visibility
+		if own ~= nil and own ~= Enum.DamageMeterVisibility.Always then
+			return false, "Edit Mode already hides the meter at times. Set it to always visible there to use this."
+		end
+		return true
 	end,
 
 	Hook = function(m)
 		-- (In use while dressed, and while the console places it as chat's pair on the game's own bars.)
 		box = Shy.HUD.Adopt(DamageMeter, {
 			id = "shyskin.meter", title = "Damage meter", editMode = true,
+			shows = { shown = function() return m.on == true end },
 			active = function()
 				local dock = Shy.addons.Dock
 				return m.on or (dock ~= nil and dock.MeterHomed ~= nil and dock:MeterHomed() == true)
@@ -534,14 +643,24 @@ ns.Module({
 		hooksecurefunc(DamageMeter, "SetupSessionWindow", function(self, index)
 			local window = self:GetSessionWindow(index)
 			HookWindow(m, window)
+			-- (The game has just set its level.)
+			Layer.Keep(window)
 			if m.on then PaintWindow(m, m.kit, window) end
 		end)
 	end,
 
 	Paint = function(m, kit)
+		MINE.on = m.opt.mine ~= false
 		DamageMeter:ForEachSessionWindow(function(window) PaintWindow(m, kit, window) end)
+		Layer.Set(true)
 		Shy.HUD.Apply(box)
 		TellDock(true)
+		if Shy.Visible then Shy.Visible.Refresh() end   -- (its rule is in use while it is dressed)
+	end,
+
+	-- A change of theme: every window's colors.
+	Recolor = function(m, kit)
+		DamageMeter:ForEachSessionWindow(function(window) RecolorWindow(m, kit, window) end)
 	end,
 
 	Clear = function(m)
@@ -550,13 +669,25 @@ ns.Module({
 		-- The kit doesn't track the label anchors, the dropdowns' sizes, the minimize button or the corner
 		-- handles' mouse.
 		DamageMeter:ForEachSessionWindow(function(window)
-			PlaceLabels(window, false)
+			if heads[window] then
+				heads[window]:Release()
+				heads[window] = nil
+			end
+			PlaceLabels(window, nil)
 			SetFolding(window, m.on)
 			SetHandle(m.kit, window.MinimizeContainer.ResizeButton, false)
 			SetHandle(m.kit, window.MinimizeContainer.SourceWindow.ResizeButton, false)
 		end)
 		Unsize()
 		-- Clear also runs before a repaint; only switching off changes the wing.
-		if not m.on then TellDock(false) end
+		if not m.on then
+			Layer.Set(false)
+			TellDock(false)
+			-- (The game's background at the opacity it holds now, not the one the kit found it at.)
+			DamageMeter:ForEachSessionWindow(function(window)
+				window:GetBackground():SetAlpha(window:GetBackgroundAlpha())
+			end)
+		end
+		if Shy.Visible then Shy.Visible.Refresh() end
 	end,
 })

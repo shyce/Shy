@@ -313,7 +313,9 @@ end
 -- these tables when the game lets its entry go.
 
 local meta = setmetatable({}, { __mode = "k" })     -- the game's entry -> what we know of its line
-local byArgs = setmetatable({}, { __mode = "k" })   -- a line's event arguments -> the same (kept by copies and remade lines)
+local byArgs = setmetatable({}, { __mode = "kv" })  -- a line's event arguments -> the same (kept by copies and remade lines)
+-- (Weak both ways: the line holds its args, and the game's Lua never lets a weak key go while its own value
+-- holds it. The line stays while the game's entry does, through `meta`.)
 local byId = setmetatable({}, { __mode = "v" })     -- a timestamp link's id -> the line
 local TEXTS = 512
 local byText, ring, ringAt = {}, {}, 0              -- the newest lines by their words, for copies that carry nothing else
@@ -353,6 +355,16 @@ local function Shown(line)
 	return text, hit
 end
 
+-- A line said at another time, written into a window now (a whisper of before): its time is the time it was said,
+-- shown once. Where lines aren't given their time here, it is written before the words.
+local saidAt
+function F.AddAt(frame, text, r, g, b, t)
+	if not (db.enabled and db.timestamps ~= "none") then text = F.Time(t) .. text end
+	saidAt = t
+	frame:AddMessage(text, r, g, b)
+	saidAt = nil
+end
+
 -- Post-hook on each chat frame's AddMessage: the entry the game has just put at the front of its
 -- history is this line's. The message, the author and the event can be secret.
 function F.OnAddMessage(frame, message, r, g, b, infoID, accessID, typeID, event, eventArgs)
@@ -365,7 +377,7 @@ function F.OnAddMessage(frame, message, r, g, b, infoID, accessID, typeID, event
 	local author = args and args[2]
 	if author and (Secret(author) or author == "") then author = nil end
 	if Secret(event) then event = nil end
-	local line = Note(message, time(), event, author, args)
+	local line = Note(message, saidAt or time(), event, author, args)
 	meta[entry] = line
 	local _, hit = Shown(line)
 	if hit then ns.OnMention(args and args[11]) end

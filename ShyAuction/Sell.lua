@@ -462,7 +462,7 @@ local function DrawStrip(width, done, todo, sending)
 		k = k + 1
 		local s = strip.segs[k]
 		if not s then
-			s = { bar = strip:CreateTexture(nil, "ARTWORK"), word = Shop.Text(strip, UI.NameFont(10), C.dim) }
+			s = { bar = strip:CreateTexture(nil, "ARTWORK"), word = Shop.Text(strip, UI.NameFont(UI.TYPE.small), C.dim) }
 			s.bar:SetColorTexture(1, 1, 1, 1)
 			s.bar:SetHeight(L.rail)
 			strip.segs[k] = s
@@ -691,7 +691,7 @@ local function DrawCard(width, height)
 end
 
 local function Field(parent, label, y)
-	local word = Shop.Text(parent, UI.TextFont(10), C.dim)
+	local word = Shop.Text(parent, UI.TextFont(UI.TYPE.small), C.dim)
 	word:SetPoint("TOPLEFT", 0, y - 6)
 	word:SetText(label)
 	return word
@@ -700,7 +700,7 @@ end
 -- Space posts while this page is up (out of a fight: the game refuses keys changed in one, and a fight takes it back).
 local keys = CreateFrame("Frame")
 local function Keys()
-	if InCombatLockdown() or not card then return end
+	if InCombatLockdown() or not (card and card.made) then return end
 	local on = T.db.spacePosts == true and page:IsVisible()
 	if on == keys.on then return end
 	keys.on = on
@@ -717,11 +717,11 @@ local function Facts()
 		local f = {}
 		f.swatch = card:CreateTexture(nil, "ARTWORK")
 		f.swatch:SetColorTexture(1, 1, 1, 1)
-		f.label = Shop.Text(card, UI.NameFont(9), C.dim)
+		f.label = Shop.Text(card, UI.NameFont(UI.TYPE.tiny), C.dim)
 		f.label:SetText(Shop.Upper(words[i]))
-		f.note = Shop.Text(card, UI.NameFont(9), C.dim)
+		f.note = Shop.Text(card, UI.NameFont(UI.TYPE.tiny), C.dim)
 		f.note:SetPoint("LEFT", f.label, "RIGHT", 5, 0)
-		f.value = Shop.Text(card, UI.NameFont(13), C.text)
+		f.value = Shop.Text(card, UI.NameFont(UI.TYPE.label), C.text)
 		f.label:SetPoint("LEFT", f.swatch, "RIGHT", 5, 0)
 		card.facts[i] = f
 	end
@@ -764,7 +764,11 @@ local function Rail()
 	card.rail = rail
 end
 
-local function Build(frame)
+-- Made in steps, a group of widgets each, so the window can make it in turns while another page is up (Window.lua).
+-- Nothing reads the card before the last step: the page is drawn only once it is whole.
+local Steps = {}
+
+Steps[1] = function(frame)
 	page = frame
 	local kick = Shop.Kicker(page)
 	kick:SetPoint("TOPLEFT", 10, -4)
@@ -780,7 +784,9 @@ local function Build(frame)
 		state.up = nil
 		Pick(row.id)
 	end })
+end
 
+Steps[#Steps + 1] = function()
 	card = CreateFrame("Frame", nil, page)
 	card:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 14, 22)
 	card:SetPoint("BOTTOMRIGHT", -12, 6)
@@ -788,26 +794,29 @@ local function Build(frame)
 	card.icon:SetSize(40, 40)
 	card.icon:SetPoint("TOPLEFT")
 	card.slot = Shy.Slot.New(card, { to = card.icon, icon = card.icon, size = 40, hover = false })
-	card.have = Shop.Text(card, UI.TextFont(10), C.dim)
+	card.have = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.have:SetPoint("TOPRIGHT", 0, -4)
 	card.have:SetJustifyH("RIGHT")
-	card.name = Shop.Text(card, UI.TitleFont(16), C.text)
+	card.name = Shop.Text(card, UI.TitleFont(UI.TYPE.lead), C.text)
 	card.name:SetPoint("TOPLEFT", card.icon, "TOPRIGHT", 10, -1)
 	card.name:SetPoint("RIGHT", card.have, "LEFT", -8, 0)
 	card.name:SetJustifyH("LEFT")
 	card.name:SetWordWrap(false)
-	card.market = Shop.Text(card, UI.TextFont(10), C.dim)
+	card.market = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.market:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -5)
+	card:Hide()
+end
 
-	Facts()
-	Rail()
+Steps[#Steps + 1] = Facts
+Steps[#Steps + 1] = Rail
 
+Steps[#Steps + 1] = function()
 	Field(card, "Each", Y.each)
 	card.price = CreateFrame("EditBox", nil, card)
 	card.price:SetSize(L.price, 22)
 	card.price:SetPoint("TOPLEFT", L.field, Y.each)
 	card.price:SetAutoFocus(false)
-	card.price:SetFontObject(UI.NameFont(12))
+	card.price:SetFontObject(UI.NameFont(UI.TYPE.body))
 	card.price:SetTextInsets(6, 6, 0, 0)
 	UI.Skin(card.price, C.bg, C.border)
 	card.price:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
@@ -824,26 +833,31 @@ local function Build(frame)
 			ns.Window.Stale()
 		end
 	end)
-	card.hint = Shop.Text(card, UI.TextFont(10), C.dim)
+	card.hint = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.hint:SetPoint("LEFT", card.price, "RIGHT", 8, 0)
 	-- Why the price is what it is.
-	card.reason = Shop.Text(card, UI.TextFont(10), C.dim)
+	card.reason = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.reason:SetPoint("TOPLEFT", 0, Y.reason)
 	card.reason:SetPoint("RIGHT")
 	card.reason:SetJustifyH("LEFT")
 	card.reason:SetWordWrap(false)
+end
 
+Steps[#Steps + 1] = function()
 	Field(card, "How many", Y.many)
 	card.count = Shop.Stepper(card, { width = L.count, height = 22, max = "All", onChange = function(n)
 		state.count = n
 		ns.Window.Stale()
 	end })
 	card.count:SetPoint("TOPLEFT", L.field, Y.many)
-	card.posts = Shop.Text(card, UI.TextFont(10), C.dim)
+	card.posts = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.posts:SetPoint("TOPLEFT", L.field + L.count + 10, Y.many - 6)
 	card.posts:SetPoint("RIGHT")
 	card.posts:SetJustifyH("LEFT")
 	card.posts:SetWordWrap(false)
+end
+
+Steps[#Steps + 1] = function()
 	card.strip = CreateFrame("Frame", nil, card)
 	card.strip:SetPoint("TOPLEFT", L.field, Y.strip)
 	card.strip:SetPoint("RIGHT")
@@ -853,41 +867,54 @@ local function Build(frame)
 	card.strip.lit:SetHeight(1)
 	card.strip.lit:SetColorTexture(1, 1, 1, 1)
 	UI.Paint(card.strip.lit, C.hot, 0.9)
+end
+
+Steps[#Steps + 1] = function()
 	Field(card, "For", Y["for"])
 	card.duration = UI.Segments(card, { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE }, function(i)
 		state.duration = i
 		ns.Window.Stale()
 	end, { height = 22 })
 	card.duration:SetPoint("TOPLEFT", L.field, Y["for"])
+end
 
+Steps[#Steps + 1] = function()
 	-- The money: the deposit and the cut on the left, what you get on the right.
-	local depositWord = Shop.Text(card, UI.TextFont(10), C.dim)
+	local depositWord = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	depositWord:SetPoint("TOPLEFT", 0, Y.sums)
 	depositWord:SetText("Deposit, back when it sells")
-	card.deposit = Shop.Text(card, UI.NameFont(10), C.text)
+	card.deposit = Shop.Text(card, UI.NameFont(UI.TYPE.small), C.text)
 	card.deposit:SetPoint("LEFT", depositWord, "RIGHT", 6, 0)
-	card.cutWord = Shop.Text(card, UI.TextFont(10), C.dim)
+	card.cutWord = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.cutWord:SetPoint("TOPLEFT", 0, Y.sums - L.line)
-	card.cut = Shop.Text(card, UI.NameFont(10), C.text)
+	card.cut = Shop.Text(card, UI.NameFont(UI.TYPE.small), C.text)
 	card.cut:SetPoint("LEFT", card.cutWord, "RIGHT", 6, 0)
-	card.netWord = Shop.Text(card, UI.TextFont(10), C.dim)
+	card.netWord = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.netWord:SetPoint("TOPRIGHT", 0, Y.sums)
 	card.netWord:SetJustifyH("RIGHT")
-	card.net = Shop.Text(card, UI.NameFont(13), C.text)
+	card.net = Shop.Text(card, UI.NameFont(UI.TYPE.label), C.text)
 	card.net:SetPoint("TOPRIGHT", card.netWord, "BOTTOMRIGHT", 0, -2)
 	card.net:SetJustifyH("RIGHT")
+end
 
+Steps[#Steps + 1] = function()
 	card.skip = UI.Button(card, "Skip", L.skip, function() Skip() end)
 	card.skip:SetHeight(26)
 	card.skip:SetPoint("TOPRIGHT", 0, Y.post)
+end
+
+Steps[#Steps + 1] = function()
 	card.post = UI.Button(card, "Post", 160, function() Post() end)
 	card.post:SetHeight(26)
 	card.post:SetPoint("TOPLEFT", 0, Y.post)
 	card.post:SetPoint("RIGHT", card.skip, "LEFT", -6, 0)
 	-- The key that posts too, said at the button's end.
-	card.post.key = Shop.Text(card.post, UI.NameFont(9), C.dim)
+	card.post.key = Shop.Text(card.post, UI.NameFont(UI.TYPE.tiny), C.dim)
 	card.post.key:SetPoint("RIGHT", -10, 0)
 	card.post.key:SetText(Shop.Upper(KEY.word))
+end
+
+Steps[#Steps + 1] = function()
 	-- (What Space clicks: a button of ours with a name, as a key can only click one by its name.)
 	local press = CreateFrame("Button", KEY.button, card)
 	press:SetSize(1, 1)
@@ -900,7 +927,7 @@ local function Build(frame)
 		end
 	end)
 	-- Under Post: what holds it back, the auction house's warning or error. Its two lines are kept, said or not.
-	card.why = Shop.Text(card, UI.TextFont(10), C.bad)
+	card.why = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.bad)
 	card.why:SetPoint("TOPLEFT", 0, Y.why)
 	card.why:SetPoint("RIGHT")
 	card.why:SetJustifyH("LEFT")
@@ -910,11 +937,16 @@ local function Build(frame)
 	card.kick = Shop.Kicker(card)
 	card.kick:SetPoint("TOPLEFT", 0, Y.kick)
 	card.kick:SetPoint("RIGHT")
-	card.kick.tail = Shop.Text(card.kick, UI.NameFont(10), C.dim)
+	card.kick.tail = Shop.Text(card.kick, UI.NameFont(UI.TYPE.small), C.dim)
 	card.kick.tail:SetPoint("TOPRIGHT")
 	card.kick.tail:SetJustifyH("RIGHT")
 	card.rungs = {}
-	for i = 1, L.rungs do
+end
+
+-- The auction house's rows, a few a step.
+local RUNGS = 2
+local function Rungs(from)
+	for i = from, math.min(L.rungs, from + RUNGS - 1) do
 		-- A row of the auction house's: clicked, your price a copper under it (or at it, where it's yours).
 		local r = CreateFrame("Button", nil, card)
 		r:SetHeight(L.rung)
@@ -928,14 +960,14 @@ local function Build(frame)
 		r.bar:SetAlpha(0.22)
 		r.hot = r:CreateTexture(nil, "BACKGROUND", nil, -1)
 		r.hot:SetAllPoints()
-		r.hot:SetColorTexture(1, 1, 1, 0.05)
+		UI.Paint(r.hot, C.hot, UI.HOVER.row)
 		r.hot:Hide()
-		r.count = Shop.Text(r, UI.NameFont(11), C.text)
+		r.count = Shop.Text(r, UI.NameFont(UI.TYPE.note), C.text)
 		r.count:SetPoint("LEFT", 6, 0)
-		r.off = Shop.Text(r, UI.NameFont(10), C.dim)
+		r.off = Shop.Text(r, UI.NameFont(UI.TYPE.small), C.dim)
 		r.off:SetPoint("RIGHT", -6, 0)
 		r.off:SetJustifyH("RIGHT")
-		r.money = Shop.Text(r, UI.NameFont(11), C.text)
+		r.money = Shop.Text(r, UI.NameFont(UI.TYPE.note), C.text)
 		r.money:SetPoint("RIGHT", -76, 0)
 		r.money:SetJustifyH("RIGHT")
 		r:SetScript("OnEnter", function(self) self.hot:Show() end)
@@ -952,7 +984,13 @@ local function Build(frame)
 		end)
 		card.rungs[i] = r
 	end
-	card:Hide()
+end
+for from = 1, L.rungs, RUNGS do
+	Steps[#Steps + 1] = function() Rungs(from) end
+end
+
+Steps[#Steps + 1] = function()
+	card.made = true
 	page:HookScript("OnShow", Keys)
 	page:HookScript("OnHide", Keys)
 end
@@ -1038,7 +1076,11 @@ local function Count()
 	return 0
 end
 
-ns.AddPage({ key = "sell", label = "Sell", order = 2, Build = Build, Draw = Draw, Count = Count })
+-- (Build: every step at once, for whatever asks for the page whole.)
+local function Build(frame)
+	for _, step in ipairs(Steps) do step(frame) end
+end
+ns.AddPage({ key = "sell", label = "Sell", order = 2, Steps = Steps, Build = Build, Draw = Draw, Count = Count })
 -- (Exposed for inspection.)
 ns.SellPage = { state = state, Parts = function() return list, card end, Post = Post, Skip = Skip }
 -- A whole scan read the prices afresh: the list is ranked by them again. A price seen: the rows show it.

@@ -228,8 +228,8 @@ end
 
 -- NPC names
 
--- Reaction colors; must match ShyTip's.
-local HOSTILE, NEUTRAL, FRIENDLY, TAPPED = { 1, 0.27, 0.27 }, { 1, 0.85, 0.25 }, { 0.35, 1, 0.40 }, { 0.6, 0.6, 0.6 }
+local REACTION = Shy.Theme.REACTION
+local HOSTILE, NEUTRAL, FRIENDLY, TAPPED = REACTION.hostile, REACTION.neutral, REACTION.friendly, REACTION.tapped
 local ELITE = { elite = true, rareelite = true, worldboss = true }
 local TITLE_GAP = 2
 
@@ -418,7 +418,7 @@ classNames = ns.Feature({
 			settle = true, format = function(v) return tostring(math.floor(v + 0.5)) end,
 			desc = "How big player names are. A long name is never cut short." },
 		{ key = "lift", kind = "slider", label = "Name height", min = -20, max = 40, step = 1, default = 0,
-			settle = true, enabled = function(f) return f.opt.friendly end,
+			settle = true, enabled = function(f) return f.opt.friendly end, widest = 0,
 			format = function(v) return v == 0 and "Right above the head" or ((v > 0 and "+" or "") .. math.floor(v + 0.5)) end,
 			desc = "How far above the head a friendly name sits." },
 		{ key = "outline", kind = "dropdown", label = "Outline", default = "thin", enabled = Restyled,
@@ -481,8 +481,13 @@ local function RepaintTarget()
 	end
 end
 
+-- Of the names, only the job lines wear the theme's color: a swap recolors them and draws nothing again.
 Shy:On("SHY_THEME", function()
-	if npcNames.running then RepaintNames() end
+	if not npcNames.running then return end
+	local c = Shy.UI.colors.head
+	for frame, title in pairs(ourTitles) do
+		if not frame:IsForbidden() then title:SetTextColor(c[1], c[2], c[3]) end
+	end
 end)
 
 local function RepaintUnit(_, _, unit)

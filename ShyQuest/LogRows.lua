@@ -403,7 +403,7 @@ local function MarkClick(self, button)
 end
 
 local function NewMark(row)
-	local mark = ns.CreateMark(row, MARK, "small")
+	local mark = ns.CreateMark(row, MARK)
 	mark:SetPoint("TOPLEFT", row, "TOPLEFT", MARK_X, MARK_Y)
 	mark:SetMouseMotionEnabled(true)
 	mark:SetMouseClickEnabled(true)
@@ -527,7 +527,7 @@ local function NewHit(line)
 	hit.bar:SetPoint("BOTTOMLEFT", hit.back, "BOTTOMLEFT")
 	hit.emblem = hit:CreateTexture(nil, "ARTWORK")
 	hit.emblem:SetSize(EMBLEM, EMBLEM)
-	hit.emblem:SetTexture(ns.MARKS_SMALL)
+	Shy.UI.Mipped(hit.emblem, ns.MARK_SHEET)
 	hit:SetScript("OnEnter", Safe(LineEnter))
 	hit:SetScript("OnLeave", Safe(LineLeave))
 	hit:SetScript("OnClick", Safe(LineClick))
@@ -786,7 +786,7 @@ local LIST = {
 	wide = 300, tall = 560, least = { 240, 260 },
 	seam = 4,                                  -- between it and the map it is docked beside (Shy.HUD's)
 	strip = 34,                                -- the strip at the list's head that says what leads you off your guide
-	pad = 8, mark = 16, name = 12, small = 11, caps = 10,
+	pad = 8, mark = 16, name = UI.TYPE.body, small = UI.TYPE.note, caps = UI.TYPE.small,
 	row = 18, line = 14, heading = 22, apart = 6, gap = 4, most = 4,
 	after = 4,                                 -- room at a row's right, as its light's bar leaves room at its left (UI.ROW_INSET)
 	switch = 132, control = 22, between = 6,   -- the Zone | Guide switch, the filter box, and the room between rows of them
@@ -936,7 +936,7 @@ local function ListRow(parent)
 	local row = CreateFrame("Button", nil, parent)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	row.light = UI.RowLight(row, { top = 1, bottom = 1 })
-	row.mark = ns.CreateMark(row, LIST.mark, "small")
+	row.mark = ns.CreateMark(row, LIST.mark)
 	row.mark:SetPoint("TOPLEFT", row, "TOPLEFT", UI.ROW_INSET, -1)
 	row.mark:EnableMouse(false)
 	row.name = UI.Text(row, "", LIST.name)
@@ -952,7 +952,7 @@ local function ListRow(parent)
 	row.track.glyph = row.track:CreateTexture(nil, "ARTWORK")
 	row.track.glyph:SetSize(LIST.tick, LIST.tick)
 	row.track.glyph:SetPoint("CENTER")
-	row.track.glyph:SetTexture(Shy.Skin.GLYPH.tick)
+	UI.Mipped(row.track.glyph, Shy.Skin.GLYPH.tick)
 	row.track:SetScript("OnClick", Safe(function(self)
 		local id = self:GetParent().id
 		if not id then return end
@@ -1032,7 +1032,7 @@ local function ListPaint(row, entry, wide, leading, aside)
 				row.wash:SetAllPoints()
 				row.wash:SetColorTexture(1, 1, 1, 1)
 			end
-			row.wash:SetGradient("HORIZONTAL", CreateColor(wash[1], wash[2], wash[3], 0.20), CreateColor(wash[1], wash[2], wash[3], 0.03))
+			Shy.Gradient(row.wash, "HORIZONTAL", wash[1], wash[2], wash[3], 0.20, wash[1], wash[2], wash[3], 0.03)
 			row.wash:Show()
 		elseif row.wash then
 			row.wash:Hide()
@@ -1110,7 +1110,7 @@ local function ListHeading(parent, i)
 		h:RegisterForClicks("LeftButtonUp")
 		h.caret = h:CreateTexture(nil, "ARTWORK")
 		h.caret:SetSize(LIST.caret, LIST.caret)
-		h.caret:SetTexture(Shy.Skin.GLYPH.caret)
+		UI.Mipped(h.caret, Shy.Skin.GLYPH.caret)
 		h.caret:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", 0, 5)
 		h.text = UI.Text(h, "", LIST.caps, false, C.dim)
 		h.text:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", LIST.caret + 4, 5)
@@ -1133,7 +1133,7 @@ local function ListHeading(parent, i)
 		h.rule:SetHeight(1)
 		h.rule:SetPoint("LEFT", h.text, "RIGHT", 6, 0)
 		h.rule:SetPoint("RIGHT", h.count, "LEFT", -6, 0)
-		UI.Paint(h.rule, C.border, 0.6)
+		UI.Paint(h.rule, C.border, UI.RULE.faint)
 		listHeadings[i] = h
 	end
 	return h
@@ -1284,7 +1284,7 @@ function ListFill()
 		strip:SetWidth(wide)
 		if strip.color ~= color then
 			strip.color = color
-			strip.wash:SetGradient("HORIZONTAL", CreateColor(color[1], color[2], color[3], 0.26), CreateColor(color[1], color[2], color[3], 0.02))
+			Shy.Gradient(strip.wash, "HORIZONTAL", color[1], color[2], color[3], 0.26, color[1], color[2], color[3], 0.02)
 			strip.bar:SetVertexColor(color[1], color[2], color[3], 1)
 			strip.kicker:SetTextColor(color[1], color[2], color[3])
 		end
@@ -1353,7 +1353,7 @@ end
 -- game's own tooltip under the mouse with what it is to you (Offer.lua's rows); and at its foot your route, tracking,
 -- sharing with your group and abandoning. Its ground is lit and the map flies to it as it opens.
 
-local PAGE = { title = 14, text = 11, caps = 10, row = 26, icon = 20, gap = 10, after = 4, foot = 22 }
+local PAGE = { title = UI.TYPE.title, text = UI.TYPE.note, caps = UI.TYPE.small, row = 26, icon = 20, gap = 10, after = 4, foot = 22 }
 local pageTexts, pageItems, pageRules, pageGoals = {}, {}, {}, {}
 local pageUsed = { texts = 0, items = 0, rules = 0, goals = 0 }
 
@@ -1385,7 +1385,7 @@ local function PageHeading(parent, y, wide, words)
 	if not rule then
 		rule = parent:CreateTexture(nil, "ARTWORK")
 		rule:SetHeight(1)
-		UI.Paint(rule, C.border, 0.6)
+		UI.Paint(rule, C.border, UI.RULE.faint)
 		pageRules[pageUsed.rules] = rule
 	end
 	rule:ClearAllPoints()
@@ -1424,7 +1424,7 @@ local function PageItem(parent, y, wide, row)
 		item.right:SetJustifyH("RIGHT")
 		item.light = item:CreateTexture(nil, "BACKGROUND")
 		item.light:SetAllPoints()
-		UI.Paint(item.light, C.hot, 0.08)
+		UI.Paint(item.light, C.hot, UI.HOVER.row)
 		item.light:Hide()
 		item:SetScript("OnEnter", function(self)
 			self.light:Show()
@@ -1708,6 +1708,7 @@ local function ListMake()
 		grip = { flow = true, min = LIST.least },
 		strata = "HIGH",
 		portrait = false,   -- (as the map it stands beside)
+		fold = true,        -- (and folds with it)
 		head = { size = "window", icon = T.mark, title = "Quests" },
 		-- (Docked, as tall as the map, which the HUD keeps it; standing free, the height of its own.)
 		dock = { to = "shymaps.window", side = "RIGHT", label = "Beside the map", tall = true },

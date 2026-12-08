@@ -51,9 +51,9 @@ function U.Exists(unit)
 	return UnitExists(unit)
 end
 
--- On this client UnitName returns first name and surname. Returns `name, isSecret`, and with a secret name a player's
--- surname too and `true` (both: a plain flag to test, the surname may be secret): the plate formats the two together,
--- never reading them (Plate:UpdateName).
+-- On this client UnitName returns first name and surname. Returns `name, isSecret`, and for a player with a surname
+-- the surname too and `true` (both: a plain flag to test, the surname may be secret). The plate formats the two
+-- together and never joins them: a joined name would be a new string for every player who comes (Plate:UpdateName).
 function U.Name(unit)
 	local name, surname = UnitName(unit)
 	if Secret(name, surname) then
@@ -63,9 +63,7 @@ function U.Name(unit)
 		end
 		return name, true
 	end
-	if name and surname and surname ~= "" and UnitIsPlayer(unit) then
-		return name .. Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR .. surname, false
-	end
+	if name and surname and surname ~= "" and UnitIsPlayer(unit) then return name, false, surname, true end
 	return name or "", false
 end
 
@@ -155,14 +153,16 @@ function U.Rank(unit)
 	return Shy.UI.UnitRank(unit)
 end
 
--- The class, and so the color, can be secret: pass the result straight to a color setter.
+-- The class, and so the color, can be secret: pass the result straight to a color setter. A plain class's is the
+-- theme's, asked of the game once a class.
 function U.ClassColor(unit)
 	local _, class = UnitClass(unit)
-	if Secret(class) or class then
+	if Secret(class) then
 		local color = C_ClassColor.GetClassColor(class)
 		if not Secret(color) and color then return color.r, color.g, color.b end
+		return nil
 	end
-	return nil
+	return Shy.Theme.ClassRGB(class)
 end
 
 function U.Fighting(unit)
@@ -201,6 +201,16 @@ end
 
 function U.HealthValue(unit)
 	return AbbreviateNumbers(UnitHealth(unit))
+end
+
+-- Your finisher: the health share it opens at (nil: you know none), and whether the unit is under it, as 1 or 0
+-- for SetAlpha. The game may keep that answer: it is handed over, never read.
+function U.Finisher()
+	return (Shy.Finisher.Share())
+end
+
+function U.Finish(unit, share)
+	return Shy.Finisher.Lit(unit, share)
 end
 
 -- Threat, in a group only: Shy.Threat's answer (`margin, fighting, tanking, flip`; ShyCore/Core.lua).
@@ -286,6 +296,11 @@ function U.Title(unit, name)
 		held = held + 1
 	end
 	return title or nil
+end
+
+-- Whether U.Title answers an NPC's name without building a tooltip.
+function U.TitleKnown(name)
+	return Secret(name) or name == "" or titles[name] ~= nil
 end
 
 if Shy.Memory then
@@ -377,6 +392,12 @@ function U.Owner(unit)
 	owners[guid] = line
 	owned = owned + 1
 	return line, false
+end
+
+-- Whether U.Owner answers without building a tooltip.
+function U.OwnerKnown(unit)
+	local guid = UnitGUID(unit)
+	return guid ~= nil and not Secret(guid) and owners[guid] ~= nil
 end
 
 if Shy.Memory then

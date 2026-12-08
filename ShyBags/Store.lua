@@ -28,7 +28,29 @@ local asked = {}       -- itemID -> load requested
 
 -- Slots
 
+-- (Kept by link: a bag or bank read asks it of every slot, and the same links come again and again.)
+local strung = { by = {}, n = 0, MOST = 512 }
+if Shy.Memory then
+	Shy.Memory.Cache("bags: item strings by link", function()
+		wipe(strung.by)
+		strung.n = 0
+	end, function() return strung.n end)
+end
+local ItemString
 function Store.ItemString(link)
+	local said = strung.by[link]
+	if said == nil then
+		if strung.n >= strung.MOST then
+			wipe(strung.by)
+			strung.n = 0
+		end
+		said = ItemString(link) or false
+		strung.by[link], strung.n = said, strung.n + 1
+	end
+	return said or nil
+end
+
+function ItemString(link)
 	local body = link:match("|Hitem:([^|]+)|h") or link:match("^item:(.+)$")
 	if not body then return nil end
 	local fields, n = {}, 0
@@ -125,22 +147,45 @@ end
 
 -- { guid, char } each of the characters on your realm (Shy.SameServer: and on a PvP one your side): this character
 -- first whatever its level, then the highest level down, then the most gold, then by name. The rest are kept, not shown.
+-- Made again only when something it is made of may have moved (a scan, a level, a character forgotten, the ruleset
+-- known): every count and tooltip of the account asks for it. Read it, don't change it.
+local listed = { list = {} }
+local function Before(a, b)
+	if (a.guid == myGuid) ~= (b.guid == myGuid) then return a.guid == myGuid end
+	local al, bl = a.char.level or 0, b.char.level or 0
+	if al ~= bl then return al > bl end
+	local ag, bg = a.char.money or 0, b.char.money or 0
+	if ag ~= bg then return ag > bg end
+	local an, bn = Store.Name(a.char), Store.Name(b.char)
+	if an ~= bn then return an < bn end
+	return a.guid < b.guid
+end
+
+local function Unlist() listed.stamp = nil end
+Store.Unlist = Unlist
+
+-- (Characters counted, and each listed one still the one kept: a character come or gone is always seen.)
+local function Kept(ruleset)
+	if not listed.stamp or listed.ruleset ~= ruleset or listed.me ~= myGuid then return false end
+	local n = 0
+	for _ in pairs(db.chars) do n = n + 1 end
+	if n ~= listed.chars then return false end
+	for _, entry in ipairs(listed.list) do
+		if db.chars[entry.guid] ~= entry.char then return false end
+	end
+	return true
+end
+
 function Store.List()
-	local list = {}
 	local ruleset = Shy.Ruleset() or Ruleset()
+	if Kept(ruleset) then return listed.list end
+	local list, n = {}, 0
 	for guid, c in pairs(db.chars) do
+		n = n + 1
 		if guid == myGuid or Shy.SameServer(guid, c, ruleset) then list[#list + 1] = { guid = guid, char = c } end
 	end
-	table.sort(list, function(a, b)
-		if (a.guid == myGuid) ~= (b.guid == myGuid) then return a.guid == myGuid end
-		local al, bl = a.char.level or 0, b.char.level or 0
-		if al ~= bl then return al > bl end
-		local ag, bg = a.char.money or 0, b.char.money or 0
-		if ag ~= bg then return ag > bg end
-		local an, bn = Store.Name(a.char), Store.Name(b.char)
-		if an ~= bn then return an < bn end
-		return a.guid < b.guid
-	end)
+	table.sort(list, Before)
+	listed.list, listed.stamp, listed.ruleset, listed.me, listed.chars = list, true, ruleset, myGuid, n
 	return list
 end
 
@@ -148,6 +193,7 @@ end
 function Store.Forget(guid)
 	if guid == myGuid or not db.chars[guid] then return false end
 	db.chars[guid] = nil
+	Unlist()
 	Shy:Fire("SHY_BAGS_SCANNED", guid, "forgotten")
 	return true
 end
@@ -156,6 +202,7 @@ end
 function Store.Touch(source)
 	if not me then return end
 	if type(me[source]) == "table" then me[source].at = ns.Now() end
+	Unlist()
 	Shy:Fire("SHY_BAGS_SCANNED", myGuid, source)
 end
 
@@ -238,6 +285,7 @@ function Store.Login()
 	c.level = UnitLevel("player")
 	c.seen = ns.Now()
 	me, myGuid = c, guid
+	Unlist()
 	if newer then
 		T:Print("saved data is from a newer ShyBags. Nothing new is saved until you update.")
 	end
@@ -258,9 +306,13 @@ events:SetScript("OnEvent", function(_, event, a, b)
 		end
 	elseif event == "PLAYER_LEVEL_UP" then
 		if me then me.level = a end
+		Unlist()
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		if me then Store.Realm(me) end
+		Unlist()
 	else
 		ns.Guard(Sweep)
 	end
 end)
+-- (Anything said of a character can move it in the list: its gold, a letter sent its way.)
+Shy:On("SHY_BAGS_SCANNED", Unlist)

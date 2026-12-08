@@ -27,7 +27,7 @@ local ROW, RULE = CELL.ROW, CELL.RULE
 local WIDTH = 340                           -- the most a line's words are given (a line the game keeps secret has it)
 local LEAST = 160                           -- the narrowest its cells stand
 local HOLD = { progress = 4, done = 5, info = 3, error = 2.5, system = 3.5 }
-local IN, OUT, QUICK = 0.15, 0.5, 0.15      -- fade in, fade out, the fade of a line pushed out by a fourth
+local IN, OUT, QUICK = UI.MOTION.fade, 0.5, UI.MOTION.fade   -- fade in, fade out, the fade of a line pushed out by a fourth
 local SETTLE = 14                           -- how quickly a line glides to its place (per second)
 local FILL, PULSE, GLEAM = 0.3, 0.6, 0.8    -- seconds: the fill growing, a light's flare dying, the gleam's crossing
 local SAMPLE = { { "ERR_QUEST_ADD_ITEM_SII", "Linen Cloth", 5, 8 }, { "ERR_QUEST_ADD_KILL_SII", "Kobold Vermin", 8, 8 }, { "ERR_INV_FULL" } }
@@ -155,12 +155,13 @@ local function Draw(row)
 	row:Gleam(row.gleam)
 end
 
--- A line `y` under the first line's place (row.x: how far in the tray's cells stand from the box's top left).
+-- A line `y` under the first line's place (row.x, row.top: how far in the tray's cells stand from the box's left and
+-- top).
 local function Stand(row, y)
 	row.y = y
 	local x = row.x or 0
 	row:ClearAllPoints()
-	row:SetPoint("TOPLEFT", row:GetParent(), "TOPLEFT", x, -(x + y))
+	row:SetPoint("TOPLEFT", row:GetParent(), "TOPLEFT", x, -((row.top or x) + y))
 end
 
 local function Slot(i) return (i - 1) * (ROW + RULE) end
@@ -242,11 +243,11 @@ local function Room()
 	if not box then return end
 	local need, n = LEAST, #live
 	for _, row in ipairs(live) do need = math.max(need, row.need or 0) end
-	local width, inset = tray:Fit(need, n > 0 and n * ROW + (n - 1) * RULE or 0)
+	local width, left, top = tray:Fit(need, n > 0 and n * ROW + (n - 1) * RULE or 0)
 	local hung = Shy.Top.Hung(box)
 	for i, row in ipairs(live) do
 		row:SetWidth(width)
-		row.x = inset
+		row.x, row.top = left, top
 		row:Rule(hung or i > 1)
 		if row.y then Stand(row, row.y) end
 	end
@@ -280,7 +281,7 @@ local function Say(d, key, id)
 		end
 		row = Take()
 		row.key, row.id, row.data, row.state = key, id, d, "in"
-		row.x = tray.inset
+		row.x, row.top = tray.inset, tray.top
 		row:SetWidth(tray.width)
 		Dress(row, d)
 		live[#live + 1] = row
@@ -317,7 +318,7 @@ local FOUND = {}
 for _, name in ipairs({ "ERR_ZONE_EXPLORED", "ERR_ZONE_EXPLORED_XP" }) do
 	if type(_G[name]) == "string" then FOUND[#FOUND + 1] = (Pattern(_G[name])) end
 end
-local EXPLORE = { 0.44, 0.80, 1.00 }
+local EXPLORE = Theme.SIGN.sky
 
 local function Discovered(text)
 	if issecretvalue(text) then return false end
@@ -494,21 +495,21 @@ local function Build()
 	if box then return end
 	box = HUD.Create({
 		id = "shyskin.messages", title = "Messages",
+		group = "alerts",
 		width = WIDTH, height = ROWS * ROW + (ROWS - 1) * RULE,
 		point = { "TOP", "TOP", 0, -122 },
 		shown = function() return M.on == true end,
 		away = function() return M.on ~= true end,
+		sample = function(on) Safe(Samples, on) end,
 		-- In the drawer under the head, after breath and fatigue.
 		top = { order = 32, sample = M.Sample, passing = true, wrap = true,
-			empty = function() return #live == 0 and not HUD.IsUnlocked() end },
+			empty = function() return #live == 0 and not HUD.Sampling(box) end },
 	})
-	box:SetFrameStrata("DIALOG")
 	box:EnableMouse(false)
 	-- The column lays the lines again as its width, who hangs in the drawer or the look changes.
 	tray = Shy.Top.Tray(box, { least = LEAST, lay = function() Safe(Room) end })
 	-- The lines are made now, hidden: the first kill's count makes nothing.
 	for _ = 1, ROWS + 1 do Release(NewRow(box)) end
-	Shy:On("SHY_HUD_LAYOUT", function(on) Safe(Samples, on) end)
 	-- (A tab's wash and a sign's light are the theme's to color.)
 	Shy:On("SHY_THEME", function()
 		for _, row in ipairs(live) do Dress(row, row.data) end
@@ -549,7 +550,7 @@ ns.Module({
 		M.on = true
 		if not was then
 			Arrange()
-			if HUD.IsUnlocked() then Samples(true) end
+			if HUD.Sampling(box) then Samples(true) end
 		end
 	end,
 

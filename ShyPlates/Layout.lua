@@ -25,6 +25,8 @@ L.CELL_GAP = 2       -- a tag's compartment: the housing reaches on past the bar
 L.MARK = 20          -- the raid mark, right of everything
 L.MARK_GAP = 3
 L.AURA_W, L.AURA_H = 22, 16      -- what you put on it: wide, so a row of them stays low
+L.AURA_FACE = 2      -- an aura's edge (EDGE) ends this far in: its time and count stand inside
+L.AURA_TIME = 9      -- the time's size at most, and the count's; smaller where the widest wouldn't fit inside
 L.AURA_GAP = 2
 L.AURA_RISE = 4      -- from the top of the name to the foot of that row
 L.CONTROL = 1.3      -- crowd control is this much larger
@@ -38,12 +40,21 @@ L.PET = { step = 1, least = 9 }
 L.PET_OVER = { strata = "LOW", level = 100 }
 -- Behind a wall. The game fades a nameplate it can't see to `mult` of its alpha. While the plates are on, its other
 -- fades are held at none, so a nameplate under `cut` is behind something. It must read so `reads` times in a row,
--- one each `tick` seconds. Ours then keeps `alpha` of its own. A hidden plate shows again only after `reveal` reads in
--- sight (the game's test flickers at a wall's edge). Hidden or shown, it fades over `glide` seconds.
-L.WALL = { tick = 0.1, reads = 2, reveal = 4, cut = 0.7, alpha = 0.45, glide = 0.25,
+-- one each `tick` seconds (`rest` while you stand still). Ours then keeps `alpha` of its own. A hidden plate shows again
+-- only after `reveal` reads in sight (the game's test flickers at a wall's edge). Hidden or shown, it fades over `glide`
+-- seconds.
+L.WALL = { tick = 0.1, rest = 0.3, reads = 2, reveal = 4, cut = 0.7, alpha = 0.45, glide = 0.25,
 	cvars = { nameplateOccludedAlphaMult = "0.4", nameplateMinAlpha = "1", nameplateMaxAlpha = "1",
 		nameplateSelectedAlpha = "1", nameplateNotSelectedAlpha = "1" } }
-L.EXECUTE = 0.2      -- health share of the execute line
+L.EXECUTE = 0.2      -- health share of the execute line, until your finisher says its own
+-- In range of your finisher: a glow behind the housing, this far past its ends and over and under it.
+L.FINISH = { reach = 16, rise = 11, alpha = 0.7 }
+-- Threat about to change hands (a margin under `under`, not yet lost): the bar's light breathes, `period` seconds a breath.
+L.WARN = { under = 0.34, light = 0.3, period = 1.1 }
+L.THREAT_TEXT = 15   -- your threat's number: this far in from the bar's left end, past the seal
+-- Sample plates (Test.lua): cells across, a cell's size, how far over the screen's middle the stage stands.
+-- `foot`: a plate's foot over its cell's, room for its cast row.
+L.TEST = { across = 4, w = 176, h = 84, up = 150, foot = 26 }
 
 -- Target mark: corner brackets (top-left art, mirrored) or a line (end, mirrored end, middle).
 L.CORNER = { top = MEDIA .. "CornerTop", bottom = MEDIA .. "CornerBottom", size = 8, t = 2.5, gap = 1 }
@@ -75,9 +86,14 @@ L.SEAT_GAP = 3
 L.Px = Shy.UI.Px
 
 -- The compartment's measures, each whole pixels: its gap, its picture, the count's room (as many of the widest digit
--- as it has) and the width of them all, the housing's edge past it left out.
+-- as it has) and the width of them all, the housing's edge past it left out. The picture stands inside the housing's
+-- inner face with a pixel clear over and under it, however the plate's height rounds to the pixel.
 function L.TagParts(count, per)
 	local gap, art = L.Px(L.TAG_GAP, per), L.Px(L.TAG - 2 * L.TAG_GAP, per)
+	if per then
+		local inside = math.floor(L.HEALTH * per) - 2 * Shy.UI.Pixels(L.INSET, per) - 2
+		art = math.min(art, math.max(1, inside) / per)
+	end
 	local digits = count and #tostring(count) or 0
 	local room = digits > 0 and L.Px(L.TAG_DIGIT * digits, per) or 0
 	return gap, art, room, gap + art + gap + (digits > 0 and room + gap or 0)
@@ -118,10 +134,11 @@ L.BERTH = { side = 4, air = 2, foot = 3, wide = 1, widest = 2 }
 
 -- Fixed meaning colors; they don't follow the accent.
 L.COLORS = {
-	hostile  = { 0.87, 0.25, 0.21 },
-	neutral  = { 0.93, 0.78, 0.27 },
-	friendly = { 0.25, 0.83, 0.33 },
-	tapped   = { 0.56, 0.56, 0.60 },   -- tagged by someone else
+	-- How a unit stands to you, the family's (Theme.REACTION).
+	hostile  = Shy.Theme.REACTION.hostile,
+	neutral  = Shy.Theme.REACTION.neutral,
+	friendly = Shy.Theme.REACTION.friendly,
+	tapped   = Shy.Theme.REACTION.tapped,   -- tagged by someone else
 	-- Threat, in a group: a tank's bar runs from held down to lost as the lead over the next player shrinks;
 	-- a damage dealer's or healer's the other way, from held while far from pulling to lost once it is on them.
 	-- The family's own threat colors (Theme.THREAT), so the threat meter reads the same.
@@ -132,7 +149,8 @@ L.COLORS = {
 	guild    = { 0.40, 0.88, 0.44 },   -- a player's guild, under their name: green, as guilds are in the game
 	pet      = { 0.64, 0.82, 0.66 },   -- a friend's pet, as a name: the friend's green, softer than whoever it belongs to
 	kin      = { 0.58, 0.63, 0.60 },   -- whose it is, under that name: quieter than the name it stands under
-	silver   = { 0.86, 0.87, 0.90 },   -- round a rare
+	silver   = Shy.Theme.CLASSIFICATION.rare,    -- round a rare
+	gold     = Shy.Theme.CLASSIFICATION.elite,   -- round an elite or a boss
 	name     = { 1.00, 1.00, 1.00 },
 	unknown  = { 1.00, 0.30, 0.25 },   -- a level the game won't tell
 }
@@ -166,6 +184,3 @@ function L.GlyphCoords(name)
 	local cell = L.GLYPH[name]
 	return cell / 4, (cell + 1) / 4, 0, 1
 end
-
--- Classes with a finisher usable below 20% health.
-L.FINISHERS = { WARRIOR = true, PALADIN = true }

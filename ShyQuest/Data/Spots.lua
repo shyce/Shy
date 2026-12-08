@@ -1,5 +1,5 @@
 -- Generated file. Do not edit by hand.
--- Tricky spots with a picture each (Media/Spots/<key>.tga): name^caption^kind^world^north^west^radius.
+-- Tricky spots with a picture each (Media/Spots/<key>): name^caption^kind^world^north^west^radius.
 local _, ns = ...
 ns.data = ns.data or {}
 ns.data.spots = {

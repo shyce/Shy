@@ -28,7 +28,7 @@ local SAID = 11                     -- the percent's line
 local BOX = 84                      -- the box: the widest figure and its plate
 local FADE, GLIDE = 0.25, 12        -- seconds to come up or go; how quickly the plate takes a new width
 local OK_ALPHA = 0.45               -- a piece in good repair
-local SEAM = 4                      -- off the minimap, where ShyDock gives none
+local SEAM = HUD.SEAM               -- off the minimap, where ShyDock gives none
 
 -- GetInventoryAlertStatus's order, the inventory slot it is about, and the game's art and anchors for it
 -- (Blizzard_DurabilityFrame/DurabilityFrame.xml). Weapons only show while worn (`apart`).
@@ -188,7 +188,7 @@ end
 -- The piece on screen
 
 local function Sampling()
-	return HUD.IsUnlocked() and D.on == true
+	return HUD.Sampling(box) and D.on == true
 end
 
 local function Refresh()
@@ -250,9 +250,9 @@ end
 
 -- Its own home, where nothing arranges the screen: a seam left of the minimap, its foot on the map's foot. Where
 -- the buffs' shelf hangs down that far, it stands under the map's corner instead, a seam under. It goes with the
--- map as the map moves or grows. nil while the map can't be measured.
+-- map's home as the map grows; moved, the map goes alone. nil while the map can't be measured.
 local function Home()
-	local left, bottom = Shy.MinimapRect()
+	local left, bottom = Shy.MinimapRect(true)
 	if not left then return nil end
 	local dock = Shy.addons.Dock
 	local seam = dock and dock.Seam and dock:Seam() or SEAM
@@ -266,11 +266,17 @@ local function Make()
 	if box then return end
 	box = HUD.Create({
 		id = "shyskin.durability", title = "Armor stand",
+		group = "trackers",
 		width = BOX, height = Height(),
 		point = { "TOPRIGHT", "TOPRIGHT", -232, -232 },
 		follow = Home,
 		shown = function() return D.on == true end,
+		-- (Nothing worn down: nothing stands on it.)
+		empty = function() return shown ~= true end,
 		away = function() return D.on ~= true end,
+		shows = true,   -- (its "when it shows" rule: the rows are under its name in the settings)
+		-- (Arranging the screen: worn armor to place it by.)
+		sample = function() Safe(Refresh) end,
 	})
 	box:EnableMouse(false)
 	stand = Build(box)
@@ -287,7 +293,6 @@ local function Make()
 	end
 	Shy.Entered(events)
 	events:SetScript("OnEvent", function() if D.on then Safe(Refresh) end end)
-	Shy:On("SHY_HUD_LAYOUT", function() Safe(Refresh) end)
 end
 
 -- For a preview of the screen (ShyDock's): the stand as a picture at the box's size.
@@ -313,6 +318,7 @@ function D.Parts() return box, stand end
 ns.Module({
 	id = "durability",
 	title = "Armor stand",
+	shows = { id = "shyskin.durability", label = "The armor stand" },
 	desc = "The damaged gear figure stands on a plate in your color, with your worst piece's durability under it.",
 	group = "screen",
 	words = "durability broken repair",

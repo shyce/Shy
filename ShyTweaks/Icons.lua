@@ -4,6 +4,13 @@
 -- Only textures (and one status bar per button) are added to Blizzard's buttons;
 -- nothing of theirs is moved, sized, shown or hidden, so it is safe on protected
 -- buttons and in combat.
+-- What says what on a button, so no two things say the same:
+--   on (queued, casting, on repeat)   the gold frame here, with the game's own mark and its red blink put away;
+--                                     switched off, the game's own in the slot's shape (ShySkin's bars)
+--   short of power                    the fill here; switched off, the game's blue on the picture
+--   out of reach                      the red over the picture and round it here, and the key in red (ShySkin's bars)
+--   on cooldown                       the game's sweep in the slot's shape (ShySkin's bars), the numbers here
+--   a proc                            the game's light, in the look's own where ShySkin's Proc glow is on
 -- UnitPower can be secret, so `afford` never does arithmetic with it: the value
 -- goes straight to a status bar, and the shade and line anchor to the end of its fill.
 
@@ -15,7 +22,7 @@ local RIM = 3          -- how far a button's frame overlaps its icon
 local GLOW = 0.75      -- alpha of the active glow
 local WASH = 0.12      -- alpha of the gold wash over the icon
 local HEAVY = 1.4      -- gold frame thickness, relative to the steel one
-local BRACKET = 11     -- corner bracket stroke length
+local BRACKET = UI.BRACKET_SIZE   -- corner bracket stroke length
 local BRACKET_COLOR = { 1.00, 0.98, 0.90 }
 local SHEEN = 0.5      -- alpha of the sweeping sheen
 local SWEEP_TIME, SWEEP_REST = 0.7, 0.4
@@ -144,10 +151,14 @@ local function Face()
 	end
 end
 
+local NUMBERED = { BARS, NUMBER_BARS }
+local facedIn = {}   -- the text color the numbers were last given, by value
 local function FaceAll()
+	local color = UI.colors.text
+	facedIn[1], facedIn[2], facedIn[3], facedIn[4] = color[1], color[2], color[3], color[4]
 	numbersKit:Restore()
 	wipe(unfaced)
-	for _, bars in ipairs({ BARS, NUMBER_BARS }) do
+	for _, bars in ipairs(NUMBERED) do
 		for _, name in ipairs(bars) do
 			for _, button in ipairs(_G[name].actionButtons) do
 				if button.cooldown then unfaced[button] = true end
@@ -155,6 +166,20 @@ local function FaceAll()
 		end
 	end
 	Face()
+end
+
+-- Only the text color changed: the numbers already dressed take it, and what the kit keeps to give back stays.
+local function Recolor()
+	local color = UI.colors.text
+	facedIn[1], facedIn[2], facedIn[3], facedIn[4] = color[1], color[2], color[3], color[4]
+	for _, bars in ipairs(NUMBERED) do
+		for _, name in ipairs(bars) do
+			for _, button in ipairs(_G[name].actionButtons) do
+				local text = button.cooldown and not unfaced[button] and button.cooldown:GetCountdownFontString()
+				if text and numbersKit:Has(text) then numbersKit:Text(text, color) end
+			end
+		end
+	end
 end
 
 numbers = ns.Feature({
@@ -190,7 +215,7 @@ numbers = ns.Feature({
 
 local armedKit = Skin.NewKit()   -- hides Blizzard's CheckedTexture while the highlight shows
 
--- A Slot piece ("glow", "frame") over the whole button, following the chosen slot shape.
+-- A Slot piece ("glow", "frame") over the whole button, following the slot's finish.
 local function Piece(frame, layer, sublevel, piece, scale)
 	local t = frame:CreateTexture(nil, layer, nil, sublevel)
 	Slot.Follow(t, piece, frame)
@@ -198,7 +223,7 @@ local function Piece(frame, layer, sublevel, piece, scale)
 	return t
 end
 
--- One mask per button in the slot's shape, shared by every tweak that clips to the icon.
+-- One mask per button over its picture, shared by every tweak that clips to the icon.
 local function PictureMask(h)
 	if not h.clip then
 		h.clip = h.frame:CreateMaskTexture()
@@ -223,17 +248,12 @@ local function Brackets(frame, k, art)
 			t:SetPoint(corner[1], frame, corner[1], corner[2] * inset, corner[3] * inset)
 			if stroke == 1 then t:SetSize(long, thick) else t:SetSize(thick, long) end
 			art.parts[#art.parts + 1] = t
-			art.corner[t] = corner[1]
 		end
 	end
 end
 
--- A bracket only shows on a corner the slot's shape keeps square.
 local function ShowArmed(art, on)
-	for _, region in ipairs(art.parts) do
-		local corner = art.corner[region]
-		region:SetShown(on and (corner == nil or Slot.Square(corner)))
-	end
+	for _, region in ipairs(art.parts) do region:SetShown(on) end
 end
 
 -- Gold (UI.colors.alert), not the accent: an accent near steel hides the state.
@@ -242,7 +262,7 @@ local function ArmedArt(h)
 	if art then return art end
 	local frame, k = h.frame, h.k
 	local gold = UI.colors.alert
-	art = { parts = {}, corner = {} }
+	art = { parts = {} }
 	local function Part(region)
 		art.parts[#art.parts + 1] = region
 		return region
@@ -379,6 +399,8 @@ armed = ns.Feature({
 	Enable = function()
 		for _, h in ipairs(Buttons()) do
 			armedKit:Hide(h.frame.CheckedTexture)
+			-- (The game's red blink on Attack and Auto Shot says "on repeat" too: the gold says it alone.)
+			armedKit:Hide(h.frame.Flash)
 			SyncArmed(h)
 		end
 		ArmedItems()
@@ -461,7 +483,7 @@ local function AffordArt(h)
 	-- The leading line, with a dark edge either side so it reads over a bright icon.
 	local width = math.max(1.5, LINE * h.k)
 	h.edge = frame:CreateTexture(nil, "ARTWORK", nil, 3)
-	h.edge:SetColorTexture(0, 0, 0, 0.6)
+	h.edge:SetColorTexture(0, 0, 0, UI.SEAM_DARK)
 	h.edge:SetWidth(width + 2)
 	h.line = frame:CreateTexture(nil, "ARTWORK", nil, 4)
 	h.line:SetColorTexture(1, 1, 1)
@@ -473,6 +495,7 @@ local function AffordArt(h)
 end
 
 -- Applies the chosen style and color. In the fill style the gauge is transparent and only positions the shade and line.
+local lineFrom, lineTo = CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 1)   -- (the gradient reads them as it is set)
 local function Dress(h)
 	local gauge, frame = h.gauge, h.frame
 	local rim = RIM * h.k
@@ -488,12 +511,14 @@ local function Dress(h)
 	if afford.opt.color == "power" then
 		local r, g, b = Theme.Power(h.power)
 		gauge:SetStatusBarColor(r, g, b, bar and 1 or 0)
-		local c = CreateColor(r, g, b)
-		h.line:SetGradient("VERTICAL", c, c)
+		lineFrom.r, lineFrom.g, lineFrom.b = r, g, b
+		h.line:SetGradient("VERTICAL", lineFrom, lineFrom)
 	else
 		local r, g, b = Theme.Accent()
 		gauge:SetStatusBarColor(r, g, b, bar and 1 or 0)
-		h.line:SetGradient("VERTICAL", CreateColor(B.Ramp(0)), CreateColor(B.Ramp(1)))
+		lineFrom.r, lineFrom.g, lineFrom.b = B.Ramp(0)
+		lineTo.r, lineTo.g, lineTo.b = B.Ramp(1)
+		h.line:SetGradient("VERTICAL", lineFrom, lineTo)
 	end
 end
 
@@ -653,8 +678,8 @@ end
 local farOnes, farWatch = {}, nil
 
 local function Washed(h)
-	local alpha = h.frame:GetEffectiveAlpha()
-	local whole = not issecretvalue(alpha) and alpha >= 0.99
+	local alpha = Shy.Alpha(h.frame)
+	local whole = alpha ~= nil and alpha >= 0.99
 	if whole ~= h.washed then
 		h.washed = whole
 		h.range.wash:SetShown(whole)
@@ -750,6 +775,11 @@ function FollowButton(h)
 	hooksecurefunc(button, "SetChecked", function()
 		if armed.running then SyncArmed(h) end
 	end)
+	-- As an attack starts to blink the game gives its own mark its alpha back (UpdateFlash): put away again, or
+	-- it shows under the gold.
+	hooksecurefunc(button, "UpdateFlash", function()
+		if armed.running then armedKit:Hide(button.CheckedTexture) end
+	end)
 	-- UpdateUsable(action, isUsable, notEnoughMana) has just tinted the icon.
 	hooksecurefunc(button, "UpdateUsable", function(_, _, _, lacking)
 		if afford.running then Judge(h, lacking) end
@@ -823,12 +853,12 @@ late:SetScript("OnEvent", function(self, _, name)
 end)
 
 -- Kit-painted and directly colored art doesn't follow the theme by itself.
+-- (The numbers' font is the theme's names font, the same in every look: only a new text color dresses them again.)
 Shy:On("SHY_THEME", function()
-	if numbers.running then FaceAll() end
+	if numbers.running then
+		local c = UI.colors.text
+		if c[1] ~= facedIn[1] or c[2] ~= facedIn[2] or c[3] ~= facedIn[3] or c[4] ~= facedIn[4] then Recolor() end
+	end
 	if afford.running then Redress() end
 end)
 
--- Slot.Follow pieces update themselves; which corners are square has changed.
-Shy:On("SHY_SLOT", function()
-	for h in pairs(lit) do ShowArmed(h.armed, true) end
-end)

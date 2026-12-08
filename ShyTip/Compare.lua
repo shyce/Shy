@@ -127,10 +127,14 @@ local function Named(item)
 	local link = Link(item)
 	if not link then return nil end
 	local name = C_Item.GetItemNameByID(link)
-	if not name then return nil end
+	if not name then
+		-- (The card waits on it: said again as it comes in.)
+		ns.Await((C_Item.GetItemInfoInstant(link)))
+		return nil
+	end
 	local color
 	local data = ColorManager.GetColorDataForItemQuality(C_Item.GetItemQualityByID(link))
-	if data then color = { data.color:GetRGB() } end
+	if data then color = ns.Inked(data.color:GetRGB()) end
 	local icon = C_Item.GetItemIconByID(link)
 	return { seat = icon and ns.IconSeat(icon) or nil, title = name, titleColor = color }
 end

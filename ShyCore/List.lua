@@ -22,8 +22,11 @@
 -- the keys. Esc empties it first and lets go of the keys second.
 --   local box = UI.SearchBox(parent, width, opts)
 --       opts.placeholder   the quiet words while it is empty
---       opts.onChange(text)  at every key      opts.onEnter(text)      opts.height (28)
+--       opts.onChange(text)  once your keys rest (opts.settle seconds, 0.2; 0: at every key). At once: Enter, the
+--                          box emptied, the focus lost, the box put away, a click anywhere. Never the same text twice.
+--       opts.onEnter(text)      opts.height (28)
 --   box:SetText(text)   box:GetText()   box:Focus()   box.edit
+--   (The waiting is UI.Settle's, in UI.lua: UI.Input's live fields wait the same.)
 --
 -- UI.Marks: found words in a line of text, each on a badge: a plate of your color under the whole word, the word
 -- in the ink that reads on it. For a line that doesn't wrap. While it carries badges the line has no shadow: one
@@ -37,7 +40,7 @@ local floor, max, min = math.floor, math.max, math.min
 
 -- BAR: room kept for the scroll bar. ROWS, BUDGET: the most new rows made in one frame, and the most ms spent
 -- making them. FADE: a fresh row coming in.
-local LIST = { BAR = 14, ROWS = 4, BUDGET = 3, FADE = 0.16 }
+local LIST = { BAR = 14, ROWS = 4, BUDGET = 3, FADE = Shy.UI.MOTION.fade }
 
 function UI.List(parent, width, height, opts)
 	opts = opts or {}
@@ -56,9 +59,9 @@ function UI.List(parent, width, height, opts)
 
 	-- Rows still to be made, the frame after: a key and the frame's own turn come in the same frame, and
 	-- would make two frames' worth of rows in one.
-	local function Again()
+	local Again = Shy.Clocked("list: rows still to be made", function()
 		if list.placed ~= GetTime() then list:Place() end
-	end
+	end)
 
 	function list:Place(offset)
 		offset = floor((offset or self.at) + 0.5)
@@ -101,7 +104,11 @@ function UI.List(parent, width, height, opts)
 		end
 		-- (Rows still to be made come in over the next frames; fresh ones fade until all are in.)
 		if not waiting then self.fresh = nil end
-		view:SetScript("OnUpdate", waiting and Again or nil)
+		if self.waiting ~= waiting then
+			self.waiting = waiting
+			view:SetScript("OnUpdate", waiting and Again or nil)
+		end
+		if self.Look then self:Look() end   -- (the rows moved under a still mouse)
 		if opts.onPlace then opts.onPlace(offset) end
 	end
 
@@ -164,18 +171,17 @@ function UI.List(parent, width, height, opts)
 	view:SetFrameLevel(scroll:GetFrameLevel() + 2)
 	list.scroll, list.view = scroll, view
 
-	-- The row under the mouse, asked each frame while the list is up: a row's own controls take the mouse
-	-- from it, so the row can't be told its coming and going.
+	-- The row under the mouse: a row's own controls take the mouse from it, so the row can't be told its coming
+	-- and going. Looked for as the mouse moves (LIST.Moved) and as the rows are placed.
 	if opts.over then
-		local watch = CreateFrame("Frame", nil, view)
 		local last
-		watch:SetScript("OnUpdate", Shy.Clocked("list: the row under the mouse", function()
+		function list:Look()
 			local item
 			if view:IsMouseOver() then
 				local _, y = GetCursorPosition()
 				local top, scale = view:GetTop(), view:GetEffectiveScale()
 				if top and scale and scale > 0 and not issecretvalue(top) then
-					item = list:ItemAt(top - y / scale + list.at)
+					item = self:ItemAt(top - y / scale + self.at)
 				end
 			end
 			-- (A menu open over the list: the row it belongs to stays the one.)
@@ -183,15 +189,31 @@ function UI.List(parent, width, height, opts)
 				last = item
 				opts.over(item)
 			end
-		end))
-		watch:SetScript("OnHide", function()
+		end
+		view:HookScript("OnHide", function()
 			if last then
 				last = nil
 				opts.over(nil)
 			end
 		end)
+		LIST.Watch(list)
 	end
 	return list
+end
+
+-- The lists with a row under the mouse to tell, looked at as the mouse moves: the family's one look at the cursor.
+LIST.watched = setmetatable({}, { __mode = "k" })
+LIST.Moved = Shy.Clocked("list: the row under the mouse", function()
+	for list in pairs(LIST.watched) do
+		if list.view:IsVisible() then list:Look() end
+	end
+end)
+function LIST.Watch(list)
+	if not LIST.heard and Shy.Hover and Shy.Hover.OnCursor then
+		LIST.heard = true
+		Shy.Hover.OnCursor(LIST.Moved)
+	end
+	LIST.watched[list] = true
 end
 
 -- GROW: seconds the line under the box takes to grow or go.
@@ -202,8 +224,9 @@ function UI.SearchBox(parent, width, opts)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, opts.height or SEARCH.H)
 	UI.Skin(f, C.bg, C.border)
+	UI.Field(f)
 	local lens = f:CreateTexture(nil, "ARTWORK")
-	lens:SetTexture(Shy.Skin.GLYPH.lens)
+	UI.Mipped(lens, Shy.Skin.GLYPH.lens)
 	lens:SetSize(SEARCH.LENS, SEARCH.LENS)
 	lens:SetPoint("LEFT", 10, 0)
 	Theme.Tint(lens, C.dim)
@@ -222,7 +245,7 @@ function UI.SearchBox(parent, width, opts)
 	cross:SetSize(opts.height or SEARCH.H, opts.height or SEARCH.H)
 	cross:SetPoint("RIGHT")
 	cross.glyph = cross:CreateTexture(nil, "ARTWORK")
-	cross.glyph:SetTexture(UI.CLOSE_GLYPH)
+	UI.Mipped(cross.glyph, UI.CLOSE_GLYPH)
 	cross.glyph:SetSize(SEARCH.CROSS, SEARCH.CROSS)
 	cross.glyph:SetPoint("CENTER")
 	Theme.Tint(cross.glyph, C.dim)
@@ -238,14 +261,14 @@ function UI.SearchBox(parent, width, opts)
 	Theme.Tint(line, Theme.Accent)
 	line:SetAlpha(0)
 	local share, goal = 0, 0
-	local function Grow(self, elapsed)
+	local Grow = Shy.Clocked("search: the line under the field grows", function(self, elapsed)
 		local step = elapsed / SEARCH.GROW
 		share = goal > share and min(goal, share + step) or max(goal, share - step)
 		local eased = 1 - (1 - share) ^ 3
 		line:SetWidth(max(1, eased * (f:GetWidth() - 2)))
 		line:SetAlpha(eased)
 		if share == goal then self:SetScript("OnUpdate", nil) end
-	end
+	end)
 	local function Lit(on)
 		goal = on and 1 or 0
 		Theme.Tint(lens, on and C.head or C.dim)
@@ -253,33 +276,48 @@ function UI.SearchBox(parent, width, opts)
 		f:SetScript("OnUpdate", Grow)
 	end
 
-	local function Told()
+	-- (A key shows at once: the hint and the cross. What it finds waits for the keys to rest.)
+	local Typed, Now, Waits = UI.Settle(edit, function(text)
+		if opts.onChange then opts.onChange(text) end
+	end, opts.settle)
+	local function Shown()
 		local text = edit:GetText()
 		hint:SetShown(text == "")
 		cross:SetShown(text ~= "")
-		if opts.onChange then opts.onChange(text) end
+	end
+	local function Emptied()
+		edit:SetText("")
+		Shown()
+		Now()
 	end
 	edit:SetScript("OnTextChanged", function(_, typed)
-		if typed then Told() end
+		Shown()
+		if typed then Typed() end
 	end)
 	edit:SetScript("OnEditFocusGained", function() Lit(true) end)
-	edit:SetScript("OnEditFocusLost", function() Lit(false) end)
+	edit:SetScript("OnEditFocusLost", function()
+		Lit(false)
+		if Waits() then Now() end
+	end)
 	edit:SetScript("OnEnterPressed", function(self)
+		Now()
 		if opts.onEnter then opts.onEnter(self:GetText()) end
 		self:ClearFocus()
 	end)
 	edit:SetScript("OnEscapePressed", function(self)
 		if self:GetText() ~= "" then
-			self:SetText("")
-			Told()
+			Emptied()
 		else
 			self:ClearFocus()
 		end
 	end)
 	cross:SetScript("OnClick", function()
-		edit:SetText("")
-		Told()
+		Emptied()
 		edit:SetFocus()
+	end)
+	-- (Put away with a text waiting: told, never lost.)
+	f:SetScript("OnHide", function()
+		if Waits() then Now() end
 	end)
 	-- (A click anywhere on the field is a click into it.)
 	f:EnableMouse(true)
@@ -288,7 +326,8 @@ function UI.SearchBox(parent, width, opts)
 	function f:SetText(text)
 		if edit:GetText() == (text or "") then return end
 		edit:SetText(text or "")
-		Told()
+		Shown()
+		Now()
 	end
 	function f:GetText() return edit:GetText() end
 	function f:Focus() edit:SetFocus() end

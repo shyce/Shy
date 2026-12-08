@@ -25,7 +25,7 @@ core.keep.news = true
 
 local K = {
 	WIDTH = 460, PAD = 14, GAP = 6, LINE_GAP = 3, ITEM_GAP = 10,
-	TITLE = 13, TEXT = 12, SMALL = 11, ICON = 16, STAR = 10, BOX = 16, BUTTON = 24, LEAST_BUTTON = 110,
+	TITLE = UI.TYPE.label, TEXT = UI.TYPE.body, SMALL = UI.TYPE.note, ICON = 16, STAR = 10, BOX = 16, BUTTON = 24, LEAST_BUTTON = 110,
 	CHANGES = 250,     -- the tallest the notes stand before they scroll
 	RELEASES = 3,      -- the most releases /shy news shows
 	WAIT = 4,          -- seconds after logging in before a fresh install's notes are noted as read
@@ -241,7 +241,7 @@ local function Notes(body, y, inner)
 		end
 		at = at + K.TEXT + K.GAP
 		for _, group in ipairs(release.groups) do
-			local kind = Hold(UI.Text(area.content, group.title:upper(), 10, true, C.dim))
+			local kind = Hold(UI.Text(area.content, group.title:upper(), UI.TYPE.small, true, C.dim))
 			kind:SetPoint("TOPLEFT", 0, -at)
 			at = at + 10 + K.LINE_GAP + 1
 			for _, line in ipairs(group) do
@@ -250,7 +250,7 @@ local function Notes(body, y, inner)
 				local text = Hold(Para(area.content, C.text, wide - K.STAR - K.GAP, said))
 				text:SetPoint("TOPLEFT", K.STAR + K.GAP, -at)
 				local star = Hold(area.content:CreateTexture(nil, "ARTWORK"))
-				star:SetTexture(Shy.MEDIA .. "GlyphStar")
+				UI.Mipped(star, Shy.MEDIA .. "GlyphStar")
 				star:SetSize(K.STAR, K.STAR)
 				Shy.Theme.Tint(star, Shy.Theme.Accent)
 				star:SetPoint("TOPLEFT", 0, -at - 2)
@@ -306,7 +306,7 @@ local function Lay()
 		y = y + K.ICON + K.GAP
 		for _, line in ipairs(item.lines or {}) do
 			local star = Keep(body:CreateTexture(nil, "ARTWORK"))
-			star:SetTexture(Shy.MEDIA .. "GlyphStar")
+			UI.Mipped(star, Shy.MEDIA .. "GlyphStar")
 			star:SetSize(K.STAR, K.STAR)
 			Shy.Theme.Tint(star, Shy.Theme.Accent)
 			star:SetPoint("TOPLEFT", K.PAD + 2, -y - 2)

@@ -51,12 +51,17 @@ function T:OpenWindow()
 end
 
 -- Turned off with no reload: nothing laid on your keys from now on, no key hints on a hover; your keys stay as you
--- have them. On again, it catches up with what you learned meanwhile.
-function T:OnSleep() end
+-- have them, and the How to play card goes. On again, it catches up with what you learned meanwhile.
+function T:OnSleep()
+	if ns.cardBox then Shy.HUD.Update(ns.cardBox) end
+end
 
 function T:OnWake()
+	if ns.cardBox then Shy.HUD.Update(ns.cardBox) end
 	local Keys = Shy.Keys
 	if Keys and Keys.Later then Keys.Later() end
+	-- (Talents changed while it was off: laid out again for them, or said, as on any change.)
+	if Keys and Keys.Turn then Keys.Turn() end
 	local Hot = Keys and Keys.Hotkeys
 	if Hot and Hot.Follow then Hot.Follow() end
 end

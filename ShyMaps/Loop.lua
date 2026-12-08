@@ -27,7 +27,7 @@ local K = {
 	HOME = 3,               -- the way back to the dock, units wide (the rest: Travel.WAY.wide)
 	FAINT = 0.6,            -- ... and its alpha
 	MARK = 22,              -- a stop's mark
-	DOCK = 24,              -- the dock's mark
+	DOCK = ns.MarkSide("way"),   -- the dock's picture: its side
 	NUMBER = 12,            -- a stop's number
 	NAME = 12,              -- a mark's name
 	UNDER = 10,             -- ... and the line under it
@@ -69,9 +69,9 @@ end
 
 -- The map up from `id` of the given kind (Enum.UIMapType), or nil.
 local function Up(id, kind)
-	local info, guard = C_Map.GetMapInfo(id), 0
+	local info, guard = Shy.MapInfo(id), 0
 	while info and info.mapType > kind and guard < 8 do
-		info = info.parentMapID and info.parentMapID > 0 and C_Map.GetMapInfo(info.parentMapID) or nil
+		info = info.parentMapID and info.parentMapID > 0 and Shy.MapInfo(info.parentMapID) or nil
 		guard = guard + 1
 	end
 	return info and info.mapType == kind and info.mapID or nil
@@ -200,9 +200,6 @@ local function Dock()
 	dock = View.Pin("PIN_FRAME_LEVEL_GROUP_MEMBER", K.DOCK)
 	dock:SetParent(stage)
 	dock:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_GROUP_MEMBER") + 7)
-	dock.icon:Hide()
-	dock.mark = Maps.Mark(dock, K.DOCK)
-	dock.mark:SetPoint("CENTER")
 	Words(dock)
 	return dock
 end
@@ -249,7 +246,7 @@ local function Fill(map, w, h)
 	local stop = held.board.stop
 	local here = Dock()
 	here.at, here.ay = At(map, stop.world, stop.north, stop.west)
-	here.mark:Set(held.kind.sign, held.kind.color)
+	Shy.Art.Set(here.icon, held.board.kind)
 	here.name:SetText(stop.name or "")
 	here.under:SetText(Every())
 	if here.at then Side(here, Away(here.at * w, here.ay * h, reach, map, w, h)) end
@@ -406,6 +403,7 @@ local function Tick()
 	if leaving and (GetTime() >= leaving or not View.Busy()) then Unfocus() end
 	-- (The zoom at rest: the ways at their width again.)
 	if held and not View.Busy() then Relay() end
+	return pending ~= nil or leaving ~= nil
 end
 
 local function Build()

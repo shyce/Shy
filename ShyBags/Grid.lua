@@ -167,8 +167,8 @@ local function PlaceAt(self, tile, n, x, y, slide)
 	tile:Show()
 end
 
-local function Place(self, tile, n, columns, lead, slide)
-	local cell = lead + n - 1
+local function Place(self, tile, n, columns, slide)
+	local cell = n - 1
 	PlaceAt(self, tile, n, (cell % columns) * STEP, math.floor(cell / columns) * STEP, slide)
 end
 
@@ -178,7 +178,7 @@ local function Caption(self, k, span, y)
 	self.heads = self.heads or {}
 	local head = self.heads[k]
 	if not head then
-		head = { text = UI.Text(self, "", 9, true, UI.colors.dim), rule = self:CreateTexture(nil, "ARTWORK") }
+		head = { text = UI.Text(self, "", UI.TYPE.tiny, true, UI.colors.dim), rule = self:CreateTexture(nil, "ARTWORK") }
 		head.text:SetWordWrap(false)
 		head.rule:SetHeight(1)
 		UI.Paint(head.rule, UI.colors.border, 0.9)
@@ -206,27 +206,23 @@ local function HideCaptions(self, from)
 	end
 end
 
--- Every slot to its place, `columns` across and `rows` down. The first run is indented so its last slot
--- ends its last row (a fixed shape fills from the top left); a run that stands apart starts a row of its
--- own, under its name. Keeps the room the names take (grid.gap).
+-- Every slot to its place, `columns` across and `rows` down, from the top left: a short row is the last
+-- one. A run that stands apart starts a row of its own, under its name. Keeps the room the names take
+-- (grid.gap).
 local function Stand(self, columns, rows, slide)
 	local spans = self.spans
 	local runs = spans and #spans or 1
-	local fixed = self.rows or self.columns
 	local row, gap = 0, 0
 	for k = 1, runs do
 		local first, count = 1, self.count
 		if spans then first, count = spans[k].first, spans[k].count end
 		local down = runs == 1 and rows or math.ceil(count / columns)
-		local lead = 0
-		if k == 1 then
-			if not fixed then lead = math.max(0, columns * down - count) end
-		else
+		if k > 1 then
 			Caption(self, k - 1, spans[k], row * STEP + gap + (CAPTION - Tile.GAP) / 2)
 			gap = gap + CAPTION
 		end
 		for i = 1, count do
-			local cell, n = lead + i - 1, first + i - 1
+			local cell, n = i - 1, first + i - 1
 			PlaceAt(self, self.tiles[n], n, (cell % columns) * STEP, (row + math.floor(cell / columns)) * STEP + gap, slide)
 		end
 		row = row + down
@@ -316,15 +312,12 @@ function Methods:Morph(from, to, f)
 		if spans then first, count = spans[k].first, spans[k].count end
 		local downA = runs == 1 and fromRows or math.ceil(count / from)
 		local downB = runs == 1 and toRows or math.ceil(count / to)
-		local leadA, leadB = 0, 0
-		if k == 1 then
-			leadA, leadB = math.max(0, from * downA - count), math.max(0, to * downB - count)
-		else
+		if k > 1 then
 			Caption(self, k - 1, spans[k], (rowA + (rowB - rowA) * f) * STEP + gap + (CAPTION - Tile.GAP) / 2)
 			gap = gap + CAPTION
 		end
 		for i = 1, count do
-			local a, b, n = leadA + i - 1, leadB + i - 1, first + i - 1
+			local a, b, n = i - 1, i - 1, first + i - 1
 			local ax, ay = (a % from) * STEP, (rowA + math.floor(a / from)) * STEP
 			local at = self.at[n]
 			at.x, at.y = ax + ((b % to) * STEP - ax) * f, ay + ((rowB + math.floor(b / to)) * STEP - ay) * f + gap
@@ -391,6 +384,27 @@ local function Seat(self)
 	end
 	self.sizes, self.seated = sizes, total
 	return total, true
+end
+
+-- Made ahead, out of a fight: a button for each slot of these bags that has none, kept aside until it is seated. At
+-- most `most` of them, and none once debugprofilestop() reaches `stop`. True once every slot has one.
+function Methods:Ahead(bags, most, stop)
+	if InCombatLockdown() then return false end
+	local made = 0
+	for _, bag in ipairs(bags) do
+		for slot = 1, Size(bag) or 0 do
+			local key = Key(bag, slot)
+			if not (self.where[key] or self.spare[key]) then
+				if made >= most or debugprofilestop() >= stop then return false end
+				local tile = Tile.Live(self)
+				Tile.Assign(tile, bag, slot)
+				tile:Hide()
+				self.spare[key] = tile
+				made = made + 1
+			end
+		end
+	end
+	return true
 end
 
 -- Special bags (herbs, souls, arrows, the reagent bag...) and the key ring: by bag, their kind's color as the
@@ -511,9 +525,6 @@ local function BuildStored(self)
 	self.laid, self.held = Asked(self), Held(self)
 	self.spans, self.gap = nil, 0
 	local columns, rows = Fit(self, total)
-	-- A short first row is indented, like the combined bag, so the last slot ends the last row.
-	local lead = math.max(0, columns * rows - total)
-	if self.rows or self.columns then lead = 0 end   -- a fixed shape fills from the top left
 	local n = 0
 	for _, list in ipairs(self.lists or {}) do
 		for _, slot in ipairs(list) do
@@ -523,7 +534,7 @@ local function BuildStored(self)
 				tile = Tile.Plain(self)
 				self.tiles[n] = tile
 			end
-			Place(self, tile, n, columns, lead)
+			Place(self, tile, n, columns)
 			Tile.Show(tile, slot, self.guid, self.source)
 		end
 	end

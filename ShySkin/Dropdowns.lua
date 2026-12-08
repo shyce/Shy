@@ -34,7 +34,7 @@ local C = UI.colors
 local R = UI.MENU_ROW
 local abs, min, max = math.abs, math.min, math.max
 
-local FONT, TITLE = 11, 10   -- a row's words and a title's, as UI.Menu's rows and headings
+local FONT, TITLE = UI.TYPE.note, UI.TYPE.small   -- a row's words and a title's, as UI.Menu's rows and headings
 local WASH = 0.2             -- the accent's wash on the row under the mouse, as UI.Menu's
 local CARET = 10             -- a submenu's caret
 local INSET = { left = 16, top = 10, right = 16, bottom = 10 }   -- a menu style's, if it has none to give
@@ -166,7 +166,7 @@ local function Mark(words, frame)
 	if not mark then return end
 	local on = Chosen(mark, tick)
 	local light = Theme.light
-	mark:SetTexture(GLYPH.tick)
+	UI.Mipped(mark, GLYPH.tick)
 	mark:SetTexCoord(0, 1, 0, 1)
 	mark:SetSize(R.check, R.check)
 	mark:ClearAllPoints()
@@ -199,7 +199,7 @@ local function Arrow(frame)
 	local t = frame.arrow
 	if not t then return end
 	local dim = C.dim
-	t:SetTexture(GLYPH.caret)
+	UI.Mipped(t, GLYPH.caret)
 	t:SetSize(CARET, CARET)
 	t:SetRotation(math.pi / 2)
 	t:SetVertexColor(dim[1], dim[2], dim[3])
@@ -236,21 +236,29 @@ local function Box(menu)
 	return box and Known(box:IsShown()) and box or nil
 end
 
--- The menu's rows in sight: its own, or while it scrolls, those the scroll box's view holds.
-local function Rows(menu)
-	local rows = {}
-	local function Take(...)
-		for i = 1, select("#", ...) do
-			local row = select(i, ...)
-			if row.GetElementDescription and Known(row:IsVisible()) then rows[#rows + 1] = row end
+-- The menu's rows in sight: its own, or while it scrolls, those the scroll box's view holds. Filled into `list` in
+-- place. -> the list, how many.
+local into, taken
+local function Take(...)
+	for i = 1, select("#", ...) do
+		local row = select(i, ...)
+		if row.GetElementDescription and Known(row:IsVisible()) then
+			taken = taken + 1
+			into[taken] = row
 		end
 	end
+end
+local function Holders(...)
+	for i = 1, select("#", ...) do Take((select(i, ...)):GetChildren()) end
+end
+local function Rows(menu, list)
+	into, taken = list, 0
 	Take(menu:GetChildren())
 	local box = Box(menu)
-	if box then
-		for _, holder in ipairs({ box:GetScrollTarget():GetChildren() }) do Take(holder:GetChildren()) end
-	end
-	return rows
+	if box then Holders(box:GetScrollTarget():GetChildren()) end
+	for i = taken + 1, #list do list[i] = nil end
+	into = nil
+	return list, taken
 end
 
 -- Stands a texture of the housing's across a row's height: from x to the housing's edge, or (no width) centered
@@ -322,24 +330,34 @@ end
 -- The ones past the n in use go.
 local function Rest(list, n)
 	for i = n + 1, #list do
-		list[i]:Hide()
-		list[i].row = nil
+		local t = list[i]
+		if t.shownAs ~= false then t:Hide() end
+		t.row, t.shownAs = nil, false
 	end
 end
 
--- A divider's rule: a unit tall in the border's color, from the rail to the row's end, on the row's middle.
+-- A rule or glyph shown while its row is in sight; told only when that changes.
+local function Sight(house, t, row)
+	local seen = InSight(house, row)
+	if t.shownAs ~= seen then
+		t.shownAs = seen
+		t:SetShown(seen)
+	end
+end
+
+-- A divider's rule: our menus' groove (UI.MenuRule), from the rail to the row's end, on the row's middle.
 local function Rule(house, i, row)
-	local t = Piece(house, "rules", i)
+	local list = house.rules
+	local t = list[i]
+	if not t then
+		t = UI.MenuRule(house)
+		list[i] = t
+	end
 	if t.row ~= row then
-		local edge = C.border
-		t:SetColorTexture(edge[1], edge[2], edge[3], 0.9)
-		t:SetHeight(1)
-		t:ClearAllPoints()
-		t:SetPoint("LEFT", row, "LEFT", (select(3, Places(row))), 0)
-		t:SetPoint("RIGHT", row, "RIGHT")
+		t:Lay(row, (select(3, Places(row))))
 		t.row = row
 	end
-	t:SetShown(InSight(house, row))
+	Sight(house, t, row)
 end
 
 -- A row's glyph on the rail's middle.
@@ -355,26 +373,47 @@ local function Glyph(house, i, row, name)
 		t:SetPoint("CENTER", row, "LEFT", (Places(row)), 0)
 		t.row, t.name = row, name
 	end
-	t:SetShown(InSight(house, row))
+	Sight(house, t, row)
 end
 
--- The housing watching its menu: the plain rows dressed (Plain), dividers and glyphs drawn, the chosen one's
--- check on the rail, and the row under the mouse lit as ours: the fill lifted, an accent wash fading to the
--- right, from the housing's edge to its edge (rail included). A disabled row, a title and a divider stay unlit.
-local function Watch(house)
+local function IsPlain(row)
+	return row.frameTemplateOrFrameType == PLAIN and row.Text and row.HighlightBGTex
+end
+
+-- The light across a row (or none): the fill lifted, an accent wash fading to the right, from the housing's edge to
+-- its edge (rail included).
+local function LightRow(house, row)
+	local lit = house.lit
+	if row then
+		Over(house, lit.fill, row)
+		Over(house, lit.wash, row)
+	else
+		lit.fill:Hide()
+		lit.wash:Hide()
+	end
+end
+
+-- The rows walked: the plain rows dressed (Plain), dividers and glyphs drawn, the chosen one's check on the rail,
+-- the row under the mouse lit. A disabled row, a title and a divider stay unlit. Done as the menu opens, as the game
+-- lays its rows again or scrolls them, and after a click (a pick that keeps it open).
+local function Walk(house)
 	local menu = house.menu
-	if Known(menu:IsShown()) == false then return house:Hide() end
-	local over, mark
+	local rows, n = Rows(menu, house.rows)
+	house.n = n
+	local box = Box(menu)
+	house.box, house.at = box, box and box:GetScrollPercentage() or nil
+	local over, at, mark
 	local rules, glyphs = 0, 0
-	for _, row in ipairs(Rows(menu)) do
-		if row.frameTemplateOrFrameType == PLAIN and row.Text and row.HighlightBGTex then
+	for i = 1, n do
+		local row = rows[i]
+		if IsPlain(row) then
 			Plain(row)
 			if chosen[row] then mark = row end
 		end
-		if not over and Lit(row) then over = row end
+		if not over and Lit(row) then over, at = row, i end
 		local piece = dividers[row]
 		if piece and Known(piece:GetParent()) == row then
-			piece:SetAlpha(0)
+			if Known(piece:GetAlpha()) ~= 0 then piece:SetAlpha(0) end
 			rules = rules + 1
 			Rule(house, rules, row)
 		end
@@ -386,11 +425,98 @@ local function Watch(house)
 	end
 	Rest(house.rules, rules)
 	Rest(house.glyphs, glyphs)
-	local lit = house.lit
-	for _, t in ipairs({ lit.fill, lit.wash }) do
-		if over then Over(house, t, over) else t:Hide() end
-	end
+	house.over, house.overAt = over, at
+	LightRow(house, over)
 	if mark then Across(house, house.tick, mark, R.edge + house.rail:GetWidth() / 2) else house.tick:Hide() end
+end
+
+-- Whether the mouse may be on the housing: off it, no row is looked at. Where its place can't be read, it may be.
+local function Inside(house)
+	local left, bottom, width, height = house:GetRect()
+	left, bottom, width, height = Known(left), Known(bottom), Known(width), Known(height)
+	local scale = Known(house:GetEffectiveScale())
+	if not (left and bottom and width and height and scale and scale > 0) then return true end
+	local x, y = Shy.Hover.Cursor()
+	x, y = x / scale, y / scale
+	return x >= left and x <= left + width and y >= bottom and y <= bottom + height
+end
+
+-- The game inks an options row's words again as the mouse comes and goes: the rows it came and went on.
+local function Reink(house)
+	local over, was = house.over, house.was
+	if over and IsPlain(over) then Plain(over) end
+	if was and was ~= over and IsPlain(was) then Plain(was) end
+end
+
+-- The mouse moved: the row it is on now. The one lit, if it still is; else the rows beside it; else all of them.
+local function Hover(house)
+	local over = house.over
+	if over and Lit(over) then return Reink(house) end
+	local rows, n, found, at = house.rows, house.n or 0, nil, nil
+	if Inside(house) then
+		local i = house.overAt
+		if i and i > 1 and Lit(rows[i - 1]) then
+			found, at = rows[i - 1], i - 1
+		elseif i and i < n and Lit(rows[i + 1]) then
+			found, at = rows[i + 1], i + 1
+		else
+			for k = 1, n do
+				if Lit(rows[k]) then
+					found, at = rows[k], k
+					break
+				end
+			end
+		end
+	end
+	house.overAt = at
+	if found ~= over then
+		house.over, house.was = found, over
+		LightRow(house, found)
+	end
+	Reink(house)
+end
+
+-- Frames after the mouse last moved that the row under it is looked for (the game may light its row after this has
+-- looked); frames after a change that the rows are walked again (once the game's handlers of that frame have run).
+local SETTLE = { hover = 2, walk = 1 }
+
+-- The housings open now.
+local open = {}
+
+-- A frame while the menu is open: the rows walked after the game lays them again (a hook says so), a click or a
+-- scroll; the row under the mouse found after it moves. Still, it rests; in a menu that scrolls, it only compares.
+local function Watch(house)
+	local box = house.box
+	if house.walks > 0 or (box and box:GetScrollPercentage() ~= house.at) then
+		house.walks = max(0, house.walks - 1)
+		Walk(house)
+	elseif house.hovers > 0 then
+		house.hovers = house.hovers - 1
+		Hover(house)
+	end
+	return box ~= nil or house.walks > 0 or house.hovers > 0
+end
+
+-- The rows changed: walked again from the next frame.
+local function Stir(house)
+	house.walks = SETTLE.walk
+	house.driver:Wake()
+end
+
+-- The mouse moved: each open housing looks for the row under it.
+local function Moved()
+	for house in pairs(open) do
+		house.hovers = SETTLE.hover
+		house.driver:Wake()
+	end
+end
+
+local Clicked = Shy.Clocked("skin: a menu's housing hears a click", Stir)
+
+local function Shut(house)
+	house:Hide()
+	house:UnregisterEvent("GLOBAL_MOUSE_UP")
+	open[house] = nil
 end
 
 local function Light(house)
@@ -406,7 +532,7 @@ end
 local function House(menu)
 	local house = houses[menu]
 	if not On() then
-		if house then house:Hide() end
+		if house then Shut(house) end
 		return
 	end
 	if not house then
@@ -422,11 +548,14 @@ local function House(menu)
 		house.lit = { fill = fill, wash = wash }
 		house.rail = parts.rail
 		local tick = house:CreateTexture(nil, "ARTWORK")
-		tick:SetTexture(GLYPH.tick)
+		UI.Mipped(tick, GLYPH.tick)
 		tick:SetSize(R.check, R.check)
 		house.tick = tick
-		house.rules, house.glyphs = {}, {}
-		house:SetScript("OnUpdate", Watch)
+		house.rules, house.glyphs, house.rows = {}, {}, {}
+		house.walks, house.hovers = 0, 0
+		house.driver = Shy.Driver(house, "skin: a menu's housing", function() return Watch(house) end)
+		-- A click may pick a row that keeps the menu open: the game lays its rows again.
+		house:SetScript("OnEvent", Clicked)
 		houses[menu] = house
 	end
 	-- Beside the menu, as it stands now (a pooled menu can open under another parent, strata or scale): under the
@@ -453,8 +582,12 @@ local function House(menu)
 	local bar = rawget(menu, "ScrollBar")
 	if bar and bar.Track and bar.Track.Thumb then ns.ScrollBar(M.kit, bar) end
 	Light(house)
-	Watch(house)
+	house.over, house.overAt, house.was = nil, nil, nil
+	Walk(house)
 	house:Show()
+	open[house] = true
+	house:RegisterEvent("GLOBAL_MOUSE_UP")
+	Stir(house)
 	for _, region in ipairs({ menu:GetRegions() }) do region:SetAlpha(0) end
 end
 
@@ -481,7 +614,18 @@ M = ns.Module({
 				hooksecurefunc(MenuVariants, name, function(...)
 					if On() then
 						-- CreateCheckbox and CreateRadio are told the row's words first; the others, the row.
-						if name == "CreateCheckbox" or name == "CreateRadio" then dress(...) else dress((...)) end
+						local row
+						if name == "CreateCheckbox" or name == "CreateRadio" then
+							dress(...)
+							row = select(2, ...)
+						else
+							row = ...
+							dress(row)
+						end
+						-- A row made again in a menu that is open: the game lays its rows again (a pick that keeps
+						-- it open, a scroll).
+						local house = next(open) and houses[MenuOf(row)]
+						if house and open[house] then Stir(house) end
 					end
 				end)
 			end
@@ -489,8 +633,9 @@ M = ns.Module({
 		EventRegistry:RegisterCallback("MenuProxy.OnShow", function(_, menu) House(menu) end, M)
 		EventRegistry:RegisterCallback("MenuProxy.OnHide", function(_, menu)
 			local house = houses[menu]
-			if house then house:Hide() end
+			if house then Shut(house) end
 		end, M)
+		Shy.Hover.OnCursor(Moved)
 	end,
 
 	-- A menu open as the module is painted (again) is housed at once; the rest as they open.
@@ -504,11 +649,12 @@ M = ns.Module({
 		-- A menu open now: its own background and dividers back, ours gone (Paint houses it again when this is a
 		-- repaint).
 		for menu, house in pairs(houses) do
-			house:Hide()
+			Shut(house)
 			if Known(menu:IsShown()) then
 				for _, region in ipairs({ menu:GetRegions() }) do region:SetAlpha(1) end
-				for _, row in ipairs(Rows(menu)) do
-					local piece = dividers[row]
+				local rows, n = Rows(menu, house.rows)
+				for i = 1, n do
+					local piece = dividers[rows[i]]
 					if piece then piece:SetAlpha(1) end
 				end
 			end

@@ -5,12 +5,11 @@
 
 local ADDON, ns = ...
 local T, B, M = ns.T, ns.GroupBuffs, ns.Missing
-local UI, Slot = Shy.UI, Shy.Slot
+local UI = Shy.UI
 
 local V = {}
 ns.Give = V
 
-local GAP, APART = 2, 4   -- between icons; between what you give and what you lack
 local NAMES = 4           -- names a hover gives before "and N more"
 local TICK = 1            -- seconds between looks at who is in reach
 local SETTLE = 0.2         -- seconds an aura event waits, for the rest of its burst
@@ -189,15 +188,7 @@ end
 local function Icon(i)
 	local icon = tray.icons[i]
 	if icon then return icon end
-	local size = tray.size
-	icon = CreateFrame("Frame", nil, tray)
-	icon:SetSize(size, size)
-	icon.picture = icon:CreateTexture(nil, "ARTWORK")
-	icon.picture:SetAllPoints()
-	icon.picture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-	icon.slot = Slot.New(icon, { icon = icon.picture, size = size, hover = false })
-	icon.count = icon:CreateFontString(nil, "OVERLAY")
-	icon.slot:Count(icon.count)
+	icon = ns.Kit.Entry(tray)
 	icon:EnableMouse(true)
 	Shy.Hover.Attach(icon, function(self) return self.name end, Tip)
 	M.Hot(icon)
@@ -211,8 +202,11 @@ end
 
 local function Fill()
 	local count = #order
-	local size = tray.size
+	local K = ns.Kit
+	local shape, scale = ns.Shelf.Shape()
+	tray:SetScale(scale)
 	local glow = B.Glow()
+	local at, tall = 0, 0
 	for n = 1, math.max(count, #tray.icons) do
 		local icon = n <= count and Icon(n) or tray.icons[n]
 		if n <= count then
@@ -224,24 +218,31 @@ local function Fill()
 				icon.picture:SetTexture(picture)
 			end
 			icon.name = row.spell or ""
+			K.Shape(icon, shape)
+			-- (Out of everyone's reach it rests: dim, its bar empty.)
+			K.Say(icon, icon.name, row.count > 1 and tostring(row.count) or "", false, row.attrs and 1 or FAR)
+			K.Run(icon, row.attrs and 1 or 0, glow)
 			icon.picture:SetAlpha(row.attrs and 1 or FAR)
 			-- (What you could cast now glimmers, as on your target's row: out of reach, it rests.)
-			UI.Glimmer(icon, row.attrs ~= nil, glow)
-			icon.count:SetText(row.count > 1 and tostring(row.count) or "")
-			if icon.at ~= n then
-				icon.at = n
-				icon:ClearAllPoints()
-				icon:SetPoint("BOTTOMRIGHT", tray, "BOTTOMRIGHT", -(n - 1) * (size + GAP), 0)
+			UI.Glimmer(icon.cell, row.attrs ~= nil, glow)
+			if icon.at ~= at or icon.side ~= ns.Shelf.Side() then
+				icon.at, icon.side = at, ns.Shelf.Side()
+				ns.Shelf.Seat(icon, tray, at)
 			end
+			at = at + (shape.down and icon.height or icon.width) + shape.gap
+			tall = math.max(tall, shape.down and icon.width or icon.height)
 			icon:Show()
 		elseif icon then
 			icon.row, icon.buff, icon.attrs = nil, nil, nil
-			UI.Glimmer(icon, false)
+			UI.Glimmer(icon.cell, false)
 			icon:Hide()
 		end
 	end
 	tray:SetShown(count > 0)
-	if count > 0 then tray:SetSize(count * size + (count - 1) * GAP, size) end
+	if count > 0 then
+		local long = at - shape.gap
+		if shape.down then tray:SetSize(tall, long) else tray:SetSize(long, tall) end
+	end
 	tray.count = count
 end
 
@@ -253,11 +254,29 @@ function V.Place()
 	local after = tray:IsShown()
 	if lack.after == after then return end
 	lack.after = after
-	lack:ClearAllPoints()
+	local shape = ns.Shelf.Shape()
 	if after then
-		lack:SetPoint("TOPRIGHT", tray, "TOPLEFT", -APART, 0)
+		ns.Shelf.After(lack, tray, shape.between)
 	else
-		lack:SetPoint("TOPRIGHT", (ns.Shelf.End()), "TOPLEFT", -8, 0)
+		ns.Shelf.Beyond(lack, (ns.Shelf.End()), shape.out)
+	end
+	if ns.Offer then ns.Offer.Stand() end
+end
+
+-- Who is in reach changes with no word from the game: looked at again while there's anyone to give to, else
+-- nothing runs.
+local watch
+local Looked = Shy.Clocked("ShyBuffs: who needs your buffs", function()
+	if T.db.give and (#order > 0 or IsInGroup()) and ns.Free() then V.Refresh(true) end
+end)
+local function Watch()
+	local want = T.db.give and (#order > 0 or IsInGroup()) and true or false
+	if want == (watch ~= nil) then return end
+	if want then
+		watch = C_Timer.NewTicker(TICK, Looked) or true
+	else
+		if watch ~= true then watch:Cancel() end
+		watch = nil
 	end
 end
 
@@ -269,17 +288,21 @@ function V.Refresh(reach)
 	Fill()
 	Key()
 	V.Place()
+	Watch()
 end
 
 function V.Apply()
 	if not tray then return end
-	local _, size = ns.Shelf.End()
-	tray:SetScale(size / tray.size)
+	-- (The look may have changed: this row and what you lack after it are placed anew.)
+	ns.Shelf.Beyond(tray, (ns.Shelf.End()), ns.Shelf.Shape().out)
+	local lack = M.Tray()
+	if lack then lack.after = nil end
 	V.Refresh()
 	if not T.db.give then
 		wipe(order)
 		Fill()
 		Key()
+		Watch()
 	end
 end
 
@@ -287,6 +310,11 @@ end
 function V.Anchor()
 	if tray and tray:IsShown() then return tray end
 	return (ns.Shelf.End())
+end
+
+-- The row, while it shows, for what stands under it past bars (Offer.lua).
+function V.Foot()
+	return tray and tray:IsShown() and tray or nil
 end
 
 -- For tests: how many icons stand, and the buff and row of each.
@@ -306,13 +334,21 @@ local function Soon()
 end
 
 function V.Start()
-	local box, size = ns.Shelf.End()
+	local box = ns.Shelf.End()
 	tray = CreateFrame("Frame", nil, box)
-	tray.size, tray.icons = size, {}
+	tray.icons = {}
 	tray:SetSize(1, 1)
-	tray:SetPoint("TOPRIGHT", box, "TOPLEFT", -8, 0)
+	ns.Shelf.Beyond(tray, box, ns.Shelf.Shape().out)
 	tray:Hide()
 	Key()
+	-- The shelf turned to the map's other side: the row and what you lack after it run the other way.
+	ns.Shelf.OnSide(function()
+		ns.Shelf.Beyond(tray, box, ns.Shelf.Shape().out)
+		local lack = M.Tray()
+		if lack then lack.after = nil end
+		V.Refresh()
+		V.Place()
+	end)
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("UNIT_AURA")
 	events:RegisterEvent("GROUP_ROSTER_UPDATE")
@@ -339,8 +375,4 @@ function V.Start()
 	Shy:On("SHY_SPELLS", Changed)
 	Shy:On("SHY_BUFFS_ASSIGN", Changed)
 	Shy:On("SHY_BUFFS_WISH", Changed)
-	-- Who is in reach changes with no word from the game: looked at again while there's anyone to give to.
-	C_Timer.NewTicker(TICK, Shy.Clocked("ShyBuffs: who needs your buffs", function()
-		if T.db.give and (#order > 0 or IsInGroup()) and ns.Free() then V.Refresh(true) end
-	end))
 end

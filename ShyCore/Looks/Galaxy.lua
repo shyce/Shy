@@ -15,30 +15,39 @@ local SLAB = UI.LookSlab
 local WHITE = { 1, 1, 1 }
 -- The glass the fill leans to (by TONE), by the sky inside it (each its own: violet, a warm black, a deep blue), how much
 -- further the strip leans (STRIP), and how much of the fill and the strip stands over the sky (FILL, STRIP_A): the sky
--- shows through a header's strip and through the body, so a different sky is a different window.
+-- shows through a header's strip and through the body, so a different sky is a different window. SHADE: the shade it
+-- casts under a piece.
 local GLASSES = { violet = { 0.012, 0.014, 0.035 }, ember = { 0.040, 0.012, 0.012 }, deep = { 0.004, 0.020, 0.048 } }
-local TONE, STRIP, FILL, STRIP_A = 0.9, 0.5, 0.78, 0.5
+local TONE, STRIP, FILL, STRIP_A, SHADE = 0.9, 0.5, 0.78, 0.5, 0.9
 
 -- The sky is one fixed sky in three layers, far to near, and each piece is a window onto it: what a piece shows is what
 -- lies behind its place on the screen (move it and it shows another part), and the layers slide against each other as
 -- you look about, the near ones furthest (parallax): with the cursor (the eye moves across the screen: CURSOR units of
 -- shift at the edge, each layer by its own share) and with turning (a full turn of your character carries each layer
 -- TURNS of its tiles round: whole tiles, so the sky meets itself). One clock reads both a PERIOD apart and lays only
--- what moved, only while a piece of the glass is shown.
--- The measures (units). The sky a tile SKY a side, at SKY_A by the Sky option; the clouds in your color at KEY_A; the
+-- what moved, only while a piece of the glass is shown. It rests once the eye has settled: the cursor moving, you
+-- turning, a piece moved or shown, or the glass dressed wakes it.
+-- The measures (units). The sky a tile SKY a side, at SKY_A by the Sky option, in SKY_TINT's light (white for one not
+-- named); the clouds in your color at KEY_A; the
 -- glass's reflection at GLASS_A. The depth a nine slice (DEPTH_SLICE) from the piece's edge (none on a piece too small
 -- for its slices); the rim a nine slice (BEZEL_SLICE) at the Line option's weight; the halo a nine slice (HALO_SLICE) standing HALO past the piece,
 -- at HALO_A, breathing to BREATH[1] over BREATH[2] seconds. A head's line: a hairline HAIR long (tiling), HAIR_BAND
 -- tall. Stars: one twinkle for each GLINT_AREA square units (GLINTS at most), GLINT across, coming and going over
--- GLINT_LONG seconds every GLINT_WAIT[1] to [2], from GLINT_CLEAR clear of the edge. Shooting stars: one for each
+-- GLINT_LONG seconds every GLINT_WAIT[1] to [2], from GLINT_CLEAR clear of the edge; under a head, among the words,
+-- at GLINT_FAINT's light and size. Shooting stars: one for each
 -- STREAK_AREA square units (STREAKS at most), STREAK by STREAK_TALL, crossing STREAK_RUN units down and to the left
 -- over STREAK_TIME seconds, then resting STREAK_REST.
 local M = {
 	SKY = 1024, SKY_A = { dim = 0.65, bright = 0.95 }, KEY_A = 0.45, GLASS_A = 0.9,
+	-- The ember sky's light: its yellows burn amber and its white core warms, never olive or grey through the glass.
+	SKY_TINT = { ember = { 1, 0.72, 0.5 } },
+	-- The far and near stars' light. They lie behind every line of words, so the near ones' sparkle stays soft there.
+	STARS_A = { 0.85, 0.55 },
+	GLINT_FAINT = { 0.35, 0.75 },
 	LAYERS = { { name = "galaxyNeb", tile = 1024, cursor = 10, turns = 1 }, { name = "galaxyFar", tile = 192, cursor = 26, turns = 2 },
 		{ name = "galaxyNear", tile = 256, cursor = 70, turns = 4 } },
 	PERIOD = 1 / 30, EASE = 0.22, SETTLED = 0.0015,
-	DEPTH_SLICE = 32, BEZEL_SLICE = 10, HALO_SLICE = 16, HALO = 16, HALO_A = 0.5, BREATH = { 0.7, 5.5 },
+	DEPTH_SLICE = 32, BEZEL_SLICE = 10, HALO_SLICE = 16, HALO = 12, HALO_A = 0.36, BREATH = { 0.7, 5.5 },
 	HAIR = 128, HAIR_BAND = 6,
 	GLINT = 16, GLINT_AREA = 2600, GLINTS = 24, GLINT_LONG = 1.4, GLINT_WAIT = { 2.5, 9 }, GLINT_CLEAR = 10,
 	STREAK = 48, STREAK_TALL = 8, STREAK_AREA = 24000, STREAKS = 3, STREAK_RUN = 70, STREAK_TIME = { 1.2, 2.0 }, STREAK_REST = { 9, 22 },
@@ -48,8 +57,8 @@ local M = {
 	WEIGHTS = { fine = { "Fine", 5 }, medium = { "Medium", 6 }, bold = { "Bold", 7 } }, CLEAR = 2,
 	-- The mini (h.mini: a plaque, a tooltip, a drawer, a nameplate): the rim a little finer (GalaxyBezelMini, a nine slice
 	-- of MINI_SLICE), its frame's inner face MINI_BORDER in, no shooting stars. A circle's border (the look's `ring`): the
-	-- mini rim bent round it, drawn for the circle sizes RINGS, the art RING_PAD past it all round.
-	MINI_SLICE = 6, MINI_BORDER = 4, RINGS = { 46, 33, 24 }, RING_PAD = 8,
+	-- mini rim bent round it, one file shown at any size (UI.LookRingFiles).
+	MINI_SLICE = 6, MINI_BORDER = 4, RING = { key = true, light = true, glow = 0.5 },
 	PARTS = { "galaxyHalo", "galaxyNeb", "galaxySkyKey", "galaxyFar", "galaxyNear", "galaxyGlass", "galaxyDepth", "galaxyBezel" },
 	GLINT_SALT = {}, STREAK_SALT = {},   -- each star's salt, written once (a fit asks every one)
 }
@@ -75,7 +84,7 @@ end
 -- How far the face's parts follow the Background strength: in a window as on screen, so a window's sky is never
 -- brighter than the pieces round it, and the words over it read.
 local function Through()
-	return Theme.Strength() ^ 0.5
+	return UI.LookThrough("galaxy")
 end
 
 -- Your color lifted toward white: the light the glass gives off.
@@ -94,8 +103,9 @@ local eye = { x = 0, y = 0, spin = 0, tx = 0, ty = 0, tspin = 0, lx = 0, ly = 0,
 local live = setmetatable({}, { __mode = "k" })    -- housing -> true, while it wears the glass
 local seen = {}                                    -- the ones on screen at the last sweep, in a row
 local clock = CreateFrame("Frame")
-clock:Hide()
-local since, sweep = 0, 0
+local driver                                       -- the clock's (Shy.Driver), below
+local hooked = setmetatable({}, { __mode = "k" })  -- owner -> true once its showing wakes the clock
+local since, sweep, swept = 0, 0, true             -- swept: a sweep has run since the clock last woke
 local abs, pi = math.abs, math.pi
 -- Its place is looked for every SWEEP periods (pieces move seldom; the eye moves all the time), and counts as
 -- moved MOVED units on. The nearest layer's slide for the whole of the eye's range, each way.
@@ -184,53 +194,73 @@ local function Look()
 	end
 end
 
-clock:SetScript("OnUpdate", Shy.Clocked("look: the galaxy's sky", function(_, elapsed)
+-- The clock runs while the eye eases, and until a sweep has looked at every piece since it woke; then it rests, and
+-- always while no glass is shown.
+driver = Shy.Driver(clock, "look: the galaxy's sky", function(elapsed)
 	since = since + elapsed
-	if since < M.PERIOD then return end
+	if since < M.PERIOD then return true end
 	since = 0
 	Look()
-	local settled = M.SETTLED / 4
+	local settled, easing = M.SETTLED / 4, false
 	local d = eye.tx - eye.x
-	if abs(d) > settled then eye.x = eye.x + d * M.EASE end
+	if abs(d) > settled then eye.x, easing = eye.x + d * M.EASE, true end
 	d = eye.ty - eye.y
-	if abs(d) > settled then eye.y = eye.y + d * M.EASE end
+	if abs(d) > settled then eye.y, easing = eye.y + d * M.EASE, true end
 	d = eye.tspin - eye.spin
-	if abs(d) > settled then eye.spin = eye.spin + d * M.EASE end
+	if abs(d) > settled then eye.spin, easing = eye.spin + d * M.EASE, true end
 	local slid = abs(eye.x - eye.lx) * NEAR.cursor > SHIFT or abs(eye.y - eye.ly) * NEAR.cursor > SHIFT
 		or abs(eye.spin - eye.lspin) * NEAR_SPIN > SHIFT
 	if slid then eye.lx, eye.ly, eye.lspin, eye.n = eye.x, eye.y, eye.spin, eye.n + 1 end
 	sweep = sweep + 1
 	if sweep >= SWEEP then
 		-- The sweep: who is on screen now, and where; one that moved is laid whole.
-		sweep = 0
+		sweep, swept = 0, true
 		local us, height = UIParent:GetEffectiveScale(), UIParent:GetHeight()
 		if issecretvalue(height) then height = nil end
-		local n, any = 0, false
+		local n = 0
 		for h in pairs(live) do
 			if h.look ~= "galaxy" then
 				live[h] = nil
-			else
-				any = true
-				if h.galaxyW and h.owner:IsVisible() then
-					n = n + 1
-					seen[n] = h
-					if Place(h, us, height) then
-						Whole(h)
-					elseif h.galaxyParallax and h.galaxyEye ~= eye.n then
-						Coords(h)
-					end
+			elseif h.galaxyW and h.owner:IsVisible() then
+				n = n + 1
+				seen[n] = h
+				if Place(h, us, height) then
+					Whole(h)
+				elseif h.galaxyParallax and h.galaxyEye ~= eye.n then
+					Coords(h)
 				end
 			end
 		end
 		for i = n + 1, #seen do seen[i] = nil end
-		if not any then clock:Hide() end
+		if n == 0 then return false end
 	elseif slid then
 		for i = 1, #seen do
 			local h = seen[i]
 			if h.look == "galaxy" and h.galaxyParallax then Coords(h) end
 		end
 	end
-end))
+	return easing or slid or not swept
+end, true)
+
+-- Something the sky goes by may have changed: the clock looks again, a sweep and all.
+local function Wake()
+	if not next(live) then return end
+	swept = false
+	driver:Wake()
+end
+-- (The cursor moves the eye: only while some glass is shown.)
+local function Cursor()
+	if seen[1] then driver:Wake() end
+end
+local function Watch(owner)
+	if hooked[owner] or not owner.HookScript then return end
+	if owner.IsProtected and owner:IsProtected() and InCombatLockdown() then return end
+	hooked[owner] = pcall(owner.HookScript, owner, "OnShow", Wake)
+end
+for _, event in ipairs({ "SHY_HUD_MOVED", "SHY_HUD_RESIZED", "SHY_HUD_SCALED", "SHY_HUD_LAYOUT", "SHY_HUD_RELAID",
+	"SHY_HUD_PLACES", "SHY_CONSOLE", "SHY_WINGS", "SHY_COCKPIT", "SHY_THEME" }) do
+	Shy:On(event, Wake)
+end
 
 -- ------------------------------------------------------------------ built, dressed, fitted
 local function Build(h, kit)
@@ -262,9 +292,10 @@ local function Dress(h)
 	local accent = UI.LookAccent(h)
 	local sky = M.SKY_A[Option(h, "sky")] or M.SKY_A.dim
 	UI.LookWear(h.galaxyNeb, MEDIA .. "GalaxyNebula" .. (SPACES[Option(h, "space")] or "Violet"), "REPEAT", "REPEAT")
-	Theme.Tint(h.galaxyNeb, function() return 1, 1, 1, sky * Through() end)
-	Theme.Tint(h.galaxyFar, function() return 1, 1, 1, 0.85 * Through() end)
-	Theme.Tint(h.galaxyNear, function() return 1, 1, 1, Through() end)
+	local tint = M.SKY_TINT[Option(h, "space")] or WHITE
+	Theme.Tint(h.galaxyNeb, function() return tint[1], tint[2], tint[3], sky * Through() end)
+	Theme.Tint(h.galaxyFar, function() return 1, 1, 1, M.STARS_A[1] * Through() end)
+	Theme.Tint(h.galaxyNear, function() return 1, 1, 1, M.STARS_A[2] * Through() end)
 	Theme.Tint(h.galaxySkyKey, function()
 		local r, g, b = accent()
 		return r, g, b, M.KEY_A * Through()
@@ -283,7 +314,12 @@ local function Dress(h)
 	-- (On a nameplate, a housing told its size, the sky holds still: it turns with the world there already.)
 	h.galaxyParallax = Option(h, "parallax") ~= false and not h.told
 	live[h] = true
-	clock:Show()
+	Watch(h.owner)
+	if not hooked[clock] and Shy.Hover and Shy.Hover.OnCursor then
+		hooked[clock] = true   -- (the cursor heard: once)
+		Shy.Hover.OnCursor(Cursor)
+	end
+	Wake()
 	for _, set in ipairs(lines[h.owner] or {}) do set.lay() end
 end
 
@@ -296,25 +332,28 @@ local function Fit(h, g)
 	local slice = h.mini and M.MINI_SLICE or M.BEZEL_SLICE
 	h.galaxyBezel:SetShown(UI.LookRoom(h, w, tall, 2 * slice))
 	-- Stars twinkling over the sky, each from a place and at a pace of its own. A star is dressed once a dress (its
-	-- art, its light, its size) and left twinkling: a fit only puts it where the piece's size has it now.
+	-- art, its light, its size) and left twinkling: a fit only puts it where the piece's size has it now. Under the
+	-- head it stands among the words, faint and small, so it reads as sky and never as a mark in a line.
 	local glints = UI.LookPool(h, "galaxyGlint", "BACKGROUND", -2, true)
-	local count = 0
+	local count, head = 0, g.head or 0
 	if w > 2 * M.GLINT_CLEAR and tall > 2 * M.GLINT_CLEAR then count = min(M.GLINTS, floor(w * tall / M.GLINT_AREA)) end
 	local light
 	for i = 1, count do
 		local t = glints:Get(i)
 		local fx, fy = UI.LookSeed(h, M.GLINT_SALT[i])
-		if t.galaxyDressed ~= h.dressed then
-			t.galaxyDressed = h.dressed
+		local x, y = M.GLINT_CLEAR + fx * (w - 2 * M.GLINT_CLEAR), M.GLINT_CLEAR + fy * (tall - 2 * M.GLINT_CLEAR)
+		local faint = y > head
+		if t.galaxyDressed ~= h.dressed or t.galaxyFaint ~= faint then
+			t.galaxyDressed, t.galaxyFaint = h.dressed, faint
 			light = light or Lifted(UI.LookAccent(h), 0.75)
 			UI.LookWear(t, MEDIA .. "GalaxyGlint")
 			t:SetBlendMode("ADD")
-			Theme.Tint(t, light, 1)
-			local size = M.GLINT * (0.5 + 0.7 * fx)
+			Theme.Tint(t, light, faint and M.GLINT_FAINT[1] or 1)
+			local size = M.GLINT * (0.5 + 0.7 * fx) * (faint and M.GLINT_FAINT[2] or 1)
 			t:SetSize(size, size)
 		end
 		t:ClearAllPoints()
-		t:SetPoint("CENTER", g.to, "TOPLEFT", g.inset[1] + M.GLINT_CLEAR + fx * (w - 2 * M.GLINT_CLEAR), -g.inset[2] - M.GLINT_CLEAR - fy * (tall - 2 * M.GLINT_CLEAR))
+		t:SetPoint("CENTER", g.to, "TOPLEFT", g.inset[1] + x, -g.inset[2] - y)
 		t:Show()
 		t.galaxyMoves = true
 		UI.LookTwinkle(t, M.GLINT_WAIT[1] + ((fx + fy) % 1) * (M.GLINT_WAIT[2] - M.GLINT_WAIT[1]), M.GLINT_LONG)
@@ -401,35 +440,22 @@ local function Line(owner, line)
 	if owner.HookScript and owner:HasScript("OnSizeChanged") then owner:HookScript("OnSizeChanged", Sized) end
 	C_Timer.After(0, Sized)
 	set.lay()
-	return { set.hair, set.glow }
+	return { set.hair, set.glow }, set.lay
 end
 
 -- ------------------------------------------------------------------ buttons
 -- A button: black glass in a chrome hairline, the sky faint in its face, your color's light inside the rim,
 -- brighter under the mouse.
-local function KeyBuild(f)
-	local glow = f:CreateTexture(nil, "ARTWORK", nil, -1)
-	UI.LookWear(glow, MEDIA .. "GalaxyKeyGlow", nil, nil, 6)
-	glow:SetBlendMode("ADD")
-	glow:SetPoint("TOPLEFT")
-	glow:SetPoint("BOTTOMRIGHT")
-	f.galaxyKey = glow
-	return { glow }
-end
-
-local function KeyMark(f, lit, _, primary)
-	local glow = f.galaxyKey
-	if not glow then return end
-	Theme.Tint(glow, Lifted(UI.LookAccent(f), 0.25), (lit or primary) and 0.8 or 0.25)
-	glow:SetShown(f.shyPlate ~= false or lit == true)
-end
 
 UI.KEY_MAKES.galaxy = { edge = { MEDIA .. "GalaxyKey", 6 }, rim = "white", grain = 0.45, face = function() return MEDIA .. "GalaxyNebula" .. (SPACES[Option(nil, "space")] or "Violet") end,
-	hover = { color = { 0.70, 0.80, 1.0 }, lift = 0.08, light = 0.3 }, build = KeyBuild, mark = KeyMark }
+	art = { name = "Galaxy", over = { lift = 0.25, a = 0.8, rest = 0.25 } },
+	hover = { color = { 0.70, 0.80, 1.0 }, lift = 0.08, light = 0 } }
 
 -- ------------------------------------------------------------------ the kind
 UI.LookKind("galaxy", {
 	name = "Galaxy",
+	-- A thread of the rim's light across the dark glass.
+	divider = { lines = { { 0, "accent", 0.45 }, { 1, "light", 0.12 } }, fade = 0.5 },
 	strength = 85, wells = 100,
 	words = "Deep space inside glossy black glass, lit at its edge in oil-slick colors.",
 	short = "Galaxy glass",
@@ -444,7 +470,8 @@ UI.LookKind("galaxy", {
 			choices = { { value = "dim", text = "Dim" }, { value = "bright", text = "Bright" } } },
 		{ key = "streaks", label = "Shooting stars", kind = "switch", default = true, desc = "A shooting star across the sky now and then." },
 	},
-	alpha = function(a) return (1 - (1 - a) ^ 2) * FILL end,
+	-- (Its fill stands over the sky by FILL at full Background: the shade carries the rest of the ground.)
+	density = function(a) return 1 - (1 - UI.LookArt.SHADE_MID * SHADE) * (1 - FILL * (1 - (1 - a) ^ 2)) end,
 	fill = function(r, g, b, a)
 		local glass = Glass()
 		r, g, b = Blend(r, g, b, glass[1], glass[2], glass[3], TONE)
@@ -460,7 +487,7 @@ UI.LookKind("galaxy", {
 		local glass = Glass()
 		return Blend(r, g, b, glass[1], glass[2], glass[3], 0.6)
 	end,
-	shade = 0.9,
+	shade = SHADE,
 	inset = 1,
 	border = function(h) return h and h.mini and M.MINI_BORDER or Weight(h)[2] end,
 	crisp = true,   -- (its bezel is a nine slice: UI.LookKind)
@@ -480,16 +507,8 @@ UI.LookKind("galaxy", {
 				{ file = MEDIA .. "GalaxyGlass", alpha = M.GLASS_A, add = true },
 			} }
 	end,
-	-- A circle's border: the art drawn for the circle nearest `size` across, laid `span` across on its middle; `tpu` 1:
-	-- the set drawn a texel a unit (a nameplate's).
-	ring = function(size, tpu)
-		local best
-		for _, drawn in ipairs(M.RINGS) do
-			if not best or math.abs(drawn - size) < math.abs(best - size) then best = drawn end
-		end
-		local file = MEDIA .. "GalaxyRing" .. best .. ((tpu and tpu < 2) and "Plate" or "")
-		return { file = file, key = file .. "Key", light = file .. "Light", span = (best + 2 * M.RING_PAD) * size / best, glow = 0.5 }
-	end,
+	-- A circle's border (UI.LookRingFiles).
+	ring = function() return UI.LookRingFiles(MEDIA .. "GalaxyRing", M.RING) end,
 	content = M.CLEAR,
 	text = "shadow",   -- words are set off from the sky behind them while no text effect is picked
 	face = { "galaxyNeb", "galaxySkyKey", "galaxyFar", "galaxyNear", "galaxyGlass", "galaxyGlint", "galaxyStreak" },

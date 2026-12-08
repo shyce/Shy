@@ -35,7 +35,7 @@ Shy.News.Add({
 		Errand(out, "classquest", db.classQuests, "on", "Your class quests")
 		Errand(out, "hearth", db.hearth, "on", "Hearth when it saves time")
 		Errand(out, "sethome", nil, nil, R.ErrandName("sethome") or "Setting your home inn")
-		Errand(out, "flightpath", db.flights, "on", "Flight paths along the way")
+		if not Shy.Way.missing then Errand(out, "flightpath", db.flights, "on", "Flight paths along the way") end
 		Errand(out, "bank", db.stash, "take", "Fetch quest items from bank and mailbox")
 		Errand(out, "mailbox", nil, nil, R.ErrandName("mailbox") or "Quest items in your mailbox")
 		Errand(out, "supplies", db.supplies, "on", "Restock when food, water or reagents run low")

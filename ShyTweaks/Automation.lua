@@ -135,61 +135,63 @@ local function JunkValue()
 	return total
 end
 
--- ShyBags (which loads first) owns selling junk and repairing when it is installed.
-if not Shy.addons.Bags then
-	ns.Feature({
-		id = "sellJunk",
-		category = "Loot & vendors",
-		title = "Sell junk",
-		desc = "Your gray items sell when you open a vendor. Hold Shift to keep them this time.",
-		keywords = "gray grey junk vendor sell auto automatic money gold trash",
-		default = true,
-		options = {
-			{ key = "report", kind = "checkbox", label = "Say the total", default = true,
-				desc = "Chat tells you what the junk sold for." },
-		},
-		events = {
-			MERCHANT_SHOW = function(f)
-				if ns.Paused() then return end
-				local value = JunkValue()
-				if value == 0 then return end
-				C_MerchantFrame.SellAllJunkItems()
-				if f.opt.report then T:Print("sold junk for " .. Money(value)) end
-			end,
-		},
-	})
+-- ShyBags sells junk and repairs while it's on: these stand down for it.
+local function BagsOn() return Shy.addons.Bags ~= nil end
 
-	ns.Feature({
-		id = "autoRepair",
-		category = "Loot & vendors",
-		title = "Repair gear",
-		desc = "Your gear gets repaired when you open a vendor who can. Hold Shift to skip it.",
-		keywords = "repair auto automatic durability armor gear gold guild bank vendor",
-		default = true,
-		options = {
-			{ key = "guild", kind = "checkbox", label = "Use guild funds", default = false,
-				desc = "The guild bank pays when your rank allows it. Otherwise you do." },
-			{ key = "report", kind = "checkbox", label = "Say the cost", default = true,
-				desc = "Chat tells you what the repair cost." },
-		},
-		events = {
-			MERCHANT_SHOW = function(f)
-				if ns.Paused() or not CanMerchantRepair() then return end
-				local cost, canRepair = GetRepairAllCost()
-				if not canRepair or cost == 0 then return end
-				if f.opt.guild and IsInGuild() and CanGuildBankRepair() then
-					RepairAllItems(true)
-					if f.opt.report then T:Print("repaired for " .. Money(cost) .. " |cff888888(guild)|r") end
-				elseif GetMoney() >= cost then
-					RepairAllItems()
-					if f.opt.report then T:Print("repaired for " .. Money(cost)) end
-				else
-					T:Print("not enough gold to repair (" .. Money(cost) .. ")")
-				end
-			end,
-		},
-	})
-end
+ns.Feature({
+	id = "sellJunk",
+	category = "Loot & vendors",
+	title = "Sell junk",
+	desc = "Your gray items sell when you open a vendor. Hold Shift to keep them this time.",
+	keywords = "gray grey junk vendor sell auto automatic money gold trash",
+	default = true,
+	yields = BagsOn,
+	options = {
+		{ key = "report", kind = "checkbox", label = "Say the total", default = true,
+			desc = "Chat tells you what the junk sold for." },
+	},
+	events = {
+		MERCHANT_SHOW = function(f)
+			if ns.Paused() then return end
+			local value = JunkValue()
+			if value == 0 then return end
+			C_MerchantFrame.SellAllJunkItems()
+			if f.opt.report then T:Print("sold junk for " .. Money(value)) end
+		end,
+	},
+})
+
+ns.Feature({
+	id = "autoRepair",
+	category = "Loot & vendors",
+	title = "Repair gear",
+	desc = "Your gear gets repaired when you open a vendor who can. Hold Shift to skip it.",
+	keywords = "repair auto automatic durability armor gear gold guild bank vendor",
+	default = true,
+	yields = BagsOn,
+	options = {
+		{ key = "guild", kind = "checkbox", label = "Use guild funds", default = false,
+			desc = "The guild bank pays when your rank allows it. Otherwise you do." },
+		{ key = "report", kind = "checkbox", label = "Say the cost", default = true,
+			desc = "Chat tells you what the repair cost." },
+	},
+	events = {
+		MERCHANT_SHOW = function(f)
+			if ns.Paused() or not CanMerchantRepair() then return end
+			local cost, canRepair = GetRepairAllCost()
+			if not canRepair or cost == 0 then return end
+			if f.opt.guild and IsInGuild() and CanGuildBankRepair() then
+				RepairAllItems(true)
+				if f.opt.report then T:Print("repaired for " .. Money(cost) .. " |cff888888(guild)|r") end
+			elseif GetMoney() >= cost then
+				RepairAllItems()
+				if f.opt.report then T:Print("repaired for " .. Money(cost)) end
+			else
+				T:Print("not enough gold to repair (" .. Money(cost) .. ")")
+			end
+		end,
+	},
+})
 
 local lastLoot = 0
 

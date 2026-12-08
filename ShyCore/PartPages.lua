@@ -13,7 +13,7 @@ if not (S and S.Step) then return end
 local PAGE = { FEW = 5, TABS = 30, UNDER = 10, ORDER = 23.6, STEP = 0.01 }
 -- A page's name on the rail, a word or two, and its glyph.
 local NAMES = { screen = "On screen", fight = "In a fight", windows = "Windows", leveling = "Leveling", helpers = "Helpers",
-	more = "More parts" }
+	more = "The rest" }
 local GLYPHS = { screen = "shows", fight = "sword", windows = "bag", leveling = "up", helpers = "use", more = "options" }
 -- The kinds of setting that keep a value (Settings.lua's KEPT).
 local KEPT = { toggle = true, slider = true, choice = true, color = true, text = true }
@@ -93,13 +93,10 @@ local function Differ(was, now)
 	return out
 end
 
--- Each setting in `list` set as it holds it.
+-- Each setting in `list` set as it holds it. (Code's way in: no step of your own to undo.)
 local function Put(list)
 	Shy.Settings.Batch(function()
-		for _, each in ipairs(list) do
-			local m = Shy.Settings.Entry(each[1], each[2])
-			if m then Shy.Settings.Set(m, unpack(each[3])) end
-		end
+		for _, each in ipairs(list) do Shy.Settings.Change(each[1], each[2], unpack(each[3])) end
 	end)
 end
 
@@ -211,6 +208,31 @@ for i, category in ipairs(Shy.CATEGORIES) do
 		PutBack = function(kept) Put(Differ(Snapshot(key), kept)) end,
 	})
 end
+
+-- The Settings room stands in the walk too, under the walk's own rule: what your hand changes there is kept as it
+-- was first, and put back when the window closes without Finish. (No page: it only keeps and gives back.)
+S.Step({
+	id = "hand", order = PAGE.ORDER + 0.5,
+	Worn = function()
+		Shy.Settings.Hand(true)
+		return true
+	end,
+	-- (moving: Finish went to another profile. The old one gets its own back, and Run sent them after the new. The
+	-- game's own settings are no profile's: they stay as your hand left them.)
+	PutBack = function(_, moving)
+		Shy.Settings.HandBack(moving)
+		Shy.Settings.Hand(false)
+	end,
+	Run = function(plan)
+		if S.Act(plan) ~= "stay" then
+			S.Wait("hand", Shy.Settings.HandNow())
+		else
+			Shy.Settings.Hand(false)
+		end
+		return false
+	end,
+	Later = Put,
+})
 
 -- A setting changed while setup is open: the page that holds it says so (its plan is what stands). Read once a frame:
 -- a slider sets one many times.

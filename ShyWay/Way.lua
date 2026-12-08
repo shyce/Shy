@@ -23,7 +23,17 @@
 local Way = {
 	data = { nodes = {}, floors = {}, roads = {}, lifts = {}, falls = { speed = 7, safe = 14, spells = {} }, flightPaths = {}, flightWays = {} },
 }
+local none = Shy.Way   -- ShyCore's: "not known" for every answer
 Shy.Way = Way
+
+-- Turned off with no reload (Share.lua's OnSleep): Shy.Way is ShyCore's again, so the family asks as it would
+-- with ShyWay gone. Way.asleep tells ShyWay's own pieces to stand down. Woken, it's ShyWay's again. Either way
+-- SHY_TERRAIN "way": every answer may be another one now. (ShyWay's files keep their own Way, never Shy.Way.)
+function Way.Sleep(asleep)
+	Way.asleep = asleep or nil
+	Shy.Way = asleep and none or Way
+	Shy:Fire("SHY_TERRAIN", "way")
+end
 
 -- (What ShyCore kept before there was a ShyWay is ShyWay's from the first time it loads.)
 local ADOPTED = { "lifts", "air", "flightPoints", "riding", "flying" }
@@ -58,8 +68,9 @@ function Way.Pace()
 	return PACE.FOOT, false
 end
 
-function Way.Paced(seconds)
-	local pace, riding = Way.Pace()
+-- (pace, riding: Way.Pace()'s, for one who reckons many walks at once.)
+function Way.Paced(seconds, pace, riding)
+	if not pace then pace, riding = Way.Pace() end
 	if not riding then return seconds end
 	return math.min(seconds, PACE.MOUNTING + seconds * PACE.FOOT / pace)
 end

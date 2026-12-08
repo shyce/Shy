@@ -765,13 +765,13 @@ local function Build()
 	band.line:SetPoint("TOPLEFT", band, "TOPLEFT", -7, 0)
 	band.line:SetPoint("BOTTOMLEFT", band, "BOTTOMLEFT", -7, 0)
 	band.line:SetWidth(1)
-	UI.Paint(band.line, C.border, 0.9)
+	UI.Paint(band.line, C.border, UI.RULE.line)
 	-- Opening the column: it comes up in a short fade.
 	band.fade = band:CreateAnimationGroup()
 	local alpha = band.fade:CreateAnimation("Alpha")
 	alpha:SetFromAlpha(0)
 	alpha:SetToAlpha(1)
-	alpha:SetDuration(0.18)
+	alpha:SetDuration(UI.MOTION.slow)
 	band.Reveal = function()
 		band.fade:Stop()
 		band.fade:Play()
@@ -795,23 +795,36 @@ end
 -- The game's bag bar dressed as your other icons: when you ask for it (its setting), and whenever the game's action
 -- bars are (ShySkin's bars part), so the two never stand apart in a theme.
 local function Dressed()
+	if T.asleep then return false end   -- (off: the bag bar is the game's, or ShySkin's to dress)
 	if T.db.bagbar then return true end
 	local skin = Shy.addons.Skin
 	return skin ~= nil and skin.Dressed ~= nil and skin:Dressed("bars") == true
+end
+
+local function Dress()
+	if not down and Dressed() and not Shy.UI.LookGameArt() then
+		Hook()
+		PaintDefault()
+	end
+end
+
+-- A new theme on the bar as it is dressed: only what wears its colors. Its slots follow the theme by themselves.
+local function Recolor()
+	for _, button in MainMenuBarBagManager:EnumerateBagButtons() do
+		kit:Tint(button:GetPushedTexture(), SC.lit, true)
+		kit:Tint(button.SlotHighlightTexture, SC.on, true)
+	end
+	kit:Button(BagBarExpandToggle, SC.glyph, SC.glyph, SC.hover)
 end
 
 function BagBar.Apply()
 	-- (The column in our window is what stands in for the game's bag buttons: with the window off they come back,
 	-- or there would be none on the screen at all.)
 	if T.db.bar and ns.Takeover.IsOn() then WhenFree("stand", StandDown) else WhenFree("stand", Restore) end
-	-- (In a look that keeps the game's art its bag bar stays the game's: UI.LookGameArt.)
-	if not down and Dressed() and not Shy.UI.LookGameArt() then
-		Hook()
-		PaintDefault()
-	elseif painted then
-		kit:Restore()
-		painted = false
-	end
+	-- (In a look that keeps the game's art its bag bar stays the game's: UI.LookGameArt.) Painted over what it wears:
+	-- only what this paint leaves alone goes back (kit:Repaint).
+	painted = false
+	kit:Repaint(Dress)
 	LightDefault()
 	ShowCatches()
 	Repaint()
@@ -844,13 +857,16 @@ function BagBar.Init()
 		local old = ShySkinDB
 		if type(old) == "table" and type(old.modules) == "table" and old.modules.bagbar == false then T.db.bagbar = false end
 	end
-	local ok, err = pcall(Build)
-	if not ok then
-		band = nil
-		T:Print("the bag column failed to load: " .. tostring(err))
-		geterrorhandler()(err)
-	end
-	ok, err = pcall(BuildBar)
+	-- (The column stands in the window: made with it, in the turns after login.)
+	ns.Window.Ahead(function()
+		local made, why = pcall(Build)
+		if not made then
+			band = nil
+			T:Print("the bag column failed to load: " .. tostring(why))
+			geterrorhandler()(why)
+		end
+	end)
+	local ok, err = pcall(BuildBar)
 	if not ok then
 		T:Print("the bag bar's extras failed to load: " .. tostring(err))
 		geterrorhandler()(err)
@@ -875,18 +891,26 @@ function BagBar.Init()
 	EventRegistry:RegisterCallback("ContainerFrameItemButton.ExitButton", function()
 		C_Timer.After(0, LightDefault)
 	end, BagBar)
+	-- The game's bar painted again in the theme worn, or the game's own in a look that keeps its art. (The column's
+	-- slots follow the theme by themselves, and what they hold is the same: nothing of it is read again. The window
+	-- lays itself out again for a look of its own: Window.lua.)
 	Shy:On("SHY_THEME", function()
-		if painted then
-			kit:Restore()
-			painted = false
+		-- (Into or out of a look that keeps the game's art, or the bar not dressed: painted again whole.)
+		if painted and not down and Dressed() and not Shy.UI.LookGameArt() then
+			Recolor()
+			return
 		end
-		BagBar.Apply()   -- (painted again in the theme worn, or the game's own in a look that keeps its art)
+		painted = false
+		kit:Repaint(Dress)
 	end)
 	-- (The action bars dressed or let go of from the restyle's own rows: the bag bar goes with them.)
 	Shy:On("SHY_SETTING", function(addon, key)
 		local skin = Shy.addons.Skin
 		if addon ~= nil and addon == skin and (key == "on" or key == "modules.bars") then BagBar.Apply() end
 	end)
+	-- (ShySkin turned off or on with no reload changes none of its settings: the bars go with it all the same.)
+	Shy:On("SHY_SLEPT", function(addon) if addon and addon.suffix == "Skin" and not T.asleep then BagBar.Apply() end end)
+	Shy:On("SHY_JOINED", function() if not T.asleep then BagBar.Apply() end end)
 
 	local events = CreateFrame("Frame")
 	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "ITEM_LOCK_CHANGED", "CVAR_UPDATE", "PLAYER_REGEN_ENABLED", "CURSOR_CHANGED" }) do

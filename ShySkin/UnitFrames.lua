@@ -17,23 +17,23 @@ local CROP = 0.018      -- trims each icon's own rim
 local PLAIN = {}        -- shared empty options table
 local WOVEN = { tile = true }           -- the hatch tiles along a bar
 local WELL = { 0, 0, 0, 0.55 }
+local NO_INSET = { 0, 0, 0, 0 }
 local BAND = { 1, 1, 1, 0.38 }          -- white: Blizzard colors it
 local TINY = 0.01                       -- size of a hidden portrait
-local BRACKET = 10                      -- corner brackets on the two big frames
 local TALL = 11                         -- extra height for a druid's second power bar
 local SPARE = 8                         -- how far our power bar mask overshoots the end it doesn't cut
 
--- Fixed meanings: these don't follow the accent.
-local HEALTH = { 0.20, 0.80, 0.28 }
+-- Health: yours in the color picked for it, anyone else's in the game's green (refilled on each paint).
+local HEALTH = { yours = {}, theirs = {} }
 local OFFLINE = { 0.50, 0.50, 0.52 }
-local GOLD, SILVER = { 1.00, 0.80, 0.28 }, { 0.90, 0.94, 1.00 }
 
 -- Classification -> { label, color }, replacing Blizzard's dragon.
+local RANK = Shy.Theme.CLASSIFICATION
 local RANKS = {
-	worldboss = { BOSS, GOLD },
-	elite = { ELITE, GOLD },
-	rare = { ITEM_QUALITY3_DESC, SILVER },
-	rareelite = { ITEM_QUALITY3_DESC .. " " .. ELITE, SILVER },
+	worldboss = { BOSS, RANK.worldboss },
+	elite = { ELITE, RANK.elite },
+	rare = { ITEM_QUALITY3_DESC, RANK.rare },
+	rareelite = { ITEM_QUALITY3_DESC .. " " .. ELITE, RANK.rareelite },
 }
 
 local specs, list = {}, {}   -- unit frame -> its spec
@@ -41,6 +41,7 @@ local powers = {}            -- power bar -> its frame's spec
 local clipped = {}           -- power bar fill -> our mask on it
 local moved = {}             -- font string -> Blizzard's anchors
 local classColors, powerColors = {}, {}
+local hatch                  -- the bar fill the fills were last given
 
 local function Add(s)
 	specs[s.frame] = s
@@ -135,13 +136,17 @@ local function Bound(m, kit, s)
 	s.bounds = bounds
 end
 
--- The panel and the portrait's frame, in steel or a rank's color.
-local function Edge(m, kit, s, color)
-	if s.flat then
-		kit:Plate(s.owner, { to = s.bounds, hud = true })
-	else
-		kit:Plate(s.owner, { to = s.bounds, panel = true, brackets = s.big and BRACKET or false, border = color, hud = true })
+-- The panel and the portrait's frame, in steel or a rank's color. Each frame keeps its panel's options (the kit
+-- dresses it again from them as the look changes). looked: the panel wears the look, which dresses it itself.
+local function Edge(m, kit, s, color, looked)
+	local opts = s.plate
+	if not opts then
+		opts = { to = s.bounds, hud = true, inset = NO_INSET }
+		if not s.flat then opts.panel, opts.brackets = true, s.big and UI.BRACKET_SIZE or false end
+		s.plate = opts
 	end
+	if not s.flat then opts.border = color end
+	if not (looked and not s.flat) then kit:Plate(s.owner, opts) end
 	if not (s.tile and m.opt.portraits) then return end
 	local tile = ns.Own(kit, s.owner, "tile", function(owner)
 		local t = owner:CreateTexture(nil, "OVERLAY")
@@ -214,15 +219,22 @@ local function Fill(kit, bar)
 	return fill
 end
 
+local function Health(own)
+	local c = own and HEALTH.yours or HEALTH.theirs
+	c[1], c[2], c[3] = Skin.HealthRGB(not own and "game" or nil)
+	return c
+end
+
 local function ColorHealth(m, kit, s)
 	if not s.box then return end   -- Blizzard colors a party pet's bar itself
 	local unit = s.frame.unit
-	local color = HEALTH
+	local own = s.frame == PlayerFrame   -- (a frame, not UnitIsUnit: that can be secret)
+	local color = Health(own)
 	local online = UnitIsConnected(unit)
 	if not issecretvalue(online) and online == false then
 		color = OFFLINE
 	elseif m.opt.classHealth then
-		color = ClassColor(unit) or HEALTH
+		color = ClassColor(unit) or color
 	end
 	kit:Tint(s.health:GetStatusBarTexture(), color, true)
 end
@@ -266,10 +278,22 @@ local function Clip(s)
 	clipped[fill] = mask
 end
 
+-- The bars' well (its options kept, as the panel's).
+local function Well(kit, s)
+	if not s.box then return end
+	local opts = s.wellPlate
+	if not opts then
+		opts = { key = "well", inset = s.well, fill = WELL }
+		s.wellPlate = opts
+	end
+	opts.border = C.edge
+	kit:Plate(s.box, opts)
+end
+
 local function Bars(m, kit, s)
 	kit:Unmask(Fill(kit, s.health), s.healthMask)
 	ColorHealth(m, kit, s)
-	if s.box then kit:Plate(s.box, { key = "well", inset = s.well, fill = WELL, border = C.edge }) end
+	Well(kit, s)
 	if s.power then
 		kit:Unmask(s.power:GetStatusBarTexture(), s.powerMask)
 		Clip(s)
@@ -282,7 +306,7 @@ end
 
 -- "Elite" and "Rare" are localized: a font family.
 local function LabelFont()
-	return UI.TitleFont(10, "OUTLINE")
+	return UI.TitleFont(UI.TYPE.small, "OUTLINE")
 end
 
 local function ColorName(kit, s)
@@ -516,6 +540,11 @@ ns.Module({
 	Hook = function(m)
 		PlayerSpec()
 		PetSpec()
+		-- Your health's color was picked again.
+		Shy:On("SHY_HEALTH", function()
+			local s = specs[PlayerFrame]
+			if m.on and s then ColorHealth(m, m.kit, s) end
+		end)
 		for _, f in ipairs({ TargetFrame, FocusFrame }) do
 			TargetSpec(f)
 			TargetOfTargetSpec(f.totFrame)
@@ -558,7 +587,26 @@ ns.Module({
 	end,
 
 	Paint = function(m, kit)
+		hatch = Skin.HATCH
 		for _, s in ipairs(list) do Dress(m, kit, s) end
+	end,
+
+	-- A change of theme: what it colors alone. The panels wearing the look are the kit's (Edge); the fills' art only
+	-- with a new bar fill.
+	Recolor = function(m, kit)
+		local refill = Skin.HATCH ~= hatch
+		hatch = Skin.HATCH
+		for _, s in ipairs(list) do
+			local rank = s.dragon and RankOf(s.frame.unit)
+			Edge(m, kit, s, rank and rank[2] or nil, true)
+			if refill then
+				Fill(kit, s.health)
+				if s.power then Power(kit, s.power) end
+			end
+			ColorHealth(m, kit, s)
+			Well(kit, s)
+			ColorName(kit, s)
+		end
 	end,
 
 	-- Not tracked by the kit: our masks, the levels we moved and the portraits we redrew.

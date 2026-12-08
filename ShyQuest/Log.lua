@@ -164,8 +164,34 @@ local function Deadline(id)
 	if total and elapsed and total > 0 and elapsed < total then return GetTime() + total - elapsed, total end
 end
 
+-- Whether a scan read the log just as the last one did: the same quests in the same order, each saying the same.
+-- (A timed quest's deadline is read anew each time: within a second is the same.)
+local function SameGoals(a, b)
+	if #a ~= #b then return false end
+	for i, goal in ipairs(a) do
+		local was = b[i]
+		if goal.text ~= was.text or goal.have ~= was.have or goal.need ~= was.need or goal.finished ~= was.finished then return false end
+	end
+	return true
+end
+local function SameScan(was, order)
+	if #order ~= #was then return false end
+	for i, entry in ipairs(order) do
+		local old = was[i]
+		if old.id ~= entry.id or old.title ~= entry.title or old.level ~= entry.level or old.complete ~= entry.complete
+			or old.failed ~= entry.failed or old.header ~= entry.header or old.time ~= entry.time
+			or (old.ends == nil) ~= (entry.ends == nil) or (old.ends and math.abs(old.ends - entry.ends) >= 1)
+			or not SameGoals(entry.goals, old.goals or {}) then
+			return false
+		end
+	end
+	return true
+end
+local scanned = {}   -- the log's entries as the last scan read them, in its order
+
+-- Reads the log. L.stamp moves on only when it says anything otherwise than at the last scan; when it doesn't, the
+-- entries are the tables they were.
 function L.Scan()
-	L.stamp = L.stamp + 1
 	wipe(L.entries)
 	wipe(L.order)
 	local header
@@ -200,7 +226,22 @@ function L.Scan()
 		known = now
 		L.ForgetOffers()
 	end
+	local first = before == nil
+	local was = before
 	Compare()
+	if not first and SameScan(scanned, L.order) then
+		-- (Nothing new: the last scan's tables stand, and so does everything kept by L.stamp.)
+		wipe(L.entries)
+		for i, entry in ipairs(scanned) do
+			L.order[i] = entry
+			L.entries[entry.id] = entry
+		end
+		before = was
+		return
+	end
+	L.stamp = L.stamp + 1
+	wipe(scanned)
+	for i, entry in ipairs(L.order) do scanned[i] = entry end
 end
 
 function L.Full()
@@ -281,14 +322,20 @@ function L.AbandonFailed(id)
 end
 -- Asked hundreds of times while a route is built, of a few hundred quests: while one is (L.Building), the
 -- game's answer for each is asked once and kept to the end of that build; at any other time it is asked.
+-- (L.noted(id, known), where one is set: who keeps what it read, the guide's readings.)
 local done = {}
 function L.Done(id)
-	if not done.on then return C_QuestLog.IsQuestFlaggedCompleted(id) end
-	local known = done[id]
-	if known == nil then
-		known = C_QuestLog.IsQuestFlaggedCompleted(id) or false
-		done[id] = known
+	local known
+	if not done.on then
+		known = C_QuestLog.IsQuestFlaggedCompleted(id)
+	else
+		known = done[id]
+		if known == nil then
+			known = C_QuestLog.IsQuestFlaggedCompleted(id) or false
+			done[id] = known
+		end
 	end
+	if L.noted then L.noted(id, known) end
 	return known
 end
 function L.Building(on)
@@ -322,10 +369,15 @@ local function UsedUp(item)
 end
 
 -- A quest come into the log or gone from it: what it needs has not been had (yet, or any more).
+-- (What is kept by L.stamp read it: it is worked out again.)
 local function Unhad(id)
 	local quest = D.Quest(id)
+	local had = Had()
 	for _, token in ipairs(quest and quest.goals or {}) do
-		if token.kind == "s" then Had()[token.id] = nil end
+		if token.kind == "s" and had[token.id] then
+			had[token.id] = nil
+			L.stamp = L.stamp + 1
+		end
 	end
 end
 
@@ -408,20 +460,31 @@ end
 -- lacks: the items the quest can't be done without that the bags don't hold, that were not used
 -- up already (UsedUp), and that the data says where to get (a key off a jailor, a stone out of a
 -- crate): they come first (L.Asked).
--- Cached per log scan (L.stamp); callers must not modify the result.
+-- Worked out once per log scan (L.stamp), into the tables it was worked out into last time: a quest's list and each
+-- objective's table stay the same ones, as it now is. Callers must not modify the result.
 local goalsOf, goalsAt = {}, -1
 local needed = {}            -- item -> whether the bags held it when the goals were last worked out
-local function Goals(id)
-	local goals = {}
-	for i, objective in ipairs(C_QuestLog.GetQuestObjectives(id) or {}) do
-		goals[i] = { text = objective.text, finished = objective.finished, type = objective.type,
-			have = objective.numFulfilled, need = objective.numRequired, tokens = {} }
+local spare = { fresh = {}, loose = {}, NONE = {} }   -- quests worked out this scan; the tokens left over; nothing
+local function Goals(id, goals)
+	goals = goals or {}
+	local objectives = C_QuestLog.GetQuestObjectives(id) or spare.NONE
+	for i, objective in ipairs(objectives) do
+		local goal = goals[i]
+		if not goal then
+			goal = { tokens = {} }
+			goals[i] = goal
+		end
+		goal.text, goal.finished, goal.type = objective.text, objective.finished, objective.type
+		goal.have, goal.need, goal.lacks = objective.numFulfilled, objective.numRequired, nil
+		wipe(goal.tokens)
 	end
+	for i = #objectives + 1, #goals do goals[i] = nil end
 	local quest = D.Quest(id)
 	if not quest then return goals end
 
-	local loose, lacks = {}, nil
-	for _, token in ipairs(quest.goals) do
+	local loose, lacks = wipe(spare.loose), nil
+	-- (A quest the data knows of with nothing to get has no goals.)
+	for _, token in ipairs(quest.goals or spare.NONE) do
 		local home
 		if token.kind ~= "s" and token.kind ~= "k" then
 			local name = NameOf(token)
@@ -468,14 +531,14 @@ local function Goals(id)
 						break
 					end
 				end
-				for _, goal in ipairs(home and {} or goals) do
+				for _, goal in ipairs(home and spare.NONE or goals) do
 					if #goal.tokens == 0 and Ends(goal.text, name) then
 						home = goal
 						break
 					end
 				end
 			end
-			for _, goal in ipairs(home and {} or goals) do
+			for _, goal in ipairs(home and spare.NONE or goals) do
 				if goal.type == want and #goal.tokens == 0 then
 					home = goal
 					break
@@ -494,9 +557,10 @@ local function Goals(id)
 		end
 	end
 	-- (The data doesn't say which objective an item is for: every open one waits for it.)
-	for _, goal in ipairs(lacks and goals or {}) do
+	for _, goal in ipairs(lacks and goals or spare.NONE) do
 		if not goal.finished then goal.lacks = lacks end
 	end
+	wipe(loose)
 	return goals
 end
 
@@ -524,14 +588,18 @@ end
 
 function L.Goals(id)
 	if goalsAt ~= L.stamp then
-		wipe(goalsOf)
+		-- (Quests gone from the log let go of theirs.)
+		for gone in pairs(goalsOf) do
+			if not L.entries[gone] then goalsOf[gone] = nil end
+		end
+		wipe(spare.fresh)
 		wipe(needed)
 		goalsAt = L.stamp
 	end
 	local goals = goalsOf[id]
-	if not goals then
-		goals = Goals(id)
-		goalsOf[id] = goals
+	if not spare.fresh[id] then
+		goals = Goals(id, goals)
+		goalsOf[id], spare.fresh[id] = goals, true
 	end
 	return goals
 end

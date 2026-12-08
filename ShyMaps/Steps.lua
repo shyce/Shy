@@ -316,6 +316,7 @@ end
 
 local crossIn = 0
 local zoomed = false        -- the zoom moved: look again on the next frame (not from inside the view's telling)
+local moved = true          -- the view moved since the last look round: what the middle is over may be another map
 
 local function Step(crossing)
 	local want = Wanted(crossing)
@@ -352,8 +353,8 @@ View.SetFloor(function(id)
 end)
 -- The world's map with its continents side by side is the ground alone: nothing stands on it.
 View.SetBare(Joined)
--- As deep as the maps inside one take over: a continent's zones and cities, a zone's cities. On the
--- terrain look, as close as the minimap's own pictures of the ground bear (NEAR port units a yard).
+-- As deep as the maps inside one take over: a continent's zones and cities, a zone's cities. And on every
+-- look as close as the minimap goes (NEAR port units a yard: its own pictures of the ground bear that).
 local NEAR = 1.25
 local inner = {}            -- map -> its deepest zoom, times its whole size (false: its art's own)
 local function Inner(id)
@@ -375,10 +376,35 @@ local function Inner(id)
 	inner[id] = known
 	return known or nil
 end
+-- How close the minimap goes, in port units a yard: its width over the yards it shows at its deepest. The game
+-- tells only the level it is at. Its deepest outdoors reaches DEEPEST yards on this client, whatever the minimap's
+-- size; a reach seen there that differs is noted (T.db.miniDeepest) and kept.
+local DEEPEST = 25
+local function MiniNear()
+	local reach = T.db.miniDeepest or DEEPEST
+	local port = View.Port()
+	if not (reach and port) then return NEAR end
+	local each = Minimap:GetWidth() * Minimap:GetEffectiveScale() / (2 * reach * port:GetEffectiveScale())
+	return math.max(NEAR, each)
+end
+local function NoteMiniDeepest()
+	if IsIndoors() or Minimap:GetZoom() ~= Minimap:GetZoomLevels() - 1 then return end
+	local reach = C_Minimap.GetViewRadius()
+	if reach and reach > 0 and reach ~= T.db.miniDeepest then
+		T.db.miniDeepest = reach
+		if View.IsOpen() then View.Relimit() end
+	end
+end
+local miniWatch = CreateFrame("Frame")
+miniWatch:RegisterEvent("MINIMAP_UPDATE_ZOOM")
+miniWatch:RegisterEvent("PLAYER_ENTERING_WORLD")
+miniWatch:SetScript("OnEvent", NoteMiniDeepest)
+
 View.SetCeiling(function(id)
 	local most = Inner(id)
-	local fit = ns.Terrain and ns.Terrain.Covers(id) and FitK(id)
-	if fit then most = math.max(most or 0, NEAR / fit) end
+	-- (Port units a yard at the view's own fit: it fits the map to its room, which may be less than the port.)
+	local k = ArtK(id)
+	if k and View.Fit() then most = math.max(most or 0, MiniNear() / (View.Fit() * k)) end
 	return most
 end)
 
@@ -446,8 +472,9 @@ end
 
 ns.Layer({
 	id = "steps",
-	Map = function() zoomed = true end,
-	Scale = function() zoomed = true end,
+	Map = function() zoomed, moved = true, true end,
+	Scale = function() zoomed, moved = true, true end,
+	Pan = function() moved = true end,
 	Tick = function(dt)
 		-- (One thing looked at alone: the map stays the map it is.)
 		if View.Focused() then
@@ -475,8 +502,12 @@ ns.Layer({
 			IntoContinent()
 		end
 		crossIn = crossIn - dt
-		if crossIn > 0 then return end
+		-- (A move still to be looked at keeps the view running until its look.)
+		if crossIn > 0 then return moved end
 		crossIn = CROSS
+		-- (Nothing moved: the middle is over what it was. Looking ahead of you, it goes by where you are.)
+		if not (moved or (View.Leaning() and Shy.Moving and Shy.Moving())) then return end
+		moved = false
 		Step(true)
 		IntoContinent(true)
 	end,

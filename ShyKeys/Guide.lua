@@ -34,7 +34,7 @@ local function Step(parent, width)
 	row.plate:SetHeight(PLAY.plate)
 	row.plate:SetPoint("LEFT", PLAY.number, 0)
 	UI.KeyPlate(row.plate)
-	row.key = UI.Text(row.plate, "", 11, true, C.head)
+	row.key = UI.Text(row.plate, "", UI.TYPE.note, true, C.head)
 	row.key:SetPoint("CENTER")
 	row.well = CreateFrame("Frame", nil, row)
 	row.well:SetSize(PLAY.slot, PLAY.slot)
@@ -42,10 +42,10 @@ local function Step(parent, width)
 	row.icon = row.well:CreateTexture(nil, "ARTWORK")
 	row.icon:SetAllPoints()
 	row.slot = Shy.Slot.New(row.well, { icon = row.icon, size = PLAY.slot, hover = false })
-	row.name = UI.Text(row, "", 13)
+	row.name = UI.Text(row, "", UI.TYPE.label)
 	row.name:SetPoint("TOPLEFT", row.well, "TOPRIGHT", 8, 2)
 	row.name:SetPoint("RIGHT")
-	row.when = UI.Text(row, "", 11, false, C.dim)
+	row.when = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.when:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
 	row.when:SetPoint("RIGHT")
 	for _, text in ipairs({ row.name, row.when }) do
@@ -76,13 +76,35 @@ local function Step(parent, width)
 	return row
 end
 
+-- Steps made ahead a few a frame while the /shy window is open (Keys.AheadSteps), taken by a guide as it shows
+-- more of them; one finding none makes its own.
+local spare, away = {}, CreateFrame("Frame")
+away:Hide()
+local function TakeStep(parent, width)
+	local row = spare[#spare]
+	if not row then return Step(parent, width) end
+	spare[#spare] = nil
+	row:SetParent(parent)
+	row:SetWidth(width)
+	return row
+end
+-- Steps for a whole guide (what to stay in, and both lists at their longest), made until `deadline`: true once
+-- they are there.
+function Keys.AheadSteps(deadline)
+	while #spare < 2 * PLAY.most + 1 do
+		if debugprofilestop() > deadline then return false end
+		spare[#spare + 1] = Step(away, 1)
+	end
+	return true
+end
+
 -- How to play at the level the keys show (yours to start with): the bracket's levels and build, a sentence on how
 -- fights go, then what to press in order against one enemy and against several, each as your key for the way you
 -- move. f:Show(level) at a level; it follows the keys' slider.
 function Keys.Guide(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	local column = math.floor((width - PLAY.apart) / 2)
-	f.title = UI.Text(f, "", 15, true, C.head)
+	f.title = UI.Text(f, "", UI.TYPE.card, true, C.head)
 	f.title:SetPoint("TOPLEFT")
 	-- (the guide out on screen while you play, or put away again)
 	f.pull = UI.Button(f, "", 170, function() Keys.ShowGuide(not Keys.GuideShown()) end)
@@ -94,38 +116,38 @@ function Keys.Guide(parent, width)
 	f.train = CreateFrame("Frame", nil, f)
 	f.train:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -6)
 	f.train:SetSize(width, 1)
-	f.train.words = UI.Text(f.train, "", 13, false, C.alert)
+	f.train.words = UI.Text(f.train, "", UI.TYPE.label, false, C.alert)
 	f.train.words:SetPoint("TOPLEFT")
 	f.train.words:SetWidth(width)
 	f.train.words:SetJustifyH("LEFT")
 	f.train:SetScript("OnEnter", function(self) if self.list then Keys.TrainingHover(self, self.list) end end)
 	f.train:SetScript("OnLeave", function(self) Shy.Hover.Hide(self) end)
-	f.tip = UI.Text(f, "", 13)
+	f.tip = UI.Text(f, "", UI.TYPE.label)
 	f.tip:SetPoint("TOPLEFT", f.train, "BOTTOMLEFT", 0, -6)
 	f.tip:SetWidth(width)
 	f.tip:SetJustifyH("LEFT")
 	-- (what to stay in: the aura, stance or form your build keeps on, as a row of its own)
-	f.keepCaption = UI.Text(f, "", 11, true, C.dim)
+	f.keepCaption = UI.Text(f, "", UI.TYPE.note, true, C.dim)
 	f.keepCaption:SetPoint("TOPLEFT", f.tip, "BOTTOMLEFT", 0, -14)
-	f.keep = Step(f, math.floor((width - PLAY.apart) / 2))
-	f.keep:SetPoint("TOPLEFT", f.keepCaption, "BOTTOMLEFT", 0, -6)
 	f.lists = {}
 	for i, kind in ipairs({ "single", "cleave" }) do
 		local list = { kind = kind, rows = {} }
-		list.caption = UI.Text(f, i == 1 and "ONE ENEMY" or "SEVERAL ENEMIES", 11, true, C.dim)
+		list.caption = UI.Text(f, i == 1 and "ONE ENEMY" or "SEVERAL ENEMIES", UI.TYPE.note, true, C.dim)
 		list.caption:SetPoint("TOPLEFT", f.tip, "BOTTOMLEFT", (i - 1) * (column + PLAY.apart), -14)
-		for n = 1, PLAY.most do
-			local row = Step(f, column)
-			row:SetPoint("TOPLEFT", list.caption, "BOTTOMLEFT", 0, -6 - (n - 1) * PLAY.row)
-			list.rows[n] = row
-		end
 		f.lists[i] = list
 	end
+	-- (a step's row made the first time a list is that long)
+	local function Row(list, n)
+		local row = TakeStep(f, column)
+		row:SetPoint("TOPLEFT", list.caption, "BOTTOMLEFT", 0, -6 - (n - 1) * PLAY.row)
+		list.rows[n] = row
+		return row
+	end
 	local top = GetMaxLevelForPlayerExpansion()
-	function f:Show(level)
+	function f:Show(level, kept)
 		local mine = Keys.Mine()
 		level = level or math.max(1, math.min(top, UnitLevel("player")))
-		if Drawn(self, level) then return end
+		if Drawn(self, level, kept) then return end
 		self.level = level
 		local play = mine and Keys.Play(mine.jobs, mine.opts, level, mine.addon)
 		if not play then
@@ -161,7 +183,11 @@ function Keys.Guide(parent, width)
 		self.tip:SetText(play.tip or "")
 		local keep = play.keep
 		self.keepCaption:SetShown(keep ~= nil)
-		self.keep:SetShown(keep ~= nil)
+		if keep and not self.keep then
+			self.keep = TakeStep(self, column)
+			self.keep:SetPoint("TOPLEFT", self.keepCaption, "BOTTOMLEFT", 0, -6)
+		end
+		if self.keep then self.keep:SetShown(keep ~= nil) end
 		if keep then
 			self.keepCaption:SetText(("YOUR %s"):format(keep.word:upper()))
 			self.keep:Set("", keep)
@@ -172,12 +198,16 @@ function Keys.Guide(parent, width)
 			list.caption:ClearAllPoints()
 			list.caption:SetPoint("TOPLEFT", keep and self.keep or self.tip, "BOTTOMLEFT", (i - 1) * (column + PLAY.apart), keep and -8 or -14)
 			list.caption:Show()
-			for n, row in ipairs(list.rows) do
-				local step = steps[n]
-				row:SetShown(step ~= nil)
-				if step then row:Set(n, step) end
+			local shown = math.min(#steps, PLAY.most)
+			for n = 1, math.max(shown, #list.rows) do
+				local step = n <= shown and steps[n] or nil
+				local row = list.rows[n] or (step and Row(list, n))
+				if row then
+					row:SetShown(step ~= nil)
+					if step then row:Set(n, step) end
+				end
 			end
-			most = math.max(most, math.min(#steps, PLAY.most))
+			most = math.max(most, shown)
 		end
 		local kept = keep and (14 + 14 + 6 + PLAY.row - 6) or 0
 		self:SetSize(width, 24 + 6 + self.train:GetHeight() + 6 + math.ceil(self.tip:GetStringHeight()) + kept + 14 + 14 + 6 + most * PLAY.row)
@@ -185,15 +215,17 @@ function Keys.Guide(parent, width)
 	-- (Out of sight, only the level is kept: it is drawn as it shows. A room kept for another width of the /shy
 	-- window, setup's tab and a class's page each have a guide of their own.)
 	Shy:On("SHY_KEYS_LEVEL", function(level)
-		if f:IsVisible() then f:Show(level) else f.level = level end
+		if f:IsVisible() then f:Show(level, true) else f.level = level end
 	end)
 	Shy:On("SHY_KEYS_STANCE", function()
 		if f:IsVisible() then f:Show(f.level) end
 	end)
 	Shy:On("SHY_KEYS_SCHEME", function()
-		if f:IsVisible() then f:Show(f.level) end
+		if f:IsVisible() then f:Show(f.level, true) end
 	end)
-	f:SetScript("OnShow", function(self) self:Show(self.level) end)
+	-- (what you can afford at your trainer is said at your level: gold changed, it is drawn again as it shows)
+	Shy:On("SHY_MONEY", function() f.drawn = nil end)
+	f:SetScript("OnShow", function(self) self:Show(self.level, true) end)
 	f:Show()
 	return f
 end

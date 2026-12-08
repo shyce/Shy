@@ -45,7 +45,7 @@ local L = {
 	inset = 12,                            -- a column's margin
 	kick = 18, kickGap = 4, section = 16,  -- a section's heading, from it to its page, between two sections
 	notice = 8,                            -- over and under the message of the day
-	page = 10, text = 13, feather = 22,    -- a page's inset and its words' size
+	page = 10, text = UI.TYPE.label, feather = 22,    -- a page's inset and its words' size
 	chip = 22, chipGap = 5,                -- a link under a page
 	log = 20, logMost = 40,                -- a line of what happened, and how many are kept
 	strip = 22, stripTop = 8, stripGap = 6, find = 90,   -- a pane's controls; the least a search is worth
@@ -590,19 +590,6 @@ end
 
 -- Building: pieces
 
-local function Groove(frame, top)
-	local groove = frame:CreateTexture(nil, "BORDER")
-	groove:SetColorTexture(0, 0, 0, 0.85)
-	groove:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT")
-	groove:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT")
-	groove:SetHeight(1)
-	local lip = frame:CreateTexture(nil, "BORDER")
-	lip:SetColorTexture(1, 1, 1, 0.07)
-	lip:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT", 0, top and -1 or 1)
-	lip:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT", 0, top and -1 or 1)
-	lip:SetHeight(1)
-end
-
 local function Pill(i)
 	local pill = own.pills[i]
 	if pill then return pill end
@@ -614,7 +601,7 @@ local function Pill(i)
 	pill.edge:SetPoint("TOPLEFT")
 	pill.edge:SetPoint("BOTTOMLEFT")
 	pill.edge:SetWidth(2)
-	pill.text = Text(pill, UI.TextFont(11), C.text)
+	pill.text = Text(pill, UI.TextFont(UI.TYPE.note), C.text)
 	pill.text:SetPoint("LEFT", 8, 0)
 	own.pills[i] = pill
 	return pill
@@ -624,7 +611,7 @@ end
 local function Quiet(parent, word, onClick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetHeight(14)
-	b.text = Text(b, UI.NameFont(10), C.dim)
+	b.text = Text(b, UI.NameFont(UI.TYPE.small), C.dim)
 	b.text:SetPoint("CENTER")
 	b.text:SetText(word)
 	b:SetWidth(math.ceil(b.text:GetStringWidth()) + 8)
@@ -689,7 +676,7 @@ local function Chip(s, i)
 	chip.glyph = chip:CreateTexture(nil, "OVERLAY")
 	UI.GlyphArt(chip.glyph, "link")
 	chip.glyph:SetPoint("LEFT", 5, 0)
-	chip.text = Text(chip, UI.NameFont(11), C.text)
+	chip.text = Text(chip, UI.NameFont(UI.TYPE.note), C.text)
 	chip.text:SetPoint("LEFT", 24, 0)
 	UI.KeyPress(chip, { words = chip.text, glyphs = { chip.glyph }, sink = { chip.glyph, chip.text } })
 	chip:SetScript("OnClick", function(self)
@@ -744,10 +731,10 @@ local function LogRow(i)
 	row.mark = row:CreateTexture(nil, "ARTWORK")
 	row.mark:SetSize(2, L.log - 8)
 	row.mark:SetPoint("LEFT", 0, 0)
-	row.when = Text(row, UI.TextFont(10), C.dim)
+	row.when = Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.when:SetPoint("RIGHT", 0, 0)
 	row.when:SetJustifyH("RIGHT")
-	row.text = Text(row, UI.TextFont(11), C.text)
+	row.text = Text(row, UI.TextFont(UI.TYPE.note), C.text)
 	row.text:SetPoint("LEFT", 9, 0)
 	row.text:SetPoint("RIGHT", row.when, "LEFT", -8, 0)
 	own.logs[i] = row
@@ -786,11 +773,11 @@ local function Row(i)
 	pip:SetPoint("CENTER", row.icon, "BOTTOMRIGHT", -1, 1)
 	pip:SetFrameLevel(row:GetFrameLevel() + 6)
 	pip.ring = pip:CreateTexture(nil, "ARTWORK")
-	pip.ring:SetTexture(Skin.GLYPH.dot)
+	UI.Mipped(pip.ring, Skin.GLYPH.dot)
 	UI.GlyphFit(pip.ring, 10)
 	pip.ring:SetPoint("CENTER")
 	pip.dot = pip:CreateTexture(nil, "OVERLAY")
-	pip.dot:SetTexture(Skin.GLYPH.dot)
+	UI.Mipped(pip.dot, Skin.GLYPH.dot)
 	UI.GlyphFit(pip.dot, 6)
 	pip.dot:SetPoint("CENTER")
 	row.pip = pip
@@ -799,10 +786,10 @@ local function Row(i)
 		if m then C_PartyInfo.InviteUnit(m.full) end
 	end, { width = 26, glyph = 13, tip = { TRAVEL_PASS_INVITE } })
 	row.invite:SetPoint("RIGHT", -6, 0)
-	row.where = Text(row, UI.TextFont(11), C.text)
-	row.note = Text(row, UI.TextFont(11), C.dim)
-	row.name = Text(row, UI.NameFont(13), C.text)
-	row.sub = Text(row, UI.TextFont(11), C.dim)
+	row.where = Text(row, UI.TextFont(UI.TYPE.note), C.text)
+	row.note = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
+	row.name = Text(row, UI.NameFont(UI.TYPE.label), C.text)
+	row.sub = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
 	row:SetScript("OnClick", function(self, button)
 		local m = self.m
 		if not m then return end
@@ -1004,7 +991,7 @@ local function BuildRoster(box)
 	own.sideKick = Shop.Kicker(pane)
 	own.sideKick:SetPoint("TOPLEFT", L.inset - 4, -(L.stripTop + 3))
 	own.sideKick:SetPoint("TOPRIGHT", -(L.inset - 4), -(L.stripTop + 3))
-	local list = UI.ScrollArea(pane, L.w, L.h, { smooth = true, shades = C.panel, onScroll = function()
+	local list = UI.ScrollArea(pane, L.w, L.h, { smooth = true, shades = C.hud, onScroll = function()
 		if own.laid then own.Lay() end
 	end })
 	list:ClearAllPoints()
@@ -1016,11 +1003,11 @@ local function BuildRoster(box)
 	own.none:SetPoint("TOPLEFT", list, "TOPLEFT", 20, -50)
 	own.none:SetPoint("TOPRIGHT", list, "TOPRIGHT", -20, -50)
 	own.none:SetHeight(60)
-	own.none.title = Text(own.none, UI.TitleFont(15), C.head)
+	own.none.title = Text(own.none, UI.TitleFont(UI.TYPE.card), C.head)
 	own.none.title:SetPoint("TOP")
 	own.none.title:SetJustifyH("CENTER")
 	own.none.title:SetText(WORDS.none)
-	own.none.words = Text(own.none, UI.TextFont(12), C.dim)
+	own.none.words = Text(own.none, UI.TextFont(UI.TYPE.body), C.dim)
 	own.none.words:SetPoint("TOPLEFT", 0, -24)
 	own.none.words:SetPoint("TOPRIGHT", 0, -24)
 	own.none.words:SetJustifyH("CENTER")
@@ -1066,7 +1053,7 @@ local function BuildChat(box)
 	say:SetAltArrowKeyMode(false)
 	say:SetHistoryLines(32)
 	UI.Skin(say, C.bg, C.border)
-	say.hint = Text(say, UI.TextFont(12), C.dim)
+	say.hint = Text(say, UI.TextFont(UI.TYPE.body), C.dim)
 	say.hint:SetPoint("LEFT", 8, 0)
 	say:SetScript("OnEnterPressed", Send)
 	say:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
@@ -1105,7 +1092,7 @@ local function BuildChat(box)
 	-- A click on the lines puts the cursor in the typing row.
 	pane:EnableMouse(true)
 	pane:SetScript("OnMouseDown", function() if own.say:IsShown() and not own.say.off then own.say:SetFocus() end end)
-	own.empty = Text(pane, UI.TextFont(12), C.dim)
+	own.empty = Text(pane, UI.TextFont(UI.TYPE.body), C.dim)
 	own.empty:SetPoint("BOTTOMLEFT", msg, "BOTTOMLEFT", 6, 4)
 	own.empty:SetText(WORDS.quiet)
 	own.latest = Quiet(pane, WORDS.latest, function(self)
@@ -1133,13 +1120,13 @@ local function Build()
 	ns.Worn("guild", box)   -- (in your theme, or the game's own look: its Standard switch)
 	own.box = box
 
-	-- The band and the foot stand on the window's body: clear of the look's work round the edge (UI.Body).
-	local body = UI.Body(box)
+	-- The band and the foot stand on the window's body, inside the look's frame and its work round the edge
+	-- (UI.PlaceBand, UI.PlaceFoot); the ground between them with them.
+	UI.Body(box)
 
 	-- The band: your color's wash from the left, a groove along its foot.
 	local band = CreateFrame("Frame", nil, box)
-	band:SetPoint("TOPLEFT", body, "TOPLEFT", 2, -L.head0)
-	band:SetPoint("TOPRIGHT", body, "TOPRIGHT", -2, -L.head0)
+	UI.PlaceBand(band, box, L.head0)
 	band:SetHeight(L.band)
 	band:SetFrameLevel(box:GetFrameLevel() + 2)
 	own.band = band
@@ -1151,7 +1138,7 @@ local function Build()
 		self:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.12), CreateColor(r, g, b, 0))
 	end
 	own.wash = wash
-	Groove(band, false)
+	UI.Groove(band, "BOTTOM")
 	-- The tabard: its cloth in the slot, its emblem on it.
 	own.icon = band:CreateTexture(nil, "ARTWORK")
 	own.icon:SetSize(L.icon, L.icon)
@@ -1174,22 +1161,18 @@ local function Build()
 		Refresh()
 	end, { width = L.segW, height = L.segH })
 	own.switch:SetPoint("TOPRIGHT", band, "TOPRIGHT", -L.pad, -10)
-	own.title = Text(band, UI.TitleFont(15), C.head)
+	own.title = Text(band, UI.TitleFont(UI.TYPE.card), C.head)
 	own.title:SetPoint("TOPLEFT", own.left, -12)
 	own.title:SetPoint("RIGHT", own.switch, "LEFT", -10, 0)
 
 	-- The foot: a hover's foot, its floor under a groove and a lip of light.
 	local foot = CreateFrame("Frame", nil, box)
-	foot:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 2, 2)
-	foot:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -2, 2)
+	UI.PlaceFoot(foot, box)
 	foot:SetHeight(L.foot)
 	foot:SetFrameLevel(box:GetFrameLevel() + 6)
 	own.foot = foot
-	local floor = foot:CreateTexture(nil, "BACKGROUND")
-	floor:SetAllPoints()
-	floor:SetColorTexture(0, 0, 0, 0.30)
-	Groove(foot, true)
-	own.status = Text(foot, UI.TextFont(11), C.dim)
+	UI.FootBand(foot)
+	own.status = Text(foot, UI.TextFont(UI.TYPE.note), C.dim)
 	own.status:SetPoint("LEFT", L.button, 0)
 	own.b = {
 		invite = FootButton(WORDS.invite, function()
@@ -1210,7 +1193,7 @@ local function Build()
 	ground:SetFrameLevel(box:GetFrameLevel() + 1)
 	ground.fill = ground:CreateTexture(nil, "BACKGROUND")
 	ground.fill:SetAllPoints()
-	UI.Paint(ground.fill, C.panel, 1)
+	UI.Paint(ground.fill, UI.GroundColor)   -- (the theme's ground, as every window's)
 	own.ground = ground
 
 	-- The message of the day, on every page: a notice across the window, a hairline under it.
@@ -1222,7 +1205,7 @@ local function Build()
 	notice.rule:SetPoint("BOTTOMLEFT")
 	notice.rule:SetPoint("BOTTOMRIGHT")
 	notice.rule:SetHeight(1)
-	UI.Paint(notice.rule, C.border, 0.9)
+	UI.Paint(notice.rule, C.border, UI.RULE.line)
 	own.notice = notice
 	Section(notice, "motd", WORDS.motd, L.motd)
 	own.measure = notice:CreateFontString(nil, "BACKGROUND")
@@ -1233,23 +1216,28 @@ local function Build()
 	own.measure:SetAlpha(0)
 
 	-- The pages.
-	local board = UI.ScrollArea(box, L.w, L.h, { smooth = true, shades = C.panel })
+	local board = UI.ScrollArea(box, L.w, L.h, { smooth = true, shades = C.hud })
 	board:SetFrameLevel(box:GetFrameLevel() + 3)
 	own.board = board
 	Section(board.content, "info", WORDS.info, L.info)
 	own.latelyKick = Shop.Kicker(board.content)
 	own.divide = box:CreateTexture(nil, "ARTWORK")
 	own.divide:SetWidth(1)
-	UI.Paint(own.divide, C.border, 0.9)
+	UI.Paint(own.divide, C.border, UI.RULE.line)
 	BuildChat(box)
 	BuildRoster(box)
 end
 
 -- Drawing
 
+-- The band's width: the body less the look's frame each side, as the band and the foot stand.
+local function Across()
+	return UI.BodyAcross(own.box)
+end
+
 local function Pills(list)
 	local x, y = own.left, -36
-	local room = UI.BodySize(own.box) - 4 - L.pad
+	local room = Across() - L.pad
 	local shown = 0
 	for _, fact in ipairs(list) do
 		local pill = Pill(shown + 1)
@@ -1366,7 +1354,7 @@ local function DrawNotice(wide)
 		own.notice:SetHeight(1)
 		return 0
 	end
-	local tall = DrawSection(s, guild.motd, WORDS.noMotd, can, L.inset, L.notice, wide - 4 - 2 * L.inset) + L.notice
+	local tall = DrawSection(s, guild.motd, WORDS.noMotd, can, L.inset, L.notice, Across() - 2 * L.inset) + L.notice
 	own.notice:SetHeight(tall)
 	return tall
 end
@@ -1469,7 +1457,7 @@ local function DrawFoot()
 	end
 	own.status:SetText("")
 	local gap = L.between
-	local room = UI.BodySize(own.box) - 4 - 2 * L.button
+	local room = Across() - 2 * L.button
 	local need = 0
 	for i, b in ipairs(list) do
 		local quiet = not (first and i == 1)
@@ -1524,7 +1512,8 @@ local function Draw()
 	DrawBand()
 	local top = DrawNotice(wide)
 	local left = page == "chat" and own.chat or own.board
-	local leftW = side and (wide - 4 - L.side - L.gap) or (wide - 4)
+	local across = Across()
+	local leftW = side and (across - L.side - L.gap) or across
 	if page ~= "roster" then
 		left:ClearAllPoints()
 		left:SetPoint("TOPLEFT", own.band, "BOTTOMLEFT", 0, -top)
@@ -1545,7 +1534,7 @@ local function Draw()
 
 	if page == "board" then DrawBoard(leftW - 14) end
 	if page == "chat" then DrawChat() end
-	if page == "roster" then DrawRoster(wide - 8, false) elseif side then DrawRoster(L.side - 4, true) end
+	if page == "roster" then DrawRoster(across - 4, false) elseif side then DrawRoster(L.side - 4, true) end
 	DrawFoot()
 end
 
@@ -1652,7 +1641,11 @@ local function Hook()
 		S.stale = true
 		Stale()
 	end)
-	Shy:On("SHY_THEME", function() if own.msg then ChatFace() end end)
+	-- (Shut, the chat takes its face as the window next opens.)
+	local function Faced() ChatFace() end
+	Shy:On("SHY_THEME", function()
+		if own.msg and not Shy.WhenSeen(own.msg, own.msg, Faced) then ChatFace() end
+	end)
 end
 
 local function Paint(m)

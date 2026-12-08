@@ -31,7 +31,7 @@ Credits.WORKS = {
 		license = "Free to share" },
 }
 
-local L = { row = 34, gap = 2, name = 12, words = 11, glyph = 14, pad = 8, lead = 10 }
+local L = { row = 34, gap = 2, name = UI.TYPE.body, words = UI.TYPE.note, glyph = 14, pad = 8, lead = 10 }
 
 local function Row(page, work)
 	local row = CreateFrame("Button", nil, page)

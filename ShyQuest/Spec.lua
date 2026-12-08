@@ -165,7 +165,7 @@ local function Mark(index)
 		fade:SetSmoothing("IN_OUT")
 		mark.ring, mark.breathe = ring, breathe
 	end
-	mark.pin = ns.CreateMark(mark, PIN, "small")
+	mark.pin = ns.CreateMark(mark, PIN)
 	mark.pin:SetPoint("CENTER", mark, "TOPLEFT", 2, -2)
 	marks[index] = mark
 	return mark
@@ -175,7 +175,7 @@ local function Flag()
 	if flag then return flag end
 	flag = CreateFrame("Frame", nil, UIParent)
 	flag:SetSize(120, 12)
-	flag.text = UI.Text(flag, "LEVELING BUILD", 10, true, C.hot)
+	flag.text = UI.Text(flag, "LEVELING BUILD", UI.TYPE.small, true, C.hot)
 	flag.text:SetPoint("LEFT")
 	return flag
 end
@@ -339,7 +339,7 @@ local key                    -- the secure button laid over the card's row
 local over                   -- the row the mouse was last on
 
 local function Away()
-	key.row = nil
+	key.row, key.after = nil, nil
 	key:Hide()
 end
 
@@ -368,9 +368,12 @@ local function Key()
 	key:HookScript("OnMouseUp", function(self, button)
 		if button == "RightButton" then menu(self, button) end
 	end)
-	-- Once open, a second click would close it again.
-	key:SetScript("PostClick", function(_, button, down)
-		if button == "LeftButton" and not down and not InCombatLockdown() then Away() end
+	-- Once open, a second click would close it again. (A cast acts on the release: `after` follows it.)
+	key:SetScript("PostClick", function(self, button, down)
+		if button ~= "LeftButton" or down or InCombatLockdown() then return end
+		local after = self.after
+		Away()
+		if after then after() end
 	end)
 	-- The card may fill its rows anew under the mouse.
 	key:SetScript("OnUpdate", Shy.Clocked("frame: spec key", function(self)
@@ -384,15 +387,19 @@ end
 -- Lays the key over a card's row while the mouse is on it, to click `button` of the micro menu, or
 -- with `spell` to cast that spell (Pets.lua: Beast Training opens the pet's training window).
 -- errand: the row's stop's (the key goes when the row is given to another). open: the window is up
--- already, where a click would close it. Legacy.lua's errand uses it too.
-function Spec.KeyOver(row, button, errand, open, spell)
+-- already, where a click would close it. after: run once the key's click is done (Card.lua's ns.MakeOver
+-- tells the professions window the recipe). Legacy.lua's errand uses it too.
+function Spec.KeyOver(row, button, errand, open, spell, after)
 	over = row
 	if InCombatLockdown() or open then return end
-	if key and key.row == row and key:IsShown() then return end
+	if key and key.row == row and key:IsShown() then
+		key.after = after
+		return
+	end
 	local left, bottom = row:GetLeft(), row:GetBottom()
 	if not left then return end
 	local k, s = Key(), row:GetEffectiveScale() / UIParent:GetEffectiveScale()
-	k.row, k.errand = row, errand
+	k.row, k.errand, k.after = row, errand, after
 	k:SetAttribute("type1", spell and "spell" or "click")
 	k:SetAttribute("spell", spell)
 	k:SetAttribute("clickbutton", button)
@@ -768,6 +775,6 @@ T:Settings({
 
 -- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.
 if R and R.AddErrand then
-	R.AddErrand("spec", Find, "Talent points")
-	R.AddErrand("reset", Reset, "Talent resets")
+	R.AddErrand("spec", Find, "Talent points", { bags = false })
+	R.AddErrand("reset", Reset, "Talent resets", { bags = false })
 end

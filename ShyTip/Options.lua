@@ -53,7 +53,7 @@ end
 local place = Shy.Settings.Layout("Move the pings and markers.")
 place.shown = function() return T.db.strip end
 
-T:Settings({
+local told = {
 	apply = function() ns.Looks() end,
 	reset = function() ns.Reset() end,
 
@@ -144,5 +144,16 @@ T:Settings({
 	{ key = "strip", label = "Pings and markers on Shift", words = "raid target mark skull world marker",
 		apply = function() if ns.Strip then ns.Strip.Apply() end end,
 		desc = "Hold Shift with a target to ping or mark it. Right-click a marker to put it on the ground." },
-	place,
-})
+}
+-- When they show, on top of Shift and a target. In the cockpit's bay they come and go with the cockpit.
+if Shy.Settings.Shows then
+	Shy.Settings.Shows(told, "shytip-strip", "Pings and markers", {
+		words = "pings markers shift", shown = function() return T.db.strip == true end,
+		enabled = function()
+			if ns.Strip and ns.Strip.Docked() then return false, "In the cockpit they come and go with it." end
+			return true
+		end,
+	})
+end
+told[#told + 1] = place
+T:Settings(told)

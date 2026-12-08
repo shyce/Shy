@@ -1,5 +1,5 @@
 -- Generated file. Do not edit by hand.
--- 73 goals worth doing whatever your route: what each is, why, the quests that end it, and every quest
+-- 80 goals worth doing whatever your route: what each is, why, the quests that end it, and every quest
 -- that leads there, earliest first.
 local _, ns = ...
 ns.data = ns.data or {}
@@ -32,6 +32,7 @@ ns.data.mustDo = {
 	{ words = "Teaches Tame Beast", why = "", sign = "book", ends = "6088", chain = "6061,6087,6088" },
 	{ words = "Teaches Tame Beast", why = "", sign = "book", ends = "94013", chain = "94007,94978,94979,94013" },
 	{ words = "Teaches Touch of Weakness", why = "", sign = "book", ends = "5658,5660,5661,5662,5663", chain = "5658,5660,5661,5662,5663" },
+	{ words = "Teaches Searing Totem", why = "", sign = "book", ends = "97257", chain = "97243,97244,97245,97257" },
 	{ words = "Teaches Beast Training", why = "", sign = "book", ends = "6081", chain = "6062,6083,6082,6081" },
 	{ words = "Teaches Beast Training", why = "", sign = "book", ends = "6086", chain = "6064,6084,6085,6086" },
 	{ words = "Teaches Beast Training", why = "", sign = "book", ends = "6103", chain = "6063,94007,94978,94979,94013,6101,6102,6103" },
@@ -45,11 +46,16 @@ ns.data.mustDo = {
 	{ words = "Teaches Desperate Prayer", why = "", sign = "book", ends = "5634,5635,5636,5637,5638,5639,5640", chain = "5634,5635,5636,5637,5638,5639,5640" },
 	{ words = "Teaches Taming Lesson", why = "", sign = "book", ends = "94864", chain = "94792,94863,94864" },
 	{ words = "Teaches Training Lesson", why = "", sign = "book", ends = "94793", chain = "94792,94863,94864,94793" },
-	{ words = "Teaches Divine Grace", why = "", sign = "book", ends = "94773,94774,94775,94776,94777,94778", chain = "94773,94774,94775,94776,94777,94778" },
-	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94817,94821,94822,94823,94824", chain = "94817,94821,94822,94823,94824" },
+	{ words = "Teaches Divine Grace", why = "", sign = "book", ends = "94774", chain = "94774" },
+	{ words = "Teaches Divine Grace", why = "", sign = "book", ends = "94773", chain = "94773" },
+	{ words = "Teaches Divine Grace", why = "", sign = "book", ends = "94775,94776,94777,94778", chain = "94775,94776,94777,94778" },
+	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94821", chain = "94821" },
+	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94817,94822", chain = "94817,94822" },
+	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94824", chain = "94824" },
+	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94823", chain = "94823" },
 	{ words = "Teaches Summon Voidwalker", why = "", sign = "book", ends = "1504", chain = "1501,1504" },
 	{ words = "Teaches Redemption", why = "", sign = "book", ends = "94441", chain = "94427,94434,94435,94436,94438,94440,94441" },
-	{ words = "Teaches Searing Totem", why = "", sign = "book", ends = "1527,97257", chain = "1524,1525,1526,1527,97243,97244,97245,97257" },
+	{ words = "Teaches Searing Totem", why = "", sign = "book", ends = "1527", chain = "1524,1525,1526,1527" },
 	{ words = "Teaches Redemption", why = "", sign = "book", ends = "1788", chain = "1642,1643,1644,1780,1781,1786,1787,1788" },
 	{ words = "Teaches Redemption", why = "", sign = "book", ends = "1785", chain = "1646,1647,1648,1778,1779,1783,1784,1785" },
 	{ words = "Teaches Searing Totem", why = "", sign = "book", ends = "94468", chain = "94449,94465,94466,94467,94468" },
@@ -69,7 +75,8 @@ ns.data.mustDo = {
 	{ words = "Teaches Shadowguard", why = "", sign = "book", ends = "5642,5643,5680", chain = "5642,5643,5680" },
 	{ words = "Teaches Dark Sacrifice", why = "", sign = "book", ends = "5644,5646,5679", chain = "5644,5646,5679" },
 	{ words = "Teaches Chastise", why = "", sign = "book", ends = "5641,5645,5647", chain = "5641,5645,5647" },
-	{ words = "Teaches Contingency Plan", why = "", sign = "book", ends = "94818,94819,94820", chain = "94818,94819,94820" },
+	{ words = "Teaches Contingency Plan", why = "", sign = "book", ends = "94820", chain = "94820" },
+	{ words = "Teaches Contingency Plan", why = "", sign = "book", ends = "94818,94819", chain = "94818,94819" },
 	{ words = "Teaches Study", why = "", sign = "book", ends = "97286", chain = "78124,78127,78142,78143,78145,78146,78147,78148,78149,79091,79092,79093,79094,79095,79096,79097,79535,79947,79948,79949,79950,79951,79952,79953,81947,81949,81951,81952,81953,81954,81955,81956,84395,84396,84397,84398,84399,84400,84401,84402,97286" },
 	{ words = "Teaches Healing Stream Totem", why = "", sign = "book", ends = "94505", chain = "94494,94495,94497,94499,94500,94501,94502,94503,94505" },
 	{ words = "Teaches Healing Stream Totem", why = "", sign = "book", ends = "96", chain = "94494,1530,1535,1536,1534,220,63,100,96" },

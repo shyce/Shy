@@ -134,7 +134,7 @@ end
 
 -- Player names need a font family covering every alphabet.
 local function Name(parent, size)
-	return UI.Words(parent, UI.NameFont(size or 12), nil, { wrap = false })
+	return UI.Words(parent, UI.NameFont(size or UI.TYPE.body), nil, { wrap = false })
 end
 local STEP = 42   -- one row of slots with its gap; must match the window's grid
 
@@ -183,7 +183,7 @@ local function Shell(parent, rowHeight, make, fill)
 	plate:SetAllPoints(parent)
 	UI.Skin(plate, C.bg, C.border)
 	plate:Hide()
-	plate.none = UI.Text(plate, "", 11, false, C.dim)
+	plate.none = UI.Text(plate, "", UI.TYPE.note, false, C.dim)
 	plate.none:SetPoint("TOPLEFT", 10, -8)
 	plate.none:SetPoint("RIGHT", plate, "RIGHT", -10, 0)
 	plate.none:SetWordWrap(true)
@@ -205,7 +205,7 @@ local function Parted(row)
 	line:SetPoint("BOTTOMLEFT")
 	line:SetPoint("BOTTOMRIGHT")
 	line:SetHeight(1)
-	UI.Paint(line, C.border, 0.65)
+	UI.Paint(line, C.border, UI.RULE.faint)
 end
 
 local function Seen(source)
@@ -285,7 +285,7 @@ do
 			-- (The quest's mark on what a letter holds, as on a slot: Marks.lua's word for it.)
 			row.pics[i].pin = Shy.Slot.Pin(row, row.pics[i], "TOPRIGHT", 10)
 		end
-		row.subject = UI.Text(row, "", 10.5, false, C.dim)
+		row.subject = UI.Text(row, "", UI.TYPE.detail, false, C.dim)
 		row.subject:SetPoint("BOTTOMLEFT", row.lead, "BOTTOMRIGHT", 7, -1)
 		row.subject:SetPoint("RIGHT", row.pics[MORE], "LEFT", -6, 0)
 		row.subject:SetWordWrap(false)
@@ -358,7 +358,7 @@ do
 		rule:SetPoint("TOPLEFT", 6, -(HEAD - 3))
 		rule:SetPoint("TOPRIGHT", -6, -(HEAD - 3))
 		rule:SetHeight(1)
-		UI.Paint(rule, C.border, 0.65)
+		UI.Paint(rule, C.border, UI.RULE.faint)
 	end
 
 	function wing.Show(c, guid, _, rows)
@@ -401,7 +401,7 @@ do
 		row.pic:SetPoint("LEFT", 0, 0)
 		row.state = Rounded(row, 10.5, C.dim)
 		row.state:SetPoint("RIGHT", 0, 0)
-		row.name = UI.Text(row, "", 12, true)
+		row.name = UI.Text(row, "", UI.TYPE.body, true)
 		row.name:SetPoint("LEFT", row.pic, "RIGHT", 6, 0)
 		row.name:SetPoint("RIGHT", row.state, "LEFT", -6, 0)
 		row.name:SetWordWrap(false)
@@ -514,7 +514,7 @@ do
 		rule:SetPoint(point .. "LEFT", 6, y)
 		rule:SetPoint(point .. "RIGHT", -6, y)
 		rule:SetHeight(1)
-		UI.Paint(rule, C.border, 0.65)
+		UI.Paint(rule, C.border, UI.RULE.faint)
 	end
 
 	function wing.Build(parent)
@@ -549,7 +549,7 @@ do
 		-- Currencies (Merchant's Favor) over the auction sums: each, all your characters' together; a hover says who.
 		plate.curRule = plate:CreateTexture(nil, "ARTWORK")
 		plate.curRule:SetHeight(1)
-		UI.Paint(plate.curRule, C.border, 0.65)
+		UI.Paint(plate.curRule, C.border, UI.RULE.faint)
 		plate.curHead = Rounded(plate, 9, C.dim)
 		plate.curHead:SetText("CURRENCIES")
 		plate.curLines = {}
@@ -644,7 +644,7 @@ do
 		row.pic:SetPoint("LEFT", 0, 0)
 		row.right = Rounded(row, 10.5, C.dim)
 		row.right:SetPoint("RIGHT", 0, 0)
-		row.name = UI.Text(row, "", 12, true)
+		row.name = UI.Text(row, "", UI.TYPE.body, true)
 		row.name:SetPoint("LEFT", 23, 0)
 		row.name:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
 		row.name:SetWordWrap(false)
@@ -766,14 +766,14 @@ do
 		row.pic:SetPoint("LEFT", 6, 0)
 		row.worth = Rounded(row, 11)
 		row.worth:SetPoint("TOPRIGHT", -4, -3)
-		row.name = UI.Text(row, "", 12, true)
+		row.name = UI.Text(row, "", UI.TYPE.body, true)
 		row.name:SetPoint("TOPLEFT", row.pic, "TOPRIGHT", 6, 2)
 		row.name:SetPoint("RIGHT", row.worth, "LEFT", -6, 0)
 		row.name:SetWordWrap(false)
 		row.each = Rounded(row, 10, C.dim)
 		row.each:SetPoint("BOTTOMLEFT", row.pic, "BOTTOMRIGHT", 6, -1)
 		-- A caption: the kind of thing under it, a hairline, and what the kind is worth.
-		row.caption = UI.Text(row, "", 10, true, C.dim)
+		row.caption = UI.Text(row, "", UI.TYPE.small, true, C.dim)
 		row.caption:SetPoint("BOTTOMLEFT", 6, 5)
 		row.total = Rounded(row, 10, C.dim)
 		row.total:SetPoint("BOTTOMRIGHT", -4, 5)
@@ -781,7 +781,7 @@ do
 		row.rule:SetPoint("BOTTOMLEFT", 6, 2)
 		row.rule:SetPoint("BOTTOMRIGHT", -4, 2)
 		row.rule:SetHeight(1)
-		UI.Paint(row.rule, C.border, 0.65)
+		UI.Paint(row.rule, C.border, UI.RULE.faint)
 		row:SetScript("OnEnter", function(self)
 			local entry = self.entry
 			if not entry then return end
@@ -876,7 +876,7 @@ do
 		end)
 		plate.key:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 		-- One line each, never wrapped: another addon's reason is cut at the wing's edge.
-		plate.why = UI.Text(plate, "", 12, true, C.alert)
+		plate.why = UI.Text(plate, "", UI.TYPE.body, true, C.alert)
 		plate.why:SetPoint("TOPLEFT", 8, -7)
 		plate.why:SetPoint("RIGHT", plate.key, "LEFT", -6, 0)
 		plate.why:SetJustifyH("LEFT")
@@ -890,7 +890,7 @@ do
 		rule:SetPoint("TOPLEFT", 6, -(HEAD - 3))
 		rule:SetPoint("TOPRIGHT", -6, -(HEAD - 3))
 		rule:SetHeight(1)
-		UI.Paint(rule, C.border, 0.65)
+		UI.Paint(rule, C.border, UI.RULE.faint)
 		-- Closed, nothing in the bags stays pointed at.
 		plate:HookScript("OnHide", function()
 			picked, at = nil, 1

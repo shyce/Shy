@@ -56,9 +56,9 @@ function ns.Spark(parent, n, color, title)
 	local inset = title and 10 or 0
 	if title then
 		UI.Skin(s, C.bg, C.border)
-		s.title = UI.Text(s, title, 11, true, C.head)
+		s.title = UI.Text(s, title, UI.TYPE.note, true, C.head)
 		s.title:SetPoint("TOPLEFT", 10, -7)
-		s.note = UI.Words(s, UI.NameFont(11), C.dim)
+		s.note = UI.Words(s, UI.NameFont(UI.TYPE.note), C.dim)
 		s.note:SetPoint("TOPRIGHT", -10, -7)
 	end
 	s.bars = {}

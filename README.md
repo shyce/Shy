@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.4.10" src="https://img.shields.io/badge/version-5.4.10-29b3ff"></a>
-  <img alt="released 4 Dec 2026" src="https://img.shields.io/badge/released-4_Dec_2026-4a5568">
-  <img alt="tests 42,763 passed" src="https://img.shields.io/badge/tests-42%2C763_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 5.7.1" src="https://img.shields.io/badge/version-5.7.1-29b3ff"></a>
+  <img alt="released 7 Dec 2026" src="https://img.shields.io/badge/released-7_Dec_2026-4a5568">
+  <img alt="tests 61,906 passed" src="https://img.shields.io/badge/tests-61%2C906_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,32 +94,9 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.4.10
+## What's new in 5.7.1
 
-### Added
-- **ShyCore:** The minimap menu has Change theme under the setup entry. It's the page you go back to most
-
-### Changed
-- **ShyCore:** Buttons light up on hover the way each look draws them. Comic headers get their brush stroke through the caption
-- **ShyCore:** In the Native look, the ShyUI button in the Esc menu has a steel divider before its arrow. You can see where the menu opens
-- **ShyCore:** A header's click folds its panel in one go. What hangs under it moves with it instead of jumping after
-- **ShyCore:** Borders and lines in every look sit on whole pixels. Edges stay sharp at any screen size
-- **ShyCore:** Border, bar and font choices read Forever or ShyUI. Until you pick, they show what your theme gives
-- **ShyPlates:** Forever's plate border takes your color in every look. Pick Forever and it's drawn the same everywhere
-- **ShyPlates:** Plates behind walls hide until something happens. Players who can attack you stay in view
-- **ShyQuest:** Walking into a zone your guide skips doesn't ask about it. Zone mode is there for that
-- **ShyQuest:** One window lists your dungeons. Add, put off or skip each, or run one. Put-off times run from 30 minutes to a day
-- **ShyQuest:** A quest that pays little but opens a good chain is worth the walk. The levelling guides are planned with that in mind
-- **ShyQuest:** The levelling guides are planned again from how long fights really take. Some now start and end in different towns
-- **ShyRecap:** When you tell chat who killed you, players come first with their level and class. Every line the family says for you ends in <<ShyUI>>
-- **ShyWay:** Long trips on foot go from stop to stop. The arrow tells you which stretch it's working out while it thinks
-
-### Fixed
-- **ShyCore:** The quest window's errand hovers opened up at the window's top. They open level with the row you point at now
-- **ShyCore:** Sliding panels stuttered on a fast screen. They glide every frame now
-
-### Removed
-- **ShyQuest:** The Take me to menu on the card. Right-click the header for the simple tracker, and a run brings the quest window back
+Small fixes behind the scenes.
 
 [Every release](CHANGELOG.md)
 

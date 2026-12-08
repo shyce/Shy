@@ -79,6 +79,7 @@ Shy:On("SHY_LOGIN", function()
 	if not Shy.Party then return end
 	Shy.Party.Setting("routes", {
 		label = "Suggested routes", hint = "Places your friends send you, to take or leave.",
+		shown = function() return not Way.asleep end,
 		get = Share.On,
 		set = function(on) Share.SetOn(on) end,
 	})
@@ -87,6 +88,7 @@ end)
 
 -- (For finding faults: the routes your friends suggest, offered or not. Not listed.)
 Shy.Command("routes", nil, function()
+	if Way.asleep then return end
 	Share.SetOn(not Share.On())
 	Shy.addons.Way:Print(Share.On() and "routes your friends suggest are offered again." or "routes your friends suggest are off.")
 end)

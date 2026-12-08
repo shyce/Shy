@@ -3,8 +3,8 @@
 ## Notes: The look, layout and setup every ShyUI addon shares |cff888888/shy|r
 ## Author: Shyce Cream
 ## Category: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffUI|r
-## Version: 5.4.10
-## X-Date: 2026-12-04
+## Version: 5.7.1
+## X-Date: 2026-12-07
 ## IconTexture: Interface\AddOns\ShyCore\Media\ShyCoreMarkColor
 ## SavedVariables: ShyCoreDB
 ## SavedVariablesPerCharacter: ShyCoreCharDB
@@ -13,11 +13,18 @@
 ## AddonCompartmentFuncOnLeave: ShyCore_OnCompartmentLeave
 
 Core.lua
+Layers.lua
+Facts.lua
+Panel.lua
 Errors.lua
 Waypoint.lua
+Data\Faces.lua
 Theme.lua
 Brand.lua
 UI.lua
+Lane.lua
+GameClick.lua
+Meet.lua
 Skin.lua
 Gradient.lua
 Looks\Salvage.lua
@@ -26,9 +33,10 @@ Looks\Comic.lua
 Looks\Heritage.lua
 Looks\Native.lua
 Looks\Stitched.lua
-Looks\Matrix.lua
+Looks\Terminal.lua
 Looks\Grove.lua
 Looks\Galaxy.lua
+Looks\Yule.lua
 Model.lua
 Head.lua
 Hover.lua
@@ -45,20 +53,32 @@ LookAudit.lua
 Memory.lua
 Counters.lua
 HUD.lua
+Undo.lua
 Grid.lua
 Frames.lua
 Top.lua
 Notices.lua
 Alarm.lua
+Edge.lua
+Alerts.lua
 Party.lua
 Editor.lua
+Theirs.lua
 Grip.lua
+Match.lua
+LayoutBar.lua
+PiecePanel.lua
+Layouts.lua
+LayoutPicker.lua
 Drawer.lua
+Visible.lua
 Minimap.lua
 Maps.lua
+Lock.lua
 Trip.lua
 Way.lua
 Setup.lua
+Recommend.lua
 Others.lua
 Leave.lua
 GameMenu.lua
@@ -77,12 +97,24 @@ Client.lua
 Countdown.lua
 Lineup.lua
 Build.lua
+AlertRules.lua
+AlertList.lua
+Cost.lua
+Regen.lua
+Moments.lua
+Share.lua
+ShareWindow.lua
 Data\Client.lua
 Data\Lineups.lua
 Data\Builds.lua
 Data\Instances.lua
 Data\Tails.lua
-Data\Faces.lua
 Data\Changes.lua
 Data\Others.lua
+Data\Stops.lua
+Data\Alerts.lua
+Data\Costs.lua
+Data\ZoneAreas.lua
 Instances.lua
+Stops.lua
+Zone.lua

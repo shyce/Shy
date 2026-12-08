@@ -1,5 +1,6 @@
 -- The terrain look: the world itself under a zone's or a continent's map, from overhead. Close in, the
--- minimap's own picture of each block (Data/Overhead.lua names its file); further out, coarser pictures of
+-- minimap's own picture of each block (Data/Overhead.lua names its file), and closer still a sharper one of ours
+-- where a town has one (Data/Sharp.lua: its streets and roofs as the minimap draws them); further out, coarser pictures of
 -- our own stitched from the same (Media/Terrain, Data/Lod.lua: 128 pixels a block, then 32, then 8), always laid under
 -- the close ones so nothing is ever missing; past the world's edge, its sea's color. Only what the view
 -- can see is laid, from pools. The world is one piece: Steps.lua turns the map as the view moves on.
@@ -34,11 +35,19 @@ local SEAM = 0.6            -- canvas units each picture overlaps the next, so n
 -- No picture is drawn much smaller than it is made: the minimap's own (512 pixels a block) have no smaller sizes,
 -- and drawn several times smaller their fine detail (a farm's rows) shimmers as the map moves.
 local CLOSE = 256           -- port units a block from which the minimap's own pictures are laid
+-- ... and from which, where Data/Sharp.lua has one, our own picture of it (as many pixels, a capital's four times:
+-- streets and roofs as the minimap draws them outdoors) stands in for it: there the game's would be drawn larger
+-- than made.
+local SHARP = 640
 local MID = 64              -- ... from which our level 0 (128 pixels a block) is
 local FAR = 16              -- ... from which our level 1 (32 pixels a block) is, under that level 2
 local FADE = 0.3            -- seconds a world's ground takes to come in or go, stepping onto or off the world's map
 local REACH = 9             -- a world's share of the world's map runs this far past its art (shares)
 local LOD = "Interface\\AddOns\\ShyMaps\\Media\\Terrain\\"
+-- New pictures laid a frame (the view's lays, which pass `most`): the nearest first. Once SHARE milliseconds
+-- are spent the rest wait for the next frame (FEW always go). Each loads a file.
+local TURN = { SHARE = 2, FEW = 4, dist = nil }
+function TURN.Nearer(a, b) return TURN.dist[a] < TURN.dist[b] end
 
 local covers = {}           -- map -> true / false, for the look it was asked under
 local joined = {}           -- map -> its continents side by side / false
@@ -57,7 +66,7 @@ function Terrain.Covers(id)
 	Fresh()
 	local known = covers[id]
 	if known == nil then
-		local info = C_Map.GetMapInfo(id)
+		local info = Shy.MapInfo(id)
 		local world = View.World(id)
 		local kind = info and info.mapType
 		known = (kind == Enum.UIMapType.Zone or kind == Enum.UIMapType.Continent) and world ~= nil and ns.overhead[world] ~= nil
@@ -97,7 +106,7 @@ function Terrain.Joined(id)
 	local known = joined[id]
 	if known == nil then
 		known = false
-		local info = C_Map.GetMapInfo(id)
+		local info = Shy.MapInfo(id)
 		if info and info.mapType == Enum.UIMapType.World and C_Map.GetMapArtLayers(id) then
 			local list, seen = {}, {}
 			for _, child in ipairs(C_Map.GetMapChildrenInfo(id, Enum.UIMapType.Continent) or {}) do
@@ -154,6 +163,14 @@ function Terrain.Clear(p)
 	if ns.Rooms then ns.Rooms.Clear(p) end
 end
 
+-- A close block's picture: ours, sharper, where `sharp` (Data/Sharp.lua's for its world, close enough in) has
+-- one; else the minimap's own.
+local function Picture(t, world, block, blocks, sharp)
+	local on = sharp ~= nil and sharp[block] == true
+	t.sharp = on
+	Shy.UI.Mipped(t, on and (LOD .. "sharp_" .. world .. "_" .. block % 64 .. "_" .. math.floor(block / 64)) or blocks[block])
+end
+
 local function Take(p, sub)
 	local t = table.remove(p.spare) or p.frame:CreateTexture(nil, "BACKGROUND")
 	t:SetDrawLayer("BACKGROUND", sub)
@@ -191,6 +208,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 		Terrain.Clear(p)
 		return false
 	end
+	local from = debugprofilestop()
 	local kx, ky = w / (w0 - w1), h / (n0 - n1)    -- art pixels a yard
 	-- A new map of the same world: the pictures laid stay, standing where they lie on it.
 	if p.map ~= id then
@@ -217,10 +235,11 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	local fx1, fx2, fy1, fy2 = 0, -1, 0, -1
 	if level and lod[level] then fx1, fx2, fy1, fy2 = Range(lod[level][2], westL, westR, northT, northB) end
 	local close = each >= CLOSE
+	local sharp = each >= SHARP and ns.sharp and ns.sharp[world] or nil
 	local cx1, cx2, cy1, cy2 = 0, -1, 0, -1
 	if close then cx1, cx2, cy1, cy2 = Range(1, westL, westR, northT, northB) end
 	local was = p.laidFor
-	if was and not p.short and was.level == level and was.close == close and was.most == most
+	if was and not p.short and was.level == level and was.close == close and was.most == most and was.sharp == sharp
 		and was[1] == fx1 and was[2] == fx2 and was[3] == fy1 and was[4] == fy2
 		and was[5] == cx1 and was[6] == cx2 and was[7] == cy1 and was[8] == cy2 then
 		return true
@@ -228,7 +247,11 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	-- Ours too come in at most `most` a frame, those nearest the middle first: a zoom onto another level
 	-- brings a whole sheet of them. Until the level is all in, the one it takes over from stays under it, so
 	-- nothing goes missing meanwhile; then that one goes.
-	local wantFar, farShort = {}, false
+	-- (What this lay wants, marked with its round: the painter's own sets, kept from lay to lay.)
+	local round = (p.round or 0) + 1
+	p.round = round
+	local wantFar, farShort = p.wantFar or {}, false
+	p.wantFar = wantFar
 	if level and lod[level] then
 		local span, tiles = lod[level][2], lod[level][3]
 		local x1, x2, y1, y2 = Range(span, westL, westR, northT, northB)
@@ -241,7 +264,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 				local tile = ty * 64 + tx
 				if tiles[tile] then
 					local key = level * 4096 + tile
-					wantFar[key] = true
+					wantFar[key] = round
 					if not p.far[key] then
 						n = n + 1
 						missing[n] = key
@@ -252,11 +275,16 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 		end
 		for i = n + 1, #missing do missing[i] = nil end
 		local budget = most or n
-		if n > budget then
-			table.sort(missing, function(a, b) return dist[a] < dist[b] end)
-			farShort = true
+		if n > budget then farShort = true end
+		if most and n > TURN.FEW then
+			TURN.dist = dist
+			table.sort(missing, TURN.Nearer)
 		end
 		for i = 1, math.min(n, budget) do
+			if most and i > TURN.FEW and debugprofilestop() - from > TURN.SHARE then
+				farShort = true
+				break
+			end
 			local key = missing[i]
 			local tile = key % 4096
 			local tx, ty = tile % 64, math.floor(tile / 64)
@@ -268,7 +296,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 		end
 	end
 	for key, t in pairs(p.far) do
-		if not wantFar[key] and not (farShort and math.floor(key / 4096) ~= level) then
+		if wantFar[key] ~= round and not (farShort and math.floor(key / 4096) ~= level) then
 			p.far[key] = nil
 			Free(p, t)
 		end
@@ -276,7 +304,8 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 
 	-- The minimap's own, close in: at most `most` new ones (the view lays NEW a frame), those nearest the
 	-- middle first (the coarse ones are under the rest meanwhile); p.short says some are still to come.
-	local want = {}
+	local want = p.wantClose or {}
+	p.wantClose = want
 	p.short = false
 	if each >= CLOSE then
 		local x1, x2, y1, y2 = Range(1, westL, westR, northT, northB)
@@ -289,27 +318,36 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 				for bx = x1, x2 do
 					local block = by * 64 + bx
 					if blocks[block] then
-						want[block] = true
-						if not p.laid[block] then
+						want[block] = round
+						local t = p.laid[block]
+						if not t then
 							n = n + 1
 							missing[n] = block
 							p.far2[block] = (bx + 0.5 - mx) ^ 2 + (by + 0.5 - my) ^ 2
+						elseif t.sharp ~= (sharp ~= nil and sharp[block] == true) then
+							-- (Across SHARP the same texture takes the other picture.)
+							Picture(t, world, block, blocks, sharp)
 						end
 					end
 				end
 			end
 			for i = n + 1, #missing do missing[i] = nil end
+			local timed = most ~= nil
 			most = most or n
-			if n > most then
-				local far2 = p.far2
-				table.sort(missing, function(a, b) return far2[a] < far2[b] end)
-				p.short = true
+			if n > most then p.short = true end
+			if timed and n > TURN.FEW then
+				TURN.dist = p.far2
+				table.sort(missing, TURN.Nearer)
 			end
 			for i = 1, math.min(n, most) do
+				if timed and i > TURN.FEW and debugprofilestop() - from > TURN.SHARE then
+					p.short = true
+					break
+				end
 				local block = missing[i]
 				local bx, by = block % 64, math.floor(block / 64)
 				local t = Take(p, -2)
-				t:SetTexture(blocks[block], nil, nil, "TRILINEAR")
+				Picture(t, world, block, blocks, sharp)
 				t.bx, t.by = bx, by
 				Stand(p, t, bx, by, 1, kx, ky, n0, w0)
 				p.laid[block] = t
@@ -317,7 +355,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 		end
 	end
 	for block, t in pairs(p.laid) do
-		if not want[block] then
+		if want[block] ~= round then
 			p.laid[block] = nil
 			Free(p, t)
 		end
@@ -326,7 +364,7 @@ function Terrain.Lay(p, id, left, right, top, bottom, w, h, scale, world, most)
 	if farShort then p.short = true end
 	local laid = p.laidFor or {}
 	p.laidFor = laid
-	laid.level, laid.close, laid.most = level, close, most
+	laid.level, laid.close, laid.most, laid.sharp = level, close, most, sharp
 	laid[1], laid[2], laid[3], laid[4], laid[5], laid[6], laid[7], laid[8] = fx1, fx2, fy1, fy2, cx1, cx2, cy1, cy2
 	return true
 end
@@ -336,9 +374,9 @@ function Terrain.ZoneAt(id, x, y)
 	local world, n0, w0, n1, w1 = View.World(id)
 	if not world then return nil end
 	local found = C_Map.GetMapPosFromWorldPos(world, CreateVector2D(n0 + y * (n1 - n0), w0 + x * (w1 - w0)))
-	local info = found and C_Map.GetMapInfo(found)
+	local info = found and Shy.MapInfo(found)
 	while info and info.mapType > Enum.UIMapType.Zone do
-		info = info.parentMapID and info.parentMapID > 0 and C_Map.GetMapInfo(info.parentMapID) or nil
+		info = info.parentMapID and info.parentMapID > 0 and Shy.MapInfo(info.parentMapID) or nil
 	end
 	if info and info.mapType == Enum.UIMapType.Zone then return info end
 	return nil
@@ -471,10 +509,11 @@ function Terrain.Refresh()
 end
 
 local function Tick(dt)
-	local gone, short = false, false
+	local gone, short, fading = false, false, false
 	for _, p in pairs(painters) do
 		if p.short then short = true end
 		if p.alpha ~= p.want then
+			fading = true
 			local step = dt / FADE
 			p.alpha = p.want > p.alpha and math.min(p.want, p.alpha + step) or math.max(p.want, p.alpha - step)
 			p.box:SetAlpha(p.alpha)
@@ -486,6 +525,7 @@ local function Tick(dt)
 	end
 	-- (One fewer shows: the rest may run free again. Pictures still to come: the next of them.)
 	if (gone or short) and View.Map() then Lay() end
+	return fading or short
 end
 
 ns.Layer({

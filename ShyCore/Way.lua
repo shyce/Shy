@@ -1,6 +1,6 @@
 -- Shy.Way while ShyWay is off: the same questions, and "not known" for every answer.
 --
--- ShyWay puts its own table here when it loads. An addon that asks the way, times a trip or draws one
+-- ShyWay puts its own table here when it loads, and this one back while it's turned off with no reload. An addon that asks the way, times a trip or draws one
 -- asks Shy.Way and never needs to know which of the two it holds: nil is "not known", as ShyWay's own
 -- answers are where the ground isn't known, so whoever asks falls back on the straight line. Lists are
 -- empty, nothing is kept, and SHY_TERRAIN, SHY_FLIGHT and SHY_RIDE are never sent.
@@ -20,6 +20,7 @@ Shy.Way = {
 
 	-- On foot
 	Has = function(...) return false end,
+	Grounds = function(...) return false end,
 	Ask = Nothing,
 	AskWay = Nothing,
 	Without = Nothing,

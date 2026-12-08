@@ -50,7 +50,6 @@
 local Way = Shy.Way
 local T = Shy:NewAddon("ShyWay", {
 	suffix = "Way",
-	internal = true,
 	icon = "Interface\\AddOns\\ShyWay\\Media\\ShyWay",
 	smallIcon = "Interface\\AddOns\\ShyWay\\Media\\ShyWaySmall",
 })
@@ -97,16 +96,19 @@ function Share.On()
 	return Saved().off ~= true
 end
 
+-- Every offer and ping waiting goes.
+local function Clear()
+	for i = #offers, 1, -1 do
+		local offer = table.remove(offers, i)
+		offer.state = "expired"
+		Fire("gone", offer)
+	end
+	for i = #pings, 1, -1 do Fire("unping", table.remove(pings, i)) end
+end
+
 function Share.SetOn(on)
 	Saved().off = (not on) and true or nil
-	if not on then
-		for i = #offers, 1, -1 do
-			local offer = table.remove(offers, i)
-			offer.state = "expired"
-			Fire("gone", offer)
-		end
-		for i = #pings, 1, -1 do Fire("unping", table.remove(pings, i)) end
-	end
+	if not on then Clear() end
 end
 
 -- Who and where
@@ -541,9 +543,13 @@ local function Heard(msg, who, from, reply)
 	end
 end
 
--- Turned off with no reload: out of the family's sight (Shy.addons), so no way of its is drawn or asked for; nothing
--- more of its own shows.
-function T:OnSleep() end
+-- Turned off with no reload: out of the family's sight (Shy.addons and Shy.Way), so no way of its is drawn or asked
+-- for. Offers and pings waiting go; nothing more of its own shows.
+function T:OnSleep()
+	Clear()
+	Way.Sleep(true)
+end
+function T:OnWake() Way.Sleep(false) end
 
 function T:OnComm(msg, sender, channel)
 	if issecretvalue(msg) or issecretvalue(sender) or Shy.IsMe(sender) then return end
@@ -570,7 +576,7 @@ local LINKED = { CHAT_MSG_PARTY = true, CHAT_MSG_PARTY_LEADER = true, CHAT_MSG_R
 	CHAT_MSG_WHISPER = true }
 
 local function Linked(text, sender, guid)
-	if issecretvalue(text) or issecretvalue(sender) or not Share.On() or Shy.IsMe(sender) then return end
+	if Way.asleep or issecretvalue(text) or issecretvalue(sender) or not Share.On() or Shy.IsMe(sender) then return end
 	local map, x, y = text:match("|Hworldmap:(%d+):(%d+):(%d+)|h")
 	if not map then return end
 	local name = Ambiguate(sender, "none")

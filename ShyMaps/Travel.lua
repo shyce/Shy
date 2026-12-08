@@ -13,11 +13,13 @@ local Maps = Shy.Maps
 local Travel = {}
 ns.Travel = Travel
 
-local MARK = 20             -- a dock's mark, units on screen
+local MARK = ns.MarkSide("flight")   -- a dock's picture: its side, units on screen
 local GAP = 0.1             -- docks' marks that would overlap stand side by side this far apart, in marks
 local PASSES = 8            -- times the docks are looked over for any still overlapping
-local SPIRIT = 16           -- a spirit healer's picture: its height, units on screen
-local SPIRIT_ATLAS = "poi-graveyard-neutral"
+local SPIRIT = ns.MarkSide("spirit")   -- a spirit healer's picture: its side, units on screen
+-- A spirit healer: the family's winged figure (Shy.Maps.SPIRIT), never a gravestone (the game shows your body as one).
+-- The nearest while you're dead grows and glows: its light's color, size (of the picture) and alpha, and the growth.
+local SPIRIT_LIGHT = { color = Shy.Theme.SIGN.spirit, size = 2.4, alpha = 0.6, grow = 1.3 }
 local ROUTE_THICK, ROUTE_ALPHA = 1.4, 0.42
 local BEND = 1.2            -- art pixels a route's drawn line may stray from the flown one
 -- The change in zoom (a share) after which the routes are laid again at their width: while the zoom is
@@ -104,7 +106,7 @@ end
 local function MapAt(continent, north, west)
 	local id = C_Map.GetMapPosFromWorldPos(continent, CreateVector2D(north, west))
 	while id and id > 0 do
-		local info = C_Map.GetMapInfo(id)
+		local info = Shy.MapInfo(id)
 		if not info then return nil end
 		if info.mapType <= Enum.UIMapType.Zone then return C_Map.MapHasArt(id) and id or nil end
 		id = info.parentMapID
@@ -121,7 +123,7 @@ local lit                   -- { pen, owner, color, lines, colors, names, at = t
 local tags = {}             -- the names standing where a way sails on
 -- A name: its font, how far it stands from the way's end, its height, the units kept clear round it, the units
 -- between the looks along a way (Looks), and what a mark or another name under it counts as, in looks.
-local TAG = { font = 11, gap = 5, tall = 13, pad = 3, step = 6, mark = 8 }
+local TAG = { font = UI.TYPE.note, gap = 5, tall = 13, pad = 3, step = 6, mark = 8 }
 local looks = { n = 0 }     -- points along the ways lit, a few units apart: x, y, x, y, ... in art pixels (stale: to be read again)
 local ends = { n = 0 }      -- the ways lit that sail on: piece, name, color, ...
 
@@ -495,9 +497,6 @@ local function Dock(i)
 	if pin then return pin end
 	pin = View.Pin("PIN_FRAME_LEVEL_TRAVEL", MARK, DockTip, DockClick)
 	pin:SetScript("OnLeave", DockLeave)
-	pin.icon:Hide()
-	pin.mark = Maps.Mark(pin, MARK)
-	pin.mark:SetPoint("CENTER")
 	docks[i] = pin
 	return pin
 end
@@ -511,22 +510,40 @@ local function StandDocks()
 	for i = 1, usedDocks do View.Stand(docks[i], places[2 * i - 1], places[2 * i]) end
 end
 
+-- Where ShyQuest's numbered pins stand: one on a dock wears what it is for as its badge, so the dock's own picture
+-- is not drawn under it.
+local quested
+local function Placed()
+	local quest = Shy.addons.Quest
+	return quest and quest.PinsSaid and quest:PinsSaid() or 0
+end
+local function Pinned(map, x, y)
+	local quest = Shy.addons.Quest
+	return quest ~= nil and quest.PinOn ~= nil and quest:PinOn(map, x, y) == true
+end
+
 local function Docks(map)
+	quested = Placed()
 	for _, board in ipairs(Travel.Boards()) do
 		local x, y = ns.OnMap(map, board.continent, board.north, board.west)
-		if KINDS[board.kind] and x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+		if KINDS[board.kind] and x and x >= 0 and x <= 1 and y >= 0 and y <= 1 and not Pinned(map, x, y) then
 			usedDocks = usedDocks + 1
 			local pin = Dock(usedDocks)
 			pin.board = board
 			pin.goes = nil
 			if #board.to == 1 then
 				local to = board.to[1]
-				local there = MapAt(to.continent, to.north, to.west)
+				-- (Asked of the game once a ride: a new place each time.)
+				if to.there == nil then to.there = MapAt(to.continent, to.north, to.west) or false end
+				local there = to.there or nil
 				if there ~= map then pin.goes = there end
 			end
 			pin.ax, pin.ay = x, y
-			local kind = KINDS[board.kind]
-			pin.mark:Set(kind.sign, kind.color)
+			-- (Its ride's own picture: a boat, a zeppelin, a tram, a portal.)
+			if pin.ride ~= board.kind then
+				pin.ride = board.kind
+				Shy.Art.Set(pin.icon, board.kind)
+			end
 		end
 	end
 	StandDocks()
@@ -679,7 +696,7 @@ end
 
 -- Every world lies on the world's map.
 local function Whole(map)
-	local info = C_Map.GetMapInfo(map)
+	local info = Shy.MapInfo(map)
 	return info ~= nil and info.mapType <= Enum.UIMapType.World
 end
 
@@ -906,7 +923,7 @@ end
 local function Known(map)
 	local top, id = map, map
 	while id and id > 0 do
-		local info = C_Map.GetMapInfo(id)
+		local info = Shy.MapInfo(id)
 		if not info then break end
 		if info.mapType == Enum.UIMapType.Continent then
 			top = id
@@ -999,6 +1016,7 @@ function Travel.Nearest()
 	local found = Goals(continent)
 	if #found.at == 0 then return nil end
 	if Shy.Way.Has(continent) then
+		-- (Still "working", or no way known: as the crow flies, below.)
 		local seconds, goal = Shy.Way.Ask(continent, north, west, found.flat)
 		if seconds and goal then return found.at[goal] end
 	end
@@ -1019,36 +1037,31 @@ local function Spirit(i)
 	local pin = spirits[i]
 	if pin then return pin end
 	pin = View.Pin("PIN_FRAME_LEVEL_SPIRIT_HEALER", SPIRIT, SpiritTip)
-	local info = C_Texture.GetAtlasInfo(SPIRIT_ATLAS)
-	local k = info and SPIRIT / math.max(info.height, 1) or 1
-	pin.icon:SetAtlas(SPIRIT_ATLAS)
-	pin.iw, pin.ih = info and info.width * k or SPIRIT, info and info.height * k or SPIRIT
-	pin.icon:SetSize(pin.iw, pin.ih)
-	pin:SetSize(math.max(pin.iw, SPIRIT * 0.75), SPIRIT)
+	UI.Mipped(pin.icon, Maps.SPIRIT)
 	pin.icon:ClearAllPoints()
 	pin.icon:SetPoint("CENTER")
+	pin.icon:SetSize(SPIRIT, SPIRIT)
 	pin.light = pin:CreateTexture(nil, "BACKGROUND")
 	pin.light:SetTexture(Shy.MEDIA .. "Glow")
 	pin.light:SetPoint("CENTER")
-	pin.light:SetSize(SPIRIT * 2.6, SPIRIT * 2.6)
-	pin.light:Hide()
 	spirits[i] = pin
 	return pin
 end
 
+-- (Set only when it changes: the map is laid again often.)
 local function Light(pin, on)
+	if pin.lit == on then return end
 	pin.lit = on
+	local look, color = SPIRIT_LIGHT, SPIRIT_LIGHT.color
 	pin.light:SetShown(on)
-	if on then
-		local light = Shy.Theme.light
-		pin.light:SetVertexColor(light[1], light[2], light[3], 0.6)
-	end
-	local grow = on and 1.3 or 1
-	pin.icon:SetSize(pin.iw * grow, pin.ih * grow)
+	pin.light:SetSize(SPIRIT * look.size, SPIRIT * look.size)
+	pin.light:SetVertexColor(color[1], color[2], color[3], look.alpha)
+	local grow = on and look.grow or 1
+	pin.icon:SetSize(SPIRIT * grow, SPIRIT * grow)
 end
 
 local function Spirits(map)
-	local info = C_Map.GetMapInfo(map)
+	local info = Shy.MapInfo(map)
 	if not (info and info.mapType == Enum.UIMapType.Zone) then return end
 	local list = ns.travel and ns.travel.spirits or {}
 	for i = 1, #list - 2, 3 do
@@ -1148,6 +1161,7 @@ local layer = ns.Layer({
 	end,
 	later = true,
 	keep = true,
+	Kept = function() return not T.db.travel or quested == Placed() end,
 	Map = function()
 		Look()
 		Refresh()
@@ -1175,6 +1189,19 @@ local layer = ns.Layer({
 	end,
 })
 
+-- Dead or alive again: the healers are lit or put out at once. (The one nearest changes only as you move.)
+do
+	local life = CreateFrame("Frame")
+	life:RegisterEvent("PLAYER_DEAD")
+	life:RegisterEvent("PLAYER_ALIVE")
+	life:RegisterEvent("PLAYER_UNGHOST")
+	life:SetScript("OnEvent", function()
+		if not View.IsOpen() then return end
+		lookIn = 0
+		View.Wake()
+	end)
+end
+
 ns.OnApply(function()
 	if View.Again(layer) then Refresh() end
 end)
@@ -1186,8 +1213,19 @@ events:SetScript("OnEvent", function()
 	if View.Again(layer) then Refresh() end
 end)
 
-Shy:On("SHY_TERRAIN", function()
+Shy:On("SHY_TERRAIN", function(why)
+	-- (ShyWay turned off or on: its docks and flights go or come.)
+	if why == "way" then
+		boards = nil
+		wipe(routesFor)
+		if View.Again(layer) then Refresh() end
+	end
 	if dead and View.IsOpen() then Look(true) end
+end)
+
+-- ShyQuest drew your route again: laid again only where its numbered pins moved, while the map is up.
+Shy:On("SHY_QUEST_PLACES", function()
+	if View.IsOpen() and T.db.travel and quested ~= Placed() and View.Again(layer) then Refresh() end
 end)
 
 -- What your side boards is worked out a while after you log in, out of a fight, not on the map's first opening.

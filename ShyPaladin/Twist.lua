@@ -14,10 +14,11 @@ local Theme = Shy.Theme
 local TW = {}
 ns.Twist = TW
 
+-- The family's sounds (Shy.Alerts), as this choice words them.
 TW.SOUNDS = {
-	{ key = "ding", text = "Light and a ding", kit = SOUNDKIT.MAP_PING },
-	{ key = "chime", text = "Light and a chime", kit = SOUNDKIT.UI_BNET_TOAST },
-	{ key = "bell", text = "Light and a bell", kit = SOUNDKIT.READY_CHECK },
+	{ key = "ding", text = "Light and a ding" },
+	{ key = "chime", text = "Light and a chime" },
+	{ key = "bell", text = "Light and a bell" },
 }
 local PIP_W = 10              -- the light's width at the bar's end
 local BREATH = 0.9            -- seconds for the light to swell or fade
@@ -39,9 +40,7 @@ local function Talent()
 end
 
 function TW.Play(key)
-	for _, sound in ipairs(TW.SOUNDS) do
-		if sound.key == key then PlaySound(sound.kit, "Master") end
-	end
+	Shy.Alerts.Play(key)
 end
 
 local function Show()

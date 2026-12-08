@@ -1,4 +1,4 @@
--- Layout mode for the console: dragging the cockpit, and picking the console's layout and size.
+-- Edit Mode for the console: dragging the cockpit, and picking the console and its size.
 --
 -- The cockpit is made of Blizzard frames (personal resource display, cooldown
 -- viewers, stance bar, cast bar). Each is adopted into Shy.HUD, held still while
@@ -30,19 +30,23 @@ ns.Move = M
 
 local ID = "shydock-cockpit"
 local MARGIN = 40          -- minimum gap between the cockpit's top and the screen's
-local STRIP_H = 124  -- three rows of buttons (the classic layouts, those by role, the sizes) and a line
+-- The console's picker, a tab of Edit Mode's Layout window (M.ConsoleTab).
+-- ROW: its head row (the sizes, the search) and its foot (Put it back); GAP: between its rows and along one;
+-- NAME: the row's name's size; BACK: Put it back's width; CARD: a card's least width; BAR: the cards' scroll bar;
+-- SEARCH: the search's least width beside the sizes (under them when there is less) and its most; LEAST: the
+-- narrowest it lays out; ROWS: the rows of cards it asks room for; WAIT, TRIES: a pick still going on is waited for.
+-- KEEPER: its name to Edit Mode's Save, Revert and Undo.
+local TAB = { ROW = 26, GAP = 8, NAME = 11, BACK = 104, CARD = 150, BAR = 14, SEARCH = 150, SEARCH_MOST = 240, LEAST = 240,
+	ROWS = 2, WAIT = 0.1, TRIES = 20, DIM = 0.4, KEEPER = "shydock-console" }
 local SETTLE = 0.3
 local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "ADDON_LOADED" }
 -- The totem bar is the one piece that isn't in Layout.ROWS.
-local TOTEMS = { key = "totems", frame = "MultiCastActionBarFrame" }
+local TOTEMS = { key = "totems", frame = "MultiCastActionBarFrame", group = "special" }
 
-local handle, strip, note, back
+local handle
 -- The tracked bars' stand-in in a layout by role (their home is apart from the cockpit), and that home now.
 local BARS_ID = "shydock-bars"
 local bars, barsHome
-local again   -- "Put it back" was pressed: the layout is set up again as layout mode closes
-local buttons, styles = {}, {}
-M.buttons, M.styles = buttons, styles
 local pieces, adopted = {}, {}
 M.pieces = pieces
 -- Pieces with a handle of their own even while seated: dragged out of the cooldown manager, or back in.
@@ -52,24 +56,25 @@ M.FREE = FREE
 local hold = { dx = 0, dy = 0, w = 0, h = 0, bw = 300, bh = 79 }
 -- Boxes of ShyDock's own seated like the game's frames (the swing row): key -> HUD box id.
 local OWN = { swing = "shydock-swing" }
-local picked    -- size picked in the strip, set up when layout mode closes
-local pickedStyle   -- and layout
-local dragNow   -- the plan's inputs, cached during a drag
+-- The picker's state. aim: the pick being worn; held: what stood before the first pick still held (Layout's Hold);
+-- laid: how often the console was put back as it is; owed: a step to put back once the fight is over.
+local pick = { laid = 0, now = {} }
 local pending
+-- A stand-in in your hand (by), where it was taken from (l, b), and the pieces that hang on it.
+local carry = {}
 
 -- Pieces and seats
 
 -- The cooldown viewers load on demand, so this is retried.
-local function Adopt(key, name)
+local function Adopt(key, name, group)
 	local frame = name and _G[name]
 	if not frame or adopted[name] then return end
 	adopted[name] = true
 	local piece = { key = key, name = name }
-	-- Edit Mode's own name for the frame ("Essential Cooldowns").
-	local ok, title = pcall(frame.GetSystemName, frame)
-	piece.title = (ok and type(title) == "string" and title ~= "") and title or name
+	-- Edit Mode's own name for the frame ("Essential Cooldowns"), in plain words always.
+	piece.title = HUD.Frames and HUD.Frames.Title(frame) or name
 	piece.box = HUD.Adopt(frame, {
-		id = "shydock-" .. name, title = piece.title, editMode = true, plain = true, scale = true,
+		id = "shydock-" .. name, title = piece.title, editMode = true, plain = true, scale = true, group = group,
 		-- A handle in layout mode whether the game shows the frame or not (the cooldowns show only in a fight,
 		-- the cast bar only while you cast): taken apart, every piece can be picked up.
 		ghost = true,
@@ -95,10 +100,10 @@ end
 
 local function AdoptAll()
 	for _, def in ipairs(ns.Layout.ROWS) do
-		Adopt(def.key, def.frame)
-		Adopt(def.key, def.stead)
+		Adopt(def.key, def.frame, def.group)
+		Adopt(def.key, def.stead, def.group)
 	end
-	Adopt(TOTEMS.key, TOTEMS.frame)
+	Adopt(TOTEMS.key, TOTEMS.frame, TOTEMS.group)
 end
 
 local function Same(a, b)
@@ -145,7 +150,7 @@ local function Seat(c)
 		if c and not loose and ns.Layout.WasSeated(piece.key) then
 			local point, x, y = ns.Layout.Seat(piece.key, c)
 			if point then home = { point, "BOTTOM", x, y } end
-		elseif c and loose == "wait" and not HUD.IsPlaced(piece.box) then
+		elseif c and loose == "wait" and not ns.Placed(piece.box) then
 			home, below = Waiting(piece.box, piece.key, c, below)
 		end
 		HUD.SetStill(piece.box, home ~= nil and (not apart or Unused(piece.key)) and not FREE[piece.key])
@@ -171,7 +176,7 @@ local function Seat(c)
 				end
 			else
 				HUD.SetStill(box, false)
-				if c and ns.char.loose[key] == "wait" and not HUD.IsPlaced(box) then
+				if c and ns.char.loose[key] == "wait" and not ns.Placed(box) then
 					local home
 					home, below = Waiting(box, key, c, below)
 					local scale = c.scales[key] or c.scale
@@ -189,14 +194,20 @@ end
 -- Which of the plan's rects each row stands in (the rest share their row's key).
 local RECT = { essential = "gems", cast = "cast" }
 
+-- l, b, r, t grown round one more rect (none: as they were).
+local function Spread(l, b, r, t, x1, y1, x2, y2)
+	if not x1 then return l, b, r, t end
+	return min(l, x1), min(b, y1), max(r, x2), max(t, y2)
+end
+local function Add(l, b, r, t, rect)
+	if not rect then return l, b, r, t end
+	return Spread(l, b, r, t, rect[1], rect[2], rect[3], rect[4])
+end
+
 -- The group's rectangle: the box and every piece showing around it, in the plan's units.
 function Union(c)
 	local box = c.rects.box
 	local l, b, r, t = box[1], box[2], box[3], box[4]
-	local function Add(rect)
-		if not rect then return end
-		l, b, r, t = min(l, rect[1]), min(b, rect[2]), max(r, rect[3]), max(t, rect[4])
-	end
 	for _, def in ipairs(ns.Layout.ROWS) do
 		local key = def.key
 		-- Tracked bars with a home of their own are no part of it: they have their own stand-in (BarsHome).
@@ -204,16 +215,16 @@ function Union(c)
 			-- The cast bar and the display are the cockpit's while it holds them, shown or not;
 			-- the rest only while something of theirs is on screen.
 			local held = (key == "cast" or key == "display") and T:CockpitHolds(key) or ns.Layout.RowRect(def) ~= nil
-			if held then Add(c.rects[RECT[key] or key]) end
+			if held then l, b, r, t = Add(l, b, r, t, c.rects[RECT[key] or key]) end
 		end
 	end
-	Add(c.rects.blades)
+	l, b, r, t = Add(l, b, r, t, c.rects.blades)
 	-- The plate as a cast or a swing has it: grown down round the hand row.
-	if (T:CockpitHolds("cast") or c.rects.swing) and c.low then Add({ box[1], c.low, box[3], box[4] }) end
+	if (T:CockpitHolds("cast") or c.rects.swing) and c.low then l, b, r, t = Spread(l, b, r, t, box[1], c.low, box[3], box[4]) end
 	-- The tracked bars' wing, while a bar is up and they are joined to the plate.
 	if c.rects.barsWing and not c.barsApart then
 		for _, def in ipairs(ns.Layout.ROWS) do
-			if def.key == "bars" and ns.Layout.RowRect(def) ~= nil then Add(c.rects.barsWing) end
+			if def.key == "bars" and ns.Layout.RowRect(def) ~= nil then l, b, r, t = Add(l, b, r, t, c.rects.barsWing) end
 		end
 	end
 	-- The Shift strip (ShyTip) docked at the box's end: a Shy box, in screen units.
@@ -222,7 +233,8 @@ function Union(c)
 		local left, bottom = strip:GetLeft(), strip:GetBottom()
 		if left and bottom and not issecretvalue(left) and not issecretvalue(bottom) then
 			local s, middle = strip:GetScale(), UIParent:GetWidth() / 2
-			Add({ left * s - middle, bottom * s, (left + strip:GetWidth()) * s - middle, (bottom + strip:GetHeight()) * s })
+			l, b, r, t = Spread(l, b, r, t, left * s - middle, bottom * s, (left + strip:GetWidth()) * s - middle,
+				(bottom + strip:GetHeight()) * s)
 		end
 	end
 	return l, b, r, t
@@ -279,6 +291,12 @@ local function EditShown(on)
 end
 
 function M.Sync()
+	if not handle then return end   -- (not started yet: it syncs as it starts)
+	-- In your hand: let go, it is seated from where it lies. (A carry never let go is let go now.)
+	if carry.by then
+		if HUD.InHand() then return end
+		carry.Off(carry.by)
+	end
 	AdoptAll()
 	EditShown(ns.Layout.Plated())
 	if not ns.Layout.Plated() then
@@ -304,14 +322,15 @@ local function First()
 	due = false
 	M.Sync()
 end
+local function Settled()
+	pending = nil
+	M.Sync()
+end
 function M.Touch()
 	if pending then return due end
 	pending, due = true, true
 	C_Timer.After(0, First)
-	C_Timer.After(SETTLE, function()
-		pending = nil
-		M.Sync()
-	end)
+	C_Timer.After(SETTLE, Settled)
 	return true
 end
 
@@ -342,37 +361,52 @@ local function TakeBars(left, bottom)
 	ns.char.barsAt = { left - UIParent:GetWidth() / 2, bottom + bars:GetHeight(), bottom }
 end
 
-local function TrackBars()
-	local scale, left, bottom = bars:GetScale(), bars:GetLeft(), bars:GetBottom()
-	if not (left and bottom) then return end
-	TakeBars(left * scale, bottom * scale)
-	local c = ns.Layout.Cockpit(dragNow)
-	Seat(c)
-	ns.Cockpit.Follow(c)
+-- Taken, a stand-in carries what it stands for: each piece hangs on it where it stands (a SetPoint each), so the game
+-- moves them as one and nothing is planned until you let go. Let go, the place is taken from where it lies, planned
+-- once, and each piece seated again from there.
+local function HangOn(box, to)
+	if not (box and box:IsShown()) or ns.Placed(box) then return end
+	local l, b = HUD.Act.Rect(box)
+	if not l then return end
+	local s = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	HUD.Attach(box, to, "BOTTOMLEFT", "BOTTOMLEFT", (l - carry.l) / s, (b - carry.b) / s)
+	carry[#carry + 1] = box
 end
-
--- OnUpdate during a drag.
-local function Track()
-	local scale, left, bottom = handle:GetScale(), handle:GetLeft(), handle:GetBottom()
-	if not (left and bottom) then return end
-	Take(left * scale, bottom * scale, scale)
-	local c = ns.Layout.Cockpit(dragNow)
-	Seat(c)
-	ns.Cockpit.Follow(c)
-	ns.Arrange.Follow(dragNow)
+-- Each where it stood before it was taken, the plate where the carry left it.
+local function Unhang(box)
+	if not box or carry.by ~= box then return end
+	carry.by = nil
+	local l, b = HUD.Act.Rect(box)
+	ns.Cockpit.Unhang(l and l - carry.l or 0, l and b - carry.b or 0)
+	for i = #carry, 1, -1 do
+		local piece = carry[i]
+		carry[i] = nil
+		HUD.Apply(piece)
+	end
 end
-
+carry.Off = Unhang
 local function Moving(box)
 	if (box ~= handle and box ~= bars) or not ns.Layout.Plated() then return end
-	local _, now = ns.Layout.Plan()
-	dragNow = now
-	box:SetScript("OnUpdate", box == bars and TrackBars or Track)
+	if carry.by then Unhang(carry.by) end   -- (a carry never let go: Edit Mode shut in your hand)
+	carry.l, carry.b = HUD.Act.Rect(box)
+	if not carry.l then return end
+	carry.by = box
+	-- The tracked bars' stand-in carries them alone; the cockpit's, everything but bars with a home of their own.
+	local alone = box == bars
+	for _, piece in ipairs(pieces) do
+		local theirs = piece.key == "bars" and barsHome ~= nil
+		if piece.box.given and theirs == alone then HangOn(piece.box, box) end
+	end
+	if not alone then
+		for _, id in pairs(OWN) do HangOn(HUD.Find(id), box) end
+		ns.Arrange.Hang(box, carry.l, carry.b)
+	end
+	ns.Cockpit.Hang(box, carry.l, carry.b, alone and "flap" or barsHome and "plate" or nil)
 end
 
 -- The tracked bars' stand-in dropped: their home is where it lies (the wheel doesn't size them).
 local function MovedBars()
-	bars:SetScript("OnUpdate", nil)
-	dragNow = nil
+	Unhang(bars)
 	local saved = Shy.core.db.hud[BARS_ID]
 	if saved and saved.x and ns.Layout.Plated() then
 		local scale = saved.scale or 1
@@ -387,8 +421,7 @@ end
 local function Moved(box)
 	if box == bars then return MovedBars() end
 	if box ~= handle then return end
-	handle:SetScript("OnUpdate", nil)
-	dragNow = nil
+	Unhang(handle)
 	local saved = Shy.core.db.hud[ID]
 	local sized = false
 	if saved and saved.x and ns.Layout.Plated() then
@@ -403,14 +436,14 @@ local function Moved(box)
 	else
 		M.Sync()
 	end
-	ns.Arrange.Soon()
+	ns.Arrange.Soon("cockpit placed")
 end
 
 function M.Reset()
 	T.db.cockpitX, T.db.cockpit = T.defaults.cockpitX, T.defaults.cockpit
 	ns.char.barsAt = nil
 	M.Sync()
-	ns.Arrange.Soon()
+	ns.Arrange.Soon("cockpit placed")
 end
 
 -- Let a piece go loose (its own box from then on) or seat it again.
@@ -441,100 +474,282 @@ local function Menu(root)
 	end
 end
 
--- The layout and size strip under layout mode's toolbar
+-- The console's picker
+--
+-- A console or a size clicked goes on the screen at once (Layout.Wear), with no reload, your bars as they are. In
+-- Edit Mode it waits like any move: Save keeps it, Revert and Undo put back what stood (Shy.HUD.Undo.Keeper).
 
-local function PaintStrip()
-	local active, size, style = ns.Layout.IsActive(), ns.Layout.Size(), ns.Layout.Style()
-	for key, b in pairs(buttons) do
-		local lit = picked == key or (picked == nil and active and size == key)
-		UI.SetFill(b, lit and UI.colors.fill or UI.colors.bgHot)
-	end
-	for key, b in pairs(styles) do
-		local lit = pickedStyle == key or (pickedStyle == nil and active and style == key)
-		UI.SetFill(b, lit and UI.colors.fill or UI.colors.bgHot)
-	end
-	-- Nothing to put back while the console isn't the layout in use.
-	back:SetShown(active)
-	if picked or pickedStyle then
-		note:SetText(("Press Done to set up %s at %s. Needs a reload."):format(
-			ns.Preview.STYLE_NAMED[pickedStyle or style], ns.Preview.NAMES[picked or size]:lower()))
-	elseif active then
-		note:SetText("Drag the cooldown manager into place. Pick a layout or size and it changes when you press Done, or press Put it back to reset every piece (needs a reload).")
-	else
-		note:SetText("The console isn't set up on this character. Pick a layout or size and press Done to set it up (needs a reload).")
-	end
+-- What the console wears now, as Edit Mode keeps it. One table, filled again at each asking.
+local function Worn()
+	local L, now = ns.Layout, pick.now
+	now.on, now.style, now.size, now.laid = L.IsActive() and true or false, L.Style(), L.Size(), pick.laid
+	return now
 end
 
-local function Ghost()
-	if picked or pickedStyle then
-		ns.Preview.ShowGhost(picked, false, pickedStyle)
-	else
-		ns.Preview.HideGhost()
-	end
+local function Alike(a, b)
+	return a.on == b.on and a.style == b.style and a.size == b.size and (a.laid or 0) == (b.laid or 0)
 end
 
--- A second click on a size, or a click on the one in use, unpicks.
-local function Pick(key)
-	local inUse = ns.Layout.IsActive() and ns.Layout.Size() == key
-	picked = (picked ~= key and not inUse) and key or nil
-	Ghost()
-	PaintStrip()
+local function Paint()
+	if M.tab and M.tab:IsVisible() then M.tab:Refresh() end
 end
 
-local function PickStyle(key)
-	local inUse = ns.Layout.IsActive() and ns.Layout.Style() == key
-	pickedStyle = (pickedStyle ~= key and not inUse) and key or nil
-	Ghost()
-	PaintStrip()
+-- Told to Edit Mode: a step to take back, and Save's light.
+local function Noted(what)
+	local undo, editor = HUD.Undo, HUD.Editor
+	if undo and undo.Note then undo.Note(nil, what) end
+	if editor and editor.Light then editor.Light() end
 end
 
--- Every piece back in its place and at its size, in one press: the layout and size lit in the strip (the
--- ones in use unless others are picked) are set up again as layout mode closes.
-function M.PutBack()
-	if InCombatLockdown() then
-		T:Print("you're in combat, so the console wasn't changed. Put it back after the fight.")
+-- What is on the screen is the answer: nothing comes back from here on. `tries`: a pick still going on is waited for.
+local function Keep(tries)
+	local L = ns.Layout
+	if tries and L.Wearing() and tries < TAB.TRIES then
+		C_Timer.After(TAB.WAIT, function() Keep(tries + 1) end)
 		return
 	end
-	again = true
-	HUD.SetUnlocked(false)
+	if not pick.held then return end
+	pick.held, pick.aim = nil, nil
+	if L.Previewing() then L.Keep(true) end
+	ns.Preview.Refresh()
+	Paint()
 end
 
-local function BuildStrip()
-	strip = HUD.Strip(STRIP_H)
-	-- The classic layouts on one row, those by role on the next, the sizes under them, each row labelled.
-	local function Row(label, y, keys, names, width, onPick, into)
-		local text = UI.Text(strip, label, 11, true, UI.colors.head)
-		text:SetPoint("TOPLEFT", 14, y - 5)
-		local at = 66
-		for _, key in ipairs(keys) do
-			local b = UI.Button(strip, names[key], width, function() onPick(key) end)
-			b:SetHeight(22)
-			b:SetPoint("TOPLEFT", at, y)
-			into[key] = b
-			at = at + width + 6
-		end
+-- Wears `want` ({ on, style, size, laid }) now. What stood before the first is held (Layout's Hold), so Revert has
+-- it back exactly. done: once it is laid out.
+local function Wear(want, opts, done)
+	local L = ns.Layout
+	local stood = not L.Previewing() and Shy.CopyTable(Worn()) or nil
+	pick.aim = want
+	local ok, why = L.Wear(want.size, want.style, opts, function()
+		if pick.aim == want then pick.aim = nil end
+		pick.laid = want.laid
+		T:Apply()
+		ns.Preview.Refresh()
+		Paint()
+		if done then done() end
+	end)
+	if not ok then
+		if pick.aim == want then pick.aim = nil end
+		return ok, why
 	end
-	Row("Layout", -7, Console.CLASSIC_ORDER, ns.Preview.STYLES, 90, PickStyle, styles)
-	Row("By role", -35, Console.ROLE_ORDER, ns.Preview.STYLES, 90, PickStyle, styles)
-	Row("Size", -63, Console.SIZE_ORDER, ns.Preview.NAMES, 90, Pick, buttons)
-	-- At the layouts' row's end.
-	back = UI.Button(strip, "Put it back", 104, M.PutBack)
-	back:SetHeight(22)
-	back:SetPoint("TOPRIGHT", -14, -7)
-	UI.Help(back, "Put it back", "Returns every piece to its place and size in this layout. Needs a reload.")
-	M.back = back
-	note = UI.Text(strip, "", 11, false, UI.colors.dim)
-	note:SetPoint("BOTTOMLEFT", 14, 8)
-	note:SetPoint("BOTTOMRIGHT", -14, 8)
-	note:SetJustifyH("LEFT")
-	note:SetWordWrap(true)
+	if stood then pick.held = stood end
+	return true
+end
+
+-- A console or a size clicked.   M.Pick(field, value)   field: "style" or "size"
+function M.Pick(field, value)
+	local L = ns.Layout
+	if InCombatLockdown() then return L.Report(false, "combat") end
+	local now = pick.aim or Worn()
+	local want = { on = true, style = now.style, size = now.size, laid = pick.laid }
+	want[field] = value
+	-- (The one on the screen: nothing to do.)
+	if now.on and want.style == now.style and want.size == now.size then return Paint() end
+	local name = field == "style" and ns.Preview.STYLES[value] or ns.Preview.NAMES[value]
+	local ok, why = Wear(want, { picked = field == "style" }, function()
+		if HUD.IsUnlocked() then Noted("picked " .. tostring(name)) else Keep() end
+	end)
+	if not ok then L.Report(ok, why) end
+	Paint()
+	return ok
+end
+
+-- Every piece back in its place and at its size, in one press: the console laid out again as it is.
+function M.PutBack()
+	local L = ns.Layout
+	if InCombatLockdown() then return L.Report(false, "combat") end
+	if not L.IsActive() then return false end
+	local now = pick.aim or Worn()
+	local ok, why = Wear({ on = true, style = now.style, size = now.size, laid = pick.laid + 1 }, {}, function()
+		if HUD.IsUnlocked() then Noted("put the console back") else Keep() end
+	end)
+	if not ok then L.Report(ok, why) end
+	Paint()
+	return ok
+end
+
+-- A step of Edit Mode's put back (Revert, Undo, Redo): the console as it was then. Your pieces are Edit Mode's to
+-- put back, and it has by now: nothing here takes them in. In a fight, once it is over.
+local function Put(kept)
+	local L = ns.Layout
+	if type(kept) ~= "table" then return end
+	if InCombatLockdown() then
+		pick.owed = kept
+		return
+	end
+	pick.owed = nil
+	local now = Worn()
+	if pick.held and L.Previewing() and Alike(kept, pick.held) then
+		-- What stood before the first pick: exactly, the game's own pieces and your bars too.
+		pick.held, pick.aim = nil, nil
+		pick.laid = kept.laid or 0
+		L.Unpreview(false)
+		ns.Preview.Refresh()
+	elseif kept.on and Console.STYLES[kept.style] and Console.SIZES[kept.size] and not (Alike(kept, now) and not pick.aim) then
+		Wear({ on = true, style = kept.style, size = kept.size, laid = kept.laid or 0 }, { fit = true, picked = kept.style ~= now.style })
+	end
+	Paint()
+end
+
+if HUD.Undo and HUD.Undo.Keeper then
+	HUD.Undo.Keeper({ id = TAB.KEEPER, title = "the console", take = function() return pick.aim or Worn() end, put = Put })
+end
+
+-- Saved, or nothing of it waits any longer: what is on the screen is kept.
+Shy:On("SHY_HUD_PENDING", function(pending)
+	if pending or ns.Layout.Wearing() then return end
+	Keep()
+end)
+
+do
+	local fights = CreateFrame("Frame")
+	fights:RegisterEvent("PLAYER_REGEN_DISABLED")
+	fights:RegisterEvent("PLAYER_REGEN_ENABLED")
+	fights:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_REGEN_DISABLED" then
+			pick.aim = nil   -- (a pick still being worn is dropped: Layout.Wear waits for no fight)
+		elseif pick.owed then
+			Put(pick.owed)
+		end
+		Paint()
+	end)
+end
+
+-- The picker as one frame, for a tab of Edit Mode's Layout window: the sizes in one control, the search, every
+-- console as a card (Preview.lua's gallery), and Put it back at its foot. It lays itself out in the room it is
+-- given, and again when that changes (a new width once it is let go).
+--   M.ConsoleTab(parent) -> f     f:Lay(width, height)   f:Needs(width) -> the height it asks for   f:Refresh()
+--   f:Least() -> the narrowest it lays out
+--   f.sizes, f.back, f.gallery (the cards laid out now), f.search
+function M.ConsoleTab(parent)
+	local P, L = ns.Preview, ns.Layout
+	local f = CreateFrame("Frame", nil, parent)
+	local name = UI.Text(f, "Size", TAB.NAME, true, UI.colors.head)
+	name:SetPoint("LEFT", f, "TOPLEFT", 0, -TAB.ROW / 2)
+	local names = {}
+	for i, key in ipairs(Console.SIZE_ORDER) do names[i] = P.NAMES[key] end
+	local sizes = UI.Segmented(f, names, function()
+		local now = pick.aim or Worn()
+		for i, key in ipairs(Console.SIZE_ORDER) do
+			if now.on and key == now.size then return i end
+		end
+		return false
+	end, function(i) M.Pick("size", Console.SIZE_ORDER[i]) end, { width = UI.SegmentedNeeds(names), height = TAB.ROW })
+	sizes:SetPoint("LEFT", name, "RIGHT", TAB.GAP, 0)
+	local back = UI.Button(f, "Put it back", TAB.BACK, function() M.PutBack() end)
+	back:SetHeight(TAB.ROW)
+	back:SetPoint("BOTTOMRIGHT")
+	UI.Help(back, "Put it back", "Every piece goes back to its place and size in this console.")
+	f.name, f.sizes, f.back = name, sizes, back
+
+	local made, gallery, wide, tall = {}, nil, 0, 0
+	-- The narrowest it lays out: the sizes after their name are never cut.
+	function f:Least()
+		return max(TAB.LEAST, math.ceil(name:GetStringWidth() + TAB.GAP + sizes:GetWidth()))
+	end
+	-- The head: one row with the search beside the sizes, or two with it under them. Its height, the search's width.
+	local function Head(width)
+		local beside = width - (name:GetStringWidth() + TAB.GAP + sizes:GetWidth()) - TAB.GAP
+		if beside >= TAB.SEARCH then return TAB.ROW, min(TAB.SEARCH_MOST, beside), true end
+		return 2 * TAB.ROW + TAB.GAP, width, false
+	end
+	-- The cards for a width: made once for it, the one before kept in case it comes back.
+	local function Cards(width)
+		local key = math.floor(width + 0.5)
+		local g = made[key]
+		if g then return g end
+		for was, old in pairs(made) do
+			if old ~= gallery then
+				old.search:SetParent(old)
+				old:SetParent(nil)
+				made[was] = nil
+			end
+		end
+		local across = max(1, math.floor((width - TAB.BAR + TAB.GAP) / (TAB.CARD + TAB.GAP)))
+		g = P.Gallery(f, width, 1, { head = false, legend = false, perRow = across, search = "Search",
+			none = "No console has all of that.", pick = function(id) M.Pick("style", id) end })
+		g:Hide()
+		g.search:Hide()
+		made[key] = g
+		return g
+	end
+
+	function f:Refresh()
+		local now = pick.aim or Worn()
+		sizes:Refresh()
+		-- (Nothing to put back while the console isn't in use.)
+		back:SetShown(L.IsActive())
+		if not gallery then return end
+		-- The one on the screen is lit and badged. A pick leaves your bars as they are.
+		local lit = now.on and now.style or nil
+		gallery:Set(lit, lit, L.Custom())
+		gallery:Draw(now.size, false, P.From())
+		gallery:SetAlpha(InCombatLockdown() and TAB.DIM or 1)
+	end
+
+	function f:Lay(width, height)
+		width, height = max(self:Least(), width or self:GetWidth()), height or self:GetHeight()
+		self.due = nil
+		local g = Cards(width)
+		if g ~= gallery then
+			local typed = gallery and gallery.search:GetText() or ""
+			if gallery then
+				gallery.search:Hide()
+				gallery:Hide()
+			end
+			gallery = g
+			self.gallery, self.search = g, g.search
+			g.search:SetParent(self)
+			g.search:Show()
+			g:Show()
+			if typed ~= "" then g:Type(typed) end
+		end
+		local head, room, beside = Head(width)
+		local search = g.search
+		search:ClearAllPoints()
+		search:SetWidth(room)
+		if beside then
+			search:SetPoint("RIGHT", self, "TOPLEFT", width, -TAB.ROW / 2)
+		else
+			search:SetPoint("TOPLEFT", self, "TOPLEFT", 0, -(TAB.ROW + TAB.GAP))
+		end
+		g:ClearAllPoints()
+		g:SetPoint("TOPLEFT", self, "TOPLEFT", 0, -(head + TAB.GAP))
+		g:Fit(max(1, height - head - 2 * TAB.GAP - TAB.ROW))
+		wide, tall = width, height
+		self:Refresh()
+	end
+
+	function f:Needs(width)
+		width = max(self:Least(), width or wide)
+		return Head(width) + TAB.GAP + Cards(width):Needs(TAB.ROWS) + TAB.GAP + TAB.ROW
+	end
+
+	local Settle = Shy.Clocked("ShyDock: the console's picker laid out", function(self)
+		if GetTime() < (self.due or 0) then return end
+		self:SetScript("OnUpdate", nil)
+		self:Lay()
+	end)
+	f:SetScript("OnSizeChanged", function(self, w, h)
+		if not w or not h or w < 2 or h < 2 then return end
+		if not gallery then return self:Lay(w, h) end
+		if math.abs(max(self:Least(), w) - wide) < 0.5 then
+			if math.abs(h - tall) >= 0.5 then self:Lay(w, h) end
+			return
+		end
+		self.due = GetTime() + SETTLE
+		self:SetScript("OnUpdate", Settle)
+	end)
+	f:SetScript("OnShow", function(self)
+		if self.due then self:Lay() else self:Refresh() end
+	end)
+	M.tab = f
+	return f
 end
 
 local function Enter()
-	picked, pickedStyle, again = nil, nil, nil
-	M.Touch()   -- the cast bar's row stands open in layout mode (Layout.Casting)
-	if not strip then BuildStrip() end
-	PaintStrip()
+	M.Touch()   -- the cast bar's row stands open in Edit Mode (Layout.Casting)
 	if ns.Layout.Plated() then
 		local _, now = ns.Layout.Plan()
 		Home(ns.Layout.Cockpit(now))
@@ -547,15 +762,8 @@ end
 
 local function Leave()
 	M.Touch()
-	ns.Preview.HideGhost()
-	local size, style, redo = picked, pickedStyle, again
-	picked, pickedStyle, again = nil, nil, nil
-	if not (size or style or redo) then return end
-	if InCombatLockdown() then
-		T:Print("you're in combat, so the console wasn't changed. Pick it again after the fight.")
-		return
-	end
-	ns.Layout.Report(ns.Layout.SetUp(size, style))
+	-- (A pick that still waited stays as it stands, like a move.)
+	Keep(0)
 end
 
 function M.Start()
@@ -563,9 +771,7 @@ function M.Start()
 	Shy.core.db.hud[ID] = nil
 	local box = ns.Layout.BOX
 	handle = HUD.Create({
-		id = ID, title = "Cooldown manager",
-		-- Its name at the top: the cast bar's own handle stands in its middle (the row in layout mode).
-		label = "TOP",
+		id = ID, title = "Cooldown manager", group = "screen",
 		width = box.w, height = box.h,
 		point = { "BOTTOMLEFT", "BOTTOM", -box.w / 2, 300 },   -- placeholder until Home
 		shown = function() return false end,                    -- visible in layout mode only
@@ -577,7 +783,7 @@ function M.Start()
 	-- The tracked bars' own stand-in, over their home in a layout by role; dragged, their home moves.
 	Shy.core.db.hud[BARS_ID] = nil
 	bars = HUD.Create({
-		id = BARS_ID, title = "Tracked bars",
+		id = BARS_ID, title = "Tracked bars", group = "trackers",
 		width = 240, height = 40,
 		point = { "BOTTOMLEFT", "BOTTOM", -120, 300 },   -- placeholder until Home
 		shown = function() return false end,              -- visible in layout mode only
@@ -598,6 +804,16 @@ function M.Start()
 	Shy:On("SHY_HUD_LAYOUT", function(on)
 		if on then Enter() else Leave() end
 	end)
+	-- (The samples go off while the screen is shown bare and as a fight starts, with Edit Mode still open: the cast
+	-- bar's row opens and shuts with them, Layout.Casting.)
+	Shy:On("SHY_HUD_SAMPLES", function()
+		M.Touch()
+		-- (Its stand-in covers the group as it stands now, the row with it.)
+		if HUD.IsUnlocked() and ns.Layout.Plated() then
+			local _, now = ns.Layout.Plan()
+			Home(ns.Layout.Cockpit(now))
+		end
+	end)
 	Shy:On("SHY_HUD_MOVING", Moving)
 	Shy:On("SHY_HUD_MOVED", Moved)
 
@@ -607,4 +823,5 @@ function M.Start()
 	driver:SetScript("OnEvent", M.Touch)
 	EventRegistry:RegisterCallback("EditMode.Exit", M.Touch, M)
 	M.Sync()
+	if Shy.Layouts and Shy.Layouts.Tab then Shy.Layouts.Tab("console", "Console", M.ConsoleTab) end
 end

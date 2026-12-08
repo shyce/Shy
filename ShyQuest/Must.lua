@@ -22,7 +22,8 @@ local SOON = 3      -- levels ahead a goal's next step counts as now
 local ORDER = { log = 1, available = 2, yet = 3 }
 
 local goals        -- the data's goals, read once: { words, why, ends = { id... }, chain = { id... }, weekly }
-local now, later, sig, madeAt = {}, {}, "", nil
+local now, later, sig = {}, {}, ""
+local made = {}    -- what the lists were made from: the log's version and stamp, your level
 
 local function Numbers(text)
 	local out = {}
@@ -110,9 +111,8 @@ local function Order(a, b)
 end
 
 function Must.List()
-	local at = L.version .. ":" .. L.stamp .. ":" .. (L.Level() or 0)
-	if madeAt == at then return now, later end
-	madeAt = at
+	if made.version == L.version and made.stamp == L.stamp and made.level == L.Level() then return now, later end
+	made.version, made.stamp, made.level = L.version, L.stamp, L.Level()
 	now, later = {}, {}
 	local level, parts = L.Level() or 1, {}
 	for _, goal in ipairs(Goals()) do

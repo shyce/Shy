@@ -52,7 +52,7 @@ function Labels.Zones(map)
 	local known = zones[map]
 	if known then return known end
 	known = {}
-	local info = C_Map.GetMapInfo(map)
+	local info = Shy.MapInfo(map)
 	if info and info.mapType == Enum.UIMapType.Continent then
 		for _, child in ipairs(C_Map.GetMapChildrenInfo(map, Enum.UIMapType.Zone) or {}) do
 			local x1, x2, y1, y2 = C_Map.GetMapRectOnMap(child.mapID, map)
@@ -72,7 +72,7 @@ local function Yours(list)
 	local id, guard = C_Map.GetBestMapForUnit("player"), 0
 	while id and id > 0 and guard < 8 do
 		for _, zone in ipairs(list) do if zone.mapID == id then return id end end
-		local info = C_Map.GetMapInfo(id)
+		local info = Shy.MapInfo(id)
 		id, guard = info and info.parentMapID, guard + 1
 	end
 	return nil
@@ -165,8 +165,6 @@ local function Water(i)
 	label.halo:SetVertexColor(0, 0, 0, HALO)
 	label.halo:SetPoint("CENTER")
 	label.name = label:CreateFontString(nil, "OVERLAY")
-	label.name:SetShadowOffset(1, -1)
-	label.name:SetShadowColor(0, 0, 0, 1)
 	label.name:SetPoint("CENTER")
 	waters[i] = label
 	return label
@@ -195,13 +193,13 @@ local function Waters()
 	local joined = ns.Terrain.Joined(map)
 	if joined then
 		for _, entry in ipairs(joined) do
-			local info = C_Map.GetMapInfo(entry.continent)
+			local info = Shy.MapInfo(entry.continent)
 			local x1, x2, y1, y2 = C_Map.GetMapRectOnMap(entry.continent, map)
 			if info and x1 and x2 and y1 and y2 then PutWater(info.name, (x1 + x2) / 2, (y1 + y2) / 2, true) end
 		end
 		return
 	end
-	local info = C_Map.GetMapInfo(map)
+	local info = Shy.MapInfo(map)
 	local world = View.World(map)
 	if not (info and info.mapType == Enum.UIMapType.Continent and world and ns.seas and ns.seas[world]) then return end
 	for _, sea in ipairs(ns.seas[world]) do
@@ -238,6 +236,7 @@ local function Tick(dt)
 		lit = hovered
 		for i = 1, shown do UI.Ink(labels[i].name, labels[i].mapID == lit and C.head or C.text) end
 	end
+	local easing = false
 	for i = 1, shown do
 		local label = labels[i]
 		local goal = label.want * REST
@@ -246,8 +245,10 @@ local function Tick(dt)
 			label.alpha = Ease(label.alpha, goal, dt)
 			label:SetAlpha(label.alpha)
 			label:SetShown(label.alpha > 0.005)
+			easing = easing or label.alpha ~= goal
 		end
 	end
+	return easing
 end
 
 local function Lay()

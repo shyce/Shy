@@ -37,11 +37,13 @@ ns.Module({
 	words = "confirm dialog popup",
 
 	Ready = function() return StaticPopup1 ~= nil end,
+	-- Dressed as the first comes up: the game sets a pop-up up (Init) before it shows and lays it out.
+	opens = function() return StaticPopup1, StaticPopup2, StaticPopup3, StaticPopup4 end,
 
 	Hook = function(mod)
 		for _, dialog in ipairs(Dialogs()) do
 			hooksecurefunc(dialog, "Init", function(self)
-				if mod.on then PaintDialog(mod.kit, self) end
+				if mod.owed then ns.Open(mod) elseif mod.on then PaintDialog(mod.kit, self) end
 			end)
 		end
 	end,

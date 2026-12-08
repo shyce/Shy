@@ -2,6 +2,7 @@
 -- every addon), and Shy.MinimapButton for addons that need a button of their own.
 -- On a round map a button is a round icon on the rim. On a square map nothing of ours stands on
 -- the map: the buttons are flat ones in a row in the map's title strip.
+-- The strip holds what it has room for (the ladder, below): the rest are rows of the core button's menu.
 
 local Shy = Shy
 local B, UI, Theme = Shy.Brand, Shy.UI, Shy.Theme
@@ -9,27 +10,132 @@ local S = Shy.Skin.colors
 local core = Shy.core
 local WriteGathered   -- the menu's rows for other addons' buttons ("Other addons' buttons", below)
 local buttons = {}    -- the family's buttons, in the order made (Shy.MinimapButton, below)
+local pieces = {}     -- the strip owner's own tools on the ladder (Shy.MinimapPiece, below)
 local tracked = false -- tracking has a place of its own on the map (Shy.SetMinimapTracking): not a row of the menu
+local room            -- how wide the strip's tools may stand together (Shy.MinimapFit); nil: as wide as they are
+local short = false   -- the ladder folded a tool for want of room
+local lead            -- gives the menu its first line (Shy.MinimapLead)
+
+-- The ladder. A strip short of room keeps the zone's name and the time whole: its tools give way, the lowest rank
+-- first, and each is a row of the menu until there is room again. The family's own button never folds: it holds the
+-- menu. A button's rank is def.rank, else `stay` for one made to stay and `loose` for the rest.
+Shy.MINIMAP_RANK = {
+	lock = 1,       -- set once and left: the first to go
+	loose = 2,      -- a button with no place of its own (the launch, the bug reporter)
+	tracking = 3,   -- the game's tracking button
+	calendar = 4,   -- the game's calendar
+	stay = 5,       -- quick access (the group's button, with its count): the last to go
+	mail = 6,       -- mail waiting with the map folded: never in the strip, first in the menu
+}
+local RANK = Shy.MINIMAP_RANK
+
+-- Frame levels over the minimap. Pins take the first `pins`; what stands on the map for you to use (the zoom, the
+-- dials, the letter, the foot's words) stands at `over`, above every pin.
+Shy.MINIMAP_LEVEL = { pins = 20, over = 24 }
 
 local function OpenHub()
 	Shy.Hub.Open()
 end
 
--- The family's buttons folded into this menu (PlaceRow): by the addon whose row carries them, and
--- the rest.
-local function Folded()
-	local byAddon, loose = {}, {}
-	for _, b in ipairs(buttons) do
-		if b.folded and not b.def.core and b:IsShown() then
-			if b.def.addon then byAddon[b.def.addon] = b else loose[#loose + 1] = b end
-		end
-	end
-	return byAddon, loose
+local function Rank(button)
+	return button.def.rank or (button.def.stay and RANK.stay or RANK.loose)
 end
 
--- The one menu: the setup window and its theme page first under a rule, then the family's own three (the task manager with
--- the errors new since it was last read, /shy, layout mode), then what the strip folded in (tracking, the launch, the bug reporter), then
--- the addons, then other addons' buttons.
+-- A row's picture: a UI.Menu icon, or what gives one.
+local function Icon(icon)
+	if type(icon) == "function" then return icon() end
+	return icon
+end
+
+-- A folded button's row: its words, its glyph, what it says now, its click (either mouse button).
+local function WriteButton(root, b, Then, done)
+	local def = b.def
+	local label = def.label
+	if type(label) == "function" then label = label(b) end
+	local entry = root:CreateButton(tostring(label or (def.addon and def.addon.suffix) or def.name),
+		Then(function(_, _, mouseButton) def.onClick(b, mouseButton or "LeftButton") end))
+	entry:SetRightClick()
+	if def.secure then entry:SetSecure(def.secure, done) end
+	local icon = Icon(def.menuIcon)
+	if not icon and def.addon then icon = { Theme.MarkArt(def.addon.mark, UI.MENU_ROW.icon) } end
+	if not icon and type(def.glyph) == "string" then icon = { def.glyph, UI.colors.dim } end
+	if icon then entry:SetIcon(icon) end
+	local said = def.detail and def.detail(b)
+	if not said and (b.unread or 0) > 0 then said = UI.Wrap(UI.colors.alert, tostring(b.unread) .. " new") end
+	if said then entry:SetDetail(said) end
+end
+
+-- A folded piece's row: a game dropdown's rows as a submenu of ours, else its click.
+local function WritePiece(root, p, Then, done)
+	local entry
+	if p.dropdown then
+		local rows = UI.GameDescription(p.dropdown)
+		if not rows then return end
+		entry = root:CreateButton(p.label)
+		UI.GameEntries(entry, rows)
+	else
+		entry = root:CreateButton(p.label, p.onClick and Then(p.onClick) or nil)
+		if p.secure then
+			entry:SetSecure(p.secure, done)
+			-- (A secure row waits for the fight's end.)
+			if not p.onClick and InCombatLockdown() then entry:SetEnabled(false) end
+		end
+	end
+	local sub = Icon(p.sub)   -- (words, or what gives them)
+	if sub then entry:SetSub(sub) end
+	local icon = Icon(p.icon)
+	if icon then entry:SetIcon(icon) end
+	local said = p.detail and p.detail()
+	if said then entry:SetDetail(said) end
+end
+
+-- The screen's lock (Lock.lua) as a row: what a click does, the padlock and a word for how it is now.
+local function WriteLock(root, Then)
+	local locked = Shy.HUD.Locked()
+	local entry = root:CreateButton(locked and "Unlock the screen" or "Lock the screen", Then(function() Shy.HUD.SetLocked(not locked) end))
+	entry:SetIcon({ locked and Shy.Skin.GLYPH.locked or Shy.Skin.GLYPH.unlocked, UI.colors.dim })
+	entry:SetDetail(locked and "Locked" or "Unlocked")
+end
+
+-- What the strip isn't showing, as rows under "Minimap": the tools that stay longest first. Returns the folded
+-- buttons by the addon whose row carries their count, and whether the lock is among the rows.
+local function WriteFolded(root, Then, done)
+	local byAddon, list, locked = {}, {}, false
+	for _, b in ipairs(buttons) do
+		if b.folded and not b.def.core and b:IsShown() then
+			list[#list + 1] = { rank = Rank(b), at = #list, button = b }
+			if b.def.addon then byAddon[b.def.addon] = b end
+		end
+	end
+	for _, p in ipairs(pieces) do
+		if p.folded and not (tracked and p.id == "tracking") then list[#list + 1] = { rank = p.rank, at = #list, piece = p } end
+	end
+	table.sort(list, function(a, b)
+		if a.rank ~= b.rank then return a.rank > b.rank end
+		return a.at < b.at
+	end)
+	root:CreateDivider()
+	root:CreateSection("Minimap")
+	for _, row in ipairs(list) do
+		if row.piece then
+			WritePiece(root, row.piece, Then, done)
+		elseif row.button.def.listed then
+			WriteLock(root, Then)
+			locked = true
+		else
+			WriteButton(root, row.button, Then, done)
+		end
+	end
+	return byAddon, locked
+end
+
+-- The one menu's width: room for a row's words and what stands at its right, never squeezed to its button.
+Shy.MENU_WIDTH = 270
+
+-- The one menu: where you change things first (settings, the theme, setup), then the minimap's own (the tools its
+-- strip isn't showing, each with how it is now, then other addons' buttons), then what there is to read (your
+-- addons, what's new), then the family's tools (the task manager with the errors new since it was last read, Edit
+-- Mode, the lock while the strip shows it), then the addons.
 -- Shy.WriteMenu(root, done) writes it into a menu writer's root (the game menu's Shy button opens it
 -- too); done(), if given, runs after an entry has done its work.
 function Shy.WriteMenu(root, done)
@@ -40,12 +146,21 @@ function Shy.WriteMenu(root, done)
 			done()
 		end
 	end
-	-- The setup window first, on its own: the quick way back to every choice made in it. Its theme page under it,
-	-- the one you come back to most.
+	-- Settings first: what you come to this menu for most. The theme and setup under it.
+	root:CreateButton("Settings", Then(function() Shy.Hub.Open("settings") end)):SetIcon(UI.MenuGlyph("options"))
 	if Shy.Setup then
-		root:CreateButton("Set up", Then(function() Shy.Setup.Start() end)):SetIcon({ Theme.MarkArt(Shy.MEDIA .. "SetupMark", UI.MENU_ROW.icon) })
 		root:CreateButton("Change theme", Then(function() Shy.Hub.Open("theme") end)):SetIcon({ Shy.Skin.GLYPH.star, UI.colors.dim })
+		-- (Until you're set up every row here opens the walk: this one says so. After, the window is the way.)
+		if not Shy.Setup.Done() then
+			root:CreateButton("Set up", Then(function() Shy.Setup.Start() end)):SetIcon({ Theme.MarkArt(Shy.MEDIA .. "SetupMark", UI.MENU_ROW.icon) })
+		end
 	end
+	-- The minimap's own: the tools its strip isn't showing, then other addons' buttons.
+	local byAddon, lockAbove = WriteFolded(root, Then, done)
+	WriteGathered(root, Then)
+	root:CreateDivider()
+	-- The family at a glance: every addon, what each does, which are on.
+	root:CreateButton(Shy.Brand.FAMILY .. " addons", Then(function() Shy.Hub.Open("parts") end)):SetIcon({ Theme.MarkArt(Shy.core.mark, UI.MENU_ROW.icon) })
 	-- What's new again, told or not.
 	if Shy.News then
 		root:CreateButton("What's new", Then(function() Shy.News.Open(true) end)):SetIcon(UI.MenuGlyph("info"))
@@ -54,50 +169,30 @@ function Shy.WriteMenu(root, done)
 	local others = Shy.Others and Shy.Others.Doubled(true) or {}
 	if #others > 0 then
 		local row = root:CreateButton("Your addons", Then(function() Shy.Others.Open(true) end))
-		row:SetIcon(UI.MenuGlyph("options"))
+		row:SetIcon(UI.MenuGlyph("log"))
 		local due = 0
 		for _, entry in ipairs(Shy.Others.Doubled()) do
 			if Shy.Others.On(entry) then due = due + 1 end
 		end
 		if due > 0 then row:SetDetail(UI.Wrap(UI.colors.alert, due == 1 and "1 to look at" or (due .. " to look at"))) end
 	end
-	if Shy.Setup or Shy.News or #others > 0 then root:CreateDivider() end
+	root:CreateDivider()
 	-- (ShyMonitor loads as it is first asked for.)
 	local fresh = Shy.Errors and Shy.Errors.Fresh() or 0
 	local monitor = root:CreateButton("Task manager", Then(function() Shy.Monitor() end))
 	monitor:SetIcon({ Theme.MarkArt("Interface\\AddOns\\ShyMonitor\\Media\\ShyMonitorMark", UI.MENU_ROW.icon) })
 	if fresh > 0 then monitor:SetDetail(Shy.UI.Wrap(Shy.UI.colors.alert, fresh == 1 and "1 error" or (fresh .. " errors"))) end
-	root:CreateButton("Open /shy", Then(OpenHub)):SetIcon({ Theme.MarkArt(Shy.core.mark, UI.MENU_ROW.icon) })
 	-- Edit Mode, dressed as Shy's layout editor, opens from a secure row.
-	local layout = root:CreateButton("Layout mode")
+	local layout = root:CreateButton("Edit Mode")
 	layout:SetIcon({ Theme.MarkArt(Shy.MEDIA .. "LayoutMark", UI.MENU_ROW.icon) })
 	layout:SetSecure({ type = "macro", macrotext = SLASH_EDITMODE1 }, done)
-
-	local byAddon, loose = Folded()
-	local tracking = Shy.MinimapFolding() and not tracked and MinimapCluster and MinimapCluster.Tracking and MinimapCluster.Tracking.Button
-	if tracking or #loose > 0 then root:CreateDivider() end
-	-- The game's tracking list, as a submenu of ours (its rows the game's own, with their pictures).
-	local rows = tracking and Shy.UI.GameDescription(tracking)
-	if rows then
-		local entry = root:CreateButton("Tracking")
-		entry:SetSub("What the minimap shows")
-		entry:SetIcon(Shy.UI.MenuGlyph("track"))
-		Shy.UI.GameEntries(entry, rows)
-	end
-	for _, b in ipairs(loose) do
-		local label = b.def.label
-		if type(label) == "function" then label = label(b) end
-		local entry = root:CreateButton(tostring(label or b.def.name), Then(function() b.def.onClick(b, "LeftButton") end))
-		if b.def.secure then entry:SetSecure(b.def.secure, done) end
-		if b.def.detail then
-			local said = b.def.detail(b)
-			if said then entry:SetDetail(said) end
-		end
-	end
+	-- The screen's lock, beside Edit Mode while the strip shows its button.
+	if not lockAbove then WriteLock(root, Then) end
 
 	-- The addons with something to open, under their categories, by name (as the /shy window lists them).
 	root:CreateDivider()
-	for _, group in ipairs(Shy.Listed(function(a) return Shy.Settings.told[a.suffix] or a.OpenWindow end)) do
+	-- (One turned off with no reload has nothing to open: it is left out until it is on again.)
+	for _, group in ipairs(Shy.Listed(function(a) return (Shy.Settings.told[a.suffix] or a.OpenWindow) and not Shy.Asleep(a) end)) do
 		root:CreateTitle(group.title)
 		for _, a in ipairs(group.addons) do
 			local entry = root:CreateButton(a.suffix, Then(function()
@@ -108,7 +203,6 @@ function Shy.WriteMenu(root, done)
 			if folded and (folded.unread or 0) > 0 then entry:SetDetail(Shy.UI.Wrap(Shy.UI.colors.alert, tostring(folded.unread) .. " new")) end
 		end
 	end
-	WriteGathered(root, Then)
 	-- Last: the way back to the game's own UI.
 	if Shy.Leave then
 		root:CreateDivider()
@@ -116,8 +210,13 @@ function Shy.WriteMenu(root, done)
 	end
 end
 
+-- From the map's button it leads with what the strip's owner says (the zone's whole name while the strip cuts it).
 local function OpenMenu(owner)
-	Shy.UI.ContextMenu(owner, function(root) Shy.WriteMenu(root) end)
+	Shy.UI.ContextMenu(owner, function(root)
+		local said = owner and lead and lead()
+		if said then root:CreateTitle(said) end
+		Shy.WriteMenu(root)
+	end, { width = Shy.MENU_WIDTH })
 end
 
 -- The game's master volume, 0 to 1, and what the hover says of it.
@@ -138,10 +237,21 @@ end
 local function ShowTip(owner, side, draggable)
 	local n = 0
 	for _, a in ipairs(Shy.order) do
-		if not a.internal then n = n + 1 end
+		if not a.internal and not Shy.Asleep(a) then n = n + 1 end
 	end
-	local menu = not Shy.MinimapFolding() and "Right-click lists your addons."
-		or (tracked and "Right-click: your addons, the task manager." or "Right-click: tracking, your addons, the task manager.")
+	local menu = "Right-click lists your addons."
+	if short then
+		menu = "Right-click: the tools with no room here, your addons, the task manager."
+	elseif Shy.MinimapShape() == "SQUARE" then
+		menu = "Right-click: your addons, the task manager."
+		for _, p in ipairs(pieces) do
+			if p.folded and p.id == "tracking" and not tracked then menu = "Right-click: tracking, your addons, the task manager." end
+		end
+	end
+	-- (What waits for you in the menu is said first.)
+	for _, p in ipairs(pieces) do
+		if p.folded and p.alert then menu = p.label .. ". " .. menu end
+	end
 	UI.Tip(owner, Shy.Brand.FAMILY, draggable and ("Click opens /shy. " .. menu .. " The mouse wheel sets the volume.")
 		or ("Click opens /shy. " .. menu), {
 		side = side,
@@ -194,11 +304,95 @@ local railEnd, railGap = nil, GAP
 
 local PlaceAll
 
--- In the strip, with "Gather addon buttons" on, the family's own buttons fold into the core's: the row
--- holds the one S button, and the others are rows of its right-click menu (Shy.MinimapFolding). A button
--- made to `stay` (quick access: ShyGroup's) keeps its place in the row beside it.
-function Shy.MinimapFolding()
-	return shape == "SQUARE" and core.db.minimap and core.db.gather ~= false
+-- Who stands in the strip and who is a row of the menu. With "Gather addon buttons" on, every button not made to
+-- `stay` folds (a piece that is `loose` too). Then, short of the room the strip's owner gives (Shy.MinimapFit), the
+-- lowest rank still standing folds, again and again until the rest fits: among equals, the one made last. Each
+-- pass starts from everyone standing, so a tool comes back as soon as it fits.
+-- Returns whether a button's place changed, and whether one of the owner's pieces did.
+local function Ladder()
+	-- (Only while the family's own button is there to hold what folds.)
+	local menu = shape == "SQUARE" and core.db.minimap
+	local gathering = menu and core.db.gather ~= false
+	local used, held = 0, 0
+	for _, b in ipairs(buttons) do
+		b.fold = gathering and not b.def.core and not b.def.stay or false
+		if not b.fold and b:IsShown() then used = used + GAP + (b.wide or STRIP) end
+	end
+	if used > 0 then used = used - GAP end
+	for _, p in ipairs(pieces) do
+		p.fold = p.on and menu and (p.menu or gathering and p.loose) or false
+		if p.on and not p.fold then used = used + p.width end
+	end
+	short = false
+	while menu and room and used > room do
+		local low, rank
+		for i = #buttons, 1, -1 do
+			local b = buttons[i]
+			if not b.def.core and not b.fold and b:IsShown() and (not rank or Rank(b) < rank) then low, rank = b, Rank(b) end
+		end
+		for i = #pieces, 1, -1 do
+			local p = pieces[i]
+			if p.on and not p.fold and (not rank or p.rank < rank) then low, rank = p, p.rank end
+		end
+		if not low then break end
+		low.fold, short = true, true
+		used = used - (low.def and GAP + (low.wide or STRIP) or low.width)
+	end
+	local ours, theirs = false, false
+	for _, b in ipairs(buttons) do
+		if b.folded ~= b.fold then b.folded, ours = b.fold, true end
+		if b.folded and b:IsShown() then held = held + (b.unread or 0) end
+	end
+	local waiting = false
+	for _, p in ipairs(pieces) do
+		local fold = p.on and p.fold or false
+		if p.folded ~= fold then p.folded, theirs = fold, true end
+		waiting = waiting or (fold and p.alert == true)
+	end
+	-- (A count or a piece that says something waits, folded away, shows on the button that holds the menu: its
+	-- glyph in gold.)
+	for _, b in ipairs(buttons) do
+		if b.def.core then b:SetAlert(held > 0 or waiting) end
+	end
+	return ours, theirs
+end
+
+-- A tool of the strip owner's own (the game's calendar, its tracking button) takes its turn on the ladder with the
+-- family's buttons. The owner says when it has a place and how wide, then asks (Shy.MinimapFit) and reads `folded`.
+--   local piece = Shy.MinimapPiece({
+--       id = "calendar", rank = Shy.MINIMAP_RANK.calendar,
+--       on = false, width = 0,                   -- it has a place in the strip; the room it takes there, its gap too
+--       loose = true,                            -- folds with "Gather addon buttons" on, as a button not made to stay
+--       menu = true,                             -- or: always a row of the menu while it is on, never in the strip
+--       alert = true,                            -- folded, it turns the family's button gold: something waits
+--       -- Its row in the menu while folded:
+--       label = "Calendar", sub = "a second line",   -- (sub: or a function giving it)
+--       icon = icon,                             -- a UI.Menu icon, or a function giving one
+--       detail = function() return "..." end,    -- dim words at the row's right
+--       secure = { ... },                        -- a click the game must make itself (a SecureActionButton's attributes)
+--       onClick = function() end,                -- else its click
+--       dropdown = aGameDropdown,                -- or: that dropdown's rows, as a submenu
+--   })
+--   piece.folded                                 -- it is a row of the menu, not in the strip
+function Shy.MinimapPiece(piece)
+	piece.on, piece.width, piece.folded = piece.on or false, piece.width or 0, false
+	pieces[#pieces + 1] = piece
+	return piece
+end
+
+-- Whoever lays out the square map's strip says how wide its tools may stand together: the family's row and the
+-- owner's own pieces, all but the zone's name, the time and what never gives way. nil: as wide as they are.
+-- Returns true when one of the owner's pieces changed places: the owner lays the strip out again.
+function Shy.MinimapFit(width)
+	room = width
+	local ours, theirs = Ladder()
+	if ours then PlaceAll() end
+	return theirs
+end
+
+-- Whoever lays the strip out may give the menu a first line: fn() returns it, or nil for none.
+function Shy.MinimapLead(fn)
+	lead = fn
 end
 
 -- Whoever dresses the map says tracking has a place of its own on it: the menu then leaves it out.
@@ -206,9 +400,24 @@ function Shy.SetMinimapTracking(own)
 	tracked = own == true
 end
 
+-- What the row and its buttons hang from: what the strip's owner stands them beside, so a map folded away (hidden)
+-- leaves its strip standing; the map itself on its rim.
+local function Hang(holder)
+	if rail:GetParent() ~= holder then rail:SetParent(holder) end
+	for _, button in ipairs(buttons) do
+		if button:GetParent() ~= holder then
+			button:SetParent(holder)
+			button:SetFrameStrata("MEDIUM")
+			button:SetFrameLevel(Minimap:GetFrameLevel() + 8)
+		end
+	end
+end
+
 local function PlaceRow()
 	local to = railEnd or Minimap
-	local scale = to:GetEffectiveScale() / Minimap:GetEffectiveScale()
+	local holder = railEnd and railEnd:GetParent() or Minimap
+	Hang(holder)
+	local scale = to:GetEffectiveScale() / holder:GetEffectiveScale()
 	rail:SetScale(scale)
 	rail:ClearAllPoints()
 	if railEnd then
@@ -216,11 +425,10 @@ local function PlaceRow()
 	else
 		rail:SetPoint("BOTTOMRIGHT", Minimap, "TOPRIGHT", 0, railGap)
 	end
-	local folding = Shy.MinimapFolding()
+	for _, button in ipairs(buttons) do button:Dress(true, scale) end
+	local _, theirs = Ladder()
 	local x = 0
 	for _, button in ipairs(buttons) do
-		button:Dress(true, scale)
-		button.folded = folding and not button.def.core and not button.def.stay
 		if button.folded then
 			button:ClearAllPoints()   -- (nowhere: a frame with no point is not drawn and takes no mouse)
 		elseif button:IsShown() then
@@ -232,15 +440,19 @@ local function PlaceRow()
 	end
 	-- Never nothing wide: what ends at the row's left edge keeps a place to end at.
 	rail:SetWidth(math.max(x, 0.01))
+	-- (A button's count or showing moved one of the owner's pieces on the ladder: the owner lays the strip out again.)
+	if theirs then Shy:Fire("SHY_MINIMAP_FIT") end
 end
 
 function PlaceAll()
 	if shape == "SQUARE" then
 		PlaceRow()
 	else
+		Hang(Minimap)
+		for _, button in ipairs(buttons) do button:Dress(false, 1) end
+		local _, theirs = Ladder()   -- (on the rim nothing folds)
+		if theirs then Shy:Fire("SHY_MINIMAP_FIT") end
 		for _, button in ipairs(buttons) do
-			button:Dress(false, 1)
-			button.folded = false
 			if button.placed then
 				local angle = math.rad(button.def.getAngle())
 				local reach = Minimap:GetWidth() / 2 + RING
@@ -265,8 +477,9 @@ function Shy.MinimapShape()
 end
 
 -- The minimap as you see it: the panel an addon draws round it (HUD.SetHousing) while it shows, else the game's
--- cluster. Left, bottom, right, top in UIParent units; nil while it can't be measured.
-function Shy.MinimapRect()
+-- cluster. Left, bottom, right, top in UIParent units; nil while it can't be measured. With `home`: where it stands
+-- at its home, wherever you moved it. What stands by the map goes by that, so moving the map moves only the map.
+function Shy.MinimapRect(home)
 	local cluster = MinimapCluster
 	if not cluster then return nil end
 	local frame = Shy.HUD.HousingOf(cluster) or cluster
@@ -276,12 +489,17 @@ function Shy.MinimapRect()
 	if not (originX and originY) then return nil end
 	local scale = UIParent:GetEffectiveScale()
 	l, b = (l - originX) / scale, (b - originY) / scale
+	if home then
+		local dx, dy = Shy.HUD.HomeShift(Shy.HUD.Adopted(cluster))
+		l, b = l + dx, b + dy
+	end
 	return l, b, l + w / scale, b + h / scale
 end
 
 -- Called by whoever lays out the square map's title strip, each time it does: the row of buttons
--- ends `gap` left of `before`, a frame standing in the strip (none: the strip is gone). Returns the
--- row's frame, as wide as the buttons showing: what stands left of them ends at its left edge.
+-- ends `gap` left of `before`, a frame standing in the strip (none: the strip is gone), and hangs
+-- from what `before` hangs from. Returns the row's frame, as wide as the buttons showing: what
+-- stands left of them ends at its left edge.
 function Shy.MinimapStrip(before, gap)
 	railEnd, railGap = before, gap or GAP
 	PlaceAll()
@@ -290,73 +508,15 @@ end
 
 Minimap:HookScript("OnSizeChanged", function() PlaceAll() end)
 
--- A button with def.secure is covered by a secure button that takes the mouse: its left click does the
--- secure action, and hover, press, drag and every click are passed on to the button under it. A click
--- from addon code would run the game's handler in our taint, and what it builds would stay tainted
--- (the issue reporter's survey then can't send). The cover stands on UIParent by coordinates, never
--- anchored to the button: anything a protected frame is anchored to becomes protected, and the button
--- must stay free to move in a fight. It follows the button out of combat; in a fight it stays put.
-local FOLLOW = 0.25   -- seconds between looks at where the button is (the minimap can be dragged)
+-- A button with def.secure is covered by the game's click (Shy.GameClick, standing): its left click does the
+-- secure action, and hover, press, drag and every click are passed on to the button under it. A click from
+-- addon code would run the game's handler in our taint, and what it builds would stay tainted (the issue
+-- reporter's survey then can't send). The cover follows the button out of a fight and stays put in one.
 local function Cover(button)
-	local cover = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
-	cover:RegisterForClicks("AnyUp", "AnyDown")
-	cover:RegisterForDrag("LeftButton")
-	-- The left button's attributes only: a right click does nothing secure.
-	for key, value in pairs(button.def.secure) do cover:SetAttribute(key .. "1", value) end
-	cover:Hide()
-	local function Tell(script)
-		return function(_, ...)
-			local fn = button:GetScript(script)
-			if fn then fn(button, ...) end
-		end
-	end
-	cover:SetScript("OnEnter", Tell("OnEnter"))
-	cover:SetScript("OnLeave", Tell("OnLeave"))
-	cover:HookScript("OnMouseDown", Tell("OnMouseDown"))
-	cover:HookScript("OnMouseUp", Tell("OnMouseUp"))
-	cover:SetScript("OnDragStart", Tell("OnDragStart"))
-	cover:SetScript("OnDragStop", Tell("OnDragStop"))
-	cover:SetScript("PostClick", function(_, mouseButton, down)
-		if not down then button.def.onClick(button, mouseButton) end
-	end)
-
-	local at = {}
-	function cover:Fit()
-		if InCombatLockdown() then return end
-		local left, bottom = button:GetLeft(), button:GetBottom()
-		if button.folded or not (left and bottom and button:IsVisible()) then
-			self:Hide()
-			return
-		end
-		local scale = button:GetEffectiveScale() / UIParent:GetEffectiveScale()
-		local x, y, w, h = left * scale, bottom * scale, button:GetWidth() * scale, button:GetHeight() * scale
-		-- (Looked at four times a second: only what changed is set.)
-		local strata, level = button:GetFrameStrata(), button:GetFrameLevel() + 10
-		if at.strata ~= strata then
-			at.strata = strata
-			self:SetFrameStrata(strata)
-		end
-		if at.level ~= level then
-			at.level = level
-			self:SetFrameLevel(level)
-		end
-		if not (at.x == x and at.y == y and at.w == w and at.h == h) then
-			at.x, at.y, at.w, at.h = x, y, w, h
-			self:ClearAllPoints()
-			self:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
-			self:SetSize(w, h)
-		end
-		self:Show()
-	end
-
-	local since = 0
-	cover:SetScript("OnUpdate", Shy.Clocked("minimap: a secure button's cover", function(self, dt)
-		since = since + dt
-		if since < FOLLOW then return end
-		since = 0
-		self:Fit()
-	end))
-	button.cover = cover
+	local GameClick = Shy.GameClick
+	if not GameClick then return end
+	button.cover = GameClick.Dress(button, button.def.secure, { stay = true, drag = true,
+		hidden = function(self) return self.folded end })
 end
 
 -- A fight's end: every cover to where its button now is.
@@ -376,12 +536,15 @@ Minimap:HookScript("OnShow", function() PlaceAll() end)
 --       onClick = function(self, mouseButton) end,
 --       onEnter = function(self) end,
 --       onLeave = function(self) end,
---       -- In the square map's strip, with "Gather addon buttons" on, the button folds into the core's
---       -- menu as a row (its click is the row's):
---       addon = T,                               -- the addon's own row carries its count instead
+--       -- In the square map's strip the button folds into the core's menu as a row (its click is the row's,
+--       -- either mouse button) with "Gather addon buttons" on, or while the strip is short of room (the ladder):
+--       addon = T,                               -- the row wears the addon's mark and name
 --       label = "Report a bug",                  -- or function() -> the row's words (no addon)
---       detail = function() return "..." end,    -- dim words at the row's right
---       stay = true,                             -- quick access: it keeps its own place in the strip, folding never
+--       menuIcon = icon,                         -- the row's picture (a UI.Menu icon, or a function giving one);
+--                                                -- without one: the addon's mark, else the glyph's file
+--       detail = function() return "..." end,    -- dim words at the row's right (none: its count)
+--       stay = true,                             -- quick access: gathering leaves it its place in the strip
+--       rank = Shy.MINIMAP_RANK.lock,            -- its turn on the ladder (none: `stay` or `loose`)
 --       -- A left click that must run in the game's own hands (pressing one of the game's buttons):
 --       -- a SecureActionButton's attributes, done before onClick is told of the click.
 --       secure = { type = "click", clickbutton = SomeGameButton },
@@ -465,7 +628,7 @@ function Shy.MinimapButton(def)
 	badge.bg = badge:CreateTexture(nil, "BACKGROUND")
 	badge.bg:SetAllPoints()
 	Theme.Paint(badge.bg, UI.colors.alert)
-	badge.text = UI.Text(badge, "", 11, true, UI.colors.onAlert)
+	badge.text = UI.Text(badge, "", UI.TYPE.note, true, UI.colors.onAlert)
 	badge.text:SetShadowColor(0, 0, 0, 0)   -- no shadow under dark text on gold
 	Shy.Theme.Centre(badge.text, badge)
 	badge:Hide()
@@ -480,9 +643,9 @@ function Shy.MinimapButton(def)
 	button.shyHousing = { plate.shyBg, plate.shyEdges[1], plate.shyEdges[2], plate.shyEdges[3], plate.shyEdges[4] }
 	Shy.Skin.NewHome()
 	local glyph = plate:CreateTexture(nil, "ARTWORK")
-	if type(def.glyph) == "function" then def.glyph(glyph, GLYPH) else glyph:SetTexture(def.glyph) end
+	if type(def.glyph) == "function" then def.glyph(glyph, GLYPH) else UI.Mipped(glyph, def.glyph) end
 	glyph:SetSize(GLYPH, GLYPH)
-	local count = UI.Text(plate, "", 11, true, UI.colors.alert)
+	local count = UI.Text(plate, "", UI.TYPE.note, true, UI.colors.alert)
 	count:SetPoint("LEFT", glyph, "RIGHT", COUNT_IN, 0)
 	button.stripGlyph, button.stripWords = glyph, count
 	-- Light():a soft light behind the glyph, up and down once.
@@ -495,12 +658,14 @@ function Shy.MinimapButton(def)
 	local unread = 0
 	local tint
 	local over, down = false, false
+	local alert = false   -- SetAlert: gold as with a count
 
 	-- The glyph as it is now: quiet at rest, gold while there is a count, lit under the mouse with a
 	-- soft light behind it, a step down while pressed.
 	local function Ink()
-		UI.Tint(glyph, unread > 0 and UI.colors.alert or over and S.lit or tint or S.glyph)
-		glyph:SetAlpha(over and 1 or unread > 0 and 1 or REST)
+		local gold = unread > 0 or alert
+		UI.Tint(glyph, gold and UI.colors.alert or over and S.lit or tint or S.glyph)
+		glyph:SetAlpha(over and 1 or gold and 1 or REST)
 		UI.Ink(count, unread > 0 and UI.colors.alert or tint or UI.colors.text)
 		if not litAt then
 			UI.Tint(shine, S.lit)
@@ -522,11 +687,20 @@ function Shy.MinimapButton(def)
 		if strip then
 			local say = unread > 0 and (unread > 9 and "9+" or tostring(unread)) or ""
 			count:SetText(say)
-			self:SetSize(say ~= "" and (STRIP - GLYPH) / 2 + GLYPH + COUNT_IN + count:GetStringWidth() + COUNT_END or STRIP, STRIP)
+			self.wide = say ~= "" and (STRIP - GLYPH) / 2 + GLYPH + COUNT_IN + count:GetStringWidth() + COUNT_END or STRIP
+			self:SetSize(self.wide, STRIP)
 			Ink()
 		else
 			self:SetSize(SIZE, SIZE)
 		end
+	end
+
+	-- Something folded into its menu waits for you (the ladder): its glyph in gold, as with a count of its own.
+	function button:SetAlert(on)
+		on = on == true
+		if alert == on then return end
+		alert = on
+		Ink()
 	end
 
 	function button:SetBadge(n)
@@ -563,8 +737,12 @@ function Shy.MinimapButton(def)
 		PlaceAll()
 	end
 
+	-- (In the strip, toward the screen's middle: under it, or over it where the strip stands low.)
 	function button:TipSide()
-		return self.inStrip and "BOTTOM" or "LEFT"
+		if not self.inStrip then return "LEFT" end
+		local _, y = self:GetCenter()
+		if y and y * self:GetEffectiveScale() < UIParent:GetHeight() * UIParent:GetEffectiveScale() / 2 then return "TOP" end
+		return "BOTTOM"
 	end
 
 	buttons[#buttons + 1] = button
@@ -813,7 +991,10 @@ local function Press(frame, mouseButton)
 	end
 end
 
+-- Their rows, by name, under "Other addons": each with its own picture, clicked with either mouse button. More than
+-- a handful are one row that opens the list, so the menu's own rows stay in reach.
 -- then_(fn): Shy.WriteMenu's wrap for an entry's click.
+local INLINE = 8
 function WriteGathered(root, then_)
 	Gather()
 	local list = {}
@@ -826,7 +1007,13 @@ function WriteGathered(root, then_)
 	if #list == 0 then return end
 	table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
 	root:CreateDivider()
-	root:CreateTitle("Other addons")
+	if #list > INLINE then
+		root = root:CreateButton("Other addons")
+		root:SetIcon(UI.MenuGlyph("window"))
+		root:SetDetail(tostring(#list))
+	else
+		root:CreateTitle("Other addons")
+	end
 	for _, row in ipairs(list) do
 		local entry = root:CreateButton(row.name, then_(function(_, _, mouseButton)
 			local ok, err = pcall(Press, row.frame, mouseButton)

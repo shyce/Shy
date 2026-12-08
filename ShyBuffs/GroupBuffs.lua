@@ -65,18 +65,7 @@ B.LIST = {
 	{ key = "food", say = "food", class = "MAGE", level = 6, item = true, fare = "food", spells = { 587 } },      -- Conjure Food
 	{ key = "healthstone", say = "a healthstone", class = "WARLOCK", level = 10, item = true, makes = "Healthstone",
 		spells = { 6201 } },                                                                                 -- Create Healthstone
-	-- Kept on yourself.
-	{ key = "righteousFury", class = "PALADIN", self = true, spells = { 25780 }, only = Tank },              -- Righteous Fury
-	{ key = "paladinAura", class = "PALADIN", self = true,                                            -- any aura
-		spells = { 465, 7294, 19746, 19876, 19888, 19891, 20218 }, prefer = "auras" },
-	{ key = "innerFire", class = "PRIEST", self = true, spells = { 588 } },                          -- Inner Fire
-	{ key = "mageArmor", class = "MAGE", self = true, spells = { 6117, 7302, 168 } },              -- Mage, Ice, Frost Armor
-	{ key = "demonArmor", class = "WARLOCK", self = true, spells = { 706, 687 } },                   -- Demon Armor, Demon Skin
-	{ key = "omenOfClarity", class = "DRUID", self = true, spells = { 16864 } },                         -- Omen of Clarity
-	{ key = "lightningShield", class = "SHAMAN", self = true, spells = { 324 } },                        -- Lightning Shield
-	{ key = "hunterAspect", class = "HUNTER", self = true,                                           -- any aspect
-		spells = { 13165, 13163, 5118, 13159, 13161, 20043 } },
-	{ key = "trueshotAura", class = "HUNTER", self = true, shared = true, spells = { 19506 } },     -- Trueshot Aura
+	-- (Kept on yourself: they join here, from the game's data.)
 	-- Asked for now and then.
 	{ key = "unendingBreath", say = "Unending Breath", class = "WARLOCK", level = 16, ask = true, water = true, spells = { 5697 }, also = { 131 } },   -- Unending Breath
 	{ key = "waterBreathing", say = "Water Breathing", class = "SHAMAN", level = 22, ask = true, water = true, spells = { 131 }, also = { 5697 } },    -- Water Breathing
@@ -84,6 +73,24 @@ B.LIST = {
 	{ key = "detectInvisibility", say = "Detect Invisibility", class = "WARLOCK", level = 26, ask = true, spells = { 132 } },                                 -- Detect Invisibility
 	{ key = "fearWard", say = "Fear Ward", class = "PRIEST", level = 20, ask = true, spells = { 6346 }, only = Tank },                      -- Fear Ward
 }
+
+-- Kept on yourself: which spells, and which of them take each other's place, is the game's data (Data/Upkeep.lua).
+-- How one is wanted is said here. brief: one too short to ever count as running out (a seal). leads: how many of
+-- its spells may be the one a click casts after you wore it last.
+local OWN = {
+	righteousFury = { only = Tank },
+	paladinAura = { prefer = "auras" },
+}
+do
+	local at = 1
+	while B.LIST[at] and not B.LIST[at].ask do at = at + 1 end
+	for n, own in ipairs(ns.Upkeep and ns.Upkeep.own or {}) do
+		local buff = { key = own.key, class = own.class, self = true, spells = own.spells, shared = own.shared,
+			brief = own.brief, leads = own.leads }
+		for field, value in pairs(OWN[own.key] or {}) do buff[field] = value end
+		table.insert(B.LIST, at + n - 1, buff)
+	end
+end
 
 local BLESSING   -- the list's blessing entry
 for _, buff in ipairs(B.LIST) do
@@ -285,7 +292,7 @@ local function Wears(unit, spells, own)
 		if aura and (not own or aura == true or Mine(aura)) then
 			local left = Left(aura)
 			Watch(left)
-			return true, left ~= nil and left <= LOW, true
+			return true, left ~= nil and left <= LOW, true, id
 		end
 		if C_Secrets.ShouldSpellAuraBeSecret(id) then open = false end
 	end
@@ -677,6 +684,9 @@ function B.Spell(buff, unit)
 	end
 	local first, firstId
 	local ids = buff.prefer == "auras" and AURAS[Tab() or 0] or buff.spells
+	-- (Of several that take each other's place, the one you wore last.)
+	local last = buff.self and not buff.prefer and ns.T.db.wore[buff.key]
+	if last and Knows(last) and not Find(unit, B.Name(last)) then return B.Name(last), last end
 	for _, id in ipairs(ids) do
 		if Knows(id) then
 			local name = B.Name(id)
@@ -771,7 +781,14 @@ function B.Lacks(unit, buff)
 	end
 	if buff.self then
 		if unit ~= "player" or not B.Yours(buff) or not Wants(buff, unit) then return false, true end
-		local on, low, sure = Wears(unit, buff.spells, not buff.shared)
+		local on, low, sure, id = Wears(unit, buff.spells, not buff.shared)
+		if buff.brief then low = false end
+		-- (Which of several you chose: a click gives you that one next time.)
+		if id and buff.spells[2] and not buff.prefer then
+			for index = 1, buff.leads or #buff.spells do
+				if buff.spells[index] == id then ns.T.db.wore[buff.key] = id end
+			end
+		end
 		-- (Yours is on, but another suits your build better: a switch.)
 		if on and not low and buff.prefer and B.Better(buff) then return true, true, false end
 		return (not on) or low, sure, low

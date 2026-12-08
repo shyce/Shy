@@ -8,6 +8,10 @@
 --                                      ice blue banner for a place to go to or where the data doesn't say;
 --                                      a lime weary face for someone to escort; and a red skull where the
 --                                      character's body lies while they are dead
+--   on a map                           a painted picture of its thing (PAINT), in its own colors with a dark
+--                                      edge, as large as the game's own pins (Shy.Maps.MARKER): no glass,
+--                                      no ring. Nothing glows until it is lit: lit, any mark glows in
+--                                      its own color. Your body is a skull of bone (BARE)
 --   dark glass, bezel and sign in      an errand (SIGN): sell (vendor), train (trainer), buy (quest item
 --   its errand's color                 vendor) ...: copper where coin changes hands, periwinkle where
 --                                      something is learned, teal where the way gets shorter (ERRAND)
@@ -25,8 +29,8 @@
 -- quest givers' gold, a tan or a brown one would sink into the map's ground. Only a lit white mark (where
 -- you are headed, with nothing of its own to say) has the accent: on its lit face it stands off the ground.
 -- The pictures are textures, not font strings (text on the map is drawn at one size and stretched):
--- two sheets, Marks.tga (64px cells) and MarksSmall.tga (32px), 8 by 5, grey and white for tinting.
--- A TGA has no mipmaps, so a mark uses the sheet nearer its on-screen size.
+-- one sheet, Marks.blp, 8 by 8 cells of 64px, grey and white for tinting. Each smaller size in it is drawn
+-- at its own with a heavier rim, and the game blends the two nearest a mark on screen.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -36,12 +40,11 @@ local D, L = ns.Data, ns.Log
 -- These colors must match the media builder's.
 local MARK = {
 	gold = C.alert, onGold = C.onAlert,
-	gem = { 0.44, 0.80, 1.00 },        -- ice blue: an objective of no kind of its own
-	route = { 0.96, 0.96, 0.98 },      -- white: the route
-	-- A route place's pin: a cool deep slate, which stands off the maps' warm ground and wears no kind's color.
-	slate = { 0.26, 0.31, 0.42 },
-	steel = { 0.74, 0.74, 0.78 },      -- a dark plate's rim
-	graphite = { 0.08, 0.08, 0.09 },   -- a number or an emblem on a light plate
+	gem = Shy.Theme.SIGN.sky,          -- ice blue: an objective of no kind of its own
+	route = Shy.Theme.MARK.white,      -- white: the route
+	slate = Shy.Theme.MARK.slate,      -- a route place's pin
+	steel = Shy.Theme.MARK.steel,      -- a dark plate's rim
+	graphite = Shy.Theme.MARK.graphite,   -- a number or an emblem on a light plate
 	-- The tracker's dressed buttons (Look.lua) keep a violet for a selected quest and a lavender under the mouse.
 	focus = { 0.52, 0.34, 0.96 },
 	hover = { 0.80, 0.72, 1.00 },
@@ -128,7 +131,8 @@ function ns.QuestKind(id, objective)
 	local quest = D.Quest(id)
 	local tokens
 	if L.Has(id) then
-		local goals = L.Goals(id)
+		-- (A quest the log holds may still have no objectives.)
+		local goals = L.Goals(id) or {}
 		local goal = objective and goals[objective]
 		if not goal then
 			for _, each in ipairs(goals) do
@@ -255,7 +259,7 @@ function ns.StopLetter(stop, kind)
 end
 
 -- The letter disc: the objective's letter cut out of a disc of its shade, on a deep case of the same hue
--- a little larger (so it reads on the map's ground and on the card alike). Letters.tga: 32 texel cells,
+-- a little larger (so it reads on the map's ground and on the card alike). Letters: 32 texel cells,
 -- eight across, two down (the faces A to H, then the case), each picture 28 texels across in the middle
 -- of its cell: drawn for 14 units.
 local LETTER_ART = ns.MEDIA .. "Letters"
@@ -264,6 +268,11 @@ local function LetterCell(texture, column, row)
 end
 local LETTER_DEEP = 0.24     -- the case, and so the letter: this much of the shade
 local LETTER_ON_MARK, LETTER_AT = 0.5, 0.36   -- on a mark: its size, and how far right and down of the plate's middle, in marks
+-- What a numbered pin is for (its badge, mark:SetBadge), small over its head's lower right with the point showing
+-- under it, on the card's rows and the maps' pins alike: its side, and how far right and down of the plate's middle,
+-- in pins.
+local TAG = { size = 14 / 24, x = 9 / 24, y = 5 / 24 }
+ns.TAG = TAG
 -- A place under the ground (a camp in a cave): a down mark at the plate's lower left, the letter's size, across from it.
 -- On a numbered pin, at its head's lower left (the head stands UNDER_HEAD marks over the plate's middle).
 local UNDER_ART = ns.MEDIA .. "Under"
@@ -275,11 +284,11 @@ function ns.CreateLetter(parent, size)
 	disc:SetSize(size, size)
 	disc.case = disc:CreateTexture(nil, "ARTWORK", nil, 1)
 	disc.case:SetAllPoints()
-	disc.case:SetTexture(LETTER_ART)
+	UI.Mipped(disc.case, LETTER_ART)
 	LetterCell(disc.case, 0, 1)
 	disc.face = disc:CreateTexture(nil, "ARTWORK", nil, 2)
 	disc.face:SetAllPoints()
-	disc.face:SetTexture(LETTER_ART)
+	UI.Mipped(disc.face, LETTER_ART)
 	-- one: an objective (ns.Objective's), or nil to hide. done: finished, so grey and quiet.
 	function disc:Set(one, done)
 		self:SetShown(one ~= nil)
@@ -298,8 +307,7 @@ function ns.CreateLetter(parent, size)
 	return disc
 end
 
-local SHEETS ={ ns.MEDIA .. "MarksSmall", ns.MEDIA .. "Marks" }   -- 32px cells, 64px cells
-local LARGE_FROM = 40        -- on-screen pixels from which the large sheet is used
+local SHEET = ns.MEDIA .. "Marks"
 local COLS, ROWS = 8, 8       -- (the last rows of the sheet are empty: it stays a power of two tall)
 -- badge is the dark glass (no bezel of its own), lit the face of a lit plate, ring the one bezel, bloom the
 -- soft light round a lit plate.
@@ -307,8 +315,17 @@ local CELL = { badge = 0, lit = 1, kill = 2, loot = 3, ring = 4, pin = 5, gather
 	buy = 22, weapon = 23, aid = 24, flight = 25, home = 26, potion = 27, herb = 28, talk = 29, go = 30, bloom = 31, body = 32,
 	talent = 33, reset = 34, escort = 35, sail = 36, escortLate = 37, escortDone = 38, tram = 39, pet = 40,
 	zeppelin = 41, skill = 42, dungeon = 43, find = 44, shut = 45, open = 46, bank = 47, mail = 48 }
+-- The quest's letters drawn to fill a circle alone (the arrow's dial): as tall as they are, not half the cell.
+local FILLING = { ["!"] = 49, ["?"] = 50 }
 local BLOOM_SCALE = 1.6      -- the bloom's picture is shown this many times the mark's size (the media builder's)
 local FLAT_SHARE = 1.25      -- a flat mark's emblem, of the mark's size (it was drawn to sit inside the ring)
+-- On a map a few kinds stand bare, as the quest list shows them. Your body is the family's skull (Shy.Maps.Body: the
+-- same on ShyMaps' map). The loot's bag, and a farm's that borrows it, is its emblem over a dark halo of itself, so
+-- it reads on any ground. Lit, a bloom of the kind's color lies under it. share: the picture's height, of the mark's
+-- size; halo: the halo's, of the emblem's; skull: the skull's picture, of the mark's size.
+local BARE = { body = { skull = true }, loot = {}, farm = {} }
+local BARE_LOOK = { share = 1.04, skull = 0.82, halo = 1.16, haloAlpha = 0.8, ink = { 0.03, 0.03, 0.04 } }
+ns.BODY_SIDE = BARE_LOOK.skull
 local LIT_BEZEL, LIT_BLOOM = 0.45, 0.25   -- a lit plate's bezel and bloom: this far from its color toward white
 -- A lit white plate wears the accent: as functions, so it follows the theme as it changes.
 local Theme = Shy.Theme
@@ -360,6 +377,33 @@ local PLAIN = { guide = "go", errand = "go", fly = "flight", found = "find", way
 local PIN_TIP, PIN_HEAD = 0.46, 0.14
 local PIN_SIDE = 0.12
 local WHITE = { 1, 1, 1 }
+-- On a map a mark is a painted picture of its thing (mark:SetPainted), one file a picture, by the cell the mark would
+-- show. Each picture's drawing (its dark edge and soft shadow drawn in) fills `fill` of its square, so every picture
+-- stands as large as the next. Its glow (the file's "Lit" twin) is its own shape, white and soft, drawn at `glowSize`
+-- of the picture: lit, it lies under it in the mark's color, and only then. under: the down mark's side, of the
+-- picture's (a place under the ground), and where it stands from the picture's middle, in pictures. class: the
+-- size class (Shy.Maps.MARKER) each kind stands at; any other is a glyph.
+local PAINT = { fill = 28 / 32, glowSize = 0.75, under = 0.45, underAt = 0.36,
+	class = { pickup = "quest", turnin = "quest", goal = "quest", flight = "flight", fly = "flight" } }
+ns.PAINT = PAINT
+do
+	-- The family's picture of each thing a mark can be of (Shy.Art). A fold's chevron has none: it keeps its plate.
+	local Art = Shy.Art
+	PAINT.file, PAINT.lit = {}, {}
+	for _, name in ipairs({ "!", "?", "kill", "loot", "gather", "talk", "go", "escort", "escortLate", "escortDone", "find",
+		"sell", "buy", "potion", "herb", "bank", "mail", "train", "weapon", "aid", "talent", "reset", "skill", "pet",
+		"flight", "home", "sail", "tram", "zeppelin", "dungeon" }) do
+		local file = Art.File(name)
+		PAINT.file[CELL[name]] = file
+		PAINT.lit[file] = Art.Glow(name)
+	end
+	-- (A flight to take: the flight master's head with a wing behind it.)
+	PAINT.fly = Art.File("fly")
+	PAINT.lit[PAINT.fly] = Art.Glow("fly")
+	PAINT.underFile = Art.File("under")
+	-- In a row (the card, a list): what is drawn of the picture is as big as the mark, whatever its class.
+	PAINT.rows = setmetatable({}, { __index = function() return 1 / PAINT.fill end })
+end
 
 -- What a mark of `kind` wears: its color and its picture's cell. nil for a hand-in (its look is all its
 -- own) and for a map pin (a number).
@@ -380,7 +424,7 @@ end
 local function Layers(kind, color, lit)
 	if kind == "turnin" then
 		local gold = MARK.gold
-		return gold, lit and Lighter(gold, LIT_BEZEL) or { gold[1] * 0.7, gold[2] * 0.7, gold[3] * 0.7 },
+		return gold, lit and Lighter(gold, LIT_BEZEL) or { gold[1] * UI.PRESS, gold[2] * UI.PRESS, gold[3] * UI.PRESS },
 			lit and Lighter(gold, LIT_BLOOM) or nil, MARK.onGold
 	elseif lit and color == MARK.route then
 		return Theme.Accent, ACCENT_BEZEL, ACCENT_BLOOM, C.onAccent
@@ -402,7 +446,7 @@ ns.MOOD = MOOD
 local function MoodLayers(kind, mood, lit)
 	local c = mood.color
 	if kind == "turnin" then
-		return c, lit and Lighter(c, LIT_BEZEL) or { c[1] * 0.7, c[2] * 0.7, c[3] * 0.7 }, lit and Lighter(c, LIT_BLOOM) or nil, MARK.graphite
+		return c, lit and Lighter(c, LIT_BEZEL) or { c[1] * UI.PRESS, c[2] * UI.PRESS, c[3] * UI.PRESS }, lit and Lighter(c, LIT_BLOOM) or nil, MARK.graphite
 	end
 	if lit then return c, Lighter(c, LIT_BEZEL), Lighter(c, LIT_BLOOM), MARK.graphite end
 	return nil, c, nil, c
@@ -438,7 +482,7 @@ function ns.MarkTag(kind, lit, tone)
 	lit = lit and true or false
 	local face, bezel, _, ink = Layers(kind, color, lit)
 	if kind == "turnin" then glyph, color = CELL["?"], MARK.gold end
-	return { texture = SHEETS[1], coords = CellCoords(glyph), color = Now(ink),
+	return { texture = SHEET, coords = CellCoords(glyph), color = Now(ink),
 		back = { coords = CellCoords(CELL.badge), color = WHITE },
 		face = face and { coords = CellCoords(CELL.lit), color = Now(face) } or nil,
 		over = { coords = CellCoords(CELL.ring), color = Now(bezel) },
@@ -457,10 +501,11 @@ local function Show(texture, cell)
 end
 
 -- A cell's SetTexCoord values, for files that draw the pictures themselves (Look.lua, Plates.lua).
-function ns.MarkPicture(name)
-	return CellCoords(CELL[name])
+-- filling: the picture fills a circle alone (FILLING).
+function ns.MarkPicture(name, filling)
+	return CellCoords(filling and FILLING[name] or CELL[name])
 end
-ns.MARKS_SMALL = SHEETS[1]
+ns.MARK_SHEET = SHEET
 
 -- A picture of this sheet as a sign ShyCore's marks wear (Shy.Maps.Mark, a trip's mark): the same table
 -- for the same name.
@@ -468,7 +513,7 @@ local foreign = {}
 function ns.MarkSign(name)
 	local sign = foreign[name]
 	if not sign and CELL[name] then
-		sign = { sheets = SHEETS, cell = CELL[name], cols = COLS, rows = ROWS }
+		sign = { sheet = SHEET, cell = CELL[name], cols = COLS, rows = ROWS }
 		foreign[name] = sign
 	end
 	return sign
@@ -523,17 +568,33 @@ function ns.StopColor(stop)
 end
 
 -- A mark as an inline texture escape, for tooltip lines. One cell each: text can't layer pictures,
--- so an objective is its emblem alone.
-local SMALL = 32             -- cell size of the small sheet
+-- so an objective is its emblem alone. (Text takes the sheet's nearest size, unblended.)
+local TOP = 64               -- a cell's texels at the sheet's largest
 local INLINE = { pickup = { "!", MARK.gold }, turnin = { "?", MARK.gold } }
--- tone: for an objective, its kind (KIND), whose emblem and color it takes.
+-- tone: for an objective, its kind (KIND), whose emblem and color it takes. Each is written once, again only
+-- when its color changed: kind -> size -> tone -> { r, g, b, text }. (A few kinds, sizes and tones: it stays small.)
+local written = {}
 function ns.MarkText(kind, size, tone)
 	local look = INLINE[kind]
-	local cell, color = CELL[look and look[1] or ns.ToneSign(tone)], look and look[2] or ns.ToneColor(tone)
+	local color = look and look[2] or ns.ToneColor(tone)
+	local sizes = written[kind]
+	if not sizes then
+		sizes = {}
+		written[kind] = sizes
+	end
+	local tones = sizes[size]
+	if not tones then
+		tones = {}
+		sizes[size] = tones
+	end
+	local kept = tones[tone or false]
+	if kept and kept[1] == color[1] and kept[2] == color[2] and kept[3] == color[3] then return kept[4] end
+	local cell = CELL[look and look[1] or ns.ToneSign(tone)]
 	local col, row = cell % COLS, math.floor(cell / COLS)
-	local text = ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d:%d:%d:%d|t"):format(SHEETS[1], size, size, COLS * SMALL, ROWS * SMALL,
-		col * SMALL, (col + 1) * SMALL, row * SMALL, (row + 1) * SMALL,
+	local text = ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d:%d:%d:%d|t"):format(SHEET, size, size, COLS * TOP, ROWS * TOP,
+		col * TOP, (col + 1) * TOP, row * TOP, (row + 1) * TOP,
 		math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5), math.floor(color[3] * 255 + 0.5))
+	tones[tone or false] = { color[1], color[2], color[3], text }
 	return text
 end
 
@@ -543,7 +604,7 @@ end
 function ns.MarkSeat(kind, lead, inner, tone)
 	return { key = "shyquest-mark" .. (inner or ""), sig = "shyquest-mark:" .. kind .. (tone or ""), lead = lead, set = function(seat)
 		if not seat.mark then
-			seat.mark = ns.CreateMark(seat, inner or seat:GetWidth(), "small")
+			seat.mark = ns.CreateMark(seat, inner or seat:GetWidth())
 			seat.mark:SetPoint("CENTER")
 		end
 		seat.mark:Set(kind, nil, nil, tone)
@@ -562,11 +623,43 @@ function ns.Unsnap(frame)
 	for _, child in ipairs({ frame:GetChildren() }) do ns.Unsnap(child) end
 end
 
--- fixed: "small" or "large" picks the sheet, for a mark on a frame that can't be measured (a
--- nameplate); otherwise the mark measures its on-screen size.
+-- A badge: what a stop is for, small, over a numbered pin (mark:SetBadge) or the card's dial. badge:Wear(sign, tone,
+-- subject): a mark of `sign` (ns.StopBadge's; tone: an objective's kind), or the family's picture of `subject` (the
+-- town service the stop stands at, Shy.Art). loose: off the pixel grid, as a map's pins are.
+function ns.CreateBadge(parent, side, loose)
+	local badge = CreateFrame("Frame", nil, parent)
+	badge:SetSize(side, side)
+	badge.mark = ns.CreateMark(badge, side)
+	badge.mark:SetPoint("CENTER")
+	badge.art = badge:CreateTexture(nil, "ARTWORK")
+	badge.art:SetPoint("CENTER")
+	badge.art:SetSize(side, side)
+	if loose then
+		badge.mark:Loosen()
+		ns.Unsnap(badge)
+	end
+	function badge:Wear(sign, tone, subject)
+		local level = self:GetFrameLevel()
+		if self.mark:GetFrameLevel() ~= level then self.mark:SetFrameLevel(level) end
+		if subject then
+			if self.subject ~= subject then
+				self.subject = subject
+				Shy.Art.Set(self.art, subject)
+			end
+			self.mark:Hide()
+			self.art:Show()
+		else
+			self.mark:Set(sign, false, nil, tone)
+			self.art:Hide()
+			self.mark:Show()
+		end
+	end
+	return badge
+end
+
 -- tipped: the mark is on a map, so a pin's point is at the mark's middle with its head above.
--- Otherwise a pin is centered.
-function ns.CreateMark(parent, size, fixed, tipped)
+-- Otherwise a pin is centered. mark.pointed: it stands as such a pin now. mark.badged: its badge's sign or subject.
+function ns.CreateMark(parent, size, tipped)
 	local mark = CreateFrame("Frame", nil, parent)
 	mark:SetSize(size, size)
 	-- The bloom behind, the glass, a lit face over it, the bezel, the glyphs.
@@ -577,6 +670,9 @@ function ns.CreateMark(parent, size, fixed, tipped)
 	face:SetAllPoints(plate)
 	local bezel = mark:CreateTexture(nil, "BORDER", nil, 2)
 	bezel:SetAllPoints(plate)
+	-- (Its ring, its round bloom and its painted picture, for whatever measures the mark: mark.ring, mark.disc,
+	-- mark.painting.)
+	mark.ring, mark.disc = bezel, bloom
 	-- lift: the picture's middle above the mark's, in sizes (so a tipped pin's point is on the place).
 	-- head: the pin head's middle above that.
 	local lift, head = 0, 0
@@ -586,6 +682,8 @@ function ns.CreateMark(parent, size, fixed, tipped)
 		shaped = isPin
 		lift = (isPin and tipped) and PIN_TIP or 0
 		head = isPin and PIN_HEAD or 0
+		-- (Read by the maps: a pin with a point stands on a picture at its spot.)
+		mark.pointed = lift > 0
 		plate:ClearAllPoints()
 		plate:SetPoint("CENTER", mark, "CENTER", 0, lift * size)
 		plate:SetSize(size, size)
@@ -603,31 +701,56 @@ function ns.CreateMark(parent, size, fixed, tipped)
 	for i = 1, 2 do
 		glyphs[i] = mark:CreateTexture(nil, "ARTWORK")
 	end
-	local regions = { bloom, plate, face, bezel, glyphs[1], glyphs[2] }
-	local sheet, hovered, chosen, picked = nil, false, false, false
+	for _, region in ipairs({ bloom, plate, face, bezel, glyphs[1], glyphs[2] }) do
+		UI.Mipped(region, SHEET)
+	end
+	-- (The second glyph is only ever a bare emblem's halo: under the first.)
+	glyphs[2]:SetDrawLayer("ARTWORK", -1)
+	local art                    -- the skull your body wears (BARE), made the first time a mark is one
+	local hovered, chosen, picked = false, false, false
 	local numbered               -- ShyCore's numbered mark, while the mark is a pin with a number (step, zone)
 	local flat                   -- its emblem alone, in its color: no glass, no ring, no bloom (mark:SetFlat)
+	-- Its painted picture where its thing has one: in a row, as big as the mark (PAINT.rows); on a map, as big
+	-- as its class says (mark:SetPainted).
+	local painted = PAINT.rows
+	local pic, halo              -- that picture and its glow, made the first time a mark wears them
 	local loose                  -- off the pixel grid (mark:Loosen): so is what it makes later
 
-	-- Use the sheet nearer the mark's current on-screen size.
-	local function Sheet()
-		local want
-		if fixed then
-			want = SHEETS[fixed == "large" and 2 or 1]
-		else
-			local _, height = GetPhysicalScreenSize()
-			local pixels = size * mark:GetEffectiveScale() * height / 768
-			want = SHEETS[pixels > LARGE_FROM and 2 or 1]
-		end
-		if want ~= sheet then
-			sheet = want
-			for _, region in ipairs(regions) do
-				region:SetTexture(sheet)
-				cellOf[region] = nil
+	-- A texture of the painted picture's, `side` across, on the picture's middle.
+	local function Painted(texture, file, side, layer, sub)
+		if not texture then
+			texture = mark:CreateTexture(nil, layer, nil, sub)
+			if loose then
+				texture:SetSnapToPixelGrid(false)
+				texture:SetTexelSnappingBias(0)
 			end
-			return true
 		end
-		return false
+		if texture.file ~= file then
+			texture.file = file
+			UI.Mipped(texture, file)
+		end
+		texture:ClearAllPoints()
+		texture:SetPoint("CENTER", mark, "CENTER", 0, (lift + head) * size)
+		texture:SetSize(side, side)
+		texture:Show()
+		return texture
+	end
+
+	-- The painted picture of `file`, its side `share` of the mark's size, in its own colors (pale: grayed). glow: the
+	-- color of its glow under it (nil: none), at `strength`.
+	local function Paint(file, share, fade, pale, glow, strength)
+		pic = Painted(pic, file, size * share, "ARTWORK", 0)
+		mark.painting = pic
+		pic:SetDesaturated(pale)
+		pic:SetAlpha(fade)
+		local lit = glow and PAINT.lit[file]
+		if lit then
+			halo = Painted(halo, lit, size * share / PAINT.glowSize, "ARTWORK", -2)
+			mark.glow = halo
+			UI.Tint(halo, glow, fade * strength)
+		elseif halo then
+			halo:Hide()
+		end
 	end
 
 	-- A glyph on the picture's middle (or a pin's head), `offset` sizes to the side.
@@ -671,6 +794,9 @@ function ns.CreateMark(parent, size, fixed, tipped)
 		local kind, color = look.kind, look.color
 		glyphs[1]:Hide()
 		glyphs[2]:Hide()
+		if art then art:Hide() end
+		if pic then pic:Hide() end
+		if halo then halo:Hide() end
 		if kind == "step" or kind == "zone" then
 			-- A map pin with a number: ShyCore's numbered mark (UI.NumberMark), slate with a white number; lit, the
 			-- route's white with a graphite one. Made the first time a mark is one, laid over this mark's own place.
@@ -693,14 +819,57 @@ function ns.CreateMark(parent, size, fixed, tipped)
 			if mood then faceColor, bezelColor, bloomColor, ink = MoodLayers(kind, mood, lit) end
 			local fade = mood and not lit and mood.alpha or 1
 			local cell = kind == "turnin" and CELL["?"] or look.glyph
-			if flat then
+			local bare = tipped and kind == "goal" and look.tone and BARE[look.tone] or nil
+			local file = painted and not (bare and bare.skull) and (kind == "fly" and PAINT.fly or PAINT.file[cell])
+			if file then
+				-- Its picture alone, in its own colors. Lit, a glow of its own shape in its color under it (your
+				-- color for a white mark). Unlit, nothing glows: an errand's picture says it all, as in a row.
+				plate:Hide()
+				face:Hide()
+				bezel:Hide()
+				bloom:Hide()
+				Paint(file, painted[PAINT.class[kind] or "glyph"], fade, look.mood == "trivial", lit and bloomColor or nil, 1)
+			elseif bare then
+				plate:Hide()
+				face:Hide()
+				bezel:Hide()
+				if lit and not bare.skull then
+					UI.Tint(bloom, Lighter(color, LIT_BLOOM), fade)
+					Show(bloom, CELL.bloom)
+				else
+					bloom:Hide()
+				end
+				if bare.skull then
+					if not art then
+						art = Shy.Maps.Body(mark, size * BARE_LOOK.skull)
+						if loose then ns.Unsnap(art) end
+					end
+					art:ClearAllPoints()
+					art:SetPoint("CENTER", mark, "CENTER", 0, (lift + head) * size)
+					art:SetAlpha(fade)
+					art:Show()
+				else
+					Glyph(2, cell, BARE_LOOK.ink, BARE_LOOK.share * BARE_LOOK.halo, nil, BARE_LOOK.haloAlpha * fade)
+					Glyph(1, cell, lit and Lighter(color, LIT_BEZEL) or color, BARE_LOOK.share, nil, fade)
+				end
+			elseif flat then
 				-- (The emblem in the color its plate would wear: gold for a quest, an objective's own, a mood's.)
 				plate:Hide()
 				face:Hide()
 				bezel:Hide()
 				bloom:Hide()
 				local tint = mood and mood.color or (kind == "turnin" or kind == "pickup") and MARK.gold or color or ink
-				Glyph(1, cell, lit and type(tint) == "table" and Lighter(tint, LIT_BEZEL) or tint, FLAT_SHARE, nil, fade)
+				local colored = type(tint) == "table"
+				Glyph(1, cell, lit and colored and Lighter(tint, LIT_BEZEL) or tint, FLAT_SHARE, nil, fade)
+				-- On a map, as a bare emblem: a dark halo of itself so it reads on any ground, and lit,
+				-- a bloom of its color under it.
+				if tipped then
+					Glyph(2, cell, BARE_LOOK.ink, FLAT_SHARE * BARE_LOOK.halo, nil, BARE_LOOK.haloAlpha * fade)
+					if lit and colored then
+						UI.Tint(bloom, Lighter(tint, LIT_BLOOM), fade)
+						Show(bloom, CELL.bloom)
+					end
+				end
 			else
 				Plate(faceColor, bezelColor, bloomColor, fade)
 				Glyph(1, cell, ink, nil, nil, fade)
@@ -712,12 +881,11 @@ function ns.CreateMark(parent, size, fixed, tipped)
 	-- singled: chosen by the player (for a step: the live one); the mark is lit.
 	-- count: a step's number or a zone's quest count; a "guide" mark with a count is drawn as a step.
 	-- tone: an objective's kind (KIND): its emblem and its color.
-	-- (Set as it was last, on the same sheet: it is drawn as it is.)
+	-- (Set as it was last: it is drawn as it is.)
 	local was = {}
 	function mark:Set(kind, singled, count, tone)
-		local resheeted = Sheet()
 		singled = singled and true or false
-		if not resheeted and was.set and was.kind == kind and was.singled == singled and was.count == count
+		if was.set and was.kind == kind and was.singled == singled and was.count == count
 			and was.tone == tone then
 			return
 		end
@@ -756,6 +924,14 @@ function ns.CreateMark(parent, size, fixed, tipped)
 		if look.kind then Apply() end
 	end
 
+	-- On a map: its painted picture where its thing has one (PAINT), else as it is. shares: { class = the picture's
+	-- side, of the mark's size } for each size class (Shy.Maps.MARKER's); nil: never painted.
+	function mark:SetPainted(shares)
+		if shares == painted then return end
+		painted = shares
+		if look.kind then Apply() end
+	end
+
 	function mark:SetMood(mood)
 		mood = MOOD[mood] and mood or nil
 		if mood == look.mood then return end
@@ -790,29 +966,69 @@ function ns.CreateMark(parent, size, fixed, tipped)
 		self.letter:Set(one)
 	end
 
+	-- A numbered pin's badge (ns.CreateBadge), over its head's lower right (TAG), the point showing under it. least:
+	-- the side it is never drawn under, in the mark's own units (a small pin's badge would not read). Made the first
+	-- time it's wanted.
+	function mark:SetBadge(sign, tone, subject, least)
+		local badge = self.badge
+		if not (sign or subject) then
+			if badge and badge:IsShown() then badge:Hide() end
+			self.badged = nil
+			return
+		end
+		local side = TAG.size * size
+		if not badge then
+			badge = ns.CreateBadge(self, side, loose)
+			self.badge = badge
+		end
+		-- (Grown to `least` from its seat's middle: the seat stays where it is.)
+		local grow = least and least > side and least / side or 1
+		if badge.grow ~= grow then
+			badge.grow = grow
+			badge:SetScale(grow)
+			badge:ClearAllPoints()
+			badge:SetPoint("CENTER", plate, "CENTER", TAG.x * size / grow, -TAG.y * size / grow)
+		end
+		local level = self:GetFrameLevel() + 2
+		if badge:GetFrameLevel() ~= level then badge:SetFrameLevel(level) end
+		badge:Wear(sign, tone, subject)
+		self.badged = subject or sign
+		if not badge:IsShown() then badge:Show() end
+	end
+
 	-- Whether what the mark stands for is under the ground: its down mark over the plate's lower left. Made the
 	-- first time it's wanted; set only when it changes.
 	function mark:SetUnder(on)
 		on = on and true or false
 		local headed = numbered ~= nil and numbered:IsShown()
-		if on == (self.underOn or false) and (not on or headed == self.underHeaded) then return end
+		-- (By a painted picture: the painted down mark at its lower left, as large as the picture says.)
+		local by = painted and pic and pic:IsShown() and pic or nil
+		local side = by and by:GetWidth() or nil
+		if on == (self.underOn or false) and (not on or headed == self.underHeaded and side == self.underSide) then return end
 		self.underOn = on
 		if not self.under then
 			if not on then return end
 			local holder = CreateFrame("Frame", nil, self)
-			holder:SetSize(LETTER_ON_MARK * size, LETTER_ON_MARK * size)
 			holder:SetFrameLevel(self:GetFrameLevel() + 4)
 			local art = holder:CreateTexture(nil, "ARTWORK")
 			art:SetAllPoints()
-			art:SetTexture(UNDER_ART)
 			holder.art = art
 			if loose then ns.Unsnap(holder) end
 			self.under = holder
 		end
-		if on and headed ~= self.underHeaded then
-			self.underHeaded = headed
-			self.under:ClearAllPoints()
-			self.under:SetPoint("CENTER", plate, "CENTER", -LETTER_AT * size, ((headed and UNDER_HEAD or 0) - LETTER_AT) * size)
+		if on and (headed ~= self.underHeaded or side ~= self.underSide) then
+			self.underHeaded, self.underSide = headed, side
+			local under = self.under
+			under:ClearAllPoints()
+			if by then
+				under:SetSize(side * PAINT.under, side * PAINT.under)
+				under:SetPoint("CENTER", by, "CENTER", -PAINT.underAt * side, -PAINT.underAt * side)
+				UI.Mipped(under.art, PAINT.underFile)
+			else
+				under:SetSize(LETTER_ON_MARK * size, LETTER_ON_MARK * size)
+				under:SetPoint("CENTER", plate, "CENTER", -LETTER_AT * size, ((headed and UNDER_HEAD or 0) - LETTER_AT) * size)
+				UI.Mipped(under.art, UNDER_ART)
+			end
 		end
 		self.under:SetShown(on)
 	end

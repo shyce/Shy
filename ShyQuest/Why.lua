@@ -353,11 +353,11 @@ function Why.Zones()
 	zones = {}
 	local by = {}
 	for _, map in ipairs(D.StartMaps()) do
-		local info = C_Map.GetMapInfo(map)
+		local info = Shy.MapInfo(map)
 		if info and info.name and info.name ~= "" then
 			local top, steps = info, 0
 			while top and top.mapType ~= Enum.UIMapType.Continent and top.parentMapID and top.parentMapID ~= 0 and steps < 8 do
-				top, steps = C_Map.GetMapInfo(top.parentMapID), steps + 1
+				top, steps = Shy.MapInfo(top.parentMapID), steps + 1
 			end
 			local key = top and top.mapType == Enum.UIMapType.Continent and top.name or "Elsewhere"
 			local group = by[key]

@@ -2,21 +2,22 @@
 -- faded, with whose they are; one you know says how long the flight there takes from the one nearest you, and
 -- lights its way), dungeon entrances (the hover with the levels the Group Finder suggests and what
 -- the dungeon journal has of it; a click goes in: the window turns to its dungeons, on that one). Every door
--- wears the game's swirling sign of a way in, lit for one at your level: at the game's own entrance where its
--- map has one, else at the journal's door (Journal.Door: ShyQuest's word for it), on its zone's map and on the
--- continent's. Town services (ShyQuest's, a click puts one on your route), points of interest, and the ways to
--- other maps (a click goes there).
+-- wears the family's painted way in, a stone arch with a light inside, lit for one at your level: at the game's
+-- own entrance where its map has one, else at the journal's door (Journal.Door: ShyQuest's word for it), on its
+-- zone's map and on the continent's. Town services (ShyQuest's, a click puts one on your route), points of
+-- interest, and the ways to other maps (a click goes there).
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
 local UI = Shy.UI
 
-local POI = 18              -- a point of interest drawn from the minimap's icon sheet
-local MOST = 30             -- no place's icon is drawn larger than this
-local DIRECTIONS = 26       -- the place a guard pointed out
--- A dungeon's door: the game's own swirling way in (its dungeon and raid signs, the ones its newer maps wear),
--- turning slowly, quicker under the mouse; one away from your level stands paler.
-local DOOR = { size = 30, turn = 14, quick = 3.5, pale = 0.62, sign = { dungeon = "Dungeon", raid = "Raid" } }
+-- A picture's side by what it marks, so what is drawn of it is its class's size (ns.MarkSide): a point of interest
+-- from the minimap's icon sheet or a town service, a flight master, the place a guard pointed out, a door.
+local DRAWN = { glyph = ns.MarkSide("glyph"), flight = ns.MarkSide("flight"), way = ns.MarkSide("way"), door = ns.MarkSide("door") }
+local MOST = 30             -- no atlas of the game's is drawn larger than this
+-- A dungeon's door: a stone arch with a light inside, a raid's darker and horned; one away from your level
+-- stands paler.
+local DOOR = { pale = 0.62 }
 local ASKED = 3            -- seconds after picking a gossip choice that a place it marks opens the map
 
 local pools = {}            -- kind -> pins
@@ -75,116 +76,6 @@ local function Leave(pin)
 	if ns.Travel then ns.Travel.Unlight(pin) end
 end
 
--- Town marks that sit on one another (flight points and services) are one: the first of them on its own place, how
--- many at its corner, until the zoom has them clear of each other. Nothing moves. Worked out again only once the zoom
--- has moved GROUP.step from where it was last. A click on one zooms in until they part; where the map can't go deep
--- enough for that, it fans them out round their spot instead (FAN), each its own mark with a fine line back to where
--- it stands. A click on the map, a zoom or another map folds them again.
-local GROUP = { kinds = { "flights", "services" }, near = 1.15, step = 0.04, deeper = 1.3 }   -- near: a mark's width, apart
-local FAN = { ring = 1.35, each = 1.3, thick = 1.5, alpha = 0.7 }   -- ring: least radius, each: room per mark (marks)
-local grouped = { s = nil }
-local fan = nil             -- the marks fanned out: { lead, members, s }
-local fanSheet              -- their lines, on the canvas
-local Group, Badge          -- (below)
-
--- How near two marks may stand at this zoom before they're one (art units).
-local function Reach()
-	return POI * GROUP.near * View.Grow() / View.Scale()
-end
-
--- Each one here once, with what they do (one person may do two jobs).
-local function GroupTip(pin)
-	local names, does = {}, {}
-	for _, one in ipairs(pin.group) do
-		local name = one.name or ""
-		if not does[name] then
-			names[#names + 1] = name
-			does[name] = {}
-		end
-		if one.text and one.text ~= name then does[name][#does[name] + 1] = one.text end
-	end
-	local lines = UI.Lines()
-	lines:AddLine(#names == 1 and names[1] or ("%d here"):format(#names))
-	local C = UI.colors
-	for _, name in ipairs(names) do
-		local what = table.concat(does[name], ", ")
-		local line = #names == 1 and what or (what ~= "" and (name .. "  \194\183  " .. what) or name)
-		if line ~= "" then lines:AddLine(line, C.text[1], C.text[2], C.text[3]) end
-	end
-	local deep = View.Deep()
-	local opens = deep and View.Scale() >= deep * 0.98
-	UI.Tip(pin, lines, { hints = { { "left", opens and "Show each" or "Zoom in" } } })
-end
-
--- The marks fanned out folded back: each where it was, joined as the zoom has them (quiet: the map is laid anew,
--- which joins them).
-local function Fold(quiet)
-	if not fan then return end
-	fan = nil
-	if fanSheet then
-		for _, line in ipairs(fanSheet.lines) do line:Hide() end
-	end
-	if quiet ~= true then Group(true) end
-end
-
--- A group's marks round its spot, far enough apart to tell and click each, a fine line from each back to the spot.
--- Placed by View.Place, not stood: what they stand for stays where it is.
-local function Open(lead)
-	local members = lead.group
-	if not members then return end
-	Fold()
-	local w, h = View.Size()
-	local s = View.Scale()
-	if not fanSheet then
-		fanSheet = CreateFrame("Frame", nil, View.Canvas())
-		fanSheet:SetAllPoints()
-		fanSheet:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_AREA_POI") - 1)
-		fanSheet.lines = {}
-		-- (A click on the map folds them: the port is ours.)
-		View.Port():HookScript("OnMouseDown", Fold)
-	end
-	fan = { lead = lead, members = members, s = s }
-	lead.group = nil
-	Badge(lead, nil)
-	local size = POI * View.Grow()
-	local radius = math.max(size * FAN.ring, #members * size * FAN.each / (2 * math.pi))
-	local C = UI.colors.text
-	for i, pin in ipairs(members) do
-		local angle = math.pi / 2 - (i - 1) * 2 * math.pi / #members
-		local x = lead.x + radius * math.cos(angle) / (w * s)
-		local y = lead.y - radius * math.sin(angle) / (h * s)
-		View.Place(pin, x, y, 1)
-		pin:Show()
-		local line = fanSheet.lines[i]
-		if not line then
-			line = fanSheet:CreateLine(nil, "ARTWORK")
-			line:SetColorTexture(1, 1, 1, 1)
-			fanSheet.lines[i] = line
-		end
-		line:SetStartPoint("TOPLEFT", fanSheet, lead.x * w, -lead.y * h)
-		line:SetEndPoint("TOPLEFT", fanSheet, x * w, -y * h)
-		line:SetThickness(FAN.thick / s)
-		line:SetVertexColor(C[1], C[2], C[3], FAN.alpha)
-		line:Show()
-	end
-	for i = #members + 1, #fanSheet.lines do fanSheet.lines[i]:Hide() end
-end
-
--- In close enough that the nearest two of them stand apart, at most as deep as the map goes.
-local function Part(pin)
-	local w, h = View.Size()
-	local least = math.huge
-	for a = 1, #pin.group - 1 do
-		for b = a + 1, #pin.group do
-			local one, other = pin.group[a], pin.group[b]
-			least = math.min(least, math.sqrt(((other.x - one.x) * w) ^ 2 + ((other.y - one.y) * h) ^ 2))
-		end
-	end
-	local s = View.Scale()
-	local want = s * GROUP.deeper * Reach() / math.max(least, 1e-3)
-	View.Glide(pin.x, pin.y, math.min(want, View.Deep() or want) / View.Fit())
-end
-
 -- A town service: who they are and what they do; a click puts them on your route, or takes them off.
 local function ServiceTip(pin)
 	local quest = Shy.addons.Quest
@@ -193,7 +84,6 @@ local function ServiceTip(pin)
 end
 
 local function Tip(pin)
-	if pin.group then return GroupTip(pin) end
 	if pin.node then return FlightTip(pin) end
 	if pin.service then return ServiceTip(pin) end
 	local hints
@@ -294,12 +184,7 @@ end
 local function Click(pin, button)
 	if button ~= "LeftButton" then return end
 	local quest = Shy.addons.Quest
-	if pin.group then
-		Shy.UI.TipHide(pin)
-		-- (Deep enough to part them: in. Else they fan out where they are.)
-		local deep = View.Deep()
-		if deep and View.Scale() >= deep * 0.98 then Open(pin) else Part(pin) end
-	elseif pin.service and quest and quest.Going then
+	if pin.service and quest and quest.Going then
 		local service = pin.service
 		if quest:Going(pin.map, service.x, service.y) then
 			quest:Ungo(pin.map, service.x, service.y)
@@ -336,79 +221,12 @@ local function Take(kind, level)
 	end
 	pin.link, pin.goal, pin.text, pin.low, pin.high, pin.dungeon, pin.node, pin.service = nil, nil, nil, nil, nil, nil, nil, nil
 	-- (Out of sight until it is stood: one whose sign the game doesn't have stays so.)
-	pin.x, pin.y, pin.group, pin.lead = nil, nil, nil, nil
+	pin.x, pin.y = nil, nil
 	pin:Hide()
 	pin.icon:SetDesaturated(false)
 	pin.icon:SetAlpha(1)
 	pin.icon:SetTexCoord(0, 1, 0, 1)
 	return pin
-end
-
--- How many a joined mark stands for, at its corner (nil: none).
-function Badge(pin, n)
-	if not n then
-		if pin.count then
-			pin.count:Hide()
-			pin.countBack:Hide()
-		end
-		return
-	end
-	if not pin.count then
-		pin.countBack = pin:CreateTexture(nil, "OVERLAY", nil, 1)
-		pin.countBack:SetTexture(Shy.MEDIA .. "Glow")
-		pin.countBack:SetVertexColor(0, 0, 0, 0.8)
-		pin.countBack:SetSize(20, 16)
-		pin.countBack:SetPoint("CENTER", pin, "TOPRIGHT", 1, 0)
-		pin.count = UI.Words(pin, UI.NameFont(9, "OUTLINE"), nil, { world = true, justify = "CENTER" })
-		pin.count:SetDrawLayer("OVERLAY", 2)
-		Shy.Theme.Centre(pin.count, pin.countBack)
-	end
-	pin.count:SetText(("%d"):format(n))
-	pin.count:Show()
-	pin.countBack:Show()
-end
-
--- The town marks joined at this zoom (GROUP). In a fixed order, each not yet joined takes in every later one within
--- reach of it; it stands for them all where it is, they wait out of sight.
-function Group(force)
-	local s = View.Scale()
-	local w, h = View.Size()
-	if not (w and s and s > 0) then return end
-	if not force and grouped.s and math.abs(s / grouped.s - 1) <= GROUP.step then return end
-	grouped.s = s
-	local reach = Reach()
-	local list = {}
-	for _, kind in ipairs(GROUP.kinds) do
-		local pool = pools[kind]
-		for i = 1, shown[kind] or 0 do
-			local pin = pool[i]
-			pin.group, pin.lead = nil, nil
-			if pin.x then list[#list + 1] = pin end
-		end
-	end
-	for i, pin in ipairs(list) do
-		if not pin.lead then
-			pin.lead = pin
-			local members
-			for j = i + 1, #list do
-				local other = list[j]
-				if not other.lead and ((other.x - pin.x) * w) ^ 2 + ((other.y - pin.y) * h) ^ 2 < reach * reach then
-					members = members or { pin }
-					members[#members + 1] = other
-					other.lead = pin
-				end
-			end
-			pin.group = members
-		end
-	end
-	for _, pin in ipairs(list) do
-		if pin.lead == pin then
-			View.Stand(pin, pin.x, pin.y)
-		else
-			pin:Hide()
-		end
-		Badge(pin, pin.group and #pin.group)
-	end
 end
 
 -- An atlas at its own size, kept within MOST.
@@ -429,6 +247,13 @@ local function Put(pin, position, name)
 	View.Stand(pin, x, y)
 end
 
+-- Whether a numbered pin of ShyQuest's route stands on x, y of the map: the pin's badge wears what is there, and
+-- nothing is drawn under it.
+local function Under(map, x, y)
+	local quest = Shy.addons.Quest
+	return quest ~= nil and quest.PinOn ~= nil and x ~= nil and quest:PinOn(map, x, y) == true
+end
+
 -- A flight point not found yet: faded, and says whose it is.
 local function Unfound(pin, neutral, horde)
 	pin.icon:SetDesaturated(true)
@@ -437,60 +262,49 @@ local function Unfound(pin, neutral, horde)
 		or UNDISCOVERED_FACTION_FLIGHTPOINT:format(horde and FACTION_HORDE or FACTION_ALLIANCE)
 end
 
-local FLIGHT = "FlightPath"   -- the game's flight master sign (its map legend's), where the tracking has none
 local SIDE = { Alliance = "A", Horde = "H" }
 
--- The flight master's sign: the minimap tracking's, as the town services wear theirs; else the game's map sign.
-local flightFile
+-- A flight master's picture: the family's wing.
 local function FlightSign(pin)
-	if flightFile == nil then
-		flightFile = false
-		for index = 1, C_Minimap.GetNumTrackingTypes() do
-			local filter = C_Minimap.GetTrackingFilter(index)
-			if filter and filter.filterID == Enum.MinimapTrackingFilter.TaxiNode then
-				local info = C_Minimap.GetTrackingInfo(index)
-				flightFile = info and info.texture or false
-			end
-		end
+	if not pin.winged then
+		pin.winged = true
+		Shy.Art.Set(pin.icon, "flight")
+		pin.icon:SetSize(DRAWN.flight, DRAWN.flight)
+		pin:SetSize(DRAWN.flight, DRAWN.flight)
 	end
-	if not flightFile then return Atlas(pin, FLIGHT) end
-	pin.icon:SetTexture(flightFile)
-	pin.icon:SetSize(POI, POI)
-	pin:SetSize(POI, POI)
-	return true
 end
 
 -- The game's flight points where its map has them. Where it gives none (this client's zone maps), ShyWay's flight
--- masters on that map, in the game's sign: the same pin, its hover and its lit way.
+-- masters on that map: the same pin, its hover and its lit way.
 local function Flights(map)
 	local drawn = 0
 	if C_TaxiMap.ShouldMapShowTaxiNodes(map) then
 		for _, node in ipairs(C_TaxiMap.GetTaxiNodesForMap(map) or {}) do
 			if ns.Ours(node) and node.atlasName then
-				local pin = Take("flights", "PIN_FRAME_LEVEL_FLIGHT_POINT")
-				local atlas = node.textureKit and (node.textureKit .. "-" .. node.atlasName) or node.atlasName
-				if Atlas(pin, atlas) then
+				drawn = drawn + 1
+				if not Under(map, node.position:GetXY()) then
+					local pin = Take("flights", "PIN_FRAME_LEVEL_FLIGHT_POINT")
+					FlightSign(pin)
 					if node.isUndiscovered then
 						Unfound(pin, node.faction == Enum.FlightPathFaction.Neutral, node.faction == Enum.FlightPathFaction.Horde)
 					end
 					pin.node = node.nodeID
 					Put(pin, node.position, node.name)
-					drawn = drawn + 1
 				end
 			end
 		end
 	end
 	if drawn > 0 then return end
 	local side = SIDE[UnitFactionGroup("player")]
-	local known = Shy.Way.Flights()
 	for _, stop in ipairs(Shy.Way.Stops()) do
-		if stop.by == "flight" and stop.node and stop.map == map and stop.x and (stop.whose == "" or stop.whose == side) then
+		if stop.by == "flight" and stop.node and stop.map == map and stop.x and (stop.whose == "" or stop.whose == side)
+			and not Under(map, stop.x, stop.y) then
 			local pin = Take("flights", "PIN_FRAME_LEVEL_FLIGHT_POINT")
-			if FlightSign(pin) then
-				if not known[stop.node] then Unfound(pin, stop.whose == "", stop.whose == "H") end
-				pin.node, pin.name = stop.node, stop.name
-				View.Stand(pin, stop.x, stop.y)
-			end
+			FlightSign(pin)
+			-- (Pale only where you surely lack it. One not read yet, with no flight map opened since, stands whole.)
+			if Shy.Way.FlightNew(stop.node) then Unfound(pin, stop.whose == "", stop.whose == "H") end
+			pin.node, pin.name = stop.node, stop.name
+			View.Stand(pin, stop.x, stop.y)
 		end
 	end
 end
@@ -505,58 +319,49 @@ local function Spot(map, door)
 	if x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then return x, y end
 end
 
--- A door's pin: the swirling sign of a way in, a dungeon's or a raid's (kind), bright for one at your level.
+-- A door's pin: the painted way in, a dungeon's or a raid's (kind), bright for one at your level.
 local function Door(kind)
 	local pin = Take("doors", "PIN_FRAME_LEVEL_AREA_POI")
-	if not pin.portal then
-		-- (The swirl turns about its middle: slowly, and quicker while the mouse is on it.)
-		pin.portal = pin.icon:CreateAnimationGroup()
-		pin.portal:SetLooping("REPEAT")
-		pin.portal.turn = pin.portal:CreateAnimation("Rotation")
-		pin.portal.turn:SetDegrees(-360)
-		pin.portal.turn:SetDuration(DOOR.turn)
-		pin:HookScript("OnEnter", function(self)
-			if self.portal then self.portal.turn:SetDuration(DOOR.quick) end
-		end)
-		pin:HookScript("OnLeave", function(self)
-			if self.portal then self.portal.turn:SetDuration(DOOR.turn) end
-		end)
+	kind = kind == "raid" and kind or "dungeon"
+	if pin.door ~= kind then
+		pin.door = kind
+		Shy.Art.Set(pin.icon, kind)
+		pin.icon:SetSize(DRAWN.door, DRAWN.door)
+		pin:SetSize(DRAWN.door, DRAWN.door)
 	end
-	pin.icon:SetAtlas(DOOR.sign[kind] or DOOR.sign.dungeon)
-	pin.icon:SetSize(DOOR.size, DOOR.size)
-	pin.icon:Show()
-	pin:SetSize(DOOR.size, DOOR.size)
 	return pin
 end
 
--- Once its levels are known: pale away from yours, and turning.
+-- Once its levels are known: pale away from yours.
 local function Light(pin)
 	local level = UnitLevel("player")
 	local yours = not pin.low or (level >= pin.low and (not pin.high or pin.high == 0 or level <= pin.high))
 	local light = yours and 1 or DOOR.pale
 	pin.icon:SetVertexColor(light, light, light, 1)
 	pin.icon:SetDesaturated(not yours)
-	if not pin.portal:IsPlaying() then pin.portal:Play() end
 end
 
--- Every door wears the same swirl: the game's own entrances where its map has them, then every other dungeon the
--- journal has, at its door.
+-- Every door wears the same picture: the game's own entrances where its map has them, then every other dungeon
+-- the journal has, at its door.
 local function Dungeons(map)
 	local stood = {}        -- the dungeons the game's own entrances stand for
 	for _, door in ipairs(C_EncounterJournal.GetDungeonEntrancesForMap(map) or {}) do
-		local raid = door.atlasName and door.atlasName:find("Raid", 1, true)
-		local pin = Door(raid and "raid" or "dungeon")
-		pin.text = door.description ~= "" and door.description or nil
-		pin.low, pin.high = DungeonLevels(door)
 		-- (The journal's dungeon of that name: a click goes in.)
-		pin.dungeon = ns.Dungeons and ns.Dungeons.ByName and ns.Dungeons.ByName(door.name) or nil
-		if pin.dungeon then stood[pin.dungeon] = true end
-		if pin.dungeon and not pin.low then
-			local one = Shy.Instances.ByMap(pin.dungeon)
-			pin.low, pin.high = one.low, one.high
+		local dungeon = ns.Dungeons and ns.Dungeons.ByName and ns.Dungeons.ByName(door.name) or nil
+		if dungeon then stood[dungeon] = true end
+		if not Under(map, door.position:GetXY()) then
+			local raid = door.atlasName and door.atlasName:find("Raid", 1, true)
+			local pin = Door(raid and "raid" or "dungeon")
+			pin.text = door.description ~= "" and door.description or nil
+			pin.low, pin.high = DungeonLevels(door)
+			pin.dungeon = dungeon
+			if pin.dungeon and not pin.low then
+				local one = Shy.Instances.ByMap(pin.dungeon)
+				pin.low, pin.high = one.low, one.high
+			end
+			Light(pin)
+			Put(pin, door.position, door.name)
 		end
-		Light(pin)
-		Put(pin, door.position, door.name)
 	end
 	local J, journal = ns.Dungeons, ns.Journal
 	if not (J and journal and journal.Door) then return end
@@ -564,7 +369,7 @@ local function Dungeons(map)
 		local door = not stood[one.map] and journal.Door(one.map)
 		local x, y
 		if door then x, y = Spot(map, door) end
-		if x then
+		if x and not Under(map, x, y) then
 			local pin = Door(one.kind)
 			pin.dungeon, pin.low, pin.high, pin.name = one.map, one.low, one.high, one.name
 			Light(pin)
@@ -586,8 +391,8 @@ local function Points(map)
 				if x1 then
 					pin.icon:SetTexture("Interface\\Minimap\\POIIcons")
 					pin.icon:SetTexCoord(x1, x2, y1, y2)
-					pin.icon:SetSize(POI, POI)
-					pin:SetSize(POI, POI)
+					pin.icon:SetSize(DRAWN.glyph, DRAWN.glyph)
+					pin:SetSize(DRAWN.glyph, DRAWN.glyph)
 					drawn = true
 				end
 			end
@@ -621,8 +426,8 @@ local function Directions(map)
 	local pin = Take("directions", "PIN_FRAME_LEVEL_ACTIVE_QUEST")
 	pin.icon:SetTexture("Interface\\Minimap\\POIIcons")
 	pin.icon:SetTexCoord(x1, x2, y1, y2)
-	pin.icon:SetSize(DIRECTIONS, DIRECTIONS)
-	pin:SetSize(DIRECTIONS, DIRECTIONS)
+	pin.icon:SetSize(DRAWN.way, DRAWN.way)
+	pin:SetSize(DRAWN.way, DRAWN.way)
 	local x, y = info.position:GetXY()
 	pin.goal = { map = map, x = x, y = y, name = info.name }
 	Put(pin, info.position, info.name)
@@ -631,26 +436,83 @@ end
 -- Town services: ShyQuest's, of the kinds switched on there, drawn as the map's other places. Flight masters and
 -- spirit healers are the map's own layers, while they show any here. Each stands on its own place: nothing moves as
 -- others come and go.
-local function Services(map)
+-- A city has 150 with every kind on, so only those in view and SVC.margin views round it are laid (the window). A
+-- pan or a zoom nearing the window's edge (SVC.near views of it left) lays a new window round the view: the services
+-- coming into it get a pin, those gone out give theirs back, and one still in keeps its pin as it is.
+--   SVC.pins: service -> its pin; SVC.spare: pins out of use; SVC.map and l, r, t, b: the window laid (shares).
+local SVC = { margin = 1, near = 0.5, pins = {}, spare = {}, map = false, l = 0, r = 0, t = 0, b = 0 }
+
+local function Release(service)
+	local pin = SVC.pins[service]
+	SVC.pins[service] = nil
+	pin:Hide()
+	pin.service = nil
+	SVC.spare[#SVC.spare + 1] = pin
+end
+
+local function ReleaseServices()
+	for service in pairs(SVC.pins) do Release(service) end
+	SVC.map = false
+end
+
+local function ServicePin()
+	local pin = table.remove(SVC.spare)
+	if not pin then
+		pin = View.Pin("PIN_FRAME_LEVEL_AREA_POI", 20, Tip, Click)
+		pin:SetScript("OnLeave", Leave)
+		pin.icon:ClearAllPoints()
+		pin.icon:SetPoint("CENTER")
+	end
+	return pin
+end
+
+-- Lays the window round the view on `map`. whole: everything laid anew (another map, or what is shown changed).
+local function LayServices(map, whole)
 	local quest = Shy.addons.Quest
-	if not (quest and quest.Services) then return end
+	if whole then ReleaseServices() end
+	if not (map and quest and quest.Services) then return end
+	local l, r, t, b = Shy.Maps.Seen(SVC.margin)
+	if not l then l, r, t, b = -math.huge, math.huge, -math.huge, math.huge end
+	SVC.map, SVC.l, SVC.r, SVC.t, SVC.b = map, l, r, t, b
+	for service in pairs(SVC.pins) do
+		if service.x < l or service.x > r or service.y < t or service.y > b then Release(service) end
+	end
 	-- (Flight points stood on this map: drawn before these, KINDS.)
 	local flights = false
 	for i = 1, shown.flights or 0 do
 		if pools.flights[i].x then flights = true end
 	end
 	for _, one in ipairs(quest:Services(map)) do
-		local own = ns.OWN_SERVICES[one.kind] and (one.kind ~= "flight" or flights or not T.db.flights)
-		if one.picture and not own then
-			local pin = Take("services", "PIN_FRAME_LEVEL_AREA_POI")
-			pin.icon:SetTexture(one.picture)
-			pin.icon:SetSize(POI, POI)
-			pin:SetSize(POI, POI)
+		if not SVC.pins[one] and one.x >= l and one.x <= r and one.y >= t and one.y <= b and one.picture
+			and not (ns.OWN_SERVICES[one.kind] and (one.kind ~= "flight" or flights or not T.db.flights))
+			and not Under(map, one.x, one.y) then
+			local pin = ServicePin()
+			-- (The family's picture of that service; one it has none of wears ShyQuest's.)
+			if pin.picture ~= one.kind then
+				pin.picture = one.kind
+				if not Shy.Art.Set(pin.icon, one.kind) then UI.Mipped(pin.icon, one.picture) end
+				pin.icon:SetSize(DRAWN.glyph, DRAWN.glyph)
+				pin:SetSize(DRAWN.glyph, DRAWN.glyph)
+			end
 			pin.service, pin.name, pin.text, pin.map = one, one.name, one.what, map
+			SVC.pins[one] = pin
 			View.Stand(pin, one.x, one.y)
 		end
 	end
 end
+local LayWindow = Shy.Clocked("maps: places laid, services' window", LayServices)
+
+local function Services(map)
+	LayServices(map, true)
+end
+
+-- A pan or a zoom step: a new window once the view nears the edge of the one laid.
+local function Window()
+	if not SVC.map or SVC.map ~= View.Map() or not View.IsOpen() then return end
+	local l, r, t, b = Shy.Maps.Seen(SVC.near)
+	if l and (l < SVC.l or r > SVC.r or t < SVC.t or b > SVC.b) then LayWindow(SVC.map) end
+end
+Shy.Maps.OnPan(Window)
 
 -- on: whether the kind is switched on (none: its own key in the settings).
 local KINDS = {
@@ -661,23 +523,33 @@ local KINDS = {
 	{ key = "places", fill = Points },
 	{ key = "links", fill = Links },
 }
+-- (Each kind laid on a clock of its own: the task manager says which one a slow lay was.)
+for _, kind in ipairs(KINDS) do kind.fill = Shy.Clocked("maps: places laid, " .. kind.key, kind.fill) end
 
 -- What the marks say beyond the map and the settings: your level (a door's light) and the flight points you know.
 local function Sign()
 	local known = 0
 	for _ in pairs(Shy.Way.Flights()) do known = known + 1 end
-	return (UnitLevel("player") or 0) * 4096 + known
+	-- (ShyWay off or on is another sign: its flight points go or come. So is ShyQuest: its town services.)
+	return (UnitLevel("player") or 0) * 4096 + known + (Shy.Way.missing and 0.5 or 0) + (Shy.addons.Quest and 0.25 or 0)
+end
+
+-- Where ShyQuest's numbered pins stand (nothing is drawn under them: Under).
+local function Placed()
+	local quest = Shy.addons.Quest
+	return quest and quest.PinsSaid and quest:PinsSaid() or 0
 end
 
 local run = 0               -- the laying under way: one begun again ends the last
 local signed                -- Sign() as the marks were laid
+local placed                -- Placed() as they were
 
 -- Lays the first kind, and returns what lays the next (nil once all are in): the view gives each a turn as
 -- the map opens.
 local function Refresh()
 	local map = View.Map()
-	Fold(true)
 	wipe(shown)
+	ReleaseServices()
 	rangesAsked = false
 	run = run + 1
 	local mine, at = run, 0
@@ -685,9 +557,9 @@ local function Refresh()
 		for kind, pool in pairs(pools) do
 			for i = (shown[kind] or 0) + 1, #pool do pool[i]:Hide() end
 		end
-		Group(true)
 		-- (The level ranges not in yet: the doors' lights are laid again once they are.)
 		signed = (ranges or not rangesAsked) and Sign() or nil
+		placed = Placed()
 		return nil
 	end
 	if not (map and View.IsOpen()) or C_Map.GetMapDisplayInfo(map) then return Done() end
@@ -712,22 +584,17 @@ local function RefreshNow()
 	while more do more = more() end
 end
 
+-- (Each mark on its own place, at every zoom: none stands for another. A zoom out may near the services' window's
+-- edge: Window.)
 local function Restand()
-	-- (A zoom folds a fan: every mark joined anew. While one is out, its marks keep where they were fanned.)
-	local folded = fan ~= nil and View.Scale() ~= fan.s
-	if folded then Fold(true) end
-	local fanned = {}
-	if fan then
-		for _, pin in ipairs(fan.members) do fanned[pin] = true end
-	else
-		Group(folded)
-	end
 	for kind, pool in pairs(pools) do
 		for i = 1, shown[kind] or 0 do
 			local pin = pool[i]
-			if pin:IsShown() and not fanned[pin] then View.Stand(pin, pin.x, pin.y) end
+			if pin:IsShown() then View.Stand(pin, pin.x, pin.y) end
 		end
 	end
+	for _, pin in pairs(SVC.pins) do View.Stand(pin, pin.x, pin.y) end
+	Window()
 end
 
 -- (Kept while the map is closed: laid again only for another map, or once something of theirs changed.)
@@ -735,10 +602,9 @@ local layer = ns.Layer({
 	id = "places",
 	later = true,
 	keep = true,
-	Kept = function() return signed ~= nil and signed == Sign() end,
+	Kept = function() return signed ~= nil and signed == Sign() and placed == Placed() end,
 	Map = Refresh,
 	Scale = Restand,
-	Close = function() Fold() end,
 	Use = function(on) if not on then RefreshNow() end end,
 })
 
@@ -749,6 +615,18 @@ end)
 -- The town services switched on changed (ShyQuest's finder or this map's menu).
 Shy:On("SHY_TOWN_SERVICES", function()
 	if View.Again(layer) then RefreshNow() end
+end)
+
+-- (A part turned off or on while the map is open: ShyQuest's town services, ShyWay's flight points.)
+local function Joined()
+	if signed ~= Sign() and View.Again(layer) then RefreshNow() end
+end
+Shy:On("SHY_SLEPT", Joined)
+Shy:On("SHY_JOINED", Joined)
+
+-- ShyQuest drew your route again: laid again only where its numbered pins moved, while the map is up.
+Shy:On("SHY_QUEST_PLACES", function()
+	if View.IsOpen() and placed ~= Placed() and View.Again(layer) then RefreshNow() end
 end)
 
 local events = CreateFrame("Frame")

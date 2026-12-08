@@ -3,8 +3,8 @@
 ## Notes: Your class on your keys, laid out once for every level |cff888888/shy keys|r
 ## Author: Shyce Cream
 ## Category: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffUI|r
-## Version: 5.4.10
-## X-Date: 2026-12-04
+## Version: 5.7.1
+## X-Date: 2026-12-07
 ## IconTexture: Interface\AddOns\ShyKeys\Media\ShyKeysMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1

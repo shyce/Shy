@@ -396,6 +396,7 @@ local function NewCorpse(s, guid, creature, name)
 	end
 	book.n = book.n + 1
 	book.name = book.name or name
+	ns.Worth.Seen(creature)   -- (what a kill of it is worth moved)
 	if not Counting(s) then return true end
 	s.corpses = s.corpses + 1
 	local mob = s.mobs[creature]
@@ -481,7 +482,10 @@ local function Cleared(slot)
 	-- (Your own drops are kept whether a session counts or not: the finder says them.)
 	if loot.creature then
 		local book = T.db.seen[loot.creature]
-		if book then book.i[item] = (book.i[item] or 0) + n end
+		if book then
+			book.i[item] = (book.i[item] or 0) + n
+			ns.Worth.Seen(loot.creature)
+		end
 	end
 	local s = S.Current()
 	if not Counting(s) then return end

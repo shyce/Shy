@@ -62,6 +62,7 @@ end
 -- One whose spells you've lost (a talent dropped) leaves its key, said once for all of them.
 local function Grow()
 	soon = false
+	if ns.T.asleep then return end
 	if InCombatLockdown() then
 		growing = true
 		return
@@ -150,6 +151,7 @@ Keys.Follow = Follow
 -- The build changed (another was picked, or the talents now fit another): a character whose keys were laid
 -- out here has them laid out again for it, and is told. In a fight it waits for the end of it.
 local function Turn()
+	if ns.T.asleep then return end
 	if InCombatLockdown() then
 		turning = true
 		return

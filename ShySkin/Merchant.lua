@@ -60,6 +60,10 @@ local L = {
 	cap = 18,                              -- a caption's line
 	card = 46, cardGap = 4, cardSlot = Slot.SIZES.medium, cardPad = 10,   -- an order: its height, the gap, its slot and inset
 	after = 8,                             -- from the last order to the list's caption
+	swap = 64, swapTop = 8, swapLine = 16, -- a swap: its height, its first line down from its top, a line's pitch
+	swapOld = 16, swapGap = 3, swapShow = 6,   -- ... an old one's picture, between two, the most of them shown
+	stepRoom = 330,                        -- the least room an order's words and keys have for its count to stand beside Buy
+	swapKeys = 96, swapKey = 22, swapFoot = 6, -- ... its count and its button, one over the other: their width and height, and up from its foot
 	row = 38, rowGap = 2, rowSlot = Slot.SIZES.medium, rowPad = 6,        -- a good: its height, the gap, its slot and inset
 	rowLeft = 6 + Slot.SIZES.medium + 9, rowEnd = 8,                      -- ... where its words start, and how far in they end
 	col = 196, colGap = 10, cols = 3,      -- a column's least width, between two, the most of them
@@ -95,7 +99,11 @@ local WORDS = {
 	asksAll = "The game asks before buying these, so use each one's own button.",
 	asksSome = "The game asks before buying some of these, so use their own buttons.",
 	buyN = "Buy %d", buyIt = "Buy", buying = "Buying", times = "%d \195\151 %s", leaves = "Leaves you", done = "Bought", of = "%d of %d", out = "sold out", left = "%d left", have = "you have %d",
-	quest = "quest", restock = "restock", upgrade = "upgrade", learn = "can learn", known = "known",
+	quest = "quest", restock = "restock", upgrade = "upgrade", learn = "can learn", known = "known", better = "better",
+	swapCap = "BETTER %s HERE", swapAnd = " AND ", swap = "Swap", swapped = "Swapped", swapSell = "Sell old",
+	health = "%d health", mana = "%d mana",
+	swapGives = { health ="Restores %d health. Yours: %d", mana = "Restores %d mana. Yours: %d" },
+	swapOld = "Sell %d old", swapKeep = "%d old in your bags", swapMore = "+%d", swapCarry = "you'll carry %d", orderCarry = "%d in all",
 	forQuest = "For %s", aQuest = "a quest", stockUp = "Stock up", missing = "Buy what's missing",
 	stacks = "Sold in stacks of %d.", afford = "You can afford %d of the %d you need.",
 	onePurchase = "One purchase buys %d of the %d you need.", noneLeft = "The vendor has none left.",
@@ -113,8 +121,9 @@ local SELL = "sell"   -- the sheet as what to sell
 
 local M              -- the module
 local desk           -- our window (Shop.Desk)
-local own = { cards = {}, rows = {}, sellHeads = {}, sellRows = {}, yield = {} }   -- our frames, made once
-local visit = {}     -- this visit: mode, pick, count, find, orders, known, sold, repaired, selling, repairing, role, waiting, keyWide
+local own = { cards = {}, swaps = {}, rows = {}, sellHeads = {}, sellRows = {}, yield = {} }   -- our frames, made once
+local visit = {}     -- this visit: mode, pick, count, find, orders, swaps, owed, known, sold, repaired, selling, repairing, role, waiting, keyWide
+local SWAP = { none = {} }   -- older food and drink swapped for better (below)
 local goods = {}     -- the vendor's items, as last read
 local Refresh, Stale, Draw
 
@@ -419,12 +428,39 @@ local function RowLeave()
 	ResetCursor()
 end
 
+-- The secure button laid over a row takes the mouse from it, and hands its hover back. The row keeps its tooltip
+-- through that: it is built once a hover, not again as the button comes.
+local function Covered(self)
+	local b = self.over
+	return b ~= nil and b.widget == self and b:IsShown() and b:IsMouseOver()
+end
+
+-- (The clock is the row's own work: what fills the tooltip is the game's, and whoever adds to it, on clocks of theirs.)
+local Lit = Shy.Clocked("skin: a vendor's row pointed at", function(self)
+	self.hot:Show()
+	-- A good is dragged off its row by the game's own code: a secure button under the mouse takes the drag, and
+	-- hands the click back.
+	self.over = own.carry:Under(self, own.area)
+end)
+local function Pointed(self)
+	if not (GameTooltip:IsOwned(self) and GameTooltip:IsShown()) then RowEnter(self) end
+	Lit(self)
+end
+
+local function Left(self)
+	if Covered(self) then return end
+	self.hot:Hide()
+	RowLeave()
+end
+
 -- Buys what the order on this button still needs. A purchase the game confirms first (alternate
 -- currency, non-refundable, high price) goes through Blizzard's own popup.
 local function BuyOrder(self)
 	local order = self.order
 	local g = order and order.good
 	if not g or order.missing <= 0 then return end
+	-- (With a count on its card: as many as that says.)
+	if self.n then return SWAP.Buy(g, self.n) end
 	local qty = Plan(g, order.missing)
 	if qty <= 0 then return end
 	if self.extendedCost or self.showNonrefundablePrompt then
@@ -443,7 +479,8 @@ local function All()
 		local g = order.good
 		if g and order.missing > 0 then
 			if Direct(g) then
-				local qty, spent = Plan(g, order.missing, money)
+				-- (A count stepped on its card is the count.)
+				local qty, spent = Plan(g, order.stock and visit.counts and visit.counts[order.key] or order.missing, money)
 				if qty > 0 then
 					list[#list + 1] = { good = g, qty = qty }
 					money, cost = money - spent, cost + spent
@@ -615,7 +652,7 @@ end
 
 -- A caption in small capitals.
 local function Caption(parent)
-	local cap = Text(parent, UI.TextFont(10), C.dim)
+	local cap = Text(parent, UI.TextFont(UI.TYPE.small), C.dim)
 	cap:Hide()
 	return cap
 end
@@ -649,16 +686,149 @@ local function Card(i)
 	end)
 	card.item:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	card.buy = Shop.Button(card, "go", BuyOrder)
-	card.buy:SetHeight(20)
+	card.buy:SetHeight(L.swapKey)
 	card.buy:SetPoint("RIGHT", -L.cardPad, 0)
-	card.word = Text(card, UI.NameFont(11), C.good)
+	-- How many, beside the button: for your supplies, where the card is wide enough (a quest asks what it asks).
+	card.step = Shop.Stepper(card, { width = L.swapKeys, height = L.swapKey, onChange = function(n)
+		local order = card.buy.order
+		if not order then return end
+		visit.counts = visit.counts or {}
+		visit.counts[order.key] = n
+		Stale()
+	end })
+	card.step:SetPoint("RIGHT", card.buy, "LEFT", -6, 0)
+	card.step:Hide()
+	card.word = Text(card, UI.NameFont(UI.TYPE.note), C.good)
 	card.word:SetPoint("RIGHT", -L.cardPad - 2, 0)
 	card.word:SetText(WORDS.done)
-	card.name = Text(card, UI.TitleFont(13))
+	card.name = Text(card, UI.TitleFont(UI.TYPE.label))
 	card.name:SetPoint("BOTTOMLEFT", card.item, "RIGHT", 10, 1)
-	card.count = Text(card, UI.NameFont(11), C.alert)
+	card.count = Text(card, UI.NameFont(UI.TYPE.note), C.alert)
 	card.count:SetPoint("TOPLEFT", card.item, "RIGHT", 10, -2)
 	own.cards[i] = card
+	return card
+end
+
+-- A swap: the food or drink you carry that is an older tier, and the better one this vendor sells. One press sells
+-- every old one (ShyBags) and buys as many of the better as bring you back to what you carry.
+function SWAP.Click(self)
+	local swap = self.swap
+	local bags = Bags()
+	if not swap or swap.done or (bags and bags:Selling()) then return end
+	local selling = bags ~= nil and #swap.rows > 0 and (bags:Sell(swap.rows) or 0) > 0
+	local g = swap.good
+	-- (As many as the card's count says.)
+	local n = self.n or 0
+	if g and n > 0 and Direct(g) then
+		-- (Full bags take the new ones once the old are gone.)
+		if selling and Room() == 0 then visit.owed = { id = g.id, qty = n } else SWAP.Buy(g, n) end
+	end
+	Stale()
+end
+
+-- Buys `n` of a good, a purchase at a time, as far as your gold and the vendor's stock go.
+function SWAP.Buy(g, n)
+	local most, _, per = Most(g)
+	n = math.min(n, most)
+	while n > 0 do
+		local take = math.min(n, per)
+		BuyMerchantItem(g.index, take)
+		n = n - take
+	end
+end
+
+-- What a sale left owed (SWAP.Click with full bags): bought as the last old one goes.
+function SWAP.Owed()
+	local owed = visit.owed
+	local bags = Bags()
+	if not owed or (bags and bags:Selling()) then return end
+	visit.owed = nil
+	for _, g in ipairs(goods) do
+		if g.id == owed.id then
+			SWAP.Buy(g, owed.qty)
+			return
+		end
+	end
+end
+
+-- One of the old ones on a swap's card: its picture, small. Pointed at, it says what it is.
+function SWAP.Old(card, n)
+	local old = card.olds[n]
+	if old then return old end
+	old = CreateFrame("Frame", nil, card)
+	old:SetSize(L.swapOld, L.swapOld)
+	old:SetPoint("BOTTOMLEFT", L.cardPad + (n - 1) * (L.swapOld + L.swapGap), L.swapFoot)
+	old:EnableMouse(true)
+	old.rim = old:CreateTexture(nil, "BACKGROUND")
+	old.rim:SetPoint("TOPLEFT", -1, 1)
+	old.rim:SetPoint("BOTTOMRIGHT", 1, -1)
+	UI.Paint(old.rim, C.border, 1)
+	old.icon = old:CreateTexture(nil, "ARTWORK")
+	old.icon:SetAllPoints()
+	old.icon:SetTexCoord(unpack(Shop.ICON))
+	old:SetScript("OnEnter", function(self)
+		if not self.id then return end
+		UI.GameTipAt(self)
+		GameTooltip:SetItemByID(self.id)
+		GameTooltip:Show()
+	end)
+	old:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	card.olds[n] = old
+	return old
+end
+
+function SWAP.Card(i)
+	local card = own.swaps[i]
+	if card then return card end
+	local left = L.cardPad + L.cardSlot + 10
+	card = CreateFrame("Frame", nil, own.stock)
+	card:SetHeight(L.swap)
+	card.fill = card:CreateTexture(nil, "BACKGROUND")
+	card.fill:SetAllPoints()
+	card.edge = card:CreateTexture(nil, "BORDER")
+	card.edge:SetPoint("TOPLEFT")
+	card.edge:SetPoint("BOTTOMLEFT")
+	card.edge:SetWidth(2)
+	-- The better one: its picture, its name, and under it what buying it comes to and what it restores.
+	card.item = CreateFrame("Frame", nil, card)
+	card.item:SetSize(L.cardSlot, L.cardSlot)
+	card.item:SetPoint("TOPLEFT", L.cardPad, -L.swapTop)
+	card.item:EnableMouse(true)
+	card.icon = card.item:CreateTexture(nil, "ARTWORK")
+	card.icon:SetAllPoints()
+	card.icon:SetTexCoord(unpack(Shop.ICON))
+	card.slot = Slot.New(card.item, { to = card.icon, icon = card.icon, size = L.cardSlot, hover = false })
+	card.item:SetScript("OnEnter", function(self)
+		local swap = card.swap
+		if not swap then return end
+		UI.GameTipAt(self)
+		if swap.good then GameTooltip:SetMerchantItem(swap.good.index) else GameTooltip:SetItemByID(swap.id) end
+		GameTooltip:Show()
+	end)
+	card.item:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	card.name = Text(card, UI.TitleFont(UI.TYPE.label))
+	card.name:SetPoint("TOPLEFT", left, -L.swapTop)
+	card.says = Text(card, UI.NameFont(UI.TYPE.note), C.dim)
+	card.says:SetPoint("TOPLEFT", left, -(L.swapTop + L.swapLine))
+	-- The old ones along its foot: a small picture each, then what selling them makes and what you'll carry.
+	card.olds = {}
+	card.more = Text(card, UI.NameFont(UI.TYPE.small), C.dim)
+	card.sell = Text(card, UI.NameFont(UI.TYPE.note), C.dim)
+	-- At its right end, how many to buy over the one button that does it all.
+	card.step = Shop.Stepper(card, { width = L.swapKeys, height = L.swapKey, onChange = function(n)
+		if not card.swap then return end
+		visit.counts = visit.counts or {}
+		visit.counts[card.swap.key] = n
+		Stale()
+	end })
+	card.step:SetPoint("TOPRIGHT", -L.cardPad, -L.swapTop)
+	card.buy = Shop.Button(card, "go", SWAP.Click)
+	card.buy:SetHeight(L.swapKey)
+	card.buy:SetPoint("BOTTOMRIGHT", -L.cardPad, L.swapFoot)
+	card.word = Text(card, UI.NameFont(UI.TYPE.note), C.good)
+	card.word:SetPoint("RIGHT", -L.cardPad - 2, 0)
+	card.word:SetText(WORDS.swapped)
+	own.swaps[i] = card
 	return card
 end
 
@@ -700,15 +870,15 @@ local function Row(i)
 	row.stack:SetFontObject(NumberFontNormal)
 	row.stack:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", 1, 0)
 	row.slot:Count(row.stack)
-	row.title = Text(row, UI.TitleFont(12))
+	row.title = Text(row, UI.TitleFont(UI.TYPE.body))
 	row.title:SetPoint("TOPLEFT", L.rowLeft, -6)
-	row.cost = Text(row, UI.NameFont(11), C.dim)
+	row.cost = Text(row, UI.NameFont(UI.TYPE.note), C.dim)
 	row.cost:SetPoint("BOTTOMLEFT", L.rowLeft, 6)
-	row.tag = Text(row, UI.NameFont(10), C.dim)
+	row.tag = Text(row, UI.NameFont(UI.TYPE.small), C.dim)
 	row.tag:SetPoint("BOTTOMRIGHT", -L.rowEnd, 6)
 	row.tag:SetJustifyH("RIGHT")
 	row.tag:SetWordWrap(false)
-	row.sub = Text(row, UI.NameFont(10), C.dim)
+	row.sub = Text(row, UI.NameFont(UI.TYPE.small), C.dim)
 	row.sub:SetPoint("LEFT", row.cost, "RIGHT", 7, 0)
 	-- (Cut short at the word, never run under it.)
 	row.sub:SetPoint("RIGHT", row.tag, "LEFT", -8, 0)
@@ -716,17 +886,8 @@ local function Row(i)
 
 	row.SplitStack = SplitStack
 	row.UpdateTooltip = RowEnter
-	row:SetScript("OnEnter", function(self)
-		self.hot:Show()
-		RowEnter(self)
-		-- A good is dragged off its row by the game's own code: a secure button under the mouse takes the drag, and
-		-- hands the click back.
-		own.carry:Under(self, own.area)
-	end)
-	row:SetScript("OnLeave", function(self)
-		self.hot:Hide()
-		RowLeave()
-	end)
+	row:SetScript("OnEnter", Pointed)
+	row:SetScript("OnLeave", Left)
 	row:SetScript("OnClick", RowClick)
 	-- (With no such button over the row, the drag is the row's own, out of a fight.)
 	row:SetScript("OnDragStart", function(self)
@@ -791,11 +952,11 @@ local function Build()
 	-- Max on its plate) and Buy with the sum at the right end, a fixed place each: nothing Buy's words do can move
 	-- the count from under the mouse. With none picked, how to buy stands where each of them will. What is being
 	-- bought is said in a hover.
-	own.gold = Text(shell.foot, UI.NameFont(12), C.head)
+	own.gold = Text(shell.foot, UI.NameFont(UI.TYPE.body), C.head)
 	own.gold:SetPoint("CENTER")
-	own.hint = Text(shell.foot, UI.TextFont(11), C.dim)
+	own.hint = Text(shell.foot, UI.TextFont(UI.TYPE.note), C.dim)
 	own.hint:SetPoint("LEFT", WIN.button, 0)
-	own.hintOne = Text(shell.foot, UI.TextFont(11), C.dim)
+	own.hintOne = Text(shell.foot, UI.TextFont(UI.TYPE.note), C.dim)
 	own.hintOne:SetPoint("RIGHT", -WIN.button, 0)
 	own.hintOne:SetJustifyH("RIGHT")
 	own.hintOne:SetText(WORDS.hintOne)
@@ -834,7 +995,7 @@ local function Build()
 
 	-- The orders and the goods, scrolling between the strip and the foot. All of it hangs from one frame, which
 	-- rises into place as the window opens.
-	local area = UI.ScrollArea(box, WIN.w, WIN.h, { smooth = true, shades = C.panel })
+	local area = UI.ScrollArea(box, WIN.w, WIN.h, { smooth = true, shades = C.hud })
 	area:ClearAllPoints()
 	area:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", 0, -L.stripFoot)
 	area:SetPoint("BOTTOMRIGHT", shell.foot, "TOPRIGHT", -6, 2)
@@ -843,19 +1004,20 @@ local function Build()
 	own.stock = CreateFrame("Frame", nil, own.sheet)
 	own.stock:SetPoint("TOPLEFT")
 	own.stock:SetSize(WIN.w, 1)
+	own.swapCap = Caption(own.stock)
 	own.buyCap = Caption(own.stock)
 	own.buyCap:SetText(WORDS.buy)
 	own.all = Shop.Button(own.stock, "go", BuyAll)
 	own.all:Hide()
 	own.listCap = Caption(own.stock)
-	own.none = Text(own.stock, UI.TextFont(12), C.dim)
+	own.none = Text(own.stock, UI.TextFont(UI.TYPE.body), C.dim)
 	own.none:Hide()
 	-- What to sell, in the goods' place.
 	own.sellPage = CreateFrame("Frame", nil, own.sheet)
 	own.sellPage:SetPoint("TOPLEFT")
 	own.sellPage:SetSize(WIN.w, 1)
 	own.sellPage:Hide()
-	own.sellNone = Text(own.sellPage, UI.TextFont(12), C.dim)
+	own.sellNone = Text(own.sellPage, UI.TextFont(UI.TYPE.body), C.dim)
 	own.sellNone:SetPoint("TOPLEFT", 4, -(L.top + 6))
 	own.sellNone:SetText(WORDS.sellNone)
 
@@ -880,15 +1042,74 @@ end
 
 -- What to buy
 
--- From ShyQuest: what to restock from these goods, most urgent first.
-local function Restock()
-	local quest = Shy.addons.Quest
-	if not quest or not quest.Supplies then return nil end
+-- The goods' items.
+function SWAP.Ids()
 	local ids = {}
 	for _, g in ipairs(goods) do
 		if g.id then ids[#ids + 1] = g.id end
 	end
-	return quest:Supplies(ids)
+	return ids
+end
+
+-- From ShyQuest: what to restock from these goods, most urgent first.
+local function Restock()
+	local quest = Shy.addons.Quest
+	if not quest or not quest.Supplies then return nil end
+	return quest:Supplies(SWAP.Ids())
+end
+
+-- From ShyQuest: the older food and drink you carry that these goods better (Shy.addons.Quest:Swaps), each with the
+-- good to buy and what selling the old makes: rows (ShyBags' sale rows for them), sells (how many), value; best: what
+-- the strongest old one restores.
+function SWAP.Now()
+	local quest = Shy.addons.Quest
+	local swaps = quest and quest.Swaps and quest:Swaps(SWAP.Ids())
+	if not swaps then return SWAP.none end
+	local byId = {}
+	for _, group in ipairs(visit.sale and visit.sale.groups or SWAP.none) do
+		for _, r in ipairs(group.rows) do byId[r.id] = r end
+	end
+	local out = {}
+	for _, swap in ipairs(swaps) do
+		for _, g in ipairs(goods) do
+			if g.id == swap.id then
+				swap.good, g.swap = g, true
+				swap.name, swap.texture, swap.link = g.info.name, g.info.texture, g.link
+				break
+			end
+		end
+		swap.rows, swap.sells, swap.value, swap.best, swap.olds = {}, 0, 0, 0, 0
+		for _, old in ipairs(swap.old) do
+			swap.best, swap.olds = math.max(swap.best, old.gives), swap.olds + old.count
+			local r = byId[old.id]
+			if r and r.value > 0 then
+				swap.rows[#swap.rows + 1] = r
+				swap.sells, swap.value = swap.sells + r.count, swap.value + r.value
+			end
+		end
+		if swap.good then out[#out + 1] = swap end
+	end
+	return out
+end
+
+-- The swaps to show: each offered this visit keeps its place, done once nothing old is left of it.
+function SWAP.Read()
+	local now, by = SWAP.Now(), {}
+	for _, swap in ipairs(now) do by[swap.key] = swap end
+	local list = visit.swaps or {}
+	visit.swaps = list
+	for i, shown in ipairs(list) do
+		local swap = by[shown.key]
+		if swap then
+			list[i], by[shown.key] = swap, nil
+		else
+			shown.done, shown.good = true, nil
+		end
+	end
+	for _, swap in ipairs(now) do
+		if by[swap.key] then list[#list + 1] = swap end
+	end
+	return list
 end
 
 -- What is wanted from these goods now: every item here a quest still needs, then what ShyQuest
@@ -904,9 +1125,14 @@ local function Wants()
 				missing = missing, have = have, need = need or have + missing, name = g.info.name, texture = g.info.texture, link = g.link }
 		end
 	end
+	-- (A kind being swapped is bought there: its swap counts only the good ones you carry.)
+	local swapped = {}
+	for _, swap in ipairs(visit.swaps or SWAP.none) do
+		if not swap.done then swapped[swap.key] = true end
+	end
 	for _, want in ipairs(Restock() or {}) do
 		for _, g in ipairs(goods) do
-			if g.id == want.id then
+			if g.id == want.id and not swapped[want.key] then
 				g.stock = true
 				list[#list + 1] = { key = want.key, good = g, stock = true, why = want.title, missing = want.missing,
 					have = want.have, need = want.need, held = C_Item.GetItemCount(g.id),
@@ -956,7 +1182,7 @@ end
 
 -- What stands out for you among the goods: wanted by a quest or your supplies, an upgrade, a recipe to learn.
 local function ForYou(g)
-	return g.wanted or g.stock or g.gear == "upgrade" or g.gear == "later" or g.learn or false
+	return g.wanted or g.stock or g.swap or g.gear == "upgrade" or g.gear == "later" or g.learn or false
 end
 
 -- Best for you: upgrades (the most first: gear, and recipes you can learn that make it), what you can wear later (the
@@ -1004,7 +1230,25 @@ local SORTS = {
 -- the count have left of `room`.
 local function Offer(card, order, room)
 	local missing, g = order.missing, order.good
-	card.buy.order = order
+	card.buy.order, card.buy.n = order, nil
+	-- Your supplies' count can be stepped, a stack of the vendor's at a time: Buy then says only the sum.
+	local steps = missing > 0 and g ~= nil and order.stock and Direct(g) and room >= L.stepRoom
+	card.step:SetShown(steps)
+	if steps then
+		local most, stack = Most(g)
+		card.step:Set(visit.counts and visit.counts[order.key] or missing, stack, math.max(stack, most), stack)
+		local n = card.step:Get()
+		local qty = math.min(n, most)
+		local price = g.info.price or 0
+		Fields(card.buy, g)
+		card.buy.n = qty
+		card.buy:Say(WORDS.buyIt .. DOT .. Shop.Money(math.floor(price * (qty > 0 and qty or n) / stack + 0.5)))
+		card.buy.tip = qty <= 0 and { WORDS.stockUp, WORDS.short .. "." } or nil
+		card.buy:SetOff(qty <= 0)
+		card.buy:Show()
+		card.word:Hide()
+		return room - card.buy:GetWidth() - 8 - L.swapKeys - 6, n
+	end
 	if missing > 0 and g then
 		local qty, cost, want, wantCost = Plan(g, missing)
 		local head = order.stock and WORDS.stockUp or WORDS.missing
@@ -1040,12 +1284,111 @@ local function FillCard(card, order, width)
 	card.icon:SetTexture(order.texture)
 	card.name:SetText(order.name or "")
 	Dress(card.name, card.slot, order.link)
-	local why = (missing > 0 and order.why) and UI.Wrap(C.dim, DOT .. order.why) or ""
-	card.count:SetText(WORDS.of:format(order.have, order.need) .. why)
+	local room, n = Offer(card, order, width - 2 * L.cardPad - L.cardSlot - 10)
+	room = math.max(40, room)
+	-- Why, in its color; then what you have of what you carry, or with a count to step, what you'll carry.
+	local why = (missing > 0 and order.why) and (order.why .. UI.Wrap(C.dim, DOT)) or ""
+	card.count:SetText(why .. UI.Wrap(missing > 0 and C.dim or C.good, n and WORDS.orderCarry:format(order.have + n)
+		or WORDS.of:format(order.have, order.need)))
 	UI.Ink(card.count, missing > 0 and tone or C.good)
-	local room = math.max(40, Offer(card, order, width - 2 * L.cardPad - L.cardSlot - 10))
+	-- (Never cut: beside a count there is less room, and the why alone says enough.)
+	if n and order.why and card.count:GetUnboundedStringWidth() > room then card.count:SetText(order.why) end
 	card.name:SetWidth(room)
 	card.count:SetWidth(room)
+end
+
+-- A swap's card: the better one and what buying it comes to, the old ones and what selling them makes, and one
+-- button for both. Done, it goes quiet in its place.
+function SWAP.Fill(card, swap, width)
+	card.swap, card.buy.swap = swap, swap
+	local open = not swap.done
+	UI.Paint(card.fill, open and C.hot or C.text, open and 0.10 or 0.05)
+	UI.Paint(card.edge, open and C.hot or C.good, 0.9)
+	card.icon:SetTexture(swap.texture)
+	card.name:SetText(swap.name or "")
+	Dress(card.name, card.slot, swap.link)
+	local g = swap.good
+	-- How many to buy: what brings you back to what you carry, until you step it (a stack of the vendor's at a time,
+	-- as far as one press buys). With enough good ones already, the old are only sold.
+	local buys = open and g ~= nil and swap.missing > 0 and Direct(g)
+	local n, qty, cost, wantCost = 0, 0, 0, 0
+	card.step:SetShown(buys)
+	if buys then
+		local most, stack = Most(g)
+		card.step:Set(visit.counts and visit.counts[swap.key] or swap.missing, stack, math.max(stack, most), stack)
+		n = card.step:Get()
+		qty = math.min(n, most)
+		local price = g.info.price or 0
+		cost, wantCost = math.floor(price * qty / stack + 0.5), math.floor(price * n / stack + 0.5)
+	end
+	card.buy.n = qty
+
+	-- What it restores, against the best of what you carry.
+	card.says:SetText((WORDS.swapGives[swap.bar] or WORDS.swapGives.health):format(swap.gives, swap.best))
+
+	-- The old ones, a picture each (the first few), and what they come to.
+	local shown = open and math.min(#swap.old, L.swapShow) or 0
+	for n = 1, shown do
+		local old = SWAP.Old(card, n)
+		old.id = swap.old[n].id
+		old.icon:SetTexture(C_Item.GetItemIconByID(old.id))
+		old:Show()
+	end
+	for n = shown + 1, #card.olds do card.olds[n]:Hide() end
+	local at, mid = L.cardPad + shown * (L.swapOld + L.swapGap), L.swapFoot + L.swapOld / 2
+	local past = open and #swap.old - shown or 0
+	card.more:SetShown(past > 0)
+	if past > 0 then
+		card.more:SetText(WORDS.swapMore:format(past))
+		card.more:ClearAllPoints()
+		card.more:SetPoint("LEFT", card, "BOTTOMLEFT", at, mid)
+		at = at + math.ceil(card.more:GetStringWidth()) + 4
+	end
+	at = at + (shown > 0 and 3 or 0)
+	card.sell:SetShown(open)
+	card.sell:ClearAllPoints()
+	card.sell:SetPoint("LEFT", card, "BOTTOMLEFT", at, mid)
+	-- (What you'll carry says why the count starts where it does.)
+	card.sell:SetText((swap.sells > 0 and (WORDS.swapOld:format(swap.sells) .. DOT .. "+" .. Shop.Money(swap.value))
+		or WORDS.swapKeep:format(swap.olds or 0)) .. (buys and (DOT .. WORDS.swapCarry:format(swap.have + n)) or ""))
+
+	-- The one button: both at once where both can be done, else the one that can.
+	local bags = Bags()
+	local busy = bags and bags:Selling()
+	local press = open and (buys or swap.sells > 0)
+	card.buy:SetShown(press)
+	card.word:SetShown(not open)
+	if press then
+		card.buy.tip = nil
+		if busy then
+			card.buy:Say(WORDS.selling:format(busy.done, busy.of))
+		elseif buys and swap.sells > 0 then
+			local net = cost - swap.value
+			-- (What the press comes to: the new ones less what the old fetch.)
+			card.buy:Say(WORDS.swap .. DOT .. (net >= 0 and Shop.Money(net) or ("+" .. Shop.Money(-net))))
+		elseif buys then
+			card.buy:Say(WORDS.buyIt .. DOT .. Shop.Money(qty > 0 and cost or wantCost))
+			if qty <= 0 then card.buy.tip = { WORDS.buyIt, WORDS.short .. "." } end
+		else
+			card.buy:Say(WORDS.swapSell .. DOT .. "+" .. Shop.Money(swap.value))
+		end
+		-- (As wide as the count over it, at the least.)
+		card.buy:SetWidth(math.max(L.swapKeys, card.buy:GetWidth()))
+		-- (Short of gold with old ones to sell: the press sells them, and what they fetch buys.)
+		card.buy:SetOff(busy ~= nil or (buys and qty <= 0 and swap.sells == 0))
+	end
+	local taken = press and card.buy:GetWidth() + 8 or (not open and card.word:GetStringWidth() + 10 or 0)
+	local room = math.max(40, width - 2 * L.cardPad - L.cardSlot - 10 - taken)
+	card.name:SetWidth(room)
+	card.says:SetWidth(room)
+	card.sell:SetWidth(math.max(20, width - L.cardPad - at - taken))
+end
+
+-- The words over the swaps: what is bettered here.
+function SWAP.Caption(swaps)
+	local words = {}
+	for _, swap in ipairs(swaps) do words[#words + 1] = swap.word:upper() end
+	return WORDS.swapCap:format(table.concat(words, WORDS.swapAnd))
 end
 
 -- The goods
@@ -1099,9 +1442,15 @@ local function FillGood(row, g)
 	Dress(row.title, row.slot, g.link)
 	row.stack:SetText((info.stackCount or 0) > 1 and info.stackCount or "")
 	GearMark(row, g.gear)
-	-- What is left, and what you carry.
+	-- What a food or drink restores for you (ShyQuest's word), what is left, and what you carry.
 	local out = info.numAvailable == 0
 	local said = {}
+	local quest = Shy.addons.Quest
+	if g.id and quest and quest.Restores then
+		local health, mana = quest:Restores(g.id)
+		if health and health > 0 then said[#said + 1] = WORDS.health:format(health) end
+		if mana and mana > 0 then said[#said + 1] = WORDS.mana:format(mana) end
+	end
 	if out then
 		said[#said + 1] = UI.Wrap(C.bad, WORDS.out)
 	elseif info.numAvailable and info.numAvailable > 0 then
@@ -1115,6 +1464,7 @@ local function FillGood(row, g)
 	local kind = Kind(g)
 	if g.wanted then word, tone = WORDS.quest, C.alert
 	elseif g.stock then word, tone = WORDS.restock, C.hot
+	elseif g.swap then word, tone = WORDS.better, C.hot
 	elseif kind == "known" then word = WORDS.known
 	elseif kind == "trade" then word = WORDS.trade
 	elseif kind == "skill" then word, tone = WORDS.skill:format(g.skillAt), C.alert
@@ -1129,7 +1479,7 @@ local function FillGood(row, g)
 	UI.Ink(row.tag, tone)
 	local picked = visit.pick == g.index
 	Lit(row, picked)
-	row.bar:SetShown(picked or g.wanted or g.stock or false)
+	row.bar:SetShown(picked or g.wanted or g.stock or g.swap or false)
 	UI.Paint(row.bar, picked and Theme.Accent or (g.wanted and C.alert or C.hot))
 	row.cost:SetText(Price(g))
 	-- As default: red for unusable, dim for unaffordable or out of stock; a recipe you know is dim too.
@@ -1230,7 +1580,7 @@ local function SellRow(i)
 	row:SetHeight(SELLROW.tall)
 	row.hot = row:CreateTexture(nil, "BACKGROUND")
 	row.hot:SetAllPoints()
-	UI.Paint(row.hot, C.hot, 0.08)
+	UI.Paint(row.hot, C.hot, UI.HOVER.row)
 	row.hot:Hide()
 	row.tick = UI.Checkbox(row, "", function() return row.r ~= nil and row.r.checked == true end, function() TickRow(row.r) end,
 		{ box = SELLROW.box })
@@ -1254,10 +1604,10 @@ local function SellRow(i)
 	row.house:SetJustifyH("RIGHT")
 	row.moneyWord = Text(row, UI.TextFont(SELLROW.coins), C.dim)
 	row.houseWord = Text(row, UI.TextFont(SELLROW.coins), C.dim)
-	row.name = Text(row, UI.NameFont(12), C.text)
+	row.name = Text(row, UI.NameFont(UI.TYPE.body), C.text)
 	row.name:SetPoint("TOPLEFT", left, -5)
 	row.name:SetWordWrap(false)
-	row.why = Text(row, UI.TextFont(10), C.dim)
+	row.why = Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.why:SetPoint("BOTTOMLEFT", left, 6)
 	row.why:SetWordWrap(false)
 	row:SetScript("OnClick", function(self) TickRow(self.r) end)
@@ -1409,7 +1759,7 @@ local function DrawBand(s, repairs, wide)
 		key:SetPoint("TOPRIGHT", shell.band, "TOPRIGHT", -WIN.pad, -10)
 		keyRoom = most + 10
 	end
-	local words = math.max(80, wide - shell.left - WIN.pad - 4 - keyRoom)
+	local words = math.max(80, wide - shell.left - WIN.pad - keyRoom)
 	shell.role:SetWidth(words)
 
 	local x = shell.left
@@ -1462,16 +1812,21 @@ local function DrawStrip(width, mode, backs, forYou)
 	own.filter:SetCount(ALL, #goods)
 	own.filter:SetCount(FOR_YOU, forYou > 0 and forYou or nil)
 	own.filter:SetCount(BACK, backs > 0 and backs or nil)
+	-- A choice with nothing in it isn't offered; with only All left there is nothing to choose, and no row of it.
+	own.filter:SetOffered(FOR_YOU, forYou > 0)
+	own.filter:SetOffered(BACK, backs > 0)
+	local choice = own.filter:Offered() > 1
+	own.filter:SetShown(choice)
 	if own.filter.selected ~= mode then own.filter:Select(mode) end
 	local sorts = visit.gearVendor == true and mode ~= BACK
 	own.sort:SetShown(sorts)
 	if sorts and own.sort.selected ~= (visit.sort or BEST) then own.sort:Select(visit.sort or BEST) end
-	local filter, sort = own.filter:GetWidth(), sorts and own.sort:GetWidth() or 0
-	local wrapped = filter + 10 + (sorts and sort + 10 or 0) + L.searchLeast > width
+	local filter, sort = choice and own.filter:GetWidth() + 10 or 0, sorts and own.sort:GetWidth() or 0
+	local wrapped = filter + (sorts and sort + 10 or 0) + L.searchLeast > width
 	local y = wrapped and -(L.strip + L.stripGap) or 0
 	own.sort:ClearAllPoints()
-	if wrapped then own.sort:SetPoint("TOPLEFT", 0, y) else own.sort:SetPoint("LEFT", own.filter, "RIGHT", 10, 0) end
-	local used = wrapped and 0 or filter + 10
+	if wrapped or not choice then own.sort:SetPoint("TOPLEFT", 0, y) else own.sort:SetPoint("LEFT", own.filter, "RIGHT", 10, 0) end
+	local used = wrapped and 0 or filter
 	local room = width - used - (sorts and sort + 10 or 0)
 	own.search:ClearAllPoints()
 	own.search:SetPoint("TOPRIGHT", 0, y - 1)
@@ -1484,10 +1839,36 @@ end
 
 -- The sheet: what to buy as cards, then the goods the strip asks for (or what you sold) in columns, down the first
 -- and then the next.
-local function DrawSheet(orders, list, mode, width, room)
+local function DrawSheet(orders, list, mode, width, room, swaps)
 	local stock = own.stock
 	own.sheet:SetWidth(width)
 	local y, line = L.top, 0
+
+	-- The swaps lead: old food and drink for better, a card a kind.
+	local swapping, live = mode == BACK and 0 or #swaps, false
+	for _, swap in ipairs(swaps) do live = live or not swap.done end
+	own.swapCap:SetShown(swapping > 0)
+	if swapping > 0 then
+		own.swapCap:SetText(SWAP.Caption(swaps))
+		own.swapCap:ClearAllPoints()
+		own.swapCap:SetPoint("TOPLEFT", stock, "TOPLEFT", 2, -(y + 4))
+		UI.Ink(own.swapCap, live and C.hot or C.dim)
+		own.swapCap.line = line
+		y = y + L.cap + 4
+	end
+	for i = 1, swapping do
+		local card = SWAP.Card(i)
+		card:ClearAllPoints()
+		card:SetPoint("TOPLEFT", stock, "TOPLEFT", 0, -y)
+		card:SetWidth(width)
+		SWAP.Fill(card, swaps[i], width)
+		card.line = line
+		card:Show()
+		line = line + 1
+		y = y + L.swap + L.cardGap
+	end
+	for i = swapping + 1, #own.swaps do own.swaps[i]:Hide() end
+	if swapping > 0 then y = y + L.after end
 
 	-- The orders stand over the goods, whichever of those the strip shows.
 	local count, open = mode == BACK and 0 or #orders, 0
@@ -1606,7 +1987,7 @@ local function DrawFoot(mode, wide)
 	own.gold:SetText(Purse())
 	local gold = own.gold:GetUnboundedStringWidth()
 	gold = (issecretvalue(gold) or not gold) and 0 or gold
-	local foot = wide - 4
+	local foot = wide
 	local g = Picked()
 	B.buy:SetShown(g ~= nil)
 	own.count:SetShown(g ~= nil)
@@ -1676,7 +2057,7 @@ local function DrawSellFoot(wide)
 	local right = shell:Answers({ B.sell }, gold + 2 * L.apart)
 	own.gold:ClearAllPoints()
 	own.gold:SetPoint("LEFT", own.foot, "LEFT", WIN.button, 0)
-	own.gold:SetShown(WIN.button + gold + L.apart <= wide - 4 + right + WIN.between)
+	own.gold:SetShown(WIN.button + gold + L.apart <= wide + right + WIN.between)
 end
 
 Draw = function()
@@ -1691,11 +2072,20 @@ Draw = function()
 	-- The game's own window, empty under ours, is as wide (up to the width ours is made at): what the game opens
 	-- beside it stands clear of ours, and a window dragged wide never crowds the game's other panels off the screen.
 	Shop.Size(f, math.min(wide, WIN.w), f:GetHeight())
+	-- (The band, the strip, the sheet and the foot stand inside the look's frame, however thick: UI.BodyFlush.)
+	local inL, inR = UI.BodyFlush(box)
+	local across = wide - inL - inR
 
 	ReadGoods()
 	-- A currency's vendor (Merchant's Favor's): sorted for you. Any other keeps its own order.
 	visit.gearVendor = #visit.wallet > 0
 	local backs = GetNumBuybackItems()
+	-- What to sell, with ShyBags; its page only while there is a sale list to show.
+	local bags = Bags()
+	visit.sale = bags and bags:SaleList() or nil
+	if not visit.sale then visit.page = nil end
+	SWAP.Owed()
+	local swaps = SWAP.Read()
 	local orders = ReadOrders()
 	local forYou = 0
 	for _, g in ipairs(goods) do
@@ -1722,16 +2112,12 @@ Draw = function()
 		if visit.gearVendor then table.sort(list, SORTS[visit.sort or BEST]) end
 	end
 
-	-- What to sell, with ShyBags; its page only while there is a sale list to show.
-	local bags = Bags()
-	visit.sale = bags and bags:SaleList() or nil
-	if not visit.sale then visit.page = nil end
 	local selling = visit.page == SELL
 
 	local repairs = CanMerchantRepair() and true or false
-	DrawBand(Services(repairs), repairs, wide)
-	-- The sheet's width (the window's, less the band's inset, the area's and the scroll bar's) and the area's height.
-	local width = math.floor(wide - 4 - (WIN.pad - 2) - 6 - L.bar)
+	DrawBand(Services(repairs), repairs, across)
+	-- The sheet's width (the band's, less the strip's inset, the area's and the scroll bar's) and the area's height.
+	local width = math.floor(across - (WIN.pad - 2) - 6 - L.bar)
 	local room = tall - (UI.HEAD.window.line + UI.LINE) - WIN.band - WIN.foot - 6 - L.stripTop - L.stripFoot
 	own.strip:SetShown(not selling)
 	own.area:ClearAllPoints()
@@ -1743,14 +2129,14 @@ Draw = function()
 	own.area:SetPoint("BOTTOMRIGHT", own.shell.foot, "TOPRIGHT", -6, 2)
 	if selling then
 		DrawSell(width)
-		DrawSellFoot(wide)
+		DrawSellFoot(across)
 	else
 		own.sellPage:Hide()
 		own.stock:Show()
 		own.b.sell:Hide()
 		room = room - DrawStrip(width, mode, backs, forYou)
-		DrawSheet(orders, list, mode, width, room)
-		DrawFoot(mode, wide)
+		DrawSheet(orders, list, mode, width, room, swaps)
+		DrawFoot(mode, across)
 	end
 	desk:Motion()
 end
@@ -1858,6 +2244,7 @@ M = ns.Module({
 	group = "rebuilt",
 	words = "merchant shop buy sell repair",
 	Ready = function() return MerchantFrame ~= nil and Shop ~= nil and WIN ~= nil end,
+	opens = function() return MerchantFrame end,
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,

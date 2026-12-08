@@ -141,7 +141,11 @@ end
 -- Read again and shown on your pet's frame.
 function M.Update()
 	local frame = ns.Frames and ns.Frames.byKey.pet
-	if frame then M.Dress(frame.plate, Read()) end
+	if not frame then return end
+	local m, d, l = Read()
+	-- (No mood to show on a plate still waiting its turn: it is built bare.)
+	if m == nil and not ns.Frames.Built(frame) then return end
+	M.Dress(frame.plate, m, d, l)
 end
 
 local events = CreateFrame("Frame")

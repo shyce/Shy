@@ -18,6 +18,8 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyGear",
 	smallIcon = MEDIA .. "ShyGearSmall",
 	savedVariables = "ShyGearDB",
+	-- What a code of your setup carries. `mine` stays yours: a reward is never picked for you by someone's code.
+	share = { settings = "bags lean reward tooltip worse", mine = "take" },
 	defaults = {
 		lean = "balanced",   -- damage | balanced | tough
 		tooltip = true,
@@ -103,7 +105,9 @@ ns.refreshers = {}
 ns.awaited = {}     -- item ID -> true: an item a verdict waits on, not yet loaded (Items.lua)
 local pending
 local RETRY = 1     -- seconds before asking again for verdicts that waited on the game
-local retrying
+local TRIES = 30    -- times a verdict is asked again before it is left for the next look
+local retrying, blind
+local waiting, round = {}, {}   -- link -> times asked: verdicts that waited, and the ones asked again now
 
 local function RunRefreshers()
 	pending = false
@@ -126,14 +130,36 @@ function ns.Refresh()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- A verdict waited on the game (an item's tooltip, the gear worn, stats kept back): ask again soon.
-function ns.Later()
+-- A verdict waited on the game (an item's tooltip, the gear worn, stats kept back): ask again soon. Everything
+-- showing one is told only once one of them is given: asking again for what still waits changes nothing.
+local function Retry()
+	retrying = false
+	waiting, round = round, waiting
+	local given = blind
+	blind = nil
+	for link, tries in pairs(round) do
+		ns.Judge(link)
+		if not waiting[link] then
+			given = true
+		elseif tries >= TRIES then
+			waiting[link] = nil
+		else
+			waiting[link] = tries + 1
+		end
+	end
+	wipe(round)
+	if given then ns.Tell() end
+end
+
+function ns.Later(link)
+	if type(link) == "string" then
+		waiting[link] = waiting[link] or 1
+	else
+		blind = true
+	end
 	if retrying then return end
 	retrying = true
-	C_Timer.After(RETRY, function()
-		retrying = false
-		ns.Tell()
-	end)
+	C_Timer.After(RETRY, Retry)
 end
 
 function T:Judge(link) return ns.Judge(link) end

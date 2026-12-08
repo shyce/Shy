@@ -196,10 +196,13 @@ end
 
 -- The balloon along the foot band: its keyline, inside and ink, each in three pieces across, and its tail.
 local function Balloon(h, g)
-	local B = h.comicBalloon
 	local voice, color, idle = Voice(h)
 	local foot = g.foot or 0
 	local shown = foot >= B_LEAST
+	-- (Made the first time the band opens for it.)
+	if shown then UI.LookMade(h, "comicBalloon") end
+	local B = h.comicBalloon
+	if not B then return end
 	local emote = voice == "emote"
 	for _, list in ipairs({ B.key, B.inside, B.ink, B.tail }) do
 		for _, t in ipairs(list) do t:SetShown(shown and not emote) end
@@ -266,20 +269,27 @@ end
 -- with heavy halftone), and the content's own ink.
 local function Rim(h, g)
 	local keep = g.content
+	local placed = keep and g.head == 0
+	local colored = Option("rim") == "color"
+	-- (Its bands made the first time they show.)
+	if placed and colored then UI.LookMade(h, "comicRim") end
 	local bands, dots = h.comicRims, h.comicRimDots
-	if not (keep and g.head == 0) then
-		for _, t in ipairs(bands) do t:Hide() end
-		dots:Hide()
+	if not placed then
+		if bands then
+			for _, t in ipairs(bands) do t:Hide() end
+			dots:Hide()
+		end
 		return
 	end
 	local l, t, r, b = keep[1] - 1, keep[2] - 1, keep[3] - 1, keep[4] - 1
-	local colored = Option("rim") == "color"
-	Rect(bands[1], g, 2, "L", 2, "T", 2, "R", t, "T")
-	Rect(bands[2], g, 2, "L", b, "B", 2, "R", 2, "B")
-	Rect(bands[3], g, 2, "L", t, "T", l, "L", b, "B")
-	Rect(bands[4], g, r, "R", t, "T", 2, "R", b, "B")
-	for _, band in ipairs(bands) do band:SetShown(colored) end
-	if not (colored and Level() >= HALFTONE.heavy and Dots(dots, g, 2, "R", 2, "B", g.w - 4, g.tall - 4)) then dots:Hide() end
+	if bands then
+		Rect(bands[1], g, 2, "L", 2, "T", 2, "R", t, "T")
+		Rect(bands[2], g, 2, "L", b, "B", 2, "R", 2, "B")
+		Rect(bands[3], g, 2, "L", t, "T", l, "L", b, "B")
+		Rect(bands[4], g, r, "R", t, "T", 2, "R", b, "B")
+		for _, band in ipairs(bands) do band:SetShown(colored) end
+		if not (colored and Level() >= HALFTONE.heavy and Dots(dots, g, 2, "R", 2, "B", g.w - 4, g.tall - 4)) then dots:Hide() end
+	end
 	Box(h, g, h.comicN, l - DETAIL_EDGE, "L", t - DETAIL_EDGE, "T", r - DETAIL_EDGE, "R", b - DETAIL_EDGE, "B", DETAIL_EDGE, "detail", "content")
 end
 
@@ -289,6 +299,28 @@ end
 local function CaptionColor(h)
 	if Option("caption") == "dark" then return DARK_CAPTION[1], DARK_CAPTION[2], DARK_CAPTION[3] end
 	return Theme.FaceFor(UI.LookAccent(h)())
+end
+
+-- The caption and its shadow in the piece's colors; the rim's bands in yours. Each once it is made, and at every dress.
+local function DressCaption(h)
+	Theme.Paint(h.comicCaption, function()
+		local r, g, b = CaptionColor(h)
+		return r, g, b, min(1, StripAlpha(h) + 0.15)
+	end)
+	Theme.Tint(h.comicCaptionDots, function()
+		local r, g, b = CaptionColor(h)
+		return r, g, b, CAPTION_DOTS
+	end)
+end
+local function DressRim(h)
+	local accent = UI.LookAccent(h)
+	for _, band in ipairs(h.comicRims) do
+		Theme.Paint(band, function()
+			local r, g, b = accent()
+			return r, g, b, StripAlpha(h)
+		end)
+	end
+	Theme.Tint(h.comicRimDots, function() return INK[1], INK[2], INK[3], RIM_DOTS end)
 end
 
 -- Whether a head names title words (shown, not empty): a caption may stand behind them.
@@ -351,7 +383,7 @@ Shy:On("SHY_FONT", function()
 end)
 local function Caption(h, g)
 	local head = g.head or 0
-	local cap, dots, ink = h.comicCaption, h.comicCaptionDots, h.comicCaptionInk
+	local ink = h.comicCaptionInk
 	local titled = head > 0 and Titled(g)
 	local fs, was = g.title, h.comicLettered   -- the words now, and the ones it lettered last
 	if was and (was ~= fs or not titled) and captioned[was] == h then Unletter(was) end
@@ -365,6 +397,9 @@ local function Caption(h, g)
 	local sw, size
 	if titled then sw, size = Width(fs) end
 	captions[h] = sw and true or nil
+	-- (The caption made the first time it stands behind words.)
+	if sw then UI.LookMade(h, "comicCaption") end
+	local cap, dots = rawget(h, "comicCaption"), rawget(h, "comicCaptionDots")
 	if sw then
 		local w, ht = sw + 2 * PAD_X, size + 2 * PAD_Y
 		local at = JUSTIFY[fs:GetJustifyH()] or JUSTIFY.LEFT
@@ -387,8 +422,10 @@ local function Caption(h, g)
 			dots:Hide()
 		end
 	else
-		cap:Hide()
-		dots:Hide()
+		if cap then
+			cap:Hide()
+			dots:Hide()
+		end
 		ink:Hide()
 	end
 	-- The head's line, where the accent line stands in the other looks; through the caption while one is up (the
@@ -435,6 +472,7 @@ local function KeyMark(f, lit, _, primary)
 	plate:SetShown(f.shyPlate ~= false or lit == true)
 end
 UI.KEY_MAKES.comic = { edge = { MEDIA .. "ComicKey", 6 }, rim = "dark", hover = { color = { 1, 1, 1 }, lift = 0.1, light = 0 },
+	art = { name = "Comic", over = { color = { 1, 1, 1 }, a = 0.9, blend = true } },
 	build = KeyBuild, mark = KeyMark }
 
 -- A scroll bar (UI.LookKind's `scroll`): its track a column of dots in your color, a printed screen; its thumb inked
@@ -485,9 +523,12 @@ end
 
 UI.LookKind("comic", {
 	name = "Comic",
+	-- A stroke of the brush in black ink, thick, lifting only at its ends.
+	divider = { lines = { { 0, "dark", 0.95 }, { 1, "dark", 0.95 } }, tall = 0.7, fade = 0.2 },
 	strength = 92, wells = 100,
 	words = "Hand-inked panels with caption boxes in your color.",
 	short = "Inked comic panels",
+	caption = true,   -- (the talk stage names who speaks on a caption box)
 	options = {
 		{ key = "halftone", label = "Halftone", kind = "choice", default = "light",
 			choices = { { value = "off", text = "Off" }, { value = "light", text = "Light" }, { value = "heavy", text = "Heavy" } },
@@ -502,7 +543,7 @@ UI.LookKind("comic", {
 			choices = { { value = "dark", text = "Dark" }, { value = "color", text = "Your color" } },
 			desc = "The frame around your action bars." },
 	},
-	alpha = function(a) return 1 - (1 - a) ^ 2 end,
+	density = UI.LookDense(1, 2),
 	fill = function(r, g, b, a)
 		r, g, b = Blend(r, g, b, NIGHT[1], NIGHT[2], NIGHT[3], NIGHT_TONE)
 		return r, g, b, a
@@ -514,6 +555,8 @@ UI.LookKind("comic", {
 	shade = false,
 	inset = 1,
 	border = 4,
+	-- Its ring round a circle (UI.LookRingFiles): inked round by hand, the panel inside, a swipe of your color along it.
+	ring = function() return UI.LookRingFiles(Shy.MEDIA .. "RingComic", { key = true, fine = true }) end,
 	rims = false,
 	-- Ink round the panel, its printed shadow, the caption and the swipe in the head, the balloon in the foot:
 	-- nothing across the face.
@@ -537,57 +580,55 @@ UI.LookKind("comic", {
 		-- The printed shadow: a band along the right and one along the foot, offset down and right.
 		h.comicDrop = { kit.Reg("comicDropRight", owner:CreateTexture(nil, "BACKGROUND", nil, -7)),
 			kit.Reg("comicDropFoot", owner:CreateTexture(nil, "BACKGROUND", nil, -7)) }
-		kit.Reg("comicCaption", owner:CreateTexture(nil, "BORDER", nil, 1))
-		-- The caption's printed shadow, under it; the head's swipe, under the caption.
-		UI.LookWear(kit.Reg("comicCaptionDots", owner:CreateTexture(nil, "BORDER", nil, 0)), DOTS, "REPEAT", "REPEAT")
+		-- The caption and its printed shadow under it, made the first time a caption stands behind a title.
+		kit.Later("comicCaption", function()
+			kit.Reg("comicCaption", owner:CreateTexture(nil, "BORDER", nil, 1))
+			UI.LookWear(kit.Reg("comicCaptionDots", owner:CreateTexture(nil, "BORDER", nil, 0)), DOTS, "REPEAT", "REPEAT")
+			DressCaption(h)
+		end)
+		-- The head's swipe, under the caption; the caption's ink (made with the rest: it lies among the panel's).
 		UI.LookWear(kit.Reg("comicRule", owner:CreateTexture(nil, "BORDER", nil, -1)), SWIPE)
 		UI.LookWear(kit.Reg("comicCaptionInk", owner:CreateTexture(nil, "ARTWORK", nil, 1)), CAPTION_INK, nil, nil, CAPTION_SLICE)
-		h.comicRims = {}
-		for i, side in ipairs({ "Top", "Bottom", "Left", "Right" }) do
-			h.comicRims[i] = kit.Reg("comicRim" .. side, owner:CreateTexture(nil, "BORDER", nil, 0))
-			h.comicRims[i]:SetColorTexture(1, 1, 1, 1)
-		end
-		h.comicRimDots = kit.Reg("comicRimDots", owner:CreateTexture(nil, "BORDER", nil, 2))
-		UI.LookWear(h.comicRimDots, TONE)
-		-- The balloon: keyline, inside, ink (three across each), the tail's three, and an emote's square caption.
-		local B = { key = {}, inside = {}, ink = {}, tail = {} }
-		for i, part in ipairs({ "key", "inside", "ink" }) do
-			for j, end_ in ipairs({ "L", "M", "R" }) do
-				B[part][j] = kit.Reg("comicBalloon" .. part .. end_, owner:CreateTexture(nil, "ARTWORK", nil, 2 + i))
+		-- The rim round a placed content, made the first time it shows.
+		kit.Later("comicRim", function()
+			h.comicRims = {}
+			for i, side in ipairs({ "Top", "Bottom", "Left", "Right" }) do
+				h.comicRims[i] = kit.Reg("comicRim" .. side, owner:CreateTexture(nil, "BORDER", nil, 0))
+				h.comicRims[i]:SetColorTexture(1, 1, 1, 1)
 			end
-		end
-		for i, part in ipairs({ "Key", "Fill", "Ink" }) do
-			B.tail[i] = kit.Reg("comicTail" .. part, owner:CreateTexture(nil, "ARTWORK", nil, i == 1 and 2 or 4 + i))
-		end
-		-- An emote's caption: under the ink (the detail box is drawn with the panel's, ARTWORK 1).
-		B.boxKey = kit.Reg("comicCaptionKey", owner:CreateTexture(nil, "ARTWORK", nil, -1))
-		B.box = kit.Reg("comicCaptionInside", owner:CreateTexture(nil, "ARTWORK", nil, 0))
-		h.comicBalloon = B
+			h.comicRimDots = kit.Reg("comicRimDots", owner:CreateTexture(nil, "BORDER", nil, 2))
+			UI.LookWear(h.comicRimDots, TONE)
+			DressRim(h)
+		end)
+		-- The balloon: keyline, inside, ink (three across each), the tail's three, and an emote's square caption. Made
+		-- the first time a foot band opens for it.
+		kit.Later("comicBalloon", function()
+			local B = { key = {}, inside = {}, ink = {}, tail = {} }
+			for i, part in ipairs({ "key", "inside", "ink" }) do
+				for j, end_ in ipairs({ "L", "M", "R" }) do
+					B[part][j] = kit.Reg("comicBalloon" .. part .. end_, owner:CreateTexture(nil, "ARTWORK", nil, 2 + i))
+				end
+			end
+			for i, part in ipairs({ "Key", "Fill", "Ink" }) do
+				B.tail[i] = kit.Reg("comicTail" .. part, owner:CreateTexture(nil, "ARTWORK", nil, i == 1 and 2 or 4 + i))
+			end
+			-- An emote's caption: under the ink (the detail box is drawn with the panel's, ARTWORK 1).
+			B.boxKey = kit.Reg("comicCaptionKey", owner:CreateTexture(nil, "ARTWORK", nil, -1))
+			B.box = kit.Reg("comicCaptionInside", owner:CreateTexture(nil, "ARTWORK", nil, 0))
+			h.comicBalloon = B
+		end)
 	end,
 
 	dress = function(h)
 		local accent = UI.LookAccent(h)
 		-- The printed shadow follows the Background strength (its dots or its solid band are fit's).
 		for _, t in ipairs(h.comicDrop) do
-			Theme.Tint(t, function() return INK[1], INK[2], INK[3], (Level() > 0 and DROP_DOTS or DROP_SOLID) * Theme.Strength() ^ 0.5 end)
+			Theme.Tint(t, function() return INK[1], INK[2], INK[3], (Level() > 0 and DROP_DOTS or DROP_SOLID) * UI.LookThrough("comic") end)
 		end
-		Theme.Paint(h.comicCaption, function()
-			local r, g, b = CaptionColor(h)
-			return r, g, b, min(1, StripAlpha(h) + 0.15)
-		end)
-		Theme.Tint(h.comicCaptionDots, function()
-			local r, g, b = CaptionColor(h)
-			return r, g, b, CAPTION_DOTS
-		end)
+		if rawget(h, "comicCaption") then DressCaption(h) end
 		Theme.Tint(h.comicRule, accent, 1)
 		Theme.Tint(h.comicCaptionInk, INK, 1)
-		for _, band in ipairs(h.comicRims) do
-			Theme.Paint(band, function()
-				local r, g, b = accent()
-				return r, g, b, StripAlpha(h)
-			end)
-		end
-		Theme.Tint(h.comicRimDots, function() return INK[1], INK[2], INK[3], RIM_DOTS end)
+		if h.comicRims then DressRim(h) end
 	end,
 
 	fit = function(h, g)

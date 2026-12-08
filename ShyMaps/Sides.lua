@@ -33,7 +33,7 @@ ns.Sides = Sides
 
 local S = {
 	tall = 22, half = 24, glyph = 12,   -- the switch: a plate of the bar's, a half and its picture
-	fade = 0.18,               -- seconds the journal takes to come up over the map
+	fade = UI.MOTION.slow,             -- seconds the journal takes to come up over the map
 	deep = 2.2,                -- how close the view comes to a door, times the whole map's size, at the least
 	fresh = 1,                 -- seconds an asked opening of the map window answers for
 }
@@ -75,10 +75,12 @@ local function Stand()
 		host.ground:SetColorTexture(0, 0, 0, 1)
 		host:Hide()
 	end
+	-- (Inside the look's frame and its work round the edge: UI.BodyFlush.)
+	local l, r, b = UI.BodyFlush(box)
 	host:ClearAllPoints()
-	host:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top)
-	host:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", 0, 0)
-	return body:GetWidth(), body:GetHeight() - top, pad
+	host:SetPoint("TOPLEFT", body, "TOPLEFT", l, -top)
+	host:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -r, b)
+	return body:GetWidth() - l - r, body:GetHeight() - top - b, math.max(0, pad - l)
 end
 
 -- The window was sized (maximized, put back, dragged): the face is laid out for it again.
@@ -160,7 +162,7 @@ function Sides.Switch(parent, mine)
 		if hover then
 			Shy.Hover.Glyph(b.glyph, hover, S.glyph)
 		else
-			b.glyph:SetTexture(Shy.MEDIA .. "GlyphGlobeS")
+			UI.Mipped(b.glyph, Shy.MEDIA .. "GlyphGlobe")
 		end
 		UI.Press(b, { fill = C.bgHot, bare = true, sink = { b.glyph } })
 		-- The half of the side you are on wears the theme's selected fill, as the look's does.
@@ -316,6 +318,12 @@ if ns.Window then
 		else
 			Sized()
 		end
+	end)
+	-- (Another look, or the body's clearance changed: the host stands inside the new frame.)
+	Shy:On("SHY_THEME", function() Sized() end)
+	-- (Only its window's: asking for the room would place that window's body for every other window's change.)
+	Shy:On("SHY_BODY", function(f)
+		if f == ns.Window.Box() then Sized() end
 	end)
 end
 

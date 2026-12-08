@@ -43,6 +43,7 @@
 --   Choice.Ahead(count, span) -> hubs          the places after the lead, in the guide's order, up to `count` free
 --                                              ones within `span` steps. hub.free: all of it can be done now
 --   Choice.Decide(held) -> changed             weighs once. held: only a walk changed (decides nothing new)
+--   Choice.Pending() -> bool                   the last choosing waits on a journey: the next build chooses again
 --   Choice.Before(guide)                       before the guide is read: what waited for a level you have
 --                                              reached is back, and the step to fight on at is kept
 --   Choice.Joined(guide)                       a guide was joined with no place saved
@@ -123,6 +124,9 @@ end
 -- Travel
 
 local function Known()
+	-- (Told of one asked again and known since, nothing waits: no new build.)
+	if not K.waiting then return end
+	K.waiting = false
 	pending = true
 	ns.RefreshRoute("a trip to weigh")
 end
@@ -145,7 +149,15 @@ function Choice.Travel(continent, north, west, toContinent, toNorth, toWest)
 		if budget <= 0 then return nil, false, false end
 		budget = budget - 1
 	end
-	local journey, state = Way.Journey(Way.Place(continent, north, west), Way.Place(toContinent, toNorth, toWest), K.opts)
+	local from, to = Way.Place(continent, north, west), Way.Place(toContinent, toNorth, toWest)
+	local journey, state, paused = Way.Journey(from, to, K.opts)
+	-- (Stopped on its own time, it goes on when asked again. One that waits on the ground is told of: Known.)
+	local again = 0
+	while state == "working" and paused and again < R.JOURNEY_PAUSES do
+		again = again + 1
+		journey, state, paused = Way.Journey(from, to, K.opts)
+	end
+	if state == "working" then K.waiting = true end
 	if journey and state == nil then
 		legs[key], legs.n = journey.seconds, legs.n + 1
 		return journey.seconds, true, false
@@ -206,7 +218,7 @@ end
 local function Read(guide, index)
 	local step = G.Step(guide, index)
 	if not step or not G.Wanted(step) or G.lib.Side(step) then return nil end
-	local state, parts = G.lib.Evaluate(guide, step)
+	local state, parts = G.lib.Evaluate(guide, step, nil, "scratch")
 	if state ~= "todo" then return nil end
 	local work, way, gate, other
 	for _, part in ipairs(parts) do
@@ -361,7 +373,7 @@ local function Waiting(guide, from, at, waits)
 		local step = G.Step(guide, index)
 		local spot = step and G.Wanted(step) and Spot(step)
 		if spot and Same(hub, spot) then
-			local _, parts = G.lib.Evaluate(guide, step)
+			local _, parts = G.lib.Evaluate(guide, step, nil, "scratch")
 			local work
 			for _, part in ipairs(parts) do
 				local quest = part.dropped and QuestOf(part)
@@ -707,6 +719,7 @@ local function Lead(guide, me)
 		saved.done[index] = true
 		saved.held[index] = nil
 	end
+	G.lib.Marked()
 	return true
 end
 
@@ -1061,6 +1074,7 @@ local function Hold(guide)
 				saved.done[index] = true
 				saved.held[index] = nil
 			end
+			G.lib.Marked()
 			gone = nil
 			G.Refresh()
 		else
@@ -1110,6 +1124,7 @@ local function Pass(guide, lead, between, chosen)
 				saved.done[index] = true
 				saved.held[index] = nil
 				ticked[#ticked + 1] = index
+				G.lib.Marked()
 			end
 		end
 	end
@@ -1137,6 +1152,7 @@ local function Pass(guide, lead, between, chosen)
 	-- Something else leads: back as it was, and this place isn't tried again.
 	barred[Key(chosen)] = true
 	for _, index in ipairs(ticked) do saved.done[index] = nil end
+	G.lib.Marked()
 	table.sort(made, function(a, b)
 		if a.first ~= b.first then return a.first > b.first end
 		return a.quest > b.quest
@@ -1178,56 +1194,78 @@ end
 -- The lead, the free places ahead and the ones that wait for later, ranked: each by what it pays over the way
 -- there from where you stand and its work. True when another leads now, then whether everything it needed was
 -- known. whole: the guide was just joined, and is read to its end.
-local function Choose(guide, me, later, whole)
+-- In a build in turns (c: where it is; over: whether the turn is spent): the lead, the places ahead, each by the
+-- straight line, then each of the best few by the ground, a turn at a time. nil until done.
+local function Choose(guide, me, later, whole, c, over)
+	c = c or {}
 	local weights = Weights()
-	local here = Here()
-	local lead = Choice.Hub(true)
-	local asked = pending
-	local first, share, ahead, open = nil, 0, NONE, false
-	if lead then
-		if Near(Crow(here, lead)) then return false, true end
-		pending = false
-		first = Choice.Of(lead, true)
-		local working = pending
-		pending = working or asked
-		if not first then return false, not working end
-		share = Weigh.Share(first, me)
-		-- The lead can be passed by when it is a far trip that nothing keeps. The places ahead are ranked either
-		-- way: what waits for later comes back only when it is the best of them all.
-		open = first.there > weights.far and not first.pinned and not Choice.Fixed(lead)
-		ahead = Ahead(guide, lead, whole and math.huge or weights.ahead, whole and K.whole or K.span)
-	elseif not later[1] or not select(2, Leading(guide)) then
-		-- (No place leads. Only at a level to reach first is what waits for later weighed, against fighting on.)
-		return false, true
+	if not c.at then
+		c.here, c.lead, c.asked = Here(), Choice.Hub(true), pending
+		c.share, c.ahead, c.open = 0, NONE, false
+		local lead = c.lead
+		if lead then
+			if Near(Crow(c.here, lead)) then return false, true end
+			pending = false
+			c.first = Choice.Of(lead, true)
+			local working = pending
+			pending = working or c.asked
+			if not c.first then return false, not working end
+			c.share = Weigh.Share(c.first, me)
+			-- The lead can be passed by when it is a far trip that nothing keeps. The places ahead are ranked either
+			-- way: what waits for later comes back only when it is the best of them all.
+			c.open = c.first.there > weights.far and not c.first.pinned and not Choice.Fixed(lead)
+			c.at = "ahead"
+		elseif not later[1] or not select(2, Leading(guide)) then
+			-- (No place leads. Only at a level to reach first is what waits for later weighed, against fighting on.)
+			return false, true
+		else
+			c.at = "could"
+		end
+		if over and over() then return nil end
 	end
-	-- By the straight line first: what could win.
-	local could = {}
-	for _, hub in ipairs(ahead) do
-		local line = hub.free and not barred[Key(hub)] and Straight(hub, true)
-		local by = line and Weigh.Share(line, me)
-		if by and by >= K.slack * share then could[#could + 1] = { hub = hub, by = by, at = #could } end
+	if c.at == "ahead" then
+		c.ahead = Ahead(guide, c.lead, whole and math.huge or weights.ahead, whole and K.whole or K.span)
+		c.at = "could"
+		if over and over() then return nil end
 	end
-	for _, hub in ipairs(Nearest(guide, later, here)) do
-		local line = Straight(hub, true)
-		local by = line and Weigh.Share(line, me)
-		if by and by >= K.slack * share then could[#could + 1] = { hub = hub, by = by, at = #could } end
+	local first, share, lead = c.first, c.share, c.lead
+	if c.at == "could" then
+		-- By the straight line first: what could win.
+		local could = {}
+		for _, hub in ipairs(c.ahead) do
+			local line = hub.free and not barred[Key(hub)] and Straight(hub, true)
+			local by = line and Weigh.Share(line, me)
+			if by and by >= K.slack * share then could[#could + 1] = { hub = hub, by = by, at = #could } end
+		end
+		for _, hub in ipairs(Nearest(guide, later, c.here)) do
+			local line = Straight(hub, true)
+			local by = line and Weigh.Share(line, me)
+			if by and by >= K.slack * share then could[#could + 1] = { hub = hub, by = by, at = #could } end
+		end
+		if not could[1] then return false, true end
+		table.sort(could, function(a, b)
+			if a.by ~= b.by then return a.by > b.by end
+			return a.at < b.at
+		end)
+		-- Then by the ground, the best few. (pending, budget: the decision's own while it is in turns.)
+		c.could, c.list, c.known, c.i, c.pending, c.budget, c.at = could, { first }, true, 0, false, K.journeys, "finals"
+		if over and over() then return nil end
 	end
-	if not could[1] then return false, true end
-	table.sort(could, function(a, b)
-		if a.by ~= b.by then return a.by > b.by end
-		return a.at < b.at
-	end)
-	-- Then by the ground, the best few.
-	local list, known = { first }, true
-	pending, budget = false, K.journeys
-	for i = 1, math.min(#could, K.finals) do
-		local choice = Choice.Of(could[i].hub, true)
-		if choice then list[#list + 1] = choice else known = false end
+	while c.i < math.min(#c.could, K.finals) do
+		c.i = c.i + 1
+		local outer = pending
+		pending, budget = c.pending, c.budget
+		local choice = Choice.Of(c.could[c.i].hub, true)
+		c.pending, c.budget = pending, budget
+		pending, budget = outer, nil
+		if choice then c.list[#c.list + 1] = choice else c.known = false end
+		if over and c.i < math.min(#c.could, K.finals) and over() then return nil end
 	end
-	known = known and not pending
-	pending, budget = pending or asked, nil
+	local known = c.known and not c.pending
+	pending = c.pending or c.asked
 	-- (One of them not known yet: nothing is chosen on half of it.)
 	if not known then return false, false end
+	local list, ahead, open = c.list, c.ahead, c.open
 	local ranked = Weigh.Rank(list, me)
 	if not first then
 		for _, rank in ipairs(ranked) do
@@ -1244,45 +1282,59 @@ local function Choose(guide, me, later, whole)
 	return open and best.share >= weights.switch_over * share and Pass(guide, lead, ahead, hub), true
 end
 
-function Choice.Decide(held)
-	if not ns.char or not T.db then return false end
-	Tidy()
-	local on = Choice.On()
-	local changed = not on and Release() or false
-	local guide = ns.Following() and G.current
-	if not guide or guide.run then return changed end
-	if held and not pending then return changed end
-	-- A fight out of your reach waits for its level, whatever the setting says of trips.
-	if Hold(guide) then changed = true end
-	if not on then return changed end
-	pending = false
-	if not W.Known() or ns.Carried() then return changed end
-	local me = Choice.Me()
-	-- What leads is settled first: what waits is then weighed against where the guide really goes.
-	wipe(just)
-	for _ = 1, K.rounds do
-		if not Lead(guide, me) then break end
-		changed = true
-		G.Refresh()
-	end
-	local ahead = Weights().ahead or 0
-	local later = {}
-	if Returns(guide, me, later) then
-		changed = true
-		if ahead > 0 then G.Refresh() end
-	end
-	if ahead <= 0 then
-		-- (Nothing is ranked: whatever waited for that is back.)
-		for _, group in ipairs(later) do
-			local hub = group.hub or Waiting(guide, group.index, group, group.waits)
-			if hub then changed = Back(hub, "taken") end
+-- In a build in turns (over: whether the turn is spent; d: where it is, the build's own) the choosing goes on over
+-- turns (Choose): nil until done.
+function Choice.Decide(held, over, d)
+	d = d or {}
+	if not d.me then
+		if not ns.char or not T.db then return false end
+		Tidy()
+		local on = Choice.On()
+		local changed = not on and Release() or false
+		local guide = ns.Following() and G.current
+		if not guide or guide.run then return changed end
+		if held and not pending then return changed end
+		-- A fight out of your reach waits for its level, whatever the setting says of trips.
+		if Hold(guide) then changed = true end
+		if not on then return changed end
+		pending = false
+		if not W.Known() or ns.Carried() then return changed end
+		local me = Choice.Me()
+		-- What leads is settled first: what waits is then weighed against where the guide really goes.
+		wipe(just)
+		for _ = 1, K.rounds do
+			if not Lead(guide, me) then break end
+			changed = true
+			G.Refresh()
 		end
-		ns.char.joining = nil
-		return changed
+		local ahead = Weights().ahead or 0
+		local later = {}
+		if Returns(guide, me, later) then
+			changed = true
+			if ahead > 0 then G.Refresh() end
+		end
+		if ahead <= 0 then
+			-- (Nothing is ranked: whatever waited for that is back.)
+			for _, group in ipairs(later) do
+				local hub = group.hub or Waiting(guide, group.index, group, group.waits)
+				if hub then changed = Back(hub, "taken") end
+			end
+			ns.char.joining = nil
+			return changed
+		end
+		d.me, d.guide, d.later, d.changed, d.choosing = me, guide, later, changed, {}
+		if over and over() then return nil end
 	end
-	local chose, settled = Choose(guide, me, later, ns.char.joining == G.KeyOf(guide))
+	local guide = d.guide
+	local chose, settled = Choose(guide, d.me, d.later, ns.char.joining == G.KeyOf(guide), d.choosing, over)
+	if chose == nil then return nil end
 	if settled then ns.char.joining = nil end
-	return chose or changed
+	return chose or d.changed
+end
+
+-- Whether the last choosing waits on a journey still worked out: the next build chooses again.
+function Choice.Pending()
+	return pending
 end
 
 function Choice.Joined(guide)

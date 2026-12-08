@@ -123,12 +123,31 @@ local function JobButton(job, opts, before)
 	return Press(job.key, opts, before, job.spare)
 end
 
+-- Whether a button holds that very thing of yours ({ kind, id }: a spell or an item by ID, a macro by name).
+local function Holds(slot, held)
+	local kind, id = GetActionInfo(slot)
+	if kind ~= held[1] then return false end
+	if kind == "macro" then return C_ActionBar.GetActionText(slot) == held[2] end
+	return id == held[2]
+end
+
 -- A macro is put on a button by its name, found as it is put: the game keeps a character's macros in the order of
 -- their names, so making one moves every one after it, and a place noted before that names another macro.
 -- What stood on a button is kept the first time a job takes it.  -> what was kept just now, if anything stood there
 -- On a button a job took before, something you have put there since is yours too (-> it, and true): it is not
 -- what the button goes back to, but it isn't lost either.
+-- Something of yours a layout moved here already moves on (-> it, false, the button it first stood on): it is
+-- known by that first button wherever it goes, so it is only ever put back once.
 local function Keep(slot, before, made)
+	local from = before.homes[slot]
+	if from ~= nil then
+		before.homes[slot] = nil
+		local was = before.slots[from]
+		if was and Holds(slot, was) then
+			if before.slots[slot] == nil then before.slots[slot] = false end   -- (it was free when it came here)
+			return was, false, from
+		end
+	end
 	local kind, id = GetActionInfo(slot)
 	if before.slots[slot] ~= nil then
 		if kind == "macro" then
@@ -165,8 +184,8 @@ local function Put(job, slot, before, made, taken, owned)
 		local same = kind == Sort(name, before) and id == item
 		if not (owned and owned[slot] == name) then
 			-- (yours, even when it is the very item: it is put back there when the keys are)
-			local held, later = Keep(slot, before, made)
-			if held and taken and not same then taken[#taken + 1] = { slot = slot, held = held, later = later } end
+			local held, later, origin = Keep(slot, before, made)
+			if held and taken and not same then taken[#taken + 1] = { slot = slot, held = held, later = later, origin = origin } end
 		end
 		if same then return end
 		if job.spell then C_Spell.PickupSpell(item) else C_Item.PickupItem(item) end
@@ -177,19 +196,11 @@ local function Put(job, slot, before, made, taken, owned)
 	if C_ActionBar.GetActionText(slot) == name then return end
 	local index = Find(name, Where(name, before))
 	if not index then return end
-	local held, later = Keep(slot, before, made)
-	if held and taken then taken[#taken + 1] = { slot = slot, held = held, later = later } end
+	local held, later, origin = Keep(slot, before, made)
+	if held and taken then taken[#taken + 1] = { slot = slot, held = held, later = later, origin = origin } end
 	PickupMacro(index)
 	PlaceAction(slot)
 	ClearCursor()
-end
-
--- Whether a button holds that very thing of yours ({ kind, id }: a spell or an item by ID, a macro by name).
-local function Holds(slot, held)
-	local kind, id = GetActionInfo(slot)
-	if kind ~= held[1] then return false end
-	if kind == "macro" then return C_ActionBar.GetActionText(slot) == held[2] end
-	return id == held[2]
 end
 
 -- Something of yours a job moved to a free button leaves it again: it is about to stand where it was.
@@ -222,6 +233,79 @@ local function Restore(slot, held)
 	if found then PlaceAction(slot) end
 	ClearCursor()
 	return found
+end
+
+-- A save from before something moved kept its first button: a free button it had moved to, once taken by a job,
+-- was written down as its first button too. Each layout after that put back one more copy. Mended once a
+-- character, and on every forced run: each thing of yours known by one first button (the lowest), and one copy of
+-- it on the bars. Forced, the layout's own bars are swept too: any other copy of it there goes.
+--   -> how many copies went
+local MENDED = 1
+local function Mend(before, forced)
+	if not forced and (before.mended or 0) >= MENDED then return 0 end
+	before.mended = MENDED
+	local cleared = 0
+	local bars = {}              -- forced: every button of the bars a layout lays (the main bar's and PAGES')
+	if forced then
+		for n = 1, NUM_ACTIONBAR_BUTTONS do bars[#bars + 1] = n end
+		for _, page in pairs(PAGES) do
+			for n = 1, NUM_ACTIONBAR_BUTTONS do bars[#bars + 1] = (page - 1) * NUM_ACTIONBAR_BUTTONS + n end
+		end
+		table.sort(bars)
+	end
+	local jobs = {}              -- the buttons a job stands on: the item it stands as there is the job's, not a copy
+	for _, slots in ipairs({ before.placed, before.pinned }) do
+		for _, at in pairs(slots) do
+			for _, slot in ipairs(at) do jobs[slot] = true end
+		end
+	end
+	local firsts = {}            -- "kind:id" -> the buttons written down as its first, lowest first
+	for slot, held in pairs(before.slots) do
+		if held then
+			local id = held[1] .. ":" .. tostring(held[2])
+			firsts[id] = firsts[id] or {}
+			table.insert(firsts[id], slot)
+		end
+	end
+	for _, slots in pairs(firsts) do
+		table.sort(slots)
+		local first, held = slots[1], before.slots[slots[1]]
+		local mine, copies = {}, {}
+		for _, slot in ipairs(slots) do mine[slot] = true end
+		-- (its copies: on any of those buttons, on a free button one of them sent it to, or forced, on the bars)
+		local looked = {}
+		local function Look(slot)
+			if looked[slot] or jobs[slot] then return end
+			looked[slot] = true
+			if Holds(slot, held) then copies[#copies + 1] = slot end
+		end
+		for _, slot in ipairs(slots) do Look(slot) end
+		for home, from in pairs(before.homes) do
+			if mine[from] then
+				before.homes[home] = nil
+				Look(home)
+			end
+		end
+		for _, slot in ipairs(bars) do Look(slot) end
+		for n = 2, #slots do before.slots[slots[n]] = false end
+		table.sort(copies)
+		local kept = copies[1]
+		for _, slot in ipairs(copies) do
+			if slot == first then kept = first end
+		end
+		if kept and kept ~= first then
+			before.homes[kept] = first
+			held[3] = nil            -- (on the bars: not tidied)
+		end
+		for _, slot in ipairs(copies) do
+			if slot ~= kept then
+				PickupAction(slot)
+				ClearCursor()
+				cleared = cleared + 1
+			end
+		end
+	end
+	return cleared
 end
 
 -- Where each job stands now.  -> seats (job -> key), waits (the jobs with no seat, in order), and the
@@ -338,8 +422,9 @@ end
 
 -- Empties a button of a macro made here that no longer stands there. The button stays blank while what stood
 -- there before is safe: on the free button it moved to, or on a key now (covered(held): a key casts or uses it).
--- Anything else of yours comes back.
-local function Empty(slot, before, made, covered)
+-- Anything else of yours comes back. (One a job just took from the free button it had moved to is on its way:
+-- taken lists it, and where it goes is worked out once every job has its buttons.)
+local function Empty(slot, before, made, covered, taken)
 	local text = C_ActionBar.GetActionText(slot)
 	if text then
 		if not made[text] then return end      -- a macro of the player's own
@@ -365,6 +450,9 @@ local function Empty(slot, before, made, covered)
 	local held = before.slots[slot]
 	if held and held[3] then return end        -- tidied away: it comes back with the rest, not before
 	if held and Housed(slot, before, held) then return end
+	for _, entry in ipairs(held and taken or EMPTY) do
+		if entry.origin == slot then return end
+	end
 	if held and covered and covered(held) then
 		held[3] = true                         -- (tidied: back where it stood when the keys are put back)
 		return
@@ -577,7 +665,7 @@ end
 
 -- What the files after this one use.
 ns.Action, ns.Base, ns.Empty, ns.Holds = Action, Base, Empty, Holds
-ns.Housed = Housed
+ns.Housed, ns.Mend = Housed, Mend
 ns.JobButton, ns.Keep, ns.KeyAt, ns.Moved = JobButton, Keep, KeyAt, Moved
 ns.Press, ns.Pressable, ns.Put, ns.Restore = Press, Pressable, Put, Restore
 ns.Seat, ns.Standing, ns.KeyOf = Seat, Standing, KeyOf

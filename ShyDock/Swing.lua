@@ -38,6 +38,7 @@ local ID = "shydock-swing"
 
 local MAIN, OFF, RANGED = Enum.PlayerSwingType.MainHand, Enum.PlayerSwingType.OffHand, Enum.PlayerSwingType.Ranged
 local FRAME = 2           -- how far a bar's frame extends outside it
+local OUT = { least = { 80, 6 }, most = { 640, 40 } }   -- taken out: as small and as large as you size it
 local BETWEEN = 7         -- taken out: the gap between the two bars (their frames end up 3 apart)
 local RANGE_EVERY = 0.25  -- seconds between looks at the target's reach and a queued blow
 local HOLD = 0.35         -- seconds the row stays after the swing stops (the cast bar's row holds as long)
@@ -219,10 +220,11 @@ function W.HeldEmpty()
 end
 
 -- The pictures and bars show: in the cockpit while the plate has the row open for the swing, and not while a
--- cast is taking it (gone at once, before the plate is drawn again); taken out, while you swing (and in layout mode).
+-- cast is taking it (gone at once, before the plate is drawn again); taken out, while you swing (and as a sample
+-- while you arrange the screen).
 local function Showing()
 	if not up then return false end
-	if not Seated() then return W.Wanted() or HUD.IsUnlocked() end
+	if not Seated() then return W.Wanted() or HUD.Sampling(box) end
 	local plan = ns.Cockpit.Plan()
 	if not (plan and plan.swinging) then return false end
 	return not (T:CockpitHolds("cast") and ns.Layout.Casting())
@@ -351,16 +353,19 @@ end
 -- of their own only out of it. Under each bar's track the well the cast bar has under its own.
 local framed
 
-local function Paint()
-	local alone = not Seated()
-	if framed ~= nil and framed ~= alone then kit:Restore() end
-	framed = alone
+local function Dress(alone)
 	local well = Skin.colors.well
 	for kind, bar in pairs(bars) do
 		kit:Bar(bar)
 		if alone then kit:Frame(bar, { x = -FRAME, y = -FRAME }) end
 		wells[kind]:SetColorTexture(well[1], well[2], well[3], well[4] or 1)
 	end
+end
+
+-- Over what it wears (kit:Repaint): seated, the frames it wore go.
+local function Paint()
+	framed = not Seated()
+	kit:Repaint(Dress, framed)
 	Color()
 end
 
@@ -450,8 +455,10 @@ local function Place()
 		-- The off hand's bar fills from its own picture, at the right end.
 		off:SetReverseFill(two)
 		Ring(true)
+		box.laidW, box.laidH = nil, nil
 	else
 		local width, height = box:GetWidth(), box:GetHeight()
+		box.laidW, box.laidH = width, height
 		local two = hands == 2
 		local each = two and (width - BETWEEN) / 2 or width
 		icons[MAIN]:Hide()
@@ -729,7 +736,7 @@ function W.Apply()
 	-- On or off: the row may open or close, which moves everything under it.
 	if setting ~= nil and setting ~= T.db.swing then
 		ns.Move.Touch()
-		ns.Arrange.Soon()
+		ns.Arrange.Soon("swing timer")
 	end
 	setting = T.db.swing
 	Sync()
@@ -740,10 +747,25 @@ function W.Start()
 	local U = ns.Layout.UNITS
 	-- In the cockpit the box is the hand row inside its frame: the display's width, the health bar's height.
 	box = HUD.Create({
-		id = ID, title = "Swing timer",
+		id = ID, title = "Swing timer", group = "cast",
 		width = U.DISPLAY_W, height = U.HEALTH,
 		point = { "BOTTOM", "BOTTOM", 0, 300 },   -- placeholder: Move.lua seats it
 		shown = function() return up end,
+		sample = function() Show() end,
+		-- Its setting, "Swing timer".
+		switch = {
+			get = function() return T.db.swing == true end,
+			set = function(on)
+				T.db.swing = on and true or false
+				T:Apply()
+				if ns.RefreshOptions then ns.RefreshOptions() end
+			end,
+		},
+		-- Taken out, every corner and side makes its bars longer or thicker. Seated, the row is the plate's.
+		grip = { min = OUT.least, max = OUT.most, given = Seated,
+			flow = function(_, width, height)
+				if up and (box.laidW ~= width or box.laidH ~= height) then Place() end
+			end },
 	})
 	box:EnableMouse(false)
 	W.box = box
@@ -795,9 +817,19 @@ function W.Start()
 		Sync()
 		local alone = not Seated()
 		if alone ~= framed then Paint() end
+		-- Seated again: the row is the plate's, and a size you gave the timer while it was out is let go.
+		if not alone then
+			local kept = Shy.core.db.hud[ID]
+			if kept then kept.w, kept.h = nil, nil end
+			if math.abs(box:GetWidth() - U.DISPLAY_W) > 0.01 or math.abs(box:GetHeight() - U.HEALTH) > 0.01 then
+				box:SetSize(U.DISPLAY_W, U.HEALTH)
+			end
+		end
 	end)
-	Shy:On("SHY_THEME", Paint)
-	Shy:On("SHY_HUD_LAYOUT", Show)
+	-- (Another look or color: painted now while it shows, else as it next shows.)
+	Shy:On("SHY_THEME", function()
+		if not Shy.WhenSeen(box, "theme", Paint) then Paint() end
+	end)
 	-- A cast takes the row from the swing at once; the swing comes back when the plate hands it back. A cast in a
 	-- fight with a stance or totem bar up is kept in mind: from the next fight on, the row is held for the cast bar.
 	local cast = PlayerCastingBarFrame

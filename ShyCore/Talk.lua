@@ -134,9 +134,9 @@ local WIN = { w = 470, h = 600, least = { 380, 420 }, band = 82, face = 58, foot
 	-- controls' row; the answers stand this far under it; its feathered edge.
 	inset = 14, over = 10, under = 8, after = 14, feather = 22,
 	-- The foot's buttons: their height and words, the quiet one's room round its words, the voice's key.
-	key = 22, word = 12, quiet = 10, voice = 22,
+	key = 22, word = UI.TYPE.body, quiet = 10, voice = 22,
 	-- The quest's words (the speech and its paragraphs among the answers), before the quest text size setting scales them.
-	text = 13 }
+	text = UI.TYPE.label }
 local TEXT_Y = NAME_Y + PLAQUE_H / 2 + SPEECH.top
 local PIP = 12               -- pips, that far apart
 local PIPS = 8
@@ -144,7 +144,7 @@ local ROW_H = 30             -- a row; the buttons stand 8 under the last
 -- A key: its cap (Space's is as wide as its word and pad), its font, and where a row's mark stands past
 -- it (the words 13 past the mark).
 -- Space's cap beside the buttons stands at their height, its word at hintFont with hintPad of room.
-local KEY = { w = 20, h = 18, pad = 12, font = 11, mark = 32, hintFont = 12, hintPad = 24 }
+local KEY = { w = 20, h = 18, pad = 12, font = UI.TYPE.note, mark = 32, hintFont = UI.TYPE.body, hintPad = 24 }
 local SLICE = UI.KEY_SLICE   -- the edge and the face of a keyed piece's art (TalkButton, TalkFace)
 local TILE_H, ICON = 36, 36
 local TILE_ROW = TILE_H + 18 -- offered rewards' rows
@@ -443,7 +443,7 @@ end
 
 local function Art(parent, file, layer, sub, color, alpha)
 	local t = parent:CreateTexture(nil, layer or "ARTWORK", nil, sub or 0)
-	t:SetTexture(MEDIA .. file)
+	UI.Mipped(t, MEDIA .. file)
 	if color then UI.Tint(t, color, alpha or 1) end
 	return t
 end
@@ -493,20 +493,18 @@ local Keyed = UI.Keyed
 
 -- (Its words wear the text effect, as the kit's do: they stand on the look's own housings.)
 local function Shadowed(fs)
-	fs:SetShadowOffset(1, -1)
-	fs:SetShadowColor(0, 0, 0, 1)
 	return Shy.Theme.Wear(fs)
 end
 
--- Lilita One's line: ascender 0.923 and descender 0.220 of its size, capitals and digits 0.705 tall. A string
--- is centred on its capitals: its measured line box, moved by this share of its height.
-local CAP_LIFT = ((0.923 - 0.220) - 0.705) / 2 / (0.923 + 0.220)
-
+-- A string centred on its capitals: its measured line box, moved by the share of its height the face on screen
+-- stands its capitals off the line's middle (Theme.FontInk, from the face's own measures).
 local function Centre(fs, frame)
 	local tall = fs:GetStringHeight()
 	if issecretvalue(tall) or not tall then tall = 0 end
+	local _, size = fs:GetFont()
+	if issecretvalue(size) or type(size) ~= "number" then size = nil end
 	fs:ClearAllPoints()
-	fs:SetPoint("CENTER", frame, "CENTER", 0, tall * CAP_LIFT)
+	fs:SetPoint("CENTER", frame, "CENTER", 0, tall * Shy.Theme.FontInk(size))
 end
 
 -- A key: a keyed piece holding its digit or word. At rest graphite in a steel edge, the word in the text
@@ -516,7 +514,7 @@ end
 local function Key(parent, word, wide)
 	local k = CreateFrame("Frame", nil, parent)
 	k:SetSize(wide or KEY.w, KEY.h)
-	Keyed(k, KEY.h)
+	Keyed(k)
 	k.text = Shadowed(k:CreateFontString(nil, "OVERLAY"))
 	UI.TitleFace(k.text, KEY.font)
 	UI.Ink(k.text, C.text)
@@ -680,11 +678,11 @@ end
 local function NewButton(parent, index)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(110, BUTTON_H)
-	Keyed(b, BUTTON_H)
+	Keyed(b)
 	b.glow = Sliced(b, "TalkFace", "ARTWORK", Theme.Accent, 1)
 	b.glow:SetAlpha(0)
 	b.text = Shadowed(b:CreateFontString(nil, "OVERLAY"))
-	UI.TitleFace(b.text, 13)
+	UI.TitleFace(b.text, UI.TYPE.label)
 	Centre(b.text, b)
 	b.index = index
 	b:SetScript("OnEnter", function(self)
@@ -743,7 +741,7 @@ local function Buttons(first, second)
 		b:SetShown(def ~= false)
 		if def then
 			any = true
-			UI.TitleFace(b.text, s.make == "window" and WIN.word or 13)
+			UI.TitleFace(b.text, s.make == "window" and WIN.word or UI.TYPE.label)
 			b:SetHeight(s.make == "window" and WIN.key or BUTTON_H)
 			b.text:SetText(def.text)
 			b.act, b.off, b.explain = def.act, def.off == true, def.explain == true
@@ -785,7 +783,7 @@ local function Caption(text)
 	local fs = ui.caps[s.caps]
 	if not fs then
 		fs = Shadowed(ui.body:CreateFontString(nil, "OVERLAY"))
-		fs:SetFontObject(UI.TextFont(10))
+		fs:SetFontObject(UI.TextFont(UI.TYPE.small))
 		UI.Ink(fs, C.dim)
 		fs:SetJustifyH("LEFT")
 		ui.caps[s.caps] = fs
@@ -835,7 +833,7 @@ local function Seal()
 		sign = CreateFrame("Frame", nil, ui.body)
 		sign:SetSize(ui.w, SIGN.h)
 		sign.text = Shadowed(sign:CreateFontString(nil, "OVERLAY"))
-		sign.text:SetFontObject(UI.NameFont(22))
+		sign.text:SetFontObject(UI.NameFont(UI.TYPE.banner))
 		UI.Ink(sign.text, C.head)
 		sign.text:SetPoint("LEFT", 0, -10)
 		sign.text:SetWidth(SIGN.art - 12)
@@ -862,14 +860,14 @@ local function Goal(text, have, need)
 		goal = CreateFrame("Frame", nil, ui.body)
 		goal:SetSize(ui.w, 20)
 		goal.text = Shadowed(goal:CreateFontString(nil, "OVERLAY"))
-		goal.text:SetFontObject(UI.TextFont(14))
+		goal.text:SetFontObject(UI.TextFont(UI.TYPE.title))
 		UI.Ink(goal.text, C.text)
 		goal.text:SetPoint("TOPLEFT", 0, -2)
 		goal.text:SetJustifyH("LEFT")
 		goal.text:SetWordWrap(true)
 		goal.text:SetMaxLines(2)
 		goal.count = Shadowed(goal:CreateFontString(nil, "OVERLAY"))
-		goal.count:SetFontObject(UI.TextFont(14))
+		goal.count:SetFontObject(UI.TextFont(UI.TYPE.title))
 		UI.Ink(goal.count, C.dim)
 		goal.count:SetPoint("TOPLEFT", goal.text, "TOPRIGHT", 16, 0)
 		ui.goals[s.goals] = goal
@@ -924,13 +922,13 @@ local function Row(def)
 		row.cap:SetPoint("RIGHT", -2, 0)
 		row.cap:Look("lit")
 		row.mark = Shadowed(row:CreateFontString(nil, "OVERLAY"))
-		UI.TitleFace(row.mark, 16)
+		UI.TitleFace(row.mark, UI.TYPE.lead)
 		row.mark:SetPoint("CENTER", row, "LEFT", KEY.mark, -1)
 		row.glyph = row:CreateTexture(nil, "OVERLAY")
 		row.glyph:SetSize(15, 15)
 		row.glyph:SetPoint("CENTER", row, "LEFT", KEY.mark, 0)
 		row.label = Shadowed(row:CreateFontString(nil, "OVERLAY"))
-		row.label:SetFontObject(UI.TextFont(15))
+		row.label:SetFontObject(UI.TextFont(UI.TYPE.card))
 		row.label:SetPoint("LEFT", KEY.mark + 13, -0.6)
 		row.label:SetWidth(ui.w - KEY.mark - 17)
 		row.label:SetJustifyH("LEFT")
@@ -938,14 +936,14 @@ local function Row(def)
 		row.label:SetMaxLines(2)
 		-- Why a line is asked for (an addon's words), at the row's right end.
 		row.why = Shadowed(row:CreateFontString(nil, "OVERLAY"))
-		row.why:SetFontObject(UI.TextFont(12))
+		row.why:SetFontObject(UI.TextFont(UI.TYPE.body))
 		row.why:SetJustifyH("RIGHT")
 		-- A quest an addon wouldn't have you take (Talk.Note): a skip glyph before its words.
 		row.offGlyph = row:CreateTexture(nil, "OVERLAY")
 		row.offGlyph:SetSize(12, 12)
 		row.offGlyph:SetPoint("RIGHT", row.why, "LEFT", -4, 0)
 		local skip = UI.MenuGlyph("skip")[1]
-		row.offGlyph:SetTexture(skip[1])
+		UI.Mipped(row.offGlyph, skip[1])
 		row.offGlyph:SetTexCoord(unpack(skip.coords))
 		-- The hairline under the row, from past its key, fading to the right.
 		row.rule = Wash(row, "BACKGROUND", 1, INK.white, 0.10)
@@ -958,7 +956,7 @@ local function Row(def)
 		row.card:SetAllPoints()
 		row.card:SetColorTexture(1, 1, 1, 0.045)
 		row.lip = row:CreateTexture(nil, "BACKGROUND", nil, -1)
-		row.lip:SetColorTexture(1, 1, 1, 0.07)
+		row.lip:SetColorTexture(1, 1, 1, UI.GROOVE.lip)
 		row.lip:SetPoint("TOPLEFT")
 		row.lip:SetPoint("TOPRIGHT")
 		row.lip:SetHeight(1)
@@ -1169,11 +1167,11 @@ local function NewTile(pool, index, pick)
 		tile.key:SetPoint("LEFT", tile.cell, "RIGHT", 10, 0)
 	end
 	tile.name = Shadowed(tile:CreateFontString(nil, "OVERLAY"))
-	tile.name:SetFontObject(UI.TextFont(14))
+	tile.name:SetFontObject(UI.TextFont(UI.TYPE.title))
 	tile.name:SetJustifyH("LEFT")
 	tile.name:SetWordWrap(false)
 	tile.say = Shadowed(tile:CreateFontString(nil, "OVERLAY"))
-	tile.say:SetFontObject(UI.TextFont(11))
+	tile.say:SetFontObject(UI.TextFont(UI.TYPE.note))
 	tile.say:SetJustifyH("LEFT")
 	tile.say:SetWordWrap(false)
 	-- The words stand past the key while it is shown, else beside the slot.
@@ -2382,13 +2380,13 @@ local function BuildPlaque(box)
 	tip:SetPoint("TOPLEFT", ui.strip, "TOPRIGHT")
 	tip:SetSize(PLAQUE_END, PLAQUE_H)
 	local gloss = plaque:CreateTexture(nil, "ARTWORK", nil, 1)
-	gloss:SetTexture(UI.GLOSS)
+	UI.Mipped(gloss, UI.GLOSS)
 	gloss:SetPoint("TOPLEFT", ui.strip, "TOPLEFT", 2, -2)
 	gloss:SetPoint("TOPRIGHT", ui.strip, "TOPRIGHT", 2, -2)
 	gloss:SetHeight(PLAQUE_H / 2 - 2)
 	gloss:SetAlpha(0.18)
 	ui.name = Shadowed(plaque:CreateFontString(nil, "OVERLAY"))
-	ui.name:SetFontObject(UI.NameFont(16))
+	ui.name:SetFontObject(UI.NameFont(UI.TYPE.lead))
 	UI.Ink(ui.name, C.head)
 	ui.name:SetPoint("LEFT", ui.strip, "LEFT", 22, -0.8)
 	ui.name:SetWordWrap(false)
@@ -2400,7 +2398,7 @@ local function BuildPlaque(box)
 	ring:SetSize(RING, RING)
 	ring:SetPoint("CENTER", shade, "CENTER")
 	ui.mark = Shadowed(plaque:CreateFontString(nil, "OVERLAY"))
-	UI.TitleFace(ui.mark, 19)
+	UI.TitleFace(ui.mark, UI.TYPE.badge)
 	UI.Ink(ui.mark, C.alert)
 	Theme.Centre(ui.mark, ring)   -- by its ink: the "!" stands left of its own box
 	ui.glyph = plaque:CreateTexture(nil, "OVERLAY")
@@ -2477,7 +2475,7 @@ local function BuildSpeech(box)
 		if button == "LeftButton" and self:IsMouseOver() then Advance(true) end
 	end)
 	ui.hintText = Shadowed(reader:CreateFontString(nil, "OVERLAY"))
-	ui.hintText:SetFontObject(UI.TextFont(12))
+	ui.hintText:SetFontObject(UI.TextFont(UI.TYPE.body))
 	UI.Ink(ui.hintText, C.dim)
 	ui.hintText:SetWordWrap(false)
 	ui.hint:HookScript("OnShow", function() ui.hintText:Show() end)
@@ -2492,7 +2490,7 @@ local function BuildSpeech(box)
 		if button == "LeftButton" and self:IsMouseOver() then Skip() end
 	end)
 	ui.skipText = Shadowed(reader:CreateFontString(nil, "OVERLAY"))
-	ui.skipText:SetFontObject(UI.TextFont(12))
+	ui.skipText:SetFontObject(UI.TextFont(UI.TYPE.body))
 	UI.Ink(ui.skipText, C.dim)
 	ui.skipText:SetWordWrap(false)
 	ui.skipText:SetText("Skip")
@@ -2534,7 +2532,7 @@ local function BuildSpeech(box)
 	UI.Help(ui.contribute, "Contribute", "Sends this page's text so it can be voiced.")
 	ui.contribute:Hide()
 	ui.missing = Shadowed(reader:CreateFontString(nil, "OVERLAY"))
-	ui.missing:SetFontObject(UI.TextFont(12))
+	ui.missing:SetFontObject(UI.TextFont(UI.TYPE.body))
 	UI.Ink(ui.missing, C.dim)
 	ui.missing:SetWordWrap(false)
 	ui.missing:SetText("No voice yet")
@@ -2554,13 +2552,13 @@ local function BuildAnswers(box)
 	body:SetSize(TEXT_W, 1)
 	body:SetFrameLevel(box:GetFrameLevel() + 2)
 	ui.title = Shadowed(body:CreateFontString(nil, "OVERLAY"))
-	ui.title:SetFontObject(UI.NameFont(18))
+	ui.title:SetFontObject(UI.NameFont(UI.TYPE.heading))
 	UI.Ink(ui.title, C.text)
 	ui.title:SetWidth(TEXT_W - 60)
 	ui.title:SetJustifyH("LEFT")
 	ui.title:SetWordWrap(false)
 	ui.level = Shadowed(body:CreateFontString(nil, "OVERLAY"))
-	ui.level:SetFontObject(UI.NameFont(13))
+	ui.level:SetFontObject(UI.NameFont(UI.TYPE.label))
 	UI.Ink(ui.level, C.alert)
 	ui.level:SetPoint("BOTTOMLEFT", ui.title, "BOTTOMRIGHT", 10, 1)
 	ui.level:Hide()
@@ -2569,19 +2567,19 @@ local function BuildAnswers(box)
 	ui.offGlyph:SetSize(12, 12)
 	ui.offGlyph:SetPoint("TOPLEFT", ui.title, "BOTTOMLEFT", 1, -7)
 	local skip = UI.MenuGlyph("skip")[1]
-	ui.offGlyph:SetTexture(skip[1])
+	UI.Mipped(ui.offGlyph, skip[1])
 	ui.offGlyph:SetTexCoord(unpack(skip.coords))
 	ui.offGlyph:Hide()
 	ui.off = Shadowed(body:CreateFontString(nil, "OVERLAY"))
-	ui.off:SetFontObject(UI.TextFont(12))
+	ui.off:SetFontObject(UI.TextFont(UI.TYPE.body))
 	ui.off:SetPoint("LEFT", ui.offGlyph, "RIGHT", 4, 0)
 	ui.off:Hide()
 	ui.money = Shadowed(body:CreateFontString(nil, "OVERLAY"))
-	ui.money:SetFontObject(UI.TextFont(13))
+	ui.money:SetFontObject(UI.TextFont(UI.TYPE.label))
 	UI.Ink(ui.money, C.text)
 	ui.money:Hide()
 	ui.xp = Shadowed(body:CreateFontString(nil, "OVERLAY"))
-	ui.xp:SetFontObject(UI.TextFont(13))
+	ui.xp:SetFontObject(UI.TextFont(UI.TYPE.label))
 	UI.Ink(ui.xp, C.dim)
 	ui.xp:SetPoint("LEFT", ui.money, "RIGHT", 20, 0)
 	ui.xp:Hide()
@@ -2618,7 +2616,7 @@ function Build()
 	BuildSpeech(box)
 	local answer = BuildAnswers(box)
 	Repaint()
-	Shy:On("SHY_THEME", Repaint)
+	Shy:On("SHY_THEME", function() if not Shy.WhenSeen(box, box, Repaint) then Repaint() end end)
 	-- In a look that dresses the stage its own way, its pieces stand in housings of that look (Stage.lua).
 	if Shy.Stage then Shy.Stage.Talk(box, ui, { line = LINE, nameX = NAME_X, plaqueEnd = PLAQUE_END,
 		nameAt = { 22, -0.8 }, nameSize = 16 }) end
@@ -2706,27 +2704,18 @@ end
 function W.Shell(win)
 	local shell = setmetatable({ win = win, pills = {} }, { __index = W.Shelled })
 	local head0 = UI.HEAD.window.line + UI.LINE
-	-- The band and the foot stand on the window's body: clear of the look's work round the edge (UI.Body).
-	local body = UI.Body(win)
+	-- The band and the foot stand on the window's body, inside the look's frame and its work round the edge
+	-- (UI.PlaceBand, UI.PlaceFoot); the ground between them with them.
+	UI.Body(win)
 
 	-- The band: your color's wash from the left over the window's ground, a groove along its foot.
 	local band = CreateFrame("Frame", nil, win)
-	band:SetPoint("TOPLEFT", body, "TOPLEFT", 2, -head0)
-	band:SetPoint("TOPRIGHT", body, "TOPRIGHT", -2, -head0)
+	UI.PlaceBand(band, win, head0)
 	band:SetHeight(WIN.band)
 	band:SetFrameLevel(win:GetFrameLevel() + 2)
 	shell.band = band
 	Wash(band, "BACKGROUND", 1, Theme.Accent, 0.12):SetAllPoints()
-	local groove = band:CreateTexture(nil, "BORDER")
-	groove:SetColorTexture(0, 0, 0, 0.85)
-	groove:SetPoint("BOTTOMLEFT")
-	groove:SetPoint("BOTTOMRIGHT")
-	groove:SetHeight(1)
-	local lip = band:CreateTexture(nil, "BORDER")
-	lip:SetColorTexture(1, 1, 1, 0.07)
-	lip:SetPoint("BOTTOMLEFT", 0, 1)
-	lip:SetPoint("BOTTOMRIGHT", 0, 1)
-	lip:SetHeight(1)
+	UI.Groove(band, "BOTTOM")
 
 	-- The face: the model in a dark well, the slot's frame and the page's mark over it. A model draws over every texture
 	-- of its own strata, so what stands over it is a strata up.
@@ -2762,7 +2751,7 @@ function W.Shell(win)
 	ring:SetPoint("CENTER", shade, "CENTER")
 	shell.ring = ring
 	shell.mark = Shadowed(badge:CreateFontString(nil, "OVERLAY"))
-	UI.TitleFace(shell.mark, 15)
+	UI.TitleFace(shell.mark, UI.TYPE.card)
 	Theme.Centre(shell.mark, ring)   -- by its ink: the "!" stands left of its own box
 	shell.glyph = badge:CreateTexture(nil, "OVERLAY")
 	shell.glyph:SetSize(12, 12)
@@ -2774,48 +2763,34 @@ function W.Shell(win)
 	-- The band's words, past the face: on a list, who the speaker is (or where you are) and what waits there.
 	shell.left = WIN.pad + WIN.face + 14
 	shell.role = Shadowed(band:CreateFontString(nil, "OVERLAY"))
-	shell.role:SetFontObject(UI.NameFont(17))
+	shell.role:SetFontObject(UI.NameFont(UI.TYPE.figure))
 	UI.Ink(shell.role, C.head)
 	shell.role:SetPoint("TOPLEFT", band, "TOPLEFT", shell.left, -18)
 	shell.role:SetJustifyH("LEFT")
 	shell.role:SetWordWrap(false)
 	shell.sub = Shadowed(band:CreateFontString(nil, "OVERLAY"))
-	shell.sub:SetFontObject(UI.TextFont(12))
+	shell.sub:SetFontObject(UI.TextFont(UI.TYPE.body))
 	UI.Ink(shell.sub, C.dim)
 	shell.sub:SetPoint("TOPLEFT", shell.role, "BOTTOMLEFT", 0, -7)
 	shell.sub:SetJustifyH("LEFT")
 	shell.sub:SetWordWrap(false)
 
-	-- The foot: a hover's foot, its floor under a groove and a lip of light.
+	-- The foot: the family's foot band (UI.FootBand), as every window's.
 	local foot = CreateFrame("Frame", nil, win)
-	foot:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 2, 2)
-	foot:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -2, 2)
+	UI.PlaceFoot(foot, win)
 	foot:SetHeight(WIN.foot)
 	foot:SetFrameLevel(win:GetFrameLevel() + 6)
-	shell.foot = foot
-	local floor = foot:CreateTexture(nil, "BACKGROUND")
-	floor:SetAllPoints()
-	floor:SetColorTexture(0, 0, 0, 0.30)
-	local top = foot:CreateTexture(nil, "BORDER")
-	top:SetColorTexture(0, 0, 0, 0.85)
-	top:SetPoint("TOPLEFT")
-	top:SetPoint("TOPRIGHT")
-	top:SetHeight(1)
-	local shine = foot:CreateTexture(nil, "BORDER")
-	shine:SetColorTexture(1, 1, 1, 0.07)
-	shine:SetPoint("TOPLEFT", 0, -1)
-	shine:SetPoint("TOPRIGHT", 0, -1)
-	shine:SetHeight(1)
+	shell.foot = UI.FootBand(foot)
 
 	-- The reading ground: the look keeps the frame, the band and the foot; the words and the answers stand on the
-	-- window's own plain color, never on a look's art.
+	-- window's own plain color, never on a look's art. It follows the Background as the window's own ground does.
 	local ground = CreateFrame("Frame", nil, win)
 	ground:SetPoint("TOPLEFT", band, "BOTTOMLEFT")
 	ground:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT")
 	ground:SetFrameLevel(win:GetFrameLevel() + 1)
 	ground.fill = ground:CreateTexture(nil, "BACKGROUND")
 	ground.fill:SetAllPoints()
-	UI.Paint(ground.fill, C.panel, 1)
+	UI.Paint(ground.fill, UI.GroundColor)   -- (the theme's ground, as every window's)
 	shell.ground = ground
 	return shell
 end
@@ -2850,7 +2825,7 @@ function W.Shelled:Pills(facts, y, from)
 				pill.edge:SetPoint("BOTTOMLEFT")
 				pill.edge:SetWidth(2)
 				pill.text = Shadowed(pill:CreateFontString(nil, "OVERLAY"))
-				pill.text:SetFontObject(UI.TextFont(11))
+				pill.text:SetFontObject(UI.TextFont(UI.TYPE.note))
 				pill.text:SetPoint("LEFT", 8, 0)
 				pill.text:SetWordWrap(false)
 				self.pills[shown + 1] = pill
@@ -2977,7 +2952,7 @@ function W.Build()
 	voice:SetSize(WIN.voice, WIN.voice)
 	voice:SetPoint("LEFT", foot, "LEFT", WIN.button - 4, 0)
 	voice.glyph = voice:CreateTexture(nil, "ARTWORK")
-	voice.glyph:SetTexture(Shy.Skin.GLYPH.voice)
+	UI.Mipped(voice.glyph, Shy.Skin.GLYPH.voice)
 	voice.glyph:SetSize(12, 12)
 	voice.glyph:SetPoint("CENTER")
 	voice:SetScript("OnClick", function()
@@ -3000,7 +2975,7 @@ function W.Build()
 	skip:SetPoint("LEFT", voice, "RIGHT", 2, 0)
 	skip.glyph = skip:CreateTexture(nil, "ARTWORK")
 	local glyph = UI.MenuGlyph("skip")[1]
-	skip.glyph:SetTexture(glyph[1])
+	UI.Mipped(skip.glyph, glyph[1])
 	skip.glyph:SetTexCoord(unpack(glyph.coords))
 	skip.glyph:SetSize(12, 12)
 	skip.glyph:SetPoint("CENTER")
@@ -3012,7 +2987,7 @@ function W.Build()
 	W.skip = skip
 
 	-- The words and the answers, scrolling between the band and the foot.
-	local area = UI.ScrollArea(win, WIN.w, WIN.h, { smooth = true, shades = C.panel })
+	local area = UI.ScrollArea(win, WIN.w, WIN.h, { smooth = true, shades = C.hud })
 	area:ClearAllPoints()
 	area:SetPoint("TOPLEFT", band, "BOTTOMLEFT", WIN.pad - 2, -2)
 	area:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", -6, 2)
@@ -3034,9 +3009,10 @@ end
 -- The column the words and the answers stand in, at the window's width now.
 function W.Width()
 	if s.make ~= "window" or not W.win then return end
-	local wide = UI.BodySize(W.win)   -- (its body's: UI.Body)
+	-- (The band and the foot stand inside the look's frame, however thick: UI.BodyAcross.)
+	local wide = UI.BodyAcross(W.win)
 	if issecretvalue(wide) or not wide or wide <= 0 then wide = WIN.w end
-	local area = math.floor(wide - (WIN.pad - 2) - 2 - 6 - 2)   -- band's inset, the area's left, its right, the foot's
+	local area = math.floor(wide - (WIN.pad - 2) - 6)   -- the area's inset from the band, and from the foot's right
 	local sheet = area - WIN.bar
 	local column = sheet - 2 * WIN.inset
 	ui.w = column
@@ -3046,7 +3022,7 @@ function W.Width()
 	ui.foot:SetWidth(column)
 	ui.rule:SetWidth(column)
 	ui.body:SetWidth(column)
-	local words = max(80, wide - W.left - WIN.pad - 4)
+	local words = max(80, wide - W.left - WIN.pad)
 	ui.title:SetWidth(words - 40)   -- the level stands after it
 	W.role:SetWidth(words)
 	W.sub:SetWidth(words)
@@ -3221,7 +3197,7 @@ end
 function W.Foot()
 	if not W.win then return end
 	local gap = WIN.between
-	local room = UI.BodySize(W.win) - 4 - 2 * WIN.button   -- (the foot stands on its body: UI.Body)
+	local room = UI.BodyAcross(W.win) - 2 * WIN.button   -- (the foot stands inside the look's frame: UI.BodyAcross)
 	local buttons = {}
 	for _, b in ipairs(ui.buttons) do
 		if b:IsShown() then buttons[#buttons + 1] = b end

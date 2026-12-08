@@ -13,14 +13,14 @@ local UI, HUD, Maps, Flight = Shy.UI, Shy.HUD, Shy.Maps, Shy.Way.Flight
 local T = Shy.Way
 local C = UI.colors
 
-local PLATE = { w = 232, h = 36, mark = 22, pad = 8, track = 3, clock = 34 }
+local PLATE = { w = 232, h = 36, mark = 22, pad = 8, track = 3, clock = 34, every = 1 }   -- every: seconds between writes
 local SAMPLE = { "Flying to Booty Bay", 0.62, "about 1:24" }   -- the plate in layout mode and in drawings
 local OVER_SAID = 4          -- seconds the plate says a flight or a ride is over
 
 -- The hover
 
 local function SayOffer(owner, slot)
-	if GameTooltip:GetOwner() ~= owner then return end
+	if T.asleep or GameTooltip:GetOwner() ~= owner then return end
 	local seconds, timed = Flight.Offer(slot)
 	if not seconds then return end
 	local said = Flight.Clock(seconds) .. " in the air"
@@ -61,12 +61,12 @@ local function Plate(f)
 	local mark = Maps.Mark(f, PLATE.mark)
 	mark:SetPoint("CENTER", f, "LEFT", PLATE.pad + PLATE.mark / 2, 0)
 	local inset = PLATE.pad * 2 + PLATE.mark
-	local label = UI.Text(f, "", 12, false, C.text)
+	local label = UI.Text(f, "", UI.TYPE.body, false, C.text)
 	label:SetPoint("TOPLEFT", inset, -6)
 	label:SetWordWrap(false)
-	local clock = UI.Text(f, "", 13, true, color)
+	local clock = UI.Text(f, "", UI.TYPE.label, true, color)
 	clock:SetPoint("TOPRIGHT", -PLATE.pad, -5)
-	local words = UI.Text(f, "", 10, false, C.dim)
+	local words = UI.Text(f, "", UI.TYPE.small, false, C.dim)
 	words:SetPoint("RIGHT", f, "BOTTOMRIGHT", -PLATE.pad, 8.5)
 	local track = f:CreateTexture(nil, "ARTWORK")
 	track:SetHeight(PLATE.track)
@@ -131,6 +131,7 @@ end
 
 -- Whether there is anything to count down or say.
 local function Up()
+	if T.asleep then return false end
 	return Flight.Now() ~= nil or Riding() ~= nil or Over() ~= nil
 end
 
@@ -178,23 +179,29 @@ end
 local function Build()
 	box = HUD.Create({
 		id = "shy.flight", title = "Flight or ride",
+		group = "trackers",
 		width = PLATE.w, height = PLATE.h,
 		point = { "TOP", "TOP", 0, -4 },
 		shown = function() return Up() and Shy.addons.Quest == nil end,
 		-- ShyQuest's arrow and the minimap's mark count it down.
 		away = function() return Shy.addons.Quest ~= nil end,
+		-- (Arranging the screen: a flight to place it by.)
+		sample = function() if box then Again() end end,
 		top = { order = 25, sample = Sample, passing = true,
-			empty = function() return not Up() and not HUD.IsUnlocked() end },
+			empty = function() return not Up() and not HUD.Sampling(box) end },
 	})
 	face = Plate(CreateFrame("Frame", nil, box))
 	face:SetPoint("TOPLEFT")
 	HUD.Manage(box, face)
+	-- (The time left, written once a second: nothing else on it changes in the air. What changes it is written
+	-- at once, Again.)
 	local wait = 0
+	local Write = Shy.Clocked("flight plate: the time left", Fill)
 	face:SetScript("OnUpdate", function(_, elapsed)
 		wait = wait - elapsed
 		if wait > 0 then return end
-		wait = 0.1
-		Fill()
+		wait = PLATE.every
+		Write()
 	end)
 	local flying
 	Shy:On("SHY_FLIGHT", function(flight)
@@ -216,7 +223,8 @@ local function Build()
 		end
 		Again()
 	end)
-	Shy:On("SHY_HUD_LAYOUT", Again)
+	-- (ShyWay turned off or on again: the plate goes or comes.)
+	Shy:On("SHY_TERRAIN", function(why) if why == "way" then Again() end end)
 	Again()
 end
 
@@ -227,7 +235,7 @@ local HALT = { id = "shyway-halt", priority = 15, off = 10, stay = 8 }   -- abov
 local halted                 -- the halt said: its stop and whether you get off there
 
 local function Halt()
-	if not Shy.Notices then return end
+	if not Shy.Notices or T.asleep then return end
 	local halt = T.RideHalt and T.RideHalt()
 	if halt and halted and halted.stop == halt.stop and halted.off == halt.off then return end
 	if not halt then
@@ -258,6 +266,12 @@ local function Halt()
 end
 
 Shy:On("SHY_RIDE", Halt)
+-- (ShyWay turned off: a stop's word goes with it.)
+Shy:On("SHY_TERRAIN", function(why)
+	if why ~= "way" or not (T.asleep and halted and Shy.Notices) then return end
+	Shy.Notices.Voice(HALT.id, nil)
+	halted = nil
+end)
 
 Shy:On("SHY_LOGIN", function()
 	for _, name in ipairs({ "Blizzard_UIPanels_Game", "Blizzard_FlightMap" }) do

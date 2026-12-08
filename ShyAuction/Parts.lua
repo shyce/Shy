@@ -4,7 +4,8 @@
 --                              word, color), row:Trend(prices, color), row:Pick(on); opts.height, opts.click(row)
 --   P.Versus(unit, market)     the word for a price against the market and its color: "16% under market" (good)
 --   P.Spark(parent)            a trend line: spark:Set(prices, width, height, color)
---   P.Name(item)               the item's name, quality, icon (the game's, asked for when it hasn't them yet)
+--   P.Name(item)               the item's name, quality, icon (the game's, asked for when it hasn't them yet), and
+--                              whether the game knew them (row.known after row:Item)
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -21,15 +22,15 @@ function P.Name(item, key)
 		local info = C_AuctionHouse.GetItemKeyInfo(key)
 		if info and info.itemName and not issecretvalue(info.itemName) then
 			local level = info.isEquipment and key.itemLevel and key.itemLevel > 0 and (" (%d)"):format(key.itemLevel) or ""
-			return info.itemName .. level, info.quality or 1, info.iconFileID
+			return info.itemName .. level, info.quality or 1, info.iconFileID, true
 		end
 	end
 	local name, _, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(item)
 	if not name then
 		C_Item.RequestLoadItemDataByID(item)
-		return C_Item.GetItemNameByID(item) or ("Item " .. item), 1, C_Item.GetItemIconByID(item)
+		return C_Item.GetItemNameByID(item) or ("Item " .. item), 1, C_Item.GetItemIconByID(item), false
 	end
-	return name, quality or 1, icon
+	return name, quality or 1, icon, true
 end
 
 function P.Versus(unit, market)
@@ -67,20 +68,16 @@ function P.Spark(parent)
 		local lo, hi = math.huge, 0
 		for _, p in ipairs(prices) do lo, hi = math.min(lo, p), math.max(hi, p) end
 		lo, hi = lo * 0.9, hi * 1.05
-		local function At(i)
-			return (i - 1) * (width - 4) / (n - 1) + 2, 2 + (prices[i] - lo) / math.max(1, hi - lo) * (height - 4)
-		end
+		-- (Each price's point: across by its place, up by the price.)
+		local across, up = (width - 4) / (n - 1), (height - 4) / math.max(1, hi - lo)
 		for i = 1, n - 1 do
-			local x1, y1 = At(i)
-			local x2, y2 = At(i + 1)
 			local line = self.lines[i]
-			line:SetStartPoint("BOTTOMLEFT", self, x1, y1)
-			line:SetEndPoint("BOTTOMLEFT", self, x2, y2)
+			line:SetStartPoint("BOTTOMLEFT", self, (i - 1) * across + 2, 2 + (prices[i] - lo) * up)
+			line:SetEndPoint("BOTTOMLEFT", self, i * across + 2, 2 + (prices[i + 1] - lo) * up)
 			line:SetColorTexture(color[1], color[2], color[3], 1)
 		end
-		local x, y = At(n)
 		self.dot:ClearAllPoints()
-		self.dot:SetPoint("CENTER", self, "BOTTOMLEFT", x, y)
+		self.dot:SetPoint("CENTER", self, "BOTTOMLEFT", (n - 1) * across + 2, 2 + (prices[n] - lo) * up)
 	end
 	return spark
 end
@@ -96,7 +93,7 @@ local function Wash(row)
 	row.edge:SetWidth(2)
 	row.hot = row:CreateTexture(nil, "BACKGROUND")
 	row.hot:SetAllPoints()
-	row.hot:SetColorTexture(1, 1, 1, 0.04)
+	UI.Paint(row.hot, C.hot, UI.HOVER.row)
 	row.hot:Hide()
 	function row:Pick(on)
 		self.picked = on
@@ -104,13 +101,27 @@ local function Wash(row)
 		self.edge:SetShown(on)
 		if on then
 			local r, g, b = Theme.AccentSolid()
-			self.wash:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.3), CreateColor(r, g, b, 0.06))
+			Shy.Gradient(self.wash, "HORIZONTAL", r, g, b, 0.3, r, g, b, 0.06)
 			self.edge:SetColorTexture(r, g, b, 1)
 		end
 	end
 	row:Pick(false)
 end
 P.Wash = Wash
+
+-- The row lit and the game's tooltip placed by it are ours, on our clock. The game's building of the item's tooltip
+-- is the game's: what the family adds to it is on each addition's own clock ("tip lines: ...", "tip sections: ...").
+local Placed = Shy.Clocked("auction: a row's tooltip placed", function(self)
+	self.hot:Show()
+	if not self.id then return nil end
+	return UI.GameTipAt(self, self.icon)
+end)
+local function Enter(self)
+	local tip = Placed(self)
+	if not tip then return end
+	tip:SetItemByID(self.id)
+	GameTooltip:Show()
+end
 
 function P.Row(parent, opts)
 	opts = opts or {}
@@ -125,17 +136,17 @@ function P.Row(parent, opts)
 	row.icon:SetSize(tall - 8, tall - 8)
 	row.icon:SetPoint("LEFT", 4, 0)
 	row.slot = Shy.Slot.New(row, { to = row.icon, icon = row.icon, size = tall - 8, hover = false })
-	row.count = Shop.Text(row, UI.NameFont(10), C.text)
+	row.count = Shop.Text(row, UI.NameFont(UI.TYPE.small), C.text)
 	row.count:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", 0, 1)
-	row.name = Shop.Text(row, UI.NameFont(12), C.text)
+	row.name = Shop.Text(row, UI.NameFont(UI.TYPE.body), C.text)
 	row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, -2)
-	row.sub = Shop.Text(row, UI.TextFont(10), C.dim)
+	row.sub = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, 1)
 	row.spark = P.Spark(row)
 	row.spark:SetPoint("RIGHT", -8, 0)
-	row.money = Shop.Text(row, UI.NameFont(12), C.text)
+	row.money = Shop.Text(row, UI.NameFont(UI.TYPE.body), C.text)
 	row.money:SetJustifyH("RIGHT")
-	row.word = Shop.Text(row, UI.NameFont(10), C.dim)
+	row.word = Shop.Text(row, UI.NameFont(UI.TYPE.small), C.dim)
 	row.word:SetJustifyH("RIGHT")
 	row.money:SetPoint("TOPRIGHT", -(opts.spark == false and 8 or 74), -5)
 	row.word:SetPoint("BOTTOMRIGHT", -(opts.spark == false and 8 or 74), 5)
@@ -143,7 +154,8 @@ function P.Row(parent, opts)
 
 	function row:Item(id, count, key)
 		self.id, self.key = id, key
-		local name, quality, icon = P.Name(id, key)
+		local name, quality, icon, known = P.Name(id, key)
+		self.known = known
 		self.icon:SetTexture(icon or 134400)
 		self.slot:Quality(quality)
 		local color = ITEM_QUALITY_COLORS[quality or 1]
@@ -161,12 +173,7 @@ function P.Row(parent, opts)
 		if opts.spark == false then return end
 		self.spark:Set(prices, 58, 18, color or C.hot)
 	end
-	row:SetScript("OnEnter", function(self)
-		self.hot:Show()
-		if not self.id then return end
-		UI.GameTipAt(self, self.icon):SetItemByID(self.id)
-		GameTooltip:Show()
-	end)
+	row:SetScript("OnEnter", Enter)
 	row:SetScript("OnLeave", function(self)
 		self.hot:Hide()
 		GameTooltip:Hide()

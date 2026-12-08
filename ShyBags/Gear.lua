@@ -20,7 +20,8 @@ function Gear.Init()
 		id = "upgrade", channel = "tl", title = "Upgrades",
 		desc = "Gear better than what you wear gets an arrow. It's in outline if you need more levels for it.",
 		test = function(item)
-			if not item.live then return nil end
+			-- (ShyGear turned off with no reload: no arrows till it's back.)
+			if not item.live or not Shy.addons.Gear then return nil end
 			local link = C_Container.GetContainerItemLink(item.bag, item.slot)
 			return link and gear:MarkFor(gear:Judge(link)) or nil
 		end,

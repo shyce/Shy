@@ -514,7 +514,7 @@ end
 function ns.Judge(link)
 	local item = ns.Read(link)
 	if not item or not item.slots then return end
-	if not Me() then return ns.Later() end
+	if not Me() then return ns.Later(link) end
 	local known = verdicts[link]
 	if known then return known end
 
@@ -524,7 +524,7 @@ function ns.Judge(link)
 	else
 		for _, place in ipairs(Places(item)) do
 			local d, over = Change(item, place)
-			if not d then return ns.Later() end
+			if not d then return ns.Later(link) end
 			local axes = Axes(d)
 			local score = Score(axes)
 			if not v or score > v.score then v = { score = score, axes = axes, d = d, over = over, slot = place.slot } end

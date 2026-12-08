@@ -13,6 +13,7 @@
 -- smaller.
 --   Window.Set(on)          opens or closes it         Window.Shown()   Window.Toggle(): the quests' toggle
 --   Window.Room() -> box, body, top, pad   where what is under the header begins (Sides.lua lays the journal there)
+--   Window.Box()            the window, nothing placed
 --   Window.Tell(fn)         fn(what) as it is "shown", "hidden" or "sized"
 
 local ADDON, ns = ...
@@ -128,6 +129,7 @@ local function Make()
 		strata = "HIGH",
 		maximize = true,
 		portrait = false,   -- (the map starts right under the title bar, in every look)
+		fold = true,        -- (up while you play: it folds to its header)
 		head = { size = "window", icon = T.mark, title = "Map" },
 	})
 	-- (Made at its home once: a size and place kept from before it had one are let go of.)
@@ -152,7 +154,7 @@ local function Make()
 	local menu = CreateFrame("Button", nil, plate)
 	menu:SetAllPoints()
 	menu.glyph = menu:CreateTexture(nil, "ARTWORK")
-	menu.glyph:SetTexture(Shy.MEDIA .. "GlyphFunnel")
+	UI.Mipped(menu.glyph, Shy.MEDIA .. "GlyphFunnel")
 	menu.glyph:SetSize(12, 12)
 	menu.glyph:SetPoint("CENTER")
 	UI.Tint(menu.glyph, C.text)
@@ -194,7 +196,7 @@ local function Make()
 	Shy.HUD.SetScale(box, T.db.windowScale or 1)
 	-- What is being worked out for the map, in the header after the title's own word (Window.Say). (The title's
 	-- region runs the header's whole width: after its right end the line stood over whatever is docked beside.)
-	box.said = UI.Text(box.head, "", 11, false, C.dim)
+	box.said = UI.Text(box.head, "", UI.TYPE.note, false, C.dim)
 	box.said:SetJustifyH("LEFT")
 	box.said:SetWordWrap(false)
 	Window.Say(said)
@@ -227,6 +229,9 @@ function Window.Room()
 	if not box then return nil end
 	return box, UI.Body(box), L.head, L.pad
 end
+
+-- The window alone, its body left where it is (Room places it).
+function Window.Box() return box end
 
 -- The window opened or closed (the game's map closed first, by the secure button, where it was open).
 function Window.Set(on)
@@ -376,11 +381,12 @@ function Window.Dock()
 		toggle:SetFrameLevel(ns.View.Level("PIN_FRAME_LEVEL_TOPMOST") + 200)
 		UI.Skin(toggle, C.bgHot)
 		toggle.glyph = toggle:CreateTexture(nil, "ARTWORK")
-		toggle.glyph:SetTexture(Shy.Skin.GLYPH.caret)
+		UI.Mipped(toggle.glyph, Shy.Skin.GLYPH.caret)
 		toggle.glyph:SetSize(12, 12)
 		toggle.glyph:SetPoint("CENTER")
 		UI.Tint(toggle.glyph, C.text)
-		UI.Press(toggle, { fill = C.bgHot, bare = true, sink = { toggle.glyph } })
+		-- (Always on its plate, as the coordinates beside it are.)
+		UI.Press(toggle, { fill = C.bgHot, sink = { toggle.glyph } })
 		-- (Its arrow points the way the list goes: out to the right while it is shut, back while it is open.)
 		function toggle:Point()
 			self.glyph:SetRotation(quest:QuestListShown() and -math.pi / 2 or math.pi / 2)

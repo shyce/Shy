@@ -26,7 +26,7 @@ local ADDON, ns = ...
 local HUD, UI, Skin = Shy.HUD, Shy.UI, Shy.Skin
 local C = UI.colors
 
-local E = {}
+local E = { over = {} }   -- (over: the slot's plan, kept and written over)
 ns.Extras = E
 
 local BLOOM = 5          -- how far the arrival's light reaches past the slot
@@ -43,9 +43,17 @@ local function Near(a, b)
 	return a[1] == b[1] and a[2] == b[2] and math.abs(a[3] - b[3]) < 0.05 and math.abs(a[4] - b[4]) < 0.05
 end
 
-local function Give(box, home, scale)
-	if Near(box.given, home) and box.givenScale == scale then return end
-	HUD.SetHome(box, home, scale)
+-- A home by its four values (a point nil: none). A new table only once it differs from what the box was given.
+local function Give(box, point, x, y, scale)
+	local was = box.given
+	if point == nil then
+		if was == nil and box.givenScale == scale then return end
+		HUD.SetHome(box, nil, scale)
+		return
+	end
+	if was and was[1] == point and was[2] == point and math.abs(was[3] - x) < 0.05 and math.abs(was[4] - y) < 0.05
+		and box.givenScale == scale then return end
+	HUD.SetHome(box, { point, point, x, y }, scale)
 end
 
 -- The picture the game draws round the button, away while the slot is seated.
@@ -62,36 +70,41 @@ local function Stand()
 	if on then
 		local _, now = ns.Layout.Plan()
 		-- (Clear of the column down from the top's middle, however far it can reach.)
-		over = ns.Layout.Over(ns.Layout.Cockpit(now), nil, ns.Layout.TopFloor(now))
+		over = ns.Layout.Over(ns.Layout.Cockpit(now), nil, ns.Layout.TopFloor(now), E.over)
 	end
 	local seated = on and not ns.char.loose.extra
 	if seated then
-		Give(extra, { "BOTTOM", "BOTTOM", over.x, over.extra }, over.scale)
+		Give(extra, "BOTTOM", over.x, over.extra, over.scale)
 		local button = over.button
-		seat:ClearAllPoints()
-		seat:SetPoint("BOTTOMLEFT", UIParent, "BOTTOM", button[1], button[2])
-		seat:SetSize(button[3] - button[1], button[4] - button[2])
+		local at = seat.at
+		if not Near(at, button) then
+			seat.at = { button[1], button[2], button[3], button[4] }
+			seat:ClearAllPoints()
+			seat:SetPoint("BOTTOMLEFT", UIParent, "BOTTOM", button[1], button[2])
+			seat:SetSize(button[3] - button[1], button[4] - button[2])
+		end
 	else
-		Give(extra, nil, nil)
+		Give(extra)
 	end
-	seat:SetShown(seated)
+	if seat:IsShown() ~= seated then seat:SetShown(seated) end
 	Dress(seated)
-	Give(encounter, on and not ns.char.loose.encounter and { "TOP", "TOP", 0, -Shy.Top.Foot() } or nil, nil)
+	if on and not ns.char.loose.encounter then Give(encounter, "TOP", 0, -Shy.Top.Foot()) else Give(encounter) end
 end
 
 -- Next frame, once: whoever arranges the screen is often asked several times in a frame.
+local function Due()
+	soon = nil
+	Stand()
+end
 function E.Soon()
 	if soon then return end
 	soon = true
-	C_Timer.After(0, function()
-		soon = nil
-		Stand()
-	end)
+	C_Timer.After(0, Due)
 end
 
 local function Adopt(frame, key, title, scale)
 	return HUD.Adopt(frame, {
-		id = "shydock-" .. key, title = title, editMode = true, plain = true, scale = scale,
+		id = "shydock-" .. key, title = title, editMode = true, plain = true, scale = scale, group = "special",
 		-- Moved in Edit Mode: drop its home without re-placing it mid-drag. The slot is ours to put away
 		-- at once, and the game's picture is back round the button.
 		taken = function(box)

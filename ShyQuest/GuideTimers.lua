@@ -28,8 +28,8 @@ local function Flying()
 	return Shy.Way.Flight.Left() ~= nil
 end
 
--- A ride's sign (ShyWay's: Shy.Way.RIDES): a boat's sail, the tram's car, a zeppelin; an airboat wears
--- the flight's wing.
+-- A ride's sign (ShyWay's: Shy.Way.RIDES): a boat's sail, the tram's car, a zeppelin (an airboat's too); a
+-- flight's wing where ShyWay says none.
 local function Sign(by)
 	local look = Shy.Way.RIDES[by]
 	return look and look.sign or "flight"

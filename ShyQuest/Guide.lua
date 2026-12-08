@@ -93,6 +93,84 @@ local function ForgetApplies()
 	generation = generation + 1
 end
 
+-- What a walk down the guide (G.Upcoming) read that can change while nothing says so. Each is noted on the walk
+-- (reads.run) as it is read, and compared before the walk is handed out again. `loose`: it read something only
+-- worked out again (where you stand, the route, a name still loading): the next refresh walks again.
+--   marked    your progress in the guide written (a tick, a latch, a quest dropped or set aside)
+--   applied   a setting changed      spells   a spell learned or lost      ways   flights or rides known
+local reads = { run = nil, marked = 0, applied = 0, spells = 0, ways = 0 }
+-- A reading begun (a walk, the live steps, the places ahead): what everything reads is noted on it first.
+function reads.Begin(into)
+	into.stamp, into.version, into.level, into.applies, into.marked = L.stamp, L.version, L.Level(), generation, reads.marked
+	into.applied, into.drops, into.tint, into.missing = reads.applied, D.dropsVersion, G.tint, Shy.Way.missing == true
+	into.continent = W.continent
+	into.trivial = C_Minimap.IsFilteredOut(Enum.MinimapTrackingFilter.TrivialQuests)
+	into.items = into.items or {}
+	return into
+end
+-- fn(...) with what it reads noted on `run`. (Inside another reading, that one read all this did.)
+function reads.Into(run, fn, ...)
+	local outer = reads.run
+	reads.run = run
+	local ok, a, b, c, d, e = pcall(fn, ...)
+	reads.run = outer
+	if outer then outer.loose = true end
+	if not ok then error(a, 0) end
+	return a, b, c, d, e
+end
+function reads.Loose()
+	local run = reads.run
+	if run then run.loose = true end
+end
+function reads.Marked()
+	reads.marked = reads.marked + 1
+end
+-- An answer worked out elsewhere (the route's), noted on the walk with what it said: asked again to compare.
+function reads.Asked(fn, a, b)
+	local said = fn(a, b)
+	local run = reads.run
+	if run then
+		run.asks = run.asks or {}
+		run.asks[#run.asks + 1] = { fn, a, b, said }
+	end
+	return said
+end
+-- Whether a quest was ever handed in (L.Done): the game says it with no word in the log, so it is noted.
+function L.noted(id, known)
+	local run = reads.run
+	if run then
+		local done = run.done
+		if not done then
+			done = {}
+			run.done = done
+		end
+		done[id] = known == true
+	end
+end
+-- A time it reads the same until (time()), noted on the walk.
+function reads.Until(till)
+	local run = reads.run
+	if run and (not run.till or till < run.till) then run.till = till end
+end
+-- An item's count, noted on the walk.
+function reads.Count(id, bank)
+	local count = C_Item.GetItemCount(id, bank)
+	local run = reads.run
+	if run then
+		local items = run.items
+		local n = #items
+		items[n + 1], items[n + 2], items[n + 3] = id, bank or false, count
+	end
+	return count
+end
+-- Where you are by name, noted once on the walk.
+function reads.Zone()
+	local run = reads.run
+	if run and not run.zone then
+		run.zone, run.zoneText, run.realText, run.subText = W.map or 0, GetZoneText(), GetRealZoneText(), GetSubZoneText()
+	end
+end
+
 -- Reading the data
 
 local function Numbers(text)
@@ -690,6 +768,10 @@ local function Wanted(step)
 			if command == "dungeon" then
 				local not_, name = element.args:match("^(!?)(%w+)")
 				if name then
+					-- (The plan is a setting, and a put-off one ends at a time: noted on the walk. How near you
+					-- are is read live, by Away.)
+					local snoozed = ns.char and ns.char.snoozed and ns.char.snoozed[name]
+					if snoozed and snoozed.till then reads.Until(snoozed.till) end
 					-- A run's own dungeon is in. Any other only once you added it to your guide when asked (Run.lua's
 					-- question): a dungeon is a mode of its own, and questing takes none in by itself. Which ones you
 					-- are asked about is the plan's (ns.DungeonOn): one across the sea from the guide only when
@@ -838,6 +920,7 @@ local function Saved(guide)
 	if not thawed[key] and guide.raw then
 		thawed[key] = true
 		Thaw(guide, saved)
+		reads.Marked()
 	end
 	saved.done = saved.done or {}
 	saved.latched = saved.latched or {}
@@ -1026,6 +1109,7 @@ local function Reached(spec)
 	level, offset = tonumber(level), tonumber(offset) or 0
 	if not level then return true end
 	local mine, xp, max = L.Level(), UnitXP("player"), UnitXPMax("player")
+	if reads.run then reads.run.xp = xp end
 	if offset < 0 then return mine >= level or (mine == level - 1 and xp >= max + offset) end
 	if offset >= 1 then return mine > level or (mine == level and xp >= offset) end
 	return mine > level or (mine == level and xp >= max * offset)
@@ -1071,6 +1155,7 @@ local function MapOf(name)
 end
 
 local function InZone(name)
+	reads.Zone()
 	name = strtrim(name)
 	local id = MapOf(name)
 	if id and W.map == id then return true end
@@ -1084,6 +1169,7 @@ end
 local function InArea(id, unmapped)
 	-- (A guide that asks this is asked again in every part of a zone: ShyQuest.lua, within.)
 	G.readsArea = true
+	reads.Zone()
 	local name = id and C_Map.GetAreaInfo(id)
 	if not name or (unmapped and W.map ~= nil) then return false end
 	return name == GetSubZoneText() or name == GetZoneText()
@@ -1175,6 +1261,7 @@ function Away(step, short)
 		step.spot = at
 	end
 	if not at then return false end
+	reads.Loose()
 	local near = W.Known() and at.continent == W.continent
 		and W.Between(W.north, W.west, at.north, at.west) <= ALONG.near * (step.nearby and ALONG.stay or 1)
 	step.nearby = near or nil
@@ -1248,11 +1335,13 @@ end
 -- Does the character know a flight path, by partial name ("Crossroads" matches "The Crossroads, The Barrens"):
 -- ShyWay's (Shy.Way.KnowsFlight).
 local function HasFlight(name)
+	if reads.run then reads.run.ways = reads.ways end
 	return Shy.Way.KnowsFlight(name)
 end
 
 -- Profession skill by the guides' name ("cooking", "firstaid"); -1 when not learned.
 local function SkillLevel(name)
+	reads.Loose()
 	local line = name and ns.data.routeInfo and ns.data.routeInfo.skills[name:lower()]
 	local info = line and C_SkillInfo.GetSkillLineInfoByID(line)
 	return info and info.rank or -1
@@ -1290,7 +1379,7 @@ local function Collect(element)
 	local settled, counted = false, false
 	if quest then
 		if profession == "item" then
-			need = math.max(0, need - C_Item.GetItemCount(from) * per)
+			need = math.max(0, need - reads.Count(from) * per)
 		elseif profession then
 			local skill = SkillLevel(profession)
 			if skill >= 0 then need = math.max(0, need - math.max(0, skill - from) * per) end
@@ -1315,8 +1404,8 @@ local function Collect(element)
 	end
 	need = math.max(math.ceil(need), least)
 
-	local count = C_Item.GetItemCount(id, Has(8))
-	if count == 0 and Has(64) and (list[6] ~= nil or C_Item.GetItemCount(id, true) == 0) then need = 0 end
+	local count = reads.Count(id, Has(8))
+	if count == 0 and Has(64) and (list[6] ~= nil or reads.Count(id, true) == 0) then need = 0 end
 	if count < need and Has(128) and L.Had(id) then count = need end
 	if quest and quest > 0 then
 		local entry = L.entries[quest]
@@ -1442,6 +1531,7 @@ function Walk.Skip(guide, quest, index)
 		end
 	end
 	if not mine then return false end
+	reads.Loose()
 	local there = Walk.Yards(walk.to)
 	if not there then return false end
 	for _, giver in ipairs(walk.from) do
@@ -1533,7 +1623,7 @@ local function Judge(guide, step, number, element, latched)
 		local op, eq, total = (list[2] or ""):match("([<>]?)(=?)%s*(%d+)")
 		total = tonumber(total)
 		if id and total then
-			local count = C_Item.GetItemCount(id, list[3] ~= nil)
+			local count = reads.Count(id, list[3] ~= nil)
 			local ok = (eq == "=" and count == total) or (op == "<" and count < total) or (op == ">" and count > total)
 				or (eq == "" and op == "" and count >= total)
 			if not ok then return "skip" end
@@ -1554,7 +1644,9 @@ local function Judge(guide, step, number, element, latched)
 		return true, InArea(id, flags % 4 >= 2) == (flags % 2 == 0)
 	elseif command == "bindlocation" then
 		local area = id and C_Map.GetAreaInfo(id)
-		local bound = area ~= nil and area == GetBindLocation()
+		local home = GetBindLocation()
+		if reads.run then reads.run.bind = home or false end
+		local bound = area ~= nil and area == home
 		if (tonumber(Args(element)[2]) or 0) % 2 == 1 then
 			-- ",1": applies only when the hearthstone is set there.
 			if not bound then return "skip" end
@@ -1568,6 +1660,7 @@ local function Judge(guide, step, number, element, latched)
 		if id then
 			-- ",1": a check: skip once the spell is known. ",2": inverted.
 			local flags = tonumber(Args(element)[2]) or 0
+			if reads.run then reads.run.spells = reads.spells end
 			local met = C_SpellBook.IsSpellKnown(id) ~= (flags % 4 >= 2)
 			if flags % 2 == 1 then
 				if met then return "skip" end
@@ -1576,8 +1669,10 @@ local function Judge(guide, step, number, element, latched)
 			return true, met
 		end
 	elseif command == "fp" then
-		-- Flight points are the route's to send for (Flights.lua): with it, never a step to wait on.
-		return true, latched[number] == true or ns.Flights ~= nil or HasFlight(Args(element)[1])
+		-- Flight points are the route's to send for (Flights.lua): with it on, never a step to wait on. It knows
+		-- the points only by ShyWay, so without ShyWay (or with the errand off) the step is the guide's again.
+		local routed = ns.Flights ~= nil and not Shy.Way.missing and T.db.flights.on
+		return true, latched[number] == true or routed or HasFlight(Args(element)[1])
 	elseif command == "fly" and not Shy.Way.missing then
 		-- Flights are the route's to plan (its journeys: Route.lua), from where you stand and by the flight
 		-- points you have. With ShyWay there, never a step to wait on, and no line of the step's (G.Describe).
@@ -1594,6 +1689,8 @@ local function Judge(guide, step, number, element, latched)
 	else
 		local check = G.checks[command]
 		if check then
+			-- (Gear, gold, cooldowns, auras, death: read live by the check.)
+			reads.Loose()
 			env.guide, env.step, env.number, env.latched, env.bare = guide, step, number, latched, latched == BARE
 			return check(element, env)
 		end
@@ -1608,20 +1705,38 @@ end
 --   "done"      by live state, or ticked off by the player
 --   "skipped"   skipped by the player, or its quest was dropped and nothing else is left
 --   "todo"
--- `bare`: live state only, ignoring ticks and latches.
-local function Evaluate(guide, step, bare)
+-- `bare`: live state only, ignoring ticks and latches. `only`: true when the state alone is wanted: no parts are
+-- made (what is returned for them is one empty list for all, never to be written to). "scratch": the parts are
+-- read and let go before the next look at a step, and are kept from one look to the next, filled again in place.
+local EVAL = { none = { of = {} }, depth = 0, pools = {}, DEEPEST = 8 }
+-- A part, filled in place where the parts are kept (EVAL.pools), else new.
+function EVAL.Part(pool, element, number, can, done, dropped, soft, parent)
+	if not pool then
+		return { element = element, number = number, can = can, done = done, dropped = dropped, soft = soft, parent = parent }
+	end
+	pool.n = pool.n + 1
+	local part = pool.records[pool.n]
+	if not part then
+		part = {}
+		pool.records[pool.n] = part
+	end
+	part.element, part.number, part.can, part.done, part.dropped, part.soft, part.parent = element, number, can, done, dropped, soft, parent
+	return part
+end
+local function Evaluated(guide, step, bare, only, pool)
 	local saved = Saved(guide)
 	local index = step.index
 	local latched = bare and BARE or saved.latched[index] or NOTHING
 	local shape = Shape(step)
-	local parts, total, finished, hard, said, dropped, over = { of = {} }, 0, 0, false, false, false, false
+	local parts = pool and pool.parts or (only and EVAL.none) or { of = {} }
+	local total, finished, hard, said, dropped, over = 0, 0, false, false, false, false
 	for number, element in ipairs(step.elements) do
 		if not element.cond or Applies(element.cond) then
 			local by = Dropped(saved, element, index, guide)
 			local part
 			if by then
 				dropped = true
-				part = { element = element, number = number, can = false, done = false, dropped = by }
+				if not only then part = EVAL.Part(pool, element, number, false, false, by) end
 			else
 				local can, done, how = Judge(guide, step, number, element, latched)
 				if can == "skip" then return "skip", parts end
@@ -1633,11 +1748,14 @@ local function Evaluate(guide, step, bare)
 					if LATCH.hard[element.command] then hard = true end
 				end
 				if can or element.text then said = true end
-				part = { element = element, number = number, can = can and not soft, done = done and true or false,
-					soft = soft or nil, parent = shape.parent[number] }
+				if not only then
+					part = EVAL.Part(pool, element, number, can and not soft, done and true or false, nil, soft or nil, shape.parent[number])
+				end
 			end
-			parts[#parts + 1] = part
-			parts.of[number] = part
+			if part then
+				parts[#parts + 1] = part
+				parts.of[number] = part
+			end
 		end
 	end
 	if dropped and total == 0 then return "skipped", parts, 0, false end
@@ -1649,6 +1767,25 @@ local function Evaluate(guide, step, bare)
 	if tick == "skip" then return "skipped", parts, total, hard end
 	if tick then return "done", parts, total, hard end
 	return "todo", parts, total, hard
+end
+local function Evaluate(guide, step, bare, only)
+	if only ~= "scratch" then return Evaluated(guide, step, bare, only) end
+	-- (A step's look can ask of another step: that look keeps parts of its own, a level deeper.)
+	local depth = EVAL.depth + 1
+	if depth > EVAL.DEEPEST then depth = 1 end
+	local pool = EVAL.pools[depth]
+	if not pool then
+		pool = { parts = { of = {} }, records = {}, n = 0 }
+		EVAL.pools[depth] = pool
+	end
+	local parts = pool.parts
+	for i = #parts, 1, -1 do parts[i] = nil end
+	wipe(parts.of)
+	pool.n = 0
+	EVAL.depth = depth
+	local state, _, total, hard = Evaluated(guide, step, bare, false, pool)
+	EVAL.depth = depth - 1
+	return state, parts, total, hard
 end
 
 -- Choosing a guide
@@ -1809,7 +1946,7 @@ local function Frontier(guide)
 				end
 			end
 			if quest then
-				local state = Evaluate(guide, step)
+				local state = Evaluate(guide, step, nil, true)
 				if state == "done" or state == "todo" then
 					local done = state == "done"
 					local around = 0
@@ -1947,7 +2084,8 @@ end
 
 -- A step's places in order, each { at, part, passed, quiet = its task is done }. Leads() picks
 -- the current one: the first not passed or quiet, the nearest of "nearest" ones, last resorts last.
-local function Ways(parts, latched, into)
+-- (pooled: `into`'s records are written over where it has them, for what asks at every pulse: G.Watch.)
+local function Ways(parts, latched, into, pooled)
 	local list = into or {}
 	local first = #list + 1
 	for _, part in ipairs(parts) do
@@ -1958,8 +2096,16 @@ local function Ways(parts, latched, into)
 				local owner = part.parent and parts.of[part.parent]
 				local passed
 				if at.task then passed = part.done else passed = at.reach ~= nil and latched[part.number] == true end
-				list[#list + 1] = { at = at, part = part, passed = passed,
-					quiet = owner ~= nil and (owner.done or owner.dropped ~= nil) or false }
+				local quiet = owner ~= nil and (owner.done or owner.dropped ~= nil) or false
+				local n = #list + 1
+				local way = pooled and pooled[n]
+				if way then
+					way.at, way.part, way.passed, way.quiet = at, part, passed, quiet
+				else
+					way = { at = at, part = part, passed = passed, quiet = quiet }
+					if pooled then pooled[n] = way end
+				end
+				list[n] = way
 			end
 		end
 	end
@@ -1972,6 +2118,7 @@ local function Leads(list)
 		for _, way in ipairs(list) do
 			local at = way.at
 			if at.nearest and at.arrow and not way.quiet and at.north and at.continent == W.continent then
+				reads.Loose()
 				local yards = W.Between(W.north, W.west, at.north, at.west)
 				if not least or yards < least then nearest, least = way, yards end
 			end
@@ -2078,9 +2225,12 @@ local function Gate(guide, index)
 		local step = Step(guide, behind)
 		if Wanted(step) and not Side(step) then
 			seen = seen + 1
-			local state, _, _, hard = Evaluate(guide, step, true)
+			local state, _, _, hard = Evaluate(guide, step, true, true)
 			if state == "todo" and hard then
-				if saved.done[behind] then saved.done[behind] = nil end
+				if saved.done[behind] then
+					saved.done[behind] = nil
+					reads.Marked()
+				end
 				local now, parts = Evaluate(guide, step)
 				if now == "todo" then return InsertBefore(step, parts) end
 			end
@@ -2329,7 +2479,7 @@ local function First(guide, at)
 		if Wanted(step) and not Side(step) then
 			local state, parts = Evaluate(guide, step)
 			-- The accept step of a quest that has since failed: drop its tick.
-			if state == "done" and saved.done[behind[1]] == true and L.Failed(behind[2]) and Evaluate(guide, step, true) == "todo" then
+			if state == "done" and saved.done[behind[1]] == true and L.Failed(behind[2]) and Evaluate(guide, step, true, true) == "todo" then
 				saved.done[behind[1]] = nil
 				state, parts = Evaluate(guide, step)
 			end
@@ -2382,9 +2532,8 @@ end
 
 -- What must lead before the saved place: finish open quests in the log, then optional inserts, then a
 -- dungeon's steps left behind.
-local function LeadBefore(guide, at)
-	return CarriedWork(guide, at) or First(guide, at) or DetourBehind(guide, at)
-end
+-- (Asked in this order, the first that has one: Scan.)
+local LEAD_BEFORE = { CarriedWork, First, DetourBehind }
 
 -- Catch-up
 -- Steps behind the place that are still worth doing, each for a reason:
@@ -2455,7 +2604,7 @@ local function Behind(guide, at)
 		if not gone[entry.id] and not (data and L.Outgrown(data)) then
 			for _, command in ipairs(LOOSE) do
 				for _, index in ipairs(asks[command][entry.id] or NOTHING) do
-					-- Open quests are led by LeadBefore; don't offer their hand-in as optional catch-up.
+					-- Open quests are led before the place (LEAD_BEFORE); don't offer their hand-in as optional catch-up.
 					if command ~= "turnin" or not QuestOpen(entry.id) then
 						Want(index, entry.id, "carried")
 					end
@@ -2601,17 +2750,20 @@ local SETTLE = 3
 local quietUntil = 0
 local settled = true
 
-local function Scan(guide)
+-- In a build in turns (s: where it is; over: whether the turn is spent) the steps are read, then what leads before the
+-- place, then what is caught up on, each a turn of its own: nil until done.
+local function Scan(guide, s, over)
+	s = s or {}
 	local saved = Saved(guide)
 	local labels = Labels(guide)
 	-- The start was lost with a removed step (Thaw): find it again.
-	if saved.start == nil then
+	if not s.stepped and saved.start == nil then
 		saved.start = Frontier(guide) + 1
 		-- (No place saved either: where it opens is chosen. Choice.lua.)
 		if ns.Choice and not saved.floor then ns.Choice.Joined(guide) end
 	end
-	local from = math.max(saved.start or 1, saved.floor or 1)
-	local active, main, waiting = {}, nil, nil
+	local from = s.from or math.max(saved.start or 1, saved.floor or 1)
+	local active, main, waiting = s.active or {}, s.main, s.waiting
 
 	-- True when a later hard step is done before three are found todo.
 	local function Passed(index)
@@ -2619,7 +2771,7 @@ local function Scan(guide)
 		for later = index + 1, #guide.raw do
 			local step = Step(guide, later)
 			if Wanted(step) and not Side(step) then
-				local state, _, _, hard = Evaluate(guide, step)
+				local state, _, _, hard = Evaluate(guide, step, nil, true)
 				if hard and (state == "done" or state == "todo") then
 					if state == "done" then return true end
 					seen = seen + 1
@@ -2675,7 +2827,7 @@ local function Scan(guide)
 	local function FellAway(step)
 		if Side(step) then return nil end
 		if not Wanted(step) then return true end
-		local state = Evaluate(guide, step)
+		local state = Evaluate(guide, step, nil, true)
 		return state ~= "todo" and state ~= "done"
 	end
 	local function Idle(index)
@@ -2702,7 +2854,7 @@ local function Scan(guide)
 			-- (Not a dungeon's own step: one still to do, in for your level, never brought you to this flight
 			-- master. It kept "Fly to Stormwind" at Lakeshire's, with you in the Wetlands.)
 			if Wanted(before) and not Side(before) and not G.Dungeon(earlier, guide) then
-				local state = Evaluate(guide, before)
+				local state = Evaluate(guide, before, nil, true)
 				if state == "todo" then return false end
 				if Flies(before) then
 					for number in pairs(saved.latched[earlier] or NOTHING) do
@@ -2736,7 +2888,7 @@ local function Scan(guide)
 		return false
 	end
 
-	local index = math.max(saved.start or 1, from - STICKY_REACH)
+	local index = s.stepped and math.huge or math.max(saved.start or 1, from - STICKY_REACH)
 	while index <= #guide.raw do
 		local step = Step(guide, index)
 		local leap
@@ -2745,7 +2897,10 @@ local function Scan(guide)
 			-- Auto-pass a soft travel step once you're beyond it, unless the player went back to it (held).
 			if state == "todo" and not hard and index >= from and not saved.held[index] and OnlyTravel(parts)
 				and (Passed(index) or Arrived(index) or Idle(index)) then
-				if settled then saved.done[index] = true end
+				if settled then
+					saved.done[index] = true
+					reads.Marked()
+				end
 				state = "done"
 			end
 			if state == "todo" then
@@ -2776,20 +2931,36 @@ local function Scan(guide)
 		end
 		index = leap or index + 1
 	end
+	if not s.stepped then
+		s.stepped, s.from, s.active, s.main, s.waiting = true, from, active, main, waiting
+		if over and over() then return nil end
+	end
+	-- (What leads before the place, a part a turn: LEAD_BEFORE.)
+	while main and s.needed == nil do
+		s.lead = (s.lead or 0) + 1
+		local found = LEAD_BEFORE[s.lead](guide, main.step.index)
+		if found or s.lead == #LEAD_BEFORE then s.needed = found or false end
+		if over and over() then return nil end
+	end
 
 	local live = {}
 	local head = main or waiting
 	-- Objectives for the log, optional inserts (First), and on-the-way catch-up (Catchup) before the place.
 	local behind, offered = {}, {}
 	if main then
-		local needed = LeadBefore(guide, main.step.index)
-		behind, offered = Catchup(guide, main, needed)
+		behind, offered = Catchup(guide, main, s.needed or nil)
 		live[1] = behind[1] or main
 	end
-	if head and settled then saved.floor = head.step.index end
+	if head and settled and saved.floor ~= head.step.index then
+		saved.floor = head.step.index
+		reads.Marked()
+	end
 	-- A hold lasts until the place has moved past the step.
 	for held in pairs(saved.held) do
-		if settled and (not head or held < head.step.index) then saved.held[held] = nil end
+		if settled and (not head or held < head.step.index) then
+			saved.held[held] = nil
+			reads.Marked()
+		end
 	end
 	-- Side steps end with their target; one that requires another step waits for it.
 	local ghosts = {}
@@ -2799,7 +2970,7 @@ local function Scan(guide)
 		if entry.needs then
 			local required = Step(guide, entry.needs)
 			held = (main ~= nil and entry.needs == main.step.index)
-				or (required ~= nil and Wanted(required) and Side(required) and Evaluate(guide, required) == "todo")
+				or (required ~= nil and Wanted(required) and Side(required) and Evaluate(guide, required, nil, true) == "todo")
 		end
 		if ahead and not held and (not head or entry.step.index < head.step.index) then
 			if entry.ghost then
@@ -2853,7 +3024,7 @@ function G.EndRun(say, kept)
 	local state = ns.char.guide
 	local run, guide = state.run, G.current
 	state.run = nil
-	if ns.Run and ns.Run.Ended then ns.Run.Ended(run, kept) end
+	if ns.Run and ns.Run.Ended then ns.Run.Ended(run, kept, say) end
 	if guide and guide.run then
 		ns.char.guides[Key(guide)] = nil
 		thawed[Key(guide)] = nil
@@ -2871,34 +3042,85 @@ function G.EndRun(say, kept)
 	return back
 end
 
-local function FindLive()
-	if not facts then ReadFacts() end
-	-- A guide that was live and ends now is announced.
-	local playing = G.current ~= nil and (#G.active > 0 or G.waiting ~= nil)
-	G.active, G.waiting, G.finished, G.behind, G.offered = {}, nil, nil, {}, {}
-	canBack = nil
-	settled = GetTime() >= quietUntil
-	if not ns.Following() then
-		G.current = nil
-		return
+-- The live steps as last read (reads.live): what the reading read, the steps it found, and where you stood. While
+-- all of it reads the same, and you stand on the very spot, they stand as they are: nearly every distance the
+-- guide weighs is from where you stand.
+function reads.Stands()
+	local read = reads.live
+	local state = ns.char and ns.char.guide
+	if not (read and state) or G.current ~= read.guide or state.key ~= read.key or state.run ~= read.run
+		or state.picked ~= read.picked then
+		return false
 	end
-	local state = ns.char.guide
-	local guide = G.current
-	if not guide then guide = G.RunGuide(state) end
-	if not guide then
-		guide = state.key and byName[state.key]
-		if guide and not Usable(guide) then guide = nil end
-		if guide then G.current = guide else guide = Detect() end
-		if guide and guide ~= G.current then Select(guide) end
+	if G.active ~= read.active or G.waiting ~= read.waiting or G.behind ~= read.behind or G.offered ~= read.offered
+		or G.finished ~= nil or not ns.Following() or (GetTime() >= quietUntil) ~= read.settled then
+		return false
 	end
+	if W.Known() ~= read.known or W.map ~= read.map or W.north ~= read.north or W.west ~= read.west then return false end
+	return reads.Same(read)
+end
+-- Where you stood as a reading began, noted on it.
+function reads.Here(read)
+	read.known, read.map, read.north, read.west = W.Known(), W.map, W.north, W.west
+	return read
+end
+
+-- In a build in turns (over: whether the turn is spent), false until done: where it is stays with the build's live
+-- steps (G.reading, G.Take). "kept" when they stand as they were (reads.Stands).
+local function FindLive(over)
+	local r = over and G.reading
+	G.reading = nil
+	local state = ns.char and ns.char.guide
+	if r then
+		settled = r.settled
+	else
+		if not facts then ReadFacts() end
+		if reads.Stands() then return "kept" end
+		reads.live = nil
+		-- A guide that was live and ends now is announced.
+		local playing = G.current ~= nil and (#G.active > 0 or G.waiting ~= nil)
+		G.active, G.waiting, G.finished, G.behind, G.offered = {}, nil, nil, {}, {}
+		canBack = nil
+		settled = GetTime() >= quietUntil
+		if not ns.Following() then
+			G.current = nil
+			return
+		end
+		local guide = G.current
+		if not guide then guide = G.RunGuide(state) end
+		if not guide then
+			guide = state.key and byName[state.key]
+			if guide and not Usable(guide) then guide = nil end
+			if guide then G.current = guide else guide = Detect() end
+			if guide and guide ~= G.current then Select(guide) end
+		end
+		r = { guide = guide, playing = playing, settled = settled, hop = 1, read = reads.Here(reads.Begin({})) }
+	end
+	local guide, playing = r.guide, r.playing
 	-- A finished guide hands over to the next; at most four hops per call.
-	for _ = 1, 4 do
+	while r.hop <= 4 do
 		if not guide then return end
 		-- (What waited for a level you have reached is back before the guide is read: Choice.lua.)
-		if ns.Choice and ns.Choice.Before then ns.Choice.Before(guide) end
-		local live, main, waiting, behind, offered = Scan(guide)
+		if not r.scan then
+			if ns.Choice and ns.Choice.Before then ns.Choice.Before(guide) end
+			r.scan = {}
+		end
+		local live, main, waiting, behind, offered = reads.Into(r.read, Scan, guide, r.scan, over)
+		if not live then
+			r.guide, r.playing = guide, playing
+			G.reading = r
+			return false
+		end
+		r.scan = nil
 		if main or waiting then
 			G.active, G.waiting, G.behind, G.offered = live, waiting, behind, offered
+			-- (Read in one go from where you stand now, the first guide's: kept for the next refresh, reads.Stands.)
+			local read = r.read
+			if r.hop == 1 and W.Known() == read.known and W.map == read.map and W.north == read.north and W.west == read.west then
+				read.guide, read.key, read.run, read.picked, read.settled = guide, state.key, state.run, state.picked, settled
+				read.active, read.waiting, read.behind, read.offered = live, waiting, behind, offered
+				reads.live = read
+			end
 			return
 		end
 		-- An open sticky step keeps the guide current after its last main step.
@@ -2937,6 +3159,7 @@ local function FindLive()
 			guide = following
 			Select(guide, state.picked)
 		end
+		r.hop = r.hop + 1
 	end
 end
 
@@ -2957,10 +3180,52 @@ function G.OnLive(fn)
 end
 
 -- Recomputes the live steps. Called on every route rebuild.
-function G.Refresh()
-	FindLive()
+-- (While a build in turns holds them, G.held: the listeners are told once it is put in place, G.Put.)
+-- (G.Refresh(over): read in turns by a build, ShyQuest.lua. False until it is done.)
+-- (G.stamp moves only when something read of the guide reads otherwise: the live steps, the walk ahead, the places
+-- ahead. G.asked moves with every refresh, for what is kept by that.)
+function G.Refresh(over)
+	local found = FindLive(over)
+	if found == false then return false end
+	G.asked = (G.asked or 0) + 1
+	-- (The live steps stand as they were, and so does all else read by the stamp: nobody is told.)
+	if found == "kept" and reads.AllStand() then return true end
+	-- (Nothing live, now as at the last reading: no guide, or none of its steps for you. Nothing read of it moved.)
+	local empty = G.current == nil and #G.active == 0 and G.waiting == nil and G.finished == nil and #(G.behind or NOTHING) == 0
+		and #(G.offered or NOTHING) == 0
+	if empty and G.empty then return true end
+	G.empty = empty
 	G.stamp = G.stamp + 1
+	if G.held then
+		G.owed = true
+		return true
+	end
 	for _, fn in ipairs(G.listeners) do fn() end
+	return true
+end
+
+-- The live steps as a build in turns keeps them (ShyQuest.lua): between its turns the route that stands reads the
+-- ones it was built on. G.Take(into) copies them out; G.Put(from) puts them back. G.Put(from, true), or G.Put(nil,
+-- true) for those in place, leaves them for good, and tells the listeners what a G.Refresh meanwhile owed them.
+local LIVE = { "active", "waiting", "finished", "behind", "offered", "current", "reading" }
+-- (With them the walk down the guide they were read on, G.Upcoming: G.walk.)
+function G.Take(into)
+	for _, field in ipairs(LIVE) do into[field] = G[field] end
+	if G.walk then G.walk.Take(into) end
+	return into
+end
+function G.Put(from, done)
+	if from then
+		for _, field in ipairs(LIVE) do G[field] = from[field] end
+		canBack = nil
+		if G.walk then G.walk.Put(from) end
+	end
+	if not done then return end
+	G.held = nil
+	if G.owed then
+		G.owed = nil
+		for _, fn in ipairs(G.listeners) do fn() end
+	end
 end
 
 -- Latches
@@ -3004,6 +3269,7 @@ end
 local function Remember(saved, index, number)
 	saved.latched[index] = saved.latched[index] or {}
 	saved.latched[index][number] = true
+	reads.Marked()
 end
 
 -- Latches every open task of the live steps for which test(element, part, entry) is true.
@@ -3037,60 +3303,78 @@ local function BoundHere()
 	return home ~= nil and home ~= "" and (home == GetSubZoneText() or home == GetMinimapZoneText() or home == GetZoneText())
 end
 
+-- One live step looked at on the pulse (G.Watch): what it latched said on G.watched. (Its places are written over
+-- the same records each pulse: pooled.)
+local WATCHED = { list = {}, pooled = {} }
+function G.WatchEntry(entry)
+	local seen = G.watched
+	local saved = seen.saved
+	local index = entry.step.index
+	local latched = saved.latched[index] or NOTHING
+	local list = WATCHED.list
+	for i = #list, 1, -1 do list[i] = nil end
+	Ways(entry.parts, latched, list, WATCHED.pooled)
+	for _, way in ipairs(list) do
+		if way.at.task and way.part.can and not way.passed and Arrived(way.at) then
+			Remember(saved, index, way.part.number)
+			seen.changed = true
+		end
+	end
+	-- A .home step is done when the player stands at its inn and is already bound there
+	-- (many such steps don't name the inn, so this can only be checked on site).
+	for _, part in ipairs(entry.parts) do
+		if part.element.command == "home" and part.can and not part.done and BoundHere() then
+			for _, way in ipairs(list) do
+				local at = way.at
+				if at.north and (at.continent == nil or at.continent == W.continent)
+					and W.Between(W.north, W.west, at.north, at.west) <= INN then
+					Remember(saved, index, part.number)
+					seen.changed = true
+					break
+				end
+			end
+		end
+	end
+	-- Waypoints are passed in order.
+	local lead = Leads(list)
+	if lead and not lead.at.task and Arrived(lead.at) then
+		Remember(saved, index, lead.part.number)
+		seen.changed = true
+	elseif not lead and Tag(entry.step, "loop") ~= nil then
+		-- Loop step with every waypoint passed: start the round again.
+		for _, way in ipairs(list) do
+			if way.passed and not way.quiet and not way.at.task and saved.latched[index] then
+				saved.latched[index][way.part.number] = nil
+				reads.Marked()
+				seen.changed = true
+			end
+		end
+	end
+	-- (Nothing kept of them: the records hold the step's places only while it is looked at.)
+	for i = 1, #list do
+		local way = list[i]
+		way.at, way.part = nil, nil
+		list[i] = nil
+	end
+end
+
 -- Called on the pulse: latches arrivals, passed waypoints and flights taken.
 function G.Watch()
 	local guide = G.current
 	if not guide or #G.active == 0 or not W.Known() then return end
-	-- (Standing still with the same live steps: nothing to arrive at that wasn't there last pulse.)
+	-- (Standing still with the same live steps, nothing asked since: nothing to arrive at that wasn't there last
+	-- pulse. Asked: where the hearthstone is set may have changed, which no step's version says.)
 	local seen = G.watched or {}
 	G.watched = seen
-	if seen.north == W.north and seen.west == W.west and seen.active == G.active and seen.stamp == G.stamp
+	if seen.north == W.north and seen.west == W.west and seen.active == G.active and seen.asked == G.asked
 		and seen.guide == guide and not UnitOnTaxi("player") then
 		return
 	end
-	seen.north, seen.west, seen.active, seen.stamp, seen.guide = W.north, W.west, G.active, G.stamp, guide
-	local saved, changed = Saved(guide), false
-	EachLive(function(entry)
-		local index = entry.step.index
-		local latched = saved.latched[index] or NOTHING
-		local list = Ways(entry.parts, latched)
-		for _, way in ipairs(list) do
-			if way.at.task and way.part.can and not way.passed and Arrived(way.at) then
-				Remember(saved, index, way.part.number)
-				changed = true
-			end
-		end
-		-- A .home step is done when the player stands at its inn and is already bound there
-		-- (many such steps don't name the inn, so this can only be checked on site).
-		for _, part in ipairs(entry.parts) do
-			if part.element.command == "home" and part.can and not part.done and BoundHere() then
-				for _, way in ipairs(list) do
-					local at = way.at
-					if at.north and (at.continent == nil or at.continent == W.continent)
-						and W.Between(W.north, W.west, at.north, at.west) <= INN then
-						Remember(saved, index, part.number)
-						changed = true
-						break
-					end
-				end
-			end
-		end
-		-- Waypoints are passed in order.
-		local lead = Leads(list)
-		if lead and not lead.at.task and Arrived(lead.at) then
-			Remember(saved, index, lead.part.number)
-			changed = true
-		elseif not lead and Tag(entry.step, "loop") ~= nil then
-			-- Loop step with every waypoint passed: start the round again.
-			for _, way in ipairs(list) do
-				if way.passed and not way.quiet and not way.at.task and saved.latched[index] then
-					saved.latched[index][way.part.number] = nil
-					changed = true
-				end
-			end
-		end
-	end)
-	if changed then ns.Refresh() end
+	seen.north, seen.west, seen.active, seen.asked, seen.guide = W.north, W.west, G.active, G.asked, guide
+	seen.saved, seen.changed = Saved(guide), false
+	EachLive(G.WatchEntry)
+	seen.saved = nil
+	if seen.changed then ns.Refresh() end
 	-- (With ShyWay off, a flight taken is the step's flight taken: there is no telling where it lands.)
 	if UnitOnTaxi("player") then G.Happened("fly") end
 end
@@ -3099,8 +3383,7 @@ end
 
 -- Applies a manual change at once, so a second click acts on the new state.
 local function Moved()
-	ns.Refresh()
-	ns.Pulse()
+	ns.RefreshNow("a guide change by hand")
 end
 
 -- tick: true (done), "skip" or nil. Clearing a skip restores the quests it dropped.
@@ -3112,6 +3395,7 @@ local function SetTick(saved, index, tick)
 	end
 	saved.done[index] = tick
 	if tick then saved.held[index] = nil end
+	reads.Marked()
 end
 
 -- Reopens a step: clears its tick and latches and holds it so it isn't auto-passed again.
@@ -3180,6 +3464,7 @@ end
 function G.Run(guide)
 	G.Adopt(guide, true)
 	Saved(guide).start = 1
+	reads.Marked()
 	Select(guide, true)
 	Moved()
 end
@@ -3203,6 +3488,7 @@ function G.Auto()
 	if guide then
 		local saved = Saved(guide)
 		saved.start, saved.floor, saved.left = nil, nil, nil
+		reads.Marked()
 		wipe(saved.done)
 		wipe(saved.dropped)
 		wipe(saved.held)
@@ -3252,18 +3538,54 @@ local function Colored(text)
 	end))
 end
 
-local function QuestName(id)
-	local quest = D.Quest(id)
-	return (quest and quest.name) or C_QuestLog.GetTitleForQuestID(id) or ("quest " .. id)
+-- Another theme: a described step's lines colored again from their tags. Whether any line says otherwise now.
+-- (A route that stands needs no step described again for it: ShyQuest.lua. G.tint counts the themes, for what
+-- keeps steps described: GuideWindow.lua.)
+G.tint = 0
+Shy:On("SHY_THEME", function() G.tint = G.tint + 1 end)
+function G.Recolor(view)
+	local changed = false
+	for _, line in ipairs(view and view.lines or NOTHING) do
+		if line.tagged then
+			local text = Colored(line.tagged)
+			if text ~= line.text then line.text, changed = text, true end
+		end
+	end
+	return changed
 end
 
--- May be uncached: it is requested, and the step re-rendered on GET_ITEM_INFO_RECEIVED.
+local function QuestName(id)
+	local quest = D.Quest(id)
+	if quest and quest.name then return quest.name end
+	-- (The game's name may still be loading.)
+	reads.Loose()
+	return C_QuestLog.GetTitleForQuestID(id) or ("quest " .. id)
+end
+
+-- May be uncached: it is requested, and the step re-rendered on GET_ITEM_INFO_RECEIVED for that item. Any other
+-- item coming in (an auction house's page of them, a bag on a flight) asks nothing. (What the guide waits to
+-- hear of: these names, and the skills' ranks below.)
+local awaited = { ids = {}, count = 0, MOST = 200 }
 local function ItemName(id)
 	local name = C_Item.GetItemNameByID(id)
 	if name then return name end
+	reads.Loose()
+	if not awaited.ids[id] then
+		if awaited.count >= awaited.MOST then
+			wipe(awaited.ids)
+			awaited.count = 0
+		end
+		awaited.ids[id], awaited.count = true, awaited.count + 1
+	end
 	C_Item.RequestLoadItemDataByID(id)
 	local item = D.Item(id)
 	return item and item.name ~= "" and item.name or nil
+end
+if Shy.Memory then
+	Shy.Memory.Cache("guide: item names awaited", function()
+		wipe(awaited.ids)
+		awaited.count = 0
+	end, function() return awaited.count end)
 end
 
 -- Commands whose text isn't shown: a macro's text is its body.
@@ -3298,7 +3620,7 @@ local function Words(part)
 		if need == nil and id then
 			-- Not judged yet: use the plain count.
 			need = element.ids[2] or 1
-			have = math.min(need, C_Item.GetItemCount(id))
+			have = math.min(need, reads.Count(id))
 		end
 		if not need or need <= 0 then return nil end
 		if said then return ("%s (%d/%d)"):format(said, have, need) end
@@ -3530,7 +3852,8 @@ function G.Describe(guide, step, parts, whole, ghosts)
 			if item and item:lower() == wanted then text = "Use it to accept " .. quest end
 		end
 		if text then
-			local line = { text = Colored(text), done = (part.can or part.soft) and part.done, can = part.can,
+			-- (line.tagged: the words with the guide's color tags, so another theme colors them again: G.Recolor.)
+			local line = { tagged = text, done = (part.can or part.soft) and part.done, can = part.can,
 				soft = part.soft, mark = MARK[command], command = command, id = ids[1], spec = element.args, number = part.number,
 				dropped = part.dropped, manual = command == "+" or nil,
 				-- `of`: the task this line belongs to (for a note, the task below it).
@@ -3542,21 +3865,23 @@ function G.Describe(guide, step, parts, whole, ghosts)
 			if broken then
 				line.failed = broken
 				if command ~= "accept" or not part.can then
-					line.text = line.text .. " " .. Shy.UI.Wrap(Shy.UI.colors.alert, "(failed: abandon and retake)")
+					line.tagged = line.tagged .. " |cSHY_WARN_(failed: abandon and retake)|r"
 				end
 			end
 			-- A turn-in while the quest is still open: hint only when the route has no objective step to lead.
 			local entry = command == "turnin" and not part.done and not broken and ids[1] and L.entries[ids[1]]
 			if entry and not entry.complete and QuestOpen(ids[1]) and not WorkOnQuest(guide, ids[1]) then
+				-- (Where the route sends you for it first: the route's answer, noted on the walk.)
 				for index, objective in ipairs(C_QuestLog.GetQuestObjectives(ids[1]) or NOTHING) do
 					if not objective.finished and objective.text and objective.text ~= "" then
-						local from = ns.Route and ns.Route.From and ns.Route.From(ids[1], index)
-						line.text = line.text .. " " .. Shy.UI.Wrap(Shy.UI.colors.alert,
-							"(first: " .. objective.text .. (from and (", " .. from:gsub("^%u", string.lower)) or "") .. ")")
+						local from = ns.Route and ns.Route.From and reads.Asked(ns.Route.From, ids[1], index)
+						line.tagged = line.tagged .. " |cSHY_WARN_"
+							.. "(first: " .. objective.text .. (from and (", " .. from:gsub("^%u", string.lower)) or "") .. ")|r"
 						break
 					end
 				end
 			end
+			line.text = Colored(line.tagged)
 			if command == "link" then
 				line.url = strtrim(element.args)
 				view.links[#view.links + 1] = { text = Shy.UI.PlainText(line.text), url = line.url }
@@ -3573,7 +3898,8 @@ function G.Describe(guide, step, parts, whole, ghosts)
 				-- for one bought at auction: Route.lua, R.Bought.)
 				local wants = owner and owner.element.counts
 				local item = wants and wants.kind == "i" and wants.id
-				local bought = item and command ~= "target" and ns.Route and ns.Route.Bought and ns.Route.Bought(item)
+				-- (Bought or not is the route's, worked out with it, for an item the auction house has: noted on the walk.)
+				local bought = item and command ~= "target" and ns.Route and ns.Route.Bought and reads.Asked(ns.Route.Bought, item)
 				for _, named in ipairs(bought and NOTHING or Named(element)) do
 					-- (The game's own kill credits are nobody to target: D.Internal.)
 					if not D.Internal(named.name) and not (item and named.npc and D.Dropless(named.npc, item)) then
@@ -3766,6 +4092,7 @@ function G.LandsOn(to, map)
 end
 function G.RideInto(view, map)
 	if not (map and Shy.Way.Rides) then return nil end
+	if reads.run then reads.run.ways = reads.ways end
 	local side = (UnitFactionGroup("player") or ""):sub(1, 1)
 	for _, ride in ipairs(Shy.Way.Rides()) do
 		local from, to = ride.from, ride.to
@@ -3859,7 +4186,7 @@ function G.State(index)
 	local guide = G.current
 	local step = guide and Step(guide, index)
 	if not step or not Wanted(step) then return nil end
-	return (Evaluate(guide, step))
+	return (Evaluate(guide, step, nil, true))
 end
 
 -- A step of the current guide described whatever its state (its words, for finding it). nil: not for this character.
@@ -3889,21 +4216,128 @@ function G.Count()
 	return G.current and #G.current.raw or 0
 end
 
--- The next positioned steps, live one first, for the map. Worked out once for each count while the guide
--- stands as it was refreshed (G.stamp: a refresh, or anything said to change what it reads, ns.Refresh), as
--- its live steps are: a route built for a fight or an aura asks it again and gets the same (a list of its own).
+-- The next positioned steps, live one first, for the map. Worked out once, and kept while nothing the walk down
+-- the guide read has changed (reads): a refresh that changes none of it costs a few comparisons.
+--   G.Upcoming(count, false)   the list kept: the caller must not write into it (makes nothing)
+--   G.Upcoming(count, into)    `into`, a list of the caller's, filled with it, to change as it likes (makes nothing)
+--   G.Upcoming(count)          a new list of its own
+-- (The counts asked share one walk down the guide: a longer one goes on from where a shorter one stopped. Each
+-- count's list is the first so many of it, and the same views.)
 G.stamp = 0
-local upcoming = { stamp = -1 }
-function G.Upcoming(count)
-	if upcoming.stamp ~= G.stamp then
-		upcoming = { stamp = G.stamp }
+G.asked = G.asked or 0
+local upcoming = { stamp = -1, lists = {}, now = { behind = {} } }
+-- (Kept and put back with the live steps by a build in turns, G.Take and G.Put: with no lists of its own, a walk has
+-- new ones, and the one that stands keeps its own.)
+function upcoming.Take(into)
+	into.walk, into.walkStamp, into.walkLists = upcoming.run, upcoming.stamp, upcoming.lists
+end
+function upcoming.Put(from)
+	upcoming.run, upcoming.stamp, upcoming.lists = from.walk, from.walkStamp or -1, from.walkLists or {}
+end
+G.walk = upcoming
+
+-- Where the walk begins, from the live steps (into `start`, its own table): the guide, the step that leads, and
+-- the steps behind it that come first.
+function upcoming.Start(start)
+	local guide, main = G.current, G.active[1]
+	start.guide, start.main, start.index, start.of, start.side, start.first = guide, main ~= nil, nil, nil, nil, nil
+	start.from, start.floor = nil, nil
+	local behind = start.behind
+	wipe(behind)
+	if not guide or not main then return start end
+	start.index, start.of, start.side, start.first = main.step.index, main.guide or false, main.side or false, main.first or false
+	if main.side then return start end
+	local from = main.step.index
+	-- (A step of an earlier guide leads, gone back for: its number is that guide's. This guide's way ahead
+	-- begins at its own place: the first of its steps that is live.)
+	if main.guide then
+		for _, entry in ipairs(G.active) do
+			if not entry.guide and not entry.side then
+				from = entry.step.index
+				break
+			end
+		end
 	end
-	local kept = upcoming[count]
+	-- (Earlier steps, G.behind, come first; then on from the place.)
+	if main.first then
+		start.floor = Saved(guide).floor or false
+		from = start.floor or from
+		for i, entry in ipairs(G.behind) do behind[i] = entry.step.index end
+	end
+	start.from = from
+	return start
+end
+
+-- Whether a walk still stands: it began where the walk would begin now, and everything it read reads the same.
+function upcoming.Same(run)
+	if not reads.Same(run) then return false end
+	local was, now = run.start, upcoming.Start(upcoming.now)
+	if was.guide ~= now.guide or was.main ~= now.main or was.index ~= now.index or was.of ~= now.of
+		or was.side ~= now.side or was.first ~= now.first or was.from ~= now.from or was.floor ~= now.floor
+		or #was.behind ~= #now.behind then
+		return false
+	end
+	for i, index in ipairs(now.behind) do
+		if was.behind[i] ~= index then return false end
+	end
+	return true
+end
+
+-- Whether everything a reading read (reads.Begin, reads.run) reads the same.
+function reads.Same(run)
+	if run.loose then return false end
+	if run.stamp ~= L.stamp or run.version ~= L.version or run.level ~= L.Level() or run.applies ~= generation
+		or run.marked ~= reads.marked or run.applied ~= reads.applied or run.drops ~= D.dropsVersion
+		or run.tint ~= G.tint or run.missing ~= (Shy.Way.missing == true) or run.continent ~= W.continent
+		or run.trivial ~= C_Minimap.IsFilteredOut(Enum.MinimapTrackingFilter.TrivialQuests) then
+		return false
+	end
+	if run.xp ~= nil and run.xp ~= UnitXP("player") then return false end
+	if run.zone and (run.zone ~= (W.map or 0) or run.zoneText ~= GetZoneText() or run.realText ~= GetRealZoneText()
+		or run.subText ~= GetSubZoneText()) then
+		return false
+	end
+	if run.bind ~= nil and run.bind ~= (GetBindLocation() or false) then return false end
+	if run.till and time() >= run.till then return false end
+	for id, was in pairs(run.done or NOTHING) do
+		if (C_QuestLog.IsQuestFlaggedCompleted(id) == true) ~= was then return false end
+	end
+	for _, ask in ipairs(run.asks or NOTHING) do
+		if ask[1](ask[2], ask[3]) ~= ask[4] then return false end
+	end
+	if run.spells ~= nil and run.spells ~= reads.spells then return false end
+	if run.ways ~= nil and run.ways ~= reads.ways then return false end
+	local items = run.items
+	for i = 1, #items, 3 do
+		if C_Item.GetItemCount(items[i], items[i + 1]) ~= items[i + 2] then return false end
+	end
+	return true
+end
+
+function G.Upcoming(count, into)
+	local Walk = upcoming.Walk
+	local run = upcoming.run
+	-- (Asked again in the same refresh, as the route, the card and the maps each do: the walk stands as it is.)
+	local fresh = run ~= nil and upcoming.stamp == G.stamp and run.guide == G.current and run.main == G.active[1]
+		and run.tint == G.tint
+	if not fresh and not (run and upcoming.Same(run)) then
+		for _, list in pairs(upcoming.lists) do wipe(list) end
+		run = Walk(nil, 0)
+		upcoming.run = run
+	end
+	upcoming.stamp = G.stamp
+	run.main = G.active[1]
+	local kept = upcoming.lists[count]
 	if not kept then
-		kept = G.Ahead(count)
-		upcoming[count] = kept
+		kept = {}
+		upcoming.lists[count] = kept
 	end
-	local out = {}
+	if #kept == 0 then
+		if #run.out < count then Walk(run, count) end
+		for i = 1, math.min(count, #run.out) do kept[i] = run.out[i] end
+	end
+	if into == false then return kept end
+	local out = into and wipe(into) or {}
 	for i, view in ipairs(kept) do out[i] = view end
 	return out
 end
@@ -3919,56 +4353,82 @@ function G.OnlyFlies(view)
 	return any
 end
 
+-- One step looked at on the walk: added to run.out when it is a place on the way.
+function upcoming.Add(run, index, count)
+	local out, main = run.out, run.main
+	G.standing = run.standing
+	-- (What the step reads is noted on the walk.)
+	local outer = reads.run
+	reads.run = run
+	local ok, view, state = pcall(G.View, index)
+	reads.run = outer
+	-- (A walk inside another's step: that step read all this walk did.)
+	if outer then outer.loose = true end
+	G.standing = nil
+	if not ok then error(view, 0) end
+	if not (view and state == "todo" and view.north and #view.lines > 0 and #out < count) then return end
+	-- A flight you aren't brought to is no place on the way. The guide flies on from the town its steps
+	-- before leave you in; come to from somewhere else, nobody walks there to board, and the way on is from
+	-- where you are. (The map drew a walk from the Wetlands to Lakeshire, to fly to Stormwind.)
+	-- (The first of them is come to from where you are, unless it is the step that leads: that one is the
+	-- route's to bring you to.)
+	local before = out[#out]
+	local c, n, w
+	if before then
+		c, n, w = before.continent, before.north, before.west
+	elseif not (index == main.step.index and not main.guide) and W.Known() then
+		c, n, w = W.continent, W.north, W.west
+	end
+	if n and G.OnlyFlies(view) then
+		-- (Measured from where you stand: the next refresh walks again.)
+		if not before then run.loose = true end
+		if c ~= view.continent or W.Between(n, w, view.north, view.west) > FLY.brought then return end
+	end
+	out[#out + 1] = view
+	run.standing = view.lands or view.continent or run.standing
+end
+
+-- Walks down the guide until `count` places are found: a new walk without `run`, else on from where it stopped.
+-- run = { out, guide, main, start (upcoming.Start), standing, behind (G.behind's next), at (the next step), last,
+-- ended, and what it read: stamp, version, level, ..., items = { id, bank, count, ... }, xp, zone, bind, loose }
+function upcoming.Walk(run, count)
+	local Add = upcoming.Add
+	if not run then
+		local guide, main = G.current, G.active[1]
+		-- Each step is seen from the continent the steps before it leave you on (G.standing): a boat's step takes
+		-- you to where it lands, any other is done where it is.
+		run = reads.Begin({ out = {}, guide = guide, main = main, standing = W.continent, behind = 1,
+			start = upcoming.Start({ behind = {} }) })
+		if not guide or not main or main.side then
+			run.ended = true
+			return run
+		end
+		if not main.first then run.behind = nil end
+		local from = run.start.from
+		run.at, run.last = from, math.min(#guide.raw, from + 60)
+	end
+	if run.ended then return run end
+	local out = run.out
+	while run.behind and #out < count do
+		local entry = G.behind[run.behind]
+		if not entry then
+			run.behind = nil
+		else
+			run.behind = run.behind + 1
+			Add(run, entry.step.index, count)
+		end
+	end
+	while #out < count and run.at <= run.last do
+		local index = run.at
+		run.at = index + 1
+		Add(run, index, count)
+	end
+	if run.at > run.last and not run.behind then run.ended = true end
+	return run
+end
+
 function G.Ahead(count)
-	local out = {}
-	local guide, main = G.current, G.active[1]
-	if not guide or not main or main.side then return out end
-	-- Each step is seen from the continent the steps before it leave you on (G.standing): a boat's step takes you
-	-- to where it lands, any other is done where it is.
-	local standing = W.continent
-	local function Add(index)
-		G.standing = standing
-		local ok, view, state = pcall(G.View, index)
-		G.standing = nil
-		if not ok then error(view, 0) end
-		if not (view and state == "todo" and view.north and #view.lines > 0 and #out < count) then return end
-		-- A flight you aren't brought to is no place on the way. The guide flies on from the town its steps
-		-- before leave you in; come to from somewhere else, nobody walks there to board, and the way on is from
-		-- where you are. (The map drew a walk from the Wetlands to Lakeshire, to fly to Stormwind.)
-		-- (The first of them is come to from where you are, unless it is the step that leads: that one is the
-		-- route's to bring you to.)
-		local before = out[#out]
-		local c, n, w
-		if before then
-			c, n, w = before.continent, before.north, before.west
-		elseif not (index == main.step.index and not main.guide) and W.Known() then
-			c, n, w = W.continent, W.north, W.west
-		end
-		if n and G.OnlyFlies(view) and (c ~= view.continent or W.Between(n, w, view.north, view.west) > FLY.brought) then return end
-		out[#out + 1] = view
-		standing = view.lands or view.continent or standing
-	end
-	local from = main.step.index
-	-- (A step of an earlier guide leads, gone back for: its number is that guide's. This guide's way ahead begins
-	-- at its own place: the first of its steps that is live.)
-	if main.guide then
-		for _, entry in ipairs(G.active) do
-			if not entry.guide and not entry.side then
-				from = entry.step.index
-				break
-			end
-		end
-	end
-	if main.first then
-		-- Earlier steps (G.behind) first, then on from the place.
-		for _, entry in ipairs(G.behind) do Add(entry.step.index) end
-		from = Saved(guide).floor or from
-	end
-	for index = from, math.min(#guide.raw, from + 60) do
-		if #out >= count then break end
-		Add(index)
-	end
-	return out
+	return upcoming.Walk(upcoming.Walk(nil, 0), count).out
 end
 
 -- True when one of the next `count` steps has a place within `reach` yards of a point: the guide
@@ -3982,7 +4442,7 @@ function G.ComesBack(north, west, reach, count, seen)
 	local from = main.first and Saved(guide).floor or main.step.index
 	for index = from + 1, math.min(#guide.raw, from + count) do
 		local step = Step(guide, index)
-		local state = Wanted(step) and not Side(step) and Evaluate(guide, step)
+		local state = Wanted(step) and not Side(step) and Evaluate(guide, step, nil, true)
 		if state == "skip" or (state == "todo" and not (seen and seen[index])) then
 			-- Not a waiting step whose quests are all handed in: that one is over.
 			local open, near = state == "todo", false
@@ -4005,18 +4465,17 @@ end
 -- not walked }; `count` of them at most. For whoever weighs travel ahead (Hearth.lua, Route.lua's
 -- R.Passing). The list is kept until G.stamp moves (anything the guide reads may have changed): an errand
 -- fitted again after a kill asks it twice and judges no step. Callers must not change it.
-local placesKept = {}         -- count -> { stamp, guide, from, list }
-function G.Places(count)
-	local out = {}
-	local guide, main = G.current, G.active[1]
-	if not guide or not main or main.side then return out end
-	local from = main.first and Saved(guide).floor or main.step.index
-	local kept = placesKept[count]
-	if kept and kept.stamp == G.stamp and kept.guide == guide and kept.from == from then return kept.list end
-	placesKept[count] = { stamp = G.stamp, guide = guide, from = from, list = out }
+-- (What they read is noted, `read`: a refresh that reads the guide the same keeps G.stamp only while it reads the same.)
+local PLACES = { kept = {} }   -- kept: count -> { stamp, guide, from, list, read }
+-- The auctioneer a step's tasks are all bought from (Stock.At), as words to compare; false for none.
+function PLACES.AuctionAt(tasks)
+	local at = ns.Stock.At(tasks)
+	return at and (at.continent .. ":" .. at.north .. ":" .. at.west) or false
+end
+function PLACES.Lay(guide, from, count, out)
 	for index = from, math.min(#guide.raw, from + count * 4) do
 		local step = Step(guide, index)
-		local state = Wanted(step) and not Side(step) and Evaluate(guide, step)
+		local state = Wanted(step) and not Side(step) and Evaluate(guide, step, nil, true)
 		if state == "todo" or state == "skip" then
 			local open, at, tasks, carried = state == "todo", nil, {}, nil
 			for _, element in ipairs(step.elements) do
@@ -4035,15 +4494,52 @@ function G.Places(count)
 				local place = not at and element.command == "goto" and Place(element)
 				if place and place.north then at = place end
 			end
-			-- (All of it bought at auction: the place is the auctioneer, whatever the step was written with. Stock.lua.)
-			at = at and ns.Stock and ns.Stock.At(tasks) or at
+			-- (All of it bought at auction: the place is the auctioneer, whatever the step was written with, if
+			-- anything. Stock.lua. Where that is, noted.)
+			at = ns.Stock and reads.Asked(PLACES.AuctionAt, tasks) and ns.Stock.At(tasks) or at
 			if open and at then
 				out[#out + 1] = { index = index, continent = at.continent, north = at.north, west = at.west, tasks = tasks, carried = carried }
 				if #out >= count then break end
 			end
 		end
 	end
+end
+function G.Places(count)
+	local out = {}
+	local guide, main = G.current, G.active[1]
+	if not guide or not main or main.side then return out end
+	local from = main.first and Saved(guide).floor or main.step.index
+	local kept = PLACES.kept[count]
+	if kept and kept.stamp == G.stamp and kept.guide == guide and kept.from == from then return kept.list end
+	local read = reads.Begin({})
+	PLACES.kept[count] = { stamp = G.stamp, guide = guide, from = from, list = out, read = read }
+	reads.Into(read, PLACES.Lay, guide, from, count, out)
 	return out
+end
+
+-- A reading of steps of one's own kept by G.stamp (the guide's window): G.Reading(slot) begins it, the slot's last
+-- let go; G.Noting(read, fn, ...) runs fn with what it reads noted on it.
+reads.slots = {}
+function G.Reading(slot)
+	local read = reads.Begin({})
+	reads.slots[slot] = read
+	return read
+end
+function G.Noting(read, fn, ...)
+	return reads.Into(read, fn, ...)
+end
+
+-- Whether everything kept by the stamp still reads the same: the walk ahead, the places ahead, the slots.
+function reads.AllStand()
+	local run = upcoming.run
+	if run and upcoming.stamp == G.stamp and not upcoming.Same(run) then return false end
+	for _, kept in pairs(PLACES.kept) do
+		if kept.stamp == G.stamp and not reads.Same(kept.read) then return false end
+	end
+	for _, read in pairs(reads.slots) do
+		if not reads.Same(read) then return false end
+	end
+	return true
 end
 
 -- Progress, skip and back
@@ -4123,6 +4619,7 @@ function G.Place(guide)
 	if not thawed[key] and guide.raw then
 		thawed[key] = true
 		Thaw(guide, saved)
+		reads.Marked()
 	end
 	if not saved.start then return nil, order.count end
 	for index = math.max(saved.start, saved.floor or 1), #guide.raw do
@@ -4195,7 +4692,10 @@ function G.Skip(index, guide)
 	for _, element in ipairs(step.elements) do
 		if element.command == "accept" and (not element.cond or Applies(element.cond)) then
 			local quest = Ids(element)[1]
-			if quest and not saved.dropped[quest] and not L.Has(quest) and not L.Done(quest) then saved.dropped[quest] = index end
+			if quest and not saved.dropped[quest] and not L.Has(quest) and not L.Done(quest) then
+				saved.dropped[quest] = index
+				reads.Marked()
+			end
 		end
 	end
 	Moved()
@@ -4265,7 +4765,9 @@ end
 G.lib = { Args = Args, Ids = Ids, Objective = Objective, Applies = Applies, Reached = Reached, InZone = InZone, InArea = InArea, MapOf = MapOf,
 	Place = Place, Shape = Shape, SkillLevel = SkillLevel, Named = Named, Saved = Saved, Step = Step,
 	Parse = ReadStep, Read = ReadStep, Build = Build, Evaluate = Evaluate, Wanted = Wanted, Side = Side, Following = Following,
-	Plain = function(on) PLAIN = on == true end }
+	Plain = function(on) PLAIN = on == true end,
+	-- (Your progress in a guide written elsewhere: a tick, or a quest set aside.)
+	Marked = reads.Marked }
 
 function G.PartDone(index, number)
 	local guide = G.current
@@ -4276,8 +4778,21 @@ function G.PartDone(index, number)
 	return part ~= nil and part.done
 end
 
+-- The ranks of the skills the guides name (cooking, first aid ...), as one text: awaited.skills as last read.
+function awaited.Skills()
+	local skills = ns.data.routeInfo and ns.data.routeInfo.skills
+	local out = {}
+	for _, line in pairs(skills or NOTHING) do
+		local info = C_SkillInfo.GetSkillLineInfoByID(line)
+		out[#out + 1] = line .. "=" .. (info and info.rank or -1)
+	end
+	table.sort(out)
+	return table.concat(out, ",")
+end
+
 function G.Setup()
 	LoadGuides()
+	awaited.skills = awaited.Skills()
 	ns.char.guide = ns.char.guide or {}
 	ns.char.guides = ns.char.guides or {}
 
@@ -4298,7 +4813,7 @@ function G.Setup()
 			return named == nil or serving == nil or named == serving
 		end)
 	end
-	events:SetScript("OnEvent", function(_, event)
+	events:SetScript("OnEvent", function(_, event, arg)
 		if event == "MERCHANT_SHOW" or event == "TRAINER_SHOW" then
 			local guid = UnitGUID("npc")
 			serving = guid ~= nil and not issecretvalue(guid) and tonumber((guid:match("^[^-]+%-[^-]*%-[^-]*%-[^-]*%-[^-]*%-(%d+)"))) or nil
@@ -4315,8 +4830,15 @@ function G.Setup()
 				end
 			end)
 			if not waits then return end
+		elseif event == "SKILL_LINES_CHANGED" then
+			-- (A weapon's skill rises every few swings: only a rank of a skill the guides name asks the guide again.)
+			local now = awaited.Skills()
+			if now == awaited.skills then return end
+			awaited.skills = now
 		elseif event == "GET_ITEM_INFO_RECEIVED" then
-			-- An item name requested by ItemName may have arrived.
+			-- An item name requested by ItemName arrived.
+			if not awaited.ids[arg] then return end
+			awaited.ids[arg], awaited.count = nil, awaited.count - 1
 			if #G.active == 0 then return end
 		elseif event == "BAG_UPDATE_DELAYED" then
 			-- (ShyQuest.lua builds again for the bags, and asks the guide only when what it counts changed: G.ItemsNow.)
@@ -4385,5 +4907,13 @@ function G.Setup()
 		end)
 	end, true)
 	-- A spell learned or lost (said only when the spellbook really changed): what a step asks may have changed.
-	Shy:On("SHY_SPELLS", function() ns.Refresh(nil, "spells") end)
+	Shy:On("SHY_SPELLS", function()
+		reads.spells = reads.spells + 1
+		ns.Refresh(nil, "spells")
+	end)
+	-- (What a walk down the guide read: a setting, the flights and rides known.)
+	ns.OnApply(function() reads.applied = reads.applied + 1 end)
+	Shy:On("SHY_TERRAIN", function(why)
+		if why == "flights" or why == "way" or why == "roads" then reads.ways = reads.ways + 1 end
+	end)
 end

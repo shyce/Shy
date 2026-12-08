@@ -19,7 +19,10 @@ local RIGHT_X = PAD + LEFT_W + GAP
 local room = { w = ns.Window.WIDTH, h = ns.Window.HEIGHT - ns.Window.HEADER - ns.Window.FOOT }
 local function PageW() return room.w - PAD * 2 end
 local function RightW() return room.w - RIGHT_X - PAD end
-local LIST_TOP = 76
+-- The right column's rows, down from its top: the roles, the classes (and Find people at their right), the levels;
+-- the list under them.
+local ROWS = { ROLES = 12, CLASSES = 46, FIND = 47, LEVELS = 88 }
+local LIST_TOP = 112
 local FILTERS = { false, "tank", "healer", "dps", "groups" }
 local GROUPS = 5   -- the Groups segment
 -- Palette tables by reference, so they follow a theme change.
@@ -50,31 +53,32 @@ local function ViewKind()
 	return Search.Kind()
 end
 
+local function FinderOut() return Search.finder.state == "searching" end
+local function WhoOut() return Search.who.state == "searching" end
+
 local function Pick(key)
 	Run.Start(key)
 	Search.Auto()   -- from a click
 end
 
+-- An activity's row: one line (W.Line) from X, its columns starting at STOPS where they fit, clear of Pick (GO wide)
+-- at the right.
+local ACTIVITY = { X = 12, GO = 80, EDGE = 8, STOPS = { 0, 258, 328 } }
+
 local function CreateActivityRow(content)
 	local row = W.Row(content)
-	row.name = UI.Text(row, "", 13)
-	row.name:SetPoint("LEFT", 12, 0)
-	row.name:SetWidth(250)
-	row.name:SetJustifyH("LEFT")
-	row.name:SetWordWrap(false)
-	row.range = UI.Text(row, "", 12, false, C.dim)
-	row.range:SetPoint("LEFT", 270, 0)
-	row.where = UI.Text(row, "", 12, false, C.dim)
-	row.where:SetPoint("LEFT", 340, 0)
-	row.where:SetWidth(130)
-	row.where:SetJustifyH("LEFT")
-	row.where:SetWordWrap(false)
+	row.name = UI.Text(row, "", UI.TYPE.label)
+	row.range = UI.Text(row, "", UI.TYPE.body, false, C.dim)
 	row.groups = W.Chip(row)
 	row.players = W.Chip(row)
 	row.mine = W.Chip(row)
-	row.go = W.Button(row, "Pick", 80, function() Pick(row.item.key) end, true)
+	row.where = UI.Text(row, "", UI.TYPE.body, false, C.dim)
+	row.line = W.Line(row, "LEFT", ACTIVITY.X, 0)
+	-- (The counts before the group's name: they matter more, and the name gives way first.)
+	row.facts = { row.name, row.range, row.groups, row.players, row.mine, row.where }
+	row.go = W.Button(row, "Pick", ACTIVITY.GO, function() Pick(row.item.key) end, true)
 	row.go:SetHeight(22)
-	row.go:SetPoint("RIGHT", -8, 0)
+	row.go:SetPoint("RIGHT", -ACTIVITY.EDGE, 0)
 	row:SetScript("OnClick", function(self, button)
 		if button == "LeftButton" then Pick(self.item.key) end
 	end)
@@ -96,7 +100,7 @@ local function CreateActivityRow(content)
 		local note = d.kind == "raid" and (d.size .. " players") or (d.min .. "-" .. d.max)
 		if d.group then note = note .. "  \194\183  " .. d.group end
 		local text = #rows == 0 and "Nobody listed or posting for it right now. Pick it to recruit, or to list yourself." or nil
-		UI.Tip(self, d.name, text, { side = "LEFT", width = 262, note = note,
+		UI.Tip(self, d.name, text, { width = 262, note = note,
 			sections = #rows > 0 and { { title = "Listed and posting", rows = rows } } or nil,
 			hints = { { "left", "Pick" } } })
 	end)
@@ -112,18 +116,12 @@ local function UpdateActivityRow(row, item)
 	row.range:SetText(d.kind == "raid" and (d.size .. " players") or (d.min .. "-" .. d.max))
 	UI.Ink(row.range, item.above and C.alert or C.dim)
 	row.where:SetText(d.group or "")
+	row.where:SetShown(d.group ~= nil)
+	row.range:Show()
 	row.groups:Set(item.groups > 0 and W.Plural(item.groups, "group") or nil, GROUP)
 	row.players:Set(item.players > 0 and W.Plural(item.players, "player") or nil, PLAYER)
 	row.mine:Set(item.listed and "Your listing" or nil, C.good)
-	-- The chips stand in a row from the counts column, only those shown.
-	local x = 480
-	for _, chip in ipairs({ row.groups, row.players, row.mine }) do
-		if chip:IsShown() then
-			chip:ClearAllPoints()
-			chip:SetPoint("LEFT", x, 0)
-			x = x + chip:GetWidth() + 6
-		end
-	end
+	row.line:Lay(row:GetWidth() - ACTIVITY.X - ACTIVITY.GO - ACTIVITY.EDGE * 2, row.facts, nil, true, ACTIVITY.STOPS)
 	row:SetAlpha(item.fit and 1 or 0.6)
 end
 
@@ -153,7 +151,7 @@ local function CreateStart(page)
 	W.Tip(theirs, "Default Group Finder", "Opens the game's own window: a description for your listing, a custom listing, or anything else it offers.")
 
 	-- Row 2: the question; row 3: the categories and a search.
-	local ask = UI.Text(start, "What are you after?", 22, true)
+	local ask = UI.Text(start, "What are you after?", UI.TYPE.banner, true)
 	ask:SetPoint("TOPLEFT", PAD, -58)
 	local kindList = KindList()
 	local labels = {}
@@ -173,7 +171,7 @@ local function CreateStart(page)
 
 	local list = W.List(start, PageW(), room.h - LIST_Y - 8, ROW_H, CreateActivityRow, UpdateActivityRow)
 	list:SetPoint("TOPLEFT", PAD, -LIST_Y)
-	local empty = UI.Text(start, "", 13, false, C.dim)
+	local empty = UI.Text(start, "", UI.TYPE.label, false, C.dim)
 	empty:SetJustifyH("CENTER")
 	empty:SetPoint("CENTER", list, "CENTER", 0, 0)
 
@@ -194,13 +192,13 @@ local function CreateStart(page)
 	end, true)
 	go:SetHeight(24)
 	go:SetPoint("BOTTOMLEFT", nameBox, "BOTTOMRIGHT", 10, 0)
-	local note = UI.Text(custom, "Your own run. The Group Finder lists it under Custom. You type its description in the default window.", 12, false, C.dim)
+	local note = UI.Text(custom, "Your own run. The Group Finder lists it under Custom. You type its description in the default window.", UI.TYPE.body, false, C.dim)
 	note:SetPoint("TOPLEFT", nameBox, "BOTTOMLEFT", 0, -10)
 	note:SetPoint("RIGHT", custom, "RIGHT")
 	note:SetJustifyH("LEFT")
 
 	-- On the window's foot: what the Group Finder said, and a fresh look.
-	local foot = UI.Text(start, "", 12, false, C.dim)
+	local foot = UI.Text(start, "", UI.TYPE.body, false, C.dim)
 	ns.Window.OnFoot(foot, "LEFT")
 	local refresh = W.Button(start, "Refresh", 90, function() Search.Browse() end)
 	refresh:SetHeight(24)
@@ -208,6 +206,7 @@ local function CreateStart(page)
 	refresh:SetMotionScriptsWhileDisabled(true)
 	W.Tip(refresh, "Refresh", "Asks the Group Finder again. Listings update on their own after that. Chat posts show up as people post them.")
 
+	-- What the foot says, and the time it was asked when it says one.
 	local function Foot(kind)
 		local finder = Search.finder
 		if not Listing.Available() then return "The Group Finder isn't open to you here. Chat posts still show." end
@@ -218,8 +217,15 @@ local function CreateStart(page)
 		for _, post in ipairs(finder.all) do
 			if post.kind == "lfm" then groups = groups + 1 else players = players + 1 end
 		end
-		return W.Plural(groups, "group") .. " and " .. W.Plural(players, "player") .. " listed for " .. D.KindName(kind):lower()
-			.. "  \194\183  " .. W.When(finder.when)
+		return W.Plural(groups, "group") .. " and " .. W.Plural(players, "player") .. " listed for " .. D.KindName(kind):lower(), finder.when
+	end
+	-- Said whole beside Refresh, the age last; said again as the age moves on.
+	local said = { parts = {} }
+	local function Say(fs)
+		local text, when = Foot(said.kind)
+		said.parts[1], said.parts[2] = text, when and W.When(when) or nil
+		W.Join(fs, said.parts, PageW() - 90 - W.LINE.GAP)
+		W.Clock(fs, when and ns.AgoWait(when) or nil, Say)
 	end
 
 	function start:Fit()
@@ -258,13 +264,11 @@ local function CreateStart(page)
 			empty:SetShown(#rows == 0)
 			empty:SetText(filter ~= "" and "Nothing by that name." or "Nothing to pick here.")
 		end
-		foot:SetText(Foot(kind))
+		said.kind = kind
+		Say(foot)
 		local can = Listing.Available() and not isCustom
 		refresh:SetShown(can)
-		local wait = Search.LookWait()
-		local searching = Search.finder.state == "searching"
-		refresh.text:SetText(searching and "Searching..." or wait > 0 and ("Again in " .. wait .. "s") or "Refresh")
-		refresh:SetOn(not searching and wait == 0)
+		W.Countdown(refresh, Search.LookLeft, FinderOut, "Refresh")
 	end
 	return start
 end
@@ -276,19 +280,22 @@ end
 -- Name, level range, size, your roles; Change and Finish.
 local function CreateHead(left)
 	local head = {}
-	local runName = UI.Text(left, "", 19, true)
+	-- The run's name, big; a long one in the smaller size it fits at, whole.
+	local runName = UI.Text(left, "", UI.TYPE.badge, true)
 	runName:SetPoint("TOPLEFT", 0, -12)
-	runName:SetWidth(LEFT_W)
 	runName:SetJustifyH("LEFT")
 	runName:SetWordWrap(false)
+	local runNameSmall = UI.Text(left, "", UI.TYPE.title, true)
+	runNameSmall:SetPoint("LEFT", runName, "LEFT")
+	runNameSmall:SetJustifyH("LEFT")
+	runNameSmall:SetWordWrap(false)
 	local customName = UI.Input(left, nil, function() return Run.Get().name end, function(v)
 		Run.Get().name = strtrim(v) ~= "" and strtrim(v) or "Group"
 		ns.Changed()
 	end, { width = LEFT_W, maxLetters = 40, desc = "Name of the run, used in your messages." })
 	customName:SetPoint("TOPLEFT", 0, -14)
-	local sub = UI.Text(left, "", 12, false, C.dim)
+	local sub = UI.Text(left, "", UI.TYPE.body, false, C.dim)
 	sub:SetPoint("TOPLEFT", 0, -40)
-	sub:SetWidth(LEFT_W - 100)
 	sub:SetJustifyH("LEFT")
 	sub:SetWordWrap(false)
 
@@ -310,9 +317,14 @@ local function CreateHead(left)
 
 	function head:Refresh(run)
 		local custom = run.key == "custom"
-		runName:SetShown(not custom)
 		customName:SetShown(custom)
-		if custom then customName:Refresh() else runName:SetText(run.name) end
+		if custom then customName:Refresh() end
+		runName:SetText(custom and "" or run.name)
+		runNameSmall:SetText(custom and "" or run.name)
+		local big = runName:GetStringWidth() <= LEFT_W
+		runName:SetShown(not custom and big)
+		runNameSmall:SetShown(not custom and not big)
+		Rc.runName = big and runName or runNameSmall
 		local d = D.byKey[run.key]
 		sub:SetText((d and d.kind == "raid" and "" or (run.min .. "-" .. run.max .. "  \194\183  ")) .. run.size .. " players")
 		roles:Refresh()
@@ -330,44 +342,44 @@ local function CreateListing(left)
 	card:SetSize(LEFT_W, 68)
 	UI.Skin(card)
 
-	local state = UI.Text(card, "", 12)
+	-- What the listing is: our words, each whole while it fits beside the menu (the style gives way first).
+	local state = UI.Text(card, "", UI.TYPE.body)
 	state:SetPoint("TOPLEFT", 8, -7)
-	state:SetWidth(LEFT_W - 44)
 	state:SetJustifyH("LEFT")
 	state:SetWordWrap(false)
-	-- The line can be long ("Listed as tank, healer, dps  ·  Learning"): the whole of it on hover.
-	local stateHit = CreateFrame("Frame", nil, card)
-	stateHit:SetPoint("TOPLEFT", 4, -4)
-	stateHit:SetSize(LEFT_W - 40, 18)
-	stateHit:EnableMouse(true)
-	W.Tip(stateHit, "Your listing", function() return state:GetText() end)
 
-	local more = W.Button(card, "...", 22, function(self)
-		Shy.UI.DropMenu(self, function(root)
-			root:CreateTitle("Your listing")
-			for _, style in ipairs(Listing.STYLES) do
-				root:CreateRadio(style.text, function() return T.db.playstyle == style.value end, function()
-					T.db.playstyle = style.value
-					ns.Changed()
-				end)
-			end
-			root:CreateDivider()
-			root:CreateCheckbox("New players welcome", function() return T.db.friendly end, function()
-				T.db.friendly = not T.db.friendly
-				if Listing.State() == "run" then Listing.Post() end
-				ns.Changed()
+	-- The listing's choices, each a setting too; the game's window for a description.
+	local more = UI.MenuButton(card, { height = 18, plate = false, menu = { fit = true }, write = function(root)
+		root:CreateTitle("Your listing")
+		for _, style in ipairs(Listing.STYLES) do
+			root:CreateRadio(style.text, function() return T.db.playstyle == style.value end, function()
+				Listing.Choose("playstyle", style.value)
 			end)
-			root:CreateDivider()
-			-- The game's box for it only exists while something is listed.
-			if Listing.State() ~= "none" then
-				root:CreateButton(Listing.Comment() and "Change the description..." or "Add a description...", function() Listing.OpenDescription() end)
-			end
-			root:CreateButton("Default Group Finder", function() Listing.OpenBlizzard() end)
+		end
+		root:CreateDivider()
+		root:CreateCheckbox("New players welcome", function() return T.db.friendly end, function()
+			Listing.Choose("friendly", not T.db.friendly)
 		end)
-	end)
-	more:SetHeight(18)
+		root:CreateTitle("Voice chat")
+		for _, voice in ipairs(Listing.Voices()) do
+			root:CreateRadio(voice.text, function() return T.db.voice == voice.value end, function()
+				Listing.Choose("voice", voice.value)
+			end)
+		end
+		root:CreateDivider()
+		-- The game's box for it only exists while something is listed.
+		if Listing.State() ~= "none" then
+			root:CreateButton(Listing.Comment() and "Change the description..." or "Add a description...", function() Listing.OpenDescription() end)
+		end
+		if Listing.State() == "run" and Listing.Behind() then
+			root:CreateButton("Remove listing", function() Listing.Remove() end)
+		end
+		root:CreateButton("Default Group Finder", function() Listing.OpenBlizzard() end)
+	end })
+	more:SetGlyph(Shy.Skin.GLYPH.gear)
 	more:SetPoint("TOPRIGHT", -6, -5)
-	W.Tip(more, "Your listing", "Your listing's style and whether new players are welcome. Once you're listed, you can open the default Group Finder window from here to type a description.")
+	more.tag = "listing menu"
+	W.Tip(more, "Your listing", "Its style, new players, voice chat and description. The default Group Finder is in here too.")
 
 	local act = W.Button(card, "", LEFT_W - 16, function(self)
 		if self.remove then Listing.Remove() else Listing.Post() end
@@ -377,6 +389,7 @@ local function CreateListing(left)
 	W.Tip(act, function(self) return self.text:GetText() end, function(self)
 		local run = Run.Get()
 		if self.remove then return "Removes your Group Finder listing. Finishing the run does this too." end
+		if Listing.State() == "run" then return "Sends your new choices for new players and voice chat to your listing." end
 		if not Listing.CanEdit() then return "Only the group leader can list the group." end
 		if run.key == "custom" then return "A custom listing is just a description, which you type in the default Group Finder window. This opens it." end
 		if Run.IsFull() then return "Your group is full." end
@@ -396,23 +409,33 @@ local function CreateListing(left)
 	desc:SetScript("OnClick", function() Listing.OpenDescription() end)
 	desc:SetScript("OnEnter", function(self) UI.Ink(self.text, C.hot) end)
 	desc:SetScript("OnLeave", function(self) UI.Ink(self.text, C.dim) end)
-	W.Tip(desc, "Description", "What your listing says. You can only type it in the default Group Finder window. This opens it with the box ready.")
+	-- (It may run past its line: the hover says it whole.)
+	W.Tip(desc, "Description", function()
+		local comment = Listing.Comment()
+		local how = "You type it in the default Group Finder window. A click opens it with the box ready."
+		return comment and (comment .. "\n\n" .. how) or how
+	end)
 
+	-- The state in words: what it is, then the style it shows. "Listed as tank, healer, damage" says less ("Listed")
+	-- rather than be cut.
+	local parts = {}
 	local function StateText(run, listing)
+		parts[1], parts[2], parts[3] = nil, nil, nil
 		if listing == "run" then
-			local style = Listing.StyleName(Listing.Style())
 			local roles = not IsInGroup(LE_PARTY_CATEGORY_HOME) and W.RoleWords(Listing.Roles()) or ""
-			local text = IsInGroup(LE_PARTY_CATEGORY_HOME) and "Group listed" or (roles ~= "" and ("Listed as " .. roles) or "Listed")
-			return style ~= "" and (text .. "  \194\183  " .. style) or text, C.good
+			parts[1] = IsInGroup(LE_PARTY_CATEGORY_HOME) and "Group listed" or (roles ~= "" and ("Listed as " .. roles) or "Listed")
+			local style = Listing.StyleName(Listing.Style())
+			if style ~= "" then parts[2] = style end
+			return C.good
 		end
 		if listing == "other" then
 			local names = Listing.Dungeons()
-			local what = names[1] and (names[1].name .. (#names > 1 and (" +" .. (#names - 1)) or "")) or "something else"
-			return "Listed for " .. what, C.alert
+			parts[1] = names[1] and ("Listed for " .. names[1].name) or "Listed for something else"
+			if #names > 1 then parts[2] = "+" .. (#names - 1) end
+			return C.alert
 		end
-		if listing == "hidden" then return "Listed, but the details are hidden here", C.dim end
-		if run.key == "custom" then return "Not listed. Custom runs are listed from the default window.", C.dim end
-		return "Not in the Group Finder", C.dim
+		parts[1] = listing == "hidden" and "Listed, details hidden here" or "Not listed"
+		return C.dim
 	end
 
 	function block:Refresh(run)
@@ -421,13 +444,23 @@ local function CreateListing(left)
 		card:SetShown(can)
 		if not can then return end
 		local listing = Listing.State()
-		local text, color = StateText(run, listing)
-		state:SetText(text)
+		local color = StateText(run, listing)
+		local room = LEFT_W - 8 - more:GetWidth() - 6 - W.LINE.GAP
+		if W.Join(state, parts, room) == "" then
+			parts[1] = "Listed"   -- (the long way of saying it didn't fit)
+			W.Join(state, parts, room)
+		end
 		UI.Ink(state, color)
 		local mine = Listing.CanEdit()
+		local behind = Listing.Behind()
 		act:SetShown(listing ~= "hidden")
-		act.remove = listing == "run"
-		if listing == "run" then
+		act.remove = listing == "run" and not behind
+		if listing == "run" and behind then
+			-- (Your choices changed since it went up: a click sends them.)
+			act.text:SetText("Update listing")
+			act:SetPrimary(true)
+			act:SetOn(mine)
+		elseif listing == "run" then
 			act.text:SetText("Remove listing")
 			act:SetPrimary(false)
 			act:SetOn(mine)
@@ -454,7 +487,7 @@ local function CreateGroup(left)
 	local block = {}
 	local header = UI.Header(left, "Group", LEFT_W)
 	header:SetPoint("TOPLEFT", 0, -202)
-	local count = UI.Text(left, "", 16, true)
+	local count = UI.Text(left, "", UI.TYPE.lead, true)
 	count:SetPoint("TOPRIGHT", header, "TOPRIGHT", 0, 1)
 
 	local roleRows = {}
@@ -465,9 +498,9 @@ local function CreateGroup(left)
 		f.icon = W.RoleIcon(f, 16)
 		f.icon:SetPoint("LEFT")
 		f.icon:SetRole(role)
-		f.label = UI.Text(f, D.ROLE_NAME[role], 13)
+		f.label = UI.Text(f, D.ROLE_NAME[role], UI.TYPE.label)
 		f.label:SetPoint("LEFT", 24, 0)
-		f.count = UI.Text(f, "", 14, true)
+		f.count = UI.Text(f, "", UI.TYPE.title, true)
 		f.count:SetPoint("RIGHT", -84, 0)
 		f.stepper = W.Stepper(f, function() return Run.Get().need[role] end, function(delta) Run.AdjustNeed(role, delta) end)
 		f.stepper:SetPoint("RIGHT")
@@ -495,7 +528,7 @@ local function CreateGroup(left)
 		row.role.icon = W.RoleIcon(row.role, 16)
 		row.role.icon:SetPoint("CENTER")
 		-- Gold "?" on a guessed role.
-		row.role.guess = UI.Text(row.role, "?", 11, true, C.alert)
+		row.role.guess = UI.Text(row.role, "?", UI.TYPE.note, true, C.alert)
 		row.role.guess:SetPoint("BOTTOMRIGHT", 3, -2)
 		row.role:SetScript("OnClick", function() Run.CycleRole(row.item.name) end)
 		W.Tip(row.role, "Their role", function()
@@ -504,7 +537,7 @@ local function CreateGroup(left)
 		end)
 		row.name = W.Name(row, 13)
 		row.name:SetPoint("LEFT", 26, 0)
-		row.level = UI.Text(row, "", 11, false, C.dim)
+		row.level = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 		row.level:SetPoint("RIGHT", -4, 0)
 		return row
 	end, function(row, m)
@@ -566,9 +599,17 @@ local function CreatePost(left)
 	-- Post, with the count of what goes out beside it.
 	local post = W.Button(left, "Post", LEFT_W - 66, function() Run.Post() end, true)
 	post:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 0, -8)
-	local count = UI.Text(left, "", 11, false, C.dim)
+	local count = UI.Text(left, "", UI.TYPE.note, false, C.dim)
 	count:SetPoint("RIGHT", post, "RIGHT", 64, 0)
 	count:SetJustifyH("RIGHT")
+	-- Post's words count down after a post, a second at a time, then it is ready again.
+	local function Ready(button)
+		local left = Run.PostLeft()
+		local wait = math.ceil(left)
+		button.text:SetText(wait > 0 and ("Posted  \194\183  again in " .. wait .. "s") or "Post in chat")
+		button:SetOn(wait == 0 and not Run.IsFull(), Run.IsFull() and "Your group is full." or "Just posted. You can post again in a moment.")
+		W.Clock(button, ns.CountWait(left), Ready)
+	end
 	W.Tip(preview, "What goes out", function()
 		local n = #Run.FillFull(T.db.templates.post)
 		if n > Run.LIMIT then return "Chat fits " .. Run.LIMIT .. " characters. The red part won't be sent." end
@@ -589,9 +630,7 @@ local function CreatePost(left)
 		preview:SetText(over and (full:sub(1, Run.LIMIT) .. UI.Wrap(C.bad, full:sub(Run.LIMIT + 1))) or full)
 		count:SetText(#full .. "/" .. Run.LIMIT)
 		UI.Ink(count, over and C.bad or C.dim)
-		local wait = Run.PostWait()
-		post.text:SetText(wait > 0 and ("Posted  \194\183  again in " .. wait .. "s") or "Post in chat")
-		post:SetOn(wait == 0 and not Run.IsFull(), Run.IsFull() and "Your group is full." or "Just posted. You can post again in a moment.")
+		Ready(post)
 	end
 	return block
 end
@@ -622,15 +661,32 @@ local function Contains(list, value)
 	return false
 end
 
--- rank: 1 posted for this dungeon, 2 Group Finder, 3 posted "lfg" at this
--- level, 4 Who, 5 Who but already in a dungeon, 9 only a conversation.
+-- Who the filters left out, counted as the list is built (read by the status line and the empty list): outside the
+-- run's levels, of a class you didn't pick, of a class not known while you picked some; groups outside the levels.
+local hidden = { outside = 0, classes = 0, unclassed = 0, role = 0, groups = 0 }
+-- A word the status line says once: what a role took off your class picks (text, and until when).
+local notice = { text = nil, till = 0 }
+local NOTICE_SECONDS = 8
+
+-- Nearer first, someone placed nowhere last.
+local function Nearer(a, b)
+	if a.near ~= b.near then return a.near < b.near end
+	if a.gap ~= b.gap then return a.gap < b.gap end
+	return nil
+end
+
+-- rank: 1 posted for this dungeon, 2 Group Finder, 3 posted "lfg" naming no
+-- dungeon, 4 Who, 5 Who but already in a dungeon, 9 only a conversation.
+-- The run's levels and class picks hold for every source; someone you're
+-- talking to is never left out.
 local function Build()
 	local run = Run.Get()
 	local rows, byName = {}, {}
 	local skip = { [ns.Me()] = true }
 	for _, m in ipairs(Run.Members()) do skip[m.name] = true end
 
-	local function Row(name, source, rank, detail)
+	-- source: where we know them from, said as W.Source does (nil: only a conversation); detail: their own words.
+	local function Row(name, source, rank, from, detail)
 		if skip[name] then return nil end
 		local row = byName[name]
 		if not row then
@@ -639,21 +695,22 @@ local function Build()
 				skip[name] = true
 				return nil
 			end
-			row = { name = name, person = p, rank = 10, class = p and p.class, level = p and p.level }
+			-- (Where they are: a friend's or guildmate's zone, or where they were last seen this session.)
+			row = { name = name, person = p, rank = 10, class = p and p.class, level = p and p.level, area = Search.Where(name) }
 			byName[name] = row
 			rows[#rows + 1] = row
 		end
 		row.class, row.level = source.class or row.class, source.level or row.level
-		if rank < row.rank then row.rank, row.detail = rank, detail end
+		row.area = source.area or source.zone or row.area
+		if rank < row.rank then row.rank, row.from, row.detail = rank, from, detail end
 		return row
 	end
 
 	for _, post in ipairs(Board.posts) do
 		if post.kind == "lfg" and Board.Readable(post) then
 			local forRun = Contains(post.keys, run.key)
-			local atLevel = not post.level or (post.level >= run.min and post.level <= run.max)
-			if forRun or (#post.keys == 0 and atLevel) then
-				local row = Row(post.name, post, forRun and 1 or 3, "\"" .. post.text .. "\"")
+			if forRun or #post.keys == 0 then
+				local row = Row(post.name, post, forRun and 1 or 3, W.Source(post), post.text)
 				if row then
 					row.post, row.when = post, post.last
 					if next(post.roles) then row.roles = post.roles end
@@ -662,61 +719,96 @@ local function Build()
 		end
 	end
 	for _, c in ipairs(Search.Listed()) do
-		local row = Row(c.name, c, 2, c.area and ("Listed in the Group Finder  \194\183  " .. c.area) or "Listed in the Group Finder")
+		local row = Row(c.name, c, 2, W.Source(c), c.text)
 		if row then
-			row.comment = c.comment
+			row.comment = c.text ~= "" and c.text or nil
 			if next(c.roles) then row.roles = c.roles end
 		end
 	end
 	for _, c in ipairs(Search.who.list) do
-		local where = c.guild and (c.area .. "  \194\183  <" .. c.guild .. ">") or c.area
-		local row = Row(c.name, c, c.busy and 5 or 4, where)
-		if row then row.busy = row.busy or c.busy end
+		local row = Row(c.name, c, c.busy and 5 or 4, "Who", nil)
+		if row then
+			row.busy = row.busy or c.busy
+			row.guild = c.guild ~= "" and c.guild or row.guild
+		end
 	end
 	-- Anyone with a conversation who is no longer in a source above.
 	for name, p in pairs(People.All()) do
 		if p.status ~= "found" and p.status ~= "joined" then
 			local last = p.thread[#p.thread]
-			Row(name, p, 9, p.post and ("\"" .. p.post .. "\"") or (last and last.text) or "")
+			Row(name, p, 9, nil, p.post or (last and last.text) or nil)
 		end
 	end
 
 	local out = {}
+	local picked = next(run.classes) and run.classes
+	hidden.outside, hidden.classes, hidden.unclassed, hidden.role = 0, 0, 0, 0
 	for _, row in ipairs(rows) do
 		local p = row.person
 		local status = p and People.STATUS[p.status]
 		-- 0: live conversation, 1: not asked yet, 2: dead end
 		row.group = (status and status.live and 0) or (p and p.status ~= "found" and 2) or 1
 		row.statusRank = status and status.rank or 99
-		if not roleFilter or Can(row, roleFilter) then out[#out + 1] = row end
+		row.near, row.gap = W.NearRank(row.area)
+		local talking = p ~= nil and p.status ~= "found"
+		if not talking and not Board.InRange(row.level, run.min, run.max) then
+			hidden.outside = hidden.outside + 1
+		elseif not talking and picked and not row.class then
+			hidden.unclassed = hidden.unclassed + 1
+		elseif not talking and picked and not picked[row.class] then
+			hidden.classes = hidden.classes + 1
+		elseif roleFilter and not Can(row, roleFilter) then
+			hidden.role = hidden.role + 1
+		else
+			out[#out + 1] = row
+		end
 	end
 	table.sort(out, function(a, b)
 		if a.group ~= b.group then return a.group < b.group end
 		if a.group ~= 1 and a.statusRank ~= b.statusRank then return a.statusRank < b.statusRank end
 		if a.rank ~= b.rank then return a.rank < b.rank end
+		local nearer = Nearer(a, b)
+		if nearer ~= nil then return nearer end
 		if (a.when or 0) ~= (b.when or 0) then return (a.when or 0) > (b.when or 0) end
 		return a.name < b.name
 	end)
 	return out
 end
 
--- Groups listed or posted for the run, newest first.
+-- Groups listed or posted for the run whose dungeon suits the run's levels: nearest leader first, then newest.
 local function BuildGroups()
 	local run = Run.Get()
 	local me = ns.Me()
 	local rows = {}
+	hidden.groups = 0
 	for _, post in ipairs(Search.For(run.key)) do
 		if post.kind == "lfm" and post.name ~= me then
-			rows[#rows + 1] = { name = post.name, post = post, isGroup = true, class = post.class, level = post.level,
-				person = People.Get(post.name), detail = post.text ~= "" and post.text or "No description" }
+			if Board.FitsLevel(post, run.min, run.max) then
+				local row = { name = post.name, post = post, isGroup = true, class = post.class, level = post.level,
+					area = post.area or Search.Where(post.name) or post.zone, person = People.Get(post.name),
+					from = W.Source(post), detail = post.text }
+				row.near, row.gap = W.NearRank(row.area)
+				rows[#rows + 1] = row
+			else
+				hidden.groups = hidden.groups + 1
+			end
 		end
 	end
+	table.sort(rows, function(a, b)
+		local nearer = Nearer(a, b)
+		if nearer ~= nil then return nearer end
+		if a.post.last ~= b.post.last then return a.post.last > b.post.last end
+		return a.name < b.name
+	end)
 	return rows
 end
 
 -- Candidate rows
 
 local INVITE_FIRST = { yes = true, wants = true }
+-- A row: two lines (W.Line) from X, their middles TOP from its top and FOOT up from its foot, ending clear of the chip
+-- and the button at its right (EDGE in, GAP apart). The button is ASK wide, or JOIN for a group.
+local DETAIL = { X = 12, TOP = -13, FOOT = 12, EDGE = 8, ASK = 64, JOIN = 96 }
 local ASK_AGAIN = { no = true, declined = true, grouped = true, busy = true, offline = true, ignoring = true, left = true }
 
 local function RowAction(item)
@@ -729,20 +821,23 @@ end
 
 local function CreateRow(content)
 	local row = W.Row(content)
+	-- The first line: the name, their level and class, the roles they'd play (a group: its seats).
 	row.name = W.Name(row, 13)
-	row.name:SetPoint("TOPLEFT", 12, -5)
-	row.info = UI.Text(row, "", 11, false, C.dim)
-	row.info:SetPoint("LEFT", row.name, "RIGHT", 8, 0)
+	row.info = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.roles = W.Roles(row, 14)
-	row.roles:SetPoint("LEFT", row.info, "RIGHT", 8, 0)
 	row.seats = W.Seats(row, 14)
-	row.seats:SetPoint("LEFT", row.info, "RIGHT", 8, 0)
+	row.top = W.Line(row, "TOPLEFT", DETAIL.X, DETAIL.TOP)
+	row.topFacts = { row.name, row.info, row.roles, row.seats }
+	-- The second: how near they are, where we know them from, their guild; then their own words in what is left.
+	row.near = W.Near(row)
+	row.from = UI.Text(row, "", UI.TYPE.note, false, C.dim)
+	row.guild = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.detail = W.ChatText(row, C.dim, true)
-	row.detail:SetPoint("BOTTOMLEFT", 12, 6)
-	row.detail:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -204, 6)
 	row.detail:SetWordWrap(false)
+	row.foot = W.Line(row, "BOTTOMLEFT", DETAIL.X, DETAIL.FOOT)
+	row.footFacts = { row.near, row.from, row.guild }
 
-	row.action = W.Button(row, "Ask", 64, function(self)
+	row.action = W.Button(row, "Ask", DETAIL.ASK, function(self)
 		local item = row.item
 		if self.kind == "ask" then
 			People.Ask(item, RoleFor(item))
@@ -752,7 +847,7 @@ local function CreateRow(content)
 			People.Invite(item.name)
 		end
 	end, true)
-	row.action:SetPoint("RIGHT", -8, 0)
+	row.action:SetPoint("RIGHT", -DETAIL.EDGE, 0)
 	W.Tip(row.action, function(self)
 		local item = row.item
 		if self.kind == "ask" then return "Ask " .. item.name end
@@ -786,50 +881,67 @@ local function CreateRow(content)
 			UI.Tip(self, name, nil, opts)
 			return
 		end
-		local who = W.LevelClass(item.level, item.class)
-		local sections = {}
-		if item.post then
-			local rows = {}
-			rows[#rows + 1] = { glyph = "talk", text = "\"" .. item.post.text .. "\"" }
-			rows[#rows + 1] = { text = "in " .. item.post.channel .. ", " .. W.When(item.post.last), quiet = true, indent = 2 }
-			sections[#sections + 1] = { title = "Their post", rows = rows }
+		-- Only what the row can't show: their words when cut or left out, what gave way on its lines, how long ago.
+		local sections, rows = {}, {}
+		local words = item.detail
+		if words and words ~= "" and (not self.detail:IsShown() or self.detail.laidText ~= words) then
+			rows[#rows + 1] = { glyph = item.comment and "note" or "talk", text = item.comment and words or ("\"" .. words .. "\"") }
 		end
-		local more = {}
-		if item.comment and not issecretvalue(item.comment) and item.comment ~= "" then
-			more[#more + 1] = { glyph = "note", text = item.comment }
+		local said = {}
+		if item.area and not self.near:IsShown() then said[#said + 1] = item.area end
+		if item.from and not self.from:IsShown() then said[#said + 1] = item.from end
+		if item.guild and not self.guild:IsShown() then said[#said + 1] = "<" .. item.guild .. ">" end
+		if item.post then said[#said + 1] = W.When(item.post.last) end
+		if #said > 0 then rows[#rows + 1] = { text = table.concat(said, ", "), quiet = true, indent = #rows > 0 and 2 or 0 } end
+		-- (Inside a dungeon, as Who says: the place on the row says it already when it shows.)
+		if item.busy and not (self.near:IsShown() and W.NearRank(item.area) == Shy.Zone.INSIDE) then
+			rows[#rows + 1] = { glyph = "clock", tint = C.alert, text = "Probably inside a dungeon right now.", color = C.alert }
 		end
-		if item.busy then more[#more + 1] = { glyph = "clock", tint = C.alert, text = "Probably inside a dungeon right now.", color = C.alert } end
-		if #more > 0 then sections[#sections + 1] = { rows = more } end
+		if #rows > 0 then sections[1] = { rows = rows } end
 		local hints = { { "right", "More" } }
 		if item.person and #item.person.thread > 0 then hints = { { "left", "Conversation" }, { "right", "More" } } end
-		UI.Tip(self, item.name, nil, { side = "LEFT", width = 262, color = { W.ClassColor(item.class) }, note = who ~= "" and who or nil,
+		local who = not self.info:IsShown() and W.LevelClass(item.level, item.class) or ""
+		UI.Tip(self, item.name, nil, { width = 262, color = { W.ClassColor(item.class) }, note = who ~= "" and who or nil,
 			sections = sections, hints = hints })
 	end)
 	row:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	return row
 end
 
-local function UpdateRow(row, item)
+local UpdateRow
+-- The clock's turn for a row: "Asked 2m" says the next minute.
+local function Again(row) UpdateRow(row, row.item) end
+
+function UpdateRow(row, item)
 	-- Class color, set directly: it doesn't follow the theme.
 	local r, g, b = W.ClassColor(item.class)
 	row.edge:SetColorTexture(r, g, b, 1)
 	row.name:SetText(item.name)
 	row.name:SetTextColor(r, g, b)
-	row.info:SetText(W.LevelClass(item.level, item.class))
+	local info = W.LevelClass(item.level, item.class)
+	row.info:SetText(info)
+	row.info:SetShown(info ~= "")
 	row.roles:SetShown(not item.isGroup)
 	row.seats:SetShown(item.isGroup == true)
 	if item.isGroup then row.seats:Set(item.post) else row.roles:Set(function(role) return Can(item, role) end) end
-	row.detail:SetText(item.detail or "")
+	if row.roles.width == 0 then row.roles:Hide() end
+	row.near:Set(item.area)
+	row.from:SetText(item.from or "")
+	row.from:SetShown(item.from ~= nil)
+	row.guild:SetText(item.guild and ("<" .. item.guild .. ">") or "")
+	row.guild:SetShown(item.guild ~= nil)
+	row.detail.words = item.detail
 
 	local p = item.person
 	local status = p and People.STATUS[p.status]
+	local waiting = status and status.text and (p.status == "asked" or p.status == "invited")
 	if status and status.text then
 		local text, color = People.StatusText(p)
-		local waiting = p.status == "asked" or p.status == "invited"
 		row.chip:Set(waiting and (text .. "  " .. ns.Ago(p.t)) or text, color)
 	else
 		row.chip:Set(nil)
 	end
+	W.Clock(row, waiting and ns.AgoWait(p.t) or nil, Again)
 
 	local kind = RowAction(item)
 	local action = row.action
@@ -852,33 +964,61 @@ local function UpdateRow(row, item)
 		action:SetPrimary(INVITE_FIRST[p.status] or false)
 		action:SetOn(Run.CanInvite() and not Run.IsFull(), Run.IsFull() and "Your group is full." or "Only the group leader or an assistant can invite.")
 	end
-	local actionW = (kind == "join" or kind == "asked") and 96 or 64
+	local actionW = (kind == "join" or kind == "asked") and DETAIL.JOIN or DETAIL.ASK
 	action:SetWidth(actionW)
 	row.chip:ClearAllPoints()
 	if kind then
-		row.chip:SetPoint("RIGHT", action, "LEFT", -8, 0)
+		row.chip:SetPoint("RIGHT", action, "LEFT", -W.LINE.GAP, 0)
 	else
-		row.chip:SetPoint("RIGHT", -8, 0)
+		row.chip:SetPoint("RIGHT", -DETAIL.EDGE, 0)
 	end
-	-- The name gives way before the chip and button on the right.
-	local taken = 8 + (kind and (actionW + 8) or 0) + (row.chip:IsShown() and (row.chip:GetWidth() + 8) or 0)
-	local extra = item.isGroup and row.seats:GetWidth() or row.roles:GetWidth()
-	W.FitName(row.name, row.info, extra, RightW() - 14 - taken)
+	-- Both lines end clear of the chip and the button: the name stays whole, what follows gives way.
+	local taken = DETAIL.EDGE + (kind and (actionW + W.LINE.GAP) or 0) + (row.chip:IsShown() and (W.Wide(row.chip) + W.LINE.GAP) or 0)
+	local room = row:GetWidth() - DETAIL.X - taken
+	row.top:Lay(room, row.topFacts, nil, true)
+	row.foot:Lay(room, row.footFacts, row.detail)
 	row:SetAlpha((item.group == 2 or (item.busy and item.group == 1)) and 0.55 or 1)
 end
 
+-- The status line's words, in the order they give way; and when the first of them runs out, in seconds.
+local status = { parts = {} }
 local function SearchStatus()
 	local who, finder = Search.who, Search.finder
-	if who.state == "searching" then return "Searching..." end
-	if who.state == "silent" then return "The server didn't answer. Try again in a moment." end
-	local parts = {}
+	local parts = status.parts
+	wipe(parts)
+	if who.state == "searching" then parts[1] = "Searching..." return parts end
+	if who.state == "silent" then parts[1] = "The server didn't answer. Try again in a moment." return parts end
 	if who.state == "done" then
 		-- The server returns 50 at most.
 		local n = who.found
 		parts[#parts + 1] = who.total > n and ("First " .. n .. " of " .. who.total .. " online at this level") or (n .. " online at this level")
 	end
 	if finder.state == "done" then parts[#parts + 1] = #Search.Listed() .. " in the Group Finder" end
-	return table.concat(parts, "  \194\183  ")
+	-- What the filters left out; a word about your class picks first, for a moment.
+	local run = Run.Get()
+	if notice.text and GetTime() < notice.till then table.insert(parts, 1, notice.text) end
+	local groups = roleFilter == "groups"
+	local outside = groups and hidden.groups or hidden.outside
+	if outside > 0 then
+		parts[#parts + 1] = (groups and W.Plural(outside, "group") or tostring(outside)) .. " outside " .. run.min .. "-" .. run.max
+	end
+	if not groups and hidden.unclassed > 0 then parts[#parts + 1] = hidden.unclassed .. " of unknown class" end
+	return parts, notice.text and GetTime() < notice.till and (notice.till - GetTime()) or nil
+end
+
+-- Your class picks for the run, and what a role takes off them (said once on the status line).
+local function TogglePick(class)
+	local picked = Run.Get().classes
+	picked[class] = not picked[class] or nil
+	notice.text = nil
+	ns.Changed()
+end
+
+local function PickRole(role)
+	roleFilter = role
+	local dropped = W.DropClashes(Run.Get().classes, role)
+	notice.text, notice.till = dropped, GetTime() + NOTICE_SECONDS
+	ns.Changed()
 end
 
 local function CreateRight(main)
@@ -889,34 +1029,45 @@ local function CreateRight(main)
 	right:SetHeight(10)
 
 	local filter = W.Segments(right, { "Everyone", "Tanks", "Healers", "Damage", "Groups" }, function(i)
-		roleFilter = FILTERS[i]
-		ns.Changed()
+		PickRole(FILTERS[i])
 	end)
-	filter:SetPoint("TOPLEFT", 0, -12)
+	filter:SetPoint("TOPLEFT", 0, -ROWS.ROLES)
 	W.Tip(filter.buttons[GROUPS], "Groups", "Groups listed or posting for this run, with a spot to ask for.")
+	-- The classes you're after, under the roles: none picked is everyone.
+	local classes = W.ClassStrip(right, { picked = function() return Run.Get().classes end,
+		role = function() return roleFilter end, toggle = TogglePick })
+	classes:SetPoint("TOPLEFT", 0, -ROWS.CLASSES)
+	Rc.strip = classes
 	local find = W.Button(right, "Find people", 120, function() Search.Find(roleFilter ~= "groups" and roleFilter or nil) end, true)
 	find:SetHeight(24)
-	-- (On the levels' row, at its right: the role filters have the first row to themselves at the least width.)
-	find:SetPoint("TOPRIGHT", 0, -45)
-	W.Tip(find, "Find people", "Runs a Who search for these levels and checks the Group Finder. With a role picked, only classes that can fill it are searched.")
+	-- (On the classes' row, at its right: the role filters have the first row to themselves at the least width.)
+	find:SetPoint("TOPRIGHT", 0, -ROWS.FIND)
+	W.Tip(find, "Find people", "Runs a Who search for these levels and checks the Group Finder. With a role or classes picked, only those classes are searched.")
 
-	local levels = UI.Text(right, "Levels", 12, false, C.dim)
-	levels:SetPoint("TOPLEFT", 0, -50)
-	local LEVEL_TIP = { "Levels to search", "The levels Find people searches, and which chat posts count as your level. Shift-click steps by five. The mouse wheel works too." }
+	local levels = UI.Text(right, "Levels", UI.TYPE.body, false, C.dim)
+	levels:SetPoint("TOPLEFT", 0, -ROWS.LEVELS)
+	local LEVEL_TIP = { "Levels", "Who Find people searches for, and who shows here from chat and the Group Finder. Shift-click steps by five. The mouse wheel works too." }
 	local minLevel = W.Stepper(right, function() return Run.Get().min end, function(delta) Run.AdjustLevel("min", delta) end,
 		{ min = 1, max = GetMaxPlayerLevel(), tip = LEVEL_TIP })
 	minLevel:SetPoint("LEFT", levels, "RIGHT", 8, 0)
-	local to = UI.Text(right, "to", 12, false, C.dim)
+	local to = UI.Text(right, "to", UI.TYPE.body, false, C.dim)
 	to:SetPoint("LEFT", minLevel, "RIGHT", 8, 0)
 	local maxLevel = W.Stepper(right, function() return Run.Get().max end, function(delta) Run.AdjustLevel("max", delta) end,
 		{ min = 1, max = GetMaxPlayerLevel(), tip = LEVEL_TIP })
 	maxLevel:SetPoint("LEFT", to, "RIGHT", 8, 0)
 	-- What the searches found, right-aligned in the room left of the steppers.
 	-- What the searches found: on the window's foot, at its left.
-	local searchStatus = UI.Text(right, "", 12, false, C.dim)
+	local searchStatus = UI.Text(right, "", UI.TYPE.body, false, C.dim)
 	ns.Window.OnFoot(searchStatus, "LEFT")
+	Rc.status = searchStatus
 	searchStatus:SetJustifyH("LEFT")
 	searchStatus:SetWordWrap(false)
+	-- Said whole beside End run, each part while it fits; said again as a notice runs out.
+	local function Say(fs)
+		local parts, wait = SearchStatus()
+		W.Join(fs, parts, room.w - PAD * 2 - 90 - W.LINE.GAP)
+		W.Clock(fs, wait, Say)
+	end
 
 	-- Banner once the group is full.
 	local full = CreateFrame("Frame", nil, right)
@@ -924,7 +1075,7 @@ local function CreateRight(main)
 	full:SetPoint("TOPRIGHT", 0, -LIST_TOP)
 	full:SetHeight(34)
 	UI.Skin(full, W.Alpha(C.good, 0.14), W.Alpha(C.good, 0.6))
-	local fullText = UI.Text(full, "Your group is full.", 14, true, C.good)
+	local fullText = UI.Text(full, "Your group is full.", UI.TYPE.title, true, C.good)
 	fullText:SetPoint("LEFT", 12, 0)
 	local tell = W.Button(full, "", 10, function()
 		local text = People.FullText()
@@ -938,15 +1089,35 @@ local function CreateRight(main)
 	W.Tip(tell, "Let them know", function() return "Whispers everyone still waiting: " .. People.FullText() end)
 
 	local list = W.List(right, RightW(), 100, 46, CreateRow, UpdateRow)
-	local empty = UI.Text(right, "", 13, false, C.dim)
+	local empty = UI.Text(right, "", UI.TYPE.label, false, C.dim)
 	empty:SetWidth(RightW() - 80)
 	empty:SetJustifyH("CENTER")
 	empty:SetSpacing(4)
 
+	-- Every pick back to everyone, from the empty list itself. The levels are the run's own: changed above.
+	local clear = W.Button(right, "Show everyone", 110, function()
+		wipe(Run.Get().classes)
+		roleFilter, notice.text = false, nil
+		filter:Select(1)
+		ns.Changed()
+	end)
+	clear:Hide()
+
 	local function EmptyText(run)
 		if roleFilter == "groups" then
+			if hidden.groups > 0 then
+				return W.Plural(hidden.groups, "group") .. " for " .. run.name .. " outside " .. run.min .. "-" .. run.max
+					.. ".\nChange the levels above to see them."
+			end
 			return "No group listed or posting for " .. run.name .. " yet.\nThe Group Finder gets checked when the window opens. Refresh on the Browse tab checks again."
 		end
+		local lines = {}
+		if hidden.outside > 0 then lines[#lines + 1] = hidden.outside .. " outside " .. run.min .. "-" .. run.max .. ". Change the levels above to see them." end
+		if hidden.classes + hidden.unclassed > 0 then
+			lines[#lines + 1] = (hidden.classes + hidden.unclassed) .. " of other classes, or of a class not known."
+		end
+		if hidden.role > 0 then lines[#lines + 1] = hidden.role .. " who can't play that role." end
+		if #lines > 0 then return "No one matches.\n" .. table.concat(lines, "\n") end
 		if roleFilter then return "No one for that role yet.\nPress Find people to search for classes that can fill it." end
 		return "No one yet.\nPress Find people to search for players in your level range.\nAnyone posting LFG in chat or listed in the Group Finder shows up here."
 	end
@@ -954,11 +1125,9 @@ local function CreateRight(main)
 	function block:Refresh(run)
 		minLevel:Refresh()
 		maxLevel:Refresh()
-		local searching = Search.who.state == "searching"
-		local whoWait = Search.WhoWait()
-		find.text:SetText(searching and "Searching..." or whoWait > 0 and ("Again in " .. whoWait .. "s") or "Find people")
-		find:SetOn(not searching and whoWait == 0)
-		searchStatus:SetText(SearchStatus())
+		classes:SetShown(roleFilter ~= "groups")
+		classes:Refresh()
+		W.Countdown(find, Search.WhoLeft, WhoOut, "Find people")
 
 		local isFull = Run.IsFull()
 		local waiting = isFull and #People.Waiting() or 0
@@ -978,10 +1147,17 @@ local function CreateRight(main)
 		empty:SetWidth(RightW() - 80)
 		local rows = roleFilter == "groups" and groups or Build()
 		list:SetData(rows)
+		Say(searchStatus)
 		empty:SetShown(#rows == 0)
 		empty:ClearAllPoints()
 		empty:SetPoint("TOP", list, "TOP", 0, -90)
 		if #rows == 0 then empty:SetText(EmptyText(run)) end
+		local picky = roleFilter ~= "groups" and (roleFilter or next(run.classes)) and true or false
+		clear:SetShown(#rows == 0 and picky)
+		if clear:IsShown() then
+			clear:ClearAllPoints()
+			clear:SetPoint("TOP", empty, "BOTTOM", 0, -12)
+		end
 	end
 	return block
 end

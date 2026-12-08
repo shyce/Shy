@@ -33,6 +33,15 @@ local function Outside(thing)
 	return false
 end
 
+-- (ShyFarm turned off or on: its loot tables go or come, so what was asked is asked again.)
+local function Forget(a)
+	if a and a.suffix ~= "Farm" then return end
+	wipe(creatures)
+	asked = 0
+end
+Shy:On("SHY_SLEPT", Forget)
+Shy:On("SHY_JOINED", function() Forget() end)
+
 -- (ShyFarm's loot tables, when it is on: a creature they don't know has nothing to loot.)
 local function Loots(npc)
 	local farm = Shy.addons.Farm
@@ -78,32 +87,27 @@ function Fa.Item(id)
 end
 
 -- One kind's names holding `text`, prefix matches first, as many as `room` that pass `ok(id)`; a creature's IDs of
--- one name are one entry.
+-- one name are one entry, and of anything else the first alone. (D.NameHit: the names are looked through where they
+-- stand, a pass for those that begin with it and one for the rest.)
+local found = {}
 local function Matches(kind, text, room, ok)
-	local starts, has, by = {}, {}, {}
-	for _, entry in ipairs(D.Names(kind)) do
-		local at = entry[2]:find(text, 1, true)
-		if at then
-			local same = by[entry[2]]
-			if same and kind == "npcs" then
-				same[#same + 1] = entry[1]
-			elseif not same then
-				local ids = { entry[1] }
-				by[entry[2]] = ids
-				local into = at == 1 and starts or has
-				into[#into + 1] = ids
-			end
-		end
-	end
 	local out = {}
-	for _, from in ipairs({ starts, has }) do
-		for _, ids in ipairs(from) do
-			if #out >= room then return out end
-			local kept = {}
-			for _, id in ipairs(ids) do
-				if ok(id) then kept[#kept + 1] = id end
+	if text:find("[\t\n]") then return out end
+	for pass = 1, 2 do
+		local needle, from = pass == 1 and ("\n" .. text) or text, 1
+		while #out < room do
+			local on, first, last, starts = D.NameHit(kind, needle, from)
+			if not on then break end
+			from = on
+			if pass == 1 or not starts then
+				local ids, n = D.NameIds(kind, first, last, found)
+				if kind ~= "npcs" then n = 1 end
+				local kept = {}
+				for i = 1, n do
+					if ok(ids[i]) then kept[#kept + 1] = ids[i] end
+				end
+				if #kept > 0 then out[#out + 1] = kept end
 			end
-			if #kept > 0 then out[#out + 1] = kept end
 		end
 	end
 	return out

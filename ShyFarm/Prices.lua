@@ -25,12 +25,12 @@ end
 
 -- The game's facts about an item: quality, sell price, bound when picked up. Until the game has it (it is asked for,
 -- and GET_ITEM_INFO_RECEIVED says when it comes), the loot data's where it has them, else nil.
-local asked = {}
+local asked, waiting = {}, {}
 function P.Facts(item)
 	local name, _, quality, _, _, _, _, _, _, _, sell, _, _, bind = C_Item.GetItemInfo(item)
 	if not name then
 		if not asked[item] then
-			asked[item] = true
+			asked[item], waiting[item] = true, true
 			C_Item.RequestLoadItemDataByID(item)
 		end
 		local known = ns.Worth and ns.Worth.Item(item)
@@ -39,6 +39,18 @@ function P.Facts(item)
 	end
 	return quality, sell or 0, bind == 1
 end
+
+-- An item asked for came in: its own sell price now stands for the data's (what holds it is reckoned again if that
+-- moved it), and whatever showed it unpriced is drawn again. Each is asked for once: one the game can't find stays
+-- on the data's word. (The auction house loads hundreds of others: they cost a lookup.)
+local arrivals = CreateFrame("Frame")
+arrivals:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+arrivals:SetScript("OnEvent", Shy.Clocked("farm: an item came in", function(_, _, item, success)
+	if item == nil or not waiting[item] then return end
+	waiting[item] = nil
+	if success and ns.Worth and ns.Worth.Priced then ns.Worth.Priced(item) end
+	ns.Changed("item")
+end))
 
 -- The family's prices (Shy.Price). None until the client restarts with the ShyCore that has them.
 local Price = Shy.Price
@@ -124,6 +136,11 @@ function P.Wanting(item)
 	return not at or time() - at > STALE
 end
 
+-- One thing's price changed: what holds it is reckoned again, and what shows prices is drawn again.
+local function Priced(item)
+	ns.Changed("price", item)
+end
+
 function P.SetAuction(item, copper)
 	local entry = Book(item, true)
 	if copper then
@@ -131,20 +148,20 @@ function P.SetAuction(item, copper)
 	else
 		entry.none = time()
 	end
-	ns.Changed("price")
+	Priced(item)
 end
 
 function P.SetOwn(item, copper)
 	local entry = Book(item, true)
 	entry.own, entry.use = copper, "own"
-	ns.Changed("price")
+	Priced(item)
 end
 
 -- Goes by the auction's, the vendor's or your own price from now on (nil: the setting's).
 function P.Use(item, source)
 	local entry = Book(item, true)
 	entry.use = source
-	ns.Changed("price")
+	Priced(item)
 end
 
 function P.Using(item)
@@ -165,12 +182,3 @@ P.Parse = UI.ParseMoney
 -- How old an auction price is, in words (UI.Ago).
 P.Age = UI.Ago
 
--- The game has an item's facts now: whatever showed it unpriced is drawn again.
-local events = CreateFrame("Frame")
-events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-events:SetScript("OnEvent", function(_, _, item)
-	if asked[item] then
-		asked[item] = nil
-		ns.Changed("item")
-	end
-end)

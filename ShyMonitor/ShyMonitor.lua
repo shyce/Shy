@@ -5,6 +5,7 @@
 --   /shy monitor           open or close the window
 --   /shy monitor <addon>   open at that addon (the name, or its suffix: quest, way)
 --   /shy monitor errors    the errors
+--   /shy monitor trace [piece]   note what a piece does as you handle it (the quests unless told; again: stop)
 --   Shy.Monitor(view, key) opens it from anywhere (ShyCore loads it)
 
 local ADDON, ns = ...
@@ -16,6 +17,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyMonitor",
 	smallIcon = MEDIA .. "ShyMonitorSmall",
 	savedVariables = "ShyMonitorDB",
+	share = { mine = "watch" },   -- nothing of it goes into a code of your setup
 	defaults = {
 		watch = 30,   -- seconds between clean-ups while Watch is on
 	},
@@ -114,9 +116,18 @@ function T:Ask(words)
 		ns.Window.Toggle()
 	elseif cmd == "errors" then
 		T:Open("errors")
+	elseif cmd:match("^trace") then
+		if ns.Trace.On() then
+			ns.Trace.Stop()
+			T:Print("trace stopped. /reload to save it.")
+		elseif ns.Trace.Start(strtrim(cmd:sub(6))) then
+			T:Print("tracing. Drag it, size it, then type /shy monitor trace again.")
+		else
+			T:Print("no piece by that name.")
+		end
 	elseif AddonNamed(cmd) then
 		ns.Window.Open("addon", AddonNamed(cmd))
 	else
-		T:Print("add an addon's name, or \"errors\".")
+		T:Print("add an addon's name, \"errors\" or \"trace\".")
 	end
 end

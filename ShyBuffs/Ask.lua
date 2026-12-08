@@ -371,6 +371,14 @@ function A.Ago(at)
 	return ("%d min ago"):format(math.floor(s / 60))
 end
 
+-- When what A.Ago says of `at` next changes.
+function A.AgoTurns(at)
+	local s = math.floor(GetTime() - at)
+	if s < 5 then return at + 5 end
+	if s < 60 then return at + s + 1 end
+	return at + (math.floor(s / 60) + 1) * 60
+end
+
 -- Whether someone outside your group near you could give you any of `list`: then it's worth saying aloud.
 function A.Nearby(list)
 	Look()

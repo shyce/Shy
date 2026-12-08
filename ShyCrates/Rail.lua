@@ -28,7 +28,11 @@ local function Tip(button)
 	else
 		says = "Nothing to fill yet."
 	end
-	Shy.UI.Tip(button, "Waylaid Crates", says, { side = "TOP", hints = { { "left", ns.Window.Shown() and "Close" or "Open" } } })
+	-- (Who holds them, once more than you do.)
+	local holders = T:Holders()
+	local sections = #holders > 1 and { { title = "By character", rows = ns.PeopleRows(holders) } } or nil
+	Shy.UI.Tip(button, "Waylaid Crates", says, { side = "TOP", sections = sections,
+		hints = { { "left", ns.Window.Shown() and "Close" or "Open" } } })
 end
 
 function Rail.Start()

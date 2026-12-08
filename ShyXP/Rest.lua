@@ -11,6 +11,7 @@ ns.Rest = Rest
 local BASE = { rate = 0.05 / 8, cap = 1.5 }   -- a level's share an hour while resting; levels held at most
 
 local ranks                  -- Well Rested's ranks bought, or nil to read again
+local unread                 -- when the tree last couldn't be read: not asked again that frame
 local camp = { bag = 0, tent = false, sitting = false }   -- bag stacks, a tent nearby, by a fire; had: when the tent's rest is back
 
 local function Data()
@@ -21,11 +22,14 @@ end
 function Rest.Ranks()
 	if ranks then return ranks end
 	local talent = Data() and Data().talent
-	if not talent then return 0 end
+	if not talent or unread == GetTime() then return 0 end
 	local config = C_Traits.GetConfigIDByTreeID(talent.tree)
 	local info = config and C_Traits.GetNodeInfo(config, talent.node)
 	-- A rank count other than the data's: the tree has changed, so count none.
-	if not info or issecretvalue(info.ranksPurchased) or info.maxRanks ~= #talent.rate then return 0 end
+	if not info or issecretvalue(info.ranksPurchased) or info.maxRanks ~= #talent.rate then
+		unread = GetTime()
+		return 0
+	end
 	ranks = info.ranksPurchased
 	return ranks
 end
@@ -97,7 +101,7 @@ events:SetScript("OnEvent", function(_, event)
 		ReadCamp()
 	else
 		-- Trait events come in bursts: read the ranks again when next asked.
-		ranks = nil
+		ranks, unread = nil, nil
 		ns.Soon()
 	end
 end)

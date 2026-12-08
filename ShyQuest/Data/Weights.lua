@@ -22,8 +22,10 @@ ns.data.weights = {
 	switch_over = 1.25,
 	-- Seconds: something players sell is bought at auction when fighting for one of it would take longer than this.
 	buy_over = 600,
-	-- Nothing is bought for a quest under this level: early gold goes to your trainer.
+	-- Nothing is bought for a quest under this level: early gold goes to your trainer. (What only players have is.)
 	buy_from = 30,
 	-- Copper to spare for each one bought while nobody knows its price. Spare: what the trainer isn't owed.
 	buy_spare = 10000,
+	-- Copper each for what only players have while nobody knows its price. It's cheap (Rough Dynamite).
+	buy_crafted = 100,
 }

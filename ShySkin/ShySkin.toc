@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffSkin|r
 ## Notes: The game's own windows and bars, restyled in your theme |cff888888/shy skin|r
 ## Author: Shyce Cream
-## Version: 5.4.10
-## X-Date: 2026-12-04
+## Version: 5.7.1
+## X-Date: 2026-12-07
 ## IconTexture: Interface\AddOns\ShySkin\Media\ShySkinMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -30,6 +30,7 @@ Auras.lua
 Cooldowns.lua
 Minimap.lua
 Tracking.lua
+Clock.lua
 QuestPage.lua
 EditMode.lua
 Messages.lua
@@ -41,6 +42,7 @@ GameMenu.lua
 Popups.lua
 Floor.lua
 Alerts.lua
+Procs.lua
 Book.lua
 Quest.lua
 Shop.lua
@@ -51,12 +53,20 @@ Flights.lua
 Data\Recipes.lua
 Professions.lua
 Social.lua
+SocialPeople.lua
+Rolls.lua
+Ready.lua
 Guild.lua
 Talents.lua
 Keys.lua
 TalentWindow.lua
 TalentBuild.lua
 Spellbook.lua
+Warnings.lua
+Loot.lua
+Trade.lua
+Inspect.lua
+Windows.lua
 Framed.lua
 Move.lua
 Silver.lua

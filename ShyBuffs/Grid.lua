@@ -6,8 +6,8 @@
 --                out with its time; what stacks or has charges carries its count. Where a spell can't be cast
 --                again for a while (the shield's Weakened Soul), that stands in its seat once the spell is gone.
 --   a debuff     at the foot's right end. One you can remove comes first and lights the whole cell in its
---                kind's color: a glow in from its edges that breathes, a line round it, a faint wash. The thing
---                to act on is the cell that changed color.
+--                kind's color: a glow in from its edges that breathes and a faint wash. No line round it: a line
+--                round a cell is your target's. The thing to act on is the cell that changed color.
 --
 -- Each mark is a slot of the game's aura container (one aura in one fixed place), so all of it works in a
 -- fight, where an addon is told nothing of auras. The marks take no mouse: a click anywhere on a cell is a
@@ -31,7 +31,7 @@ local SOLID = "Interface\\Buttons\\WHITE8X8"
 local LEVEL = 8            -- a cell's marks over its bars and its words (ShyFrames' texts are seven over the cell)
 local OVER = 2             -- a mark that covers the one in the same seat stands this much higher
 -- The light of a debuff you can remove, in the cell's own levels: over its bars, under its words.
-local LIGHT = { level = 6, wash = 0.10, glow = 0.9, low = 0.4, beat = 0.75, reach = 1 }
+local LIGHT = { level = 6, wash = 0.14, glow = 1, low = 0.5, beat = 0.75, reach = 1 }
 
 local frames               -- ShyFrames
 local cells = {}           -- key -> { c, unit, button, bar, index, sample }
@@ -45,7 +45,6 @@ end
 -- The whole cell in the kind's color while a debuff you can remove is on its member. All of it is the mark's own
 -- children, so it shows and goes with the mark, and none of it takes the mouse:
 --   a glow in from the cell's edges, breathing (it plays from the moment the debuff shows)
---   a line round the cell
 --   a wash over its bars, faint: the health under it still reads
 local function Light(button, cell)
 	local level = cell:GetFrameLevel() + LIGHT.level
@@ -68,14 +67,6 @@ local function Light(button, cell)
 	fade:SetDuration(LIGHT.beat)
 	fade:SetSmoothing("IN_OUT")
 	button:AddAuraShownAnimation(breath)
-	local edge = CreateFrame("Frame", nil, button)
-	edge:SetAllPoints(cell)
-	edge:SetFrameLevel(level)
-	local line = edge:CreateTexture(nil, "OVERLAY")
-	line:SetAllPoints()
-	line:SetTexture(Skin.FRAME)
-	line:SetTextureSliceMargins(Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE)
-	K.Kind(button, line)
 	local wash = CreateFrame("Frame", nil, button)
 	wash:SetPoint("TOPLEFT", cell, "TOPLEFT", 2, -2)
 	wash:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT", -2, 2)
@@ -124,7 +115,7 @@ local function Make(mark, b, level, cell, bar, room)
 end
 
 -- One cell's marks: a container of slots on its button, each placed from the health bar's own corners.
-local function Build(key, unit, button, bar, room, seats)
+local function Build(key, unit, button, bar, room, seats, into)
 	local c = K.Container(button, { point = "BOTTOMLEFT", across = "Right", up = "Up" })
 	c:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
 	c:SetSize(1, 1)
@@ -133,7 +124,7 @@ local function Build(key, unit, button, bar, room, seats)
 	for _, mark in ipairs(Marks(room, seats)) do
 		K.AddSlot(c, mark.key, mark.filter, function(b) Make(mark, b, level, button, bar, room) end, mark.filters)
 	end
-	cells[key] = { c = c, unit = unit, button = button, bar = bar, index = tonumber(key:match("^party(%d)$")) }
+	(into or cells)[key] = { c = c, unit = unit, button = button, bar = bar, index = tonumber(key:match("^party(%d)$")) }
 end
 
 local function BuildAll()
@@ -212,36 +203,44 @@ local function Tell(b, picture, left, count, kind)
 	for _, group in ipairs(b.shown) do group:Play() end
 end
 
--- The stand-ins on a sample member's cell: the plan's own marks, those a fight would have lit.
+-- One stand-in on `holder`, for mark `mark` of plan `plan`, if a fight would have lit it.
+local function StandIn(holder, level, mark, plan, cell, room, seats)
+	local left = mark.seat and plan.seats[mark.seat]
+	local harm = plan.harm and ((mark.key == "cure" and plan.cure) or (mark.key == "harm" and not plan.cure))
+	if not (left or harm) then return end
+	local b = Button(holder)
+	Make(mark, b, level, cell.button, cell.bar, room)
+	if left then
+		-- The seat's own picture: its first spell's.
+		local first
+		for id in pairs(seats[mark.seat].spells) do
+			if not first or id < first then first = id end
+		end
+		Tell(b, C_Spell.GetSpellTexture(first), left, plan.count and plan.count[mark.seat])
+	else
+		local picture = HarmIcon()
+		Tell(b, picture or nil, nil, nil, plan.harm)
+		if not picture and b.icon then AuraUtil.SetAuraDispelTypeIcon(b.icon, plan.harm) end
+	end
+end
+
+-- The stand-ins on a sample member's cell: the plan's own marks, those a fight would have lit. (Each on its own: one
+-- that fails leaves the rest, and the holder is kept all the same, never made again.)
 local function Stand(cell, room, seats)
-	local plan = SAMPLE[cell.index] or SAMPLE[2]
-	local button, bar = cell.button, cell.bar
+	local plan = cell.plan or SAMPLE[cell.index] or SAMPLE[2]
+	local button = cell.button
 	local holder = CreateFrame("Frame", nil, button)
 	holder:SetAllPoints(button)
 	holder:SetFrameLevel(button:GetFrameLevel() + LEVEL)
 	local level = holder:GetFrameLevel()
 	for _, mark in ipairs(Marks(room, seats)) do
-		local left = mark.seat and plan.seats[mark.seat]
-		local harm = plan.harm and ((mark.key == "cure" and plan.cure) or (mark.key == "harm" and not plan.cure))
-		if left or harm then
-			local b = Button(holder)
-			Make(mark, b, level, button, bar, room)
-			if left then
-				-- The seat's own picture: its first spell's.
-				local first
-				for id in pairs(seats[mark.seat].spells) do
-					if not first or id < first then first = id end
-				end
-				Tell(b, C_Spell.GetSpellTexture(first), left, plan.count and plan.count[mark.seat])
-			else
-				local picture = HarmIcon()
-				Tell(b, picture or nil, nil, nil, plan.harm)
-				if not picture and b.icon then AuraUtil.SetAuraDispelTypeIcon(b.icon, plan.harm) end
-			end
-		end
+		ns.Try(StandIn, holder, level, mark, plan, cell, room, seats)
 	end
 	return holder
 end
+
+-- The same stand-ins for the party's own rows of icons (Plates.lua).
+G.Button, G.Tell, G.HarmIcon = Button, Tell, HarmIcon
 
 -- The stand-ins show on every cell that holds a sample member, and nowhere else. They are made out of a fight
 -- (a cell is a secure button); shown and hidden at any time.
@@ -259,20 +258,117 @@ local function Sample()
 	end
 end
 
+---------------------------------------------------------------------------
+-- The raid's cells
+---------------------------------------------------------------------------
+
+-- ShyFrames' raid cells wear the same marks while the raid's frames are ours. A cell holds whoever the game gives
+-- it, so its marks are told who that is again whenever it changes, once and after the fight. A sample member's
+-- stand-ins are the ones its own sample asks for, kept by what was asked.
+local raid = {}            -- key -> { c, unit, button, bar, live, plan, sample, stands = { plan -> holder } }
+local raidDue = false
+
+function G.RaidOn()
+	return frames ~= nil and T.db.frames and frames.RaidOn ~= nil and frames:RaidOn() and true or false
+end
+
+local function RaidCells()
+	raidDue = false
+	for _, cell in pairs(raid) do cell.live = false end
+	local room, seats
+	if G.RaidOn() then
+		room = frames:RaidRoom()
+		seats = ns.Heals and ns.Heals[UnitClassBase("player")] or {}
+		frames:EachRaidCell(function(key, unit, button, bar)
+			local cell = raid[key]
+			if not cell then
+				Build(key, unit, button, bar, room, seats, raid)
+				cell = raid[key]
+				cell.stands = {}
+			end
+			cell.unit, cell.live = unit, true
+		end)
+	end
+	for key, cell in pairs(raid) do
+		K.Watch(cell.c, cell.unit, cell.live and cell.unit ~= nil)
+		local sample = cell.live and cell.unit == nil and frames:RaidSample(key)
+		local plan = sample and sample.marks or nil
+		local stand = plan and cell.stands[plan]
+		if plan and not stand then
+			cell.plan = plan
+			stand = Stand(cell, room, seats)
+			cell.stands[plan] = stand
+		end
+		if cell.sample and cell.sample ~= stand then cell.sample:Hide() end
+		cell.sample = stand or nil
+		if stand then stand:Show() end
+	end
+end
+
+-- Who a raid cell holds changed, or the raid was laid out again: every cell told, in one go.
+local function RaidDue()
+	ns.WhenFree("grid-raid", RaidCells)
+end
+function G.RaidApply()
+	if raidDue or not (frames and frames.EachRaidCell) then return end
+	raidDue = true
+	C_Timer.After(0, RaidDue)
+end
+
+-- The raid changed: a cell that holds the same seat may hold someone else in it now. Only those read again.
+local function RaidSeats()
+	for _, cell in pairs(raid) do
+		if cell.live and cell.unit then
+			local guid = UnitGUID(cell.unit)
+			local known = not issecretvalue(guid)
+			if not known or guid ~= cell.guid then
+				cell.guid = known and guid or nil
+				ns.Try(cell.c.UpdateAllAuras, cell.c)
+			end
+		end
+	end
+end
+
+-- A raid cell's container and what it was told, for tests.
+function G.RaidCell(key)
+	return raid[key]
+end
+
+-- The test party's stand-ins made ahead, out of sight, in their turn after the frames: the screen arranged for the
+-- first time only shows them.
+local function Ahead()
+	if not G.On() or InCombatLockdown() then return end
+	local room, seats
+	for _, cell in pairs(cells) do
+		if cell.index and not cell.sample then
+			room = room or frames:GridRoom()
+			seats = seats or (ns.Heals and ns.Heals[UnitClassBase("player")] or {})
+			cell.sample = Stand(cell, room, seats)
+			cell.sample:Hide()
+		end
+	end
+	if room then Sample() end   -- (up at once where the test party stands now)
+end
+
+local function Applied()
+	local on = G.On()
+	if on and not next(cells) then
+		BuildAll()
+		if frames.Later then frames:Later("buffs grid stand-ins", function() ns.WhenFree("grid ahead", Ahead) end) end
+	end
+	for _, cell in pairs(cells) do K.Watch(cell.c, cell.unit, on) end
+	Sample()
+	if on ~= was then
+		was = on
+		-- The cells' rows over them and their reminders stand down for the grid, or come back.
+		ns.Plates.Apply()
+		ns.Missing.Apply()
+	end
+end
+
 function G.Apply()
 	if not frames then return end
-	ns.WhenFree("grid", function()
-		local on = G.On()
-		if on and not next(cells) then BuildAll() end
-		for _, cell in pairs(cells) do K.Watch(cell.c, cell.unit, on) end
-		Sample()
-		if on ~= was then
-			was = on
-			-- The cells' rows over them and their reminders stand down for the grid, or come back.
-			ns.Plates.Apply()
-			ns.Missing.Apply()
-		end
-	end)
+	ns.WhenFree("grid", Applied)
 end
 
 -- A cell's container and what it was told, for tests: { c, unit, button, bar, index, sample }.
@@ -287,12 +383,18 @@ function G.Start()
 		return
 	end
 	-- The frames were laid out again: the party may have become the grid, or stopped being it.
-	Shy:On("SHY_FRAMES_FIT", G.Apply)
+	-- (It says whose cells: "party", "raid", or nothing for both. Each is marked again only for its own.)
+	Shy:On("SHY_FRAMES_FIT", function(whose)
+		if whose ~= "raid" then G.Apply() end
+		if whose ~= "party" then G.RaidApply() end
+	end)
+	Shy:On("SHY_FRAMES_CELL", G.RaidApply)
 	-- A seat may hold someone else now: the game refreshes on aura events, not on this.
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("GROUP_ROSTER_UPDATE")
 	events:SetScript("OnEvent", function()
 		for _, cell in pairs(cells) do ns.Try(cell.c.UpdateAllAuras, cell.c) end
+		RaidSeats()
 		Sample()   -- a sample member's seat may be someone's now, or free again
 	end)
 end

@@ -51,7 +51,7 @@ local L = {
 	route = 3,                             -- the way's width, in pixels
 	again = 0.5,                           -- seconds within which a second click on the one picked takes it
 }
-local STEEL = { 0.74, 0.74, 0.78 }
+local STEEL = Theme.MARK.steel
 local TRAVEL = Theme.TRAVEL.flight
 local GUIDE = C.alert                      -- your guide's flight, wherever it is the one shown
 local NONE = {}
@@ -204,13 +204,13 @@ local function MakeRow(lead)
 	row.edge:Hide()
 	row.hot = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	row.hot:SetAllPoints()
-	UI.Paint(row.hot, C.hot, 0.09)
+	UI.Paint(row.hot, C.hot, UI.HOVER.row)
 	row.hot:Hide()
-	row.name = Text(row, UI.NameFont(lead and 15 or 12), lead and C.head or C.text)
-	row.zone = Text(row, UI.TextFont(11), C.dim)
-	row.time = Text(row, UI.NameFont(lead and 15 or 12), C.head)
+	row.name = Text(row, UI.NameFont(lead and UI.TYPE.card or UI.TYPE.body), lead and C.head or C.text)
+	row.zone = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
+	row.time = Text(row, UI.NameFont(lead and UI.TYPE.card or UI.TYPE.body), C.head)
 	row.time:SetJustifyH("RIGHT")
-	row.cost = Text(row, UI.NameFont(10), C.dim)
+	row.cost = Text(row, UI.NameFont(UI.TYPE.small), C.dim)
 	row.cost:SetJustifyH("RIGHT")
 	if lead then
 		row.mark = Maps.Mark(row, L.sign)
@@ -307,7 +307,7 @@ local function Build()
 	local left = WIN.pad - 2
 
 	-- The choice: your guide's flight under its name, the others under theirs, scrolling.
-	local list = UI.ScrollArea(box, L.list, L.h, { smooth = true, shades = C.panel })
+	local list = UI.ScrollArea(box, L.list, L.h, { smooth = true, shades = C.hud })
 	list:ClearAllPoints()
 	list:SetPoint("TOPLEFT", shell.band, "BOTTOMLEFT", left, -L.top)
 	list:SetPoint("BOTTOMLEFT", shell.foot, "TOPLEFT", left, 2)
@@ -320,7 +320,7 @@ local function Build()
 	own.kickLead = Shop.Kicker(own.stock)
 	own.kickRest = Shop.Kicker(own.stock)
 	own.lead = MakeRow(true)
-	own.none = Text(own.stock, UI.TextFont(13), C.dim)
+	own.none = Text(own.stock, UI.TextFont(UI.TYPE.label), C.dim)
 	own.none:SetPoint("TOPLEFT", 8, -6)
 	own.none:SetText(WORDS.none)
 	own.divide = box:CreateTexture(nil, "ARTWORK")
@@ -328,7 +328,7 @@ local function Build()
 	own.divide:SetPoint("TOP", shell.band, "BOTTOM", 0, 0)
 	own.divide:SetPoint("BOTTOM", shell.foot, "TOP", 0, 0)
 	own.divide:SetPoint("LEFT", UI.Body(box), "LEFT", 2 + left + L.list + L.gap / 2, 0)
-	UI.Paint(own.divide, C.border, 0.9)
+	UI.Paint(own.divide, C.border, UI.RULE.line)
 
 	-- The map. Its frame is a housing of its own in the theme's look, kept in it as the theme changes; the map is a
 	-- sheet set in it (Frame, at each draw), a frame over the housing so nothing of a look lies on the map: the game's
@@ -358,7 +358,7 @@ local function Build()
 	own.pins:SetFrameLevel(sheet:GetFrameLevel() + 2)
 
 	-- The foot: your gold at its left end, Fly at its right.
-	own.gold = Text(shell.foot, UI.NameFont(12), C.head)
+	own.gold = Text(shell.foot, UI.NameFont(UI.TYPE.body), C.head)
 	own.gold:SetPoint("LEFT", WIN.button, 0)
 	own.fly = UI.Button(shell.foot, "", 96, Fly)
 	own.fly:SetHeight(L.key)
@@ -394,7 +394,7 @@ end
 local function DrawBand(wide)
 	local shell = own.shell
 	local role, place = desk:Meet("npc", visit)
-	local words = math.max(80, wide - shell.left - WIN.pad - 4)
+	local words = math.max(80, wide - shell.left - WIN.pad)
 	shell.role:SetWidth(words)
 	local facts = {}
 	local want = Flight(visit.want)
@@ -588,10 +588,13 @@ Draw = function()
 	-- The game's own window, empty under ours, is as wide (up to the width ours is made at): what the game opens
 	-- beside it stands clear of ours.
 	Shop.Size(f, math.min(wide, L.w), f:GetHeight())
+	-- (The band and what stands under it stay inside the look's frame, however thick: UI.BodyFlush.)
+	local inL, inR = UI.BodyFlush(box)
+	local across = wide - inL - inR
 
-	DrawBand(wide)
+	DrawBand(across)
 	DrawList()
-	local width = math.floor(wide - 4 - own.stageX - L.right)
+	local width = math.floor(across - own.stageX - L.right)
 	local room = tall - (UI.HEAD.window.line + UI.LINE) - WIN.band - WIN.foot - 6 - 2 * L.top
 	own.stage:SetSize(math.max(60, width), math.max(60, room))
 	own.side = math.floor(math.max(60, math.min(width, room)))
@@ -691,6 +694,9 @@ M = ns.Module({
 	group = "rebuilt",
 	words = "taxi flight path",
 	Ready = function() return TaxiFrame ~= nil and Shop ~= nil and WIN ~= nil end,
+	-- (Dressed as the map first opens, but the guide stands down for it from the start.)
+	Switch = function(_, on) ns.Claim("flights", on) end,
+	opens = function() return TaxiFrame end,
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,

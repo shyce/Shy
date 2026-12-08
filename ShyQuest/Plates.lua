@@ -279,7 +279,7 @@ local function Place(plate, mark, grown, beside)
 end
 
 local function Picture(texture, file, coords, color)
-	texture:SetTexture(file)
+	Shy.UI.Mipped(texture, file)
 	if coords then texture:SetTexCoord(unpack(coords)) else texture:SetTexCoord(0, 1, 0, 1) end
 	texture:SetVertexColor(color[1], color[2], color[3])
 end
@@ -356,11 +356,12 @@ Shy:On("SHY_LOGIN", function()
 		PaintAll()
 	end)
 	-- Repaint on a rebuild, or when re-measuring changed the leading NPC.
+	-- (Built again the same: every mark stands as it was.)
 	local headed
-	ns.OnRoute(function(rebuilt)
+	ns.OnRoute(function(rebuilt, changes)
 		local stop = R.stops[1]
 		local now = stop and stop.thing or nil
-		if rebuilt or now ~= headed then PaintAll() end
+		if (rebuilt and not (changes and changes.same)) or now ~= headed then PaintAll() end
 		headed = now
 	end)
 	Shy:On("SHY_NAMEPLATE", Paint)

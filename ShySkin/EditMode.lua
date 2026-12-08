@@ -38,8 +38,8 @@ local function Look(selection)
 	end
 	local frame = selection:GetParent()
 	-- The highlight ignores its frame's alpha: a frame faded out of sight (ShyDock's swing bars) has none.
-	local alpha = frame:GetEffectiveAlpha()
-	local faded = issecretvalue(alpha) or alpha < 0.05
+	local alpha = Shy.Alpha(frame)
+	local faded = alpha == nil or alpha < 0.05
 	-- A piece seated in another (ShyDock's cockpit): that piece's one sheet covers it.
 	local box = HUD.Adopted(frame)
 	local seated = box ~= nil and box.still == true and box.given ~= nil
@@ -113,7 +113,7 @@ end
 local function Label(kit, text)
 	if not text then return end
 	kit:Text(text, UI.colors.text)
-	kit:FontObject(text, UI.TextFont(12))
+	kit:FontObject(text, UI.TextFont(UI.TYPE.body))
 	kit:Text(text, UI.colors.text)
 end
 
@@ -135,7 +135,7 @@ local function Window(kit)
 	end
 	kit:Fade(frame.Tutorial, 0)
 	kit:Text(frame.LayoutLabel, UI.colors.dim)
-	kit:FontObject(frame.LayoutLabel, UI.TextFont(12))
+	kit:FontObject(frame.LayoutLabel, UI.TextFont(UI.TYPE.body))
 	kit:Text(frame.LayoutLabel, UI.colors.dim)
 	ns.Dropdown(kit, frame.LayoutDropdown)
 	for _, key in ipairs({ "ShowGridCheckButton", "EnableSnapCheckButton", "EnableAdvancedOptionsCheckButton" }) do
@@ -144,6 +144,12 @@ local function Window(kit)
 	ns.Slider(kit, frame.GridSpacingSlider.Slider)
 	ns.Button(kit, frame.SaveChangesButton)
 	ns.Button(kit, frame.RevertAllChangesButton)
+	-- (The core's Save and Revert that stand over these two while only yours wait: the same dress.)
+	local beside = Shy.HUD and Shy.HUD.Bar and Shy.HUD.Bar.Beside
+	if beside and beside.Dress then
+		beside.dress = function(button) ns.Button(kit, button) end
+		beside.Dress()
+	end
 
 	local settings = frame.AccountSettings
 	for _, toggle in pairs(settings.settingsCheckButtons or {}) do
@@ -152,7 +158,7 @@ local function Window(kit)
 	local expander = settings.Expander
 	if expander then
 		kit:Hide(expander.Divider)
-		kit:FontObject(expander.Label, UI.TitleFont(12))
+		kit:FontObject(expander.Label, UI.TitleFont(UI.TYPE.body))
 		kit:Text(expander.Label, UI.colors.hot)
 	end
 	local container = settings.SettingsContainer
@@ -162,7 +168,7 @@ local function Window(kit)
 		for _, key in ipairs(TITLES) do
 			local head = advanced and advanced[key]
 			if head and head.Title then
-				kit:FontObject(head.Title, UI.TitleFont(13))
+				kit:FontObject(head.Title, UI.TitleFont(UI.TYPE.label))
 				kit:Text(head.Title, UI.colors.head)
 			end
 		end
@@ -213,12 +219,20 @@ local function Dialogs(kit)
 	end
 end
 
+-- The highlights and the grid only show in Edit Mode: they are dressed as it opens.
+local function Open()
+	local f = EditModeManagerFrame
+	return f:IsShown() or f:IsEditModeActive()
+end
+
 local function PaintAll(m)
 	Window(m.kit)
 	Settings(m.kit)
 	Dialogs(m.kit)
-	Highlights()
-	Grid()
+	if Open() then
+		Highlights()
+		Grid()
+	end
 end
 
 module = ns.Module({
@@ -227,6 +241,10 @@ module = ns.Module({
 	desc = "Edit Mode's windows match the rest, with its highlights, grid and snap lines in your color.",
 	group = "window",
 	words = "layout hud",
+	opens = function()
+		return EditModeManagerFrame, EditModeSystemSettingsDialog, EditModeLayoutDialog, EditModeImportLayoutDialog,
+			EditModeImportLayoutLinkDialog, EditModeUnsavedChangesDialog
+	end,
 
 	Hook = function(m)
 		hooksecurefunc(EditModeSystemSettingsDialog, "UpdateDialog", function()
@@ -235,9 +253,15 @@ module = ns.Module({
 		hooksecurefunc(EditModeManagerFrame.Grid, "UpdateGrid", Grid)
 		hooksecurefunc(EditModeManagerFrame, "RefreshSnapPreviewLines", Guides)
 		-- Frames loaded since (the cooldown viewers, the damage meter) register as their addon loads.
+		-- (Dressed as it first opens: the game says Enter before it lays its window out.)
 		EventRegistry:RegisterCallback("EditMode.Enter", function()
-			if m.on then PaintAll(m) end
+			if m.owed then ns.Open(m) elseif m.on then PaintAll(m) end
 		end, m)
+		-- (Opened locked, the game shows the highlights with no Enter.)
+		EditModeManagerFrame:HookScript("OnShow", function(self)
+			if self:IsEditModeActive() then return end
+			if m.owed then ns.Open(m) elseif m.on then Highlights() end
+		end)
 		-- A piece seated in another, taken out or taken apart (ShyDock's cockpit): its highlight shows or hides at once.
 		Shy:On("SHY_HUD_STILL", function(box)
 			local frame = box and box.foreign
@@ -250,6 +274,8 @@ module = ns.Module({
 
 	Clear = function()
 		for selection in pairs(overlays) do Look(selection) end
+		local beside = Shy.HUD and Shy.HUD.Bar and Shy.HUD.Bar.Beside
+		if beside then beside.dress = nil end
 	end,
 })
 module.overlays = overlays

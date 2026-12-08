@@ -72,9 +72,9 @@ local function Drop(row, d)
 	piece:SetPoint("TOPLEFT", 30 + (d - 1) * L.dropGap, -35)
 	piece.icon = piece:CreateTexture(nil, "ARTWORK")
 	piece.icon:SetAllPoints()
-	piece.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	piece.icon:SetTexCoord(unpack(UI.ICON_TRIM))
 	piece.slot = Slot.New(piece, { to = piece.icon, icon = piece.icon, size = Slot.SIZES.tiny, hover = false })
-	piece.text = Shop.Text(row, UI.TextFont(10), C.dim)
+	piece.text = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	piece.text:SetPoint("LEFT", piece, "RIGHT", 5, 0)
 	piece:EnableMouse(true)
 	piece:SetScript("OnEnter", function(self)
@@ -109,7 +109,7 @@ local function Row(i)
 	row.rule = Shop.Rule(row)
 	row.rule:SetPoint("BOTTOMLEFT")
 	row.rule:SetPoint("BOTTOMRIGHT")
-	row.rank = Shop.Text(row, UI.TitleFont(16), C.dim)
+	row.rank = Shop.Text(row, UI.TitleFont(UI.TYPE.lead), C.dim)
 	row.rank:SetPoint("LEFT", 4, 0)
 	row.rank:SetWidth(20)
 	row.rank:SetJustifyH("CENTER")
@@ -119,20 +119,20 @@ local function Row(i)
 	row.pic:SetPoint("LEFT", 30, 0)
 	row.icon = row.pic:CreateTexture(nil, "ARTWORK")
 	row.icon:SetAllPoints()
-	row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	row.icon:SetTexCoord(unpack(UI.ICON_TRIM))
 	row.slot = Slot.New(row.pic, { icon = row.icon, size = 36, hover = false })
-	row.name = Shop.Text(row, UI.NameFont(13), C.text)
+	row.name = Shop.Text(row, UI.NameFont(UI.TYPE.label), C.text)
 	row.name:SetPoint("TOPLEFT", 30, -8)
-	row.level = Shop.Text(row, UI.TextFont(10), C.dim)
+	row.level = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.level:SetPoint("LEFT", row.name, "RIGHT", 6, -1)
-	row.where = Shop.Text(row, UI.TextFont(10), C.dim)
+	row.where = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.where:SetPoint("TOPLEFT", 30, -24)
 	row.drops = {}
 	for d = 1, L.drops do row.drops[d] = Drop(row, d) end
-	row.money = Shop.Text(row, UI.NameFont(15), C.text)
+	row.money = Shop.Text(row, UI.NameFont(UI.TYPE.card), C.text)
 	row.money:SetJustifyH("RIGHT")
 	row.money:SetPoint("TOPRIGHT", -L.right, -8)
-	row.note = Shop.Text(row, UI.TextFont(10), C.dim)
+	row.note = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.note:SetJustifyH("RIGHT")
 	row.note:SetPoint("TOPRIGHT", -L.right, -26)
 	-- The meter: gold an hour against the best.
@@ -165,10 +165,10 @@ local function Meter(row, share, best)
 	row.fill:SetShown(share > 0)
 	row.fill:SetWidth(math.max(1, L.meter * math.min(1, share)))
 	if best then
-		row.fill:SetGradient("HORIZONTAL", CreateColor(0.63, 0.43, 0.08, 1), CreateColor(C.alert[1], C.alert[2], C.alert[3], 1))
+		Shy.Gradient(row.fill, "HORIZONTAL", 0.63, 0.43, 0.08, 1, C.alert[1], C.alert[2], C.alert[3], 1)
 	else
 		local r, g, b = Theme.AccentSolid()
-		row.fill:SetGradient("HORIZONTAL", CreateColor(r * 0.45, g * 0.45, b * 0.45, 1), CreateColor(r, g, b, 1))
+		Shy.Gradient(row.fill, "HORIZONTAL", r * 0.45, g * 0.45, b * 0.45, 1, r, g, b, 1)
 	end
 end
 
@@ -179,7 +179,7 @@ local function Lit(row, best, i)
 	row.gold:SetShown(best)
 	if best then
 		local a = C.alert
-		row.gold:SetGradient("HORIZONTAL", CreateColor(a[1], a[2], a[3], 0.12), CreateColor(a[1], a[2], a[3], 0))
+		Shy.Gradient(row.gold, "HORIZONTAL", a[1], a[2], a[3], 0.12, a[1], a[2], a[3], 0)
 	end
 	row.go:SetPrimary(best)
 end
@@ -258,7 +258,12 @@ local function DrawFavorite(row, fav)
 	row:Pick(false)
 end
 
-local function Build(frame)
+-- Made in steps, a group of widgets each, so the window can make it in turns while another page is up (Window.lua):
+-- the views, the words, the list, the finder, then the first screen of rows. Drawn only once whole.
+local Steps = {}
+local FIRST = 8   -- rows made ahead: as many as the window shows at its size
+
+Steps[1] = function(frame)
 	page = frame
 	rows = {}
 	views = UI.Segments(page, WORDS.views, function(i)
@@ -272,17 +277,26 @@ local function Build(frame)
 	for i, v in ipairs(VIEWS) do
 		if v == view then views:Select(i) end
 	end
-	context = Shop.Text(page, UI.TextFont(10), C.dim)
+end
+
+Steps[#Steps + 1] = function()
+	context = Shop.Text(page, UI.TextFont(UI.TYPE.small), C.dim)
 	context:SetPoint("RIGHT", page, "TOPRIGHT", -12, -16)
 	context:SetJustifyH("RIGHT")
 	-- For an item: the item, its market here, above its farms.
 	lead = Shop.Kicker(page)
 	lead:SetPoint("TOPLEFT", 12, -36)
 	lead:SetPoint("RIGHT", -12, 0)
+end
+
+Steps[#Steps + 1] = function()
 	scroll = UI.ScrollArea(page, 600, 300, { quiet = true, smooth = true })
 	scroll:SetPoint("TOPLEFT", 12, -34)
 	scroll:SetPoint("BOTTOMRIGHT", -12, 6)
-	missing = Shop.Text(page, UI.TextFont(12), C.dim)
+end
+
+Steps[#Steps + 1] = function()
+	missing = Shop.Text(page, UI.TextFont(UI.TYPE.body), C.dim)
 	missing:SetPoint("CENTER")
 	-- For an item, with none picked: the finder's farm side as a picker (ShyQuest). A creature picked stands for
 	-- what brings most of its worth.
@@ -304,6 +318,15 @@ local function Build(frame)
 	finder:SetHeight(24)
 	finder:SetPoint("TOP", missing, "BOTTOM", 0, -12)
 	finder:Hide()
+end
+
+for i = 1, FIRST do
+	Steps[#Steps + 1] = function() Row(i):Hide() end
+end
+
+-- (Build: every step at once, for whatever asks for the page whole.)
+local function Build(frame)
+	for _, step in ipairs(Steps) do step(frame) end
 end
 
 local function Say(text)
@@ -340,7 +363,9 @@ local function Draw(frame, width, height)
 		Say(WORDS.rare:format(ns.Parts.Name(item) or "it"))
 	else
 		-- Ranked for what this view shows (weighed again, over a few frames, when it isn't).
-		if state ~= "working" and state ~= "missing" and (state == nil or ranked ~= item) then
+		-- (Weighed again too once ShyQuest is there for a weighing that went without it.)
+		local stalled = state == "missing" and Shy.addons.Quest ~= nil
+		if stalled or (state ~= "working" and state ~= "missing" and (state == nil or ranked ~= item)) then
 			farm:RankFarms(item)
 			list, state, ranked = farm:Farms()
 		end
@@ -377,7 +402,7 @@ local function Draw(frame, width, height)
 	scroll:Update()
 end
 
-ns.AddPage({ key = "farm", label = "Farm", order = 4, Build = Build, Draw = Draw })
+ns.AddPage({ key = "farm", label = "Farm", order = 4, Steps = Steps, Build = Build, Draw = Draw })
 -- Where to farm an item (Buy's card): For an item, with it.
 local function For(item)
 	if not item then return end

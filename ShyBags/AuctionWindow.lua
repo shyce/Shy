@@ -134,7 +134,7 @@ local function Figure(parent)
 	f.rule:SetWidth(1)
 	f.rule:SetPoint("TOPLEFT", -L.figGap / 2, -4)
 	f.rule:SetPoint("BOTTOMLEFT", -L.figGap / 2, 4)
-	UI.Paint(f.rule, C.border, 0.7)
+	UI.Paint(f.rule, C.border, UI.RULE.faint)
 	return f
 end
 
@@ -145,14 +145,14 @@ local function Row(i)
 	row:SetHeight(L.row)
 	row.hot = row:CreateTexture(nil, "BACKGROUND")
 	row.hot:SetAllPoints()
-	UI.Paint(row.hot, C.hot, 0.08)
+	UI.Paint(row.hot, C.hot, UI.HOVER.row)
 	row.hot:Hide()
 	row.pic = CreateFrame("Frame", nil, row)
 	row.pic:SetSize(L.slot, L.slot)
 	row.pic:SetPoint("LEFT", 2, 0)
 	row.icon = row.pic:CreateTexture(nil, "ARTWORK")
 	row.icon:SetAllPoints()
-	row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	row.icon:SetTexCoord(unpack(UI.ICON_TRIM))
 	row.slot = Shy.Slot.New(row.pic, { icon = row.icon, size = L.slot, hover = false })
 	row.count = row.pic:CreateFontString(nil, "OVERLAY")
 	row.slot:Count(row.count)
@@ -443,9 +443,11 @@ local function Build()
 	end
 end
 
-function AuctionWindow.Init()
-	if not (Window.Looked and Shy.HUD.Find("shybags")) then return end   -- the bags window failed to build
+local function Made()
+	-- (It may be told to lay out while it is still being made: it lays out once, at the end.)
+	building = true
 	local ok, err = pcall(Build)
+	building = false
 	if not ok then
 		win = nil
 		T:Print("the auctions window failed to load. See your error log.")
@@ -463,4 +465,12 @@ function AuctionWindow.Init()
 	-- The auction house's prices changed, or it opened or closed: undercuts and the foot again.
 	Shy:On("SHY_AUCTION", function() AuctionWindow.Refresh() end)
 	AuctionWindow.Refresh()
+end
+
+-- Made in the turns after login (Window.Ahead): it stands only beside the open bags.
+function AuctionWindow.Init()
+	-- (Made after the bags window: not at all if it failed to build.)
+	Window.Ahead(function()
+		if Window.Looked and Shy.HUD.Find("shybags") then Made() end
+	end)
 end

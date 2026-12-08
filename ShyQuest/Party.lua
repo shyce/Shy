@@ -38,6 +38,11 @@ local parts = {}             -- incoming multi-part messages (Wire.Receive)
 local answers = {}           -- who asked for our log -> when to answer, and in which form
 local roster = {}            -- full name -> unit
 local lastSent, askAt, tellAll = 0, nil, false
+-- What the marks on the maps are made of, kept until it changes (P.Marks): each goal's ground (R.GroundOf, by
+-- "c723"), and each map's marks with where you stood. The ground is asked again when the log, the level, what is
+-- known of drops or what was let go changes; the marks too, and when the group says something or you've walked
+-- MOVE yards. version: counts up with every word from the group.
+local made = { ground = {}, maps = {}, version = 0, MOVE = 20 }
 
 local function Sharing()
 	return T.db.party.share
@@ -309,7 +314,8 @@ local function OnMessage(_, _, prefix, text, channel, sender)
 		members[name] = member
 	end
 	handler(member, packet, name, sender)
-	ns.Refresh()
+	-- (Nothing of the route reads what the group is on: only the marks of their objectives on the maps.)
+	P.Stale()
 end
 
 -- The group
@@ -321,6 +327,7 @@ local function Forget()
 	wipe(parts)
 	wipe(answers)
 	askAt, tellAll = nil, false
+	made.version = made.version + 1
 end
 
 local function ReadRoster()
@@ -349,7 +356,7 @@ local function ReadRoster()
 		askAt = askAt or (GetTime() + ASK_WAIT)
 		if not had then tellAll = true end
 	end
-	ns.Refresh()
+	P.Stale()
 end
 
 -- Queries
@@ -381,12 +388,49 @@ end
 local TOKEN = { m = "c", i = "i", o = "o" }   -- the wire's objective letter to the data's goal kind
 local spots = {}             -- "c723:1429" -> the spawns of that goal on that map, x and y in turn
 
+if Shy.Memory then
+	Shy.Memory.Cache("party: their objectives' ground and marks", function()
+		wipe(made.ground)
+		wipe(made.maps)
+	end, function()
+		local count = 0
+		for _ in pairs(made.ground) do count = count + 1 end
+		return count
+	end)
+end
+
+-- Whether what the ground was read with still holds. Where it doesn't, all of it is let go.
+local function Fresh()
+	local R, D = ns.Route, ns.Data
+	local level = L.Level()
+	if made.log == L.version and made.stamp == L.stamp and made.drops == D.dropsVersion and made.forgotten == R.forgotten
+		and made.level == level then
+		return true
+	end
+	made.log, made.stamp, made.drops, made.forgotten, made.level = L.version, L.stamp, D.dropsVersion, R.forgotten, level
+	wipe(made.ground)
+	wipe(made.maps)
+	wipe(spots)
+	return false
+end
+
+local function Ground(kind, id)
+	local key = kind .. id
+	local kept = made.ground[key]
+	if not kept then
+		local lists, _, from = ns.Route.GroundOf({ kind = kind, id = id })
+		kept = { lists = lists, from = from }
+		made.ground[key] = kept
+	end
+	return kept.lists, kept.from
+end
+
 local function Spots(kind, id, map)
 	local key = kind .. id .. ":" .. map
 	local found = spots[key]
 	if not found then
 		found = {}
-		for _, places in ipairs((ns.Route.GroundOf({ kind = kind, id = id }))) do
+		for _, places in ipairs((Ground(kind, id))) do
 			for _, place in ipairs(places) do
 				if place.map == map and not place.dungeon then
 					for i = 1, #place.points do found[#found + 1] = place.points[i] end
@@ -408,10 +452,19 @@ end
 -- left as the member has), or at its spawn nearest the player on a map they aren't on; members on the
 -- same objective share it. As Pins.lua's other marks: { stop, x, y (shares of the map), kind }.
 -- stop.party = { index, what }.
+-- (Kept for the map while nothing it was made from changed and you've stayed within made.MOVE yards: a walk asks
+-- the maps again at every step, and each mark weighs every camp of its ground.)
 function P.Marks(map)
-	local out = {}
-	if not map or not Grouped() or not next(members) then return out end
+	if not map or not Grouped() or not next(members) then return {} end
 	local W, D = ns.World, ns.Data
+	local fresh = Fresh()
+	local kept = made.maps[map]
+	if fresh and kept and kept.version == made.version and kept.zone == W.map and kept.north and W.north
+		and (kept.north - W.north) ^ 2 + (kept.west - W.west) ^ 2 < made.MOVE ^ 2 then
+		return kept.out
+	end
+	local out = {}
+	made.maps[map] = { version = made.version, zone = W.map, north = W.north, west = W.west, out = out }
 	local here = W.map == map and C_Map.GetPlayerMapPosition(map, "player")
 	local px, py
 	if here then px, py = here:GetXY() end
@@ -423,7 +476,7 @@ function P.Marks(map)
 					local kind, key = TOKEN[goal.typ or ""], id .. ":" .. index
 					if not goal.done and goal.about and kind and not seen[key] then
 						seen[key] = true
-						local lists, _, from = ns.Route.GroundOf({ kind = kind, id = goal.about })
+						local lists, from = Ground(kind, goal.about)
 						local spot = here and ns.Route.BestOf(lists, from, "party" .. key, (goal.need or 1) - (goal.have or 0))
 						local x, y
 						if spot and spot.map == map then
@@ -453,6 +506,47 @@ function P.Marks(map)
 	-- (Members are kept by name in no order: the marks keep one, so they don't trade places.)
 	table.sort(out, function(a, b) return a.stop.key < b.stop.key end)
 	return out
+end
+
+-- What the marks were last drawn from: each open objective they stand for and what is left of it, as one text. A
+-- message that changes none of it (most: a count of a quest you have too, a log asked for) draws nothing.
+local drawn = { stale = false, at = 0, text = "" }
+local DRAW_GAP = 2           -- seconds: the maps draw the group's marks again at most this often
+
+function P.Stale()
+	drawn.stale = true
+	made.version = made.version + 1
+end
+
+-- Moves whenever what the group has told may have changed (a word from someone, the group left).
+function P.Version() return made.version end
+
+local function MarksText()
+	if not Grouped() then return "" end
+	local out = {}
+	for _, member in pairs(members) do
+		for id, quest in pairs(member.quests) do
+			if not quest.complete and not L.Has(id) then
+				for index, goal in ipairs(quest.goals) do
+					if not goal.done and goal.about and TOKEN[goal.typ or ""] then
+						out[#out + 1] = ("%d:%d:%d:%s:%d"):format(id, index, goal.about, goal.typ, (goal.need or 1) - (goal.have or 0))
+					end
+				end
+			end
+		end
+	end
+	table.sort(out)
+	return table.concat(out, " ")
+end
+
+-- Asked at each pulse: the maps draw the group's marks again once what they stand for changed.
+local function Redraw()
+	if not drawn.stale or GetTime() - drawn.at < DRAW_GAP then return end
+	drawn.stale = false
+	local text = MarksText()
+	if text == drawn.text then return end
+	drawn.text, drawn.at = text, GetTime()
+	if T.db.goals and ns.ApplyPins then ns.ApplyPins() end
 end
 
 -- "Clara 3/8", "Clara done", in class color.
@@ -503,5 +597,6 @@ Shy:On("SHY_LOGIN", function()
 	ns.OnRoute(function(rebuilt)
 		if rebuilt and Grouped() and next(roster) and not tellAll then SendChanges() end
 		Drain()
+		Redraw()
 	end)
 end)

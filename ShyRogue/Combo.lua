@@ -10,7 +10,7 @@ local Steel = Shy.Skin.colors
 
 local MEDIA = "Interface\\AddOns\\ShyRogue\\Media\\"
 local HALO = { wide = 40, tall = 34 }   -- how far the halo at full reaches past the slot
--- Docked geometry; the numbers must match the Dock*.tga art. The slot is w x h with its texture `slot` past it;
+-- Docked geometry; the numbers must match the Dock* art. The slot is w x h with its texture `slot` past it;
 -- `count` blades, each `body` x `tall`, leaning `lean` of their height, `gap` apart, the first at (x, y);
 -- blade textures reach `margin` past the blade, the glow `glow`.
 local DOCK = {
@@ -54,7 +54,7 @@ end
 -- Docked art sits at fractional offsets; pixel snapping would make the gaps between blades uneven.
 local function Art(layer, sublevel, file)
 	local t = row:CreateTexture(nil, layer, nil, sublevel)
-	t:SetTexture(file)
+	UI.Mipped(t, file)
 	t:SetSnapToPixelGrid(false)
 	t:SetTexelSnappingBias(0)
 	return t
@@ -164,9 +164,9 @@ local function Animate(self, dt)
 	return full or self.pop ~= nil
 end
 
-local function Run(self, dt)
+local Run = Shy.Clocked("combo points: a light fading", function(self, dt)
 	if not Animate(self, dt) then self:SetScript("OnUpdate", nil) end
-end
+end)
 
 function Wake()
 	if box and not box:GetScript("OnUpdate") then box:SetScript("OnUpdate", Run) end
@@ -248,6 +248,7 @@ end
 function ns.SetupCombo()
 	box = Shy.HUD.Create({
 		id = "shyrogue-combo",
+		group = "screen",
 		title = "Combo points",
 		width = 170,
 		height = 44,

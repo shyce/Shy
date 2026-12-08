@@ -16,7 +16,8 @@ local sources = {}          -- [item] = { at, list }: where it comes from, ShyQu
 local SOURCES_FOR = 10      -- seconds such an answer is kept
 
 local function Session() return S.Current() end
-local function Sampling() return HUD.IsUnlocked() and Session() == nil end
+-- (You drag it by its header at any time: Edit Mode has no mover for it, and no made-up session to place.)
+local function Sampling() return false end
 -- (Closed by its ×, it is away for the rest of that session, which goes on counting, starting or pausing by
 -- itself; only you bring it back.)
 -- Not in a raid: the raid's frames have the top left's corner then, and you aren't farming.
@@ -653,6 +654,7 @@ local Where = Shy.Clocked("farm: where you are", function()
 	if yards <= IN then OnGround(s, true) elseif yards > OUT then OnGround(s, false) end
 end)
 Shy:On("SHY_FARM_GROUND", Shy.Clocked("farm: its ground stepped on or off", function(key, on)
+	if T.asleep then return end
 	local s = Session()
 	if s and key ~= nil and S.Farmed(s).key == key then OnGround(s, on) end
 end))
@@ -758,6 +760,7 @@ end
 function Card.Start()
 	box = HUD.Create({
 		id = "shyfarm",
+		group = "trackers",
 		title = "ShyFarm session",
 		width = K.WIDTH,
 		height = Card.Height(Card.SAMPLE, T.db.rows),

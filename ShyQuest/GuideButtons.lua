@@ -32,6 +32,7 @@ local LEFT = ns.CARD_DOCK_LEFT or PAD   -- the strip starts right of the card's 
 local TILE, LINE, GAP = 28, 20, 6
 local TILES, LINES = 5, 6
 local UNDER, FOOT = 2, 1                    -- a group of chips under its count: the air over it, and under it
+local OVER = 20                             -- levels the strip's window stands over the card
 local STEEP = 3                             -- levels above the player that earn a warning
 local QUESTION = 134400                     -- question-mark icon, for a macro without one
 local RAID_ICON = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_"
@@ -55,10 +56,17 @@ local gutter = 0                             -- how far under the head the tiles
 local groups = {}                            -- target name -> the task (G.TaskKey) whose count its chip stands under
 local rooms, roomsSaid                       -- key -> { tall, names }: what each group takes there; and as one text
 local stood, stoodSlots = {}, nil            -- key -> { at, tall }: where each group was last stood; the card's slots then
-local Stand
+local Stand, Fade
 local stoodLeft, stoodTop, stoodHead         -- card position and heading height when the strip was last placed
 local dirty = false                          -- a change is waiting for combat to end
 local seen = {}                              -- name -> when it was last sighted
+-- The card is looked at a while after anything that can move it or lay it again (SETTLE seconds: a docked card is
+-- re-anchored a frame or two after its height changes), then left alone.
+local settle = { SETTLE = 0.5, EVENTS = { "SHY_HUD_MOVED", "SHY_HUD_LAYOUT", "SHY_CONSOLE", "SHY_WINGS", "SHY_COCKPIT",
+	"SHY_TRYING", "SHY_FRAMES_FIT", "SHY_MINIMAP_PLACED" } }
+local function Settle()
+	if settle.driver then settle.driver:Wake(settle.SETTLE) end
+end
 
 local function Setting(key)
 	local value = T.db.guide[key]
@@ -278,6 +286,7 @@ local function Destroy(tile)
 	if not tile.sure or GetTime() > tile.sure then
 		tile.sure = GetTime() + SURE
 		tile.count:SetText("Sure?")
+		C_Timer.After(SURE, Fade)
 		return
 	end
 	tile.sure = nil
@@ -304,7 +313,7 @@ local function CreateTile(i)
 	tile.icon = tile:CreateTexture(nil, "ARTWORK")
 	tile.icon:SetPoint("TOPLEFT", 1, -1)
 	tile.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-	tile.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	tile.icon:SetTexCoord(unpack(UI.ICON_TRIM))
 	tile.count = tile:CreateFontString(nil, "OVERLAY")
 	tile.slot = Shy.Slot.New(tile, { icon = tile.icon })
 	tile.slot:Count(tile.count)
@@ -351,11 +360,11 @@ local function CreateLine(i)
 	line.glow:Hide()
 	local hover = line:CreateTexture(nil, "HIGHLIGHT")
 	hover:SetAllPoints()
-	UI.Paint(hover, C.hot, 0.14)
+	UI.Paint(hover, C.hot, UI.HOVER.row)
 	line.mark = line:CreateTexture(nil, "ARTWORK")
 	line.mark:SetSize(14, 14)
 	line.mark:SetPoint("LEFT", 4, 0)
-	line.name = UI.Words(line, UI.NameFont(12), nil, { wrap = false })
+	line.name = UI.Words(line, UI.NameFont(UI.TYPE.body), nil, { wrap = false })
 	line.name:SetPoint("LEFT", CHIP_TEXT, 0)
 	line:SetScript("OnEnter", Tip)
 	line:SetScript("OnLeave", Untip)
@@ -401,6 +410,16 @@ local function Freshen()
 	end
 end
 
+-- A sighting's glow, or a destroy's "Sure?", has run its time: the strip says so. Sightings past the time they would
+-- be told again go.
+function Fade()
+	local now = GetTime()
+	for name, at in pairs(seen) do
+		if now - at > AGAIN_AFTER then seen[name] = nil end
+	end
+	if box then Freshen() end
+end
+
 -- Only while the card leads with the step they are for: a filter that puts another stop in the lead (or none)
 -- puts the strip away until it is cleared.
 local function Shown()
@@ -416,7 +435,12 @@ local function Place(host)
 	stoodLeft, stoodTop, stoodHead = left, top, ns.CARD_HEAD
 	if not (left and top and from) then return false end
 	window:SetScale(host:GetScale())
-	window:SetFrameLevel(host:GetFrameLevel() + 20)
+	-- (Over the card, wherever it stands among the pieces.)
+	if Shy.Layers then
+		Shy.Layers.Follow(window, host, OVER)
+	else
+		window:SetFrameLevel(host:GetFrameLevel() + OVER)
+	end
 	window:ClearAllPoints()
 	window:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top - from)
 	window:SetSize(ns.CardWidth(), math.max(1, high))
@@ -617,6 +641,8 @@ end
 local function Update()
 	Gather()
 	Apply()
+	-- (The card is laid again after a fill: it may stand somewhere new a frame later.)
+	Settle()
 end
 
 -- Sighting an awaited creature
@@ -638,6 +664,7 @@ local function Sighted(unit)
 				T:Print(("|cffffffff%s|r is up. Your step needs it."):format(name))
 			end
 			Freshen()
+			C_Timer.After(SEEN_FOR, Fade)
 			return
 		end
 	end
@@ -647,12 +674,10 @@ end
 local function Create()
 	-- (The window cuts off, out of sight and out of reach, what has scrolled out of the card's body.)
 	window = CreateFrame("Frame", nil, UIParent)
-	window:SetFrameStrata("MEDIUM")
 	window:SetClipsChildren(true)
 	window:SetSize(ns.CardWidth(), 1)
 	box = CreateFrame("Frame", "ShyQuestStepButtons", window)
 	box:SetSize(ns.CardWidth(), 1)
-	box:SetFrameStrata("MEDIUM")
 	box:Hide()
 	for i = 1, TILES do tiles[i] = CreateTile(i) end
 	for i = 1, LINES do lines[i] = CreateLine(i) end
@@ -701,32 +726,37 @@ Shy:On("SHY_LOGIN", function()
 		end
 	end)
 	Shy:On("SHY_HUD_LAYOUT", function() Stand() end)
-	-- Sighting glows time out.
-	C_Timer.NewTicker(5, function()
-		if box and next(seen) then Freshen() end
-	end)
 	-- Re-place the strip once the card has settled somewhere new for two frames (a docked card
 	-- is re-anchored a frame after its height changes), or its heading has changed height (the
-	-- whole guide's progress bar comes and goes over the lead).
+	-- whole guide's progress bar comes and goes over the lead). Looked at only for a while after
+	-- something that can move or lay the card again: a layout, a drop, a fill, a size or place of its own.
 	local function Apart(a, b)
 		if a == nil or b == nil then return a ~= b end
 		return math.abs(a - b) > 0.05
 	end
-	local lastLeft, lastTop
-	events:SetScript("OnUpdate", Shy.Clocked("frame: guide buttons", function()
+	local lastLeft, lastTop, hooked
+	settle.driver = Shy.Driver(events, "frame: guide buttons", function()
 		local host = box and ns.CardBox()
-		if not host then return end
+		if not host then return false end
+		if hooked ~= host then
+			hooked = host
+			host:HookScript("OnSizeChanged", Settle)
+			hooksecurefunc(host, "SetPoint", Settle)
+		end
 		-- (Nothing in the strip: it is away wherever the card stands. Given something, it is stood then (Apply),
 		-- and a card that moved meanwhile is seen here at the next frame.)
-		if #uses + #targets == 0 then return end
+		if #uses + #targets == 0 then return false end
 		local left, top = host:GetLeft(), host:GetTop()
 		local still = not Apart(left, lastLeft) and not Apart(top, lastTop)
 		lastLeft, lastTop = left, top
-		if InCombatLockdown() or Shy.HUD.IsDragging(host) then return end
+		-- (A fight's end and a drop each stand the strip again.)
+		if InCombatLockdown() or Shy.HUD.IsDragging(host) then return false end
 		-- (Or its lead has laid its counts anew: the chips under them go where their room is now.)
 		if still and (Apart(left, stoodLeft) or Apart(top, stoodTop) or Apart(ns.CARD_HEAD, stoodHead)
 			or ns.CardSlots() ~= stoodSlots) then Apply() end
-	end))
+		return not still
+	end)
+	for _, event in ipairs(settle.EVENTS) do Shy:On(event, Settle) end
 end)
 
 ns.GuideButtons = {
@@ -738,6 +768,7 @@ ns.GuideButtons = {
 		if not box or InCombatLockdown() or not Shown() then return end
 		local host, on = ns.CardBox()
 		if host and on then Place(host) end
+		Settle()
 	end,
 	-- Whether the strip is up on the card.
 	Up = function() return box ~= nil and Shown() and box.rule ~= nil and box.rule ~= "hide" end,

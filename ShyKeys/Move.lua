@@ -49,12 +49,10 @@ end
 -- upright one its columns from the left, each downward (its "rows" are then its columns). Buttons the bar
 -- doesn't show come after, in their own order.  -> { id = the shape, [n] = the bar's nth button as read }; one
 -- table a shape
+--   Keys.Laid(across, lines, shown)   a shape by how a bar is laid
+--   Keys.Shape(bar)                   a flyout's shape now ("MULTIACTIONBAR4BUTTON": the left one's)
 HOT.shapes, HOT.frames = {}, { MULTIACTIONBAR4BUTTON = "MultiBarLeft", MULTIACTIONBAR3BUTTON = "MultiBarRight" }
-local function Shape(bar)
-	bar = rawget(_G, HOT.frames[bar]) or HOT
-	local across = bar.isHorizontal == true
-	local lines = type(bar.numRows) == "number" and math.max(1, bar.numRows) or 1
-	local shown = type(bar.numButtonsShowable) == "number" and math.min(NUM_ACTIONBAR_BUTTONS, bar.numButtonsShowable) or NUM_ACTIONBAR_BUTTONS
+local function Laid(across, lines, shown)
 	local id = (across and "a" or "u") .. lines .. "/" .. shown
 	local at = HOT.shapes[id]
 	if at then return at end
@@ -80,7 +78,13 @@ local function Shape(bar)
 	HOT.shapes[id] = at
 	return at
 end
-Keys.Shape = Shape
+local function Shape(bar)
+	bar = rawget(_G, HOT.frames[bar]) or HOT
+	local lines = type(bar.numRows) == "number" and math.max(1, bar.numRows) or 1
+	local shown = type(bar.numButtonsShowable) == "number" and math.min(NUM_ACTIONBAR_BUTTONS, bar.numButtonsShowable) or NUM_ACTIONBAR_BUTTONS
+	return Laid(bar.isHorizontal == true, lines, shown)
+end
+Keys.Shape, Keys.Laid = Shape, Laid
 
 -- A key's own button: the grid's; a key of the number row's by its flyout's shape.
 local function Button(key)
@@ -100,12 +104,17 @@ end
 Keys.GRID = GRID
 
 -- How you move: as picked (the core's keysMove), else as your keys say (S moving you forward is ASDF).
+-- (Asked often: the keys are walked as they are handed over, with nothing made for them.)
+local function HasS(...)
+	for i = 1, select("#", ...) do
+		if select(i, ...) == "S" then return true end
+	end
+	return false
+end
 function Keys.Scheme()
 	local picked = DB() and DB().keysMove
 	if Keys.SCHEMES[picked] then return picked end
-	for _, key in ipairs({ GetBindingKey("MOVEFORWARD") }) do
-		if key == "S" then return "asdf" end
-	end
+	if HasS(GetBindingKey("MOVEFORWARD")) then return "asdf" end
 	return "wasd"
 end
 
@@ -118,3 +127,4 @@ end
 
 -- What the files after this one use.
 ns.Button, ns.GRID, ns.Scheme, ns.Shape = Button, GRID, Scheme, Shape
+ns.Laid, ns.ROW = Laid, ROW

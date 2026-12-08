@@ -20,7 +20,6 @@ local SEGS = 3            -- segments a bar; more spells than that join the last
 local ALPHA = 0.78        -- a segment, over the missing health or the health itself
 local DEEP = 0.92         -- a segment's color is its school's, this much of it
 local SEAM = 1            -- the dark line a segment starts with
-local SEAM_ALPHA = 0.6
 local HOLY, NATURE = 2, 8
 local SAMPLE_SCHOOL = { DRUID = NATURE, SHAMAN = NATURE }   -- the test party's: your class's healing; holy otherwise
 
@@ -31,7 +30,7 @@ local function Build(self)
 		for _, bar in ipairs({ seg, seg.back }) do
 			-- On the fill's near side: the end toward the health for the one past it, the leading end in the fold.
 			local seam = bar:CreateTexture(nil, "OVERLAY")
-			seam:SetColorTexture(0, 0, 0, SEAM_ALPHA)
+			seam:SetColorTexture(0, 0, 0, Shy.UI.SEAM_DARK)
 			seam:SetWidth(SEAM)
 			seam:SetPoint("TOPLEFT", bar.fill, "TOPLEFT", 0, 0)
 			seam:SetPoint("BOTTOMLEFT", bar.fill, "BOTTOMLEFT", 0, 0)
@@ -96,14 +95,16 @@ end
 -- Shown while something is coming on a friend; the bars get the health raw.
 local function UpdateMend(self)
 	local unit = self.unit
-	if not unit or not self.heals then return end
+	if not self.heals then return end
 	local on = ns.T.db.mend
 	local s = self.sample
-	if s and not UnitExists(unit) then return Draw(self, on and SampleList(s) or nil, s.max) end
+	-- (A raid's cell nobody holds has no unit at all: its sample wears them all the same.)
+	if s and not (unit and UnitExists(unit)) then return Draw(self, on and SampleList(s) or nil, s.max) end
+	if not unit then return end
 	local hots = Shy.addons.Hots
 	local list
 	if on and hots and hots:IsOn() and not UnitCanAttack("player", unit) then list = hots:BreakdownOn(unit) end
-	if not list and not self.mend then return end
+	if not list and not (self.mend and self.mend.used > 0) then return end
 	Draw(self, list, UnitHealthMax(unit))
 end
 
@@ -113,10 +114,15 @@ local woven = false
 local function Weave(class)
 	if woven then return end
 	woven = true
-	local arrange, updateHeals, sample = class.Arrange, class.UpdateHeals, class.Sample
+	local fitted, updateHeals, sample = class.Fitted, class.UpdateHeals, class.Sample
 	class.UpdateMend = UpdateMend
-	function class:Arrange()
-		arrange(self)
+	-- Its segments made ahead, at rest, for a plate whose sample wears them: the screen arranged for the first time
+	-- makes none (Frames.lua, in its turn).
+	function class:MendAhead()
+		if self.heals and not self.mend and ns.T.db.mend then Build(self) end
+	end
+	function class:Fitted()
+		fitted(self)
 		if self.mend then
 			for _, seg in ipairs(self.mend.segs) do self:SizeHeal(seg, self.rects.health) end
 		end
@@ -139,10 +145,9 @@ function ns.Plate.Create(owner, kind)
 end
 
 -- Said for one friend at a time: only the frames showing them (or that can't be told apart) are drawn again.
-local function Told(guid)
-	local all = guid == nil or Secret(guid)
-	for _, frame in ipairs(ns.Frames.list) do
-		local plate = frame.plate
+local function TellAmong(list, guid, all)
+	for i = 1, #list do
+		local plate = rawget(list[i], "plate")   -- (one still to be built is drawn as it is)
 		if plate and plate.heals and plate.unit then
 			if all then
 				UpdateMend(plate)
@@ -152,6 +157,12 @@ local function Told(guid)
 			end
 		end
 	end
+end
+
+local function Told(guid)
+	local all = guid == nil or Secret(guid)
+	TellAmong(ns.Frames.list, guid, all)
+	if ns.Raid then TellAmong(ns.Raid.cells, guid, all) end   -- the raid's cells too
 end
 Shy:On("SHY_HOTS", Told)
 

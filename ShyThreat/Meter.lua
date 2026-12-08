@@ -50,7 +50,7 @@ local PAD, FOOT = 6, 7              -- in from the sides; under the last row
 local EDGE = 2                      -- your row's mark
 local TIP = 2                       -- the bright end of a fill
 local CONTROL = UI.HEAD.piece.line - UI.HEAD.piece.lip   -- a header control's height (the damage meter's choosers)
-local EDGE_X = 8                    -- the header's words and controls this far in
+local ROOM = UI.MENU_BUTTON.pad      -- a header button's room round its words or glyph: past the header's edges
 local EVERY = 0.2                   -- seconds between looks
 local TRY = 10                      -- seconds of the made-up fight
 local WARN = 0.5                    -- a margin under this lights the header
@@ -143,10 +143,10 @@ local function NewRow(card)
 	row.mine:SetPoint("BOTTOMRIGHT", row, "BOTTOMLEFT", -2, 0)
 	UI.Paint(row.mine, Theme.Accent)
 
-	row.value = UI.Words(bar, UI.NameFont(12, "OUTLINE"), nil, { world = true })
+	row.value = UI.Words(bar, UI.NameFont(UI.TYPE.body, "OUTLINE"), nil, { world = true })
 	row.value:SetPoint("RIGHT", -4, 0)
 	row.value:SetJustifyH("RIGHT")
-	row.name = UI.Words(bar, UI.NameFont(12, "OUTLINE"), nil, { world = true })
+	row.name = UI.Words(bar, UI.NameFont(UI.TYPE.body, "OUTLINE"), nil, { world = true })
 	row.name:SetPoint("LEFT", 4, 0)
 	row.name:SetPoint("RIGHT", row.value, "LEFT", -4, 0)
 	row.name:SetJustifyH("LEFT")
@@ -154,41 +154,77 @@ local function NewRow(card)
 	return row
 end
 
--- Paints a row with what the game said (any number may be secret: it goes straight to its setter).
+-- Paints a row with what the game said (any number may be secret: it goes straight to its setter). A row keeps
+-- what it was last told, and only what changed is set again: a fight looks five times a second.
 local function PaintRow(row, data)
-	local class = data.class
-	local at = Readable(class) and CLASS_ICON_TCOORDS[class]
-	if at then
-		row.icon:SetTexture(CLASSES)
-		row.icon:SetTexCoord(at[1] + CROP, at[2] - CROP, at[3] + CROP, at[4] - CROP)
-		row.icon:SetDesaturated(data.pet == true)
-		row.icon:SetAlpha(data.pet and 0.6 or 1)
-		row.slot:Empty(false)
-	else
-		row.icon:SetTexture(nil)
-		row.slot:Empty(true)
+	local class, pet = data.class, data.pet == true
+	local plain = Readable(class) and class or false
+	if row.saidClass ~= plain or row.saidPet ~= pet then
+		row.saidClass, row.saidPet = plain, pet
+		local at = plain and CLASS_ICON_TCOORDS[plain]
+		if at then
+			row.icon:SetTexture(CLASSES)
+			row.icon:SetTexCoord(at[1] + CROP, at[2] - CROP, at[3] + CROP, at[4] - CROP)
+			row.icon:SetDesaturated(pet)
+			row.icon:SetAlpha(pet and 0.6 or 1)
+			row.slot:Empty(false)
+		else
+			row.icon:SetTexture(nil)
+			row.slot:Empty(true)
+		end
+		local r, g, b = ClassColor(plain or nil)
+		if not r then r, g, b = NONE[1], NONE[2], NONE[3] end
+		if pet then r, g, b = r * PET_SHADE, g * PET_SHADE, b * PET_SHADE end
+		row.bar:SetStatusBarColor(r, g, b)
+		UI.Ink(row.name, pet and C.dim or C.text)
 	end
-	local r, g, b = ClassColor(Readable(class) and class or nil)
-	if not r then r, g, b = NONE[1], NONE[2], NONE[3] end
-	if data.pet then r, g, b = r * PET_SHADE, g * PET_SHADE, b * PET_SHADE end
-	row.bar:SetStatusBarColor(r, g, b)
-	if Given(data.scaled) then row.bar:SetValue(data.scaled) else row.bar:SetValue(0) end
-	if Given(data.name) then row.name:SetText(data.name) else row.name:SetText("") end
-	UI.Ink(row.name, data.pet and C.dim or C.text)
+	local scaled = data.scaled
+	if issecretvalue(scaled) then
+		row.saidScaled = nil
+		row.bar:SetValue(scaled)
+	elseif (scaled or 0) ~= row.saidScaled then
+		row.saidScaled = scaled or 0
+		row.bar:SetValue(row.saidScaled)
+	end
+	local name = data.name
+	if issecretvalue(name) then
+		row.saidName = nil
+		row.name:SetText(name)
+	elseif (name or "") ~= row.saidName then
+		row.saidName = name or ""
+		row.name:SetText(row.saidName)
+	end
 	if data.holder and data.lead then
-		row.value:SetFormattedText("%+.0f%%", data.lead - 100)
-	elseif Given(data.scaled) then
-		row.value:SetFormattedText("%.0f%%", data.scaled)
-	else
+		if row.saidLead ~= data.lead then
+			row.saidLead, row.saidValue = data.lead, nil
+			row.value:SetFormattedText("%+.0f%%", data.lead - 100)
+		end
+	elseif issecretvalue(scaled) then
+		row.saidLead, row.saidValue = nil, nil
+		row.value:SetFormattedText("%.0f%%", scaled)
+	elseif scaled ~= nil then
+		if row.saidValue ~= scaled then
+			row.saidLead, row.saidValue = nil, scaled
+			row.value:SetFormattedText("%.0f%%", scaled)
+		end
+	elseif row.saidValue ~= false then
+		row.saidLead, row.saidValue = nil, false
 		row.value:SetText("")
 	end
-	local m = Margin(data)
-	if m then
-		row.value:SetTextColor(Theme.Threat(m))
-	else
-		UI.Ink(row.value, C.dim)
+	local m = Margin(data) or false
+	if row.saidMargin ~= m then
+		row.saidMargin = m
+		if m then
+			row.value:SetTextColor(Theme.Threat(m))
+		else
+			UI.Ink(row.value, C.dim)
+		end
 	end
-	row.mine:SetShown(data.me == true)
+	local me = data.me == true
+	if row.saidMe ~= me then
+		row.saidMe = me
+		row.mine:SetShown(me)
+	end
 end
 
 -- How the numbers read (the chooser's menu): by your role (Shy.Role), as a tank's or as anyone else's.
@@ -237,18 +273,21 @@ function ns.CreateCard(parent, box)
 	UI.Panel(card, { cap = true, title = HEAD, facets = false, hud = true })
 
 	-- The header, the damage meter's: the chooser where the meter's type stands, the mob where it shows its fight,
-	-- the cog at the right.
-	card.view = UI.MenuButton(card, { font = UI.TitleFont(UI.TITLE_SIZE), height = CONTROL, write = ViewMenu, drag = box,
+	-- the cog at the right. It is the core's (UI.PieceHead), as every piece's: the chooser's words are its title.
+	card.view = UI.MenuButton(card, { font = UI.TitleFont(UI.TITLE_SIZE), height = CONTROL, inset = ROOM,
+		write = ViewMenu, drag = box,
 		tip = "How the numbers read. A tank's row is its lead over the next player. Anyone else's is how close they are to pulling." })
 	card.view:SetLabel("Threat", C.text)
 	card.cog = UI.MenuButton(card, { height = CONTROL, drag = box, tip = "Threat meter menu",
 		write = function(root) if ns.Meter.Menu then ns.Meter.Menu(root) end end })
 	card.cog:SetGlyph(GLYPH.gear)
-	card.mob = UI.Text(card, "", 11, true, C.dim)
+	card.head = UI.PieceHead(card, { words = card.view.text, stand = false,
+		lay = function() if card.Lay then card:Lay() end end })
+	card.mob = UI.Text(card, "", UI.TYPE.note, true, C.dim)
 	card.mob:SetJustifyH("RIGHT")
 	card.mob:SetWordWrap(false)
 	-- How the table stands ("unsorted", "last fight"): its own words, so a long name is cut, never these.
-	card.note = UI.Text(card, "", 11, false, C.dim)
+	card.note = UI.Text(card, "", UI.TYPE.note, false, C.dim)
 	card.note:SetJustifyH("RIGHT")
 	card.note:SetWordWrap(false)
 
@@ -262,9 +301,9 @@ function ns.CreateCard(parent, box)
 	card.trouble = nil   -- the margin lighting it, or nil
 
 	-- Out of a fight with none to show: a quiet line in the middle of the rows.
-	card.quiet = UI.Text(card, "", 12, true, C.dim)
+	card.quiet = UI.Text(card, "", UI.TYPE.body, true, C.dim)
 	card.quiet:SetJustifyH("CENTER")
-	card.quietLine = UI.Text(card, "", 11, false, C.dim)
+	card.quietLine = UI.Text(card, "", UI.TYPE.note, false, C.dim)
 	card.quietLine:SetJustifyH("CENTER")
 	card.quietLine:SetWordWrap(true)
 
@@ -282,16 +321,19 @@ function ns.CreateCard(parent, box)
 
 	-- Lays the header out: the chooser and the cog where the dressed damage meter has its own, the mob between them.
 	function card:Lay()
-		self.view:ClearAllPoints()
-		self.cog:ClearAllPoints()
 		self.note:ClearAllPoints()
-		-- (Down with the damage meter's under a thick frame: UI.HeadDrop.)
-		local drop = UI.HeadDrop(self.shyLook)
-		local left, right = UI.HeadPoint("LEFT", self, "LEFT", EDGE_X), UI.HeadPoint("RIGHT", self, "RIGHT", -EDGE_X)
-		left[5], right[5] = left[5] - drop, right[5] - drop
-		self.view:SetPoint(unpack(left))
-		self.cog:SetPoint(unpack(right))
+		self.head:Stand(self.view, "LEFT", "LEFT", -ROOM)
+		self.head:Stand(self.cog, "RIGHT", "RIGHT", -ROOM)
 		self.note:SetPoint("RIGHT", self.cog, "LEFT", -4, 0)
+		-- (The light reaches down with the words under a thick frame: UI.HeadDrop.)
+		local drop = UI.HeadDrop(self.shyLook)
+		-- (The trouble light inside the look's frame and its work: UI.LookInside, at least 2 in.)
+		local il, it, ir = UI.LookInside(self.shyLook)
+		il, it, ir = math.max(2, il), math.max(2, it), math.max(2, ir)
+		self.light:ClearAllPoints()
+		self.light:SetPoint("TOPLEFT", il, -it)
+		self.light:SetPoint("TOPRIGHT", -ir, -it)
+		self.light:SetHeight(math.max(1, HEAD - it + drop))
 		self:LayMob()
 	end
 	-- The mob's name between the chooser and the note (or the cog, with no note).
@@ -327,9 +369,14 @@ function ns.CreateCard(parent, box)
 	-- nothing to show; `key`: which mob it is (Rd.Key), never the name, which may be secret; `loose`: read as a tank,
 	-- how many mobs you fight are on someone who is no tank (Shy.Aggro.Loose): said in the note's place, in red.
 	function card:Fill(rows, name, note, faded, quiet, key, loose)
-		local was = self.filled
-		if not was or was[6] ~= key then self.offset = 0 end   -- another mob: from the top
-		self.filled = { rows, name, note, faded, quiet, key, loose }
+		local f = self.filled
+		if not f then
+			f = {}
+			self.filled = f
+		elseif f[6] ~= key then
+			self.offset = 0   -- another mob: from the top
+		end
+		f[1], f[2], f[3], f[4], f[5], f[6], f[7] = rows, name, note, faded, quiet, key, loose
 		self:Draw()
 	end
 
@@ -341,15 +388,24 @@ function ns.CreateCard(parent, box)
 		local rows, name, note, faded, quiet, loose = f[1], f[2], f[3], f[4], f[5], f[7]
 		local places = self.places
 		self.offset = math.max(0, math.min(self.offset, #rows - places))
+		local cut = self.cut
+		if not cut then
+			cut = {}
+			self.cut = cut
+		end
 		local shown
 		if self.offset == 0 then
-			shown = Rd.Shown(rows, places)
+			shown = Rd.Shown(rows, places, cut)
 		else
-			shown = {}
+			shown = cut
 			for i = 1, places do shown[i] = rows[self.offset + i] end
+			for i = #shown, places + 1, -1 do shown[i] = nil end
 		end
 		local over = #rows > places
 		local right = -(PAD + (over and SCROLL + 2 or 0))
+		-- (Where the places stand changes with their count, the row's height and the scroll marker: laid only then.)
+		local lay = self.laidPlaces ~= places or self.laidRight ~= right or self.laidRow ~= ROW or self.laidGap ~= GAP
+		self.laidPlaces, self.laidRight, self.laidRow, self.laidGap = places, right, ROW, GAP
 		for i = 1, places do
 			local top = -(TOP + (i - 1) * (ROW + GAP))
 			local data = shown[i]
@@ -358,15 +414,23 @@ function ns.CreateCard(parent, box)
 				if not row then
 					row = NewRow(self)
 					self.rows[i] = row
+					row.laid = nil
 				end
-				row:ClearAllPoints()
-				row:SetPoint("TOPLEFT", PAD + EDGE + 2, top)
-				row:SetPoint("RIGHT", right, 0)
-				row:SetHeight(ROW)
-				row.icon:SetSize(ROW, ROW)
+				if lay or not row.laid then
+					row.laid = true
+					row:ClearAllPoints()
+					row:SetPoint("TOPLEFT", PAD + EDGE + 2, top)
+					row:SetPoint("RIGHT", right, 0)
+					row:SetHeight(ROW)
+					row.icon:SetSize(ROW, ROW)
+				end
 				PaintRow(row, data)
-				row:Show()
-			elseif row then
+				if not row.up then
+					row.up = true
+					row:Show()
+				end
+			elseif row and row.up then
+				row.up = false
 				row:Hide()
 			end
 			local well = self.wells[i]
@@ -374,18 +438,34 @@ function ns.CreateCard(parent, box)
 				well = self:CreateTexture(nil, "BORDER", nil, 1)
 				UI.Paint(well, C.bg, WELL)
 				self.wells[i] = well
+				well.laid = nil
 			end
-			well:ClearAllPoints()
-			well:SetPoint("TOPLEFT", PAD + EDGE + 2, top)
-			well:SetPoint("RIGHT", right, 0)
-			well:SetHeight(ROW)
-			well:SetShown(data == nil)
+			if lay or not well.laid then
+				well.laid = true
+				well:ClearAllPoints()
+				well:SetPoint("TOPLEFT", PAD + EDGE + 2, top)
+				well:SetPoint("RIGHT", right, 0)
+				well:SetHeight(ROW)
+			end
+			if well.empty ~= (data == nil) then
+				well.empty = data == nil
+				well:SetShown(well.empty)
+			end
 		end
-		for i = places + 1, #self.rows do self.rows[i]:Hide() end
-		for i = places + 1, #self.wells do self.wells[i]:Hide() end
+		for i = places + 1, #self.rows do
+			self.rows[i]:Hide()
+			self.rows[i].up = false
+		end
+		for i = places + 1, #self.wells do
+			self.wells[i]:Hide()
+			self.wells[i].empty = nil
+		end
 		-- The scroll marker: the track down the rows, the thumb where the places shown stand in the table.
-		self.track:SetShown(over)
-		self.thumb:SetShown(over)
+		if self.over ~= over then
+			self.over = over
+			self.track:SetShown(over)
+			self.thumb:SetShown(over)
+		end
 		if over then
 			local tall = places * ROW + (places - 1) * GAP
 			self.track:ClearAllPoints()
@@ -398,8 +478,11 @@ function ns.CreateCard(parent, box)
 		end
 		-- With nothing to show, a quiet word over the wells.
 		local q = #rows == 0 and quiet or nil
-		self.quiet:SetShown(q ~= nil)
-		self.quietLine:SetShown(q ~= nil)
+		if self.quietUp ~= (q ~= nil) then
+			self.quietUp = q ~= nil
+			self.quiet:SetShown(self.quietUp)
+			self.quietLine:SetShown(self.quietUp)
+		end
 		if q then
 			local mid = TOP + (places * (ROW + GAP) - GAP) / 2
 			self.quiet:SetText(q[1])
@@ -410,14 +493,35 @@ function ns.CreateCard(parent, box)
 			self.quietLine:SetPoint("TOP", self, "TOP", 0, -(mid + 2))
 			self.quietLine:SetWidth(math.max(60, self:GetWidth() - 2 * (PAD + 8)))
 		end
-		if Given(name) then self.mob:SetText(name) else self.mob:SetText("") end
+		-- (A name the game keeps secret is set as it comes: it can't be told from the last.)
+		if issecretvalue(name) then
+			self.saidMob = nil
+			self.mob:SetText(name)
+		elseif (name or "") ~= self.saidMob then
+			self.saidMob = name or ""
+			self.mob:SetText(self.saidMob)
+		end
 		-- Mobs gone astray say more than how the table stands: they take the note's place, in red.
-		if loose and loose > 0 then note = (LOOSE):format(loose) end
+		if loose and loose > 0 then
+			if self.looseN ~= loose then self.looseN, self.looseText = loose, (LOOSE):format(loose) end
+			note = self.looseText
+		end
 		self:InkNote()
-		self.note:SetText(note and (Given(name) and SEP .. note or note) or "")
-		self.note:SetShown(note ~= nil)
-		self:LayMob()
-		self:SetAlpha(faded and FADED or 1)
+		local named = Given(name)
+		if note ~= self.saidNote or named ~= self.saidNamed then
+			self.saidNote, self.saidNamed = note, named
+			self.note:SetText(note and (named and SEP .. note or note) or "")
+		end
+		if self.noted ~= (note ~= nil) then
+			self.noted = note ~= nil
+			self.note:SetShown(self.noted)
+			self:LayMob()
+		end
+		local alpha = faded and FADED or 1
+		if self.alphaSet ~= alpha then
+			self.alphaSet = alpha
+			self:SetAlpha(alpha)
+		end
 	end
 
 	-- Scrolled by a row a notch, within the table.
@@ -435,24 +539,34 @@ function ns.CreateCard(parent, box)
 	function card:InkNote()
 		local f = self.filled
 		local loose = f and f[7]
+		local ink
 		if not (loose and loose > 0) then
-			UI.Ink(self.note, C.dim)
+			ink = C.dim
 		elseif self.trouble then
-			UI.Ink(self.note, C.text)
+			ink = C.text
 		else
-			UI.Ink(self.note, Theme.THREAT.lost)
+			ink = Theme.THREAT.lost
+		end
+		if self.noteInk ~= ink then
+			self.noteInk = ink
+			UI.Ink(self.note, ink)
 		end
 	end
 
 	-- The light at your margin (nil: none).
+	-- (The gradient's two colors: made once, their values written as the margin changes.)
+	local fromColor, toColor = CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 1)
 	function card:Trouble(margin)
 		if type(margin) ~= "number" or margin >= WARN or not T.db.warn then margin = nil end
-		self.trouble = margin
+		if self.told and margin == self.trouble then return end
+		self.told, self.trouble = true, margin
 		self:InkNote()
 		if margin then
 			-- (A gradient is its corners' colors: set whole, never tinted over.)
 			local r, g, b = Theme.Threat(margin)
-			self.light:SetGradient("VERTICAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, 1))
+			fromColor.r, fromColor.g, fromColor.b = r, g, b
+			toColor.r, toColor.g, toColor.b = r, g, b
+			self.light:SetGradient("VERTICAL", fromColor, toColor)
 		end
 		self:Breathe()
 	end
@@ -497,10 +611,17 @@ function ns.CreateCard(parent, box)
 	return card
 end
 
--- The title's font may change with the theme: the header is laid again.
-Shy:On("SHY_THEME", function()
-	for card in pairs(ns.cards) do card:Lay() end
-end)
+-- The title's font may change with the theme: the header is laid again, and the rows told their colors again. A card
+-- out of sight waits until it shows.
+local function Rewear(card)
+	card:Lay()
+	for _, row in ipairs(card.rows) do row.saidClass, row.saidMargin = nil, nil end
+	if card.filled then card:Draw() end
+	card.told, card.noteInk = false, nil
+	card:Trouble(card.trouble)
+	card:InkNote()
+end
+Shy:On("SHY_THEME", function() Shy.EachSeen(ns.cards, Rewear) end)
 
 -- The box
 
@@ -534,9 +655,9 @@ local function Shown()
 	return T.db.when == "combat" and Fighting() and not ns.Read.Alone()
 end
 
--- Layout mode, Edit Mode or the made-up fight with no fight to show: the sample.
+-- Arranging the screen or the made-up fight, with no fight to show: the sample.
 local function Sampling()
-	return trying ~= nil or (HUD.IsUnlocked() and not live)
+	return trying ~= nil or (HUD.Sampling(box) and not live)
 end
 
 -- Its words with nothing to show.
@@ -545,6 +666,7 @@ local QUIET = {
 	fight = { "No enemy targeted", "Target one to see who has it." },
 }
 
+local NOBODY = {}   -- (no rows: one table for every time there are none)
 local function Paint()
 	if not card then return end
 	if Sampling() then
@@ -558,28 +680,42 @@ local function Paint()
 		card:Fill(kept[1], kept[2], not kept[3] and UNSORTED or nil, true, nil, kept[4])
 		card:Trouble(nil)
 	elseif Fighting() then
-		card:Fill({}, nil, nil, false, QUIET.fight)
+		card:Fill(NOBODY, nil, nil, false, QUIET.fight)
 		card:Trouble(nil)
 	elseif kept then
 		card:Fill(kept[1], kept[2], "last fight", false, nil, kept[4])
 		card:Trouble(nil)
 	else
-		card:Fill({}, nil, nil, false, QUIET.rest)
+		card:Fill(NOBODY, nil, nil, false, QUIET.rest)
 		card:Trouble(nil)
 	end
 end
 
+-- The driver runs only while the warning light breathes. A fight's numbers move with no event to say so (the
+-- game's own target frame looks too): while there is a table, or the made-up fight, it is looked at again a few
+-- times a second on a timer. A lingering table ends on a timer of its own. Anything else (a fight beginning, a
+-- mob's list, a target, the group) is said by the events below.
+local function Breathing()
+	return card ~= nil and card.trouble ~= nil
+end
+
+local keptBox = {}   -- (the last table shown, kept in this one table: `kept` is it or nil)
 local lookedAt   -- the frame (GetTime) it last looked on
-local function Look()
+local shownWas   -- whether the box was to show at the last look
+local polling    -- a look is due on the timer
+local EndLinger, Poll
+local function Look(polled)
 	lookedAt = GetTime()
 	if trying and GetTime() - trying > TRY then trying = nil end
+	local wasLive = live
 	if not On() and not trying then
 		live = false
 	else
 		live = Rd.Look() or false
 		if live then
 			lastLive, gone = GetTime(), false
-			kept = { Rd.rows, Rd.name, Rd.sorted, Rd.key }
+			kept = keptBox
+			kept[1], kept[2], kept[3], kept[4] = Rd.rows, Rd.name, Rd.sorted, Rd.key
 		else
 			-- No living enemy to read (it died, or you dropped your target), or another one than the table's: the
 			-- meter lets it go at once. Shown always, it keeps the last fight's table, said so.
@@ -588,22 +724,37 @@ local function Look()
 			if kept and T.db.when ~= "always" and (gone or GetTime() - lastLive >= LINGER) then kept = nil end
 		end
 	end
+	-- (A table that lingers is let go when its time is up: one look then.)
+	if wasLive and not live and Lingering() then C_Timer.After(LINGER - (GetTime() - lastLive) + 0.05, EndLinger) end
 	Paint()
-	if box then HUD.Update(box) end
-	-- At rest it costs nothing a frame: the driver runs only while there is something to follow.
+	-- (A fight's look between events changes the rows; the box is told again only when it comes or goes.)
+	local now = Shown()
+	if box and (now ~= shownWas or not polled) then
+		shownWas = now
+		HUD.Update(box)
+	end
 	if driver then
-		driver:SetShown(trying ~= nil or live or Lingering() or HUD.IsUnlocked() or (On() and Fighting()))
+		if Breathing() then driver:Wake() else driver:Rest() end
+	end
+	if (live or trying) and not polling then
+		polling = true
+		C_Timer.After(EVERY, Poll)
 	end
 end
 M.Look = Look
+EndLinger = function() if not live then Look() end end
+Poll = Shy.Clocked("threat: the meter in a fight", function()
+	polling = false
+	if live or trying then Look(true) end
+end)
 
 function M.Try()
 	trying = GetTime()
 	Look()
 end
 
--- The driver runs (tests and the report ask).
-function M.Awake() return driver ~= nil and driver:IsShown() end
+-- Something of it runs with time: the light, or the looks a fight takes (tests and the report ask).
+function M.Awake() return (driver ~= nil and driver:Awake()) or (polling == true and (live or trying ~= nil)) end
 
 -- The size it is planned at (own units): its home's width (ShyDock's) or its own, and its rows (T.db.rows, no
 -- more than the slot has room for). The box wears it until you size it yourself (Shy.HUD.Made).
@@ -637,12 +788,15 @@ function M.Start()
 	Measure()
 	box = HUD.Create({
 		id = "shythreat",
+		group = "trackers",
 		title = "Threat meter",
 		width = WIDTH,
 		height = Height(T.db.rows),
 		-- Alone (no console): standing at the bottom right, over where the damage meter usually is.
 		point = { "BOTTOMRIGHT", "BOTTOMRIGHT", -24, 260 },
 		shown = Shown,
+		-- (Arranging the screen: a made-up fight to place it by.)
+		sample = function() M.Look() end,
 		-- Sized as the damage meter is, from every corner and side: the card fills it and shows the rows that fit.
 		grip = { flow = function(_, w, h) if card then card:Flow(w, h) end end, min = { MIN_W, Height(LEAST) } },
 		-- ShyDock gives it the width of its slot: the damage meter's, or its role's (its planned size).
@@ -677,39 +831,35 @@ function M.Start()
 		Put(own.options, 22)
 	end
 
-	driver = CreateFrame("Frame")
-	driver:Hide()
-	local wait = 0
-	driver:SetScript("OnUpdate", Shy.Clocked("threat: the meter in a fight", function(_, dt)
-		if card and card.trouble then card:Breathe() end
-		wait = wait - dt
-		if wait > 0 then return end
-		wait = EVERY
-		Look()
-	end))
-	-- Woken, and asked again at once, when what it reads changes: a fight begins or ends, a mob's threat list
-	-- changes (anyone in the group pulling what you target), the mob or the group changes.
+	driver = Shy.Driver(CreateFrame("Frame"), "threat: the light breathing", function()
+		if not Breathing() then return false end
+		card:Breathe()
+		return true
+	end)
+	-- Woken, and asked again at once, when what it reads changes: a fight begins or ends, a mob's threat list or
+	-- standing changes (anyone in the group pulling what you target), the mob, what your target or pet targets, or
+	-- the group changes.
 	local events = CreateFrame("Frame")
-	for _, event in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_THREAT_LIST_UPDATE", "PLAYER_TARGET_CHANGED",
-		"UPDATE_MOUSEOVER_UNIT", "GROUP_ROSTER_UPDATE", "PLAYER_ROLES_ASSIGNED", "EDIT_MODE_LAYOUTS_UPDATED" }) do
+	for _, event in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UNIT_THREAT_LIST_UPDATE", "UNIT_THREAT_SITUATION_UPDATE",
+		"PLAYER_TARGET_CHANGED", "UNIT_TARGET", "UPDATE_MOUSEOVER_UNIT", "GROUP_ROSTER_UPDATE", "PLAYER_ROLES_ASSIGNED",
+		"EDIT_MODE_LAYOUTS_UPDATED" }) do
 		events:RegisterEvent(event)
 	end
-	events:SetScript("OnEvent", Shy.Clocked("threat: a fight, a target or the group changes", function(_, event)
+	events:SetScript("OnEvent", Shy.Clocked("threat: a fight, a target or the group changes", function(_, event, unit)
 		-- The damage meter's rows may have changed size in Edit Mode: these follow.
 		if event == "EDIT_MODE_LAYOUTS_UPDATED" then return ns.Apply() end
 		-- Switched off and not being placed: there is nothing to read or draw.
-		if not (On() or trying or HUD.IsUnlocked()) then return end
+		if not (On() or trying or HUD.Sampling(box)) then return end
 		-- The mouse is read only in a fight, and only where the setting has it (Read's Mob).
 		if event == "UPDATE_MOUSEOVER_UNIT" and not (T.db.hover and Fighting()) then return end
+		-- What your target or your pet targets (a healer reads their target's target); nobody else's.
+		if event == "UNIT_TARGET" and unit ~= "target" and unit ~= "pet" then return end
 		-- The game says one change of a mob's list once for each unit that mob is (your target, its nameplate, the
-		-- mouse): the first is looked at, and the rest of that frame have nothing new. (Only while the meter is
-		-- awake: it looks again within moments anyway. Asleep, any of them wakes it.)
-		if event == "UNIT_THREAT_LIST_UPDATE" and lookedAt == GetTime() and driver:IsShown() then return end
-		wait = 0
-		if On() then driver:Show() end
+		-- mouse), and a standing once for each of you it changed for: the first is looked at, and the rest of that
+		-- frame have nothing new. (With no table up, any of them looks.)
+		if (event == "UNIT_THREAT_LIST_UPDATE" or event == "UNIT_THREAT_SITUATION_UPDATE") and lookedAt == GetTime() and live then return end
 		Look()
 	end))
-	Shy:On("SHY_HUD_LAYOUT", Look)
 	Shy:On("SHY_ROLE", Look)   -- a tank's or healer's layout put on or taken off
 	Shy:On("SHY_THREAT_ROLE", Look)   -- how you are read, picked here or on the nameplates' page
 	Shy:On("SHY_AGGRO", Paint)   -- the mobs on someone who is no tank: the header counts them

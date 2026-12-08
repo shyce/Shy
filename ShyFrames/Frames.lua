@@ -1,5 +1,7 @@
 -- The unit frames: one SecureUnitButtonTemplate button per unit, each carrying a plate.
 -- Visibility is the game's: RegisterUnitWatch for single units, a state driver for party and party pets.
+-- In play a button stands on the screen itself (a box of secure buttons is hidden in a fight); while the screen is
+-- arranged it stands in its box, so a picked piece is lifted whole (F.House).
 
 local ADDON, ns = ...
 local T, L, Plate = ns.T, ns.Layout, ns.Plate
@@ -9,6 +11,7 @@ ns.Frames = F
 
 F.list = {}    -- every frame: { key, unit, kind, group, button, plate }
 F.byKey = {}
+F.STRATA = "LOW"   -- a frame's layer on the screen itself
 
 local UNITS = {
 	{ key = "player", unit = "player", kind = "player" },
@@ -25,21 +28,41 @@ end
 F.SELF = "partyself"
 UNITS[#UNITS + 1] = { key = F.SELF, unit = "player", kind = "party", index = 0 }
 
--- The game's own tooltip for the unit (and whatever is added to every unit's tooltip), under its own clock.
+-- The game's own tooltip for the unit (and whatever is added to every unit's tooltip), under its own clock. The
+-- frame under the mouse is kept (F.hovered): should it come to hold someone else there, its tooltip is asked again
+-- (Plate:Update), as the game's own frames do, though only when that happens.
 local OnEnter = Shy.Clocked("frames: a unit's tooltip", function(self)
+	F.hovered = self
+	local unit = self:GetAttribute("unit")
+	if not unit then return end   -- (a raid's cell nobody holds)
 	GameTooltip_SetDefaultAnchor(GameTooltip, self)
-	GameTooltip:SetUnit(self:GetAttribute("unit"))
+	GameTooltip:SetUnit(unit)
 end)
 
 local function OnLeave()
+	F.hovered = nil
 	GameTooltip:Hide()
+end
+F.OnEnter, F.OnLeave = OnEnter, OnLeave   -- the raid's cells answer the mouse the same way (Raid.lua)
+
+-- What a frame draws itself with, its plate, is built when it is first needed. At login only the frames the first
+-- screen shows have theirs (F.Start); the rest are built in turn, a few a frame, likeliest needed first (Later). A
+-- frame asked for its plate before its turn (it came on screen: you took a target) has it built then and there, so
+-- nothing shows bare. The secure buttons themselves are all made at login: the game shows them, and a fight locks them.
+-- Whoever walks every frame and only redraws asks F.Built(frame) and passes over one that waits.
+local Build   -- (below)
+local WAITS = { __index = function(frame, key)
+	if key == "plate" then return Build(frame) end
+end }
+function F.Built(frame)
+	return rawget(frame, "plate")
 end
 
 local function Make(def)
 	local button = CreateFrame("Button", "ShyFrames_" .. def.key, UIParent, "SecureUnitButtonTemplate, PingableUnitFrameTemplate")
 	button:Hide()
 	-- LOW, like the default unit frames: under windows.
-	button:SetFrameStrata("LOW")
+	button:SetFrameStrata(F.STRATA)
 	button:SetAttribute("unit", def.unit)
 	button:SetAttribute("*type1", "target")
 	button:SetAttribute("*type2", "togglemenu")
@@ -48,49 +71,94 @@ local function Make(def)
 	button:SetScript("OnEnter", OnEnter)
 	button:SetScript("OnLeave", OnLeave)
 
-	local frame = { key = def.key, unit = def.unit, kind = def.kind, index = def.index, button = button, watched = false }
+	local frame = setmetatable({ key = def.key, unit = def.unit, kind = def.kind, index = def.index, button = button,
+		watched = false }, WAITS)
 	-- A party member's pet is a bar at the end of its owner's cell, over it.
-	if L.Of(def.kind).bars then
-		frame.plate = Plate.Create(button, def.kind)
-	else
-		frame.plate = Plate.CreateSliver(button)
-		button:SetFrameLevel(button:GetFrameLevel() + Plate.LEVELS.texts + 2)
+	if not L.Of(def.kind).bars then
+		frame.raise = Plate.LEVELS.texts + 2
+		button:SetFrameLevel(button:GetFrameLevel() + frame.raise)
 	end
 	-- ShyDock listens for "SHY_PLATE" (kind, shown).
 	-- On screen its plate listens to its unit; off it, to nothing.
 	button:HookScript("OnShow", Shy.Clocked("frames: a frame comes or goes", function()
 		-- The fader first: a party member's plate then fades itself by reach.
 		ns.Fader.Shown(frame)
-		frame.plate:Wake()
-		frame.plate:Update(true)
-		frame.plate:Shown()
+		local plate = frame.plate   -- (built now if it was still waiting its turn)
+		local laid = plate:Seen()
+		plate:Wake()
+		plate:Update(true)
+		-- (Laid as it came: an empty seat's test member drawn on it.)
+		if laid and plate.sample then plate:Sample(plate.sample) end
+		plate:Shown()
 		Shy:Fire("SHY_PLATE", def.kind, true)
 	end))
 	button:HookScript("OnHide", Shy.Clocked("frames: a frame comes or goes", function()
-		frame.plate:Sleep()
+		local plate = F.Built(frame)
+		if plate then plate:Sleep() end
 		Shy:Fire("SHY_PLATE", def.kind, false)
 	end))
-	frame.plate:SetUnit(def.unit)
 	F.list[#F.list + 1] = frame
 	F.byKey[def.key] = frame
 end
 
+-- A frame's plate, built now: laid for its unit and drawn as the frames stand.
+function Build(frame)
+	local plate = F.Built(frame)
+	if plate then return plate end
+	if L.Of(frame.kind).bars then
+		plate = Plate.Create(frame.button, frame.kind)
+	else
+		plate = Plate.CreateSliver(frame.button)
+	end
+	rawset(frame, "plate", plate)
+	plate:SetUnit(frame.unit)
+	if F.started then F.Draw(frame) end
+	-- (What its sample wears and nobody else may, made in its turn: the screen arranged makes nothing then.)
+	local s = frame.kind == "party" and F.SAMPLES[frame.index]
+	if s and (s.hots or s.mine) and plate.SampleAhead then
+		F.Later("sample " .. frame.key, function() plate:SampleAhead(s) end)
+	end
+	return plate
+end
+F.Build = Build
+
+-- A frame in its box (the screen is being arranged), or on the screen itself again. A new parent gives a frame its
+-- layer and level: in a box it wears the box's, so it rises and falls with it; back on the screen it has its own
+-- again. Out of a fight only.
+function F.House(frame, parent)
+	local button = frame.button
+	if button:GetParent() == parent then return end
+	button:SetParent(parent)
+	-- (In its box it is a picture of itself: a press there is Edit Mode's, to pick the piece and move it.)
+	button:EnableMouse(parent == UIParent)
+	if parent == UIParent then button:SetFrameStrata(F.STRATA) end
+	button:SetFrameLevel(parent:GetFrameLevel() + 1 + (frame.raise or 0))
+end
+
 -- Your health's color picked (or the accent it may be): your frame takes it at once.
 local function Retone()
-	local frame = F.byKey.player
-	if frame and frame.plate and frame.plate.UpdateTone then frame.plate:UpdateTone() end
+	Plate.ForgetTone()
+	local plate = F.byKey.player and F.Built(F.byKey.player)
+	if plate and plate.UpdateTone then plate:UpdateTone() end
 end
 Shy:On("SHY_HEALTH", Retone)
--- ShyBuffs' rows came or went: your target's combo points' housing may stand under them (ns.Plinth).
+-- ShyBuffs' rows came or went: your target's combo points' housing may stand under them (ns.Plinth), and what rises
+-- over the frames may be another height. ShyBuffs says so at every change of its settings: laid again only when one
+-- of those is another.
+-- (`rows`: those as the frames were last laid, F.Redraw.)
+local rows = {}
 Shy:On("SHY_BUFFS_ROWS", function()
-	if F.list then F.Redraw() end
+	if not F.list then return end
+	if rows.plinth == ns.Plinth() and rows.rise == ns.Rise() and rows.cell == ns.CellRise() then return end
+	F.Redraw()
 end)
 Shy:On("SHY_THEME", function()
-	if Shy.Skin.HealthColor() == "accent" then Retone() end
+	-- (Your color, or what a color of your own takes from the theme: read again, told only where it changed.)
+	Retone()
 	-- (Another look may letter names its own way, in its own ink: each name inked again.)
 	if F.list then
 		for _, frame in ipairs(F.list) do
-			local plate = frame.plate
+			local plate = F.Built(frame)
 			local name = plate and plate.texts and plate.texts.name
 			if name and plate.unit and UnitExists(plate.unit) then ns.Texts.InkName(name, plate.unit) end
 		end
@@ -98,30 +166,49 @@ Shy:On("SHY_THEME", function()
 end)
 
 function F.On(frame)
-	if frame.index == 0 and not ns.Grid() then return false end
+	if frame.index == 0 and not ns.YouIn() then return false end
 	-- A party member's pet stands in its owner's cell: without the party's frames it has nowhere to be.
 	if frame.kind == "partypet" and not T.db.units.party then return false end
 	return T.db.units[frame.kind] == true
 end
 
 -- The test party's members, for the seats nobody holds (ns.Sampling): one by the party's own numbers. The first
--- is its tank, and wears a shield. Healing to come as it would stand: your healing over time (`hots`: what
--- each spell still has to heal) on the health's end, a heal on its way after it (`mine`: yours; `heal`:
--- others'). The second is full, so hers stands back over the bar's end; the last has room for some of hers.
+-- is its tank, who leads and wears a shield. The second heals. Rage, mana and energy among them, and a role each.
+-- Healing to come as it would stand: your healing over time (`hots`: what each spell still has to heal) on the
+-- health's end, a heal on its way after it (`mine`: yours; `heal`: others'). The second is full, so hers stands back
+-- over the bar's end; the last has room for some of hers.
+-- What a fight brings, as the frames say it: the third has an enemy on them (`threat`: their edge red), the last
+-- is out of your reach (`far`: faded).
 F.SAMPLES = {
-	{ name = "Borin", class = "WARRIOR", hp = 2900, max = 6100, power = 40, powerMax = 100, powerType = 1, shield = 1500, mine = 900, hots = { 700 } },
-	{ name = "Clara", class = "MAGE", hp = 3000, max = 3000, power = 4000, powerMax = 5000, powerType = 0, hots = { 450 } },
-	{ name = "Dara", class = "ROGUE", hp = 1250, max = 3600, power = 60, powerMax = 100, powerType = 3, heal = 800 },
-	{ name = "Elwenna", class = "HUNTER", hp = 2850, max = 3900, power = 2500, powerMax = 4000, powerType = 0, hots = { 700, 600 } },
+	{ name = "Borin", class = "WARRIOR", role = "TANK", leads = true, hp = 2900, max = 6100, power = 40, powerMax = 100, powerType = 1, shield = 1500, mine = 900, hots = { 700 } },
+	{ name = "Clara", class = "PRIEST", role = "HEALER", hp = 3000, max = 3000, power = 4000, powerMax = 5000, powerType = 0, hots = { 450 } },
+	{ name = "Dara", class = "ROGUE", role = "DAMAGER", hp = 1250, max = 3600, power = 60, powerMax = 100, powerType = 3, heal = 800, threat = true },
+	{ name = "Elwenna", class = "HUNTER", role = "DAMAGER", hp = 2850, max = 3900, power = 2500, powerMax = 4000, powerType = 0, hots = { 700, 600 }, far = true },
 }
 
 -- When the game shows a party cell: its member is there, and you aren't in a raid. Your own, whenever you're in
 -- a party. With the test party, any cell out of a fight too: the rule is the game's to follow, so a fight
 -- puts the samples away and its end brings them back with nothing of ours touching a frame.
 local function Shows(frame)
-	local sample = (frame.kind == "party" and ns.Sampling()) and " [nocombat] show;" or ""
-	if frame.index == 0 then return "[group:raid] hide; [group:party] show;" .. sample .. " hide" end
-	return ("[group:raid] hide; [@%s,exists] show;%s hide"):format(frame.unit, sample)
+	-- (Away by the party's "when it shows" rule, F.away: hidden outright, so a click there reaches the world.)
+	if F.away then return "hide" end
+	-- (Two rules a frame, with the test party and without: each written once, as it is first asked.)
+	local sampled = (frame.kind == "party" and ns.Sampling()) and true or false
+	local rules = frame.rules
+	if not rules then
+		rules = {}
+		frame.rules = rules
+	end
+	if rules[sampled] then return rules[sampled] end
+	local sample = sampled and " [nocombat] show;" or ""
+	local rule
+	if frame.index == 0 then
+		rule = "[group:raid] hide; [group:party] show;" .. sample .. " hide"
+	else
+		rule = ("[group:raid] hide; [@%s,exists] show;%s hide"):format(frame.unit, sample)
+	end
+	rules[sampled] = rule
+	return rule
 end
 
 -- Whether frame `key` (player, target...) is on screen. A secret IsShown counts as shown.
@@ -156,26 +243,35 @@ function F.Watch(frame)
 	end
 end
 
--- The party box's cells that hold someone, in the order they stand: the party's four as the game numbers them,
--- or in the healing grid the tanks first, then you, then the rest, so the two you heal most are always the
--- first two. Seats past the last one hold whoever isn't there (they stand on past the box's end).
+-- The party box's cells that hold someone, in the order they stand: you first where you have a cell (ns.YouIn),
+-- then the party's four as the game numbers them, or in the healing grid the tanks first and then the rest, so the
+-- two you heal most are always the first two. Seats past the last one hold whoever isn't there (they stand on past
+-- the box's end).
 -- `grid`: as the grid seats them; `sample`: with the test party, whose members hold every empty seat (its first is
 -- the tank). Both by default as the frames stand now.
---   -> keys in order, how many of them hold someone
-function F.Seats(grid, sample)
+--   -> keys in order (every seat), how many of them hold someone
+-- `into`: a list of the caller's to fill instead of a new one (the roster asks at every change).
+local PARTY_UNITS = { "party1", "party2", "party3", "party4" }
+local empty, rest = {}, {}
+local function Seat(held, key, sample)
+	if sample or UnitExists(key) then
+		held[#held + 1] = key
+	else
+		empty[#empty + 1] = key
+	end
+end
+function F.Seats(grid, sample, into)
 	if grid == nil then grid = ns.Grid() end
 	if sample == nil then sample = ns.Sampling() end
-	local held, empty = {}, {}
-	local function Seat(key, unit)
-		local list = (sample or UnitExists(unit)) and held or empty
-		list[#list + 1] = key
-	end
+	local held = into and wipe(into) or {}
+	wipe(empty)
+	if ns.YouIn(grid) then held[#held + 1] = F.SELF end
 	if not grid then
-		for i = 1, 4 do Seat("party" .. i, "party" .. i) end
+		for i = 1, 4 do Seat(held, PARTY_UNITS[i], sample) end
 	else
-		local rest = {}
+		wipe(rest)
 		for i = 1, 4 do
-			local unit = "party" .. i
+			local unit = PARTY_UNITS[i]
 			local tank
 			if UnitExists(unit) then
 				local role = UnitGroupRolesAssigned(unit)
@@ -183,29 +279,123 @@ function F.Seats(grid, sample)
 			else
 				tank = sample and i == 1
 			end
-			if tank then Seat(unit, unit) else rest[#rest + 1] = unit end
+			if tank then Seat(held, unit, sample) else rest[#rest + 1] = unit end
 		end
-		held[#held + 1] = F.SELF
-		for _, unit in ipairs(rest) do Seat(unit, unit) end
+		for i = 1, #rest do Seat(held, rest[i], sample) end
 	end
 	local count = #held
-	for _, key in ipairs(empty) do held[#held + 1] = key end
+	for i = 1, #empty do held[#held + 1] = empty[i] end
 	return held, count
 end
 
--- Lays out every plate again. Only our own regions move, so it is safe in combat.
+-- Lays out one frame's plate again: now if it is on screen, else as it comes (Plate:Seen). Only our own regions move,
+-- so it is safe in combat.
+function F.Draw(frame)
+	local plate = F.Built(frame)
+	if not plate then return end   -- (drawn as it is built)
+	-- An empty seat of the test party shows its sample member.
+	local sample = frame.kind == "party" and plate.Sample and (ns.Sampling() and F.SAMPLES[frame.index] or nil)
+	if not plate:ArrangeSeen() then
+		if frame.kind == "party" then plate.sample = sample or nil end
+		return
+	end
+	plate:Update()
+	if frame.kind == "party" and plate.Sample then plate:Sample(sample or nil) end
+end
+
+-- Every plate again.
 function F.Redraw()
-	for _, frame in ipairs(F.list) do
-		local plate = frame.plate
-		plate:Arrange()
-		plate:Update()
-		-- An empty seat of the test party shows its sample member.
-		if frame.kind == "party" and plate.Sample then
-			plate:Sample(ns.Sampling() and F.SAMPLES[frame.index] or nil)
+	rows.plinth, rows.rise, rows.cell = ns.Plinth(), ns.Rise(), ns.CellRise()
+	for _, frame in ipairs(F.list) do F.Draw(frame) end
+	if ns.Raid then ns.Raid.Redraw() end   -- the raid's cells with them
+end
+
+---------------------------------------------------------------------------
+-- Built in turn
+---------------------------------------------------------------------------
+
+-- What waits to be built, a few a frame out of a fight, each under a stopwatch. A fight beginning builds the rest at
+-- once: the game says so before it locks anything (PLAYER_REGEN_DISABLED). The frames after login first, likeliest
+-- needed first; then whatever else was given its turn (F.Later: the raid, its cells).
+local LATER = { MS = 3, MOST = 3,
+	ORDER = { "target", "targettarget", "party1", "party2", "party3", "party4", F.SELF, "focus", "pet",
+		"partypet1", "partypet2", "partypet3", "partypet4" } }
+local turns = {}   -- what waits: frames, and the jobs F.Later was given ({ job, fn }), in order
+local holding = false
+local driver
+
+-- Whether something still waits its turn.
+function F.Holding()
+	return holding
+end
+
+-- `fn` run in its turn, after whatever waits already (`job`: one a name; given again, the one waiting is the new).
+function F.Later(job, fn)
+	for i = 1, #turns do
+		if turns[i].job == job then
+			turns[i].fn = fn
+			return
 		end
 	end
+	turns[#turns + 1] = { job = job, fn = fn }
+	holding = true
+	if driver then driver:Wake() end
+end
+
+-- The next one done. -> whether something was.
+local function Next()
+	local turn = table.remove(turns, 1)
+	if not turn then return false end
+	if rawget(turn, "job") then turn.fn() else Build(turn) end
+	return true
+end
+
+-- Everything left, now.
+function F.Finish()
+	while Next() do end
+	holding = false
+end
+
+local runner = CreateFrame("Frame")
+local function Turn()
+	if not holding then return false end
+	local start, done = debugprofilestop(), 0
+	repeat
+		if not Next() then
+			holding = false
+			return false
+		end
+		done = done + 1
+	until done >= LATER.MOST or debugprofilestop() - start >= LATER.MS
+	return true
+end
+
+-- Whether a frame is on the first screen: its unit is there, and its frame is on.
+local function Seen(frame)
+	if not F.On(frame) then return false end
+	if frame.index == 0 then return ns.YouIn() end
+	if frame.index and IsInRaid() then return false end
+	return UnitExists(frame.unit) and true or false
 end
 
 function F.Start()
 	for _, def in ipairs(UNITS) do Make(def) end
+	-- A reload in a fight: every plate now, as nothing can wait for the fight's start.
+	local now = InCombatLockdown()
+	for _, frame in ipairs(F.list) do
+		if now or frame.key == "player" or Seen(frame) then Build(frame) end
+	end
+	for _, key in ipairs(LATER.ORDER) do
+		local frame = F.byKey[key]
+		if frame and not F.Built(frame) then turns[#turns + 1] = frame end
+	end
+	holding = #turns > 0
+	F.started = true
+	driver = Shy.Driver(runner, "frames: built in turn", Turn)
 end
+
+-- A fight begins: nothing may wait for its turn any longer.
+runner:RegisterEvent("PLAYER_REGEN_DISABLED")
+runner:SetScript("OnEvent", function()
+	if holding then F.Finish() end
+end)

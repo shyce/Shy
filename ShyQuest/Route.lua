@@ -326,34 +326,66 @@ local function RewardOf(item, npc)
 	return nil
 end
 
-function GoalPlaces(token, out, ground, from, every, owed, farmed)
-	local needs, wanted
-	-- chance: the percent of kills an item drops from, where the data says.
-	local function Add(thing, how, chance, quest)
-		out[#out + 1] = ground and D.Ground(thing) or thing.places
-		if from then
-			from[#out] = { name = thing.name, how = how, id = thing.id, chance = chance, needs = needs, quest = quest, item = wanted }
+-- (What a call works out on the way is kept here, not made anew: GoalPlaces never calls itself. A `from` with
+-- `pooled` set has its records filled again in place: one that is only read before the next call, Effort's.)
+local GP = { found = {}, n = 0, NONE = {}, depth = 0, pools = {}, DEEPEST = 8, steep = { lists = {}, from = { pooled = true } } }
+-- chance: the percent of kills an item drops from, where the data says.
+function GP.Add(out, ground, from, thing, how, chance, quest)
+	out[#out + 1] = ground and D.Ground(thing) or thing.places
+	if GP.also then GP.also[#GP.also + 1] = D.Ground(thing) end
+	if from then
+		local record = from.pooled and from[#out]
+		if record then
+			record.name, record.how, record.id, record.chance = thing.name, how, thing.id, chance
+			record.needs, record.quest, record.item, record.who, record.count = GP.needs, quest, GP.wanted, nil, nil
+		else
+			from[#out] = { name = thing.name, how = how, id = thing.id, chance = chance, needs = GP.needs, quest = quest, item = GP.wanted }
 		end
 	end
+end
+function GP.Above(thing) return (thing.maxLevel or 0) > L.Level() + RULES.above end
+function GP.Ranked(thing) return (thing.rank or 0) > 0 end
+function GP.Stands(how, chance) return how ~= "drops" or not GP.measured or (chance ~= nil and chance > 0) end
+-- One way to the item, noted in `found` (six to a way: thing, how, chance, quest, above, ranked).
+function GP.Found(thing, how, chance, quest, fought)
+	local above, ranked = fought and GP.Above(thing), fought and GP.Ranked(thing)
+	local found, at = GP.found, GP.n
+	found[at + 1], found[at + 2], found[at + 3], found[at + 4], found[at + 5], found[at + 6] = thing, how, chance, quest, above, ranked
+	GP.n = at + 6
+	if not above and not ranked then
+		GP.near = true
+		GP.known = GP.known or GP.Stands(how, how == "drops" and chance or nil)
+	end
+end
+
+-- (also: the same lists' spawn points, into a list of its own: one call for both.)
+function GoalPlaces(token, out, ground, from, every, owed, farmed, also)
+	GP.needs, GP.wanted, GP.also = nil, nil, also
 	if token.kind == "c" or token.kind == "o" then
 		local thing = D.Thing(token.kind, token.id)
-		if thing then Add(thing, token.kind == "c" and "kill" or "use") end
+		if thing then GP.Add(out, ground, from, thing, token.kind == "c" and "kill" or "use") end
 	elseif token.kind == "k" then
 		for _, id in ipairs(token.ids) do
 			local npc = D.Npc(id)
-			if npc then Add(npc, "kill") end
+			if npc then GP.Add(out, ground, from, npc, "kill") end
 		end
 	else
 		local item = D.Item(token.id)
 		if item then
-			wanted = item.id
-			if token.kind == "s" then needs = item.name end
+			GP.wanted = item.id
+			if token.kind == "s" then GP.needs = item.name end
 			-- Bought at auction: the auctioneers are where it is had.
 			local bought, count = false, nil
-			if item.hands and not every and not farmed then bought, count = R.Bought(item.id) end
+			if item.hands and not every and not farmed then
+				bought, count = R.Bought(item.id)
+				-- (What it reckons may ask for places of its own.)
+				GP.also = also
+				local watch = GP.watch
+				if watch then watch[#watch + 1], watch[#watch + 2], watch[#watch + 3] = item.id, bought, count or false end
+			end
 			if bought then
 				for _, npc in ipairs(ns.Stock.Auctioneers(true)) do
-					Add(npc, "auction")
+					GP.Add(out, ground, from, npc, "auction")
 					if from then from[#out].name, from[#out].who, from[#out].count = RULES.house, npc.name, count end
 				end
 				return
@@ -369,9 +401,7 @@ function GoalPlaces(token, out, ground, from, every, owed, farmed)
 			-- place to fight (with none in reach, all stay: the quest is too high for now, and the route says so).
 			-- Nor an elite, a rare or a boss while an ordinary one drops it (a rare stands up again a day after it
 			-- falls).
-			local found, near, known = {}, false, false
-			local function Above(thing) return (thing.maxLevel or 0) > L.Level() + RULES.above end
-			local function Ranked(thing) return (thing.rank or 0) > 0 end
+			GP.n, GP.near, GP.known = 0, false, false
 			-- What is in reach (ordinary, and no more than RULES.above over the player) stands in for those too
 			-- high by their level whatever is known of its chance, wherever it stands (`near`): it is listed as
 			-- giving the thing, and the others can't be fought at all. (Kept where they stand nearer, they win:
@@ -380,23 +410,19 @@ function GoalPlaces(token, out, ground, from, every, owed, farmed)
 			-- to drop the thing (`known`): a chance measured, however small, where any dropper has one. One
 			-- listed with no chance is a guess, and a guess sends nobody away from a fight they can have:
 			-- Teremus the Devourer stays for the sphere no ogre is measured dropping, once he is in reach.
-			local measured = false
+			GP.measured = false
 			for _, source in ipairs(item.sources) do
-				if source.kind == "n" and source.chance then measured = true end
+				if source.kind == "n" and source.chance then GP.measured = true end
 			end
-			local function Stands(how, chance) return how ~= "drops" or not measured or (chance ~= nil and chance > 0) end
-			local function Found(thing, how, chance, quest, fought)
-				local above, ranked = fought and Above(thing), fought and Ranked(thing)
-				found[#found + 1] = { thing, how, chance, quest, above, ranked }
-				if not above and not ranked then
-					near = true
-					known = known or Stands(how, how == "drops" and chance or nil)
-				end
-			end
+			local found = GP.found
 			for _, source in ipairs(item.sources) do
 				local thing = D.Thing(source.kind, source.id)
 				-- (Not a vendor seen with none left, or not to sell it: Stock.lua.)
 				local out = source.kind == "v" and ns.Stock ~= nil and ns.Stock.Out(source.id, item.id)
+				if out and GP.watch and ns.Stock.OutUntil then
+					local back = ns.Stock.OutUntil(source.id, item.id)
+					if back and (not GP.watch.back or back < GP.watch.back) then GP.watch.back = back end
+				end
 				if thing and not out and (source.kind ~= "v" or L.Friendly(thing)) and not (source.kind == "n" and D.Dropless(source.id, item.id)) then
 					local gives = source.kind == "n" and not source.chance and (thing.gives or thing.takes) ~= nil
 					local how = source.kind == "v" and "sells" or source.kind == "o" and "holds" or gives and "gives" or "drops"
@@ -406,21 +432,27 @@ function GoalPlaces(token, out, ground, from, every, owed, farmed)
 					local entry = reward and not owed and L.entries[reward]
 					if not (entry and not entry.complete) then
 						-- (A creature is in reach by its level whatever it is said to give; only a shop is not fought.)
-						Found(thing, how, source.chance, reward, source.kind == "n" and how ~= "sells")
-						if how == "drops" and not source.chance then found[#found][3] = least end
+						GP.Found(thing, how, source.chance, reward, source.kind == "n" and how ~= "sells")
+						if how == "drops" and not source.chance then found[GP.n - 3] = least end
 					end
 				end
 			end
-			for _, id in ipairs(item.more or {}) do
+			for _, id in ipairs(item.more or GP.NONE) do
 				local npc = not D.Dropless(id, item.id) and D.Npc(id)
 				if npc then
-					Found(npc, "drops", nil, nil, true)
-					found[#found][3] = least
+					GP.Found(npc, "drops", nil, nil, true)
+					found[GP.n - 3] = least
 				end
 			end
-			for _, each in ipairs(found) do
-				if every or not ((near and each[5]) or (known and each[6])) then Add(each[1], each[2], each[3], each[4]) end
+			local near, known = GP.near, GP.known
+			for at = 0, GP.n - 6, 6 do
+				if every or not ((near and found[at + 5]) or (known and found[at + 6])) then
+					GP.Add(out, ground, from, found[at + 1], found[at + 2], found[at + 3], found[at + 4])
+				end
 			end
+			-- (Let go of what it found: the creatures are the data's, and kept here they would stay.)
+			for i = 1, GP.n do found[i] = false end
+			GP.n = 0
 		end
 	end
 end
@@ -484,6 +516,7 @@ end)
 -- like someone to talk to. Its stop never says the thing is "here" and puts the arrow away, and the
 -- game's area doesn't stand in for it.
 local AREA = { link = 300,   -- yards: spawns this near one another are one area
+	cellsPerLink = 1.5,      -- (cells this many to a link: any two spawns in one are within a link, Areas)
 	radius = 40,             -- yards: a spawn's ground reaches this far round it (Ground.lua's RADIUS)
 	better = 0.85,           -- another camp wins once it saves (1 - this) of the way to the kept one
 	heart = 120,             -- yards: the spawns this near one count toward how thick the work is round it
@@ -491,10 +524,17 @@ local AREA = { link = 300,   -- yards: spawns this near one another are one area
 	respawn = 300,           -- seconds before a spawn killed or picked stands again
 	stay = 450,              -- yards: standing on an area's ground, its camps this near are where the player is
 	leave = 0.5,             -- ... and a camp of the same elsewhere leads once it costs under this share of staying
-	walked = 3 }             -- the cheapest camps whose way over the ground is asked for (W.Walked)
+	walked = 3,              -- the cheapest camps whose way over the ground is asked for (W.Walked)
+	none = {} }              -- (an empty square, read and never written)
 -- What a second's work or waiting is worth in yards of the way there: the character's pace (Shy.Way.Pace: a
 -- runner's, or their mount's once they ride, when a longer way round is worth more of a wait).
-function AREA.Stride() return (Shy.Way.Pace()) end
+-- (Asked at every weighing: kept until the ground says the pace changed, or the way is another's.)
+function AREA.Stride()
+	local way = Shy.Way
+	if not AREA.pace or AREA.paceOf ~= way then AREA.pace, AREA.paceOf = (way.Pace()), way end
+	return AREA.pace
+end
+Shy:On("SHY_TERRAIN", function() AREA.pace = nil end)
 -- (Seconds a kill takes, and a thing used, picked up or bought; kills an item is reckoned at, at most.
 -- What work takes, below, reckons with the same.)
 -- What a goal costs: seconds, and how many of a thing.
@@ -563,9 +603,13 @@ local function Areas(ground, on)
 			end
 		end
 	end
-	-- Joined through squares a link wide: a spawn looks at its own square and the eight round it.
+	-- Joined through cells small enough that any two spawns in one are within a link of each other: a cell is one
+	-- area at once, and two cells near enough are joined at the first pair of theirs within a link. (Near linear: a
+	-- creature thick on one field had every pair of it asked.)
 	local link = math.max(AREA.link, set.radius * 3)
-	local parent, squares = {}, {}
+	local size, reach = link / AREA.cellsPerLink, link * link
+	local parent, cells, order = {}, {}, {}
+	local north, west = set.north, set.west
 	local function Root(i)
 		while parent[i] ~= i do
 			parent[i] = parent[parent[i]]
@@ -574,24 +618,40 @@ local function Areas(ground, on)
 		return i
 	end
 	for i = 1, set.n do
-		parent[i] = i
-		local north, west = set.north[i], set.west[i]
-		local column, row = math.floor(north / link), math.floor(west / link)
-		for c = column - 1, column + 1 do
-			for r = row - 1, row + 1 do
-				local square = squares[c * 100000 + r]
-				for k = 1, square and #square or 0 do
-					local other = square[k]
-					if (set.north[other] - north) ^ 2 + (set.west[other] - west) ^ 2 <= link * link then parent[Root(other)] = Root(i) end
+		local column, row = math.floor(north[i] / size), math.floor(west[i] / size)
+		local key = column * 100000 + row
+		local cell = cells[key]
+		if not cell then
+			cell = { column = column, row = row }
+			cells[key] = cell
+			order[#order + 1] = cell
+		end
+		cell[#cell + 1] = i
+		parent[i] = cell[1]
+	end
+	local span = math.ceil(AREA.cellsPerLink)
+	for _, cell in ipairs(order) do
+		for dc = 0, span do
+			for dr = dc == 0 and 1 or -span, span do
+				local other = cells[(cell.column + dc) * 100000 + cell.row + dr]
+				if other and Root(cell[1]) ~= Root(other[1]) then
+					local joined = false
+					for a = 1, #cell do
+						local i = cell[a]
+						local n, w = north[i], west[i]
+						for b = 1, #other do
+							local k = other[b]
+							if (north[k] - n) ^ 2 + (west[k] - w) ^ 2 <= reach then
+								parent[Root(k)] = Root(i)
+								joined = true
+								break
+							end
+						end
+						if joined then break end
+					end
 				end
 			end
 		end
-		local own = squares[column * 100000 + row]
-		if not own then
-			own = {}
-			squares[column * 100000 + row] = own
-		end
-		own[#own + 1] = i
 	end
 	local named = {}
 	for i = 1, set.n do
@@ -645,7 +705,7 @@ local function AreaAt(set, north, west)
 	local least, best = reach * reach, nil
 	for c = column - 1, column + 1 do
 		for r = row - 1, row + 1 do
-			for _, i in ipairs(squares[c * 100000 + r] or {}) do
+			for _, i in ipairs(squares[c * 100000 + r] or AREA.none) do
 				local apart = (set.north[i] - north) ^ 2 + (set.west[i] - west) ^ 2
 				if apart <= least then least, best = apart, set.area[i] end
 			end
@@ -666,7 +726,7 @@ end
 -- Worked out once for each set and inner.
 local function Camps(set, inner)
 	local key = ""
-	for _, ground in ipairs(inner or {}) do key = key .. tostring(ground) end
+	for _, ground in ipairs(inner or AREA.none) do key = key .. tostring(ground) end
 	set.camps = set.camps or {}
 	local made = set.camps[key]
 	if made then return made end
@@ -706,7 +766,7 @@ local function Camps(set, inner)
 		local column, row = math.floor(north / reach), math.floor(west / reach)
 		for cc = column - 1, column + 1 do
 			for r = row - 1, row + 1 do
-				for _, k in ipairs(squares[cc * 100000 + r] or {}) do
+				for _, k in ipairs(squares[cc * 100000 + r] or AREA.none) do
 					local apart = (c.north[k] - north) ^ 2 + (c.west[k] - west) ^ 2
 					if c.area[k] == area and apart <= reach * reach then Each(k, apart) end
 				end
@@ -714,12 +774,25 @@ local function Camps(set, inner)
 		end
 	end
 	-- How dense each is: its neighbours on the same area.
+	-- (Round's walk written out: once a candidate, it is most of the work. The same order, so the same sums.)
 	local heart = AREA.heart
 	local near = Squares(heart)
 	local dense, order = {}, {}
+	local cn, cw, ca, reach = c.north, c.west, c.area, heart * heart
 	for i = 1, c.n do
 		local thick = 0
-		Round(near, heart, c.area[i], c.north[i], c.west[i], function(_, apart) thick = thick + (1 - apart / (heart * heart)) ^ 2 end)
+		local north, west, area = cn[i], cw[i], ca[i]
+		local column, row = math.floor(north / heart), math.floor(west / heart)
+		for cc = column - 1, column + 1 do
+			for r = row - 1, row + 1 do
+				local square = near[cc * 100000 + r]
+				for s = 1, square and #square or 0 do
+					local k = square[s]
+					local apart = (cn[k] - north) ^ 2 + (cw[k] - west) ^ 2
+					if ca[k] == area and apart <= reach then thick = thick + (1 - apart / reach) ^ 2 end
+				end
+			end
+		end
 		dense[i], order[i] = thick, i
 	end
 	-- The hearts, densest first: each one a camp unless a camp of its area already stands that near.
@@ -771,9 +844,17 @@ local function Camps(set, inner)
 	end
 	made.most = 1                -- the most any camp of the set has
 	for _, one in ipairs(made) do made.most = math.max(made.most, one.supply) end
+	-- (Round's own look, counted where it stands: asked at every weighing, it makes nothing.)
 	function made.Count(area, north, west)
 		local count = 0
-		Round(wide, camp, area, north, west, function() count = count + 1 end)
+		local column, row = math.floor(north / camp), math.floor(west / camp)
+		for cc = column - 1, column + 1 do
+			for r = row - 1, row + 1 do
+				for _, k in ipairs(wide[cc * 100000 + r] or AREA.none) do
+					if c.area[k] == area and (c.north[k] - north) ^ 2 + (c.west[k] - west) ^ 2 <= camp * camp then count = count + 1 end
+				end
+			end
+		end
 		return count
 	end
 	set.camps[key] = made
@@ -808,10 +889,15 @@ local function Base(ground, inner, ask)
 	ask = ask or Asks()
 	return Takes(Camps(set, inner).most, ask.need, ask.each)
 end
+-- (Its tables are written over at each call: what it says is read before the next.)
+AREA.yields = { extra = {}, bases = {}, best = {} }
 local function Yields(lists, solid, inner, asks, groups)
-	local extra = {}
+	local kept = AREA.yields
+	local extra, bases, best = kept.extra, kept.bases, kept.best
+	wipe(extra)
 	if not groups then return extra end
-	local bases, best = {}, {}
+	wipe(bases)
+	wipe(best)
 	for index, ground in ipairs(lists) do
 		local group = groups[index]
 		-- (Of what is not ground, only work at exact places: the fights and loot there. Someone to buy it from or
@@ -842,8 +928,27 @@ end
 --   takes (Yields), not by the walk alone; others are each done in the end, so only the walk counts.
 -- (Every camp of every list is weighed at each build, some hundreds for a full log: each is written into a
 -- table kept for it, AREA.weighed, not a new one. Nothing of one outlasts the call but what Stand copies out.)
-AREA.weighed, AREA.spare = {}, {}
-local function Stand(lists, key, solid, inner, asks, groups)
+-- So too what is worked out on the way, by list (AREA.lists: each spawn's distance, each area's nearest spawn and
+-- cheapest camp, the thickest camp you are at, and what its camps are priced by), and the choice's makings.
+AREA.weighed, AREA.spare, AREA.lists = {}, {}, {}
+AREA.on, AREA.cheap, AREA.here, AREA.point, AREA.among = {}, {}, {}, {}, {}
+local function Scratch(index, areas)
+	local s = AREA.lists[index]
+	if not s then
+		s = { apart = {}, spot = {}, far = {}, best = {}, at = {} }
+		AREA.lists[index] = s
+	end
+	local spot, far, best, at = s.spot, s.far, s.best, s.at
+	for area = 1, areas do spot[area], far[area], best[area], at[area] = nil, nil, nil, nil end
+	s.set, s.camps, s.ask, s.base = nil, nil, nil, nil
+	return s
+end
+-- What working where `supply` stand costs over the thickest camp: the time its work takes beyond, as yards of walking.
+local function Over(ask, base, stride, supply) return (Takes(supply, ask.need, ask.each) - base) * stride end
+-- What a camp or a spot is weighed by against someone or somewhere: its walk and its work over the best of its kind.
+local function Weighed(each, extra) return each.yards + (extra[each.list] or 0) end
+--   brief: only the choice is wanted, read at once (map, x, y, yards, list, among, camp): Stand's own table for it.
+local function Stand(lists, key, solid, inner, asks, groups, brief)
 	if not W.Known() then return nil end
 	local north, west = W.north, W.west
 	local hold = stood[key]
@@ -857,12 +962,13 @@ local function Stand(lists, key, solid, inner, asks, groups)
 	local near, kept, here       -- the best camp, the kept one, and working where the player stands
 	local point, wasPoint        -- the nearest spot of the others, and whether a spot was the choice kept
 	local areas = 0
-	local on = {}                -- the lists with ground the player stands on, by list and in order
-	local priced = {}            -- by list of ground: what working at a place costs over its thickest camp, in yards
+	local on = AREA.on           -- the lists with ground the player stands on, by list and in order
+	wipe(on)
 	for index, ground in ipairs(lists) do
 		local set = Areas(ground)
 		local reach = set.radius ^ 2  -- (on an area's ground: within this of its nearest spawn)
-		local spot, far, apart = {}, {}, {}
+		local s = Scratch(index, set.areas)
+		local spot, far, apart = s.spot, s.far, s.apart
 		for i = 1, set.n do
 			local area = set.area[i]
 			apart[i] = (set.north[i] - north) ^ 2 + (set.west[i] - west) ^ 2
@@ -875,10 +981,10 @@ local function Stand(lists, key, solid, inner, asks, groups)
 			-- the one quick to do is no reason to go to it first: only the walk and the waiting are.
 			local ask = asks and asks[index] or Asks()
 			local base = Takes(camps.most, ask.need, ask.each)
-			local function Over(supply) return (Takes(supply, ask.need, ask.each) - base) * stride end
-			priced[index] = function(at, atWest) return Over(Supply(set, camps, at, atWest)) end
-			local best = {}          -- by area: its cheapest camp
+			s.set, s.camps, s.ask, s.base = set, camps, ask, base
+			local best = s.best      -- by area: its cheapest camp
 			areas = areas + set.areas
+			local from = #all + 1    -- (this list's camps are those from here on)
 			for _, camp in ipairs(camps) do
 				-- The stop stands at the heart; how far it is is how far its ground is (the camp's nearest
 				-- spawn), where the work begins.
@@ -892,7 +998,7 @@ local function Stand(lists, key, solid, inner, asks, groups)
 				each.list, each.ground, each.set, each.area, each.camp = index, ground, set, area, camp
 				each.map, each.x, each.y, each.yards = camp.map, camp.x, camp.y, math.sqrt(apart[first])
 				each.entryNorth, each.entryWest, each.on = set.north[first], set.west[first], far[area] <= reach
-				each.cost = each.yards + Over(camp.supply) + (extra[index] or 0)
+				each.cost = each.yards + Over(ask, base, stride, camp.supply) + (extra[index] or 0)
 				all[#all + 1] = each
 				if not best[area] or each.cost < best[area].cost then best[area] = each end
 				if hold and hold.ground == ground and hold.camp == camp then kept = each end
@@ -901,10 +1007,11 @@ local function Stand(lists, key, solid, inner, asks, groups)
 			-- that is near (AREA.stay: it is all one ground, gone about without being led), or on what is
 			-- round them. A camp far along a long area is somewhere to be led to. The area the kept camp
 			-- is in before any other.
-			local at = {}            -- by area: the thickest camp the player is at
-			for _, each in ipairs(all) do
+			local at = s.at          -- by area: the thickest camp the player is at
+			for i = from, #all do
+				local each = all[i]
 				local camp = each.camp
-				if each.list == index and each.on and (camp.north - north) ^ 2 + (camp.west - west) ^ 2 <= AREA.stay ^ 2
+				if each.on and (camp.north - north) ^ 2 + (camp.west - west) ^ 2 <= AREA.stay ^ 2
 					and (not at[each.area] or camp.supply > at[each.area].camp.supply) then
 					at[each.area] = each
 				end
@@ -915,22 +1022,26 @@ local function Stand(lists, key, solid, inner, asks, groups)
 						on[index] = true
 						on[#on + 1] = index
 					end
-					local cost = Over(Supply(set, camps, north, west, area)) + (extra[index] or 0)
+					local cost = Over(ask, base, stride, Supply(set, camps, north, west, area)) + (extra[index] or 0)
 					local mine = kept ~= nil and kept.ground == ground and kept.area == area
 					if not here or (mine and not here.mine) or (mine == here.mine and cost < here.cost) then
-						here = { at = (mine and kept) or at[area] or best[area], cost = cost, mine = mine, yards = math.sqrt(far[area]),
-							entry = { north = set.north[spot[area]], west = set.west[spot[area]] } }
+						here = AREA.here
+						here.at, here.cost, here.mine, here.yards = (mine and kept) or at[area] or best[area], cost, mine, math.sqrt(far[area])
+						here.entryNorth, here.entryWest = set.north[spot[area]], set.west[spot[area]]
 					end
 				end
 			end
 		else
 			-- (Someone or somewhere: the nearest, its work over its group's best as walking, Yields.)
 			for area = 1, set.areas do
-				local i = spot[area]
-				local each = { list = index, ground = ground, set = set, area = area, map = set.map[i], x = set.x[i], y = set.y[i],
-					yards = math.sqrt(far[area]) }
-				each.cost = each.yards + (extra[index] or 0)
-				if not point or each.cost < point.cost then point = each end
+				local yards = math.sqrt(far[area])
+				local cost = yards + (extra[index] or 0)
+				if not point or cost < point.cost then
+					local i = spot[area]
+					point = AREA.point
+					point.list, point.ground, point.set, point.area, point.map, point.x, point.y = index, ground, set, area, set.map[i], set.x[i], set.y[i]
+					point.yards, point.cost = yards, cost
+				end
 				wasPoint = wasPoint or (hold ~= nil and hold.ground == ground and hold.area == area and not hold.camp)
 			end
 		end
@@ -941,7 +1052,8 @@ local function Stand(lists, key, solid, inner, asks, groups)
 	-- (Only the walked + 1 cheapest can be the best: past the first whose way isn't asked for, none costs
 	-- less than the best so far. They are picked out in one look over the lot, cheapest first; the whole
 	-- lot is never sorted.)
-	local take, cheap = AREA.walked + 1, {}
+	local take, cheap = AREA.walked + 1, AREA.cheap
+	wipe(cheap)
 	for _, each in ipairs(all) do
 		local cost, n = each.cost, #cheap
 		if n < take or cost < cheap[n].cost then
@@ -965,25 +1077,30 @@ local function Stand(lists, key, solid, inner, asks, groups)
 	-- Standing on ground, it is left only for a camp of the same that has the work done in a share of
 	-- the time; never for another task's, which is quick to do but is to be done anyway.
 	local same
-	for _, each in ipairs(here and all or {}) do
-		-- (Of the same: any list that gives what the one stood on gives, groups.)
-		local alike = each.list == here.at.list or (groups ~= nil and groups[each.list] ~= nil and groups[each.list] == groups[here.at.list])
-		if alike and (not same or each.cost < same.cost) then same = each end
+	if here then
+		for _, each in ipairs(all) do
+			-- (Of the same: any list that gives what the one stood on gives, groups.)
+			local alike = each.list == here.at.list or (groups ~= nil and groups[each.list] ~= nil and groups[each.list] == groups[here.at.list])
+			if alike and (not same or each.cost < same.cost) then same = each end
+		end
 	end
 	local pick = near
 	if here and same.cost >= here.cost * AREA.leave * (here.mine and AREA.better or 1) then
 		-- The work is done here: the stop says so, at the heart of the camp of the ground stood on.
 		-- (Leaving it for a camp elsewhere asks a little more of that camp than coming back does.)
 		local at = here.at
-		pick = { list = at.list, ground = at.ground, set = at.set, area = at.area, camp = at.camp, solid = true,
-			map = at.map, x = at.x, y = at.y, yards = here.yards, entry = here.entry, on = true, among = true, cost = here.cost }
+		pick = AREA.among
+		pick.list, pick.ground, pick.set, pick.area, pick.camp, pick.solid = at.list, at.ground, at.set, at.area, at.camp, true
+		pick.map, pick.x, pick.y, pick.yards, pick.on, pick.among, pick.cost = at.map, at.x, at.y, here.yards, true, true, here.cost
+		pick.entryNorth, pick.entryWest = here.entryNorth, here.entryWest
 	elseif kept and near.cost >= kept.cost - (1 - AREA.better) * kept.yards then
 		-- (Another wins once it saves a share of the way to the kept one: halfway, between two alike.)
 		pick = kept
 	end
 	-- Someone or somewhere nearer than the ground is where to go (kept, as a camp is).
-	local function Weighed(each) return each.yards + (extra[each.list] or 0) end
-	if point and (not pick or Weighed(point) * (wasPoint and AREA.better or 1) < Weighed(pick) * (wasPoint and 1 or AREA.better)) then pick = point end
+	if point and (not pick or Weighed(point, extra) * (wasPoint and AREA.better or 1) < Weighed(pick, extra) * (wasPoint and 1 or AREA.better)) then
+		pick = point
+	end
 	if not pick then return nil end
 	if not hold then
 		if standing > 400 then
@@ -991,31 +1108,53 @@ local function Stand(lists, key, solid, inner, asks, groups)
 			standing = 0
 		end
 		standing = standing + 1
+		stood[key] = { ground = pick.ground, area = pick.area, camp = pick.camp }
+	else
+		hold.ground, hold.area, hold.camp = pick.ground, pick.area, pick.camp
 	end
-	stood[key] = { ground = pick.ground, area = pick.area, camp = pick.camp }
+	if brief then return pick end
 	-- also: the other lists whose ground the player stands on as well (grounds lie over one another).
 	local also = {}
-	for _, index in ipairs(pick.among and on or {}) do
-		if index ~= pick.list then also[#also + 1] = index end
+	if pick.among then
+		for _, index in ipairs(on) do
+			if index ~= pick.list then also[#also + 1] = index end
+		end
 	end
 	-- cost: what the choice costs, as Price has it. Price(north, west, yards): what working at another
 	-- place `yards` off costs, by the same reckoning (the walk, and the waiting it asks where few stand).
-	local over, onGround = priced[pick.list], pick.solid
+	local onGround = pick.solid
+	local priced = onGround and AREA.lists[pick.list]
+	local set, camps, ask, base = priced and priced.set, priced and priced.camps, priced and priced.ask, priced and priced.base
 	-- (Where a camp's ground begins: a table of its own, for the stop to keep.)
-	local entry = pick.entry or (pick.entryNorth and { north = pick.entryNorth, west = pick.entryWest }) or nil
+	local entry = pick.entryNorth and { north = pick.entryNorth, west = pick.entryWest } or nil
 	return { map = pick.map, x = pick.x, y = pick.y, yards = pick.yards, list = pick.list, among = pick.among or false, on = pick.on or false,
 		areas = areas, solid = pick.solid, set = pick.set, area = pick.area, also = also, entry = entry, cost = pick.cost or pick.yards,
 		supply = pick.camp and pick.camp.supply,
-		Price = function(at, atWest, yards) return yards + (onGround and over(at, atWest) or 0) end }
+		Price = function(at, atWest, yards)
+			return yards + (onGround and Over(ask, base, stride, Supply(set, camps, at, atWest)) or 0)
+		end }
 end
 
 -- A stop as the route weighs it: one at the heart of ground (Stand) is reached where its ground begins,
 -- at the area's nearest spawn, so it is that far and there; any other is as it is.
+-- (The stand-in is kept with its stop: the route's order asks it of every stop for every place it fills.)
+local entered = setmetatable({}, { __mode = "k" })   -- stop -> its stand-in
 local function Entered(stop)
 	local at = stop and stop.stands
 	if not (at and at.entry and at.x == stop.x and at.y == stop.y and at.map == stop.map) then return stop end
-	return setmetatable({ north = at.entry.north, west = at.entry.west, yards = at.yards }, { __index = stop })
+	local made = entered[stop]
+	if not made then
+		made = setmetatable({}, { __index = stop })
+		entered[stop] = made
+	end
+	made.north, made.west, made.yards = at.entry.north, at.entry.west, at.yards
+	return made
 end
+if Shy.Memory then Shy.Memory.Cache("route: where a stop's ground begins", function() wipe(entered) end, function()
+	local n = 0
+	for _ in pairs(entered) do n = n + 1 end
+	return n
+end) end
 
 -- Whether a kind of mark (Marks.lua's KIND) is of ground to stand on: kills, loot and gathering are
 -- done anywhere on it.
@@ -1026,10 +1165,10 @@ end
 -- Whether a thing is found at its exact places: one or two spawns, or a few nearly every one a place
 -- of its own (the map stands a pointer on each: Ground.lua). A valve, a wardrobe, a creature with a
 -- name: somewhere to be led to, never ground to be "in".
-local FEW = 12
+AREA.few = 12
 local function Exact(ground)
 	local set = Areas(ground)
-	return set.n > 0 and (set.n <= 2 or (set.n <= FEW and set.areas >= set.n - 1))
+	return set.n > 0 and (set.n <= 2 or (set.n <= AREA.few and set.areas >= set.n - 1))
 end
 
 -- Whether everything lists[first..last] has is found at its exact places (vendors aside, who are
@@ -1081,22 +1220,69 @@ end
 -- takes over once its nearest spawn is this share of the kept one's distance.
 local HAND = { kept = {}, swap = 0.7 }
 
--- Nearest known place for a quest's unfinished objectives, with `objective` (which one it is for)
--- and `source` so the stop names the right thing. Out in the world that is the nearest area of what
--- they ask for (Stand), with `stands` and, standing in it, `among`; `game`: the area is the game's own.
-local function NearestGoal(id, quest)
+-- What a quest's objectives are got from, and where (GoalPlaces), hangs on the log, who drops what, your level,
+-- what you set aside, the ground's news, the vendors' stock and what you buy at auction: never on where you stand.
+-- SOURCES keeps it, for the route's goals (by quest) and R.Best (by what is asked), until one of those changes.
+-- (fresh: counts those changes. bought: what each kept list read of the auction house, asked again before use.)
+local SOURCES = { terrain = 0, fresh = 0, goals = {}, asked = {} }
+local function Sourced()
+	local at, S = SOURCES, ns.Stock
+	local said = S and S.version
+	-- (expires: a vendor found out of something is a place for it again then.)
+	if at.stamp ~= L.stamp or at.version ~= L.version or at.drops ~= D.dropsVersion or at.forgotten ~= R.forgotten
+		or at.heard ~= at.terrain or at.continent ~= W.continent or at.said ~= said or (at.expires and time() >= at.expires) then
+		wipe(at.goals)
+		wipe(at.asked)
+		at.stamp, at.version, at.drops, at.forgotten = L.stamp, L.version, D.dropsVersion, R.forgotten
+		at.heard, at.continent, at.said = at.terrain, W.continent, said
+		at.expires = S and S.Expires and S.Expires() or nil
+		at.fresh = at.fresh + 1
+	end
+	return at
+end
+-- Of the goal tokens: each item sold at auction, whether it is bought and how many (R.Bought), into `out`.
+function SOURCES.Note(out, tokens)
+	for _, token in ipairs(tokens) do
+		local item = (token.kind == "i" or token.kind == "s") and D.Item(token.id)
+		if item and item.hands then
+			local buy, count = R.Bought(item.id)
+			out[#out + 1] = { item = item.id, buy = buy, count = count }
+		end
+	end
+	return out
+end
+-- Whether what is bought is as it was.
+function SOURCES.Same(bought)
+	for _, each in ipairs(bought) do
+		local buy, count = R.Bought(each.item)
+		if buy ~= each.buy or count ~= each.count then return false end
+	end
+	return true
+end
+-- (Let go of all of it: as memory is tidied.)
+function R.ForgetSources()
+	wipe(SOURCES.goals)
+	wipe(SOURCES.asked)
+	SOURCES.fresh = SOURCES.fresh + 1
+end
+if Shy.Memory then Shy.Memory.Cache("route: what each objective is got from", R.ForgetSources) end
+
+-- A quest's open objectives, as GoalPlaces has them: { lists, grounds (their spawns), sources (what each is),
+-- whose (by list, its objective), pinned (by objective, found only at exact places: Pinned), loose (something of
+-- the quest's is not: the game's area is where that is), lacking (an objective waits for an item it can't be done
+-- without), bought }.
+local function GoalSources(id, quest)
 	local lists, whose, sources, grounds = {}, {}, {}, {}
-	local lacking = false        -- an objective waits for an item it can't be done without
-	local pinned = {}            -- by objective: found only at exact places (Pinned)
-	local loose = false          -- something of the quest's is not: the game's area is where that is
+	local lacking = false
+	local pinned = {}
+	local loose = false
+	local bought = {}
 	for index, goal in ipairs(L.Goals(id)) do
 		if not goal.finished then
 			local from = #lists
 			if goal.lacks then lacking = true end
-			for _, token in ipairs(L.Asked(goal)) do
-				GoalPlaces(token, lists, nil, sources)
-				GoalPlaces(token, grounds, true)
-			end
+			SOURCES.Note(bought, L.Asked(goal))
+			for _, token in ipairs(L.Asked(goal)) do GoalPlaces(token, lists, nil, sources, nil, nil, nil, grounds) end
 			-- Nowhere known for what it asks: where it was seen to advance in this game (D.GoalSeen).
 			local seen = #lists == from and D.GoalSeen(id, index)
 			if seen and #seen > 0 then
@@ -1114,6 +1300,22 @@ local function NearestGoal(id, quest)
 		grounds[#lists] = quest.trigger
 		loose = true
 	end
+	return { lists = lists, whose = whose, sources = sources, grounds = grounds, pinned = pinned, loose = loose, lacking = lacking,
+		bought = bought }
+end
+
+-- Nearest known place for a quest's unfinished objectives, with `objective` (which one it is for)
+-- and `source` so the stop names the right thing. Out in the world that is the nearest area of what
+-- they ask for (Stand), with `stands` and, standing in it, `among`; `game`: the area is the game's own.
+local function NearestGoal(id, quest)
+	local kept = Sourced().goals
+	local made = kept[id]
+	if not (made and SOURCES.Same(made.bought)) then
+		made = GoalSources(id, quest)
+		kept[id] = made
+	end
+	local lists, whose, sources, grounds = made.lists, made.whose, made.sources, made.grounds
+	local pinned, loose, lacking = made.pinned, made.loose, made.lacking
 	-- Held steady (W.Steady): the nearest spawn in a camp changes every few yards.
 	local key = "goal" .. id
 	local hold = W.Kept(key)
@@ -1423,7 +1625,8 @@ end
 -- How high the fight for one thing a quest asks stands, when every way to it is a fight out of reach (Steep):
 -- the lowest of them. nil when any of it is in reach, or is no fight.
 local function SteepToken(token, id)
-	local lists, sources = {}, {}
+	local lists, sources = GP.steep.lists, GP.steep.from
+	for i = #lists, 1, -1 do lists[i] = nil end
 	GoalPlaces(token, lists, nil, sources)
 	local low
 	for n = 1, #lists do
@@ -1532,8 +1735,62 @@ local function Whereabouts(id, objective, ground)
 end
 
 -- Third result: what each list is (GoalPlaces' `from`; a place the quest sends you to is how = "go").
+-- Kept by quest and objective, shared by every caller (none writes into it), while what it is made of stands: the
+-- log as read (L.stamp: goals, counts, what you carry for them), your level, what is known not to drop, what you
+-- said of buying, the continent (its auction houses), each answer of buying at auction it read (gold moves those),
+-- a vendor out of it until it isn't, and for a quest with a place to go, whether it's done. What is kept of where
+-- things are got (R.ForgetSources) let go, it goes too.
+local GROUND = { kept = {}, n = 0, MOST = 400 }
+function GROUND.Holds(k, id)
+	if k.stamp ~= L.stamp or k.level ~= L.Level() or k.drops ~= D.dropsVersion or k.continent ~= W.continent or k.fresh ~= SOURCES.fresh
+		or k.said ~= (ns.Stock and ns.Stock.version) or (k.back and time() >= k.back) then return false end
+	if k.done ~= nil and k.done ~= (L.Done(id) == true) then return false end
+	local watch = k.watch
+	for i = 1, #watch, 3 do
+		local bought, count = R.Bought(watch[i])
+		if bought ~= watch[i + 1] or (count or false) ~= watch[i + 2] then return false end
+	end
+	return true
+end
 function R.Ground(id, objective)
-	return Whereabouts(id, objective, true)
+	local key = id * 100 + (objective or 0)
+	local k = GROUND.kept[key]
+	if k and GROUND.Holds(k, id) then return k.lists, k.names, k.from end
+	if not k then
+		if GROUND.n >= GROUND.MOST then
+			wipe(GROUND.kept)
+			GROUND.n = 0
+		end
+		k = { watch = {} }
+		GROUND.kept[key] = k
+		GROUND.n = GROUND.n + 1
+	end
+	-- (Read before it is worked out: a quest's goals are read again as the log moves.)
+	local watch = k.watch
+	for i = #watch, 1, -1 do watch[i] = nil end
+	watch.back = nil
+	k.stamp, k.level, k.drops, k.continent = L.stamp, L.Level(), D.dropsVersion, W.continent
+	k.said, k.fresh = ns.Stock and ns.Stock.version, SOURCES.fresh
+	local was = GP.watch
+	GP.watch = watch
+	local ok, lists, names, from = pcall(Whereabouts, id, objective, true)
+	GP.watch = was
+	if not ok then
+		GROUND.kept[key], GROUND.n = nil, GROUND.n - 1
+		error(lists, 0)
+	end
+	k.back = watch.back
+	local quest = D.Quest(id)
+	k.done = nil
+	if quest and #quest.trigger > 0 then k.done = L.Done(id) == true end
+	k.lists, k.names, k.from = lists, names, from
+	return lists, names, from
+end
+if Shy.Memory then
+	Shy.Memory.Cache("route: each quest's ground", function()
+		wipe(GROUND.kept)
+		GROUND.n = 0
+	end, function() return GROUND.n end)
 end
 
 -- For one goal token ({ kind, id }): the lists, no names, and what each list is. every: droppers of any level (the
@@ -1553,18 +1810,24 @@ end
 -- this continent.
 --   key: what the choice is kept under, so it holds still as the player walks.
 --   left: how many are still wanted, of all of it or by list (one where it doesn't say).
-function R.BestOf(lists, from, key, left)
-	if #lists == 0 then return nil end
-	-- groups: what each list gives (its objective; one thing for a goal token's own lists, which carry no quest).
+-- (What the lists are weighed by, from what each is and how many are left, as a table: by list, whether it is ground,
+-- what the rest asks and what it gives. groups: its objective; one thing for a goal token's own lists, which carry
+-- no quest. R.Best keeps it with the lists.)
+local function Weights(from, left)
 	local solid, asks, groups = {}, {}, {}
 	for i, what in ipairs(from) do
 		solid[i] = not what.pinned and Solid(ns.HOW[what.how])
 		asks[i] = Asks(what.how, what.chance, type(left) == "table" and left[i] or left)
 		groups[i] = what.objective or (what.quest == nil and 0) or nil
 	end
-	local spot = Stand(lists, key, solid, nil, asks, groups)
-	return spot and { map = spot.map, x = spot.x, y = spot.y, yards = spot.yards, among = spot.among, source = from[spot.list],
-		supply = spot.supply } or nil
+	return { solid = solid, asks = asks, groups = groups }
+end
+function R.BestOf(lists, from, key, left, weights)
+	if #lists == 0 then return nil end
+	local by = weights or Weights(from, left)
+	local spot = Stand(lists, key, by.solid, nil, by.asks, by.groups, true)
+	return spot and { map = spot.map, x = spot.x, y = spot.y, yards = spot.yards, among = spot.among or false, source = from[spot.list],
+		supply = spot.camp and spot.camp.supply } or nil
 end
 
 -- Where to farm an item (ShyFarm): R.BestOf over what you can farm it from. Creatures that drop it first: no one with
@@ -1717,29 +1980,60 @@ function R.FarmSpot(item, left, npc)
 end
 
 -- R.BestOf for a quest's open objectives, or one of them, with as many left of each as the log says.
--- (The maps ask it for every objective each time they gather, the card and the route as they are built: worked
--- out once for where you stand, in each build, with what the log says.)
-local bested = { built = -1 }
-function R.Best(id, objective, key)
-	if bested.built ~= R.built or bested.north ~= W.north or bested.west ~= W.west or bested.stamp ~= L.stamp then
-		bested = { built = R.built, north = W.north, west = W.west, stamp = L.stamp }
-	end
-	local asked = id .. ":" .. tostring(objective) .. ":" .. tostring(key)
-	local best = bested[asked]
-	if best == nil then
-		best = R.Choose(id, objective, key) or false
-		bested[asked] = best
-	end
-	return best or nil
-end
-function R.Choose(id, objective, key)
+-- (The maps ask it for every objective each time they gather, the card and the route as they are built. What an
+-- objective is got from, and what each list is weighed by, is kept in SOURCES. Where you stand only weighs those
+-- lists again: the best is worked out once for each spot.)
+local bested, bestedAt = {}, {}
+-- (The ground's news, and a setting changed: either can change what is best.)
+local function Rebest() SOURCES.terrain = SOURCES.terrain + 1 end
+Shy:On("SHY_TERRAIN", Rebest)
+ns.OnApply(Rebest)
+if Shy.Memory then Shy.Memory.Cache("route: the best place for each objective", function() wipe(bested) end) end
+-- What objective `objective` of quest `id` (all of them without one) is got from: its lists, what each is, what
+-- they are weighed by, and what of it is bought (SOURCES.Note).
+local function Sources(id, objective)
 	local lists, _, from = Whereabouts(id, objective, true)
 	local goals, left = L.Has(id) and L.Goals(id) or {}, {}
 	for i, what in ipairs(from) do
 		local goal = goals[what.objective or objective or 0]
 		left[i] = goal and (goal.need or 1) - (goal.have or 0) or 1
 	end
-	return R.BestOf(lists, from, key, left)
+	-- (As Whereabouts reads the goals: the log's open ones, or the quest's own while it isn't in the log.)
+	local bought = {}
+	if L.Has(id) then
+		for index, goal in ipairs(goals) do
+			if not goal.finished and (not objective or objective == index) then SOURCES.Note(bought, L.Asked(goal)) end
+		end
+	else
+		local quest = D.Quest(id)
+		SOURCES.Note(bought, quest and quest.goals or {})
+	end
+	return { lists = lists, from = from, weights = Weights(from, left), bought = bought }
+end
+function R.Best(id, objective, key)
+	local at = Sourced()
+	if bestedAt.fresh ~= at.fresh or bestedAt.north ~= W.north or bestedAt.west ~= W.west then
+		wipe(bested)
+		bestedAt.fresh, bestedAt.north, bestedAt.west = at.fresh, W.north, W.west
+	end
+	local asked = id .. ":" .. tostring(objective) .. ":" .. tostring(key)
+	local best = bested[asked]
+	local sources = at.asked[asked]
+	if sources and not SOURCES.Same(sources.bought) then sources, best = nil, nil end
+	if best == nil then
+		if not sources then
+			sources = Sources(id, objective)
+			at.asked[asked] = sources
+		end
+		best = R.BestOf(sources.lists, sources.from, key, nil, sources.weights) or false
+		bested[asked] = best
+	end
+	return best or nil
+end
+-- The same, worked out from nothing kept.
+function R.Choose(id, objective, key)
+	local sources = Sources(id, objective)
+	return R.BestOf(sources.lists, sources.from, key, nil, sources.weights)
 end
 
 -- Each open objective of a quest in the log, as the card's rows say it: by objective index, { here (the
@@ -1747,11 +2041,17 @@ end
 -- (what it is got from there: GoalPlaces' { name, how, id }) }. Worked out once a route build, where the maps
 -- choose their objective marks (the same keys, so all of them agree).
 local COMPASS = { "N", "NW", "W", "SW", "S", "SE", "E", "NE" }
-local objectivesOf, objectivesAt = {}, nil
+-- (By the build they are for, R.Making: the route that stands keeps its own while the next one is built in turns.)
+local objectivesBy = {}
 function R.Objectives(id)
-	if objectivesAt ~= R.built then
-		wipe(objectivesOf)
-		objectivesAt = R.built
+	local making = R.Making()
+	local objectivesOf = objectivesBy[making]
+	if not objectivesOf then
+		for built in pairs(objectivesBy) do
+			if built ~= R.built then objectivesBy[built] = nil end
+		end
+		objectivesOf = {}
+		objectivesBy[making] = objectivesOf
 	end
 	local kept = objectivesOf[id]
 	if kept then return kept end
@@ -1883,8 +2183,170 @@ local function GameYards(id)
 end
 
 local goalStops = {}   -- quest id -> the goal stop last built, while its objectives are the same ones
-local function Build()
-	local stops, at = {}, {}
+-- (The route's stops kept from one build to the next: Keeping stops, below. keep.wiped counts the kept journeys let go.)
+local keep = { wiped = 0 }
+
+-- A stop of the route that stands is a build's to write only as a copy of its own: the card, the arrow and the maps
+-- read the one that stands until the build is in place, and Keep then pours the copy back into it.
+function keep.Own(stop)
+	local ident = stop.ident
+	if not (ident and (keep.stops[ident] == stop or keep.offered[ident] == stop)) then return stop end
+	local copy = {}
+	for k, v in pairs(stop) do copy[k] = v end
+	if stop.actions then
+		copy.actions = {}
+		for i, action in ipairs(stop.actions) do copy.actions[i] = action end
+	end
+	return copy
+end
+function keep.OwnAll(list)
+	for i, stop in ipairs(list) do list[i] = keep.Own(stop) end
+	return list
+end
+
+-- What a build does with a quest of the log: its shape (which objectives are finished, not the counts: a drop
+-- that is not the last one leaves the camp where it was; the last one makes the quest ready, and that stop is
+-- chosen again, the turn-in), the stop kept from the last build (R.reuse), what is bought for it, and whether it
+-- is left out (away).
+local function Planned(entry, quest, zoneMode)
+	local id = entry.id
+	local shape
+	if not entry.complete and not entry.failed then
+		local parts = {}
+		for i, goal in ipairs(entry.goals or {}) do parts[i] = goal.finished and "1" or "0" end
+		shape = table.concat(parts, "")
+	end
+	local kept = shape and R.reuse and goalStops[id]
+	-- (Not one sent for an item first, R.Needs: the loot may be that item, and the stop goes on. Nor one
+	-- that says what else is found on its ground, stop.also: that may be another quest's, gone since.)
+	if kept and (kept.needs or (kept.source and kept.source.needs) or (kept.also and #kept.also > 0)) then kept = nil end
+	-- (Nor one whose quest has something else bought at auction than when it was made: R.Bought.)
+	local buying = shape and EFFORT.Buying(id)
+	if kept and kept.buying ~= buying then kept = nil end
+	-- (A dungeon quest's work is left to its dungeon run: only its hand-in is a stop. With a guide too, until
+	-- you added that dungeon to it when asked, ns.DungeonWaits: two quests in the log led into the Hall of
+	-- Thanes "on your way" to a boat.)
+	local away = not entry.complete and ((zoneMode and quest ~= nil and quest.flags:find("d", 1, true) ~= nil) or ns.DungeonWaits(id, quest))
+	return shape, kept, buying, away
+end
+
+-- A build in turns (ShyQuest.lua) works each quest's goal out before the route: R.Prepare(over) goes on from where
+-- it left off, a quest at a time until over() says the turn is spent, and is true once every one is done. The
+-- build then takes each from what was prepared, where what it hangs on is the same (Sourced), and works out the
+-- rest itself. Nothing here touches a stop: every goal is a table of its own. R.Prepare(nil) lets it all go.
+-- (R.making: the build they are for, while it is under way. Caches kept by the build go by it: R.Making.)
+-- A build that finds nothing moved (R.Same): what every stage reads, as versions that move only on a real change,
+-- held against the last build put in place. The same, and that build was sure of its ways: only the errands are
+-- asked again (R.Probe), on the route as that build gave it to them, and the route stands when they say the same.
+-- (next: read as a build begins, kept once it is put in place. bags: the bags, the bank and what you wear changed.
+-- applies: a setting changed. pending: read for the build under way. sets: two copies of what the errands were
+-- given and said, one the last build's and one for the build under way. timed: a quest's clock is read.)
+local SAME = { bags = 0, applies = 0, next = {}, was = {}, sure = false, pending = false, worked = 0,
+	KEY = { "stamp", "version", "level", "guide", "current", "continent", "map", "north", "west", "known", "aloft", "carried",
+		"fight", "dead", "money", "bags", "singled", "following", "drops", "said", "fresh", "applies", "built", "held",
+		"reuse", "party", "group", "area" } }
+local PREP = { at = 0, goals = {}, made = {}, held = {}, n = 0, MOST = 200, worked = 0 }
+function R.Making()
+	return R.making or R.built or 0
+end
+-- Each quest's goal is kept from one build to the next while nothing it reads has moved (PREP.Held): what its
+-- objectives are got from (Sourced, by its own versions: the log, drops, stock, the ground's news, settings, what
+-- is bought), where you stand to the yard and on what map, your level, the game's own area for it, and every way
+-- it weighed being the ground's last word (W.unsure: one still worked out, or left to the straight line for want
+-- of time, is worked out again).
+function PREP.Held(id)
+	local k = PREP.held[id]
+	if not k then return nil end
+	local at = Sourced()
+	if k.fresh ~= at.fresh or k.made ~= at.goals[id] or k.continent ~= W.continent or k.map ~= W.map
+		or k.north ~= W.north or k.west ~= W.west or k.level ~= L.Level() or k.known ~= W.Known()
+		or k.game ~= (GameArea(id) or false) or not SOURCES.Same(k.made.bought) then return nil end
+	return k
+end
+function PREP.Hold(id, goal, sure)
+	local made = SOURCES.goals[id]
+	if not (sure and made) then
+		if PREP.held[id] then PREP.held[id], PREP.n = nil, PREP.n - 1 end
+		return
+	end
+	local k = PREP.held[id]
+	if not k then
+		if PREP.n >= PREP.MOST then
+			wipe(PREP.held)
+			PREP.n = 0
+		end
+		k = {}
+		PREP.held[id], PREP.n = k, PREP.n + 1
+	end
+	k.goal, k.made, k.fresh = goal or false, made, SOURCES.fresh
+	k.continent, k.map, k.north, k.west, k.level, k.known = W.continent, W.map, W.north, W.west, L.Level(), W.Known()
+	k.game = GameArea(id) or false
+end
+-- The goal, as kept or worked out now.
+function PREP.Goal(id, quest)
+	local k = PREP.Held(id)
+	if k then return k.goal or nil end
+	local unsure = W.unsure
+	PREP.worked = PREP.worked + 1
+	local goal = NearestGoal(id, quest)
+	PREP.Hold(id, goal, unsure == W.unsure)
+	return goal
+end
+if Shy.Memory then
+	Shy.Memory.Cache("route: each quest's goal, kept", function()
+		wipe(PREP.held)
+		PREP.n = 0
+	end, function() return PREP.n end)
+end
+function R.Prepare(over)
+	if not over then
+		PREP.list = nil
+		wipe(PREP.goals)
+		wipe(PREP.made)
+		SAME.pending = false
+		return true
+	end
+	local list = PREP.list
+	if not list then
+		list = {}
+		PREP.list, PREP.at = list, 0
+		local zoneMode = not ns.Following()
+		for _, entry in ipairs(L.order) do
+			if not entry.complete and not entry.failed then
+				local shape, kept, _, away = Planned(entry, D.Quest(entry.id), zoneMode)
+				if not away and not (kept and kept.shape == shape) then list[#list + 1] = entry.id end
+			end
+		end
+	end
+	while PREP.at < #list do
+		PREP.at = PREP.at + 1
+		local id = list[PREP.at]
+		local ok, goal = pcall(PREP.Goal, id, D.Quest(id))
+		if ok then
+			PREP.goals[id], PREP.made[id] = goal or false, SOURCES.goals[id]
+		else
+			geterrorhandler()(goal)
+		end
+		if PREP.at < #list and over() then return false end
+	end
+	return true
+end
+-- (Each prepared goal is used once. One whose sources were worked out again since is worked out again too.)
+local function Prepared(id, quest)
+	local goal = PREP.goals[id]
+	if goal ~= nil then
+		PREP.goals[id] = nil
+		local made = Sourced().goals[id]
+		if made ~= nil and made == PREP.made[id] and SOURCES.Same(made.bought) then return goal or nil end
+	end
+	return PREP.Goal(id, quest)
+end
+
+-- In a build in turns (b: where it is; over: whether the turn is spent) a quest at a time: nil until done.
+local function Build(b, over)
+	b = b or {}
+	if not b.stops then b.stops, b.at = {}, {} end
+	local stops, at = b.stops, b.at
 
 	-- One stop per NPC, shared by all its quests.
 	local function Add(key, action, make)
@@ -1904,7 +2366,8 @@ local function Build()
 	end
 
 	-- The client's position for a quest: on the player's map, else on the quest's own map.
-	local marks = {}             -- map -> quest -> the client's POI for it there
+	b.marks = b.marks or {}
+	local marks = b.marks        -- map -> quest -> the client's POI for it there
 	local function Mark(map, id)
 		local list = marks[map]
 		if not list then
@@ -1929,34 +2392,19 @@ local function Build()
 		return stop
 	end
 
-	local zoneMode = not ns.Following()
-	for _, entry in ipairs(L.order) do
+	-- (The quests as the build began: the log may move between its turns.)
+	if not b.order then b.order, b.i, b.zoneMode = { unpack(L.order) }, 0, not ns.Following() end
+	local zoneMode = b.zoneMode
+	while b.i < #b.order do
+		b.i = b.i + 1
+		local entry = b.order[b.i]
 		local id = entry.id
 		local quest = D.Quest(id)
-		-- Which objectives are finished, not the counts: a drop that is not the last one leaves the camp
-		-- where it was. The last one makes the quest ready, and that stop is chosen again (the turn-in).
-		local shape
-		if not entry.complete and not entry.failed then
-			local goals = entry.goals or {}
-			local parts = {}
-			for i, goal in ipairs(goals) do parts[i] = goal.finished and "1" or "0" end
-			shape = table.concat(parts, "")
-		end
-		local kept = shape and R.reuse and goalStops[id]
-		-- (Not one sent for an item first, R.Needs: the loot may be that item, and the stop goes on. Nor one
-		-- that says what else is found on its ground, stop.also: that may be another quest's, gone since.)
-		if kept and (kept.needs or (kept.source and kept.source.needs) or (kept.also and #kept.also > 0)) then kept = nil end
-		-- (Nor one whose quest has something else bought at auction than when it was made: R.Bought.)
-		local buying = shape and EFFORT.Buying(id)
-		if kept and kept.buying ~= buying then kept = nil end
-		-- (A dungeon quest's work is left to its dungeon run: only its hand-in is a stop. With a guide too, until
-		-- you added that dungeon to it when asked, ns.DungeonWaits: two quests in the log led into the Hall of
-		-- Thanes "on your way" to a boat.)
-		local away = not entry.complete and ((zoneMode and quest ~= nil and quest.flags:find("d", 1, true) ~= nil) or ns.DungeonWaits(id, quest))
+		local shape, kept, buying, away = Planned(entry, quest, zoneMode)
 		if away then
 			-- left out
 		elseif kept and kept.shape == shape then
-			stops[#stops + 1] = kept
+			stops[#stops + 1] = keep.Own(kept)
 		elseif entry.complete then
 			local action = { kind = "turnin", id = id, title = entry.title, level = entry.level }
 			local giver = quest and NearestGiver(quest.ends)
@@ -1978,7 +2426,7 @@ local function Build()
 				-- (the client never marks those).
 				-- ... or where it is an item the quest can't go on without (the client marks where the
 				-- objective is done, never where that is had).
-				local goal = NearestGoal(id, quest)
+				local goal = Prepared(id, quest)
 				if goal and (goal.yards or not stop.map)
 					and (not stop.map or stop.objective or goal.game
 						or (goal.source and (RULES.shop[goal.source.how] or goal.source.needs ~= nil))) then
@@ -2037,10 +2485,14 @@ local function Build()
 				end)
 			end
 		end
+		if over and over() then return nil end
 	end
 
-	if ns.Pickups() and W.map then
-		for _, quest in ipairs(L.StartsOn(W.map)) do
+	if not b.starts then b.starts, b.s = ns.Pickups() and W.map and { unpack(L.StartsOn(W.map)) } or {}, 0 end
+	while b.s < #b.starts do
+		b.s = b.s + 1
+		local quest = b.starts[b.s]
+		do
 			local giver = NearestGiver(quest.starts)
 			-- Only reachable ones that are worth the walk (R.Worth). Class quests (`own`) always count.
 			local own = quest.classes ~= nil or nil
@@ -2072,6 +2524,7 @@ local function Build()
 				end
 			end
 		end
+		if over and over() then return nil end
 	end
 	-- A quest-starting item already in the bags: a stop with no position.
 	if ns.Pickups() then
@@ -2898,10 +3351,22 @@ local function Effort(token, count, inner, farmed)
 	if not farmed and token.kind ~= "c" and token.kind ~= "o" and token.kind ~= "k" and R.Bought(token.id, nil, count) then
 		return count * EFFORT.handle + EFFORT.mail, false, 0
 	end
-	local lists, from = {}, {}
+	-- (A quest's reward costs that quest: Owed comes back here, a level deeper, with lists of its own.)
+	local depth = GP.depth + 1
+	-- (An error part way leaves the depth high: what it left is no longer in use.)
+	if depth > GP.DEEPEST then depth = 1 end
+	local pool = GP.pools[depth]
+	if not pool then
+		pool = { lists = {}, from = { pooled = true } }
+		GP.pools[depth] = pool
+	end
+	local lists, from = pool.lists, pool.from
+	for i = #lists, 1, -1 do lists[i] = nil end
+	GP.depth = depth
 	GoalPlaces(token, lists, true, from, nil, true, true)
 	local best, alone, fights
-	for i, places in ipairs(lists) do
+	for i = 1, #lists do
+		local places = lists[i]
 		local how, chance, quest = from[i].how, from[i].chance, from[i].quest
 		local seconds, units = EFFORT.handle, 0
 		if how ~= "sells" and how ~= "gives" then
@@ -2918,6 +3383,7 @@ local function Effort(token, count, inner, farmed)
 		end
 		if not best or seconds < best then best, alone, fights = seconds, #Spots(places) <= 2, units end
 	end
+	GP.depth = depth - 1
 	return best or count * EFFORT.handle, alone == true, fights or 0
 end
 
@@ -2948,13 +3414,29 @@ function Owed(id, index, inner)
 	return seconds, fights
 end
 
+-- (The last asked is kept for the one asked next: what it takes, then the fights in it, are asked of each in turn.
+-- Kept in the frame it was worked out in, while the log, your level, the drops, the vendors and the build are the same.)
+EFFORT.last = {}
+function EFFORT.Owed(id, index)
+	local last, stock = EFFORT.last, ns.Stock
+	local said = stock and stock.version
+	if last.id ~= id or last.index ~= index or last.stamp ~= L.stamp or last.level ~= L.Level() or last.drops ~= D.dropsVersion
+		or last.making ~= R.Making() or last.said ~= said or last.at ~= GetTime() then
+		last.seconds, last.fights = Owed(id, index)
+		last.id, last.index, last.stamp, last.level, last.drops, last.making = id, index, L.stamp, L.Level(), D.dropsVersion, R.Making()
+		last.said, last.at = said, GetTime()
+	end
+	return last.seconds, last.fights
+end
+
 function R.Effort(id, index)
-	return (Owed(id, index))
+	return (EFFORT.Owed(id, index))
 end
 
 -- Fights the objective still asks for: kills, and kills for what drops.
 function R.Fights(id, index)
-	return select(2, Owed(id, index))
+	local _, fights = EFFORT.Owed(id, index)
+	return fights
 end
 
 -- For `count` of an item, whatever quest it is for.
@@ -2982,6 +3464,8 @@ end
 --     "short"      your gold to spare doesn't cover what is left: your gold less what the class trainer is owed
 --                  (Train.Reserve), against the price book's price, or buy_spare each while nobody knows one. With
 --                  it: the copper you lack (nil with no price known), and what the trainer is owed
+--   Something nothing drops, holds or sells is never early or quick: only players have it (Rough Dynamite). It is
+--   bought whenever your gold covers it: buy_crafted each while nobody knows its price.
 --   count: how many, where the caller knows; else what `quest` still lacks of it, else what the log does, else one.
 --   R.Sold(item): it changes hands at all.
 -- Worked out once for each item between two builds of the route. R.buys counts the answers that changed.
@@ -2992,6 +3476,11 @@ R.buys = 0
 function R.Sold(item)
 	local data = D.Item(item)
 	return data ~= nil and data.hands == true
+end
+-- Whether only players have an item: nothing drops it, holds it or sells it.
+function R.Crafted(item)
+	local data = D.Item(item)
+	return data ~= nil and not data.sources[1] and not (data.more and data.more[1])
 end
 -- Seconds fighting for `count` of an item takes, whatever is bought.
 function R.Farming(item, count)
@@ -3022,16 +3511,22 @@ end
 function R.Bought(item, quest, count)
 	local S = ns.Stock
 	if not (S and R.Sold(item)) then return false, "bound" end
+	-- (By the build they are for, R.Making: while the next is built in turns, the one that stands keeps its own, other.)
+	local making = R.Making()
 	local kept = EFFORT.bought
+	if kept.built ~= making and EFFORT.other and EFFORT.other.built == making then kept = EFFORT.other end
 	local uses = S.UsesAuctions()
-	if kept.built ~= R.built or kept.stamp ~= L.stamp or kept.continent ~= W.continent or kept.uses ~= uses
+	if kept.built ~= making or kept.stamp ~= L.stamp or kept.continent ~= W.continent or kept.uses ~= uses
 		or kept.said ~= S.version or kept.drops ~= D.dropsVersion or kept.level ~= L.Level() then
 		-- (was: each answer as it last stood, a few hundred at most. costs: what your gold is held against.
 		-- reserve: what the trainer is owed, asked once, and only where something comes down to gold.)
-		local was = kept.was or {}
-		if (kept.known or 0) > EFFORT.known then was = {} end
-		kept = { built = R.built, stamp = L.stamp, continent = W.continent, uses = uses, said = S.version, drops = D.dropsVersion,
-			level = L.Level(), answers = {}, was = was, known = was == kept.was and kept.known or 0, costs = {} }
+		-- (Each build's own copy: the one that stands keeps answering with its own meanwhile.)
+		local last = EFFORT.bought
+		local was, known = last.was or {}, last.known or 0
+		if known > EFFORT.known then was, known = {}, 0 else was = keep.Copy(was) end
+		kept = { built = making, stamp = L.stamp, continent = W.continent, uses = uses, said = S.version, drops = D.dropsVersion,
+			level = L.Level(), answers = {}, was = was, known = known, costs = {} }
+		EFFORT.other = last.built == R.built and making ~= R.built and last or nil
 		EFFORT.bought = kept
 		Shy.MoneyEdges("ShyQuest auction", EFFORT.Gold)
 	end
@@ -3042,6 +3537,7 @@ function R.Bought(item, quest, count)
 		local left = count or EFFORT.Left(item, quest)
 		local said = S.Said(item)
 		local weights = ns.data.weights or NONE
+		local crafted = R.Crafted(item)
 		-- (Kept before it is reckoned: what it is a reward of may ask for it again.)
 		answer = { left = left, why = "quick" }
 		kept.answers[key] = answer
@@ -3049,15 +3545,15 @@ function R.Bought(item, quest, count)
 			answer.why = "selfFound"
 		elseif not S.AuctionHere() then
 			answer.why = "nowhere"
-		elseif weights.buy_from and kept.level < weights.buy_from then
+		elseif weights.buy_from and kept.level < weights.buy_from and not crafted then
 			answer.why = "early"
 		elseif said then
 			answer.why = said
-		elseif weights.buy_over and Effort({ kind = "i", id = item }, left, nil, true) > weights.buy_over * left then
+		elseif weights.buy_over and (crafted or Effort({ kind = "i", id = item }, left, nil, true) > weights.buy_over * left) then
 			-- What it comes to: the book's price, or what the weights say to have spare while nobody knows one.
 			local each = S.Cost(item)
 			answer.why, answer.priced = nil, each ~= nil
-			answer.cost = (each or weights.buy_spare or 0) * left
+			answer.cost = (each or crafted and weights.buy_crafted or weights.buy_spare or 0) * left
 			if kept.reserve == nil then kept.reserve = EFFORT.Reserve() end
 			if not kept.costs[answer.cost] then
 				-- Your gold crossing that, over what the trainer is owed, is heard: the list is told whole, so the core
@@ -3077,7 +3573,8 @@ function R.Bought(item, quest, count)
 	if kept.was[key] ~= now then
 		if kept.was[key] == nil then kept.known = kept.known + 1 end
 		kept.was[key] = now
-		R.buys = R.buys + 1
+		-- (A build's own count is told with it, as it is put in place: keep.Publish.)
+		if making == R.built then R.buys = R.buys + 1 else EFFORT.owed = (EFFORT.owed or 0) + 1 end
 	end
 	if why then return false, why, short, owed end
 	return true, answer.left
@@ -3101,28 +3598,31 @@ function EFFORT.Gold() ns.Refresh(nil, "gold") end
 -- those is for }. `of`: the first of them with an open action, by kind .. quest ("goal933");
 -- `all`: every one of them with it. Lazy, reset on every build.
 local ahead
+-- (One step of it into `into`: a build in turns walks them a turn at a time, keep.Walked.)
+function keep.AheadStep(into, view)
+	local step = { index = view.step.index }
+	if view.continent == W.continent then step.north, step.west = view.north, view.west end
+	local lists, whose, tied = Work(view)
+	if lists and #lists > 0 and not tied then step.lists, step.whose = lists, whose end
+	-- carried: it ends in a flight or the hearthstone, so the way to the next step is not walked.
+	for _, line in ipairs(view.lines) do
+		if (line.command == "fly" or line.command == "hs") and not line.done then step.carried = true end
+	end
+	into[#into + 1] = step
+	for _, action in ipairs(view.actions) do
+		local key = action.kind .. action.id
+		if not action.done then
+			into.of[key] = into.of[key] or #into
+			into.all[key] = into.all[key] or {}
+			table.insert(into.all[key], #into)
+		end
+	end
+end
 local function Ahead()
 	if not ahead then
-		ahead = { of = {}, all = {} }
-		for _, view in ipairs(G.Upcoming(FORWARD.steps)) do
-			local step = { index = view.step.index }
-			if view.continent == W.continent then step.north, step.west = view.north, view.west end
-			local lists, whose, tied = Work(view)
-			if lists and #lists > 0 and not tied then step.lists, step.whose = lists, whose end
-			-- carried: it ends in a flight or the hearthstone, so the way to the next step is not walked.
-			for _, line in ipairs(view.lines) do
-				if (line.command == "fly" or line.command == "hs") and not line.done then step.carried = true end
-			end
-			ahead[#ahead + 1] = step
-			for _, action in ipairs(view.actions) do
-				local key = action.kind .. action.id
-				if not action.done then
-					ahead.of[key] = ahead.of[key] or #ahead
-					ahead.all[key] = ahead.all[key] or {}
-					table.insert(ahead.all[key], #ahead)
-				end
-			end
-		end
+		local into = { of = {}, all = {} }
+		for _, view in ipairs(G.Upcoming(FORWARD.steps, false)) do keep.AheadStep(into, view) end
+		ahead = into
 	end
 	return ahead
 end
@@ -3430,13 +3930,12 @@ local FLIGHT = {
 	walkSpeed = 7,  -- yards a second on foot, where no way over the ground is known
 	masterReach = 150,  -- yards from a flight point within which its flight master is looked for
 }
-local Way = Shy.Way
 
 local points, pointsFor, pointsFrom   -- flight points of the player's faction, which faction, and of what stops
 
 -- The flight points (ShyWay's stops, Shy.Way.Stops): { name, town, key, continent, north, west, node }.
 local function Points()
-	local side, stops = L.Side(), Way.Stops()
+	local side, stops = L.Side(), Shy.Way.Stops()
 	if pointsFor ~= side or pointsFrom ~= stops then
 		points, pointsFor, pointsFrom = {}, side, stops
 		for _, stop in ipairs(stops) do
@@ -3478,11 +3977,19 @@ R.FlightPoints, R.FlightMaster = Points, Master
 -- Then whether that is final: the journey is known (not still being worked out, nor the walk reckoned instead).
 -- And whether it is settled: nothing more is being worked out for it (a walk too long to work out, or no way
 -- known at all, stays as it is reckoned), so asking again gives the same.
+-- Last, whether it stopped on its own time (ShyWay's `paused`): nothing goes on with it but asking again, so the
+-- errands are fitted again on the next beat (R.Paused). A caller that keeps an answer keeps none that paused.
 function R.Travel(continent, north, west, toNorth, toWest)
-	local journey, state = Way.Journey(Way.Place(continent, north, west), Way.Place(continent, toNorth, toWest))
-	if journey then return journey.seconds, state == nil, state ~= "working" end
+	local journey, state, paused = Shy.Way.Journey(Shy.Way.Place(continent, north, west), Shy.Way.Place(continent, toNorth, toWest))
+	paused = state == "working" and paused == true
+	if paused then R.Paused() end
+	if journey then return journey.seconds, state == nil, state ~= "working", paused end
 	-- (No journey: the walk's yards, as the character goes them.)
-	return Way.Paced(W.Walked(continent, north, west, toNorth, toWest) / FLIGHT.walkSpeed), false, state ~= "working"
+	return Shy.Way.Paced(W.Walked(continent, north, west, toNorth, toWest) / FLIGHT.walkSpeed), false, state ~= "working", paused
+end
+-- A journey an errand asked for stopped on its own time: it is asked again when the errands are fitted, a beat on.
+function R.Paused()
+	if ns.RefreshErrands then ns.RefreshErrands() end
 end
 
 -- How a ride's stop reads on the card: where it is boarded, its heading and its strip. What each is called
@@ -3497,7 +4004,7 @@ local journeys = {}          -- the journey to each stop on the last route, by t
 
 -- What a ride is called ("Boat") and its sign ("sail": Marks.lua; nil for one with none of its own).
 local function RideLook(by)
-	local look = Way.RIDES[by]
+	local look = Shy.Way.RIDES[by]
 	return look and look.word or "Boat", look and look.sign ~= "flight" and look.sign or nil
 end
 
@@ -3573,6 +4080,7 @@ R.finds = {}         -- by stop (Key): when its journey began to be found, while
 R.journeysOpen = nil -- true while a journey of the route as last built was still being worked out (ShyQuest.lua builds it again)
 R.JOURNEY_SLACK = 100 -- yards farther from the stop than when its journey was worked out before it is again
 R.JUMP = 60          -- yards between two pulses that nobody runs: a hearthstone, a portal
+R.JOURNEY_PAUSES = 20  -- a journey asked again this often at most in a build, where it stopped on its own time
 
 -- Where a journey first boards a ride, on the continent it sets out on. Nil where it walks all the way.
 local function Boards(journey, world)
@@ -3591,29 +4099,41 @@ function R.Moved(carried, north, west)
 	local wasNorth, wasWest = R.movedNorth, R.movedWest
 	R.movedNorth, R.movedWest = north, west
 	local jumped = north and wasNorth and (north - wasNorth) ^ 2 + (west - wasWest) ^ 2 > R.JUMP * R.JUMP
-	if (carried or jumped) and next(R.journeyKept) then wipe(R.journeyKept) end
+	if (carried or jumped) and next(R.journeyKept) then
+		wipe(R.journeyKept)
+		keep.wiped = keep.wiped + 1
+	end
 end
-local function WithJourneys(route)
-	R.journeysOpen = nil
-	if not W.Known() or UnitOnTaxi("player") then
-		journeys = {}
-		for _, stop in ipairs(route) do stop.finding, stop.doing = nil, nil end
-		return route
+-- In a build in turns (s: where it is; over: whether the turn is spent) a stop at a time: nil until done.
+local function WithJourneys(route, s, over)
+	s = s or {}
+	if not s.out then
+		R.journeysOpen = nil
+		if not W.Known() or UnitOnTaxi("player") then
+			journeys = {}
+			for _, stop in ipairs(route) do stop.finding, stop.doing = nil, nil end
+			return route
+		end
+		s.guided = false
+		for _, stop in ipairs(route) do
+			if stop.kind == "guide" and not stop.side then s.guided = true end
+		end
+		s.out, s.now = {}, {}
+		-- (The quests you picked still ahead: the way goes on through each of them, and stops after the last.)
+		s.picks = 0
+		for _, stop in ipairs(route) do
+			if stop.picked then s.picks = s.picks + 1 end
+		end
+		s.here = Shy.Way.Place(W.continent, W.north, W.west)
+		s.on, s.at = true, 0   -- still before the lead; s.last: the kind of the previous stop
+		-- (s.origin: the stop the way on starts from, its ident; nil: where the character stands)
+		if over and #route > 0 and over() then return nil end
 	end
-	local guided = false
-	for _, stop in ipairs(route) do
-		if stop.kind == "guide" and not stop.side then guided = true end
-	end
-	local out, now = {}, {}
-	-- (The quests you picked still ahead: the way goes on through each of them, and stops after the last.)
-	local picks = 0
-	for _, stop in ipairs(route) do
-		if stop.picked then picks = picks + 1 end
-	end
-	local here = Way.Place(W.continent, W.north, W.west)
-	local on, last = true, nil   -- still before the lead; and the kind of the previous stop
-	local origin                 -- the stop the way on starts from (its ident); nil: where the character stands
-	for _, stop in ipairs(route) do
+	local guided, out, now = s.guided, s.out, s.now
+	local picks, here, on, last, origin = s.picks, s.here, s.on, s.last, s.origin
+	while s.at < #route do
+		s.at = s.at + 1
+		local stop = route[s.at]
 		-- Not to an unchosen zone, an errand, or a second guide step in a row. (But an errand that leads,
 		-- nothing before it: a trainer a city away is flown to like anything else, not run to.)
 		-- (Only one a good way off: working a journey out asks the ground of every flight point near, and
@@ -3649,8 +4169,21 @@ local function WithJourneys(route)
 				and kept.origin == origin and away <= (kept.away or 0) + R.JOURNEY_SLACK and not strayed then
 				journey = kept.journey
 			else
-				journey, state = Way.Journey(here, Way.Place(stop.continent, stop.north, stop.west, { level = level, up = up }),
-					{ lead = journeys[key], done = ns.JourneyKnown })
+				local to = Shy.Way.Place(stop.continent, stop.north, stop.west, { level = level, up = up })
+				local asked = { lead = journeys[key], done = ns.JourneyKnown }
+				local paused
+				journey, state, paused = Shy.Way.Journey(here, to, asked)
+				-- (Stopped on its own time, it goes on when asked again: now while the turn lasts, else the build's next
+				-- turn. One that waits on the ground is not asked again: `done` says when.)
+				local again = 0
+				while state == "working" and paused and again < R.JOURNEY_PAUSES do
+					if over and over() then
+						s.at = s.at - 1
+						return nil
+					end
+					again = again + 1
+					journey, state, paused = Shy.Way.Journey(here, to, asked)
+				end
 				-- (One still being worked out is the quickest known so far, not yet the journey: never kept, never
 				-- shown as the way, and the route is built again once more is known, R.journeysOpen. The journey
 				-- last found to this stop stands meanwhile, or none: the stop itself, saying what is worked out.)
@@ -3690,11 +4223,11 @@ local function WithJourneys(route)
 		end
 		out[#out + 1] = stop
 		if stop.north then
-			here, origin = Way.Place(stop.continent, stop.north, stop.west), R.Ident(stop)
+			here, origin = Shy.Way.Place(stop.continent, stop.north, stop.west), R.Ident(stop)
 		elseif stop.away and stop.lands then
 			-- (Carried off: the way on is from where it sets the character down, so no flight from here follows
 			-- the hearthstone to the same place.)
-			here, origin = Way.Place(stop.lands.continent, stop.lands.north, stop.lands.west), R.Ident(stop)
+			here, origin = Shy.Way.Place(stop.lands.continent, stop.lands.north, stop.lands.west), R.Ident(stop)
 		end
 		last = stop.kind
 		-- No more after the guide's step, or without a guide after the lead stop. (Your route's stops are
@@ -3703,9 +4236,10 @@ local function WithJourneys(route)
 		if stop.kind ~= "errand" and stop.kind ~= "way" and not (stop.picked and picks > 0) and ((stop.kind == "guide" and not stop.side) or not guided or (stop.kind == "zone" and not stop.chosen)) then
 			on = false
 		end
+		s.picks, s.here, s.on, s.last, s.origin = picks, here, on, last, origin
+		if over and s.at < #route and over() then return nil end
 	end
 	journeys = now
-	if R.journeysOpen then R.Recheck() end
 	return out
 end
 
@@ -3723,9 +4257,9 @@ end
 -- The flight points the character knew before ShyWay kept them (ns.char.flights, by name): ShyWay's now,
 -- once, and this addon's list let go. (Kept while ShyWay is off: there is no one to hand it to.)
 Shy:On("SHY_LOGIN", function()
-	if Way.missing or not (ns.char and ns.char.flights) then return end
+	if Shy.Way.missing or not (ns.char and ns.char.flights) then return end
 	for _, point in ipairs(Points()) do
-		if point.node and ns.char.flights[point.key] then Way.Learn(point.node, true) end
+		if point.node and ns.char.flights[point.key] then Shy.Way.Learn(point.node, true) end
 	end
 	ns.char.flights = nil
 end)
@@ -3769,14 +4303,49 @@ end)
 --       lead: the stop that would lead otherwise. route: the stops of this build, its errands aside.
 --     name: what it is called where it can be turned back on ("Class trainer"); one with no name (getting
 --       back to life) can't be put away.
+--     reads: { bags = false } for a finder that reads nothing in the bags. A fitting asked only by the bags
+--       (R.bagsOnly) gives it the answer it gave last time.
 local ERRAND_NEAR = 120      -- yards: an errand this near is done now
 local errands, errandIds, errandNames = {}, {}, {}
 local ranFirst = {}          -- errand ids that were worth doing now last time
 local errandsFound = false   -- the last build had an errand: a fight can hold it back or take it off
 
-function R.AddErrand(id, find, name)
+keep.bagless, keep.answers = {}, {}   -- id -> true: reads no bags; id -> the stop it found last (false: none)
+keep.askedAt = { continent = {}, north = {}, west = {} }   -- id -> where you stood when it was found
+keep.STILL = 2   -- yards: standing where an errand was found
+-- (`continent`, `north`, `west`: where it was asked, for a build's answers put in place as it ends.)
+function keep.Asked(id, continent, north, west)
+	local at = keep.askedAt
+	if continent == nil then continent, north, west = W.continent, W.north, W.west end
+	at.continent[id], at.north[id], at.west[id] = continent, north, west
+end
+-- A build in turns keeps its answers on its own (E.answers) until it is put in place: a refit between turns reads
+-- the last ones still. keep.FORGET: one to let go of.
+keep.FORGET = {}
+function keep.TakeAnswers(E)
+	local staged = E and E.answers
+	if not staged then return end
+	for id, stop in pairs(staged) do
+		if stop == keep.FORGET then
+			keep.answers[id] = nil
+		else
+			keep.answers[id] = stop
+			keep.Asked(id, E.continent, E.north, E.west)
+		end
+	end
+	E.answers = nil
+end
+function keep.Still(id)
+	local at = keep.askedAt
+	local north = at.north[id]
+	return north ~= nil and W.north ~= nil and at.continent[id] == W.continent
+		and W.Between(W.north, W.west, north, at.west[id]) <= keep.STILL
+end
+function R.AddErrand(id, find, name, reads)
 	if not errands[id] then errandIds[#errandIds + 1] = id end
 	errands[id], errandNames[id] = find, name
+	keep.bagless[id] = reads ~= nil and reads.bags == false or nil
+	keep.answers[id] = nil
 end
 
 -- Errands put away from a row's menu with one click: off for this character, across reloads, until
@@ -3871,7 +4440,7 @@ end
 local function WalkTarget(lead)
 	if not (lead and lead.north and lead.continent == W.continent) then return nil end
 	-- (As WithJourneys has it: a zone only once chosen, an errand only a good way off.)
-	local ridden = not Way.missing and (lead.kind ~= "zone" or lead.chosen)
+	local ridden = not Shy.Way.missing and (lead.kind ~= "zone" or lead.chosen)
 		and (lead.kind ~= "errand" or W.Between(W.north, W.west, lead.north, lead.west) > R.ERRAND_FLY)
 	if not ridden then return lead.continent, lead.north, lead.west, true end
 	local kept = R.journeyKept[Key(lead)]
@@ -3945,25 +4514,62 @@ end
 -- on top, then the nearest. R.held: the route is chosen again only for a walk (ShyQuest.lua). Then what
 -- was worth doing now still is, so two near ones don't trade places at every step.
 -- Without levelling help only the ALWAYS errands are asked for.
-local function Errands(lead, route)
-	local first, rest, now, urgent = {}, {}, {}, {}
-	local was, held = ranFirst, R.held and ranFirst ~= nil
-	local stepTaken = R.StepTaken() ~= nil   -- (a step you took goes before what leads only for being worth it)
-	local levelling = ns.Levelling()
-	local order, count = {}, 0   -- stop -> the order found in; id -> true: found
-	-- (What each costs: gold that crosses one fits the errands again, so a grey row turns ready and back.)
-	local costs = ns.Weighed("errand costs")
-	local money = Shy.Money()
-	for _, id in ipairs(errandIds) do
+-- In a build in turns (E: where it is, over: whether the turn is spent) each finder is a step of its own, and what a
+-- finder works out over turns (R.AddWarm) is worked out first. nil until it is done.
+keep.warmers = {}
+function R.AddWarm(fn) keep.warmers[#keep.warmers + 1] = fn end
+local function Errands(lead, route, E, over)
+	E = E or {}
+	if not E.order then
+		E.first, E.rest, E.now, E.urgent = {}, {}, {}, {}
+		E.was, E.held = ranFirst, R.held and ranFirst ~= nil
+		E.stepTaken = R.StepTaken() ~= nil   -- (a step you took goes before what leads only for being worth it)
+		E.levelling = ns.Levelling()
+		E.order, E.count = {}, 0   -- stop -> the order found in; id -> true: found
+		-- (What each costs: gold that crosses one fits the errands again, so a grey row turns ready and back.)
+		E.costs = ns.Weighed("errand costs")
+		E.money = Shy.Money()
+		E.at, E.warm = 0, over and 1 or #keep.warmers + 1
+		E.bagsOnly = R.bagsOnly
+		if over then E.answers, E.continent, E.north, E.west = {}, W.continent, W.north, W.west end
+	end
+	while E.warm <= #keep.warmers do
+		if not keep.warmers[E.warm](over) then return nil end
+		E.warm = E.warm + 1
+	end
+	local first, rest, now, urgent = E.first, E.rest, E.now, E.urgent
+	local was, held, stepTaken, levelling, order, costs, money = E.was, E.held, E.stepTaken, E.levelling, E.order, E.costs, E.money
+	while E.at < #errandIds do
+		E.at = E.at + 1
+		local id = errandIds[E.at]
 		-- pcall: one finder's error must not break the route. (Each timed on its own: the task manager names the slow one.)
 		local tick = debugprofilestop()
 		local ok, stop = true, nil
-		if not R.Hushed(id) and not R.errandAside[tostring(id)] and (levelling or ALWAYS[id]) then ok, stop = pcall(errands[id], lead, route) end
-		Shy.Clock("errand: " .. tostring(id)):Lap(debugprofilestop() - tick)
+		local answers, staged = keep.answers, E.answers
+		if not R.Hushed(id) and not R.errandAside[tostring(id)] and (levelling or ALWAYS[id]) then
+			-- (Only the bags changed, and you stand where it was asked: what reads none of them says what it said.)
+			if E.bagsOnly and keep.bagless[id] and answers[id] ~= nil and keep.Still(id) then
+				stop = answers[id] or nil
+			else
+				ok, stop = pcall(errands[id], lead, route)
+				if staged then
+					if ok then staged[id] = stop or false else staged[id] = keep.FORGET end
+				else
+					if ok then answers[id] = stop or false else answers[id] = nil end
+					keep.Asked(id)
+				end
+				Shy.Clock("errand: " .. tostring(id)):Lap(debugprofilestop() - tick)
+			end
+		elseif staged then
+			staged[id] = keep.FORGET
+		else
+			answers[id] = nil
+		end
 		if not ok then
 			geterrorhandler()(stop)
 		elseif stop then
 			errandsFound = true
+			stop = keep.Own(stop)
 			stop.kind, stop.errand, stop.actions = "errand", id, {}
 			-- Short of gold for it: still a row, grey, and its menu says so (Card.lua). It's never on the way, and it
 			-- never leads unless you take it.
@@ -3991,8 +4597,8 @@ local function Errands(lead, route)
 			-- (One that waits for what is done right here stands behind it.)
 			if stop.waits then taken = false end
 			stop.taken = taken or nil
-			count = count + 1
-			order[stop], order[id] = count, true
+			E.count = E.count + 1
+			order[stop], order[id] = E.count, true
 			if stop.urgent then
 				urgent[#urgent + 1] = stop
 			elseif taken then
@@ -4001,6 +4607,7 @@ local function Errands(lead, route)
 				rest[#rest + 1] = stop
 			end
 		end
+		if over and E.at < #errandIds and over() then return nil end
 	end
 	ranFirst = now
 	table.sort(rest, function(a, b)
@@ -4059,10 +4666,21 @@ end
 -- A stop that is the same stop from one build to the next keeps its table: the build's fresh one is
 -- poured into it, so whoever holds it sees it as it now is and knows it for the same. What it is (its
 -- ident): the NPC or quest a quest stop is for, the guide's step, the errand, the ride, the zone, your
--- route's place. What it shows (its version) is a print of what the build wrote into it and of the log's
--- word on its quests: it changes exactly when one of those does. R.changes says what came, went, changed
--- and whether the order moved: { built, added, removed, changed, moved, same }.
-local keep = { stops = {}, offered = {}, MOST = 600 }
+-- route's place. What it shows is a print of what the build wrote into it and of the log's word on its
+-- quests: its version counts up exactly when one of those changes. R.changes says what came, went, changed
+-- and whether the order moved: { built, added, removed, changed, moved, same }. `recolored`: only the theme
+-- changed (R.Recolor), so the stops in `changed` show new colors and nothing was chosen again.
+-- (Each print is the values themselves, one after another, held by the stop's ident and written over in
+-- place as the next build's is walked: a stop the same as last time makes nothing.)
+keep.stops, keep.offered, keep.MOST, keep.prints, keep.n = {}, {}, 600, { stops = {}, offered = {} }, 0
+-- (One print a stop on the route. Let go, the next build tells every stop as changed once.)
+if Shy.Memory then
+	Shy.Memory.Cache("route: what each stop shows", function()
+		wipe(keep.prints.stops)
+		wipe(keep.prints.offered)
+		wipe(keep.worn)
+	end, function() return #(R.stops or NONE) + #(R.offered or NONE) end)
+end
 R.changes = { built = 0, added = {}, removed = {}, changed = {}, moved = false, same = false }
 
 function R.Ident(stop)
@@ -4082,56 +4700,161 @@ function R.Ident(stop)
 	return Key(stop)
 end
 
+-- A stop's key: what its pin, the ground's ask for it and what was picked on the map know it by. Kept on the stop.
+-- as: the stop of the route (nil), a catch-up step ("catch"), an errand's own pin ("errand"), a zone's ("zone"), or the
+-- leading pin's, where the stop has no key yet ("lead"). (A stop of your route keeps the key Plan gave it.)
+local KEYS = {
+	catch = function(stop) return "catch" .. stop.view.step.index end,
+	errand = function(stop) return "errand" .. stop.errand end,
+	zone = function(stop) return "zone" .. stop.zone.map end,
+	lead = function(stop)
+		local first = stop.actions and stop.actions[1]
+		return stop.key or ("lead" .. stop.kind .. (first and first.id or ""))
+	end,
+}
+function ns.StopKey(stop, as)
+	local make = as and KEYS[as]
+	if make then
+		stop.key = make(stop)
+	elseif not (stop.kind == "way" and stop.key) then
+		local first = stop.actions and stop.actions[1]
+		stop.key = "way" .. stop.kind .. (first and first.id or stop.fly or stop.errand or "")
+	end
+	return stop.key
+end
+
 -- Fields a stop is kept by, not what it shows; and tables that are the data's, known by themselves.
-keep.SKIP = { yards = true, ident = true, version = true, index = true, key = true, aside = true, unfolded = true }
+-- (And what its readers note on it as they draw it: the vendor near it, Pins.lua.)
+keep.SKIP = { yards = true, ident = true, version = true, index = true, key = true, aside = true, unfolded = true,
+	serviceAt = true, serviceMap = true, atService = true }
 keep.SAME = { guide = true, step = true, parts = true, thing = true, npc = true, zone = true, places = true, ground = true,
 	points = true, way = true, ghosts = true, entry = true, quest = true, members = true }
 -- Where the route stood a stop (Stand's spot, with what it cost from here): its place is the stop's own.
 keep.THERE = { stands = true }
 
--- What a value says, into `out`, at most keep.MOST words in all (past that, a table is itself: a stop
--- that says that much is taken to have changed).
-function keep.Put(out, value, depth, name)
+-- One value of the print, at the next place in it (keep.print, keep.n): written over where it differs, and the
+-- first place that did noted (keep.differs, with the field it was under).
+function keep.Mark(value)
+	local n = keep.n + 1
+	keep.n = n
+	local print = keep.print
+	if print[n] ~= value then
+		if not keep.differs then keep.differs, keep.at = true, keep.field end
+		print[n] = value
+	end
+end
+
+-- What a value says, at most keep.MOST values in all (past that, a table is itself: a stop that says that much
+-- is taken to have changed). A table the data's, or deep, is itself; a number past a whole one is as printed.
+function keep.Put(value, depth, name)
 	local kind = type(value)
 	if kind == "function" then return end
+	if kind == "number" then
+		keep.Mark(value % 1 == 0 and value or tostring(value))
+		return
+	end
 	if kind ~= "table" then
-		out[#out + 1] = tostring(value)
+		keep.Mark(value)
 		return
 	end
 	if name and keep.THERE[name] then
-		out[#out + 1] = "+"
+		keep.Mark("+")
 		return
 	end
-	if (name and keep.SAME[name]) or depth > 3 or #out > keep.MOST then
-		out[#out + 1] = tostring(value)
+	if (name and keep.SAME[name]) or depth > 3 or keep.n > keep.MOST then
+		keep.Mark(value)
 		return
 	end
-	out[#out + 1] = "{"
+	-- (Its fields in one order whatever the table's own: a stop kept from the last build, poured into and grown
+	-- since, walks its fields in another order than a fresh one, and read so it was told as changed every time.)
+	local keys = keep.keys[depth]
+	-- (Numbers, then names, each sorted as the language sorts them: a sort that calls back for every two keys is most of
+	-- what a print costs. Keys of any other kind are rare: those go by keep.Before.)
+	local names, n, named, odd = keep.names[depth], 0, 0, false
 	for k, v in pairs(value) do
 		if type(v) ~= "function" and not (depth == 0 and keep.SKIP[k]) then
-			out[#out + 1] = tostring(k)
-			keep.Put(out, v, depth + 1, k)
+			local kind = type(k)
+			if kind == "string" then
+				named = named + 1
+				names[named] = k
+			else
+				n = n + 1
+				keys[n] = k
+				if kind ~= "number" then odd = true end
+			end
 		end
 	end
-	out[#out + 1] = "}"
+	for i = named + 1, names.n do names[i] = nil end
+	names.n = named
+	if odd then
+		for i = 1, named do keys[n + i] = names[i] end
+		n = n + named
+		for i = n + 1, keys.n do keys[i] = nil end
+		keys.n = n
+		if n > 1 then table.sort(keys, keep.Before) end
+	else
+		for i = n + 1, keys.n do keys[i] = nil end
+		if n > 1 then table.sort(keys) end
+		if named > 1 then table.sort(names) end
+		for i = 1, named do keys[n + i] = names[i] end
+		n = n + named
+		keys.n = n
+	end
+	keep.Mark("{")
+	for i = 1, n do
+		local k = keys[i]
+		if depth == 0 then keep.field = k end
+		keep.Mark(k)
+		keep.Put(value[k], depth + 1, k)
+	end
+	keep.Mark("}")
+end
+-- The order a print walks a table's fields in: numbers, then names, each in their own order.
+keep.keys = { [0] = { n = 0 }, { n = 0 }, { n = 0 }, { n = 0 } }
+keep.names = { [0] = { n = 0 }, { n = 0 }, { n = 0 }, { n = 0 } }
+keep.RANK = { number = 1, string = 2 }
+function keep.Before(a, b)
+	local ta, tb = type(a), type(b)
+	if ta == tb then return (ta == "number" or ta == "string") and a < b end
+	return (keep.RANK[ta] or 3) < (keep.RANK[tb] or 3)
 end
 
 -- The log's word on a quest a stop is about: its counts and whether it is done.
-function keep.Log(out, id)
+function keep.Log(id)
 	local entry = id and L.entries[id]
 	if not entry then return end
-	out[#out + 1] = entry.complete and "c" or entry.failed and "f" or "o"
-	for _, goal in ipairs(entry.goals or {}) do
-		out[#out + 1] = ("%s/%s%s"):format(tostring(goal.have), tostring(goal.need), goal.finished and "!" or "")
+	keep.field = "log"
+	keep.Mark(entry.complete and "c" or entry.failed and "f" or "o")
+	for _, goal in ipairs(entry.goals or NONE) do
+		keep.Mark(goal.have or false)
+		keep.Mark(goal.need or false)
+		keep.Mark(goal.finished and true or false)
 	end
 end
 
+-- Walks `stop` over `print` (the last build's for its ident): written over with what it says now. Whether it
+-- says anything otherwise, and the first field that does.
+function keep.Print(stop, print)
+	keep.print, keep.n, keep.differs, keep.at, keep.field = print, 0, false, nil, nil
+	keep.Put(stop, 0)
+	for _, action in ipairs(stop.actions or NONE) do keep.Log(action.id) end
+	for _, line in ipairs(stop.view and stop.view.lines or NONE) do keep.Log(line.id) end
+	local n, was = keep.n, print.n or 0
+	if n ~= was then
+		if not keep.differs then keep.differs, keep.at = true, "length" end
+		for i = n + 1, was do print[i] = nil end
+		print.n = n
+	end
+	keep.print = nil
+	return keep.differs, keep.at
+end
+
+-- The print as words, for finding faults.
 function R.Version(stop)
-	local out = {}
-	keep.Put(out, stop, 0)
-	for _, action in ipairs(stop.actions or {}) do keep.Log(out, action.id) end
-	for _, line in ipairs(stop.view and stop.view.lines or {}) do keep.Log(out, line.id) end
-	return table.concat(out, " ")
+	local print = {}
+	keep.Print(stop, print)
+	for i = 1, print.n do print[i] = tostring(print[i]) end
+	return table.concat(print, " ")
 end
 
 -- Pours `fresh` into `kept`: nothing of the old is left, all of the new is there.
@@ -4139,34 +4862,112 @@ local function Pour(kept, fresh)
 	for k in pairs(kept) do kept[k] = nil end
 	for k, v in pairs(fresh) do kept[k] = v end
 end
+-- A stop that says the same as it did stays as it stands, with what its readers hung on it (its key, the pins' notes).
+-- Only what the print doesn't hold is taken from the build: how far it is, where the route stood it, its functions.
+function keep.Moves(k, v)
+	return k == "yards" or keep.THERE[k] or type(v) == "function"
+end
+function keep.Refit(kept, fresh)
+	for k, v in pairs(kept) do
+		if fresh[k] == nil and keep.Moves(k, v) then kept[k] = nil end
+	end
+	for k, v in pairs(fresh) do
+		if keep.Moves(k, v) then kept[k] = v end
+	end
+end
 
 -- The list made by this build, with each stop that was there last time in the table it had; `was`: the
 -- last build's by ident, made over to this one's. Returns what came, went and changed, and whether the
 -- order of what stayed moved.
-local function Keep(list, was)
-	local now, seen, added, changed, order = {}, {}, {}, {}, {}
+-- A stop's ident in a list: a second stop of the same one is "#2". seen: the idents so far.
+function keep.Ident(stop, seen)
+	local ident = R.Ident(stop)
+	seen[ident] = (seen[ident] or 0) + 1
+	if seen[ident] > 1 then ident = ident .. " #" .. seen[ident] end
+	return ident
+end
+-- What Keep makes of a list's stops, worked out before it in turns (made: one { ident, print, differs, field } a stop,
+-- and made.seen). Each print is a copy of the last build's, walked over: the last build's stay as they are until Keep
+-- takes these in their place. True once every stop has its print.
+-- (The print a stop had before its last, and each stop's record, are kept to be written over: keep.Worn.)
+keep.worn = setmetatable({}, { __mode = "k" })   -- prints -> { spare = { ident -> print }, records = { record, ... } }
+function keep.Worn(prints)
+	local worn = keep.worn[prints]
+	if not worn then
+		worn = { spare = {}, records = {} }
+		keep.worn[prints] = worn
+	end
+	return worn
+end
+function keep.Printed(list, prints, made, over)
+	made.seen = made.seen or {}
+	local worn = keep.Worn(prints)
+	while #made < #list do
+		local stop = list[#made + 1]
+		local ident = keep.Ident(stop, made.seen)
+		local old, print = prints[ident], worn.spare[ident]
+		if print then
+			worn.spare[ident] = nil
+			for i = (old and old.n or 0) + 1, print.n or 0 do print[i] = nil end
+		else
+			print = {}
+		end
+		if old then
+			for i = 1, old.n or 0 do print[i] = old[i] end
+		end
+		print.n = old and old.n or nil
+		local differs, field = keep.Print(stop, print)
+		local record = worn.records[#made + 1]
+		if not record then
+			record = {}
+			worn.records[#made + 1] = record
+		end
+		record.ident, record.print, record.differs, record.field = ident, print, differs, field
+		made[#made + 1] = record
+		if over and #made < #list and over() then return false end
+	end
+	return true
+end
+
+-- `made`: each stop's ident and print worked out before (keep.Printed), in the list's order.
+keep.now, keep.seen, keep.order = {}, {}, {}
+local function Keep(list, was, prints, made)
+	local now, seen, order = keep.now, keep.seen, keep.order
+	wipe(now)
+	wipe(seen)
+	wipe(order)
+	local added, changed = {}, {}
 	local why
 	for i, stop in ipairs(list) do
-		local ident = R.Ident(stop)
-		seen[ident] = (seen[ident] or 0) + 1
-		if seen[ident] > 1 then ident = ident .. " #" .. seen[ident] end
-		local version = R.Version(stop)
+		local ident, print, differs, field
+		local pre = made and made[i]
+		if pre then
+			ident, print, differs, field = pre.ident, pre.print, pre.differs, pre.field
+			local was = prints[ident]
+			if was and was ~= print then keep.Worn(prints).spare[ident] = was end
+			prints[ident] = print
+		else
+			ident = keep.Ident(stop, seen)
+			print = prints[ident]
+			if not print then
+				print = {}
+				prints[ident] = print
+			end
+			differs, field = keep.Print(stop, print)
+		end
 		local old = was[ident]
+		local version = 1
 		if old then
-			local same, at = old.version == version, old.index
+			local at = old.index
+			version = differs and (old.version or 0) + 1 or old.version
 			if old ~= stop then
-				Pour(old, stop)
+				if differs then Pour(old, stop) else keep.Refit(old, stop) end
 				list[i], stop = old, old
 			end
-			if not same then
+			if differs then
 				changed[#changed + 1] = stop
 				-- (Where the first one to change first differs, for the timing's note: what a walk changes.)
-				if not why then
-					local was, now_ = old.version or "", version
-					local at_ = 1
-					while at_ <= #was and at_ <= #now_ and was:byte(at_) == now_:byte(at_) do at_ = at_ + 1 end
-					why = ("%s: %s -> %s"):format(ident, was:sub(math.max(1, at_ - 24), at_ + 24), now_:sub(math.max(1, at_ - 24), at_ + 24))
-				end
+				why = why or (ident .. ": " .. tostring(field))
 			end
 			order[#order + 1] = at or i
 		else
@@ -4177,7 +4978,11 @@ local function Keep(list, was)
 	end
 	local removed = {}
 	for ident, stop in pairs(was) do
-		if now[ident] == nil then removed[#removed + 1] = stop end
+		if now[ident] == nil then
+			removed[#removed + 1] = stop
+			prints[ident] = nil
+			keep.Worn(prints).spare[ident] = nil
+		end
 	end
 	local moved = false
 	for i = 2, #order do
@@ -4331,77 +5136,69 @@ function R.Running()
 	return G.current ~= nil and G.current.run ~= nil and ns.Following()
 end
 
--- The end of a build, from the stops chosen (zoned) and what can't wait (urgent): the rides to them, then what
--- the card and the maps are told. Returns the stops.
-function keep.Finish(zoned, urgent)
-	local tick
-	R.stops = WithJourneys(zoned)
-	-- What can't wait leads everything: a singled-out stop, a flight, a zone to go to.
-	for i, stop in ipairs(urgent) do table.insert(R.stops, i, stop) end
-	tick = debugprofilestop()
-	R.offered = GuideStops(true)
-	Shy.Clock("route: offered steps"):Lap(debugprofilestop() - tick)
-	-- Standing on more than one ground at once (one lies inside another): the leading stop knows what
-	-- else is found here (R.Found names it, the card's caption says the kinds): its own ({ kind, name =
-	-- what it is got from }), then each other quest's stop ({ kind, name = the quest, quest = true }).
-	-- (A stop is the table it was last build: what was found with it then is not what is found now.)
-	for _, stop in ipairs(R.stops) do stop.amongAll = nil end
-	tick = debugprofilestop()
-	local lead = R.Lead()
-	if lead and lead.among then
-		local all, seen = { { kind = lead.among, name = lead.source and lead.source.name } }, {}
-		local function Add(kind, name, quest)
-			local key = kind .. (name or "")
-			if not seen[key] then
-				seen[key] = true
-				all[#all + 1] = { kind = kind, name = name, quest = quest }
-			end
-		end
-		for _, each in ipairs(lead.also or {}) do Add(each.kind, each.name) end
-		for _, stop in ipairs(R.stops) do
-			if stop ~= lead and stop.among and stop.kind ~= "errand" then
-				Add(stop.among, stop.actions[1] and stop.actions[1].title, true)
-				for _, each in ipairs(stop.also or {}) do Add(each.kind, stop.actions[1] and stop.actions[1].title, true) end
-			end
-		end
-		if #all > 1 then lead.amongAll = all end
+-- A build as a job, worked out in turns (ShyQuest.lua). R.Assembly(rides) begins one; R.Assemble(A, over) goes on with it
+-- until over() says the turn is spent, and is true once all that is left is to put it in place; R.Build(A) does whatever
+-- is left and puts it in place, and R.Build() is all of it at once. rides: only the rides are worked out again, on the
+-- stops as they were chosen last (R.Rejourney). What a build writes besides its own stops is its own until it is in
+-- place (keep.Enter): the route that stands keeps what it was built with, and a pulse or a fit of the errands between
+-- two turns reads only that. Its stops are its own too (keep.Own).
+function keep.Get(t)
+	t.ahead, t.detoured, t.ledStep, t.wasHere, t.journeys, t.errandsFound = ahead, detoured, ledStep, wasHere, journeys, errandsFound
+	t.ranFirst, t.passed, t.holding, t.working = ranFirst, passed, holding, working
+	t.offGuide, t.skipped, t.journeysOpen, t.journeyKept, t.finds = R.offGuide, R.skipped, R.journeysOpen, R.journeyKept, R.finds
+	t.errandHead, t.errandAfter, t.zoned, t.urgent = keep.errandHead, keep.errandAfter, keep.zoned, keep.urgent
+	return t
+end
+function keep.Set(t)
+	ahead, detoured, ledStep, wasHere, journeys, errandsFound = t.ahead, t.detoured, t.ledStep, t.wasHere, t.journeys, t.errandsFound
+	ranFirst, passed, holding, working = t.ranFirst, t.passed, t.holding, t.working
+	R.offGuide, R.skipped, R.journeysOpen, R.journeyKept, R.finds = t.offGuide, t.skipped, t.journeysOpen, t.journeyKept, t.finds
+	keep.errandHead, keep.errandAfter, keep.zoned, keep.urgent = t.errandHead, t.errandAfter, t.zoned, t.urgent
+end
+function keep.Copy(t)
+	local copy = {}
+	for k, v in pairs(t) do copy[k] = v end
+	return copy
+end
+-- The build's own in place for its turn (R.making: the build it is), the route that stands's kept in A.stood.
+-- (A table written in place is the build's as a copy. A whole build lets go of the guide's way ahead and of the errands.)
+function keep.Enter(A)
+	A.making = R.making
+	R.making = R.making or (R.built or 0) + 1
+	keep.Get(A.stood)
+	if not A.own then
+		local own = keep.Get({})
+		own.journeyKept, own.finds, own.passed, own.holding = keep.Copy(R.journeyKept), keep.Copy(R.finds), keep.Copy(passed), keep.Copy(holding)
+		if not A.rides then own.ahead, own.errandsFound = nil, false end
+		A.own, A.wiped = own, keep.wiped
 	end
-	Shy.Clock("route: what is found with the lead"):Lap(debugprofilestop() - tick)
-	-- (Last: every stop kept is the table it was, holding what this build made of it.)
-	tick = debugprofilestop()
-	local added, removed, changed, moved, why = Keep(R.stops, keep.stops)
-	-- (The catch-up steps are drawn on both maps too: one that came, went or changed is a change.)
-	local offeredAdded, offeredRemoved, offeredChanged, offeredMoved = Keep(R.offered, keep.offered)
-	local offeredSame = #offeredAdded == 0 and #offeredRemoved == 0 and #offeredChanged == 0 and not offeredMoved
-	Shy.Clock("route: keeping stops"):Lap(debugprofilestop() - tick)
-	R.changes = { built = R.built, added = added, removed = removed, changed = changed, moved = moved, why = why,
-		same = #added == 0 and #removed == 0 and #changed == 0 and not moved and offeredSame }
-	tick = debugprofilestop()
-	if not R.changes.same then keep.Ahead() end
-	Shy.Clock("route: ahead"):Lap(debugprofilestop() - tick)
-	wipe(goalStops)
-	for _, stop in ipairs(R.stops) do
-		local action = stop.actions and stop.actions[1]
-		if stop.shape and action and action.kind == "goal" then goalStops[action.id] = stop end
-	end
-	return R.stops
+	keep.Set(A.own)
+end
+function keep.Leave(A)
+	keep.Get(A.own)
+	keep.Set(A.stood)
+	R.making = A.making
 end
 
-function R.Build()
-	-- (Counted: what is worked out once a build, R.Objectives, knows when it is stale.)
-	R.built = (R.built or 0) + 1
-	errandsFound = false
+-- The steps of a build, each fn(A, over): true once done.
+-- The guide's live steps, and the quests nearby as stops.
+function keep.Collect(A, over)
 	local tick = debugprofilestop()
-	local took = R.StepsTaken()
-	local guided = GuideStops(false, took)
-	TakenFirst(guided, took)
-	Shy.Clock("route: guide stops"):Lap(debugprofilestop() - tick)
+	if not A.guided then
+		local took = R.StepsTaken()
+		A.guided = keep.OwnAll(GuideStops(false, took))
+		TakenFirst(A.guided, took)
+		Shy.Clock("route: guide stops"):Lap(debugprofilestop() - tick)
+		A.sub = "quests"
+		if over and over() then return false end
+		tick = debugprofilestop()
+	end
+	local guided = A.guided
 	-- Quests of the live steps: super-tracking one must not add a second stop above the step.
 	local led = {}
 	for _, stop in ipairs(guided) do
 		for _, action in ipairs(stop.view.actions) do led[action.id] = true end
 	end
-	tick = debugprofilestop()
 	-- A dungeon run (Run.lua) is a mode of its own: its steps, where you send yourself (your own route, Plan.lua:
 	-- the way to the dungeon's door, something found, a spot set on the map, a quest picked; and the quest you
 	-- singled out) and what can't wait
@@ -4414,7 +5211,15 @@ function R.Build()
 	for _, entry in ipairs(run and ns.Plan and ns.Plan.List and ns.Plan.List() or {}) do
 		if entry.quest then quests = true end
 	end
-	local nearby = quests and WithoutGuided(Build(), guided) or {}
+	local built = {}
+	if quests then
+		A.building = A.building or {}
+		built = Build(A.building, over)
+		A.nearbyMs = (A.nearbyMs or 0) + debugprofilestop() - tick
+		if not built then return false end
+		tick = debugprofilestop()
+	end
+	local nearby = keep.OwnAll(quests and WithoutGuided(built, guided) or {})
 	-- The quests you picked (Plan.lua) go with your route, in its order: their stops leave the rest's.
 	local picks = Picks(nearby)
 	-- (During a run, the rest of them only for Order to find the one you singled out among.)
@@ -4434,7 +5239,14 @@ function R.Build()
 		end
 		nearby = WithoutExtras(nearby)
 	end
-	local route = Order(nearby, led)
+	Shy.Clock("route: nearby stops"):Lap((A.nearbyMs or 0) + debugprofilestop() - tick)
+	A.led, A.run, A.nearby, A.picks, A.sub = led, run, nearby, picks, nil
+	return true
+end
+-- Their order: nearest on from here.
+function keep.Ordered(A)
+	local tick = debugprofilestop()
+	local route = Order(A.nearby, A.led)
 	-- A fight out of the player's reach (Steep) waits behind everything else the route has, in the order it had:
 	-- nobody is led to what is three or more levels above them while there is anything else to do. One the
 	-- player singled out is theirs to judge.
@@ -4443,59 +5255,115 @@ function R.Build()
 		if route[i].steep and not route[i].chosen then table.insert(waits, 1, table.remove(route, i)) end
 	end
 	for _, stop in ipairs(waits) do route[#route + 1] = stop end
-	if run then
+	if A.run then
 		-- (Of the quests nearby a run keeps the one you singled out, where it leads.)
 		for i = #route, 1, -1 do
 			if not route[i].chosen then table.remove(route, i) end
 		end
 	end
-	Shy.Clock("route: nearby stops"):Lap(debugprofilestop() - tick)
-	-- The guide leads, after a singled-out stop and any detours.
-	tick = debugprofilestop()
-	local at = (route[1] and route[1].chosen) and 2 or 1
-	local lead = guided[1]
-	local went = {}
-	ahead = nil
-	if lead and not lead.side and not lead.taken then
-		local grind = OnlyGrind(lead)
-		local first, rest = {}, {}
-		for i = at, #route do
-			local stop = route[i]
-			local goes, why = Detour(stop, lead, grind)
+	A.route = route
+	Shy.Clock("route: nearby order"):Lap(debugprofilestop() - tick)
+	return true
+end
+-- The guide's way ahead, which the detours weigh against (Ahead), walked a place at a time. (All at once, only where a
+-- detour asks for it.)
+function keep.Walked(A, over)
+	local lead = A.guided[1]
+	if not over or ahead or not (lead and not lead.side and not lead.taken) then return true end
+	A.walked = A.walked or 0
+	while A.walked < FORWARD.steps do
+		A.walked = A.walked + 1
+		-- (The guide has no more places: the walk is done.)
+		if #G.Upcoming(A.walked, false) < A.walked then A.walked = FORWARD.steps end
+		if over() then return false end
+	end
+	-- (Then what each of those steps asks for, a step a turn.)
+	local views = G.Upcoming(FORWARD.steps, false)
+	A.ahead = A.ahead or { of = {}, all = {} }
+	while #A.ahead < #views do
+		keep.AheadStep(A.ahead, views[#A.ahead + 1])
+		if #A.ahead < #views and over() then return false end
+	end
+	ahead = A.ahead
+	return true
+end
+-- The guide leads, after a singled-out stop and any detours.
+function keep.Detours(A, over)
+	local route, lead = A.route, A.guided[1]
+	if not A.went then
+		A.went, A.first, A.rest, A.detourMs = {}, {}, {}, 0
+		A.at = (route[1] and route[1].chosen) and 2 or 1
+		A.next = A.at
+		A.detouring = lead and not lead.side and not lead.taken
+		A.grind = A.detouring and OnlyGrind(lead)
+	end
+	if A.detouring then
+		while A.next <= #route do
+			local tick = debugprofilestop()
+			local stop = route[A.next]
+			A.next = A.next + 1
+			local goes, why = Detour(stop, lead, A.grind)
 			if goes then
 				-- The reason, for the card's heading: "clock", "failed", "class", "grind", or true (on the way).
-				stop.detour = why or (grind and "grind") or true
-				went[stop.kind .. stop.actions[1].id] = true
-				first[#first + 1] = stop
+				stop.detour = why or (A.grind and "grind") or true
+				A.went[stop.kind .. stop.actions[1].id] = true
+				A.first[#A.first + 1] = stop
 			else
-				rest[#rest + 1] = stop
+				A.rest[#A.rest + 1] = stop
 			end
+			A.detourMs = A.detourMs + debugprofilestop() - tick
+			if over and A.next <= #route and over() then return false end
 		end
-		for i = #route, at, -1 do route[i] = nil end
-		for _, stop in ipairs(first) do route[#route + 1] = stop end
-		at = #route + 1
-		for _, stop in ipairs(rest) do route[#route + 1] = stop end
 	end
-	detoured = went
+	local tick = debugprofilestop()
+	local at = A.at
+	if A.detouring then
+		for i = #route, at, -1 do route[i] = nil end
+		for _, stop in ipairs(A.first) do route[#route + 1] = stop end
+		at = #route + 1
+		for _, stop in ipairs(A.rest) do route[#route + 1] = stop end
+	end
+	detoured = A.went
 	-- With only side steps live, timed stops still go before them.
 	if not (lead and not lead.side) then
 		while route[at] and route[at].clock do at = at + 1 end
 	end
-	local steps = HereFirst(guided)
+	local steps = HereFirst(A.guided)
 	for i, stop in ipairs(steps) do table.insert(route, at + i - 1, stop) end
 	ledStep = route[1] and route[1].kind == "guide" and route[1].view.step.index or nil
-	Shy.Clock("route: the guide's detours"):Lap(debugprofilestop() - tick)
-	-- Errands on the way go right after a singled-out stop; the rest after the guide's steps,
-	-- or without a guide after the lead stop.
-	local head = (route[1] and route[1].chosen) and 2 or 1
-	tick = debugprofilestop()
-	local now, later, urgent = Errands(route[head], route)
-	if run then now, later = {}, {} end
-	Shy.Clock("route: errands"):Lap(debugprofilestop() - tick)
+	A.steps = steps
+	Shy.Clock("route: the guide's detours"):Lap(A.detourMs + debugprofilestop() - tick)
+	return true
+end
+-- Errands on the way go right after a singled-out stop; the rest after the guide's steps, or without a guide after the
+-- lead stop.
+function keep.Errands(A, over)
+	local route = A.route
+	if not A.errands then
+		A.head = (route[1] and route[1].chosen) and 2 or 1
+		A.errands, A.errandMs = {}, 0
+		A.snap = SAME.Snap(route, A.head)
+	end
+	local tick = debugprofilestop()
+	local now, later, urgent = Errands(route[A.head], route, A.errands, over)
+	A.errandMs = A.errandMs + debugprofilestop() - tick
+	if not now then return false end
+	SAME.Note(A.snap.out.first, now)
+	SAME.Note(A.snap.out.rest, later)
+	SAME.Note(A.snap.out.urgent, urgent)
+	Shy.Clock("route: errands"):Lap(A.errandMs)
+	if A.run then now, later = {}, {} end
+	A.now, A.later, A.urgent = now, later, urgent
+	return true
+end
+-- Your own route, the errands in place, and the zones.
+function keep.Planned(A)
+	local route, head, lead = A.route, A.head, A.guided[1]
+	local now, later = A.now, A.later
 	-- (After the guide's steps, wherever they stand now. Kept so a fight or a loot can put the errands
 	-- back without building the route again: only they come and go then.)
 	local after = math.min(#route + 1, head + 1)
-	for i, stop in ipairs(#steps > 0 and route or {}) do
+	for i, stop in ipairs(#A.steps > 0 and route or {}) do
 		if stop.kind == "guide" then after = i + 1 end
 	end
 	keep.errandHead = route[head] and R.Ident(route[head]) or false
@@ -4503,11 +5371,12 @@ function R.Build()
 	-- Your own route (Plan.lua) leads everything but what can't wait: the places you sent yourself to. The errands
 	-- were weighed against what the guide or the nearest stop would lead to; ahead of your route goes only one
 	-- you stand at or pass on the way to its first stop (YourWay), the rest after it.
-	tick = debugprofilestop()
+	local tick = debugprofilestop()
 	-- (During a dungeon run too: where you send yourself leads whatever the card is showing.)
-	local own = ns.Plan and ns.Plan.Stops(function(entry) return picks[entry.quest] end) or {}
-	local ahead = {}
-	if own[1] then now, ahead = YourWay(now, own[1]) end
+	local picks = A.picks
+	local own = keep.OwnAll(ns.Plan and ns.Plan.Stops(function(entry) return picks[entry.quest] end) or {})
+	local first = {}
+	if own[1] then now, first = YourWay(now, own[1]) end
 	for i, stop in ipairs(later) do table.insert(route, after + i - 1, stop) end
 	for i, stop in ipairs(now) do table.insert(route, head + i - 1, stop) end
 	-- (A step of the guide you took is the latest choice: your route goes on after it.)
@@ -4516,22 +5385,329 @@ function R.Build()
 		if stop == lead then base = i break end
 	end
 	for i, stop in ipairs(own) do table.insert(route, base + i, stop) end
-	for i, stop in ipairs(ahead) do table.insert(route, base + i, stop) end
+	for i, stop in ipairs(first) do table.insert(route, base + i, stop) end
 	Shy.Clock("route: your plan"):Lap(debugprofilestop() - tick)
 	tick = debugprofilestop()
-	local zoned = run and route or AddZones(route)
+	local zoned = keep.OwnAll(A.run and route or AddZones(route))
 	Shy.Clock("route: zones"):Lap(debugprofilestop() - tick)
 	-- (Kept for a build that only works the rides out again: R.Rejourney.)
-	keep.zoned, keep.urgent = zoned, urgent
-	return keep.Finish(zoned, urgent)
+	keep.zoned, keep.urgent = zoned, A.urgent
+	return true
+end
+-- The rides to the stops chosen (keep.zoned), what can't wait (keep.urgent), the guide's steps to catch up on, and what
+-- is found with the lead.
+function keep.Journeys(A, over)
+	if not A.riding then A.riding, A.ridden = keep.OwnAll({ unpack(keep.zoned) }), {} end
+	if not A.stops then
+		local stops = WithJourneys(A.riding, A.ridden, over)
+		if not stops then return false end
+		-- What can't wait leads everything: a singled-out stop, a flight, a zone to go to.
+		for i, stop in ipairs(keep.urgent) do table.insert(stops, i, keep.Own(stop)) end
+		A.stops, A.sub = stops, "offered"
+		if over and over() then return false end
+	end
+	local stops = A.stops
+	local tick = debugprofilestop()
+	if not A.offered then
+		A.offered = keep.OwnAll(GuideStops(true))
+		Shy.Clock("route: offered steps"):Lap(debugprofilestop() - tick)
+		A.sub = "found"
+		if over and over() then return false end
+	end
+	-- Standing on more than one ground at once (one lies inside another): the leading stop knows what
+	-- else is found here (R.Found names it, the card's caption says the kinds): its own ({ kind, name =
+	-- what it is got from }), then each other quest's stop ({ kind, name = the quest, quest = true }).
+	-- (A stop is the table it was last build: what was found with it then is not what is found now.)
+	for _, stop in ipairs(stops) do stop.amongAll = nil end
+	tick = debugprofilestop()
+	local lead
+	for _, stop in ipairs(stops) do
+		if stop.kind ~= "fly" and stop.kind ~= "errand" then
+			lead = stop
+			break
+		end
+	end
+	if lead and lead.among then
+		local all, seen = { { kind = lead.among, name = lead.source and lead.source.name } }, {}
+		local function Add(kind, name, quest)
+			local key = kind .. (name or "")
+			if not seen[key] then
+				seen[key] = true
+				all[#all + 1] = { kind = kind, name = name, quest = quest }
+			end
+		end
+		for _, each in ipairs(lead.also or {}) do Add(each.kind, each.name) end
+		for _, stop in ipairs(stops) do
+			if stop ~= lead and stop.among and stop.kind ~= "errand" then
+				Add(stop.among, stop.actions[1] and stop.actions[1].title, true)
+				for _, each in ipairs(stop.also or {}) do Add(each.kind, stop.actions[1] and stop.actions[1].title, true) end
+			end
+		end
+		if #all > 1 then lead.amongAll = all end
+	end
+	Shy.Clock("route: what is found with the lead"):Lap(debugprofilestop() - tick)
+	A.stops = stops
+	return true
+end
+-- What each stop shows, against what it showed last (Keep). (All at once, Keep walks them itself.)
+function keep.Prints(A, over)
+	if not over then return true end
+	local tick = debugprofilestop()
+	if not A.made then A.made, A.offeredMade, A.printedFor = {}, {}, R.built end
+	local done = keep.Printed(A.stops, keep.prints.stops, A.made, over)
+	if done then done = keep.Printed(A.offered, keep.prints.offered, A.offeredMade, over) end
+	A.keepMs = (A.keepMs or 0) + debugprofilestop() - tick
+	return done
+end
+keep.STAGES = { keep.Collect, keep.Ordered, keep.Walked, keep.Detours, keep.Errands, keep.Planned, keep.Journeys, keep.Prints }
+keep.JOURNEYS = 7
+
+-- The build put in place, and what the card and the maps are told. Returns the stops.
+function keep.Publish(A)
+	-- (Worked out against prints a fit of the errands has since written over: worked out again.)
+	local fresh = A.printedFor == R.built
+	R.built = (R.built or 0) + 1
+	R.making = A.making
+	if EFFORT.owed then R.buys, EFFORT.owed = R.buys + EFFORT.owed, nil end
+	-- (Every kept journey let go meanwhile: so are the build's.)
+	if A.wiped ~= keep.wiped then wipe(R.journeyKept) end
+	keep.TakeAnswers(A.errands)
+	R.stops, R.offered = A.stops, A.offered
+	-- (Last: every stop kept is the table it was, holding what this build made of it.)
+	local tick = debugprofilestop()
+	local added, removed, changed, moved, why = Keep(R.stops, keep.stops, keep.prints.stops, fresh and A.made or nil)
+	-- (The catch-up steps are drawn on both maps too: one that came, went or changed is a change.)
+	local offeredAdded, offeredRemoved, offeredChanged, offeredMoved = Keep(R.offered, keep.offered, keep.prints.offered,
+		fresh and A.offeredMade or nil)
+	local offeredSame = #offeredAdded == 0 and #offeredRemoved == 0 and #offeredChanged == 0 and not offeredMoved
+	-- (Each with its key from the first, map drawn or not. One kept with a key keeps it.)
+	for _, stop in ipairs(R.stops) do
+		if stop.key == nil then ns.StopKey(stop) end
+	end
+	for _, stop in ipairs(R.offered or NONE) do
+		if stop.key == nil and stop.view then ns.StopKey(stop, "catch") end
+	end
+	Shy.Clock("route: keeping stops"):Lap((A.keepMs or 0) + debugprofilestop() - tick)
+	R.changes = { built = R.built, added = added, removed = removed, changed = changed, moved = moved, why = why,
+		same = #added == 0 and #removed == 0 and #changed == 0 and not moved and offeredSame }
+	tick = debugprofilestop()
+	if not R.changes.same then keep.Ahead() end
+	Shy.Clock("route: ahead"):Lap(debugprofilestop() - tick)
+	wipe(goalStops)
+	for _, stop in ipairs(R.stops) do
+		local action = stop.actions and stop.actions[1]
+		if stop.shape and action and action.kind == "goal" then goalStops[action.id] = stop end
+	end
+	if R.journeysOpen then R.Recheck() end
+	SAME.Published(A)
+	return R.stops
+end
+
+-- What a build reads, read now into k (SAME.KEY; J: the build in turns, what it was asked for).
+function SAME.Read(k, J)
+	local stock = ns.Stock
+	k.stamp, k.version, k.level = L.stamp, L.version, L.Level()
+	k.guide, k.current = G.stamp, G.current or false
+	k.continent, k.map, k.north, k.west = W.continent or false, W.map or false, W.north or false, W.west or false
+	k.known, k.aloft, k.carried = W.Known() == true, W.aloft == true, ns.Carried() and true or false
+	k.fight, k.dead = InCombatLockdown() and true or false, UnitIsDeadOrGhost("player") and true or false
+	k.money, k.bags, k.singled, k.following = Shy.Money(), SAME.bags, R.Singled(), ns.Following() and true or false
+	k.drops, k.said, k.fresh, k.applies = D.dropsVersion, stock and stock.version or false, Sourced().fresh, SAME.applies
+	k.built, k.held, k.reuse = R.built or 0, J.held and true or false, J.reuse and true or false
+	k.party = ns.Party and ns.Party.Version() or false
+	k.group = GetNumGroupMembers()
+	-- (A guide that asks for an area by name reads the part of the zone you stand in: GetSubZoneText's, ShyQuest.lua's within.)
+	k.area = G.readsArea == true and GetSubZoneText() or false
+	k.timed = false
+	for _, entry in ipairs(L.order) do
+		if entry.ends then k.timed = true end
+	end
+end
+-- The first of SAME.KEY that differs, or nil.
+function SAME.Moved(a, b)
+	for _, name in ipairs(SAME.KEY) do
+		if a[name] ~= b[name] then return name end
+	end
+end
+-- Whether nothing the build in turns J reads has moved since the last build put in place. Read for it either way.
+function R.Same(J)
+	local k = SAME.next
+	SAME.Read(k, J)
+	SAME.pending, SAME.unsure = true, W.unsure
+	return SAME.sure and not k.timed and SAME.Moved(k, SAME.was) == nil
+end
+-- The build put in place: what it read is the last build's, and it is sure of it while every way it weighed was the
+-- ground's last word and no journey is still worked out.
+function SAME.Published(A)
+	if SAME.pending and A.snap and not A.rides then
+		SAME.was, SAME.next = SAME.next, SAME.was
+		SAME.was.built = R.built
+		SAME.snap = A.snap
+		SAME.sure = W.unsure == SAME.unsure and not R.journeysOpen
+	else
+		SAME.sure = false
+	end
+	SAME.pending = false
+end
+
+-- What the errands were given (copies of the route's stops as they stood) and what they said (by list: each stop's
+-- ident and print), in the set the last build put in place doesn't hold.
+SAME.sets = {}
+for i = 1, 2 do
+	SAME.sets[i] = { n = 0, head = 1, stops = {}, lists = {}, route = {}, out = {} }
+	for _, name in ipairs({ "first", "rest", "urgent" }) do SAME.sets[i].out[name] = { n = 0, stops = {}, lists = {}, route = {} } end
+end
+-- Copies of a list's stops into `into` (its own tables, written over each time), as they stand now: what is done to
+-- the stops after leaves them as they were.
+function SAME.Copy(into, list)
+	local n = #list
+	for i = 1, n do
+		local stop, copy = list[i], into.stops[i]
+		if not copy then
+			copy = {}
+			into.stops[i] = copy
+		end
+		wipe(copy)
+		for key, value in pairs(stop) do copy[key] = value end
+		if stop.actions then
+			local actions = into.lists[i] or {}
+			into.lists[i] = actions
+			wipe(actions)
+			for j, action in ipairs(stop.actions) do actions[j] = action end
+			copy.actions = actions
+		end
+		into.route[i] = copy
+	end
+	for i = n + 1, #into.stops do
+		wipe(into.stops[i])
+		into.route[i] = nil
+	end
+	into.n = n
+end
+function SAME.Snap(route, head)
+	local set = SAME.sets[1] ~= SAME.snap and SAME.sets[1] or SAME.sets[2]
+	SAME.Copy(set, route)
+	set.head = head
+	return set
+end
+SAME.Note = SAME.Copy
+-- Whether a list says what it said (SAME.Note): each stop the same one, its print the same. (Printed only here, as the
+-- errands are asked again: a build that moved pays for none of it.)
+SAME.print, SAME.seen, SAME.seenWas = {}, {}, {}
+function SAME.Says(out, list)
+	if out.n ~= #list then return false end
+	local print, seen, seenWas = SAME.print, SAME.seen, SAME.seenWas
+	wipe(seen)
+	wipe(seenWas)
+	for i, stop in ipairs(list) do
+		local was = out.route[i]
+		if keep.Ident(stop, seen) ~= keep.Ident(was, seenWas) then return false end
+		print.n = nil
+		keep.Print(was, print)
+		if keep.Print(stop, print) then return false end
+	end
+	return true
+end
+-- The errands asked again, in a build's turns (A.probed: true once they said the same, false where anything differs).
+function keep.Probe(A, over)
+	local set = SAME.snap
+	if not A.errands then
+		A.errands, A.unsure = {}, W.unsure
+		A.route = { unpack(set.route, 1, set.n) }
+		SAME.worked = SAME.worked + 1
+	end
+	local first, rest, urgent = Errands(A.route[set.head], A.route, A.errands, over)
+	if not first then return end
+	local out = set.out
+	A.probed = W.unsure == A.unsure and SAME.Says(out.first, first) and SAME.Says(out.rest, rest) and SAME.Says(out.urgent, urgent)
+	-- (What they said is written over where it differs: nothing is kept on it until a build is put in place.)
+	-- (The build that follows is sure or not of its own ways, from here.)
+	if not A.probed then SAME.sure, SAME.unsure = false, W.unsure end
+end
+function R.Probe(A, over)
+	keep.Enter(A)
+	local ok, err = pcall(keep.Probe, A, over)
+	keep.Leave(A)
+	if not ok then error(err, 0) end
+	return A.probed ~= nil
+end
+-- Whether the probe said the same: the route stands, the errands' answers taken as they were found.
+function R.Kept(A)
+	if not A.probed then return false end
+	keep.TakeAnswers(A.errands)
+	return true
+end
+SAME.watch = CreateFrame("Frame")
+for _, event in ipairs({ "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_EQUIPMENT_CHANGED" }) do SAME.watch:RegisterEvent(event) end
+SAME.watch:SetScript("OnEvent", function() SAME.bags = SAME.bags + 1 end)
+ns.OnApply(function() SAME.applies = SAME.applies + 1 end)
+-- (For a test: how many builds were asked, and kept the route as it stood.)
+function R.SameCounts() return SAME.worked, PREP.worked end
+
+function keep.Run(A, over)
+	local stages = keep.STAGES
+	while A.stage <= #stages do
+		if stages[A.stage](A, over) then A.stage = A.stage + 1 end
+		if over and A.stage <= #stages and over() then return end
+	end
+end
+function R.Assembly(rides)
+	local A = { stage = 1, stood = {} }
+	if rides and keep.zoned then A.rides, A.stage = true, keep.JOURNEYS end
+	return A
+end
+function R.Assemble(A, over)
+	keep.Enter(A)
+	local ok, err = pcall(keep.Run, A, over)
+	keep.Leave(A)
+	if not ok then error(err, 0) end
+	return A.stage > #keep.STAGES
+end
+-- What is left of a build, and the build put in place.
+function keep.Whole(A)
+	keep.Enter(A)
+	local ok, err = pcall(keep.Run, A)
+	if not ok then
+		keep.Leave(A)
+		error(err, 0)
+	end
+	return keep.Publish(A)
+end
+
+function R.Build(A)
+	return keep.Whole(A or R.Assembly())
 end
 
 -- Only a journey came to be known since the last build (ShyQuest.lua): the rides are worked out again on the stops
 -- as they were chosen then. Nothing else is chosen again. With no build to go on from, a whole one.
-function R.Rejourney()
-	if not keep.zoned then return R.Build() end
+function R.Rejourney(A)
+	A = A or R.Assembly(true)
+	if not A.rides then return R.Build(A) end
+	return keep.Whole(A)
+end
+
+-- Another theme: the guide's steps on the route colored again (Guide.lua, G.Recolor), the stops left standing.
+-- Those whose words changed are told as changed, their prints written over; the route is the same otherwise.
+function keep.Recolored(list, prints, changed)
+	for _, stop in ipairs(list or NONE) do
+		if stop.view and ns.Guide.Recolor(stop.view) then
+			local print = stop.ident and prints[stop.ident]
+			if print then keep.Print(stop, print) end
+			stop.version = (stop.version or 0) + 1
+			changed[#changed + 1] = stop
+		end
+	end
+end
+function R.Recolor()
+	if not (ns.Guide and ns.Guide.Recolor and R.stops) then return false end
+	local changed, offered = {}, {}
+	keep.Recolored(R.stops, keep.prints.stops, changed)
+	keep.Recolored(R.offered, keep.prints.offered, offered)
+	-- (No words took another color: there is nothing to tell.)
+	if #changed == 0 and #offered == 0 then return false end
 	R.built = (R.built or 0) + 1
-	return keep.Finish(keep.zoned, keep.urgent)
+	R.changes = { built = R.built, added = {}, removed = {}, changed = changed, moved = false, same = false, recolored = true }
+	return true
 end
 
 -- The errand that leads a list of stops, by its ident: the first one before any stop that is neither an
@@ -4620,10 +5796,13 @@ function R.RefitErrands()
 		if (ridden or far) and ns.RefreshRoute then ns.RefreshRoute() end
 	end
 	R.stops = route
-	R.built = (R.built or 0) + 1
-	local added, removed, changed, moved = Keep(R.stops, keep.stops)
-	R.changes = { built = R.built, added = added, removed = removed, changed = changed, moved = moved,
-		same = #added == 0 and #removed == 0 and #changed == 0 and not moved }
+	local added, removed, changed, moved = Keep(R.stops, keep.stops, keep.prints.stops)
+	-- (The same stops, in the same order, each showing what it did: the route as it was told. Nothing is told
+	-- again, and R.built stands, so what is kept by it stays.)
+	if #added > 0 or #removed > 0 or #changed > 0 or moved then
+		R.built = (R.built or 0) + 1
+		R.changes = { built = R.built, added = added, removed = removed, changed = changed, moved = moved, same = false }
+	end
 	Shy.Clock("route: errands only"):Lap(debugprofilestop() - tick)
 	return R.stops
 end
@@ -4918,10 +6097,11 @@ end
 -- A journey kept (R.journeyKept) is of the flights known and what the character can do: a flight point
 -- learned, a fall that can be slowed or water walked on, or the roads kept to make it another one.
 Shy:On("SHY_TERRAIN", function(why)
-	if why == "flights" or why == "moves" or why == "roads" or why == "pace" then R.Forget() end
+	if why == "flights" or why == "moves" or why == "roads" or why == "pace" or why == "way" then R.Forget() end
 	-- A flight point learned: the stop sending you for it goes, and the ways by it are built (on the next pulse).
-	-- (The character's pace changed, a first mount: a flight their riding beats goes as well.)
-	if why == "flights" or why == "pace" then ns.RefreshRoute() end
+	-- (The character's pace changed, a first mount: a flight their riding beats goes as well. ShyWay turned off
+	-- or on: every journey is another.)
+	if why == "flights" or why == "pace" or why == "way" then ns.RefreshRoute() end
 end)
 -- ... and of where you are: a loading screen, or somewhere else at once (the stone, a portal: R.LEAP yards
 -- between two looks) makes every kept journey and nearest place another one. Walking on into the next zone
@@ -4931,6 +6111,7 @@ R.forgotten = 0   -- counts R.Forget: what others keep of where you were (Hearth
 function R.Forget()
 	R.forgotten = R.forgotten + 1
 	wipe(R.journeyKept)
+	keep.wiped = keep.wiped + 1
 	if W.ForgetNearest then W.ForgetNearest() end
 end
 do
@@ -4938,10 +6119,34 @@ do
 	watch:RegisterEvent("PLAYER_ENTERING_WORLD")
 	Shy.Entered(watch)
 	watch:SetScript("OnEvent", R.Forget)
-	local lastN, lastW, lastC
-	C_Timer.NewTicker(1, function()
+	-- (Looked at once a second while you move, and once more after you stop: standing, your place can't change. A
+	-- stone or a portal moves you with no key held, which the core sees as moving too.)
+	local lastN, lastW, lastC, looking, Again
+	local Look = Shy.Clocked("route: a leap looked for", function()
 		local n, w, c = W.north, W.west, W.continent
 		if n and lastN and (c ~= lastC or W.Between(n, w, lastN, lastW) > R.LEAP) then R.Forget() end
 		lastN, lastW, lastC = n, w, c
 	end)
+	-- (A flight is no leap: it rests from take-off, and where it lands is where the route stood on. Looked for anew
+	-- from there.)
+	function Again()
+		if ns.Flying() then
+			lastN, looking = nil, false
+			return
+		end
+		Look()
+		if Shy.Moving() then
+			C_Timer.After(1, Again)
+		else
+			looking = false
+		end
+	end
+	local function Moving(moving)
+		if moving and not looking then
+			looking = true
+			C_Timer.After(1, Again)
+		end
+	end
+	Shy:On("SHY_MOVING", Moving)
+	ns.OnFlight(function() Moving(Shy.Moving()) end)
 end

@@ -31,8 +31,8 @@ end
 local SEPARATOR = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR
 
 -- The bar's color says who it is, so every name is one light ink.
-T.INK = { 0.957, 0.941, 0.906 }
-T.GONE = { 0.55, 0.54, 0.51 }      -- dead or offline
+T.INK = Shy.UI.colors.worldInk
+T.GONE = Shy.Theme.SIGN.dead       -- dead or offline
 
 -- Dead and offline are never secret. A name is inked on every change of health: told only when it changes.
 -- (In a look that letters our words its way, the game's, a name is in its gold, as its frames have theirs.)
@@ -47,16 +47,29 @@ function T.InkName(fs, unit, game)
 end
 
 -- A name cut to its frame, kept by limit, raid group and name: working it out takes a dozen strings.
+-- (Kept by limit, then group, then name: asking builds no key.)
 local cut, cutCount = {}, 0
 local function Cut(name, group, limit)
-	local key = limit .. (group and (":" .. group) or "") .. ":" .. name
-	local text = cut[key]
+	local byLimit = cut[limit]
+	if not byLimit then
+		byLimit = {}
+		cut[limit] = byLimit
+	end
+	local byGroup = byLimit[group or false]
+	if not byGroup then
+		byGroup = {}
+		byLimit[group or false] = byGroup
+	end
+	local text = byGroup[name]
 	if not text then
 		if cutCount >= 400 then
-			cut, cutCount = {}, 0
+			wipe(cut)
+			cutCount = 0
+			byGroup = {}
+			cut[limit] = { [group or false] = byGroup }
 		end
 		text = T.NameText(name, group, limit)
-		cut[key], cutCount = text, cutCount + 1
+		byGroup[name], cutCount = text, cutCount + 1
 	end
 	return text
 end
@@ -114,13 +127,19 @@ end
 
 -- A sample member's name and health (the test party: `s` = { name, hp, max }), written as a party member's are:
 -- the first name cut to `limit`, and what is missing.
-function T.WriteSample(name, segs, s, limit)
+-- (`short`, `mode`, `cell`: as T.WriteHealth's; a party's sample says what is missing.)
+function T.WriteSample(name, segs, s, limit, short, mode, cell)
 	if name.shyInk ~= T.INK then
 		name.shyInk = T.INK
 		name:SetTextColor(T.INK[1], T.INK[2], T.INK[3])
 	end
 	Say(name, Units.Sub(s.name, 1, limit))
-	T.WriteSampleHealth(segs, s)
+	T.WriteSampleHealth(segs, s, short, mode, cell)
+end
+
+-- A sample's name alone, cut to `limit` letters.
+function T.WriteSampleName(name, s, limit)
+	Say(name, Units.Sub(s.name, 1, limit))
 end
 
 -- Health, as T.db.healthText asks (`mode`): "smart" says the one number you'd read (your own health, what a friend is
@@ -133,6 +152,15 @@ local BONE, DIM, LOST, LOW = "ece8de", "b7b3a8", "ff6b61", "ffb08a"
 local LOW_AT = 0.35   -- under this share of health the number turns warm
 local DEAD, OFFLINE, RAISED = Paint("ff7a5c", "Dead"), Paint("9b9b9b", "Offline"), Paint("ffcf61", "Being raised")
 local BAR = Paint(DIM, "||")
+-- One of a raid's cells says more of who can't be healed, in fewer letters: who has released, who is being raised,
+-- and, with nothing else to say, who is away.
+local GHOST, REZ, AWAY = Paint("ff7a5c", "Ghost"), Paint("ffcf61", "Rez"), Paint("9b9b9b", "Away")
+
+-- What a short line says in the end: its words, or "Away" for someone away with nothing else to say.
+local function Out(parts, s)
+	if #parts == 0 and s.away then return AWAY end
+	return table.concat(parts, " ")
+end
 
 -- The mode a frame says its health in: "smart" made one of the others for who they are.
 local function Mode(mode, own, friend)
@@ -142,23 +170,31 @@ local function Mode(mode, own, friend)
 end
 T.HealthMode = Mode
 
--- s: { hp, max, dead, offline, friend, own, rez, short, mode }. Not a friend includes neutral.
--- `short` says only what is missing; `rez`: someone is raising them.
+-- s: { hp, max, dead, offline, friend, own, rez, short, mode, cell, ghost, away }. Not a friend includes neutral.
+-- `short` says only what is missing; `rez`: someone is raising them. `cell`: one of a raid's cells, which says
+-- `ghost` and `away` too.
+local spoken = {}   -- T.HealthText's words, gathered anew each time
 function T.HealthText(s)
 	local hp, max = s.hp, s.max
 	local missing = max - hp
 	local ink = hp / max < LOW_AT and LOW or BONE
 	local percent = Num(Units.Percent(hp, max)) .. "%"
-	local parts = {}
-	if s.dead then parts[#parts + 1] = s.rez and RAISED or DEAD end
+	local parts = wipe(spoken)
+	if s.dead then
+		if s.cell then
+			parts[#parts + 1] = s.rez and REZ or s.ghost and GHOST or DEAD
+		else
+			parts[#parts + 1] = s.rez and RAISED or DEAD
+		end
+	end
 	if s.offline then parts[#parts + 1] = OFFLINE end
 	if s.short then
 		if not s.dead and not s.offline and missing ~= 0 then parts[#parts + 1] = Paint(LOST, Short(-missing)) end
-		return table.concat(parts, " ")
+		return Out(parts, s)
 	end
 	local mode = Mode(s.mode, s.own, s.friend)
 	if mode ~= "full" then
-		if s.dead or mode == "none" then return table.concat(parts, " ") end
+		if s.dead or mode == "none" then return Out(parts, s) end
 		local said
 		if mode == "percent" then said = Paint(ink, percent)
 		elseif mode == "current" then said = Paint(ink, Short(hp))
@@ -191,15 +227,20 @@ local function Rgb(hex)
 	return ink[1], ink[2], ink[3]
 end
 
--- Curves the game evaluates on a secret percent.
+-- Curves the game evaluates on a secret percent. A color is a curve a channel ({ r, g, b, a }): a color curve hands
+-- back a new color table at every asking, a plain one a number.
 local curves
 local function Curves()
 	if curves then return curves end
 	local function Color(points)
-		local curve = C_CurveUtil.CreateColorCurve()
-		curve:SetType(Enum.LuaCurveType.Linear)
-		for _, p in ipairs(points) do curve:AddPoint(p[1], CreateColor(p[2], p[3], p[4], p[5] or 1)) end
-		return curve
+		local channels = {}
+		for i = 1, 4 do
+			local curve = C_CurveUtil.CreateCurve()
+			curve:SetType(Enum.LuaCurveType.Linear)
+			for _, p in ipairs(points) do curve:AddPoint(p[1], i == 4 and (p[5] or 1) or p[i + 1]) end
+			channels[i] = curve
+		end
+		return channels
 	end
 	local hurt = C_CurveUtil.CreateCurve()
 	hurt:SetType(Enum.LuaCurveType.Linear)
@@ -219,12 +260,6 @@ local function Curves()
 		}),
 	}
 	return curves
-end
-
--- A curve's color as numbers for a setter; white if it isn't a readable color table.
-local function Unpack(color)
-	if Secret(color) or type(color) ~= "table" then return 1, 1, 1, 1 end
-	return color.r, color.g, color.b, color.a
 end
 
 -- Every health event writes every piece: one already showing the same plain text, color and alpha is left
@@ -264,22 +299,34 @@ local function Next(...)
 end
 
 -- A sample member's health in a party cell's words: what is missing.
-function T.WriteSampleHealth(segs, s)
+function T.WriteSampleHealth(segs, s, short, mode, cell)
 	if segs.told then segs.told.hp = nil end
 	for i = 2, #segs do Segment(segs[i], 1, 1, 1, 1, "") end
 	local words = reading
-	words.hp, words.max, words.dead, words.offline, words.friend, words.own, words.rez, words.short = s.hp, s.max, false, false, true, false, false, true
+	words.hp, words.max, words.friend, words.own, words.rez = s.hp, s.max, true, false, false
+	words.short, words.mode = short ~= false, mode
+	words.cell = cell == true
+	words.dead, words.offline = words.cell and s.dead == true, words.cell and s.offline == true
+	words.ghost, words.away = words.cell and s.ghost == true, words.cell and s.away == true
 	Segment(segs[1], 1, 1, 1, 1, T.HealthText(words))
 end
 
 -- segs: font strings in a row, [1] at the right end. One string when readable, one piece each when secret.
--- `short`: only what is missing; `mode`: T.db.healthText (see T.HealthText).
-function T.WriteHealth(segs, unit, short, mode)
+-- `short`: only what is missing; `mode`: T.db.healthText (see T.HealthText); `cell`: one of a raid's cells.
+function T.WriteHealth(segs, unit, short, mode, cell)
 	local hp, max, secret = Units.Health(unit)
 	local dead, offline, friend = Shy.UI.UnitDead(unit, true), Units.Offline(unit), Units.IsFriend(unit)
 	local own = unit == "player"
 	local rez = dead and UnitHasIncomingResurrection(unit)
 	if Secret(rez) then rez = false end
+	cell = cell == true
+	local ghost, away = false, false
+	if cell then
+		ghost = dead and UnitIsGhost(unit)
+		away = not dead and not offline and UnitIsAFK(unit)
+		if Secret(ghost) then ghost = false end
+		if Secret(away) then away = false end
+	end
 	-- What was last written here from plain numbers (segs.told): the same again writes nothing.
 	local told = segs.told
 	if not secret then
@@ -288,13 +335,14 @@ function T.WriteHealth(segs, unit, short, mode)
 			segs.told = told
 		end
 		if told.hp == hp and told.max == max and told.dead == dead and told.offline == offline and told.friend == friend
-			and told.rez == rez and told.short == short and told.mode == mode then return end
+			and told.rez == rez and told.short == short and told.mode == mode and told.ghost == ghost
+			and told.away == away then return end
 		told.hp, told.max, told.dead, told.offline, told.friend = hp, max, dead, offline, friend
-		told.rez, told.short, told.mode = rez, short, mode
+		told.rez, told.short, told.mode, told.ghost, told.away = rez, short, mode, ghost, away
 		for i = 2, #segs do Segment(segs[i], 1, 1, 1, 1, "") end
 		local s = reading
 		s.hp, s.max, s.dead, s.offline, s.friend, s.own, s.rez, s.short = hp, max, dead, offline, friend, own, rez, short
-		s.mode = mode
+		s.mode, s.cell, s.ghost, s.away = mode, cell, ghost, away
 		Segment(segs[1], 1, 1, 1, 1, T.HealthText(s))
 		return
 	end
@@ -304,11 +352,13 @@ function T.WriteHealth(segs, unit, short, mode)
 	-- Dead and offline are never secret.
 	if dead then
 		local word = rez and RAISED or DEAD
+		if cell then word = rez and REZ or ghost and GHOST or DEAD end
 		Segment(segs[1], 1, 1, 1, 1, offline and word .. " " .. OFFLINE or word)
 		return
 	end
 	local c = Curves()
-	local r, g, b = Unpack(UnitHealthPercent(unit, true, c.ink))
+	local ink = c.ink
+	local r, g, b = UnitHealthPercent(unit, true, ink[1]), UnitHealthPercent(unit, true, ink[2]), UnitHealthPercent(unit, true, ink[3])
 	local dr, dg, db = Rgb(DIM)
 	local lr, lg, lb = Rgb(LOST)
 	pieces.segs, pieces.n = segs, 1   -- (Next: the next piece to the left)
@@ -390,19 +440,34 @@ function T.PowerText(power, max)
 	return ""
 end
 
+-- T.PowerText's ink by the share, written by the game: power ticks several times a second, and no string is built.
+local function PowerInk(power, max)
+	local percent = Units.Percent(power, max)
+	if percent == 100 or power == 0 then return nil end
+	if percent > 70 then return "008000" end
+	if percent > 35 then return "ffff00" end
+	if percent < 35 then return "ff0000" end
+	return nil
+end
+
 function T.WritePower(fs, unit)
 	local power, max, secret = Units.Power(unit)
 	if not secret then
 		-- (The same numbers as last time say the same: nothing is written.)
 		if fs.shyPower == power and fs.shyPowerMax == max then return end
 		fs.shyPower, fs.shyPowerMax = power, max
-		Say(fs, T.PowerText(power, max))
+		local ink = PowerInk(power, max)
+		if ink then SayFormatted(fs, "|cff%s%.14g|r", ink, power) else Say(fs, "") end
+		if fs.shyWhite then return end
+		fs.shyWhite = true
 		fs:SetTextColor(1, 1, 1, 1)
 		return
 	end
-	fs.shyPower = nil
+	fs.shyPower, fs.shyWhite = nil, nil
 	SayFormatted(fs, "%s", power)
-	fs:SetTextColor(Unpack(UnitPowerPercent(unit, nil, false, Curves().power)))
+	local ink = Curves().power
+	fs:SetTextColor(UnitPowerPercent(unit, nil, false, ink[1]), UnitPowerPercent(unit, nil, false, ink[2]),
+		UnitPowerPercent(unit, nil, false, ink[3]), UnitPowerPercent(unit, nil, false, ink[4]))
 end
 
 -- Druid mana: on a druid's own frame while shapeshifted
@@ -410,8 +475,11 @@ end
 function T.WriteDruid(fs)
 	local mana, max = UnitPower("player", Enum.PowerType.Mana), UnitPowerMax("player", Enum.PowerType.Mana)
 	if Secret(mana, max) then
-		fs:SetText("")
-	else
-		fs:SetText(Num(mana) .. "/" .. Num(max))
+		fs.shyPower = nil
+		Say(fs, "")
+		return
 	end
+	if fs.shyPower == mana and fs.shyPowerMax == max then return end
+	fs.shyPower, fs.shyPowerMax = mana, max
+	SayFormatted(fs, "%.14g/%.14g", mana, max)
 end

@@ -42,6 +42,8 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyFarm\\Media\\ShyFarm",
 	smallIcon = "Interface\\AddOns\\ShyFarm\\Media\\ShyFarmSmall",
 	savedVariables = "ShyFarmDB",
+	-- What a code of your setup carries. `mine` stays yours.
+	share = { settings = "auction autoCheck fishing graph idle on sound tell value", mine = "rows", items = { graph = { "items", "gold" } } },
 	defaults = {
 		on = true,            -- the piece on screen while a session goes on
 		fishing = true,       -- fishing starts a session by itself
@@ -81,9 +83,12 @@ local function Say()
 	for _, fn in ipairs(appliers) do fn() end
 	if ns.RefreshOptions then ns.RefreshOptions() end   -- (the settings say how the session stands)
 end
-function ns.Changed(why)
-	-- (A price changed: what a kill is worth is reckoned again when next asked.)
-	if why == "price" and ns.Worth then ns.Worth.Stale() end
+function ns.Changed(why, item)
+	-- (A price changed, one thing's or any: what holds it is reckoned again where its value moved.)
+	local worth = ns.Worth
+	if why == "price" and worth and worth.Priced then
+		if item then worth.Priced(item) else worth.Recheck() end
+	end
 	for _, each in ipairs(whys) do
 		if each == why then return end
 	end

@@ -51,8 +51,12 @@ local function Holder(key, job, opts, made)
 				mine = text == job.name and "own" or "ours"
 			elseif kind == "spell" and job.spell then
 				local name = C_Spell.GetSpellName(id)
-				for _, spell in ipairs(type(job.spell) == "table" and job.spell or { job.spell }) do
-					if name and C_Spell.GetSpellName(spell) == name then mine = "own" end
+				if type(job.spell) == "table" then
+					for _, spell in ipairs(job.spell) do
+						if name and C_Spell.GetSpellName(spell) == name then mine = "own" end
+					end
+				elseif name and C_Spell.GetSpellName(job.spell) == name then
+					mine = "own"
 				end
 			end
 			if not mine then return "yours" end

@@ -28,7 +28,8 @@ local Notes = {}
 ns.Notes = Notes
 
 local K = {
-	SIZE = 20,              -- a note's mark, units on screen
+	SIZE = ns.MarkSide("glyph"),   -- a note's picture: its side, units on screen
+	INK = 0.85,             -- how strong the note's own color glows under it
 	WORDS = 28,             -- letters of a note's words shown under it (the hover has them all)
 	STEP = 3,               -- port units the mouse moves before the stroke takes another point
 	THICK = 2.6,            -- a stroke's width, pixels
@@ -63,7 +64,7 @@ local function Shown(world, north, west, map, x, y)
 end
 
 local function Where(note)
-	local info = note.map and C_Map.GetMapInfo(note.map)
+	local info = note.map and Shy.MapInfo(note.map)
 	return info and info.name or nil
 end
 
@@ -109,6 +110,9 @@ local function Lead(note)
 		return
 	end
 	PlaySound(SOUNDKIT.UI_MAP_WAYPOINT_CLICK_TO_PLACE)
+	-- (Without ShyWay the route still leads, where ShyQuest is in: as the map's places do.)
+	local quest = Shy.addons.Quest
+	if quest and quest.Go and quest:Go(note.map, note.x, note.y, Words(note)) then return end
 	Shy.Waypoint.Set(note.map, note.x, note.y, true)
 end
 
@@ -165,10 +169,13 @@ local function Pin(i)
 	local pin = pins[i]
 	if not pin then
 		pin = View.Pin("PIN_FRAME_LEVEL_ACTIVE_QUEST", K.SIZE, Tip, Click)
-		pin.icon:Hide()
-		pin.mark = Maps.Mark(pin, K.SIZE)
-		pin.mark:SetPoint("CENTER")
-		pin.label = UI.Words(pin, UI.NameFont(10, "OUTLINE"), nil, { world = true, justify = "CENTER" })
+		-- (A leaf of parchment, the note's own color a light under it.)
+		Shy.Art.Set(pin.icon, "note")
+		pin.ink = pin:CreateTexture(nil, "BACKGROUND")
+		UI.Mipped(pin.ink, Shy.Art.Glow("note"))
+		pin.ink:SetPoint("CENTER")
+		pin.ink:SetSize(K.SIZE / Shy.Art.glow, K.SIZE / Shy.Art.glow)
+		pin.label = UI.Words(pin, UI.NameFont(UI.TYPE.small, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 		pin.label:SetPoint("TOP", pin, "BOTTOM", 0, -1)
 		pins[i] = pin
 	end
@@ -186,7 +193,7 @@ local function Stand()
 				local pin = Pin(used)
 				local color = Theme.Note(note.ink)
 				pin.note = note
-				pin.mark:Set("note", color)
+				pin.ink:SetVertexColor(color[1], color[2], color[3], K.INK)
 				pin.label:SetText(Short(Words(note)))
 				pin.label:SetTextColor(color[1], color[2], color[3])
 				View.Stand(pin, x, y)
@@ -276,16 +283,23 @@ local MARK = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_"
 local MARK_NAMES = { RAID_TARGET_1, RAID_TARGET_2, RAID_TARGET_3, RAID_TARGET_4, RAID_TARGET_5, RAID_TARGET_6, RAID_TARGET_7, RAID_TARGET_8 }
 local SHAPE = { head = 14, spread = 0.45, ring = 48, mark = 22, erase = 9 }   -- pixels on screen; the head's turn
 
--- A stroke's points as the map's art pixels: x, y, x, y, ...; nil off the map shown's world.
+-- A stroke's points as the map's art pixels: x, y, x, y, ...; nil off the map shown's world. (One list, filled
+-- again for each stroke: read it before asking for the next.)
+local flatOf = {}
 local function Flat(stroke, map, world, w, h)
 	if stroke[1] ~= world then return nil end
-	local flat = {}
+	local flat, n = flatOf, 0
 	for i = 3, #stroke - 1, 2 do
 		local x, y = ns.OnMap(map, world, stroke[i], stroke[i + 1])
-		if x then flat[#flat + 1], flat[#flat + 2] = x * w, y * h end
+		if x then
+			flat[n + 1], flat[n + 2] = x * w, y * h
+			n = n + 2
+		end
 	end
+	for i = #flat, n + 1, -1 do flat[i] = nil end
 	return flat
 end
+local HEAD = { SHAPE.spread, -SHAPE.spread }   -- an arrow's head: its two strokes' turns
 
 local function Lay()
 	if not (pen and pen.lay) then return end
@@ -337,7 +351,7 @@ local function Lay()
 				if len > 0 then
 					local head = SHAPE.head / s
 					local back = math.atan2(-dy, -dx)
-					for _, turn in ipairs({ SHAPE.spread, -SHAPE.spread }) do
+					for _, turn in ipairs(HEAD) do
 						Segment(flat[n - 1], flat[n], flat[n - 1] + head * math.cos(back + turn), flat[n] + head * math.sin(back + turn), color)
 					end
 				end
@@ -463,18 +477,19 @@ end
 local function PenTick()
 	if pen and pen.erasing then
 		Erase()
-		return
+		return true
 	end
 	if not (pen and pen.stroke) then
 		if pen and pen.laidAt and math.abs(View.Scale() / pen.laidAt - 1) > 0.02 then Lay() end
 		return
 	end
+	-- (Drawing: the stroke follows the mouse each frame.)
 	local cx, cy = GetCursorPosition()
 	local e = View.Port():GetEffectiveScale()
 	local last = pen.last
-	if (cx - last[1]) ^ 2 + (cy - last[2]) ^ 2 < (K.STEP * e) ^ 2 or #pen.stroke >= 2 * K.MOST + 2 then return end
+	if (cx - last[1]) ^ 2 + (cy - last[2]) ^ 2 < (K.STEP * e) ^ 2 or #pen.stroke >= 2 * K.MOST + 2 then return true end
 	local world, north, west = Under()
-	if world ~= pen.stroke[1] then return end
+	if world ~= pen.stroke[1] then return true end
 	local stroke = pen.stroke
 	if stroke.kind then
 		stroke[5], stroke[6] = north, west
@@ -483,6 +498,7 @@ local function PenTick()
 	end
 	pen.last[1], pen.last[2] = cx, cy
 	Lay()
+	return true
 end
 
 local function Done()
@@ -492,7 +508,7 @@ local function Done()
 	done:SetSize(150, 26)
 	done:SetPoint("BOTTOM", View.Port(), "BOTTOM", 0, 16)
 	UI.Skin(done, UI.colors.bgHot)
-	done.text = UI.Text(done, "Done drawing", 12, false, UI.colors.head)
+	done.text = UI.Text(done, "Done drawing", UI.TYPE.body, false, UI.colors.head)
 	done.text:SetPoint("CENTER")
 	UI.Press(done, { fill = UI.colors.bgHot })
 	done:SetScript("OnClick", function() Notes.Pen(false) end)

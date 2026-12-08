@@ -555,4 +555,4 @@ ns.CardSwitch("errands", function(root)
 end)
 
 -- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.
-if R and R.AddErrand then R.AddErrand("train", Find, "Class trainer") end
+if R and R.AddErrand then R.AddErrand("train", Find, "Class trainer", { bags = false }) end

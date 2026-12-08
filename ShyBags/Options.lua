@@ -48,7 +48,7 @@ local list = {
 		desc = "Your keys get a run of slots under your bags. The key ring's slot in the bag column switches it too." },
 	{ note = "On a gamepad you keep the default bags.", alert = true,
 		shown = function() return ns.Takeover.Gamepad() end },
-	{ note = "Your slots take the icon shape you pick under Theme." },
+	{ note = "Your slots wear the icon frame you pick under Theme." },
 
 	{ section = "Bag bar" },
 	{ key = "bagRow", label = "Bag slots", words = "column key ring keyring quiver carried",

@@ -121,3 +121,21 @@ Shy.OTHERS = {
 	[2064286399] = "all",
 	[2108929564] = "all",
 }
+-- Those that lay out a piece of the game's themselves: the piece. Shy's part for it stands down beside one.
+Shy.OTHERS_DRIVE = {
+	[107520] = "minimap",
+	[3376842] = "minimap",
+	[96610179] = "minimap",
+	[110720542] = "minimap",
+	[480784600] = "minimap",
+	[552166089] = "minimap",
+	[912802482] = "minimap",
+	[963290254] = "minimap",
+	[1212512435] = "minimap",
+	[1396183354] = "minimap",
+	[1452920458] = "minimap",
+	[1637321620] = "minimap",
+	[1963572534] = "minimap",
+	[1989787609] = "minimap",
+	[2010898071] = "minimap",
+}

@@ -15,6 +15,10 @@ local L = { side = 160, gap = 10, card = 248, row = 34, rung = 22, ladder = 6, s
 
 local page, side, search, cats, mid, scroll, list, head, card
 local state = { find = "", cat = nil, open = nil, rows = {}, pick = nil, ladder = {}, count = 1 }
+-- A row in sight showing the same result as before, its price and name as they were, stands as it is: drawn moves
+-- when a name comes in or the theme changes, and every row is filled again.
+local drawn = 0
+Shy:On("SHY_THEME", function() drawn = drawn + 1 end)
 
 -- The game's categories (its own table, read only), a level of them at a time; never the WoW Token's.
 local cats_
@@ -46,64 +50,105 @@ local function Browse(wide)
 	end
 	state.browsing, state.wide = true, wide and true or nil
 	if not wide then state.hits = nil end
-	state.rows = {}
+	wipe(state.rows)
 	Ask({ searchString = state.find, sorts = ns.SORTS.browse, minLevel = 0, maxLevel = 0, filters = {},
 		itemClassFilters = (cat and not wide) and cat.filters or {} })
 end
 
 -- Which categories the results stand in: { [category] = how many }, a top category counting its own.
-local function Hits(rows)
-	local hits = {}
-	local function Holds(cat, class, subclass)
-		for _, f in ipairs(cat.filters or {}) do
-			if f.classID == class and (f.subClassID == nil or f.subClassID == subclass) then return true end
-		end
-		return false
+local function Holds(cat, class, subclass)
+	local filters = cat.filters
+	if not filters then return false end
+	for _, f in ipairs(filters) do
+		if f.classID == class and (f.subClassID == nil or f.subClassID == subclass) then return true end
 	end
-	for _, r in ipairs(rows) do
-		local _, _, _, _, _, class, subclass = C_Item.GetItemInfoInstant(r.item)
-		if class then
-			for _, cat in ipairs(Categories()) do
-				if Holds(cat, class, subclass) then
-					hits[cat] = (hits[cat] or 0) + 1
-					for _, sub in ipairs(cat.subCategories or {}) do
-						if Holds(sub, class, subclass) then hits[sub] = (hits[sub] or 0) + 1 end
-					end
+	return false
+end
+
+-- What one kind of item lights: the categories holding it, and the sub-categories of those that hold it too. Worked
+-- out once a kind, as the game's categories never change.
+local lit = {}
+if Shy.Memory then Shy.Memory.Cache("auction: categories by kind", function() wipe(lit) end) end
+local function Lit(class, subclass)
+	local kind = class * 4096 + (subclass or 4095)
+	local list = lit[kind]
+	if list then return list end
+	list = {}
+	for _, cat in ipairs(Categories()) do
+		if Holds(cat, class, subclass) then
+			list[#list + 1] = cat
+			local subs = cat.subCategories
+			if subs then
+				for _, sub in ipairs(subs) do
+					if Holds(sub, class, subclass) then list[#list + 1] = sub end
 				end
+			end
+		end
+	end
+	if cats_ then lit[kind] = list end
+	return list
+end
+
+-- The rows from `from` on counted into the hits.
+local function Hits(hits, rows, from)
+	for i = from, #rows do
+		local _, _, _, _, _, class, subclass = C_Item.GetItemInfoInstant(rows[i].item)
+		if class then
+			local list = Lit(class, subclass)
+			for j = 1, #list do
+				local cat = list[j]
+				hits[cat] = (hits[cat] or 0) + 1
 			end
 		end
 	end
 	return hits
 end
 
--- What the middle shows: the browse results, or with nothing asked for, the deals.
+-- What the middle shows: the browse results, or with nothing asked for, the deals (each an item, its unit and how
+-- many, as a result is).
 local function Rows()
 	if state.browsing then return state.rows end
-	local out = {}
-	for _, deal in ipairs(ns.Book.Deals(60)) do
-		out[#out + 1] = { item = deal.item, unit = deal.unit, quantity = deal.quantity }
-	end
-	return out
+	return ns.Book.Deals(60)
 end
 
-local function Heard()
-	if not state.browsing then return end
-	local results = C_AuctionHouse.GetBrowseResults() or {}
-	local rows = {}
+-- The results as rows. A row table is kept for the next search to write over: a browse can bring hundreds.
+local spare = {}
+local function Take(results)
+	local rows = state.rows
 	for _, r in ipairs(results) do
 		local key = r.itemKey
 		if key and not issecretvalue(key.itemID) then
-			rows[#rows + 1] = { item = key.itemID, key = key, unit = r.minPrice, quantity = r.totalQuantity }
+			local n = #rows + 1
+			local row = spare[n]
+			if not row then
+				row = {}
+				spare[n] = row
+			end
+			row.item, row.key, row.unit, row.quantity = key.itemID, key, r.minPrice, r.totalQuantity
+			rows[n] = row
 		end
 	end
-	state.rows = rows
+end
+
+-- added: what the game says came in since (its event brings them); nil: read all of it again.
+local NOTHING = {}
+local function Heard(added)
+	if not state.browsing then return end
+	if added == nil then wipe(state.rows) end
+	local from = #state.rows + 1
+	Take(added or C_AuctionHouse.GetBrowseResults() or NOTHING)
+	local rows = state.rows
 	-- Words that found nothing in the category picked: asked again over every category, and those that hold
 	-- something are lit (a click narrows to one, the words kept).
 	if #rows == 0 and state.cat and state.find ~= "" and not state.wide and C_AuctionHouse.HasFullBrowseResults() then
 		Browse(true)
 		return
 	end
-	if state.wide then state.hits = Hits(rows) end
+	-- (Results added are counted on top of those before them; a whole new read counts afresh.)
+	if state.wide then
+		if from == 1 or not state.hits then state.hits, from = {}, 1 end
+		Hits(state.hits, rows, from)
+	end
 	ns.Window.Stale()
 end
 
@@ -122,19 +167,30 @@ local function Pick(item, key)
 	ns.Window.Stale()
 end
 
+-- (The ladder and its rungs are kept and written over: listings told again make nothing.)
+local ladder, rungs = {}, {}
+local function Rung(quantity, unit, mine, buyout, auction)
+	local i = #ladder + 1
+	local rung = rungs[i]
+	if not rung then
+		rung = {}
+		rungs[i] = rung
+	end
+	rung.quantity, rung.unit, rung.mine, rung.buyout, rung.auction = quantity, unit, mine, buyout, auction
+	ladder[i] = rung
+end
 local function Ladder()
-	local item, out = state.pick, {}
-	if not item then return out end
+	local item = state.pick
+	wipe(ladder)
+	if not item then return ladder end
 	local n = C_AuctionHouse.GetNumCommoditySearchResults(item) or 0
 	if n > 0 then
 		state.commodity = true
 		for i = 1, math.min(n, L.ladder) do
 			local r = C_AuctionHouse.GetCommoditySearchResultInfo(item, i)
-			if r and not issecretvalue(r.unitPrice) then
-				out[#out + 1] = { quantity = r.quantity, unit = r.unitPrice, mine = (r.numOwnerItems or 0) > 0 }
-			end
+			if r and not issecretvalue(r.unitPrice) then Rung(r.quantity, r.unitPrice, (r.numOwnerItems or 0) > 0) end
 		end
-		return out
+		return ladder
 	end
 	state.commodity = false
 	-- (An item listing's buyout is the price each, however many it holds.)
@@ -142,11 +198,10 @@ local function Ladder()
 	for i = 1, math.min(n, L.ladder) do
 		local r = C_AuctionHouse.GetItemSearchResultInfo(state.key, i)
 		if r and r.buyoutAmount and not issecretvalue(r.buyoutAmount) and (r.quantity or 0) > 0 then
-			out[#out + 1] = { quantity = r.quantity, unit = r.buyoutAmount, buyout = r.buyoutAmount,
-				auction = r.auctionID, mine = r.containsOwnerItem }
+			Rung(r.quantity, r.buyoutAmount, r.containsOwnerItem, r.buyoutAmount, r.auctionID)
 		end
 	end
-	return out
+	return ladder
 end
 
 -- Buying (a commodity through ns.Purchase, the one way the family buys by the count).
@@ -172,6 +227,7 @@ end
 -- The left: the search and the categories. A category is a group head (the family's: a band, its fold on the rail);
 -- the open one's own hang under it on the rail, a branch into each.
 local HEAD = { height = 24, rail = 12, gutter = 26, fold = 14, branch = 22, sub = 20 }
+local NONE = {}
 
 local function Choose(cat)
 	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -201,7 +257,7 @@ local function CatRow(i)
 	row = CreateFrame("Button", nil, cats)
 	row:SetHeight(HEAD.sub)
 	P.Wash(row)
-	row.text = Shop.Text(row, UI.NameFont(11), C.dim)
+	row.text = Shop.Text(row, UI.NameFont(UI.TYPE.note), C.dim)
 	row.text:SetPoint("LEFT", 6, 0)
 	row.text:SetPoint("RIGHT", -6, 0)
 	row:SetScript("OnEnter", function(self) self.hot:Show() end)
@@ -225,7 +281,7 @@ local function DrawSide(height)
 		h:SetOpen(open)
 		local hit = state.hits and state.hits[cat]
 		h:SetAccent((state.cat == cat and C.hot) or (hit and C.good) or nil)
-		h:SetBadges(hit and { { text = tostring(hit), color = C.good } } or {})
+		h:SetBadges(hit and { { text = tostring(hit), color = C.good } } or NONE)
 		h:Show()
 		local top = y
 		y = y + HEAD.height
@@ -372,12 +428,12 @@ local function Build(frame)
 	card.icon:SetSize(40, 40)
 	card.icon:SetPoint("TOPLEFT")
 	card.slot = Shy.Slot.New(card, { to = card.icon, icon = card.icon, size = 40, hover = false })
-	card.name = Shop.Text(card, UI.TitleFont(16), C.text)
+	card.name = Shop.Text(card, UI.TitleFont(UI.TYPE.lead), C.text)
 	card.name:SetPoint("TOPLEFT", card.icon, "TOPRIGHT", 10, -1)
 	card.name:SetPoint("RIGHT")
-	card.market = Shop.Text(card, UI.NameFont(11), C.text)
+	card.market = Shop.Text(card, UI.NameFont(UI.TYPE.note), C.text)
 	card.market:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -4)
-	card.listed = Shop.Text(card, UI.TextFont(10), C.dim)
+	card.listed = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.listed:SetPoint("TOPLEFT", card.market, "BOTTOMLEFT", 0, -2)
 	card.kick1 = Shop.Kicker(card)
 	card.kick1:SetPoint("TOPLEFT", 0, -L.head)
@@ -399,9 +455,9 @@ local function Build(frame)
 		r.bar:SetColorTexture(1, 1, 1, 1)
 		Shy.Theme.Tint(r.bar, Shy.Theme.Accent)
 		r.bar:SetAlpha(0.22)
-		r.count = Shop.Text(r, UI.NameFont(11), C.text)
+		r.count = Shop.Text(r, UI.NameFont(UI.TYPE.note), C.text)
 		r.count:SetPoint("LEFT", 6, 0)
-		r.money = Shop.Text(r, UI.NameFont(11), C.text)
+		r.money = Shop.Text(r, UI.NameFont(UI.TYPE.note), C.text)
 		r.money:SetPoint("RIGHT", -52, 0)
 		r.buy = Shop.Button(r, "accent", function(b) Buy(b:GetParent().rung) end)
 		r.buy:Say("Buy")
@@ -418,7 +474,7 @@ local function Build(frame)
 	card.buy = UI.Button(card, "Buy", L.card - card.stepper:GetWidth() - L.step, function() Buy() end)
 	card.buy:SetHeight(24)
 	card.buy:SetPoint("LEFT", card.stepper, "RIGHT", L.step, 0)
-	card.total = Shop.Text(card, UI.TextFont(10), C.dim)
+	card.total = Shop.Text(card, UI.TextFont(UI.TYPE.small), C.dim)
 	card.total:SetPoint("TOP", card.buy, "BOTTOM", 0, -3)
 	card.farm = UI.Button(card, "Where to farm it", 140, function() ns.FarmPage.For(state.pick) end)
 	card.farm:SetHeight(22)
@@ -455,6 +511,13 @@ local function Draw(frame, width, height)
 	scroll.content:SetWidth(midWidth - 14)
 	list:Lay(#rows, function(row, i)
 		local r = rows[i]
+		local priced = ns.Book.ItemStamp(r.item)
+		if row.shows == r and row.known and row.drawn == drawn and row.id == r.item and row.key == r.key and row.unit == r.unit
+			and row.quantity == r.quantity and row.priced == priced then
+			if row.picked ~= (state.pick == r.item) then row:Pick(state.pick == r.item) end
+			return
+		end
+		row.shows, row.drawn, row.unit, row.quantity, row.priced = r, drawn, r.unit, r.quantity, priced
 		row:Item(r.item, nil, r.key)
 		local price = ns.Book.Price(r.item)
 		local word, color = P.Versus(r.unit, price and price.market)
@@ -481,15 +544,28 @@ for _, event in ipairs({ "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_
 	"AUCTION_HOUSE_CLOSED", "PLAYER_MONEY", "ITEM_KEY_ITEM_INFO_RECEIVED" }) do
 	events:RegisterEvent(event)
 end
+-- (Results added come with the event: only they are read. Changed as a whole, all of them are, once, the frame after:
+-- however many times the game says so in a frame, and with whatever was added meanwhile already in.)
+local whole = false
+local ReadWhole = Shy.Shop.Later(Shy.Clocked("auction: buy", function()
+	whole = false
+	Heard()
+end))
 events:SetScript("OnEvent", Shy.Clocked("auction: buy", function(_, event, ...)
-	if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
-		Heard()
+	if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
+		whole = true
+		ReadWhole()
+	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+		local added = ...
+		if whole then return end
+		Heard(type(added) == "table" and added or nil)
 	elseif event == "COMMODITY_PURCHASE_SUCCEEDED" or event == "COMMODITY_PURCHASE_FAILED" then
 		if state.pick then Search() end
 		ns.Window.Stale()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		state.asked = nil
 	else
+		if event == "ITEM_KEY_ITEM_INFO_RECEIVED" then drawn = drawn + 1 end
 		ns.Window.Stale()
 	end
 end))

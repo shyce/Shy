@@ -18,6 +18,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyThreat\\Media\\ShyThreat",
 	smallIcon = "Interface\\AddOns\\ShyThreat\\Media\\ShyThreatSmall",
 	savedVariables = "ShyThreatDB",
+	share = { settings = "hover on pets rows warn when" },   -- what a code of your setup carries
 	defaults = {
 		on = true,            -- the meter on screen
 		when = "combat",      -- "combat": in your fights (not one fought alone: no group, no pet) | "always": up between fights too, the last fight

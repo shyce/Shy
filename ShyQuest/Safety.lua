@@ -31,9 +31,9 @@ Safety.STEEP = 5                           -- ... and otherwise: well above, a d
 Safety.SPAN = 5                            -- levels a creature's range may span and still be its own
 local NAMED = 1                            -- creatures named in the note; the rest are counted
 local LOW, LOW_CAREFUL = 0.35, 0.5         -- share of health under which the alert shows
-local FADE = 0.1                           -- ... fading in over this much more
+local FADE = UI.MOTION.quick                          -- ... fading in over this much more
 local COMING, COMING_CAREFUL = 40, 60      -- seconds of breath under which it warns (in the head, breath's blue)
-local BREATH = { 0.50, 0.82, 1.00 }        -- breath's own color: its bar's in the drawer (ShySkin's Timers.lua)
+local BREATH = Shy.Theme.SIGN.breath        -- breath's own color, as its bar in the drawer
 local AIR, AIR_CAREFUL = 20, 30            -- ... and is urgent (red, down under the character)
 
 -- Careful play: the hardcore route or a hardcore realm.
@@ -67,7 +67,7 @@ local function OnMap(map)
 	local n0, w0, dn, dw = Rect(map)
 	if not n0 then return list end
 	local pattern = "[%^;]" .. map .. "[@ah:]"
-	for id, text in pairs(ns.data.npcs or {}) do
+	for id, text in D.Each("npcs", pattern, true) do
 		if text:find(pattern) then
 			local npc = D.Npc(id)
 			if npc and npc.maxLevel > 0 and Hostile(npc) then
@@ -431,6 +431,7 @@ T:Settings({
 
 	{ section = "Stops added for you" },
 	{ key = "flights.on", label = "Flight paths", words = "errand flight master",
+		shown = function() return not Shy.Way.missing end,
 		desc = "A flight master you haven't met becomes a stop when it's on your way." },
 	{ key = "hearth.on", label = "Hearthstone", words = "errand inn",
 		desc = "Hearthing becomes a step when it saves you time." },

@@ -143,7 +143,7 @@ local function Overlay(p, used, width, height, x, y, files, first, columns, tw, 
 				t:SetTexCoord(0, pw / fw, 0, ph / fh)
 				t.shyX, t.shyY = x + tw * (k - 1), y + th * (j - 1)
 				t:SetPoint("TOPLEFT", p.canvas, "TOPLEFT", t.shyX, -t.shyY)
-				t:SetTexture(file, nil, nil, "TRILINEAR")
+				Shy.UI.Mipped(t, file)
 				t.shyFaded = faded or nil
 				t:SetDesaturation(faded and FADED.wash or 0)
 				if faded then t:SetVertexColor(FADED[1], FADED[2], FADED[3], 1) else t:SetVertexColor(1, 1, 1, 1) end
@@ -208,7 +208,7 @@ function Art.Paint(p, id, fog, bare, feather)
 				local kx, ky = width / layer.layerWidth, height / layer.layerHeight
 				t:SetSize(layer.tileWidth * kx, layer.tileHeight * ky)
 				t:SetPoint("TOPLEFT", frame, "TOPLEFT", (col - 1) * layer.tileWidth * kx, -(row - 1) * layer.tileHeight * ky)
-				t:SetTexture(files[used], nil, nil, "TRILINEAR")
+				Shy.UI.Mipped(t, files[used])
 				t:SetVertexColor(1, 1, 1, 1)
 				Feather(p, t, frame, feather)
 			end
@@ -336,7 +336,7 @@ function Art.Fills() return fills end
 
 function Art.Loaded() return Ready(painter) end
 
-local function Info(id) return id and C_Map.GetMapInfo(id) end
+local function Info(id) return id and Shy.MapInfo(id) end
 
 -- The continent a zone (or a city) lies on, when the two share a world.
 local function Continent(id)
@@ -740,13 +740,13 @@ ns.Layer({
 			if painter and painter.feather and View.IsOpen() and View.Map() then Sheets() else roundMore = false end
 		end
 		if waiting then
-			if not (Ready(painter) and (not underSheet:IsShown() or Ready(under))) then return end
+			if not (Ready(painter) and (not underSheet:IsShown() or Ready(under))) then return true end
 			waiting = false
 		end
 		if fadeIn < 1 then
 			fadeIn = math.min(1, fadeIn + dt / CROSS)
 			painter.root:SetAlpha(fadeIn)
-			return
+			return true
 		end
 		if dropUnder then
 			dropUnder = false
@@ -758,6 +758,7 @@ ns.Layer({
 			ghostSheet:SetAlpha(fadeOut)
 			if fadeOut == 0 then ghostSheet:Hide() end
 		end
+		return roundMore or fadeOut > 0
 	end,
 })
 
@@ -774,6 +775,9 @@ events:SetScript("OnEvent", function()
 	-- (What is explored changed: every painter lays its overlays again.)
 	if painter then painter.key, under.key, ghost.key = nil, nil, nil end
 	for _, r in ipairs(round) do r.painter.key, r.painter.map = nil, nil end
-	if View.IsOpen() then Repaint(false) end
+	if View.IsOpen() then
+		Repaint(false)
+		View.Wake()
+	end
 end)
 

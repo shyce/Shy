@@ -19,7 +19,7 @@ local ALERTS = { "BNToastFrame", "TimeAlertFrame", "ShardTransferImminentFrame" 
 local BACKDROP = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner", "TopEdge", "BottomEdge", "LeftEdge", "RightEdge", "Center" }
 -- An alert's lines: the first is a name, in the names' font; the rest are said about it.
 local NAME, SAID = "TopLine", { "MiddleLine", "BottomLine", "DoubleLine", "Text" }
-local TEXT, SMALL = 12, 11      -- the lines' size (the game's), and the size of the note that drops from a long message
+local TEXT, SMALL = UI.TYPE.body, UI.TYPE.note      -- the lines' size (the game's), and the size of the note that drops from a long message
 local CROSS = 8                 -- the close's glyph, in its 18 square
 local HOUSING = { key = "alert", panel = true, hud = true, mini = true, brackets = false, fill = C.tip }
 
@@ -106,6 +106,7 @@ ns.Module({
 	words = "toast friend online",
 
 	Ready = function() return BNToastFrame ~= nil end,
+	opens = function() return unpack(Alerts()) end,   -- (dressed as the first comes up)
 
 	Hook = function(m) Keep(m.kit) end,
 

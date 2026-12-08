@@ -659,6 +659,9 @@ function Stash.Stamp()
 	return (wrote % 4096) * 16777216 + (L.version % 4096) * 4096 + applied % 4096
 end
 
+-- Moves when the bags or the bank were read again (what Stash.Fetch counts).
+function Stash.Epochs() return bagEpoch, bankEpoch end
+
 -- Containers walked: item -> how many, of what a test says yes to. Only at a banker.
 local function Walk(containers, test)
 	local found = {}
@@ -874,10 +877,11 @@ local function Quicker(lead, quests, ahead, at, weighed, busy)
 	if busy then return false end
 	local saved = 0
 	for _, row in ipairs(rows) do saved = saved + R.EffortOf(row.item, row.count) end
-	local there = R.Travel(W.continent, W.north, W.west, at.north, at.west)
-	local on = R.Travel(at.continent, at.north, at.west, lead.north, lead.west)
-	local straight = R.Travel(W.continent, W.north, W.west, lead.north, lead.west)
-	weighed.key, weighed.at, weighed.yes = key, GetTime(), there + on - straight + AT_BANK < saved
+	local there, _, _, p1 = R.Travel(W.continent, W.north, W.west, at.north, at.west)
+	local on, _, _, p2 = R.Travel(at.continent, at.north, at.west, lead.north, lead.west)
+	local straight, _, _, p3 = R.Travel(W.continent, W.north, W.west, lead.north, lead.west)
+	-- (A way that stopped on its own time is asked again at the next fitting: R.Paused.)
+	weighed.key, weighed.at, weighed.yes = key, (p1 or p2 or p3) and -math.huge or GetTime(), there + on - straight + AT_BANK < saved
 	return weighed.yes
 end
 
@@ -1276,6 +1280,7 @@ function Stash.BankJobs()
 	local function Job(id, order, pin, words, title, said, rows, what)
 		return { id = id, order = order, pin = pin,
 			look = function()
+				if ns.T.asleep then return nil end   -- (no line while this addon sleeps)
 				local list = rows()
 				if #list == 0 then return nil end
 				return words:format(#list), Says(title, list, said)

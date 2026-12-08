@@ -18,7 +18,8 @@
 --
 -- Creatures are keyed by ID (from the GUID). An object under the mouse exposes only its name,
 -- so objects are keyed by lower-case name. Rebuilt per log scan (L.stamp); pickups are computed
--- on request and cached per L.version.
+-- on request and cached per L.version. What a creature or an item is told is kept until either changes.
+-- The lists are the index's own: read them, don't keep them past the next change of the log.
 
 local ADDON, ns = ...
 local D, L = ns.Data, ns.Log
@@ -29,21 +30,65 @@ ns.Index = I
 local npcs, objects, items = {}, {}, {}
 local stamp           -- L.stamp when the lists were built
 local learned         -- D.dropsVersion then
-local offers = {}     -- "n12" / "i12" / "o:name" -> pickups (cache)
-local offered         -- L.version when that cache was built
+local offers = { n = {}, i = {}, d = {}, o = {} }   -- pickups by kind and key: an NPC's, an item's, a drop's, an object's
+local offered         -- L.version when those were found
+local told = { n = {}, i = {} }   -- what I.Npc and I.Item said, by ID (false: nothing)
+local NONE = {}
+-- Ties and lists made at earlier builds, used again at the next: a build makes nothing new once the log has
+-- been read as long before.
+local pool, lists = {}, {}
+local used, listed = 0, 0
 
 local function Add(list, key, tie)
 	local ties = list[key]
 	if not ties then
-		ties = {}
+		listed = listed + 1
+		ties = lists[listed]
+		if ties then
+			wipe(ties)
+		else
+			ties = {}
+			lists[listed] = ties
+		end
 		list[key] = ties
 	end
 	ties[#ties + 1] = tie
 end
 
 local function Tie(entry, kind, goal, index, item, chance)
-	return { id = entry.id, title = entry.title, level = entry.level or 0, kind = kind, goal = goal, index = index,
-		item = item, chance = chance, done = goal ~= nil and goal.finished or false }
+	used = used + 1
+	local tie = pool[used]
+	if not tie then
+		tie = {}
+		pool[used] = tie
+	end
+	tie.id, tie.title, tie.level, tie.kind, tie.goal, tie.index = entry.id, entry.title, entry.level or 0, kind, goal, index
+	tie.item, tie.chance, tie.done = item, chance, goal ~= nil and goal.finished or false
+	return tie
+end
+
+-- What was told is said again only while nothing it was read from has changed.
+local function Fresh()
+	if offered ~= L.version then
+		offered = L.version
+		for _, kind in pairs(offers) do wipe(kind) end
+		wipe(told.n)
+		wipe(told.i)
+	end
+end
+
+if Shy.Memory then
+	Shy.Memory.Cache("Quest index: told", function()
+		for _, kind in pairs(offers) do wipe(kind) end
+		wipe(told.n)
+		wipe(told.i)
+	end, function()
+		local n = 0
+		for _, kind in pairs(offers) do for _ in pairs(kind) do n = n + 1 end end
+		for _ in pairs(told.n) do n = n + 1 end
+		for _ in pairs(told.i) do n = n + 1 end
+		return n
+	end)
 end
 
 local function ObjectKey(id)
@@ -63,7 +108,7 @@ local function Sources(entry, goal, index, item)
 			if key then Add(objects, key, Tie(entry, "holds", goal, index, item)) end
 		end
 	end
-	for _, id in ipairs(item.more or {}) do
+	for _, id in ipairs(item.more or NONE) do
 		if not D.Dropless(id, item.id) then Add(npcs, id, Tie(entry, "drop", goal, index, item)) end
 	end
 end
@@ -74,6 +119,9 @@ local function Build()
 	wipe(npcs)
 	wipe(objects)
 	wipe(items)
+	wipe(told.n)
+	wipe(told.i)
+	used, listed = 0, 0
 	for _, entry in ipairs(L.order) do
 		local quest = D.Quest(entry.id)
 		if quest and entry.complete then
@@ -108,105 +156,114 @@ local function Build()
 	end
 end
 
--- The available quests among `ids`, as ties. inHand: they start from an item (L.CanStart).
-local function Pickups(key, ids, inHand)
-	if offered ~= L.version then
-		offered = L.version
-		wipe(offers)
-	end
-	local list = offers[key]
+-- The available quests among `ids`, as ties, kept in `kept[key]`. inHand: they start from an item (L.CanStart).
+local function Pickups(kept, key, ids, inHand)
+	Fresh()
+	local list = kept[key]
 	if not list then
 		list = {}
-		for _, id in ipairs(ids or {}) do
+		for _, id in ipairs(ids or NONE) do
 			local quest = D.Quest(id)
 			if quest and L.CanStart(quest, inHand) then
 				list[#list + 1] = { id = id, title = quest.name, level = quest.level, kind = "pickup", quest = quest, done = false }
 			end
 		end
-		offers[key] = list
+		kept[key] = list
 	end
 	return list
 end
 
--- Creatures that drop or sell a quest-starting item (D.StartItem):
--- creature -> { { item, quests, from, chance } }. Built once.
-local carriers
-local function Carriers(id)
-	if not carriers then
-		carriers = {}
-		for _, item in ipairs(D.StartItems()) do
-			local start = D.StartItem(item)
-			for _, source in ipairs(start.sources) do
-				if source.kind ~= "o" then
-					carriers[source.id] = carriers[source.id] or {}
-					table.insert(carriers[source.id], { item = item, quests = start.quests, from = source.kind, chance = source.chance })
+
+-- Ties and pickups as one list, turn-ins first.
+local ORDER = { turnin = 1, kill = 2, use = 2, drop = 3, holds = 3, collect = 3, needs = 4, sells = 5, pickup = 6 }
+-- (Stable: of one kind, ties before pickups and each in its order.)
+local function Joined(ties, pickups, more)
+	local n = (ties and #ties or 0) + #pickups + (more and #more or 0)
+	if n == 0 then return nil end
+	local out, at = {}, 0
+	for _, list in ipairs({ ties or NONE, pickups, more or NONE }) do
+		for i = 1, #list do
+			local tie = list[i]
+			local rank, j = ORDER[tie.kind], at
+			while j >= 1 and ORDER[out[j].kind] > rank do
+				out[j + 1] = out[j]
+				j = j - 1
+			end
+			out[j + 1] = tie
+			at = at + 1
+		end
+	end
+	return out
+end
+
+-- Quests starting from an item a creature drops or sells (D.Carrying): pickups with item, from and chance set, each
+-- of the item's sources that is this creature in turn. nil for a creature that carries none.
+local function Carried(id)
+	local carrying = D.Carrying(id)
+	if not carrying then return nil end
+	local kept = offers.d[id]
+	if not kept then
+		kept = {}
+		offers.d[id] = kept
+	end
+	local all, several = {}, type(carrying) == "table"
+	for i = 1, several and #carrying or 1 do
+		local item = several and carrying[i] or carrying
+		local start = D.StartItem(item)
+		for _, source in ipairs(start.sources) do
+			if source.id == id and source.kind ~= "o" then
+				for _, tie in ipairs(Pickups(kept, item, start.quests)) do
+					tie.item, tie.from, tie.chance = D.Item(item), source.kind, source.chance
+					all[#all + 1] = tie
 				end
 			end
 		end
 	end
-	return carriers[id]
-end
-
--- Ties and pickups as one list, turn-ins first.
-local ORDER = { turnin = 1, kill = 2, use = 2, drop = 3, holds = 3, collect = 3, needs = 4, sells = 5, pickup = 6 }
-local function Joined(ties, pickups)
-	if not ties and #pickups == 0 then return nil end
-	local out = {}
-	for _, tie in ipairs(ties or {}) do out[#out + 1] = tie end
-	for _, tie in ipairs(pickups) do out[#out + 1] = tie end
-	local place = {}
-	for i, tie in ipairs(out) do place[tie] = i end
-	table.sort(out, function(a, b)
-		if ORDER[a.kind] ~= ORDER[b.kind] then return ORDER[a.kind] < ORDER[b.kind] end
-		return place[a] < place[b]
-	end)
-	return out
+	return all
 end
 
 function I.Npc(id)
 	Build()
+	Fresh()
+	local said = told.n[id]
+	if said ~= nil then return said or nil end
 	local npc = D.Npc(id)
-	local pickups = (npc and npc.gives and L.Friendly(npc)) and Pickups("n" .. id, npc.gives) or {}
-	-- Quests starting from an item it drops or sells: pickups with item, from and chance set.
-	local carries = Carriers(id)
-	if carries then
-		local all = {}
-		for _, tie in ipairs(pickups) do all[#all + 1] = tie end
-		for _, carry in ipairs(carries) do
-			for _, tie in ipairs(Pickups("d" .. id .. ":" .. carry.item, carry.quests)) do
-				tie.item, tie.from, tie.chance = D.Item(carry.item), carry.from, carry.chance
-				all[#all + 1] = tie
-			end
-		end
-		pickups = all
-	end
-	return Joined(npcs[id], pickups)
+	local pickups = (npc and npc.gives and L.Friendly(npc)) and Pickups(offers.n, id, npc.gives) or NONE
+	said = Joined(npcs[id], pickups, Carried(id))
+	told.n[id] = said or false
+	return said
 end
 
 -- An object's ties, by its displayed name.
 function I.Object(name)
 	Build()
+	Fresh()
 	local key = name:lower()
 	local map = ns.World.map
-	local here = "o:" .. (map or 0) .. ":" .. key
-	if offered ~= L.version or not offers[here] then
+	local here = (map or 0) .. ":" .. key
+	if not offers.o[here] then
 		-- A name can match several objects: every one that starts a quest on this map counts.
 		local ids = {}
-		for _, quest in ipairs(map and L.StartsOn(map) or {}) do
+		for _, quest in ipairs(map and L.StartsOn(map) or NONE) do
 			for _, token in ipairs(quest.starts) do
 				if token.kind == "o" and ObjectKey(token.id) == key then ids[#ids + 1] = quest.id end
 			end
 		end
-		Pickups(here, ids)
+		Pickups(offers.o, here, ids)
 	end
-	return Joined(objects[key], offers[here])
+	return Joined(objects[key], offers.o[here])
 end
 
 function I.Item(id)
 	Build()
+	Fresh()
+	local said = told.i[id]
+	if said ~= nil then return said or nil end
 	local item = D.Item(id)
-	local pickups = (item and item.begins) and Pickups("i" .. id, item.begins, true) or {}
-	return Joined(items[id], pickups)
+	local pickups = (item and item.begins) and Pickups(offers.i, id, item.begins, true) or NONE
+	said = Joined(items[id], pickups)
+	told.i[id] = said or false
+	return said
 end
 
 -- I.Quests(id, known): every quest the data ties a quest item to (counts it, needs it, gives

@@ -24,21 +24,22 @@ T.defaults.apart = true  -- a special bag's slots stand apart under its name (th
 
 local STEP = Tile.SIZE + Tile.GAP
 local TOP, RIGHT = 35, 8                  -- slot grid's top offset and right margin
+local RIM = 5                             -- the least room between the grid and the frame's inner face (the rail's gap)
 local SPINE = 39                          -- slot grid's left edge, past the character rail
 local FOOT, SEAM = 17, 13                 -- footer height, seam width
 local SEAT, SEAT_TOP, SEAT_STEP = 22, 36, 27
 local GRAB = 28                           -- of the title strip kept bare between the name and the search box
 local RAIL_BUTTON = 20                   -- the rail's buttons over the menu (sort again, the bag row's switch)
 local RAIL_STEP = RAIL_BUTTON + 4        -- one more above the last
+local RAIL_GLYPH = 14                    -- a family glyph on the rail: as large drawn as the rail's own 11 units
 local BOX_W, BOX_H = SPINE + 10 * STEP - Tile.GAP + RIGHT, TOP + 5 * STEP + 24
-local LOW = 3   -- free slots at which the count turns gold
+local LOW = Shy.Facts and Shy.Facts.TIGHT or 3   -- free slots at which the count turns gold
 local WING_EDGE = 8                       -- the wing window's margin round its content
 local WING_MIN = { 2 * 8 + 220, 180 }     -- the least you can size the wing to
 
 local box, win
 local P = {}                       -- the window's parts, by name
 local railed = {}                  -- other addons' rail buttons (T:RegisterRailButton), in their order
-local left = SPINE
 local view = { guid = nil, wing = nil }
 local query, test = "", nil
 local searchOpen = false           -- narrow window: the search box was opened
@@ -47,12 +48,26 @@ local wings = {}                   -- name -> { frame, Show(c, guid, isMe), Widt
 
 local function Me() return Store.Guid() end
 
+-- How far the look's frame reaches in past the body's left and right, on whole pixels. The rail brings its own
+-- margin: it stands in by where the art ends (UI.BodyReach), so its seats keep the same room from the frame as from
+-- the rule beside them. The grid keeps RIM from the frame's padded border on its right (UI.BodyFlush). A thick frame
+-- (the native one, steel) moves them in. A hairline (HAIRLINE or less) already sits in the rail's margin: it moves
+-- nothing.
+local HAIRLINE = 2
+local function Inset()
+	local l = UI.BodyReach(win)
+	local _, r = UI.BodyFlush(win)
+	local per = UI.Per(win)
+	if per and per > 0 then l, r = UI.Pixels(l, per) / per, UI.Pixels(r, per) / per end
+	return l > HAIRLINE and l or 0, math.max(RIGHT, r + RIM)
+end
+
 local function Coins(copper)
 	return UI.Money(copper, false, 11)
 end
 
 local function Rounded(parent, size, color)
-	return UI.Words(parent, size or 11, color, { justify = "CENTER" })
+	return UI.Words(parent, size or UI.TYPE.note, color, { justify = "CENTER" })
 end
 Window.Rounded = Rounded
 
@@ -68,7 +83,7 @@ Window.Plate = Plate
 -- The bank's vault, under its gold slots (Tile.GOLD): a plate of warm gold deepening toward its foot, a bright
 -- line of gold along its top with a soft glow falling from it, and fine gold sides. v.plate is placed by its
 -- owner; the rest follow it. Gold whatever the theme: the bank is where your wealth is kept.
-local VAULT = { pad = 4, gold = { 1.0, 0.80, 0.38 }, deep = { 0.42, 0.28, 0.06 }, top = 0.30, foot = 0.14, glow = 10,
+local VAULT = { pad = 4, gold = C.alert, deep = { 0.42, 0.28, 0.06 }, top = 0.30, foot = 0.14, glow = 10,
 	glowA = 0.28, line = 0.95, side = 0.45 }
 local function Vault(parent)
 	local v = {}
@@ -112,7 +127,7 @@ Window.Vault, Window.VAULT_PAD = Vault, VAULT.pad
 
 local function Rule(parent)
 	local t = parent:CreateTexture(nil, "ARTWORK")
-	UI.Paint(t, C.border, 0.9)
+	UI.Paint(t, C.border, UI.RULE.line)
 	return t
 end
 
@@ -128,10 +143,6 @@ Window.Looked = Who
 -- The bank window is up (for the character shown: it follows this window).
 local function BankUp()
 	return ns.BankWindow ~= nil and ns.BankWindow.IsShown()
-end
-
-local function Possessive(name)
-	return name .. (name:sub(-1) == "s" and "'" or "'s")
 end
 
 -- The filter for live slots: the search, and while making room only the lit (or pointed) slots.
@@ -189,59 +200,32 @@ local function GoldTip(door)
 	end
 	local sections = { { title = "On this realm", rows = rows } }
 	if #owed > 0 then sections[2] = { title = "Waiting in the mail", rows = owed } end
-	-- Your currencies, all your characters' together.
+	-- Your currencies: each with all your characters' together, then who holds it, the most first.
 	local held = {}
 	for _, cur in ipairs(ns.Views.Currencies()) do
 		held[#held + 1] = { text = cur.name, icon = cur.icon, right = BreakUpLargeNumbers(cur.total), rightColor = C.text }
+		for _, row in ipairs(cur.rows) do
+			local class = row.char.class and C_ClassColor.GetClassColor(row.char.class)
+			held[#held + 1] = { text = Store.Name(row.char), color = class and { class.r, class.g, class.b } or C.text,
+				right = BreakUpLargeNumbers(row.n), rightColor = C.dim, indent = 1 }
+		end
 	end
 	if #held > 0 then sections[#sections + 1] = { title = "Currencies", rows = held } end
 	UI.Tip(door, "Gold", nil, { side = "TOP", note = Coins(gold.hand), sections = sections,
 		hints = { { "left", "Open beside the bags" } } })
 end
 
--- A door: a footer button that opens a wing (the bank's, the bank window).
--- In a look that keeps the game's art (the native look) the rail and the doors wear the game's own icons, each one
--- this client uses itself: the bags' clean up button, the backpack's icon, the bank's tab, the minimap's mail mark and
--- the game's coin. Button art wears the theme's metal (Shy.Slot.GameMetal), as the game's slots and bars do; an item's
--- icon keeps its colors. Ours stand aside meanwhile, and the rail's buttons stand bare, plated only while lit or held.
-local GAME_ICONS = {
-	sort = { atlas = "bags-button-autosort-up" },
-	bags = { file = "Interface\\Icons\\ui-hud-actionbar-bag" },
-	bank = { file = "Interface\\ICONS\\INV_SideTab_Bank_c60" },
-	mail = { atlas = "ui-hud-minimap-mail-up", metal = true },
-	auctions = { file = "Interface\\Icons\\INV_Misc_Coin_02" },
-}
-local ICON_CROP = 0.07   -- an item icon's own dark rim, trimmed as the game's buttons do
-local gameIcons = {}     -- { holder, glyph, game, def }
-Window.gameIcons = gameIcons   -- (for whoever looks at the window: its tests)
-local function GameIcon(holder, key)
-	local def, glyph = GAME_ICONS[key], holder.glyph
-	if not (def and glyph) then return end
-	local t = holder:CreateTexture(nil, "ARTWORK", nil, 1)
-	t:SetAllPoints(glyph)
-	if def.atlas then
-		t:SetAtlas(def.atlas)
-	else
-		t:SetTexture(def.file)
-		t:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
-	end
-	t:Hide()
-	gameIcons[#gameIcons + 1] = { holder = holder, glyph = glyph, game = t, def = def }
-end
-local function WearGameIcons()
-	local on = UI.LookGameArt() == true
-	local metal, grey = Shy.Slot.GameMetal()
-	for _, e in ipairs(gameIcons) do
-		e.game:SetShown(on)
-		e.glyph:SetShown(not on)
-		if e.def.metal then
-			e.game:SetDesaturated(grey)
-			e.game:SetVertexColor(metal[1], metal[2], metal[3])
-		end
-		if e.holder.SetBare then e.holder:SetBare(on) end
-	end
+-- The rail's buttons (the menu, sort, the bag row's switch, other addons'): in a look that keeps the game's art (the
+-- native look) they stand bare, as the game's own tool buttons do, plated only while lit, held or open. Every look
+-- wears our flat glyphs on them and on the doors: one set, each saying what it opens.
+local railButtons = {}
+Window.railButtons = railButtons   -- (for whoever looks at the window: its tests)
+local function WearLook()
+	local bare = UI.LookGameArt() == true
+	for _, b in ipairs(railButtons) do b:SetBare(bare) end
 end
 
+-- A door: a footer button that opens a wing (the bank's, the bank window).
 local function Door(parent, glyph, wing)
 	local d = CreateFrame("Button", nil, parent)
 	d:SetHeight(15)
@@ -551,7 +535,7 @@ local function Seat(index)
 	UI.Tint(seat.pointer, C.hot)
 	-- The name font covers every alphabet; no shadow, which would shift the letters off centre.
 	seat.text = seat:CreateFontString(nil, "OVERLAY")
-	seat.text:SetFontObject(UI.NameFont(9))
+	seat.text:SetFontObject(UI.NameFont(UI.TYPE.tiny))
 	Shy.Theme.Centre(seat.text, seat)
 	seat.text:SetJustifyV("MIDDLE")
 	seat.text:SetShadowColor(0, 0, 0, 0)
@@ -608,7 +592,7 @@ end
 
 local function PlaceSeat(seat, index)
 	seat:ClearAllPoints()
-	seat:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", 5, -(SEAT_TOP + (index - 1) * SEAT_STEP))
+	seat:SetPoint("TOPLEFT", UI.Body(win), "TOPLEFT", (P.inset or 0) + 5, -(SEAT_TOP + (index - 1) * SEAT_STEP))
 end
 
 -- The rail: as many characters as fit, the rest behind a "+N" seat, and the menu button at the bottom.
@@ -675,7 +659,8 @@ end
 local function Room()
 	local scale = box:GetEffectiveScale()
 	local l, t, r, b = UI.BodyIn(win)   -- (the look's clearance round the body: UI.Body)
-	local across = math.floor((GetScreenWidth() / scale - SPINE - RIGHT - l - r + Tile.GAP) / STEP)
+	local inL, inR = Inset()
+	local across = math.floor((GetScreenWidth() / scale - inL - SPINE - inR - l - r + Tile.GAP) / STEP)
 	local down = math.floor((GetScreenHeight() / scale - TOP - 24 - t - b - P.live.gap) / STEP)
 	return math.max(1, across), math.max(1, down)
 end
@@ -758,7 +743,13 @@ local function Rail(mine)
 		if on and not def.button and P.RailButton then
 			local b = P.RailButton(nil, 0)
 			b.railBottom = nil
-			if def.icon then Shy.Theme.Icon(b.glyph, def.icon, 16) end
+			if def.glyph then
+				-- (A family glyph fills its cell: a little smaller, it stands as large as the rail's own.)
+				Shy.Hover.Glyph(b.glyph, def.glyph)
+				b.glyph:SetSize(RAIL_GLYPH, RAIL_GLYPH)
+			elseif def.icon then
+				Shy.Theme.Icon(b.glyph, def.icon, 16)
+			end
 			b:SetScript("OnClick", function(self)
 				UI.TipHide(self, true)
 				def.click()
@@ -775,7 +766,7 @@ local function Rail(mine)
 				if b.railBottom ~= bottom then
 					b.railBottom = bottom
 					b:ClearAllPoints()
-					b:SetPoint("BOTTOMLEFT", UI.Body(win), "BOTTOMLEFT", 4, bottom)
+					b:SetPoint("BOTTOMLEFT", UI.Body(win), "BOTTOMLEFT", (P.inset or 0) + 4, bottom)
 				end
 				b:Lit(def.lit and def.lit() or false)
 				UI.Glimmer(b, def.glimmer and def.glimmer() or false)
@@ -857,12 +848,13 @@ local function Layout(columns, rows, wingWidth)
 		colW = SEAM + P.band:GetWidth()
 		tall = math.max(tall, P.band:GetHeight() + Tile.GAP)
 	end
-	local gridH = tall - Tile.GAP
-	local gx = left
+	local inL, inR = Inset()
+	P.inset = inL
+	local gx = inL + SPINE
 	local fy = top + tall
 	-- The foot is never narrower than its shortest wording needs (Foot): the window widens to it.
 	local footW = math.max(bagW + colW, P.footNeed or 0)
-	local W, H = gx + footW + RIGHT, fy + 24
+	local W, H = gx + footW + inR, fy + 24
 	UI.BodyFit(win, W, H)
 	-- HUD.Resize keeps the top left corner in place.
 	Shy.HUD.Resize(box, win:GetWidth(), win:GetHeight())
@@ -880,22 +872,23 @@ local function Layout(columns, rows, wingWidth)
 	P.foot:SetPoint("TOPLEFT", body, "TOPLEFT", gx, -fy)
 	P.foot:SetSize(footW, FOOT)
 
-	P.spineRule:SetPoint("TOPLEFT", body, "TOPLEFT", 32, -30)
+	P.spineRule:ClearAllPoints()
+	P.spineRule:SetPoint("TOPLEFT", body, "TOPLEFT", inL + 32, -30)
 	P.spineRule:SetSize(1, H - 35)
 	-- The rail's foot: the menu, its rule and the buttons over it.
 	P.menu:ClearAllPoints()
-	P.menu:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 5, 7)
+	P.menu:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", inL + 5, 7)
 	P.divide:ClearAllPoints()
-	P.divide:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 8, 7 + FOOT + 4)
+	P.divide:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", inL + 8, 7 + FOOT + 4)
 	for _, b in ipairs({ P.sortRail, P.bandToggle }) do
 		b:ClearAllPoints()
-		b:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 4, b.railBottom)
+		b:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", inL + 4, b.railBottom)
 	end
 	for _, def in ipairs(railed) do
 		local b = def.button
 		if b and b:IsShown() then
 			b:ClearAllPoints()
-			b:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 4, b.railBottom)
+			b:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", inL + 4, b.railBottom)
 		end
 	end
 	for index, seat in pairs(seats) do PlaceSeat(seat, index) end
@@ -946,43 +939,45 @@ local function Settle(columns, rows, wingWidth)
 	return W
 end
 
--- The title strip: the character's name and the search box. In a narrow window the search box is a
+-- The title strip: the character's name and the search box. The name is only as wide as its words; the box flows over
+-- the rest of the strip, GRAB clear of the name so the strip between them stays bare to drag by (the name and the box
+-- drag the window too, pressed and moved), and never under SEARCH_LEAST. It is as tall as the head's controls and
+-- stands in the ×'s cluster, `apart` from it, as UI.Head lays a header's search. In a narrow window the box is a
 -- button until opened, then replaces the name while it has text or focus.
-local function Title(W, c, bankStands)
+local SEARCH_LEAST = 120
+local function Title(W, c)
 	-- Past the emblem; on a look's own title bar, past its portrait (the emblem is put away there).
 	local band = UI.HeadBand(win)
 	local x = band and band.left or 30
 	P.emblem:SetShown(not band)
-	-- The search stands in the ×'s cluster: `apart` from it, as every header control.
-	local right = UI.HeadCloseRight(win.shyLook or win, UI.HEAD.window) + UI.HEAD.window.control + UI.HEAD.window.apart
+	local size = UI.HEAD.window
+	local right = UI.HeadCloseRight(win.shyLook or win, size) + size.control + size.apart
 	local room = W - x - right
 	local wide = room >= 300
 	local open = wide or searchOpen or query ~= ""
-	local width = wide and math.max(120, math.min(210, room - 120 - GRAB)) or room
 
-	local mid = win.shyLook and -UI.HeadStripMid(win.shyLook, UI.HEAD.window, UI.HEAD.window.control) or (UI.HEAD.window.lip + UI.HEAD.window.line) / 2
+	local many = #Store.List() > 1
+	local color = c.class and C_ClassColor.GetClassColor(c.class)
+	P.who:SetChoices(many)
+	P.who:SetLabel(Store.Name(c), color and { color.r, color.g, color.b } or C.head,
+		wide and (room - SEARCH_LEAST - GRAB) or (room - 18 - 4))
+	P.who:SetShown(wide or not open)
+	-- (The name stands 4 before x: its words start there.)
+	local width = wide and math.max(SEARCH_LEAST, room - (P.who:GetWidth() - 4) - GRAB) or room
+
+	local mid = win.shyLook and -UI.HeadStripMid(win.shyLook, size, size.control) or (size.lip + size.line) / 2
 	P.who:ClearAllPoints()
 	P.who:SetPoint("LEFT", win, "TOPLEFT", x - 4, -mid)
 	P.search:SetShown(open)
 	P.search:ClearAllPoints()
 	P.search:SetPoint("RIGHT", win, "TOPRIGHT", -right, -mid)
-	P.search:SetWidth(width)
+	P.search:SetSize(width, band and math.min(band.control, size.control) or size.control)
 	P.glass:SetShown(not open)
 	P.glass:ClearAllPoints()
 	P.glass:SetPoint("RIGHT", win, "TOPRIGHT", -right, -mid)
 
-	-- The name is only as wide as its text, and stops GRAB short of the search box, so the strip between
-	-- them stays bare to drag by. (The name and the search box drag the window too, pressed and moved.)
-	local many = #Store.List() > 1
-	local color = c.class and C_ClassColor.GetClassColor(c.class)
-	local most = room - (wide and (width + GRAB) or (18 + 4))
-	P.who:SetChoices(many)
-	P.who:SetLabel(Store.Name(c), color and { color.r, color.g, color.b } or C.head, most)
-	P.who:SetShown(wide or not open)
-
-	local what = bankStands and " bags and bank" or " bags"
-	P.hint:SetText("Search " .. Possessive(Store.Name(c)) .. what)
-	if P.hint:GetStringWidth() > width - 26 then P.hint:SetText("Search" .. what) end
+	-- Enter finds it on every character, so the words say so.
+	P.hint:SetText("Search all characters")
 	if P.hint:GetStringWidth() > width - 26 then P.hint:SetText("Search") end
 	P.hint:SetShown(P.edit:GetText() == "")
 	return width
@@ -1029,13 +1024,18 @@ local function Also(isMe, bankStands, width)
 end
 
 -- Your own bags on the live grid: which bags, and the order they are shown in (display order only: nothing
--- in the bags moves). Also called as the window is built, so every slot has its button before the bags
--- first open: a fight can't make one.
-local function Carry()
+-- in the bags moves). Also called once the slots made ahead after login are all made, so every slot has its
+-- button before the bags first open: a fight can't make one.
+local function Carried()
 	local bags = {}
 	for bag = Enum.BagIndex.Backpack, Enum.BagIndex.ReagentBag do bags[#bags + 1] = bag end
 	-- Your keys, while they are up: the grid's last run.
 	if ns.BagBar and ns.BagBar.KeysShown() then bags[#bags + 1] = Enum.BagIndex.Keyring end
+	return bags
+end
+
+local function Carry()
+	local bags = Carried()
 	local order = ns.Order
 	P.live.prefer = Prefer()
 	P.live.sort = order and order.Key() or nil
@@ -1044,8 +1044,93 @@ local function Carry()
 	P.live:SetBags(bags)
 end
 
+-- Made ahead: nothing on the first screen needs your bags' slots, or the bank's and auctions' windows, while the bags
+-- are shut. So they are made over the frames after login, a few at a time, and seated once all are made. Whatever is
+-- left is made at once when anything asks for the bags, or as a fight is about to start: the last moment a slot
+-- can be made. Logged in during a fight, all of it is done at once, as it always was.
+local AHEAD = { ms = 3, most = 12 }   -- one turn's most: milliseconds, and slots
+local ahead = { jobs = {} }           -- jobs: each function(most, stop) -> true once done
+
+-- One job a turn, or all of them (most = math.huge). (A job may ask for the window itself, which finishes the rest:
+-- never inside a turn.)
+local function Turn(most, stop)
+	local jobs = ahead.jobs
+	ahead.busy = true
+	while jobs[1] do
+		if not jobs[1](most, stop) then break end
+		table.remove(jobs, 1)
+		if most ~= math.huge then break end
+	end
+	ahead.busy = nil
+	return jobs[1] == nil
+end
+
+-- Everything still to make, made now.
+local function Finish()
+	if not ahead.jobs[1] or ahead.busy or InCombatLockdown() then return end
+	Turn(math.huge, math.huge)
+end
+Window.Finish = Finish
+
+-- One turn a frame while there is work, none in a fight (its start made the rest).
+local Next
+Next = Shy.Clocked("bags: made ahead", function()
+	ahead.due = nil
+	if not ahead.jobs[1] or InCombatLockdown() then return end
+	if not Turn(AHEAD.most, debugprofilestop() + AHEAD.ms) then
+		ahead.due = true
+		C_Timer.After(0, Next)
+	end
+end)
+local function Due()
+	if ahead.due or not ahead.jobs[1] then return end
+	ahead.due = true
+	C_Timer.After(0, Next)
+end
+
+-- A job for the turns after login (the bank's and auctions' windows: BankWindow.lua, AuctionWindow.lua), or done now
+-- outside them.
+function Window.Ahead(fn)
+	if not ahead.on then
+		local ok, err = pcall(fn)
+		if not ok then geterrorhandler()(err) end
+		return
+	end
+	ahead.jobs[#ahead.jobs + 1] = function()
+		local ok, err = pcall(fn)
+		if not ok then geterrorhandler()(err) end
+		return true
+	end
+	Due()
+end
+
+-- The window itself, a part a turn (most = math.huge: all of it). -> whether it is whole, or can't be.
+local Parts
+local function MakeAhead()
+	if InCombatLockdown() then
+		Parts(math.huge)
+		if win then Carry() end
+		return
+	end
+	ahead.on = true
+	ahead.jobs[1] = Parts
+	-- (The slots made, then seated in a turn of their own.)
+	ahead.jobs[2] = function(most, stop) return P.live:Ahead(Carried(), most, stop) end
+	ahead.jobs[3] = function()
+		Carry()
+		return true
+	end
+	Due()
+	local events = CreateFrame("Frame")
+	events:RegisterEvent("PLAYER_REGEN_DISABLED")
+	events:SetScript("OnEvent", Finish)
+	-- (Edit Mode shows every piece in its place: the bank's and auctions' windows among them.)
+	Shy:On("SHY_HUD_LOCK", Finish)
+end
+
 function Window.Refresh()
 	if not (win and box:IsShown()) then return end
+	Finish()
 	local c, guid, isMe = Who()
 	if not c then return end
 	-- (Other addons' rail buttons counted first: the characters' seats stand clear of them.)
@@ -1095,14 +1180,14 @@ function Window.Refresh()
 		wing = name, columns = columns, rows = rows, gap = isMe and P.live.gap or 0 }
 	P.footNeed = nil
 	local W = Settle(columns, rows, wingWidth)
-	local width = Title(W, c, bankUp)
+	local width = Title(W, c)
 	Also(isMe, bankUp, width)
 	Spine(guid, rows)
 	if Foot(isMe, c) then
 		-- The foot needs more room than the bags give it: laid out that much wider, and said again.
 		P.footWide = true
 		W = Settle(columns, rows, wingWidth)
-		width = Title(W, c, bankUp)
+		width = Title(W, c)
 		Also(isMe, bankUp, width)
 		Foot(isMe, c)
 		P.footWide = nil
@@ -1294,13 +1379,15 @@ function Window.Menu()
 		-- (Led by the shown character's first profession: its icon, name and rank.)
 		local trades = ns.Professions.Of(c)
 		local first = trades and trades[1]
-		Go("Professions", "professions", { first and first.icon, coords = { 0.08, 0.92, 0.08, 0.92 } },
+		Go("Professions", "professions", { first and first.icon, coords = UI.ICON_TRIM },
 			first and (first.name .. " " .. first.rank) or (trades and "none" or "not seen yet"))
 	end
 	items[#items + 1] = {
 		text = "Search all characters", icon = { { "Interface\\Common\\UI-Searchbox-Icon", C.dim } },
 		click = function() Window.OpenSearch() end,
 	}
+	items[#items + 1] = { text = "Kept searches", detail = #T.db.searches > 0 and tostring(#T.db.searches) or nil,
+		tip = "Searches you use often, a click away. Type one, then keep it here.", items = Window.Kept() }
 	items[#items + 1] = { divider = true }
 	items[#items + 1] = {
 		text = "Settings", icon = { { Skin.GLYPH.gear, C.dim } },
@@ -1310,6 +1397,8 @@ function Window.Menu()
 end
 
 function Window.OpenSearch()
+	Finish()
+	if not P.edit then return end
 	searchOpen = true
 	Window.Refresh()
 	P.edit:SetFocus()
@@ -1329,11 +1418,13 @@ end
 
 -- For Check.lua.
 function Window.Rebuild()
+	Finish()
 	P.live:Build()
 	return P.live.count
 end
 
 function Window.AnyTile()
+	Finish()
 	return P.live.tiles[1], P.live
 end
 
@@ -1349,6 +1440,38 @@ local function Search(text)
 	ns.Views.query, ns.Views.test = query, test
 	if not test and view.wing == "results" then view.wing = nil end
 	Window.Refresh()
+end
+
+-- The search box given words, as if you typed them.
+function Window.Find(text)
+	Finish()
+	if not P.edit then return end
+	searchOpen = true
+	P.edit:SetText(text)
+	Search(text)
+end
+
+-- Searches you kept (T.db.searches, the words themselves, in the order you kept them), as a menu's rows: a click
+-- runs one. The search in the box now can be kept, and a kept one forgotten.
+T.defaults.searches = {}
+local KEPT_MOST = 12
+function Window.Kept()
+	local kept, rows, has = T.db.searches, {}, nil
+	for index, text in ipairs(kept) do
+		if text == query then has = index end
+		rows[#rows + 1] = { text = text, on = text == query, click = function() Window.Find(text) end }
+	end
+	if #rows == 0 then rows[1] = { text = "None yet", disabled = true } end
+	if has then
+		rows[#rows + 1] = { divider = true }
+		rows[#rows + 1] = { text = ("Forget '%s'"):format(query), click = function() table.remove(kept, has) end }
+	elseif query ~= "" then
+		rows[#rows + 1] = { divider = true }
+		rows[#rows + 1] = { text = ("Keep '%s'"):format(query), disabled = #kept >= KEPT_MOST,
+			detail = #kept >= KEPT_MOST and "forget one first" or nil,
+			click = function() kept[#kept + 1] = query end }
+	end
+	return rows
 end
 
 -- The window held by a corner or a side. Its shapes lie in a row, each wider and lower than the one
@@ -1373,7 +1496,7 @@ local function Draw(at)
 	local s = P.shown
 	local W = Layout(columns, rows, s.wingWidth)
 	morph.hold()
-	local width = Title(W, s.c, s.bank)
+	local width = Title(W, s.c)
 	Also(s.isMe, s.bank, width)
 	-- The rail seats as many characters as it has room for.
 	local whole = math.floor(rows + 0.5)
@@ -1533,7 +1656,10 @@ local function Facts()
 	if P.band and P.band.OnRefresh then P.band.OnRefresh(P.mine) end
 end
 
-local function Build()
+-- The window's parts, each made in a turn of its own after login (MakeAhead), in this order: the frame, its rail, its
+-- search, its body, the wing's window, the wings.
+local Part = {}
+function Part.Frame()
 	box = Shy.HUD.Create({
 		id = "shybags",
 		title = "ShyBags window",
@@ -1594,7 +1720,9 @@ local function Build()
 			end,
 		})
 	end
+end
 
+function Part.Rail()
 	local emblem = CreateFrame("Button", nil, win)
 	P.emblem = emblem
 	emblem:SetSize(18, 18)
@@ -1603,7 +1731,7 @@ local function Build()
 	local icon = emblem:CreateTexture(nil, "ARTWORK")
 	icon:SetSize(16, 16)
 	icon:SetPoint("CENTER")
-	icon:SetTexture(MEDIA .. "ShyBagsGlyph")
+	UI.Mipped(icon, MEDIA .. "ShyBagsGlyph")
 	Shy.Theme.Tint(icon, Shy.Theme.icon)
 	emblem:SetScript("OnClick", function() T:OpenOptions() end)
 	emblem:SetScript("OnEnter", function(self)
@@ -1636,6 +1764,7 @@ local function Build()
 	gaps[2]:SetPoint("TOPLEFT", bars[2], "BOTTOMLEFT")
 	bars[3]:SetPoint("TOPLEFT", gaps[2], "BOTTOMLEFT")
 	UI.KeyPress(P.menu, { fill = C.bg, glyphs = bars, sink = { bars[2] } })
+	railButtons[#railButtons + 1] = P.menu
 	P.menu:SetScript("OnClick", function(self)
 		UI.TipHide(self, true)
 		UI.Menu(self, Window.Menu, {
@@ -1655,9 +1784,9 @@ local function Build()
 
 	-- The character's name, and a menu of the others.
 	P.who = UI.MenuButton(win, {
-		font = UI.NameFont(13), height = 18, tip = "Choose a character", drag = box,
+		font = UI.NameFont(UI.TYPE.label), height = 18, tip = "Choose a character", drag = box,
 		menu = {
-			icon = SEAT, art = 32, width = 210, font = UI.NameFont(12),
+			icon = SEAT, art = 32, width = 210, font = UI.NameFont(UI.TYPE.body),
 			foot = function()
 				local gold = ns.Views.Gold()
 				return "On this realm", Coins(gold.hand)
@@ -1685,19 +1814,23 @@ local function Build()
 	P.glass:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	UI.KeyPress(P.glass, { fill = C.bg, glyphs = { lens }, sink = { lens } })
 	Shy.HUD.Carry(box, P.glass)
+end
 
+function Part.Search()
 	-- The rail's buttons over the menu, each a glyph of ours on a plate like the menu's: "sort again" and the
 	-- bag row's switch. The title strip stays a drag handle.
 	local function RailButton(glyph, bottom)
 		local b = CreateFrame("Button", nil, win)
 		b:SetSize(24, RAIL_BUTTON)
-		b:SetPoint("BOTTOMLEFT", UI.Body(win), "BOTTOMLEFT", 4, bottom)
+		b:SetPoint("BOTTOMLEFT", UI.Body(win), "BOTTOMLEFT", (P.inset or 0) + 4, bottom)
 		b.railBottom = bottom
 		b.glyph = b:CreateTexture(nil, "OVERLAY")
 		if glyph then b.glyph:SetTexture(MEDIA .. glyph) end
 		b.glyph:SetSize(16, 16)
 		b.glyph:SetPoint("CENTER", 0, 0)
 		UI.KeyPress(b, { fill = C.bg, glyphs = { b.glyph }, sink = { b.glyph } })
+		railButtons[#railButtons + 1] = b
+		b:SetBare(UI.LookGameArt() == true)
 		-- on: the plate stays lit; color: the glyph's (default: lit or dim with the plate).
 		-- Told again at every change of the bags: the key is dressed only when its state changes.
 		function b:Lit(on, color)
@@ -1713,7 +1846,6 @@ local function Build()
 	end
 	P.RailButton = RailButton
 	P.sortRail = RailButton("RailSort", 7 + FOOT + 4 + 1 + 4)
-	GameIcon(P.sortRail, "sort")
 	P.sortRail:SetScript("OnClick", function(self)
 		UI.TipHide(self, true)
 		if ns.Order then ns.Order.Again() end
@@ -1725,7 +1857,6 @@ local function Build()
 			{ side = "TOP", hints = { { "left", (inUse and not changed) and "Sort again" or "Sort" } } })
 	end)
 	P.bandToggle = RailButton("RailBags", 7 + FOOT + 4 + 1 + 4 + RAIL_STEP)
-	GameIcon(P.bandToggle, "bags")
 	P.bandToggle:SetScript("OnClick", function(self)
 		UI.TipHide(self, true)
 		if not P.band then return end
@@ -1740,6 +1871,7 @@ local function Build()
 	end)
 
 	P.search = Plate(win)
+	UI.Field(P.search)   -- (the game's own field in its look, as its bags' search box)
 	P.search:SetHeight(18)
 	P.search.shyHeadPiece = true
 	local glass = P.search:CreateTexture(nil, "ARTWORK")
@@ -1751,13 +1883,13 @@ local function Build()
 	P.edit:SetPoint("TOPLEFT", 20, 0)
 	P.edit:SetPoint("BOTTOMRIGHT", -4, 0)
 	P.edit:SetAutoFocus(false)
-	P.edit:SetFontObject(UI.TextFont(11))
+	P.edit:SetFontObject(UI.TextFont(UI.TYPE.note))
 	P.edit:SetMaxLetters(80)
-	P.hint = UI.Text(P.search, "", 11, false, C.dim)
+	P.hint = UI.Text(P.search, "", UI.TYPE.note, false, C.dim)
 	P.hint:SetPoint("LEFT", 20, 0)
 	P.hint:SetPoint("RIGHT", -6, 0)
 	P.hint:SetWordWrap(false)
-	P.also = UI.Text(P.search, "", 10, false, C.dim)
+	P.also = UI.Text(P.search, "", UI.TYPE.small, false, C.dim)
 	P.also:SetPoint("RIGHT", -6, 0)
 	P.also:SetWordWrap(false)
 	local pending
@@ -1806,7 +1938,9 @@ local function Build()
 		part:HookScript("OnLeave", function() P.searchOver = false; SearchLook() end)
 	end
 	-- (A click on the lens or anywhere on the box puts the cursor in: the cover lies over all of it.)
+end
 
+function Part.Body()
 	P.spineRule = Rule(win)
 
 	P.live = Grid.New(win, true)
@@ -1865,9 +1999,10 @@ local function Build()
 	doors.auctions = Door(P.foot, "DoorAuctions", "auctions")
 	doors.gold = Door(P.foot, nil, "gold")
 	doors.gold:SetPoint("RIGHT", P.foot, "RIGHT", -1, 0)
-	for _, wing in ipairs({ "bank", "mail", "auctions" }) do GameIcon(doors[wing], wing) end
-	WearGameIcons()
+	WearLook()
+end
 
+function Part.Wing()
 	-- The wing: a window of its own docked to the bags, as the bank's is. It opens on their right, or wherever the
 	-- screen has room, and can be dragged to any side of any window.
 	local function CloseWing()
@@ -1903,10 +2038,31 @@ local function Build()
 		Shy.HUD.Grip(P.wingBox, { over = P.wingWin, flow = function() Window.FlowWing() end, min = WING_MIN,
 			tip = "Drag to make it wider or taller." })
 	end
+end
 
+function Part.Wings()
 	for name, wing in pairs(wings) do
 		if wing.Build then wing.Build(P.wing, name) end
 	end
+end
+local PARTS = { Part.Frame, Part.Rail, Part.Search, Part.Body, Part.Wing, Part.Wings }
+local made, broken = 0, false   -- parts made so far; broken: one failed, and the game's bags stay
+
+Parts = function(most)
+	while made < #PARTS do
+		made = made + 1
+		local ok, err = pcall(PARTS[made])
+		if not ok then
+			made, broken, win = #PARTS, true, nil
+			wipe(ahead.jobs)   -- (all of it stands on the window)
+			T:Print("the window failed to load, so the default bags stay. See your error log.")
+			geterrorhandler()(err)
+			Takeover.Set(false)
+			return false
+		end
+		if most ~= math.huge then return made == #PARTS end
+	end
+	return true
 end
 
 -- Re-entrancy guard: painting a grid calls Refresh, and Refresh paints grids.
@@ -1919,13 +2075,18 @@ function Window.Refresh()
 	if not ok then geterrorhandler()(err) end
 end
 
--- The look or its metal changed: the game's icons, or ours.
-Shy:On("SHY_THEME", function() WearGameIcons() end)
--- Heritage Frame (fine / bold) moves HeadCloseReserve; the search box sits on that inset.
-Shy:On("SHY_THEME", function()
+-- The look changed: the rail bare in the game's look, plated in ours. Closed, it waits until the bags open.
+-- Heritage Frame (fine / bold) moves HeadCloseReserve; the search box sits on that inset. A frame of another width
+-- moves the rail and the grid's right edge (Inset): the whole window laid out again.
+local function Rewear()
+	WearLook()
 	if not (win and P.shown and box and box:IsShown()) then return end
+	if Inset() ~= P.inset then return Window.Refresh() end
 	local s = P.shown
-	Title(win:GetWidth(), s.c, s.bank)
+	Title(win:GetWidth(), s.c)
+end
+Shy:On("SHY_THEME", function()
+	if not (box and Shy.WhenSeen(box, "bags: the look", Rewear)) then Rewear() end
 end)
 -- The look keeps another clearance round the body (UI.Body): the window laid out again, that much bigger.
 Shy:On("SHY_BODY", function(f)
@@ -1933,24 +2094,24 @@ Shy:On("SHY_BODY", function(f)
 	Window.Refresh()
 end)
 
+-- Nothing of the window is made as you log in: the first screen never shows it. Its parts and slots are made over
+-- the frames after (MakeAhead); asked for before then (the bags opened, a fight about to start), the rest at once.
+-- Until then these listeners wait for it.
 function Window.Init()
-	local ok, err = pcall(Build)
-	if not ok then
-		win = nil
-		T:Print("the window failed to load, so the default bags stay. See your error log.")
-		geterrorhandler()(err)
-		return
-	end
-
 	-- Blizzard's bags clear "new" on closing; reparented they never do, so it is cleared here.
 	C_NewItems.ClearAll()
+	if ns.Fresh then ns.Fresh.Seen() end
 	EventRegistry:RegisterCallback("ContainerFrameItemButton.EnterButton", function(_, button)
 		if Window.Owns(button) then Tile.Paint(button) end
 	end, Window)
 
 	Takeover.OnChange(function(visible, keysUp)
+		-- (First of all that hear the bags open: whole before any other does.)
+		if visible or keysUp then Finish() end
+		if not (win and P.live) then return end
 		if not visible and not keysUp then
 			P.live:Seen()
+			if ns.Fresh then ns.Fresh.Seen() end
 			-- Closing resets to your own bags with no search and no room mode.
 			view.guid = nil
 			if view.wing == "results" or view.wing == "room" then view.wing = nil end
@@ -1968,12 +2129,12 @@ function Window.Init()
 		Window.Refresh()
 	end)
 	Takeover.OnSwitch(function()
-		Shy.HUD.Update(box)
-		Shy.HUD.Update(P.wingBox)
+		if box then Shy.HUD.Update(box) end
+		if P.wingBox then Shy.HUD.Update(P.wingBox) end
 	end)
 	ns.Bank.OnChange(function() Window.Refresh() end)
 	ns.Marks.OnRefresh(function(only)
-		if not box:IsShown() then return end
+		if not (box and box:IsShown()) then return end
 		if only then
 			-- The slots whose marks changed, alone.
 			for key in pairs(only) do
@@ -1988,7 +2149,7 @@ function Window.Init()
 		if ns.BankWindow then ns.BankWindow.Paint(only) end
 	end)
 	Shy:On("SHY_BAGS_SCANNED", function(guid, source)
-		if not box:IsShown() or P.soon then return end
+		if not (box and box:IsShown()) or P.soon then return end
 		-- Your own bags changing while they are shown (loot, a sale): their slots have painted themselves
 		-- and said what changed (the live grid's onChange, Facts): nothing more to do here.
 		local s = P.shown
@@ -2001,14 +2162,15 @@ function Window.Init()
 	end)
 	-- Every slot has its button before the bags first open, and the key ring's keys theirs, seated out of a
 	-- fight: opened in one, the window is whole and only paints. (A fight can't make, move or retarget a slot.)
-	Carry()
+	-- Made over the frames after login (MakeAhead), all of it by a fight's start at the latest.
+	MakeAhead()
 	Takeover.Set(not ns.T.asleep)
 end
 
 -- (Your bags are always the one window: only a gamepad keeps the game's own, and so does ShyBags turned off with no
 -- reload, asleep: the game's bags are back. Takeover.lua.)
 function Window.Apply()
-	Takeover.Set(win ~= nil and not ns.T.asleep)
+	Takeover.Set(not broken and not ns.T.asleep)
 	if win and not ns.T.asleep then Window.Refresh() end   -- the bags' shape, after a reset
 end
 
@@ -2016,8 +2178,152 @@ function T:OpenWindow()
 	Takeover.Open()
 end
 
+function T:OpenGold()
+	Takeover.Open()
+	Window.Open("gold")
+end
+
+function T:OpenMail()
+	Takeover.Open()
+	Window.Open("mail")
+end
+
+function T:GoldGlance()
+	local gold = ns.Views.Gold()
+	local mine, others = UnitGUID("player"), 0
+	for _, row in ipairs(gold.rows) do
+		if row.guid ~= mine then others = others + row.hand end
+	end
+	return { today = gold.today, week = gold.week, waiting = gold.mail + gold.sold, others = others }
+end
+
+-- On ShyPanel's info bars: your gold opens its page here and its hover tells what you made; your bags open these;
+-- mail says how many letters wait in your box and opens them here; your auctions say what's up and what sold.
+-- (Asleep, the bars' own clicks stand: the game's bags.)
+local function Awake() return Shy.addons.Bags == T end
+if Shy.Panel then Shy.Panel.Add({ id = "gold",
+	hint = function() return Awake() and "Open your gold" or "Open your bags" end,
+	click = function()
+		if Awake() then return T:OpenGold() end
+		if not InCombatLockdown() then ToggleAllBags() end
+	end,
+	more = function()
+		if not Awake() then return {} end
+		local C, glance, rows = Shy.UI.colors, T:GoldGlance(), {}
+		local function Made(label, copper)
+			if copper == 0 then return end
+			rows[#rows + 1] = { text = label, color = C.dim, right = (copper > 0 and "+" or "-") .. Shy.UI.Money(math.abs(copper)),
+				rightColor = copper > 0 and C.good or C.bad }
+		end
+		Made("Today", glance.today)
+		Made("This week", glance.week)
+		if glance.waiting > 0 then
+			rows[#rows + 1] = { text = "In the mail", color = C.dim, right = Shy.UI.Money(glance.waiting), rightColor = C.alert }
+		end
+		if glance.others > 0 then
+			rows[#rows + 1] = { text = "All characters", color = C.dim, right = Shy.UI.Money(Shy.Money() + glance.others), rightColor = C.text }
+		end
+		return rows
+	end })
+Shy.Panel.Add({ id = "bags",
+	click = function()
+		if Awake() then return T:OpenWindow() end
+		if not InCombatLockdown() then ToggleAllBags() end
+	end })
+
+-- Your mailbox as you last saw it: its letters, the gold in them, and the first to go back.
+local function Box()
+	local c = Awake() and Store.Me()
+	local rows = c and c.mail and c.mail.rows
+	if not rows or #rows == 0 then return nil end
+	local gold, first = 0, nil
+	for _, row in ipairs(rows) do
+		gold = gold + (row.money or 0)
+		if not row.sent and row.exp and (not first or row.exp < first) then first = row.exp end
+	end
+	return #rows, gold, first
+end
+
+Shy.Panel.Add({ id = "mail",
+	hint = function() return Awake() and "Open your mail" or nil end,
+	click = function() if Awake() then T:OpenMail() end end,
+	say = function()
+		local C = Shy.UI.colors
+		local color = Shy.Facts.Mail() and C.alert or C.dim
+		local n = Box()
+		return n and tostring(n) or "", color
+	end,
+	more = function()
+		local n, gold, first = Box()
+		if not n then return {} end
+		local C, rows = Shy.UI.colors, {}
+		rows[#rows + 1] = { text = "Letters", color = C.dim, right = tostring(n), rightColor = C.text }
+		if gold > 0 then rows[#rows + 1] = { text = "Gold", color = C.dim, right = Shy.UI.Money(gold), rightColor = C.alert } end
+		if first then
+			local left, soon = ns.Views.Left(first)
+			rows[#rows + 1] = { text = "First to go back", color = C.dim, right = left, rightColor = soon and C.bad or C.text }
+		end
+		return rows
+	end })
+
+-- Your auctions as you last saw them: how many are up, how many sold.
+local function Auctions()
+	local c = Awake() and Store.Me()
+	local list = c and c.auctions or {}
+	local up, sold = 0, 0
+	for _, auction in ipairs(list) do
+		if auction.sold then sold = sold + 1 else up = up + 1 end
+	end
+	return list, up, sold
+end
+
+local AUCTIONS_LISTED = 12   -- auctions a hover names before it counts the rest
+
+Shy.Panel.Add({ id = "auctions", order = 62, bar = "left", at = "right", side = "mid", glyph = "auction",
+	label = "Auctions", desc = "How many of your auctions are up, and how many sold. Click it to see them.",
+	hint = "Your auctions",
+	events = { "OWNED_AUCTIONS_UPDATED" },
+	click = function() if Awake() then Window.Open("auctions") end end,
+	say = function()
+		local _, up, sold = Auctions()
+		if up + sold == 0 then return nil end
+		local C = Shy.UI.colors
+		if sold == 0 then return tostring(up), C.text end
+		return up .. " " .. Shy.Theme.Wrap(C.alert, sold .. " sold"), C.text
+	end,
+	tip = function(owner)
+		local list, up, sold = Auctions()
+		if #list == 0 then return end
+		local C, rows = Shy.UI.colors, {}
+		for i, auction in ipairs(list) do
+			if i > AUCTIONS_LISTED then
+				rows[#rows + 1] = { text = ("and %d more"):format(#list - AUCTIONS_LISTED), quiet = true }
+				break
+			end
+			local id = Store.ItemID(auction.item or "")
+			local name = id and (select(4, Store.Fact(id)) or C_Item.GetItemNameByID(id)) or "?"
+			if (auction.n or 1) > 1 then name = name .. " x" .. auction.n end
+			local left, soon
+			if auction.sold then left = "Sold" elseif auction.exp then left, soon = ns.Views.Left(auction.exp) end
+			rows[#rows + 1] = { text = name, color = C.text, wrap = false, right = left or "",
+				rightColor = auction.sold and C.good or soon and C.alert or C.dim }
+		end
+		local note = up .. " up" .. (sold > 0 and (", " .. sold .. " sold") or "")
+		Shy.UI.Tip(owner, "Auctions", nil, { side = "TOP", note = note, sections = { { rows = rows } },
+			hints = { { "left", "Your auctions" } } })
+	end })
+
+-- What the box or the auctions hold changed: the bars say it again.
+Shy:On("SHY_BAGS_SCANNED", function(_, source)
+	if source ~= "mail" and source ~= "sent" and source ~= "auctions" then return end
+	Shy.Panel.Changed("mail")
+	Shy.Panel.Changed("auctions")
+end)
+end
+
 -- For another addon: a button of its own on the rail, above the bag row's switch, while your own bags are shown.
---   T:RegisterRailButton({ id, order, icon (a mark or texture), click = function() end,
+--   T:RegisterRailButton({ id, order, click = function() end,
+--       icon = an addon's mark, or glyph = one of the family's by name (Shy.Hover.GLYPHS: "object", "clock"),
 --       shown = function() return bool end, lit = function() return bool end,
 --       glimmer = function() return bool end,   -- it has something for you: UI.Glimmer
 --       tip = function(button) end,            -- its hover

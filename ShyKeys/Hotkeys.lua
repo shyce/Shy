@@ -8,6 +8,7 @@ local Keys = Shy.Keys
 local DB = ns.DB
 local Button, EMPTY, GRID, HOT = ns.Button, ns.EMPTY, ns.GRID, ns.HOT
 local Macro, Pick, Scheme, Shape = ns.Macro, ns.Pick, ns.Scheme, ns.Shape
+local Laid, ROW = ns.Laid, ns.ROW
 local watched = ns.watched
 
 ---------------------------------------------------------------------------
@@ -32,7 +33,8 @@ local watched = ns.watched
 --                              that presses another key's button let go (kept too), so every button shows its own.
 --                              A key set here and bound to something else by you since is yours: kept as it is
 --                              from then on. quiet: only the keys set here before and still as set (the stance
---                              keys of another class on the same key bindings).
+--                              keys of another class on the same key bindings), and a number row that reads as
+--                              the board on another shape of its flyout's bar (Rowed).
 --                              -> { bound, cleared, kept } or nil, "combat"
 --   Keys.Hotkeys.Back()        every key changed here is as it was, but one you have bound to something else
 --                              since.  -> { put, kept, lost } or nil, "combat"
@@ -72,6 +74,8 @@ Keys.Hotkeys = Hot
 Hot.ButtonOf = Button        -- a key's own button (the grid's; the number row's by its flyout)
 HOT.fixed = 2                -- what a set of hotkeys was last brought up to (state.homed): 1 gave the keys the board
                              -- took a home on Ctrl; 2 has the side keys strafe when the board takes every key that did
+HOT.lines, HOT.least = 4, 6  -- the ways the game lays a bar: one to four lines, six to twelve buttons (Edit Mode's sliders)
+HOT.rowed = 6                -- this many keys of a row reading as another shape of its bar are that shape, not chance
 
 -- (The same keyboard gives the same two tables every time: they are read, never written. A board differs by the
 -- way you move, what your two side keys do now, and the flyouts' shapes.)
@@ -521,6 +525,60 @@ local function Strays(want, order, fn)
 	end
 end
 
+-- The number row left on another shape of its flyout's bar. A key with nothing kept for it was the board's
+-- already when the hotkeys were set: bound so on another PC, or what was kept here was lost while the game kept
+-- the keys. It reads as the board still while it presses the button the board gave it when the bar stood another
+-- way, and so do the rest of its row: all of them fitting one way of laying the bar, half a row at least with
+-- the keys kept here that are still on that shape. Those follow the bar. Fewer say nothing and stay, as a key
+-- you bound to another button yourself does.
+--   -> key -> true for each that follows, or nil
+-- off, kept: a place in the row -> the button its key presses.  -> whether a shape has every one of `off`, with
+-- `most` keys on it counting those of `kept` it has too
+local function Fits(off, kept, most)
+	for _, across in ipairs({ false, true }) do
+		for lines = 1, HOT.lines do
+			for shown = HOT.least, NUM_ACTIONBAR_BUTTONS do
+				local shape, n = Laid(across, lines, shown), 0
+				for place, button in pairs(off) do
+					if shape[place] ~= button then
+						n = nil
+						break
+					end
+					n = n + 1
+				end
+				if n then
+					for place, button in pairs(kept) do
+						if shape[place] == button then n = n + 1 end
+					end
+					if n >= most then return true end
+				end
+			end
+		end
+	end
+	return false
+end
+local function Rowed(state, want)
+	local out
+	for _, bar in ipairs({ HOT.plain, HOT.bar }) do
+		-- (the keys off the button the bar gives them now: those with nothing kept, and those kept and still as set)
+		local off, kept, keys = {}, {}, {}
+		for key, row in pairs(ROW) do
+			local now = want[key] and row[1] == bar and GetBindingAction(key)
+			local button = now and now ~= want[key] and tonumber(now:match("^" .. bar .. "(%d+)$"))
+			if button and state.set[key] == nil then
+				off[row[2]], keys[#keys + 1] = button, key
+			elseif button and state.set[key] == now then
+				kept[row[2]] = button
+			end
+		end
+		if #keys > 0 and Fits(off, kept, HOT.rowed) then
+			out = out or {}
+			for _, key in ipairs(keys) do out[key] = true end
+		end
+	end
+	return out
+end
+
 -- (Worked out once a frame for a state, whoever asks: the sentence, the caps' marks, setup's line.)
 function Hot.Plan(opts)
 	local want, order = Keys.Board(opts)
@@ -600,6 +658,7 @@ function Hot.Take(opts, quiet)
 	local book = HotBook()
 	local picked = {}            -- the keys picked for a kept key's ability -> that key
 	for kept, at in pairs(book.standIn or EMPTY) do picked[at] = kept end
+	local rowed = quiet and Rowed(state, want) or EMPTY
 	for _, key in ipairs(order) do
 		local command = want[key]
 		if command and forced and TheirKey(state, key) then
@@ -619,9 +678,10 @@ function Hot.Take(opts, quiet)
 			end
 			result.kept = result.kept + 1
 		else
-			-- (quiet: a key is ours only while it is still as it was set here; or a side key, brought up to date)
+			-- (quiet: a key is ours only while it is still as it was set here; or a side key, brought up to date; or
+			-- one of a number row that reads as the board on another shape of its bar)
 			local side = fixing and (key == way.left or key == way.right) and HOT.sides[GetBindingAction(key)]
-			local ours = not quiet or side or (state.set[key] ~= nil and GetBindingAction(key) == state.set[key])
+			local ours = not quiet or side or rowed[key] or (state.set[key] ~= nil and GetBindingAction(key) == state.set[key])
 			local now = GetBindingAction(key)
 			if command and ours and HotSet(state, key, command) then
 				result.bound = result.bound + 1

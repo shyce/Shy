@@ -20,15 +20,16 @@ local D, W, L, R, G, Tips = ns.Data, ns.World, ns.Log, ns.Route, ns.Guide, ns.Ti
 local B, UI = Shy.Brand, Shy.UI
 local C = UI.colors
 
-local WIDTH, PAD = 270, 10
+local WIDTH, PAD = Shy.HUD.COLUMN, 10   -- (made as wide as the column: the map's panel over it)
 local GUTTER, RAIL = 46, 23          -- where text starts, and the rail's middle
 local STRIP = UI.HEAD.piece.line - 2 -- the card's own title strip (a console piece's, inside the rim); its line is under it
-local DIAL, DIAL_ART = 36, 44        -- the lead's ring, and its art's size (DialLead, drawn for it)
+local DIAL, DIAL_ART = 36, 44        -- the lead's ring, and its art's size (ShyCore's dial)
 local WAY = 18                       -- the arrowhead in it (ArrowLead, drawn for it)
 local PIN, MARK = 24, 22             -- a numbered place, and a plain mark
 local ASIDE = 22                     -- the mark beside a note and on the countdown's plate (an errand's sign, an escort's face)
-local TAG, DIAL_TAG = 14, 13         -- what a place is for, over its pin: its size, and how far right and down of the dial's middle
-local PIN_TAG_X, PIN_TAG_Y = 9, 5   -- ... and of a pin's: over the lower right of the pin's head, the pin's point showing under it
+-- What a place is for, over its pin (the pin's badge, as the maps' pins wear it: ns.TAG): its size, and how far down
+-- of the pin's middle it reaches. DIAL_TAG: on the lead, how far right and down of the dial's middle.
+local TAG, PIN_TAG_Y, DIAL_TAG = ns.TAG.size * PIN, ns.TAG.y * PIN, 13
 local PIN_SEAT = 14                  -- a pin's middle under its row's top: its head comes up to the top of the title's letters
 local MARK_SEAT = 10                -- a mark's middle under a title alone: level with the title's middle, so it stays inside the row
 local BARE_ROW = 24                  -- a mark alone on a line (an errand in the tray): the line's height, the mark its middle (the hover lights the line evenly round it)
@@ -36,20 +37,20 @@ local HERE = 32                      -- the emblem that fills the dial on the gr
 local LEAD_HEAD = 33                 -- the lead's title and caption; GuideButtons.lua's strip docks under them
 local ROW_HEAD = 16                  -- a later stop's title
 local LINE = 13                      -- a line with a count
-local LETTER = 14                    -- an objective's letter disc (Letters.tga, drawn for it)
+local LETTER = 14                    -- an objective's letter disc (Letters, drawn for it)
 local UNIT, UNIT_UNDER = 27, 13      -- an objective's unit on the lead (two lines), and where its second line stands
 local UNIT_AIR = 4                   -- over the first of them
 local BAR, BAR_TALL = 34, 3          -- a count's bar: its width, and how thick it is
-local RIGHT = { size = 11, worth = 9 }   -- what stands at a line's right: a count's size, and what a hand-in pays (quieter)
+local RIGHT = { size = UI.TYPE.note, worth = UI.TYPE.tiny }   -- what stands at a line's right: a count's size, and what a hand-in pays (quieter)
 -- Row sizes: a notice or a stop with no lines (row); a zone's line, its name over what is in it (height), where its
 -- second line stands (sub), and what an open zone keeps under its last quest (gap).
--- steps: how far the step count's plate (the whole guide's switch) reaches past its digits. switch: Zone | Guide | Dungeon. runLines: the lines of any stop in Dungeon mode, the whole of it, nothing cut to
+-- switch: Zone | Guide | Dungeon. filter: the least room the quest filter's box has beside it, past its words. runLines: the lines of any stop in Dungeon mode, the whole of it, nothing cut to
 -- "and more" (kept here, not a local of its own: the card's maker is at the game's 60 upvalues).
 local MINE = { from = 0.20, to = 0.03 }   -- the wash on a stop you put on your route: its color's share at the rail, and at the right
 -- mark: the room a count's line leaves before its words for the raid mark of the creature whose chip lies over it.
 -- taken: rows for steps you took, past the guide's own (MAX_GUIDE).
 -- lead: the lines the lead's title and caption may take, and how much each line past the first adds.
-local ZONE = { steps = 3, row = 22, height = 32, sub = 19, gap = 4, controls = 28, switch = 150, runLines = 24, mark = 18, taken = 6,
+local ZONE = { row = 22, height = 32, sub = 19, gap = 4, controls = 28, switch = 150, filter = 20, runLines = 24, mark = 18, taken = 6,
 	lead = { lines = 2, title = 17, caption = 11 } }
 local PLATE, PLATE_AIR = 34, 5      -- the countdown's plate, and the room kept above and below it
 local PLATE_IN = 7                   -- the plate's words from its right edge
@@ -66,7 +67,7 @@ local MAX_LINES = 8                  -- lines of the lead
 local ROW_LINES = 5                  -- lines of a later stop
 local MAX_FOLDS = 12                 -- zones folded to a line (your quests alone: every zone of your log)
 local MAX_NOTICES = 2                -- quests waiting for a click (ns.QuestPopups)
-local PAGER = 15                     -- size of the back and skip buttons
+local PAGER = UI.HEAD_TOOL.size      -- a header tool's height: the pager's row when it has no header
 local DOT = "|TInterface\\AddOns\\ShyQuest\\Media\\Dot:0:0:0:0:64:64:0:64:0:64:%d:%d:%d|t "
 local ARROW = "|TInterface\\AddOns\\ShyQuest\\Media\\Arrow:0:0:0:0:40:40:0:40:0:40:%d:%d:%d|t "   -- leads the aimed task
 
@@ -586,11 +587,11 @@ end
 
 -- A micro map (a cave) counts as its parent zone.
 local function Zone(map)
-	local info = C_Map.GetMapInfo(map)
+	local info = Shy.MapInfo(map)
 	for _ = 1, 4 do
 		if not info or info.mapType ~= Enum.UIMapType.Micro or (info.parentMapID or 0) == 0 then break end
 		map = info.parentMapID
-		info = C_Map.GetMapInfo(map)
+		info = Shy.MapInfo(map)
 	end
 	return map
 end
@@ -629,11 +630,29 @@ local function Fold(stop)
 	return name, name
 end
 
+-- A later row's lines, kept with its stop while nothing they read has moved: the stop's print (its version: what the
+-- build wrote into it and the log's counts on its quests), where it is aimed, the map you're on, your level, Dungeon
+-- mode, the settings and the folds. Lines that read more (a note said only near its spot, XP to go) are written
+-- again each time (`loose`). `made`: rows whose lines were written, for finding faults.
+ZONE.lines = { kept = setmetatable({}, { __mode = "k" }), ahead = {}, aheadN = 0, AHEAD = 40, folds = 0, applies = 0,
+	loose = false, made = 0, NONE = {}, SEP = {} }
+ns.OnApply(function() ZONE.lines.applies = ZONE.lines.applies + 1 end)
+ns.CardLines = ZONE.lines
+if Shy.Memory then
+	Shy.Memory.Cache("card: a row's lines, kept", function()
+		wipe(ZONE.lines.kept)
+		wipe(ZONE.lines.ahead)
+		ZONE.lines.aheadN = 0
+		if ZONE.lines.lead then ZONE.lines.lead.lines, ZONE.lines.lead.stop = nil, nil end
+	end, function() return ZONE.lines.aheadN end)
+end
+
 -- The lines under a stop's title. An entry: { text, color, right, rightColor, rightSize, cap, have, need, done,
 -- url, task, asked, failed }. `task` is the line's number when a click can aim the route at it.
 -- `whole`: the lead, which also says what only matters once you are on your way to it.
 -- `here`: the lead's caption already says that this is the ground it is done on.
-local function Lines(stop, whole, here, rooms)
+-- (bare: without the notes, ZONE.Notes.)
+local function Lines(stop, whole, here, rooms, bare)
 	local out, handIns = {}, {}
 	local broken = false     -- a line is about a failed quest
 	if stop.view then
@@ -654,6 +673,8 @@ local function Lines(stop, whole, here, rooms)
 		local function Under(line, goal)
 			if not whole then return nil end
 			local buy = ns.Stock and ns.Stock.Under(goal, not goal and line.command == "collect" and line.id or nil)
+			-- (What it goes for moves with the auction's prices and your gold: not kept, ZONE.lines.Lead.)
+			if buy then ZONE.lines.loose = true end
 			return buy or ZONE.Under(folds[line], title, rooms and rooms[G.TaskKey(stop.view, line.number)], line.text)
 		end
 		for _, line in ipairs(stop.view.lines) do
@@ -665,6 +686,7 @@ local function Lines(stop, whole, here, rooms)
 				handIns[#handIns + 1] = line.id
 			elseif not line.done and line.command == "xp" and line.can then
 				more = ns.XP.ToGo(line.spec)
+				ZONE.lines.loose = true
 			end
 			local task = line.at and line.can and not line.done and line.number or nil
 			local asked = task and stop.aimed == task and ARROW:format(math.floor(C.hot[1] * 255), math.floor(C.hot[2] * 255), math.floor(C.hot[3] * 255)) or ""
@@ -692,6 +714,7 @@ local function Lines(stop, whole, here, rooms)
 			elseif whole or not line.done then
 				-- A note for the spot itself (its `near` yards): said only that near the step's place.
 				local near = line.command == "" and tonumber(line.spec) or nil
+				if near then ZONE.lines.loose = true end
 				if not (near and not whole and stop.yards and stop.yards > near) then
 					out[#out + 1] = { text = asked .. ns.Bullet(line) .. line.text .. more,
 						color = (line.done or line.soft) and C.dim or line.url and C.hot or C.text,
@@ -781,6 +804,8 @@ local function Lines(stop, whole, here, rooms)
 		if whole and stop.among and not here then out[#out + 1] = { text = R.Found(stop), color = C.good } end
 	end
 	if not whole then return out end
+	-- (A hand-in's worth in levels reads your XP: ZONE.lines.Lead keys on it then.)
+	ZONE.lines.readsXP = #handIns > 0 and handIns or false
 	local level = ns.XP.LevelsTo(handIns)
 	if level then out[#out + 1] = { text = "Dings " .. level, color = C.alert } end
 	-- A quest to accept with a full quest log.
@@ -794,11 +819,16 @@ local function Lines(stop, whole, here, rooms)
 		end
 		if taking then out[#out + 1] = { text = ns.RoomText(), color = C.alert } end
 	end
-	-- Lines registered by later files: ns.cardNotes[i](stop) returns text, color, and the mark to lead
-	-- it (an errand's sign, or an objective's kind); or a line whole, { text, color, sign, right,
-	-- rightColor, sub, tip }; or nil (Bags.lua). A line with a tip ({ title, text }) keeps to one line
-	-- and says the rest on its hover. The countdown's plate stands
-	-- between the stop's own lines and these (Fill).
+	if bare then return out end
+	return ZONE.Notes(stop, out)
+end
+
+-- Lines registered by later files: ns.cardNotes[i](stop) returns text, color, and the mark to lead
+-- it (an errand's sign, or an objective's kind); or a line whole, { text, color, sign, right,
+-- rightColor, sub, tip }; or nil (Bags.lua). A line with a tip ({ title, text }) keeps to one line
+-- and says the rest on its hover. The countdown's plate stands
+-- between the stop's own lines and these (Fill). Each added to `out`, which is returned.
+function ZONE.Notes(stop, out)
 	for _, note in ipairs(not stop.sample and ns.cardNotes or {}) do
 		local text, color, sign = note(stop)
 		local entry = type(text) == "table" and text or text and { text = text, color = color, sign = sign }
@@ -808,6 +838,156 @@ local function Lines(stop, whole, here, rooms)
 		end
 	end
 	return out
+end
+
+-- A later row's lines (Lines, not whole), kept with its stop (ZONE.lines). Read only: the filter and the cut copy.
+-- The log's word on the quests a stop is about, as it stands now (a count is told before the route is built again,
+-- ns.Recount): written over `into`, one value after another. Whether it differs from what `into` held.
+function ZONE.lines.Mark(into, value)
+	local n = into.n + 1
+	into.n = n
+	if into[n] ~= value then
+		into[n] = value
+		into.differs = true
+	end
+end
+function ZONE.lines.Quest(into, id)
+	local entry = id and L.entries[id]
+	if not entry then return end
+	local Mark = ZONE.lines.Mark
+	Mark(into, id)
+	Mark(into, entry.complete and "c" or entry.failed and "f" or "o")
+	for _, goal in ipairs(entry.goals or ZONE.lines.NONE) do
+		Mark(into, goal.have or false)
+		Mark(into, goal.finished and true or false)
+	end
+end
+function ZONE.lines.Counts(stop, into)
+	into.n, into.differs = 0, false
+	local none = ZONE.lines.NONE
+	for _, action in ipairs(stop.actions or none) do ZONE.lines.Quest(into, action.id) end
+	for _, line in ipairs(stop.view and stop.view.lines or none) do ZONE.lines.Quest(into, line.id) end
+	for i = into.n + 1, #into do into[i] = nil end
+	return into.differs
+end
+
+-- What a guide's step says on a row, as Lines reads it: written over `into` like the counts (ZONE.lines.Counts).
+ZONE.lines.LINE = { "text", "done", "can", "failed", "number", "command", "id", "spec", "url", "soft", "objective", "of" }
+function ZONE.lines.View(into, view)
+	local Mark = ZONE.lines.Mark
+	Mark(into, view.step or false)
+	Mark(into, view.guide or false)
+	Mark(into, view.who or false)
+	Mark(into, view.number or false)
+	Mark(into, view.led or false)
+	for _, line in ipairs(view.lines) do
+		for _, field in ipairs(ZONE.lines.LINE) do
+			local value = line[field]
+			if value == nil then value = false end
+			Mark(into, value)
+		end
+		Mark(into, line.at ~= nil)
+	end
+	Mark(into, ZONE.lines.SEP)
+end
+function ZONE.lines.Says(stop, into)
+	into.n, into.differs = 0, false
+	local Mark = ZONE.lines.Mark
+	Mark(into, stop.kind)
+	Mark(into, stop.said or false)
+	Mark(into, stop.led or false)
+	Mark(into, stop.sample or false)
+	ZONE.lines.View(into, stop.view)
+	for v = 2, stop.views and #stop.views or 0 do ZONE.lines.View(into, stop.views[v]) end
+	for i = into.n + 1, #into do into[i] = nil end
+	return into.differs
+end
+
+-- (A guide's place ahead is made new with each route: kept by its step, its version counted by what it says, Says.)
+function ZONE.lines.Ahead(stop)
+	local kept, index = ZONE.lines, stop.view.step and stop.view.step.index
+	if not index then return nil end
+	local k = kept.ahead[index]
+	if not k then
+		if kept.aheadN >= kept.AHEAD then
+			wipe(kept.ahead)
+			kept.aheadN = 0
+		end
+		k = { print = {}, printed = 0, counts = { n = 0 } }
+		kept.ahead[index], kept.aheadN = k, kept.aheadN + 1
+	end
+	if kept.Says(stop, k.print) then k.printed = k.printed + 1 end
+	return k, k.printed
+end
+function ZONE.lines.Of(stop)
+	local kept, k, version = ZONE.lines, ZONE.lines.kept[stop], stop.version
+	if version == nil and not stop.sample and stop.view then k, version = kept.Ahead(stop) end
+	local level, running = L.Level(), R.Running() and true or false
+	-- (The counts it shows, read now: they move before its version does.)
+	local counted = k and k.out and not kept.Counts(stop, k.counts)
+	if counted and k.version == version and k.aimed == stop.aimed and k.map == W.map and k.continent == W.continent
+		and k.far == (stop.yards ~= nil) and k.level == level and k.running == running and k.applies == kept.applies
+		and k.folds == kept.folds then
+		return k.out
+	end
+	kept.made, kept.loose = kept.made + 1, false
+	local out = Lines(stop, false)
+	if stop.sample or version == nil or kept.loose then
+		if k then k.out = nil end
+		return out
+	end
+	if not k then
+		k = { counts = { n = 0 } }
+		kept.kept[stop] = k
+	end
+	if not counted then kept.Counts(stop, k.counts) end
+	k.version, k.aimed, k.map, k.continent, k.far = version, stop.aimed, W.map, W.continent, stop.yards ~= nil
+	k.level, k.running, k.applies, k.folds, k.out = level, running, kept.applies, kept.folds, out
+	return out
+end
+
+-- The lead's lines (Lines, whole), kept as a later row's are (Of) and by what the lead reads besides: whether you
+-- stand on its ground, the room under its counts (`said`), whether the log is full, and your XP where a hand-in's
+-- worth in levels is said. The notes are asked each time (ZONE.Notes): what they say is theirs to know.
+-- (lead.made counts the lines made: a test's.)
+ZONE.lines.lead = { counts = { n = 0 }, out = {}, made = 0 }
+-- What the lead's hand-ins are worth now, together (their worth can change with no word: Lead keys on it).
+function ZONE.lines.Worth(ids)
+	if not ids then return false end
+	local sum = 0
+	for _, id in ipairs(ids) do sum = sum + (ns.XP.Worth(id) or 0) end
+	return sum
+end
+
+function ZONE.lines.Lead(stop, here, rooms, said)
+	local kept, k, version = ZONE.lines, ZONE.lines.lead, stop.version
+	if version == nil and not stop.sample and stop.view then
+		local _
+		_, version = kept.Ahead(stop)
+	end
+	local level, running, full = L.Level(), R.Running() and true or false, L.Full() and true or false
+	local counted = k.lines ~= nil and k.stop == stop and not kept.Counts(stop, k.counts)
+	local xp = k.readsXP and UnitXP("player") or false
+	if not (counted and k.version == version and k.aimed == stop.aimed and k.map == W.map and k.continent == W.continent
+		and k.far == (stop.yards ~= nil) and k.level == level and k.running == running and k.applies == kept.applies
+		and k.folds == kept.folds and k.here == here and k.said == said and k.full == full and k.xp == xp
+		and k.worth == kept.Worth(k.readsXP)) then
+		k.made, kept.loose, kept.readsXP = k.made + 1, false, false
+		local lines = Lines(stop, true, here, rooms, true)
+		if stop.sample or version == nil or kept.loose then
+			k.lines, k.stop = nil, nil
+			return ZONE.Notes(stop, lines)
+		end
+		k.stop = stop
+		kept.Counts(stop, k.counts)
+		k.version, k.aimed, k.map, k.continent, k.far = version, stop.aimed, W.map, W.continent, stop.yards ~= nil
+		k.level, k.running, k.applies, k.folds, k.here, k.said, k.full = level, running, kept.applies, kept.folds, here, said, full
+		k.readsXP = kept.readsXP
+		k.xp, k.lines, k.worth = k.readsXP and UnitXP("player") or false, lines, kept.Worth(k.readsXP)
+	end
+	local out = wipe(k.out)
+	for i, entry in ipairs(k.lines) do out[i] = entry end
+	return ZONE.Notes(stop, out)
 end
 
 -- The level to show beside a stop's title: when the title is its one quest's name.
@@ -823,10 +1003,10 @@ end
 local function Line(row, i)
 	local line = row.lines[i]
 	if line then return line end
-	line = UI.Text(row, "", 12, false, C.text)
+	line = UI.Text(row, "", UI.TYPE.body, false, C.text)
 	line:SetJustifyH("LEFT")
 	line:SetSpacing(1)
-	line.cap = UI.Text(row, "", 10, false, C.dim)
+	line.cap = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 	line.cap:SetWordWrap(false)
 	line.right = UI.Text(row, "", RIGHT.size, false, C.text)
 	line.right:SetJustifyH("RIGHT")
@@ -841,10 +1021,10 @@ local function Line(row, i)
 	UI.Paint(line.fill, Shy.Theme.Accent)
 	line.check = row:CreateTexture(nil, "ARTWORK")
 	line.check:SetSize(10, 10)
-	line.check:SetTexture(ns.MEDIA .. "Check")
+	UI.Mipped(line.check, ns.MEDIA .. "Check")
 	UI.Tint(line.check, C.good)
 	-- A note's second line: what its first is for, small, wrapping whole under it.
-	line.sub = UI.Text(row, "", 11, false, C.dim)
+	line.sub = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	line.sub:SetJustifyH("LEFT")
 	line.sub:SetWordWrap(true)
 	row.lines[i] = line
@@ -910,10 +1090,10 @@ local function WriteUnit(row, line, entry, y, width)
 	line:SetPoint("TOPLEFT", GUTTER, -y)
 	line:Show()
 	if not line.under then
-		line.under = UI.Text(row, "", 10, false, C.dim)
+		line.under = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 		line.under:SetJustifyH("LEFT")
 		line.under:SetWordWrap(false)
-		line.where = UI.Text(row, "", 10, false, C.dim)
+		line.where = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 		line.where:SetJustifyH("RIGHT")
 		line.where:SetWordWrap(false)
 	end
@@ -932,16 +1112,39 @@ local function WriteUnit(row, line, entry, y, width)
 	return (entry.sub and UNIT or LINE + 3) + air
 end
 
--- What a line is written with, as one string: a line given the same again is left as it stands. (A change
--- of font or theme makes every line and node say something new: words are measured, marks painted.)
-local written = { epoch = 0 }
+-- What a line is written with, field by field (written.now, then kept on the line as line.was): a line given the
+-- same again is left as it stands. (A change of font or theme makes every line and node say something new: words
+-- are measured, marks painted.)
+local written = { epoch = 0, now = {}, N = 28 }
 local function Print(entry, i, y, width, wrap)
-	local letter, color, where = entry.letter, entry.whereColor, entry.icon
-	return table.concat({ written.epoch, i > 1 and 1 or 0, y, width, wrap and 1 or 0, tostring(entry.text), tostring(entry.color),
-		tostring(entry.have), tostring(entry.need), entry.done and 1 or 0, entry.cap and 1 or 0, entry.unit and 1 or 0,
-		letter and (letter.letter .. tostring(letter.shade)) or "", tostring(entry.sign), tostring(where), tostring(entry.right),
-		tostring(entry.rightColor), tostring(entry.rightSize), tostring(entry.sub), entry.note and 1 or 0, entry.tip and 1 or 0, tostring(entry.where),
-		color and ("%.3f,%.3f,%.3f"):format(color[1], color[2], color[3]) or "", entry.first and 1 or 0, entry.marked and 1 or 0 }, "\31")
+	local letter, color, t = entry.letter, entry.whereColor, written.now
+	t[1], t[2], t[3], t[4], t[5] = written.epoch, i > 1, y, width, wrap and true or false
+	t[6], t[7], t[8], t[9] = entry.text, entry.color, entry.have, entry.need
+	t[10], t[11], t[12] = entry.done and true or false, entry.cap and true or false, entry.unit and true or false
+	t[13], t[14] = letter and letter.letter or false, letter and letter.shade or false
+	t[15], t[16], t[17], t[18], t[19], t[20] = entry.sign, entry.icon, entry.right, entry.rightColor, entry.rightSize, entry.sub
+	t[21], t[22], t[23] = entry.note and true or false, entry.tip and true or false, entry.where
+	t[24], t[25], t[26] = color and color[1] or false, color and color[2] or false, color and color[3] or false
+	t[27], t[28] = entry.first and true or false, entry.marked and true or false
+	return t
+end
+-- Whether a line was last written with what written.now holds.
+function written.Same(was)
+	if not was then return false end
+	local now = written.now
+	for k = 1, written.N do
+		if was[k] ~= now[k] then return false end
+	end
+	return true
+end
+function written.Keep(line)
+	local was = line.was
+	if not was then
+		was = {}
+		line.was = was
+	end
+	local now = written.now
+	for k = 1, written.N do was[k] = now[k] end
 end
 function written.Over() written.epoch = written.epoch + 1 end
 Shy:On("SHY_FONT", written.Over)
@@ -952,11 +1155,13 @@ Shy:On("SHY_THEME", written.Over)
 local Writing
 local function Write(row, i, entry, y, width, wrap)
 	local line = Line(row, i)
-	local said = Print(entry, i, y, width, wrap)
-	if line.said == said then return line.tall end
+	Print(entry, i, y, width, wrap)
+	if line.said == true and written.Same(line.was) then return line.tall end
+	-- (Kept before it is written: Writing may write another line, which fills written.now again.)
+	written.Keep(line)
 	Blank(line)
 	local tall = Writing(row, line, i, entry, y, width, wrap)
-	line.said, line.tall = said, tall
+	line.said, line.tall = true, tall
 	return tall
 end
 function Writing(row, line, i, entry, y, width, wrap)
@@ -1137,6 +1342,24 @@ end
 ns.CardLit = { Row = RowLit, Link = LinkLit }
 
 -- A stop's frame: its node on the rail (a numbered pin or a plain mark), title, level and distance.
+-- A row's title and the yards at its right: their sizes, and the title's top under the row's.
+local ROW_WORDS = { lead = { top = 4, title = 14, yards = 13 }, step = { top = 3, title = 12, yards = 11 } }
+
+-- The yards stand on the title's baseline. A line's baseline is its face's ascender share of its size down, so
+-- this follows the theme's font; seated again as it changes.
+local seated = setmetatable({}, { __mode = "k" })
+local function SeatYards(row)
+	if row.bare then return end   -- (an errand's line centres its words instead)
+	local words = row.words
+	local base = Shy.Theme.FontLine(words.title)
+	-- (The lead's yards wear the title's face; a later stop's, the game's.)
+	local own = words == ROW_WORDS.lead and Shy.Theme.FontLine(words.yards) or Shy.Theme.FontLine(words.yards, (row.yards:GetFont()))
+	row.yards:SetPoint("TOPRIGHT", -PAD, -(words.top + base * words.title - own * words.yards))
+end
+Shy:On("SHY_FONT", function()
+	for row in pairs(seated) do SeatYards(row) end
+end)
+
 -- The lead's node is the dial.
 local function CreateRow(card, lead)
 	local row = CreateFrame("Frame", nil, card)
@@ -1155,50 +1378,55 @@ local function CreateRow(card, lead)
 	row.pin:SetPoint("CENTER", row, "TOPLEFT", RAIL, -row.node)
 	row.mark = ns.CreateMark(row, MARK)
 	row.mark:SetPoint("CENTER", row, "TOPLEFT", RAIL, -row.node)
-	-- What a numbered place is for, over the pin's lower right; on the lead, over the dial's while the way
-	-- is pointed.
-	row.tag = ns.CreateMark(row, TAG)
-	row.tag:SetPoint("CENTER", row, "TOPLEFT", RAIL + (lead and DIAL_TAG or PIN_TAG_X), -row.node - (lead and DIAL_TAG or PIN_TAG_Y))
-	row.tag:SetFrameLevel(row.pin:GetFrameLevel() + 2)
-	UI.Showing(row.tag, false)
-	row.title = UI.Text(row, "", lead and 14 or 12, true)
-	row.title:SetPoint("TOPLEFT", GUTTER, lead and -4 or -3)
-	row.yards = UI.Text(row, "", lead and 13 or 11, lead, lead and C.hot or C.dim)
-	-- On the title's baseline: a line's baseline is its font's ascender share of its size down (Lilita One
-	-- 0.808, the game font 0.794), so the title at 3 has it 12.7 down (at 4 on the lead, 15.3).
-	row.yards:SetPoint("TOPRIGHT", -PAD, lead and -4.8 or -4)
+	-- What a numbered place is for: the pin's badge (mark:SetTag, Node.Show); on the lead, over the dial's lower
+	-- right while the way is pointed.
+	if lead then
+		row.tag = ns.CreateBadge(row, TAG)
+		row.tag:SetPoint("CENTER", row, "TOPLEFT", RAIL + DIAL_TAG, -row.node - DIAL_TAG)
+		row.tag:SetFrameLevel(row.pin:GetFrameLevel() + 2)
+		UI.Showing(row.tag, false)
+	end
+	local words = lead and ROW_WORDS.lead or ROW_WORDS.step
+	row.words = words
+	row.title = UI.Text(row, "", words.title, true)
+	row.title:SetPoint("TOPLEFT", GUTTER, -words.top)
+	row.yards = UI.Text(row, "", words.yards, lead, lead and C.hot or C.dim)
+	row.SeatYards = SeatYards
+	SeatYards(row)
+	seated[row] = true
 	return row
 end
 
--- What a stop is for (Marks.lua).
+-- What a stop is for (Marks.lua). Its pin's badge is ns.StopBadge's, as the maps' pins wear it (Pins.lua: or the
+-- town service it stands at).
 local Sign = ns.StopSign
 
 -- A stop's node on the rail: what it shows (Show) and how far under the row's top it stands (Seat).
 local Node = {}
 
 -- Where a stop's node shows: a pin with the place's number (or a zone's quest count), else its mark.
--- A numbered place also says what it is for: its mark stands
--- over the pin's lower right (row.tagged: that mark's kind). Every pin stands on the rail, its point on it.
+-- A numbered place also says what it is for: the pin's badge, as its pin on the maps wears it (row.tagged: the
+-- badge's sign or subject). Every pin stands on the rail, its point on it.
 function Node.Show(row, stop, place, bare)
 	local kind = ns.StopMark(stop)
 	local number = kind == "zone" and Count(stop) or (place and place.number) or (stop.sample and stop.number)
-	local sign, tone
-	if number and kind ~= "zone" then sign, tone = Sign(stop) end
-	row.tagged = sign
+	local sign, tone, subject
+	if number and kind ~= "zone" then sign, tone, subject = ns.StopBadge(stop) end
+	row.tagged = sign or subject
 	-- (The same node as last time: left as it stands.)
 	local lit = number and (kind == "zone" and stop.chosen or (place and place.lit)) or stop.chosen
 	Node.Mine(row, stop)
-	local said = ("%s|%s|%s|%s|%s|%s|%s|%d"):format(kind, tostring(number), tostring(sign), tostring(tone), tostring(bare),
+	local said = ("%s|%s|%s|%s|%s|%s|%s|%d"):format(kind, tostring(number), tostring(sign) .. tostring(subject), tostring(tone), tostring(bare),
 		tostring(lit), tostring(not number and ns.StopTone(stop)) .. tostring(ns.StopMood(stop)), written.epoch)
 	if row.nodeSaid == said then return end
 	row.nodeSaid = said
 	row.pin:SetShown(number ~= nil)
 	UI.Showing(row.mark, number == nil)
-	UI.Showing(row.tag, sign ~= nil)
 	if number then
 		row.pin:Set(kind == "zone" and "zone" or "step", kind == "zone" and stop.chosen or (place and place.lit), number)
-		if sign then row.tag:Set(sign, false, nil, tone) end
+		row.pin:SetBadge(sign, tone, subject)
 	else
+		row.pin:SetBadge(nil)
 		row.mark:Set(kind, stop.chosen, nil, ns.StopTone(stop))
 		row.mark:SetMood(ns.StopMood(stop))
 	end
@@ -1246,8 +1474,6 @@ function Node.Seat(row, alone)
 	row.pin:SetPoint("CENTER", row, "TOPLEFT", RAIL, -seat)
 	row.mark:ClearAllPoints()
 	row.mark:SetPoint("CENTER", row, "TOPLEFT", RAIL, -seat)
-	row.tag:ClearAllPoints()
-	row.tag:SetPoint("CENTER", row, "TOPLEFT", RAIL + PIN_TAG_X, -seat - PIN_TAG_Y)
 end
 
 -- The rail through a row: from `above` over its top (a heading it runs through) down to its foot,
@@ -1290,7 +1516,9 @@ function ns.CreateCard(parent, onResize)
 	card:SetWidth(width)
 	-- A console piece's panel with its own header (hud: following the core's background strength). ShyDock's deck
 	-- has a header of its own, so there it is put away whole and the card's controls stand in the deck's (card:Dock).
-	UI.Panel(card, { hud = true, title = STRIP })
+	-- (Housed as the deck and the map's panel are, so it wears what they wear in every look: the game's rock in its own.
+	-- With `cap` its title is the whole header: the strip inside the rim stays STRIP.)
+	UI.Panel(card, { cap = true, title = STRIP + 2, facets = false, hud = true })
 	card.opened = {}      -- zones unfolded (true) or folded (false), by Fold's key; your quests alone: the character's
 	function card:Opened()
 		if ns.Levelling() or not ns.char then return self.opened end
@@ -1299,7 +1527,7 @@ function ns.CreateCard(parent, onResize)
 	end
 
 	-- The title bar, a click across all of it: it folds the quests away, down to this bar, and opens them again, as
-	-- every piece folds (UI.FoldHead: the title, the caret after it). The tools in the bar (the pager and its step
+	-- every piece folds (UI.PieceHead: the title, the caret after it). The tools in the bar (the pager and its step
 	-- count, the lens, the notes) stand over it and keep their own clicks; a drag is still a drag, and the
 	-- right button still the menu (SetupCard manages it). In ShyDock's deck its header does the same, the same way.
 	-- Only the on-screen card folds (Lay); docked, the bar is put away and the deck's header stands for it.
@@ -1308,120 +1536,75 @@ function ns.CreateCard(parent, onResize)
 	card.titlebar:SetPoint("TOPRIGHT", -2, -2)
 	card.titlebar:SetHeight(STRIP)
 	card.titlebar:SetFrameLevel(card:GetFrameLevel() + 1)
-	card.fold = UI.FoldHead(card.titlebar, card, { title = "Quests" })
-	card.fold:SetFoldable(false)
+	card.fold = UI.PieceHead(card, { button = card.titlebar, title = "Quests", fold = false })
 	card.name, card.caret = card.fold.title, card.fold.caret
 	card.titlebar:SetScript("OnMouseUp", function(_, button)
 		if button ~= "LeftButton" or (card.wasDragged and card.wasDragged()) then return end
 		ns.CollapseQuests(ns.char.questsShut ~= true)
 	end)
-	card.count = UI.Text(card, "", 10, false, C.dim)
-	UI.OnHead(card.count, "RIGHT", card, "RIGHT", -PAD)
 	-- Why the lead leads ("ON YOUR WAY"), under its title.
-	card.caption = UI.Text(card, "", 9, false, C.dim)
+	card.caption = UI.Text(card, "", UI.TYPE.tiny, false, C.dim)
 	card.caption:SetWordWrap(true)
 	card.caption:SetMaxLines(ZONE.lead.lines)
 
-	-- The header's tools (the core's caret, rotated; the lens; the notes' i): glyphs in the strip in the family's make
-	-- (UI.KeyPress, bare), so they answer as every header control does: a plate under the mouse, sunk a unit while
-	-- held, the plate kept lit while on (the whole guide open, the finder open), dimmed and quiet when there is
-	-- nothing to do. They act on a click only: a press may start a drag of the box (SetupCard), which
-	-- card.wasDragged reports. `place(glyph)` anchors the glyph once (a press sinks it from there).
-	local function StepButton(turn, act, title, help, place)
-		local button = CreateFrame("Button", nil, card)
-		button:SetSize(PAGER, PAGER)
+	-- The header's tools, the core's (UI.HeadTool) as every header's are: a plate under the mouse, sunk a unit while
+	-- held, kept lit while on (the whole guide open, the finder open), dimmed and quiet when there is nothing to do.
+	-- They act on a click only: a press may start a drag of the box (SetupCard), which card.wasDragged reports.
+	local function StepButton(glyph, act, title, help, words)
+		local button = UI.HeadTool(card, glyph, { words = words, scripts = {
+			OnEnter = function(self)
+				-- (No title: a tool whose words say it all has no hover.)
+				local name = title
+				if type(name) == "function" then name = name() end
+				if name then UI.Tip(self, name, help(self.can), { side = "TOP" }) end
+			end,
+			OnLeave = function(self) UI.TipHide(self) end,
+			OnMouseUp = function(self, mouse)
+				if mouse == "LeftButton" and self.can and not (card.wasDragged and card.wasDragged()) then
+					UI.TipHide(self, true)
+					act()
+				end
+			end,
+		} })
 		button:SetFrameLevel(card:GetFrameLevel() + 4)   -- over the title bar's own click
-		button:SetMotionScriptsWhileDisabled(true)       -- out of use, its hover still says why
-		local glyph = button:CreateTexture(nil, "ARTWORK")
-		glyph:SetSize(9, 9)   -- as tall as the count's digits
-		glyph:SetTexture(Shy.Skin.GLYPH.caret)
-		glyph:SetRotation(turn)
-		button.glyph = glyph
-		if place then place(button, glyph) else glyph:SetPoint("CENTER") end
-		button:SetScript("OnEnter", function(self)
-			-- (No title: a tool whose words say it all has no hover.)
-			local name = title
-			if type(name) == "function" then name = name() end
-			if name then UI.Tip(self, name, help(self.can), { side = "TOP" }) end
-		end)
-		button:SetScript("OnLeave", function(self) UI.TipHide(self) end)
-		button:SetScript("OnMouseUp", function(self, mouse)
-			if mouse == "LeftButton" and self.can and not (card.wasDragged and card.wasDragged()) then
-				UI.TipHide(self, true)
-				act()
-			end
-		end)
-		-- (The make hooks the scripts above: set none after it, or its hooks go with them.)
-		UI.KeyPress(button, { fill = C.bg, glyphs = { glyph, button.bar }, sink = { glyph } })
-		button:SetBare(true)
-		-- Told at every layout: the make is dressed again only when a state changes.
-		function button:Able(can)
-			can = can and true or false
-			if self.can == can then return end
-			self.can = can
-			self:SetEnabled(can)
-			self:SetAlpha(can and 1 or 0.35)
-		end
-		function button:Lit(on)
-			on = on and true or false
-			if self.isOn == on then return end
-			self.isOn = on
-			self:SetOn(on)
-		end
-		button:Able(true)
 		button:Hide()
+		-- (Its name and click, for the header's menu while the header has no room for it: HeadMenu.)
+		button.click, button.say = act, title
 		return button
 	end
-	card.skip = StepButton(math.pi / 2, function()
+	card.skip = StepButton(Shy.Skin.GLYPH.pageSkip, function()
 		-- The guide step shown, which isn't always the first row.
 		local stop = card.guideStop
 		if stop then G.Skip(stop.view.step.index, stop.view.guide) end
 	end, "Skip this step", function(can)
 		return can and "Skips this step. If it picks up a quest, you skip that quest's later steps too. Back undoes it."
 			or "No step to skip."
-	end, function(button, glyph)
-		glyph:SetPoint("CENTER", -2, 0)
-		-- The bar after the caret: a white texture the make tints with the glyph, riding along with it.
-		button.bar = button:CreateTexture(nil, "ARTWORK")
-		button.bar:SetColorTexture(1, 1, 1, 1)
-		button.bar:SetSize(2, 7)
-		button.bar:SetPoint("LEFT", glyph, "CENTER", 3, 0)
 	end)
-	card.back = StepButton(-math.pi / 2, function() G.Back() end, "Back a step", function(can)
+	card.back = StepButton(Shy.Skin.GLYPH.pageBack, function() G.Back() end, "Back a step", function(can)
 		return can and "Goes back to the last step you haven't finished and stays there until you do it or skip it."
 			or "No earlier step."
-	end, function(_, glyph) glyph:SetPoint("CENTER", 2, 0) end)   -- both glyphs lean toward the count
+	end)
 
 	-- The one way back from whatever leads you off your guide's order (ns.WayBack: your route, steps you took, a dungeon
-	-- run or a quest chain): the pager and the count make way for it. A header tool as the pager's are, the back caret
+	-- run or a quest chain): the pager and the count make way for it. A header tool as the pager's are, the back glyph
 	-- and its words in gold. (No hover: the lead's caption says what leads.)
-	local home = StepButton(-math.pi / 2, function()
+	local home = StepButton(Shy.Skin.GLYPH.pageBack, function()
 		if card.home.act then card.home.act() end
-	end, nil, nil, function(button, glyph)
-		glyph:SetPoint("LEFT", 3, 0)
-		-- The words ride on the glyph, so a press sinks both.
-		button.text = UI.Text(button, "Back to guide", 10, true)
-		button.text:SetPoint("LEFT", glyph, "RIGHT", 3, 0)
-	end)
-	function home:OnLook(state)
-		UI.Ink(self.text, (state.over or state.on) and C.head or C.alert)
-	end
+	end, nil, nil, "title")
+	home.text:SetText("Back to guide")
 	home:SetRest(C.alert)
 	card.home = home
 
 	-- The step count between them is the whole guide's switch: a click lists every step of your guide with your
-	-- progress, another only the steps ahead; its plate stays lit while every step is listed. The count stands on
-	-- it, so the plate is the digits' own. (Only the on-screen card has the list, so the preview's count is words
-	-- alone: Head.)
-	card.steps = StepButton(0, function() ns.ToggleGuideWindow() end,
+	-- progress, another only the steps ahead; its plate stays lit while every step is listed. The count is its words,
+	-- so the plate is the digits' own. (Only the on-screen card has the list, so the preview's count is words alone:
+	-- Head.)
+	card.steps = StepButton(nil, function() ns.ToggleGuideWindow() end,
 		function() return card.full and "The steps ahead" or "Every step" end,
 		function()
 			return card.full and "Back to the steps ahead of you." or "Every step of your guide, with your progress."
-		end, function(_, glyph) glyph:Hide() end)
-	card.count:SetParent(card.steps)
-	card.steps:SetPoint("LEFT", card.count, "LEFT", -ZONE.steps, 0)
-	card.steps:SetPoint("RIGHT", card.count, "RIGHT", ZONE.steps, 0)
-	card.back:SetPoint("RIGHT", card.steps, "LEFT", -1, 0)
+		end, true)
+	card.count = card.steps.text
 	function card.steps:Turn(full)
 		full = full and true or false
 		if self.full == full then return end
@@ -1431,14 +1614,12 @@ function ns.CreateCard(parent, onResize)
 	card.steps:Turn(false)
 
 	-- The lens before the pager opens the finder (Find.lua), lit while it is open.
-	card.find = StepButton(0, function()
+	-- (The family's own lens, drawn for its size: crisp in any look, where the game's search icon blurs this small.)
+	card.find = StepButton(Shy.Skin.GLYPH.lens, function()
 		if ns.Find then ns.Find.Toggle() end
 	end, "Find anywhere", function()
 		return "Find any quest, creature, object or item, or the nearest innkeeper, trainer or vendor. The box under the header only filters your own quests."
-	end, function(_, glyph) glyph:SetPoint("CENTER", 0, -1) end)
-	-- (The family's own lens, drawn for its size: crisp in any look, where the game's search icon blurs this small.)
-	card.find.glyph:SetTexture(Shy.Skin.GLYPH.lens)
-	UI.GlyphFit(card.find.glyph, 12)
+	end)
 	Shy:On("SHYQUEST_FINDER", function(open) card.find:Lit(open) end)
 
 	-- The controls at the top of the open card: a switch between the ways the card works (live: the setting
@@ -1448,8 +1629,8 @@ function ns.CreateCard(parent, onResize)
 	card.controls = CreateFrame("Frame", nil, card)
 	card.controls:SetHeight(ZONE.controls)
 	-- Dungeon: a mode of its own (Run.lua), only the steps to get one dungeon's quests. Picked, it opens your dungeons
-	-- (Run.Dungeons): add, put off or skip each, or run one; Zone or Guide picked during a run ends it. (Without
-	-- Run.lua loaded it does nothing: a file new to the TOC needs a restart.)
+	-- (Run.Dungeons): add, put off or skip each, or run one; Zone or Guide picked during a run ends it. Lit, it still
+	-- opens them, so you can run another. (Without Run.lua loaded it does nothing.)
 	card.style = UI.Segmented(card.controls, { "Zone", "Guide", "Dungeon" },
 		function()
 			-- (A quest chain followed stands in for your guide: Guide stays lit, and picking it again ends the chain.)
@@ -1465,7 +1646,10 @@ function ns.CreateCard(parent, onResize)
 			if index == 2 and ns.Run and ns.Run.Doing() then ns.Run.Stop(true) end
 			T:SetQuestStyle(index == 2 and "guide" or "zone")
 		end,
-		{ width = ZONE.switch, height = 24, tips = {
+		{ width = ZONE.switch, height = 24, again = function(index)
+			-- (Dungeon opens your dungeons every time. Guide lit for a chain ends it.)
+			return index == 3 or (index == 2 and ns.Run ~= nil and ns.Run.Doing() ~= nil)
+		end, tips = {
 			"The quests where you are, in the order you'll do them.",
 			"Follow your leveling guide. Its steps come first, then nearby quests.",
 			"Your dungeons: add, put off or skip each one, or run one now." } })
@@ -1476,7 +1660,7 @@ function ns.CreateCard(parent, onResize)
 		card:Refill()
 	end, { width = 120, live = true, placeholder = function() return "Filter quests" end })
 	card.search:SetPoint("RIGHT", card.controls, "RIGHT", -PAD, 0)
-	card.none = UI.Text(card.controls, "No quest matches that.", 11, false, C.dim)
+	card.none = UI.Text(card.controls, "No quest matches that.", UI.TYPE.note, false, C.dim)
 	card.none:SetPoint("BOTTOMLEFT", PAD + 2, 4)
 	card.none:Hide()
 	card.controls:Hide()
@@ -1485,22 +1669,10 @@ function ns.CreateCard(parent, onResize)
 	-- no use for: drop them?), an i in a ring and their count in gold. Following the guide as it goes (its skipped
 	-- quests here, the earlier steps to catch up on the map) is no note: its hover mentions them alongside. A click
 	-- opens the window that sorts them (Notice.lua). They once stood as a line of words at the foot of the steps.
-	card.notes = StepButton(0, function() ns.OffGuide(true) end, "Guide notes", function()
+	card.notes = StepButton(UI.MenuGlyph("info")[1], function() ns.OffGuide(true) end, "Guide notes", function()
 		return (card.notes.tip or "") .. " Click to see them and choose what to do."
-	end, function(button, glyph)
-		glyph:SetPoint("LEFT", 1, 0)
-		-- The count rides on the glyph, so a press sinks both.
-		button.count = UI.Text(button, "", 10, true)
-		button.count:SetPoint("LEFT", glyph, "RIGHT", 2, 0)
-	end)
-	local info = UI.MenuGlyph("info")[1]
-	card.notes.glyph:SetTexture(info[1])
-	card.notes.glyph:SetTexCoord(unpack(info.coords))
-	card.notes.glyph:SetSize(11, 11)
-	-- Its count in the glyph's ink: the rest's (the alert's while something waits on you), the head's lit.
-	function card.notes:OnLook(state)
-		UI.Ink(self.count, (state.over or state.on) and self.can and C.head or self.rest or C.dim)
-	end
+	end, "title")
+	card.notes.count = card.notes.text
 	-- Its color at rest: the alert's while something waits on you.
 	function card.notes:Rest(color)
 		if self.rest == color then return end
@@ -1508,6 +1680,15 @@ function ns.CreateCard(parent, onResize)
 		self:SetRest(color)
 	end
 	card.notes:Rest(C.dim)
+	-- The header's tools from its right, as Head lays them. Short of room they go by rank (UI.HeadTools): the pager
+	-- (or the way back) stays longest, then the lens, the notes, and last the notes' count. What is left out is in
+	-- the header's menu (HeadMenu).
+	card.tools = { card.skip, card.steps, card.back, card.home, card.find, card.notes }
+	card.find.rank, card.notes.rank, card.notes.wordsRank = 2, 3, 4
+	card.skip.glyphName, card.back.glyphName, card.steps.glyphName, home.glyphName = "skip", "back", "guide", "back"
+	card.notes.glyphName = "info"
+	home.say = function() return home.text:GetText() end
+	card.notes.say = function() return ("Guide notes (%d)"):format(card.notes.held or 0) end
 
 	-- In the whole guide the caption is the guide's name; this frame over it opens the guide list.
 	local pick = CreateFrame("Frame", nil, card)
@@ -1535,7 +1716,7 @@ function ns.CreateCard(parent, onResize)
 	first.wash:SetAllPoints()
 	UI.Paint(first.wash, C.fill, 0.2)
 	first.dial = first:CreateTexture(nil, "ARTWORK", nil, -1)
-	first.dial:SetTexture(Shy.MEDIA .. "DialLead")
+	UI.Mipped(first.dial, Shy.MEDIA .. "Dial")
 	first.dial:SetSize(DIAL_ART, DIAL_ART)
 	first.dial:SetPoint("CENTER", first, "TOPLEFT", RAIL, -first.node)
 	UI.Tint(first.dial, Shy.Theme.skin.metal)
@@ -1546,7 +1727,7 @@ function ns.CreateCard(parent, onResize)
 	first.arrow = first:CreateTexture(nil, "OVERLAY")
 	first.arrow:SetSize(WAY, WAY)
 	first.arrow:SetPoint("CENTER", first, "TOPLEFT", RAIL, -first.node)
-	first.arrow:SetTexture(ns.MEDIA .. "ArrowLead")
+	UI.Mipped(first.arrow, ns.MEDIA .. "ArrowLead")
 	UI.Concentric(first.dial, first.arrow)
 	UI.Tint(first.arrow, C.hot)
 	-- On the ground where the lead is done nothing points: the emblem of what is found there fills the
@@ -1554,29 +1735,31 @@ function ns.CreateCard(parent, onResize)
 	first.here = first:CreateTexture(nil, "OVERLAY")
 	first.here:SetSize(HERE, HERE)
 	first.here:SetPoint("CENTER", first, "TOPLEFT", RAIL, -first.node)
-	first.here:SetTexture(ns.MEDIA .. "Marks")
+	UI.Mipped(first.here, ns.MARK_SHEET)
 	UI.Concentric(first.here)
 	UI.Showing(first.here, false)
 	first.pin:Hide()
 	-- Its caption and the guide's name over it scroll with it.
 	card.caption:SetParent(first)
 	pick:SetParent(first)
-	-- A click on the dial keeps the waypoint arrow on screen (Arrow.lua), following the steps as
-	-- they are done; another puts it away. While it is up the dial's ring is lit.
+	-- A click on the dial brings the waypoint arrow to your step (Arrow.lua): on if it was off, back from a waypoint
+	-- of yours if it pointed there. It never puts the arrow away: Settings does. While it follows the ring is lit.
 	local way = CreateFrame("Frame", nil, first)
 	way:SetSize(DIAL, DIAL)
 	way:SetPoint("CENTER", first, "TOPLEFT", RAIL, -first.node)
 	way:EnableMouse(true)
 	way:SetScript("OnEnter", function(self)
-		if not ns.Arrow then return end
-		local up = ns.Arrow.Following()
-		UI.Tip(self, "Waypoint arrow", up and "On screen, pointing at your current step. It moves on as you finish steps."
-			or "Keeps an arrow on screen that points at your current step and moves on as you finish steps. Drag it where you like.",
-			{ side = "LEFT", hints = { { "left", up and "Put it away" or "Keep it on screen" } } })
+		local would = ns.Arrow and ns.Arrow.StepWould()
+		if not would then return end
+		UI.Tip(self, "Waypoint arrow", would == "on" and "Points at your current step and moves on as you finish steps."
+			or "It points at your waypoint now.",
+			{ side = "LEFT", hints = { { "left", would == "on" and "Turn it on" or "Point at this step" } } })
 	end)
 	way:SetScript("OnLeave", function(self) UI.TipHide(self) end)
-	way:SetScript("OnMouseUp", function(_, mouse)
-		if mouse == "LeftButton" and ns.Arrow and not (card.wasDragged and card.wasDragged()) then ns.Arrow.Toggle() end
+	way:SetScript("OnMouseUp", function(self, mouse)
+		if mouse == "LeftButton" and ns.Arrow and not (card.wasDragged and card.wasDragged()) and ns.Arrow.ToStep() then
+			UI.TipHide(self)
+		end
 	end)
 	first.way = way
 	-- The countdown (GuideTimers.lua and Escort.lua, if loaded): a plate of its own under the first
@@ -1593,11 +1776,11 @@ function ns.CreateCard(parent, onResize)
 	timer.wash:SetColorTexture(1, 1, 1, 1)
 	timer.mark = ns.CreateMark(timer, ASIDE)
 	timer.mark:SetPoint("CENTER", timer, "LEFT", PLATE / 2, 0)
-	timer.label = UI.Text(timer, "", 12, false, C.text)
+	timer.label = UI.Text(timer, "", UI.TYPE.body, false, C.text)
 	timer.label:SetWordWrap(true)
 	timer.label:SetMaxLines(2)
-	timer.left = UI.Text(timer, "", 13, true, C.alert)
-	timer.words = UI.Text(timer, "", 10, false, C.dim)
+	timer.left = UI.Text(timer, "", UI.TYPE.label, true, C.alert)
+	timer.words = UI.Text(timer, "", UI.TYPE.small, false, C.dim)
 	timer.track = timer:CreateTexture(nil, "ARTWORK")
 	timer.track:SetHeight(3)
 	UI.Paint(timer.track, C.rowEdge, 1)
@@ -1806,7 +1989,7 @@ function ns.CreateCard(parent, onResize)
 
 	card.headings = {}
 	for i = 1, 5 do
-		local heading = UI.Text(body, "", 10, false, C.dim)
+		local heading = UI.Text(body, "", UI.TYPE.small, false, C.dim)
 		heading:SetWordWrap(false)
 		heading:SetJustifyH("LEFT")
 		heading.rule = body:CreateTexture(nil, "ARTWORK")
@@ -1818,7 +2001,7 @@ function ns.CreateCard(parent, onResize)
 	end
 
 	-- The errands' heading, standing still under the body (Lay).
-	card.trayHead = UI.Text(card, "ERRANDS", 10, false, C.dim)
+	card.trayHead = UI.Text(card, "ERRANDS", UI.TYPE.small, false, C.dim)
 	card.trayHead:SetWordWrap(false)
 	card.trayHead.rule = card:CreateTexture(nil, "ARTWORK")
 	card.trayHead.rule:SetHeight(1)
@@ -1875,10 +2058,21 @@ function ns.CreateCard(parent, onResize)
 	-- The zone being read: while its quests scroll under the body's top, its line stays there (a copy of it,
 	-- the real one having gone up), so which zone a quest belongs to is never lost. It goes when the next line
 	-- comes up under it. (Set by Pin, as the body scrolls and as it is laid out.)
-	card.pin = NewHead(card)
+	-- (In a frame of its own that clips inside the look's frame, as the body does: Rims.)
+	card.pinClip = CreateFrame("Frame", nil, card)
+	card.pinClip:SetClipsChildren(true)
+	card.pinClip:SetFrameLevel(card.body:GetFrameLevel() + 11)
+	card.pin = NewHead(card.pinClip)
 	card.pin:SetFrameLevel(card.body:GetFrameLevel() + 12)
 	card.pin:Hide()
 	card.pin.glow:SetAlpha(1)
+	-- How far in from each side the look's frame and its work reach (UI.LookInside); none docked, where the deck's
+	-- frame is the one and the card stands clear of it.
+	function card:Rims()
+		if self.docked then return 0, 0 end
+		local l, _, r = UI.LookInside(self.shyLook)
+		return math.max(0, l), math.max(0, r)
+	end
 	function card:Pin(now)
 		local pin, at = self.pin, nil
 		now = now or self.body:At()
@@ -1902,11 +2096,17 @@ function ns.CreateCard(parent, onResize)
 			pin.sub:SetText(at.sub:GetText())
 			pin.sub:SetWidth(width - GUTTER - PAD)
 		end
-		-- (Anchored to the card's top, where the body's is.)
-		if pin.at ~= self.bodyTop or pin.wide ~= width then
-			pin.at, pin.wide = self.bodyTop, width
+		-- (Anchored to the card's top, where the body's is; clipped inside the look's frame as the body is.)
+		local l, r = self:Rims()
+		if pin.at ~= self.bodyTop or pin.wide ~= width or pin.l ~= l or pin.r ~= r then
+			pin.at, pin.wide, pin.l, pin.r = self.bodyTop, width, l, r
+			local clip, y = self.pinClip, -(self.bodyTop or 0)
+			clip:ClearAllPoints()
+			clip:SetPoint("TOPLEFT", self, "TOPLEFT", l, y)
+			clip:SetPoint("TOPRIGHT", self, "TOPRIGHT", -r, y)
+			clip:SetHeight(math.max(1, pin:GetHeight()))
 			pin:ClearAllPoints()
-			pin:SetPoint("TOPLEFT", self, "TOPLEFT", 0, -(self.bodyTop or 0))
+			pin:SetPoint("TOPLEFT", clip, "TOPLEFT", -l, 0)
 			pin:SetWidth(width)
 		end
 		pin:Show()
@@ -1919,7 +2119,7 @@ function ns.CreateCard(parent, onResize)
 		notice:SetHeight(ZONE.row)
 		notice.sign = ns.CreateMark(notice, MARK)
 		notice.sign:SetPoint("CENTER", notice, "LEFT", RAIL, 0)
-		notice.text = UI.Text(notice, "", 12, false, C.alert)
+		notice.text = UI.Text(notice, "", UI.TYPE.body, false, C.alert)
 		notice.text:SetPoint("LEFT", GUTTER, 0)
 		notice.text:SetWordWrap(false)
 		notice.glow = notice:CreateTexture(nil, "BACKGROUND")
@@ -1945,16 +2145,19 @@ function ns.CreateCard(parent, onResize)
 	-- found (stop.among, Route.lua), the emblem of that fills the dial (first.here), since there is
 	-- nowhere more to be led. The arrow points along the way the maps draw (W.Heading), as the waypoint
 	-- arrow's hand does. elapsed: seconds since the last frame, for it to come round to a new bearing.
+	-- Returns whether the arrow turned: come round, it needs no next frame.
 	local function Point(elapsed)
 		local stop = first.stop
 		first.keep = first.keep or {}
-		local turn = stop and stop.north and W.Heading(stop.continent, stop.north, stop.west, first.keep, elapsed)
+		-- (Carried, there is nowhere to point from: the dial shows what the stop is for.)
+		local turn = stop and stop.north and not ns.Carried() and W.Heading(stop.continent, stop.north, stop.west, first.keep, elapsed) or nil
 		if stop and stop.sample then turn = stop.turn end
 		local among = stop ~= nil and stop.among ~= nil
 		-- (Every frame: each thing is told only what changed. The turn, past a hair of it.)
 		local arrowOn = turn ~= nil and (stop.yards or ARRIVED) >= ARRIVED and not among
+		local turned = false
 		if arrowOn and (first.turned == nil or math.abs(first.turned - turn) > 0.002) then
-			first.turned = turn
+			first.turned, turned = turn, true
 			first.arrow:SetRotation(turn)
 		end
 		UI.Showing(first.arrow, arrowOn)
@@ -1965,6 +2168,7 @@ function ns.CreateCard(parent, onResize)
 		UI.Showing(first.mark, not among and not arrowOn)
 		-- While the way is pointed, what the stop is for stands over the dial's lower right.
 		UI.Showing(first.tag, arrowOn and first.tagged ~= nil)
+		return turned
 	end
 
 	-- Apply `width` (ShyDock may put the card in a column of another width).
@@ -2027,6 +2231,32 @@ function ns.CreateCard(parent, onResize)
 		return ns.Following() and G.current ~= nil
 	end
 
+	-- The guide's notes (the header's button): only the strays in the log wait on you; the quests here the guide
+	-- skips and the catch-up steps off the route (Guide.lua, Catchup; the map marks those) are said with them.
+	local function Notes(self, guided)
+		local here = guided and R.offGuide and R.skipped or 0
+		local held = guided and #R.Strays() or 0
+		local catch = guided and #R.offered or 0
+		self.notes.held = held
+		self.notes:Want(held > 0 and self.list ~= nil)
+		if held == 0 then return end
+		local tip = {}
+		if here + held > 0 then tip[1] = "Following your guide." end
+		if catch > 0 then
+			tip[#tip + 1] = ("%d earlier step%s %s still worth doing, a bit off your route. %s marked on the map.")
+				:format(catch, catch == 1 and "" or "s", catch == 1 and "is" or "are", catch == 1 and "It's" or "They're")
+		end
+		if here > 0 then
+			tip[#tip + 1] = ("%d other quest%s in this zone %s not in your guide, so the card and map hide %s and won't accept %s for you.")
+				:format(here, here == 1 and "" or "s", here == 1 and "is" or "are", here == 1 and "it" or "them", here == 1 and "it" or "them")
+		end
+		tip[#tip + 1] = ("%d quest%s in your log %s not in your guide. Drop %s?")
+			:format(held, held == 1 and "" or "s", held == 1 and "is" or "are", held == 1 and "it" or "them")
+		self.notes.tip = table.concat(tip, " ")
+		self.notes.count:SetText(held > 9 and "9+" or held)
+		self.notes:Rest(C.alert)
+	end
+
 	local function Head(self, guided, total, stop)
 		local column = self.column
 		-- Steps and the whole guide are for following one: in zone mode the header has neither. The step count is
@@ -2039,7 +2269,7 @@ function ns.CreateCard(parent, onResize)
 		local way, act
 		if self.list then way, act = ns.WayBack() end
 		local paged = guided and not way
-		self.steps:SetShown(paged)
+		self.steps:Want(paged)
 		self.steps:EnableMouse(mode)
 		self.steps:Turn(mode and self.full)
 		if paged then
@@ -2054,41 +2284,25 @@ function ns.CreateCard(parent, onResize)
 		self.took = took
 		self.tint = nil
 		self:Gild()
-		self.skip:ClearAllPoints()
-		self.count:ClearAllPoints()
-		-- On the middle of the header the card stands in: its own, or the deck's.
-		local host = column or self
-		UI.OnHead(self.skip, "RIGHT", host, "RIGHT", -PAD + 4)
 		if guided then
-			self.count:SetPoint("RIGHT", self.skip, "LEFT", -1 - ZONE.steps, 0)
 			self.back:Able(G.CanBack())
 			self.skip:Able(true)
-		else
-			UI.OnHead(self.count, "RIGHT", host, "RIGHT", -PAD)
 		end
-		self.back:SetShown(paged)
-		self.skip:SetShown(paged)
+		self.back:Want(paged)
+		self.skip:Want(paged)
 		local home = self.home
-		if home then
-			home:SetShown(way ~= nil)
-			home.act = act
-			if way then
-				home.text:SetText(way)
-				-- (As tall as the pager's tools, as wide as the caret and its words with a little room each side.)
-				home:SetSize(3 + 9 + 3 + math.ceil(home.text:GetStringWidth()) + 5, PAGER)
-				home:ClearAllPoints()
-				UI.OnHead(home, "RIGHT", host, "RIGHT", -PAD + 4)
-			end
+		home:Want(way ~= nil)
+		home.act = act
+		if way then
+			home.text:SetText(way)
 		end
-		-- The finder's lens stands before the pager (or "Back to guide"), or before the count where there is none. Only
-		-- the on-screen card has it, as with the chevron.
-		local words = self.count:GetText()
-		self.find:ClearAllPoints()
-		self.find:SetPoint("RIGHT", (way and home) or (guided and self.back) or self.count, "LEFT",
-			(guided or (words and words ~= "")) and -4 or 0, 0)
-		self.find:SetShown(self.list ~= nil and ns.Find ~= nil)
-		self.notes:ClearAllPoints()
-		self.notes:SetPoint("RIGHT", self.find, "LEFT", -2, 0)
+		-- Only the on-screen card has the finder's lens, as with the chevron.
+		self.find:Want(self.list ~= nil and ns.Find ~= nil)
+		Notes(self, guided)
+		-- In a row from the right of the header the card stands in (its own, or the deck's, as wide as the card): the
+		-- pager round its count (or "Back to guide"), the lens, the notes. The title stays whole: what has no room is
+		-- left out, and the header's menu offers it (HeadMenu).
+		UI.HeadTools(column or self, self.tools, nil, width)
 	end
 
 	-- On the ground where the lead is done, its caption says so in place of why it leads, in what is
@@ -2389,11 +2603,11 @@ function ns.CreateCard(parent, onResize)
 				row.title:SetPoint("LEFT", row, "TOPLEFT", GUTTER, -row.seat)
 				row.yards:SetPoint("RIGHT", row, "TOPRIGHT", -PAD, -row.seat)
 			else
-				row.title:SetPoint("TOPLEFT", GUTTER, -3)
-				row.yards:SetPoint("TOPRIGHT", -PAD, -4)
+				row.title:SetPoint("TOPLEFT", GUTTER, -row.words.top)
+				row:SeatYards()
 			end
 		end
-		local lines = bare and {} or Lines(stop, false)
+		local lines = bare and {} or ZONE.lines.Of(stop)
 		local at, most = ROW_HEAD, not self.manage and 1 or R.Running() and ZONE.runLines or ROW_LINES
 		-- Filtered: what matched lit, or a line saying why it is here (ZONE.Shown). An errand's line is its title.
 		local shown
@@ -2570,13 +2784,19 @@ function ns.CreateCard(parent, onResize)
 		-- Held still (a fight, the guide's buttons in it): what grew shorter keeps the room to stay where it is.
 		local reach = tall
 		if self.held and self.held() then reach = math.max(tall, area:At() + view) end
-		local said = ("%s|%s|%s|%s"):format(top, view, reach, width)
+		-- (Inside the look's frame each side, UI.LookInside: the body clips there, so no band or shade of it covers
+		-- the frame. What it holds is still laid across the card's whole width, scrolled across by the frame's left,
+		-- so all of it stands where it always has. Docked, the deck's frame is the one, and it is clear of it.)
+		local l, r = self:Rims()
+		local said = ("%s|%s|%s|%s|%s|%s"):format(top, view, reach, width, l, r)
 		if area.said ~= said then
 			area.said = said
 			area:ClearAllPoints()
-			area:SetPoint("TOPLEFT", 0, -top)
-			area:SetSize(width, view)
+			area:SetPoint("TOPLEFT", l, -top)
+			area:SetSize(width - l - r, view)
 			area.content:SetSize(width, reach)
+			area:UpdateScrollChildRect()
+			area:SetHorizontalScroll(l)
 		end
 		self.bodyRange = math.max(0, reach - view)
 		area:Show()
@@ -2672,22 +2892,35 @@ function ns.CreateCard(parent, onResize)
 		local bar = self.controls
 		local barTall = 0
 		if bar then
-			barTall = self.list ~= nil and (ZONE.controls + ((filtered and #stops == 0 and listCount == 0) and ZONE.row or 0)) or 0
+			-- (The switch between ways only with levelling help, or a dungeon run under way: else the filter has the row.)
+			local ways = self.list ~= nil and (ns.T.db.levelling == true or (ns.Run ~= nil and ns.Run.Doing() and true or false))
+			-- Too narrow for both on one row (the filter's words cut short), they take a row each, as wide as the card.
+			local inner = width - PAD * 2
+			self.style:SetLeast(ZONE.switch)
+			local hint = self.search.placeholder:GetUnboundedStringWidth()
+			local least = math.ceil((hint and not issecretvalue(hint)) and hint or 0) + ZONE.filter
+			local stacked = ways and inner - math.ceil(self.style:GetWidth()) - 8 < least
+			local rows = stacked and 2 or 1
+			barTall = self.list ~= nil and (ZONE.controls * rows + ((filtered and #stops == 0 and listCount == 0) and ZONE.row or 0)) or 0
 			bar:SetShown(barTall > 0)
 			if barTall > 0 then
-				-- (The switch between ways only with levelling help, or a dungeon run under way: else the filter has the row.)
-				local ways = ns.T.db.levelling == true or (ns.Run ~= nil and ns.Run.Doing() and true or false)
 				self.style:SetShown(ways)
+				if stacked then self.style:SetLeast(inner) end
 				-- (The switch grows past ZONE.switch where a font's words need it: the filter takes what is left.)
-				local switch = ways and math.ceil(self.style:GetWidth()) + 8 or 0
-				local said = ("%s|%s|%s|%s"):format(top, barTall, width, switch)
+				local switch = (ways and not stacked) and math.ceil(self.style:GetWidth()) + 8 or 0
+				local said = ("%s|%s|%s|%s|%s"):format(top, barTall, width, switch, rows)
 				if bar.said ~= said then
 					bar.said = said
 					bar:ClearAllPoints()
 					bar:SetPoint("TOPLEFT", 0, -top)
 					bar:SetPoint("TOPRIGHT", 0, -top)
 					bar:SetHeight(barTall)
-					self.search:SetWidth(width - PAD * 2 - switch)
+					local mid = ZONE.controls / 2
+					self.style:ClearAllPoints()
+					self.style:SetPoint("LEFT", bar, "TOPLEFT", PAD, -mid)
+					self.search:ClearAllPoints()
+					self.search:SetPoint("RIGHT", bar, "TOPRIGHT", -PAD, -(stacked and ZONE.controls + mid or mid))
+					self.search:SetWidth(inner - switch)
 				end
 				self.style:Refresh()
 				self.search:Refresh()
@@ -2735,12 +2968,14 @@ function ns.CreateCard(parent, onResize)
 		Node.Mine(first, stop)
 		if stop then
 			first.stop = stop
+			if self.driver then self.driver:Wake() end
 			ns.CardLit.Row(first)
 			-- What it is for: in the dial where nothing points, over the dial's lower right while the
-			-- arrow has the dial (Point).
+			-- arrow has the dial (Point): its badge, as its pin on the maps wears it.
 			local sign, tone = Sign(stop)
-			first.tagged = sign
-			if sign then first.tag:Set(sign, false, nil, tone) end
+			local badge, badgeTone, subject = ns.StopBadge(stop)
+			first.tagged = badge or subject
+			if first.tagged then first.tag:Wear(badge, badgeTone, subject) end
 			-- (The caption says "here": the distance's place says nothing, Far.)
 			first.hereSaid = here ~= nil
 			if stop.among then
@@ -2796,7 +3031,7 @@ function ns.CreateCard(parent, onResize)
 			local ticking = timer:Tick()
 			local shown
 			local function Rows(dock, rooms, stood)
-				local lines = Lines(stop, true, here ~= nil, rooms)
+				local lines = ZONE.lines.Lead(stop, here ~= nil, rooms, rooms and self.roomsSaid or false)
 				-- Filtered: what matched lit, or a line saying why it leads the list (ZONE.Shown).
 				shown, lines = ZONE.Shown(self, stop, title, lines, most)
 				lines = ZONE.Cut(lines, most)
@@ -3039,33 +3274,6 @@ function ns.CreateCard(parent, onResize)
 			row.placed = false
 		end
 
-		-- The guide's notes (the header's button): only the strays in the log wait on you; the quests here the guide
-		-- skips and the catch-up steps off the route (Guide.lua, Catchup; the map marks those) are said with them.
-		local here = guided and R.offGuide and R.skipped or 0
-		local held = guided and #R.Strays() or 0
-		local catch = guided and #R.offered or 0
-		self.notes:SetShown(held > 0 and self.list ~= nil)
-		if held > 0 then
-			local tip = {}
-			if here + held > 0 then tip[1] = "Following your guide." end
-			if catch > 0 then
-				tip[#tip + 1] = ("%d earlier step%s %s still worth doing, a bit off your route. %s marked on the map.")
-					:format(catch, catch == 1 and "" or "s", catch == 1 and "is" or "are", catch == 1 and "It's" or "They're")
-			end
-			if here > 0 then
-				tip[#tip + 1] = ("%d other quest%s in this zone %s not in your guide, so the card and map hide %s and won't accept %s for you.")
-					:format(here, here == 1 and "" or "s", here == 1 and "is" or "are", here == 1 and "it" or "them", here == 1 and "it" or "them")
-			end
-			if held > 0 then
-				tip[#tip + 1] = ("%d quest%s in your log %s not in your guide. Drop %s?")
-					:format(held, held == 1 and "" or "s", held == 1 and "is" or "are", held == 1 and "it" or "them")
-			end
-			self.notes.tip = table.concat(tip, " ")
-			self.notes.count:SetText(held > 9 and "9+" or held)
-			self.notes:SetWidth(PAGER + self.notes.count:GetStringWidth() + 2)
-			self.notes:Rest(C.alert)
-		end
-
 		-- ShyXP's level progress
 		if strip then
 			if shown > 0 and #tray == 0 then y = y + 4 end
@@ -3109,27 +3317,52 @@ function ns.CreateCard(parent, onResize)
 		for _, row in ipairs(self.rows) do
 			if row.stop and row:IsShown() then Far(row) end
 		end
+		-- (A stop come near enough, or its ground stood on: the lead's dial shows something else.)
+		if self.driver then self.driver:Wake() end
 	end
 
-	-- (The arrow comes round every frame; the timer's words change by the second and its bar slowly: asked
-	-- four times a second, not a hundred.) The card made room for the plate as it stood: when the countdown
-	-- ends, or its words take another line, the card is laid out again round it.
-	-- (Whether the lead and the timer show is kept as they show and hide: asking them at every frame is a call each.)
-	local sinceTimer = 0
-	first.up, timer.up = first:IsShown(), timer:IsShown()
-	first:HookScript("OnShow", function() first.up = true end)
-	first:HookScript("OnHide", function() first.up = false end)
-	timer:HookScript("OnShow", function() timer.up = true end)
-	timer:HookScript("OnHide", function() timer.up = false end)
-	card:SetScript("OnUpdate", Shy.Clocked("frame: card", function(_, elapsed)
-		if first.stop and first.up then Point(elapsed) end
-		sinceTimer = sinceTimer + (elapsed or 1)
-		if sinceTimer >= 0.25 and timer.up then
-			sinceTimer = 0
-			local tall = timer:GetHeight()
-			if not timer:Tick() or timer:GetHeight() ~= tall then card:Refill() end
+	-- The arrow comes round while you move or turn, and rests once it has (it follows you; a new lead or a
+	-- measure wakes it). (Whether the lead shows is kept as it shows and hides: asking at every frame is a call.)
+	first.up = first:IsShown()
+	card.driver = Shy.Driver(card, "frame: card", function(elapsed)
+		-- (Carried, on a boat too, it rests though you move: nothing on it follows you. Off again, it is woken:
+		-- ns.OnFlight.)
+		if ns.Carried() then
+			if first.stop ~= nil and first.up then Point(elapsed) end
+			card.driver:Rest()
+			return false
 		end
-	end))
+		return first.stop ~= nil and first.up and Point(elapsed)
+	end, "afoot")
+	ns.OnFlight(function() card.driver:Wake() end)
+	first:HookScript("OnShow", function()
+		first.up = true
+		card.driver:Wake()
+	end)
+	first:HookScript("OnHide", function() first.up = false end)
+	-- (A way over the ground came to be known: the arrow turns along it.)
+	Shy:On("SHY_TERRAIN", function() card.driver:Wake() end)
+	-- The countdown's words change by the second and its bar slowly: asked four times a second, only while its
+	-- plate is up. The card made room for the plate as it stood: when the countdown ends, or its words take another
+	-- line, the card is laid out again round it.
+	local counting
+	local function Count()
+		if not card:IsVisible() then return end
+		local tall = timer:GetHeight()
+		if not timer:Tick() or timer:GetHeight() ~= tall then card:Refill() end
+	end
+	Count = Shy.Clocked("card: the countdown", Count)
+	local function Counting(on)
+		if on and not counting then
+			counting = C_Timer.NewTicker(0.25, Count)
+		elseif not on and counting then
+			counting:Cancel()
+			counting = nil
+		end
+	end
+	timer:HookScript("OnShow", function() Counting(true) end)
+	timer:HookScript("OnHide", function() Counting(false) end)
+	Counting(timer:IsShown())
 
 	ns.cards[card] = true
 	return card
@@ -3258,6 +3491,7 @@ local function QuestActions(root, id, title, stop, page)
 	Row(root, ns.Folded(id) and "Show its objectives" or "Fold its objectives", "track", function()
 		ns.char.folded = ns.char.folded or {}
 		ns.char.folded[id] = not ns.Folded(id) or nil
+		ZONE.lines.folds = ZONE.lines.folds + 1
 		ns.Recount()
 	end)
 	if C_QuestLog.GetQuestWatchType(id) ~= nil then
@@ -3362,7 +3596,7 @@ end
 -- Which floor a stop is led to, where the place has more than one (a hall under a mountain, a cave under a
 -- hill, an upper storey): what Shy takes it for, and yours to put right. What you pick is kept for the
 -- account and leads there from then on (W.Learn); "Pick it for me" forgets it.
-local FLOORS = { [0] = "On the ground", "Underground", "Up a level" }
+local FLOORS = { [0] = "Ground", "Underground", "Upper level" }
 local function FloorMenu(root, stop)
 	if not (stop.north and stop.continent) then return end
 	local look, how = W.Floor(stop)
@@ -3371,7 +3605,7 @@ local function FloorMenu(root, stop)
 	-- (No floor the ground knows, over the roof of one it does: the straight line leads until you say.)
 	local words = look and (FLOORS[look] or "No floor known") or "Whichever is quickest"
 	entry:SetSub(how == "said" and ("You said: " .. words:lower()) or how == "guess" and ("Best guess: " .. words:lower()) or words)
-	-- No "On the ground" in a city's halls. Nothing there stands on the ground above.
+	-- No "Ground" in a city's halls. Nothing there stands on the ground above.
 	for pick = W.Halls(stop) and 1 or 0, 2 do
 		entry:CreateRadio(FLOORS[pick], function() return look == pick end, function() W.Learn(stop, pick) end)
 	end
@@ -3384,6 +3618,7 @@ end
 -- What a right-click does with an errand: it leads only when you take it. nil: not one to take (what
 -- can't wait, one you asked for or chose, or part of the way that leads now: each menu has its own way back).
 -- A step of the guide is taken the same way: one the route doesn't lead with now can go first (R.TakeStep).
+-- Something made where you stand (stop.make) is never led to: it's made (ns.MakeNow).
 function ns.TakeHint(stop)
 	if stop and stop.kind == "guide" and not stop.offered then
 		if stop.taken then
@@ -3397,6 +3632,7 @@ function ns.TakeHint(stop)
 		return stop.map and "Take me there" or "Do this now"
 	end
 	if not (stop and stop.kind == "errand") or stop.urgent or stop.yours then return nil end
+	if stop.make then return "Do this now" end
 	if stop.route and stop.soon and R.errandLed ~= stop.errand then return nil end
 	if stop.taken then return "Back to my route" end
 	if stop.short then return stop.map and "Take me there anyway" or nil end
@@ -3426,9 +3662,72 @@ function ns.TakenMenu(root, stop)
 	Row(root, "Back to guide", "back", R.LetGoTaken):SetSub(("Lets all %d steps you took go"):format(of))
 end
 
--- What the hint above says, done: the errand or the step leads, or lets go.
+-- The game's own professions window can make a recipe now: open on its profession, its list built, yours.
+local function CanCraft(spell)
+	if not C_TradeSkillUI.IsTradeSkillReady() or C_TradeSkillUI.IsDataSourceChanging() then return false end
+	if C_TradeSkillUI.IsTradeSkillLinked() or C_TradeSkillUI.IsTradeSkillGuild() or C_TradeSkillUI.IsNPCCrafting() then return false end
+	local info = C_TradeSkillUI.GetChildProfessionInfo()
+	if not info or info.professionID == 0 then info = C_TradeSkillUI.GetBaseProfessionInfo() end
+	return info ~= nil and info.professionID ~= 0 and C_TradeSkillUI.IsRecipeInSkillLine(spell, info.professionID) == true
+end
+
+-- The spell in your spellbook that opens profession `skill` (a skill line), or nil.
+local function Opener(skill)
+	for _, index in pairs({ GetProfessions() }) do
+		local _, _, _, _, spells, offset, line = GetProfessionInfo(index)
+		if line == skill and (spells or 0) > 0 then
+			local info = C_SpellBook.GetSpellBookItemInfo(offset + 1, Enum.SpellBookSpellBank.Player)
+			return info and info.spellID or nil
+		end
+	end
+end
+
+-- What a crafting errand asks for (stop.make: { spell, count, skill }), from a click. Opening a profession is a
+-- cast, the game's alone to make: while the recipe's profession is shut, the row's click is a secure one casting
+-- the spell that opens it (ns.MakeOver, ns.MakeEntry), and this follows it. ShySkin's window then shows the recipe
+-- with the count set once it's listed, and Create is the one press left. With the profession open, the recipe is
+-- shown at once, and with `start` the making begins in this click. Nothing in a fight.
+function ns.MakeNow(make, start)
+	if not make or InCombatLockdown() then return end
+	local skin = Shy.addons.Skin
+	if skin and skin.Make and skin:Make(make.spell, make.count, start) then return end
+	-- The game's own window: it can't be told the recipe, but it makes them from this click.
+	if start and CanCraft(make.spell) then
+		local count = math.min(make.count, C_TradeSkillUI.GetCraftableCount(make.spell) or 0)
+		if count > 0 then C_TradeSkillUI.CraftRecipe(make.spell, count) end
+	end
+end
+
+-- The spell to cast first for a crafting errand: its profession's, while that is shut. Nil once it's open.
+local function MakeCast(make)
+	if CanCraft(make.spell) then return nil end
+	return Opener(make.skill)
+end
+
+-- A crafting errand's card row (stop.over): while its profession is shut, the secure key over the row (Spec.lua)
+-- casts the spell that opens it, then the recipe is asked for.
+function ns.MakeOver(row, make, errand)
+	local spec, cast = ns.Spec, MakeCast(make)
+	if spec and spec.KeyOver then
+		spec.KeyOver(row, nil, errand, cast == nil, cast, function() ns.MakeNow(make) end)
+	end
+end
+
+-- A menu entry that makes them: the same cast first while the profession is shut, then they're made as it opens.
+function ns.MakeEntry(entry, make)
+	local cast = not InCombatLockdown() and MakeCast(make)
+	if cast then entry:SetSecure({ type = "spell", spell = cast }, function() ns.MakeNow(make, true) end) end
+end
+
+-- What the hint above says, done: the errand or the step leads, or lets go. Something made where you stand is made.
 function ns.TakeStop(stop)
-	if stop.kind == "guide" then R.TakeStep(stop, not stop.taken) else R.Take(stop, not stop.taken) end
+	if stop.make then
+		ns.MakeNow(stop.make, true)
+	elseif stop.kind == "guide" then
+		R.TakeStep(stop, not stop.taken)
+	else
+		R.Take(stop, not stop.taken)
+	end
 end
 
 -- A row's menu is StopMenu then CardMenu; GuideWindow.lua's rows put their own entries over CardMenu
@@ -3479,7 +3778,8 @@ local function StopMenu(root, stop)
 		-- An errand leads only when you take it. One you asked for has its own way back (stop.menu).
 		local take = ns.TakeHint(stop)
 		if take then
-			local entry = Row(root, take, stop.taken and "back" or "route", function() ns.TakeStop(stop) end)
+			local entry = Row(root, take, (stop.make and "action") or (stop.taken and "back") or "route", function() ns.TakeStop(stop) end)
+			if stop.make then ns.MakeEntry(entry, stop.make) end
 			-- (Short of the gold for it: the way there still, and what's missing said before you walk it.)
 			if stop.short then
 				entry:SetSub(("You're %s short. You can't buy it there yet"):format(UI.Money(stop.short, false, 11)))
@@ -3547,9 +3847,26 @@ local function CardMenu(root)
 	Row(root, "Settings", "options", function() T:OpenOptions() end)
 end
 
--- The header's right-click, on the card's own and on ShyDock's deck while it holds the card: the simple
--- tracker instead (ns.SwapMenu), then the card's section.
+-- The header's tools it has no room for (UI.HeadTools), by name: the notes' count with them while only it is left
+-- out. Each is back in the header once there is room.
+local function LeftOut(root)
+	local any = false
+	for _, tool in ipairs(card and card.tools or {}) do
+		local say = tool.say
+		if type(say) == "function" then say = say() end
+		if (tool.roomless or tool.cut) and say and tool.can ~= false then
+			local entry = root:CreateButton(say, tool.click)
+			if tool.glyphName then entry:SetIcon(Glyph(tool.glyphName)) end
+			any = true
+		end
+	end
+	if any then root:CreateDivider() end
+end
+
+-- The header's right-click, on the card's own and on ShyDock's deck while it holds the card: what the header has no
+-- room for, the simple tracker instead (ns.SwapMenu), then the card's section.
 local function HeadMenu(root)
+	LeftOut(root)
 	ns.SwapMenu(root)
 	CardMenu(root)
 end
@@ -3625,35 +3942,54 @@ end
 -- square map is taller than the game's), a seam off it, and left of a bar standing down the screen's edge there.
 local OWN = { x = -40, y = -230, seam = 4, bars = { "MultiBarRight", "MultiBarLeft" } }
 
--- A game bar's left, bottom, right and top on the screen, in UIParent units; nil while it is off the screen or the
--- game keeps its place to itself.
+-- A game frame's left, bottom, right and top on the screen, in UIParent units; nil while it is off the screen. The
+-- game may keep a frame's place or whether it shows to itself for a while (a fight): it stands where it was last
+-- read then, not gone. (frame -> { left, bottom, right, top, on }, filled in place.)
+local read = setmetatable({}, { __mode = "k" })
+local function LastRead(bar)
+	local seen = read[bar]
+	if not (seen and seen.on) then return nil end
+	return seen[1], seen[2], seen[3], seen[4]
+end
 local function BarEdges(bar)
 	local visible = bar:IsVisible()
-	if issecretvalue(visible) or not visible then return nil end
+	if issecretvalue(visible) then return LastRead(bar) end
+	if not visible then
+		if read[bar] then read[bar].on = false end
+		return nil
+	end
 	local left, bottom, width, height = bar:GetScaledRect()
-	if not (left and bottom and width and height) then return nil end
-	if issecretvalue(left) or issecretvalue(bottom) or issecretvalue(width) or issecretvalue(height) then return nil end
+	if not (left and bottom and width and height) then return LastRead(bar) end
+	if issecretvalue(left) or issecretvalue(bottom) or issecretvalue(width) or issecretvalue(height) then return LastRead(bar) end
 	local originX, originY = UIParent:GetScaledRect()
 	local scale = UIParent:GetEffectiveScale()
-	return (left - originX) / scale, (bottom - originY) / scale, (left + width - originX) / scale,
-		(bottom + height - originY) / scale
+	local seen = read[bar] or {}
+	read[bar] = seen
+	seen[1], seen[2] = (left - originX) / scale, (bottom - originY) / scale
+	seen[3], seen[4] = (left + width - originX) / scale, (bottom + height - originY) / scale
+	seen.on = true
+	return seen[1], seen[2], seen[3], seen[4]
 end
 
--- Returns its point, and the map panel's width while it hangs right under the panel: it is that wide then, the
--- two one column. wide: the piece's width on the screen. (Our tracker stands at the same place: Objectives.lua.)
-function ns.QuestHome(wide)
+-- Returns its point, and whether side bars stand under the map there (it stands beside them then). wide: the piece's
+-- width on the screen. live: by the map where it stands now, not at its home. (Our tracker stands at the same place:
+-- Objectives.lua.)
+function ns.QuestHome(wide, live)
 	local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
 	local right, top = sw + OWN.x, sh + OWN.y
-	local column
 	local skin = Shy.addons.Skin
 	local left, bottom, panelRight
-	if skin and skin.MinimapPanel then left, bottom, panelRight = skin:MinimapPanel() end
+	if skin and skin.MinimapPanel then left, bottom, panelRight = skin:MinimapPanel(not live) end
 	if left then
-		right, top, column = panelRight, bottom - OWN.seam, panelRight - left
+		right, top = panelRight, bottom - OWN.seam
 	elseif MinimapCluster then
-		-- (The game's own minimap: right under it, its right edge on the map's, where the game hangs its tracker.)
+		-- (The game's own minimap: right under its home, its right edge on the map's, where the game hangs its tracker.)
 		left, bottom, panelRight = BarEdges(MinimapCluster)
-		if left then right, top = panelRight, bottom - OWN.seam end
+		if left then
+			local dx, dy = 0, 0
+			if not live then dx, dy = Shy.HUD.HomeShift(Shy.HUD.Adopted(MinimapCluster)) end
+			right, top = panelRight + dx, bottom + dy - OWN.seam
+		end
 	end
 	-- (ShyDock stands a bar in a housing that reaches past its sides.)
 	local dock = Shy.addons.Dock
@@ -3670,68 +4006,76 @@ function ns.QuestHome(wide)
 		end
 	end
 	if besideLeft then
-		right, column = besideLeft - reach - OWN.seam, nil   -- beside the bars it is no part of the map's column
+		right = besideLeft - reach - OWN.seam
 		-- (Its top on the bars' to the pixel, though the seam it keeps under the map is lost: bars flush under the map
 		-- put it one seam low. Only the map itself stops it: never over the map's foot.)
 		local mapFoot = left and top + OWN.seam
 		top = besideTop + reach
 		if mapFoot then top = math.min(top, mapFoot) end
 	end
-	return { "TOPRIGHT", "TOPRIGHT", right - sw, top - sh }, column
+	return { "TOPRIGHT", "TOPRIGHT", right - sw, top - sh }, besideLeft ~= nil
 end
 
-local function OwnHome()
-	return ns.QuestHome(box and box:GetWidth() * box:GetScale() or WIDTH)
+local function OwnHome(live)
+	return ns.QuestHome(box and box:GetWidth() * box:GetScale() or WIDTH, live)
+end
+
+-- Whether side bars stand under the map where it stands now (the card beside them, true) or not (docked under the
+-- map, false); nil until first looked at. Looked at only with its home (Rehome), when the map, a bar or the layout
+-- changes: the HUD places the card each time it changes size, and a look then could catch a bar a moment away and
+-- dock the card over it, with nothing to take it back. True when it changed.
+local seat = {}
+local function Decide()
+	local _, beside = OwnHome(true)
+	if seat.beside == beside then return false end
+	local was = seat.beside
+	seat.beside = beside
+	return was ~= nil
 end
 
 -- The card at its own place again: the map's panel or a bar may have come, gone or moved. Nothing while the deck
--- holds it, and nothing is set that already stands.
+-- holds it, and nothing is set that already stands. Docked under the map or beside the bars as they stand now.
 local function Rehome()
-	if not box or (card and card.docked) then return end
+	if not box then return end
+	local turned = Decide()
+	if card and card.docked then return end
 	local dock = Shy.addons.Dock
-	if dock and dock.ConsoleActive and dock:ConsoleActive() then return end
-	local point, column = OwnHome()
-	local was = box.defaultPoint
-	if not (was and was[1] == point[1] and was[2] == point[2] and math.abs(was[3] - point[3]) < 0.5 and math.abs(was[4] - point[4]) < 0.5) then
-		Shy.HUD.SetHome(box, point)
+	if not (dock and dock.ConsoleActive and dock:ConsoleActive()) then
+		local point = OwnHome()
+		local was = box.defaultPoint
+		if not (was and was[1] == point[1] and was[2] == point[2] and math.abs(was[3] - point[3]) < 0.5 and math.abs(was[4] - point[4]) < 0.5) then
+			Shy.HUD.SetHome(box, point)
+			return
+		end
 	end
-	-- As wide as the map's panel while it hangs under it; its own width again beside a bar, or where you put it.
-	if column and not Shy.HUD.IsPlaced(box) then
-		OWN.fitted = true
-		Shy.HUD.Fit(box, column)
-	elseif OWN.fitted then
-		OWN.fitted = nil
-		Shy.HUD.Fit(box, WIDTH, true)
-	end
+	if turned then Shy.HUD.Apply(box) end
 end
 
 function ns.SetupCard()
-	-- The card's size is yours: a side sets how wide it is, the foot (or the top) how tall it may get, and what
-	-- it can't hold then scrolls (card.room, Body). It flows; its scale is left to its menu. Both
-	-- are kept with its place (the box's entry, as w and h, so "Reset size" gives them up): w its width standing
-	-- alone, h the most it reaches, docked or not (none: as tall as its quests need, down to what its place leaves
-	-- it, and standing alone no more than `share` of the screen's height, so a long step can't run it down the screen).
-	-- In ShyDock's deck the column says how wide it is, and it is held by its foot alone.
-	local SIZE = { least = 230, most = 520, short = 120, slack = 6, past = 5, share = 0.5, room = 240, foot = { "BOTTOM", "BOTTOMLEFT", "BOTTOMRIGHT" } }
-	local given          -- the width its place gives it (ShyDock's column), while it gives one
-	local shaping        -- a handle is dragged: the size it had as it was pressed (w, h), the one asked (wide, tall)
-	local worn = false   -- the height it may reach, as it was last laid out for
+	-- The card is sized as every flowing piece is: Shy.HUD's grip sizes the box as you drag, holds what lies opposite
+	-- the handle still and keeps the size with its place ("Reset size" gives it up). The card lays itself out at the
+	-- box's size (Flowed). Until you size it, it is as tall as its quests need, down to what its place leaves it
+	-- (card.room), and that is the size it is made at (Laid). Sized, it is as tall as you made it: what it can't hold
+	-- scrolls. In ShyDock's deck it is sized the same: the deck is as wide as it.
+	local SIZE = { least = 230, most = 520, short = 120, past = 5, share = 0.5, room = 240 }
+	local least = { SIZE.least, SIZE.short }   -- what the grip sizes it down to (less while it holds less: Laid)
+	local given            -- the width ShyDock's deck gives it, while it stands in it
+	local flown            -- the size the grip last gave the box (w, h: its own units)
+	local sizing = false   -- a handle of its own is dragged: the grip has its size
+	local worn = false     -- the height it may reach, as it was last laid out for
 	local function Kept()
 		local hud = Shy.core and Shy.core.db and Shy.core.db.hud
 		return hud and hud[box.id]
 	end
-	-- Its width is its own outside the deck. Under the map's panel it takes the panel's width until you size it.
-	-- (A deck with no column to go by is as wide as the card was made.)
-	local function Free()
-		return not card.docked
-	end
 	local function Wide()
-		if not Free() then return given or WIDTH end
+		if sizing and flown then return flown.w end
+		if card.docked and given then return given end
 		local kept = Kept()
-		return shaping and shaping.wide or kept and kept.w or given or WIDTH
+		return kept and kept.w or WIDTH
 	end
+	-- The height you give it: as you drag, or the one you kept. None: as tall as its quests need.
 	local function Most()
-		if shaping and shaping.tall then return shaping.tall end
+		if sizing then return flown and flown.h end
 		local kept = Kept()
 		return kept and kept.h or nil
 	end
@@ -3741,51 +4085,57 @@ function ns.SetupCard()
 		local screen = UIParent:GetHeight() * UIParent:GetEffectiveScale() / (scale > 0 and scale or 1)
 		return math.max(SIZE.room, math.floor(screen * SIZE.share + 0.5))
 	end
-	-- The size it should have, put on: laid out again only when it changed.
+	-- The size it should have, put on: laid out again only when it changed. Unsized, it is as tall as its place leaves it
+	-- (card.room): moved down or up, under a map you size, it is laid again where that cuts it or gives it more.
+	local roomWas
 	local function Wear()
 		if not card then return end
 		local wide, most = Wide(), Most()
 		local fit = math.abs(card:GetWidth() - wide) >= 0.5
-		if not fit and most == worn then return end
+		local room = not most and card.room and card.room() or nil
+		local tall = card:GetHeight()
+		local moved = room ~= nil and roomWas ~= nil and math.abs(room - roomWas) >= 1
+			and (tall > room - 1 or tall >= roomWas - 1)
+		roomWas = room
+		if not fit and not moved and most == worn then return end
 		worn = most
 		if fit then card:Fit(wide) end
 		Fill(fit)
 	end
-	-- A handle dragged (Shy.HUD.Grip's shape): so much wider and taller than it was when pressed.
-	local function Reshape(wider, taller, phase, point)
-		if phase == "start" then
-			shaping = { w = card:GetWidth(), h = card:GetHeight() }
-			-- (In a deck its place is the deck's, which stacks again as it changes: nothing of its own to hold still.)
-			if not card.docked then shaping.hold = Shy.HUD.Hold(box, point) end
-		end
-		local s = shaping
-		if not s then return end
-		-- (Whole units: the card's lines are laid by them.)
-		if wider and Free() then s.wide = math.floor(math.max(SIZE.least, math.min(SIZE.most, s.w + wider)) + 0.5) end
-		if taller then s.tall = math.floor(math.max(SIZE.short, s.h + taller) + 0.5) end
+	-- The grip gave the box a size (a drag, a kept size put on, "Reset size"): the card lays itself out at it.
+	local function Flowed(_, w, h)
+		flown = { w = w, h = h }
 		Wear()
-		if phase == "stop" then
-			local kept = Kept()
-			local wide = s.wide or kept and kept.w or given or WIDTH
-			-- A corner dragged to make it wider goes a little up or down too: that is no height. Any other height
-			-- you let go at is kept, whatever its place would give it.
-			local tall = kept and kept.h or nil
-			if s.tall and math.abs(s.tall - s.h) >= SIZE.slack then tall = s.tall end
-			if tall or math.abs(wide - (given or WIDTH)) >= 0.5 then
-				kept = Shy.HUD.Act.Keep(box)
-				kept.w, kept.h = wide, tall
-			elseif kept then
-				kept.w, kept.h = nil, nil
-			end
-			shaping = nil
-			Wear()
+		-- (In the deck, and folded away to its header, the box is the card's size: the deck seats it. Not while a handle
+		-- sizes it: the grip has its size then, and the card lays itself out at it.)
+		if box.folded or (card.docked and not sizing) then Shy.HUD.Resize(box, card:GetWidth(), card:GetHeight()) end
+	end
+	-- The card laid out (card:Fill): unsized, standing alone, that is the size it is made at. The grip puts it on,
+	-- or the size you kept. Never while you drag: the grip has its size then.
+	local function Laid(w, h)
+		if sizing then return end
+		if not card or card.docked or box.folded or not Shy.HUD.Made then
+			Shy.HUD.Resize(box, w, h)
+			return
 		end
-		if s.hold then s.hold(phase == "stop") end
+		if not Most() then least[2] = math.min(SIZE.short, h) end
+		Shy.HUD.Made(box, WIDTH, h)
+	end
+
+	-- What it docks under: the map's panel. Nothing while the deck holds it, nor while side bars stand under the map
+	-- where it stands: it would lie over them. It stands at its own place then, beside the bars, its top on theirs.
+	-- (The menu docks under it in turn.)
+	local function DockHost()
+		if card and card.docked then return nil end
+		if seat.beside == nil then Decide() end
+		if seat.beside then return nil end
+		return MinimapCluster and Shy.HUD.Adopted(MinimapCluster) or nil
 	end
 
 	box = Shy.HUD.Create({
 		id = "shyquest",
-		title = "ShyQuest: quests",
+		group = "screen",
+		title = "Quests",
 		width = WIDTH,
 		height = 120,
 		-- Under the minimap, where the game's tracker stands (OwnHome)
@@ -3802,7 +4152,10 @@ function ns.SetupCard()
 			hint = "Your next step and your quests",
 		},
 		hang = true,   -- grows downward, so the heading stays put
-		-- ShyDock's deck tab: the card is the quests, and this folds it away, or opens it again.
+		-- Docked under the map, a seam off: it moves with it, its size its own. The menu docks under it.
+		dock = { to = DockHost, side = "BOTTOM", label = "Under the map" },
+		host = true,
+		-- ShyDock's deck: the card is the quests, its header the deck's, and this folds it away, or opens it again.
 		toggle = {
 			label = "Quests",
 			caret = true,
@@ -3810,7 +4163,7 @@ function ns.SetupCard()
 			onText = "Fold the quests away",
 			offText = "Open the quests",
 			get = function() return ns.char.questsShut ~= true end,
-			-- (A tab in the deck only while the quest window is on: Simple stands in the deck's seat, not in it.)
+			-- (In the deck only while the quest window is on: Simple stands in the deck's seat, not in it.)
 			wanted = function() return T.db.card.shown ~= false end,
 			menu = HeadMenu,   -- (the deck's header stands for the card's: its right-click too)
 			set = function(on) ns.CollapseQuests(not on) end,
@@ -3831,7 +4184,7 @@ function ns.SetupCard()
 			end
 			Wear()
 			ns.CARD_HEAD = card:DockHead()
-			-- Its handles: all round standing alone, its foot's in a deck.
+			-- Its handles stand on whichever housing it wears now.
 			local grip = Shy.HUD.Grip and Shy.HUD.Grip(box)
 			if grip then grip:Follow() end
 		end,
@@ -3849,32 +4202,56 @@ function ns.SetupCard()
 		C_Timer.After(0.5, rehome)
 	end
 	local placer = CreateFrame("Frame")
-	for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+	-- (After a fight too: what the game kept to itself in it can be read again.)
+	for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
+		"PLAYER_REGEN_ENABLED" }) do
 		placer:RegisterEvent(event)
 	end
 	Shy.Entered(placer)
 	placer:SetScript("OnEvent", RehomeSoon)
 	hooksecurefunc("MultiActionBar_Update", RehomeSoon)   -- a bar turned on or off
+	-- A side bar shown or hidden by anything else, or moved by you.
+	local sideBars = {}
+	for _, name in ipairs(OWN.bars) do
+		local bar = _G[name]
+		if bar then
+			sideBars[bar] = true
+			bar:HookScript("OnShow", RehomeSoon)
+			bar:HookScript("OnHide", RehomeSoon)
+		end
+	end
+	Shy:On("SHY_HUD_MOVED", function(moved)
+		if moved and moved.foreign and sideBars[moved.foreign] then RehomeSoon() end
+	end)
 	Shy:On("SHY_HUD_LAYOUT", RehomeSoon)
-	Shy:On("SHY_MINIMAP_PLACED", RehomeSoon)   -- (the map's panel came, went or moved: restyled, or put back)
+	-- (The map's panel came, went or moved: restyled, or put back. Sized or carried, at once: late, it trails the map.)
+	Shy:On("SHY_MINIMAP_PLACED", function()
+		if Shy.HUD.InHand() or not InCombatLockdown() then Rehome() else RehomeSoon() end
+	end)
+	Shy:On("SHY_MINIMAP_PLACED", Wear)   -- (docked under it, the room under the map changed with it)
+	-- (Carried by the map in your hand: the room under it as it goes. Something docked under it, or taken away: the
+	-- room it leaves.)
+	Shy:On("SHY_HUD_CARRIED", function(carried) if carried == box then Wear() end end)
+	Shy:On("SHY_HUD_MOVED", Wear)
 	-- The card keeps watch while the HUD is faded: the next step stays readable.
 	local immersion = Shy.Immersion
 	if immersion and immersion.Watch then immersion.Watch("quest", box) end
-	-- The XP strip drags and right-clicks like a row; Shift-click shares, as in ShyXP.
+	-- The XP strip right-clicks like a row; Shift-click shares, as in ShyXP.
 	ns.XP.onStrip = function(owner, strip)
 		if owner ~= card then return end
-		Shy.HUD.Manage(box, strip, function(root) RowMenu(root, strip) end)
+		Shy.HUD.Menu(box, strip, function(root) RowMenu(root, strip) end)
 		strip:HookScript("OnMouseUp", function(_, button)
 			if button == "LeftButton" and IsShiftKeyDown() and not Shy.HUD.WasDragged(box) then ns.XP.Share() end
 		end)
 	end
-	card = ns.CreateCard(box, function(w, h) Shy.HUD.Resize(box, w, h) end)
+	card = ns.CreateCard(box, Laid)
+	card.fold:SetBox(box)   -- (let go of low on the screen it opens upward: the caret says so while folded)
 	card:SetPoint("TOPLEFT")
 	card.refill = Fill
-	-- card.manage(frame, menu): make a child frame drag the box and open the card's menu.
+	-- card.manage(frame, menu): a child frame opens the card's menu. Only the header drags the card.
 	card.wasDragged = function() return Shy.HUD.WasDragged(box) end
 	card.manage = function(frame, menu)
-		Shy.HUD.Manage(box, frame, function(root)
+		Shy.HUD.Menu(box, frame, function(root)
 			if menu then menu(root) else StopMenu(root, card.first.stop) end
 			CardMenu(root)
 		end)
@@ -3892,8 +4269,10 @@ function ns.SetupCard()
 		local dock = Shy.addons.Dock
 		local room = card.docked and dock and dock.DeckRoom and dock:DeckRoom(box)
 		if room then return room end
+		-- (What hangs under it, the menu, keeps its room on the screen.)
 		local top = box:GetTop()
-		room = top and math.max(SIZE.room, top - 60) or nil
+		local below = Shy.HUD.Below and Shy.HUD.Below(box) / (box:GetEffectiveScale() / UIParent:GetEffectiveScale()) or 0
+		room = top and math.max(SIZE.room, top - 60 - below) or nil
 		return room and math.min(room, Share()) or Share()
 	end
 	-- In a fight the guide's buttons can't follow the body as it scrolls: while they are up then, it holds still.
@@ -3912,17 +4291,25 @@ function ns.SetupCard()
 	-- a side a little past its edge, where nothing else is clicked.
 	if Shy.HUD.Grip then
 		Shy.HUD.Grip(box, {
-			over = card, shape = Reshape, corners = "foot", past = SIZE.past,
-			points = function() return card.docked and SIZE.foot or nil end,
-			tip = function() return card.docked and "Drag to make your quests taller or shorter." or "Drag to make your quests wider or taller." end,
+			over = card, flow = Flowed, min = least, max = { SIZE.most }, corners = "foot", past = SIZE.past,
+			tip = "Drag to make your quests wider or taller.",
 		})
+		-- One of its handles in your hand: the grip has its size until you let go.
+		Shy:On("SHY_HUD_MOVING", function(moving)
+			if moving == box and Shy.HUD.Sizing() then sizing = true end
+		end)
+		Shy:On("SHY_HUD_MOVED", function(moved)
+			if moved ~= box or not sizing then return end
+			sizing = false
+			Wear()
+		end)
 		-- Placed again (a reset, another layout, "Reset size"): the size kept for it now.
 		hooksecurefunc(Shy.HUD, "Apply", function(placed)
 			if placed == box then Wear() end
 		end)
 	end
 
-	Shy.HUD.Manage(box, card, function(root) RowMenu(root, card.first) end)
+	Shy.HUD.Menu(box, card, function(root) RowMenu(root, card.first) end)
 	for _, link in pairs(card.first.links) do card.manage(link) end
 	card.manage(card.back)
 	card.manage(card.skip)
@@ -3933,7 +4320,7 @@ function ns.SetupCard()
 	for _, fold in ipairs(card.folds) do card.manage(fold) end
 	for _, notice in ipairs(card.notices) do card.manage(notice) end
 	for _, row in ipairs(card.rows) do
-		Shy.HUD.Manage(box, row, function(root) RowMenu(root, row) end)
+		Shy.HUD.Menu(box, row, function(root) RowMenu(root, row) end)
 		row:SetScript("OnEnter", function(self)
 			self.over = true
 			ns.CardLit.Row(self)
@@ -4003,10 +4390,27 @@ function ns.SetupCard()
 		end
 	end, true)
 
+	-- The quests tracked changed (by you, or the tracker arranging them): the rows are written again where what
+	-- the card shows of them did. The route stands. (Once a frame, however many came.)
+	local watchSoon = false
+	local function Watched()
+		watchSoon = false
+		local tracked = TrackedText()
+		if tracked == card.tracked then return end
+		card.tracked = tracked
+		Fill()
+		Shy.HUD.Update(box)
+	end
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("PLAYER_REGEN_DISABLED")
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
-	events:SetScript("OnEvent", function() Shy.HUD.Update(box) end)
+	events:RegisterEvent("QUEST_WATCH_LIST_CHANGED")
+	events:SetScript("OnEvent", function(_, event)
+		if event ~= "QUEST_WATCH_LIST_CHANGED" then return Shy.HUD.Update(box) end
+		if watchSoon then return end
+		watchSoon = true
+		C_Timer.After(0, Watched)
+	end)
 end
 
 -- The options preview: the live route if there is one, else the sample.

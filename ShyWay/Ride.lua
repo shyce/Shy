@@ -73,19 +73,20 @@ local LEFT_DOCK = 250        -- yards from it beyond which that wait is over (go
 local HALT = 150             -- yards from a stop where a ride may still be slow
 local FASTER = 16            -- yards a second a ride must carry you anywhere else: a fast mount runs 14
 
--- Each way of riding: what it is called, its sign (Shy.Maps.SIGNS; an airboat flies, and wears the flight's
--- wing; a portal has none), its color (Shy.Theme.TRAVEL).
+-- Each way of riding: what it is called, its sign (Shy.Maps.SIGNS; an airboat is an airship, and wears the
+-- zeppelin's; a portal has none), its color (Shy.Theme.TRAVEL).
 local COLOR = Shy.Theme.TRAVEL
 T.RIDES = {
 	boat = { word = "Boat", sign = "sail", color = COLOR.boat },
 	zeppelin = { word = "Zeppelin", sign = "zeppelin", color = COLOR.zeppelin },
-	airboat = { word = "Airship", sign = "flight", color = COLOR.airboat },
+	airboat = { word = "Airship", sign = "zeppelin", color = COLOR.airboat },
 	tram = { word = "Tram", sign = "tram", color = COLOR.tram },
 	portal = { word = "Portal", color = COLOR.portal },
 }
 
 local lines = {}             -- by ride: { yards, [k] = smoothed stretch k }
 local trail = {}             -- recent places: { at, world, north, west }
+local spare = {}             -- places let go of, filled again (a look is four a second)
 local aboard                 -- the ride being taken
 local trip                   -- what the maps show of it
 local last                   -- where the character was last seen out of the tram: a place
@@ -138,18 +139,29 @@ local function Ahead(made, k, at)
 	return yards
 end
 
+-- The places looked at so far let go of.
+local function Forget()
+	for i = #trail, 1, -1 do
+		spare[#spare + 1], trail[i] = trail[i], nil
+	end
+end
+
 -- Yards a second the character has been carried over the last few looks, with which way (north, west).
 local function Carried(now, world, north, west)
-	trail[#trail + 1] = { now, world, north, west }
-	while trail[1] and (now - trail[1][1] > HISTORY or trail[1][2] ~= world) do table.remove(trail, 1) end
+	local entry = spare[#spare] or {}
+	spare[#spare] = nil
+	entry[1], entry[2], entry[3], entry[4] = now, world, north, west
+	trail[#trail + 1] = entry
+	while trail[1] and (now - trail[1][1] > HISTORY or trail[1][2] ~= world) do spare[#spare + 1] = table.remove(trail, 1) end
 	local first = trail[1]
 	if not first or now - first[1] < 0.5 then return 0, 0, 0 end
 	local dn, dw = north - first[3], west - first[4]
 	local speed = math.sqrt(dn * dn + dw * dw) / (now - first[1])
 	-- (Faster than anything sails or flies: a hearthstone, a portal. Reckoned afresh from here.)
 	if speed > FASTEST then
-		wipe(trail)
-		trail[1] = { now, world, north, west }
+		trail[#trail] = nil
+		Forget()
+		trail[1] = entry
 		return 0, 0, 0
 	end
 	local own = GetUnitSpeed("player")
@@ -295,6 +307,13 @@ local function Halted(leg, world, north, west)
 	local halt = leg.line and leg.line[1]
 	return halt ~= nil and halt[1] == world and math.sqrt((halt[2] - north) ^ 2 + (halt[3] - west) ^ 2) <= AT_DECK
 end
+-- Whether a boat halts here (Halted), for one of its legs with a line.
+local function AtHalt(world, north, west)
+	for _, ride in ipairs(T.Legs()) do
+		if ride.line and ride.by == "boat" and Halted(ride, world, north, west) then return true end
+	end
+	return false
+end
 local function Which(world, north, west, dn, dw, decked)
 	local best, bestK, bestAt, bestYards
 	for _, ride in ipairs(T.Legs()) do
@@ -344,9 +363,21 @@ local function Near(world, north, west)
 				if stop and stop.world then Mark(stop.world, stop.north, stop.west) end
 			end
 		end
+		-- (Along each leg's points as they are, a mark at most half a patch apart: smoothing every line of the
+		-- world just to mark the ground near them cost most of a first look.)
+		local step = PATCH / 2
 		for _, leg in ipairs(legs) do
-			for _, stretch in ipairs(Line(leg)) do
-				for i = 1, stretch.n do Mark(stretch.continent, stretch.north[i], stretch.west[i]) end
+			for _, stretch in ipairs(leg.line or {}) do
+				local on = stretch[1]
+				for i = 2, #stretch - 1, 2 do
+					local n, w = stretch[i], stretch[i + 1]
+					if i > 2 then
+						local pn, pw = stretch[i - 2], stretch[i - 1]
+						local pieces = math.ceil(math.sqrt((n - pn) ^ 2 + (w - pw) ^ 2) / step)
+						for p = 1, pieces - 1 do Mark(on, pn + (n - pn) * p / pieces, pw + (w - pw) * p / pieces) end
+					end
+					Mark(on, n, w)
+				end
 			end
 		end
 	end
@@ -530,7 +561,7 @@ local function Watch()
 	end
 	if aboard and aboard.tram then Alight() end
 	if UnitOnTaxi("player") or UnitIsDeadOrGhost("player") then
-		wipe(trail)
+		Forget()
 		if aboard then End(now, UnitOnTaxi("player") and "on a flight" or "dead") end
 		return
 	end
@@ -538,7 +569,7 @@ local function Watch()
 	if not world then
 		-- (The loading screen of a ride onto another world, or anywhere the game won't say where the
 		-- character is: the ride goes on, and is followed again where the game says.)
-		wipe(trail)
+		Forget()
 		if aboard and not aboard.lost then
 			aboard.lost = true
 			Note("nowhere: no place from the game")
@@ -552,7 +583,7 @@ local function Watch()
 	-- (Far from every ride: none begins here, and none was waited for.)
 	near = aboard ~= nil or Near(world, north, west)
 	if not near then
-		wipe(trail)
+		Forget()
 		wipe(docked)
 		return
 	end
@@ -584,10 +615,13 @@ local function Watch()
 			return
 		end
 	end
-	-- (A jump or a fall carries no one aboard: off a tower's edge or a pier's end is not a ride.)
-	if IsFalling() then return end
+	-- (A jump or a fall carries no one aboard: off a tower's edge or a pier's end is not a ride. Nor does the sea:
+	-- gone over the side, the speed the boat carried them at a moment ago is no ride of theirs.)
+	if IsFalling() or IsSwimming() then return end
 	local moving = carried >= CARRIED
-	local decked = not moving and not IsSwimming() and T.Water(world, north, west) == true
+	-- (Standing on a deck counts only where a boat halts: the ground is read for water there alone. Read anywhere
+	-- near a ride, it was a city's floors unpacked again to answer no.)
+	local decked = not moving and not IsSwimming() and AtHalt(world, north, west) and T.Water(world, north, west) == true
 	if not moving and not decked then return end
 	local ride, k, at = Which(world, north, west, moving and dn or 0, moving and dw or 0, decked)
 	if ride and (decked or carried >= Pace(world, north, west)) then Start(ride, k, at, now, moving, world, north, west, carried) end
@@ -819,19 +853,42 @@ Shy:On("SHY_LOGIN", function()
 			end, Rows = TripRows, aboard = true })
 	end
 	-- The game tells no move of a place, so the character is looked at: every EVERY seconds aboard, in the
-	-- tram or within NEAR yards of a ride's line or stop, where a ride can begin; else every FAR seconds.
+	-- tram or within NEAR yards of a ride's line or stop, where a ride can begin; else every FAR seconds. Only
+	-- while you move or are carried (ShyCore's motion), aboard, or just off a ride: standing still, no ride
+	-- begins. Once more as you stop.
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
 	Shy.Entered(events)
 	events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-	local due = 0
+	local due, ticker = 0, nil
 	local function Look()
 		local ok, err = pcall(Watch)
 		if not ok then geterrorhandler()(err) end
 		due = (aboard or out or near) and 0 or GetTime() + FAR
 	end
-	events:SetScript("OnEvent", Look)
-	C_Timer.NewTicker(EVERY, Shy.Clocked("ride: a look", function()
+	-- (On a flight no ride begins: it rests from take-off to landing, SHY_FLIGHT.)
+	local function Watching()
+		if aboard == nil and UnitOnTaxi("player") then return false end
+		return not Shy.Moving or Shy.Moving() or aboard ~= nil or out ~= nil or arrived ~= nil
+	end
+	local Tick = Shy.Clocked("ride: a look", function()
 		if GetTime() >= due then Look() end
-	end))
+		if ticker and not Watching() then
+			ticker:Cancel()
+			ticker = nil
+		end
+	end)
+	local function Wake()
+		if not ticker and Watching() then ticker = C_Timer.NewTicker(EVERY, Tick) end
+	end
+	events:SetScript("OnEvent", function()
+		Look()
+		Wake()
+	end)
+	Shy:On("SHY_MOVING", function(moving)
+		if not moving then Look() end
+		Wake()
+	end)
+	Shy:On("SHY_FLIGHT", Wake)
+	Wake()
 end)

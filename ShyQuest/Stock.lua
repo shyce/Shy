@@ -63,6 +63,13 @@ function Stock.Out(npc, item)
 	local at = seen and seen[item]
 	return at ~= nil and time() - at < Stock.OUT_FOR
 end
+-- When a vendor out of it is a place for it again (time()), or nil while not out.
+function Stock.OutUntil(npc, item)
+	local seen = T.db and T.db.sold[npc]
+	local at = seen and seen[item]
+	if at == nil or time() - at >= Stock.OUT_FOR then return nil end
+	return at + Stock.OUT_FOR
+end
 
 local function Records()
 	if not ns.char then return nil end
@@ -268,8 +275,8 @@ local function Choices(item, record, among)
 		end
 	end
 	if record.none then
-		-- (Nobody at the auction house is selling one.)
-		Add("farm", "Farm it instead", "Farm it", "farm")
+		-- (Nobody at the auction house is selling one. Nothing drops what only players have.)
+		if not R.Crafted(item) then Add("farm", "Farm it instead", "Farm it", "farm") end
 		Add("later", "Check again later", "Check again later", "later")
 	else
 		if UsesAuctions() and Auctioneer() then Add("auction", "Buy it at the auction house", "Auction house", "auction") end
@@ -329,7 +336,7 @@ local function Asking(item, record)
 	local glyphs = { auction = "coin", farm = "loot", later = "clock" }
 	-- (Nobody at the auction house is selling one.)
 	local none = record.none ~= nil
-	if none then words = "Farm it, check again later, or skip" end
+	if none then words = R.Crafted(item) and "Check again later, or skip" or "Farm it, check again later, or skip" end
 	return {
 		title = (none and "%s: none for sale" or "%s: none left"):format(name),
 		lines = { none and "Nobody is selling one" or ("%s has none"):format(who), words },
@@ -408,39 +415,57 @@ R.AddErrand("stock", Errand)
 
 -- Bought at auction
 
--- What of a stop's open work players sell, and how each stands: { item, quest, bought, why, short, count } (R.Bought's
--- answer). A quest's own stop: everything its quest still asks. A guide's step: what its open lines count.
-local function Wares(stop)
-	local out, seen = {}, {}
-	local function Add(token, quest)
-		local item = (token.kind == "i" or token.kind == "s") and token.id
-		if not item or seen[item] or not R.Sold(item) then return end
-		seen[item] = true
-		-- (Bought: the second answer is how many. Else: why not; short of gold, by how much and what the trainer is owed.)
-		local bought, more, short, owed = R.Bought(item, quest)
-		out[#out + 1] = { item = item, quest = quest, bought = bought, why = not bought and more or nil, short = short, owed = owed,
-			count = bought and more or nil }
-	end
-	local function Quest(id, index)
-		for at, goal in ipairs(L.Has(id) and L.Goals(id) or {}) do
-			for _, token in ipairs((index == nil or at == index) and not goal.finished and L.Asked(goal) or {}) do Add(token, id) end
+-- Each item of a stop's open work players sell, once, as fn(item, quest), until fn returns something: that is
+-- returned. A quest's own stop: everything its quest still asks. A guide's step: what its open lines count.
+-- (One walk at a time, with nothing made for it: the card's note asks at every tell.)
+local each = { seen = {}, fn = nil, found = nil }
+local function EachAdd(token, quest)
+	local item = (token.kind == "i" or token.kind == "s") and token.id
+	if each.found ~= nil or not item or each.seen[item] or not R.Sold(item) then return end
+	each.seen[item] = true
+	each.found = each.fn(item, quest)
+end
+local function EachQuest(id, index)
+	if not L.Has(id) then return end
+	for at, goal in ipairs(L.Goals(id) or NONE) do
+		if (index == nil or at == index) and not goal.finished then
+			for _, token in ipairs(L.Asked(goal) or NONE) do EachAdd(token, id) end
 		end
 	end
+end
+local function Each(stop, fn)
+	wipe(each.seen)
+	each.fn, each.found = fn, nil
 	if stop.kind == "guide" and stop.view then
 		for _, line in ipairs(stop.view.lines) do
 			if line.can and not line.done and line.id then
 				if line.command == "complete" then
-					Quest(line.id, line.objective or tonumber((line.spec or ""):match("^%s*%-?%d+%s*,%s*(%d+)")) or 1)
+					EachQuest(line.id, line.objective or tonumber((line.spec or ""):match("^%s*%-?%d+%s*,%s*(%d+)")) or 1)
 				elseif line.command == "collect" then
-					Add({ kind = "i", id = line.id }, tonumber((line.spec or ""):match("^%s*%d+%s*,%s*%d+%s*,%s*(%d+)")))
+					EachAdd({ kind = "i", id = line.id }, tonumber((line.spec or ""):match("^%s*%d+%s*,%s*%d+%s*,%s*(%d+)")))
 				end
 			end
 		end
 	elseif stop.kind == "goal" then
-		for _, action in ipairs(stop.actions or {}) do
-			if action.kind == "goal" then Quest(action.id) end
+		for _, action in ipairs(stop.actions or NONE) do
+			if action.kind == "goal" then EachQuest(action.id) end
 		end
 	end
+	local found = each.found
+	each.fn, each.found = nil, nil
+	return found
+end
+
+-- What of a stop's open work players sell, and how each stands: { item, quest, bought, why, short, count } (R.Bought's
+-- answer). A quest's own stop: everything its quest still asks. A guide's step: what its open lines count.
+local function Wares(stop)
+	local out = {}
+	Each(stop, function(item, quest)
+		-- (Bought: the second answer is how many. Else: why not; short of gold, by how much and what the trainer is owed.)
+		local bought, more, short, owed = R.Bought(item, quest)
+		out[#out + 1] = { item = item, quest = quest, bought = bought, why = not bought and more or nil, short = short, owed = owed,
+			count = bought and more or nil }
+	end)
 	return out
 end
 
@@ -458,7 +483,8 @@ function Stock.StopMenu(root, stop)
 	local buying, farming, quests, seen = {}, {}, {}, {}
 	for _, ware in ipairs(Wares(stop)) do
 		if ware.bought then
-			buying[#buying + 1] = ware
+			-- (Nothing drops what only players have: there's nothing to farm.)
+			if not R.Crafted(ware.item) then buying[#buying + 1] = ware end
 			if ware.quest and not seen[ware.quest] then
 				seen[ware.quest] = true
 				quests[#quests + 1] = ware
@@ -471,6 +497,8 @@ function Stock.StopMenu(root, stop)
 		root:CreateButton(#buying == 1 and "Farm it instead" or "Farm them instead", function()
 			for _, ware in ipairs(buying) do Decline(ware.item, ware.quest, "farm") end
 		end)
+	end
+	if #quests > 0 then
 		for _, ware in ipairs(quests) do
 			root:CreateButton(#quests == 1 and "Skip this quest" or ("Skip " .. QuestTitle(ware.quest)), function()
 				Decline(ware.item, ware.quest, "skip")
@@ -484,14 +512,22 @@ function Stock.StopMenu(root, stop)
 	end
 end
 
+-- The item an objective in your log counts. A dungeon run writes its steps from the quest data, naming none.
+local function Counted(quest, index)
+	local goal = quest and L.Has(quest) and L.Goals(quest)[index or 1]
+	for _, token in ipairs(goal and L.Asked(goal) or NONE) do
+		if token.kind == "i" then return token.id end
+	end
+end
+
 -- Where a step of the guide is done when all it asks is bought at auction (Guide.lua, G.Places: tasks of
--- { quest, counts = the item } or { item }): the nearest auctioneer, as { continent, north, west }. nil for any
--- other step.
+-- { quest, objective, counts = the item } or { item }): the nearest auctioneer, as { continent, north, west }.
+-- nil for any other step.
 function Stock.At(tasks)
 	-- (people: it also takes or hands in a quest there.)
 	if not tasks[1] or tasks.people then return nil end
 	for _, task in ipairs(tasks) do
-		local item = task.counts or task.item
+		local item = task.counts or task.item or Counted(task.quest, task.objective)
 		if not (item and R.Bought(item, task.quest)) then return nil end
 	end
 	local at = Auctioneer()
@@ -502,17 +538,18 @@ end
 
 -- The card's note under a stop: you'd buy it, but your gold to spare doesn't cover it. By how much where the
 -- price book knows what it goes for; "after training" where the trainer is owed some of your gold.
+local function Short(item, quest)
+	local bought, why, short, owed = R.Bought(item, quest)
+	if bought or why ~= "short" then return nil end
+	local text = short and ("Auction house: you're %s short"):format(UI.Money(short, false, 11))
+		or "Auction house: not enough gold to spare"
+	if (owed or 0) > 0 then text = text .. " after training" end
+	return { text = text, color = UI.colors.dim, sign = "buy" }
+end
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, function(stop)
 	if stop.kind ~= "goal" and stop.kind ~= "guide" then return nil end
-	for _, ware in ipairs(Wares(stop)) do
-		if ware.why == "short" then
-			local text = ware.short and ("Auction house: you're %s short"):format(UI.Money(ware.short, false, 11))
-				or "Auction house: not enough gold to spare"
-			if (ware.owed or 0) > 0 then text = text .. " after training" end
-			return { text = text, color = UI.colors.dim, sign = "buy" }
-		end
-	end
+	return Each(stop, Short)
 end)
 
 -- A spell learned, or one come due: what the trainer is owed moved, and with it what you can spare. (Heard after
@@ -609,7 +646,22 @@ local function Read()
 			end
 		end
 	end
-	if changed then ns.Refresh() end
+	if changed then
+		Stock.version = Stock.version + 1
+		ns.Refresh()
+	end
+end
+
+-- When the soonest of the vendors you found out of something is a place for it again (math.huge: none is out).
+function Stock.Expires()
+	local soonest, now = math.huge, time()
+	for _, items in pairs(T.db and T.db.sold or {}) do
+		for _, at in pairs(items) do
+			local back = at + Stock.OUT_FOR
+			if back > now and back < soonest then soonest = back end
+		end
+	end
+	return soonest
 end
 
 local events = CreateFrame("Frame")

@@ -1,5 +1,5 @@
 -- Rare creatures on a zone's map (ShyQuest's word on them: Shy.addons.Quest:Rares(map)). Nothing is written on the
--- map: a rare is a mark, the game's rare sign in the color its level is against yours; marks that would overlap
+-- map: a rare is a mark, the family's horned head in the color its level is against yours; marks that would overlap
 -- stand side by side. One that turns up in three places or more is one mark, at the place nearest their middle, a
 -- pile of signs behind it and how many places at its corner; one that walks a path is a mark on its path. Places nearer than NEAR (a share of the map) are one. A zone's map only, and only while it is
 -- drawn near its whole size (AFAR): from afar they'd be a scatter.
@@ -25,13 +25,13 @@ local Rares = {}
 ns.Rares = Rares
 
 local K = {
-	ATLAS = "nameplates-icon-elite-silver",
-	MARK = 18,              -- a mark, units on screen
+	ART = "rare",           -- its picture (Shy.Art): silver, so its level's color lies on it
+	MARK = ns.MarkSide("glyph"),   -- a mark, units on screen
 	-- How a mark looks. sign: the rare sign's size, tinted its level's color (lift: how much of the white it keeps,
 	-- so the color reads bright on the land). pile: the signs behind one that stands for several places, each `step`
 	-- units further up and right, fainter. back: how dark the shade behind the number at its corner is, and its size.
 	LOOK = {
-		sign = 21, lift = 0.25,
+		sign = ns.MarkSide("glyph"), lift = 0.25,
 		pile = { step = 3.5, size = 0.9, alpha = 0.55, fade = 0.18 },
 		back = { alpha = 0.6, wide = 16, tall = 13 },
 	},
@@ -400,9 +400,9 @@ local function Plate()
 	plate.model:SetAllPoints()
 	plate.model.turn = 0.35
 	plate.words = CreateFrame("Frame", nil, plate)
-	plate.name = UI.Words(plate.words, UI.NameFont(18, "OUTLINE"), nil, { world = true })
+	plate.name = UI.Words(plate.words, UI.NameFont(UI.TYPE.heading, "OUTLINE"), nil, { world = true })
 	plate.name:SetWordWrap(true)
-	plate.level = UI.Words(plate.words, UI.TextFont(11, "OUTLINE"), nil, { world = true, justify = "CENTER" })
+	plate.level = UI.Words(plate.words, UI.TextFont(UI.TYPE.note, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 	plate.level:SetJustifyH("LEFT")
 	plate.rows = {}
 	for i = 1, 2 do
@@ -411,14 +411,14 @@ local function Plate()
 		row.glyph = row:CreateTexture(nil, "OVERLAY")
 		row.glyph:SetSize(13, 13)
 		row.glyph:SetPoint("LEFT")
-		row.text = UI.Words(row, UI.TextFont(11, "OUTLINE"), nil, { world = true, justify = "CENTER" })
+		row.text = UI.Words(row, UI.TextFont(UI.TYPE.note, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 		row.text:SetJustifyH("LEFT")
 		row.text:SetWordWrap(false)
 		row.text:SetPoint("LEFT", row.glyph, "RIGHT", 5, 0)
 		row.text:SetPoint("RIGHT")
 		plate.rows[i] = row
 	end
-	plate.hint = UI.Words(plate.words, UI.TextFont(10, "OUTLINE"), nil, { world = true, justify = "CENTER" })
+	plate.hint = UI.Words(plate.words, UI.TextFont(UI.TYPE.small, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 	plate.hint:SetJustifyH("LEFT")
 	plate.hint:SetText("Click to go back")
 	-- (Leads you to it, then on to its next place; the other ends it. Over what takes the click that lets it go.)
@@ -571,13 +571,13 @@ local function Copy(i)
 	copy:SetParent(View.Lift())
 	copy:SetFrameLevel(View.Level("PIN_FRAME_LEVEL_AREA_POI"))
 	local look = K.LOOK
-	copy.icon:SetAtlas(K.ATLAS)
+	Shy.Art.Set(copy.icon, K.ART)
 	copy.icon:SetDrawLayer("ARTWORK", 2)
 	copy.icon:ClearAllPoints()
 	copy.icon:SetPoint("CENTER")
 	copy.icon:SetSize(look.sign, look.sign)
 	copy.breath = copy:CreateTexture(nil, "BORDER")
-	copy.breath:SetTexture(K.RING)
+	UI.Mipped(copy.breath, K.RING)
 	copy.breath:SetBlendMode("ADD")
 	copy.breath:SetPoint("CENTER")
 	copies[i] = copy
@@ -729,7 +729,7 @@ local function Mark(i)
 		if self ~= held then Calm(self) end
 	end)
 	local look = K.LOOK
-	mark.icon:SetAtlas(K.ATLAS)
+	Shy.Art.Set(mark.icon, K.ART)
 	mark.icon:SetDrawLayer("ARTWORK", 2)
 	mark.icon:ClearAllPoints()
 	mark.icon:SetPoint("CENTER")
@@ -743,7 +743,7 @@ local function Mark(i)
 	mark.pile = {}
 	for k = 1, 2 do
 		local t = mark:CreateTexture(nil, "BORDER", nil, -k)
-		t:SetAtlas(K.ATLAS)
+		Shy.Art.Set(t, K.ART)
 		t:SetSize(look.sign * look.pile.size, look.sign * look.pile.size)
 		t:SetPoint("CENTER", mark, "CENTER", look.pile.step * k, look.pile.step * k)
 		t:SetAlpha(look.pile.alpha - look.pile.fade * (k - 1))
@@ -754,7 +754,7 @@ local function Mark(i)
 	mark.countBack:SetVertexColor(0, 0, 0, look.back.alpha)
 	mark.countBack:SetSize(look.back.wide, look.back.tall)
 	mark.countBack:SetPoint("CENTER", mark, "TOPRIGHT", 1, 0)
-	mark.count = UI.Words(mark, UI.NameFont(9, "OUTLINE"), nil, { world = true, justify = "CENTER" })
+	mark.count = UI.Words(mark, UI.NameFont(UI.TYPE.tiny, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 	mark.count:SetDrawLayer("OVERLAY", 2)
 	Shy.Theme.Centre(mark.count, mark.countBack)
 	marks[i] = mark
@@ -819,6 +819,7 @@ function Stand()
 end
 
 local laidAt                -- your level as the marks were laid (their colors go by it)
+local laidWith              -- whether ShyQuest was there to tell them
 
 local laying = 0            -- the laying under way: one begun again ends the last
 
@@ -847,8 +848,9 @@ local function PutRare(rare, map, now)
 	end
 end
 
--- Lays the first few rares' marks, and returns what lays the next few (nil once all stand): the view gives
--- each a turn as the map opens. The marks show once all are in.
+-- Lays the rares' marks in parts, and returns what lays the next (nil once all stand): the view gives each a
+-- turn as the map opens. The zone's rares are asked for in a part of their own, then a few are laid a part,
+-- then they are stood apart and their lines laid in a last one. The marks show once all are in.
 local function LaySome()
 	Let(false)
 	if leaving then Unfocus() end
@@ -859,33 +861,38 @@ local function LaySome()
 	local mine, at = laying, 0
 	local map = View.Map()
 	local quest = Shy.addons.Quest
-	local info = map and C_Map.GetMapInfo(map)
+	local info = map and Shy.MapInfo(map)
 	local list, now
-	if View.IsOpen() and T.db.rares and quest and quest.Rares and info and info.mapType == Enum.UIMapType.Zone then
-		list, now = quest:Rares(map), ns.Hunt and ns.Hunt.Now()
-	end
 	local function Done()
+		if mine ~= laying then return nil end
 		for i = usedMarks + 1, #marks do
 			marks[i].rare = nil
 			marks[i]:Hide()
 		end
 		Stand()
 		if sheet then LayLines() end
-		laidAt = UnitLevel("player")
+		laidAt, laidWith = UnitLevel("player"), quest ~= nil
 		return nil
 	end
-	if not list then return Done() end
+	if not (View.IsOpen() and T.db.rares and quest and quest.Rares and info and info.mapType == Enum.UIMapType.Zone) then
+		return Done()
+	end
 	local function Next()
 		if mine ~= laying then return nil end
 		for _ = 1, K.EACH do
 			at = at + 1
 			local rare = list[at]
-			if not rare then return Done() end
+			if not rare then return Done end
 			PutRare(rare, map, now)
 		end
 		return Next
 	end
-	return Next()
+	return function()
+		if mine ~= laying then return nil end
+		list, now = quest:Rares(map), ns.Hunt and ns.Hunt.Now()
+		if not list then return Done end
+		return Next
+	end
 end
 
 -- ... and all of them at once.
@@ -934,6 +941,9 @@ local function Tick(dt)
 		beacon.ring:SetSize(30 * (1 + 1.6 * f), 30 * (1 + 1.6 * f))
 		beacon.ring:SetAlpha(0.8 * (1 - f))
 	end
+	-- (One looked at flows and breathes for as long as it is.)
+	return held ~= nil or relay or glide ~= nil or leaving ~= nil or fly.t ~= fly.want or show.t ~= show.want
+		or (usedCopies > 0 and fly.t > 0)
 end
 
 -- What stands on the map now: { { mark, copies = { copy } } } (copies: those of the rare looked at, while out); the
@@ -976,7 +986,7 @@ local function Build()
 	beacon.glow:SetSize(64, 64)
 	UI.Tint(beacon.glow, light, 0.55)
 	beacon.ring = beacon:CreateTexture(nil, "BORDER")
-	beacon.ring:SetTexture(K.RING)
+	UI.Mipped(beacon.ring, K.RING)
 	beacon.ring:SetBlendMode("ADD")
 	beacon.ring:SetPoint("CENTER")
 	UI.Tint(beacon.ring, light, 1)
@@ -1001,7 +1011,7 @@ local layer = ns.Layer({
 	id = "rares",
 	later = true,
 	keep = true,
-	Kept = function() return laidAt == UnitLevel("player") end,
+	Kept = function() return laidAt == UnitLevel("player") and laidWith == (Shy.addons.Quest ~= nil) end,
 	Use = function(on)
 		if on and not sheet then Build() end
 		if not on then Lay() end
@@ -1032,6 +1042,13 @@ ns.OnApply(function()
 	if View.Again(layer) then Lay() end
 end)
 
+-- (ShyQuest turned off or on while the map is open: its rares go or come.)
+local function Joined()
+	if laidWith ~= (Shy.addons.Quest ~= nil) and View.Again(layer) then Lay() end
+end
+Shy:On("SHY_SLEPT", Joined)
+Shy:On("SHY_JOINED", Joined)
+
 -- Who you are led to changed: the marks say so. With one looked at, its words now and the marks once it is let go.
 if ns.Hunt then
 	ns.Hunt.Watch(function()
@@ -1039,6 +1056,7 @@ if ns.Hunt then
 		if held and plate and plate.rect then
 			LayPlate(held, { side = plate.side, rect = plate.rect }, true)
 			relay = true
+			View.Wake()
 		else
 			Lay()
 		end

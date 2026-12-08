@@ -56,6 +56,8 @@ end
 -- container's layout).
 local function Maker(group)
 	return function(button)
+		-- (The game's own button: it takes no script of ours, and no call while auras are secret.)
+		Shy.Scriptless(button)
 		local tex = button:CreateTexture(nil, "ARTWORK")
 		Skin.Hatch(tex)
 		tex:SetAllPoints(over)

@@ -1,36 +1,40 @@
--- The game's glows on a frame wearing the game's own art (Plate:DressGame), as its frames show them: the whole
--- frame's flash in the threat color while you, your target or your pet hold threat (with the game's threat warning
--- on); your frame's glow round the portrait and the name, red while you attack, gold while you rest; your pet's
--- added glow, red while it attacks. The two glows pulse as the game's do. Each where the game lays it (L.GAME_ART).
--- An answer the game keeps secret leaves the flash as it was.
+-- Your frame lit as the game lights its own: gold while you rest, red while you attack, pulsing as the game's
+-- does (UI.StatusPulse); your pet's red while it attacks. Colors from the palette (UI.colors.rest, fight).
+--   In the game's own art (Plate:DressGame): the game's glows where its frames lay them (L.GAME_ART), the whole
+--   frame's flash in the threat color too while you, your target or your pet hold threat (with the game's threat
+--   warning on). An answer the game keeps secret leaves the flash as it was.
+--   In our look: the light round the frame from behind it, never over its frame: round a round portrait in its ring
+--   (UI.StatusCircle), else round the housing (UI.StatusHalo).
 
 local ADDON, ns = ...
-local L, Units = ns.Layout, ns.Units
+local T, L, Units = ns.T, ns.Layout, ns.Units
 local Secret = Units.Secret
+local UI = Shy.UI
 
 local G = {}
 ns.Glow = G
 
--- The pulse, as the game's: the alpha from LOW to HIGH and back, SPAN seconds each way (out of 255).
-local PULSE = { span = 0.5, low = 55, high = 255, rate = 400 }
-local ATTACK, REST = { 1, 0, 0 }, { 1, 0.88, 0.25 }
-
-local dressed = {}   -- plate -> true while it wears the glows
+local dressed = {}   -- plate -> "game" or "look" while it wears the glows
 local attacking, petAttacking = false, false
 
--- A glow's texture where the game lays it: on the game frame's middle (`center`: off it), or from its top left.
+-- A glow's texture where the game lays it: on the game frame's middle (`center`: off it), or from its top left (its
+-- top right where the art is turned: L.GameArt).
 local function Place(t, plate, def, art, k)
-	local info = C_Texture.GetAtlasInfo(def[1])
-	if not info then return false end
+	local width, height = ns.Layout.AtlasSize(def[1])
+	if not width then return false end
+	ns.Plate.Turn(t, art.flip)
 	t:SetAtlas(def[1])
-	t:SetSize(info.width * k, info.height * k)
+	t:SetSize(width * k, height * k)
 	t:ClearAllPoints()
+	local y = -(def[3] or 0) + art.at[2]
 	if def.center then
-		local x = art.frame[1] / 2 - art.at[1] + def.center[1]
-		local y = -(art.frame[2] / 2 - art.at[2]) + def.center[2]
+		local x = art.frame[1] / 2 - art.at[1] + (art.flip and -def.center[1] or def.center[1])
+		y = -(art.frame[2] / 2 - art.at[2]) + def.center[2]
 		plate:At(t, "CENTER", x * k, y * k)
+	elseif art.flip then
+		plate:At(t, "TOPRIGHT", (art.frame[1] - def[2] - art.at[1]) * k, y * k)
 	else
-		plate:At(t, "TOPLEFT", (def[2] - art.at[1]) * k, -(def[3] - art.at[2]) * k)
+		plate:At(t, "TOPLEFT", (def[2] - art.at[1]) * k, y * k)
 	end
 	return true
 end
@@ -48,40 +52,44 @@ local function Threat(plate)
 	return status or 0
 end
 
-local pulse = CreateFrame("Frame")
-pulse.counter, pulse.sign = 0, -1
-
--- Every shown glow's alpha, as the game counts it.
-local function Pulse(_, elapsed)
-	local counter = pulse.counter + elapsed
-	if counter > PULSE.span then pulse.sign = -pulse.sign end
-	counter = math.fmod(counter, PULSE.span)
-	pulse.counter = counter
-	local value = pulse.sign == 1 and (PULSE.low + counter * PULSE.rate) or (PULSE.high - counter * PULSE.rate)
-	local alpha = value / PULSE.high
-	for plate in pairs(dressed) do
-		local status = plate.glow.status
-		if status:IsShown() then status:SetAlpha(alpha) end
+-- The state a frame shows: the palette's fight or rest, or nil (none, or switched off: T.db.glow).
+function G.State(plate)
+	if not T.db.glow then return nil end
+	local colors = UI.colors
+	if plate.kind == "player" then
+		if attacking then return colors.fight end
+		local resting = IsResting()
+		if not Secret(resting) and resting then return colors.rest end
+	elseif plate.kind == "pet" then
+		if petAttacking then return colors.fight end
 	end
+	return nil
 end
 
--- The pulse runs only while a glow shows.
-local function Beat()
-	local any = false
-	for plate in pairs(dressed) do
-		if plate.glow.status:IsShown() then any = true end
-	end
-	pulse:SetScript("OnUpdate", any and Pulse or nil)
+-- Our look's light: round the portrait while it stands round in its ring, else round the housing. Laid only as the
+-- state or the portrait changes (G.Dress lays it again with the frame).
+local function Light(plate, color)
+	local box = plate.portrait
+	local round = color and box and box.ringed and box.col:IsShown() and box.side or false
+	if plate.lit == color and plate.litRound == round then return end
+	plate.lit, plate.litRound = color, round
+	UI.StatusCircle(plate.house, box and box.col, round or 0, round and color or nil)
+	UI.StatusHalo(plate.house, not round and color or nil)
 end
 
 -- A plate's glows as things stand.
 function G.Update(plate)
-	local g = plate.glow
-	if not (g and dressed[plate]) then return end
-	local unit = plate.unit
+	local worn = dressed[plate]
+	if not worn then return end
+	local color = G.State(plate)
+	if worn == "look" then
+		Light(plate, color)
+		return
+	end
+	local g, unit = plate.glow, plate.unit
 	if g.hasFlash then
 		local live = unit and UnitExists(unit) and IsThreatWarningEnabled()
-		local dead = live and Shy.UI.UnitDead(unit, true)
+		local dead = live and UI.UnitDead(unit, true)
 		if not live or (not Secret(dead) and dead) then
 			g.flash:Hide()
 		else
@@ -96,21 +104,12 @@ function G.Update(plate)
 			end
 		end
 	end
-	if g.hasStatus then
-		local color
-		if plate.kind == "player" then
-			color = attacking and ATTACK or (IsResting() and REST) or nil
-		elseif plate.kind == "pet" then
-			color = petAttacking and ATTACK or nil
-		end
-		if color then g.status:SetVertexColor(color[1], color[2], color[3]) end
-		g.status:SetShown(color ~= nil)
-	end
-	Beat()
+	-- (The game's art at the game's own strength.)
+	UI.StatusPulse(g.status, g.hasStatus and color or nil, 1)
 end
 
 -- Dressed in the game's glows while the frame wears its art (`art`, its L.GAME_ART; k of ours a unit of the game's),
--- else none.
+-- else in our look's light where the frame has a state to show (yours, your pet's).
 function G.Dress(plate, framed, art, k)
 	local g = plate.glow
 	if framed and art and (art.flash or art.status) and plate.gameHolder then
@@ -126,20 +125,23 @@ function G.Dress(plate, framed, art, k)
 		g.hasStatus = art.status ~= nil and Place(g.status, plate, art.status, art, k)
 		g.status:SetBlendMode(art.status and art.status.add and "ADD" or "BLEND")
 		if not g.hasFlash then g.flash:Hide() end
-		if not g.hasStatus then g.status:Hide() end
-		dressed[plate] = true
-		G.Update(plate)
-	elseif g then
-		dressed[plate] = nil
-		g.flash:Hide()
-		g.status:Hide()
-		Beat()
+		if dressed[plate] == "look" then Light(plate, nil) end
+		dressed[plate] = "game"
+	else
+		if g then
+			g.flash:Hide()
+			UI.StatusPulse(g.status, nil)
+		end
+		dressed[plate] = (plate.kind == "player" or plate.kind == "pet") and "look" or nil
+		plate.lit = false   -- (laid again: another look, another frame)
 	end
+	G.Update(plate)
 end
 
-local function All()
+function G.All()
 	for plate in pairs(dressed) do G.Update(plate) end
 end
+local All = G.All
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")

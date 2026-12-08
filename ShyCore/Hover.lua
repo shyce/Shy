@@ -101,9 +101,7 @@
 --   Seats: seat.set(frame) is given a square frame, cached by seat.key and size, and is called on every fill;
 --   keep what it creates on the frame and reuse it.
 --
---   Shy.Hover.Glyph(texture, name, size)   -- one of Hover.GLYPHS on the caller's texture; size (units) picks
---                                            -- the drawing made for it: SMALL_GLYPH and under, the small one;
---                                            -- LARGE_GLYPH and over, the large one
+--   Shy.Hover.Glyph(texture, name)   -- one of Hover.GLYPHS on the caller's texture, clean at any size
 
 local UI, Theme = Shy.UI, Shy.Theme
 local C = UI.colors
@@ -115,11 +113,11 @@ Shy.Hover = Hover
 -- so, and turn it back on with this.
 Hover.pinning = false
 
--- Cells of HoverGlyphs.tga, eight across, in sheet order.
+-- Cells of HoverGlyphs, eight across, in sheet order.
 Hover.GLYPHS = { "kill", "loot", "talk", "go", "book", "bag", "up", "use", "fly", "home", "left", "right", "coin", "star", "clock", "note",
 	-- Places and the people in them (the finder's).
 	"inn", "repair", "mail", "bank", "auction", "stable", "profession", "trainers", "food", "reagents", "poisons", "ammo",
-	"trade", "spirit", "stone", "object", "zone", "dungeon", "gold", "key" }
+	"trade", "spirit", "stone", "object", "zone", "dungeon", "gold", "key", "letter" }
 local CELL = {}
 for index, name in ipairs(Hover.GLYPHS) do CELL[name] = index - 1 end
 local ACROSS = 8
@@ -128,6 +126,7 @@ local DOWN = math.ceil(#Hover.GLYPHS / ACROSS)   -- the sheets' rows
 local MEDIA = Shy.MEDIA
 local WIDTH, TIP_WIDTH = 262, 224   -- the widest a hover with a title and one without may grow
 local WAY = 18               -- a card's arrow, the size ShyQuest's card draws its own
+local WAY_WIDEST = "88.8K YD" -- the widest a card's distance gets: its room, as it changes while you go
 local PICTURE = 224          -- the width a card with a picture asks for
 local BAR = 9                -- bar height: a rim around five units of hatch
 local FOOT_IN = 10           -- left inset of the foot's content
@@ -137,38 +136,36 @@ local SLIDE = 0.16           -- seconds the foot's slide takes
 function Hover.Rest(share) return Shy.core.db.rest * (share or 1) end
 local LIGHT = 12             -- height of the top light; its second row sits on the rim
 local GAP = 5                -- default distance from the owner when not docked
-local FADE = 0.08            -- fade-in seconds
+local FADE = UI.MOTION.quick  -- fade-in seconds
 local GRACE = 0.08           -- seconds a hover outlives its owner, so the mouse can reach the next row or the hover
 local DRAG_START = 6         -- screen pixels a press must move to become a drag of the hover
 local WHITE = { 1, 1, 1 }
 
--- Each picture is drawn three times, two texels a unit: for 12 units (24px cells), for 16 (32px) and for
--- 24 (48px: the sign in the head's circle). The game keeps no smaller copies of our art, so one shown well
--- under its size loses strokes, and one shown well over it softens.
-local SMALL_GLYPH, LARGE_GLYPH = 13, 20
+-- One sheet, every smaller size in it drawn for that size: 48 texels a cell at the top (24 units, the sign in the
+-- head's circle), 24 for 12 units, and so on down.
+local GLYPHS, GLYPH_CELL = MEDIA .. "HoverGlyphs", 48
 
-function Hover.Glyph(texture, name, size)
-	local small = size and size <= SMALL_GLYPH
-	local large = size and size >= LARGE_GLYPH
+function Hover.Glyph(texture, name)
 	if name == "check" then
-		texture:SetTexture(MEDIA .. (small and "GlyphCheckS" or "GlyphCheck"))
+		UI.Mipped(texture, MEDIA .. "GlyphCheck")
 		texture:SetTexCoord(0, 1, 0, 1)
 		return
 	end
 	local cell = CELL[name] or CELL.note
 	local col, row = cell % ACROSS, math.floor(cell / ACROSS)
-	texture:SetTexture(MEDIA .. (small and "HoverGlyphsSmall" or large and "HoverGlyphsLarge" or "HoverGlyphs"))
+	UI.Mipped(texture, GLYPHS)
 	texture:SetTexCoord(col / ACROSS, (col + 1) / ACROSS, row / DOWN, (row + 1) / DOWN)
 end
 
 -- The same glyph written into a line of text, in a color. At the head of a hover's line it leads the
--- row (Hover.Lead); on the game's own tooltip it stands before the words.
+-- row (Hover.Lead); on the game's own tooltip it stands before the words. (Text takes no filter: the game shows
+-- the sheet's size nearest the one asked, unblended.)
 function Hover.GlyphText(name, color, size)
 	local cell = CELL[name] or CELL.note
 	local col, row = cell % ACROSS, math.floor(cell / ACROSS)
 	size = size or 12
-	local px = size <= SMALL_GLYPH and 24 or 32
-	return ("|T%s%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d:%d:%d:%d|t"):format(MEDIA, px == 24 and "HoverGlyphsSmall" or "HoverGlyphs",
+	local px = GLYPH_CELL
+	return ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d:%d:%d:%d|t"):format(GLYPHS,
 		size, size, px * ACROSS, px * DOWN, col * px, (col + 1) * px, row * px, (row + 1) * px,
 		math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5), math.floor(color[3] * 255 + 0.5))
 end
@@ -219,7 +216,7 @@ local built = {}             -- every hover frame made, for Hover.Each
 local OUT_REST = 0.5         -- seconds
 local OUT_REACH = 2          -- steps like its last the cursor is carried on: a mouse may be speeding up as it leaves
 local OUT_RIM = 2            -- screen pixels from the edge that count as off it
-local mouse = { still = 0, stepX = 0, stepY = 0 }   -- the cursor: x, y, its last step, seconds at rest
+local mouse = { at = 0, stepX = 0, stepY = 0 }   -- the cursor: x, y, its last step, when it came to rest
 local away                   -- while the mouse is taken to be gone: by, content, opts, at bring the closed hover back
 
 -- Every frame, hover or none: the hover of a mouse on its way out is raised after its last step.
@@ -227,33 +224,52 @@ local away                   -- while the mouse is taken to be gone: by, content
 -- (Hover.OnCursor) and rests until it is, with no look of its own.
 --   Shy.Hover.OnCursor(fn)   fn() on each frame the cursor stands somewhere else than the frame before
 --   Shy.Hover.Cursor()       where it stood at this frame's look: x, y in screen pixels
+-- (Each told on a clock of its own, named for the addon asking: what one does as the mouse moves is its own.)
 local movers = {}
 function Hover.OnCursor(fn)
-	movers[#movers + 1] = fn
+	local addon = Shy.AddonOf(2)
+	local label = "hover: the cursor moved, for " .. addon
+	Shy.Clock(label, addon)
+	movers[#movers + 1] = Shy.Clocked(label, fn)
 end
+-- (The mouse has no event: a still frame only asks where it is and compares. Nothing else is done then. The look
+-- is made once a frame: asked for before this frame's own look (GetTime stands still through a frame), that look
+-- takes the answer given.)
+mouse.Look = Shy.Clocked("hover: the cursor", function(now)
+	mouse.seen = now
+	local x, y = GetCursorPosition()
+	if x == mouse.x and y == mouse.y then return end
+	if mouse.x then mouse.stepX, mouse.stepY = x - mouse.x, y - mouse.y end
+	mouse.x, mouse.y, mouse.at, mouse.moved = x, y, now, true
+end)
 function Hover.Cursor()
-	if not mouse.x then return GetCursorPosition() end
+	local now = GetTime()
+	if mouse.seen ~= now then
+		mouse.Look(now)
+		mouse.asked = true
+	end
 	return mouse.x, mouse.y
 end
+-- The mouse moved and nothing was shown meanwhile: still on the thing, its hover is up again.
+mouse.Back = Shy.Clocked("hover: up again as the mouse moves", function(back)
+	if back.at == generation and back.by:IsVisible() and back.by:IsMouseOver() then Hover.Show(back.by, back.content, back.opts) end
+end)
 local cursor = CreateFrame("Frame")
-cursor:SetScript("OnUpdate", Shy.Clocked("hover: the cursor", function(_, elapsed)
-	local x, y = GetCursorPosition()
-	if x == mouse.x and y == mouse.y then
-		mouse.still = mouse.still + elapsed
-		return
-	end
-	if mouse.x then mouse.stepX, mouse.stepY = x - mouse.x, y - mouse.y end
-	mouse.x, mouse.y, mouse.still = x, y, 0
+cursor:SetScript("OnUpdate", function()
+	local now = GetTime()
+	if not (mouse.asked and mouse.seen == now) then mouse.Look(now) end
+	mouse.asked = false
+	if not mouse.moved then return end
+	mouse.moved = false
 	for i = 1, #movers do movers[i]() end
 	local back = away
 	away = nil
-	-- The mouse moved and nothing was shown meanwhile: still on the thing, its hover is up again.
-	if back and back.at == generation and back.by:IsVisible() and back.by:IsMouseOver() then Hover.Show(back.by, back.content, back.opts) end
-end))
+	if back then mouse.Back(back) end
+end)
 
 -- The cursor stopped as a mouse that left the window does.
 local function Left()
-	if not mouse.x or mouse.still < OUT_REST then return false end
+	if not mouse.x or GetTime() - mouse.at < OUT_REST then return false end
 	local scale = UIParent:GetEffectiveScale()
 	local wide, tall = (UIParent:GetWidth() or 0) * scale, (UIParent:GetHeight() or 0) * scale
 	if wide <= 0 then return false end
@@ -398,11 +414,11 @@ local function NewBar(parent)
 	UI.Tint(bar.gain, C.alert)
 	bar.rim = Sliced(bar, "OVERLAY", 0, "HoverRim", 4)
 	bar.rim:SetAllPoints()
-	bar:SetScript("OnUpdate", function(self)
-		if self.live then self.status:SetValue(self.live()) end
-	end)
 	return bar
 end
+
+-- A live bar is fed each frame while it shows; a fixed one runs nothing.
+local LiveFeed = Shy.Clocked("hover: a live bar", function(self) self.status:SetValue(self.live()) end)
 
 -- bar.live: a StatusBar fed the caller's value untouched, so the value may be secret (unit health).
 local function Live(bar, live, color)
@@ -417,6 +433,7 @@ local function Live(bar, live, color)
 	bar.live = live
 	bar.status:SetShown(live ~= nil)
 	bar.have:SetShown(live == nil)
+	bar:SetScript("OnUpdate", live and LiveFeed or nil)
 	if not live then return end
 	bar.gain:Hide()
 	bar.more:Hide()
@@ -476,7 +493,7 @@ local function Build()
 	f.wash:SetPoint("BOTTOMRIGHT", -2, 2)
 	f.wash:Hide()
 	f.light = f:CreateTexture(nil, "ARTWORK", nil, 1)
-	f.light:SetTexture(MEDIA .. "HoverLight")
+	UI.Mipped(f.light, MEDIA .. "HoverLight")
 	f.light:SetPoint("TOPLEFT", 4, 0)
 	f.light:SetPoint("TOPRIGHT", -4, 0)
 	f.light:SetHeight(LIGHT)
@@ -485,7 +502,7 @@ local function Build()
 	-- housing growing by it. `foot` is a clipping window as tall as has slid down so far; `foot.all`
 	-- is the full content, anchored to the window's bottom so it emerges from under the body.
 	local foot = CreateFrame("Frame", nil, f)
-	foot:SetPoint("BOTTOMLEFT", 2, 2)
+	foot:SetPoint("BOTTOMLEFT", 2, 2)     -- (inside the housing's frame as it is filled: Foot)
 	foot:SetPoint("BOTTOMRIGHT", -2, 2)
 	foot:SetClipsChildren(true)
 	foot:Hide()
@@ -493,19 +510,8 @@ local function Build()
 	all:SetPoint("BOTTOMLEFT")
 	all:SetPoint("BOTTOMRIGHT")
 	foot.all = all
-	foot.floor = all:CreateTexture(nil, "BACKGROUND")
-	foot.floor:SetAllPoints()
-	foot.floor:SetColorTexture(0, 0, 0, 0.30)
-	foot.groove = all:CreateTexture(nil, "BORDER")
-	foot.groove:SetHeight(1)
-	foot.groove:SetPoint("TOPLEFT")
-	foot.groove:SetPoint("TOPRIGHT")
-	foot.groove:SetColorTexture(0, 0, 0, 0.85)
-	foot.lip = all:CreateTexture(nil, "BORDER")
-	foot.lip:SetHeight(1)
-	foot.lip:SetPoint("TOPLEFT", 0, -1)
-	foot.lip:SetPoint("TOPRIGHT", 0, -1)
-	foot.lip:SetColorTexture(1, 1, 1, 0.07)
+	UI.FootBand(all)             -- (the family's foot, or the look's own)
+	foot.floor, foot.groove, foot.lip = all.floor, all.groove, all.lip
 	foot.lines = {}              -- content.extras, made as needed
 	f.foot = foot
 
@@ -608,13 +614,20 @@ local PlateOff               -- defined below (content.plate)
 local function Foot(f, content, width)
 	local foot = f.foot
 	local extras = content.extras or {}
-	local left = FOOT_IN - 2       -- the foot is inside the housing's edge
-	local room = width - 4 - left
+	-- The foot stands inside the housing's frame (UI.LookInside: the look's mini make), less how far the housing
+	-- stands past the hover; its words where they always are.
+	local l, _, r, b = UI.LookInside(f.shyLook or Theme.Look())
+	local x, xr, y = math.max(2, l - PLATE.house), math.max(2, r - PLATE.house), math.max(2, b - PLATE.house)
+	foot:ClearAllPoints()
+	foot:SetPoint("BOTTOMLEFT", x, y)
+	foot:SetPoint("BOTTOMRIGHT", -xr, y)
+	local left = math.max(0, FOOT_IN - x)
+	local room = width - x - xr - left
 	local over = 0
 	for i = 1, math.max(#extras, #foot.lines) do
 		local about, line = extras[i], foot.lines[i]
 		if about and not line then
-			line = Words(foot.all, 10, C.dim)
+			line = Words(foot.all, UI.TYPE.small, C.dim)
 			line:SetJustifyV("TOP")
 			line:SetWordWrap(true)
 			foot.lines[i] = line
@@ -661,6 +674,8 @@ end
 --     key = "words" | { { text =, color =, arrow = "up" | "down" }, ... },   -- the line under the title
 --     open = "rest",                    -- chip first; without it the body shows at once
 --     least = 170,                      -- the narrowest the card may be, so a short one doesn't squeeze its rows
+--     fixed = true,                     -- never changed once made: shown again on the frame that laid it last,
+--                                       -- it stands as it was laid
 --     body = { block, ... },            -- top to bottom, each one of:
 --       { text = "What it does.", color = }
 --       { rows = { row, ... } }         -- text, color, right, rightColor, indent, done, glyph, tint, icon, seat, count
@@ -690,7 +705,7 @@ local CARD = {
 	side = 7, top = 5,             -- padding
 	inset = 2,                     -- the card inside its frame
 	slot = 22, gap = 7, right = 9, -- head: icon size, gap after it, gap after the title
-	name = 12, key = 10, small = 8, text = 11,   -- font sizes
+	name = UI.TYPE.body, key = UI.TYPE.small, small = UI.TYPE.micro, text = UI.TYPE.note,   -- font sizes
 	line = 13.5,                   -- body line pitch
 	lead = 12,                     -- size of a line's leading tick, glyph or icon
 	most = 240,                    -- maximum width
@@ -717,7 +732,7 @@ local ACTIONS = { tall = 22, above = 7, gap = 6, pad = 24, words = 13 }   -- wor
 -- is reads before anything on it. The tab wears the card's housing and light and stands behind the card, so the
 -- card's edge runs across its foot and the two read as one piece. It is kept on screen with the card.
 -- Its height, the room at either end, its word's size, the tick before the word and the gap after it.
-local TAB = { tall = 20, pad = 9, size = 9, tick = 9, gap = 4 }
+local TAB = { tall = 20, pad = 9, size = UI.TYPE.tiny, tick = 9, gap = 4 }
 local function Tab(f, words, light)
 	local tab = f.tab
 	if not words then
@@ -731,7 +746,7 @@ local function Tab(f, words, light)
 		tab = CreateFrame("Frame", nil, f)
 		Housed(tab)
 		tab.light = tab:CreateTexture(nil, "ARTWORK", nil, 1)
-		tab.light:SetTexture(MEDIA .. "HoverLight")
+		UI.Mipped(tab.light, MEDIA .. "HoverLight")
 		tab.light:SetPoint("TOPLEFT", 4, 0)
 		tab.light:SetPoint("TOPRIGHT", -4, 0)
 		tab.light:SetHeight(LIGHT)
@@ -781,7 +796,9 @@ local function Face(size, face)
 end
 
 -- Object pools per kind; pool.n is reset at each fill.
-local function Pooled(card, kind, make)
+-- (make(card, a, b) is a function made once, never one written in the call: a card lays dozens of pieces, and the
+-- game makes a function each time one is written.)
+local function Pooled(card, kind, make, a, b)
 	local pool = card.pools[kind]
 	if not pool then
 		pool = { n = 0 }
@@ -790,7 +807,7 @@ local function Pooled(card, kind, make)
 	pool.n = pool.n + 1
 	local thing = pool[pool.n]
 	if not thing then
-		thing = make(card)
+		thing = make(card, a, b)
 		pool[pool.n] = thing
 	end
 	thing:ClearAllPoints()
@@ -814,18 +831,24 @@ local function InkLit(fs, color)
 	if r then UI.Ink(fs, r, g, b) else UI.Ink(fs, color) end
 end
 
-local function Text(card, size, face, color)
-	local fs = Pooled(card, "text" .. (face or "") .. size, function(c)
-		local made = c:CreateFontString(nil, "OVERLAY")
-		made:SetFontObject(Face(size, face))
-		UI.Follow(made)   -- a title keeps up with the theme's font
-		-- (Outlined words over the world take the world's fine shadow: a full one doubles the outline.)
-		local cast = face == "lined" and UI.WORLD_SHADOW or 1
-		made:SetShadowOffset(cast, -cast)
+local function MakeText(c, size, face)
+	local made = c:CreateFontString(nil, "OVERLAY")
+	made:SetFontObject(Face(size, face))
+	UI.Follow(made)   -- a title keeps up with the theme's font
+	-- (Outlined words over the world take the world's fine shadow: a full one doubles the outline. The rest wear
+	-- the text effect, as every word of ours does.)
+	if face == "lined" then
+		made:SetShadowOffset(UI.WORLD_SHADOW, -UI.WORLD_SHADOW)
 		made:SetShadowColor(0, 0, 0, 1)
-		made:SetJustifyV("TOP")
-		return made
-	end)
+	else
+		Theme.Wear(made)
+	end
+	made:SetJustifyV("TOP")
+	return made
+end
+
+local function Text(card, size, face, color)
+	local fs = Pooled(card, "text" .. (face or "") .. size, MakeText, size, face)
 	fs:SetJustifyH("LEFT")
 	fs:SetWidth(0)
 	fs:SetWordWrap(false)
@@ -834,8 +857,10 @@ local function Text(card, size, face, color)
 	return fs
 end
 
+local function MakeFlat(c, layer) return c:CreateTexture(nil, layer) end
+
 local function Flat(card, layer, color, alpha, x, y, wide, tall)
-	local t = Pooled(card, "flat" .. layer, function(c) return c:CreateTexture(nil, layer) end)
+	local t = Pooled(card, "flat" .. layer, MakeFlat, layer)
 	UI.Paint(t, color, alpha)
 	t:SetPoint("TOPLEFT", card, "TOPLEFT", x, -y)
 	t:SetSize(wide, tall)
@@ -863,8 +888,16 @@ end
 -- packed for a width (Pack). The tables are reused.
 local Broken = { dot = " \194\183 ", pieces = {}, wides = {}, lines = {}, n = 0, gap = 0 }
 
--- Measures the pieces; returns the widest.
+-- Goes up as the theme, its fonts, slots, bars or health colors change: what was measured or laid before is again.
+local laidStamp = 0
+for _, word in ipairs({ "SHY_THEME", "SHY_FONT", "SHY_SLOT_STYLE", "SHY_BAR", "SHY_HEALTH" }) do
+	Shy:On(word, function() laidStamp = laidStamp + 1 end)
+end
+
+-- Measures the pieces; returns the widest. (The same caption again, a unit's pointed at once more, is measured.)
 function Broken.Pieces(text, card, size, face)
+	local was = Broken.was
+	if was and was.text == text and was.size == size and was.face == face and was.stamp == laidStamp then return was.widest end
 	local dot, pieces, wides, n, widest = Broken.dot, Broken.pieces, Broken.wides, 0, 0
 	for piece in (text .. dot):gmatch("(.-)" .. dot) do
 		if piece ~= "" then
@@ -874,6 +907,9 @@ function Broken.Pieces(text, card, size, face)
 		end
 	end
 	Broken.n, Broken.gap = n, Measure(card, size, face, dot)
+	was = was or {}
+	Broken.was = was
+	was.text, was.size, was.face, was.stamp, was.widest = text, size, face, laidStamp, widest
 	return widest
 end
 
@@ -906,12 +942,14 @@ function Broken.Pack(room)
 	return lines
 end
 
+local function MakeArrow(c)
+	local made = c:CreateTexture(nil, "OVERLAY")
+	UI.Mipped(made, Shy.Skin.GLYPH.caret)
+	return made
+end
+
 local function Arrow(card, way, color, size, x, y)
-	local arrow = Pooled(card, "arrow", function(c)
-		local made = c:CreateTexture(nil, "OVERLAY")
-		made:SetTexture(Shy.Skin.GLYPH.caret)
-		return made
-	end)
+	local arrow = Pooled(card, "arrow", MakeArrow)
 	arrow:SetSize(size, size)
 	arrow:SetRotation(way == "up" and math.pi or 0)
 	UI.Tint(arrow, color or C.text)
@@ -973,20 +1011,22 @@ local function LeadSize(row)
 	return (not row.done and row.seat and row.seat.lead) or CARD.lead
 end
 
+local function MakeLead(c)
+	local made = CreateFrame("Frame", nil, c)
+	made:SetSize(CARD.lead, CARD.lead)
+	made.seats = {}
+	made.glyph = made:CreateTexture(nil, "ARTWORK")
+	made.glyph:SetAllPoints()
+	made.icon = CreateFrame("Frame", nil, made)
+	made.icon:SetAllPoints()
+	made.icon.picture = made.icon:CreateTexture(nil, "ARTWORK")
+	made.icon.picture:SetAllPoints()
+	made.icon.slot = Shy.Slot.New(made.icon, { icon = made.icon.picture, size = CARD.lead, hover = false })
+	return made
+end
+
 local function Lead(card, about, x, y)
-	local lead = Pooled(card, "lead", function(c)
-		local made = CreateFrame("Frame", nil, c)
-		made:SetSize(CARD.lead, CARD.lead)
-		made.seats = {}
-		made.glyph = made:CreateTexture(nil, "ARTWORK")
-		made.glyph:SetAllPoints()
-		made.icon = CreateFrame("Frame", nil, made)
-		made.icon:SetAllPoints()
-		made.icon.picture = made.icon:CreateTexture(nil, "ARTWORK")
-		made.icon.picture:SetAllPoints()
-		made.icon.slot = Shy.Slot.New(made.icon, { icon = made.icon.picture, size = CARD.lead, hover = false })
-		return made
-	end)
+	local lead = Pooled(card, "lead", MakeLead)
 	lead:SetPoint("TOPLEFT", card, "TOPLEFT", x, -y)
 	lead.glyph:Hide()
 	lead.icon:Hide()
@@ -1025,35 +1065,50 @@ end
 -- A row that stands for an item or a spell (row.item, row.spell, row.link): the mouse on it shows the game's own
 -- tooltip beside it and lights the row, and a held key links it in chat or tries it on, as the game's item
 -- buttons do. Only a hover that takes the mouse lets it be pointed at.
-local function Thing(card, about, x, y, room, tall)
-	local hit = Pooled(card, "thing", function(c)
-		local made = CreateFrame("Button", nil, c)
-		made.light = made:CreateTexture(nil, "BACKGROUND")
-		made.light:SetAllPoints()
-		made.light:Hide()
-		made:SetScript("OnEnter", function(self)
-			UI.Paint(self.light, C.hot, 0.10)
-			self.light:Show()
-			local tip = UI.GameTipAt(self)
-			if self.spell then
-				tip:SetSpellByID(self.spell)
-			elseif self.link then
-				tip:SetHyperlink(self.link)
-			else
-				tip:SetItemByID(self.item)
-			end
-			GameTooltip:Show()
-		end)
-		made:SetScript("OnLeave", function(self)
-			self.light:Hide()
-			GameTooltip:Hide()
-		end)
-		made:SetScript("OnClick", function(self)
-			local link = self.link or (self.item and select(2, C_Item.GetItemInfo(self.item)))
-			if link and IsModifiedClick() then HandleModifiedItemClick(link) end
-		end)
-		return made
+local function ThingEnter(self)
+	UI.Paint(self.light, C.hot, UI.HOVER.row)
+	self.light:Show()
+	local tip = UI.GameTipAt(self)
+	if self.spell then
+		tip:SetSpellByID(self.spell)
+	elseif self.link then
+		tip:SetHyperlink(self.link)
+	else
+		tip:SetItemByID(self.item)
+	end
+	GameTooltip:Show()
+end
+local function ThingLeave(self)
+	self.light:Hide()
+	GameTooltip:Hide()
+end
+local function ThingClick(self)
+	local link = self.link or (self.item and select(2, C_Item.GetItemInfo(self.item)))
+	if link and IsModifiedClick() then HandleModifiedItemClick(link) end
+end
+local function MakeThing(c)
+	local made = CreateFrame("Button", nil, c)
+	made.light = made:CreateTexture(nil, "BACKGROUND")
+	made.light:SetAllPoints()
+	made.light:Hide()
+	made:SetScript("OnEnter", ThingEnter)
+	made:SetScript("OnLeave", ThingLeave)
+	made:SetScript("OnClick", ThingClick)
+	return made
+end
+
+-- A card's button: what it was told to do, then (close) the hover it stands on goes.
+local function MakeAction(c)
+	return UI.Button(c, "", 100, function(self)
+		local done = self.act
+		if done and done.click then done.click() end
+		local f = done and done.close and c:GetParent()
+		if f and f:IsShown() then Hover.Close(f) end
 	end)
+end
+
+local function Thing(card, about, x, y, room, tall)
+	local hit = Pooled(card, "thing", MakeThing)
 	hit.item, hit.spell, hit.link = about.item, about.spell, about.link
 	hit.light:Hide()
 	hit:SetPoint("TOPLEFT", card, "TOPLEFT", x - 3, -y)
@@ -1194,8 +1249,7 @@ local function NewStory(card)
 	local words = area.content:CreateFontString(nil, "OVERLAY")
 	words:SetFontObject(Face(CARD.text))
 	UI.Follow(words)
-	words:SetShadowOffset(1, -1)
-	words:SetShadowColor(0, 0, 0, 1)
+	Theme.Wear(words)
 	words:SetJustifyH("LEFT")
 	words:SetJustifyV("TOP")
 	words:SetWordWrap(true)
@@ -1259,7 +1313,7 @@ local function NewStage(parent)
 	stage.rule:SetPoint("BOTTOMLEFT")
 	stage.rule:SetPoint("BOTTOMRIGHT")
 	stage.rule:SetHeight(1)
-	UI.Paint(stage.rule, C.border, 0.7)
+	UI.Paint(stage.rule, C.border, UI.RULE.faint)
 	stage.icon = CreateFrame("Frame", nil, stage)
 	stage.icon:SetSize(STAGE.icon, STAGE.icon)
 	stage.icon:SetPoint("CENTER")
@@ -1288,7 +1342,7 @@ local function Stage(stage, at)
 	if at.icon then stage.icon.picture:SetTexture(at.icon) end
 	stage.art:SetShown(at.icon == nil and at.art ~= nil)
 	if at.art and not at.icon then
-		stage.art:SetTexture(at.art[1])
+		UI.Mipped(stage.art, at.art[1])
 		stage.art:SetTexCoord(unpack(at.art.coords or { 0, 1, 0, 1 }))
 		UI.Tint(stage.art, at.art.color or WHITE)
 	end
@@ -1383,7 +1437,7 @@ local function Blocks(card, blocks, y, wide)
 					heading:SetText(Caps(block.title))
 					heading:SetPoint("TOPLEFT", card, "TOPLEFT", x, -(y + 1))
 					local after = math.ceil(heading:GetStringWidth()) + 6
-					if after < room then Flat(card, "BORDER", C.border, 0.6, x + after, y + 5, room - after, 1) end
+					if after < room then Flat(card, "BORDER", C.border, UI.RULE.faint, x + after, y + 5, room - after, 1) end
 					y = y + CARD.small + 6
 				end
 				y = y + Story(area, block, card, x, y, room)
@@ -1399,7 +1453,7 @@ local function Blocks(card, blocks, y, wide)
 				heading:SetText(Caps(block.title))
 				heading:SetPoint("TOPLEFT", card, "TOPLEFT", x, -(y + 1))
 				local after = math.ceil(heading:GetStringWidth()) + 6
-				if after < room then Flat(card, "BORDER", C.border, 0.6, x + after, y + 5, room - after, 1) end
+				if after < room then Flat(card, "BORDER", C.border, UI.RULE.faint, x + after, y + 5, room - after, 1) end
 				y = y + CARD.small + 6
 			end
 			local under, capped = 0, false
@@ -1435,7 +1489,7 @@ local function Blocks(card, blocks, y, wide)
 			y = y + 7
 			local top = y
 			local shade = Flat(card, "BACKGROUND", BLACK, 0.22, 0, y, wide, 1)
-			Flat(card, "BORDER", C.border, 0.7, 0, y, wide, 1)
+			Flat(card, "BORDER", C.border, UI.RULE.faint, 0, y, wide, 1)
 			-- Its label on a line of its own, then the thing's picture and its whole name, which wraps
 			-- under itself rather than being cut short.
 			y = y + 6
@@ -1463,7 +1517,7 @@ local function Blocks(card, blocks, y, wide)
 			shade:SetHeight(y - top)
 		elseif block.bar then
 			y = y + 5
-			local bar = Pooled(card, "bar", function(c) return NewBar(c) end)
+			local bar = Pooled(card, "bar", NewBar)
 			bar:SetPoint("TOPLEFT", card, "TOPLEFT", x, -y)
 			bar:SetWidth(room)
 			Live(bar, block.bar.live, block.bar.color)
@@ -1484,7 +1538,7 @@ local function Blocks(card, blocks, y, wide)
 		elseif block.foot then
 			local foot = block.foot
 			y = y + ((last and last.band) and 0 or 6)
-			if not (last and last.band) then Flat(card, "BORDER", C.border, 0.7, x, y, room, 1) end
+			if not (last and last.band) then Flat(card, "BORDER", C.border, UI.RULE.faint, x, y, room, 1) end
 			y = y + 4
 			local left = Text(card, CARD.key, nil, C.dim)
 			left:SetText(foot.left or "")
@@ -1504,7 +1558,7 @@ local function Blocks(card, blocks, y, wide)
 		elseif block.actions then
 			-- Buttons side by side across the card, the first the one to press (primary), under a hairline.
 			y = y + 7
-			Flat(card, "BORDER", C.border, 0.7, x, y, room, 1)
+			Flat(card, "BORDER", C.border, UI.RULE.faint, x, y, room, 1)
 			y = y + ACTIONS.above
 			-- (Side by side while every one's words fit its share; else one under another, each the card's width:
 			-- a button's words are never cut.)
@@ -1516,15 +1570,7 @@ local function Blocks(card, blocks, y, wide)
 			end
 			if stacked then each = room end
 			for i, act in ipairs(block.actions) do
-				local button = Pooled(card, "action", function(c)
-					return UI.Button(c, "", 100, function(self)
-						local done = self.act
-						if done and done.click then done.click() end
-						-- (Pressed: the hover it stands on goes, where that was asked.)
-						local f = done and done.close and c:GetParent()
-						if f and f:IsShown() then Hover.Close(f) end
-					end)
-				end)
+				local button = Pooled(card, "action", MakeAction)
 				button.act = act
 				button:SetSize(each, ACTIONS.tall)
 				button:SetLabel(act.text or "")
@@ -1585,52 +1631,68 @@ local function NewCard(f)
 	-- fades out at both ends, and a soft shadow falling from that line onto the body. On the housing, over the
 	-- shade inside its frame, under every look's own art and the accent's light: it meets the frame's line on both
 	-- sides (Band).
+	-- (The wash and the line are white art the theme tints: a gradient accent runs across them as across the light.)
 	card.band = f:CreateTexture(nil, "ARTWORK", nil, -4)
-	card.rise = f:CreateTexture(nil, "ARTWORK", nil, -2)
-	card.fall = f:CreateTexture(nil, "ARTWORK", nil, -2)
+	UI.Mipped(card.band, MEDIA .. "HoverBand")
+	card.line = f:CreateTexture(nil, "ARTWORK", nil, -2)
+	UI.Mipped(card.line, MEDIA .. "HoverBandLine")
 	card.drop = f:CreateTexture(nil, "ARTWORK", nil, -3)
-	for _, t in ipairs({ card.band, card.rise, card.fall, card.drop }) do t:SetColorTexture(1, 1, 1) end
+	card.drop:SetColorTexture(1, 1, 1)
+	card.parts = { card.band, card.line, card.drop }
 	f.card = card
 	return card
 end
 
-local BAND = { top = 0.20, foot = 0.06, line = 0.9, shadow = 0.55, fall = 6, after = 3 }
+-- The wash's alpha at its top (its art falls to a third of that at its foot), the line's in its middle and how far
+-- it is lifted toward white, the shadow under it.
+local BAND = { top = 0.20, line = 0.9, lift = 0.25, shadow = 0.55, fall = 6, after = 3 }
 
--- Lays the head's band down to `head` in `color`, or puts it away (nil). Returns the room it adds under the head.
+local function Lifted(r, g, b)
+	return r + (1 - r) * BAND.lift, g + (1 - g) * BAND.lift, b + (1 - b) * BAND.lift
+end
+-- The line in the accent: lifted from the ramp's color where it stands while a gradient is worn.
+BAND.lit = Theme.Tone(function() return Lifted(Theme.Accent()) end, Lifted)
+
+-- Lays the head's band down to `head` in `color` (a color, or Theme.Accent: the ramp where it stands), or puts it
+-- away (nil). Returns the room it adds under the head.
 -- Its sides reach the look's frame: the housing stands PLATE.house past the hover, its frame the look's own width in.
 local function Band(f, head, color)
 	local card = f.card
-	local parts = { card.band, card.rise, card.fall, card.drop }
+	local parts = card.parts
 	f.bandHead = color and head or nil
 	if not color then
 		for _, t in ipairs(parts) do t:Hide() end
 		return 0
 	end
-	local r, g, b = color[1], color[2], color[3]
 	local inL, _, inR = UI.LookHeadSides(f.shyLook or Theme.Look())
 	local left, right, top = inL - PLATE.house, PLATE.house - inR, -CARD.inset
 	card.band:ClearAllPoints()
 	card.band:SetPoint("TOPLEFT", f, "TOPLEFT", left, top)
 	card.band:SetPoint("TOPRIGHT", f, "TOPRIGHT", right, top)
 	card.band:SetHeight(head)
-	card.band:SetGradient("VERTICAL", CreateColor(r, g, b, BAND.foot), CreateColor(r, g, b, BAND.top))
-	local lr, lg, lb = r + (1 - r) * 0.25, g + (1 - g) * 0.25, b + (1 - b) * 0.25
-	local faint, lit = CreateColor(lr, lg, lb, 0), CreateColor(lr, lg, lb, BAND.line)
-	card.rise:ClearAllPoints()
-	card.rise:SetPoint("TOPLEFT", f, "TOPLEFT", left, top - head)
-	card.rise:SetPoint("TOPRIGHT", f, "TOP", 0, top - head)
-	card.rise:SetHeight(1)
-	card.rise:SetGradient("HORIZONTAL", faint, lit)
-	card.fall:ClearAllPoints()
-	card.fall:SetPoint("TOPLEFT", f, "TOP", 0, top - head)
-	card.fall:SetPoint("TOPRIGHT", f, "TOPRIGHT", right, top - head)
-	card.fall:SetHeight(1)
-	card.fall:SetGradient("HORIZONTAL", lit, faint)
+	card.line:ClearAllPoints()
+	card.line:SetPoint("TOPLEFT", f, "TOPLEFT", left, top - head)
+	card.line:SetPoint("TOPRIGHT", f, "TOPRIGHT", right, top - head)
+	card.line:SetHeight(1)
+	-- (The accent worn again changes nothing: the theme keeps it current. A color may be a table filled anew.)
+	if color ~= Theme.Accent or card.bandColor ~= color then
+		card.bandColor = color
+		local lit = BAND.lit
+		if color ~= Theme.Accent then
+			lit = card.lit or {}
+			card.lit = lit
+			lit[1], lit[2], lit[3] = Lifted(color[1], color[2], color[3])
+		end
+		Theme.Tint(card.band, color, BAND.top)
+		Theme.Tint(card.line, lit, BAND.line)
+	end
 	card.drop:ClearAllPoints()
 	card.drop:SetPoint("TOPLEFT", f, "TOPLEFT", left, top - head - 1)
 	card.drop:SetPoint("TOPRIGHT", f, "TOPRIGHT", right, top - head - 1)
 	card.drop:SetHeight(BAND.fall)
-	card.drop:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, BAND.shadow))
+	BAND.clear = BAND.clear or CreateColor(0, 0, 0, 0)
+	BAND.dark = BAND.dark or CreateColor(0, 0, 0, BAND.shadow)
+	card.drop:SetGradient("VERTICAL", BAND.clear, BAND.dark)
 	for _, t in ipairs(parts) do t:Show() end
 	return BAND.after
 end
@@ -1678,7 +1740,7 @@ PLATE = {
 	reads = 78, far = 50,          -- the contrast white words keep on the fill under its shade: where the name starts, and
 	                               -- at the bar's far end (PlateShade)
 	capital = 0.7,                 -- capitals' height for a font's size: the percent stands on the name's baseline
-	name = 12, level = 12, percent = 9, line = 10,   -- font sizes
+	name = UI.TYPE.body, level = UI.TYPE.body, percent = UI.TYPE.tiny, line = UI.TYPE.small,   -- font sizes
 	crest = 16,                    -- a PvP flag's crest before the name: its height
 	mark = 16, gap = 4, check = 0.2,   -- marks: size, gap between them, seconds between asking `live` again
 	said = 6,                      -- the percent's right end, in from the bar's
@@ -1686,7 +1748,7 @@ PLATE = {
 	from = 3, short = -1,          -- the card starts this far in from the plate's left and ends this far short of its end:
 	                               -- its housing (PLATE.house past it) flush with the plate's frame on both sides
 	hang = 13,                     -- the card's top is this far below the plate's (behind the plaque)
-	body = 13.5,                   -- where the card's content starts (the plate and its frame cover what is above)
+	body = 13.5,                   -- the highest the card's content starts (the plate and its frame cover what is above)
 	shut = 6,                      -- card height before it drops, hidden behind the plaque
 	rim = 1,                       -- the frame's body reaches this far in over its edge: the bar starts there
 	house = 3,                     -- the hover's housing stands this far past its content all round
@@ -1694,7 +1756,7 @@ PLATE = {
 	mask = 256,                    -- the health bar's mask, in units (longer than any plate)
 }
 PLATE.at = PLATE.start + PLATE.cap + PLATE.seam   -- where the bar starts
-local DEAD_INK = { 0.55, 0.55, 0.58 }     -- a dead unit's name and level (the plate's `dead`)
+local DEAD_INK = Theme.SIGN.dead          -- a dead unit's name and level (the plate's `dead`)
 local LINE_INK = { 0.78, 0.78, 0.82 }     -- the caption under the plate
 local CAPTION_CLEAR = 6                   -- the caption's end stays this far short of the plate's point
 
@@ -1888,11 +1950,11 @@ local function NewPlate(f)
 	plate.reach:SetPoint("BOTTOMRIGHT")
 	plate:SetScript("OnUpdate", PLATE.Watch)
 	plate.tip = plate:CreateTexture(nil, "BACKGROUND")
-	plate.tip:SetTexture(MEDIA .. "HoverPlaqueEnd")
+	UI.Mipped(plate.tip, MEDIA .. "HoverPlaqueEnd")
 	plate.tip:SetSize(PLATE.point, PLATE.tall)
 	plate.tip:SetPoint("TOPRIGHT", 0, -PLATE.top)
 	plate.mid = plate:CreateTexture(nil, "BACKGROUND")
-	plate.mid:SetTexture(MEDIA .. "HoverPlaqueMid")
+	UI.Mipped(plate.mid, MEDIA .. "HoverPlaqueMid")
 	plate.mid:SetPoint("TOPLEFT", PLATE.at, -PLATE.top)
 	plate.mid:SetPoint("BOTTOMRIGHT", plate.tip, "BOTTOMLEFT")
 	-- The plate: the look's mini border where it stands, square, the circle at its left end (the plaque's own art
@@ -1949,7 +2011,7 @@ local function NewPlate(f)
 	plate.capGroove:SetPoint("TOPLEFT", plate.capSeam, "TOPRIGHT")
 	plate.capGroove:SetPoint("BOTTOMRIGHT", plate.capSeam, "BOTTOMRIGHT", 1, 0)
 	bar.mask = bar:CreateMaskTexture()
-	bar.mask:SetTexture(MEDIA .. "HoverPlaqueMid", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")   -- (square)
+	UI.Mipped(bar.mask, MEDIA .. "HoverPlaqueMid", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")   -- (square)
 	bar.mask:SetSize(PLATE.mask, PLATE.tall)
 	bar.mask:SetPoint("RIGHT", bar, "RIGHT")
 	bar:GetStatusBarTexture():AddMaskTexture(bar.mask)
@@ -1994,7 +2056,7 @@ local function NewPlate(f)
 	top:SetFrameLevel(bar:GetFrameLevel() + 2)
 	-- A rank's mark pinned on the tab's top corner, over the frame.
 	plate.rank = top:CreateTexture(nil, "OVERLAY", nil, 4)
-	plate.rank:SetTexture(UI.LEVEL_TAB.glyphs)
+	UI.Mipped(plate.rank, UI.LEVEL_TAB.glyphs)
 	plate.rank:SetSize(PLATE.rank, PLATE.rank)
 	plate.rank:SetPoint("CENTER", cap, "TOPLEFT", 1, -1)
 	plate.rank:Hide()
@@ -2019,7 +2081,7 @@ local function NewPlate(f)
 	bar:SetScript("OnUpdate", Shy.Clocked("hover: a unit's health", bar.Feed))
 	-- danger.tab: a small label hung under the level's tab.
 	plate.tabEdge = top:CreateTexture(nil, "OVERLAY", nil, 1)
-	plate.tabEdge:SetColorTexture(0.02, 0.02, 0.02, 1)
+	UI.Paint(plate.tabEdge, C.track)
 	plate.tab = top:CreateTexture(nil, "OVERLAY", nil, 2)
 	plate.tabText = top:CreateFontString(nil, "OVERLAY", nil, 3)
 	plate.tabText:SetFontObject(UI.NameFont(PLATE.percent))
@@ -2078,7 +2140,7 @@ local function Plate(f, about, wide)
 	-- A PvP flag's crest stands before the name, which moves along for it.
 	local lead = PLATE.at + 6
 	local crest = about.crest
-	local cw, ch = UI.Crest(plate.crest, crest, PLATE.crest, UI.TexelsFor(plate))
+	local cw, ch = UI.Crest(plate.crest, crest, PLATE.crest)
 	if crest then lead = PLATE.at + 4 + cw + 3 end
 	local dead = about.dead == true
 	-- The words stand on the bar's middle, or on the middle of the room over a resource line when there is one.
@@ -2238,7 +2300,9 @@ local function Plate(f, about, wide)
 	local past = PlateMarks(plate)
 	-- Place positions and clamps by the plate's box, not the card's.
 	local card = long - PLATE.from - PLATE.short
-	f.plateBox = { wide = long + past }
+	local box = f.plateKept or {}
+	f.plateKept, f.plateBox = box, box
+	box.wide = long + past
 	f:SetClampRectInsets(-PLATE.from, math.max(PLATE.house, PLATE.short + past), PLATE.hang, -PLATE.house)
 	return card - 4
 end
@@ -2276,88 +2340,10 @@ function CardTick(f, elapsed)
 	CardStand(f)
 end
 
--- asked: the content as the caller gave it, when `content` is it said as a card (Said); f.content is what
--- was asked, f.said what is drawn.
-function Card(f, content, width, asked)
-	local fresh = not f:IsShown()
-	local card = f.card or NewCard(f)
-	Dress(f, content)
-	f.content, f.said = asked or content, content
-	local most = content.most or CARD.most
-	card:Show()
-	for _, pool in pairs(card.pools) do
-		for i = 1, #pool do pool[i]:Hide() end
-		pool.n = 0
-	end
-
-	-- The head: icon, title, key line.
-	local blocks = content.body or {}
-	local x = CARD.side
-	local keyed = content.key ~= nil and content.key ~= ""
-	local seat = Seat(card, content.seat, CARD.slot, "TOPLEFT", card, "TOPLEFT", CARD.top, -CARD.top)
-	if seat then x = CARD.top + CARD.slot + CARD.gap end
-	local head, wide, nameTop = 0, 0, 0
-	local way = content.title and content.way or nil
-	card.name:SetShown(content.title ~= nil)
-	card.word:SetShown(content.title ~= nil and content.kind ~= nil)
-	card.way:Hide()          -- shown by the hover's tick, once it has a way to turn to
-	if content.title then
-		head = (seat or keyed) and (CARD.top * 2 + CARD.slot) or 23
-		local kind = content.kind and Caps(content.kind) or ""
-		local kindWide = kind ~= "" and (Measure(card, CARD.small, nil, kind) + 10) or 0
-		if way then kindWide = kindWide + WAY + 4 end
-		if f.stays then kindWide = kindWide + 13 end   -- room for the close button
-		local room = most - x - CARD.right
-		card.name:SetWidth(0)
-		card.name:SetText(content.title)
-		InkLit(card.name, content.titleColor or WHITE)
-		-- (Measured as it will stand: lettered now, not the frame after. An outlined title is wider, and was cut short.)
-		Theme.LetterNow(card.name)
-		local name = math.min(card.name:GetStringWidth(), room - kindWide)
-		card.name:SetWidth(name)
-		card.name:ClearAllPoints()
-		nameTop = keyed and 3.5 or (head - CARD.name - 2) / 2
-		card.name:SetPoint("TOPLEFT", card, "TOPLEFT", x, -nameTop)
-		local key = keyed and Phrase(card, content.key, CARD.key, x, 18.5, room) or 0
-		wide = x + math.max(name, key) + CARD.right
-		f.chipWide = wide
-		wide = math.max(wide, x + name + kindWide + CARD.right)
-		card.word:SetText(kind)
-	else
-		f.chipWide = 0
-	end
-
-	for _, block in ipairs(blocks) do wide = math.max(wide, Natural(card, block)) end
-	-- (Extra lines wrap; they don't widen the card.)
-	wide = math.min(most, math.ceil(wide))
-	if content.least then wide = math.max(wide, math.min(most, content.least)) end
-	-- With a plate, the title is the plate's and the card takes the width the plate allows.
-	local plate = content.plate
-	if plate then
-		wide = math.max(wide, Plate(f, plate, wide))
-		head = PLATE.body
-	end
-	f.chipWide = math.min(f.chipWide, wide)
-	local right = wide - CARD.side - (f.stays and 13 or 0)
-	if way then
-		card.way:SetTexture(way.arrow)
-		UI.Tint(card.way, C.hot)
-		card.way:ClearAllPoints()
-		card.way:SetPoint("TOPRIGHT", card, "TOPLEFT", right, -math.floor((head - WAY) / 2))
-		right = right - WAY - 4
-	end
-	-- The kind word stands on the name's line, its middle on the name's.
-	card.word:ClearAllPoints()
-	card.word:SetPoint("RIGHT", card, "TOPLEFT", right, -(nameTop + (CARD.name + 2) / 2))
-	-- A head over a body stands on its band, in the card's light.
-	local banded = content.title ~= nil and not plate and #blocks > 0
-	local tint = banded and (content.light or { Theme.Accent() }) or nil
-	-- Always laid out, even with no blocks: that is what puts away the stage, the story and the
-	-- picture the previous content left on the card, which would otherwise show through the foot.
-	local tall, split = Blocks(card, blocks, head + Band(f, head, tint), wide)
+-- What the hover stands at once a card is laid (or stands as it was laid): how open it is, its foot, its size.
+local function CardState(f, content, asked, fresh, blocks, plate, head, wide, tall, split)
 	f.fullWide, f.fullTall = wide, tall
 	f.width = wide + 4
-
 	-- Refilling for the same `about` (a cooldown counting down) keeps the open state. Blocks marked more
 	-- that were down for the thing before stay down, as the foot does. Content said as a card has no
 	-- `about` and leaves the frame's alone (a caller may keep its own there).
@@ -2390,6 +2376,106 @@ function Card(f, content, width, asked)
 	Foot(f, (plate and not f.dropped) and {} or content, wide + 4)
 	if not same and (f.footNow or 0) == 0 then f.rest = 0 end
 	CardStand(f)
+end
+
+-- asked: the content as the caller gave it, when `content` is it said as a card (Said); f.content is what
+-- was asked, f.said what is drawn.
+function Card(f, content, width, asked)
+	local fresh = not f:IsShown()
+	local card = f.card or NewCard(f)
+	Dress(f, content)
+	f.content, f.said = asked or content, content
+	card:Show()
+	local blocks = content.body or {}
+	local plate = content.plate
+	-- Content that never changes (fixed), laid on this frame last and in the same theme, stands as it was laid.
+	local laid = f.laid
+	if content.fixed and not plate and not content.way and laid and laid.content == content and laid.width == width
+		and laid.stamp == laidStamp then
+		f.chipWide = laid.chipWide
+		CardState(f, content, asked, fresh, blocks, nil, laid.head, laid.wide, laid.tall, laid.split)
+		return f.tall
+	end
+	local most = content.most or CARD.most
+	for _, pool in pairs(card.pools) do
+		for i = 1, #pool do pool[i]:Hide() end
+		pool.n = 0
+	end
+
+	-- The head: icon, title, key line.
+	local x = CARD.side
+	local keyed = content.key ~= nil and content.key ~= ""
+	local seat = Seat(card, content.seat, CARD.slot, "TOPLEFT", card, "TOPLEFT", CARD.top, -CARD.top)
+	if seat then x = CARD.top + CARD.slot + CARD.gap end
+	local head, wide, nameTop = 0, 0, 0
+	local way = content.title and content.way or nil
+	card.name:SetShown(content.title ~= nil)
+	card.word:SetShown(content.title ~= nil and content.kind ~= nil)
+	card.way:Hide()          -- shown by the hover's tick, once it has a way to turn to
+	if content.title then
+		head = (seat or keyed) and (CARD.top * 2 + CARD.slot) or 23
+		local kind = content.kind and Caps(content.kind) or ""
+		local kindWide = kind ~= "" and (Measure(card, CARD.small, nil, kind) + 10) or 0
+		-- (A way's distance takes the kind word's place once the card is up: room for the widest it gets.)
+		if way and way.says then kindWide = math.max(kindWide, Measure(card, CARD.small, nil, WAY_WIDEST) + 10) end
+		if way and way.arrow then kindWide = kindWide + WAY + 4 end
+		if f.stays then kindWide = kindWide + 13 end   -- room for the close button
+		local room = most - x - CARD.right
+		card.name:SetWidth(0)
+		card.name:SetText(content.title)
+		InkLit(card.name, content.titleColor or WHITE)
+		-- (Measured as it will stand: lettered now, not the frame after. An outlined title is wider, and was cut short.)
+		Theme.LetterNow(card.name)
+		local name = math.min(card.name:GetStringWidth(), room - kindWide)
+		card.name:SetWidth(name)
+		card.name:ClearAllPoints()
+		nameTop = keyed and 3.5 or (head - CARD.name - 2) / 2
+		card.name:SetPoint("TOPLEFT", card, "TOPLEFT", x, -nameTop)
+		local key = keyed and Phrase(card, content.key, CARD.key, x, 18.5, room) or 0
+		wide = x + math.max(name, key) + CARD.right
+		f.chipWide = wide
+		wide = math.max(wide, x + name + kindWide + CARD.right)
+		card.word:SetText(kind)
+	else
+		f.chipWide = 0
+	end
+
+	for _, block in ipairs(blocks) do wide = math.max(wide, Natural(card, block)) end
+	-- (Extra lines wrap; they don't widen the card.)
+	wide = math.min(most, math.ceil(wide))
+	if content.least then wide = math.max(wide, math.min(most, content.least)) end
+	-- With a plate, the title is the plate's and the card takes the width the plate allows.
+	if plate then
+		wide = math.max(wide, Plate(f, plate, wide))
+		-- The words start as far under the plate as the last line ends over the card's frame, so they sit in the
+		-- middle. (That frame is where the look's art ends inside the housing; the plate's own art is above its foot.)
+		local _, _, _, inner = UI.LookInside(f.shyLook or Theme.Look())
+		local under = CARD.side + CARD.inset + PLATE.house - inner
+		head = math.max(PLATE.body, PLATE.high - PLATE.hang - CARD.inset + under - CAPTION.above)
+	end
+	f.chipWide = math.min(f.chipWide, wide)
+	local right = wide - CARD.side - (f.stays and 13 or 0)
+	if way and way.arrow then
+		UI.Mipped(card.way, way.arrow)
+		UI.Tint(card.way, C.hot)
+		card.way:ClearAllPoints()
+		card.way:SetPoint("TOPRIGHT", card, "TOPLEFT", right, -math.floor((head - WAY) / 2))
+		right = right - WAY - 4
+	end
+	-- The kind word stands on the name's line, its middle on the name's.
+	card.word:ClearAllPoints()
+	card.word:SetPoint("RIGHT", card, "TOPLEFT", right, -(nameTop + (CARD.name + 2) / 2))
+	-- A head over a body stands on its band, in the card's light.
+	local banded = content.title ~= nil and not plate and #blocks > 0
+	local tint = banded and (content.light or Theme.Accent) or nil
+	-- Always laid out, even with no blocks: that is what puts away the stage, the story and the
+	-- picture the previous content left on the card, which would otherwise show through the foot.
+	local tall, split = Blocks(card, blocks, head + Band(f, head, tint), wide)
+	laid = laid or {}
+	f.laid = laid
+	laid.content, laid.width, laid.stamp = content, width, laidStamp
+	laid.head, laid.wide, laid.tall, laid.split, laid.chipWide = head, wide, tall, split, f.chipWide
+	CardState(f, content, asked, fresh, blocks, plate, head, wide, tall, split)
 	return f.tall
 end
 
@@ -2651,6 +2737,8 @@ local function Alone(f)
 end
 
 function Hover.Show(by, content, opts)
+	-- (None while a piece is in hand.)
+	if Shy.HUD and Shy.HUD.InHand and Shy.HUD.InHand() then return nil end
 	opts = opts or {}
 	-- A kept hover with the same key is already showing this.
 	if kept and kept:IsShown() and kept.key ~= nil and kept.key == opts.key then return kept end
@@ -2859,7 +2947,7 @@ function Hover.Stay(id, content, opts)
 		local x = CreateFrame("Button", nil, f)
 		x:SetSize(16, 16)
 		x:SetPoint("TOPRIGHT", -4, -3)
-		x.text = Words(x, 15, C.dim, true)
+		x.text = Words(x, UI.TYPE.card, C.dim, true)
 		x.text:SetPoint("CENTER", 0, 0)
 		x.text:SetText("\195\151")
 		x:SetScript("OnEnter", function(self) UI.Ink(self.text, C.hot) end)
@@ -2973,3 +3061,27 @@ function Hover.ShowLines(by, lines, opts)
 	content.color = opts.color
 	return Hover.Show(by, content, { side = opts.side, gap = opts.gap, dock = opts.dock, width = opts.width or WIDTH, keep = false })
 end
+
+-- The first hover's frame and its card are made ahead, a while after you log in and out of a fight, one a turn:
+-- the first hover you point at costs what any other does. Nothing is made if a hover came first.
+local AHEAD = { wait = 6, turn = 0.5 }
+function AHEAD.Step()
+	if InCombatLockdown() then
+		AHEAD.fight = AHEAD.fight or CreateFrame("Frame")
+		AHEAD.fight:RegisterEvent("PLAYER_REGEN_ENABLED")
+		AHEAD.fight:SetScript("OnEvent", function(self)
+			self:UnregisterAllEvents()
+			C_Timer.After(AHEAD.turn, AHEAD.Step)
+		end)
+		return
+	end
+	if not spare then
+		if wing or #built > 0 then return end
+		spare = Build()
+		C_Timer.After(AHEAD.turn, AHEAD.Step)
+	elseif not spare.card and not wing then
+		NewCard(spare)
+	end
+end
+AHEAD.Step = Shy.Clocked("hover: the first one made ahead", AHEAD.Step)
+Shy:On("SHY_LOGIN", function() C_Timer.After(AHEAD.wait, AHEAD.Step) end)

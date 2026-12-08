@@ -98,11 +98,11 @@ local function ZoneOf(map)
 	local zone = zones[map]
 	if not zone then
 		zone = map
-		local info = C_Map.GetMapInfo(map)
+		local info = Shy.MapInfo(map)
 		for _ = 1, 4 do
 			if not info or info.mapType ~= Enum.UIMapType.Micro or (info.parentMapID or 0) == 0 then break end
 			zone = info.parentMapID
-			info = C_Map.GetMapInfo(zone)
+			info = Shy.MapInfo(zone)
 		end
 		zones[map] = zone
 	end

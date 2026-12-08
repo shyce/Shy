@@ -2,10 +2,11 @@
 -- singled out, the guide's step, a flight or a zone to go to (an "urgent" errand, Route.lua).
 --   dead, not released   a row to release, or to take a resurrection someone offers
 --   a ghost              the way back to your body: the card's first row, the waypoint arrow, and
---                        the lit mark on both maps (a red skull: Marks.lua's "body"). The mark is
---                        all that shows the place. No ground is drawn round it, and none for
---                        quests meanwhile. Once the body is in reach the row says so, and nothing
---                        points any more.
+--                        the lit mark on both maps (a skull: Marks.lua's "body"; on the minimap it
+--                        stands beside the game's own arrow and over its gravestone, Pins.lua's
+--                        miniAt.Body; under your own arrow it gives way). The mark is all that shows
+--                        the place. No ground is drawn round it, and none for quests meanwhile. Once
+--                        the body is in reach the row says so, and nothing points any more.
 -- Each time, a quote shows under the row (ns.LastWords). The row's menu has the switch for it, and
 -- tells a chat you choose who killed you and where your body is.
 -- Nothing is done for the player. Releasing and coming back are theirs to accept.
@@ -53,7 +54,7 @@ local function Body()
 	if not map then return nil end
 	local x, y = OnMap(map)
 	if x then return { map = map, x = Units(x), y = Units(y) } end
-	local info = C_Map.GetMapInfo(map)
+	local info = Shy.MapInfo(map)
 	local up = info and info.parentMapID
 	while up and up > 0 do
 		x, y = OnMap(up)
@@ -66,7 +67,7 @@ local function Body()
 			end
 			return { map = up, x = Units(x), y = Units(y) }
 		end
-		info = C_Map.GetMapInfo(up)
+		info = Shy.MapInfo(up)
 		up = info and info.parentMapID
 	end
 end
@@ -142,8 +143,9 @@ local function Find()
 	local state = State()
 	if not state then return nil end
 	if not trial and C_GameRules.IsHardcoreActive() then return nil end
+	-- (The trail to it in old blood, whatever the theme.)
 	local stop = { urgent = true, tone = "body", who = "Your body", caption = "YOU DIED", strip = "You died", menu = Menu,
-		menuHint = "Tell chat", lines = {} }
+		menuHint = "Tell chat", lines = {}, color = Shy.Maps.BODY.blood }
 	if state == "dead" then
 		-- A name can be secret in a fight: ask before testing it.
 		local raiser = ResurrectGetOfferer()
@@ -227,7 +229,7 @@ if R and R.AddErrand then
 		if ok then return stop end
 		failed = tostring(stop)
 		geterrorhandler()(stop)
-	end)
+	end, nil, { bags = false })
 end
 
 local events = CreateFrame("Frame")

@@ -21,7 +21,7 @@ local CELL = Shy.Top.Make.CELL
 local ROW, RULE = CELL.ROW, CELL.RULE
 -- Each timer's place, color and sign: a picture of ours (`file`, 24 texels) or one of the hover's glyphs.
 local KINDS = {
-	BREATH = { order = 1, color = { 0.50, 0.82, 1.00 }, file = MEDIA .. "GlyphBreath" },
+	BREATH = { order = 1, color = Theme.SIGN.breath, file = MEDIA .. "GlyphBreath" },
 	EXHAUSTION = { order = 2, color = { 1.00, 0.70, 0.30 }, glyph = "clock" },
 	FEIGNDEATH = { order = 3, color = { 0.62, 0.90, 0.72 }, glyph = "note" },
 	DEATH = { order = 4, color = { 0.80, 0.82, 0.88 }, glyph = "home" },
@@ -105,13 +105,13 @@ local function Slot(i) return (i - 1) * (ROW + RULE) end
 local need = WIDTH      -- the width the bars' words need
 local function Lay()
 	local n = #live
-	local width, inset = tray:Fit(need, n > 0 and Slot(n) + ROW or 0)
+	local width, left, top = tray:Fit(need, n > 0 and Slot(n) + ROW or 0)
 	local hung = Shy.Top.Hung(box)
 	for i, r in ipairs(rows) do
 		if i <= n then
 			r:SetWidth(width)
 			r:ClearAllPoints()
-			r:SetPoint("TOPLEFT", box, "TOPLEFT", inset, -(inset + Slot(i)))
+			r:SetPoint("TOPLEFT", box, "TOPLEFT", left, -(top + Slot(i)))
 			r:Rule(hung or i > 1)
 			r:SetAlpha(1)
 			r:Show()
@@ -134,11 +134,9 @@ local function Arrange()
 		if not Shy.Alarm.Covers(timer) then live[#live + 1] = timer end
 	end
 	table.sort(live, function(a, b) return (KINDS[a] or OTHER).order < (KINDS[b] or OTHER).order end)
-	-- Layout mode with nothing running: what it would show, so the drawer stands there as it does in play.
-	local sample = #live == 0 and HUD.IsUnlocked()
-	if sample then
-		for _, s in ipairs(SAMPLE) do live[#live + 1] = s[1] end
-	end
+	-- Arranging with nothing running: one bar, so the drawer stands there as it does in play.
+	local sample = #live == 0 and HUD.Sampling(box)
+	if sample then live[1] = SAMPLE[1][1] end
 	-- (A bar the alert took is taken out of the rows while it fades, and back among them once it has.)
 	for timer, i in pairs(was) do
 		if Shy.Alarm.Covers(timer) and active[timer] then
@@ -247,16 +245,20 @@ local function Build()
 	if box then return end
 	box = HUD.Create({
 		id = "shyskin.timers", title = "Breath and fatigue",
+		group = "trackers",
 		width = WIDTH, height = ROW,
 		point = { "TOP", "TOP", 0, -34 },
-		shown = function() return Tm.on == true and (#live > 0 or next(folding) ~= nil or HUD.IsUnlocked()) end,
+		shown = function() return Tm.on == true and (#live > 0 or next(folding) ~= nil) end,
 		away = function() return Tm.on ~= true end,
+		-- (Arranging the screen: a bar to place it by, gone with the outlines.)
+		sample = function()
+			if Tm.on and box then Safe(Arrange) end
+		end,
 		-- First in the drawer under the head: nothing at the top is more urgent.
 		top = { order = 7, sample = Tm.Sample, passing = true, wrap = true,
 			-- (A bar still fading keeps its room: it goes where it stands, in the drawer.)
-			empty = function() return #live == 0 and next(folding) == nil and not HUD.IsUnlocked() end },
+			empty = function() return #live == 0 and next(folding) == nil end },
 	})
-	box:SetFrameStrata("DIALOG")
 	box:EnableMouse(false)
 	box:SetScript("OnUpdate", Shy.Clocked("timers: the bars, a frame", function() Safe(Tick) end))
 	-- The column lays the bars again as its width, who hangs in the drawer or the look changes.
@@ -275,10 +277,6 @@ local function Build()
 	end)
 	-- The alert took a timer up, or let it go.
 	Shy:On("SHY_ALARM", function()
-		if Tm.on then Safe(Arrange) end
-	end)
-	-- Layout mode opened or closed: the samples come or go.
-	Shy:On("SHY_HUD_LAYOUT", function()
 		if Tm.on then Safe(Arrange) end
 	end)
 end

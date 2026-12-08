@@ -40,14 +40,17 @@ local function Fold()
 end
 
 -- The ledger's box is as large as the ledger and hangs from the drawer the line is in (from the line by
--- itself): below it, or above it when there is no room below (each measured at its own size). Its grip
--- scales it about the point it hangs by.
+-- itself): below it, or above it when there is no room below (each measured at its own size), or when the
+-- column grows up from the head (under the drawer it would lie on the head). Its grip scales it about the
+-- point it hangs by.
 local function Hang()
 	if not ledger:IsShown() then return end
 	HUD.Resize(hold, ledger:GetWidth(), ledger:GetHeight())
-	local from = Shy.Top.Hung(box) and Shy.Top.Drawer() or line
+	local hung = Shy.Top.Hung(box)
+	local from = hung and Shy.Top.Drawer() or line
 	local below = from:GetBottom()
-	local over = below ~= nil and (ledger:GetHeight() + GAP) * hold:GetScale() > below * from:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	local over = (hung and Shy.Top.Up ~= nil and Shy.Top.Up())
+		or (below ~= nil and (ledger:GetHeight() + GAP) * hold:GetScale() > below * from:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	hold.grip.hung = over and "BOTTOM" or "TOP"
 	HUD.Attach(hold, from, over and "BOTTOM" or "TOP", over and "TOP" or "BOTTOM", 0, over and GAP or -GAP)
 end
@@ -68,10 +71,10 @@ end
 -- itself, inside its own border).
 local function Lay()
 	if not (box and tray) then return end
-	local width, inset = tray:Fit(line:Need(), box:IsShown() and LINE.h or 0)
+	local width, left, top = tray:Fit(line:Need(), box:IsShown() and LINE.h or 0)
 	line:SetWidth(width)
 	line:ClearAllPoints()
-	line:SetPoint("TOPLEFT", box, "TOPLEFT", inset, -inset)
+	line:SetPoint("TOPLEFT", box, "TOPLEFT", left, -top)
 	line:Rule(Shy.Top.Hung(box))
 	line:Tick()
 	Hang()
@@ -82,8 +85,8 @@ function ns.Refresh()
 	local view = Current()
 	if view then
 		line:Set(view)
-	elseif HUD.IsUnlocked() then
-		line:Set(ns.Death.Sample())   -- a sample to position in layout mode
+	elseif HUD.Sampling(box) then
+		line:Set(ns.Death.Sample())   -- a death to place it by
 	end
 	HUD.Update(box)
 	Lay()
@@ -160,8 +163,14 @@ end
 function ns.SetupLine()
 	box = HUD.Create({
 		id = "shyrecap", title = "Death recap",
+		group = "alerts",
 		width = LINE.w, height = LINE.h, point = HOME,
 		shown = function() return Current() ~= nil end,
+		-- (Arranging the screen: the line alone, its ledger shut.)
+		sample = function(on)
+			if on then Fold() end
+			ns.Refresh()
+		end,
 		-- Its setting, "Death recap". ns.Apply tells the settings it changed.
 		switch = {
 			get = function() return T.db.on ~= false end,
@@ -174,7 +183,6 @@ function ns.SetupLine()
 		-- A row in the drawer under the head, after breath and fatigue.
 		top = { order = 10, sample = Picture, passing = true, wrap = true },
 	})
-	box:SetFrameStrata("DIALOG")
 	line = ns.CreateLine(box)
 	line:SetPoint("TOPLEFT")
 	line.onClose = CloseLine
@@ -237,22 +245,27 @@ function ns.SetupLine()
 		Rise()
 		C_Timer.After(0.5, Rise)
 	end)
-	Shy:On("SHY_HUD_LAYOUT", function(on)
-		if on then Fold() end
-		ns.Refresh()
-	end)
 	Shy:On("SHY_THEME", ns.Refresh)
 	ns.OnApply(function()
 		if not T:IsOn() then test = nil end   -- switched off, a sample goes too
 		Rise()
 		ns.Refresh()
 	end)
-	-- Keeps "12 min ago" current.
-	C_Timer.NewTicker(15, function()
-		if not box:IsShown() then return end
+	-- Keeps "12 min ago" current, only while the line is up.
+	local clock
+	local Ago = Shy.Clocked("recap: how long ago", function()
 		line:Tick()
 		if ledger:IsShown() then ledger:Tick() end
 	end)
+	local function Go()
+		if not clock then clock = C_Timer.NewTicker(15, Ago) or true end
+	end
+	box:HookScript("OnShow", Go)
+	box:HookScript("OnHide", function()
+		if type(clock) == "table" then clock:Cancel() end
+		clock = nil
+	end)
+	if box:IsShown() then Go() end
 
 	Rise()
 	ns.Refresh()

@@ -18,7 +18,7 @@ local ID = "shyquest.survey"
 local HELP = "|cff888888/shy quest survey stop|r ends it."
 
 local ids                    -- every quest the data knows, in order
-local running, loading = false, false
+local running = false
 local asked = {}             -- questions out: [quest] = true
 local out, heard = 0, 0      -- how many are out; when an answer last came
 local run = 0                -- the start this timer chain belongs to
@@ -36,16 +36,14 @@ end
 
 local function Ids()
 	if not ids then
-		ids = {}
-		for id in pairs(ns.data.quests) do ids[#ids + 1] = id end
-		table.sort(ids)
+		ids = ns.Data.Ids("quests")
 	end
 	return ids
 end
 
 local function Minutes(count) return math.max(1, math.ceil(count * PACE / 60)) end
 
-local function Busy() return loading or InCombatLockdown() end
+local function Busy() return Shy.Loading() or InCombatLockdown() end
 
 local function Post()
 	local s, total = State(), #Ids()
@@ -195,18 +193,12 @@ end
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("QUEST_DATA_LOAD_RESULT")
-frame:RegisterEvent("LOADING_SCREEN_ENABLED")
-frame:RegisterEvent("LOADING_SCREEN_DISABLED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 Shy.Entered(frame)
 local resumed = false
 frame:SetScript("OnEvent", function(_, event, a, b)
 	if event == "QUEST_DATA_LOAD_RESULT" then
 		Heard(a, b)
-	elseif event == "LOADING_SCREEN_ENABLED" then
-		loading = true
-	elseif event == "LOADING_SCREEN_DISABLED" then
-		loading = false
 	elseif not resumed then
 		resumed = true
 		S.Resume()

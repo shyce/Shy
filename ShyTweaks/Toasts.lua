@@ -128,7 +128,10 @@ function Post(kind)
 		color = k.Color and k.Color(rows) or k.color,
 		count = rows.total,
 		title = k.Head and k.Head(rows) or k.head,
-		says = "Click to see them. Right-click to clear.",
+		says = function()
+			if kind == "loot" and ns.Loot and ns.Loot.On() then return "Click to see them. Right-click for the loot record or to dismiss." end
+			return "Click to see them. Right-click to dismiss."
+		end,
 		note = function()
 			local more = rows.total - #rows
 			if more > 0 then return "And " .. more .. " more" end
@@ -137,7 +140,10 @@ function Post(kind)
 		hold = ns.Toasts.hold,
 		gone = function() news[kind] = nil end,
 		menu = function(root)
-			root:CreateButton("Clear", function() Clear(kind) end)
+			-- (Loot stays in the loot record after its notice is gone: the way to it.)
+			if kind == "loot" and ns.Loot and ns.Loot.On() and ns.LootWindow then
+				root:CreateButton("Open the loot record", ns.LootWindow.Open)
+			end
 			if Others(kind) then root:CreateButton("Clear every alert", ClearAll) end
 		end,
 	})

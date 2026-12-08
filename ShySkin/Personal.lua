@@ -112,6 +112,11 @@ local m = ns.Module({
 	Ready = function()
 		return PersonalResourceDisplayFrame ~= nil
 	end,
+	-- (Each bar's height and scale size its numbers.)
+	sized = function()
+		local f = PersonalResourceDisplayFrame
+		return f.HealthBarsContainer.healthBar, f.PowerBar, f.AlternatePowerBar
+	end,
 
 	Paint = function(m, kit)
 		local f = PersonalResourceDisplayFrame

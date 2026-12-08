@@ -69,9 +69,16 @@ end
 local ERRAND_LINE = { train = "train", pettrainer = "train", weapons = "train", aid = "train", reset = "unlearn",
 	sell = "vendor", supplies = "vendor", potions = "vendor", flightpath = "fly", bank = "bank" }
 
-local function ErrandLine(npc, lines)
-	if npc == nil then return nil end
+-- Where your guide or your route would have you fly from here, if anywhere (as the flight map opening reads it: Wanted).
+local function Flying()
 	for _, stop in ipairs(R.stops) do
+		if stop.kind == "guide" and stop.view and stop.view.fly then return stop.view.fly end
+		if stop.kind == "fly" and not stop.ferry and stop.yards and stop.yards <= 50 then return stop.fly end
+	end
+end
+
+local function ErrandLine(npc, lines)
+	for _, stop in ipairs(npc ~= nil and R.stops or {}) do
 		local kind = stop.kind == "errand" and ERRAND_LINE[stop.errand]
 		if kind and stop.thing and stop.thing.id == npc then
 			for _, line in ipairs(lines) do
@@ -82,6 +89,11 @@ local function ErrandLine(npc, lines)
 				end
 			end
 		end
+	end
+	-- A flight asked for: the flight master's line, so the flight map opens with it picked (the flight is yours to take).
+	local to = Flying()
+	for _, line in ipairs(to and lines or {}) do
+		if line.kind == "fly" then return line, "Fly to " .. to end
 	end
 end
 

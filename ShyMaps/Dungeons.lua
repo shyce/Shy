@@ -101,12 +101,15 @@ function J.Step(map, index)
 	return book and book.step[index] or index
 end
 
+-- (Those the data has bosses for, as J.Book would find them: no book is read for it. The map's places ask it as
+-- they are laid, and every book read at once was hundreds of KB.)
 local list
 function J.List()
 	if list then return list end
 	list = {}
+	local records = data.dungeons or NONE
 	for _, one in ipairs(Shy.Instances and Shy.Instances.List() or NONE) do
-		if J.Book(one.map) then list[#list + 1] = one end
+		if records[one.map] then list[#list + 1] = one end
 	end
 	return list
 end
@@ -377,47 +380,76 @@ function J.Door(map)
 	return doors and doors[map]
 end
 
--- Every drop by item. Made a dungeon at a time a while after logging in, out of a fight (all at once on the first
--- hover it was a hitch), and whatever is left of it at once if asked first.
-J.drops = { by = {}, done = 0, WAIT = 20, EVERY = 0.2 }
-local function TakeDungeon(one)
-	local by, book = J.drops.by, J.Book(one.map)
-	local function Take(key, boss)
-		for _, row in ipairs(J.Loot(one.map, key)) do
-			local list = by[row.item]
-			if not list then
-				list = {}
-				by[row.item] = list
+-- Where an item drops, looked up the first time it is asked: the drop tables are searched for its number as
+-- text, and only a boss whose table names it is read whole. Kept until what you have looted yourself changes.
+local where, whereCount = {}, 0
+local WHERE_MOST = 1024      -- items kept before the lot is let go
+local SEMICOLON = 59
+
+-- Whether a drop table's text names an item: `needle` is "<item>:", found at the start of a record.
+local function Names(text, needle)
+	if not text then return false end
+	local at = 1
+	while true do
+		local s, e = text:find(needle, at, true)
+		if not s then return false end
+		if s == 1 or text:byte(s - 1) == SEMICOLON then return true end
+		at = e + 1
+	end
+end
+
+-- Whether you looted an item from a boss yourself.
+local function Looted(map, boss, item)
+	local record = boss and T.db and T.db.seen and T.db.seen[map] and Noted(map, boss)
+	return record ~= nil and (record.k or 0) > 0 and record.i ~= nil and record.i[item] ~= nil
+end
+
+local function Lookup(item)
+	local needle, found = item .. ":", nil
+	local seen, ours = data.dungeonSeen or NONE, data.dungeonLoot or NONE
+	for _, one in ipairs(J.List()) do
+		local map = one.map
+		local bosses = J.Book(map).bosses
+		local theirs, mine = seen[map], ours[map]
+		for index = 1, #bosses + 1 do
+			local boss = bosses[index]
+			local key = boss and index or "trash"
+			if Names(theirs and theirs[key], needle) or Names(mine and mine[key], needle) or Looted(map, boss, item) then
+				for _, row in ipairs(J.Loot(map, key)) do
+					if row.item == item then
+						found = found or {}
+						found[#found + 1] = { map = map, name = one.name, boss = boss and boss.name, index = boss and index or nil,
+							chance = row.chance, source = row.source }
+						break
+					end
+				end
 			end
-			list[#list + 1] = { map = one.map, name = one.name, boss = boss, index = type(key) == "number" and key or nil,
-				chance = row.chance, source = row.source }
 		end
 	end
-	for index, boss in ipairs(book.bosses) do Take(index, boss.name) end
-	Take("trash")
+	return found
 end
--- The dungeons up to `last` taken in; true once all are.
-function J.drops.Upto(last)
-	local list, d = J.List(), J.drops
-	while d.done < math.min(last, #list) do
-		d.done = d.done + 1
-		TakeDungeon(list[d.done])
-	end
-	return d.done >= #list
-end
+
 function J.Drops(item)
-	J.drops.Upto(math.huge)
-	return item and J.drops.by[item] or nil
+	if not item then return nil end
+	local kept = where[item]
+	if kept == nil then
+		if whereCount >= WHERE_MOST then
+			wipe(where)
+			whereCount = 0
+		end
+		kept = Lookup(item) or false
+		where[item] = kept
+		whereCount = whereCount + 1
+	end
+	return kept or nil
 end
-Shy:On("SHY_LOGIN", function()
-	C_Timer.After(J.drops.WAIT, function()
-		local ticker
-		ticker = C_Timer.NewTicker(J.drops.EVERY, function()
-			if InCombatLockdown() then return end
-			if J.drops.Upto(J.drops.done + 1) then ticker:Cancel() end
-		end)
-	end)
-end)
+local function Forget()
+	wipe(where)
+	whereCount = 0
+end
+-- What you looted yourself is among the answers.
+Shy:On("SHY_MAPS_SEEN", Forget)
+if Shy.Memory then Shy.Memory.Cache("dungeons: where items drop", Forget, function() return whereCount end) end
 
 ---------------------------------------------------------------------------
 -- Finding, and what you want
@@ -467,9 +499,8 @@ end
 function J.WantedIn(map)
 	local out = {}
 	if not (T.db and next(T.db.want)) then return out end
-	J.Drops()
 	for item in pairs(T.db.want) do
-		for _, drop in ipairs(J.drops.by[item] or NONE) do
+		for _, drop in ipairs(J.Drops(item) or NONE) do
 			if drop.map == map then
 				out[#out + 1] = { item = item, boss = drop.boss, index = drop.index }
 				break

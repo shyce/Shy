@@ -46,6 +46,51 @@ function C.Picture(what)
 	if what == nil then return C.ICON end
 	return PICTURES[what] or C_Spell.GetSpellTexture(what)
 end
+
+-- That picture on a texture, worn as it should be. Click casting's own is three layers: its ground is grey, in the
+-- theme's icon color, under a gold spark and a white pointer in their own colors. A texture holds one picture, so
+-- the spark and the pointer are textures of ours over it, on its frame. They keep to it: shown, faded and cropped
+-- as it is, and put away while it shows anything else. The rest keep their own colors, as a spell's icon does.
+local OWN = { 1, 1, 1 }
+local OVER = { C.ICON .. "Spark", C.ICON .. "Pointer" }
+local over = setmetatable({}, { __mode = "k" })   -- texture -> { on, shown, the layers over it }
+
+local function Keep(o)
+	local shown = o.on and o.shown
+	for i = 1, #OVER do o[i]:SetShown(shown) end
+end
+
+local function Over(texture)
+	local o = over[texture]
+	if o then return o end
+	local frame, layer, sub = texture:GetParent(), texture:GetDrawLayer()
+	o = { shown = texture:IsShown() }
+	for i, file in ipairs(OVER) do
+		local t = frame:CreateTexture(nil, layer, nil, math.min(7, sub + i))
+		t:SetAllPoints(texture)
+		t:SetAlpha(texture:GetAlpha())
+		t:SetTexCoord(texture:GetTexCoord())
+		UI.Mipped(t, file)
+		o[i] = t
+	end
+	over[texture] = o
+	hooksecurefunc(texture, "Show", function() o.shown = true Keep(o) end)
+	hooksecurefunc(texture, "Hide", function() o.shown = false Keep(o) end)
+	hooksecurefunc(texture, "SetShown", function(_, shown) o.shown = shown and true or false Keep(o) end)
+	hooksecurefunc(texture, "SetAlpha", function(_, a) for i = 1, #OVER do o[i]:SetAlpha(a) end end)
+	hooksecurefunc(texture, "SetTexCoord", function(_, ...) for i = 1, #OVER do o[i]:SetTexCoord(...) end end)
+	return o
+end
+
+function C.Lay(texture, what)
+	UI.Mipped(texture, C.Picture(what))
+	UI.Tint(texture, what == nil and Shy.Theme.icon or OWN)
+	local o = what == nil and Over(texture) or over[texture]
+	if o then
+		o.on = what == nil
+		Keep(o)
+	end
+end
 -- Keys that are no binding of their own: the ones held with another, and what the game keeps.
 local NO_KEY = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true, LMETA = true, RMETA = true,
 	ESCAPE = true, PRINTSCREEN = true, UNKNOWN = true }
@@ -266,6 +311,16 @@ local LEAVE = [[
 	if lit == self then lit = nil end
 ]]
 
+-- Every button clicked or pressed on: the frames', and the raid's cells that are made.
+function KEYS.Buttons()
+	local out = {}
+	for _, frame in ipairs(F.list) do out[#out + 1] = frame.button end
+	if ns.Raid then
+		for _, cell in ipairs(ns.Raid.cells) do out[#out + 1] = cell.button end
+	end
+	return out
+end
+
 local function Keys(binds)
 	if not KEYS.header then
 		KEYS.header = CreateFrame("Frame", "ShyFramesKeys", UIParent, "SecureHandlerBaseTemplate")
@@ -292,8 +347,7 @@ local function Keys(binds)
 		header:SetAttribute("key" .. i, input:sub(#KEY + 1))
 	end
 	header:SetAttribute("keys", #list)
-	for _, frame in ipairs(F.list) do
-		local button = frame.button
+	for _, button in ipairs(KEYS.Buttons()) do
 		if not KEYS.wrapped[button] then
 			KEYS.wrapped[button] = true
 			SecureHandlerWrapScript(button, "OnEnter", header, ENTER)
@@ -311,7 +365,7 @@ function C.Apply()
 		local through, line = C.Through(binds)
 		local clicks = C.Registered(binds)
 		wearing = line
-		for _, frame in ipairs(F.list) do Dress(frame.button, binds, clicks, through) end
+		for _, button in ipairs(KEYS.Buttons()) do Dress(button, binds, clicks, through) end
 		Keys(binds)
 	end)
 end
@@ -477,19 +531,19 @@ local function Row(panel, i)
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(P.icon, P.icon)
 	row.icon:SetPoint("LEFT")
-	row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	row.icon:SetTexCoord(unpack(UI.ICON_TRIM))
 	-- One light for the mouse on a row: a band from the picture's edge to the row's end. The slot has none of
 	-- its own (a frame lit round the picture with a band starting under it read as two things, and as broken).
 	row.slot = Shy.Slot.New(row, { to = row.icon, icon = row.icon, size = P.icon, hover = false })
 	row.hot = row:CreateTexture(nil, "HIGHLIGHT")
 	row.hot:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 4, 0)
 	row.hot:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 2)
-	row.hot:SetColorTexture(1, 1, 1, 0.06)
-	row.name = UI.Text(row, "", 12)
+	UI.Paint(row.hot, UI.colors.hot, UI.HOVER.row)
+	row.name = UI.Text(row, "", UI.TYPE.body)
 	row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, -1)
 	row.name:SetWidth(panel.width - P.icon - 8 - 18)
 	row.name:SetWordWrap(false)
-	row.words = UI.Text(row, "", 11, false, UI.colors.alert)
+	row.words = UI.Text(row, "", UI.TYPE.note, false, UI.colors.alert)
 	row.words:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
 	row.words:SetWidth(panel.width - P.icon - 8 - 18)
 	row.words:SetWordWrap(false)
@@ -497,7 +551,7 @@ local function Row(panel, i)
 	row.cross = row:CreateTexture(nil, "OVERLAY")
 	row.cross:SetSize(10, 10)
 	row.cross:SetPoint("RIGHT", -4, 0)
-	row.cross:SetTexture(Shy.MEDIA .. "GlyphClose")
+	UI.Mipped(row.cross, Shy.MEDIA .. "GlyphClose")
 	UI.Tint(row.cross, UI.colors.dim)
 	row.cross:Hide()
 	-- Lit for a moment when it is new: a wash on a frame of its own, whose alpha is the light's.
@@ -545,16 +599,16 @@ function C.Panel(parent)
 	local panel = CreateFrame("Frame", nil, parent)
 	panel.width, panel.count, panel.offset = 1, 1, 0
 	panel:EnableMouseWheel(true)
-	local title = UI.Text(panel, "Your clicks and keys", 13, true)
+	local title = UI.Text(panel, "Your clicks and keys", UI.TYPE.label, true)
 	title:SetPoint("TOPLEFT", 0, 0)
-	panel.tally = UI.Text(panel, "", 11, false, UI.colors.dim)
+	panel.tally = UI.Text(panel, "", UI.TYPE.note, false, UI.colors.dim)
 	panel.tally:SetPoint("TOPRIGHT", panel, "TOPRIGHT", 0, -2)
 	panel.rows = {}
 	panel.start = UI.Button(panel, "Set up healing clicks", 120, function() C.SetUp() end)
 	panel.start:Hide()
 	panel.undo = UI.Button(panel, "Undo", 52, function() C.Undo() end)
 	panel.undo:Hide()
-	panel.line = UI.Text(panel, "", 12)
+	panel.line = UI.Text(panel, "", UI.TYPE.body)
 	panel.line:SetHeight(P.line)
 	panel.line:SetJustifyV("MIDDLE")
 	panel.line:SetWordWrap(true)
@@ -611,7 +665,7 @@ function C.Panel(parent)
 			row:SetShown(entry ~= nil)
 			if entry then
 				shown = i
-				row.icon:SetTexture(C.Picture(entry.what))
+				C.Lay(row.icon, entry.what)
 				row.name:SetText(C.Label(entry.what))
 				row.words:SetText(C.Words(entry.input))
 				row:SetAlpha(entry.default and P.quiet or 1)
@@ -667,14 +721,16 @@ end
 -- C.Open goes there. Without that book there is no page to go to: the list then stands alone in a small window,
 -- which says what it is and where spells are bound.
 
-local WIN = { pad = 16, width = 300, rows = 8, note = 44 }
+local WIN = { pad = 16, width = 300, rows = 8, note = 44, book = 24, top = 0 }   -- top: the head's height, once made
 local win, open
 C.SAYS = {
 	what = "What your clicks and keys cast on the frame under your mouse. Right-click one to let it go.",
 	-- Why there is no page: the spellbook isn't the restyled one, or the addon that restyles it is off.
 	off = "To bind a spell, switch on Spellbook and talents under Skin. Its book has a click casting tab.",
 	none = "Binding a spell needs the Skin addon. Its spellbook has a click casting tab.",
-	fight = "you can set up click casting once the fight is over.",
+	-- The book is shut and only you can open it (typed, or no button to press): what to do next.
+	book = "To bind a spell, open your spellbook and pick its click casting tab.",
+	fight = "that opens once the fight is over.",
 }
 
 -- Whether the spellbook has a click casting page: ShySkin with its spellbook on.
@@ -715,33 +771,68 @@ local function Create()
 		onClose = function() open = false end,
 		head = { size = "window", icon = C.ICON, title = "Click casting" },
 	})
+	-- (Its picture is no addon's mark: laid as click casting's own picture is everywhere.)
+	if win.head and win.head.icon then C.Lay(win.head.icon) end
 	-- On the window's body: clear of the look's work round the edge (UI.Body), the window that much bigger.
 	local body = UI.Body(win)
-	win.note = UI.Text(body, "", 11, false, UI.colors.dim)
+	win.note = UI.Text(body, "", UI.TYPE.note, false, UI.colors.dim)
 	win.note:SetPoint("TOPLEFT", WIN.pad, -(top + WIN.pad))
 	win.note:SetSize(WIN.width - 2 * WIN.pad, WIN.note)
 	win.note:SetJustifyH("LEFT")
 	win.note:SetJustifyV("TOP")
 	win.note:SetWordWrap(true)
+	WIN.top = top
 	win.panel = C.Panel(body)
 	win.panel.how = "Nothing bound yet."
-	win.panel:SetPoint("TOPLEFT", WIN.pad, -(top + WIN.pad + WIN.note + 6))
-	win.panel:Fit(WIN.width - 2 * WIN.pad, P.head + WIN.rows * P.row + 4 + P.line)
-	Shy.HUD.Made(win, WIN.width, top + WIN.pad + WIN.note + 6 + win.panel.height + WIN.pad)
+	-- The way to the book's page, while it is shut: the game's own spellbook button, pressed through ours (a click
+	-- of our code would open the book in our taint). Its own click follows and turns to the page.
+	win.book = UI.Button(body, "Open your spellbook", WIN.width - 2 * WIN.pad, function() C.Open() end)
+	win.book:SetPrimary(true)
+	if Shy.GameClick then
+		Shy.GameClick.Dress(win.book, function() return C.Paged() and "spellbook" or nil end, { open = true })
+	end
+	local room = P.head + WIN.rows * P.row + 4 + P.line
+	Shy.HUD.Made(win, WIN.width, top + WIN.pad + WIN.note + 6 + room + WIN.pad)
 end
 
--- The list on its own, where there is no page: it says what it is, and where a spell is bound.
-function C.Window()
+-- The note, the book's button while it is wanted, and the list in the room left: the window keeps its size.
+local function Lay(book)
+	local y = WIN.top + WIN.pad + WIN.note + 6
+	local room = P.head + WIN.rows * P.row + 4 + P.line
+	win.book:SetShown(book)
+	if book then
+		win.book:ClearAllPoints()
+		win.book:SetPoint("TOPLEFT", WIN.pad, -y)
+		y, room = y + WIN.book + 8, room - WIN.book - 8
+	end
+	win.panel:ClearAllPoints()
+	win.panel:SetPoint("TOPLEFT", WIN.pad, -y)
+	win.panel:Fit(WIN.width - 2 * WIN.pad, room)
+end
+
+-- The list on its own, where there is no page: it says what it is, and where a spell is bound. say: what to do
+-- next instead; book: the book is shut, and its button stands under the note.
+function C.Window(say, book)
 	if not win then Create() end
-	win.note:SetText(C.SAYS.what .. " " .. (Shy.addons.Skin and C.SAYS.off or C.SAYS.none))
+	win.note:SetText(C.SAYS.what .. " " .. (say or (Shy.addons.Skin and C.SAYS.off or C.SAYS.none)))
+	Lay(book == true)
 	open = true
 	Shy.HUD.Update(win)
 	win:Raise()
 	win.panel:Refresh()
 end
 
+-- Whether the game's spellbook is up. (Read only. Its part not loaded yet: shut.)
+local function BookUp()
+	return PlayerSpellsFrame ~= nil and PlayerSpellsFrame:IsShown() == true
+end
+
 -- Click casting's setup: the spellbook at its click casting page, or the list's own window where there is none.
 -- The /shy window is put away, so what opens isn't behind it.
+-- The book is never opened from here: its scripts would run as ours, and as it shows it writes the action bars'
+-- state. The setting's button presses the game's spellbook button first (its secure), and this follows. Where the
+-- book is still shut (typed, or no button to press), the list stands alone with a button that opens it so.
+-- The click casting tab is ShySkin's own: turning it runs the same code your own click on it does.
 function C.Open()
 	if InCombatLockdown() then
 		T:Print(C.SAYS.fight)
@@ -749,10 +840,13 @@ function C.Open()
 	end
 	if Shy.Hub and Shy.Hub.Close then Shy.Hub.Close() end
 	if not C.Paged() then return C.Window() end
-	C.Close()
 	local skin = Shy.addons.Skin
-	if skin.ClickCasting then return skin:ClickCasting() end
-	PlayerSpellsUtil.OpenToSpellBookTab()
+	if skin.ClickCasting then
+		C.Close()
+		return skin:ClickCasting()
+	end
+	if not BookUp() then return C.Window(C.SAYS.book, true) end
+	C.Close()
 	if Turn() then return end
 	-- The book draws its tabs as it shows: asked again once it has.
 	C_Timer.After(0, function()

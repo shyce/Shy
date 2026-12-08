@@ -1,5 +1,6 @@
 -- The racks: housings behind the side action bars, one at each wing's outer end
--- (in the open layout, a shelf at each end of the housing).
+-- (in the open layout, a shelf at each end of the housing; with the map between
+-- the bars, one block round both, the first rack's: the plan's rack.joined).
 --
 -- Like the housing, a rack follows its bar by reading its rectangle: never
 -- anchored to it (the bar is protected) and never drawn on it (a bar measures
@@ -34,7 +35,6 @@ R.LIGHT_LEVEL = 60   -- a rack's light, over its buttons (HIGH strata)
 local SETTLE = 0.3
 local SLACK = 3        -- a bar within this of its slot counts as in it
 local REACH = 20       -- a wing within this of its place beside the housing docks to it
-local WATCH = 0.5      -- seconds between looks at the wings
 local LIGHT = 2        -- a lit edge: the piece's own border, this wide
 local BRIGHT = 0.75    -- on the accent's ramp: between the accent (0.5) and its light (1)
 local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
@@ -82,15 +82,20 @@ local function Anchored(side)
 	if system == nil or not ns.Layout.InPlace(system) then return false end
 	local frame = rawget(_G, def.frame)
 	local box = frame and Shy.HUD.Adopted(frame)
-	return not (box and Shy.HUD.IsPlaced(box))
+	return not (box and ns.Placed(box))
+end
+
+-- The housing's side as what stands beside it sees it: past the gryphons' room (the plan's cap).
+local function Side(g, side)
+	local h, cap = g.housing, g.cap or 0
+	return side > 0 and h.right + cap or h.left - cap
 end
 
 -- How far the wing stands from its place beside the housing: its inner end from a seam off the housing's
 -- side, and its foot from the floor.
 local function Off(g, side, wing)
-	local h = g.housing
 	local inner = side > 0 and wing[1] or wing[3]
-	local beside = side > 0 and h.right + Console.SEAM or h.left - Console.SEAM
+	local beside = Side(g, side) + side * Console.SEAM
 	return abs(inner - beside), abs(wing[2] - g.floor)
 end
 
@@ -127,7 +132,7 @@ function R.Dock(g, side)
 		dock.inner = side > 0 and wing[3] + Console.SEAM + Console.PAD or wing[1] - Console.SEAM - Console.PAD
 	elseif not there then
 		dock.host = { h.left, h.bottom, h.right, h.top }
-		dock.inner = side > 0 and h.right + Console.SEAM + Console.PAD or h.left - Console.SEAM - Console.PAD
+		dock.inner = Side(g, side) + side * (Console.SEAM + Console.PAD)
 	end
 	dock.home = abs(dock.inner - slot[1]) < Console.HAIR
 	return dock
@@ -217,48 +222,167 @@ function R.Watch()
 	end
 	if first or not changed or not ns.Layout.IsActive() then return end
 	R.Touch()
-	ns.Arrange.Soon()
+	ns.Arrange.Soon("wings sized")
+end
+
+-- The wings looked at the frame after anything that can move them is told (R.Start): a wing anchored anew (by the
+-- game or by hand), shown, hidden or sized, a piece let go of, Edit Mode closed, the screen's size, a wing's art.
+-- Never on a timer.
+local look = { hooked = {} }
+local function Looked()
+	look.due = nil
+	for _, def in pairs(WINGS) do
+		local frame = rawget(_G, def.frame)
+		if frame and not look.hooked[frame] then
+			look.hooked[frame] = true
+			hooksecurefunc(frame, "SetPoint", R.Look)
+			frame:HookScript("OnShow", R.Look)
+			frame:HookScript("OnHide", R.Look)
+			frame:HookScript("OnSizeChanged", R.Look)
+		end
+	end
+	R.Watch()
+end
+function R.Look()
+	if look.due then return end
+	look.due = true
+	C_Timer.After(0, Looked)
+end
+
+-- For other addons: with both side bars on, does your console have a place for each?  -> left, right, how
+-- left: the game's left side bar, at the console's left; right: its right one. nil with no console in use: a side
+-- bar switched on stands where the game has it. So does one the console has no room for on this screen, and `how`
+-- says what would give it a place: "gryphons" (the console without the game's gryphons has room), else "screen" (a
+-- wider one).
+function T:SideBars()
+	local L = ns.Layout
+	if not L.IsActive() then return nil end
+	local g, now = L.Plan(nil, true, nil, L.KEYED)
+	local left, right = g.rack.left == true, g.rack.right == true
+	if left and right then return true, true end
+	local how = "screen"
+	if now.gryphons then
+		local bare = {}
+		for key, value in pairs(now) do bare[key] = value end
+		bare.gryphons = false
+		local rack = Console.Build(bare).rack
+		if rack.left and rack.right then how = "gryphons" end
+	end
+	return left, right, how
 end
 
 -- The racks
 
-local function Measure(def, g)
-	local rack = racks[def.key]
-	local bar = g and ns.Housed() and ns.Layout.RackBar(def.side)
-	if not bar then
-		rack:Hide()
-		return
-	end
+-- The bars each rack's frame is round now, for its drawer: none while it is away.
+local held = { right = {}, left = {} }
+function R.Holds(key)
+	return held[key]
+end
+
+-- The screen's pieces stand against the rack, not the bar in it (Shy.HUD.SetBlock).
+local function Hold(def, bar, mate)
+	local list = held[def.key]
+	list[1], list[2] = bar, mate
+	Shy.HUD.SetBlock(racks[def.key], list, R.TITLE)
+end
+R.TITLE = "the side bars"
+
+local function Away(def)
+	racks[def.key]:Hide()
+	Hold(def)
+end
+
+-- The frame the plan has round this side's bar: its own rack, or the block the two bars share (the first's).
+local function Planned(def, g)
+	if not g.rack[def.key] then return nil end
+	return g.rack.rects[def.side] or (g.rack.joined and g.rack.rects[RACKS[1].side]) or nil
+end
+
+-- The bar a rack is to hold, where it stands: left, bottom, right, top, the bar, and whether it is at its dock.
+-- nil with none to hold; false while its rectangle is secret (what stands is kept).
+local function Stands(def, g)
+	local bar = ns.Housed() and ns.Layout.RackBar(def.side)
+	if not bar then return nil end
 	local left, bottom, right, top = Console.Rect(bar)
-	if left == false then return end   -- secret rect: keep the last position
-	if not left then
-		rack:Hide()
-		return
-	end
-	if not (g.rack[def.key] and g.rack.rects[def.side]) then
-		rack:Hide()   -- no room for a rack on this screen, or a row in the housing (Console.Build)
-		return
-	end
+	if not left then return left end
+	if not Planned(def, g) then return nil end   -- no room for a rack on this screen, or a row in the housing (Console.Build)
 	local middle = UIParent:GetWidth() / 2
 	local dock = R.Dock(g, def.side)
-	local inner, foot = dock.inner, dock.bottom
 	local edge = def.side > 0 and left or right
-	if abs(edge - middle - inner) > SLACK or abs(bottom - foot) > SLACK then
-		rack:Hide()   -- the bar isn't at its dock: the player moved it, or it is on its way there
-		return
+	-- At its dock it is remembered there, for good (the character's). Off it, it keeps its frame while it stands
+	-- where it last docked: the plan moved, not the bar (the map between the bars a little wider or narrower: the
+	-- bars are fitted round it again when they can be).
+	local docks = ns.char.docks
+	local was = docks and docks[def.key]
+	if abs(edge - middle - dock.inner) <= SLACK and abs(bottom - dock.bottom) <= SLACK then
+		if not (was and was[3] == g.style and abs(was[1] - left) <= Console.HAIR and abs(was[2] - bottom) <= Console.HAIR) then
+			docks = docks or {}
+			docks[def.key] = { left, bottom, g.style }
+			ns.char.docks = docks
+		end
+		return left, bottom, right, top, bar, true
 	end
-	-- From the plan's foot to its top: the wings' in the console, the housing's foot to the shelf's top in the open layout.
+	if was and was[3] == g.style and abs(was[1] - left) <= SLACK and abs(was[2] - bottom) <= SLACK then
+		return left, bottom, right, top, bar, false
+	end
+	return nil   -- the bar isn't at its dock: the player moved it, or it is on its way there
+end
+
+-- A rack's frame round what it holds. `left` to `right`: the bars' own, a pad out. `low` to `high`: the frame's foot
+-- and top. `foot` to `head`: the buttons', its content (a look with a well sinks them, its rim round them).
+local function Frame(def, left, low, right, high, foot, head)
+	local rack = R.Dressed(racks[def.key])
 	rack:ClearAllPoints()
-	rack:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left - Console.PAD, g.rack.foot)
-	rack:SetSize(right - left + 2 * Console.PAD, g.rack.top - g.rack.foot)
-	-- The bar's buttons are its content: a look with a well sinks them, its rim round them.
-	UI.LookContent(rack.shyLook, { Console.PAD, g.rack.top - top, Console.PAD, bottom - g.rack.foot })
+	rack:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left - Console.PAD, low)
+	rack:SetSize(right - left + 2 * Console.PAD, high - low)
+	UI.LookContent(rack.shyLook, { Console.PAD, high - head, Console.PAD, foot - low })
 	rack:Show()
+end
+
+local function Measure(def, g)
+	local left, bottom, right, top, bar, home = Stands(def, g)
+	if left == false then return end
+	if not left then return Away(def) end
+	-- From the plan's foot to its top: the wings' in the console, the housing's foot to the shelf's top in the open
+	-- layout. Where the bar stands off the plan's row (the plan moved, the bar not yet: what is under the bars grew
+	-- since the console was set up), the frame goes with the bar, round its buttons.
+	local planned = g.rack.rects[def.side]
+	local shift = home and 0 or bottom - R.Dock(g, def.side).bottom
+	Frame(def, left, planned[2] + shift, right, planned[4] + shift, bottom, top)
+	Hold(def, bar)
+end
+
+-- The two bars in one block (the plan's rack.joined): one frame round both, the first rack's, and none for the
+-- second. A bar is in it while it stands at its dock, or where it last docked. The frame is round those that are: a
+-- rim under the lowest row and a lip over the highest.
+local block = {}
+local function Block(g)
+	local first, second = RACKS[1], RACKS[2]
+	local l, r, low, high, foot, head
+	local n = 0
+	for _, def in ipairs(RACKS) do
+		local left, bottom, right, top, bar, home = Stands(def, g)
+		if left == false then return end
+		if left then
+			-- (At its dock a bar's row is the plan's; where it last docked, as it stands.)
+			local b = home and g.rack.slots[def.side][2] or bottom
+			local t = b + top - bottom
+			l, r = min(l or left, left), max(r or right, right)
+			low, high = min(low or b, b), max(high or t, t)
+			foot, head = min(foot or bottom, bottom), max(head or top, top)
+			n = n + 1
+			block[n] = bar
+		end
+	end
+	Away(second)
+	if n == 0 then return Away(first) end
+	Frame(first, l, low - Console.RIM, r, high + Console.LIP, foot, head)
+	Hold(first, block[1], n > 1 and block[2] or nil)
 end
 
 -- Until the console's layout is in use the side bars stand as the game's layout or the player's own has them:
 -- upright at the screen's edge, side by side. Each gets a rack round it where it stands, the two one rack while
--- they stand together; a bar that is part of the bottom block wears the housing instead.
+-- they stand together. (They are never the housing's there: Housing.lua's Block.)
 local TOGETHER = 12   -- side bars no further apart than this share a rack
 
 local function Together(a, b)
@@ -276,14 +400,12 @@ local function Loose()
 		for _, name in ipairs(SIDE_BARS) do
 			local left, bottom, right, top = Console.Rect(_G[name])
 			if left == false then return end   -- secret rect: keep the last position
-			-- (Inside the housing: one of its rows.)
-			local inside = left and housed and left < housed[3] and right > housed[1] and bottom < housed[4] and top > housed[2]
-			if left and not inside then rects[#rects + 1] = { left, bottom, right, top } end
+			if left then rects[#rects + 1] = { left, bottom, right, top, bar = _G[name] } end
 		end
 	end
 	if #rects == 2 and Together(rects[1], rects[2]) then
 		local a, b = rects[1], rects[2]
-		rects = { { min(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), max(a[4], b[4]) } }
+		rects = { { min(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), max(a[4], b[4]), bar = a.bar, mate = b.bar } }
 	end
 	for i, def in ipairs(RACKS) do
 		local rack, rect = racks[def.key], rects[i]
@@ -295,13 +417,15 @@ local function Loose()
 				and max(left - housed[3], housed[1] - right) <= 2 * Console.SEAM and abs(top - housed[4]) <= Console.LIP then
 				bottom, top = housed[2], housed[4]
 			end
+			R.Dressed(rack)
 			rack:ClearAllPoints()
 			rack:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
 			rack:SetSize(right - left, top - bottom)
 			UI.LookContent(rack.shyLook, { Console.PAD, top - rect[4], Console.PAD, rect[2] - bottom })
 			rack:Show()
+			Hold(def, rect.bar, rect.mate)
 		else
-			rack:Hide()
+			Away(def)
 		end
 	end
 end
@@ -309,7 +433,9 @@ end
 function R.Measure()
 	local g = ns.Layout.IsActive() and ns.Layout.Plan() or nil
 	R.plan = g   -- the plan the racks stand by, for their drawers' grips
-	if g then
+	if g and g.rack.joined then
+		Block(g)
+	elseif g then
 		for _, def in ipairs(RACKS) do Measure(def, g) end
 	else
 		Loose()
@@ -318,19 +444,42 @@ function R.Measure()
 	if ns.Drawers then ns.Drawers.Sync() end   -- the racks' drawers follow their racks
 end
 
+local function Settled()
+	pending = nil
+	R.Measure()
+end
 function R.Touch()
 	if pending then return end
 	pending = true
 	C_Timer.After(0, R.Measure)
-	C_Timer.After(SETTLE, function()
-		pending = nil
-		R.Measure()
-	end)
+	C_Timer.After(SETTLE, Settled)
+end
+
+-- Another look, or the same one changed: the racks come or go with it, and their rims change. Another color is the
+-- theme's own paint, and nothing of the racks moves for it.
+local worn = {}
+function R.Rewear()
+	local look, stamp = Theme.Look(), Theme.LookStamp()
+	if worn.look == look and worn.stamp == stamp then return end
+	worn.look, worn.stamp = look, stamp
+	R.Touch()
 end
 
 function R.Apply()
-	for _, rack in pairs(racks) do UI.SetFill(rack, ns.Graphite) end
+	for _, rack in pairs(racks) do
+		if rack.shyLook then UI.SetFill(rack, ns.Graphite) end
+	end
 	R.Measure()
+end
+
+-- A rack's look, made the first time it shows: a screen without side bars in racks never builds one.
+local PANEL = { cap = true, bars = true, facets = false, line = false, brackets = Console.BRACKETS }
+function R.Dressed(rack)
+	if not rack.shyLook then
+		UI.Panel(rack, PANEL)
+		UI.SetFill(rack, ns.Graphite)
+	end
+	return rack
 end
 
 -- A lit edge: a border's width of the accent a tone brighter, over everything, taking no mouse.
@@ -358,7 +507,6 @@ function R.Start()
 		rack:SetFrameLevel(Console.HOUSING_LEVEL)
 		rack:EnableMouse(false)
 		rack:Hide()
-		UI.Panel(rack, { cap = true, bars = true, facets = false, line = false, brackets = Console.BRACKETS })
 		racks[def.key] = rack
 		lights[def.side] = { wing = Light(), host = Light() }
 	end
@@ -371,6 +519,7 @@ function R.Start()
 		-- A fight beginning moves no side bar unless one is shown in fights only (or out of them) in Edit Mode.
 		if event == "PLAYER_REGEN_DISABLED" and not ns.Layout.FightShows(SIDE_BARS) then return end
 		R.Touch()
+		R.Look()
 	end)
 	hooksecurefunc("MultiActionBar_Update", R.Touch)
 	EventRegistry:RegisterCallback("EditMode.SavedLayouts", R.Touch, R)
@@ -383,14 +532,15 @@ function R.Start()
 	end, R)
 	Shy:On("SHY_CONSOLE", R.Touch)
 	-- (Another look, or your action bars dressed or let go of: the racks round loose side bars come or go with them.)
-	Shy:On("SHY_THEME", R.Touch)
+	Shy:On("SHY_THEME", R.Rewear)
+	worn.look, worn.stamp = Theme.Look(), Theme.LookStamp()
 	Shy:On("SHY_SETTING", function(addon, key)
 		if addon ~= nil and addon == Shy.addons.Skin and (key == "on" or key == "modules.bars") then R.Touch() end
 	end)
 	-- A Blizzard frame dragged in layout mode (or by a handle of Shy.HUD's, as the meter's title) is followed
-	-- as in Edit Mode; let go of within reach of its place, a wing snaps into it.
+	-- as in Edit Mode; let go of within reach of its place, a wing snaps into it. (Not the map: no rack stands by it.)
 	Shy:On("SHY_HUD_MOVING", function(box)
-		if box.foreign then
+		if box.foreign and box.foreign ~= MinimapCluster then
 			dragging = true
 			driver:SetScript("OnUpdate", R.Measure)
 		end
@@ -401,6 +551,10 @@ function R.Start()
 		Seat(box)
 		R.Measure()
 		R.Touch()
+		R.Look()
 	end)
-	C_Timer.NewTicker(WATCH, R.Watch)
+	Shy:On("SHY_HUD_RESIZED", R.Look)
+	Shy:On("SHY_WINGS", R.Look)
+	EventRegistry:RegisterCallback("EditMode.Exit", R.Look, look)
+	R.Look()
 end

@@ -44,25 +44,37 @@ local L = {
 	member = 18, group = 186, groupGap = 8, groupH = 116,   -- the raid: a name, a group's width, between, its height
 	card = 280,                -- the room a hover card wants beside the window
 	most = 127,                -- the longest message the game takes
+	turn = 2,                  -- seconds after the part starts: its secure parts made then (Shell)
 }
 L.head0 = HEAD.line + UI.LINE                    -- the header's foot
 L.top = L.head0 + L.band                         -- the search row's top
 L.inner = L.w - 2 * L.pad
 
--- The pages, in the game's order; `has` says whether the game offers one here.
+-- The pages, in the game's order; `has` says whether the game offers one here. tab: the game's name for it
+-- (SocialUITabType), so the game asking for that tab opens ours there. theirs: a page of the game's we haven't made
+-- new: its tab hands the window to the game's own until it closes. Other files add theirs (ns.Social.AddPage).
 local PAGES = {
 	{ key = "friends", title = "SOCIAL_UI_FRIENDS_TAB_NAME", icon = "Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend",
-		has = function() return C_BattleNet.IsBattleNetFriendsListSupported() end },
+		tab = "Friends", has = function() return C_BattleNet.IsBattleNetFriendsListSupported() end },
 	{ key = "join", title = "SOCIAL_UI_QUICK_JOIN_TAB_NAME", icon = "Interface\\Icons\\INV_Misc_GroupNeedMore",
-		has = function() return C_SocialQueue.IsSystemSupported() and C_SocialQueue.IsSystemEnabled() end,
+		tab = "QuickJoin", has = function() return C_SocialQueue.IsSystemSupported() and C_SocialQueue.IsSystemEnabled() end,
 		count = function() return #(C_SocialQueue.GetAllGroups() or {}) end },
 	{ key = "requests", title = "SOCIAL_UI_FRIEND_REQUESTS_TAB_NAME", icon = "Interface\\Icons\\INV_Letter_15",
-		has = function() return C_BattleNet.IsBattleNetFriendsListSupported() end,
+		tab = "FriendRequests", has = function() return C_BattleNet.IsBattleNetFriendsListSupported() end,
 		count = function() return BNGetNumFriendInvites() or 0 end },
+	{ key = "raf", title = "SOCIAL_UI_RECRUIT_A_FRIEND_TAB_NAME", icon = "Interface\\Icons\\INV_Misc_GroupLooking",
+		tab = "RecruitAFriend", theirs = true,
+		has = function() return C_RecruitAFriend.IsSystemSupported() and C_RecruitAFriend.IsSystemEnabled() end },
 	{ key = "raid", title = "SOCIAL_UI_RAID_TAB_NAME", icon = "Interface\\Icons\\Ability_Warrior_BattleShout",
-		has = function() return C_PartyInfo.IsRaidListSupported() and C_PartyInfo.IsRaidListEnabled() end },
+		tab = "RaidList", has = function() return C_PartyInfo.IsRaidListSupported() and C_PartyInfo.IsRaidListEnabled() end },
 }
 local UNDER = { ignore = "friends", raidinfo = "raid" }   -- a page reached from another: that one's tab stays lit
+
+local function Page(key)
+	for _, def in ipairs(PAGES) do
+		if def.key == key then return def end
+	end
+end
 
 -- The game's filters: a status each (`is` reads a friend's presence), then the tags it supports here. The game's
 -- own search is closed to addons, so the list is read and filtered here; its queue filters have nothing open to read.
@@ -105,6 +117,9 @@ local own = {}       -- our frames, made once
 local S = { page = "friends", folds = {}, filters = {}, search = "", ignore = nil, copied = false }
 local mouse          -- the game's window took the mouse before we emptied it
 local Refresh, Stale, Go
+-- For the window's other pages (SocialPeople.lua), as ns.Social: the make of a page here, and a way to add one.
+local X = { friendParts = {} }   -- friendParts: what is listed under your Battle.net friends, each a function
+ns.Social = X
 
 local function Frame() return SocialUIFrame end
 
@@ -160,7 +175,10 @@ end
 local function Matches(a, want)
 	if want == "" then return true end
 	local g = a.gameAccountInfo
-	for _, field in ipairs({ a.battleTag, a.note, g.characterName, g.className, g.areaName, g.richPresence }) do
+	-- (By number: any of them may be missing.)
+	local fields = { a.battleTag, a.note, g.characterName, g.className, g.areaName, g.richPresence }
+	for i = 1, 6 do
+		local field = fields[i]
 		if Plain(field) and field:lower():find(want, 1, true) then return true end
 	end
 	return false
@@ -248,11 +266,11 @@ local function SlotOf(row, size, x)
 	pip:SetPoint("CENTER", row.icon, "BOTTOMRIGHT", -1, 1)
 	pip:SetFrameLevel(row:GetFrameLevel() + 6)
 	pip.ring = pip:CreateTexture(nil, "ARTWORK")
-	pip.ring:SetTexture(Skin.GLYPH.dot)
+	UI.Mipped(pip.ring, Skin.GLYPH.dot)
 	UI.GlyphFit(pip.ring, 10)
 	pip.ring:SetPoint("CENTER")
 	pip.dot = pip:CreateTexture(nil, "OVERLAY")
-	pip.dot:SetTexture(Skin.GLYPH.dot)
+	UI.Mipped(pip.dot, Skin.GLYPH.dot)
 	UI.GlyphFit(pip.dot, 6)
 	pip.dot:SetPoint("CENTER")
 	row.pip = pip
@@ -273,12 +291,12 @@ local function Heading(list, i)
 	h = CreateFrame("Button", nil, list.area.content)
 	h:SetHeight(L.head)
 	h.caret = h:CreateTexture(nil, "ARTWORK")
-	h.caret:SetTexture(Skin.GLYPH.caret)
+	UI.Mipped(h.caret, Skin.GLYPH.caret)
 	UI.GlyphFit(h.caret, 8)
 	h.caret:SetPoint("LEFT", 3, 0)
-	h.name = Text(h, UI.TitleFont(13), C.head)
+	h.name = Text(h, UI.TitleFont(UI.TYPE.label), C.head)
 	h.name:SetPoint("LEFT", 18, 0)
-	h.tally = Text(h, UI.NameFont(10), C.dim)
+	h.tally = Text(h, UI.NameFont(UI.TYPE.small), C.dim)
 	h.tally:SetPoint("LEFT", h.name, "RIGHT", 6, 0)
 	h.rule = Shop.Rule(h)
 	h.rule:SetPoint("BOTTOMLEFT", 0, 2)
@@ -350,10 +368,10 @@ local function Empty(page)
 	e:SetPoint("TOPLEFT", 40, -200)
 	e:SetPoint("TOPRIGHT", -40, -200)
 	e:SetHeight(80)
-	e.title = Text(e, UI.TitleFont(15), C.head)
+	e.title = Text(e, UI.TitleFont(UI.TYPE.card), C.head)
 	e.title:SetPoint("TOP")
 	e.title:SetJustifyH("CENTER")
-	e.words = Text(e, UI.TextFont(12), C.dim)
+	e.words = Text(e, UI.TextFont(UI.TYPE.body), C.dim)
 	e.words:SetPoint("TOPLEFT", 0, -24)
 	e.words:SetPoint("TOPRIGHT", 0, -24)
 	e.words:SetJustifyH("CENTER")
@@ -370,7 +388,7 @@ end
 
 -- A sentence under the header saying what a page is.
 local function Lead(page, text, left)
-	local t = Text(page, UI.TextFont(12), C.dim)
+	local t = Text(page, UI.TextFont(UI.TYPE.body), C.dim)
 	t:SetPoint("TOPLEFT", left or L.pad + 2, -(L.head0 + 12))
 	t:SetPoint("RIGHT", page, "RIGHT", -L.pad, 0)
 	t:SetWordWrap(true)
@@ -469,15 +487,15 @@ local function FriendRow(list)
 	row.invite:SetPoint("RIGHT", -6, 0)
 	row.invite:HookScript("OnEnter", InviteTip)
 	row.invite:HookScript("OnLeave", function(self) UI.TipHide(self) end)
-	row.where = Text(row, UI.TextFont(11), C.dim)
+	row.where = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
 	row.where:SetPoint("TOPRIGHT", -40, -5)
 	row.where:SetJustifyH("RIGHT")
-	row.name = Text(row, UI.NameFont(13), C.text)
+	row.name = Text(row, UI.NameFont(UI.TYPE.label), C.text)
 	row.name:SetPoint("TOPLEFT", L.slot + 14, -4)
 	row.star = row:CreateTexture(nil, "ARTWORK")
-	row.star:SetTexture(Skin.GLYPH.star)
+	UI.Mipped(row.star, Skin.GLYPH.star)
 	UI.GlyphFit(row.star, 11)
-	row.char = Text(row, UI.TextFont(11), C.dim)
+	row.char = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
 	row.char:SetPoint("TOPLEFT", L.slot + 14, -20)
 	row.char:SetPoint("RIGHT", -40, 0)
 	row:SetScript("OnClick", function(self, button)
@@ -517,10 +535,11 @@ local function DrawFriend(row, f)
 	row.name:SetText(FriendsListUtil.GetFriendAccountNameText(a))
 	row.name:SetTextColor(FriendsListUtil.GetFriendNameDisplayColor(a):GetRGB())
 	-- Where they are on the right; the name gives way to it.
+	-- Rows are reused: measure the words, not the width the last friend left behind.
 	row.where:SetText(playing and (g.areaName or "") or "")
-	row.where:SetWidth(math.min(150, math.ceil(row.where:GetStringWidth()) + 1))
+	row.where:SetWidth(math.min(150, math.ceil(row.where:GetUnboundedStringWidth()) + 1))
 	local room = L.w - 2 * L.pad - 10 - (L.slot + 14) - 40 - row.where:GetWidth() - 22
-	local wide = math.min(room, math.ceil(row.name:GetStringWidth()))
+	local wide = math.min(room, math.ceil(row.name:GetUnboundedStringWidth()))
 	row.name:SetWidth(wide)
 	row.star:ClearAllPoints()
 	row.star:SetPoint("LEFT", row.name, "LEFT", wide + 4, 1)
@@ -578,11 +597,11 @@ local function BuildFriends(page)
 	pres:SetSize(34, 20)
 	pres:SetPoint("TOPLEFT", L.pad, -(L.head0 + 6))
 	pres.dot = pres:CreateTexture(nil, "OVERLAY")
-	pres.dot:SetTexture(Skin.GLYPH.dot)
+	UI.Mipped(pres.dot, Skin.GLYPH.dot)
 	UI.GlyphFit(pres.dot, 8)
 	pres.dot:SetPoint("LEFT", 7, 0)
 	pres.caret = pres:CreateTexture(nil, "OVERLAY")
-	pres.caret:SetTexture(Skin.GLYPH.caret)
+	UI.Mipped(pres.caret, Skin.GLYPH.caret)
 	UI.GlyphFit(pres.caret, 8)
 	pres.caret:SetPoint("RIGHT", -5, 0)
 	UI.KeyPress(pres, { fill = C.bg, glyphs = { pres.caret }, sink = { pres.dot, pres.caret } })
@@ -600,9 +619,9 @@ local function BuildFriends(page)
 	local tag = CreateFrame("Button", nil, page)
 	tag:SetHeight(22)
 	tag:SetPoint("TOPLEFT", L.pad + 42, -(L.head0 + 5))
-	tag.name = Text(tag, UI.TitleFont(15), C.head)
+	tag.name = Text(tag, UI.TitleFont(UI.TYPE.card), C.head)
 	tag.name:SetPoint("LEFT")
-	tag.number = Text(tag, UI.TextFont(11), C.dim)
+	tag.number = Text(tag, UI.TextFont(UI.TYPE.note), C.dim)
 	tag.number:SetPoint("BOTTOMLEFT", tag.name, "BOTTOMRIGHT", 1, 1)
 	tag:SetScript("OnClick", function(self)
 		local mine = BNet_GetBattleTagSelf()
@@ -625,12 +644,12 @@ local function BuildFriends(page)
 	say:SetPoint("TOPLEFT", L.pad + 40, -(L.head0 + 27))
 	say:SetPoint("RIGHT", page, "RIGHT", -(L.pad + 28), 0)
 	say:SetAutoFocus(false)
-	say:SetFontObject(UI.TextFont(11))
+	say:SetFontObject(UI.TextFont(UI.TYPE.note))
 	say:SetTextInsets(3, 3, 0, 0)
 	say:SetMaxLetters(L.most)
 	UI.Skin(say, C.bg, C.border)
 	UI.SetBorder(say, C.border)
-	say.hint = Text(say, UI.TextFont(11), C.dim)
+	say.hint = Text(say, UI.TextFont(UI.TYPE.note), C.dim)
 	say.hint:SetPoint("LEFT", 3, 0)
 	say.hint:SetText(WORDS.message)
 	local function Rest(self)
@@ -657,7 +676,7 @@ local function BuildFriends(page)
 	say.Rest = Rest
 	own.say = say
 
-	own.down = Text(page, UI.TextFont(12), C.bad)
+	own.down = Text(page, UI.TextFont(UI.TYPE.body), C.bad)
 	own.down:SetPoint("LEFT", page, "TOPLEFT", L.pad + 42, -(L.head0 + 16))
 	own.down:SetText(WORDS.unavailable)
 
@@ -678,13 +697,13 @@ local function BuildFriends(page)
 	funnel:SetSize(48, L.find)
 	funnel:SetPoint("TOPRIGHT", -L.pad, -(L.top + 5))
 	funnel.glyph = funnel:CreateTexture(nil, "OVERLAY")
-	funnel.glyph:SetTexture(Skin.GLYPH.funnel)
+	UI.Mipped(funnel.glyph, Skin.GLYPH.funnel)
 	UI.GlyphFit(funnel.glyph, 12)
 	funnel.glyph:SetPoint("LEFT", 7, 0)
-	funnel.count = Text(funnel, UI.NameFont(11), C.text)
+	funnel.count = Text(funnel, UI.NameFont(UI.TYPE.note), C.text)
 	funnel.count:SetPoint("LEFT", funnel.glyph, "RIGHT", 3, 0)
 	funnel.caret = funnel:CreateTexture(nil, "OVERLAY")
-	funnel.caret:SetTexture(Skin.GLYPH.caret)
+	UI.Mipped(funnel.caret, Skin.GLYPH.caret)
 	UI.GlyphFit(funnel.caret, 8)
 	funnel.caret:SetPoint("RIGHT", -6, 0)
 	UI.KeyPress(funnel, { words = funnel.count, glyphs = { funnel.glyph, funnel.caret }, sink = { funnel.glyph, funnel.caret, funnel.count } })
@@ -697,7 +716,7 @@ local function BuildFriends(page)
 
 	own.friends = List(page, L.top + L.find + 12, L.pad + L.foot + 8)
 	own.friendsEmpty = Empty(page)
-	own.tally = Text(page, UI.TextFont(11), C.dim)
+	own.tally = Text(page, UI.TextFont(UI.TYPE.note), C.dim)
 	own.tally:SetPoint("BOTTOMLEFT", L.pad + 2, L.pad + 6)
 	own.add = UI.Button(page, WORDS.addFriend, 130, function() AddFriendFrame_Show() end)
 	own.add:SetHeight(L.foot)
@@ -773,16 +792,23 @@ local function DrawFriends()
 			list.y = list.y + L.gap
 		end
 	end
-	Finish(list)
+	-- Then what another file lists under them (your character friends): each says how many it holds, shown or not.
 	local total, online = BNGetNumFriends()
-	if #favs + #rest == 0 then
-		if not up then own.friendsEmpty:Say(WORDS.unavailable)
-		elseif (total or 0) == 0 then own.friendsEmpty:Say(WORDS.nobody, WORDS.nobodySay)
+	total, online = total or 0, online or 0
+	local listed = #favs + #rest
+	for _, more in ipairs(X.friendParts) do
+		local shown, all, on = more(list, S.search:lower(), S.filters)
+		listed, total, online = listed + shown, total + all, online + on
+	end
+	Finish(list)
+	if listed == 0 then
+		if not up and total == 0 then own.friendsEmpty:Say(WORDS.unavailable)
+		elseif total == 0 then own.friendsEmpty:Say(WORDS.nobody, WORDS.nobodySay)
 		else own.friendsEmpty:Say(WORDS.none, WORDS.noneSay) end
 	else
 		own.friendsEmpty:Hide()
 	end
-	own.tally:SetText(WORDS.online:format(UI.Wrap(C.good, online or 0), total or 0))
+	own.tally:SetText(WORDS.online:format(UI.Wrap(C.good, online), total))
 	own.add:SetUsable(not C_SocialRestrictions.IsFriendsDisabled())
 end
 
@@ -816,15 +842,15 @@ local function RequestRow(list)
 	Hot(row)
 	SlotOf(row, L.slot)
 	row.pip:Hide()
-	row.name = Text(row, UI.NameFont(13), C.text)
+	row.name = Text(row, UI.NameFont(UI.TYPE.label), C.text)
 	row.name:SetPoint("TOPLEFT", L.slot + 14, -9)
-	row.sub = Text(row, UI.TextFont(11), C.dim)
+	row.sub = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
 	row.sub:SetPoint("TOPLEFT", L.slot + 14, -27)
 	row.decline = UI.Button(row, DECLINE, 84, Decline)
 	row.decline:SetHeight(22)
 	row.decline:SetPoint("RIGHT", -6, 0)
 	row.decline.caret = row.decline:CreateTexture(nil, "OVERLAY")
-	row.decline.caret:SetTexture(Skin.GLYPH.caret)
+	UI.Mipped(row.decline.caret, Skin.GLYPH.caret)
 	UI.GlyphFit(row.decline.caret, 7)
 	row.decline.caret:SetPoint("RIGHT", -7, 0)
 	UI.Tint(row.decline.caret, C.dim)
@@ -880,9 +906,9 @@ local function JoinRow(list)
 	row:SetHeight(L.tall)
 	row:EnableMouse(true)
 	SlotOf(row, L.slot)
-	row.name = Text(row, UI.NameFont(13), C.text)
+	row.name = Text(row, UI.NameFont(UI.TYPE.label), C.text)
 	row.name:SetPoint("TOPLEFT", L.slot + 14, -9)
-	row.sub = Text(row, UI.TextFont(11), C.dim)
+	row.sub = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
 	row.sub:SetPoint("TOPLEFT", L.slot + 14, -27)
 	row.ask = UI.Button(row, WORDS.ask, 96, function(self)
 		local guid = self:GetParent().guid
@@ -980,10 +1006,10 @@ local function Member(parent)
 	row.role = row:CreateTexture(nil, "ARTWORK")
 	row.role:SetSize(11, 11)
 	row.role:SetPoint("RIGHT", -5, 0)
-	row.level = Text(row, UI.TextFont(10), C.dim)
+	row.level = Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.level:SetPoint("RIGHT", -22, 0)
 	row.level:SetJustifyH("RIGHT")
-	row.name = Text(row, UI.NameFont(12), C.text)
+	row.name = Text(row, UI.NameFont(UI.TYPE.body), C.text)
 	row.name:SetPoint("LEFT", 20, 0)
 	row.name:SetPoint("RIGHT", row.level, "LEFT", -4, 0)
 	row:SetScript("OnClick", function(self)
@@ -1027,7 +1053,7 @@ local function BuildRaid(page)
 		chip.icon:SetSize(11, 11)
 		chip.icon:SetPoint("LEFT", 6, 0)
 		chip.icon:SetAtlas(ROLE_ATLAS[role], false)
-		chip.text = Text(chip, UI.NameFont(10), C.dim)
+		chip.text = Text(chip, UI.NameFont(UI.TYPE.small), C.dim)
 		chip.text:SetPoint("LEFT", chip.icon, "RIGHT", 4, 0)
 		chip.role = role
 		own.roles[i] = chip
@@ -1049,10 +1075,10 @@ local function BuildRaid(page)
 		local box = CreateFrame("Frame", nil, groups)
 		box:SetSize(L.group, L.groupH)
 		box:SetPoint("TOPLEFT", ((g - 1) % 2) * (L.group + L.groupGap), -math.floor((g - 1) / 2) * (L.groupH + L.groupGap))
-		box.title = Text(box, UI.TitleFont(12), C.head)
+		box.title = Text(box, UI.TitleFont(UI.TYPE.body), C.head)
 		box.title:SetPoint("TOPLEFT", 0, -2)
 		box.title:SetText(GROUP_NUMBER:format(g))
-		box.tally = Text(box, UI.TextFont(10), C.dim)
+		box.tally = Text(box, UI.TextFont(UI.TYPE.small), C.dim)
 		box.tally:SetPoint("TOPRIGHT", 0, -3)
 		box.rule = Shop.Rule(box)
 		box.rule:SetPoint("TOPLEFT", 0, -17)
@@ -1069,7 +1095,7 @@ local function BuildRaid(page)
 		box.count = 0
 		own.groups[g] = box
 	end
-	own.raidNote = Text(page, UI.TextFont(11), C.dim)
+	own.raidNote = Text(page, UI.TextFont(UI.TYPE.note), C.dim)
 	own.raidNote:SetPoint("BOTTOMLEFT", L.pad + 112, L.pad + 6)
 	own.raidInfo = UI.Button(page, WORDS.raidInfo, 100, function() Go("raidinfo") end)
 	own.raidInfo:SetHeight(L.foot)
@@ -1161,10 +1187,10 @@ local function LineRow(list)
 	row.glyph = row:CreateTexture(nil, "ARTWORK")
 	UI.GlyphFit(row.glyph, 11)
 	row.glyph:SetPoint("LEFT", 8, 0)
-	row.right = Text(row, UI.TextFont(11), C.dim)
+	row.right = Text(row, UI.TextFont(UI.TYPE.note), C.dim)
 	row.right:SetPoint("RIGHT", -8, 0)
 	row.right:SetJustifyH("RIGHT")
-	row.name = Text(row, UI.NameFont(12), C.text)
+	row.name = Text(row, UI.NameFont(UI.TYPE.body), C.text)
 	row.name:SetPoint("LEFT", 26, 0)
 	row.name:SetPoint("RIGHT", row.right, "LEFT", -8, 0)
 	row:SetScript("OnClick", function(self)
@@ -1261,7 +1287,7 @@ local function DrawIgnore()
 	for _, e in ipairs(all) do
 		local row = PutRow(list, LineRow, L.slim)
 		row.pick = e
-		row.glyph:SetTexture(Skin.GLYPH.block)
+		UI.Mipped(row.glyph, Skin.GLYPH.block)
 		UI.GlyphFit(row.glyph, 11)
 		UI.Tint(row.glyph, C.bad)
 		row.glyph:Show()
@@ -1329,7 +1355,7 @@ local function Tab(def)
 	badge:SetPoint("TOPRIGHT", tab, "TOPRIGHT", -2, -2)
 	badge:SetFrameLevel(tab:GetFrameLevel() + 8)
 	UI.Skin(badge, C.fill, C.hot)
-	badge.text = Text(badge, UI.NameFont(9), C.text)
+	badge.text = Text(badge, UI.NameFont(UI.TYPE.tiny), C.text)
 	Shy.Theme.Centre(badge.text, badge)
 	tab.badge = badge
 	tab.def = def
@@ -1337,7 +1363,7 @@ local function Tab(def)
 		PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
 		Go(self.def.key)
 	end)
-	tab:SetScript("OnEnter", function(self) UI.Tip(self, Global(self.def.title), nil, { side = "RIGHT" }) end)
+	tab:SetScript("OnEnter", function(self) UI.Tip(self, self.def.name or Global(self.def.title), nil, { side = "RIGHT" }) end)
 	tab:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	return tab
 end
@@ -1351,7 +1377,7 @@ local function PaintTab(tab, on)
 	tab.wash:SetShown(on)
 	tab.line:SetShown(on)
 	tab.slot:Steel(on and C.hot or nil)
-	local v = on and 1 or 0.74
+	local v = on and 1 or UI.TAB_DIM
 	tab.icon:SetVertexColor(v, v, v)
 	local n = (not on) and tab.def.count and tab.def.count() or 0
 	tab.badge.text:SetText(n > 0 and n or "")
@@ -1378,14 +1404,21 @@ end
 
 local BUILD = { friends = BuildFriends, requests = BuildRequests, join = BuildJoin, raid = BuildRaid,
 	raidinfo = BuildRaidInfo, ignore = BuildIgnore }
+local DRAW = { friends = DrawFriends, requests = DrawRequests, join = DrawJoin, raid = DrawRaid,
+	raidinfo = DrawRaidInfo, ignore = DrawIgnore }
 
-local function Build()
+-- The window's secure parts, its box and ×, made out of a fight: in turn after login, or as a fight begins, so a first
+-- opening in a fight is ours whole. Its pages are ours, made as it first opens, in a fight too. -> whether it stands.
+local function Shell()
+	if own.box then return true end
+	if InCombatLockdown() then return false end
 	local f = Frame()
 	local box = UI.Window({
 		id = "shyskin.social", portrait = "Interface\\Icons\\Achievement_GuildPerk_EverybodysFriend", title = Global("SOCIAL_UI_FRIENDS_TAB_NAME"),
 		width = L.w, height = L.h,
 		point = { "LEFT", "LEFT", 60, 30 },
-		shown = function() return M ~= nil and M.on == true end,
+		-- (On while the part is: made before the window first opens, it shows with it, in a fight too.)
+		shown = function() return M ~= nil and M:IsOn() end,
 		secure = true, inCombat = true,
 		head = { size = "window", title = Global("SOCIAL_UI_FRIENDS_TAB_NAME"), close = false },
 	})
@@ -1394,6 +1427,12 @@ local function Build()
 	own.close = CloseKey(box, f)
 	-- Opens and closes with the game's window.
 	box:SetParent(f)
+	return true
+end
+
+local function Build()
+	Shell()
+	local box = own.box
 	-- Its pages stand on its body: clear of the look's work round the edge (UI.Body).
 	local body = UI.Body(box)
 	own.pages = {}
@@ -1406,6 +1445,7 @@ local function Build()
 	end
 	own.tabs = {}
 	for i, def in ipairs(PAGES) do own.tabs[i] = Tab(def) end
+	own.built = true
 end
 
 -- The game's window, emptied: every piece of it in the attic, its art hidden, no mouse. Its tabs are made the first
@@ -1438,19 +1478,19 @@ local function Draw()
 	local key = S.page
 	local tabKey = UNDER[key] or key
 	local offered
-	for _, def in ipairs(PAGES) do if def.key == tabKey and def.has() then offered = true end end
+	for _, def in ipairs(PAGES) do if def.key == tabKey and not def.theirs and def.has() then offered = true end end
 	if not offered then
-		for _, def in ipairs(PAGES) do if not offered and def.has() then key, tabKey, offered = def.key, def.key, true end end
+		for _, def in ipairs(PAGES) do
+			if not offered and not def.theirs and def.has() then key, tabKey, offered = def.key, def.key, true end
+		end
 		S.page = key
 	end
 	for k, page in pairs(own.pages) do page:SetShown(k == key) end
-	local title = {
-		friends = Global("SOCIAL_UI_FRIENDS_TAB_NAME"), requests = Global("SOCIAL_UI_FRIEND_REQUESTS_TAB_NAME"),
-		join = Global("SOCIAL_UI_QUICK_JOIN_TAB_NAME"), raid = Global("SOCIAL_UI_RAID_TAB_NAME"),
-		raidinfo = WORDS.raidInfo, ignore = Global("IGNORE_LIST"),
-	}
-	own.box.head.title:SetText(title[key] or "")
-	UI.WindowTitle(own.box, title[key] or "")   -- (and the title bar's, in a look that has one)
+	local def = Page(key)
+	local title = (key == "raidinfo" and WORDS.raidInfo) or (key == "ignore" and Global("IGNORE_LIST"))
+		or (def and (def.name or Global(def.title))) or ""
+	own.box.head.title:SetText(title)
+	UI.WindowTitle(own.box, title)   -- (and the title bar's, in a look that has one)
 	-- The tabs the game offers, one under another.
 	local last
 	for _, tab in ipairs(own.tabs) do
@@ -1469,29 +1509,67 @@ local function Draw()
 	end
 	for _, tab in ipairs(own.tabs) do ns.SideRule(tab.rule, tab:IsShown() and tab ~= last) end
 	if own.spine then own.spine:Fit(last) end
-	if key == "friends" then DrawFriends()
-	elseif key == "requests" then DrawRequests()
-	elseif key == "join" then DrawJoin()
-	elseif key == "raid" then DrawRaid()
-	elseif key == "raidinfo" then DrawRaidInfo()
-	elseif key == "ignore" then DrawIgnore() end
+	if DRAW[key] then DRAW[key]() end
 end
 
 Refresh = function()
 	local f = Frame()
-	if not (M and M.on and own.box and f and f:IsShown()) then return end
+	if not (M and M.on and own.built and f and f:IsShown()) then return end
 	Shop.Try(M, Draw)
 end
 
 Stale = Shop.Later(function() Refresh() end)
 
+-- A page comes into sight, or goes: what it asks the game for while it is up (its `enter`, its `leave`).
+local function Entered(key, on)
+	local def = Page(key)
+	local fn = def and (on and def.enter or not on and def.leave)
+	if fn then fn() end
+end
+
+-- A page of the game's we haven't made new: the window is the game's own, at that tab, until it closes. Not in a
+-- fight: its pieces can't come back there.
+local function Theirs(def)
+	if InCombatLockdown() then
+		UIErrorsFrame:AddMessage(ERR_NOT_IN_COMBAT, RED_FONT_COLOR:GetRGBA())
+		return
+	end
+	Entered(S.page, false)
+	Shy.Hover.Close()
+	S.theirs = true
+	M:Refresh()
+	SocialUIControl.OpenToTab(SocialUITabType[def.tab])
+end
+
 Go = function(key)
 	if S.page == key then return end
+	local def = Page(key)
+	if def and def.theirs then return Theirs(def) end
+	Entered(S.page, false)
 	S.page = key
 	if key == "raidinfo" then RequestRaidInfo() end
+	Entered(key, true)
 	Shy.Hover.Close()
 	Refresh()
 end
+
+-- What the other pages build on.
+--   X.AddPage(def)   def as PAGES' rows, with build(page), draw(), and optionally before (the page it stands
+--                    before), name (our word for it, where the game has none), enter(), leave(), events = { ... }
+--   X.friendParts    functions (list, want, filters) laying more under your friends; each returns shown, all, online
+function X.AddPage(def)
+	local at = #PAGES + 1
+	for i, page in ipairs(PAGES) do
+		if page.key == def.before then at = i end
+	end
+	table.insert(PAGES, at, def)
+	BUILD[def.key], DRAW[def.key] = def.build, def.draw
+end
+X.L, X.WORDS, X.PRESENCE, X.own, X.state = L, WORDS, PRESENCE, own, S
+X.Text, X.Global, X.Plain, X.Fill, X.Hot, X.SlotOf, X.SetPip, X.Beside = Text, Global, Plain, Fill, Hot, SlotOf, SetPip, Beside
+X.List, X.Start, X.PutHead, X.PutRow, X.Finish, X.Empty, X.Lead = List, Start, PutHead, PutRow, Finish, Empty, Lead
+X.Refresh = function() Refresh() end
+X.Stale = function() Stale() end
 
 -- The module
 
@@ -1506,43 +1584,85 @@ local TO_PAGE = {}
 
 local function Hook()
 	local f = Frame()
-	TO_PAGE = {
-		[SocialUITabType.Friends] = "friends", [SocialUITabType.QuickJoin] = "join",
-		[SocialUITabType.FriendRequests] = "requests", [SocialUITabType.RaidList] = "raid",
-	}
+	-- The secure parts in their turn, out of the login's moment; a fight beginning first makes them then (the game
+	-- says so before it locks anything).
+	local early = CreateFrame("Frame")
+	local function Made()
+		if own.box or not M:IsOn() then return end
+		if Shell() then early:UnregisterAllEvents() end
+	end
+	early:RegisterEvent("PLAYER_REGEN_DISABLED")
+	early:SetScript("OnEvent", Shy.Clocked("skin: the friends window's secure parts, as a fight begins", Made))
+	C_Timer.After(L.turn, Shy.Clocked("skin: the friends window's secure parts, in turn", Made))
+	TO_PAGE = {}
+	for _, def in ipairs(PAGES) do
+		local tab = def.tab and SocialUITabType[def.tab]
+		if tab then TO_PAGE[tab] = def end
+	end
 	local SIDE = { [SocialUISideWindowType.IgnoreListFrame] = "ignore", [SocialUISideWindowType.RaidInfoFrame] = "raidinfo" }
 	local function Asked(tab, side)
 		if not M.on then return end
-		local key = (side and SIDE[side]) or TO_PAGE[tab]
-		if key then
+		local def = TO_PAGE[tab]
+		-- (The game asked for a page that is its own: the window is the game's for this showing.)
+		if def and def.theirs and not (side and SIDE[side]) then
+			if def.has() and not InCombatLockdown() then
+				S.theirs = true
+				M:Refresh()
+			end
+			return
+		end
+		local key = (side and SIDE[side]) or (def and def.key)
+		if key and key ~= S.page then
+			if f:IsShown() then Entered(S.page, false) end
 			S.page = key
 			if key == "raidinfo" then RequestRaidInfo() end
-			Stale()
+			if f:IsShown() then Entered(key, true) end
 		end
+		if key then Stale() end
 	end
 	hooksecurefunc(SocialUIControl, "ToggleToTab", function(tab) Asked(tab) end)
 	hooksecurefunc(SocialUIControl, "OpenToTab", function(tab) Asked(tab) end)
 	hooksecurefunc(SocialUIControl, "ToggleToTabAndSideWindow", function(tab, side) Asked(tab, side) end)
 	f:HookScript("OnShow", function()
-		if not M.on then return end
+		if not (M.on and own.built) then return end   -- (not built: a reload in a fight, the game's own till it ends)
 		if M.kit then Emptied(M.kit) end   -- its tabs, made as it opens
+		Entered(S.page, true)
 		Refresh()
 	end)
 	f:HookScript("OnHide", function()
 		if own.say then own.say:ClearFocus() end
 		if own.search then own.search:ClearFocus() end
+		-- (The game's own window, shown for a page of its own, closed: ours stands in again.)
+		if S.theirs then
+			S.theirs = nil
+			M:Refresh()
+			return
+		end
+		if M.on then Entered(S.page, false) end
 	end)
 	local watch = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do watch:RegisterEvent(event) end
+	-- (A page's own events: one this client doesn't have is left out, and the page draws as it is opened.)
+	for _, def in ipairs(PAGES) do
+		for _, event in ipairs(def.events or {}) do
+			if not pcall(watch.RegisterEvent, watch, event) then geterrorhandler()("social: no event " .. event) end
+		end
+	end
 	watch:SetScript("OnEvent", function()
-		if M.on and own.box and Frame():IsShown() then Stale() end
+		if M.on and own.built and Frame():IsShown() then Stale() end
 	end)
 end
 
 local function Paint(m, kit)
 	m.kit = kit
+	-- Built as the window first opens, on the secure parts made before (Shell). Only a reload in a fight leaves none:
+	-- the game's own window then, until the fight ends.
+	if not Shell() then
+		ns.AfterCombat("social:build", function() if M.on and not own.built then M:Refresh() end end)
+		return
+	end
 	Shop.Try(m, function()
-		if not own.box then Build() end
+		if not own.built then Build() end
 		Shy.HUD.Update(own.box)
 		own.spine = ns.Spine(kit, own.box, "socialSpine")
 		Emptied(kit)
@@ -1569,10 +1689,12 @@ end
 M = ns.Module({
 	id = "social",
 	title = "Social",
-	desc = "Your friends list gets a new window with where everyone is, friend requests and Quick Join.",
+	desc = "Your friends list gets a new window with where everyone is, who you played with, Who, requests and your raid.",
 	group = "rebuilt",
-	words = "friends ignore raid who",
+	words = "friends ignore raid who allies recent quick join requests",
 	Ready = function() return SocialUIFrame ~= nil end,
+	opens = Frame,   -- (built as it first opens, not at login)
+	yields = function() return S.theirs == true end,   -- (the game's own window, shown for a page we haven't made)
 	Hook = Hook,
 	Paint = Paint,
 	Clear = Clear,

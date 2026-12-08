@@ -21,7 +21,10 @@ local open = false
 local queue, asking, askedAt = {}, nil, 0
 local remind = {}    -- items you asked to check at the auction house: [item] = true
 
-function A.IsOpen() return open end
+-- (Read here only while the auction addon is off: asked live, since either may be turned off and on.)
+local function Ours() return not T.asleep and Shy.addons.Auction == nil end
+
+function A.IsOpen() return open and Ours() end
 function A.Busy() return asking ~= nil or #queue > 0 end
 
 -- To check at the auction house when you next open it.
@@ -103,7 +106,7 @@ end
 
 -- What the game said of an item: kept, and the next one asked.
 local function Heard(item, key)
-	if not T.db.auction then return end
+	if not T.db.auction or not Ours() then return end
 	local least = Lowest(item, key)
 	if asking == item then
 		Answered(item, least)
@@ -113,7 +116,7 @@ local function Heard(item, key)
 end
 
 function Next()
-	if not open or asking then return end
+	if not A.IsOpen() or asking then return end
 	if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end   -- AUCTION_HOUSE_THROTTLED_SYSTEM_READY asks again
 	local item = table.remove(queue, 1)
 	if not item then
@@ -135,7 +138,7 @@ end
 
 -- Looks up every item that wants a price (or those given), one after another.
 function A.Check(items)
-	if not open then return false end
+	if not A.IsOpen() then return false end
 	for _, item in ipairs(items or A.Wanting()) do
 		local there = asking == item
 		for _, queued in ipairs(queue) do
@@ -164,7 +167,7 @@ local events = CreateFrame("Frame")
 local handlers = {
 	AUCTION_HOUSE_SHOW = function()
 		open = true
-		if not T.db.auction then return end
+		if not T.db.auction or not Ours() then return end
 		local now = {}
 		for item in pairs(remind) do now[#now + 1] = item end
 		if T.db.autoCheck then A.Check() elseif #now > 0 then A.Check(now) end
@@ -185,9 +188,9 @@ local handlers = {
 	end,
 }
 
--- (With the auction addon on, the auction house is its own to read: it keeps the one price book.)
+-- (With the auction addon on, the auction house is its own to read: it keeps the one price book. Heard always, so
+-- reading here starts as soon as it is turned off.)
 function A.Start()
-	if Shy.addons.Auction then return end
 	for event in pairs(handlers) do events:RegisterEvent(event) end
 	events:SetScript("OnEvent", Shy.Clocked("farm: the auction house", function(_, event, ...)
 		local ok, err = pcall(handlers[event], ...)

@@ -14,6 +14,9 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyHits",
 	smallIcon = MEDIA .. "ShyHitsSmall",
 	savedVariables = "ShyHitsDB",
+	-- What a code of your setup carries. `mine` stays yours: the game's settings as you had them.
+	share = { settings = "friends gainCoin gainHonor gainRep gainSkill gainXP gameFont healer lettering motion on party place plates raid schools "
+		.. "size weigh words you", mine = "cvars" },
 	defaults = {
 		on = true,
 		plates = true,

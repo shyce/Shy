@@ -10,7 +10,7 @@ Shy.Tails = {
 	Eclipse = { w = 22, h = 13, up = 3, drop = 9.00, layers = { "Edge" } },
 	Riveted = { w = 22, h = 13, up = 3, drop = 9.00, layers = { "Edge" } },
 	Charred = { w = 22, h = 13, up = 3, drop = 9.00, layers = { "Edge" } },
-	Matrix = { w = 34, h = 16, up = 6, drop = 9.00, layers = { "Edge" } },
+	Terminal = { w = 34, h = 16, up = 6, drop = 9.00, layers = { "Edge" } },
 	Salvage = { w = 48, h = 20, up = 9, drop = 9.19, layers = { "Edge" } },
 	GalaxyFine = { w = 30, h = 15, up = 5, drop = 9.00, layers = { "Edge" } },
 	GalaxyMedium = { w = 30, h = 15, up = 5, drop = 9.00, layers = { "Edge" } },
@@ -26,4 +26,5 @@ Shy.Tails = {
 	GroveWoods = { w = 46, h = 22, up = 7, drop = 9.92, layers = { "Rim", "Vine", "Key", "Light" } },
 	GroveFlowers = { w = 48, h = 22, up = 7, drop = 9.92, layers = { "Rim", "Vine", "Key", "Light" } },
 	GroveCave = { w = 50, h = 23, up = 7, drop = 9.92, layers = { "Rim", "Vine", "Key", "Light" } },
+	Yule = { w = 50, h = 24, up = 7, drop = 9.92, layers = { "Rim", "Fir" } },
 }

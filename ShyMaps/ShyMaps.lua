@@ -42,6 +42,11 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyMaps",
 	smallIcon = MEDIA .. "ShyMapsSmall",
 	savedVariables = "ShyMapsDB",
+	-- What a code of your setup carries. `mine` stays yours: who sees where you are, whose notes you take, what you want.
+	share = { settings = "coords directions drops dungeons flights fog follow followSmart friends guild journal links notesOn on overlay "
+		.. "overlayMarks overlayNight overlayOpacity places quietInside rares remember routes spirits style travel zones",
+		places = "windowScale", mine = "journal.open notesFromGroup share shareGuild want windowHome",
+		items = { ["journal.sort"] = { "chance", "upgrade" } } },
 	defaults = {
 		on = true,
 		style = "terrain",  -- a zone's map: "terrain" (the ground from overhead) | "drawn" (the game's art)
@@ -199,11 +204,12 @@ function T:Say(words)
 end
 
 -- Each layer's switch, as written in the settings and the map's menu. needs: the addon it shows nothing without.
+-- way: it shows nothing without ShyWay (Shy.Way.missing while it's off), so the switch goes too.
 ns.SWITCHES = {
 	{ key = "zones", label = "Place names" },
 	{ key = "flights", label = "Flight points" },
-	{ key = "routes", label = "Flight routes" },
-	{ key = "travel", label = "Boats and zeppelins" },
+	{ key = "routes", label = "Flight routes", way = true },
+	{ key = "travel", label = "Boats and zeppelins", way = true },
 	{ key = "dungeons", label = "Dungeon entrances" },
 	{ key = "spirits", label = "Spirit healers" },
 	{ key = "places", label = "Points of interest" },
@@ -258,7 +264,7 @@ function T:MapMenu(root)
 			root:CreateDivider()
 		elseif key == "town" then
 			Town(root)
-		elseif switch and (not switch.needs or Shy.addons[switch.needs]) then
+		elseif switch and (not switch.needs or Shy.addons[switch.needs]) and not (switch.way and Shy.Way.missing) then
 			root:CreateCheckbox(switch.label, function() return T.db[switch.key] == true end, function()
 				T.db[switch.key] = not T.db[switch.key]
 				ns.Apply()
@@ -351,7 +357,7 @@ local placeable = {}
 function ns.OnMap(map, continent, north, west)
 	local ok = placeable[map]
 	if ok == nil then
-		local info = C_Map.GetMapInfo(map)
+		local info = Shy.MapInfo(map)
 		ok = info ~= nil and (info.mapType == Enum.UIMapType.Continent or info.mapType == Enum.UIMapType.Zone)
 		placeable[map] = ok
 	end

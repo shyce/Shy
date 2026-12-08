@@ -204,7 +204,7 @@ local function LayOutInAFight()
 	Check.Say("C4", ok, ok and (tostring(result) .. " slots laid out in a fight") or tostring(result))
 end
 
-function Check.Init()
+local function Start()
 	local buttons = ns.BankWindow and ns.BankWindow.BuyButtons() or {}
 	if #buttons == 0 then return end   -- the windows were not built
 
@@ -283,6 +283,11 @@ function Check.Init()
 			SayUses()
 		end
 	end)
+end
+
+-- Once the bank's window is made (in the turns after login: Window.Ahead).
+function Check.Init()
+	ns.Window.Ahead(Start)
 end
 
 local function Ours()

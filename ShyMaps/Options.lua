@@ -68,7 +68,6 @@ local list = {
 	apply = function() ns.Apply() end,
 	reset = function()
 		T:ResetDB()   -- saved views, notes and what you saw drop are kept
-		if Routed() then Shy.Way.Share.SetOn(true) end
 		ns.Apply()
 	end,
 
@@ -130,7 +129,8 @@ local people = {}
 for _, item in ipairs(ns.SWITCHES) do
 	local layer = LAYER[item.key]
 	if layer then
-		Add({ { key = item.key, label = item.label, needs = item.needs, enabled = On, words = layer.words, desc = layer.desc } })
+		Add({ { key = item.key, label = item.label, needs = item.needs, enabled = On, words = layer.words, desc = layer.desc,
+			shown = item.way and Routed or nil } })
 	else
 		people[item.key] = { key = item.key, label = item.label, enabled = On, desc = PEOPLE[item.key] }
 	end
@@ -146,10 +146,8 @@ Add({
 	people.guild,
 	{ key = "shareGuild", label = "Share with your guild", sub = true, enabled = Guild,
 		words = "location privacy", desc = "Guild members with this map see you on theirs." },
-	{ label = "Suggested routes", default = true, shown = Routed, apply = Kept, words = "shared pin offer",
-		get = function() return Shy.Way.Share.On() end, set = function(v) Shy.Way.Share.SetOn(v) end,
-		desc = "When a friend or someone in your group shares a pin, you can take it as a route or pass." },
-	{ key = "notesFromGroup", label = "Group pins as notes", sub = true, shown = Routed, apply = Kept,
+	-- (Whether pins come at all is ShyWay's "Suggested routes".)
+	{ key = "notesFromGroup", label = "Group pins as notes", shown = Routed, apply = Kept,
 		enabled = Suggested,
 		desc = "A pin someone in your group shares is saved as a note too." },
 })

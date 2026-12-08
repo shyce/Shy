@@ -19,6 +19,29 @@ local Theme, watched = ns.Theme, ns.watched
 -- Two choices, each with a little board: the keys you move with lit in your color.
 local MINI = { cap = 15, gap = 2, tall = 76, apart = 12, rows = { { 0, "QWERT" }, { 0.35, "ASDFG" }, { 0.75, "ZXCVB" } } }
 
+-- Its caps are made ahead a few a frame while the /shy window is open (Keys.AheadMini), as the big board's are.
+local minis, aside = {}, CreateFrame("Frame")
+aside:Hide()
+local function MakeMini(parent)
+	local cap = CreateFrame("Button", nil, parent)
+	cap:SetSize(MINI.cap, MINI.cap)
+	cap:EnableMouse(false)   -- (a picture: the click is the choice's it stands on)
+	UI.KeyPlate(cap)
+	cap.words = UI.Text(cap, "", UI.TYPE.tiny, true, C.dim)
+	Shy.Theme.Centre(cap.words, cap)
+	return cap
+end
+-- Little caps for `boards` boards, made until `deadline`: true once they are there.
+function Keys.AheadMini(boards, deadline)
+	local want = 0
+	for _, row in ipairs(MINI.rows) do want = want + #row[2] end
+	while #minis < boards * want do
+		if debugprofilestop() > deadline then return false end
+		minis[#minis + 1] = MakeMini(aside)
+	end
+	return true
+end
+
 -- f:Light(lit): the keys lit, lit(letter) saying which.
 local function MiniBoard(parent, lit)
 	local f = CreateFrame("Frame", nil, parent)
@@ -28,21 +51,27 @@ local function MiniBoard(parent, lit)
 	for r, row in ipairs(MINI.rows) do
 		for i = 1, #row[2] do
 			local letter = row[2]:sub(i, i)
-			local cap = CreateFrame("Button", nil, f)
-			cap:SetSize(MINI.cap, MINI.cap)
+			local cap = minis[#minis]
+			if cap then
+				minis[#minis] = nil
+				cap:SetParent(f)
+			else
+				cap = MakeMini(f)
+			end
 			cap:SetPoint("TOPLEFT", math.floor((row[1] + i - 1) * step), -(r - 1) * step)
-			cap:EnableMouse(false)   -- (a picture: the click is the choice's it stands on)
-			UI.KeyPlate(cap)
-			cap.words = UI.Text(cap, letter, 9, true, C.dim)
-			Shy.Theme.Centre(cap.words, cap)
+			cap.words:SetText(letter)
 			caps[letter] = cap
 		end
 	end
+	-- (a cap comes unlit, its letter dim: only a change is painted, a plate's repaint being the whole of it)
 	function f:Light(which)
 		for letter, cap in pairs(caps) do
 			local on = which(letter) == true
-			cap:SetTone(on and Theme.Accent or nil, on)
-			Theme.Ink(cap.words, on and C.head or C.dim)
+			if (cap.lit or false) ~= on then
+				cap.lit = on
+				cap:SetTone(on and Theme.Accent or nil, on)
+				Theme.Ink(cap.words, on and C.head or C.dim)
+			end
 		end
 	end
 	if lit then f:Light(lit) end
@@ -55,9 +84,9 @@ local function Choice(parent, width, scheme, words, onPick)
 	UI.KeyPress(b, { fill = C.bg })
 	b.board = MiniBoard(b, function(letter) return Keys.SCHEMES[scheme].move[letter] end)
 	b.board:SetPoint("LEFT", 14, 0)
-	b.title = UI.Text(b, Keys.SCHEMES[scheme].name, 16, true, C.head)
+	b.title = UI.Text(b, Keys.SCHEMES[scheme].name, UI.TYPE.lead, true, C.head)
 	b.title:SetPoint("TOPLEFT", b.board, "TOPRIGHT", 16, 2)
-	b.say = UI.Text(b, words, 12, false, C.dim)
+	b.say = UI.Text(b, words, UI.TYPE.body, false, C.dim)
 	b.say:SetPoint("TOPLEFT", b.title, "BOTTOMLEFT", 0, -5)
 	b.say:SetPoint("RIGHT", -12, 0)
 	b.say:SetJustifyH("LEFT")
@@ -100,7 +129,7 @@ local HOTVIEW = {
 	movedMost = 210,         -- ("Item Comparison Cycling", "Sheath/Unsheath Weapon")
 	asideTall = 16,          -- the line under the cells, where one is needed
 	saveTall = 46,           -- the bar that comes up once something is waiting to be saved
-	saveUnder = 14,          -- its fill carried on below it, to the window's own edge
+	saveUnder = 14,          -- its fill carried on below it, to the window's frame (unless the hub says how far)
 	saveShade = 16,          -- the shade over it: the list carries on under the bar
 	rows = 6,                -- the rows shown before "Show N more" (the ones a hand relies on come first)
 	choose = 118,            -- a choice on setup's page of choices alone: tall enough for its sentence whole
@@ -127,9 +156,45 @@ local function Stuck(mine)
 	return out
 end
 
+-- A side bar your keys switch on, and what comes of it on your screen. The console (ShyDock's) gives it a place
+-- where it has room for one. With no console in use, or no ShyDock, it stands where the game has it.
+local BAR_OFF = {
+	game = "A side bar is off. Your keys turn it on for the number row. It stands where the game has it. Nothing else moves.",
+	console = "A side bar is off. Your keys turn it on for the number row. Your console makes room for it.",
+	gryphons = "A side bar is off. Your keys turn it on for the number row. Your console has no room for it beside the gryphons, "
+		.. "so it stands where the game has it. Turn the gryphons off in Settings to give it a place.",
+	screen = "A side bar is off. Your keys turn it on for the number row. Your console has no room for it on this screen, "
+		.. "so it stands where the game has it. A smaller UI scale or a wider window gives it a place.",
+}
+function BAR_OFF.Says()
+	local dock = Shy.addons.Dock
+	local left, right, how
+	if dock and dock.SideBars then left, right, how = dock:SideBars() end
+	if left == nil then return BAR_OFF.game end
+	-- (Only a bar that is off needs its place. HOT.toggles: the right bar's switch, then the left's.)
+	local on = { GetActionBarToggles() }
+	if (on[HOT.toggles[1]] or right) and (on[HOT.toggles[2]] or left) then return BAR_OFF.console end
+	return BAR_OFF[how] or BAR_OFF.screen
+end
+
 -- What a pick does to your keys, for whoever says it: safe (the sentence), notes (what loses its key, what is
 -- let go, which abilities are left off), warn (a flyout's bar is off), changes (how many keys of yours change).
-function Hot.Says(pick, plan)
+-- Hot.Said is the same, kept for the frame: the /shy window's parts each ask it of the same pick as they draw.
+local said = {}
+local Says
+function Hot.Says(pick, plan) return Says(pick, plan) end
+function Hot.Said(pick, plan)
+	if plan then return Says(pick, plan) end
+	local mine = watched[1]
+	if said.at ~= GetTime() or said.pick ~= pick or said.mine ~= mine or said.gen ~= Keys.gen or said.bars ~= Keys.bars
+		or said.look ~= Keys.look or said.scheme ~= Keys.Scheme() then
+		said.says = Says(pick)
+		said.at, said.pick, said.mine, said.gen, said.bars, said.look = GetTime(), pick, mine, Keys.gen, Keys.bars, Keys.look
+		said.scheme = Keys.Scheme()
+	end
+	return said.says
+end
+function Says(pick, plan)
 	local mine = watched[1]
 	local says = { notes = {}, changes = 0 }
 	if pick == "off" then
@@ -204,7 +269,7 @@ function Hot.Says(pick, plan)
 		for i, key in ipairs(will.freed) do keys[i] = Keys.Key(key) end
 		says.notes[#says.notes + 1] = ("These no longer press a bar: %s."):format(Several(keys, 12))
 	end
-	if not will.bar then says.warn = "A side bar is off. Your keys turn it on for the number row, where your layout puts it. Nothing else moves." end
+	if not will.bar then says.warn = BAR_OFF.Says() end
 	return says
 end
 
@@ -215,23 +280,23 @@ local function HotTile(parent, width, pick, onPick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(width, HOTVIEW.tall)
 	UI.KeyPress(b, { fill = C.bg })
-	b.title = UI.Text(b, def.title, 15, true, C.head)
+	b.title = UI.Text(b, def.title, UI.TYPE.card, true, C.head)
 	b.title:SetPoint("TOPLEFT", HOTVIEW.pad, -HOTVIEW.pad)
 	b.title:SetPoint("RIGHT", -HOTVIEW.pad, 0)
 	b.title:SetJustifyH("LEFT")
 	b.title:SetWordWrap(false)
-	b.tag = UI.Text(b, def.tag, 11, true, pick == "shy" and C.good or C.dim)
+	b.tag = UI.Text(b, def.tag, UI.TYPE.note, true, pick == "shy" and C.good or C.dim)
 	b.tag:SetPoint("TOPLEFT", b.title, "BOTTOMLEFT", 0, -5)
-	b.use = UI.Text(b, "Now", 11, true, C.good)   -- (what you have now, whatever is lit)
+	b.use = UI.Text(b, "Now", UI.TYPE.note, true, C.good)   -- (what you have now, whatever is lit)
 	b.use:SetPoint("TOP", b.tag, "TOP")
 	b.use:SetPoint("RIGHT", -HOTVIEW.pad, 0)
 	b.tick = b:CreateTexture(nil, "ARTWORK")
-	b.tick:SetTexture(Shy.Skin.GLYPH.tick)
+	UI.Mipped(b.tick, Shy.Skin.GLYPH.tick)
 	b.tick:SetSize(10, 10)
 	b.tick:SetPoint("RIGHT", b.use, "LEFT", -5, 0)
 	Theme.Tint(b.tick, C.good, 1)
 	-- (its sentence isn't shown on the card: the line under the cards says what the lit one does, whole)
-	b.say = UI.Text(b, def.say, 12, false, C.dim)
+	b.say = UI.Text(b, def.say, UI.TYPE.body, false, C.dim)
 	b.say:Hide()
 	b.say:SetPoint("TOPLEFT", b.tag, "BOTTOMLEFT", 0, -9)
 	b.say:SetPoint("RIGHT", -HOTVIEW.pad, 0)
@@ -242,7 +307,8 @@ local function HotTile(parent, width, pick, onPick)
 	return b
 end
 
-function Hot.Panel(parent, width, plan, onPick, part)
+-- cut: made by the /shy window's room, which may end its turn between two choices (Shy.HubTurn).
+function Hot.Panel(parent, width, plan, onPick, part, cut)
 	local f = CreateFrame("Frame", nil, parent)
 	local each = math.floor((width - (#HOTVIEW.order - 1) * HOTVIEW.apart) / #HOTVIEW.order)
 	local tiles = {}
@@ -361,11 +427,13 @@ function Hot.Panel(parent, width, plan, onPick, part)
 			if f.leaving then Look(nil) end
 		end)
 	end
-	for i, pick in ipairs(HOTVIEW.order) do
+	-- (none where they'd never show: what a pick changes alone, and the keys drawn alone)
+	for i, pick in ipairs(part ~= "changes" and part ~= "board" and HOTVIEW.order or EMPTY) do
 		tiles[pick] = HotTile(f, each, pick, Pick)
 		tiles[pick]:SetPoint("TOPLEFT", (i - 1) * (each + HOTVIEW.apart), 0)
 		tiles[pick]:HookScript("OnEnter", function() Look(pick) end)
 		tiles[pick]:HookScript("OnLeave", Leave)
+		if cut then Shy.HubTurn() end
 	end
 	f.tiles = tiles
 	-- Step 2, what the choice changes: its title by the choice, its sentence that nothing of yours is lost, and at
@@ -395,17 +463,17 @@ function Hot.Panel(parent, width, plan, onPick, part)
 			tile:SetHeight(HOTVIEW.choose)
 			tile.say:Show()
 		end
-		f.chosen = UI.Text(f, "", 13, false, C.text)
+		f.chosen = UI.Text(f, "", UI.TYPE.label, false, C.text)
 		f.chosen:SetPoint("TOPLEFT", 0, -(HOTVIEW.choose + 16))
 		f.chosen:SetWidth(width)
 		f.chosen:SetJustifyH("LEFT")
 		f.chosen:SetWordWrap(true)
 	end
-	f.notes = UI.Text(f, "", 11, false, C.dim)
+	f.notes = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	f.notes:SetPoint("TOPLEFT", f.safe, "BOTTOMLEFT", 0, -6)
 	f.notes:SetWidth(width - indent)
 	f.notes:SetJustifyH("LEFT")
-	f.warn = UI.Text(f, "", 11, false, C.alert)
+	f.warn = UI.Text(f, "", UI.TYPE.note, false, C.alert)
 	f.warn:SetWidth(width - indent)
 	f.warn:SetJustifyH("LEFT")
 
@@ -414,7 +482,7 @@ function Hot.Panel(parent, width, plan, onPick, part)
 	-- key the thing that moves goes to: what the key did (Ctrl + it, unless you pick another), or the ability of
 	-- a key you keep. Click that key, then press the one you want: it is checked and done at once. A key you move
 	-- with is the board's whatever you pick: said, with no choice.
-	f.caption = UI.Text(f, "", 11, false, C.dim)
+	f.caption = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	f.caption:SetJustifyH("LEFT")
 	f.caption:SetWidth(width - indent)
 	f.rows = {}
@@ -481,7 +549,7 @@ function Hot.Panel(parent, width, plan, onPick, part)
 		row.key:SetHeight(HOTVIEW.plate)
 		row.key:SetPoint("TOPRIGHT", row, "TOPLEFT", HOTVIEW.lead - 12, -3)   -- (against the words, as a key's legend)
 		UI.KeyPlate(row.key)
-		row.keyText = UI.Text(row.key, "", 12, true, C.head)
+		row.keyText = UI.Text(row.key, "", UI.TYPE.body, true, C.head)
 		row.keyText:SetPoint("CENTER")
 		-- The key the thing that moves goes to: click, then press one (lit while it listens). It stands in the
 		-- second line, right after the words naming what it moves, rather than off in a column of its own.
@@ -489,12 +557,12 @@ function Hot.Panel(parent, width, plan, onPick, part)
 		row.target:SetSize(HOTVIEW.target, HOTVIEW.plate)
 		row.target:RegisterForClicks("LeftButtonUp")
 		UI.KeyPress(row.target, { fill = C.bg })
-		row.targetText = UI.Text(row.target, "", 12, true, C.head)
+		row.targetText = UI.Text(row.target, "", UI.TYPE.body, true, C.head)
 		row.targetText:SetPoint("CENTER")
 		-- What the picker moves, named right before its plate and pointing at it. (The same picker moves what
 		-- the key did on one row and the ability on the next: against the plate it can't be taken for the
 		-- other, and nothing of the name is lost to a column too narrow to hold it.)
-		row.moved = UI.Text(row, "", 11, false, C.dim)
+		row.moved = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 		row.moved:SetWordWrap(false)
 		row.target:SetScript("OnEnter", function(self)
 			if listening ~= row then
@@ -549,12 +617,12 @@ function Hot.Panel(parent, width, plan, onPick, part)
 		row.choice:SetPoint("TOPRIGHT", 0, -3)   -- (under its column: the picker is on the line below now)
 		-- What the key gives you now: the first cell of an ordinary row, and the loudest thing on it. (You are
 		-- here to see what your keys do; what they did before is the column after it.)
-		row.does = UI.Text(row, "", 13)
+		row.does = UI.Text(row, "", UI.TYPE.label)
 		row.does:SetJustifyH("LEFT")
 		row.does:SetWordWrap(false)
 		-- What it did, and what happens to it: the rows that need sentences rather than cells.
-		row.head = UI.Text(row, "", 13)
-		row.sub = UI.Text(row, "", 11, false, C.dim)
+		row.head = UI.Text(row, "", UI.TYPE.label)
+		row.sub = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 		for _, text in ipairs({ row.head, row.sub }) do
 			text:SetJustifyH("LEFT")
 			text:SetWordWrap(false)
@@ -568,7 +636,7 @@ function Hot.Panel(parent, width, plan, onPick, part)
 		row.moved:SetJustifyH("RIGHT")
 		-- Why a pick wouldn't go, or what to press while one is being made: under the cells, where there is
 		-- room for a sentence without the columns having to hold one.
-		row.aside = UI.Text(row, "", 11, false, C.dim)
+		row.aside = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 		row.aside:SetPoint("TOPLEFT", row.does, "BOTTOMLEFT", 0, -4)
 		row.aside:SetJustifyH("LEFT")
 		row.aside:SetWordWrap(false)
@@ -592,24 +660,24 @@ function Hot.Panel(parent, width, plan, onPick, part)
 	-- and what becomes of the key itself.
 	f.cols = CreateFrame("Frame", nil, f)
 	f.cols:SetHeight(HOTVIEW.cols)
-	f.cols.goes = UI.Text(f.cols, "WHICH MOVES TO", 10, true, C.dim)
+	f.cols.goes = UI.Text(f.cols, "WHICH MOVES TO", UI.TYPE.small, true, C.dim)
 	f.cols.goes:SetWidth(HOTVIEW.target)
 	f.cols.goes:SetJustifyH("CENTER")
 	-- (the headings are the rest of the sentence each row is: "R does Strike, instead of Chat Reply, which
 	-- moves to Ctrl + R")
-	f.cols.does = UI.Text(f.cols, "DOES", 10, true, C.dim)
+	f.cols.does = UI.Text(f.cols, "DOES", UI.TYPE.small, true, C.dim)
 	f.cols.does:SetPoint("TOPLEFT", HOTVIEW.lead, 0)
-	f.cols.off = UI.Text(f.cols, "INSTEAD OF", 10, true, C.dim)
+	f.cols.off = UI.Text(f.cols, "INSTEAD OF", UI.TYPE.small, true, C.dim)
 	f.cols.off:SetWidth(f.movedW)
 	f.cols.off:SetJustifyH("RIGHT")
-	f.cols.whose = UI.Text(f.cols, "THIS KEY", 10, true, C.dim)
+	f.cols.whose = UI.Text(f.cols, "THIS KEY", UI.TYPE.small, true, C.dim)
 	f.cols.whose:SetWidth(HOTVIEW.choice)
 	f.cols.whose:SetJustifyH("CENTER")
 	f.cols.whose:SetPoint("TOPRIGHT")
 	f.cols.goes:SetPoint("TOPRIGHT", f.cols.whose, "TOPLEFT", -HOTVIEW.apart, 0)
 	f.cols.off:SetPoint("TOPRIGHT", f.cols.goes, "TOPLEFT", -10, 0)
 	-- (the key plates hang off the words, right against them, so their column is named to the same edge)
-	f.cols.key = UI.Text(f.cols, "KEY", 10, true, C.dim)
+	f.cols.key = UI.Text(f.cols, "KEY", UI.TYPE.small, true, C.dim)
 	f.cols.key:SetJustifyH("RIGHT")
 	f.cols.key:SetPoint("TOPRIGHT", f.cols, "TOPLEFT", HOTVIEW.lead - 12, 0)
 	-- The list comes in two parts, the keys you reach for most first. That was a colour on the words and
@@ -618,14 +686,14 @@ function Hot.Panel(parent, width, plan, onPick, part)
 	local function Band(i)
 		local band = f.bands[i]
 		if band then return band end
-		band = UI.Text(f, "", 10, true, C.dim)
+		band = UI.Text(f, "", UI.TYPE.small, true, C.dim)
 		band:SetJustifyH("LEFT")
 		f.bands[i] = band
 		return band
 	end
 	f.Band = Band
 	-- The keys that turned the bar's pages, and the side keys that strafe now: lines under the rows, not a row each.
-	f.paging = UI.Text(f, "", 11, false, C.dim)
+	f.paging = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	f.paging:SetWidth(width)
 	f.paging:SetJustifyH("LEFT")
 	f.paging:SetSpacing(4)
@@ -663,27 +731,25 @@ function Hot.Panel(parent, width, plan, onPick, part)
 		bar:SetPoint("RIGHT")
 		bar.fill = bar:CreateTexture(nil, "BACKGROUND")
 		bar.fill:SetPoint("TOPLEFT", 0, 0)
-		bar.fill:SetPoint("BOTTOMRIGHT", 0, -HOTVIEW.saveUnder)   -- (down to the window's edge, under the buttons)
+		bar.fill:SetPoint("BOTTOMRIGHT", 0, -HOTVIEW.saveUnder)   -- (down to the window's frame, under the buttons: Inset)
 		Theme.Paint(bar.fill, C.bg, 1)
 		bar.shade = bar:CreateTexture(nil, "BACKGROUND")
 		bar.shade:SetHeight(HOTVIEW.saveShade)
 		bar.shade:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 0)
 		bar.shade:SetPoint("BOTTOMRIGHT", bar, "TOPRIGHT", 0, 0)
-		bar.shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0.45))
-		bar.rule = bar:CreateTexture(nil, "ARTWORK")
-		bar.rule:SetHeight(1)
-		bar.rule:SetPoint("TOPLEFT")
-		bar.rule:SetPoint("TOPRIGHT")
-		Theme.Paint(bar.rule, C.border, 0.8)
-		bar.says = UI.Text(bar, "", 12, false, C.text)
+		bar.shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, UI.FOOT_SHADE))
+		bar.rule = UI.Groove(bar, "TOP")
+		bar.says = UI.Text(bar, "", UI.TYPE.body, false, C.text)
 		bar.says:SetJustifyH("LEFT")
 		bar.save = UI.Button(bar, "Save", 104, function() f:Save() end)
 		bar.discard = UI.Button(bar, "Discard", 96, function() f:Discard() end)
 		bar.discard:SetPoint("RIGHT", bar.save, "LEFT", -8, 0)
 		-- The bar spans the whole of its side of the window; what it holds stands in from that by the margins
 		-- the rows keep, so the words and the buttons line up with the list the bar covers the foot of.
-		function bar:Inset(left, right)
+		-- `under`: how far its fill carries on below it, down to the window's frame (the hub says; else saveUnder).
+		function bar:Inset(left, right, under)
 			self.inset = { left, right }
+			self.fill:SetPoint("BOTTOMRIGHT", 0, -(under or HOTVIEW.saveUnder))
 			self.says:ClearAllPoints()
 			self.says:SetPoint("LEFT", left, -2)
 			self.save:ClearAllPoints()
@@ -1090,8 +1156,10 @@ function Hot.Panel(parent, width, plan, onPick, part)
 		Keys.Pretend(shown == "shy" and "shy" or "own")
 		-- What you had before is said as safe while anything of it is changed.
 		local changed = state ~= "off"
-		tiles.off.tag:SetText(changed and "Kept safe" or HOTVIEW.picks.off.tag)
-		Theme.Ink(tiles.off.tag, changed and C.good or C.dim)
+		if tiles.off then
+			tiles.off.tag:SetText(changed and "Kept safe" or HOTVIEW.picks.off.tag)
+			Theme.Ink(tiles.off.tag, changed and C.good or C.dim)
+		end
 		for name, tile in pairs(tiles) do
 			local used = name == state
 			-- (painted again only when it changes: the lit card stays as it is while another is pointed at)
@@ -1099,8 +1167,9 @@ function Hot.Panel(parent, width, plan, onPick, part)
 			tile.tick:SetShown(used)
 			tile.use:SetShown(used)
 		end
-		local says = Hot.Says(shown, plan)   -- (said of the choice the keys are drawn for)
+		local says = Hot.Said(shown, plan)   -- (said of the choice the keys are drawn for)
 		self.says = says
+		if part == "board" then return end   -- (never shown there: it only says which keys are drawn)
 		self.step2.title:SetText(shown == "shy" and "What changes for you" or shown == "own" and "What stays, and what waits"
 			or (changed and "Everything goes back" or "Nothing changes"))
 		self.safe:SetText(says.safe)
@@ -1172,6 +1241,7 @@ function Hot.Panel(parent, width, plan, onPick, part)
 		end
 		Keys.Pretend(nil)
 	end)
+	if cut then Shy.HubTurn() end   -- (what each choice changes is worked out as it reads: a turn of its own)
 	f:Refresh()
 	return f
 end
@@ -1189,12 +1259,12 @@ function Keys.Movement(parent, width)
 	choices.asdf = Choice(f, half, "asdf", "S forward, F back. Your hand rests a key to the right.", Pick)
 	choices.wasd:SetPoint("TOPLEFT")
 	choices.asdf:SetPoint("LEFT", choices.wasd, "RIGHT", MINI.apart, 0)
-	f.note = UI.Text(f, "", 12, false, C.alert)
+	f.note = UI.Text(f, "", UI.TYPE.body, false, C.alert)
 	f.note:SetPoint("TOPLEFT", choices.wasd, "BOTTOMLEFT", 0, -10)
 	f.note:SetWidth(width)
 	f.note:SetJustifyH("LEFT")
-	function f:Refresh()
-		if Drawn(self) then return end
+	function f:Refresh(kept)
+		if Drawn(self, nil, kept) then return end
 		local now = Keys.Scheme()
 		for scheme, b in pairs(choices) do b:SetOn(scheme == now) end
 		-- (picked, but the game still moves you with other keys: say so)
@@ -1208,9 +1278,9 @@ function Keys.Movement(parent, width)
 		self:SetSize(width, MINI.tall + (moves and 0 or 26))
 	end
 	Shy:On("SHY_KEYS_SCHEME", function()
-		if f:IsVisible() then f:Refresh() end
+		if f:IsVisible() then f:Refresh(true) end
 	end)
-	f:SetScript("OnShow", f.Refresh)
+	f:SetScript("OnShow", function(self) self:Refresh(true) end)
 	f:Refresh()
 	return f
 end

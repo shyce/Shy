@@ -60,6 +60,7 @@ local SHAPE = {
 }
 SHAPE.level = 1 - 1 / SHAPE.reach  -- its value one radius from the nearest spawn: where the outline runs
 SHAPE.lows = {}                    -- (Gather's: which of a list's spawns stand under the ground)
+SHAPE.mine = { n = 0, x = {}, y = {}, north = {}, west = {} }   -- (Gather's: a list's spawns on the map)
 -- How grounds, pointers and dots are drawn on the world map and the minimap.
 local DRAW = {
 	miniMost = 70,  -- pointers on the minimap
@@ -105,7 +106,7 @@ local DRAW = {
 	apart = 100,  -- map units: an object's spawns spanning this much count as spread out
 	names = 2,  -- names in a row of the key
 }
--- Spawns.tga: a cell a kind across (the case on its top row, the face under it), 8 by 2.
+-- Spawns: a cell a kind across (the case on its top row, the face under it), 8 by 2.
 local SPAWN_CELL = { kill = 0, loot = 1, gather = 2, talk = 3, go = 4, find = 5, escort = 6, body = 7, farm = 1 }
 local SOLID = "Interface\\Buttons\\WHITE8X8"
 local MEDIA = ns.MEDIA
@@ -170,8 +171,14 @@ local sliceFrom = 0          -- when this frame's share began
 local stepping = false       -- the next step is on its way
 local failed, failedTold     -- the last job's error, for the timing report; said once in chat
 
+-- The world map's lit ground is laid the same way, in turns of its own (laying: Ground.Map).
+local laying = { TURN = 3 }
 local function Breathe()
-	if working and debugprofilestop() - sliceFrom >= SHARE then coroutine.yield() end
+	if working then
+		if debugprofilestop() - sliceFrom >= SHARE then coroutine.yield() end
+	elseif laying.on and debugprofilestop() - laying.from >= laying.TURN then
+		coroutine.yield()
+	end
 end
 
 local Step
@@ -254,8 +261,8 @@ local function Traced(key, xs, ys, n, radius, wait)
 			end
 		end
 		tracedAt[key] = tracedAt.clock
-		tracedCount = tracedCount + 1
 		if wait and n > SOON then
+			tracedCount = tracedCount + 1
 			-- The caller's lists are its own to use again: the job has copies.
 			local px, py = {}, {}
 			for i = 1, n do px[i], py[i] = xs[i], ys[i] end
@@ -268,9 +275,11 @@ local function Traced(key, xs, ys, n, radius, wait)
 			return nil
 		end
 	end
+	-- (Counted once traced: a laying of the lit ground let go halfway leaves none behind.)
 	local from = debugprofilestop()
 	loops = Ground.Loops(xs, ys, n, radius)
 	Shy.Clock("outline, at once"):Lap(debugprofilestop() - from)
+	if traced[key] == nil then tracedCount = tracedCount + 1 end
 	traced[key] = loops
 	return loops
 end
@@ -298,6 +307,118 @@ end
 -- its quest givers.
 --   live: only what is needed now (a guide step's objectives and kill targets, an objective pin), for a
 --   stop lit unasked. Not quests a step only accepts or turns in, and no NPCs to talk to.
+--   What it returns is its own, filled again at its next call: keep what you need of it before then (Prepare).
+-- (Its helpers read and fill OF, so a call makes nothing of its own. Each what it makes is kept by what it is of.)
+local OF = { lists = {}, names = {}, whats = {}, seen = {}, named = {}, asked = {}, NONE = {}, more = {}, called = {},
+	kills = setmetatable({}, { __mode = "k" }), starts = setmetatable({}, { __mode = "k" }) }
+-- what: one { how, name } for all of `more`, or one for each of them by index.
+function OF.Take(more, called, what)
+	local lists, whats, seen = OF.lists, OF.whats, OF.seen
+	for i, places in ipairs(more or OF.NONE) do
+		if not seen[places] then
+			seen[places] = true
+			lists[#lists + 1] = places
+			whats[#lists] = what and (what.how and what or what[i]) or FOUND
+		end
+	end
+	local names, named = OF.names, OF.named
+	for _, name in ipairs(called or OF.NONE) do
+		if not named[name] then
+			named[name] = true
+			names[#names + 1] = name
+		end
+	end
+end
+-- One list of places, under one name.
+function OF.One(places, name, what)
+	OF.more[1], OF.called[1] = places, name
+	OF.Take(OF.more, OF.called, what)
+end
+-- (Kept by number: a quest's id and its objective.)
+function OF.Quest(id, objective)
+	local key = id * 100 + (objective or 0)
+	if OF.asked[key] then return end
+	OF.asked[key] = true
+	OF.Take(R.Ground(id, objective))
+end
+-- A quest started by an object with spread-out spawns: it is at one of them, so all are shown, live
+-- or not. An NPC or a fixed object has its pin only. One started by an item: wherever the item is
+-- had (who drops it, what holds it, who sells it), as an objective's item is.
+function OF.Starter(id)
+	local quest = D.Quest(id)
+	for _, token in ipairs(quest and quest.starts or OF.NONE) do
+		if token.kind == "i" then OF.Take(R.GroundOf(token)) end
+		local object = token.kind == "o" and D.Object(token.id)
+		local ground = object and D.Ground(object)
+		local map, left, right, top, bottom, apart
+		for _, place in ipairs(ground or OF.NONE) do
+			if not place.dungeon and place.points[1] then
+				apart = apart or (map ~= nil and map ~= place.map)
+				map = place.map
+				for i = 1, #place.points, 2 do
+					local x, y = place.points[i], place.points[i + 1]
+					left, right = math.min(left or x, x), math.max(right or x, x)
+					top, bottom = math.min(top or y, y), math.max(bottom or y, y)
+				end
+			end
+		end
+		if apart or (map and (right - left > DRAW.apart or bottom - top > DRAW.apart)) then
+			local by = OF.starts[object] or {}
+			OF.starts[object] = by
+			by[id] = by[id] or { how = "start", name = object.name, quest = id, object = true }
+			OF.One(ground, object.name, by[id])
+		end
+	end
+end
+function OF.View(view, live)
+	if not view then return end
+	for _, line in ipairs(view.lines) do
+		-- A "complete" line shows its one objective; accept and turnin lines the whole quest. Lit unasked,
+		-- a step's objectives and items show though the step says to do another first ("then"): its pin
+		-- stands for all of them, as its hover lists them.
+		local objective = line.command == "complete" or line.command == "collect"
+		if line.id and not line.done and (not live or line.can or objective) then
+			if line.command == "complete" then
+				OF.Quest(line.id, line.objective or tonumber((line.spec or ""):match("^%s*%-?%d+%s*,%s*(%d+)")) or 1)
+			elseif line.command == "accept" then
+				if not live then OF.Quest(line.id) end
+				OF.Starter(line.id)
+			elseif line.command == "collect" then
+				-- (Lit unasked or hovered alike: a step that gathers an item before an objective that needs
+				-- it lit only the objective's ground under the mouse, the forge without the diggers.)
+				OF.Take(R.GroundOf({ kind = "i", id = line.id }))
+			elseif not live and line.command == "turnin" then
+				OF.Quest(line.id)
+			end
+		end
+	end
+	for _, target in ipairs(view.targets or OF.NONE) do
+		local npc = target.kind == "mob" and target.npc and D.Npc(target.npc)
+		if npc then
+			OF.kills[npc] = OF.kills[npc] or { how = "kill", name = npc.name, id = npc.id }
+			OF.One(D.Ground(npc), npc.name, OF.kills[npc])
+		end
+	end
+end
+-- An objective pin shows that objective, any other the whole quest; a merged pin, each member's.
+-- Whether a stop lights its own objective alone: an objective's mark ("goal766:2"), or a stop of the route the arrow
+-- was pointed at past the lead. (Every stop of the route has a key: the key alone doesn't say.)
+function OF.Alone(each)
+	local key = each.key
+	if key and key:find("^goal%d+:") then return true end
+	local target = ns.Arrow and ns.Arrow.Target and ns.Arrow.Target()
+	return target ~= nil and not target.lead and target.about == each
+end
+function OF.Member(each, live)
+	for _, action in ipairs(each.actions or OF.NONE) do
+		-- (Standing on its ground, the route's own stop for a quest of several lights all of them, each
+		-- spawn in its objective's shade: the camp is where they are told apart. An objective's mark, or
+		-- one pointed at, lights its own alone.)
+		local several = each.among and action.kind == "goal" and ns.Objectives(action.id) ~= nil and not OF.Alone(each)
+		if not live or action.kind == "goal" then OF.Quest(action.id, not several and each.objective or nil) end
+		if action.kind == "pickup" then OF.Starter(action.id) end
+	end
+end
 function Ground.Of(stop, live)
 	-- From a search: places already known.
 	if not stop.ground and stop.places then stop.ground = { AsPlaces(stop.places) } end
@@ -308,23 +429,10 @@ function Ground.Of(stop, live)
 		for i = 1, #stop.ground do whats[i] = { how = how, name = stop.who } end
 		return stop.ground, { stop.who }, whats
 	end
-	local lists, names, whats, seen, named = {}, {}, {}, {}, {}
-	-- what: one { how, name } for all of `more`, or one for each of them by index.
-	local function Take(more, called, what)
-		for i, places in ipairs(more) do
-			if not seen[places] then
-				seen[places] = true
-				lists[#lists + 1] = places
-				whats[#lists] = what and (what.how and what or what[i]) or FOUND
-			end
-		end
-		for _, name in ipairs(called or {}) do
-			if not named[name] then
-				named[name] = true
-				names[#names + 1] = name
-			end
-		end
-	end
+	local lists, names, whats = wipe(OF.lists), wipe(OF.names), wipe(OF.whats)
+	wipe(OF.seen)
+	wipe(OF.named)
+	wipe(OF.asked)
 	if stop.kind == "zone" then
 		if live then return lists, names, whats end
 		for _, quest in ipairs(stop.zone.quests) do
@@ -337,84 +445,22 @@ function Ground.Of(stop, live)
 							found[#found + 1] = { map = place.map, points = { place.points[1], place.points[2] } }
 						end
 					end
-					Take({ found }, { thing.name }, { how = "start", name = thing.name, object = token.kind == "o" })
+					OF.One(found, thing.name, { how = "start", name = thing.name, object = token.kind == "o" })
 				end
 			end
 		end
 		return lists, names, whats
 	end
-	local asked = {}
-	local function Quest(id, objective)
-		local key = id .. ":" .. (objective or 0)
-		if asked[key] then return end
-		asked[key] = true
-		Take(R.Ground(id, objective))
-	end
-	-- A quest started by an object with spread-out spawns: it is at one of them, so all are shown, live
-	-- or not. An NPC or a fixed object has its pin only. One started by an item: wherever the item is
-	-- had (who drops it, what holds it, who sells it), as an objective's item is.
-	local function Starter(id)
-		local quest = D.Quest(id)
-		for _, token in ipairs(quest and quest.starts or {}) do
-			if token.kind == "i" then Take(R.GroundOf(token)) end
-			local object = token.kind == "o" and D.Object(token.id)
-			local ground = object and D.Ground(object)
-			local map, left, right, top, bottom, apart
-			for _, place in ipairs(ground or {}) do
-				if not place.dungeon and place.points[1] then
-					apart = apart or (map ~= nil and map ~= place.map)
-					map = place.map
-					for i = 1, #place.points, 2 do
-						local x, y = place.points[i], place.points[i + 1]
-						left, right = math.min(left or x, x), math.max(right or x, x)
-						top, bottom = math.min(top or y, y), math.max(bottom or y, y)
-					end
-				end
-			end
-			if apart or (map and (right - left > DRAW.apart or bottom - top > DRAW.apart)) then
-				Take({ ground }, { object.name }, { how = "start", name = object.name, quest = id, object = true })
-			end
-		end
-	end
-	local views = stop.views or { stop.view }
-	if live then views = { stop.view } end
-	for _, view in ipairs(views) do
-		for _, line in ipairs(view.lines) do
-			-- A "complete" line shows its one objective; accept and turnin lines the whole quest. Lit unasked,
-			-- a step's objectives and items show though the step says to do another first ("then"): its pin
-			-- stands for all of them, as its hover lists them.
-			local objective = line.command == "complete" or line.command == "collect"
-			if line.id and not line.done and (not live or line.can or objective) then
-				if line.command == "complete" then
-					Quest(line.id, line.objective or tonumber((line.spec or ""):match("^%s*%-?%d+%s*,%s*(%d+)")) or 1)
-				elseif line.command == "accept" then
-					if not live then Quest(line.id) end
-					Starter(line.id)
-				elseif line.command == "collect" then
-					-- (Lit unasked or hovered alike: a step that gathers an item before an objective that needs
-					-- it lit only the objective's ground under the mouse, the forge without the diggers.)
-					Take(R.GroundOf({ kind = "i", id = line.id }))
-				elseif not live and line.command == "turnin" then
-					Quest(line.id)
-				end
-			end
-		end
-		for _, target in ipairs(view.targets or {}) do
-			local npc = target.kind == "mob" and target.npc and D.Npc(target.npc)
-			if npc then Take({ D.Ground(npc) }, { npc.name }, { how = "kill", name = npc.name, id = npc.id }) end
-		end
+	if live or not stop.views then
+		OF.View(stop.view, live)
+	else
+		for _, view in ipairs(stop.views) do OF.View(view, live) end
 	end
 	if not stop.view then
-		-- An objective pin shows that objective, any other the whole quest; a merged pin, each member's.
-		for _, each in ipairs(stop.members or { stop }) do
-			for _, action in ipairs(each.actions or {}) do
-				-- (Standing on its ground, the route's own stop for a quest of several lights all of them, each
-				-- spawn in its objective's shade: the camp is where they are told apart. An objective's mark, or
-				-- one pointed at, has a key and lights its own alone.)
-				local several = each.among and not each.key and action.kind == "goal" and ns.Objectives(action.id) ~= nil
-				if not live or action.kind == "goal" then Quest(action.id, not several and each.objective or nil) end
-				if action.kind == "pickup" then Starter(action.id) end
-			end
+		if stop.members then
+			for _, each in ipairs(stop.members) do OF.Member(each, live) end
+		else
+			OF.Member(stop, live)
 		end
 	end
 	return lists, names, whats
@@ -423,15 +469,16 @@ end
 -- The stop to light unasked: `stop` if it has spawns to look for, else the next of the first AHEAD
 -- stops that has (a turn-in on the way doesn't dim the objectives still being worked on).
 local AHEAD = 4
-function Ground.Working(stop)
-	local function Looks(each)
-		for _, places in ipairs((Ground.Of(each, true))) do
-			for _, place in ipairs(places) do
-				if not place.dungeon and place.points[1] then return true end
-			end
+function OF.Looks(each)
+	for _, places in ipairs((Ground.Of(each, true))) do
+		for _, place in ipairs(places) do
+			if not place.dungeon and place.points[1] then return true end
 		end
-		return false
 	end
+	return false
+end
+function Ground.Working(stop)
+	local Looks = OF.Looks
 	if stop and Looks(stop) then return stop end
 	for i = 1, math.min(#R.stops, AHEAD) do
 		local each = R.stops[i]
@@ -451,13 +498,19 @@ local function Frame(map)
 		local c, n0, w0 = W.ToWorld(map, 0, 0)
 		local cx, nx, wx = W.ToWorld(map, UNITS, 0)
 		local cy, ny, wy = W.ToWorld(map, 0, UNITS)
-		if not c or cx ~= c or cy ~= c then return nil end
+		-- (Counted: a set made while a map it needed couldn't be placed is made again once a map is, Prepare.)
+		if not c or cx ~= c or cy ~= c then
+			frames.missed = (frames.missed or 0) + 1
+			return nil
+		end
 		frame = { continent = c, n0 = n0, w0 = w0, nx = (nx - n0) / UNITS, wx = (wx - w0) / UNITS,
 			ny = (ny - n0) / UNITS, wy = (wy - w0) / UNITS, yards = math.sqrt((nx - n0) ^ 2 + (wx - w0) ^ 2) }
 		frame.tall = math.sqrt((ny - n0) ^ 2 + (wy - w0) ^ 2)
-		if frame.yards <= 0 then return nil end
+		if frame.yards <= 0 then
+			frames.missed = (frames.missed or 0) + 1
+			return nil
+		end
 		frames[map] = frame
-		-- (Counted: a set gathered before a map was placed is made again once it is.)
 		frames.n = (frames.n or 0) + 1
 	end
 	return frame
@@ -582,6 +635,27 @@ local function Cross(loops, y, out)
 end
 local cuts = {}              -- a row's crossings, used again for each row
 
+-- A tracing's working lists (the grid and the pieces of outline), used again from one to the next: each zoom of
+-- the map traces its ground anew. One traced as a job may wait between frames while another runs: each takes
+-- lists of its own from the spare ones and gives them back once done.
+local tracing = { spare = {}, LISTS = { "grid", "first", "last", "onward", "px", "py", "loop" } }
+function tracing.Take()
+	local lists = table.remove(tracing.spare)
+	if not lists then
+		lists = {}
+		for _, name in ipairs(tracing.LISTS) do lists[name] = {} end
+	end
+	return lists
+end
+function tracing.Give(lists)
+	for _, name in ipairs(tracing.LISTS) do wipe(lists[name]) end
+	tracing.spare[#tracing.spare + 1] = lists
+end
+if Shy.Memory then
+	Shy.Memory.Cache("Quest ground: the lists outlines are traced in", function() wipe(tracing.spare) end,
+		function() return #tracing.spare end)
+end
+
 -- The outlines round everything within `radius` of the n points (xs, ys), in the points' unit: a list
 -- of closed lines, each x, y, x, y, ... with .n points, the ground on the left of the way (y down),
 -- .hole for the edge of a gap inside it, .depth for how far in its middle is. The list also carries
@@ -589,6 +663,7 @@ local cuts = {}              -- a row's crossings, used again for each row
 function Ground.Loops(xs, ys, n, radius)
 	local loops = { cell = radius / SHAPE.fine }
 	if n == 0 then return loops end
+	local lists = tracing.Take()
 	local cell, reach = radius / SHAPE.fine, radius * SHAPE.reach
 	local left, right, top, bottom = xs[1], xs[1], ys[1], ys[1]
 	for i = 2, n do
@@ -602,7 +677,7 @@ function Ground.Loops(xs, ys, n, radius)
 	local ox, oy = left - room * cell, top - room * cell
 	local cols = math.ceil((right - left) / cell) + room * 2 + 1
 	local rows = math.ceil((bottom - top) / cell) + room * 2 + 1
-	local grid, first, last = {}, {}, {}   -- how near the nearest point is at each node; each row's first and last node with any
+	local grid, first, last = lists.grid, lists.first, lists.last   -- how near the nearest point is at each node; each row's first and last node with any
 	local share = 1 / reach
 	for p = 1, n do
 		local gx, gy = (xs[p] - ox) / cell, (ys[p] - oy) / cell
@@ -622,7 +697,7 @@ function Ground.Loops(xs, ys, n, radius)
 		if p % 16 == 0 then Breathe() end
 	end
 	-- Each cut square's piece of outline, from the edge it enters by to the one it leaves by.
-	local onward, px, py = {}, {}, {}
+	local onward, px, py = lists.onward, lists.px, lists.py
 	for j = 0, rows - 2 do
 		local from, to = first[j], last[j]
 		if first[j + 1] and (not from or first[j + 1] < from) then from = first[j + 1] end
@@ -645,7 +720,8 @@ function Ground.Loops(xs, ys, n, radius)
 	-- Followed round, each piece to the next.
 	for start in pairs(onward) do
 		if onward[start] then
-			local loop, count, key = {}, 0, start
+			-- (Thin copies what it keeps: the loop's own list is used again for the next.)
+			local loop, count, key = lists.loop, 0, start
 			repeat
 				local after = onward[key]
 				onward[key] = nil
@@ -671,6 +747,7 @@ function Ground.Loops(xs, ys, n, radius)
 			end
 		end
 	end
+	tracing.Give(lists)
 	Band(loops)
 	return loops
 end
@@ -679,14 +756,15 @@ end
 
 -- Collect the spawns of `lists` on `map`, as fractions of it, into set.groups[kind] (.n, .x, .y) and,
 -- for a thing with only a few far apart, its exact places into set.spots. At most `room` spawns,
--- thinned evenly. With `away`, spawns on other maps (a zone seen from its continent) follow the map's
--- own. Returns the count taken.
-local function Gather(set, lists, whats, map, room, away)
+-- thinned evenly. Spawns kept on other maps follow the map's own, where they fall on it: a zone seen
+-- from its continent, or a camp the data files under the zone next door (Forever's new zones stand
+-- on ground the old ones still list). Returns the count taken.
+local function Gather(set, lists, whats, map, room)
 	local own, far = 0, 0
 	for _, places in ipairs(lists) do
 		for _, place in ipairs(places) do
 			if not place.dungeon then
-				if place.map == map then own = own + #place.points / 2 elseif away then far = far + #place.points / 2 end
+				if place.map == map then own = own + #place.points / 2 else far = far + #place.points / 2 end
 			end
 		end
 	end
@@ -702,7 +780,9 @@ local function Gather(set, lists, whats, map, room, away)
 				local what = whats[index] or FOUND
 				local kind = HOW[what.how] or "find"
 				local here = false
-				local mine = { n = 0, x = {}, y = {}, north = {}, west = {} }   -- this list's spawns on the map
+				-- This list's spawns on the map. (One for every list, written again: what it holds is copied out.)
+				local mine = SHAPE.mine
+				mine.n = 0
 				for _, place in ipairs(places) do
 					if not place.dungeon and (place.map == map) == (pass == 1) then
 						local points = place.points
@@ -720,11 +800,9 @@ local function Gather(set, lists, whats, map, room, away)
 								else
 									local px, py = points[i], points[i + 1]
 									north, west = ToWorld(from, px, py)
-									local _, at = C_Map.GetMapPosFromWorldPos(from.continent, CreateVector2D(north, west), map)
-									if at then
-										x, y = at:GetXY()
-										if x < 0.02 or x > 0.98 or y < 0.02 or y > 0.98 then x = nil end
-									end
+									-- (Worked out where the game has borne the map out, not asked spawn by spawn: Shy.Maps.ToMap.)
+									x, y = ns.WorldOnMap(map, from.continent, north, west, true)
+									if x and (x < 0.02 or x > 0.98 or y < 0.02 or y > 0.98) then x = nil end
 								end
 								if x then
 									taken = taken + 1
@@ -1118,9 +1196,13 @@ end
 -- gathering and tracing it again, however often the route is built. The game is asked of each area just as
 -- the set's making would ask it (Ground.Sampled), so an area due again is asked again all the same.
 -- Ground.Forget lets go of the sets not asked for since the one before.
-local made = { sets = {}, used = {}, n = 0, MOST = 48 }
+-- made.sets: each print kept, item by item, with its set ({ n, set, the items }). A print is found by its items
+-- themselves: told apart at the first that differs, nothing is written out to look one up.
+local made = { sets = {}, used = {}, MOST = 48 }
+-- (What a print is made of, item by item. made.SEP stands between one list's items and the next's.)
+made.states, made.items, made.SEP = {}, {}, {}
 function made.Blobs(lists, whats, map)
-	local states = {}
+	local states = made.states
 	for i, places in ipairs(lists) do
 		local what = whats[i] or FOUND
 		local id = what.quest
@@ -1129,60 +1211,100 @@ function made.Blobs(lists, whats, map)
 			if not place.dungeon and place.points and #place.points >= 2 then spawned = true end
 		end
 		local has = id and ENEMY[what.how] and not what.pinned and not what.needs and not spawned and HasBlob(id)
-		local state = { has = has or false }
-		if has then state.found, state.asking = Ground.Sampled(id, map) end
+		local state = states[i] or {}
 		states[i] = state
+		state.has, state.found, state.asking = has or false, false, false
+		if has then
+			local found, asking = Ground.Sampled(id, map)
+			state.found, state.asking = found or false, asking or false
+		end
 	end
 	return states
 end
-function made.Print(lists, names, whats, states, map, live, own)
-	local out = { map, live and "live" or "all", own and "own" or "", frames.n or 0, #lists }
+-- The print's items into made.items; returns how many.
+function made.Items(lists, names, whats, states, map, live, own)
+	local items = made.items
+	items[1], items[2], items[3], items[4], items[5] = map, live and true or false, own and true or false, false, #lists
+	local n = 5
 	for i, places in ipairs(lists) do
-		out[#out + 1] = tostring(places)
-		for k, v in pairs(whats[i] or FOUND) do out[#out + 1] = tostring(k) .. "=" .. tostring(v) end
+		n = n + 1
+		items[n] = places
+		for k, v in pairs(whats[i] or FOUND) do
+			items[n + 1], items[n + 2] = k, v
+			n = n + 2
+		end
 		local state = states[i]
 		if state.has then
-			out[#out + 1] = tostring(state.found) .. tostring(state.asking)
+			items[n + 1], items[n + 2] = state.found, state.asking
+			n = n + 2
 			local id = (whats[i] or FOUND).quest
-			for _, goal in ipairs(L.Has(id) and L.Goals(id) or {}) do out[#out + 1] = (goal.finished and "!" or "") .. tostring(goal.text) end
-			out[#out + 1] = L.entries[id] and L.entries[id].title or ""
+			for _, goal in ipairs(L.Has(id) and L.Goals(id) or OF.NONE) do
+				items[n + 1], items[n + 2] = goal.finished and true or false, goal.text or false
+				n = n + 2
+			end
+			n = n + 1
+			items[n] = L.entries[id] and L.entries[id].title or ""
+		end
+		n = n + 1
+		items[n] = made.SEP
+	end
+	for _, name in ipairs(names) do
+		n = n + 1
+		items[n] = name
+	end
+	return n
+end
+-- The print kept that is the one in made.items, if any. (A set made while a map it needed couldn't be placed
+-- holds only while no map has been placed since: placing one elsewhere leaves the others' sets as they are.)
+function made.Find(n)
+	local items = made.items
+	for _, slot in ipairs(made.sets) do
+		if slot.n == n and (not slot.frames or slot.frames == (frames.n or 0)) then
+			local same = true
+			for i = 1, n do
+				if slot[i] ~= items[i] then
+					same = false
+					break
+				end
+			end
+			if same then return slot end
 		end
 	end
-	for _, name in ipairs(names) do out[#out + 1] = name end
-	return table.concat(out, "|")
 end
-
 
 local function Prepare(stop, live, map, own)
-	if not stop then return made.Make(nil, live, map, own) end
+	if not stop then return made.Make(nil, map, own) end
 	local lists, names, whats = Ground.Of(stop, live)
 	local states = made.Blobs(lists, whats, map)
-	local print_ = made.Print(lists, names, whats, states, map, live, own)
-	local set = made.sets[print_]
-	if not set then
-		set = made.Make(stop, live, map, own, lists, names, whats, states)
-		if made.n >= made.MOST then
-			wipe(made.sets)
+	local n = made.Items(lists, names, whats, states, map, live, own)
+	local slot = made.Find(n)
+	if not slot then
+		-- (Its names are its own: Ground.Of fills its list again.)
+		local own_ = {}
+		for i, name in ipairs(names) do own_[i] = name end
+		local missed = frames.missed
+		local set = made.Make(stop, map, own, lists, own_, whats, states)
+		local sets = made.sets
+		if #sets >= made.MOST then
+			wipe(sets)
 			wipe(made.used)
-			made.n = 0
 		end
-		made.sets[print_] = set
-		made.n = made.n + 1
+		local items = made.items
+		slot = { n = n, set = set, frames = frames.missed ~= missed and (frames.n or 0) or nil }
+		for i = 1, n do slot[i] = items[i] end
+		sets[#sets + 1] = slot
 	end
-	made.used[print_] = true
-	return set
+	made.used[slot] = true
+	return slot.set
 end
 
-function made.Make(stop, live, map, own, lists, names, whats, states)
+function made.Make(stop, map, own, lists, names, whats, states)
 	local set = { own = 0, hidden = 0, names = {}, groups = {}, areas = {}, rows = {}, rowsBy = {}, blobs = {},
 		spots = { n = 0, x = {}, y = {}, kind = {}, north = {}, west = {}, row = {}, what = {}, under = {} },
 		dots = { n = 0, x = {}, y = {}, north = {}, west = {}, kind = {}, shade = {}, what = {}, under = {} } }
 	if stop then
 		set.names = names
-		-- Spawns kept on other maps are carried onto this one (a zone seen on its continent), on the world map
-		-- always: ShyMaps' view hands over between a zone and its continent as it is panned, and the ground
-		-- lit there went with the zone. The minimap, on the player's own zone, keeps a live stop's to it.
-		local away = not live or not own
+		-- (Spawns kept on other maps are carried onto this one, on both maps: Gather.)
 		-- A quest the game has an area for is drawn by that area, sampled out of the game's frame: its
 		-- spawn ground is left out, its pointers and its row of the key kept. (With `own`, the minimap's,
 		-- the spawn ground stands in where the area can't be sampled.) While the game is still being asked,
@@ -1221,7 +1343,7 @@ function made.Make(stop, live, map, own, lists, names, whats, states)
 				-- Its spawns still gather for the key, the pointers and the dots, into groups that are thrown away.
 				local shadow = { groups = {}, spots = set.spots, dots = set.dots, rows = set.rows, rowsBy = set.rowsBy }
 				local before = set.spots.n
-				local took = Gather(shadow, { places }, { what }, map, SHAPE.most, away)
+				local took = Gather(shadow, { places }, { what }, map, SHAPE.most)
 				set.anyUnder = set.anyUnder or shadow.anyUnder
 				set.own = set.own + took
 				set.hidden = set.hidden + took - (set.spots.n - before)
@@ -1230,7 +1352,7 @@ function made.Make(stop, live, map, own, lists, names, whats, states)
 				keptWhats[#kept] = what
 			end
 		end
-		set.own = set.own + Gather(set, kept, keptWhats, map, SHAPE.most - set.own, away)
+		set.own = set.own + Gather(set, kept, keptWhats, map, SHAPE.most - set.own)
 	end
 	local sig = {}
 	for _, kind in ipairs(ORDER) do
@@ -1290,7 +1412,12 @@ end
 --   so far, and isn't kept: the maps are drawn again when the rest is done.
 local shaped, shapes = {}, 0
 local function Shapes(set, width, height, radius, wait)
-	local key = ("%s|%s|%s|%s"):format(set.sig, width, height, radius)
+	-- (The set keeps the key it was last asked by: a map laid again at the same zoom makes no new one.)
+	local key = set.shapeKey
+	if not (key and set.shapeWidth == width and set.shapeHeight == height and set.shapeRadius == radius) then
+		key = ("%s|%s|%s|%s"):format(set.sig, width, height, radius)
+		set.shapeKey, set.shapeWidth, set.shapeHeight, set.shapeRadius = key, width, height, radius
+	end
 	local made = shaped[key]
 	if not made then
 		made = { fills = {} }
@@ -1388,8 +1515,8 @@ end
 -- own emblem (Marks.lua), its middle on the place.
 local PIN = { art = ART, pin = true, lift = true, tip = 0.94, head = 0.345, cols = 8, rows = 4, base = 0, row = 1 }
 local SPOT = { art = ART, pin = true, lift = true, tip = 0.87, head = 0.46, cols = 8, rows = 4, base = 1, row = 2 }
-local POINTER = { gather = { art = ns.MARKS_SMALL, coords = ns.MarkPicture("gather"), lift = false },
-	buy = { art = ns.MARKS_SMALL, coords = ns.MarkPicture("buy"), lift = false }, find = PIN }
+local POINTER = { gather = { art = ns.MARK_SHEET, coords = ns.MarkPicture("gather"), lift = false },
+	buy = { art = ns.MARK_SHEET, coords = ns.MarkPicture("buy"), lift = false }, find = PIN }
 function Ground.Pointer(kind)
 	return POINTER[kind] or SPOT
 end
@@ -1402,10 +1529,10 @@ local function Spot(light, parent, anchor, x, y, kind, size, alpha, shade)
 	local cell = look.pin and (SPAWN_CELL[kind] or SPAWN_CELL.go) or nil
 	if light.look ~= look or light.cell ~= cell then
 		light.look, light.cell = look, cell
-		point:SetTexture(look.art)
+		UI.Mipped(point, look.art)
 		if cell then
 			point:SetTexCoord(cell / look.cols, (cell + 1) / look.cols, look.row / look.rows, (look.row + 1) / look.rows)
-			base:SetTexture(look.art)
+			UI.Mipped(base, look.art)
 			base:SetTexCoord(look.base / look.cols, (look.base + 1) / look.cols, 0, 1 / look.rows)
 		else
 			point:SetTexCoord(unpack(look.coords))
@@ -1448,8 +1575,8 @@ local function Dot(dots, x, y, kind, alpha, parent, anchor, size, shade)
 	local dot = dots[dots.used]
 	if not dot then
 		dot = { rim = dots.sheet:CreateTexture(nil, "ARTWORK", nil, -2), face = dots.sheet:CreateTexture(nil, "ARTWORK", nil, -1) }
-		dot.rim:SetTexture(DOT_ART)
-		dot.face:SetTexture(DOT_ART)
+		UI.Mipped(dot.rim, DOT_ART)
+		UI.Mipped(dot.face, DOT_ART)
 		dots[dots.used] = dot
 	end
 	shade = shade or nil
@@ -1799,6 +1926,7 @@ local function Fill(sheet, anchor, point, down, loops, color, pitch)
 		for i = 1, n - 1, 2 do
 			Stroke(sheet.fill, anchor, point, down, cuts[i], y, cuts[i + 1], y, pitch, color, loops.under and DRAW.underFill or 1)
 		end
+		if row % 8 == 0 then Breathe() end
 	end
 end
 
@@ -1846,14 +1974,15 @@ end
 local function Regions(made, unit, kept, grain, shade, below, bury)
 	Begin(mapSheet.fill, mapSheet.edge, mapSheet.glow, mapSheet.gleam)
 	for _, kind in ipairs(ORDER) do
-		for _, loops in ipairs(made.fills[kind] or {}) do
+		for _, loops in ipairs(made.fills[kind] or OF.NONE) do
 			if not Buried(loops.under, bury) then
 				Fill(mapSheet, mapLayer, "TOPLEFT", true, loops, Ink(kind, loops.under, shade, below), grain)
 			end
 		end
-		for _, loop in ipairs(made[kind] or {}) do
+		for _, loop in ipairs(made[kind] or OF.NONE) do
 			if not Buried(loop.under, bury) then
 				Region(mapSheet, mapLayer, "TOPLEFT", true, loop, Ink(kind, loop.under, shade, below), DRAW.edge, DRAW.glow, unit, kept)
+				Breathe()
 			end
 		end
 	end
@@ -1923,27 +2052,84 @@ end
 -- is kept and the gleam runs. (rest is no longer used: nothing is drawn for the other quests.)
 -- shade: the stop is one objective of a quest of several, pointed at: its ground is drawn in its shade.
 -- Returns how many of the stop's own spawns are on the map, and the names of what is there.
+-- (What it shows is laid in turns of laying.TURN milliseconds, the first at once: most grounds are laid whole in it.
+-- A large one comes in over the next frames. Asked again for the same while that runs, it goes on.)
 function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
 	if not mapLayer then return 0, {} end
-	local request = (stop and (stop.key or tostring(stop)) or "-") .. (live and "|live|" or "|all|") .. map
+	-- (The request's key is made again only for another stop, map or kind of light.)
+	local a = laying
+	local request = a.request
+	-- (One objective alone or all of them: another light, OF.Alone.)
+	local alone = stop ~= nil and OF.Alone(stop)
+	if not (request and a.stop == stop and a.stopKey == (stop and stop.key) and a.live == live and a.onMap == map
+		and a.alone == alone) then
+		request = (stop and (stop.key or tostring(stop)) or "-") .. (live and "|live|" or "|all|") .. map .. (alone and "|alone" or "")
+		a.request, a.stop, a.stopKey, a.live, a.onMap, a.alone = request, stop, stop and stop.key, live, map, alone
+	end
 	local set = prepared[request]
 	if not set then
 		set = Prepare(stop, live, map)
 		prepared[request] = set
 	end
+	kept, shade = kept and true or false, shade or false
+	if not (a.busy and a.set == set and a.map == map and a.width == width and a.height == height and a.canvas == canvas
+		and a.kept == kept and a.shade == shade) then
+		-- (One laying at a time: one let go halfway is dropped. A finished one waits for the next.)
+		if a.busy or not a.co then a.co = coroutine.create(laying.Body) end
+		a.set, a.map, a.width, a.height, a.canvas, a.kept, a.shade = set, map, width, height, canvas, kept, shade
+		a.busy = true
+		laying.Turn()
+	end
+	if a.busy then laying.Soon() end
+	return set.own, set.names
+end
+-- The rest in the next frames, as the jobs are (Step).
+function laying.Step()
+	laying.stepping = false
+	if laying.Turn() then laying.Soon() end
+end
+function laying.Soon()
+	if laying.stepping then return end
+	laying.stepping = true
+	C_Timer.After(0, laying.Step)
+end
+laying.DONE = {}
+function laying.Body(...)
+	local set, map, width, height, canvas, kept, shade = ...
+	while true do
+		Ground.LayMap(set, map, width, height, canvas, kept, shade)
+		set, map, width, height, canvas, kept, shade = coroutine.yield(laying.DONE)
+	end
+end
+-- One turn of the laying: true while some is left.
+function laying.Turn()
+	local a = laying
+	if not a.busy then return false end
+	a.on, a.from = true, debugprofilestop()
+	local ok, said = coroutine.resume(a.co, a.set, a.map, a.width, a.height, a.canvas, a.kept, a.shade)
+	a.on = false
+	Shy.Clock("world map: the lit ground laid"):Lap(debugprofilestop() - a.from)
+	if not ok then
+		a.co, a.busy = nil, false
+		geterrorhandler()(said)
+	elseif said == laying.DONE then
+		a.busy = false
+	end
+	return a.busy
+end
+function Ground.LayMap(set, map, width, height, canvas, kept, shade)
 	local radius = Reach(map, width, canvas)
 	local made, whole = Shapes(set, width, height, radius, true)
 	-- A zoom that asks for a ground still being traced keeps what is drawn of the same ground till then.
 	if not whole and drawn.shapes and drawn.sig == set.sig and drawn.width == width then made = drawn.shapes end
 	local unit = 1 / canvas
 	local grain = Grain(canvas)
-	kept = kept and true or false
-	shade = shade or false
 	local below = Below()
 	local bury = below and set.anyUnder == true
 	drawn.bury = bury
 	if drawn.shapes ~= made or drawn.kept ~= kept or drawn.grain ~= grain or drawn.shade ~= shade or drawn.below ~= below then
-		drawn.shade, drawn.below = shade, below
+		-- (Let go halfway, what it laid is no one's: laid whole again next time.)
+		drawn.shade, drawn.below, drawn.shapes = shade, below, false
 		Regions(made, unit, kept, grain, shade or nil, below, bury)
 		drawn.unit = unit
 	elseif drawn.canvas ~= canvas and math.abs(unit / drawn.unit - 1) > DRAW.widthSlack then
@@ -1956,7 +2142,7 @@ function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
 	-- again only once their size on screen is off by more than a hair, as the outlines' widths are.)
 	if drawn.set ~= set or drawn.width ~= width or not drawn.dotUnit or math.abs(unit / drawn.dotUnit - 1) > DRAW.widthSlack
 		or drawn.dotsBelow ~= below then
-		drawn.dotUnit, drawn.dotsBelow = unit, below
+		drawn.dotUnit = nil
 		-- A pointer for each of a few far apart; the other spawns are lit as their ground, and counted.
 		local spots = set.spots
 		mapSheet.used = 0
@@ -1987,18 +2173,21 @@ function Ground.Map(stop, live, rest, map, width, height, canvas, kept, shade)
 				local x, y = dots.x[i] * width, dots.y[i] * height
 				Dot(sheet, x, -y, dots.kind[i], 1, mapLayer, "TOPLEFT", DRAW.mapDot * unit, Ink(dots.kind[i], dots.under[i], dots.shade[i] or nil, below))
 				Put(mapDots, x, y, dots, i)
+				if sheet.used % 16 == 0 then Breathe() end
 			end
 		end
 		DouseDots(sheet)
+		drawn.dotUnit, drawn.dotsBelow = unit, below
 	end
 	if drawn.set ~= set then
 		Blobs(set, map)
 	end
 	local frame = Frame(map)
 	drawn.continent = frame and frame.continent
+	-- (A clicked ground gleams: the ground's frame runs while it does.)
+	if kept and not drawn.kept and mapSheet.driver then mapSheet.driver:Wake() end
 	drawn.set, drawn.sig, drawn.shapes, drawn.canvas, drawn.width, drawn.kept = set, set.sig, made, canvas, width, kept
 	drawn.grain = grain
-	return set.own, set.names
 end
 
 -- Whether a point lies on a traced ground (Ground.Loops' result): inside its outlines.
@@ -2066,20 +2255,23 @@ end
 -- Call when the shown map, the route or the log changes.
 function Ground.Forget()
 	wipe(prepared)
-	for print_ in pairs(made.sets) do
-		if not made.used[print_] then
-			made.sets[print_] = nil
-			made.n = made.n - 1
+	local sets, used, kept = made.sets, made.used, 0
+	for i = 1, #sets do
+		local slot = sets[i]
+		sets[i] = nil
+		if used[slot] then
+			kept = kept + 1
+			sets[kept] = slot
 		end
 	end
-	wipe(made.used)
+	wipe(used)
 end
 
 -- What is there
 
 -- The names of what a stop needs now on `map` (the words of its hover's "Where").
 function Ground.Names(stop, map)
-	local request = (stop.key or tostring(stop)) .. "|live|" .. map
+	local request = (stop.key or tostring(stop)) .. "|live|" .. map .. (OF.Alone(stop) and "|alone" or "")
 	local set = prepared[request]
 	if not set then
 		set = Prepare(stop, true, map)
@@ -2096,6 +2288,7 @@ function Ground.Away()
 	mapSheet.tint:Hide()
 	mapSheet.wash:Hide()
 	mapSheet.coming = 1
+	if mapSheet.driver then mapSheet.driver:Wake() end
 end
 
 -- layer: the pins' frame over the world map's canvas. The glow lies under the edge, on a frame of its own
@@ -2137,21 +2330,23 @@ function Ground.SetupMap(layer)
 	mapSheet.tint, mapSheet.wash = tint, wash
 	local driver = CreateFrame("Frame", nil, layer)
 	driver:SetScript("OnHide", Ground.Away)
-	driver:SetScript("OnUpdate", Shy.Clocked("frame: ground layer", function()
+	-- (It rests once the frames are in and no gleam runs: Ground.Away and a clicked ground wake it.)
+	mapSheet.driver = Shy.Driver(driver, "frame: ground layer", function()
 		local next = mapSheet.coming
 		if next then
 			coming[next]()
 			mapSheet.coming = coming[next + 1] and next + 1 or nil
 		end
 		if drawn.kept then Gleam(mapSheet, GetTime(), drawn.canvas and 1 / drawn.canvas or 1) end
-	end))
+		return mapSheet.coming ~= nil or drawn.kept
+	end)
 end
 
 -- Minimap
 
 local miniSheet
--- .fresh: chosen again since it was last placed (PlaceMini).
-local mini = { n = 0, north = {}, west = {}, kind = {}, row = {}, what = {}, under = {}, loops = {}, fills = {}, fresh = true,
+-- .fresh: chosen again since it was last placed (PlaceMini). .grown: the marks' size against the map's scale.
+local mini = { n = 0, north = {}, west = {}, kind = {}, row = {}, what = {}, under = {}, loops = {}, fills = {}, fresh = true, grown = 1,
 	dots = { n = 0, north = {}, west = {}, kind = {}, shade = {}, what = {}, under = {} } }
 local miniShown = Shown()    -- the pointers placed on it, from its middle as shares of its range, y up
 local miniDots = Shown()     -- and the dots
@@ -2310,6 +2505,24 @@ function Ground.Warm(stop)
 	end
 end
 
+-- What a choice uses again each time: the pointers found and their entries, the fills' entries.
+mini.found, mini.spare, mini.fillPool = {}, {}, {}
+function mini.Nearer(a, b) return a[1] < b[1] end
+-- The regions, in yards: the loops of a kind's spawns at `radius`, or of the game's areas hugging their samples. One
+-- still being traced is left out until it is done.
+function mini.Take(map, frame, kind, group, radius, under)
+	local loops = laid.Loops(map, frame, kind, group, radius, under)
+	if not loops then return end
+	for _, loop in ipairs(loops) do
+		loop.kind = kind
+		mini.loops[#mini.loops + 1] = loop
+	end
+	local n = #mini.fills + 1
+	local fill = mini.fillPool[n] or {}
+	mini.fillPool[n] = fill
+	fill.loops, fill.kind, fill.under = loops, kind, under
+	mini.fills[n] = fill
+end
 function laid.Choose(stop, rest, reach, asked, kept, here)
 	mini.n, mini.dots.n = 0, 0
 	mini.rows = nil
@@ -2334,33 +2547,32 @@ function laid.Choose(stop, rest, reach, asked, kept, here)
 	mini.anyUnder = set.anyUnder
 	-- The regions, in yards: the loops of each kind's spawns at the yard radius, and of the game's
 	-- areas hugging their samples. One still being traced is left out until it is done.
-	local function Take(kind, group, radius, under)
-		local loops = laid.Loops(map, frame, kind, group, radius, under)
-		if not loops then return end
-		for _, loop in ipairs(loops) do
-			loop.kind = kind
-			mini.loops[#mini.loops + 1] = loop
-		end
-		mini.fills[#mini.fills + 1] = { loops = loops, kind = kind, under = under }
-	end
+	local Take = mini.Take
 	for _, kind in ipairs(ORDER) do
 		local group = set.groups[kind]
-		if group and group.n > 0 then Take(kind, group, SHAPE.radius) end
-		if group and group.under then Take(kind, group.under, SHAPE.radius, true) end
-		if set.areas[kind] then Take(kind, set.areas[kind], frame.yards / BLOB.sample * BLOB.reach) end
+		if group and group.n > 0 then Take(map, frame, kind, group, SHAPE.radius) end
+		if group and group.under then Take(map, frame, kind, group.under, SHAPE.radius, true) end
+		if set.areas[kind] then Take(map, frame, kind, set.areas[kind], frame.yards / BLOB.sample * BLOB.reach) end
 	end
-	-- The pointers: the nearest of a few.
+	-- The pointers: the nearest of a few. (Their entries used again: mini.spare.)
 	local near = (reach * 1.45 + DRAW.miniFar) ^ 2
-	local found = {}
+	local found, spare = wipe(mini.found), mini.spare
 	local spots = set.spots
 	for i = 1, spots.n do
 		local north, west = spots.north[i], spots.west[i]
 		if north then
 			local far = (north - W.north) ^ 2 + (west - W.west) ^ 2
-			if far < near then found[#found + 1] = { far, north, west, spots.kind[i], spots.row[i], spots.what[i], spots.under[i] } end
+			if far < near then
+				local k = #found + 1
+				local entry = spare[k] or {}
+				spare[k] = entry
+				entry[1], entry[2], entry[3], entry[4], entry[5], entry[6], entry[7] = far, north, west, spots.kind[i], spots.row[i],
+					spots.what[i], spots.under[i]
+				found[k] = entry
+			end
 		end
 	end
-	if #found > DRAW.miniMost then table.sort(found, function(a, b) return a[1] < b[1] end) end
+	if #found > DRAW.miniMost then table.sort(found, mini.Nearer) end
 	local n = math.min(#found, DRAW.miniMost)
 	for i = 1, n do
 		mini.north[i], mini.west[i], mini.kind[i], mini.row[i] = found[i][2], found[i][3], found[i][4], found[i][5]
@@ -2508,16 +2720,39 @@ end
 -- { { kind, color, arcs = { a, b, ... }, size }, ... }, the smallest ground first, each arc clockwise from
 -- a to b in shares of the edge (b may pass 1; 0, 1 is the whole edge). The crossings are where the
 -- outline's own pieces are cut (Within), so an arc begins exactly where the outline's line ends.
-function Ground.Rims(fills, north, west, reach, sin, cos, square)
-	local function At(north_, west_)
-		local east, up = -(west_ - west) / reach, (north_ - north) / reach
-		return east * cos + up * sin, -east * sin + up * cos
+-- into: tables to lay them in, used again at every call (RIM.Store; the minimap's own turns every frame you
+-- turn). Without, they are new.
+function RIM.Store()
+	return { kinds = {}, order = {}, bands = {}, made = {}, laid = {} }
+end
+function RIM.Smaller(a, b) return a.size < b.size end
+-- Whether share s of the edge lies on `kind`'s ground (as Rims has it).
+function RIM.On(kind, s, north, west, reach, sin, cos, square)
+	local x, y = EdgeAt(s, 0, square)
+	local east, up = x * cos - y * sin, x * sin + y * cos
+	local n, w = north + up * reach, west - east * reach
+	for _, loops in ipairs(kind.lists) do
+		if Covers(loops, n, w) then return true end
 	end
-	local kinds, order = {}, {}
+	return false
+end
+-- A world place as shares of the minimap's range from its middle, turned with it.
+function RIM.At(north_, west_, north, west, reach, sin, cos)
+	local east, up = -(west_ - west) / reach, (north_ - north) / reach
+	return east * cos + up * sin, -east * sin + up * cos
+end
+function Ground.Rims(fills, north, west, reach, sin, cos, square, into)
+	local At = RIM.At
+	into = into or RIM.Store()
+	local kinds, order, made = wipe(into.kinds), wipe(into.order), into.made
 	for _, fill in ipairs(fills) do
 		local kind = kinds[fill.kind]
 		if not kind then
-			kind = { kind = fill.kind, lists = {}, crossed = {}, size = 0 }
+			kind = made[fill.kind] or { kind = fill.kind, lists = {}, crossed = {} }
+			made[fill.kind] = kind
+			wipe(kind.lists)
+			wipe(kind.crossed)
+			kind.size = 0
 			kinds[fill.kind] = kind
 			order[#order + 1] = kind
 		end
@@ -2525,14 +2760,14 @@ function Ground.Rims(fills, north, west, reach, sin, cos, square)
 		kind.size = kind.size + Size(fill.loops)
 		for _, loop in ipairs(fill.loops) do
 			local n = loop.n
-			local fx, fy = At(loop[1], loop[2])
+			local fx, fy = At(loop[1], loop[2], north, west, reach, sin, cos)
 			local ax, ay, inA = fx, fy, Inner(fx, fy, square)
 			for i = 1, n do
 				local bx, by, inB
 				if i == n then
 					bx, by = fx, fy
 				else
-					bx, by = At(loop[i * 2 + 1], loop[i * 2 + 2])
+					bx, by = At(loop[i * 2 + 1], loop[i * 2 + 2], north, west, reach, sin, cos)
 				end
 				inB = Inner(bx, by, square)
 				if not (inA and inB) then
@@ -2546,34 +2781,30 @@ function Ground.Rims(fills, north, west, reach, sin, cos, square)
 			end
 		end
 	end
-	local bands = {}
+	local bands, On = wipe(into.bands), RIM.On
 	for _, kind in ipairs(order) do
-		local function On(s)
-			local x, y = EdgeAt(s, 0, square)
-			local east, up = x * cos - y * sin, x * sin + y * cos
-			local n, w = north + up * reach, west - east * reach
-			for _, loops in ipairs(kind.lists) do
-				if Covers(loops, n, w) then return true end
-			end
-			return false
-		end
-		local arcs = {}
+		local band = into.laid[kind.kind] or { arcs = {} }
+		into.laid[kind.kind] = band
+		local arcs = wipe(band.arcs)
 		local crossed = kind.crossed
 		if #crossed == 0 then
 			-- The whole view is inside the ground. The edge is the outline's, all the way round.
-			if On(0) then arcs[1], arcs[2] = 0, 1 end
+			if On(kind, 0, north, west, reach, sin, cos, square) then arcs[1], arcs[2] = 0, 1 end
 		else
 			table.sort(crossed)
 			for i = 1, #crossed do
 				local a, b = crossed[i], crossed[i + 1] or crossed[1] + 1
-				if b - a > 1e-6 and On((a + b) / 2) then
+				if b - a > 1e-6 and On(kind, (a + b) / 2, north, west, reach, sin, cos, square) then
 					arcs[#arcs + 1], arcs[#arcs + 2] = a, b
 				end
 			end
 		end
-		if #arcs > 0 then bands[#bands + 1] = { kind = kind.kind, color = KIND[kind.kind].color, arcs = arcs, size = kind.size } end
+		if #arcs > 0 then
+			band.kind, band.color, band.size = kind.kind, KIND[kind.kind].color, kind.size
+			bands[#bands + 1] = band
+		end
 	end
-	table.sort(bands, function(a, b) return a.size < b.size end)
+	table.sort(bands, RIM.Smaller)
 	for i = #bands, RIM.most + 1, -1 do bands[i] = nil end
 	return bands
 end
@@ -2595,22 +2826,21 @@ local function Into(band, s, ramp)
 end
 
 -- Lay the bands' arcs (Ground.Rims) on the minimap with the outline's strokes, `radius` units to its edge.
+-- (The lines' records and the pieces' shares are used again: RIM.spare, RIM.points.)
+RIM.spare, RIM.points = {}, {}
 function Ground.LayRims(bands, radius, square)
-	wipe(rimLines)
+	local spare = RIM.spare
+	for i = #rimLines, 1, -1 do
+		spare[#spare + 1], rimLines[i] = rimLines[i], nil
+	end
 	-- Tests lay arcs before the minimap exists: they only read RimLines, and draw nothing.
 	local edge = miniSheet and miniSheet.rimEdge or nil
 	local glow = miniSheet and miniSheet.rimGlow or nil
 	local length = (square and 8 or 2 * math.pi) * MINI_EDGE_AT * radius
 	local ramp, join, step = RIM.ramp / length, RIM.join / length, RIM.step / radius
-	local points = {}
+	local points = RIM.points
 	for level, band in ipairs(bands) do
 		local color = band.color
-		-- How far out at s: a step for each smaller ground whose arc is there.
-		local function Out(s)
-			local out = 0
-			for j = 1, level - 1 do out = out + Into(bands[j], s, ramp) end
-			return out * step
-		end
 		local arcs = band.arcs
 		for i = 1, #arcs - 1, 2 do
 			local a, b = arcs[i], arcs[i + 1]
@@ -2643,13 +2873,19 @@ function Ground.LayRims(bands, radius, square)
 			for k = 1, #points do
 				local s = points[k]
 				if k == 1 or s - points[k - 1] > 1e-7 then
-					local x, y = EdgeAt(s, Out(s), square)
+					-- How far out at s: a step for each smaller ground whose arc is there.
+					local out = 0
+					for j = 1, level - 1 do out = out + Into(bands[j], s, ramp) end
+					local x, y = EdgeAt(s, out * step, square)
 					x, y = x * radius, y * radius
 					if px then
 						-- Clockwise, so a strip's outward side lies outside the edge, as the outline's does.
 						if glow then Stroke(glow, Minimap, "CENTER", false, px, py, x, y, DRAW.miniGlow, color, 1) end
 						if edge then Stroke(edge, Minimap, "CENTER", false, px, py, x, y, DRAW.miniEdge, color, 1) end
-						rimLines[#rimLines + 1] = { kind = band.kind, level = level, ax = px, ay = py, bx = x, by = y }
+						local line = spare[#spare] or {}
+						spare[#spare] = nil
+						line.kind, line.level, line.ax, line.ay, line.bx, line.by = band.kind, level, px, py, x, y
+						rimLines[#rimLines + 1] = line
 					end
 					px, py = x, y
 				end
@@ -2844,10 +3080,9 @@ local function Slide(north, west)
 		placed.rimFrame:Hide()
 	end
 end
--- Let a flight, a boat or a crossing ride the plate. The view is the minimap's now (Maps.Mini).
--- While the quest ground is up, that shot is the one that moves. While it is not, a shot is held
--- here so the journey has a plate of its own. Returns the shot and the plate, or nothing when this
--- view cannot ride (no plate yet, or the ground's shot is for another zoom or facing).
+-- Let the minimap's plate ride the ground's (Pins.lua). While the quest ground is up, that shot is the one that
+-- moves. While it is not, a shot is held here so the plate has one of its own. Returns the shot and the plate, or
+-- nothing when this view cannot ride (no plate yet, or the ground's shot is for another zoom or facing).
 function Ground.Carry(v)
 	local plate, shot = placed.plate, placed.shot
 	if not (plate and v and v.north and v.reach and v.reach > 0 and v.radius and v.radius > 0) then return nil end
@@ -2873,27 +3108,23 @@ function Ground.Carry(v)
 	placed.north, placed.west = v.north, v.west
 	return shot, plate
 end
--- Give back a shot that a journey was holding. The quest ground's shot is left as it is.
-function Ground.Drop()
-	local shot = placed.shot
-	if placed.on or not shot.held then return end
-	shot.ok, shot.held = false, nil
-	if placed.plate and placed.clip then placed.plate:SetPoint("CENTER", placed.clip, "CENTER", 0, 0) end
-end
-if Shy.Maps then
-	Shy.Maps.Carry = Ground.Carry
-	Shy.Maps.Drop = Ground.Drop
-end
 -- The minimap's fill, laid a few pieces a frame (placed.job, made by PlaceMini): each area's triangles
 -- where they are fewer than its rows (all at once: they are few), else its rows, MINI_JOB a frame. The
 -- pool was emptied as the job began, so the area comes in over a frame or three; a new drawing begins a
 -- new job.
 placed.MINI_JOB = 120
+-- Where the pointers and dots stood as drawn, before any slide.
+function placed.KeepBase(shown)
+	local base = shown.base or { x = {}, y = {} }
+	shown.base = base
+	for i = 1, shown.n do base.x[i], base.y[i] = shown.x[i], shown.y[i] end
+end
 function placed.RunJob()
 	local j = placed.job
 	if not j then return end
 	local pool, drawn, most = miniSheet.fill, 0, placed.MINI_JOB
-	local At, pitch, cover, west, n0, n1, radius, hold = j.At, j.pitch, j.cover, j.west, j.n0, j.n1, j.radius, j.hold
+	local pitch, cover, west, n0, n1, radius, hold = j.pitch, j.cover, j.west, j.n0, j.n1, j.radius, j.hold
+	local At, north, reach, sin, cos = RIM.At, j.north, j.reach, j.sin, j.cos
 	while j.fi <= #j.fills do
 		local fill = j.fills[j.fi]
 		local loops = fill.loops
@@ -2911,9 +3142,9 @@ function placed.RunJob()
 					local tris = loop.tris
 					for i = 1, #tris, 3 do
 						local a, b, c = tris[i], tris[i + 1], tris[i + 2]
-						local ax, ay = At(loop[a * 2 - 1], loop[a * 2])
-						local bx, by = At(loop[b * 2 - 1], loop[b * 2])
-						local cx, cy = At(loop[c * 2 - 1], loop[c * 2])
+						local ax, ay = At(loop[a * 2 - 1], loop[a * 2], north, west, reach, sin, cos)
+						local bx, by = At(loop[b * 2 - 1], loop[b * 2], north, west, reach, sin, cos)
+						local cx, cy = At(loop[c * 2 - 1], loop[c * 2], north, west, reach, sin, cos)
 						placed.Tri(pool, hold, ax * radius, ay * radius, bx * radius, by * radius, cx * radius, cy * radius, color, alpha)
 						drawn = drawn + 1
 					end
@@ -2931,8 +3162,8 @@ function placed.RunJob()
 					if b >= n0 and a <= n1 then
 						if a < n0 then a = n0 end
 						if b > n1 then b = n1 end
-						local ax, ay = At(a, y)
-						local bx, by = At(b, y)
+						local ax, ay = At(a, y, north, west, reach, sin, cos)
+						local bx, by = At(b, y, north, west, reach, sin, cos)
 						Stroke(pool, hold, "CENTER", false, ax * radius, ay * radius, bx * radius, by * radius, DRAW.miniFillRow, color, alpha)
 						drawn = drawn + 1
 					end
@@ -2984,10 +3215,12 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 	shot.sin, shot.cos, shot.square, shot.rim, shot.continent = sin, cos, square, rim, continent
 	shot.below = below
 	if placed.plate then placed.plate:SetPoint("CENTER", placed.clip, "CENTER", 0, 0) end
-	wipe(rimLines)
+	for i = #rimLines, 1, -1 do
+		RIM.spare[#RIM.spare + 1], rimLines[i] = rimLines[i], nil
+	end
 	miniSheet.used, miniSheet.dots.used = 0, 0
-	miniShown.n, miniShown.size = 0, on and radius > 0 and DRAW.miniSpot / radius or 0
-	miniDots.n, miniDots.size = 0, on and radius > 0 and DRAW.miniDot / radius or 0
+	miniShown.n, miniShown.size = 0, on and radius > 0 and DRAW.miniSpot * mini.grown / radius or 0
+	miniDots.n, miniDots.size = 0, on and radius > 0 and DRAW.miniDot * mini.grown / radius or 0
 	-- (The fill: what it was is put away now; the new one is laid over the next frames, below.)
 	Begin(miniSheet.fill)
 	Finish(miniSheet.fill)
@@ -2996,10 +3229,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 	if on then
 		local per = radius / reach
 		-- To the minimap's units: east and up of the player as fractions of its range, turned with it.
-		local function At(north_, west_)
-			local east, up = -(west_ - west) / reach, (north_ - north) / reach
-			return east * cos + up * sin, -east * sin + up * cos
-		end
+		local At = RIM.At
 		-- The fill: the rows of the ground (a row runs north to south at one `west`, DRAW.miniFillRow high
 		-- on screen), each from outline to outline. Drawn for the view plus a short walk past it: the
 		-- plate carries that, and it is drawn again once the walk is used up. A whole zone's worth of
@@ -3011,16 +3241,21 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 		-- The fill is laid over the next frames, MINI_JOB pieces a frame (placed.RunJob): one frame
 		-- laying every row of a new area was the hitch as the lead changed. The outline is laid now.
 		local shownFills, shownLoops, bury = mini.Shown()
-		local fills = {}
+		-- (The job's table and its list are used again: a turning minimap is drawn anew every frame it turns.)
+		local job = placed.jobKept or { fills = {} }
+		placed.jobKept = job
+		local fills = wipe(job.fills)
 		for i, fill in ipairs(shownFills) do fills[i] = fill end
-		placed.job = { fills = fills, fi = 1, At = At, pitch = pitch, cover = cover, west = west, n0 = n0, n1 = n1,
-			radius = radius, hold = hold, below = below }
+		job.fi, job.row, job.to, job.pitch, job.cover, job.n0, job.n1 = 1, nil, nil, pitch, cover, n0, n1
+		job.north, job.west, job.reach, job.sin, job.cos = north, west, reach, sin, cos
+		job.radius, job.hold, job.below = radius, hold, below
+		placed.job = job
 		placed.RunJob()
 		local reach2 = cover * cover
 		for _, loop in ipairs(shownLoops) do
 			local n = loop.n
 			local color = Ink(loop.kind, loop.under, nil, below)
-			for i = 1, n do mx[i], my[i] = At(loop[i * 2 - 1], loop[i * 2]) end
+			for i = 1, n do mx[i], my[i] = At(loop[i * 2 - 1], loop[i * 2], north, west, reach, sin, cos) end
 			local run, phase = 0, 0
 			local stretch = loop.under and DashStretch(mx, my, n, radius, DRAW.miniDash + DRAW.miniDashGap) or 1
 			for i = 1, n do
@@ -3062,9 +3297,14 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 			local qr = math.floor(reach * 2 + 0.5)
 			local qs = math.floor(sin * 200 + 0.5)
 			local qc = math.floor(cos * 200 + 0.5)
-			local rimKey = qn .. ":" .. qw .. ":" .. qr .. ":" .. qs .. ":" .. qc .. ":" .. (square and 1 or 0) .. (bury and ":b" or "")
-			if placed.rimKey ~= rimKey or not placed.rimBands then
-				placed.rimKey, placed.rimBands = rimKey, Ground.Rims(shownFills, north, west, reach, sin, cos, square)
+			local k = placed.rimKey
+			if not (k and placed.rimBands and k.n == qn and k.w == qw and k.r == qr and k.s == qs and k.c == qc
+				and k.square == square and k.bury == bury) then
+				k = placed.rimKept or {}
+				placed.rimKept, placed.rimKey = k, k
+				k.n, k.w, k.r, k.s, k.c, k.square, k.bury = qn, qw, qr, qs, qc, square, bury
+				placed.rimStore = placed.rimStore or RIM.Store()
+				placed.rimBands = Ground.Rims(shownFills, north, west, reach, sin, cos, square, placed.rimStore)
 			end
 			Ground.LayRims(placed.rimBands, radius, square)
 			placed.rimUp = #rimLines > 0
@@ -3077,11 +3317,11 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 		-- The dots, under the pointers, fading out at the rim as they do.
 		local dots = mini.dots
 		for i = 1, dots.n do
-			local x, y = At(dots.north[i], dots.west[i])
+			local x, y = At(dots.north[i], dots.west[i], north, west, reach, sin, cos)
 			local out = square and math.max(math.abs(x), math.abs(y)) or math.sqrt(x * x + y * y)
 			local show = math.max(0, math.min(1, (0.96 - out) / 0.08))
 			if show > 0 and not Buried(dots.under[i], bury) then
-				Dot(miniSheet.dots, x * radius, y * radius, dots.kind[i], show, placed.plate, "CENTER", nil,
+				Dot(miniSheet.dots, x * radius, y * radius, dots.kind[i], show, placed.plate, "CENTER", DRAW.miniDot * mini.grown,
 					Ink(dots.kind[i], dots.under[i], dots.shade[i] or nil, below))
 				Put(miniDots, x, y, dots, i)
 			end
@@ -3094,7 +3334,7 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 			if show > 0 and not Buried(mini.under[i], bury) then
 				local yards = math.sqrt(x * x + y * y) * reach
 				local fade = yards < DRAW.miniNear and (DRAW.miniNearAlpha + (1 - DRAW.miniNearAlpha) * yards / DRAW.miniNear) or 1
-				Spot(Light(miniSheet), placed.plate, "CENTER", x * radius, y * radius, mini.kind[i], DRAW.miniSpot, show * fade,
+				Spot(Light(miniSheet), placed.plate, "CENTER", x * radius, y * radius, mini.kind[i], DRAW.miniSpot * mini.grown, show * fade,
 					Ink(mini.kind[i], mini.under[i], mini.row[i] and mini.row[i].shade, below))
 				Put(miniShown, x, y, mini, i)
 			end
@@ -3103,15 +3343,11 @@ function Ground.PlaceMini(continent, north, west, reach, radius, sin, cos, squar
 			for i = 1, miniSheet.gleam.used do miniSheet.gleam[i].total = miniSheet.gleam[i].total or 0 end
 			Gleam(miniSheet, GetTime(), 1)
 		end
-		local function KeepBase(shown)
-			local base = shown.base or { x = {}, y = {} }
-			shown.base = base
-			for i = 1, shown.n do base.x[i], base.y[i] = shown.x[i], shown.y[i] end
-		end
-		KeepBase(miniShown)
-		KeepBase(miniDots)
+		placed.KeepBase(miniShown)
+		placed.KeepBase(miniDots)
 		-- (Drawn again: the next slide is made, whatever it was made for before.)
-		placed.slid, placed.unslid = nil, nil
+		if placed.slid then placed.slid.n = nil end
+		placed.unslid = nil
 	elseif placed.rimFrame then
 		placed.rimUp = false
 		placed.rimFrame:Hide()
@@ -3175,6 +3411,12 @@ function Ground.SetupMini()
 	tint:SetAllPoints()
 	tint:SetFrameLevel(level)
 	tint:SetAlpha(DRAW.miniFillAlpha)
+	-- A map made larger is scaled up (the skin's handles): its dots and pointers keep their size all the same.
+	mini.grown = 1 / Minimap:GetScale()
+	Shy:On("SHY_MINIMAP_PLACED", function()
+		local grown = 1 / Minimap:GetScale()
+		if grown ~= mini.grown then mini.grown, mini.fresh = grown, true end
+	end)
 	miniSheet = Sheet(clip, level)
 	miniSheet.fill = Lines(tint, "BACKGROUND", -1, SOLID, true)
 	miniSheet.glow = Lines(miniSheet, "BACKGROUND", 0, GLOW_ART, true)

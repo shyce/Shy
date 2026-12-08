@@ -12,6 +12,13 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyBuffs",
 	smallIcon = MEDIA .. "ShyBuffsSmall",
 	savedVariables = "ShyBuffsDB",
+	-- What a code of your setup carries. `mine` stays yours: who you ask for buffs, and how.
+	share = { settings = "debuffs frames give look missing offer remind rows shelf size", places = "fit",
+		mine = "askAgain askBlessings askFare askNear askNext askNowThen askRank askStones askThanks askVoice never wish",
+		range = { ["rows.target.most"] = { 1, 40 }, fit = { 1, 40 }, size = { 20, 44 } },
+		items = { remind = { "all", "group", "off" }, ["rows.target.lead"] = { "mine", "only", "all" }, ["rows.focus.lead"] = { "mine", "only", "all", "off" },
+			["rows.target.buffs"] = { "all", "magic", "off" }, ["rows.focus.buffs"] = { "all", "magic", "off" },
+			["rows.target.size"] = { "small", "normal", "large" } } },
 	-- Off with no reload: the game's own buff and debuff rows, nothing missing said, nothing of ours on the frames.
 	rest = { look = "off", debuffs = false, missing = false, give = false, offer = false, frames = false },
 	defaults = {
@@ -35,10 +42,28 @@ local T = Shy:NewAddon(ADDON, {
 		offer = true,          -- what you could cast on the friend you target, in a row under that one
 		wish = "auto",         -- the blessing you'd like: "auto" (as your build has it), or "kings", "might", "wisdom"
 		size = 32,             -- an icon beside the minimap
+		fit = {},              -- the windows as you sized them: icons a line and lines, the buffs' and the debuffs'
+		-- What your class keeps up, each by its key (Remind.lua): "all" everywhere, "group" in dungeons and raids, "off".
+		remind = {
+			righteousFury = "all", paladinAura = "all", seal = "group", innerFire = "all", shadowguard = "off",
+			touchOfWeakness = "off", mageArmor = "all", demonArmor = "all", lightningShield = "all", hunterAspect = "all",
+			trueshotAura = "all", imbue = "all", poison = "all", coat = "group", food = "group", pet = "all",
+		},
+		-- The rows on your frames (Plates.lua). lead: whose debuffs, "mine" first, "only" yours, "all" as they come
+		-- ("off" on your focus: no row). buffs: "all", "magic" or "off". size: "small", "normal" or "large" (one big
+		-- row). most: debuffs at most. removable: only debuffs someone can take off.
+		rows = {
+			target = { lead = "mine", buffs = "all", size = "normal", most = 24 },
+			focus = { lead = "off", buffs = "off" },
+			player = { short = true },
+			party = { buffs = true, removable = false },
+		},
+		never = {},            -- spells never shown, by ID (Never.lua)
 		-- Learned while auras can be read, by spell: buffs that never run out.
 		known = { forever = {} },
+		wore = {},             -- of the spells that take each other's place, the one you last chose, by reminder
 	},
-	keep = { known = true, assign = true },
+	keep = { known = true, assign = true, wore = true },
 })
 ns.T = T
 
@@ -84,13 +109,22 @@ waiter:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
 waiter:SetScript("OnEvent", function() C_Timer.After(0, Run) end)
 
 -- An aura icon's tooltip is the game's own and can't be replaced; it can be given the graphite of ours.
+local dressed = {}   -- the colors last given it: the same again is not given
+-- (The game copies what it is told: the two colors and the table round them are made once and filled again.)
+local tipLook
 local function DressTip()
 	local fill, edge = Shy.UI.colors.tip, Shy.UI.colors.border
-	ns.Try(AuraContainerInbound.SetTooltipNineSlice, {
-		layoutName = "TooltipDefaultLayout",
-		centerColor = CreateColor(fill[1], fill[2], fill[3], fill[4] or 1),
-		borderColor = CreateColor(edge[1], edge[2], edge[3], 1),
-	})
+	local d = dressed
+	if d[1] == fill[1] and d[2] == fill[2] and d[3] == fill[3] and d[4] == (fill[4] or 1) and d[5] == edge[1]
+		and d[6] == edge[2] and d[7] == edge[3] then return end
+	if not tipLook then
+		tipLook = { layoutName = "TooltipDefaultLayout", centerColor = CreateColor(0, 0, 0, 1), borderColor = CreateColor(0, 0, 0, 1) }
+	end
+	local center, border = tipLook.centerColor, tipLook.borderColor
+	center.r, center.g, center.b, center.a = fill[1], fill[2], fill[3], fill[4] or 1
+	border.r, border.g, border.b, border.a = edge[1], edge[2], edge[3], 1
+	local ok = ns.Try(AuraContainerInbound.SetTooltipNineSlice, tipLook)
+	if ok then d[1], d[2], d[3], d[4], d[5], d[6], d[7] = fill[1], fill[2], fill[3], fill[4] or 1, edge[1], edge[2], edge[3] end
 end
 Shy:On("SHY_THEME", function() if started then DressTip() end end)
 
@@ -105,12 +139,19 @@ function T:Apply()
 	if ns.Offer then ns.Offer.Apply() end
 	if ns.Grid then ns.Grid.Apply() end
 	if ns.Wish then ns.Wish.Changed() end
+	-- (The icons may stand elsewhere now: the one under the mouse is looked for again.)
+	if ns.Caster and ns.Caster.Stir then ns.Caster.Stir() end
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
 -- Whether rows of icons stand on ShyFrames' frames (ShyFrames keeps a housing under your target's then).
 function T:Rows()
 	return started and ns.Plates.On() and true or false
+end
+
+-- Whether a row of icons stands on your focus's frame (ShyFrames keeps room over it then).
+function T:FocusRow()
+	return started and ns.Plates.On() and self.db.rows.focus.lead ~= "off" or false
 end
 
 -- Which unit's rows of icons the mouse is on; on the shelf, the box too ({ point, box, ... }).
@@ -147,6 +188,7 @@ function T:OnLogin()
 		ns.Learn.Start()
 		ns.Shelf.Start()
 		ns.Plates.Start()
+		if ns.Remind then ns.Remind.Start(function() ns.Missing.Again() end) end
 		ns.Missing.Start()
 		if ns.Give then ns.Give.Start() end
 		if ns.Offer then ns.Offer.Start() end

@@ -7,6 +7,8 @@ local UI = Shy.UI
 local C = UI.colors
 
 local WIDTH, PAD = 290, 10
+-- The lockbox row: as it is made, the least and the most you size it to, and its icon by its height.
+local ROW = { tall = 60, least = { 200, 44 }, most = { 480, 96 }, icon = 34, room = 26, small = 22, big = 56 }
 
 -- Lockboxes
 
@@ -70,15 +72,25 @@ local function UpdateLockboxes()
 	Shy.HUD.Update(box)
 end
 
+-- The row at the box's size: its words take the width, its icon the height.
+local function LayLockbox(_, _, height)
+	if not button then return end
+	local side = math.max(ROW.small, math.min(ROW.big, height - ROW.room))
+	button.icon:SetSize(side, side)
+end
+
 local function SetupLockboxes()
 	box = Shy.HUD.Create({
 		id = "shyrogue-lockboxes",
+		group = "trackers",
 		title = "Lockboxes",
 		width = WIDTH,
-		height = 60,
+		height = ROW.tall,
 		point = { "CENTER", "CENTER", 0, 110 },
 		shown = function() return found and #found > 0 end,
 		secure = true,
+		-- Every corner and side makes the row wider or taller.
+		grip = { flow = LayLockbox, min = ROW.least, max = ROW.most },
 	})
 	UI.Panel(box, { hud = true })
 
@@ -90,18 +102,25 @@ local function SetupLockboxes()
 	button:SetAttribute("spell", tostring(ns.SPELL_PICK_LOCK))
 	local hl = button:CreateTexture(nil, "HIGHLIGHT")
 	hl:SetAllPoints()
-	UI.Paint(hl, C.hot, 0.12)
+	UI.Paint(hl, C.hot, UI.HOVER.row)
 	button.icon = button:CreateTexture(nil, "ARTWORK")
-	button.icon:SetSize(34, 34)
+	button.icon:SetSize(ROW.icon, ROW.icon)
 	button.icon:SetPoint("LEFT", 6, 0)
 	-- The whole row is the button and has its own highlight, so the slot gets none.
 	Shy.Slot.New(button, { to = button.icon, icon = button.icon, hover = false })
-	button.name = UI.Text(button, "", 14, true)
-	button.name:SetPoint("TOPLEFT", button.icon, "TOPRIGHT", 10, -1)
-	button.detail = UI.Text(button, "", 11, false, C.dim)
-	button.detail:SetPoint("TOPLEFT", button.name, "BOTTOMLEFT", 0, -3)
-	local action = UI.Text(button, "Pick lock", 13, true, C.good)
+	local action = UI.Text(button, "Pick lock", UI.TYPE.label, true, C.good)
 	action:SetPoint("RIGHT", -8, 0)
+	-- (The name and what it needs run to "Pick lock", and are cut short there.)
+	button.name = UI.Text(button, "", UI.TYPE.title, true)
+	button.name:SetPoint("BOTTOMLEFT", button.icon, "RIGHT", 10, 1)
+	button.name:SetPoint("BOTTOMRIGHT", action, "LEFT", -8, 1)
+	button.name:SetJustifyH("LEFT")
+	button.name:SetWordWrap(false)
+	button.detail = UI.Text(button, "", UI.TYPE.note, false, C.dim)
+	button.detail:SetPoint("TOPLEFT", button.icon, "RIGHT", 10, -2)
+	button.detail:SetPoint("TOPRIGHT", action, "LEFT", -8, -2)
+	button.detail:SetJustifyH("LEFT")
+	button.detail:SetWordWrap(false)
 
 	local events = CreateFrame("Frame")
 	for _, event in ipairs({ "BAG_UPDATE_DELAYED", "SKILL_LINES_CHANGED", "PLAYER_REGEN_ENABLED" }) do

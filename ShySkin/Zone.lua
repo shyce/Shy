@@ -27,7 +27,7 @@ local POINT, PAD, LIGHT, REACH = 10, 14, 12, 6   -- REACH: the column's plaque s
 local LEAST = 160
 local AREA, LAND = 11, 10                 -- the lines under the plaque, in capitals
 local GAP, STEP = 4, 2                    -- the plaque to the first line; one line to the next
-local IN, OUT, QUICK = 0.25, 0.6, 0.15    -- fade in; fade out before the game's time is up; when the game drops it
+local IN, OUT, QUICK = 0.25, 0.6, UI.MOTION.fade   -- fade in; fade out before the game's time is up; when the game drops it
 local RISE = 6                            -- how far the plaque rises as it comes in
 
 local banner, box
@@ -108,24 +108,24 @@ local function Draw(f)
 	d.shade:SetPoint("TOPLEFT", -REACH, REACH - 2)
 	d.shade:SetPoint("BOTTOMRIGHT", REACH, -REACH - 2)
 	d.head = plate:CreateTexture(nil, "BORDER")
-	d.head:SetTexture(MEDIA .. "HoverPlaqueEnd")
+	UI.Mipped(d.head, MEDIA .. "HoverPlaqueEnd")
 	d.head:SetTexCoord(1, 0, 0, 1)
 	d.head:SetPoint("TOPLEFT")
 	d.head:SetPoint("BOTTOMLEFT")
 	d.head:SetWidth(POINT)
 	d.tail = plate:CreateTexture(nil, "BORDER")
-	d.tail:SetTexture(MEDIA .. "HoverPlaqueEnd")
+	UI.Mipped(d.tail, MEDIA .. "HoverPlaqueEnd")
 	d.tail:SetPoint("TOPRIGHT")
 	d.tail:SetPoint("BOTTOMRIGHT")
 	d.tail:SetWidth(POINT)
 	d.mid = plate:CreateTexture(nil, "BORDER")
-	d.mid:SetTexture(MEDIA .. "HoverPlaqueMid")
+	UI.Mipped(d.mid, MEDIA .. "HoverPlaqueMid")
 	d.mid:SetPoint("TOPLEFT", d.head, "TOPRIGHT")
 	d.mid:SetPoint("BOTTOMRIGHT", d.tail, "BOTTOMLEFT")
 	Shy.Top.Make.Material(plate, d, plate)
 	-- The land's color as light in the plaque's top edge, from point to point.
 	d.light = plate:CreateTexture(nil, "ARTWORK")
-	d.light:SetTexture(MEDIA .. "HoverLight")
+	UI.Mipped(d.light, MEDIA .. "HoverLight")
 	d.light:SetHeight(LIGHT)
 	d.light:SetPoint("TOPLEFT", POINT, 0)
 	d.light:SetPoint("TOPRIGHT", -POINT, 0)
@@ -367,8 +367,11 @@ local function Build()
 	for _, frame in ipairs({ ZoneTextFrame, SubZoneTextFrame }) do
 		frame:HookScript("OnShow", function() Safe(Wake) end)
 	end
+	-- (One out of sight as it comes into sight: the column's own wait, Top.lua.)
 	Shy:On("SHY_THEME", function()
-		for d in pairs(drawings) do Look(d) end
+		for d in pairs(drawings) do
+			if not (d.owner and Shy.WhenSeen(d.owner, d, Shy.Top.Make.Look)) then Look(d) end
+		end
 	end)
 end
 

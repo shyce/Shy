@@ -1,4 +1,5 @@
--- Settings: where your buffs and debuffs stand, and which ones show.
+-- Settings, by the question you bring: what's on you, what you're missing, whom you ask, what's on your target,
+-- and what you never want to see.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -25,18 +26,45 @@ local function Asks()
 	return Reminded()
 end
 
-local position = Shy.Settings.Layout("Move your buffs and debuffs.")
+-- The rows on your frames are up.
+local function Framed()
+	if T.db.frames then return true end
+	return false, "Needs On unit frames on."
+end
+
+local function Class()
+	local _, class = UnitClass("player")
+	return class
+end
+
+-- One of your class's reminders: where it shows, or off. `who`: the classes it is for (none: every class).
+local WHERE = {
+	{ value = "all", text = "Everywhere" },
+	{ value = "group", text = "Dungeons and raids" },
+	{ value = "off", text = "Off" },
+}
+local function Reminder(key, label, who, desc, words)
+	return { key = "remind." .. key, label = label, items = WHERE, sub = true, enabled = Asks, words = words, desc = desc,
+		shown = function()
+			local class = Class()
+			if type(who) == "function" then return who(class) end
+			return who == nil or who == class
+		end }
+end
+
+local position = Shy.Settings.Layout("Move your buffs and debuffs.", "shybuffs-shelf")
 position.enabled = Beside
 
-T:Settings({
+local list = {
 	-- (Whether the size was carried over from an old save is not a setting: Defaults keeps it.)
 	reset = function()
 		T:ResetDB()
 		T.db.grown = true
 		T:Apply()
+		if ns.Never then ns.Never.Clear() end
 	end,
-	{ section = "Beside the minimap" },
-	{ key = "look", label = "Buffs", default = "run", words = "icons pills bars watch shelf style",
+	{ section = "What's on you" },
+	{ key = "look", piece = "shybuffs-shelf", label = "Buffs", default = "run", words = "icons pills bars watch shelf style",
 		items = {
 			{ value = "run", text = "Icons" },
 			{ value = "pills", text = "Pills" },
@@ -54,12 +82,41 @@ T:Settings({
 		end,
 		desc = "How your buffs look. The one running out soonest sits next to the minimap." },
 	{ key = "debuffs", label = "Debuffs", desc = "Your debuffs go under your buffs, in the same style. With this off, they stay in the game's row." },
-	{ key = "size", label = "Size", min = 20, max = 44, step = 2, settle = true, enabled = Beside,
+	-- (Told by its own name: a window's size is how many icons it holds, and Edit Mode has that.)
+	{ id = "icons", piece = { "shybuffs-shelf", "shybuffs-debuffs" }, label = "Icon size", min = 20, max = 44, step = 2, settle = true,
+		enabled = Beside, words = "size big small scale",
+		get = function() return T.db.size end,
+		set = function(v) T.db.size = v end,
+		default = function() return T.defaults.size end,
 		desc = "How big the icons are." },
-	{ key = "missing", label = "Missing buffs", words = "intellect fortitude spirit mark of the wild blessing ask whisper armor aura",
+	position,
+	{ note = "A debuff's frame is the color of its type. Right-click a buff to remove it. Changes you make in a fight kick in after it." },
+
+	{ section = "What you're missing" },
+	{ key = "missing", piece = "shybuffs-shelf", label = "Missing buffs", words = "intellect fortitude spirit mark of the wild blessing ask whisper armor aura reminder remind forgot",
 		enabled = Reminded,
-		desc = "Shows a buff you lack that someone near can give. Click a bright one to cast it, or a gold one to choose whom to ask." },
-	{ key = "give", label = "Buff your group", words = "blessing fortitude intellect mark of the wild buff party raid key",
+		desc = "Shows what you forgot to put up, and buffs someone near can give. Click a bright one to fix it, a gold one to ask." },
+	Reminder("righteousFury", "Righteous Fury", "PALADIN", "Reminds you while you tank.", "paladin tank threat"),
+	Reminder("paladinAura", "Your aura", "PALADIN", "Reminds you when no aura of yours is running.", "paladin devotion retribution concentration"),
+	Reminder("seal", "Seal", "PALADIN", "Reminds you when you face an enemy with no seal up.", "paladin righteousness command"),
+	Reminder("innerFire", "Inner Fire", "PRIEST", "Reminds you when Inner Fire is down.", "priest armor"),
+	Reminder("shadowguard", "Shadowguard", "PRIEST", "Reminds you when Shadowguard is down, if you have it.", "priest troll"),
+	Reminder("touchOfWeakness", "Touch of Weakness", "PRIEST", "Reminds you when Touch of Weakness is down, if you have it.", "priest undead"),
+	Reminder("mageArmor", "Mage armor", "MAGE", "Reminds you when no armor is up. A click casts the one you wore last.", "frost ice armor"),
+	Reminder("demonArmor", "Demon armor", "WARLOCK", "Reminds you when no armor is up. A click casts the one you wore last.", "demon skin fel"),
+	Reminder("lightningShield", "Shaman shield", "SHAMAN", "Reminds you when no shield is up. A click casts the one you wore last.", "lightning water shield"),
+	Reminder("hunterAspect", "Aspect", "HUNTER", "Reminds you when no aspect is up. A click casts the one you fight in.", "hawk monkey cheetah"),
+	Reminder("trueshotAura", "Trueshot Aura", "HUNTER", "Reminds you when nobody's Trueshot Aura is on you.", "hunter marksmanship"),
+	Reminder("imbue", "Weapon spell", "SHAMAN", "Reminds you when your weapon has no spell on it. A click casts the one you used last.", "imbue windfury flametongue rockbiter frostbrand"),
+	Reminder("poison", "Poisons", function(class) return class == "ROGUE" and not (ns.Remind and ns.Remind.RoguesBox()) end,
+		"Reminds you when a weapon has no poison on it and you carry some. Before poisons, a stone that fits.", "rogue instant deadly crippling sharpening stone"),
+	Reminder("coat", "Stones and oils", function(class) return class ~= "SHAMAN" and class ~= "ROGUE" end,
+		"Reminds you when you carry a stone or oil that fits your weapon and it has none on.", "sharpening weightstone wizard mana oil weapon"),
+	Reminder("food", "Food buff", nil, "Reminds you to eat when you carry food that leaves a buff. A click eats the best.", "well fed eat cooking"),
+	Reminder("pet", "Your pet", function(class) return class == "HUNTER" or class == "WARLOCK" end,
+		"Reminds you when your pet is gone, dead or unhappy. A click calls, revives or feeds it.", "hunter warlock demon summon call revive feed happiness"),
+	{ note = "Reminders stay quiet in town, on a mount or a flight, and at a bank, mailbox or vendor. A ready check shows them all." },
+	{ key = "give", piece = "shybuffs-shelf", label = "Buff your group", words = "blessing fortitude intellect mark of the wild buff party raid key",
 		enabled = Beside,
 		desc = "Shows the buffs you give, with how many near you need each. Click one to buff the next person." },
 	{ key = "offer", label = "Buff your target", words = "target stranger passing blessing kings wisdom might renew",
@@ -69,8 +126,6 @@ T:Settings({
 		shown = function() return ns.Assign ~= nil and ns.Assign.Any() end,
 		run = function(button) ns.Assign.Open(button) end,
 		desc = "Pick the buff each class gets from you. Other paladins' blessings show beside each class." },
-	position,
-	{ note = "A debuff's frame is the color of its type. Right-click a buff to remove it. Changes you make in a fight kick in after it." },
 	{ note = "Give \"Buff the next friend\" a key in the game's Key Bindings, under ShyBuffs." },
 
 	{ section = "Asking for buffs" },
@@ -128,7 +183,79 @@ T:Settings({
 	{ key = "askStones", label = "Healthstones", enabled = Asks, words = "warlock healthstone",
 		desc = "Offers to ask a warlock when you carry no healthstone." },
 
-	{ section = "On your frames", needs = "Frames" },
-	{ key = "frames", label = "On unit frames", words = "buffs debuffs target party",
+	{ section = "What's on your target", needs = "Frames" },
+	{ key = "frames", label = "On unit frames", words = "buffs debuffs target party focus",
 		desc = "Puts buffs and debuffs on your frame, your target's and your party's." },
-})
+	{ key = "rows.target.lead", label = "Target debuffs", sub = true, enabled = Framed, words = "mine yours only everyone dots",
+		items = {
+			{ value = "mine", text = "Yours first" },
+			{ value = "only", text = "Only yours" },
+			{ value = "all", text = "Everyone's" },
+		},
+		desc = "Whose debuffs show on your target. Yours first puts them ahead of everyone else's." },
+	{ key = "rows.target.most", label = "Debuffs at most", sub = true, min = 4, max = 24, step = 2, settle = true, enabled = Framed,
+		words = "count how many limit", desc = "The most debuffs your target shows. They never pass the room over its frame." },
+	{ key = "rows.target.buffs", label = "Target buffs", sub = true, enabled = Framed, words = "purge dispel steal magic",
+		items = {
+			{ value = "all", text = "All" },
+			{ value = "magic", text = "Magic only" },
+			{ value = "off", text = "None" },
+		},
+		desc = "Which of your target's buffs show. Magic only keeps the ones that can be taken off." },
+	{ key = "rows.target.size", label = "Target icons", sub = true, enabled = Framed, words = "size big small large",
+		items = {
+			{ value = "small", text = "Small" },
+			{ value = "normal", text = "Normal" },
+			{ value = "large", text = "Large, one row" },
+		},
+		desc = "How big the icons over your target are. Large ones stand in a single row." },
+	{ key = "rows.focus.lead", label = "Focus debuffs", sub = true, enabled = Framed, words = "focus sheep polymorph crowd control dots",
+		items = {
+			{ value = "off", text = "None" },
+			{ value = "only", text = "Only yours" },
+			{ value = "mine", text = "Yours first" },
+			{ value = "all", text = "Everyone's" },
+		},
+		desc = "A small row over your focus. Only yours shows what you put on it and how long it has left." },
+	{ key = "rows.focus.buffs", label = "Focus buffs", sub = true, words = "focus purge dispel magic",
+		enabled = function()
+			if not T.db.frames then return false, "Needs On unit frames on." end
+			if T.db.rows.focus.lead == "off" then return false, "Needs Focus debuffs on." end
+			return true
+		end,
+		items = {
+			{ value = "all", text = "All" },
+			{ value = "magic", text = "Magic only" },
+			{ value = "off", text = "None" },
+		},
+		desc = "Which of your focus's buffs show in that row." },
+
+	{ section = "On you and your party", needs = "Frames" },
+	{ key = "rows.player.short", label = "Your short buffs", enabled = Framed, words = "heal over time shield proc frame",
+		desc = "Shows buffs that last under a minute on your frame, after your debuffs." },
+	{ key = "rows.party.buffs", label = "Party buffs", enabled = Framed, words = "party cell frame",
+		desc = "Shows each party member's buffs on their frame, after their debuffs." },
+	{ key = "rows.party.removable", label = "Removable debuffs only", enabled = Framed, words = "dispel cure magic curse poison disease healer",
+		desc = "Shows only the party debuffs someone can take off: magic, curses, poisons and diseases." },
+
+	{ section = "Never show" },
+	{ id = "never", label = "Never show", words = "hide filter blacklist ignore aura spell never",
+		build = function(parent, width) return ns.Never.Section(parent, width) end, height = ns.Never and ns.Never.HEIGHT or 280,
+		shown = function() return ns.Never ~= nil end },
+	{ note = "Out of a fight, hold Shift and right-click a buff beside the minimap to hide it from there." },
+	{ note = "The game lets a spell be hidden from your own buffs, your group's, and debuffs on enemies. A debuff on you or a buff on an enemy stays." },
+}
+
+-- When each piece shows: the rules every piece of the screen can wear.
+local at
+for index, entry in ipairs(list) do
+	if entry == position then at = index end
+end
+if Shy.Settings.Shows and at then
+	local shows = {}
+	Shy.Settings.Shows(shows, "shybuffs-shelf", "Your buffs", { enabled = Beside, words = "buffs shelf minimap hide fade" })
+	Shy.Settings.Shows(shows, "shybuffs-debuffs", "Your debuffs", { enabled = Beside, words = "debuffs hide fade" })
+	for n, entry in ipairs(shows) do table.insert(list, at + n, entry) end
+end
+
+T:Settings(list)

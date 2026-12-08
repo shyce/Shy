@@ -10,6 +10,7 @@
 --                                   --       right = title's inset from the right edge (26)
 --                                   --       close = { l, t, r, b } inset of the close plate in its button
 --                                   --       leading = { ... } packed beside the × (UI.HeadRail)
+--                                   --       x = the × where the frame keeps it under another name
 --   ns.WINDOW                       -- header metrics: title, head, icon, iconX, iconY
 --   ns.ScrollBar(kit, bar)          -- a MinimalScrollBar
 --   ns.Button(kit, button, inset, size, primary)   -- a UIPanelButtonTemplate or three-slice text button in the
@@ -33,6 +34,13 @@
 --                                   -- spine:Fit(lastTab) stands it down to that tab (nil hides it)
 --   ns.SPINE                        -- its measures: top, under, out, lap
 --   ns.SIDE_TAB                     -- a side tab on it: w, h, slot, left, top, x (every window's alike)
+--   ns.SideTabs(kit, frame, tabs, opts)   -- LargeSideTabButtonTemplate tabs as slots on a spine; opts: key,
+--                                   -- faces = { [index] = true } (a portrait, trimmed round); returns the set (:Sync)
+--   ns.Tabs(kit, tabs)              -- PanelTabButtonTemplate tabs: the open one lit by a line under its name
+--   ns.Inset(kit, inset)            -- an InsetFrameTemplate's stone and edge put away
+--   ns.ItemSlot(kit, button)        -- an item button as a slot, its item's quality on the rim; returns the slot
+--   ns.ItemQuality(button, quality) -- that slot's quality, where the game doesn't say it (an emptied slot)
+--   ns.SelectorButton(kit, button)  -- a SelectorButtonTemplate icon (a macro's) as a slot
 --
 -- In a look that wears the game's own art (ns.GameArt: Native) the game's controls stay the game's: a painter of one
 -- leaves it as it ships (a header's chooser aside: it stands on a piece of ours). The ×, the look's own make (ns.Close).
@@ -141,7 +149,7 @@ end
 function ns.Window(kit, frame, opts)
 	opts = opts or {}
 	-- (native: in the game's own look whatever the theme's, a window kept out of your theme: its Standard switch.)
-	if opts.game and (opts.native or ns.GameArt() or Shy.Theme.Look() == "native") then
+	if opts.game and (opts.native or ns.GameArt() or Shy.UI.LookSays("chrome")) then
 		local UI = Shy.UI
 		local metal = UI.NativeMetal and UI.NativeMetal()
 		if metal and frame.NineSlice then
@@ -149,7 +157,7 @@ function ns.Window(kit, frame, opts)
 		end
 		-- (Its ×: the whole red button in that color too, as our own windows' are; their size, on the bar's middle with the
 		-- title, whatever corner the game seats it in. Out of a fight only, should it be protected.)
-		local close = rawget(frame, "CloseButton")
+		local close = opts.x or rawget(frame, "CloseButton")
 		if type(close) ~= "table" then close = nil end
 		if metal and close then
 			for _, t in ipairs({ close:GetNormalTexture(), close:GetPushedTexture(), close:GetDisabledTexture() }) do kit:Tint(t, metal) end
@@ -214,13 +222,14 @@ function ns.Window(kit, frame, opts)
 	-- Where an owner's own 16 px icon stands (portrait = "own"): nested inside the look's border as the kit's is.
 	set.iconX, set.iconY = set.headLeft - 1, UI.HeadStripMid(set) + ICON / 2
 	local pack = { leading = opts.leading, closeTrim = closeInset[3] or 0, closePlate = closeInset, size = head }
-	if frame.CloseButton then
-		ns.Close(kit, frame.CloseButton, closeInset, nil, nil, head)
-		pack.close = frame.CloseButton
+	local x = opts.x or frame.CloseButton
+	if x then
+		ns.Close(kit, x, closeInset, nil, nil, head)
+		pack.close = x
 	end
 	-- The game's maximize and restore pair (MaximizeMinimizeButtonFrameTemplate: the spellbook's), keyed as the × is and
 	-- standing next to it. (Each button fills the pair's frame, so the frame is what the rail places.)
-	local pair = rawget(frame, "MaximizeMinimizeButton") or rawget(frame, "MaxMinButtonFrame")
+	local pair = rawget(frame, "MaximizeMinimizeButton") or rawget(frame, "MaxMinButtonFrame") or rawget(frame, "MaximizeMinimizeFrame")
 	if type(pair) == "table" and type(rawget(pair, "MaximizeButton")) == "table" and type(rawget(pair, "MinimizeButton")) == "table" then
 		local slot = UI.HEAD[head].control
 		ns.Close(kit, pair.MaximizeButton, closeInset, Shy.MEDIA .. "GlyphMaximize", nil, head)
@@ -364,8 +373,15 @@ local function ChooserLook(dropdown)
 	if open then c.caret:SetTexCoord(0, 1, 1, 0) else c.caret:SetTexCoord(0, 1, 0, 1) end
 end
 
-local Chooser = {}
+local Chooser = { plate = { fill = CLEAR, border = CLEAR, hover = true } }
 Chooser.__index = Chooser
+
+-- A change of theme: a chooser's colors again, its hover box and its glyphs.
+function ns.ChooserColors(kit, dropdown)
+	if not choosers[dropdown] then return end
+	kit:Plate(dropdown, Chooser.plate)
+	ChooserLook(dropdown)
+end
 
 -- The glyph before the caret (a Skin.GLYPH entry).
 function Chooser:SetGlyph(file)
@@ -393,7 +409,7 @@ local function DressChooser(kit, dropdown, opts)
 	local b = UI.MENU_BUTTON
 	local c = choosers[dropdown] or setmetatable({}, Chooser)
 	choosers[dropdown] = c
-	kit:Plate(dropdown, { fill = CLEAR, border = CLEAR, hover = true })
+	kit:Plate(dropdown, Chooser.plate)
 	c.glyph = ns.Own(kit, dropdown, "chooserGlyph", function(o)
 		local t = o:CreateTexture(nil, "OVERLAY")
 		t:SetSize(b.glyph, b.glyph)
@@ -402,7 +418,7 @@ local function DressChooser(kit, dropdown, opts)
 	end)
 	c.caret = ns.Own(kit, dropdown, "chooserCaret", function(o)
 		local t = o:CreateTexture(nil, "OVERLAY")
-		t:SetTexture(Skin.GLYPH.caret)
+		UI.Mipped(t, Skin.GLYPH.caret)
 		t:SetSize(b.caret, b.caret)
 		return t
 	end)
@@ -477,7 +493,7 @@ function ns.Dropdown(kit, dropdown, opts)
 		-- The button is 25 tall with its text 13 down: the plate is 22, centered on the text.
 		made = kit:Key(dropdown, { inset = opts.inset or { 0, 1, 0, 2 }, icon = Skin.GLYPH.caret })
 		made:Stand("RIGHT", made.fill, "RIGHT", -5, 0)
-		kit:FontObject(dropdown.Text, UI.TextFont(11))
+		kit:FontObject(dropdown.Text, UI.TextFont(UI.TYPE.note))
 		kit:Text(dropdown.Text, C.text)
 		-- Blizzard recolors the text on every state change.
 		if dropdowns[dropdown] == nil then
@@ -540,7 +556,7 @@ function ns.Check(kit, check, opts)
 	-- No checked texture: our own mark. A click checks without calling SetChecked, so both are hooked.
 	local mark = ns.Own(kit, check, "mark", function(owner)
 		local t = owner:CreateTexture(nil, "OVERLAY")
-		t:SetTexture(CHECK)
+		UI.Mipped(t, CHECK)
 		return t
 	end)
 	mark:ClearAllPoints()
@@ -580,7 +596,7 @@ end
 -- The grid gets its view on first show and its buttons are pooled: each is skinned from the scroll
 -- box's initialize callback. A button's icon texture is never changed: Blizzard reads the pick back from it.
 local NINE = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner", "TopEdge", "BottomEdge", "LeftEdge", "RightEdge", "Center" }
-local TRIM = { 0.08, 0.92, 0.08, 0.92 }   -- trims the icon's own dark rim
+local TRIM = UI.ICON_TRIM   -- trims the icon's own dark rim
 
 local pickers = setmetatable({}, { __mode = "k" })   -- picker -> its kit (false once restored)
 local seats = setmetatable({}, { __mode = "k" })     -- icon button -> Blizzard's empty-slot texture (false: none)
@@ -614,7 +630,7 @@ end
 local function Label(kit, text, color)
 	if not text then return end
 	kit:Text(text, color)
-	kit:FontObject(text, UI.TextFont(11))
+	kit:FontObject(text, UI.TextFont(UI.TYPE.note))
 	kit:Text(text, color)
 end
 
@@ -750,7 +766,7 @@ function ns.Toggle(kit, frame, opts)
 	local text = frame.Label
 	if not text then return end
 	kit:Text(text, UI.colors.text)
-	kit:FontObject(text, UI.TextFont(12))
+	kit:FontObject(text, UI.TextFont(UI.TYPE.body))
 	kit:Text(text, UI.colors.text)
 	local lip = (button:GetWidth() - size) / 2
 	kit:Place(text, nil, nil, { "LEFT", button, "RIGHT", 6 - lip, 0 })
@@ -780,7 +796,8 @@ function ns.SideRule(rule, shown)
 	if per then rule:SetHeight(1 / per) end
 end
 
-function SpineMixin:Fit(last)
+-- first: the spine starts over that tab instead, where a window's tabs start lower than SPINE.top.
+function SpineMixin:Fit(last, first)
 	for _, part in ipairs(self.parts) do part:SetShown(last ~= nil) end
 	if not last then
 		for _, t in ipairs(UI.LookParts(self.look)) do t:Hide() end
@@ -789,7 +806,11 @@ function SpineMixin:Fit(last)
 	for i = 1, 2 do   -- fill and edge; the brackets and the look's regions are anchored to the edge
 		local t = self.parts[i]
 		t:ClearAllPoints()
-		t:SetPoint("TOPLEFT", self.frame, "TOPRIGHT", -SPINE.lap, -SPINE.top)
+		if first then
+			t:SetPoint("TOPLEFT", first, "TOPLEFT", -SPINE.lap, ns.SIDE_TAB.top - SPINE.top)
+		else
+			t:SetPoint("TOPLEFT", self.frame, "TOPRIGHT", -SPINE.lap, -SPINE.top)
+		end
 		t:SetPoint("BOTTOMRIGHT", last, "BOTTOMRIGHT", SPINE.out, -SPINE.under)
 	end
 	-- Shown whole above: dressed again, so only the look's own regions stay.
@@ -812,7 +833,7 @@ function ns.Spine(kit, frame, key)
 	fill:SetColorTexture(SC.panel[1], SC.panel[2], SC.panel[3], SC.panel[4] or 1)
 	local edge = ns.Own(kit, frame, key .. "Edge", function(o)
 		local t = o:CreateTexture(nil, "BACKGROUND", nil, 6)
-		t:SetTexture(UI.EDGE)
+		UI.Mipped(t, UI.EDGE)
 		t:SetTextureSliceMargins(UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE)
 		return t
 	end)
@@ -823,7 +844,7 @@ function ns.Spine(kit, frame, key)
 		if def[1] == "TOPRIGHT" or def[1] == "BOTTOMRIGHT" then
 			local bracket = ns.Own(kit, frame, key .. def[1], function(o)
 				local t = o:CreateTexture(nil, "BACKGROUND", nil, 7)
-				t:SetTexture(UI.BRACKET)
+				UI.Mipped(t, UI.BRACKET)
 				t:SetTexCoord(def[2], def[3], def[4], def[5])
 				t:SetSize(UI.BRACKET_SIZE, UI.BRACKET_SIZE)
 				t:SetPoint(def[1], edge, def[1], 0, 0)
@@ -874,3 +895,314 @@ function ns.Spine(kit, frame, key)
 	s:Dress()
 	return s
 end
+
+-- Side tabs on a spine (LargeSideTabButtonTemplate): each a slot with its picture, the open one lit by a wash and
+-- a line down its left. The tabs become ns.SIDE_TAB's size, out of a fight should they be protected, and go back
+-- with the kit; nothing else of the game's is sized.
+local SIDE = { icon = UI.ICON_TRIM, face = UI.FACE_TRIM, dim = UI.TAB_DIM, white = { 1, 1, 1 } }
+local sides = setmetatable({}, { __mode = "k" })      -- frame -> key -> the set
+local sideArt = setmetatable({}, { __mode = "k" })    -- tab -> our regions on it, its set, the size it had
+
+local SideMixin = {}
+
+local function SideWash(texture, color, alpha)
+	texture:SetColorTexture(1, 1, 1, 1)
+	texture:SetGradient("HORIZONTAL", CreateColor(color[1], color[2], color[3], alpha), CreateColor(color[1], color[2], color[3], 0))
+end
+
+-- The game sets the picture's size and tex coords again whenever a tab is checked.
+local function SideIcon(tab, a)
+	local size = ns.SIDE_TAB.slot
+	tab.Icon:SetSize(size, size)
+	tab.Icon:SetTexCoord(unpack(a.set.faces[a.index] and SIDE.face or SIDE.icon))
+end
+
+function SideMixin:Sync()
+	if not self.on then return end
+	local first, last
+	for _, tab in ipairs(self.tabs) do
+		if tab:IsShown() then
+			first = first or tab
+			last = tab
+		end
+	end
+	for _, tab in ipairs(self.tabs) do
+		local a = sideArt[tab]
+		if a and a.tile then
+			local open = tab.SelectedTexture:IsShown()
+			a.tile:Steel(open and C.hover or nil)
+			a.wash:SetShown(open)
+			a.line:SetShown(open)
+			ns.SideRule(a.rule, tab ~= last)
+			local v = (open or a.over) and 1 or SIDE.dim
+			tab.Icon:SetVertexColor(v, v, v)
+		end
+	end
+	if self.spine then self.spine:Fit(last, first) end
+end
+
+local function SideSize(set)
+	local function Size()
+		for _, tab in ipairs(set.tabs) do
+			local a = sideArt[tab]
+			if set.on then
+				if not a.size then a.size = { tab:GetSize() } end
+				tab:SetSize(ns.SIDE_TAB.w, ns.SIDE_TAB.h)
+			elseif a.size then
+				tab:SetSize(a.size[1], a.size[2])
+				a.size = nil
+			end
+		end
+	end
+	if set.tabs[1] and set.tabs[1]:IsProtected() then ns.AfterCombat("sidetabs:" .. set.key, Size) else Size() end
+end
+
+local function SideHook(tab)
+	hooksecurefunc(tab, "SetChecked", function(self)
+		local a = sideArt[self]
+		if not a.set.on then return end
+		SideIcon(self, a)
+		a.set:Sync()
+	end)
+	-- The game nudges the picture from its own anchor on a press; ours stands on its seat, so nudge from there.
+	tab:HookScript("OnMouseDown", function(self, button)
+		if sideArt[self].set.on and button == "LeftButton" then self.Icon:SetPoint("CENTER", self, "CENTER", ns.SIDE_TAB.x + 1, -1) end
+	end)
+	tab:HookScript("OnMouseUp", function(self, button)
+		if sideArt[self].set.on and button == "LeftButton" then self.Icon:SetPoint("CENTER", self, "CENTER", ns.SIDE_TAB.x, 0) end
+	end)
+	for script, over in pairs({ OnEnter = true, OnLeave = false }) do
+		tab:HookScript(script, function(self)
+			local a = sideArt[self]
+			a.over = over
+			a.set:Sync()
+		end)
+	end
+	for _, script in ipairs({ "OnShow", "OnHide" }) do
+		tab:HookScript(script, function(self) sideArt[self].set:Sync() end)
+	end
+end
+
+function ns.SideTabs(kit, frame, tabs, opts)
+	if ns.GameArt() then return end
+	opts = opts or {}
+	local key = opts.key or "spine"
+	local byKey = sides[frame]
+	if not byKey then
+		byKey = {}
+		sides[frame] = byKey
+	end
+	local set = byKey[key]
+	if not set then
+		set = setmetatable({ frame = frame, key = (frame:GetName() or "") .. key }, { __index = SideMixin })
+		byKey[key] = set
+	end
+	set.tabs, set.faces = tabs, opts.faces or {}
+	for i, tab in ipairs(tabs) do
+		local a = sideArt[tab]
+		if not a then
+			a = {}
+			sideArt[tab] = a
+			a.set, a.index = set, i
+			SideHook(tab)
+		end
+		a.set, a.index = set, i
+	end
+	if not set.on then
+		After(kit, function()
+			set.on = false
+			SideSize(set)
+			if set.spine then set.spine:Fit(nil) end   -- (the look's own regions on it aren't the kit's to hide)
+		end)
+	end
+	set.on = true
+	SideSize(set)
+	set.spine = ns.Spine(kit, frame, key)
+	local T, slot = ns.SIDE_TAB, ns.SIDE_TAB.slot
+	local accent = { Shy.Theme.Accent() }
+	for _, tab in ipairs(tabs) do
+		local a = sideArt[tab]
+		kit:Hide(tab.Background)
+		kit:Hide(tab.SelectedTexture)   -- Sync reads its shown state for the open tab
+		kit:Hide(tab.HighlightTexture)
+		-- Where the slot stands: the tile and the game's pulse are fitted to it, so a press nudges only the picture.
+		local seat = ns.Own(kit, tab, "seat", function(o)
+			local t = o:CreateTexture(nil, "BACKGROUND")
+			t:SetSize(slot, slot)
+			t:SetPoint("CENTER", o, "CENTER", T.x, 0)
+			return t
+		end)
+		kit:Lit(tab.TabGlow, seat, accent)
+		a.tile = kit:Tile(tab, { to = seat })
+		kit:Place(tab.Icon, slot, slot, { "CENTER", tab, "CENTER", T.x, 0 })
+		kit:Unmask(tab.Icon, tab.Mask)
+		kit:Crop(tab.Icon, unpack(SIDE.icon))
+		kit:Tint(tab.Icon, SIDE.white, true)
+		SideIcon(tab, a)
+		a.wash = ns.Own(kit, tab, "wash", function(o)
+			local t = o:CreateTexture(nil, "BACKGROUND", nil, -7)
+			t:SetPoint("TOPLEFT", o, "TOPLEFT", 0, 1)
+			t:SetPoint("BOTTOMRIGHT", o, "BOTTOMRIGHT", 0, -1)
+			return t
+		end)
+		SideWash(a.wash, accent, 0.3)
+		local hot = ns.Own(kit, tab, "hot", function(o)
+			local t = o:CreateTexture(nil, "HIGHLIGHT")
+			t:SetPoint("TOPLEFT", o, "TOPLEFT", 0, 1)
+			t:SetPoint("BOTTOMRIGHT", o, "BOTTOMRIGHT", 0, -1)
+			return t
+		end)
+		SideWash(hot, C.hover, 0.16)
+		a.line = ns.Own(kit, tab, "line", function(o)
+			local t = o:CreateTexture(nil, "ARTWORK")
+			t:SetPoint("TOPLEFT", o, "TOPLEFT", 0, 0)
+			t:SetPoint("BOTTOMLEFT", o, "BOTTOMLEFT", 0, 0)
+			t:SetWidth(2)
+			return t
+		end)
+		a.line:SetColorTexture(1, 1, 1, 1)
+		a.line:SetGradient("VERTICAL", CreateColor(Shy.Brand.Ramp(0)), CreateColor(Shy.Brand.Ramp(1)))
+		a.rule = ns.Hairline(kit, tab, "rule")
+		a.rule:ClearAllPoints()
+		a.rule:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", 5, 0)
+		a.rule:SetPoint("TOPRIGHT", tab, "BOTTOMRIGHT", -5, 0)
+		a.rule:SetHeight(1)
+	end
+	set:Sync()
+	return set
+end
+
+-- Tabs under a window or over a pane (PanelTabButtonTemplate): the name in the display font, the open one lit by
+-- a line of light under it with a glow rising behind. A tab swaps its font object by state, and the game gives
+-- the open one a font of its own each time it is picked, so ours are given again after every change.
+local TAB_ART = { "Left", "Middle", "Right", "LeftActive", "MiddleActive", "RightActive", "LeftHighlight", "MiddleHighlight", "RightHighlight" }
+local tabbed = setmetatable({}, { __mode = "k" })   -- tab -> { kit (false once restored), line, glow, fonts }
+local tabFaces, tabsHooked
+
+local function OnPanel(color)
+	return function()
+		local p, Theme = C.panel, Shy.Theme
+		return Theme.Readable(color[1], color[2], color[3], p[1], p[2], p[3], Theme.LC_LABEL)
+	end
+end
+
+local function TabSync(tab)
+	local t = tabbed[tab]
+	if not (t and t.kit) then return end
+	local open = tab.LeftActive:IsShown()
+	t.line:SetShown(open)
+	t.glow:SetShown(open)
+	-- The open tab is disabled by the game: it reads in the lit face.
+	tab:SetNormalFontObject(open and tabFaces[2] or tabFaces[1])
+	tab:SetHighlightFontObject(tabFaces[2])
+	tab:SetDisabledFontObject(open and tabFaces[2] or tabFaces[3])
+end
+
+function ns.Tabs(kit, tabs)
+	if ns.GameArt() then return end
+	local Theme = Shy.Theme
+	if not tabFaces then
+		tabFaces = { CreateFont("ShySkinTab"), CreateFont("ShySkinTabOn"), CreateFont("ShySkinTabOff") }
+		for _, face in ipairs(tabFaces) do
+			face:SetFontObject(UI.TitleFont(UI.TYPE.body))
+			UI.Follow(face)
+		end
+		Theme.Ink(tabFaces[1], OnPanel(UI.colors.dim))
+		Theme.Ink(tabFaces[2], OnPanel(C.text))
+		Theme.Ink(tabFaces[3], OnPanel(UI.colors.dim), 0.6)
+	end
+	if not tabsHooked then
+		tabsHooked = true
+		for _, name in ipairs({ "PanelTemplates_SelectTab", "PanelTemplates_DeselectTab", "PanelTemplates_SetDisabledTabState" }) do
+			hooksecurefunc(name, TabSync)
+		end
+	end
+	local r, g, b = Theme.Accent()
+	for _, tab in ipairs(tabs) do
+		for _, key in ipairs(TAB_ART) do kit:Hide(tab[key]) end
+		local t = tabbed[tab]
+		if not t then
+			t = {}
+			tabbed[tab] = t
+		end
+		if not t.kit then
+			t.fonts = { tab:GetNormalFontObject(), tab:GetHighlightFontObject(), tab:GetDisabledFontObject() }
+			After(kit, function()
+				t.kit = false
+				local was = t.fonts
+				if was[1] then tab:SetNormalFontObject(was[1]) end
+				if was[2] then tab:SetHighlightFontObject(was[2]) end
+				if was[3] then tab:SetDisabledFontObject(was[3]) end
+			end)
+		end
+		t.kit = kit
+		local text = tab.Text
+		t.line = ns.Own(kit, tab, "tabLine", function(o)
+			local line = o:CreateTexture(nil, "ARTWORK")
+			line:SetHeight(2)
+			return line
+		end)
+		t.line:ClearAllPoints()
+		t.line:SetPoint("TOPLEFT", text, "BOTTOMLEFT", -5, -5)
+		t.line:SetPoint("TOPRIGHT", text, "BOTTOMRIGHT", 5, -5)
+		UI.Paint(t.line, Theme.light)
+		t.glow = ns.Own(kit, tab, "tabGlow", function(o)
+			local glow = o:CreateTexture(nil, "BACKGROUND")
+			glow:SetHeight(20)
+			glow:SetColorTexture(1, 1, 1, 1)
+			return glow
+		end)
+		t.glow:ClearAllPoints()
+		t.glow:SetPoint("BOTTOMLEFT", t.line, "TOPLEFT")
+		t.glow:SetPoint("BOTTOMRIGHT", t.line, "TOPRIGHT")
+		t.glow:SetGradient("VERTICAL", CreateColor(r, g, b, 0.26), CreateColor(r, g, b, 0))
+		TabSync(tab)
+	end
+end
+
+-- An inset (InsetFrameTemplate): its stone and edge put away, the window's own ground showing through.
+function ns.Inset(kit, inset)
+	if not inset or ns.GameArt() then return end
+	kit:Hide(inset.NineSlice)
+	kit:Hide(inset.Bg)
+end
+
+-- An item button of the game's as a slot: its picture in the family's frame, the item's quality on the rim (the
+-- game's own border back where the quality can't be read). The button stays the game's: nothing covers it.
+local slots = setmetatable({}, { __mode = "k" })   -- item button -> { kit (false once restored), tile }
+
+function ns.ItemQuality(button, quality)
+	local s = slots[button]
+	if not (s and s.kit) then return end
+	local border = button.IconBorder
+	if quality ~= nil and issecretvalue(quality) then
+		if border then s.kit:Fade(border, 1) end
+		s.tile:Quality()
+		return
+	end
+	if border then s.kit:Hide(border) end
+	s.tile:Quality(quality)
+end
+
+function ns.ItemSlot(kit, button)
+	kit:Hide(button:GetNormalTexture())
+	kit:Hide(button:GetHighlightTexture())
+	local tile = kit:Tile(button, { icon = button.icon })
+	local pushed = button:GetPushedTexture()
+	if pushed then ns.Lit(kit, pushed, button, C.lit) end
+	if button.Count then ns.Number(kit, button.Count) end
+	local s = slots[button]
+	if not s then
+		s = {}
+		slots[button] = s
+		hooksecurefunc(button, "SetItemButtonQuality", ns.ItemQuality)
+	end
+	if not s.kit then
+		After(kit, function() s.kit = false end)
+	end
+	s.kit, s.tile = kit, tile
+	kit:Hide(button.IconBorder)
+	return tile
+end
+
+function ns.SelectorButton(kit, button) IconButton(kit, button) end

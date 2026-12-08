@@ -162,7 +162,8 @@ function A.Open(owner, buff, unit, again)
 		UI.CloseMenu()
 		return
 	end
-	UI.Menu(owner, Items(owner, buff, unit), { width = WIDTH, refill = true, side = "below", align = "RIGHT", rows = 14 })
+	UI.Menu(owner, Items(owner, buff, unit), { width = WIDTH, refill = true, side = "below", align = "RIGHT", rows = 14,
+		at = ns.Kit.MenuAt(owner) })
 end
 
 -- Whether you have anything to give: the menu's entry points show only then.

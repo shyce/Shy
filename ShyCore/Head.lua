@@ -4,9 +4,25 @@
 --
 --   Shy.Head.Strips(r, R) -> { { bottom, top, half width }, ... }   the bands of a circle r across, none past R
 --   Shy.Head.Light() -> light                                       a head's light, for PlayerModel:SetLight
+--   Shy.Head.Refocus(model) -> bool                                 framed again where it's drawn at a new size
 
 local Head = {}
 Shy.Head = Head
+
+-- The game frames a model's camera for the size it is drawn at, and keeps it when that changes (its frame sized, or a
+-- frame it hangs from scaled): the head then shrinks into the bottom left corner. Framed again when it is drawn at
+-- another size than it was framed at. The caller sets its own zoom and turn again after.
+function Head.Refocus(model)
+	local w, h, s = model:GetWidth(), model:GetHeight(), model:GetEffectiveScale()
+	if issecretvalue(w) or issecretvalue(h) or issecretvalue(s) then return false end
+	w, h = w * s, h * s
+	if model.shyFocusW and math.abs(model.shyFocusW - w) < 0.01 and math.abs(model.shyFocusH - h) < 0.01 then
+		return false
+	end
+	model.shyFocusW, model.shyFocusH = w, h
+	model:RefreshCamera()
+	return true
+end
 
 -- From the front and a little left and above, warm, the shadow side kept soft. Made when the first head is.
 local LIGHT = { point = { -1, 0.4, -0.35 }, ambient = { 0.7, 0.78, 0.78, 0.82 }, diffuse = { 0.8, 1, 0.96, 0.9 } }

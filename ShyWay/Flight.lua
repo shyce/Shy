@@ -42,8 +42,9 @@
 
 local Maps = Shy.Maps
 
+local T = Shy.Way    -- (ShyWay's own: Shy.Way is ShyCore's while ShyWay sleeps)
 local Flight = {}
-Shy.Way.Flight = Flight
+T.Flight = Flight
 
 local AIR_SPEED = 30         -- yards a second, without the perk
 local FREQUENT_FLIER = 1225490   -- the perk's spell (the client's SpellName); its aura makes flights 20% faster
@@ -53,6 +54,7 @@ local TAKE_OFF = 30          -- seconds from asking for a flight within which th
 local SHORTEST = 5           -- seconds: less than this was no flight
 local WATCH = 0.25           -- seconds between looks at whether the character is in the air
 local BEND = 15              -- yards: the curve is drawn in pieces no longer than this
+local MADE = 8               -- flights' lines kept made, by their chain
 -- Following the player along the line: how much faster than its pace they may fly, yards ahead looked at on top,
 -- and how near a point must be to be where they are.
 local FASTEST, SLACK, NEAR = 1.5, 60, 60
@@ -63,7 +65,7 @@ local flight                 -- the flight being flown
 local air                    -- ShyWayDB.air
 
 local function Saved()
-	local saved = Shy.Way.Saved()
+	local saved = T.Saved()
 	saved.flying = saved.flying or {}
 	return saved.flying
 end
@@ -121,7 +123,7 @@ local function Timed(from, to)
 end
 
 local function Way(from, to, known)
-	local paths = Shy.Way.data.flightPaths
+	local paths = T.data.flightPaths
 	if not paths then return nil end
 	local best, done = { [from] = 0 }, {}
 	while true do
@@ -140,7 +142,7 @@ end
 
 -- The hops of the shortest way between two flight points over the nodes in `known`: { from, ..., to }, and its yards.
 function Flight.Route(from, to, known)
-	local paths = Shy.Way.data.flightPaths
+	local paths = T.data.flightPaths
 	if not (paths and from and to) then return nil end
 	local best, back, done = { [from] = 0 }, {}, {}
 	while true do
@@ -204,7 +206,7 @@ local function Board()
 		if node.nodeID and node.name then names[node.nodeID] = node.name:match("^[^,]+") end
 		if node.state == Enum.FlightPathState.Current then here = node.nodeID or 0 end
 	end
-	local paths = Shy.Way.data.flightPaths
+	local paths = T.data.flightPaths
 	for _, node in ipairs(nodes) do
 		if node.state == Enum.FlightPathState.Reachable and node.name then
 			local slot = node.slotIndex
@@ -236,9 +238,28 @@ local function Apart(an, aw, bn, bw)
 	return (an - bn) ^ 2 + (aw - bw) ^ 2 > PASS * PASS
 end
 
--- The line of a flight by its node chain ("2>4>6"); nil when a path of it is unknown.
+-- The line of a flight by its node chain ("2>4>6"); nil when a path of it is unknown. The last few are kept.
+local lined, linedCount = {}, 0
+local Make
 local function Lined(key)
-	local all = Shy.Way.data.flightWays
+	local kept = lined[key]
+	if kept ~= nil then return kept or nil end
+	if linedCount >= MADE then
+		wipe(lined)
+		linedCount = 0
+	end
+	kept = Make(key)
+	lined[key], linedCount = kept or false, linedCount + 1
+	return kept
+end
+if Shy.Memory then
+	Shy.Memory.Cache("Flights: lines made", function()
+		wipe(lined)
+		linedCount = 0
+	end, function() return linedCount end)
+end
+Make = function(key)
+	local all = T.data.flightWays
 	if not all then return nil end
 	local hops, points, last, masters, continent, before = {}, {}, {}, {}, nil, 0
 	for node in key:gmatch("%d+") do hops[#hops + 1] = tonumber(node) end
@@ -349,6 +370,9 @@ end
 -- the clock puts them; with none, the nearest point at first and where it was after.
 local function Passed(north, west)
 	local now, at = GetTime(), line.at
+	-- (Both maps ask in the same frame, from the same place: found once.)
+	if at and now == line.seen and north == line.atNorth and west == line.atWest then return at end
+	line.atNorth, line.atWest = north, west
 	local best
 	if at then
 		local gone = (now - line.seen) / Rate()
@@ -390,8 +414,18 @@ end
 
 local Redraw, trip           -- the maps' (below)
 
-local function Tell()
+-- (The maps are laid the next frame, in a call of their own: a take-off's look stays small.)
+local laying = false
+local Lay = Shy.Clocked("flight: laid on the maps", function()
+	laying = false
+	if flight then flight.laidWide = Minimap:GetWidth() end
 	if Redraw then Redraw() end
+end)
+local function Tell()
+	if not laying then
+		laying = true
+		C_Timer.After(0, Lay)
+	end
 	Shy:Fire("SHY_FLIGHT", flight)
 end
 
@@ -473,8 +507,19 @@ local function Watch()
 	elseif flight then
 		Land()
 	end
-	-- (In the air with the minimap's line not up: the minimap wasn't ready when it took off.)
-	if flight and trip and not trip.mini.frame:IsShown() then trip:Update() end
+	-- (In the air with the minimap's line not up: the minimap wasn't ready when it took off. Laid again once
+	-- there is a line to lay and the minimap is up at a new size, not before: laying both maps for a minimap
+	-- that shows nothing cost more than the flight.)
+	if flight and trip and not laying and not trip.mini.frame:IsShown() and Minimap:IsVisible() then
+		local wide = Minimap:GetWidth()
+		if wide > 0 and wide ~= flight.laidWide then
+			local continent, north, west = Shy.Here(true)
+			if Flight.Line(continent, north, west) then
+				flight.laidWide = wide
+				trip:Update()
+			end
+		end
+	end
 end
 
 -- After a reload mid-flight: count down again, but don't keep the time.
@@ -528,18 +573,23 @@ end
 Flight.Clock = Clock
 
 Shy:On("SHY_LOGIN", function()
-	local saved = Shy.Way.Saved().air or {}
+	local saved = T.Saved().air or {}
 	saved.times, saved.timed, saved.reckoned = saved.times or {}, saved.timed or 0, saved.reckoned or 0
 	-- The pace compares times with estimates at one speed: those reckoned at another are made over.
 	if saved.speed ~= AIR_SPEED then
 		saved.reckoned = saved.reckoned * (saved.speed or RECKONED_AT) / AIR_SPEED
 		saved.speed = AIR_SPEED
 	end
-	Shy.Way.Saved().air = saved
+	T.Saved().air = saved
 	air = saved
+	-- (The line of the flight asked for is made the next frame, before it takes off.)
+	local Ready = Shy.Clocked("flight: its line", function()
+		if asked then Lined(asked.offer.key) end
+	end)
 	hooksecurefunc("TakeTaxiNode", function(slot)
 		local offer = board and board[slot]
 		asked = offer and { offer = offer, at = GetTime() } or nil
+		if asked then C_Timer.After(0, Ready) end
 	end)
 	hooksecurefunc("TaxiRequestEarlyLanding", function()
 		if flight and not flight.early then

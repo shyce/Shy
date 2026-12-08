@@ -231,9 +231,9 @@ local function Create()
 			Settled()
 		end)
 		row.keep:SetPoint("RIGHT", row.drop, "LEFT", -6, 0)
-		row.note = UI.Text(row, "", 11, false, C.dim)
+		row.note = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 		row.note:SetPoint("RIGHT", row.keep, "LEFT", -8, 0)
-		row.title = UI.Text(row, "", 12, false, C.text)
+		row.title = UI.Text(row, "", UI.TYPE.body, false, C.text)
 		row.title:SetPoint("LEFT")
 		row.title:SetPoint("RIGHT", row.note, "LEFT", -8, 0)
 		row.title:SetJustifyH("LEFT")
@@ -404,7 +404,7 @@ function T:GuideTakes(quest)
 	if quest == nil then return false end
 	if R.Takes(quest) or ns.char.kept[quest] then return true end
 	if ns.ClassQuests and ns.ClassQuests.Covers(quest) then return true end
-	for _, view in ipairs(G.Upcoming(AHEAD)) do
+	for _, view in ipairs(G.Upcoming(AHEAD, false)) do
 		for _, action in ipairs(view.actions) do
 			if action.kind == "pickup" and action.id == quest then return true end
 		end

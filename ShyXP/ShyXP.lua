@@ -2,12 +2,18 @@
 
 local ADDON, ns = ...
 
+-- The two quest bands' colors as they ship: quests ready to hand in, and the whole log. Their settings start here.
+ns.BANDS = { quest = { 1, 0.78, 0.25 }, log = { 0.82, 0.46, 0.22 } }
+
 local T = Shy:NewAddon(ADDON, {
 	suffix = "XP",
 	category = "leveling",
 	icon = "Interface\\AddOns\\ShyXP\\Media\\ShyXP",
 	smallIcon = "Interface\\AddOns\\ShyXP\\Media\\ShyXPSmall",
 	savedVariables = "ShyXPDB",
+	-- What a code of your setup carries. `mine` stays yours: the run you race.
+	share = { settings = "barStyle barText blizzText box bubbles levelSummary lines logColor paceWindow place questColor questOverlay repAtTop tooltip",
+		mine = "compare" },
 	-- Off with no reload: the game's own XP and reputation bars under the action bars, with its own numbers; nothing
 	-- of ours on them, on a tooltip or in chat.
 	rest = { place = "under", barStyle = "blizzard", blizzText = true, questOverlay = false, barText = "off", tooltip = false,
@@ -24,8 +30,8 @@ local T = Shy:NewAddon(ADDON, {
 		bubbles = true,
 		blizzText = false,                 -- the default "XP: 1234 / 5000" text (blizzard style only)
 		questOverlay = true,
-		questColor = { 1, 0.78, 0.25 },    -- the band for quests ready to hand in
-		logColor = { 0.82, 0.46, 0.22 },   -- the band for every quest in the log
+		questColor = ns.BANDS.quest,       -- the band for quests ready to hand in
+		logColor = ns.BANDS.log,           -- the band for every quest in the log
 		barText = "hover",                 -- hover | always | off
 		tooltip = true,
 		lines = { pace = true, eta = true, bubbles = true, quests = true, kills = true, rested = true, level = true, splits = true },
@@ -48,8 +54,46 @@ local FIRST_TILES = { eta = true, bubbles = false, pace = true, quests = true, l
 local S = {}
 ns.Stats = S
 
+-- Gains over the pace window, oldest first, with their sum kept as they come and go: a rate is read off the sum,
+-- and asking for it makes nothing.
+local Window = {}
+Window.__index = Window
+
+function S.Window()
+	return setmetatable({ times = {}, amounts = {}, head = 1, tail = 0, sum = 0 }, Window)
+end
+
+function Window:Add(amount)
+	local tail = self.tail + 1
+	self.tail, self.times[tail], self.amounts[tail] = tail, GetTime(), amount
+	self.sum = self.sum + amount
+end
+
+-- Gains older than `cutoff` let go.
+function Window:Prune(cutoff)
+	local times, amounts = self.times, self.amounts
+	local head = self.head
+	while head <= self.tail and times[head] < cutoff do
+		self.sum = self.sum - amounts[head]
+		times[head], amounts[head] = nil, nil
+		head = head + 1
+	end
+	self.head = head
+	if head > self.tail then self:Clear() end
+end
+
+function Window:Count()
+	return self.tail - self.head + 1
+end
+
+function Window:Clear()
+	wipe(self.times)
+	wipe(self.amounts)
+	self.head, self.tail, self.sum = 1, 0, 0
+end
+
 local char                 -- per-character: time, kills and quests on this level
-local gains = {}           -- { time, amount }
+local gains = S.Window()
 local kills = {}           -- XP of the last 10 kills
 local lastXP, lastMax, lastLevel
 local sessionStart = GetTime()
@@ -136,19 +180,13 @@ function S.Progress()
 	return cur, max, level
 end
 
-local function Prune()
-	local cutoff = GetTime() - T.db.paceWindow * 60
-	while gains[1] and gains[1][1] < cutoff do table.remove(gains, 1) end
-end
-
 -- XP per hour over the last paceWindow minutes; nil for the first two minutes of a session.
 function S.Pace()
-	Prune()
-	local elapsed = math.min(GetTime() - sessionStart, T.db.paceWindow * 60)
-	if elapsed < 120 or #gains == 0 then return nil end
-	local total = 0
-	for _, g in ipairs(gains) do total = total + g[2] end
-	return total / elapsed * 3600
+	local window = T.db.paceWindow * 60
+	gains:Prune(GetTime() - window)
+	local elapsed = math.min(GetTime() - sessionStart, window)
+	if elapsed < 120 or gains:Count() == 0 then return nil end
+	return gains.sum / elapsed * 3600
 end
 
 function S.TimeToLevel()
@@ -203,7 +241,21 @@ function S.Rested()
 	return rested, rested / max, full
 end
 
+-- Time played: no event says it, so the seconds since the last count are added as anything reads or changes them, and
+-- as you log out. One count for the level's time, the standing's (Rep.lua) and the split's (Splits.lua).
+local countedAt
+function ns.CountTime()
+	local now = GetTime()
+	local seconds = countedAt and now - countedAt or 0
+	countedAt = now
+	if seconds <= 0 or not char or not char.time then return end
+	if S.Active() then char.time = char.time + seconds end
+	if ns.Rep and ns.Rep.Count then ns.Rep.Count(seconds) end
+	if ns.Splits and ns.Splits.Count then ns.Splits.Count(seconds) end
+end
+
 function S.ThisLevel()
+	ns.CountTime()
 	return char.time, char.kills, char.quests
 end
 
@@ -255,7 +307,7 @@ local function OnXPUpdate()
 	local cur, max, level = S.Progress()
 	if lastXP then
 		local gained = level > lastLevel and (lastMax - lastXP) + cur or cur - lastXP
-		if gained > 0 then table.insert(gains, { GetTime(), gained }) end
+		if gained > 0 then gains:Add(gained) end
 	end
 	lastXP, lastMax, lastLevel = cur, max, level
 	ns.Soon()
@@ -275,6 +327,9 @@ end
 
 local events = CreateFrame("Frame")
 events:SetScript("OnEvent", function(_, event, ...)
+	-- (Counted up to now first: a level ends here, and the time so far is the old one's.)
+	ns.CountTime()
+	if event == "PLAYER_LOGOUT" then return end
 	if event == "PLAYER_XP_UPDATE" or event == "UPDATE_EXHAUSTION" or event == "PLAYER_UPDATE_RESTING" then
 		if event == "PLAYER_XP_UPDATE" then OnXPUpdate() else ns.Soon() end
 	elseif event == "QUEST_LOG_UPDATE" then
@@ -344,16 +399,21 @@ function T:OnLogin()
 	lastXP, lastMax, lastLevel = S.Progress()
 	ScanQuests()
 	for _, event in ipairs({ "PLAYER_XP_UPDATE", "UPDATE_EXHAUSTION", "PLAYER_UPDATE_RESTING", "QUEST_LOG_UPDATE",
-		"QUEST_TURNED_IN", "CHAT_MSG_COMBAT_XP_GAIN", "PLAYER_LEVEL_UP" }) do
+		"QUEST_TURNED_IN", "CHAT_MSG_COMBAT_XP_GAIN", "PLAYER_LEVEL_UP", "PLAYER_LOGOUT" }) do
 		events:RegisterEvent(event)
 	end
-	C_Timer.NewTicker(5, function() if S.Active() then char.time = char.time + 5 end end)
+	ns.CountTime()   -- (time is counted from here)
 	if ns.Rep then ns.Rep.Start() end
 	if ns.Rest then ns.Rest.Start() end
 	ns.SetupBar()
 	ns.SetupBox()
+	-- ShyPanel's bar came to stand under the action bars, or left: the piece there stands again.
+	Shy:On("SHY_PANEL_PLACE", function() if not T.asleep then ns.Refresh() end end)
 	if ns.Under then ns.Under.Start() end
 	if ns.Splits then ns.Splits.Start() end
+	-- A part turned off or on (the quest window, the console): the bars stand again. Off, ours give the game's back.
+	Shy:On("SHY_SLEPT", function(a) if a == T or not T.asleep then ns.Refresh() end end)
+	Shy:On("SHY_JOINED", function() if not T.asleep then ns.Refresh() end end)
 end
 
 -- source: "xp" or "rep"; else what the bar shows.

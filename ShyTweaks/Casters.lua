@@ -25,8 +25,8 @@ local MAX_SEEN = 150
 local RETRY = 1      -- seconds before an unresolved caster is looked up again
 local ICON = 14
 
--- Reaction colors; must match ShyTip's.
-local HOSTILE, NEUTRAL, FRIENDLY = { 1, 0.27, 0.27 }, { 1, 0.85, 0.25 }, { 0.35, 1, 0.40 }
+local REACTION = Shy.Theme.REACTION
+local HOSTILE, NEUTRAL, FRIENDLY = REACTION.hostile, REACTION.neutral, REACTION.friendly
 local RANK = { elite = ELITE, rareelite = ITEM_QUALITY3_DESC .. " " .. ELITE, rare = ITEM_QUALITY3_DESC, worldboss = BOSS }
 local RANK_ICON = {
 	elite = "nameplates-icon-elite-gold", worldboss = "nameplates-icon-elite-gold",
@@ -45,6 +45,7 @@ local GETTERS = {
 
 local casters
 local seen, order = {}, {}    -- guid -> who; guids, oldest first
+local spare = {}              -- records let go that nothing holds: a busy street reads a new unit every moment
 local kept = {}               -- aura instance id on the player -> { guid, who, own, harmful, asked }
 local other = {}              -- { unit, id, entry }: the last aura looked up on another unit
 local stale = true            -- `kept` may be incomplete: scan again
@@ -83,8 +84,8 @@ local function FromUnit(unit, into)
 	first, surname = Text(first), Text(surname)
 	if not first then return nil end
 
-	local who = into or {}
-	if into then wipe(into) end
+	local who = into or table.remove(spare) or {}
+	wipe(who)
 	who.whole, who.player, who.foe = true, Read(UnitIsPlayer(unit)) == true, Read(UnitCanAttack("player", unit)) == true
 	-- On this client a unit's second name is a surname, and only players have one.
 	who.name = (who.player and surname) and (first .. SEPARATOR .. surname) or first
@@ -126,10 +127,24 @@ local function FromGUID(guid)
 	return who
 end
 
+-- Whether an aura's entry still names this record (then it isn't one to fill again for someone else).
+local function Held(who)
+	if other.entry and other.entry.who == who then return true end
+	for _, entry in pairs(kept) do
+		if entry.who == who then return true end
+	end
+	return false
+end
+
 local function Remember(guid, who)
 	if not seen[guid] then
 		order[#order + 1] = guid
-		if #order > MAX_SEEN then seen[table.remove(order, 1)] = nil end
+		if #order > MAX_SEEN then
+			local gone = table.remove(order, 1)
+			local old = seen[gone]
+			seen[gone] = nil
+			if old and old ~= who and #spare < MAX_SEEN and not Held(old) then spare[#spare + 1] = old end
+		end
 	end
 	seen[guid] = who
 end

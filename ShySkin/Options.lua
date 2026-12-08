@@ -42,7 +42,7 @@ end
 -- (A piece that dresses the game's own stands down in a look that keeps the game's art: its box says so.)
 local function Free(m)
 	return function()
-		if m.keepsGameArt and ns.GameArt() then return false, "The game's own look keeps the game's art here." end
+		if ns.KeepsGameArt(m) then return false, "The game's own look keeps the game's art here." end
 		return true
 	end
 end
@@ -66,14 +66,14 @@ end
 
 -- The table. COL: a switch's column; HEAD: the heading row; GROUP: a group's caption; ROW: a piece with a redesign (its
 -- name, and what it gives under it); SINGLE: one without; GAP: between rows; NAME, SAY: their letters.
-local TABLE = { col = 84, head = 24, group = 24, row = 40, single = 28, gap = 2, name = 13, say = 11, box = 18 }
+local TABLE = { col = 84, head = 24, group = 24, row = 40, single = 28, gap = 2, name = Shy.UI.TYPE.label, say = Shy.UI.TYPE.note, box = 18 }
 
 local function RowHeight(m) return Kind(m) == "look" and TABLE.single or TABLE.row end
 
 -- The voice addon's row: only while one is here. Unticked by default, it is left alone.
 local function Voiced() return Shy.Voice ~= nil and Shy.Voice.Here() end
 local VOICE = { after = "questwindow", say = "Built into our quest window. Unticked, it works on its own.",
-	help = "Its voice plays in our quest window, with keys there to stop, play and skip it. Its captions move with layout mode. Unticked, Shy leaves it alone." }
+	help = "Its voice plays in our quest window, with keys there to stop, play and skip it. You move its captions in Edit Mode. Unticked, Shy leaves it alone." }
 
 -- How tall the table stands now.
 function ns.LookTableHeight()
@@ -88,15 +88,16 @@ end
 -- Every piece of the game's own a row, two switches each: Our look, your theme's frame on it; Redesigned, one we made
 -- new in its place. A piece with nothing redesigned has a dash there. Each switch is its setting's (Settings.Change).
 -- picked(id): told of each switch made here, for setup to keep your picks.
-function ns.LookTable(parent, width, picked)
+-- step(): given by a room that makes its rows over several frames; asked after each row, it may put the rest off.
+function ns.LookTable(parent, width, picked, step)
 	local UI = Shy.UI
 	local C = UI.colors
 	local f = CreateFrame("Frame", nil, parent)
 	local heads, rows, groups = {}, {}, {}
 
-	heads.piece = UI.Text(f, "Piece", 12, true, C.head)
-	heads.look = UI.Text(f, "Our look", 12, true, C.head)
-	heads.new = UI.Text(f, "Redesigned", 12, true, C.head)
+	heads.piece = UI.Text(f, "Piece", Shy.UI.TYPE.body, true, C.head)
+	heads.look = UI.Text(f, "Our look", Shy.UI.TYPE.body, true, C.head)
+	heads.new = UI.Text(f, "Redesigned", Shy.UI.TYPE.body, true, C.head)
 	for _, key in ipairs({ "look", "new" }) do
 		heads[key]:SetWidth(TABLE.col)
 		heads[key]:SetJustifyH("CENTER")
@@ -123,18 +124,26 @@ function ns.LookTable(parent, width, picked)
 			row.say:SetJustifyH("LEFT")
 			row.say:SetWordWrap(false)
 		end
+		-- (What its switches read, kept to tell whether the table changed: Changed.)
+		local function Restyled() return m:Restyled() end
 		if kind == "new" then
-			row.look = UI.Checkbox(row, "", function() return ns.Themed(m.id) end,
+			local function Themed() return ns.Themed(m.id) end
+			row.look = UI.Checkbox(row, "", Themed,
 				function(v) Set("themed." .. m.id, v, m) end, { box = TABLE.box })
-			row.new = UI.Checkbox(row, "", function() return m:Restyled() end,
+			row.new = UI.Checkbox(row, "", Restyled,
 				function(v) Set("modules." .. m.id, v, m) end, { box = TABLE.box })
+			row.reads = { Themed, Restyled }
 		else
-			row.look = UI.Checkbox(row, "", function() return m:Restyled() end,
-				function(v) Set("modules." .. m.id, v, m) end, { box = TABLE.box, enabled = Free(m) })
+			local free = Free(m)
+			row.look = UI.Checkbox(row, "", Restyled,
+				function(v) Set("modules." .. m.id, v, m) end, { box = TABLE.box, enabled = free })
+			row.reads = { Restyled, free }
 		end
 		if kind == "square" then
 			-- (Square is the restyled minimap's: it comes with our look.)
-			row.new = UI.Checkbox(row, "", function() return m:Restyled() and Square() end,
+			local function Squared() return m:Restyled() and Square() end
+			row.reads[#row.reads + 1] = Squared
+			row.new = UI.Checkbox(row, "", Squared,
 				function(v)
 					if v and not m:Restyled() then Shy.Settings.Change("Skin", "modules." .. m.id, true) end
 					Set("options.minimap.square", v, m)
@@ -174,7 +183,10 @@ function ns.LookTable(parent, width, picked)
 	for _, group in ipairs(GROUPS) do
 		for _, kind in ipairs(group.kinds) do
 			for _, m in ipairs(ns.modules) do
-				if (m.group or "screen") == kind and m.id ~= "framed" then rows[m] = Row(m) end
+				if (m.group or "screen") == kind and m.id ~= "framed" then
+					rows[m] = Row(m)
+					if step then step() end
+				end
 			end
 		end
 	end
@@ -185,7 +197,33 @@ function ns.LookTable(parent, width, picked)
 		self:Refresh()
 	end
 
+	-- Whether anything the layout reads changed since it was last laid out: its width, which pieces are here, every
+	-- switch's state. Kept in `said`, a value a place.
+	local said, at, moved = {}, 0, false
+	local function Put(v)
+		at = at + 1
+		if said[at] ~= v then said[at], moved = v, true end
+	end
+	local function Changed()
+		at, moved = 0, false
+		Put(width)
+		Put(voice ~= nil and Shy.Voice.Joined() == true)
+		for _, m in ipairs(ns.modules) do
+			local row = rows[m]
+			if row then
+				Put(Here(m))
+				for _, read in ipairs(row.reads) do Put((read()) and true or false) end
+			end
+		end
+		for i = #said, at + 1, -1 do
+			said[i] = nil
+			moved = true
+		end
+		return moved
+	end
+
 	function f:Refresh()
+		if not Changed() then return end
 		local nameW = width - 2 * TABLE.col
 		heads.piece:ClearAllPoints()
 		heads.piece:SetPoint("TOPLEFT", 0, -4)
@@ -263,13 +301,14 @@ function ns.LookTable(parent, width, picked)
 	end
 
 	f:SetScript("OnShow", function(self) self:Refresh() end)
+	if step then step() end
 	f:Refresh()
 	return f
 end
 
 -- One of a piece's own settings: under its name while the piece is on (and its own `shown` says so).
 local function Option(m, o)
-	return { key = "options." .. m.id .. "." .. o.key, label = o.label, desc = o.desc, words = m.title,
+	return { key = "options." .. m.id .. "." .. o.key, piece = o.piece, label = o.label, desc = o.desc, words = m.title,
 		shown = function()
 			return m:IsOn() == true and (m.shown == nil or m.shown() == true) and (o.shown == nil or o.shown() == true)
 		end,
@@ -288,7 +327,7 @@ local list = {
 		get = function() return T:LookChoice() end, set = function(v) T:SetLookChoice(v) end, apply = function() end,
 		desc = "Our look puts your theme's frame on the game's own windows and bars. Redesigned swaps in the windows we made new." },
 	{ note = "Each piece on its own below. In a fight, a few wait until it ends." },
-	{ build = function(parent, width) return ns.LookTable(parent, width) end,
+	{ build = function(parent, width, step) return ns.LookTable(parent, width, nil, step) end,
 		height = function() return ns.LookTableHeight() end, words = "" },
 	-- (Out of sight, the switches the choice and the table set: the game's look as a whole, and the minimap as setup's
 	-- Start page sets it.)
@@ -348,9 +387,15 @@ for _, m in ipairs(ordered) do
 			own[#own + 1] = Option(m, o)
 		end
 	end
-	if #own > 0 then
+	-- (A piece that wears a "when it shows" rule, `shows`: those rows under its name too.)
+	local ruled = m.shows ~= nil and Shy.Settings.Shows ~= nil
+	if #own > 0 or ruled then
 		list[#list + 1] = { section = m.title, shown = function() return m:IsOn() == true end }
 		for _, row in ipairs(own) do list[#list + 1] = row end
+		if ruled then
+			Shy.Settings.Shows(list, m.shows.id, m.shows.label, { shown = function() return m:IsOn() == true end, enabled = m.Showable,
+				words = m.title:lower() .. " " .. (m.words or "") })
+		end
 	end
 end
 -- (The old frame on the game's windows: each window's Our look now. Its switch stays a setting, out of sight.)

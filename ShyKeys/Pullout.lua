@@ -39,7 +39,7 @@ local function CardRow(parent)
 	row.plate:SetHeight(CARD.plate)
 	row.plate:SetPoint("LEFT")
 	UI.KeyPlate(row.plate)
-	row.key = UI.Text(row.plate, "", 10, true, C.head)
+	row.key = UI.Text(row.plate, "", UI.TYPE.small, true, C.head)
 	row.key:SetPoint("CENTER")
 	row.well = CreateFrame("Frame", nil, row)
 	row.well:SetSize(CARD.slot, CARD.slot)
@@ -47,11 +47,11 @@ local function CardRow(parent)
 	row.icon = row.well:CreateTexture(nil, "ARTWORK")
 	row.icon:SetAllPoints()
 	row.slot = Shy.Slot.New(row.well, { icon = row.icon, size = CARD.slot, hover = false })
-	row.when = UI.Text(row, "", 10, false, C.dim)
+	row.when = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 	row.when:SetPoint("RIGHT")
 	row.when:SetJustifyH("RIGHT")
 	row.when:SetWordWrap(false)
-	row.name = UI.Text(row, "", 12)
+	row.name = UI.Text(row, "", UI.TYPE.body)
 	row.name:SetPoint("LEFT", row.well, "RIGHT", 6, 0)
 	row.name:SetPoint("RIGHT", row.when, "LEFT", -6, 0)
 	row.name:SetJustifyH("LEFT")
@@ -72,13 +72,14 @@ end
 local function MakeCard()
 	local box = Shy.HUD.Create({
 		id = "shy.keys.guide",
+		group = "screen",
 		title = "How to play",
 		width = CARD.width,
 		height = 120,
 		-- At the top left, where the windows you talk through open (a quest giver's, the mail, a vendor's): they
 		-- stand over it while open. Dragged by its header anywhere; it keeps where you put it.
 		point = { "TOPLEFT", "TOPLEFT", 16, -16 },
-		shown = function() return Keys.GuideShown() and Keys.Mine() ~= nil and Keys.Mine().opts.play ~= nil end,
+		shown = function() return not ns.T.asleep and Keys.GuideShown() and Keys.Mine() ~= nil and Keys.Mine().opts.play ~= nil end,
 		hang = true,   -- grows downward, so the heading stays put
 		-- Sized from its sides it flows: the rows take the width, the height is what they need.
 		grip = { flow = function(self, w) self:SetWidth(w) self:Fill() end, min = { CARD.least, 80 } },
@@ -91,21 +92,21 @@ local function MakeCard()
 	-- What is written straight on the box stands on a frame above its body, whose sheet would cover it.
 	local face = CreateFrame("Frame", nil, box)
 	face:SetAllPoints(box)
-	box.level = UI.Text(face, "", 12, true, C.head)
+	box.level = UI.Text(face, "", UI.TYPE.body, true, C.head)
 	box.train = CreateFrame("Frame", nil, box)
-	box.train.words = UI.Text(box.train, "", 11, false, C.alert)
+	box.train.words = UI.Text(box.train, "", UI.TYPE.note, false, C.alert)
 	box.train.words:SetPoint("TOPLEFT")
 	box.train.words:SetJustifyH("LEFT")
 	box.train:SetScript("OnEnter", function(self) if self.list then Keys.TrainingHover(self, self.list) end end)
 	box.train:SetScript("OnLeave", function(self) Shy.Hover.Hide(self) end)
-	box.tip = UI.Text(face, "", 11, false, C.dim)
-	box.keepCaption = UI.Text(face, "", 10, true, C.dim)
+	box.tip = UI.Text(face, "", UI.TYPE.note, false, C.dim)
+	box.keepCaption = UI.Text(face, "", UI.TYPE.small, true, C.dim)
 	box.keep = CardRow(box)
 	box.tip:SetJustifyH("LEFT")
 	box.lists = {}
 	for i, kind in ipairs({ "single", "cleave" }) do
 		local list = { kind = kind, rows = {} }
-		list.caption = UI.Text(face, i == 1 and "ONE ENEMY" or "SEVERAL ENEMIES", 10, true, C.dim)
+		list.caption = UI.Text(face, i == 1 and "ONE ENEMY" or "SEVERAL ENEMIES", UI.TYPE.small, true, C.dim)
 		for n = 1, CARD.most do list.rows[n] = CardRow(box) end
 		box.lists[i] = list
 	end
@@ -185,9 +186,12 @@ local function MakeCard()
 end
 
 -- The hotkeys follow who is playing: on key bindings the account shares, a class with a stance bar has it on
--- 1 2 3 and another has those keys on the flyout. Only keys set here and still as set are touched, out of a fight.
+-- 1 2 3 and another has those keys on the flyout. And they follow a flyout's bar laid another way. Only keys set
+-- here and still as set are touched, and a number row left on another shape of its bar, out of a fight. Never
+-- while a layout is on trial: it follows once that is answered (Tips.lua).
 function Hot.Follow()
 	if not Hot.On() or ns.T.asleep then return end
+	if HOT.trying or HOT.arranging then return end
 	if InCombatLockdown() then
 		HOT.follow = true
 		return

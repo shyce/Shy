@@ -89,11 +89,207 @@ function W.Legend(frame, whisper, text)
 	frame:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 end
 
--- Truncates a row's name so its top line (name at x 12, then info, then
--- something `extra` wide, 8 apart) ends before `limit`.
-function W.FitName(name, info, extra, limit)
-	local avail = limit - 28 - info:GetStringWidth() - extra
-	name:SetWidth(math.max(40, math.min(name:GetStringWidth() + 1, avail)))
+-- Lines
+--
+-- One rule for every line of a row: our words are shown whole or not at all, and someone else's words take the rest.
+--   local line = W.Line(owner, base, x, y)   a line whose pieces stand with their middle `y` from the owner's `base`
+--                                            corner ("TOPLEFT", "BOTTOMRIGHT"...), from `x` across
+--   line:Lay(room, facts, fill, lead, stops) -> used
+--       facts  regions laid left to right, GAP apart, in their order, which is their rank. Each the caller showed is
+--              kept whole while it fits; the first that doesn't (and every one after it) gives way, to the hover.
+--              A fact with :Shrink(room) -> width | nil may say itself shorter first. lead: the first stays whatever
+--              its width (a name is never cut).
+--       fill   a font string of someone else's words (fill.words: the whole of them), given what is left: whole,
+--              else ending at a word with MORE, else nothing
+--       stops  where each fact starts at the least (columns that line up row to row), pushed on by a long one before it
+--   line.used, line.room: what the last Lay took, and had
+local LINE = { GAP = 8, LEAST = 40, MORE = "\226\128\166" }
+W.LINE = LINE
+
+-- How wide a piece of a line is: a frame of ours keeps its `width` (W.Chip, W.Seats, W.Roles, W.Near); a font string
+-- is as wide as its words.
+local function Wide(region)
+	if region.width then return math.ceil(region.width) end
+	return math.ceil(region:GetStringWidth())
+end
+W.Wide = Wide
+
+local function Place(line, region, at)
+	if region.laidAt == at and region.laidLine == line then return end
+	region.laidAt, region.laidLine = at, line
+	region:ClearAllPoints()
+	region:SetPoint("LEFT", line.owner, line.base, line.x + at, line.y)
+end
+
+-- Someone else's words cut to `room` at a word, or nil when not even one word fits.
+local function Cut(fs, words, room)
+	if fs:GetUnboundedStringWidthForText(words) <= room then return words end
+	local ends, from = {}, 1
+	while true do
+		local at = words:find(" ", from, true)
+		if not at then break end
+		if at > 1 then ends[#ends + 1] = at - 1 end
+		from = at + 1
+	end
+	local lo, hi, best = 1, #ends, nil
+	while lo <= hi do
+		local mid = math.floor((lo + hi) / 2)
+		local text = words:sub(1, ends[mid]) .. LINE.MORE
+		if fs:GetUnboundedStringWidthForText(text) <= room then
+			best, lo = text, mid + 1
+		else
+			hi = mid - 1
+		end
+	end
+	return best
+end
+
+local Line = {}
+Line.__index = Line
+
+function W.Line(owner, base, x, y)
+	return setmetatable({ owner = owner, base = base, x = x or 0, y = y or 0, used = 0, room = 0 }, Line)
+end
+
+function Line:Lay(room, facts, fill, lead, stops)
+	local at, stop = 0, false
+	for i = 1, #facts do
+		local region = facts[i]
+		if region:IsShown() then
+			local gap = at > 0 and LINE.GAP or 0
+			local column = stops and stops[i]
+			if column and column > at + gap then gap = column - at end
+			local width = Wide(region)
+			if not stop and width > room - at - gap and region.Shrink and not (lead and i == 1) then
+				width = region:Shrink(room - at - gap) or width
+			end
+			if stop or (width > room - at - gap and not (lead and i == 1)) then
+				stop = true
+				region:Hide()
+			else
+				Place(self, region, at + gap)
+				at = at + gap + width
+			end
+		end
+	end
+	if fill then
+		local words = fill.words or ""
+		local gap = at > 0 and LINE.GAP or 0
+		local left = room - at - gap
+		local text = words ~= "" and left >= LINE.LEAST and Cut(fill, words, left) or nil
+		fill:SetShown(text ~= nil)
+		if text then
+			Place(self, fill, at + gap)
+			if fill.laidText ~= text or fill.laidRoom ~= left then
+				fill.laidText, fill.laidRoom = text, left
+				fill:SetWidth(left)
+				fill:SetText(text)
+			end
+			at = at + gap + math.min(left, Wide(fill))
+		end
+	end
+	self.used, self.room = at, room
+	return at
+end
+
+-- Facts joined in one font string, " · " apart: in their order, each whole while the string stays within `room`;
+-- the first that doesn't fit and every one after it are left out.
+local JOIN = "  \194\183  "
+function W.Join(fs, parts, room)
+	local text = ""
+	for i = 1, #parts do
+		local part = parts[i]
+		if part and part ~= "" then
+			local more = text == "" and part or (text .. JOIN .. part)
+			if fs:GetUnboundedStringWidthForText(more) > room then break end
+			text = more
+		end
+	end
+	fs:SetText(text)
+	return text
+end
+
+-- Time
+--
+-- Words that change with time alone (an age, a countdown) are kept current by one timer, set for the moment the next
+-- of them changes. Nothing runs while nothing will change, and nothing runs for what is out of sight: a page says
+-- its words anew as it shows.
+--   W.Clock(region, seconds, fn)   fn(region) runs once `seconds` from now, if the region is in sight then; nil
+--                                  seconds: nothing waits for it. fn says the words and asks again for the next change
+local clock = { due = {}, at = math.huge, turn = 0, now = {} }
+
+local Due
+local function Schedule()
+	local soonest = math.huge
+	for _, when in pairs(clock.due) do
+		if when < soonest then soonest = when end
+	end
+	if soonest == math.huge or soonest >= clock.at then return end
+	clock.at = soonest
+	clock.turn = clock.turn + 1
+	local turn = clock.turn
+	C_Timer.After(math.max(0, soonest - GetTime()), function()
+		if turn == clock.turn then Due() end
+	end)
+end
+
+Due = Shy.Clocked("group: words that change with time", function()
+	clock.at = math.huge
+	local now, ready = GetTime(), clock.now
+	for region, when in pairs(clock.due) do
+		if when <= now + 0.01 then ready[#ready + 1] = region end
+	end
+	-- (Taken off first: what runs asks again, and the list isn't changed while it is walked.)
+	for i = 1, #ready do clock.due[ready[i]] = nil end
+	for i = 1, #ready do
+		local region = ready[i]
+		ready[i] = nil
+		if region:IsVisible() then
+			local ok, err = pcall(region.clockFn, region)
+			if not ok then geterrorhandler()(err) end
+		end
+	end
+	Schedule()
+end)
+
+function W.Clock(region, seconds, fn)
+	if not seconds then
+		clock.due[region] = nil
+		return
+	end
+	region.clockFn = fn
+	clock.due[region] = GetTime() + math.max(seconds, 0.05)
+	Schedule()
+end
+
+-- A button that asks the server, and must wait between two asks: "Searching..." while one is out, "Again in 3s" a
+-- second at a time, then its own words.
+--   W.Countdown(button, left, busy, ready)   left() -> seconds to wait; busy() -> whether one is out; ready: words
+local function CountSay(button)
+	local busy, left = button.countBusy(), button.countLeft()
+	local wait = math.ceil(left)
+	button.text:SetText(busy and "Searching..." or wait > 0 and ("Again in " .. wait .. "s") or button.countReady)
+	button:SetOn(not busy and wait == 0)
+	W.Clock(button, not busy and ns.CountWait(left) or nil, CountSay)
+end
+
+function W.Countdown(button, left, busy, ready)
+	button.countLeft, button.countBusy, button.countReady = left, busy, ready
+	CountSay(button)
+end
+
+-- Nothing waits any more (the window shut: it says everything anew as it opens).
+function W.ClockClear()
+	wipe(clock.due)
+	clock.at = math.huge
+	clock.turn = clock.turn + 1
+end
+
+-- How many things wait on the clock (for a test).
+function W.Waiting()
+	local n = 0
+	for _ in pairs(clock.due) do n = n + 1 end
+	return n
 end
 
 -- Player-written chat text: Blizzard font objects, which cover every alphabet.
@@ -147,7 +343,7 @@ function W.RoleToggles(parent, size)
 		b.icon:SetSize(size, size)
 		b.icon:SetPoint("LEFT", 6, 0)
 		b.icon:SetAtlas(size >= 18 and LARGE_ROLE_ATLAS[role] or ROLE_ATLAS[role], false)
-		b.text = UI.Text(b, D.ROLE_NAME[role], size >= 18 and 14 or 12, true)
+		b.text = UI.Text(b, D.ROLE_NAME[role], size >= 18 and UI.TYPE.title or UI.TYPE.body, true)
 		b.text:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
 		b:SetWidth(size + b.text:GetStringWidth() + 24)
 		b:SetPoint("LEFT", x, 0)
@@ -197,7 +393,8 @@ function W.Roles(parent, size)
 			end
 		end
 		for i = n + 1, 3 do self.icons[i]:Hide() end
-		self:SetWidth(math.max(1, n * (size + 2)))
+		self.width = n > 0 and (n * (size + 2) - 2) or 0
+		self:SetWidth(math.max(1, self.width))
 	end
 	return f
 end
@@ -208,11 +405,11 @@ end
 function W.Seats(parent, size)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetHeight(size)
-	f.label = UI.Text(f, "", 11, false, C.dim)
+	f.label = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	f.label:SetPoint("LEFT")
 	f.slots = {}
 	for i, role in ipairs(D.ROLES) do
-		f.slots[i] = { role = role, icon = W.RoleIcon(f, size), count = UI.Text(f, "", 12, true) }
+		f.slots[i] = { role = role, icon = W.RoleIcon(f, size), count = UI.Text(f, "", UI.TYPE.body, true) }
 	end
 	function f:Set(post)
 		local counted = post.have ~= nil
@@ -240,6 +437,7 @@ function W.Seats(parent, size)
 				end
 			end
 		end
+		self.width = x
 		self:SetWidth(math.max(1, x))
 	end
 	return f
@@ -253,24 +451,18 @@ function W.Chip(parent)
 	f:SetHeight(18)
 	f.bg = f:CreateTexture(nil, "BACKGROUND")
 	f.bg:SetAllPoints()
-	f.text = UI.Text(f, "", 11)
+	f.text = UI.Text(f, "", UI.TYPE.note)
 	f.text:SetPoint("CENTER")
-	-- most: the widest the chip may be; longer words are cut with an ellipsis.
-	function f:Set(text, color, most)
+	-- As wide as its words: never cut (where there is no room for it, a row's line leaves it out).
+	f.width = 0
+	function f:Set(text, color)
 		self:SetShown(text ~= nil)
 		if not text then return end
 		self.text:SetText(text)
 		UI.Ink(self.text, color)
 		UI.Paint(self.bg, color, 0.16)
-		local width = self.text:GetStringWidth() + 14
-		if most and width > most then
-			width = most
-			self.text:SetWidth(most - 14)
-			self.text:SetWordWrap(false)
-		else
-			self.text:SetWidth(0)
-		end
-		self:SetWidth(width)
+		self.width = math.ceil(self.text:GetStringWidth()) + 14
+		self:SetWidth(self.width)
 	end
 	return f
 end
@@ -281,7 +473,7 @@ function W.Button(parent, text, width, onClick, primary, font)
 	local b = UI.Button(parent, text, width, onClick)
 	b:SetHeight(22)
 	if primary then b:SetPrimary(true) end
-	if font == "name" then b.text:SetFontObject(UI.NameFont(12)) end
+	if font == "name" then b.text:SetFontObject(UI.NameFont(UI.TYPE.body)) end
 	function b:SetOn(on, why)
 		self:SetUsable(on, why)
 	end
@@ -311,7 +503,7 @@ function W.Stepper(parent, get, change, opts)
 	local plus = W.Button(f, "+", 18, function() Step(1) end)
 	plus:SetHeight(18)
 	plus:SetPoint("RIGHT")
-	f.value = UI.Text(f, "", 14, true)
+	f.value = UI.Text(f, "", UI.TYPE.title, true)
 	f.value:SetPoint("CENTER")
 	f:EnableMouse(true)
 	f:EnableMouseWheel(true)
@@ -473,7 +665,11 @@ function W.List(parent, width, height, rowHeight, create, update)
 		rowWidth = w - 14
 		self:SetSize(w, h)
 		self.content:SetWidth(rowWidth)
-		for _, row in ipairs(rows) do row:SetWidth(rowWidth) end
+		-- (Each row's lines are laid for its width: laid again.)
+		for i, row in ipairs(rows) do
+			row:SetWidth(rowWidth)
+			if row:IsShown() and row.item then update(row, row.item, i) end
+		end
 		self:Update()
 	end
 	function scroll:SetData(items)
@@ -524,9 +720,10 @@ function W.When(t)
 	return ago == "now" and "just now" or (ago .. " ago")
 end
 
--- Where a post came from: "in LookingForGroup", "Group Finder  ·  Relaxed".
+-- Where a post came from: "in LookingForGroup", "Group Finder  ·  Relaxed", "Who"; nil for nowhere told.
 function W.Source(post)
-	if not post.finder then return "in " .. post.channel end
+	if post.who then return "Who" end
+	if not post.finder then return post.channel and ("in " .. post.channel) or nil end
 	local style = post.style and ns.Listing.StyleName(post.style) or ""
 	return style ~= "" and ("Group Finder  \194\183  " .. style) or "Group Finder"
 end
@@ -557,7 +754,6 @@ function W.PostDetails(post, hints)
 	else
 		what[1] = { glyph = "star", tint = C.good, color = C.good, text = "A player looking for a group" }
 	end
-	if post.area then what[2] = { glyph = "go", text = post.area, quiet = true } end
 	Section(nil, what)
 
 	local wants = {}
@@ -580,6 +776,8 @@ function W.PostDetails(post, hints)
 		for _, m in ipairs(Search.Members(post)) do
 			local detail = W.LevelClass(m.level, m.class)
 			if m.role then detail = detail .. "  \194\183  " .. D.ROLE_WORD[m.role] end
+			-- (Where they are, when it isn't where the leader is.)
+			if m.area and m.area ~= post.area then detail = detail .. "  \194\183  " .. m.area end
 			inside[#inside + 1] = { text = m.leader and (m.name .. "  (leader)") or m.name, right = detail, color = { W.ClassColor(m.class) } }
 		end
 		local defeated = Search.Defeated(post)
@@ -602,10 +800,10 @@ function W.PostDetails(post, hints)
 	-- The text, then its source.
 	local words = {}
 	if post.text ~= "" then words[#words + 1] = { glyph = "talk", text = "\"" .. post.text .. "\"" } end
-	words[#words + 1] = { text = W.Source(post) .. ", " .. W.When(post.last), quiet = true, indent = #words > 0 and 2 or 0 }
+	words[#words + 1] = { text = (W.Source(post) or "") .. ", " .. W.When(post.last), quiet = true, indent = #words > 0 and 2 or 0 }
 	Section(group and "Their listing" or "Their post", words)
 
-	return post.name, { side = "LEFT", width = 262, color = { W.ClassColor(post.class) }, note = who ~= "" and who or nil,
+	return post.name, { width = 262, color = { W.ClassColor(post.class) }, note = who ~= "" and who or nil,
 		sections = sections, hints = hints }
 end
 
@@ -638,6 +836,246 @@ function W.PersonMenu(owner, name, info)
 			root:CreateButton("Clear conversation", function() ns.People.Forget(name) end)
 		end
 	end)
+end
+
+-- Classes
+--
+-- A strip of square class icons, one per class the game has: a click picks one or lets it go. Four states, each its
+-- own look (strip.STATE):
+--   rest     none picked, so everyone counts: full color, the plain frame
+--   picked   lit as a picked slot is in the family (the slot's light in your color, a line in it underneath)
+--   back     not picked while others are: greyed, the frame dimmed, well under half there
+--   cant     can't fill the role in view: dimmest, can't be picked, its hover says why
+--   local strip = W.ClassStrip(parent, { picked = fn() -> set, role = fn() -> role | false, toggle = fn(class) })
+--   strip:Refresh()   strip.buttons[i].state
+--   W.Classes() -> { { class, name }, ... } in the game's order
+--   W.DropClashes(set, role) -> words for the picks a role took away, or nil (they're dropped from the set)
+local STRIP = { SIZE = Shy.Slot.SIZES.compact, GAP = 4, CROP = 0.018,
+	ART = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes",
+	BACK = 0.32, CANT = 0.16, LINE = 2, LINE_GAP = 3, LINE_IN = 2 }
+W.STRIP = STRIP
+-- How each state wears the icon: its alpha, greyed, the slot dimmed, lit.
+local STRIP_LOOK = {
+	rest = { 1, false, false, false },
+	picked = { 1, false, false, true },
+	back = { STRIP.BACK, true, true, false },
+	cant = { STRIP.CANT, true, true, false },
+}
+local CANT_DO = { tank = "tank", healer = "heal" }
+
+local classes
+function W.Classes()
+	if not classes then
+		classes = {}
+		for i = 1, GetNumClasses() do
+			local name, class = GetClassInfo(i)
+			if class and CLASS_ICON_TCOORDS[class] then classes[#classes + 1] = { class = class, name = name or class } end
+		end
+	end
+	return classes
+end
+
+local function ClassName(class)
+	return LOCALIZED_CLASS_NAMES_MALE[class] or class
+end
+
+-- "Warriors can't heal", or nil when they can.
+local function Clash(class, role)
+	if not role or role == "groups" or D.CanFill(class, role) then return nil end
+	return ClassName(class) .. "s can't " .. (CANT_DO[role] or role)
+end
+
+function W.DropClashes(set, role)
+	local dropped, why = {}, nil
+	for _, c in ipairs(W.Classes()) do
+		local clash = set[c.class] and Clash(c.class, role)
+		if clash then
+			set[c.class] = nil
+			dropped[#dropped + 1] = ClassName(c.class)
+			why = clash
+		end
+	end
+	if #dropped == 0 then return nil end
+	if #dropped == 1 then return dropped[1] .. " is off. " .. why .. "." end
+	return table.concat(dropped, ", ", 1, #dropped - 1) .. " and " .. dropped[#dropped] .. " are off. They can't "
+		.. (CANT_DO[role] or role) .. "."
+end
+
+function W.ClassStrip(parent, opts)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetHeight(STRIP.SIZE)
+	f.buttons = {}
+	local x = 0
+	for i, c in ipairs(W.Classes()) do
+		local b = CreateFrame("Button", nil, f)
+		b:SetSize(STRIP.SIZE, STRIP.SIZE)
+		b:SetPoint("LEFT", x, 0)
+		x = x + STRIP.SIZE + STRIP.GAP
+		b.class = c.class
+		b.icon = b:CreateTexture(nil, "ARTWORK")
+		b.icon:SetAllPoints()
+		b.icon:SetTexture(STRIP.ART)
+		local at = CLASS_ICON_TCOORDS[c.class]
+		b.icon:SetTexCoord(at[1] + STRIP.CROP, at[2] - STRIP.CROP, at[3] + STRIP.CROP, at[4] - STRIP.CROP)
+		b.slot = Shy.Slot.New(b, { to = b.icon, size = STRIP.SIZE, slim = true })
+		-- Picked: the slot's own light in your color, and a line of it under the slot.
+		b.light = b:CreateTexture(nil, "ARTWORK", nil, 5)
+		b.slot:Light(b.light)
+		Shy.Theme.Tint(b.light, Shy.Theme.Accent)
+		b.light:Hide()
+		b.line = b:CreateTexture(nil, "OVERLAY")
+		b.line:SetHeight(STRIP.LINE)
+		b.line:SetPoint("TOPLEFT", b, "BOTTOMLEFT", STRIP.LINE_IN, -STRIP.LINE_GAP)
+		b.line:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", -STRIP.LINE_IN, -STRIP.LINE_GAP)
+		b.line:SetColorTexture(1, 1, 1, 1)
+		Shy.Theme.Tint(b.line, Shy.Theme.Accent)
+		b.line:Hide()
+		b:SetScript("OnClick", function(self)
+			if Clash(self.class, opts.role()) then return end
+			opts.toggle(self.class)
+		end)
+		W.Tip(b, function(self) return ClassName(self.class) end, function(self) return Clash(self.class, opts.role()) end)
+		f.buttons[i] = b
+	end
+	f:SetWidth(math.max(1, x - STRIP.GAP))
+	function f:Refresh()
+		local picked, role = opts.picked(), opts.role()
+		local any = next(picked) ~= nil
+		for _, b in ipairs(self.buttons) do
+			local state = (Clash(b.class, role) and "cant") or (not any and "rest") or (picked[b.class] and "picked") or "back"
+			if b.state ~= state then
+				b.state = state
+				local look = STRIP_LOOK[state]
+				b:SetAlpha(look[1])
+				b.icon:SetDesaturated(look[2])
+				b.slot:Dim(look[3])
+				b.light:SetShown(look[4])
+				b.line:SetShown(look[4])
+			end
+		end
+	end
+	return f
+end
+
+-- How near someone is: a glyph whose form says how far (your zone, next door, your continent, another continent, an
+-- instance) and short words. A place's name that is neither a zone nor a known instance is said as it came, dim, with
+-- no glyph claiming anything. Nothing at all when their place isn't known.
+--   local near = W.Near(parent)   near:Set(area) -> shown   near.width: how wide it stands
+--                                 near:Shrink(room) -> width | nil   the short words (the place alone), for a W.Line
+--   W.NearRank(area) -> rank, gap   for ordering: 1 your zone ... 5 an instance, NEAR_UNKNOWN for a name of nowhere
+--                                   known or none
+W.NEAR_UNKNOWN = 6
+local NEAR = { GLYPH = 12, GAP = 4 }
+local NEAR_LOOK   -- tier -> { glyph, color }, made once Shy.Zone is there
+local nearWords = setmetatable({}, { __mode = "k" })   -- a place (Shy.Zone's, kept a while) -> its words, its short words
+local nearShort = setmetatable({}, { __mode = "k" })
+local INSIDE_WORDS = { dungeon = "In a dungeon", raid = "In a raid", pvp = "In a battleground" }
+local listed = setmetatable({}, { __mode = "k" })   -- Shy.Zone's place of no tier -> ours, inside a listed dungeon
+
+-- Shy.Zone's answer for a place's name: tier, gap, place (nothing for none, or while Shy.Zone isn't there). A name the
+-- zones' data doesn't know, that names one of the Group Finder's dungeons or raids, is inside that too.
+local function Placed(area)
+	local Zone = Shy.Zone
+	if not (Zone and area) then return nil end
+	local tier, gap, place = Zone.Near(area)
+	if place and not tier and D.IsInstanceArea(area) then
+		local ours = listed[place]
+		if not ours then
+			ours = { tier = Zone.INSIDE, gap = math.huge, name = place.name, kind = "dungeon" }
+			listed[place] = ours
+		end
+		return ours.tier, ours.gap, ours
+	end
+	return tier, gap, place
+end
+
+function W.NearRank(area)
+	local tier, gap = Placed(area)
+	if not tier then return W.NEAR_UNKNOWN, math.huge end
+	return tier, gap
+end
+
+local function NearWords(place)
+	local words = nearWords[place]
+	if words then return words, nearShort[place] end
+	local Z = Shy.Zone
+	local tier = place.tier
+	local short
+	if tier == Z.HERE then
+		words = "In your zone"
+	elseif tier == Z.NEXT then
+		words, short = "Next door  \194\183  " .. place.zone, place.zone
+	elseif tier == Z.AWAY and place.land then
+		words, short = place.land .. "  \194\183  " .. place.zone, place.zone
+	elseif tier == Z.INSIDE then
+		words, short = (INSIDE_WORDS[place.kind] or "In an instance") .. "  \194\183  " .. place.name, place.name
+	else
+		words = place.zone or place.name
+	end
+	nearWords[place], nearShort[place] = words, short
+	return words, short
+end
+
+function W.Near(parent)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetSize(NEAR.GLYPH, NEAR.GLYPH)
+	f.glyph = f:CreateTexture(nil, "ARTWORK")
+	f.glyph:SetSize(NEAR.GLYPH, NEAR.GLYPH)
+	f.glyph:SetPoint("LEFT")
+	f.text = UI.Text(f, "", UI.TYPE.small)
+	f.text:SetWordWrap(false)
+	f.width = 0
+	local function Words(self, text)
+		self.text:SetText(text)
+		self.width = (self.glyph:IsShown() and (NEAR.GLYPH + NEAR.GAP) or 0) + math.ceil(self.text:GetStringWidth())
+		self:SetWidth(math.max(1, self.width))
+		return self.width
+	end
+	function f:Set(area)
+		local Z = Shy.Zone
+		local _, _, place = Placed(area)
+		if place ~= self.place then
+			self.place = place
+			if place then
+				if not NEAR_LOOK then
+					NEAR_LOOK = { [Z.HERE] = { "home", C.good }, [Z.NEXT] = { "go", C.hot }, [Z.LAND] = { "zone", C.text },
+						[Z.AWAY] = { "fly", C.dim }, [Z.INSIDE] = { "dungeon", C.alert } }
+				end
+				local look = place.tier and NEAR_LOOK[place.tier]
+				self.glyph:SetShown(look ~= nil)
+				self.text:ClearAllPoints()
+				if look then
+					Shy.Hover.Glyph(self.glyph, look[1])
+					UI.Tint(self.glyph, look[2])
+					self.text:SetPoint("LEFT", self.glyph, "RIGHT", NEAR.GAP, 0)
+				else
+					self.text:SetPoint("LEFT")
+				end
+				UI.Ink(self.text, look and look[2] or C.dim)
+				self.full = nil
+			end
+		end
+		if place then
+			-- (Said whole again each time: a line may have asked for the short words last time.)
+			local words = NearWords(place)
+			if self.full ~= words then
+				self.full = words
+				Words(self, words)
+			end
+		else
+			self.width = 0
+		end
+		self:SetShown(place ~= nil)
+		return place ~= nil
+	end
+	function f:Shrink(room)
+		local _, short = NearWords(self.place)
+		if not short then return nil end
+		self.full = nil
+		return Words(self, short)
+	end
+	f:Hide()
+	return f
 end
 
 -- "Deadmines  17-26", "Molten Core  40 players", "Westfall  8-24"

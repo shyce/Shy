@@ -1,7 +1,7 @@
 -- The grove look: every housing grown round with a garden, the Garden option saying which:
 --   Wild grove     vines braided along each side with leaves and blossoms; bouquets of great leaves, hibiscus and
 --                  orchids at the top corners, mossy mounds with ferns and glowing mushrooms at the foot; pearls;
---                  a canopy of leaves behind the piece, shafts of light through it; fireflies
+--                  a canopy of leaves behind the piece; fireflies
 --   Deep woods     bark-covered branches and fallen sticks along the edges, ivy, shelf fungi, hanging moss; oak leaves
 --                  and acorns, a cut log, red toadstools at the corners; trunks fading into the dark behind
 --   Flower garden  a climbing rose along each side thick with roses, daisies, lavender and blossom; tulips and a
@@ -12,6 +12,9 @@
 --                  behind; glints of light
 -- In every corner one of the game's gems grows as it does in nature (the Gem option: one you pick, or Assorted, a gem
 -- of each window's own that it keeps, or Mixed, a gem of each corner's own), or crystals in your color.
+-- Light falls through the garden behind what a piece holds (the Light option: the garden's own, or one you pick):
+-- morning sun through the canopy, a golden haze, dusk between the trunks, mist rising off the floor, an evening glow,
+-- or moonlight on still water. It keeps near the edge it falls from, soft, so words stand on calm ground.
 -- Each garden has its own bar fill, icon frame and well. The game runs every movement itself (the light breathing,
 -- a star now and then on a gem, the motes: the kit's UI.LookBreath, LookTwinkle and LookDrift): no Lua a frame, and
 -- none on a housing not shown.
@@ -23,42 +26,42 @@ local floor, min = math.floor, math.min
 local SLAB = UI.LookSlab
 local WHITE = { 1, 1, 1 }
 local TONE, STRIP = 0.84, 0.45   -- how far the fill leans to the garden's tone, and how much further the strip leans
+-- A head's strip: how deep your color is in it, how far the strip leans to that, and how solid it is (the garden's
+-- light shows through the rest); then the shadow it casts on the piece: how far down, how dark under the head.
+local HEAD = { 0.42, 0.5, 0.55, 9, 0.4 }
 
--- The measures (units). A corner's art is CORNER a side (the sprig's SPRIG), the plate's corner PLATE of it in from
--- its outer edges; a corner is SHARE of the piece's shorter side (MOST at most), lush from LUSH_AT, a sprig under
--- it, none under LEAST; Trim keeps every corner a sprig, TRIM at most. A gem's specimen is SPEC of the corner (its art
--- 32 a side: the plate's corner TOP_AT in from a top one's outer edges, FOOT_AT from a foot one's outer side and
--- top). A side's run: a band OUT outside the edge and IN inside, VINE long (tiling). A head's line: LINE long,
--- LINE_BAND tall; at its middle, on a line WREATH_LEAST wide, a wreath (WREATH) and a gem (LINE_GEM, the line's
--- middle LINE_AT in it). The face: a tile FACE a side; its strength and the rays' the garden's own, both following
--- the Background strength on screen. The light breathes from 1 to BREATH[1] and back over BREATH[2] seconds (each
+-- The measures (units). A corner is SHARE of the piece's shorter side (MOST at most), lush from LUSH_AT, a sprig under
+-- it, none under LEAST; Trim keeps every corner a sprig, TRIM at most. Its art (one file shown at any size) has the
+-- plate's corner PLATE of it in from its outer edges, lush or sprig. A gem's specimen is SPEC of the corner (the
+-- plate's corner TOP_AT of it in from a top one's outer edges, FOOT_AT from a foot one's outer side and top). A side's run: a band OUT outside the edge and IN inside, VINE long (tiling). A head's line: LINE long,
+-- standing LINE_UP over the line and hanging LINE_DOWN under it; at its middle, on a line WREATH_LEAST wide, a wreath (WREATH) and a gem (LINE_GEM, the line's
+-- middle LINE_AT in it). The face: a tile FACE a side, its strength the garden's own, following the Background
+-- strength on screen. The garden's light: bands LIGHT_BAND tall (unless it says), LIGHT_TILE long. A light breathes from 1 to BREATH[1] and back over BREATH[2] seconds (each
 -- corner its own pace, BREATH_STEP apart); a gem's star shows for STAR[1] seconds, every STAR[2] to STAR[3]. Motes:
 -- one for each MOTE_AREA square units of a piece (MOTES at most), each MOTE across, drifting MOTE_RISE over
 -- MOTE_TIME[1] to MOTE_TIME[2] seconds, from a place MOTE_CLEAR clear of the edge.
 local M = {
-	CORNER = 96, SPRIG = 40, PLATE = 30 / 96, MOST = 88, SHARE = 0.57, LUSH_AT = 60, LEAST = 18, TRIM = 36,
+	PLATE = 30 / 96, MOST = 88, SHARE = 0.57, LUSH_AT = 60, LEAST = 18, TRIM = 36,
 	SPEC = 0.5, TOP_AT = 20 / 32, FOOT_AT = { 22 / 32, 24 / 32 },
 	OUT = 12, IN = 8, VINE = 256,
-	LINE = 128, LINE_BAND = 8, WREATH = { 30, 12 }, WREATH_LEAST = 120, LINE_GEM = { 16, 10 }, LINE_AT = { 8, 6 },
-	FACE = 256,
-	BREATH = { 0.6, 4.2 }, BREATH_STEP = 0.55, STAR = { 0.9, 3.5, 7.5 },
+	LINE = 256, LINE_UP = 7, LINE_DOWN = 5, WREATH = { 30, 12 }, WREATH_LEAST = 120, LINE_GEM = { 16, 10 }, LINE_AT = { 8, 6 },
+	FACE = 256, LIGHT_BAND = 128, LIGHT_TILE = 256,
+	BREATH ={ 0.6, 4.2 }, BREATH_STEP = 0.55, STAR = { 0.9, 3.5, 7.5 },
 	MOTE_AREA = 7000, MOTES = 8, MOTE = 8, MOTE_RISE = 26, MOTE_TIME = { 5, 9 }, MOTE_CLEAR = 14, MOTE_LIFT = { fall = 0.5, rise = 0.45, glint = 0.45 },
-	-- BORDER: the frame's inner face from the edge, past the garland (IN) and a clear gap. CLEAR: how much further in a
-	-- window's content stands: none, the garland grows over it (OVER).
-	BORDER = 11, CLEAR = 0,
+	-- GAP: the frame's inner face stands this far past where a garden's vines reach in (its `reach`). CLEAR: how much
+	-- further in a window's content stands: none, the garland grows over it (OVER).
+	GAP = 3.5, CLEAR = 0,
 	OVER = 20,                -- the garland's frame stands this many levels over the piece's: over what it holds (Build)
 	-- How far in from an edge a run's bark and its fringe reach: its band runs IN, but its art does not (measured off
 	-- every world's VineTop, VineLeft and VineRight: solid to 2 or 2.5, the fringe to 3). A header's words clear that.
 	HEAD_IN = 3,
 	-- The mini border (h.mini: a piece's simpler companion: a drawer, a card, a plaque, a meter): the garden's own
-	-- border at K of its size, its art drawn for that size, with fewer accents. A side's run OUT outside the edge and
+	-- border at K of its size, its sides drawn for that size, with fewer accents. A side's run OUT outside the edge and
 	-- IN inside (VINE long, as the border's), running JOIN on past each corner so two sides cross there (a small
-	-- piece's corner); a corner the garden's sprig, CORNER a side (MOST; none on a piece with no room for it, LEAST,
-	-- which keeps the crossing sides); the finer rim (RIM its slice); no rays, no motes; its frame's inner face BORDER
-	-- in. A circle's border (the look's `ring`): the run bent round it, drawn for the circle sizes RINGS, the art
-	-- RING_PAD past the circle all round.
-	MINI = { K = 0.625, CORNER = 25, MOST = 25, LEAST = 16, OUT = 6.25, IN = 3.75, JOIN = 2.5, RIM = 6, BORDER = 4,
-		RINGS = { 46, 33, 24 }, RING_PAD = 8 },
+	-- piece's corner); a corner the garden's sprig, MOST at most (none on a piece with no room for it, LEAST, which
+	-- keeps the crossing sides); the finer rim (RIM its slice); no rays, no motes; its frame's inner face BORDER in. A
+	-- circle's border (the look's `ring`): the run bent round it, one file shown at any size (UI.LookRingFiles).
+	MINI = { K = 0.625, MOST = 25, LEAST = 16, OUT = 6.25, IN = 3.75, JOIN = 2.5, RIM = 6, BORDER = 4 },
 }
 local CORNERS = { "TL", "TR", "BL", "BR" }
 local SIDES = { "Top", "Foot", "Left", "Right" }
@@ -73,20 +76,49 @@ for _, c in ipairs(CORNERS) do
 end
 for i = 1, M.MOTES do NAMES.mote[i] = "mote" .. i end
 
--- The gardens: each its files' name, the tone its fill leans to, its face's strength and its rays', how far its
--- light lifts your color toward white (the glow of its gems and mushrooms), how its motes move (rising fireflies,
--- falling petals, glints in place), the color its buttons warm to under the mouse, and its bars' fill, its icons'
--- frame and their well.
+-- The gardens: each its files' name, the tone its fill leans to (a color of its own, never black: moss, umber, plum,
+-- the cave's blue), its face's strength, its own light (none in the
+-- cave), how far its glow lifts your color toward white (its gems and mushrooms), how its motes move (rising
+-- fireflies, falling petals, glints in place), how much of your color its own blossoms take (blush: the flowers'
+-- whites and lilacs warm to your color, so they never fight it), and its bars' fill, its icons' frame and their well.
+-- margin: how far its vines really stand out past a piece's edge, and its mini's (measured off the art, the furthest
+-- of the four): what stands beside the piece keeps that clear (the look's `margin`). reach: how far they reach in
+-- past the edge, leaves and light too (measured the same way): the frame's inner face stands GAP past it (the look's
+-- `border`): the padding buttons and words keep. flush: how far in its art lies solid along most of a side. Content
+-- that sits flush with the frame (the minimap's map) meets it there, its edge under the art (the look's `flush`).
 local WORLDS = {
-	wild = { files = "Wild", tone = { 0.014, 0.034, 0.022 }, face = 0.5, rays = 0.16, glow = 0.55, motes = "rise",
-		hover = { 0.70, 0.95, 0.70 }, bar = "gem", slot = "vine", ground = "moss" },
-	woods = { files = "Woods", tone = { 0.022, 0.02, 0.013 }, face = 0.55, rays = 0.22, glow = 0.5, motes = "rise",
-		hover = { 0.85, 0.78, 0.60 }, bar = "bark", slot = "vine", ground = "moss" },
-	flowers = { files = "Flowers", tone = { 0.03, 0.024, 0.03 }, face = 0.45, rays = 0.14, glow = 0.6, motes = "fall",
-		hover = { 1.0, 0.80, 0.88 }, bar = "gem", slot = "vine", ground = "lichen" },
-	cave = { files = "Cave", tone = { 0.012, 0.012, 0.022 }, face = 0.92, rays = 0, glow = 0.25, motes = "glint",
-		hover = { 0.62, 0.74, 1.0 }, bar = "gem", slot = "gilt", ground = "obsidian" },
+	wild = { files = "Wild", tone = { 0.030, 0.085, 0.050 }, face = 0.5, light = "sun", glow = 0.55, motes = "rise",
+		bar = "gem", slot = "vine", ground = "moss", margin = { 9.5, 5.25 }, reach = 5, flush = 2.5, head = "swag" },
+	woods = { files = "Woods", tone = { 0.075, 0.058, 0.034 }, face = 0.55, light = "dusk", glow = 0.5, motes = "rise",
+		bar = "bark", slot = "vine", ground = "moss", margin = { 6.5, 4.25 }, reach = 5, flush = 3, head = "bough" },
+	flowers = { files = "Flowers", tone = { 0.080, 0.050, 0.085 }, face = 0.45, light = "evening", glow = 0.6, motes = "fall",
+		blush = 0.22, bar = "gem", slot = "vine", ground = "lichen", margin = { 12, 5.25 }, reach = 6.5, flush = 2, head = "bed" },
+	cave = { files = "Cave", tone = { 0.030, 0.034, 0.090 }, face = 0.92, light = "none", glow = 0.25, motes = "glint",
+		bar = "gem", slot = "gilt", ground = "obsidian", margin = { 12, 5.25 }, reach = 7.5, flush = 2.5, head = "ledge" },
 }
+
+-- What grows along the line under a head (the Header option; a garden's own is its `head`): its files' name. No two
+-- have the same outline, so a preset is known by its head alone. bare: the gem stands at its middle alone, no wreath
+-- round it (a garden's own head keeps the garden's wreath).
+local HEADS = { swag = { files = "Swag" }, orchid = { files = "Orchid", bare = true }, bough = { files = "Bough" },
+	deadwood = { files = "Deadwood", bare = true }, bed = { files = "Bed" }, moonflower = { files = "Moonflower", bare = true },
+	ledge = { files = "Ledge" }, druse = { files = "Druse", bare = true } }
+
+-- The light falling through a garden: its files' name, its color beside the preset it was made for (moving with
+-- your accent: Theme.Kin), and its layers: under the face (back: the leaves or trunks stand dark against it) and
+-- over it (front), each a band along the top or the foot (band: its height, LIGHT_BAND unless told), its strength in
+-- its art, following the Background strength on screen. The moon's is one light placed once along a piece, its
+-- water under it (once); the rest repeat along.
+local LIGHTS = {
+	sun = { files = "Sun", color = { 0.86, 1, 0.70 }, beside = "grove", back = { at = "top" } },
+	haze = { files = "Haze", color = { 1, 0.80, 0.42 }, beside = "arcanegarden", back = { at = "top" }, front = { at = "top" } },
+	dusk = { files = "Dusk", color = { 1, 0.70, 0.40 }, beside = "deepwood", back = { at = "foot" } },
+	mist = { files = "Mist", color = { 0.58, 1, 0.32 }, beside = "felbloom", back = { at = "foot" }, front = { at = "foot" } },
+	evening = { files = "Evening", color = { 1, 0.64, 0.72 }, beside = "bloom", back = { at = "top" }, front = { at = "top" } },
+	moon = { files = "Moon", color = { 0.80, 0.90, 1 }, beside = "moonwell", once = true, back = { at = "top" },
+		front = { at = "foot", band = 64 } },
+}
+local LIGHT_LAYERS = { { "groveLight", "back", "Back" }, { "groveLightFront", "front", "Front" } }   -- a region, its layer, its file's ending
 
 -- The game's gems (their item IDs: each choice shows its icon), each drawn as it grows in nature; "accent" crystals
 -- in your color.
@@ -131,6 +163,19 @@ local function World(x)
 	return WORLDS[key] or WORLDS.wild
 end
 
+-- What grows along a head's line: the one picked, or the garden's own.
+local function Head(x)
+	local key = Option(x, "head")
+	return HEADS[key] or HEADS[World(x).head]
+end
+
+-- The light through it: the one picked, or the garden's own; nil for none.
+local function Light(x)
+	local key = Option(x, "light")
+	if key == "garden" then key = World(x).light end
+	return LIGHTS[key]
+end
+
 -- The gem a housing (or a line's owner) grows in a corner: its files' key ("Key" for your color). Assorted: one gem
 -- of the piece's own, the same every time (UI.LookPick: for good on a named window); Mixed: a gem of each corner's
 -- own (the line's its top left's).
@@ -141,9 +186,9 @@ local function Gem(x, corner)
 	return GEM_KEY[pick] or "Key"
 end
 
--- How far the face's parts follow the Background strength on screen; whole in a window.
-local function Through(h)
-	return h.solid and 1 or Theme.Strength() ^ 0.5
+-- How far the face's parts follow the Background, on a window as on a piece: the face is the ground.
+local function Through()
+	return UI.LookThrough("grove")
 end
 
 -- Your color lifted toward white: the light the garden gives off.
@@ -152,6 +197,11 @@ local function Lifted(accent, k)
 		local r, g, b = accent()
 		return r + (1 - r) * k, g + (1 - g) * k, b + (1 - b) * k
 	end
+end
+
+-- The garden's own growth: its colors, blushed with yours as far as the garden takes it.
+local function Grown(accent, world)
+	return world.blush and Lifted(accent, 1 - world.blush) or WHITE
 end
 
 -- ------------------------------------------------------------------ the movement (the kit's: UI.LookBreath and kin)
@@ -174,12 +224,11 @@ local function Build(h, kit)
 		if raised then h.groveRaised[#h.groveRaised + 1] = t end
 		return t
 	end
-	-- The face: the garden behind the piece, the shafts of light.
-	Tex("groveFace", "BACKGROUND", -5)
+	-- The face: the garden behind the piece, its light under it and over it (both added).
+	Tex("groveLight", "BACKGROUND", -5):SetBlendMode("ADD")
+	Tex("groveFace", "BACKGROUND", -4)
 	kit.Out(h.groveFace, -1)
-	UI.LookWear(Tex("groveRays", "BACKGROUND", -4), MEDIA .. "GroveRays")
-	h.groveRays:SetBlendMode("ADD")
-	kit.Out(h.groveRays, -1)
+	Tex("groveLightFront", "BACKGROUND", -3):SetBlendMode("ADD")
 	-- The edge: its shade, then each side's run (its own colors, what is in your color, its light).
 	UI.LookWear(Tex("groveRim", "BORDER", 0), MEDIA .. "GroveRim", nil, nil, 8)
 	kit.Out(h.groveRim, 0)
@@ -188,16 +237,24 @@ local function Build(h, kit)
 		Tex("groveVineKey" .. side, "BORDER", 2, true)
 		Tex("groveVineLight" .. side, "BORDER", 3, true):SetBlendMode("ADD")
 	end
-	-- Each corner: its growth (its own colors, what is in your color, their light, a star), and its gem.
-	for _, c in ipairs(CORNERS) do
-		Tex("groveCorner" .. c, "ARTWORK", 0, true)
-		Tex("groveCornerKey" .. c, "ARTWORK", 1, true)
-		Tex("groveCornerLight" .. c, "ARTWORK", 2, true):SetBlendMode("ADD")
-		Tex("groveCornerStar" .. c, "ARTWORK", 3, true):SetBlendMode("ADD")
-		Tex("groveGem" .. c, "OVERLAY", 0, true)
-		Tex("groveGemKey" .. c, "OVERLAY", 1, true)
-		Tex("groveGemLight" .. c, "OVERLAY", 2, true):SetBlendMode("ADD")
-	end
+	-- Each corner: its growth (its own colors, what is in your color, their light, a star), and its gem. Made the first
+	-- time a corner grows on the piece (a nameplate's never does), on the garland's frame if it has one.
+	kit.Later("groveCorners", function()
+		local over, from = h.groveOver, #h.groveRaised + 1
+		for _, c in ipairs(CORNERS) do
+			Tex("groveCorner" .. c, "ARTWORK", 0, true)
+			Tex("groveCornerKey" .. c, "ARTWORK", 1, true)
+			Tex("groveCornerLight" .. c, "ARTWORK", 2, true):SetBlendMode("ADD")
+			Tex("groveCornerStar" .. c, "ARTWORK", 3, true):SetBlendMode("ADD")
+			Tex("groveGem" .. c, "OVERLAY", 0, true)
+			Tex("groveGemKey" .. c, "OVERLAY", 1, true)
+			Tex("groveGemLight" .. c, "OVERLAY", 2, true):SetBlendMode("ADD")
+		end
+		if over then
+			for i = from, #h.groveRaised do h.groveRaised[i]:SetParent(over) end
+		end
+		h.groveCornered = true
+	end)
 end
 
 -- The hands a housing's corners are drawn in (its top's, its foot's): its own, the same every time it is asked. Asked
@@ -210,55 +267,49 @@ local function Hands(h)
 	return h.groveHands
 end
 
--- A corner's files: its growth's (the garden's, the hand, left or right, the level) and its gem's.
-local function CornerFiles(h, c, level)
+-- A corner's files: its growth's (the garden's lush corner in its hand, or its sprig; left or right) and its gem's.
+local function CornerFiles(h, c, lush)
 	local foot = c:sub(1, 1) == "B"
+	local where = foot and "Foot" or "Top"
 	local side = c:sub(2, 2) == "R" and "R" or "L"
 	local hand = Hands(h)[foot and 2 or 1]
-	local growth = MEDIA .. "Grove" .. World(h).files .. (foot and "Foot" or "Top") .. hand .. side .. level
+	local growth = MEDIA .. "Grove" .. World(h).files .. (lush and "Lush" .. where .. hand or "Sprig" .. where) .. side
 	local gem = Gem(h, c)
-	if level == "Mini" then
-		-- (The mini's corner is the sprig, one hand.)
-		growth = MEDIA .. "Grove" .. World(h).files .. "Mini" .. (foot and "Foot" or "Top") .. side
-		return growth, MEDIA .. "GroveGem" .. gem .. "Mini" .. (foot and "Foot" or "Top") .. side, gem ~= "Key"
-	end
-	return growth, MEDIA .. "GroveGem" .. gem .. (foot and "Foot" or "Top") .. side .. level, gem ~= "Key"
+	return growth, MEDIA .. "GroveGem" .. gem .. where .. side, gem ~= "Key"
 end
 
--- The frame the garland stands on, over a window's own (M.OVER levels up): made the first time the window wears the
--- garden, so one that never does has none. It takes no mouse: what is under it is clicked through it. Only a window's
--- (its content runs up to the frame, CLEAR): a piece on screen (a unit frame, a card, the bars' housing) keeps its
--- garland under what it holds, its portrait and its bars whole.
+-- The frame the garland stands on, over a window's own (M.OVER levels up) or over the frame a piece says is drawn over
+-- it (the minimap's map): the core's (UI.LookOver), asked for the first time the housing wears the garden. It takes no
+-- mouse: what is under it is clicked through it. Any other piece on screen (a unit frame, a card, the bars' housing)
+-- keeps its garland under what it holds, its portrait and its bars whole.
 local function Over(h)
 	if h.groveOver or not h.groveOwner then return end
-	local owner = h.groveOwner
-	if owner.shyWindow ~= true then return end
-	local over = CreateFrame("Frame", nil, owner)
-	over:SetAllPoints(owner)
-	over:SetFrameLevel(owner:GetFrameLevel() + M.OVER)
-	over:EnableMouse(false)
+	local over = UI.LookOver(h, M.OVER)
+	if not over then return end
 	h.groveOver = over
 	for _, t in ipairs(h.groveRaised) do t:SetParent(over) end
 end
 
-local function Dress(h)
-	Over(h)
+-- Whether a piece wears the mini border round its sides: a mini, unless it is one shape with a piece that is none
+-- (a strip docked under the chat): then it wears that piece's, so the two read as one (UI.Meet's grand).
+local function Small(h)
+	if h.mini ~= true then return false end
+	if UI.Meet then
+		local _, grand = UI.Meet.Reach(h, 0)
+		if grand then return false end
+	end
+	return true
+end
+
+-- The sides' runs and the rim, the mini's or the full ones (Small), in the piece's colors.
+local function WearSides(h)
 	local world = World(h)
 	local accent = UI.LookAccent(h)
 	local glow = Lifted(accent, world.glow)
+	local grown = Grown(accent, world)
 	local files = MEDIA .. "Grove" .. world.files
-	local mini = h.mini == true
-	UI.LookWear(h.groveFace, files .. "Face", "REPEAT", "REPEAT")
-	Theme.Tint(h.groveFace, function() return 1, 1, 1, world.face * Through(h) end)
-	Theme.Tint(h.groveRays, function()
-		local r, g, b = glow()
-		return r, g, b, world.rays * Through(h)
-	end)
-	Breath(h.groveRays, M.BREATH[2] * 2)
-	h.groveFace:Show()
-	h.groveRays:SetShown(world.rays > 0 and not mini)
+	local mini = Small(h)
 	UI.LookWear(h.groveRim, MEDIA .. (mini and "GroveRimMini" or "GroveRim"), nil, nil, mini and M.MINI.RIM or 8)
-	h.groveRim:Show()
 	for i, side in ipairs(SIDES) do
 		local across = i <= 2
 		local wrapH, wrapV = across and "REPEAT" or "CLAMP", across and "CLAMP" or "REPEAT"
@@ -266,13 +317,19 @@ local function Dress(h)
 		UI.LookWear(h["groveVine" .. side], run, wrapH, wrapV)
 		UI.LookWear(h["groveVineKey" .. side], run .. "Key", wrapH, wrapV)
 		UI.LookWear(h["groveVineLight" .. side], run .. "Light", wrapH, wrapV)
-		Theme.Tint(h["groveVine" .. side], WHITE, 1)
+		Theme.Tint(h["groveVine" .. side], grown, 1)
 		Theme.Tint(h["groveVineKey" .. side], accent, 1)
 		Theme.Tint(h["groveVineLight" .. side], glow, 1)
 		Breath(h["groveVineLight" .. side], M.BREATH[2] + i * M.BREATH_STEP * 0.5)
 	end
+	return mini
+end
+
+-- The corners and gems in the piece's colors, their light breathing and their stars twinkling (once they are made:
+-- Fit).
+local function DressCorners(h, accent, glow, grown)
 	for i, c in ipairs(CORNERS) do
-		Theme.Tint(h["groveCorner" .. c], WHITE, 1)
+		Theme.Tint(h["groveCorner" .. c], grown, 1)
 		Theme.Tint(h["groveCornerKey" .. c], accent, 1)
 		Theme.Tint(h["groveCornerLight" .. c], glow, 1)
 		Theme.Tint(h["groveCornerStar" .. c], WHITE, 1)
@@ -285,6 +342,38 @@ local function Dress(h)
 		local u = UI.LookSeed(h, "star" .. c)
 		Twinkle(h["groveCornerStar" .. c], M.STAR[2] + u * (M.STAR[3] - M.STAR[2]))
 	end
+end
+
+local function Dress(h)
+	Over(h)
+	local world = World(h)
+	local accent = UI.LookAccent(h)
+	local glow = Lifted(accent, world.glow)
+	local grown = Grown(accent, world)
+	local files = MEDIA .. "Grove" .. world.files
+	local mini = h.mini == true
+	UI.LookWear(h.groveFace, files .. "Face", "REPEAT", "REPEAT")
+	Theme.Tint(h.groveFace, function() return 1, 1, 1, world.face * Through(h) end)
+	h.groveFace:Show()
+	-- The light: each layer its file, in the light's color moving with yours, breathing at a pace of its own.
+	local light = not mini and Light(h) or nil
+	local tint = light and Theme.Kin(light.color, light.beside, accent)
+	for i, part in ipairs(LIGHT_LAYERS) do
+		local t, layer = h[part[1]], light and light[part[2]]
+		if layer then
+			local wrap = light.once and "CLAMP" or "REPEAT"
+			UI.LookWear(t, MEDIA .. "GroveLight" .. light.files .. part[3], wrap, "CLAMP")
+			Theme.Tint(t, function()
+				local r, g, b = tint()
+				return r, g, b, Through(h)
+			end)
+			Breath(t, M.BREATH[2] * (2.2 - 0.5 * i))
+		end
+		t:SetShown(layer ~= nil)
+	end
+	h.groveRim:Show()
+	h.groveSmall = WearSides(h)
+	if h.groveCornered then DressCorners(h, accent, glow, grown) end
 	-- The lines on this housing's own owner, as it wears its garden and its gem now.
 	for _, set in ipairs(lines[h.owner] or {}) do set.lay() end
 end
@@ -361,21 +450,52 @@ end
 local function Fit(h, g)
 	local world = World(h)
 	local w, tall = g.w or 0, g.tall or 0
-	-- The face, a texel a unit, from a place of the piece's own; the rays over the whole of it.
+	local mini = h.mini == true
+	-- The face, a texel a unit, from a place of the piece's own.
 	local u, v = UI.LookSeed(h, "canopy")
 	h.groveFace:SetTexCoord(u, u + w / M.FACE, v, v + tall / M.FACE)
+	-- The light: each layer a band along its edge (under a head, over a foot band), a texel a unit, as tall as its art
+	-- (a shorter piece shows the part nearest the edge, none with no room), from a place of the piece's own along its
+	-- tile; the moon once, somewhere along the middle.
+	local light = not mini and Light(h) or nil
+	if light then
+		local along = UI.LookSeed(h, "light")
+		local wide, head, foot = w - 2, g.head or 0, g.foot or 0
+		local room = tall - 2 - head - foot
+		local u0 = light.once and 0.5 - (0.3 + 0.4 * along) * wide / M.LIGHT_TILE or along
+		for _, part in ipairs(LIGHT_LAYERS) do
+			local t, layer = h[part[1]], light[part[2]]
+			if layer then
+				local band = layer.band or M.LIGHT_BAND
+				local k = min(band, room)
+				if layer.at == "top" then
+					UI.LookBox(t, g, 1, 1 + head, 1, tall - 1 - head - k)
+					t:SetTexCoord(u0, u0 + wide / M.LIGHT_TILE, 0, k / band)
+				else
+					UI.LookBox(t, g, 1, tall - 1 - foot - k, 1, 1 + foot)
+					t:SetTexCoord(u0, u0 + wide / M.LIGHT_TILE, 1 - k / band, 1)
+				end
+				t:SetShown(k >= 1)
+			end
+		end
+	end
 	-- The runs along the sides: each from a place of its own along the tile. (A mini's sides run J on past each
 	-- corner, crossing there.) Hung once a dress; a fit lays only how much of the tile each shows.
 	local a, b = UI.LookSeed(h, "garland")
-	local mini = h.mini == true
-	local OUT, IN, RUN, J = M.OUT, M.IN, M.VINE, 0
-	if mini then OUT, IN, J = M.MINI.OUT, M.MINI.IN, M.MINI.JOIN end
 	local dressed = h.dressed or 0   -- (0: fitted before its first dress, as a head's line laid while it is dressed can)
 	local was = h.groveLaid
 	if not was then
 		was = {}
 		h.groveLaid = was
 	end
+	-- (Docked to a piece that is no mini, or let go of it: its sides worn again, the full ones or the mini's.)
+	local small = Small(h)
+	if h.groveSmall ~= nil and small ~= h.groveSmall then
+		h.groveSmall = WearSides(h)
+		was.bands, was.sides = nil, nil
+	end
+	local OUT, IN, RUN, J = M.OUT, M.IN, M.VINE, 0
+	if small then OUT, IN, J = M.MINI.OUT, M.MINI.IN, M.MINI.JOIN end
 	if was.bands ~= dressed or was.per ~= g.per then
 		was.bands, was.per, was.sides = dressed, g.per, nil
 		Bands(h, g, OUT, IN, J)
@@ -393,42 +513,55 @@ local function Fit(h, g)
 		end
 	end
 	-- The corners: as big as the piece has room for; the sprig on a small piece (or always, trimmed).
+	-- (Standing against other pieces, as big as the whole shape's run there has room for: UI.Meet.)
 	local trim = Option(h, "growth") == "trim"
-	local D = floor(min(trim and M.TRIM or M.MOST, min(w, tall) * M.SHARE))
+	local side, grand = min(w, tall), false
+	if UI.Meet then side, grand = UI.Meet.Reach(h, side) end
+	local D = floor(min(trim and M.TRIM or M.MOST, side * M.SHARE))
 	local lush = not trim and D >= M.LUSH_AT
-	local level = lush and M.CORNER or M.SPRIG
 	local grown = D >= M.LEAST
-	if mini then
-		-- The mini's corner: the sprig drawn for it, never larger than drawn; none on a piece too small for it.
-		D, level = floor(min(M.MINI.MOST, min(w, tall) * M.SHARE)), "Mini"
+	if mini and not grand then
+		-- The mini's corner: the sprig, smaller; none on a piece too small for it. (One shape with a piece that is no
+		-- mini, it wears that piece's corner.)
+		D, lush = floor(min(M.MINI.MOST, side * M.SHARE)), false
 		grown = D >= M.MINI.LEAST
 	end
-	-- A corner's art is the piece's for a dress and a level, its place for a dress and a size, and what of it shows
-	-- for a dress and whether it has grown: each set when it is another (a piece gliding wider keeps all three).
+	-- A corner's art is the piece's for a dress and its growth (lush or the sprig), its place for a dress and a size,
+	-- and what of it shows for a dress and whether it has grown: each set when it is another (a piece gliding wider
+	-- keeps all three).
+	-- (The corners made the first time one grows: dressed then, and laid below as after a dress. None while no corner
+	-- has grown: they aren't made.)
+	if grown and UI.LookMade(h, "groveCorners") then
+		local accent = UI.LookAccent(h)
+		DressCorners(h, accent, Lifted(accent, world.glow), Grown(accent, world))
+		was.art, was.corners, was.grown = nil, nil, nil
+	end
 	local owns = h.groveOwn or {}   -- corner -> its gem is one of the game's (no crystals of your color on it)
 	h.groveOwn = owns
-	if was.art ~= dressed or was.level ~= level then
-		was.art, was.level = dressed, level
-		for _, c in ipairs(CORNERS) do
-			local growth, gem, own = CornerFiles(h, c, level)
-			owns[c] = own
-			for i, name in ipairs(NAMES.corner[c]) do UI.LookWear(h[name], growth .. NAMES.growth[i]) end
-			UI.LookWear(h[NAMES.gem[c][1]], gem)
-			UI.LookWear(h[NAMES.gem[c][2]], own and gem or gem .. "Key")
-			UI.LookWear(h[NAMES.gem[c][3]], gem .. "Light")
+	if h.groveCornered then
+		if was.art ~= dressed or was.lush ~= lush then
+			was.art, was.lush = dressed, lush
+			for _, c in ipairs(CORNERS) do
+				local growth, gem, own = CornerFiles(h, c, lush)
+				owns[c] = own
+				for i, name in ipairs(NAMES.corner[c]) do UI.LookWear(h[name], growth .. NAMES.growth[i]) end
+				UI.LookWear(h[NAMES.gem[c][1]], gem)
+				UI.LookWear(h[NAMES.gem[c][2]], own and gem or gem .. "Key")
+				UI.LookWear(h[NAMES.gem[c][3]], gem .. "Light")
+			end
 		end
-	end
-	if was.corners ~= dressed or was.D ~= D then
-		was.corners, was.D = dressed, D
-		for _, c in ipairs(CORNERS) do Corner(h, g, c, D, D * M.PLATE, D * M.SPEC) end
-	end
-	if was.grown ~= dressed or was.grew ~= grown then
-		was.grown, was.grew = dressed, grown
-		for _, c in ipairs(CORNERS) do
-			for _, name in ipairs(NAMES.corner[c]) do h[name]:SetShown(grown) end
-			h[NAMES.gem[c][1]]:SetShown(grown)
-			h[NAMES.gem[c][2]]:SetShown(grown and not owns[c])
-			h[NAMES.gem[c][3]]:SetShown(grown)
+		if was.corners ~= dressed or was.D ~= D then
+			was.corners, was.D = dressed, D
+			for _, c in ipairs(CORNERS) do Corner(h, g, c, D, D * M.PLATE, D * M.SPEC) end
+		end
+		if was.grown ~= dressed or was.grew ~= grown then
+			was.grown, was.grew = dressed, grown
+			for _, c in ipairs(CORNERS) do
+				for _, name in ipairs(NAMES.corner[c]) do h[name]:SetShown(grown) end
+				h[NAMES.gem[c][1]]:SetShown(grown)
+				h[NAMES.gem[c][2]]:SetShown(grown and not owns[c])
+				h[NAMES.gem[c][3]]:SetShown(grown)
+			end
 		end
 	end
 	-- The motes over the face, as many as the piece is big, each from a place of its own: fireflies rising, petals
@@ -481,11 +614,14 @@ local function Fit(h, g)
 end
 
 -- ------------------------------------------------------------------ a head's line
--- The garden's own run along it (from a place of the piece's own; what is in your color on a layer of its own), and
--- on a line wide enough a wreath at its middle with the piece's gem standing in it; the line itself put away. Laid again when the line changes width and when the
+-- What grows along it (the Header option's pick or the garden's own, from a place of the piece's own; what is in your
+-- color on a layer of its own), and on a line wide enough the piece's gem at its middle, in the garden's wreath unless
+-- the head is a bare one; the line itself put away. Laid again when the line changes width and when the
 -- piece is dressed (its garden or its gem may have changed).
-local function Line(owner, line)
+local function Line(owner, line, strip)
 	local set = { owner = owner, line = line }
+	-- The head stands over the garden as a bough does: its shadow falls on the piece under it.
+	if strip then set.cast = UI.HeadCast(strip, HEAD[4], HEAD[5]) end
 	local function Tex(sublevel, blend)
 		local t = owner:CreateTexture(nil, "ARTWORK", nil, sublevel)
 		if blend then t:SetBlendMode(blend) end
@@ -493,8 +629,8 @@ local function Line(owner, line)
 	end
 	set.vine, set.vineKey = Tex(4), Tex(4)
 	for _, t in ipairs({ set.vine, set.vineKey }) do
-		t:SetPoint("TOPLEFT", line, "LEFT", 0, M.LINE_BAND / 2)
-		t:SetPoint("BOTTOMRIGHT", line, "RIGHT", 0, -M.LINE_BAND / 2)
+		t:SetPoint("TOPLEFT", line, "LEFT", 0, M.LINE_UP)
+		t:SetPoint("BOTTOMRIGHT", line, "RIGHT", 0, -M.LINE_DOWN)
 	end
 	set.wreath, set.wreathKey = Tex(5), Tex(5)
 	for _, t in ipairs({ set.wreath, set.wreathKey }) do
@@ -516,16 +652,20 @@ local function Line(owner, line)
 			local own = gem ~= "Key"
 			local file = MEDIA .. "GroveGem" .. gem .. "Line"
 			local accent = UI.LookAccent(owner)
-			UI.LookWear(set.vine, MEDIA .. "Grove" .. world.files .. "Line", "REPEAT", "CLAMP")
-			UI.LookWear(set.vineKey, MEDIA .. "Grove" .. world.files .. "LineKey", "REPEAT", "CLAMP")
+			local grows = Head(owner)
+			local head = MEDIA .. "GroveHead" .. grows.files
+			set.bare = grows.bare
+			UI.LookWear(set.vine, head, "REPEAT", "CLAMP")
+			UI.LookWear(set.vineKey, head .. "Key", "REPEAT", "CLAMP")
 			UI.LookWear(set.wreath, MEDIA .. "Grove" .. world.files .. "Wreath")
 			UI.LookWear(set.wreathKey, MEDIA .. "Grove" .. world.files .. "WreathKey")
 			UI.LookWear(set.gem, file)
 			UI.LookWear(set.key, own and file or file .. "Key")
 			UI.LookWear(set.light, file .. "Light")
-			Theme.Tint(set.vine, WHITE, 1)
+			local grown = Grown(accent, world)
+			Theme.Tint(set.vine, grown, 1)
 			Theme.Tint(set.vineKey, accent, 1)
-			Theme.Tint(set.wreath, WHITE, 1)
+			Theme.Tint(set.wreath, grown, 1)
 			Theme.Tint(set.wreathKey, accent, 1)
 			Theme.Tint(set.gem, WHITE, 1)
 			Theme.Tint(set.key, accent, 1)
@@ -539,8 +679,9 @@ local function Line(owner, line)
 		set.vine:SetTexCoord(u, u + w / M.LINE, 0, 1)
 		set.vineKey:SetTexCoord(u, u + w / M.LINE, 0, 1)
 		local crowned = w >= M.WREATH_LEAST
-		set.wreath:SetAlpha(crowned and 1 or 0)
-		set.wreathKey:SetAlpha(crowned and 1 or 0)
+		local wreathed = crowned and not set.bare
+		set.wreath:SetAlpha(wreathed and 1 or 0)
+		set.wreathKey:SetAlpha(wreathed and 1 or 0)
 		set.gem:SetAlpha(crowned and 1 or 0)
 		set.key:SetAlpha((crowned and not own) and 1 or 0)
 		set.light:SetAlpha(crowned and 1 or 0)
@@ -552,40 +693,37 @@ local function Line(owner, line)
 	if owner.HookScript and owner:HasScript("OnSizeChanged") then owner:HookScript("OnSizeChanged", Sized) end
 	C_Timer.After(0, Sized)
 	set.lay()
-	return { set.vine, set.vineKey, set.wreath, set.wreathKey, set.gem, set.key, set.light }
+	return { set.vine, set.vineKey, set.wreath, set.wreathKey, set.gem, set.key, set.light, set.cast }, set.lay
 end
 
 -- ------------------------------------------------------------------ buttons
--- A button: a slim vine round it for its edge, the garden's face over it, and your color's light inside the vine,
--- brighter under the mouse.
-local function KeyBuild(f)
-	local glow = f:CreateTexture(nil, "ARTWORK", nil, -1)
-	UI.LookWear(glow, MEDIA .. "GroveKeyGlow", nil, nil, 6)
-	glow:SetBlendMode("ADD")
-	glow:SetPoint("TOPLEFT")
-	glow:SetPoint("BOTTOMRIGHT")
-	f.groveKey = glow
-	return { glow }
-end
-
-local function KeyMark(f, lit, _, primary)
-	local glow = f.groveKey
-	if not glow then return end
-	Theme.Tint(glow, Lifted(UI.LookAccent(f), 0.3), (lit or primary) and 0.85 or 0.3)
-	glow:SetShown(f.shyPlate ~= false or lit == true)
-end
+-- A button: its garden's own edge (a vine in leaf, bark, a stem with petals in your color, rock with crystals grown
+-- in it), the garden's face over it, and your color's light inside the edge, brighter under the mouse.
+local KEY_OVER, KEY_GROWN = { lift = 0.3, a = 0.9, rest = 0.3 }, { lift = 0.3 }
+local KEYS = {
+	Wild = { name = "GroveWild", over = KEY_OVER },
+	Woods = { name = "GroveWoods", over = KEY_OVER },
+	Flowers = { name = "GroveFlowers", key = KEY_GROWN, over = KEY_OVER },
+	Cave = { name = "GroveCave", key = KEY_GROWN, over = KEY_OVER },
+}
 
 UI.KEY_MAKES.grove = { edge = { MEDIA .. "GroveKey", 6 }, rim = "white", grain = 0.5, face = function() return MEDIA .. "Grove" .. World().files .. "Face" end,
-	hover = { color = { 0.70, 0.95, 0.70 }, lift = 0.08, light = 0.2 }, build = KeyBuild, mark = KeyMark }
+	art = function(f) return KEYS[World(f).files] or KEYS.Wild end,
+	hover = { color = Lifted(Theme.Accent, 0.5), lift = 0.12, light = 0 } }
 
 -- ------------------------------------------------------------------ the kind
-local EDGE = { "groveRim" }
+-- (CORNER: what grows at each corner, left off one that stands against another piece.)
+local EDGE, CORNER = { "groveRim" }, {}
 for _, side in ipairs(SIDES) do
 	for _, part in ipairs({ "groveVine", "groveVineKey", "groveVineLight" }) do EDGE[#EDGE + 1] = part .. side end
 end
+-- (SIDE: a side's vine, left off where the piece beside it wears the one between them.)
+local SIDE = { T = NAMES.side.Top, B = NAMES.side.Foot, L = NAMES.side.Left, R = NAMES.side.Right }
 for _, c in ipairs(CORNERS) do
+	CORNER[c] = {}
 	for _, part in ipairs({ "groveCorner", "groveCornerKey", "groveCornerLight", "groveCornerStar", "groveGem", "groveGemKey", "groveGemLight" }) do
 		EDGE[#EDGE + 1] = part .. c
+		CORNER[c][#CORNER[c] + 1] = part .. c
 	end
 end
 
@@ -599,6 +737,8 @@ end
 
 UI.LookKind("grove", {
 	name = "Grove",
+	-- A soft line of your color, as the light falls through leaves.
+	divider = { lines = { { 0, "accent", 0.35 } }, fade = 0.5 },
 	strength = 72, wells = 100,
 	words = "A garden grown round every piece, the game's gems growing in it.",
 	short = "Garden",
@@ -610,58 +750,81 @@ UI.LookKind("grove", {
 			desc = "The gem growing in your corners: your color's crystals, one gem a window, one gem a corner, or a gem you pick." },
 		{ key = "growth", label = "Growth", kind = "choice", default = "lush", desc = "How much the garden grows at the corners.",
 			choices = { { value = "lush", text = "Lush" }, { value = "trim", text = "Trim" } } },
+		{ key = "head", label = "Header", kind = "choice", default = "garden", desc = "What grows along the line under a title.",
+			choices = { { value = "garden", text = "The garden's own" }, { value = "swag", text = "Hanging vines" }, { value = "orchid", text = "Orchids" },
+				{ value = "bough", text = "Mossy bough" }, { value = "deadwood", text = "Fallen sticks" }, { value = "bed", text = "Flower bed" },
+				{ value = "moonflower", text = "Still water" }, { value = "ledge", text = "Rock ledge" }, { value = "druse", text = "Crystal crust" } } },
+		{ key = "light", label = "Light", kind = "choice", default = "garden", desc = "The light falling through the garden behind your pieces.",
+			choices = { { value = "garden", text = "The garden's own" }, { value = "sun", text = "Morning sun" }, { value = "haze", text = "Golden haze" },
+				{ value = "dusk", text = "Dusk" }, { value = "mist", text = "Rising mist" }, { value = "evening", text = "Evening glow" },
+				{ value = "moon", text = "Moonlight" }, { value = "none", text = "None" } } },
 		{ key = "motes", label = "Motes", kind = "switch", default = true, desc = "Fireflies, petals or glints drifting behind your pieces." },
 	},
-	alpha = function(a) return 1 - (1 - a) ^ 1.6 end,
+	density = UI.LookDense(0.6, 1.6),
 	fill = function(r, g, b, a)
 		r, g, b = Tone(r, g, b, TONE)
 		return r, g, b, a
 	end,
-	strip = function(r, g, b, a)
+	-- A head: the garden's tone with your color's deep shade in it and a sheen on it, the garden's light showing
+	-- through: never a black band across a lit piece.
+	strip = function(r, g, b, a, h)
 		r, g, b = Tone(r, g, b, TONE)
 		r, g, b = Blend(r, g, b, SLAB[1], SLAB[2], SLAB[3], STRIP)
-		return r, g, b, a, false
+		local accent = UI.LookAccent(h)
+		local ar, ag, ab
+		if type(accent) == "function" then ar, ag, ab = accent() else ar, ag, ab = accent[1], accent[2], accent[3] end
+		r, g, b = Blend(r, g, b, ar * HEAD[1], ag * HEAD[1], ab * HEAD[1], HEAD[2])
+		return r, g, b, a * HEAD[3], true
 	end,
 	toneFill = function(r, g, b) return Tone(r, g, b, 0.55) end,
 	shade = 0.8,
 	inset = 1,
-	border = function(h) return h and h.mini and M.MINI.BORDER or M.BORDER end,
+	border = function(h) return h and h.mini and M.MINI.BORDER or World(h).reach + M.GAP end,
+	reach = function(h) return not (h and h.mini) and World(h).reach or nil end,
+	flush = function(h) return not (h and h.mini) and World(h).flush or nil end,
+	-- A piece on screen (a unit frame, a card) keeps its garland under what it holds (Over): its bars and rows clear
+	-- the bark alone, HEAD_IN in. A window, a mini or a look asked by name keeps the border.
+	inside = function(h)
+		local owner = h and h.owner
+		if not owner or h.mini or owner.shyWindow then return nil end
+		return M.HEAD_IN
+	end,
 	-- (Round a header its words and controls clear the garland's bark itself, HEAD_IN in: its clear gap is content's.)
 	headIn = function(h) return h and h.mini and M.MINI.BORDER or M.HEAD_IN end,
 	-- (The garland grows past the piece's edge too: what stands against a piece from outside keeps clear of it.)
 	out = function(h) return h and h.mini and M.MINI.OUT or M.OUT end,
 	-- The mini border as files, for whoever lays it with no housing (a nameplate: nothing on it may be measured).
+	-- What stands beside a piece keeps clear of the garden's vines.
+	margin = function(mini, x) return World(x).margin[mini and 2 or 1] end,
 	miniArt = function()
 		local files = MEDIA .. "Grove" .. World().files .. "Mini"
 		return { rim = MEDIA .. "GroveRimMini", rimSlice = M.MINI.RIM, band = M.MINI.OUT + M.MINI.IN, out = M.MINI.OUT,
 			run = M.VINE, join = M.MINI.JOIN,
 			sides = { Top = files .. "Top", Foot = files .. "Foot", Left = files .. "Left", Right = files .. "Right" } }
 	end,
-	-- A circle's border: the art drawn for the circle nearest `size` across, laid `span` across on the circle's middle.
-	ring = function(size)
-		local best
-		for _, drawn in ipairs(M.MINI.RINGS) do
-			if not best or math.abs(drawn - size) < math.abs(best - size) then best = drawn end
-		end
-		local file = MEDIA .. "Grove" .. World().files .. "Ring" .. best
-		return { file = file, key = file .. "Key", light = file .. "Light", span = (best + 2 * M.MINI.RING_PAD) * size / best,
-			glow = World().glow }
+	-- A circle's border (UI.LookRingFiles): the garden's own run bent round it, its light lifted as the world's.
+	ring = function()
+		local world = World()
+		return UI.LookRingFiles(MEDIA .. "Grove" .. world.files .. "Ring", { key = true, light = true, glow = world.glow })
 	end,
 	content = M.CLEAR,
 	text = "shadow",   -- words are set off from the garden behind them while no text effect is picked
-	face = { "groveFace", "groveRays", "groveMote" },
+	face = { "groveLight", "groveFace", "groveLightFront", "groveMote" },
 	-- A chat bubble's tail (UI.LookTail): the mini rim and the garden's run along the foot, grown on round it, over
 	-- the garden's own ground.
 	tail = function(h)
 		local world = World(h)
 		local accent = UI.LookAccent(h)
-		return "Grove" .. world.files, { { layer = "Rim", color = WHITE }, { layer = "Vine", color = WHITE },
+		return "Grove" .. world.files, { { layer = "Rim", color = WHITE }, { layer = "Vine", color = Grown(accent, world) },
 			{ layer = "Key", color = accent }, { layer = "Light", color = Lifted(accent, world.glow), blend = "ADD" } },
 			{ { fill = true }, { file = MEDIA .. "Grove" .. world.files .. "Face", tile = M.FACE, color = WHITE, alpha = world.face } }
 	end,
 	edge = EDGE,
+	corners = CORNER,
+	sides = SIDE,
 	bar = function() return World().bar end,
 	slot = function() return World().slot end,
+	gilt = 0,   -- the cave's gems stay set in gold
 	ground = function() return World().ground end,
 	build = Build,
 	dress = Dress,

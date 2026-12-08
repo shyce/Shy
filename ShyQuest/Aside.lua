@@ -41,6 +41,7 @@ function Aside.Set(quest, why, index, level)
 	local id = index and G.StepId(index, guide)
 	if not id then return false end
 	Records(true)[quest] = { key = G.KeyOf(guide), id = id, why = why, at = time(), level = level }
+	G.lib.Marked()
 	return true
 end
 
@@ -57,6 +58,7 @@ function Aside.End(quest, back)
 	if not records or not records[quest] then return end
 	local index, here = Aside.Of(quest)
 	records[quest] = nil
+	G.lib.Marked()
 	if next(records) == nil then ns.char.waiting = nil end
 	if back and here and index > 0 then G.Reopen(index) end
 end
@@ -80,7 +82,10 @@ function Aside.Tidy()
 	local records = Records()
 	if not records then return end
 	for quest in pairs(records) do
-		if L.Done(quest) then records[quest] = nil end
+		if L.Done(quest) then
+			records[quest] = nil
+			G.lib.Marked()
+		end
 	end
 	if next(records) == nil then ns.char.waiting = nil end
 end

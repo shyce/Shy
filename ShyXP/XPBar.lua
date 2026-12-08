@@ -15,6 +15,18 @@ local BAND = { rested = 0.3, resting = 0.55, ready = 0.6, log = 0.55 }   -- how 
 ns.bars = setmetatable({}, { __mode = "k" })   -- every bar made, for the goal to reach them all
 
 local function Rested() return B.Ramp(1) end
+local WHITE = { 1, 1, 1 }
+
+-- The fill's color. Washed, the wash over the look's art wears it and the fill under it goes white: the two multiply
+-- to the same color, and the art over the full part takes it too.
+local function Color(bar, color)
+	if bar.wash and bar.wash.on then
+		UI.Tint(bar.fill, WHITE)
+		UI.Tint(bar.wash, color)
+	else
+		UI.Tint(bar.fill, color)
+	end
+end
 
 -- bare: no edge or ground of its own, the fill to its very edges (a frame round it draws them: Under.lua).
 function ns.CreateXPBar(parent, bare)
@@ -40,8 +52,23 @@ function ns.CreateXPBar(parent, bare)
 	UI.Tint(bar.fill, Theme.Accent)
 	bar.tint = Theme.Accent   -- the fill's color: the accent for XP, a reputation's standing for it
 
+	-- Under a look's raised art (Under.lua): a wash over that art over the full part (UI.Wash). `over`: the art's
+	-- frame, nil for none. Gives the level the wash stands at, nil while it is away.
+	function bar:Wash(over)
+		if not self.wash then
+			if not over then return nil end
+			self.wash = UI.Wash(self, function()
+				if not self.surge then Color(self, self.tint) end
+			end)
+			self.wash:SetPoint("TOPLEFT", self.fill)
+			self.wash:SetPoint("BOTTOMRIGHT", self.fill)
+		end
+		if not UI.WashOver(self.wash, over) then return nil end
+		return self.wash.holder:GetFrameLevel()
+	end
+
 	bar.gloss = bar:CreateTexture(nil, "ARTWORK", nil, 4)
-	bar.gloss:SetTexture(UI.GLOSS)
+	UI.Mipped(bar.gloss, UI.GLOSS)
 	bar.gloss:SetAllPoints(bar.fill)
 
 	bar.spark = bar:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -51,7 +78,7 @@ function ns.CreateXPBar(parent, bare)
 	bar.spark:SetAlpha(0)
 
 	bar.text = bar:CreateFontString(nil, "OVERLAY")
-	UI.TitleFace(bar.text, 11, "OUTLINE")
+	UI.TitleFace(bar.text, UI.TYPE.note, "OUTLINE")
 	bar.text:SetPoint("CENTER", 0, 1)
 	bar.text:Hide()
 
@@ -66,21 +93,24 @@ function ns.CreateXPBar(parent, bare)
 	-- Laid out again only when the bar's size or the bubbles setting has changed.
 	local laid = {}
 	local function LayoutBubbles()
-		local w, h = bar:GetWidth(), bar:GetHeight()
-		if laid.w == w and laid.h == h and laid.on == T.db.bubbles then return end
-		laid.w, laid.h, laid.on = w, h, T.db.bubbles
+		local w, h, per = bar:GetWidth(), bar:GetHeight(), UI.Per(bar)
+		if laid.w == w and laid.h == h and laid.per == per and laid.on == T.db.bubbles then return end
+		laid.w, laid.h, laid.per, laid.on = w, h, per, T.db.bubbles
 		bar.spark:SetSize(math.max(10, h * 1.4), h * 2.2)
+		-- Each line one screen pixel wide on a whole pixel, so all nineteen look the same.
+		local thin = per and 1 / per or 1
 		for i = 1, BUBBLES - 1 do
 			local line = bar.bubbles[i]
 			if not line then
 				line = bar:CreateTexture(nil, "OVERLAY", nil, 1)
-				line:SetColorTexture(0, 0, 0, 0.6)
-				line:SetWidth(1)
+				line:SetColorTexture(0, 0, 0, UI.SEAM_DARK)
 				bar.bubbles[i] = line
 			end
+			local x = UI.Px(w * i / BUBBLES, per)
+			line:SetWidth(thin)
 			line:ClearAllPoints()
-			line:SetPoint("TOP", bar, "TOPLEFT", w * i / BUBBLES, -inset)
-			line:SetPoint("BOTTOM", bar, "BOTTOMLEFT", w * i / BUBBLES, inset)
+			line:SetPoint("TOPLEFT", bar, "TOPLEFT", x, -inset)
+			line:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", x, inset)
 			line:SetShown(T.db.bubbles)
 		end
 	end
@@ -103,7 +133,7 @@ function ns.CreateXPBar(parent, bare)
 			local _, color = ns.Rep.Standing(data.reaction)
 			if self.tint ~= color then
 				self.tint = color
-				if not self.surge then UI.Tint(self.fill, color) end
+				if not self.surge then Color(self, color) end
 			end
 			self.target = into / span
 			self.restedTarget, self.questTarget, self.logTarget = self.target, self.target, self.target
@@ -127,7 +157,7 @@ function ns.CreateXPBar(parent, bare)
 		self.lastFaction, self.lastReaction, self.lastStanding = nil, nil, nil
 		if self.tint ~= Theme.Accent then
 			self.tint = Theme.Accent
-			if not self.surge then UI.Tint(self.fill, Theme.Accent) end
+			if not self.surge then Color(self, Theme.Accent) end
 		end
 		local cur, max, level = S.Progress()
 		local rested = GetXPExhaustion() or 0
@@ -198,10 +228,13 @@ function ns.CreateXPBar(parent, bare)
 		if self.surge then
 			self.surge = self.surge - dt
 			if self.surge > 0 then
-				self.fill:SetVertexColor(B.Cycle(GetTime() * 1.6))
+				-- (Washed, the wash carries it: the fill under it stays white.)
+				local carrier = self.wash and self.wash.on and self.wash or self.fill
+				if carrier ~= self.fill then self.fill:SetVertexColor(1, 1, 1) end
+				carrier:SetVertexColor(B.Cycle(GetTime() * 1.6))
 			else
 				self.surge = nil
-				UI.Tint(self.fill, self.tint)   -- re-bind to its color after the direct SetVertexColor
+				Color(self, self.tint)   -- re-bind to its color after the direct SetVertexColor
 			end
 		end
 		if self.shown == self.target and not self.pulse and not self.surge then self:SetScript("OnUpdate", nil) end
@@ -212,18 +245,18 @@ function ns.CreateXPBar(parent, bare)
 end
 
 -- A bar's words in two parts, for its two ends: what it is, and how far along. "Level 23" | "64.2% · ~1h 12m to 24";
--- "Stormwind Honored" | "45.0% · 6,600 to Revered".
+-- "Stormwind Honored" | "45.0% · 6,600 to Revered". (The standing in the bar's own ink: its color is the fill it lies on.)
 function ns.BarParts(source)
 	local dot = "  \194\183  "
 	if source == "rep" then
 		local into, span, data = ns.Rep.Progress()
 		if not data then return "", "" end
-		local word, color = ns.Rep.Standing(data.reaction)
+		local word = ns.Rep.Standing(data.reaction)
 		local right = ("%.1f%%"):format(into / span * 100)
 		local next_ = ns.Rep.Next(data.reaction)
 		local eta = ns.Rep.TimeToNext()
 		if next_ then right = right .. dot .. (eta and ("~" .. S.Duration(eta)) or S.Number(span - into)) .. " to " .. next_ end
-		return data.name .. "  " .. UI.Wrap(color, word), right
+		return data.name .. "  " .. word, right
 	end
 	local cur, max, level = S.Progress()
 	local eta = S.TimeToLevel()

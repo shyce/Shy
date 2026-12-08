@@ -38,8 +38,20 @@
 --   asks     quests the item is for: counted, needed, or given to carry
 --
 -- Every NPC and object with a location and every item with a source has a record, so anything
--- can be searched by name (D.Names). Data/Town.lua lists town services (D.Town).
+-- can be searched by name (D.NameHit). Data/Town.lua lists town services (D.Town).
 -- A position is always (map, x, y) with integer x and y from 0 to 9999.
+--
+-- The records of quests, NPCs, objects and items stand in long strings (ns.data.rows[kind]), a record a line
+-- ("id^fields"), lowest ID first, a few dozen to a string: a file of strings loads far quicker than a table of them.
+-- Only these read them:
+--   D.Row(kind, id) -> text or nil     D.Has(kind, id) -> true or false (nothing made)
+--   D.Each(kind[, needle[, pattern]])  every record, lowest ID first: for id, text in D.Each("npcs") do ... end. With
+--       a needle, only the records that hold it (plain, or a pattern with `pattern` true), found a string at a time.
+--       The needle can't hold or match a line break, and is never anchored.
+--   D.EachAt(kind)                     the same walk, nothing made: id, the string the text stands in, its first byte
+--       there and its last
+--   D.Ids(kind) -> { id, ... }         every ID, lowest first (a new list)
+--   D.Put(kind, id, text)              a record laid over the data's (false: none; nil: the data's again)
 
 local ADDON, ns = ...
 
@@ -48,6 +60,170 @@ ns.Data = D
 
 local data = ns.data
 local cache = { quests = {}, npcs = {}, objects = {}, items = {}, starts = {}, offers = {}, facts = {} }
+
+local NONE = {}
+local rows = data.rows or NONE
+local firsts = {}                                            -- [kind] = the first ID in each of its strings
+local near = {}                                              -- [kind] = the string last found in
+local laid = { quests = {}, npcs = {}, objects = {}, items = {} }   -- D.Put's
+
+local function Firsts(kind)
+	local list = firsts[kind]
+	if not list then
+		list = {}
+		for i, chunk in ipairs(rows[kind] or NONE) do list[i] = tonumber(chunk:match("^\n(%d+)")) end
+		firsts[kind] = list
+	end
+	return list
+end
+
+-- The string a record stands in, and where its text begins and ends there.
+local function Find(kind, id)
+	if type(id) ~= "number" then return nil end
+	local list = Firsts(kind)
+	local n = #list
+	if n == 0 or id < list[1] then return nil end
+	-- (Reads mostly come in ID order: the string last found is tried first.)
+	local lo = near[kind]
+	if not (lo and list[lo] <= id and (lo == n or id < list[lo + 1])) then
+		local hi
+		lo, hi = 1, n
+		while lo < hi do
+			local mid = math.floor((lo + hi + 1) / 2)
+			if list[mid] <= id then lo = mid else hi = mid - 1 end
+		end
+		near[kind] = lo
+	end
+	local chunk = rows[kind][lo]
+	local needle = "\n" .. id .. "^"
+	local at = chunk:find(needle, 1, true)
+	if not at then return nil end
+	local from = at + #needle
+	return chunk, from, chunk:find("\n", from, true) - 1
+end
+
+function D.Row(kind, id)
+	local over = laid[kind] and laid[kind][id]
+	if over ~= nil then return over or nil end
+	local chunk, from, to = Find(kind, id)
+	return chunk and chunk:sub(from, to) or nil
+end
+
+function D.Has(kind, id)
+	local over = laid[kind] and laid[kind][id]
+	if over ~= nil then return over ~= false end
+	return Find(kind, id) ~= nil
+end
+
+function D.Put(kind, id, text)
+	laid[kind][id] = text
+	cache[kind][id] = nil
+	D.ForgetNames()
+end
+
+local function Laid(kind)
+	local ids = {}
+	for id, text in pairs(laid[kind] or NONE) do
+		if text and not Find(kind, id) then ids[#ids + 1] = id end
+	end
+	table.sort(ids)
+	return ids
+end
+
+function D.Ids(kind)
+	local ids, over = {}, laid[kind] or NONE
+	for _, chunk in ipairs(rows[kind] or NONE) do
+		for id in chunk:gmatch("\n(%d+)%^") do ids[#ids + 1] = tonumber(id) end
+	end
+	if next(over) then
+		local kept = {}
+		for _, id in ipairs(ids) do
+			if over[id] ~= false then kept[#kept + 1] = id end
+		end
+		ids = kept
+		for _, id in ipairs(Laid(kind)) do ids[#ids + 1] = id end
+		table.sort(ids)
+	end
+	return ids
+end
+
+-- The line holding byte `at`: where it begins.
+local function LineStart(chunk, at)
+	while chunk:byte(at - 1) ~= 10 do at = at - 1 end
+	return at
+end
+
+-- The number written from byte a to b (digits only).
+local function Digits(chunk, a, b)
+	local n = 0
+	for at = a, b do n = n * 10 + chunk:byte(at) - 48 end
+	return n
+end
+
+local function Walk(kind, needle, pattern, at)
+	local over, plain = laid[kind] or NONE, not pattern
+	local function Holds(text) return not needle or text:find(needle, 1, plain) ~= nil end
+	-- (Records laid over the data's come last.)
+	local extra, e = {}, 0
+	for id, text in pairs(over) do
+		if text and Holds(text) then extra[#extra + 1] = id end
+	end
+	table.sort(extra)
+	local function Extra()
+		e = e + 1
+		local id = extra[e]
+		if id then
+			local text = over[id]
+			if at then return id, text, 1, #text end
+			return id, text
+		end
+	end
+	local list, c, pos = rows[kind] or NONE, 1, 1   -- pos: the line break before the next line to read
+	return function()
+		while true do
+			local chunk = list[c]
+			if not chunk then return Extra() end
+			local start, caret, stop
+			if needle then
+				local at = chunk:find(needle, pos + 1, plain)
+				if at then
+					start = LineStart(chunk, at)
+					caret = chunk:find("^", start, true)
+					stop = chunk:find("\n", start, true)
+					-- (Found in the ID before the text: looked for again in the text.)
+					if at <= caret then
+						at = chunk:find(needle, caret + 1, plain)
+						if not at or at > stop then start = nil end
+					end
+				end
+				if not at then
+					c, pos = c + 1, 1
+				elseif not start then
+					pos = stop
+				end
+			elseif pos < #chunk then
+				start = pos + 1
+				caret = chunk:find("^", start, true)
+				stop = chunk:find("\n", start, true)
+			else
+				c, pos = c + 1, 1
+			end
+			if start then
+				pos = stop
+				local id = Digits(chunk, start, caret - 1)
+				if over[id] == nil then
+					if at then return id, chunk, caret + 1, stop - 1 end
+					return id, chunk:sub(caret + 1, stop - 1)
+				end
+			end
+		end
+	end
+end
+
+function D.Each(kind, needle, pattern) return Walk(kind, needle, pattern, false) end
+
+-- Every record as D.Each walks them, nothing made: id, the string it stands in, and its first and last byte there.
+function D.EachAt(kind) return Walk(kind, nil, nil, true) end
 
 local function Fields(text)
 	local out, n, from = {}, 0, 1
@@ -147,7 +323,7 @@ end
 function D.Quest(id)
 	local quest = cache.quests[id]
 	if quest == nil then
-		local text = data.quests[id]
+		local text = D.Row("quests", id)
 		if not text then
 			cache.quests[id] = false
 			return nil
@@ -319,13 +495,18 @@ end
 
 -- A quest's sentence with the player written in: their name for "$n", their class for "$c", their race for
 -- "$r", and for "$g his:her;" the word for their sex.
+local says = { female = false }
+local function HisHer(his, her) return says.female and her or his end
+-- (A word written in as it is: a "%" in it means nothing to gsub.)
+local function Plainly(word) return (word:gsub("%%", "%%%%")) end
 function D.Says(text)
 	if not text or not text:find("$", 1, true) then return text end
-	local female = UnitSex("player") == 3
-	text = text:gsub("%$[gG]%s*([^:;]*):([^;]*);", function(his, her) return female and her or his end)
-	text = text:gsub("%$[nN]", function() return UnitName("player") or "" end)
-	text = text:gsub("%$[cC]", function() return (UnitClass("player") or ""):lower() end)
-	text = text:gsub("%$[rR]", function() return (UnitRace("player") or ""):lower() end)
+	says.female = UnitSex("player") == 3
+	text = text:gsub("%$[gG]%s*([^:;]*):([^;]*);", HisHer)
+	if not text:find("$", 1, true) then return text end
+	if text:find("%$[nN]") then text = text:gsub("%$[nN]", Plainly(UnitName("player") or "")) end
+	if text:find("%$[cC]") then text = text:gsub("%$[cC]", Plainly((UnitClass("player") or ""):lower())) end
+	if text:find("%$[rR]") then text = text:gsub("%$[rR]", Plainly((UnitRace("player") or ""):lower())) end
 	return text
 end
 
@@ -338,7 +519,7 @@ end
 function D.Npc(id)
 	local npc = cache.npcs[id]
 	if npc == nil then
-		local text = data.npcs[id]
+		local text = D.Row("npcs", id)
 		if not text then
 			cache.npcs[id] = false
 			return nil
@@ -367,7 +548,7 @@ end
 function D.Object(id)
 	local object = cache.objects[id]
 	if object == nil then
-		local text = data.objects[id]
+		local text = D.Row("objects", id)
 		if not text then
 			cache.objects[id] = false
 			return nil
@@ -421,14 +602,14 @@ local function Measured(item, text)
 				found = true
 			end
 		end
-		if not found and not dropper and data.npcs and data.npcs[npc] then sources[#sources + 1] = { kind = "n", id = npc, chance = chance } end
+		if not found and not dropper and D.Has("npcs", npc) then sources[#sources + 1] = { kind = "n", id = npc, chance = chance } end
 	end
 end
 
 function D.Item(id)
 	local item = cache.items[id]
 	if item == nil then
-		local text = data.items[id]
+		local text = D.Row("items", id)
 		if not text then
 			cache.items[id] = false
 			return nil
@@ -554,10 +735,27 @@ end
 
 -- What a thing looks like, for a hover's stage (Data/Looks.lua): an NPC ("n"), the display it wears, which
 -- the game can draw without having met one; an object ("o"), its model's file. nil where unknown.
+-- (Each kind is rows as wide as each other, lowest ID first: the row is found by halving, read off its digits.)
+local function Digits(text, from, count)
+	local n = 0
+	for at = from, from + count - 1 do n = n * 10 + string.byte(text, at) - 48 end
+	return n
+end
 function D.Look(kind, id)
 	local looks = data.looks
-	if not (looks and id) then return nil end
-	return (kind == "o" and looks.o or looks.n)[id]
+	if not (looks and type(id) == "number") then return nil end
+	local rows = kind == "o" and looks.o or looks.n
+	local wide, look = looks.id, looks.look
+	local size = wide + look + 1
+	local lo, hi = 1, math.floor(#rows / size)
+	while lo <= hi do
+		local mid = math.floor((lo + hi) / 2)
+		local at = (mid - 1) * size + 1
+		local key = Digits(rows, at, wide)
+		if key == id then return Digits(rows, at + wide, look) end
+		if key < id then lo = mid + 1 else hi = mid - 1 end
+	end
+	return nil
 end
 
 function D.DungeonName(area)
@@ -653,6 +851,41 @@ function D.StartItems()
 	return cache.startItems
 end
 
+-- The quest-starting items a creature drops or sells (D.StartItem's sources that aren't objects): the item's ID, or
+-- a list of them, lowest first, where it carries several; nil for none. Read off the records as they are written, once:
+-- no record is parsed for it.
+local carrying
+function D.Carrying(npc)
+	if not carrying then
+		carrying = {}
+		for _, item in ipairs(D.StartItems()) do
+			local sources = data.startItems[item]:match("%^(.*)$") or ""
+			for kind, id in sources:gmatch("(%a)(%d+)") do
+				id = tonumber(id)
+				local had = kind ~= "o" and carrying[id]
+				if kind == "o" or had == item then
+					-- (An object holds it; or the same creature both drops and sells it: one item, once.)
+				elseif not had then
+					carrying[id] = item
+				elseif type(had) == "number" then
+					carrying[id] = { had, item }
+				elseif had[#had] ~= item then
+					had[#had + 1] = item
+				end
+			end
+		end
+	end
+	return carrying[npc]
+end
+function D.ForgetCarrying() carrying = nil end
+if Shy.Memory then
+	Shy.Memory.Cache("quest data: who carries a starting item", D.ForgetCarrying, function()
+		local n = 0
+		for _ in pairs(carrying or {}) do n = n + 1 end
+		return n
+	end)
+end
+
 -- Items a quest's giver waits to see in the bags before offering it (a quest's `needs`), sorted.
 function D.OfferedWith()
 	if not cache.offeredWith then
@@ -679,7 +912,7 @@ function D.Names(kind)
 	local list = names[kind]
 	if not list then
 		list = {}
-		for id, text in pairs(data[kind]) do
+		for id, text in D.Each(kind) do
 			local name = text:match("^[^%^]+")
 			if name then list[#list + 1] = { id, name:lower() } end
 		end
@@ -691,8 +924,7 @@ function D.Names(kind)
 	end
 	return list
 end
--- The lists let go of (whoever searches does, while nobody is searching: they are read again when next asked
--- for), and how many names they hold now.
+-- The lists let go of (they are read again when next asked for), and how many names they hold now.
 function D.ForgetNames()
 	names = {}
 end
@@ -701,11 +933,54 @@ function D.NamesKept()
 	for _, list in pairs(names) do n = n + #list end
 	return n
 end
+if Shy.Memory then Shy.Memory.Cache("quest data: names listed", D.ForgetNames, D.NamesKept) end
+
+-- Names as the finder looks them up (ns.data.names, written beside each kind's records): every name of a kind in
+-- lower case, in order, a line each, the name and its IDs after a tab. Searched by the string's own find, so
+-- nothing is built for it and nothing is made but what is found.
+--   D.NameHit(kind, needle, from) -> on, first, last, begins   the next name from byte `from` holding `needle` (lower
+--       case, no tab or line break): where to look on from, where its IDs stand (first to last), and whether the
+--       name begins with it. A needle "\n" .. text finds only the names that begin with text. nil: no more
+--   D.NameIds(kind, first, last, out) -> out, n                 those IDs, into `out`
+function D.NameHit(kind, needle, from)
+	local list = data.names and data.names[kind]
+	if not list then return nil end
+	local lead = needle:byte(1) == 10
+	while true do
+		local a, b = list:find(needle, from, true)
+		if not a then return nil end
+		local tab, stop = list:find("\t", b + 1, true), list:find("\n", b + 1, true)
+		if not stop then return nil end
+		if tab and tab < stop then return stop, tab + 1, stop - 1, lead or list:byte(a - 1) == 10 end
+		-- (Found among the IDs: on to the next line.)
+		from = stop
+	end
+end
+
+function D.NameIds(kind, first, last, out)
+	local list, n, id = data.names[kind], 0, 0
+	for at = first, last do
+		local c = list:byte(at)
+		if c == 44 then
+			n = n + 1
+			out[n], id = id, 0
+		else
+			id = id * 10 + c - 48
+		end
+	end
+	n = n + 1
+	out[n] = id
+	for i = #out, n + 1, -1 do out[i] = nil end
+	return out, n
+end
 
 -- A record's name, without parsing the record.
 function D.Name(kind, id)
-	local text = data[kind][id]
-	return text and text:match("^[^%^]+") or nil
+	local over = laid[kind] and laid[kind][id]
+	if over ~= nil then return over and over:match("^[^%^]+") or nil end
+	-- (Only the name is cut from the string, not the whole record.)
+	local chunk, from = Find(kind, id)
+	return chunk and chunk:match("^[^%^\n]+", from) or nil
 end
 
 -- A name the game keeps for itself ("[DNT] Kill Credit: ...", "DNT KILL CREDIT"): an unseen creature a quest's
@@ -747,7 +1022,7 @@ function D.NoteShop(id, what, sure)
 	return true
 end
 
--- Town services of `kind` (flight, inn, bank, auction, stable, repair, spirit, profession, vendor, ammo,
+-- Town services of `kind` (flight, inn, bank, auction, stable, repair, spirit, battle, profession, vendor, ammo,
 -- bags, reagents, food, poisons, trade: NPC IDs; mail, stone: object IDs), or the trainers titled `title`.
 function D.Town(kind, title)
 	local key = title and ("t:" .. title) or kind
@@ -766,7 +1041,7 @@ function D.Town(kind, title)
 			end
 			if least then
 				for id, what in pairs(shops) do
-					if what >= least and not listed[id] and data.npcs[id] then kept[#kept + 1] = id end
+					if what >= least and not listed[id] and D.Has("npcs", id) then kept[#kept + 1] = id end
 				end
 				table.sort(kept)
 			end
@@ -820,22 +1095,14 @@ function D.TrainerTitles()
 end
 
 -- The rare creatures (rare and rare elite) standing on a map: { { id, name, level, low, high, rank, points = { x, y,
--- ... }, path = { { x, y, ... } a stretch walked, ... } or nil, display (the look it wears, or nil) } }, x and y 0 to 9999. Which creatures are rare is read
--- once out of their records' rank field; only those are read whole.
-local rares, raresOn = nil, {}
+-- ... }, path = { { x, y, ... } a stretch walked, ... } or nil, display (the look it wears, or nil) } }, x and y 0 to 9999. The
+-- rares that may stand on each map are listed beside the records (data.raresOn); only those are read whole.
+local raresOn = {}
 function D.Rares(map)
 	local known = raresOn[map]
 	if known then return known end
-	if not rares then
-		rares = {}
-		for id, text in pairs(data.npcs) do
-			local rank = text:match("^[^%^]*%^[^%^]*%^[^%^]*%^(%d+)")
-			if rank == "2" or rank == "4" then rares[#rares + 1] = id end
-		end
-		table.sort(rares)
-	end
 	known = {}
-	for _, id in ipairs(rares) do
+	for _, id in ipairs(Numbers(data.raresOn and data.raresOn[map]) or {}) do
 		local npc = D.Npc(id)
 		for _, place in ipairs(npc and npc.places or {}) do
 			if place.map == map and not place.dungeon and #place.points >= 2 then
@@ -853,6 +1120,13 @@ function D.Rares(map)
 	end
 	raresOn[map] = known
 	return known
+end
+if Shy.Memory then
+	Shy.Memory.Cache("quest data: rares by map", function() wipe(raresOn) end, function()
+		local n = 0
+		for _, list in pairs(raresOn) do n = n + #list end
+		return n
+	end)
 end
 
 -- "level 12-13", with the rank when not normal ("level 20 elite").

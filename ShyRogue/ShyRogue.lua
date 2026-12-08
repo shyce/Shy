@@ -10,6 +10,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyRogue",
 	smallIcon = MEDIA .. "ShyRogueSmall",
 	savedVariables = "ShyRogueDB",
+	share = { settings = "combo lockboxes poisons" },   -- what a code of your setup carries
 	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- what was made for your keys, and what stood there before
 	defaults = {
 		poisons = {
@@ -68,6 +69,11 @@ function T:OnLogin()
 	ns.SetupThief()
 	if ns.SetupKeys then ns.SetupKeys() end
 	if ns.SetupSwing then ns.SetupSwing() end   -- guarded: a newly added file isn't loaded until the client restarts
+end
+
+-- Whether the poison box is reminding you: nothing else needs to then.
+function T:Poisons()
+	return ns.isRogue and T.db.poisons.shown and UnitLevel("player") >= 20 or false
 end
 
 if ns.isRogue then

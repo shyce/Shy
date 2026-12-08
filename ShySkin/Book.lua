@@ -90,6 +90,7 @@ ns.Module({
 	words = "item text",
 
 	Ready = function() return ItemTextFrame ~= nil and ns.Window ~= nil end,
+	opens = function() return ItemTextFrame end,
 
 	Hook = function()
 		barColor = { ItemTextStatusBar:GetStatusBarColor() }

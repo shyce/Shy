@@ -185,11 +185,15 @@ function K.Breakdown(guid)
 	return breakdown, total
 end
 
-local told = {}   -- guid -> what was last told on the bus
+-- What was last told on the bus: guid -> the whole still to come, and how many spells make it. A spell come or gone
+-- is told even where the whole stays the same, so whoever shows the split asks again.
+local told, toldCount = {}, {}
 local function Tell(guid)
-	local coming = K.Coming(guid) or 0
-	if told[guid] ~= coming then
+	local coming, count = K.Coming(guid)
+	coming = coming or 0
+	if told[guid] ~= coming or toldCount[guid] ~= count then
 		told[guid] = coming ~= 0 and coming or nil
+		toldCount[guid] = coming ~= 0 and count or nil
 		Shy:Fire("SHY_HOTS", guid)
 	end
 end
@@ -348,9 +352,10 @@ local function Housekeep()
 end
 
 -- The clock runs, and heals are listened for (every unit's, so only then), while something is followed.
+local Housekept = Shy.Clocked("hots: ticks due", Housekeep)
 function K.Watch()
 	if not ticker and next(friends) then
-		ticker = C_Timer.NewTicker(HOUSEKEEP, Housekeep)
+		ticker = C_Timer.NewTicker(HOUSEKEEP, Housekept)
 		events:RegisterEvent("UNIT_COMBAT")
 	end
 end

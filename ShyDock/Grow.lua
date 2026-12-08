@@ -16,7 +16,7 @@ local W, H = 360, 118
 -- The card: how high over the screen's middle; the drawing's inset and its top; the words' size, their gap from the
 -- drawing, how far up they stand by it and their room at the right; the note's size and its inset from the foot
 -- corner; the buttons' widths, their inset from the corner and the gap between them.
-G.CARD = { y = 160, inset = 12, top = 32, text = 12, gap = 14, up = 2, right = 10, note = 10, noteFoot = 14,
+G.CARD = { y = 160, inset = 12, top = 32, text = UI.TYPE.body, gap = 14, up = 2, right = 10, note = UI.TYPE.small, noteFoot = 14,
 	add = 96, later = 76, edge = 8, between = 6 }
 G.WAIT = 10   -- seconds after logging in before it may be offered: the setup window has had its chance
 local WAIT = 1.5     -- after a spell is learned: the spellbook settles, and a level up's learning comes together

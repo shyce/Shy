@@ -18,7 +18,8 @@
 --                           auction house asked what is listed of it: true, or false as T:Show
 --   T:IsOpen()              true while you stand at the auction house
 --   T:AddPage(def)          a page of another addon's in the window, as Window.lua's own (key, label, order, Build, Draw,
---                           Count, Foot): at load, before the auction house first opens. T:Redraw() lays it again next frame
+--                           Count, Foot): at load, before the auction house first opens. T:Redraw([key]) lays it again
+--                           next frame (with its key, only while it is the page in view: else only its tab's count)
 --   T:Quote(item, count)    asks the price of count of a commodity, from a click: true, or false while one is being paid
 --   T:Pay()                 pays the quote that stands, from a click: true, or false with none
 --   T:Quoted()              item, count, total, paying of the quote that stands (total nil while asked; paying while
@@ -42,6 +43,8 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyAuction\\Media\\ShyAuction",
 	smallIcon = "Interface\\AddOns\\ShyAuction\\Media\\ShyAuctionSmall",
 	savedVariables = "ShyAuctionDB",
+	-- What a code of your setup carries. `mine` stays yours.
+	share = { settings = "window autoScan spacePosts floor tooltip", mine = "page trace" },
 	defaults = {
 		window = true,        -- our window in the game's auction house's place
 		page = "buy",         -- the page it opens on (the last one open)
@@ -81,7 +84,13 @@ function ns.Note(what, ...)
 	local parts = { ("%.2f"):format(GetTime()), what, C_AuctionHouse.IsThrottledMessageSystemReady() and "ready" or "busy" }
 	for i = 1, select("#", ...) do parts[#parts + 1] = Shown((select(i, ...))) end
 	log[#log + 1] = table.concat(parts, " ")
-	while #log > TRACE do table.remove(log, 1) end
+	-- (Trimmed a hundred at a time: the oldest go in one move, not one move a message.)
+	local n = #log
+	if n > TRACE + 100 then
+		local cut = n - TRACE
+		for i = 1, TRACE do log[i] = log[i + cut] end
+		for i = n, TRACE + 1, -1 do log[i] = nil end
+	end
 end
 do
 	local heard = CreateFrame("Frame")
@@ -99,7 +108,7 @@ do
 		"UI_ERROR_MESSAGE" }) do
 		pcall(heard.RegisterEvent, heard, event)
 	end
-	heard:SetScript("OnEvent", function(_, event, ...) ns.Note(event, ...) end)
+	heard:SetScript("OnEvent", Shy.Clocked("auction: its messages, kept", function(_, event, ...) ns.Note(event, ...) end))
 end
 
 -- The orders the game's own window asks the auction house for, by what is asked (an empty list: the auction house's own order).
@@ -219,8 +228,7 @@ function T:Cut() return ns.Book.Cut() end
 
 function T:Show(page)
 	if not (ns.Scan.IsOpen() and ns.Window.IsUp()) then return false end
-	ns.Window.Open(page)
-	return true
+	return ns.Window.Open(page)
 end
 
 function T:Find(item)
@@ -237,7 +245,9 @@ function T:AddPage(def)
 	ns.AddPage(def)
 end
 
-function T:Redraw()
+-- page: the key of the page whose words changed; a page out of view has only its tab's count told again.
+function T:Redraw(page)
+	if page and page ~= ns.Window.Page() then return ns.Window.Restale() end
 	ns.Window.Stale()
 end
 

@@ -8,7 +8,7 @@ local UI, Slot, B = Shy.UI, Shy.Slot, Shy.Brand
 local K = {}
 ns.Kit = K
 
-local INK = { 0.925, 0.910, 0.870 }
+local INK = UI.colors.worldInk
 
 function K.Icon(parent, size)
 	local f = CreateFrame("Frame", nil, parent)
@@ -21,7 +21,7 @@ function K.Icon(parent, size)
 	f.glow:SetAlpha(0)
 	f.icon = f:CreateTexture(nil, "ARTWORK")
 	f.icon:SetAllPoints()
-	f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	f.icon:SetTexCoord(unpack(UI.ICON_TRIM))
 	f.slot = Slot.New(f, { icon = f.icon, hover = false })
 	f.note = UI.Words(f, UI.NameFont(math.max(10, math.floor(size * 0.3 + 0.5)), "OUTLINE"), INK, { world = true, justify = "CENTER" })
 	f.note:SetPoint("TOP", f, "BOTTOM", 0, -3)

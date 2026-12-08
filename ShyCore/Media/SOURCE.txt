@@ -1,11 +1,11 @@
 Where the files in this folder came from.
 
-Hatch.tga, HatchTall.tga
+Hatch.blp, HatchTall.blp
     The fill of every bar that shows an amount (Shy.Skin.HATCH, and
     Shy.Skin.HATCH_TALL for the tall plaque): a rounded bar's light crossed
-    by a weave of fine diagonal lines, one every 6 pixels, deepest through
-    the middle. 252 x 32 (60 rows tall), grey, seamless where it repeats.
-    Original work, drawn from numbers.
+    by a weave of fine diagonal lines, 42 across, deepest through the
+    middle. 256 x 32 (60 rows tall) with every smaller size in it, grey,
+    seamless where it repeats. Original work, drawn from numbers.
 
 LilitaOne.ttf
     The display font, Latin only, for Shy's own words. SIL Open Font

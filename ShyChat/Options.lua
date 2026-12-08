@@ -27,6 +27,7 @@ local function Names() ns.ApplyNames() end
 local function Text() ns.Window.ApplyText() end
 local function Bubbles() if ns.Bubbles then ns.Bubbles.Apply() end end
 local function Nothing() end
+local function WhisperSound() ns.ApplyWhisperSound() end
 
 local SHOWN = {
 	{ value = "show", text = "Always" },
@@ -142,7 +143,7 @@ Add({
 	{ note = "Click a web link in chat to copy it." },
 
 	{ section = "Time" },
-	{ key = "timestamps", label = "Timestamps", enabled = Rewriting, apply = Lines, words = "time clock",
+	{ key = "timestamps", piece = "game.ChatFrame1", label = "Timestamps", enabled = Rewriting, apply = Lines, words = "time clock",
 		items = {
 			{ value = "none", text = "Off" },
 			{ value = "24", text = "14:05" },
@@ -166,12 +167,12 @@ Add({
 		desc = "Plays a sound when a line mentions you." },
 
 	{ section = "Text" },
-	{ key = "font", label = "Font", items = ns.FONTS, desc = "The font of chat, whisper windows and chat bubbles." },
+	{ key = "font", piece = "game.ChatFrame1", label = "Font", items = ns.FONTS, desc = "The font of chat, whisper windows and chat bubbles." },
 	{ key = "outline", label = "Outline",
 		items = { { value = "", text = "None" }, { value = "OUTLINE", text = "Outline" }, { value = "THICKOUTLINE", text = "Thick" } },
 		desc = "A dark edge around the letters, in chat and on bubbles." },
 	{ key = "shadow", label = "Text shadow", desc = "A shadow under the letters in chat." },
-	{ key = "spacing", label = "Line spacing", min = 0, max = 8, step = 1, settle = true, apply = Text,
+	{ key = "spacing", piece = "game.ChatFrame1", label = "Line spacing", min = 0, max = 8, step = 1, settle = true, apply = Text,
 		desc = "The gap between lines." },
 	{ note = "Text size is on a chat tab's right-click menu." },
 
@@ -182,14 +183,14 @@ Add({
 		desc = "While you type, chat moves up for a typing row in the channel's color." },
 	{ key = "move", label = "Move and resize", enabled = Restyled,
 		desc = "Drag chat by its title bar and size it from any edge. With this off, Edit Mode does both." },
-	{ key = "toolbar", label = "Chat buttons", items = SHOWN, words = "toolbar copy channels friends",
-		desc = "Buttons for copy, channels, friends and settings at the end of the tab bar." },
+	{ key = "toolbar", label = "Chat menu button", items = SHOWN, words = "toolbar gear cog copy channels friends",
+		desc = "A gear at the end of the tab bar. Its menu has copy, channels, friends and settings." },
 	{ key = "sidebar", label = "Default button column", items = SHOWN, words = "sidebar menu social voice",
 		desc = "The game's column of chat menu, channels, social and voice buttons beside chat." },
 	Shy.Settings.Layout("Move chat and the whisper dock."),
 
 	{ section = "Reading" },
-	{ key = "fade", label = "Fade old lines", apply = Text, desc = "Lines fade out a while after they come in." },
+	{ key = "fade", piece = "game.ChatFrame1", label = "Fade old lines", apply = Text, desc = "Lines fade out a while after they come in." },
 	{ key = "fadeTime", label = "Fade after", sub = true, min = 5, max = 300, step = 5, format = Seconds, enabled = Fading, apply = Text },
 	{ key = "maxLines", label = "Scrollback", min = 100, max = 1000, step = 50, apply = Text,
 		desc = "How many lines you can scroll back in each window." },
@@ -214,28 +215,39 @@ Add({
 
 	{ section = "Whispers", shown = function() return ns.Whispers ~= nil end },
 	{ key = "whispers", label = "Whisper windows", words = "tells conversations",
-		desc = "Each conversation gets a window, with the people you talk to as tabs. Whispers still show in chat." },
+		desc = "Everyone you whisper with gets a chat window of their own. Drag its tab like any other." },
+	{ key = "whisperInChat", label = "Whispers in chat too", sub = true, enabled = Windowed,
+		desc = "Whispers show in your chat as well as in their own window. Off, only the window has them." },
 	{ key = "whisperOpen", label = "New whispers open", enabled = Windowed, apply = Nothing,
 		items = {
-			{ value = "auto", text = "Where you put them" },
-			{ value = "window", text = "In a new window" },
-			{ value = "tab", text = "As a blinking tab" },
-			{ value = "chat", text = "Docked in chat" },
+			{ value = "shell", text = "In a whisper window" },
+			{ value = "chat", text = "As a tab in chat" },
 		},
-		desc = "\"Where you put them\" remembers each person's place. Docking in chat needs restyled windows." },
-	{ key = "whisperFight", label = "Hide in a fight", enabled = Windowed,
-		desc = "The windows hide while you fight and come back after, with what you missed." },
-	{ key = "whisperLines", label = "Lines per person", min = 10, max = 200, step = 10, enabled = Windowed, apply = Nothing,
+		desc = "A whisper window holds your conversations as tabs, away from the chat. Anyone you move comes back where you put them." },
+	{ key = "whisperLines", label = "Lines per person", min = 10, max = ns.HISTORY, step = 10, enabled = Windowed, apply = Nothing,
 		desc = "How many lines of each conversation you keep, even after a reload." },
-	{ note = "Drop a tab on another window's tabs to join it, or anywhere else for a window of its own. Right-click a tab to invite, add a friend or close it. Tab moves between conversations while you type." },
+	{ note = "Drop a tab on another window's tabs to join it, or anywhere else for a window of its own. Right-click a person's tab to invite them or add a friend." },
+	{ key = "whisperSound", label = "Sound on every whisper", apply = WhisperSound, words = "tell ding alert",
+		desc = "You hear the whisper sound for every whisper, not just the first after five quiet minutes." },
 
 	{ section = "History" },
 	{ key = "history", label = "Keep chat", apply = Nothing, words = "save reload relog",
 		desc = "Recent chat and the lines you sent come back after a reload or relog." },
-	{ key = "historyLines", label = "Lines per window", sub = true, min = 20, max = 300, step = 10, enabled = Saving, apply = Nothing },
+	{ key = "historyLines", label = "Lines per window", sub = true, min = 10, max = ns.HISTORY, step = 10, enabled = Saving, apply = Nothing },
 	{ label = "Saved chat", button = "Forget", confirm = true, words = "clear history", run = function() ns.ForgetHistory() end,
 		desc = "Forgets saved chat, the lines you sent and every whisper conversation." },
 	{ note = "/clear empties the chat window you're on, /clear all every one. /rl reloads." },
 })
 
+-- When chat shows: its rows under Windows, after the layout row.
+if Shy.Settings.Shows then
+	local rows = Shy.Settings.Shows({}, "game.ChatFrame1", "Chat", { words = "chat window tabs",
+		shown = function() return ns.Look ~= nil and ns.Look.Ruled ~= nil and ns.Look.Ruled() end })
+	for at, row in ipairs(list) do
+		if row.section == "Reading" then
+			for i, new in ipairs(rows) do table.insert(list, at + i - 1, new) end
+			break
+		end
+	end
+end
 T:Settings(list)

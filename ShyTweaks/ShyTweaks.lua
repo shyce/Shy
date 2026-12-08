@@ -1,6 +1,6 @@
 -- The feature registry: every tweak is an ns.Feature that switches on and off live.
 --
--- ns.Feature{ id, category, title, desc, keywords, default,
+-- ns.Feature{ id, category, title, desc, keywords, default, round,
 --   options = { { key, kind = "checkbox"|"slider"|"dropdown"|"input"|"button", label, desc, default, ... } },
 --   events = { EVENT = function(feature, event, ...) end },   -- registered only while on
 --   units = { EVENT = "player" },   -- an event of `events` heard for that unit alone
@@ -9,6 +9,8 @@
 --   leftOut(),         -- true while its row alone is left out: the tweak keeps out of the other's way itself
 --   says(feature) }    -- a few words after its name in the settings: what the game does about it by itself
 -- A button option says its word (`button`) and what it does (`run`); any option may say when it is `shown`.
+-- `round`, on a tweak or an option: its default became a recommendation then, offered to those set up before
+-- (Shy.Recommend). Round 1 was the first; raise it past the highest in use.
 -- feature.opt.<key> reads an option. Disable only undoes what Enable did: it never runs for a tweak that was
 -- not on.
 
@@ -20,12 +22,32 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyTweaks\\Media\\ShyTweaks",
 	smallIcon = "Interface\\AddOns\\ShyTweaks\\Media\\ShyTweaksSmall",
 	savedVariables = "ShyTweaksDB",
+	-- What a code of your setup carries. `mine` stays yours: what answers, invites, deletes or spends for you, and
+	-- where you moved things.
+	share = { settings = "features options",
+		mine = "bagOffset frames features.acceptRes features.acceptSummon features.declineDuels features.easyDelete features.lootConfirm "
+		.. "features.partyInvites features.releaseBG features.strangers features.whisperInvite options.acceptRes options.acceptSummon "
+		.. "options.declineDuels options.easyDelete options.lootConfirm options.partyInvites options.releaseBG options.strangers "
+		.. "options.whisperInvite options.autoRepair.guild" },
 	-- (frames: the windows moved when that was a tweak, read once by ShySkin, which moves them now.)
 	defaults = { features = {}, options = {}, frames = {}, bagOffset = { x = 0, y = 0 } },
 	-- Off with no reload: every tweak off, each undoing what it did.
 	rest = function()
 		local out = {}
 		for _, f in ipairs(ns.features) do out["features." .. f.id] = false end
+		return out
+	end,
+	-- Each tweak and option with a round, at its default.
+	recommend = function()
+		local out = {}
+		for _, f in ipairs(ns.features) do
+			if f.round then out[#out + 1] = { round = f.round, key = "features." .. f.id, value = f.default or false } end
+			for _, o in ipairs(f.options or {}) do
+				if o.round and o.key then
+					out[#out + 1] = { round = o.round, key = "options." .. f.id .. "." .. o.key, value = o.default }
+				end
+			end
+		end
 		return out
 	end,
 })
@@ -120,6 +142,9 @@ local function Resync()
 	Shy.Settings.Refresh()
 end
 for _, bus in ipairs({ "SHY_BAGS_OWNS", "SHY_SKIN_OWNS", "SHY_NAMEPLATES" }) do Shy:On(bus, Resync) end
+-- (A part turned off or on with no reload: the same.)
+Shy:On("SHY_SLEPT", function(a) if a ~= T and not T.asleep then Resync() end end)
+Shy:On("SHY_JOINED", function() if not T.asleep then Resync() end end)
 
 -- For addons drawing the game's aura icons (ShyBuffs): whether "Who cast that buff" wants a caster
 -- shown on a debuff (harmful true) or a buff.

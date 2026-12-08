@@ -40,7 +40,7 @@ local PULL = 26                           -- how far off the ramp and its lane a
 local SETTLE = 0.6                        -- after a change here, how long the owner's ramp may still be the old one
 UI.GRADIENT_EDITOR_H = CHIP_H + NAME_GAP + NAME_H + RAMP_GAP + RAMP_H + LANE_H + HINT_GAP + HINT_H + COLS_GAP + 3 * ROW + 24
 
-local BACK = { 0.02, 0.02, 0.025, 1 }
+local BACK = C.track   -- (behind the ramp: a bar's track)
 
 -- Four hairlines round a frame, `out` units outside it.
 local function Rim(f, out, layer)
@@ -126,6 +126,7 @@ function UI.GradientEditor(parent, width, opts)
 	local g, picked = Grad.Clean(opts.get()), 1   -- the ramp being made (nil: one color), its picked stop
 	local touched = -SETTLE                        -- when it was last changed here
 	local drag                                     -- { kind = "stop" | "mid", seg, off }
+	local Follow                                   -- the drag's driver: run only while one is held
 	local Draw
 
 	local function Commit()
@@ -168,9 +169,9 @@ function UI.GradientEditor(parent, width, opts)
 		chips[i] = chip
 	end
 	local y = CHIP_H + NAME_GAP
-	local name = UI.Text(f, "", 13, true, C.head)
+	local name = UI.Text(f, "", UI.TYPE.label, true, C.head)
 	name:SetPoint("TOPLEFT", 0, -y)
-	local said = UI.Text(f, "", 12, false, C.dim)
+	local said = UI.Text(f, "", UI.TYPE.body, false, C.dim)
 	said:SetPoint("LEFT", name, "LEFT", 110, 0)
 	said:SetWidth(width - 110)
 	said:SetWordWrap(false)
@@ -205,6 +206,7 @@ function UI.GradientEditor(parent, width, opts)
 		if i then
 			picked = i
 			drag = { kind = "stop", at = at }
+			f:SetScript("OnUpdate", Follow)
 		end
 		Commit()
 		Draw()
@@ -228,12 +230,13 @@ function UI.GradientEditor(parent, width, opts)
 		pin.swatch:SetPoint("TOPLEFT", PIN_HOLE[1], -PIN_HOLE[2])
 		pin.swatch:SetPoint("BOTTOMRIGHT", pin, "TOPLEFT", PIN_HOLE[3], -PIN_HOLE[4])
 		pin.art = pin:CreateTexture(nil, "ARTWORK")
-		pin.art:SetTexture(PIN_ART)
+		UI.Mipped(pin.art, PIN_ART)
 		pin.art:SetAllPoints()
 		pin:SetScript("OnMouseDown", function(self, button)
 			if button ~= "LeftButton" then return end
 			picked = self.index
 			drag = { kind = "stop", at = g.stops[picked].at }
+			f:SetScript("OnUpdate", Follow)
 			Draw()
 		end)
 		pin:SetScript("OnEnter", function(self) self.over = true; Draw() end)
@@ -249,15 +252,16 @@ function UI.GradientEditor(parent, width, opts)
 		mid:SetSize(MID_W, MID_W)
 		mid:SetFrameLevel(catch:GetFrameLevel() + 1)
 		mid.art = mid:CreateTexture(nil, "ARTWORK")
-		mid.art:SetTexture(MID_ART)
+		UI.Mipped(mid.art, MID_ART)
 		mid.art:SetAllPoints()
 		mid.dot = mid:CreateTexture(nil, "OVERLAY")
-		mid.dot:SetTexture(MID_DOT_ART)
+		UI.Mipped(mid.dot, MID_DOT_ART)
 		mid.dot:SetAllPoints()
 		Theme.Tint(mid.dot, Theme.light, 1)
 		mid:SetScript("OnMouseDown", function(self, button)
 			if button ~= "LeftButton" or not self.seg then return end
 			drag = { kind = "mid", seg = self.seg }
+			f:SetScript("OnUpdate", Follow)
 			Draw()
 		end)
 		mid:SetScript("OnEnter", function(self) self.over = true; Draw() end)
@@ -271,11 +275,12 @@ function UI.GradientEditor(parent, width, opts)
 			picked = min(picked, #g.stops)
 		end
 		drag = nil
+		f:SetScript("OnUpdate", nil)
 		Commit()
 		Draw()
 	end
-	f:SetScript("OnUpdate", function()
-		if not drag then return end
+	Follow = Shy.Clocked("theme: a ramp's stop dragged", function()
+		if not drag then return f:SetScript("OnUpdate", nil) end
 		if not IsMouseButtonDown("LeftButton") then return EndDrag() end
 		local at, cy = Cursor()
 		at = max(0, min(1, at))
@@ -298,7 +303,7 @@ function UI.GradientEditor(parent, width, opts)
 	end)
 	f:SetScript("OnHide", function() if drag then EndDrag() end end)
 	y = y + RAMP_H + LANE_H + HINT_GAP
-	local hint = UI.Text(f, "", 11, false, C.dim)
+	local hint = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	hint:SetPoint("TOPLEFT", 0, -y)
 	y = y + HINT_H + COLS_GAP
 

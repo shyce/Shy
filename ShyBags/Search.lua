@@ -110,25 +110,41 @@ local function Term(word)
 	end
 end
 
+-- Every word must hold. "or" between words starts another set of them: an item that passes either is found.
 function Search.Compile(text)
-	local tests = {}
+	local sets, tests = {}, {}
 	for raw in (text or ""):lower():gmatch("%S+") do
-		local negate = raw:sub(1, 1) == "-" and #raw > 1
-		local test = Term(negate and raw:sub(2) or raw)
-		if test then
-			if negate then
-				local inner = test
-				test = function(item) return not inner(item) end
+		if raw == "or" then
+			if #tests > 0 then
+				sets[#sets + 1] = tests
+				tests = {}
 			end
-			tests[#tests + 1] = test
+		else
+			local negate = raw:sub(1, 1) == "-" and #raw > 1
+			local test = Term(negate and raw:sub(2) or raw)
+			if test then
+				if negate then
+					local inner = test
+					test = function(item) return not inner(item) end
+				end
+				tests[#tests + 1] = test
+			end
 		end
 	end
-	if #tests == 0 then return nil end
+	if #tests > 0 then sets[#sets + 1] = tests end
+	if #sets == 0 then return nil end
 	return function(item)
-		for _, test in ipairs(tests) do
-			if not test(item) then return false end
+		for _, all in ipairs(sets) do
+			local holds = true
+			for _, test in ipairs(all) do
+				if not test(item) then
+					holds = false
+					break
+				end
+			end
+			if holds then return true end
 		end
-		return true
+		return false
 	end
 end
 
@@ -174,6 +190,7 @@ function Search.Help()
 		"lvl:30, lvl:>30, lvl:30-40 - required level",
 		"@name - owner",
 		"-word - exclude",
+		"cloth or leather - either one",
 	}
 	for _, word in ipairs(order) do lines[#lines + 1] = word .. " - " .. keywords[word].help end
 	return lines

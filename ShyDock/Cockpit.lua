@@ -29,6 +29,9 @@
 --   Shy.addons.Dock:Cockpit() -> left, bottom, right, top   UIParent units; nil while hidden
 --   Shy.addons.Dock:CockpitHolds(key)   "display" | "essential" | "utility" | "stances" | "blades" | "cast" | "buffs" | "bars" | "swing"
 --   Shy.addons.Dock:CockpitCast() -> side, gap   spell icon size and its gap to the bar; nil unless the cockpit holds the cast bar
+--   Shy.addons.Dock:BarsHousing() -> frame   the housing the tracked bars stand in (the flap, or their home of their
+--                                       own); nil while they stand loose or no plan gives them one
+--   "SHY_TRACKED_HOUSING" on the bus (frame)   that housing came or went, or the bars' scale in it changed
 --   Shy.addons.Dock:StripBays() -> rest, fight   the Shift strip's bay at the plate's end (Layout.lua's Bay), now and as
 --                                                a fight will have it: where ShyTip's pings and markers stand
 --   Shy.addons.Dock:CockpitWing(out, rider)      the plate grows over the bay (false: back in), sliding like a hover's
@@ -43,9 +46,11 @@ local abs, max, min, floor = math.abs, math.max, math.min, math.floor
 
 local K = {}
 ns.Cockpit = K
+-- The plate is dressed the first time it shows (Fade, K.Dress): a cockpit you never use makes no art.
+K.undressed = setmetatable({}, { __mode = "k" })
 
 -- The housings' make: the bar housing's (Housing.lua), following the Background strength.
-local HOUSING = { cap = true, facets = false, line = false, brackets = 10, hud = true, mini = true }   -- (the look's mini border)
+local HOUSING = { cap = true, facets = false, line = false, brackets = UI.BRACKET_SIZE, hud = true, mini = true }   -- (the look's mini border)
 K.HOUSING = HOUSING
 local function FillIn(frame)
 	return UI.LookFillIn(frame and frame.shyLook)
@@ -53,7 +58,7 @@ end
 local SETTLE = 0.3
 local SLACK = 3        -- a piece within this of its seat counts as seated
 local SLIDE = 0.16     -- seconds the wing takes to slide out; a hover's foot takes the same
-local EASE = 0.15      -- seconds the art takes to a new plan, and a row's light to fade
+local EASE = UI.MOTION.fade    -- seconds the art takes to a new plan, and a row's light to fade
 local PULSE = 0.4      -- seconds a row's gold light lasts
 local REST, FIGHT = 0.6, 1   -- the accent light's strength out of a fight, and in one
 local EVENTS = { "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED",
@@ -133,9 +138,9 @@ end
 -- Eases: an object's alpha drifts to a target over EASE seconds.
 
 local eases = {}   -- frame -> target alpha
-local easer
+local easer       -- its driver: runs while anything drifts
 
-local function Easing(_, elapsed)
+local function Easing(elapsed)
 	local any = false
 	for frame, target in pairs(eases) do
 		local now = frame:GetAlpha()
@@ -144,16 +149,12 @@ local function Easing(_, elapsed)
 		frame:SetAlpha(now)
 		if now == target then eases[frame] = nil else any = true end
 	end
-	if not any then easer:Hide() end
+	return any
 end
 
 local function Drift(frame, target)
 	eases[frame] = target
-	if not easer then
-		easer = CreateFrame("Frame")
-		easer:SetScript("OnUpdate", Easing)
-	end
-	easer:Show()
+	if easer then easer:Wake() else easer = Shy.Driver(CreateFrame("Frame"), "dock: cockpit fades", Easing) end
 end
 
 -- Place a frame or region at a plan rect (x from the screen's centre). Only what changed is set: a plan drawn
@@ -179,6 +180,7 @@ end
 local function Fade(frame, on, quiet)
 	if on then
 		if not frame:IsShown() then
+			if K.undressed[frame] then K.Dress(frame) end
 			if quiet then
 				frame:SetAlpha(1)
 			else
@@ -309,8 +311,41 @@ end
 
 -- The plate, its rows, the cast piece
 
+-- Told only when something it announces is not as it was last told: whether the plate is up and where, the strip's
+-- bay, the cast bar's numbers, the plate's size and side, and the hand row.
+local told = { n = 0 }
 local function Tell(changed)
-	if changed then Shy:Fire("SHY_COCKPIT", K.rect ~= nil) end
+	if not changed then return end
+	local r, p = K.rect, plan
+	local hand = p and p.hand and p.hand.bars
+	local now = told.now or {}
+	now[1], now[2], now[3], now[4] = r ~= nil, r and r[1] or 0, r and r[2] or 0, r and r[3] or 0
+	now[5], now[6], now[7], now[8] = r and r[4] or 0, bayWas or false, castSaid or false, dressWas or false
+	now[9], now[10], now[11] = p and p.casting or false, p and p.swinging or false, hand and #hand or 0
+	local was = told.was
+	if was then
+		local same = true
+		for i = 1, 11 do
+			if was[i] ~= now[i] then
+				same = false
+				break
+			end
+		end
+		if same then return end
+	end
+	told.was, told.now = now, was
+	Shy:Fire("SHY_COCKPIT", r ~= nil)
+end
+
+-- The tracked bars' housing came or went (T:BarsHousing), or their pixels changed: told, so their own art is laid
+-- for it on whole pixels (ShySkin).
+function K.Housed()
+	local now = T:BarsHousing()
+	local c = now and flapPlan
+	local pixels = c and c.ppu and c.scales and c.scales.bars and c.ppu * c.scales.bars or nil
+	if now == K.housed and pixels == K.housedAt then return end
+	K.housed, K.housedAt = now, pixels
+	Shy:Fire("SHY_TRACKED_HOUSING", now)
 end
 
 -- keep: the flap stays as it is (a home of the bars' own: Apart redraws it); else it goes with the plate.
@@ -324,9 +359,11 @@ local function Down(keep)
 		Fade(flap, false)
 		flapPlan = nil
 	end
+	K.Housed()
 	Bare(false)
 	local cast = Cast(nil)
 	Tell(had or cast)
+	if ns.Fight then ns.Fight.Lay() end
 end
 
 -- One group of the foot row as it shows (the utility cooldowns at its left end, the stance bar at its
@@ -465,9 +502,12 @@ end
 -- Tracked buff icons and bars show and hide without a new layout. The buff row and flap are remeasured on
 -- K.Buffs (next frame). Never post-hook CooldownViewer or PersonalResourceDisplay from UNIT_AURA: that
 -- taints the cooldown manager's aura map (RegisterAuraInstanceIDItemFrame).
-local POLL = 0.05
+-- How long the display and the tracked bars are looked at, every frame, once something that moves them is told: the
+-- game lays them out a frame or two after.
+local LOOK = { seconds = 0.3, EVENTS = { "PLAYER_TARGET_CHANGED", "UNIT_DISPLAYPOWER", "UPDATE_SHAPESHIFT_FORM",
+	"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD" } }
 -- The display as last seen: its height (to a thousandth) and whether its mana and class bars show. Compared as
--- numbers twenty times a second: nothing is made for it.
+-- numbers: nothing is made for it.
 local display = { seen = false }
 
 -- The display's state now, or nil when it can't be read.
@@ -493,9 +533,11 @@ local function Redisplay()
 end
 
 -- The tracked bars that show, as a bit per item, last seen. A bar comes and goes with any unit's aura (a debuff on
--- your target is one), not only yours, so the flap is told by this rather than by UNIT_AURA alone. Read only: the
--- viewer's pool is walked, nothing of it is written or hooked. So too when the game lays the column out again
--- with the same bars up: they are back in their own places, off where Stack left them (their anchors' sum).
+-- your target is one), not only yours, so the flap is told by this rather than by UNIT_AURA alone. Nothing of the
+-- viewer's pool is written, and no bar is given a script: the game shows and hides a bar with a value kept from
+-- us in a fight, and refuses to once a script is on it. The look wakes on what moves them (LOOK). So too when the
+-- game lays the column out again with the same bars up: they are back in their own places, off where Stack left
+-- them (their anchors' sum).
 local barsSeen = 0
 local function PollBars()
 	local viewer = BuffBarCooldownViewer
@@ -639,6 +681,7 @@ end
 function Flap(c, quiet)
 	local r = c.rects.barsWing
 	flapPlan = r and c or nil
+	K.Housed()
 	if not r or ns.char.loose.bars then
 		Fade(flap, false, quiet)
 		return false
@@ -653,9 +696,11 @@ function Flap(c, quiet)
 	-- bars, and a hidden row under the one that is up leaves no empty band.
 	local pixel = 1 / (c.ppu or 1)
 	local function Snap(v) return floor(v / pixel + 0.5) * pixel end
-	local top = Snap(t + c.m.pad)
-	local bottom = Snap(b - c.m.pad)
-	local least = c.m.barH + 2 * c.m.pad
+	-- (The room the plan keeps round the bars: more than the plate's padding inside a thick frame, Console.BarsPad.)
+	local pad = c.barsPad or c.m.pad
+	local top = Snap(t + pad)
+	local bottom = Snap(b - pad)
+	local least = c.m.barH + 2 * pad
 	if c.barsApart and c.barsGrow == "down" then
 		-- The edge the home keeps stays put, whatever shows: the bars grow away from it.
 		top = r[4]
@@ -663,8 +708,8 @@ function Flap(c, quiet)
 	elseif c.barsApart then
 		bottom = r[2]
 		top = max(top, bottom + least)
-	elseif top < bottom + c.m.pad then
-		top = bottom + c.m.barH + 2 * c.m.pad
+	elseif top < bottom + pad then
+		top = bottom + c.m.barH + 2 * pad
 	end
 	Seat(flap, { r[1], bottom, r[3], top }, quiet)
 	local rib, box = c.rects.rib, c.rects.box
@@ -706,8 +751,8 @@ local function LightStrength(quiet)
 	end
 end
 
--- A row's light, for a moment. Gold: an essential cooldown ended (the gems').
--- In `color` (your own): the row came or grew.
+-- A row's light, for a moment. Gold: an essential cooldown ended (the gems'), unless an alert of yours lights
+-- its icon. In `color` (your own): the row came or grew.
 function K.Pulse(slot, color)
 	if not (K.rect and slot and slot:IsShown()) then return end
 	local lit = slot.lit
@@ -740,6 +785,9 @@ local function Pulsed(item)
 	if type(cooldown) ~= "table" or not cooldown.HookScript then return end
 	pulsing[item] = true
 	cooldown:HookScript("OnCooldownDone", function()
+		-- (An alert of yours lights the very icon: one light for one cooldown.)
+		local alerts = Shy.Alerts
+		if alerts and alerts.Lights and alerts.Lights(item) then return end
 		local real = item.isOnActualCooldown
 		if not issecretvalue(real) and real and gemsAt then K.Pulse(gems) end
 	end)
@@ -757,7 +805,7 @@ end
 
 -- The display's block: one frame round the display's bars and the hand row, which stand a seam apart
 -- (Tighten); each seam a hairline of the frame's steel, so the block reads as one piece cut by its own frame.
-local SEAM_ALPHA = 0.85
+local SEAM_ALPHA = UI.RULE.line
 
 -- One frame round a rect, hairlines of its steel across it (`lines`: rects; b.seams is their pool).
 local function Framed(b, rect, lines)
@@ -829,6 +877,21 @@ local function Block(c, present)
 	Framed(b, { d[1] - F, foot - F, d[3] + F, d[4] + F }, lines)
 end
 
+-- Where the display's power bar stands now, and a druid's own mana bar under it, as plan rects: nil while the
+-- cockpit doesn't hold the display, or it shows only one of its two bars (their places aren't the plan's then).
+function K.PowerRects()
+	local c, display = plan, PersonalResourceDisplayFrame
+	local d = c and c.rects.display
+	if not (d and display and K.rect and box and box.shyBlock:IsShown()) then return nil end
+	if display.hideHealth == true or display.hidePower == true then return nil end
+	local m = c.m
+	local top = d[4] - m.health - m.seam
+	local foot = top - m.power
+	local mana = d[2] < foot - m.seam / 2 and { d[1], d[2], d[3], foot - m.seam } or nil
+	return { d[1], foot, d[3], top }, mana
+end
+K.Place = Place
+
 -- Draw everything from plan `c`. quiet: don't fire SHY_COCKPIT for a move, and no easing.
 local function Draw(c, quiet)
 	local middle = UIParent:GetWidth() / 2
@@ -849,6 +912,7 @@ local function Draw(c, quiet)
 	-- The display's class bar is kept off only while the display is seated.
 	Bare(present.display)
 	Block(c, present)
+	if ns.Fight then ns.Fight.Lay() end
 	-- The gems' row is measured; the plan's rect is used until the viewer shows, unless the
 	-- viewer waits for a fight: then there is no row until it shows.
 	local rows = Rows()
@@ -933,6 +997,7 @@ local function Apart(c)
 	else
 		Fade(flap, false)
 		flapPlan = nil
+		K.Housed()
 	end
 end
 
@@ -962,9 +1027,49 @@ end
 function K.Measure() return Measured() end
 function K.MeasureFrom(now, c) return Measured(now, c) end
 
--- Called every frame while the cockpit is dragged (Move.lua).
-function K.Follow(c)
-	if K.rect then Draw(c, true) end
+-- Carried in Edit Mode (Move.lua): what the plate draws hangs on what carries it, where it stands (`tl`, `tb`: that
+-- one's left and foot), so the game moves it along. A region whose frame is drawn too hangs on that frame. `part`:
+-- "flap" for the tracked bars' flap alone, "plate" for all but it, nil for all. Let go (K.Unhang), each stands where
+-- the carry left it, and the plate glides on from there to where the plan has it.
+K.hung = {}
+function K.Hang(to, tl, tb, part)
+	if #K.hung > 0 then return end
+	if glide then
+		drawn, glide = { glide.to[1], glide.to[2], glide.to[3], glide.to[4] }, nil
+		glider:Hide()
+	end
+	if slider:IsShown() then
+		wingNow = wingWant
+		slider:Hide()
+	end
+	Grow()
+	for frame, at in pairs(placedAt) do
+		local parent = frame:GetParent()
+		local ofFlap = frame == flap or parent == flap
+		if (part == nil or (part == "flap") == ofFlap) and frame:IsShown() then
+			local on, x, y = to, at[1] - tl, at[2] - tb
+			local up = placedAt[parent]
+			if up then on, x, y = parent, at[1] - up[1], at[2] - up[2] end
+			frame:ClearAllPoints()
+			frame:SetPoint("BOTTOMLEFT", on, "BOTTOMLEFT", x, y)
+			K.hung[#K.hung + 1] = frame
+		end
+	end
+end
+-- dx, dy: how far it was carried.
+function K.Unhang(dx, dy)
+	local hung, plate = K.hung, false
+	if #hung == 0 then return end
+	for i = #hung, 1, -1 do
+		local frame = hung[i]
+		hung[i] = nil
+		plate = plate or frame == box
+		local at = placedAt[frame]
+		at[1], at[2] = at[1] + dx, at[2] + dy
+		frame:ClearAllPoints()
+		frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", at[1], at[2])
+	end
+	if plate and drawn then drawn[1], drawn[2], drawn[3], drawn[4] = drawn[1] + dx, drawn[2] + dy, drawn[3] + dx, drawn[4] + dy end
 end
 
 function K.Touch()
@@ -986,7 +1091,9 @@ function K.SetApart(on)
 end
 
 function K.Apply()
-	for _, f in ipairs({ box, flap }) do UI.SetFill(f, ns.CockpitGraphite) end
+	for _, f in ipairs({ box, flap }) do
+		if not K.undressed[f] then UI.SetFill(f, ns.CockpitGraphite) end
+	end
 	-- Docking or undocking the blades moves the tracked buffs to the other edge; another size or side for
 	-- the bars moves every piece.
 	local docks = T.db.arrange and T.db.blades
@@ -996,7 +1103,7 @@ function K.Apply()
 	if changed then
 		-- Every seat moves: the pieces are seated at once (Move.Sync measures the cockpit after), not a frame on.
 		ns.Move.Sync()
-		ns.Arrange.Soon()
+		ns.Arrange.Soon("cockpit reshaped")
 	else
 		K.Measure()
 	end
@@ -1019,6 +1126,13 @@ function T:CockpitHolds(key)
 	return not ns.char.loose[key == "essential" and "essential" or key]
 end
 
+function T:BarsHousing()
+	if not (flapPlan and flapPlan.rects.barsWing) then return nil end
+	local loose = ns.char and ns.char.loose
+	if loose and loose.bars then return nil end
+	return flap
+end
+
 function T:CockpitCast()
 	if not (casting and plan) then return nil end
 	return plan.castSide, plan.castGap
@@ -1039,6 +1153,29 @@ local function Boxed(frame)
 	UI.SetFill(frame, ns.CockpitGraphite)
 end
 
+-- The plate's housing, made as it first shows. What stood by its edge before (the wing's floor, the light) stands
+-- by it again.
+function K.Dress(frame)
+	K.undressed[frame] = nil
+	Boxed(frame)
+	if frame ~= box then return end
+	local side, pixel = wing.side, wing.pixel
+	if side then
+		wing.side = nil
+		WingSide(side, pixel)
+	else
+		local inset = FillIn(box)
+		wing:ClearAllPoints()
+		wing:SetPoint("TOPRIGHT", -inset, -inset)
+		wing:SetPoint("BOTTOMRIGHT", -inset, inset)
+	end
+	local h = box.shyLook
+	if h then
+		local strength = fighting and FIGHT or REST
+		for _, light in ipairs({ h.light, h.halo }) do light:SetAlpha(strength) end
+	end
+end
+
 -- A row's area: invisible, the gold light's home.
 local function Area()
 	local slot = CreateFrame("Frame", nil, box)
@@ -1053,7 +1190,7 @@ function K.Start()
 	box:SetFrameLevel(5)
 	box:EnableMouse(false)
 	box:Hide()
-	Boxed(box)
+	K.undressed[box] = true
 	-- The display's block: its frame. And the cast bar's row's, for when it stands apart from the block.
 	local function Steel(parent)
 		local f = CreateFrame("Frame", nil, parent or box)
@@ -1091,17 +1228,21 @@ function K.Start()
 	wing:Hide()
 	wing.floor = wing:CreateTexture(nil, "BACKGROUND")
 	wing.floor:SetAllPoints()
-	wing.floor:SetColorTexture(0, 0, 0, 0.30)
 	wing.groove = wing:CreateTexture(nil, "BORDER")
 	wing.groove:SetWidth(1)
 	wing.groove:SetPoint("TOPLEFT")
 	wing.groove:SetPoint("BOTTOMLEFT")
-	wing.groove:SetColorTexture(0, 0, 0, 0.85)
 	wing.lip = wing:CreateTexture(nil, "BORDER")
 	wing.lip:SetWidth(1)
 	wing.lip:SetPoint("TOPLEFT", 1, 0)
 	wing.lip:SetPoint("BOTTOMLEFT", 1, 0)
-	wing.lip:SetColorTexture(1, 1, 1, 0.07)
+	-- A foot's paint, though it stands on its side.
+	local function Floor() UI.PaintFoot(wing.floor, wing.groove, wing.lip) end
+	Floor()
+	-- (Painted as it shows, if it's shut.)
+	Shy:On("SHY_THEME", function()
+		if not Shy.WhenSeen(wing, "theme", Floor) then Floor() end
+	end)
 	K.wing = wing
 	slider = CreateFrame("Frame")
 	slider:Hide()
@@ -1195,7 +1336,26 @@ function K.Start()
 		display:HookScript("OnHide", Changed)
 		PollDisplay()   -- as it stands now: only a change from this is acted on
 	end
-	C_Timer.NewTicker(POLL, PollDisplay)
+	-- Looked at while something that moves them is told (an aura on you or your target, a new target, your power or
+	-- form, a fight's edge, the display or the viewer shown, hidden or sized), then the look rests.
+	local looker = CreateFrame("Frame", nil, UIParent)
+	local look = Shy.Driver(looker, "ShyDock cockpit: the display and the tracked bars looked at", PollDisplay)
+	local function Look() look:Wake(LOOK.seconds) end
+	K.looker, K.Look = looker, Look
+	looker:RegisterUnitEvent("UNIT_AURA", "player", "target")
+	for _, event in ipairs(LOOK.EVENTS) do looker:RegisterEvent(event) end
+	looker:SetScript("OnEvent", Look)
+	EventRegistry:RegisterCallback("CooldownViewerSettings.OnDataChanged", Look, LOOK)
+	EventRegistry:RegisterCallback("EditMode.Exit", Look, LOOK)
+	local watched = { display or false, display and display.AlternatePowerBar or false,
+		display and display.ClassFrameContainer or false, BuffBarCooldownViewer or false }
+	for _, frame in ipairs(watched) do
+		if frame and frame.HookScript then
+			frame:HookScript("OnShow", Look)
+			frame:HookScript("OnHide", Look)
+			frame:HookScript("OnSizeChanged", Look)
+		end
+	end
 	-- SetLook resets the cast bar's size: remember the new original, then size it again. A cast beginning
 	-- opens the bar's row in the plate at once (the plate grows down round it, quickly); the cast over (the
 	-- bar fading, PlayFadeAnim, or hidden) closes it after a moment's hold, unless another cast has begun.
@@ -1223,4 +1383,20 @@ function K.Start()
 			if casting then SizeCast(plan) end
 		end)
 	end
+end
+
+-- Layout mode's undo: the cockpit keeps its place and size in its own settings.
+if Shy.HUD.Undo then
+	Shy.HUD.Undo.Keeper({
+		id = "shydock-cockpit", title = "Cooldown manager",
+		take = function() return { x = T.db.cockpitX, top = T.db.cockpit, scale = T.db.cockpitScale } end,
+		put = function(kept)
+			if type(kept) ~= "table" then return end
+			local sized = kept.scale ~= T.db.cockpitScale
+			T.db.cockpitX, T.db.cockpit, T.db.cockpitScale = kept.x, kept.top, kept.scale
+			-- (The size is a setting: every drawing of the vessel follows.)
+			if sized then T:Apply() elseif ns.Move then ns.Move.Sync() end
+			if ns.Arrange then ns.Arrange.Soon("cockpit undone") end
+		end,
+	})
 end

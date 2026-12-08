@@ -323,17 +323,51 @@ end
 
 -- How each stop is got to from the one before it (the first from where the player stands), as ShyWay goes:
 -- { seconds (nil where no way is known), rides = { "Fly to Orgrimmar", "Zeppelin to Grom'gol", ... } } a
--- stop, and the seconds of them all.
+-- stop, and the seconds of them all. Without ShyWay: the walk, on one continent (R.Travel).
+-- A leg whose journey stopped on its own time (ShyWay's `paused`) is asked again a beat later, and again, until
+-- none is: then whoever draws the route draws it again (Plan.Watch). Nothing else would ask it while you stand.
+local again = { list = {}, tries = 0, MOST = 40, BEAT = 0.25 }
+function again.Run()
+	again.due = false
+	local list, still = again.list, false
+	for i = 1, #list, 2 do
+		local _, state, paused = Shy.Way.Journey(list[i], list[i + 1])
+		if state == "working" and paused then still = true end
+	end
+	again.tries = again.tries + 1
+	if still and again.tries < again.MOST then
+		again.due = true
+		C_Timer.After(again.BEAT, again.Run)
+		return
+	end
+	wipe(list)
+	for _, fn in ipairs(watchers) do fn() end
+end
+function again.Note(from, to)
+	local list = again.list
+	list[#list + 1], list[#list + 2] = from, to
+	if not again.due then
+		again.due, again.tries = true, 0
+		C_Timer.After(again.BEAT, again.Run)
+	end
+end
+
 function Plan.Legs()
 	local out, total = {}, 0
 	local continent, north, west = W.continent, W.north, W.west
+	wipe(again.list)
 	for i, stop in ipairs(Plan.List()) do
 		local leg = { rides = {} }
 		local to, toNorth, toWest = Placed(stop)
-		local journey = continent and to and Shy.Way.Journey(Shy.Way.Place(continent, north, west), Shy.Way.Place(to, toNorth, toWest))
+		local journey, state, paused
+		if continent and to then
+			local from, there = Shy.Way.Place(continent, north, west), Shy.Way.Place(to, toNorth, toWest)
+			journey, state, paused = Shy.Way.Journey(from, there)
+			if state == "working" and paused then again.Note(from, there) end
+		end
 		if journey then
 			leg.seconds = journey.seconds
-			total = total + journey.seconds
+			if total then total = total + journey.seconds end
 			for k = 1, journey.n do
 				local part = journey[k]
 				if part.by ~= "walk" then
@@ -342,6 +376,9 @@ function Plan.Legs()
 					leg.rides[#leg.rides + 1] = (part.by == "flight" and "Fly" or look and look.word or "Ride") .. " to " .. where
 				end
 			end
+		elseif Shy.Way.missing and continent and continent == to then
+			leg.seconds = R.Travel(continent, north, west, toNorth, toWest)
+			if total then total = total + leg.seconds end
 		else
 			total = nil
 		end
@@ -577,6 +614,15 @@ function Plan.EndFarm(item)
 	end
 	if gone then Changed() end
 end
+
+-- A farm's stop is ShyFarm's to end. With ShyFarm off (turned off now, or gone at a reload) nothing would: it
+-- goes with it.
+Shy:On("SHY_SLEPT", function(a)
+	if a and a.suffix == "Farm" and ns.char then Plan.EndFarm() end
+end)
+Shy:On("SHY_LOGIN", function()
+	if not Shy.addons.Farm and ns.char then Plan.EndFarm() end
+end)
 
 -- The game's own waypoint: set on the world map (or by /way) it leads now; cleared, its stop goes.
 -- A quest picked goes once it is done with: taken, where it was picked to be taken; else gone from the log

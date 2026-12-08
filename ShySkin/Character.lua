@@ -20,9 +20,9 @@ local C = Skin.colors
 local WIN = ns.WINDOW
 
 local CHECK = Shy.MEDIA .. "GlyphCheck"
-local ICON = { 0.08, 0.92, 0.08, 0.92 }   -- trims an icon's dark rim
-local FACE = { 0.14, 0.86, 0.14, 0.86 }   -- trims a portrait's round edge
-local DIM = 0.74                          -- alpha of a tab icon that isn't the open page
+local ICON = UI.ICON_TRIM
+local FACE = UI.FACE_TRIM
+local DIM = UI.TAB_DIM                    -- alpha of a tab icon that isn't the open page
 local WHITE = { 1, 1, 1 }
 local WELL_SLICE = 12                     -- Skin.WELL's slice margin, as kit:Tile uses
 
@@ -68,6 +68,7 @@ local tiles = setmetatable({}, weak)    -- gear slot -> its slot
 local art = setmetatable({}, weak)      -- tab -> our textures on it
 local rows = setmetatable({}, weak)     -- list entry -> its "selected" and "at war" marks
 local bars = setmetatable({}, weak)     -- progress bar -> our fill
+local inks = setmetatable({}, weak)     -- an outfit's name -> the ink we gave it over the game's gold
 local folds = setmetatable({}, weak)    -- Blizzard's plus / minus texture -> our glyph
 local hooked = setmetatable({}, weak)   -- frames already hooked
 local drift = setmetatable({}, weak)    -- a haze layer -> where it starts, how much it shows, seconds a tile, how far it has gone
@@ -479,8 +480,8 @@ local function PaintDoll(m, kit)
 		kit:Tint(button.Icon, C.glyph)
 	end
 
-	Font(kit, CharacterLevelText, UI.TextFont(12), C.text)
-	Font(kit, PetCharacterLevelText, UI.TextFont(12), C.text)
+	Font(kit, CharacterLevelText, UI.TextFont(UI.TYPE.body), C.text)
+	Font(kit, PetCharacterLevelText, UI.TextFont(UI.TYPE.body), C.text)
 	ProgressBar(kit, PetPaperDollFrameExpBar)
 
 	local toggle = frame.RightPaneToggleButton
@@ -494,6 +495,7 @@ end
 -- Gear
 
 local AMMO_ARROW = { air = 2 }   -- from each slot's edge to the arrow's art (which keeps a little room of its own round the arrow)
+local AMMO_COUNT = { least = 3, most = 4 }   -- the digits its count is fitted for: the game shows at most four
 
 local function Slots()
 	local list = {}
@@ -521,6 +523,31 @@ local function ShowSlot(slot)
 	tile:Quality(not empty and GetInventoryItemQuality("player", slot:GetID()) or nil)
 end
 
+-- The ammo's count. The game sets it at a full slot's size, where three digits are as wide as this small slot and run
+-- out of it. It takes the size the family's slots give a count at this width, smaller where its digits wouldn't fit
+-- inside the frame (a quiver's worth runs to four), a pixel clear of the frame's inner face (Shy.Slot's rule).
+local function AmmoDigits()
+	local said = CharacterAmmoSlot.Count:GetText()
+	if type(said) ~= "string" or issecretvalue(said) then return AMMO_COUNT.least end
+	return math.max(AMMO_COUNT.least, math.min(AMMO_COUNT.most, #said))
+end
+
+local function AmmoCount(kit)
+	local ammo, Slot = CharacterAmmoSlot, Shy.Slot
+	local digits, wide = AmmoDigits(), ammo:GetWidth()
+	M.ammoDigits = digits
+	local face = Slot.Face(wide) + 1 / (Shy.Per(ammo) or 1)
+	local size = Slot.NumberSize(wide - 2 * Slot.Face(wide), ("9"):rep(digits), Slot.CountSize(wide))
+	local side, x, y = Slot.NumberSeat("BOTTOMRIGHT", face, size)
+	kit:Font(ammo.Count, Shy.FONT_ROUNDED, size, "OUTLINE")
+	kit:Place(ammo.Count, nil, nil, { side, ammo, "BOTTOMRIGHT", x, y })
+end
+
+-- (The game writes the count itself: fitted again only when it says more or fewer digits.)
+local function FollowAmmoCount()
+	if M and M.on and M.kit and AmmoDigits() ~= M.ammoDigits then AmmoCount(M.kit) end
+end
+
 local function PaintSlots(kit)
 	for _, slot in ipairs(Slots()) do
 		kit:Hide(slot.BorderFrame)          -- nil on the ammo slot
@@ -535,11 +562,8 @@ local function PaintSlots(kit)
 	end
 	local ammo = CharacterAmmoSlot
 	HideAtlas(kit, ammo, "UI-Character-Info-GearSlotSmall")
-	-- Its count. The game sets it at a full slot's size, where three digits are as wide as this small slot and run out
-	-- of it: it takes the size the family's slots give a count at this width, and their seat in the slot's corner.
-	local inX, upY = Shy.Slot.CountSeat()
-	kit:Font(ammo.Count, Shy.FONT_ROUNDED, Shy.Slot.CountSize(ammo:GetWidth()), "OUTLINE")
-	kit:Place(ammo.Count, nil, nil, { "BOTTOMRIGHT", ammo, "BOTTOMRIGHT", -inX, upY })
+	AmmoCount(kit)
+	if Once(ammo.Count) then hooksecurefunc(ammo.Count, "SetText", FollowAmmoCount) end
 	-- The arrow to the ammo slot. The game draws it to lie on its stone seats: longer than the room between the ranged
 	-- slot and the ammo slot, it would stand over both tiles and the ammo's count. It is fitted to that room instead
 	-- (as wide as the ammo slot's own anchor sets it from the ranged slot), AMMO_ARROW.air clear of each slot, on the
@@ -617,13 +641,13 @@ local function StatRow(kit, row)
 	if kit:Has(row.Background) then return end
 	if row.Title then
 		kit:Hide(row.Background)
-		Font(kit, row.Title, UI.TitleFont(12), UI.colors.head)
+		Font(kit, row.Title, UI.TitleFont(UI.TYPE.body), UI.colors.head)
 		Flanks(kit, row)
 		return
 	end
 	-- Blizzard shows this on every other row; only its art changes.
 	kit:Art(row.Background, Faded(UI.colors.row, 0.78), { fit = row, x = 3 })
-	Font(kit, row.Label, UI.TextFont(11), UI.colors.dim)
+	Font(kit, row.Label, UI.TextFont(UI.TYPE.note), UI.colors.dim)
 	Figure(kit, row.Value, 11, C.text)
 end
 
@@ -633,13 +657,13 @@ local function TitleRow(kit, row)
 	kit:Art(row.Check, CHECK, { color = C.on })
 	kit:Fade(row.SelectedBar, 1)
 	kit:Art(row.SelectedBar, Accent(0.24), { blend = "BLEND" })
-	kit:Art(row:GetHighlightTexture(), Faded(C.hover, 0.14), { blend = "BLEND" })
-	Font(kit, row.text, UI.TextFont(11), C.text)
+	kit:Art(row:GetHighlightTexture(), Faded(C.hover, UI.HOVER.row), { blend = "BLEND" })
+	Font(kit, row.text, UI.TextFont(UI.TYPE.note), C.text)
 end
 
 local function SetRow(kit, row)
 	kit:Art(ByAtlas(row, "UI-Character-Info-OutfitCard"), Faded(UI.colors.row, 0.78))
-	kit:Art(row.HighlightBar, Faded(C.hover, 0.14))
+	kit:Art(row.HighlightBar, Faded(C.hover, UI.HOVER.row))
 	kit:Art(row.SelectedBar, Accent(0.24))
 	kit:Art(row.Check, CHECK, { color = C.on })
 	HideAtlas(kit, row, "UI-Character-Info-OutfitIcon-Frame")
@@ -647,12 +671,15 @@ local function SetRow(kit, row)
 	kit:Crop(row.icon, unpack(ICON))
 	kit:Tint(row.DeleteButton.texture, C.glyph)
 	kit:Tint(row.EditButton.texture, C.glyph)
-	-- Blizzard colors the name gold, or red while set pieces are missing: the color is left alone.
-	Font(kit, row.text, UI.TextFont(12))
+	-- Blizzard colors the name gold, or red while set pieces are missing: the color is left alone. Gold takes our ink,
+	-- and so does our ink when painted again over itself (a new theme).
+	Font(kit, row.text, UI.TextFont(UI.TYPE.body))
 	local r, g, b = row.text:GetTextColor()
-	local gold = NORMAL_FONT_COLOR
-	if math.abs(r - gold.r) < 0.01 and math.abs(g - gold.g) < 0.01 and math.abs(b - gold.b) < 0.01 then
+	local gold, ink = NORMAL_FONT_COLOR, inks[row.text]
+	local function Is(c) return math.abs(r - c[1]) < 0.01 and math.abs(g - c[2]) < 0.01 and math.abs(b - c[3]) < 0.01 end
+	if Is({ gold.r, gold.g, gold.b }) or (ink and Is(ink)) then
 		row.text:SetTextColor(C.text[1], C.text[2], C.text[3])
+		inks[row.text] = { C.text[1], C.text[2], C.text[3] }
 	end
 end
 
@@ -666,7 +693,7 @@ local function PaintSets(kit)
 	kit:Key(new, { inset = { 2, 3, 2, 3 } })
 	kit:Art(ByAtlas(new, "UI-Character-Info-Icon-Add"), Skin.GLYPH.plus, { color = UI.colors.good })
 	for _, region in ipairs({ new:GetRegions() }) do
-		if region:IsObjectType("FontString") then Font(kit, region, UI.TextFont(12), UI.colors.good) end
+		if region:IsObjectType("FontString") then Font(kit, region, UI.TextFont(UI.TYPE.body), UI.colors.good) end
 	end
 	ns.IconPicker(kit, GearManagerPopupFrame)
 end
@@ -677,14 +704,14 @@ local function PaneRows(kit, pane)
 	for _, row in ipairs({ pane.Content:GetChildren() }) do
 		if row.Background then
 			kit:Hide(row.Background)
-			Font(kit, row.Label, UI.TitleFont(12), UI.colors.head)
+			Font(kit, row.Label, UI.TitleFont(UI.TYPE.body), UI.colors.head)
 			Flanks(kit, row)
 		elseif row.IconSlot then
 			kit:Hide(row.IconSlot)
 			kit:Tile(row, { to = row.Icon, icon = row.Icon })
-			Font(kit, row.Label, UI.TextFont(12))
+			Font(kit, row.Label, UI.TextFont(UI.TYPE.body))
 		else
-			Font(kit, row.Label, UI.TextFont(12))
+			Font(kit, row.Label, UI.TextFont(UI.TYPE.body))
 			Figure(kit, row.Value, 12)
 		end
 	end
@@ -700,10 +727,10 @@ local function InkPane(pane)
 end
 
 local function PaintPane(kit, pane)
-	Font(kit, pane.Title, UI.TitleFont(15), C.text)
-	Font(kit, pane.Subtitle, UI.NameFont(11))
-	Font(kit, pane.EmptyText, UI.TextFont(12), UI.colors.dim)
-	Font(kit, pane.Description.ScrollBox.FontStringContainer.FontString, UI.TextFont(11))
+	Font(kit, pane.Title, UI.TitleFont(UI.TYPE.card), C.text)
+	Font(kit, pane.Subtitle, UI.NameFont(UI.TYPE.note))
+	Font(kit, pane.EmptyText, UI.TextFont(UI.TYPE.body), UI.colors.dim)
+	Font(kit, pane.Description.ScrollBox.FontStringContainer.FontString, UI.TextFont(UI.TYPE.note))
 	ns.ScrollBar(kit, pane.DescriptionScrollBar)
 	kit:Hide(pane.Divider)
 	-- On the footer, which Blizzard shows and hides together with the divider.
@@ -718,7 +745,7 @@ end
 
 local function Checkbox(kit, check, color)
 	ns.Check(kit, check, { color = color })
-	Font(kit, check.Label, UI.TextFont(11))
+	Font(kit, check.Label, UI.TextFont(UI.TYPE.note))
 end
 
 local function PaintPanes(kit)
@@ -746,7 +773,7 @@ local function ShowFold(source, atlas)
 	local glyph = folds[source]
 	if not glyph then return end
 	local shut = atlas == "common-button-list-plus" or atlas == "campaign_headericon_closed"
-	glyph:SetTexture(shut and Skin.GLYPH.plus or Skin.GLYPH.minus)
+	UI.Mipped(glyph, shut and Skin.GLYPH.plus or Skin.GLYPH.minus)
 end
 
 -- Blizzard's collapse icon is faded; our plus or minus follows the atlas Blizzard sets on it.
@@ -767,14 +794,14 @@ end
 local function Header(kit, row)
 	HideAtlas(kit, row, "common-button-list-collapseExpand")   -- the bar and its hover glow
 	Fold(kit, row, row.StateIcon, 3)
-	Font(kit, row.Name, UI.TitleFont(12), UI.colors.head)
+	Font(kit, row.Name, UI.TitleFont(UI.TYPE.body), UI.colors.head)
 	kit:Place(row.Name, nil, nil, { "LEFT", row, "LEFT", 20, 0 })
 	local rule = ns.Hairline(kit, row, "rule")
 	rule:ClearAllPoints()
 	rule:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
 	rule:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
 	rule:SetHeight(1)
-	Sheet(kit, row, "hot", "HIGHLIGHT"):SetColorTexture(C.hover[1], C.hover[2], C.hover[3], 0.08)
+	UI.Paint(Sheet(kit, row, "hot", "HIGHLIGHT"), C.hover, UI.HOVER.row)
 end
 
 -- Runs after Blizzard sets an entry's highlight: shows our mark for selected or at war.
@@ -811,7 +838,7 @@ local function Entry(kit, row, content)
 		SyncRow(row)
 	end
 	-- Blizzard greys a currency you have none of: its color stays.
-	Font(kit, content.Name, UI.TextFont(12), (not row.RefreshTextColor) and C.text or nil)
+	Font(kit, content.Name, UI.TextFont(UI.TYPE.body), (not row.RefreshTextColor) and C.text or nil)
 	Figure(kit, content.Value, 11)
 	Figure(kit, content.Count, 11)
 	ProgressBar(kit, content.ReputationBar)
@@ -836,7 +863,7 @@ local function ListRow(kit, row)
 	if row.Content then
 		if not kit:Has(row.Content.Name) then Entry(kit, row, row.Content) end
 	elseif row.Text then
-		Font(kit, row.Text, UI.TitleFont(11))   -- a currency list's second-level header
+		Font(kit, row.Text, UI.TitleFont(UI.TYPE.note))   -- a currency list's second-level header
 	end
 end
 
@@ -853,11 +880,11 @@ end
 
 local function PaintPvP(kit)
 	local page = PVPRankFrame
-	Font(kit, page.SeasonTimerField, UI.TextFont(12), UI.colors.dim)
+	Font(kit, page.SeasonTimerField, UI.TextFont(UI.TYPE.body), UI.colors.dim)
 	local info = page.MainInfoFrame
-	Font(kit, info.CurrentSeasonField, UI.TitleFont(13), UI.colors.head)
-	Font(kit, info.CurrentRankField, UI.TitleFont(16), C.text)
-	Font(kit, info.CurrentRankProgressField, UI.TextFont(12), UI.colors.dim)
+	Font(kit, info.CurrentSeasonField, UI.TitleFont(UI.TYPE.label), UI.colors.head)
+	Font(kit, info.CurrentRankField, UI.TitleFont(UI.TYPE.lead), C.text)
+	Font(kit, info.CurrentRankProgressField, UI.TextFont(UI.TYPE.body), UI.colors.dim)
 	kit:Hide(info.Line)   -- a gold band behind the rank's name
 	local rule = ns.Hairline(kit, info, "rule")
 	rule:ClearAllPoints()
@@ -1023,6 +1050,307 @@ local function HookTabs()
 	end
 end
 
+-- Your numbers
+
+-- A line of ours close under the level, one block with it: the three numbers your build watches. And by your gear,
+-- under the weapons, what your repairs cost while anything you wear is worn down. The game's pane has them among its
+-- rows, but its hit row is the highest of melee, ranged and spells: ours is the one your build fights with. Pointing
+-- at either line says how far you are from never missing (read from the game's own words on its hit row), your mana
+-- back, what you resist and your weakest piece. A number the game keeps back is left out.
+-- Where they stand, down from the left pane's top: the level's strip ends at 36, its words on 20. The model's zoom and
+-- turn buttons come up under the mouse from 40 to 72, across the middle. So the numbers end at 40 (`under` the
+-- strip's foot), a line's pitch under the level, and nothing of ours stands where the buttons do. The weapons stand
+-- 30 over the pane's foot: the repairs' line has its middle `foot` over it, in the room under them.
+local SHORT = {
+	w = 262, line = 13, under = 4, foot = 16, size = 11, over = 20,
+	-- How a class's damage builds fight: by talent tab where a class has both, and a build that goes its own way.
+	how = { WARRIOR = "melee", ROGUE = "melee", PALADIN = "melee", HUNTER = "ranged", MAGE = "spell", WARLOCK = "spell",
+		PRIEST = "spell", SHAMAN = { "spell", "melee", "spell" }, DRUID = { "spell", "melee", "spell" } },
+	build = { HUNTER = { survival = "melee" } },
+	cap = { melee = 1, ranged = 1, spell = 2, dual = 3 },   -- where each stands among the game's numbers
+	resists = { 2, 6 },                                     -- fire to arcane: what gear resists
+}
+do
+	local function Plain(v)
+		if v == nil or issecretvalue(v) then return nil end
+		return v
+	end
+
+	-- Numbers added up; nil when one is missing or kept back.
+	local function Sum(...)
+		local total = 0
+		for i = 1, select("#", ...) do
+			local v = Plain((select(i, ...)))
+			if type(v) ~= "number" then return nil end
+			total = total + v
+		end
+		return total
+	end
+
+	local function Percent(v) return v and ("%.1f%%"):format(v) or nil end
+	local function Whole(v) return v and BreakUpLargeNumbers(math.floor(v + 0.5)) or nil end
+
+	-- How you fight: "melee", "ranged", "spell", "healer" or "tank"; your class; the build you play.
+	local function How()
+		local _, class = UnitClass("player")
+		class = Plain(class)
+		local build = Shy.Build and Shy.Build.Played and Shy.Build.Played() or nil
+		local role = build and build.role or "damage"
+		if role ~= "damage" then return role, class, build end
+		local how = class and SHORT.how[class]
+		local own = build and class and SHORT.build[class] and SHORT.build[class][build.id]
+		if type(how) == "table" then how = how[build and build.tab or 1] end
+		return own or how or "melee", class, build
+	end
+
+	local function Numbers(words)
+		local list = {}
+		for n in words:gmatch("([%d%.,]+)%s*%%") do list[#list + 1] = tonumber((n:gsub(",", "."))) end
+		return list
+	end
+
+	-- What it takes never to miss, as the game says it on its hit row: against raid bosses, then against your
+	-- level. Each is melee and ranged, spells, dual wielding. nil when its words can't be read that way.
+	local function Caps(class)
+		local words = class and _G["CR_" .. class .. "_HIT_CAP_TOOLTIP"] or CR_DEFAULT_HIT_CAP_TOOLTIP
+		local level = Plain(UnitLevel("player"))
+		if type(words) ~= "string" or type(level) ~= "number" then return nil end
+		local ok, said = pcall(string.format, words, level)
+		if not ok then return nil end
+		local first, second = said:match("^%s*(.-)\n%s*\n(.*)$")
+		if not first then return nil end
+		local boss, even = Numbers(first), Numbers(second)
+		if #boss < 2 or #even < 2 then return nil end
+		return { boss = boss, even = even, level = level }
+	end
+
+	local function Hit(how)
+		if how == "ranged" then return Sum(GetCombatRatingBonus(CR_HIT_RANGED), GetRangedHitModifier()) end
+		if how == "spell" then return Sum(GetCombatRatingBonus(CR_HIT_SPELL), GetSpellHitModifier()) end
+		return Sum(GetCombatRatingBonus(CR_HIT_MELEE), GetHitModifier())
+	end
+
+	local function SpellDamage()
+		local most
+		for school = 2, MAX_SPELL_SCHOOLS do
+			local bonus = Plain(GetSpellBonusDamage(school))
+			if type(bonus) ~= "number" then return nil end
+			if not most or bonus > most then most = bonus end
+		end
+		return most
+	end
+
+	-- Mana back every five seconds: in a fight, out of one. nil without mana.
+	local function Mana()
+		local most = Plain(UnitPowerMax("player", Enum.PowerType.Mana))
+		if type(most) ~= "number" or most <= 0 then return nil end
+		local base, fight = GetManaRegen()
+		base, fight = Plain(base), Plain(fight)
+		if type(base) ~= "number" or type(fight) ~= "number" then return nil end
+		return math.floor(fight * 5), math.floor(base * 5)
+	end
+
+	-- What you wear that is worn down: how many pieces, what mending them costs (nil when the game doesn't say),
+	-- and the weakest: its share left and its slot.
+	local function Worn()
+		local pieces, cost, low, where = 0, 0, 1, nil
+		for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
+			local now, most = GetInventoryItemDurability(slot)
+			now, most = Plain(now), Plain(most)
+			if type(now) == "number" and type(most) == "number" and most > 0 and now < most then
+				pieces = pieces + 1
+				if now / most < low then low, where = now / most, slot end
+				local data = Plain(C_TooltipInfo.GetInventoryItem("player", slot))
+				local price = type(data) == "table" and Plain(data.repairCost) or nil
+				if type(price) == "number" then cost = cost + price end
+			end
+		end
+		return pieces, cost > 0 and cost or nil, low, where
+	end
+
+	-- Everything the line and its hover say, read once.
+	local function Read()
+		local how, class, build = How()
+		local s = { how = how, build = build, figures = {}, caps = Caps(class) }
+		local function Add(text, label, tone)
+			if text then s.figures[#s.figures + 1] = { text, label, tone } end
+		end
+		s.mana, s.rest = Mana()
+		if how == "tank" then
+			s.dodge, s.parry, s.block = Plain(GetDodgeChance()), Plain(GetParryChance()), Plain(GetBlockChance())
+			local _, armor = UnitArmor("player")
+			armor = Plain(armor)
+			Add(Whole(Sum(UnitDefenseSkill("player"))), "defense")
+			Add(Percent(Sum(s.dodge, s.parry)), "avoid")
+			Add(type(armor) == "number" and Percent(Plain(PaperDollFrame_GetArmorReduction(armor, UnitEffectiveLevel("player")))) or nil, "armor")
+		elseif how == "healer" then
+			Add(Whole(Plain(GetSpellBonusHealing())), "healing")
+			Add(Percent(Plain(GetSpellCritChance())), "crit")
+			Add(Whole(s.mana), "mana per 5")
+		else
+			s.hit = Hit(how)
+			s.dual = how == "melee" and Plain(IsDualWielding()) == true
+			local cap = s.caps and s.caps.boss[SHORT.cap[how]]
+			Add(Percent(s.hit), "hit", s.hit and cap and s.hit >= cap and UI.colors.good or nil)
+			if how == "spell" then
+				Add(Percent(Plain(GetSpellCritChance())), "crit")
+				Add(Whole(SpellDamage()), "spell damage")
+			elseif how == "ranged" then
+				Add(Percent(Plain(GetRangedCritChance())), "crit")
+				Add(Whole(Sum(UnitRangedAttackPower("player"))), "attack power")
+			else
+				Add(Percent(Plain(GetCritChance())), "crit")
+				Add(Whole(Sum(UnitAttackPower("player"))), "attack power")
+			end
+		end
+		s.pieces, s.cost, s.low, s.where = Worn()
+		return s
+	end
+
+	-- How far a hit chance is from never missing.
+	local function ToGo(hit, cap)
+		if not cap then return nil end
+		if hit >= cap then return "Never misses", UI.colors.good end
+		return ("%.1f%% to go"):format(cap - hit), UI.colors.alert
+	end
+
+	local function Tip(self)
+		local s = Read()
+		local dim, text = UI.colors.dim, UI.colors.text
+		local sections = {}
+		if s.hit and s.caps then
+			local rows = {}
+			local function Row(words, cap)
+				local said, tone = ToGo(s.hit, cap)
+				if said then rows[#rows + 1] = { text = words, color = dim, right = said, rightColor = tone } end
+			end
+			local at = SHORT.cap[s.how]
+			Row("Raid bosses", s.caps.boss[at])
+			if s.dual then Row("Raid bosses, dual wielding", s.caps.boss[SHORT.cap.dual]) end
+			Row(("Level %d"):format(s.caps.level), s.caps.even[at])
+			if #rows > 0 then sections[#sections + 1] = { title = "Your hit, " .. Percent(s.hit), rows = rows } end
+		end
+		if s.how == "tank" then
+			local rows = {}
+			for _, part in ipairs({ { STAT_DODGE, s.dodge }, { STAT_PARRY, s.parry }, { STAT_BLOCK, s.block } }) do
+				if part[2] and part[2] > 0 then rows[#rows + 1] = { text = part[1], color = dim, right = Percent(part[2]), rightColor = text } end
+			end
+			if #rows > 0 then sections[#sections + 1] = { title = "Avoided", rows = rows } end
+		end
+		if s.mana then
+			sections[#sections + 1] = { title = "Mana back every 5 sec", rows = {
+				{ text = "In a fight", color = dim, right = Whole(s.mana), rightColor = text },
+				{ text = "Out of one", color = dim, right = Whole(s.rest), rightColor = text },
+			} }
+		end
+		local resists = {}
+		for school = SHORT.resists[1], SHORT.resists[2] do
+			local _, _, now = UnitResistance("player", school)
+			now = Plain(now)
+			local name = _G["RESISTANCE" .. school .. "_NAME"]
+			if type(now) == "number" and now > 0 and name then
+				resists[#resists + 1] = { text = name, color = dim, right = Whole(now), rightColor = text }
+			end
+		end
+		if #resists > 0 then sections[#sections + 1] = { title = "You resist", rows = resists } end
+		if s.pieces > 0 then
+			local rows = {}
+			if s.cost then rows[#rows + 1] = { text = "To repair what you wear", color = dim, right = UI.Money(s.cost, true, 11), rightColor = text } end
+			local id = s.where and Plain(GetInventoryItemID("player", s.where))
+			local name = id and Plain(C_Item.GetItemNameByID(id))
+			if name then
+				rows[#rows + 1] = { text = name, color = dim, right = ("%d%%"):format(math.floor(s.low * 100)),
+					rightColor = s.low < 0.2 and UI.colors.alert or text }
+			end
+			if #rows > 0 then sections[#sections + 1] = { title = s.pieces == 1 and "1 piece worn down" or ("%d pieces worn down"):format(s.pieces), rows = rows } end
+		end
+		if #sections == 0 then return end
+		UI.Tip(self, "Your numbers", nil, { side = "TOP", note = s.build and s.build.name or nil, sections = sections })
+	end
+
+	local function Fill()
+		local box = SHORT.box
+		if not box then return end
+		local s = Read()
+		local dim, parts = UI.colors.dim, {}
+		for _, figure in ipairs(s.figures) do
+			parts[#parts + 1] = UI.Wrap(figure[3] or C.text, figure[1]) .. " " .. UI.Wrap(dim, figure[2])
+		end
+		box.line:SetText(table.concat(parts, "    "))
+		local repair = ""
+		if s.cost then
+			repair = UI.Money(s.cost, true, SHORT.size - 1) .. " " .. UI.Wrap(dim, "to repair")
+		elseif s.pieces > 0 then
+			repair = UI.Wrap(C.text, ("%d%%"):format(math.floor(s.low * 100))) .. " " .. UI.Wrap(dim, "left on your weakest piece")
+		end
+		box.repair:SetText(repair)
+		box.foot:SetShown(repair ~= "")   -- (nothing to point at while nothing is worn down)
+	end
+	local Later = Shy.Shop.Later(Fill)
+
+	-- Something it says may have changed: read again, once, while the first page shows.
+	function SHORT.Stale()
+		if M and M.on and M.opt.short and SHORT.box and PaperDollFrame:IsVisible() then Later() end
+	end
+
+	function SHORT.Paint(kit)
+		SHORT.box = ns.Own(kit, PaperDollFrame, "short", function(o)
+			local f = CreateFrame("Frame", nil, o)
+			f:SetFrameLevel(CharacterModelScene:GetFrameLevel() + SHORT.over)
+			f:SetSize(SHORT.w, SHORT.line)
+			f:SetPoint("BOTTOM", o.TopBackgroundStripHost, "BOTTOM", 0, -SHORT.under)
+			f.line = UI.Words(f, UI.TextFont(SHORT.size), C.text, { justify = "CENTER", wrap = false })
+			f.line:SetPoint("CENTER")
+			f.foot = CreateFrame("Frame", nil, f)
+			f.foot:SetSize(SHORT.w, SHORT.line)
+			f.foot:SetPoint("CENTER", CharacterFrame.LeftPaneHost, "BOTTOM", 0, SHORT.foot)
+			f.repair = UI.Words(f.foot, UI.TextFont(SHORT.size - 1), C.text, { justify = "CENTER", wrap = false })
+			f.repair:SetPoint("CENTER")
+			-- (They hear the mouse come and go only: a drag over them still turns the model.)
+			for _, heard in ipairs({ f, f.foot }) do
+				heard:EnableMouseMotion(true)
+				heard:SetScript("OnEnter", Tip)
+				heard:SetScript("OnLeave", function(self) UI.TipHide(self) end)
+			end
+			return f
+		end)
+		Fill()
+	end
+
+	function SHORT.Hook()
+		hooksecurefunc("PaperDollFrame_UpdateStats", SHORT.Stale)
+		PaperDollFrame:HookScript("OnShow", SHORT.Stale)
+		local events = CreateFrame("Frame")
+		events:RegisterEvent("UPDATE_INVENTORY_DURABILITY")
+		events:SetScript("OnEvent", SHORT.Stale)
+		Shy:On("SHY_BUILD", SHORT.Stale)
+	end
+
+	-- The same three numbers on ShyPanel's info bars, with the same hover. Their words cut short to fit a bar.
+	if Shy.Panel then
+		local BAR = { ["spell damage"] = "damage", ["attack power"] = "power", ["mana per 5"] = "mana" }
+		local function Awake() return Shy.addons.Skin == ns.T and not ns.T.asleep end
+		Shy.Panel.Add({ id = "stats", order = 66, bar = "right", at = "mid", side = "mid",
+			label = "Your numbers", desc = "The three numbers your build watches: hit, crit and damage for most.",
+			hint = "Character",
+			events = { "UNIT_STATS", "PLAYER_EQUIPMENT_CHANGED", "COMBAT_RATING_UPDATE", "UNIT_ATTACK_POWER",
+				"UNIT_RANGED_ATTACK_POWER", "SPELL_POWER_CHANGED", "PLAYER_LEVEL_UP", "PLAYER_DAMAGE_DONE_MODS" },
+			tip = function(owner) if Awake() then Tip(owner) end end,
+			-- The game's own character button: opened from our code, the window reads your health as ours and throws.
+			secure = "character",
+			say = function()
+				if not Awake() then return nil end
+				local s, colors, parts = Read(), UI.colors, {}
+				for _, figure in ipairs(s.figures) do
+					parts[#parts + 1] = UI.Wrap(figure[3] or colors.text, figure[1]) .. " " .. UI.Wrap(colors.dim, BAR[figure[2]] or figure[2])
+				end
+				if #parts == 0 then return nil end
+				return table.concat(parts, "   "), colors.text
+			end })
+		Shy:On("SHY_BUILD", function() Shy.Panel.Changed("stats") end)
+	end
+end
+
 M = ns.Module({
 	id = "character",
 	title = "Character",
@@ -1032,12 +1360,15 @@ M = ns.Module({
 	options = {
 		{ key = "home", label = "Your race's home", default = true,
 			desc = "A painting of your race's home hangs behind your character. With this off, the background is plain." },
+		{ key = "short", label = "Your numbers", default = true,
+			desc = "The three numbers your build watches stand under your level. What your repairs cost stands under your weapons." },
 	},
 
 	Ready = function()
 		return CharacterFrame ~= nil and PaperDollFrame ~= nil and ReputationFrame ~= nil and SkillsFrame ~= nil
 			and PVPRankFrame ~= nil and TokenFrame ~= nil and StatisticsFrame ~= nil
 	end,
+	opens = function() return CharacterFrame end,
 
 	Hook = function(m)
 		local frame = CharacterFrame
@@ -1065,6 +1396,7 @@ M = ns.Module({
 		hooksecurefunc("PaperDollItemSlotButton_Update", ShowSlot)
 		hooksecurefunc("PaperDollItemSlotButton_UpdateLock", ShowSlot)
 		hooksecurefunc("PaperDollFrame_UpdateSidebarTabs", SyncSideTabs)
+		SHORT.Hook()
 		for _, list in ipairs(Lists()) do
 			local dress = list[2]
 			list[1]:RegisterCallback(ScrollBoxListMixin.Event.OnInitializedFrame, function(_, row)
@@ -1113,6 +1445,7 @@ M = ns.Module({
 		PaintTabs(kit)
 		Shed(kit)
 		Crest(kit)
+		if m.opt.short then SHORT.Paint(kit) end
 		ShowGround()
 	end,
 })

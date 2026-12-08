@@ -1,0 +1,21 @@
+## Interface: 16001
+## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffPanel|r
+## Notes: Your gold, friends, mail and the clock on one bar or two |cff888888/shy panel|r
+## Author: Shyce Cream
+## Version: 5.7.1
+## X-Date: 2026-12-07
+## IconTexture: Interface\AddOns\ShyPanel\Media\ShyPanelMarkColor
+## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Info bars
+## X-Shy-Group: screen
+## OptionalDeps: ShyXP, ShyDock
+## Group: ShyCore
+## SavedVariables: ShyPanelDB
+
+ShyPanel.lua
+Plugins.lua
+Bars.lua
+API.lua
+Options.lua

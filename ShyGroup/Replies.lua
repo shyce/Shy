@@ -91,6 +91,34 @@ local function RepliesFor(p)
 	return out
 end
 
+-- A person's row: two lines (W.Line) from X, their middles TOP from its top and FOOT up from its foot, clear of the
+-- unread dot (DOT in from the right).
+local ROW = { X = 12, TOP = -13, FOOT = 13, DOT = 14 }
+-- The conversation's head: the name line's middle HEAD from the pane's top, the status line's STATUS.
+local PANE = { HEAD = -22, STATUS = -46 }
+
+local UpdateRow
+local function Again(row) UpdateRow(row, row.item) end
+
+function UpdateRow(row, p)
+	local r, g, b = W.ClassColor(p.class)
+	row.edge:SetColorTexture(r, g, b, 1)
+	row.name:SetText(p.name)
+	row.name:SetTextColor(r, g, b)
+	row.ago:SetText(ns.Ago(p.t))
+	row.ago:Show()
+	W.Clock(row, ns.AgoWait(p.t), Again)
+	row.dot:SetShown(p.unread > 0)
+	local text, color = People.StatusText(p)
+	row.chip:Set(text, color or C.dim)
+	local last = p.thread[#p.thread]
+	row.snippet.words = last and ((last.out and "You: " or "") .. last.text) or nil
+	local room = row:GetWidth() - ROW.X - ROW.DOT
+	row.top:Lay(room, row.topFacts, nil, true)
+	row.foot:Lay(room, row.footFacts, row.snippet)
+	row:SetSelected(p.name == selected)
+end
+
 function Rp.Create(page)
 	-- People
 	local list = W.List(page, LIST_W, room.h - 20, 50, function(content)
@@ -99,15 +127,16 @@ function Rp.Create(page)
 		row.dot:SetSize(6, 6)
 		row.dot:SetPoint("TOPRIGHT", -6, -6)
 		UI.Paint(row.dot, C.alert)
+		-- The name and how long ago; under them their standing, then the last line said in what is left.
 		row.name = W.Name(row, 13)
-		row.name:SetPoint("TOPLEFT", 12, -6)
-		row.ago = UI.Text(row, "", 10, false, C.dim)
-		row.ago:SetPoint("LEFT", row.name, "RIGHT", 6, 0)
-		row.snippet = W.ChatText(row, C.dim, true)
-		row.snippet:SetPoint("BOTTOMLEFT", 12, 7)
-		row.snippet:SetWordWrap(false)
+		row.ago = UI.Text(row, "", UI.TYPE.small, false, C.dim)
+		row.top = W.Line(row, "TOPLEFT", ROW.X, ROW.TOP)
+		row.topFacts = { row.name, row.ago }
 		row.chip = W.Chip(row)
-		row.chip:SetPoint("BOTTOMRIGHT", -6, 5)
+		row.snippet = W.ChatText(row, C.dim, true)
+		row.snippet:SetWordWrap(false)
+		row.foot = W.Line(row, "BOTTOMLEFT", ROW.X, ROW.FOOT)
+		row.footFacts = { row.chip }
 		row:SetScript("OnClick", function(self, button)
 			if button == "RightButton" then
 				W.PersonMenu(self, self.item.name, self.item)
@@ -119,29 +148,15 @@ function Rp.Create(page)
 		row:HookScript("OnEnter", function(self)
 			local p = self.item
 			local who = W.LevelClass(p.level, p.class)
-			UI.Tip(self, p.name, nil, { side = "LEFT", color = { W.ClassColor(p.class) }, note = who ~= "" and who or nil,
+			UI.Tip(self, p.name, nil, { color = { W.ClassColor(p.class) }, note = who ~= "" and who or nil,
 				hints = { { "left", "Open" }, { "right", "Whisper, invite, ignore, clear" } } })
 		end)
 		row:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 		return row
-	end, function(row, p)
-		local r, g, b = W.ClassColor(p.class)
-		row.edge:SetColorTexture(r, g, b, 1)
-		row.name:SetText(p.name)
-		row.name:SetTextColor(r, g, b)
-		row.name:SetWidth(math.min(row.name:GetStringWidth() + 1, LIST_W - 70))
-		row.ago:SetText(ns.Ago(p.t))
-		row.dot:SetShown(p.unread > 0)
-		local text, color = People.StatusText(p)
-		row.chip:Set(text, color or C.dim)
-		local last = p.thread[#p.thread]
-		row.snippet:SetWidth(LIST_W - 40 - (text and row.chip:GetWidth() or 0))
-		row.snippet:SetText((last.out and "You: " or "") .. last.text)
-		row:SetSelected(p.name == selected)
-	end)
+	end, UpdateRow)
 	list:SetPoint("TOPLEFT", PAD, -12)
 
-	local none = UI.Text(page, "No conversations yet.\nPeople you ask, and anyone who whispers you\nduring a run, show up here.", 13, false, C.dim)
+	local none = UI.Text(page, "No conversations yet.\nPeople you ask, and anyone who whispers you\nduring a run, show up here.", UI.TYPE.label, false, C.dim)
 	none:SetJustifyH("CENTER")
 	none:SetSpacing(4)
 	none:SetPoint("CENTER", 0, 20)
@@ -154,11 +169,11 @@ function Rp.Create(page)
 	-- Line one: the name and their level and class, clear of the buttons at the right.
 	-- Line two: their status and what they posted.
 	local name = W.Name(pane, 17)
-	name:SetPoint("TOPLEFT", 0, -12)
-	local info = UI.Text(pane, "", 12, false, C.dim)
-	info:SetPoint("LEFT", name, "RIGHT", 10, 0)
+	local info = UI.Text(pane, "", UI.TYPE.body, false, C.dim)
+	info:SetWordWrap(false)
+	local head = W.Line(pane, "TOPLEFT", 0, PANE.HEAD)
+	local headFacts = { name, info }
 	local chip = W.Chip(pane)
-	chip:SetPoint("TOPLEFT", 0, -38)
 
 	local clear = W.Button(pane, "Clear", 56, function() end)
 	clear:SetPoint("TOPRIGHT", 0, -12)
@@ -195,7 +210,7 @@ function Rp.Create(page)
 	W.Tip(clearAll, "Clear all", "Takes every conversation off the list. People in your group stay. Asks twice.")
 
 	-- The seat they'll take: a button per role their class can fill.
-	local seatLabel = UI.Text(pane, "Their role", 12, false, C.dim)
+	local seatLabel = UI.Text(pane, "Their role", UI.TYPE.body, false, C.dim)
 	seatLabel:SetPoint("TOPLEFT", 0, -64)
 	local seats = CreateFrame("Frame", nil, pane)
 	seats:SetPoint("LEFT", seatLabel, "RIGHT", 10, 0)
@@ -211,7 +226,7 @@ function Rp.Create(page)
 		b.icon = W.RoleIcon(b, 14)
 		b.icon:SetPoint("LEFT", 6, 0)
 		b.icon:SetRole(role)
-		b.text = UI.Text(b, D.ROLE_NAME[role], 12, true)
+		b.text = UI.Text(b, D.ROLE_NAME[role], UI.TYPE.body, true)
 		b.text:SetPoint("LEFT", b.icon, "RIGHT", 5, 0)
 		-- Gold dot: the role they named themselves. Their seat is the primary (lit along its top).
 		b.said = b:CreateTexture(nil, "OVERLAY")
@@ -229,22 +244,23 @@ function Rp.Create(page)
 	end
 	seats:SetWidth(x - 4)
 
-	-- What they posted, after the status chip; the whole of it on hover.
+	-- What they posted, after the status chip, ending at a word; the whole of it on hover when it doesn't all show.
 	local posted = W.ChatText(pane, C.dim, true)
-	posted:SetPoint("LEFT", chip, "RIGHT", 8, 0)
-	posted:SetPoint("RIGHT", pane, "RIGHT", 0, 0)
 	posted:SetWordWrap(false)
+	local status = W.Line(pane, "TOPLEFT", 0, PANE.STATUS)
+	local statusFacts = { chip }
 	local postedHit = CreateFrame("Frame", nil, pane)
 	postedHit:SetPoint("TOPLEFT", 0, -34)
 	postedHit:SetPoint("TOPRIGHT", 0, -34)
 	postedHit:SetHeight(20)
 	postedHit:EnableMouse(true)
-	W.Tip(postedHit, function()
+	local function Cut()
 		local p = People.Get(selected)
-		return p and p.post and "Their post" or nil
-	end, function()
-		local p = People.Get(selected)
-		return p and p.post and ("\"" .. p.post .. "\"") or nil
+		return p and p.post and (not posted:IsShown() or posted.laidText ~= posted.words) and p.post or nil
+	end
+	W.Tip(postedHit, function() return Cut() and "Their post" or nil end, function()
+		local post = Cut()
+		return post and ("\"" .. post .. "\"") or nil
 	end)
 
 	local thread = UI.ScrollArea(pane, room.w, 100)
@@ -261,7 +277,7 @@ function Rp.Create(page)
 			b.bg:SetAllPoints()
 			b.text = W.ChatText(b)
 			b.text:SetPoint("TOPLEFT", 8, -5)
-			b.time = UI.Text(thread.content, "", 10, false, C.dim)
+			b.time = UI.Text(thread.content, "", UI.TYPE.small, false, C.dim)
 			bubbles[i] = b
 		end
 		return b
@@ -395,19 +411,21 @@ function Rp.Create(page)
 
 		name:SetText(p.name)
 		name:SetTextColor(W.ClassColor(p.class))
-		name:SetWidth(math.min(name:GetStringWidth() + 1, room.w - 400))
-		info:SetWidth(math.max(10, room.w - 400 - name:GetWidth() - 10 + 30))
-		info:SetJustifyH("LEFT")
-		info:SetWordWrap(false)
 		local ignoring = People.IsIgnored(p.name)
 		ignore.ignoring = ignoring
 		ignore.text:SetText(ignoring and "Stop ignoring" or "Ignore")
 		ignore:SetWidth(ignoring and 100 or 66)
 		UI.SetFill(ignore, ignoring and W.Alpha(C.bad, 0.25) or C.bgHot)
-		info:SetText(W.LevelClass(p.level, p.class))
+		local who = W.LevelClass(p.level, p.class)
+		info:SetText(who)
+		info:SetShown(who ~= "")
+		-- (The name line ends clear of the buttons beside it: the name whole, what follows gives way.)
+		local buttons = clear:GetWidth() + ignore:GetWidth() + pass:GetWidth() + invite:GetWidth() + W.LINE.GAP * 4
+		head:Lay(room.w - buttons, headFacts, nil, true)
 		local text, color = People.StatusText(p)
 		chip:Set(text, color or C.dim)
-		posted:SetText(p.post and ("Posted: \"" .. p.post .. "\"") or "")
+		posted.words = p.post and ("Posted: \"" .. p.post .. "\"") or nil
+		status:Lay(room.w, statusFacts, posted)
 
 		local canInvite = Run.CanInvite() and p.status ~= "joined" and p.status ~= "invited" and not Run.IsFull() and not ignoring
 		invite:SetOn(canInvite, ignoring and "They're on your ignore list." or p.status == "joined" and "They're in your group."

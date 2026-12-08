@@ -16,16 +16,22 @@
 --       says = "Click opens ...",           -- the hover's line: what a click and a right-click do (or a function)
 --       note = "12 in all",                 -- optional: the hover's note (or a function)
 --       sections = { { rows = { ... } } },  -- optional: Shy.Hover's sections under the line (or a function)
---       rows = { ... },                     -- optional: what it is about, one row each (or a function); a click
---                                           -- then opens the list (see "The list") unless `click` is given
---       click = function(button) end,       -- left click
---       menu = function(root) end,          -- right click: entries written as UI.ContextMenu's
+--       rows = { ... },                     -- optional: what it is about, one row each (or a function), under its
+--                                           -- heading in the list
+--       click = function(button) end,       -- left click; without one a click opens the list (see "The list")
+--       menu = function(root) end,          -- right click: entries written as UI.ContextMenu's, Dismiss after them
+--       dismiss = function() end,           -- optional: what dismissing it does (marks it read); it goes either way.
+--                                           -- false: it can't be dismissed (it says so itself)
+--       dismissText = "Mark all read",      -- optional: the words for that, "Dismiss" without
 --       hold = 12,                          -- optional: it stands this many seconds after it was last posted, then
 --                                           -- slides up out of the plate and is cleared (the mouse on the head, or
 --                                           -- its list open, keeps it meanwhile); without it, it stays until cleared
---       gone = function() end,              -- optional: it left by itself (its owner forgets what it counted)
+--       gone = function() end,              -- optional: it left without its owner clearing it (time up, or
+--                                           -- dismissed): its owner forgets what it counted
 --   })                                      -- posted again, it replaces the notice; a higher count lights it once
---   Shy.Notices.Clear(id)
+--   Shy.Notices.Clear(id)                   -- its owner takes it down
+--   Shy.Notices.Dismiss(id)                 -- the player does: its `dismiss`, then it goes
+--   Shy.Notices.DismissAll()                -- every one that can be
 --   Shy.Notices.Get(id)                     -- the notice as posted, or nil
 --   Shy.Notices.List()                      -- ids, in the order they stand
 --   Shy.Notices.Open(id) / Close() / IsOpen()   -- the list
@@ -50,10 +56,12 @@
 --       color = { r, g, b },                -- the sign's, its glow's and the plate's light
 --       count = "2",                        -- optional: small under the sign
 --       arc = true,                         -- your level's progress round the circle while it speaks
---       title = "...", titleColor = color,  -- the plate's words (a function returning text is read each frame)
---       under = "...", underColor = color,
+--       title = "...", titleColor = color,  -- the plate's words (a function returning text is read four times a
+--       under = "...", underColor = color,  -- second while you move, twice while you stand)
+--       told = true,                        -- optional: its functions are read only when its owner says they
+--                                           -- changed (Shy.Notices.Said), never on a timer
 --       right = "38s",                      -- optional: at the end of the title's line, in its make (a time left)
---       busy = true,                        -- optional (or a function, read each frame): what it says is still being
+--       busy = true,                        -- optional (or a function, read as the words are): what it says is still being
 --                                           -- worked out. A comet of its light runs round the circle's ring, a glow
 --                                           -- breathes behind it, and what is in the circle and the line under the
 --                                           -- title go quiet, as a guess. Once done, the whole ring flares and all
@@ -66,6 +74,7 @@
 --   })                                      -- posted again it is updated in place; nil puts it away
 --   Shy.Notices.Share(id, share)            -- a voice's weave at another share, its words as they stand: nothing
 --                                           -- is laid again (for what counts many times a second)
+--   Shy.Notices.Said(id)                    -- a voice's functions say something else now: read at the next frame
 --   Shy.Notices.Speaking()                  -- the id of the voice up now
 --   Shy.Notices.Plate()                     -- the head's plate (a frame), for what floats beside it
 --   Shy.Notices.Fits(under)                 -- whether a line, as a voice's `under`, fits the plate's words
@@ -89,9 +98,11 @@
 -- circle hangs off its left end. Every measure is a whole number of screen pixels at the box's size. In a
 -- fight nothing glides or fades: the head is put as it should be at once.
 --
--- The list: a click on a notice with rows opens them in the head's drawer (Shy.Top), cells of its tray as the
--- game's messages are, each notice's under a heading in its color. It goes with another click, or once the
--- mouse has been off it and the head LINGER seconds.
+-- The list: a click on a notice with no click of its own opens every notice in the head's drawer (Shy.Top), cells
+-- of its tray as the game's messages are. Each stands under a heading in its color, a × at its end that dismisses
+-- it; with two or more a last cell dismisses them all. A heading's click is its notice's, its right-click the menu.
+-- The list stays until a click on that notice again or anywhere off the head, or until nothing is left in it.
+-- Every notice can be dismissed: from its menu or its ×. None waits on its time running out.
 
 local Shy = Shy
 local HUD, UI, B, Theme = Shy.HUD, Shy.UI, Shy.Brand, Shy.Theme
@@ -111,20 +122,17 @@ local INSET = 6             -- from the circle's edge to the words
 local LIFT = 1              -- the words' block over the plate's middle: its line's shadow falls under it
 local LIGHT = 12            -- the light along the plate's top
 local END = 12              -- from the last words or sign to the plate's end
-local TITLE, UNDER, BIG = 14, 10, 17
-local SMALL, LEADING = 12, 1.2  -- the words of a long line with nothing under them: their size, and a line's step as a share of it
+local TITLE, UNDER, BIG = UI.TYPE.title, UI.TYPE.small, UI.TYPE.figure
+local SMALL, LEADING = UI.TYPE.body, 1.2  -- the words of a long line with nothing under them: their size, and a line's step as a share of it
 local WIDEST = 300          -- the most room the plate's words take; longer are cut short
 local LEAST = 120           -- the plate's words never narrower
--- Baselines. The game makes a line as tall as its size and puts the baseline at the font's ascender share
--- of it: Lilita One's 0.923 / (0.923 + 0.220), Nunito ExtraBold's 1.011 / (1.011 + 0.353). Capitals stand
--- about 0.7 of the size over the baseline. The two lines are a block centred on the plate.
-local TITLE_SHARE = 0.923 / (0.923 + 0.220)
-local NAME_SHARE = 1.011 / (1.011 + 0.353)
-local CAPS = 0.70
+-- Baselines. The game makes a line as tall as its size and puts the baseline at the face's ascender share of it;
+-- capitals stand their own share of the size over it (Theme.FontLine, from the face each line is set in: LineOf).
+-- The two lines are a block centred on the plate.
 local BETWEEN = 5           -- from the title's baseline to the top of the line under it
 local BESIDE = 12           -- from the title to what stands at the end of its line, at the least
 -- Notices at the right end
-local GLYPH, SPACE, FONT = 12, 4, 12
+local GLYPH, SPACE, FONT = 12, 4, UI.TYPE.body
 local GAP = 14              -- between two notices
 local SEP = 9               -- from the words to the hairline before the notices, and from it on
 local RING, RING_FACE = 24, 29
@@ -147,7 +155,7 @@ local GLIDE, FADE, SPEAK = 0.18, 0.15, 0.15
 local FLARE = 0.7           -- seconds a new notice's light takes, up and down
 local PULSE, SWELL = 1.1, 0.4   -- a beating voice: seconds a beat, and the share of it its swell takes
 local REST, HOT = 0.7, 1    -- a light's alpha at rest and under the mouse
-local EVERY = 0.25          -- seconds between reading where you are
+local EVERY, RESTING = 0.25, 0.5   -- seconds between readings of a voice's words while you move, and while you stand
 -- A voice's `busy` in the circle: the spinner's comet at the arc's size, so it runs on the steel ring. Seconds
 -- before it shows, to come and go, a turn, a breath of the glow behind it, and the flare once done; what is in the
 -- circle and the line under the title meanwhile (their alpha). state: nil, "wait", "spin" or "flare"; at: when it
@@ -157,13 +165,14 @@ local BUSY = { wait = 0.3, fade = 0.3, turn = 1.4, breath = 2.2, flare = 0.7, in
 -- at its top), and how much longer the mouse on the head keeps it.
 local LEAVE, RISE, GRACE = 0.3, 14, 2
 local BUG = "bug"                               -- the errors' sign in the circle (a head sign)
-local BUG_SMALL = MEDIA .. "GlyphBugSmall"      -- ... and as a notice (drawn for GLYPH)
+local BUG_ART = MEDIA .. "GlyphBug"            -- ... and as a notice
 local CRIMSON = Theme.COMBO[#Theme.COMBO]
 local WHITE = { 1, 1, 1 }
--- The list: the least and the most its rows' words are given
+-- The list: the least and the most its rows' words are given; seconds it takes to come up; a heading's ×, and the
+-- cross drawn in it
 local LIST_LEAST, LIST_MOST = 200, 300
-local LINGER = 0.6
 local OPEN = 0.12
+local CROSS, CROSS_GLYPH = 16, 8
 
 local notices, order = {}, {}
 local parts = false          -- a part of the family is on (Parts): the head stands
@@ -172,23 +181,32 @@ local cells = {}             -- id -> its button
 local voices = {}            -- id -> def
 local speaking               -- the id of the voice up now
 local glide = { from = 0, to = 0, at = 0, w = 0 }   -- the plate's width, gliding (see "The plate")
--- The head's frames (Tick). clock: seconds since it last read what it says; still: nothing of it moves (no glide,
--- fade, comet, beat or light), so a frame is only that count until the next reading is due.
-local beat = { clock = 0, still = false }
+-- The head's frames (Tick), run by a driver while something of it moves. due: when it next reads what it says;
+-- still: nothing of it moves (no glide, fade, comet, beat or light), so the driver rests until a time runs out or a
+-- voice's words are read again (wakeAt, one timer for the soonest).
+local beat = { due = 0, still = false, wakeAt = math.huge, items = {}, wide = {} }
 local headline               -- { name, land, area, color } while a zone's name has the plate's words
 local list, opened
 local laid = {}
 
 local function Quiet() return InCombatLockdown() end
 
+-- Something of the head is set moving, or a time changed: its frames run again.
+function beat.Stir()
+	beat.still = false
+	if beat.driver then beat.driver:Wake() end
+end
+
+local function Before(a, b)
+	local x, y = notices[a].order or 50, notices[b].order or 50
+	if x ~= y then return x < y end
+	return a < b
+end
+
 local function Sort()
 	wipe(order)
 	for id in pairs(notices) do order[#order + 1] = id end
-	table.sort(order, function(a, b)
-		local x, y = notices[a].order or 50, notices[b].order or 50
-		if x ~= y then return x < y end
-		return a < b
-	end)
+	table.sort(order, Before)
 end
 
 -- Screen pixels per box unit, and a measure put on whole pixels (one at least: UI.Px).
@@ -221,6 +239,13 @@ local function Words(parent, font)
 	return UI.Words(parent, font, nil, { wrap = false })
 end
 
+-- Where a string's words stand on their line, by the face it is set in now: base, cap (Theme.FontLine).
+local function LineOf(fs, size)
+	local file = fs:GetFont()
+	if issecretvalue(file) or type(file) ~= "string" then return Theme.FontLine(size) end
+	return Theme.FontLine(size, file)
+end
+
 -- A width the string needs, or `none` where the game keeps it secret.
 local function Width(fs, none)
 	local w = fs:GetStringWidth()
@@ -231,6 +256,7 @@ end
 -- The same words with every digit a 0 (pictures and atlases in them kept as they are), so a number that
 -- changes as you walk ("56.6, 67.3") measures the same each time.
 local function Zeroed(text)
+	if not text:find("|", 1, true) then return (text:gsub("%d", "0")) end
 	local keep = {}
 	text = text:gsub("|[TA].-|[ta]", function(e)
 		keep[#keep + 1] = e
@@ -278,6 +304,30 @@ local function Same(a, b)
 	return a == b
 end
 
+-- Whether two lines are the same but for their digits (Zeroed alike), told with no string made: as long, every
+-- byte the same or a digit in both, a picture's code the same whole. (A field: the main chunk keeps its locals few.)
+function beat.Shaped(a, b)
+	local n = #a
+	if n ~= #b then return false end
+	local byte = string.byte
+	local inside = false
+	for i = 1, n do
+		local x, y = byte(a, i), byte(b, i)
+		if x ~= y then
+			if inside or x < 48 or x > 57 or y < 48 or y > 57 then return false end
+		elseif x == 124 then
+			-- "|T" or "|A" opens a picture's code, "|t" or "|a" closes it.
+			local after = byte(a, i + 1)
+			if not inside and (after == 84 or after == 65) then
+				inside = true
+			elseif inside and (after == 116 or after == 97) then
+				inside = false
+			end
+		end
+	end
+	return true
+end
+
 local Make = Shy.Top.Make
 local Plaque, Shape, Look, Hatch, Ring = Make.Plaque, Make.Shape, Make.Look, Make.Hatch, Make.Ring
 
@@ -292,12 +342,25 @@ end
 
 local Toggle
 
+-- A notice's right-click: its title, its owner's entries, then the way to dismiss it.
+local function Menu(owner, id)
+	local def = notices[id]
+	if not def then return end
+	UI.ContextMenu(owner, function(root)
+		if def.title then root:CreateTitle(def.title) end
+		if def.menu then def.menu(root) end
+		if def.dismiss == false then return end
+		if def.menu then root:CreateDivider() end
+		root:CreateButton(def.dismissText or "Dismiss", function() N.Dismiss(id) end)
+	end)
+end
+
 -- One notice's button: a sign (in a ring for an alarm), a count; its stretch of the light and of the hatch.
 local function Cell(id)
 	local b = CreateFrame("Button", nil, strip)
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	b.light = strip:CreateTexture(nil, "ARTWORK")
-	b.light:SetTexture(MEDIA .. "HoverLight")
+	UI.Mipped(b.light, MEDIA .. "HoverLight")
 	b.light:SetHeight(LIGHT)
 	b.light:SetAlpha(REST)
 	UI.LookLight(b.light)   -- (put away in a look that lights nothing of ours: the game's own)
@@ -321,15 +384,10 @@ local function Cell(id)
 		if not def then return end
 		UI.TipHide(self, true)
 		if button == "RightButton" then
-			if def.menu then
-				UI.ContextMenu(self, function(root)
-					if def.title then root:CreateTitle(def.title) end
-					def.menu(root)
-				end)
-			end
+			Menu(self, self.id)
 		elseif def.click then
 			def.click(self)
-		elseif Rows(def) then
+		else
 			Toggle(self.id)
 		end
 	end)
@@ -360,7 +418,7 @@ local function Dress(b, def, ppu)
 	if def.glyph then
 		Shy.Hover.Glyph(b.glyph, def.glyph, glyph)
 	else
-		b.glyph:SetTexture(def.icon or BUG_SMALL)
+		UI.Mipped(b.glyph, def.icon or BUG_ART)
 		b.glyph:SetTexCoord(0, 1, 0, 1)
 	end
 	b.glyph:SetSize(glyph, glyph)
@@ -395,13 +453,13 @@ local function Medal()
 	m.glow:SetSize(CIRCLE * 1.6, CIRCLE * 1.6)
 	m.glow:SetAlpha(0)
 	m.face = m:CreateTexture(nil, "ARTWORK")
-	m.face:SetTexture(MEDIA .. "Dial")
+	UI.Mipped(m.face, MEDIA .. "Dial")
 	m.face:SetSize(FACE, FACE)
 	m.face:SetPoint("CENTER")
 	UI.Tint(m.face, Theme.skin.metal)
 	-- The level's arc: the spinner's faint ring as its track, and a paused swipe of it lit to the share done.
 	m.track = m:CreateTexture(nil, "ARTWORK", nil, 1)
-	m.track:SetTexture(MEDIA .. "SpinnerTrack")
+	UI.Mipped(m.track, MEDIA .. "SpinnerTrack")
 	m.track:SetSize(ARC, ARC)
 	m.track:SetPoint("CENTER")
 	UI.Tint(m.track, Theme.skin.metal, 0.35)
@@ -418,7 +476,7 @@ local function Medal()
 	m.inside:SetAllPoints()
 	m.inside:SetFrameLevel(m.arc:GetFrameLevel() + 2)
 	-- (Its letters on the circle's middle: seated by Theme.Centre whenever they or what they wear change.)
-	m.level = Words(m.inside, UI.TitleFont(19))
+	m.level = Words(m.inside, UI.TitleFont(UI.TYPE.badge))
 	m.level:SetPoint("CENTER", 0, 0)
 	m.sign = m.inside:CreateTexture(nil, "OVERLAY")
 	m.sign:SetPoint("CENTER")
@@ -432,7 +490,7 @@ local function Medal()
 	-- Under a sign, the arrow's make: the bars' weave as a disc of the face's size (PICTURE) on the dark face,
 	-- and a soft light in its middle.
 	m.weave = m.inside:CreateTexture(nil, "ARTWORK", nil, 1)
-	m.weave:SetTexture(MEDIA .. "HatchDisc" .. PICTURE)
+	UI.Mipped(m.weave, MEDIA .. "HatchDisc")
 	m.weave:SetAllPoints(m.picture)
 	m.weave:Hide()
 	m.beam = m.inside:CreateTexture(nil, "ARTWORK", nil, 2)
@@ -440,7 +498,7 @@ local function Medal()
 	m.beam:SetSize(CIRCLE * BEAM, CIRCLE * BEAM)
 	m.beam:SetPoint("CENTER")
 	m.beam:Hide()
-	m.count = Words(m.inside, UI.NameFont(10))
+	m.count = Words(m.inside, UI.NameFont(UI.TYPE.small))
 	m.count:SetJustifyH("CENTER")
 	UI.Concentric(m.glow, m.face, m.track, m.sign, m.picture, m.weave, m.beam)
 	m.seats = {}
@@ -452,8 +510,7 @@ local function Medal()
 	-- The level's arc runs along the circle's rim: over the look's ring where the look has one, so it still reads.
 	local arcLevel = m.arc:GetFrameLevel()
 	function m:Arc()
-		local kind = UI.LOOK_KINDS[Theme.Look()]
-		self.arc:SetFrameLevel((kind and kind.ring) and self.rim:GetFrameLevel() + 1 or arcLevel)
+		self.arc:SetFrameLevel(UI.LookRingArt(Theme.Look(), CIRCLE) and self.rim:GetFrameLevel() + 1 or arcLevel)
 	end
 	m:Arc()
 	-- Over the rim and the arc both: what a seat stands on the ring (its `over`), faded in with the inside.
@@ -472,7 +529,7 @@ local function Medal()
 	b.glow:SetSize(CIRCLE * 1.9, CIRCLE * 1.9)
 	b.glow:SetAlpha(0)
 	b.ring = b:CreateTexture(nil, "ARTWORK", nil, 1)
-	b.ring:SetTexture(MEDIA .. "SpinnerTrack", nil, nil, "TRILINEAR")
+	UI.Mipped(b.ring, MEDIA .. "SpinnerTrack")
 	b.ring:SetSize(ARC, ARC)
 	b.ring:SetPoint("CENTER")
 	b.ring:SetBlendMode("ADD")
@@ -481,7 +538,7 @@ local function Medal()
 	local turning = {}
 	for i, part in ipairs({ "Arc", "Head" }) do
 		local t = b.comet:CreateTexture(nil, "ARTWORK", nil, i + 1)
-		t:SetTexture(MEDIA .. "Spinner" .. part, nil, nil, "TRILINEAR")
+		UI.Mipped(t, MEDIA .. "Spinner" .. part)
 		t:SetSize(ARC, ARC)
 		t:SetPoint("CENTER")
 		if part == "Head" then UI.Tint(t, Theme.light, 0.9) end
@@ -577,7 +634,7 @@ local function Fill(m, id, def)
 		Theme.Centre(m.level, m.inside)
 		m.level:Show()
 	elseif def.icon then
-		m.picture:SetTexture(def.icon)
+		UI.Mipped(m.picture, def.icon)
 		m.picture:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
 		m.picture:Show()
 	elseif def.glyph then
@@ -620,7 +677,7 @@ local function Speak(force)
 			BUSY.Put(0, 0, GetTime())
 		end
 		speaking = id
-		beat.still = false
+		beat.Stir()
 		if def then Fill(medal, id, def) end
 		medal.inside.at = Quiet() and nil or GetTime()
 		medal.inside:SetAlpha(Quiet() and 1 or 0)
@@ -658,7 +715,7 @@ end
 
 local function Aim(width)
 	glide.from, glide.to, glide.at = glide.w, width, GetTime()
-	beat.still = false
+	beat.Stir()
 	if Quiet() or not box:IsShown() or glide.w <= 1 then Settle() end
 end
 
@@ -690,8 +747,6 @@ function Lay()
 		if ink == C.text then ink = letters.title end
 		if underInk == C.head then underInk = letters.under end
 	end
-	strip.title:SetShadowOffset(1, -1)
-	strip.title:SetShadowColor(0, 0, 0, 1)
 	strip.title:SetText(title)
 	strip.under:SetText(under)
 	UI.Ink(strip.title, ink)
@@ -706,13 +761,12 @@ function Lay()
 	strip.right:SetShown(beside)
 	if beside then
 		UI.TitleFace(strip.right, size)
-		strip.right:SetShadowOffset(1, -1)
-		strip.right:SetShadowColor(0, 0, 0, 1)
 		strip.right:SetText(right)
 		UI.Ink(strip.right, ink)
 		taken = Px(BESIDE, ppu) + Steady(strip.right, 0)
 	end
-	local words = math.max(Steady(strip.title, WIDEST) + taken, Steady(strip.under, 0))
+	local titleWide = Steady(strip.title, WIDEST) + taken
+	local words = math.max(titleWide, Steady(strip.under, 0))
 	-- Words too long for the plate with nothing under them (an error, a server's line) step down a size
 	-- and, if still too long, stand on two lines: the game would cut them short with an ellipsis.
 	local lines = 1
@@ -728,25 +782,29 @@ function Lay()
 		end
 	end
 	words = math.ceil(math.min(WIDEST, math.max(LEAST, words)) * ppu) / ppu
+	-- (What a line under a one-line title, said anew, is measured against: Under.)
+	beat.titleWide, beat.words, beat.ppu = under ~= "" and not big and titleWide or nil, words, ppu
 	-- (Cut short past WIDEST: the game ends a line too long with an ellipsis.)
 	strip.title:SetWidth(words - taken)
 	strip.under:SetWidth(words)
 	-- The two lines as a block centred on the plate, each on its baseline.
 	local x = Px(R + INSET, ppu)
-	local titleCaps, underCaps = CAPS * size + (lines - 1) * size * LEADING, (under ~= "") and CAPS * UNDER or 0
+	local titleShare, titleCap = LineOf(strip.title, size)
+	local underShare, underCap = LineOf(strip.under, UNDER)
+	local titleCaps, underCaps = titleCap * size + (lines - 1) * size * LEADING, (under ~= "") and underCap * UNDER or 0
 	local block = titleCaps + (under ~= "" and BETWEEN + underCaps or 0)
-	local base = math.floor(((TALL - block) / 2 - LIFT + CAPS * size) * ppu + 0.5) / ppu
+	local base = math.floor(((TALL - block) / 2 - LIFT + titleCap * size) * ppu + 0.5) / ppu
 	-- (An outlined title's letters begin its lead in from its left: set that much to the left, they begin where the
 	-- plain line under them does.)
-	Seat(strip.title, size, TITLE_SHARE, x - Theme.Lead(strip.title), base)
+	Seat(strip.title, size, titleShare, x - Theme.Lead(strip.title), base)
 	if lines > 1 then strip.title:SetHeight(size * LEADING * lines + 2) end
 	-- (On the title's baseline, ending where the words do: it stands still as it counts and as the plate glides.)
 	if beside then
 		strip.right:SetHeight(size)
 		strip.right:ClearAllPoints()
-		strip.right:SetPoint("TOPRIGHT", strip, "TOPLEFT", x + words, -(base - size * TITLE_SHARE))
+		strip.right:SetPoint("TOPRIGHT", strip, "TOPLEFT", x + words, -(base - size * titleShare))
 	end
-	Seat(strip.under, UNDER, NAME_SHARE, x, math.floor((base + BETWEEN + underCaps) * ppu + 0.5) / ppu)
+	Seat(strip.under, UNDER, underShare, x, math.floor((base + BETWEEN + underCaps) * ppu + 0.5) / ppu)
 	strip.under:SetShown(under ~= "")
 	-- The plate's frame on each side in the look worn (Top.Make.FillIn): what lies over the plate stands inside it,
 	-- its end keeps END's room from the frame's inner face and its lights hang from that face, as they do from the
@@ -762,7 +820,9 @@ function Lay()
 	-- The notices at the plate's right end, a hairline before them; the alarm last, at its end.
 	local gap, sep = Px(GAP, ppu), Px(SEP, ppu)
 	local at = x + words
-	local items, alarm = {}, nil
+	-- (Filled in place each time: nothing made.)
+	local items, wide, alarm = beat.items, beat.wide, nil
+	for i = #items, 1, -1 do items[i] = nil end
 	for _, id in ipairs(order) do
 		if notices[id].fill and not alarm then alarm = id else items[#items + 1] = id end
 	end
@@ -772,18 +832,19 @@ function Lay()
 	-- the plate's right end, the last nearest it.
 	local high = Px(TALL, ppu)
 	strip.mask:SetHeight(high)   -- (the weave's mask as tall as the plate: the frame alone says where it ends)
-	local used, wide, run = {}, {}, 0
+	local run = 0
+	for _, b in pairs(cells) do b.used = false end
 	for i, id in ipairs(items) do
 		local b = cells[id] or Cell(id)
 		cells[id] = b
-		used[id] = true
+		b.used = true
 		wide[i] = Dress(b, notices[id], ppu)
 		run = run + wide[i] + (i < #items and gap or 0)
 	end
 	local alarmWide = 0
 	if alarm then
 		cells[alarm] = cells[alarm] or Cell(alarm)
-		used[alarm] = true
+		cells[alarm].used = true
 		alarmWide = Dress(cells[alarm], notices[alarm], ppu)
 	end
 	-- (From the plate's right end to the last notice's: the end's room; with an alarm, which is the plate's end
@@ -853,8 +914,8 @@ function Lay()
 		b:Show()
 		b.light:Show()
 	end
-	for id, b in pairs(cells) do
-		if not used[id] then
+	for _, b in pairs(cells) do
+		if not b.used then
 			b:Hide()
 			b.light:Hide()
 			b.hatch:Hide()
@@ -869,8 +930,12 @@ function Lay()
 	local voice = speaking and voices[speaking]
 	local bar = voice ~= nil and voice.fill ~= nil and not headline and not Shy.Top.Hanging()
 	local hung = list ~= nil and list:IsShown()
-	local left, right, lip = Shy.Top.Bay()
-	if hung then width = math.max(width, list.need + left + right) end
+	-- (The drawer's bay is asked only with the list in it: asking dresses the drawer for the look.)
+	local left, right, lip
+	if hung then
+		left, right, lip = Shy.Top.Bay()
+		width = math.max(width, list.need + left + right)
+	end
 	Shy.Top.Want(box, bar and 0 or width)
 	local own = width
 	if not bar then width = math.max(width, Shy.Top.Width()) end
@@ -880,7 +945,7 @@ function Lay()
 	-- and a count growing shorter keeps its last digit where it was.
 	if voice ~= nil and voice.fill ~= nil and beside then
 		strip.right:ClearAllPoints()
-		strip.right:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -(own - x - words), -(base - size * TITLE_SHARE))
+		strip.right:SetPoint("TOPRIGHT", strip, "TOPRIGHT", -(own - x - words), -(base - size * titleShare))
 	end
 	Look(plaque)
 	strip:SetHeight(high)
@@ -888,12 +953,38 @@ function Lay()
 	HUD.Resize(box, width + 2 * Px(R, ppu), Px(CIRCLE, ppu))
 	Aim(width)
 	Snap()
-	-- The list in the drawer's bay: from its inner face to its inner face under the plate, flowing with the plate.
+	-- The list in the drawer's bay: from its inner face to its inner face under the plate (the column turned, over it),
+	-- flowing with the plate.
 	if hung then
 		list:ClearAllPoints()
-		list:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", left, -lip)
-		list:SetPoint("TOPRIGHT", strip, "BOTTOMRIGHT", -right, -lip)
+		if Shy.Top.Up() then
+			list:SetPoint("BOTTOMLEFT", strip, "TOPLEFT", left, lip)
+			list:SetPoint("BOTTOMRIGHT", strip, "TOPRIGHT", -right, lip)
+		else
+			list:SetPoint("TOPLEFT", strip, "BOTTOMLEFT", left, -lip)
+			list:SetPoint("TOPRIGHT", strip, "BOTTOMRIGHT", -right, -lip)
+		end
 	end
+end
+
+-- Only the line under the title is said anew (how far, where you are): its words set, and true when the plate
+-- stands as wide for them, so nothing else is laid. Only a number changed: as wide (Steady measures the words with
+-- every digit a 0), and nothing is measured. Else, measured as Lay would.
+function beat.Under(under, was)
+	if issecretvalue(under) or issecretvalue(was) or under == "" or was == "" then return false end
+	local fs = strip.under
+	if beat.Shaped(under, was) then
+		fs:SetText(under)
+		return true
+	end
+	if not beat.titleWide then return false end
+	fs:SetWidth(0)
+	fs:SetText(under)
+	local ppu = beat.ppu
+	local words = math.max(beat.titleWide, Steady(fs, 0))
+	words = math.ceil(math.min(WIDEST, math.max(LEAST, words)) * ppu) / ppu
+	fs:SetWidth(beat.words)
+	return words == beat.words
 end
 
 -- Shown while anything is posted or a voice speaks (your level always does); faded in as it comes.
@@ -1024,9 +1115,7 @@ function BUSY.Step(now, elapsed)
 	BUSY.Put(k, lit, now)
 end
 
-local function Tick(_, elapsed)
-	beat.clock = beat.clock + elapsed
-	if beat.still and beat.clock < EVERY then return end
+local function Tick(elapsed)
 	-- (Still, unless something moves below or is set moving meanwhile: a voice changed, the plate laid wider.)
 	beat.still = true
 	local now = GetTime()
@@ -1059,8 +1148,8 @@ local function Tick(_, elapsed)
 		strip.light:SetAlpha(0.6 + 0.4 * b)
 	end
 	local moving = leaving or u < 1 or inside.at ~= nil or BUSY.state ~= nil or BUSY.k > 0 or (voice ~= nil and voice.pulse == true)
-	if beat.clock >= EVERY then
-		beat.clock = 0
+	if now >= beat.due then
+		beat.due = now + EVERY
 		Expire(now)
 		if leaving then moving = true end
 		if Current() ~= speaking then
@@ -1072,16 +1161,7 @@ local function Tick(_, elapsed)
 				local title, under = Value(def.title, def) or "", Value(def.under, def) or ""
 				local was = strip.under:GetText() or ""
 				local sameTitle = Same(title, strip.title:GetText())
-				if not (sameTitle and Same(under, was)) then
-					-- Only a number under it changed (where you are, walking): the plate is as wide (Steady
-					-- measures the words with every digit a 0), so only the words are set.
-					if sameTitle and not issecretvalue(under) and not issecretvalue(was) and under ~= "" and was ~= ""
-						and Zeroed(under) == Zeroed(was) then
-						strip.under:SetText(under)
-					else
-						Lay()
-					end
-				end
+				if not (sameTitle and Same(under, was)) and not (sameTitle and beat.Under(under, was)) then Lay() end
 			end
 		end
 	end
@@ -1103,6 +1183,44 @@ local function Tick(_, elapsed)
 	if moving then beat.still = false end
 end
 
+-- A voice whose words are functions read on a timer (none that says itself when they change).
+local function Polled()
+	local def = speaking and voices[speaking]
+	return def ~= nil and not def.told and not headline
+		and (type(def.title) == "function" or type(def.under) == "function" or type(def.busy) == "function")
+end
+
+local function Ring()
+	-- (A timer overtaken by a sooner one finds nothing due, and does nothing.)
+	if GetTime() >= beat.wakeAt - 0.01 then
+		beat.wakeAt = math.huge
+		beat.driver:Wake()
+	end
+end
+
+-- The head's driver: a frame of it while something moves; then off until the soonest of a time running out (a
+-- notice's or a voice's hold) and the next reading of a voice's words.
+local function Run(elapsed)
+	Tick(elapsed)
+	if not beat.still then return true end
+	local now, soonest = GetTime(), math.huge
+	for _, def in pairs(notices) do
+		if def.untilAt and not def.leaving and def.untilAt < soonest then soonest = def.untilAt end
+	end
+	for _, def in pairs(voices) do
+		if def.untilAt and def.untilAt < soonest then soonest = def.untilAt end
+	end
+	if Polled() then
+		local read = Shy.Moving() and beat.due or beat.due - EVERY + RESTING
+		if read < soonest then soonest = read end
+	end
+	if soonest < beat.wakeAt then
+		beat.wakeAt = soonest
+		C_Timer.After(math.max(0, soonest - now), Ring)
+	end
+	return false
+end
+
 -- Your level, and where you are: the head's own voice. The area and the zone, no coordinates: the guide says
 -- where to go.
 
@@ -1111,8 +1229,9 @@ local function Caps(text)
 	return text:upper()
 end
 
+-- (Told: the zone's events lay the plate again, so its words are never read on a timer.)
 local LEVEL = {
-	priority = 0, arc = true,
+	priority = 0, arc = true, told = true,
 	title = function()
 		local area = GetMinimapZoneText()
 		if area == nil or (not issecretvalue(area) and area == "") then return GetZoneText() end
@@ -1152,7 +1271,7 @@ function N.Picture(parent, def)
 	Shape(f, p, PLATE_Y, CIRCLE, true, TALL)
 	Look(p)
 	local light = f:CreateTexture(nil, "ARTWORK")
-	light:SetTexture(MEDIA .. "HoverLight")
+	UI.Mipped(light, MEDIA .. "HoverLight")
 	light:SetHeight(LIGHT)
 	UI.Tint(light, def.color or Theme.Accent, 0.85)
 	f.title = Words(f, UI.TitleFont(TITLE))
@@ -1165,7 +1284,7 @@ function N.Picture(parent, def)
 	f.circle:SetPoint("CENTER", f, "LEFT", CIRCLE, 0)
 	f.circle:EnableMouse(false)
 	local face = f.circle:CreateTexture(nil, "ARTWORK", nil, -1)
-	face:SetTexture(MEDIA .. "Dial")
+	UI.Mipped(face, MEDIA .. "Dial")
 	face:SetSize(FACE, FACE)
 	face:SetPoint("CENTER")
 	UI.Tint(face, Theme.skin.metal)
@@ -1180,7 +1299,7 @@ function N.Picture(parent, def)
 		over:SetFrameLevel(rim:GetFrameLevel() + 2)
 		def.seat(f.circle, over)
 	else
-		local level = Words(f.circle, UI.TitleFont(19))
+		local level = Words(f.circle, UI.TitleFont(UI.TYPE.badge))
 		level:SetText(tostring(UnitLevel("player") or 1))
 		UI.Ink(level, C.text)
 		Theme.Centre(level, f.circle)
@@ -1200,15 +1319,17 @@ function N.Picture(parent, def)
 		words = math.min(widest, math.max(LEAST, math.ceil((words + FIT) / STEP) * STEP))
 		self.title:SetWidth(words)
 		self.under:SetWidth(words)
-		local titleCaps, underCaps = CAPS * TITLE, (under ~= "") and CAPS * UNDER or 0
+		local titleShare, titleCap = LineOf(self.title, TITLE)
+		local underShare, underCap = LineOf(self.under, UNDER)
+		local titleCaps, underCaps = titleCap * TITLE, (under ~= "") and underCap * UNDER or 0
 		local block = titleCaps + (under ~= "" and BETWEEN + underCaps or 0)
 		local base = (TALL - block) / 2 - LIFT + titleCaps
 		self.title:SetHeight(TITLE)
 		self.title:ClearAllPoints()
-		self.title:SetPoint("TOPLEFT", self, "TOPLEFT", CIRCLE + x - Theme.Lead(self.title), -(PLATE_Y + base - TITLE * TITLE_SHARE))
+		self.title:SetPoint("TOPLEFT", self, "TOPLEFT", CIRCLE + x - Theme.Lead(self.title), -(PLATE_Y + base - TITLE * titleShare))
 		self.under:SetHeight(UNDER)
 		self.under:ClearAllPoints()
-		self.under:SetPoint("TOPLEFT", self, "TOPLEFT", CIRCLE + x, -(PLATE_Y + base + BETWEEN + underCaps - UNDER * NAME_SHARE))
+		self.under:SetPoint("TOPLEFT", self, "TOPLEFT", CIRCLE + x, -(PLATE_Y + base + BETWEEN + underCaps - UNDER * underShare))
 		self.under:SetShown(under ~= "")
 		light:ClearAllPoints()
 		light:SetPoint("TOPLEFT", self, "TOPLEFT", CIRCLE + R, -PLATE_Y)
@@ -1226,18 +1347,75 @@ end
 
 -- The list
 -- It hangs in the head's drawer (Shy.Top): cells of the tray, from the drawer's inner face to its inner face, the
--- first under the plate's foot. The column lays the drawer round it and stands what else hangs there under it.
+-- first under the plate's foot (over its top, the column turned). The column lays the drawer round it and stands what
+-- else hangs there past it.
 
 local rowPool, labelPool = {}, {}
 local CELL = Make.CELL
 
--- A notice's heading: its sign and title in its color, a hairline fading out either side.
+-- A notice's heading: its sign and title in its color, a hairline fading out either side, and a × at its right end
+-- that dismisses it. Its click is its notice's own (the list closing first), its right-click the notice's menu.
 local function Label(i)
 	local l = labelPool[i]
 	if l then return l end
 	l = Make.Heading(list)
+	l.hit = CreateFrame("Button", nil, l)
+	l.hit:SetAllPoints()
+	l.hit:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	l.lit = l.hit:CreateTexture(nil, "BACKGROUND", nil, 1)
+	l.lit:SetAllPoints()
+	l.lit:SetColorTexture(1, 1, 1, CELL.HOT)
+	l.lit:Hide()
+	l.hit:SetScript("OnEnter", function() l.lit:SetShown(l.clicks == true) end)
+	l.hit:SetScript("OnLeave", function() l.lit:Hide() end)
+	l.hit:SetScript("OnClick", function(self, button)
+		local def = notices[l.id]
+		if not def then return end
+		if button == "RightButton" then
+			Menu(self, l.id)
+		elseif def.click then
+			N.Close()
+			def.click(self)
+		end
+	end)
+	l.cross = CreateFrame("Button", nil, l)
+	l.cross:SetSize(CROSS, CROSS)
+	l.cross:SetPoint("RIGHT", l, "RIGHT", -2, 0)
+	l.cross:SetFrameLevel(l.hit:GetFrameLevel() + 1)
+	l.cross.glyph = l.cross:CreateTexture(nil, "OVERLAY")
+	UI.Mipped(l.cross.glyph, UI.CLOSE_GLYPH)
+	l.cross.glyph:SetSize(CROSS_GLYPH, CROSS_GLYPH)
+	l.cross.glyph:SetPoint("CENTER")
+	UI.Tint(l.cross.glyph, C.dim)
+	l.cross:SetScript("OnEnter", function(self) UI.Tint(self.glyph, C.hot) end)
+	l.cross:SetScript("OnLeave", function(self) UI.Tint(self.glyph, C.dim) end)
+	l.cross:SetScript("OnClick", function()
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		N.Dismiss(l.id)
+	end)
 	labelPool[i] = l
 	return l
+end
+
+-- Dresses a heading for notice `id`; returns the width it needs. Its words stay on the tray's middle, so the ×
+-- takes its room on both sides.
+local function DressLabel(l, id, def)
+	l.id = id
+	l.clicks = def.click ~= nil
+	l.lit:Hide()
+	local need = l:Set({ sign = def.glyph, file = not def.glyph and (def.icon or BUG_ART) or nil,
+		title = def.title, color = def.color }) or LIST_MOST
+	local dismiss = def.dismiss ~= false
+	l.cross:SetShown(dismiss)
+	UI.Tint(l.cross.glyph, C.dim)
+	l.right:ClearAllPoints()
+	l.right:SetPoint("LEFT", l.words, "RIGHT", 6, 0)
+	if dismiss then
+		l.right:SetPoint("RIGHT", l.cross, "LEFT", 0, 0)
+		return need + 2 * CROSS
+	end
+	l.right:SetPoint("RIGHT", l, "RIGHT", -CELL.PAD, 0)
+	return need
 end
 
 local function RowTip(r)
@@ -1268,12 +1446,7 @@ local function Row(i)
 		local row, def = self.row, notices[self.id]
 		if not row then return end
 		if button == "RightButton" then
-			if def and def.menu then
-				UI.ContextMenu(self, function(root)
-					if def.title then root:CreateTitle(def.title) end
-					def.menu(root)
-				end)
-			end
+			if def then Menu(self, self.id) end
 		elseif IsModifiedClick("CHATLINK") then
 			local link = row.link or (row.spell and C_Spell.GetSpellLink(row.spell))
 			if link then ChatFrameUtil.InsertLink(link) end
@@ -1296,15 +1469,30 @@ local function DressRow(r, row, def)
 		right = row.right or "", rightColor = row.rightColor or C.head, indent = row.indent }) or LIST_MOST
 end
 
--- Every notice with rows, its heading then its rows, one right on the next across the list's whole width (they
--- flow with it as the plate glides). list.need: the width its words need.
+-- The list's last cell, with two or more to dismiss: one click dismisses them all.
+local function Foot()
+	if list.foot then return list.foot end
+	local f = Make.Cell(list, "Button")
+	f:RegisterForClicks("LeftButtonUp")
+	f:SetScript("OnEnter", function(self) self:Hot(true) end)
+	f:SetScript("OnLeave", function(self) self:Hot(false) end)
+	f:SetScript("OnClick", function()
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		N.DismissAll()
+	end)
+	list.foot = f
+	return f
+end
+
+-- Every notice, its heading then its rows, one right on the next across the list's whole width (they flow with it
+-- as the plate glides), then the foot. list.need: the width its words need.
 local function Lines()
 	wipe(laid)
-	local sections = {}
+	local sections, dismissable = {}, 0
 	for _, id in ipairs(order) do
 		local def = notices[id]
-		local rows = Rows(def)
-		if rows then sections[#sections + 1] = { id = id, def = def, rows = rows } end
+		sections[#sections + 1] = { id = id, def = def, rows = Rows(def) or {} }
+		if def.dismiss ~= false then dismissable = dismissable + 1 end
 	end
 	if #sections == 0 then return false end
 	local need, y, nRow, nLabel = LIST_LEAST, 0, 0, 0
@@ -1320,8 +1508,7 @@ local function Lines()
 		local def = section.def
 		nLabel = nLabel + 1
 		local l = Label(nLabel)
-		need = math.max(need, l:Set({ sign = def.glyph, file = not def.glyph and (def.icon or BUG_SMALL) or nil,
-			title = def.title, color = def.color }) or 0)
+		need = math.max(need, DressLabel(l, section.id, def))
 		Stand(l)
 		local entry = { id = section.id, label = (def.title or ""), rows = {} }
 		for _, row in ipairs(section.rows) do
@@ -1335,7 +1522,18 @@ local function Lines()
 		laid[#laid + 1] = entry
 	end
 	for i = nRow + 1, #rowPool do rowPool[i]:Hide() rowPool[i].row = nil end
-	for i = nLabel + 1, #labelPool do labelPool[i]:Hide() end
+	for i = nLabel + 1, #labelPool do
+		labelPool[i]:Hide()
+		labelPool[i].id = nil
+	end
+	local foot = (dismissable > 1 or list.foot) and Foot()
+	if dismissable > 1 then
+		foot:Hot(false)
+		need = math.max(need, foot:Set({ tab = false, said = "Dismiss all", saidColor = C.head }) or 0)
+		Stand(foot)
+	elseif foot then
+		foot:Hide()
+	end
 	list.need = 2 * math.ceil(math.min(LIST_MOST, need) / 2)
 	list:SetHeight(math.max(1, y - CELL.RULE))
 	return true
@@ -1360,17 +1558,20 @@ local function Close()
 	Hung()
 end
 
+-- It comes up over a moment, and is still after.
 local function Watch(self, elapsed)
-	if self.shown < 1 then
-		self.shown = math.min(1, self.shown + elapsed / OPEN)
-		self:SetAlpha(self.shown)
-	end
-	if self:IsMouseOver() or strip:IsMouseOver() or medal:IsMouseOver() then
-		self.away = 0
-	else
-		self.away = self.away + elapsed
-		if self.away >= LINGER then Close() end
-	end
+	self.shown = math.min(1, self.shown + elapsed / OPEN)
+	self:SetAlpha(self.shown)
+	if self.shown >= 1 then self:SetScript("OnUpdate", nil) end
+end
+
+-- What a click opened stays until a click lets it go: a press anywhere off the head and its list closes it. A press
+-- on a menu one of its notices opened is the menu's (it closes itself).
+local function Away(self)
+	if not self:IsShown() then return end
+	if UI.MenuOwner() ~= nil then return end
+	if self:IsMouseOver() or strip:IsMouseOver() or medal:IsMouseOver() then return end
+	Close()
 end
 
 local function Open(id)
@@ -1378,7 +1579,9 @@ local function Open(id)
 	if not list then
 		list = CreateFrame("Frame", nil, box)
 		list:SetHeight(1)
-		list:SetScript("OnUpdate", Watch)
+		list:SetScript("OnShow", function(self) self:RegisterEvent("GLOBAL_MOUSE_DOWN") end)
+		list:SetScript("OnHide", function(self) self:UnregisterEvent("GLOBAL_MOUSE_DOWN") end)
+		list:SetScript("OnEvent", Shy.Clocked("notices: a press off the list", Away))
 		list:Hide()
 	end
 	list:SetFrameLevel(strip:GetFrameLevel() + 20)
@@ -1395,8 +1598,8 @@ local function Open(id)
 	if not list:IsShown() then
 		list.shown = Quiet() and 1 or 0
 		list:SetAlpha(list.shown)
+		if list.shown < 1 then list:SetScript("OnUpdate", Watch) end
 	end
-	list.away = 0
 	list:Show()
 	Hung()
 end
@@ -1444,18 +1647,17 @@ local function Build()
 	if box then return end
 	parts = Parts()
 	box = HUD.Create({
-		id = "shy.notices", title = "Head",
+		id = "shy.notices", title = "Notices",
 		width = 200, height = CIRCLE,
-		-- (In layout mode its mover lies over the whole column it leads: its name at its top, on the head.)
-		label = "TOP",
-		point = { "TOP", "TOP", 0, -4 },
+		point = { "TOP", "TOP", 0, -4 }, group = "screen",
 		-- (With nothing of the family on, the game as it is: it comes only to say something.)
 		shown = function() return parts or next(notices) ~= nil end,
 		grip = false,
 		-- The column's head: what hangs under it hangs in its drawer, from its plate's foot (the circle's foot
-		-- stands that much lower); its own list hangs there first.
+		-- stands that much lower), or turned over it from its plate's top; its own list hangs there first.
 		top = { order = 5, sample = Sample, wrap = true, head = true,
 			foot = function() return box:GetHeight() - PLATE_Y - strip:GetHeight() end,
+			crown = function() return PLATE_Y end,
 			hangs = function() return list end },
 	})
 	-- The plaque on a frame of its own, so its shadow is never cut; the words and notices on one that cuts
@@ -1479,7 +1681,7 @@ local function Build()
 	strip.mask = Make.PlateMask(strip, true)
 	strip.mask:SetPoint("TOPRIGHT", strip, "TOPRIGHT", 0, 0)
 	strip.light = strip:CreateTexture(nil, "ARTWORK", nil, 1)
-	strip.light:SetTexture(MEDIA .. "HoverLight")
+	UI.Mipped(strip.light, MEDIA .. "HoverLight")
 	strip.light:SetHeight(LIGHT)
 	UI.LookLight(strip.light)
 	strip.title = Words(strip, UI.TitleFont(TITLE))
@@ -1496,7 +1698,11 @@ local function Build()
 	medal:SetPoint("CENTER", strip, "LEFT", 0, 0)
 	medal:SetFrameLevel(strip:GetFrameLevel() + 6)
 	Mouse(medal)
-	strip:SetScript("OnUpdate", Shy.Clocked("notices: the head's frame", Tick))
+	beat.driver = Shy.Driver(strip, "notices: the head's frame", Run)
+	-- (Set off walking: a voice whose words are read is read at the walking pace.)
+	Shy:On("SHY_MOVING", function(moving)
+		if moving and Polled() then beat.driver:Wake() end
+	end)
 	local snapping = false
 	local function Again()
 		if snapping then return end
@@ -1533,15 +1739,27 @@ local function Build()
 		Close()
 		Show()
 	end)
-	Shy:On("SHY_THEME", function()
+	-- A theme change: the circle and the plate in its colors and look, as the head shows (Top dresses the plaque).
+	local function Redress()
 		medal:Arc()
-		Speak(true)
+		local was = speaking
+		Speak()
+		if speaking == was then
+			local def = speaking and voices[speaking]
+			if def then Fill(medal, speaking, def) end
+			Lay()
+		end
 		Refresh()
+	end
+	Shy:On("SHY_THEME", function()
+		if not Shy.WhenSeen(box, "theme", Redress) then Redress() end
 	end)
 	-- The column's width changed (a row under the head wants more, or less): laid at it.
 	Shy:On("SHY_TOP_WIDTH", function() Lay() end)
 	-- Something hangs in the drawer, or nothing does any more: a bar is as wide as the drawer needs meanwhile.
 	Shy:On("SHY_TOP_HUNG", function() Lay() end)
+	-- The column turned over the head (or back): its list hangs the other way.
+	Shy:On("SHY_TOP_TURNED", function() Lay() end)
 	-- The words changed font: measured again, the level's among them.
 	Shy:On("SHY_FONT", function()
 		if medal.level:IsShown() then Theme.Centre(medal.level, medal.inside) end
@@ -1567,10 +1785,9 @@ function N.Post(id, def)
 	-- New, or more than there was: the notice lights once, out of a fight.
 	local cell = cells[id]
 	local more = old and type(def.count) == "number" and type(old.count) == "number" and def.count > old.count
-	if cell and (not old or more) and not Quiet() then
-		cell.lit = GetTime()
-		beat.still = false
-	end
+	if cell and (not old or more) and not Quiet() then cell.lit = GetTime() end
+	-- (Its time, if it has one, is counted from now.)
+	beat.Stir()
 	Refresh()
 	Shy:Fire("SHY_NOTICES", #order)
 end
@@ -1584,6 +1801,23 @@ function N.Clear(id)
 	Show()
 	Refresh()
 	Shy:Fire("SHY_NOTICES", #order)
+end
+
+-- The player sends it away: its owner's `dismiss` runs, and it goes even if that left it up. An owner that posted it
+-- afresh meanwhile keeps the new one.
+function N.Dismiss(id)
+	local def = notices[id]
+	if not def or def.dismiss == false then return end
+	if type(def.dismiss) == "function" then def.dismiss() end
+	if notices[id] ~= def then return end
+	N.Clear(id)
+	if def.gone then def.gone() end
+end
+
+function N.DismissAll()
+	local ids = {}
+	for i, id in ipairs(order) do ids[i] = id end
+	for _, id in ipairs(ids) do N.Dismiss(id) end
 end
 
 function N.Get(id)
@@ -1604,6 +1838,8 @@ function N.Voice(id, def)
 		voices[id] = nil
 	end
 	if not medal then return end
+	-- (Its time, if it has one, is counted from now.)
+	beat.Stir()
 	-- (The same voice posted again: its words and circle are laid afresh, with no fade.)
 	if id == speaking and def then
 		Fill(medal, id, def)
@@ -1611,6 +1847,12 @@ function N.Voice(id, def)
 		return
 	end
 	Speak()
+end
+
+function N.Said(id)
+	if not medal or id ~= speaking then return end
+	beat.due = 0
+	beat.Stir()
 end
 
 function N.Share(id, share)
@@ -1689,6 +1931,44 @@ local function Gist(entry)
 	return first
 end
 
+-- The notice and the voice, made once: each new count changes their words alone.
+local BUGS = {
+	order = 90, icon = BUG_ART, color = C.bad, fill = CRIMSON,
+	says = "Click opens the errors. Right-click to copy or clear them.",
+	note = function()
+		local times = 0
+		for _, entry in ipairs(Shy.Errors.List()) do times = times + entry.count end
+		return times == 1 and "Once" or (times .. " times in all")
+	end,
+	click = function() Shy.Errors.Open() end,
+	-- (Dismissed, they are read: still in the bag, no longer new.)
+	dismiss = function()
+		local E = Shy.Errors
+		for _, entry in ipairs(E.List()) do
+			if entry.fresh and entry.key then E.Read(entry.key) end
+		end
+	end,
+	dismissText = "Mark them read",
+	menu = function(root)
+		local E = Shy.Errors
+		root:CreateButton("Open the errors", function() E.Open() end)
+		if E.CopyAll then root:CreateButton("Copy the report", function() E.CopyAll() end) end
+		root:CreateButton("Clear the errors", function() E.Clear() end)
+		root:CreateCheckbox("Show the game's error window", function() return E.Popup() end, function() E.SetPopup(not E.Popup()) end)
+	end,
+	voice = { priority = 20, hold = 3, glyph = BUG, color = CRIMSON, click = function() Shy.Errors.Open() end },
+}
+
+-- The error caught last: the latest, and of two at once the one put in the bag later.
+local function Newest(list)
+	local newest, at = nil, -1
+	for _, entry in ipairs(list) do
+		local last = entry.last or 0
+		if last >= at then newest, at = entry, last end
+	end
+	return newest
+end
+
 local function Errors()
 	local E = Shy.Errors
 	if not E or Shy.Bare() then return end   -- (no head before setup: /shy errors has them)
@@ -1698,31 +1978,18 @@ local function Errors()
 		N.Clear("errors")
 		return
 	end
-	N.Post("errors", {
-		order = 90, icon = BUG_SMALL, color = C.bad, fill = CRIMSON, count = fresh,
-		title = fresh == 1 and "A new error" or (fresh .. " new errors"),
-		says = "Click opens the errors. Right-click to copy or clear them.",
-		note = function()
-			local times = 0
-			for _, entry in ipairs(E.List()) do times = times + entry.count end
-			return times == 1 and "Once" or (times .. " times in all")
-		end,
-		click = function() E.Open() end,
-		menu = function(root)
-			root:CreateButton("Open the errors", function() E.Open() end)
-			if E.CopyAll then root:CreateButton("Copy the report", function() E.CopyAll() end) end
-			root:CreateButton("Clear the errors", function() E.Clear() end)
-			root:CreateCheckbox("Show the game's error window", function() return E.Popup() end, function() E.SetPopup(not E.Popup()) end)
-		end,
-	})
+	-- (The same count up and said already: nothing new.)
+	local up = notices.errors
+	if up and up.count == fresh and told == fresh then return end
+	BUGS.count = fresh
+	BUGS.title = fresh == 1 and "A new error" or (fresh .. " new errors")
+	N.Post("errors", BUGS)
 	if fresh > told and not Quiet() then
-		local newest = E.Sorted and E.Sorted()[1]
-		N.Voice("error", {
-			priority = 20, hold = 3, glyph = BUG, color = CRIMSON, count = tostring(fresh),
-			title = newest and Gist(newest) or "A new error",
-			under = newest and newest.addon and Caps(newest.addon) or "",
-			click = function() E.Open() end,
-		})
+		local newest, voice = Newest(E.List()), BUGS.voice
+		voice.count = tostring(fresh)
+		voice.title = newest and Gist(newest) or "A new error"
+		voice.under = newest and newest.addon and Caps(newest.addon) or ""
+		N.Voice("error", voice)
 	end
 	told = fresh
 end

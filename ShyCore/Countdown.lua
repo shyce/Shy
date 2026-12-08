@@ -153,6 +153,7 @@ local function Start()
 	button = Shy.MinimapButton({
 		name = "ShyCountdownButton",
 		label = "Launch",
+		menuIcon = function() return UI.MenuGlyph("clock") end,
 		detail = function() return Clock(LAUNCH - GetServerTime()) end,
 		icon = function(parent)
 			face = Shy.Maps.Mark(parent, FACE)

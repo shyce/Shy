@@ -31,8 +31,7 @@ local function ClassWord(unit)
 	local class, token = UnitClass(unit)
 	class, token = Open(class), Open(token)
 	if not class then return nil end
-	local color = token and C_ClassColor.GetClassColor(token)
-	return { text = class, color = color and { color:GetRGB() } or nil }, token
+	return { text = class, color = token and ns.ClassColor(token) or nil }, token
 end
 
 -- Whether an ally player's class is already said: their bar is in its color (ShyTip colors them by class) and their
@@ -129,7 +128,7 @@ end
 -- Marks: what their nameplate carries, standing past the plaque's point
 
 local function Picture(art, file, coords, color)
-	art:SetTexture(file)
+	UI.Mipped(art, file)
 	if coords then art:SetTexCoord(unpack(coords)) else art:SetTexCoord(0, 1, 0, 1) end
 	art:SetVertexColor(color[1], color[2], color[3])
 end
@@ -147,7 +146,7 @@ local function TagSeat(tag)
 			seat.over = seat:CreateTexture(nil, "OVERLAY")
 			for _, key in ipairs(LAYERS) do seat[key]:SetAllPoints() end
 			seat.art:SetAllPoints()
-			seat.count = UI.Words(seat, UI.NameFont(9), { 1, 1, 1 })
+			seat.count = UI.Words(seat, UI.NameFont(UI.TYPE.tiny), { 1, 1, 1 })
 			-- Beside the mark, on its middle (as a nameplate's count is): the plaque's compartment makes room for it.
 			seat.count:SetPoint("LEFT", seat, "RIGHT", 2, UI.NameLift(9))
 		end

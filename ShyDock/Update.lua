@@ -1,8 +1,8 @@
 -- Layout updates (Layout.lua, L.SHAPE): a console set up before a release moved what a setup writes is offered the
 -- new places on a card over the console, at every login until the player picks. "Update" moves only what is as
 -- the setup left it; "Keep mine" asks no more for this update; × asks again next login. An update that would move
--- nothing marks the console current with no card. After the update's reload a notice says it is done, and its
--- right click puts the old layout back. Never in a fight, in Edit Mode or layout mode, or while setup is open.
+-- nothing marks the console current with no card. After the update's reload a notice says it is done; its list
+-- and its right click put the old layout back. Never in a fight, in Edit Mode or layout mode, or while setup is open.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -29,10 +29,10 @@ function U.Hide()
 	end
 end
 
--- "Your layout has new places for 3 pieces. Anything you moved stays where you put it."
+-- "Your console has new places for 3 pieces. Anything you moved stays where you put it."
 function U.Words(moved)
 	local pieces = moved == 1 and "one piece" or (moved .. " pieces")
-	return ("Your layout has new places for %s. Anything you moved stays where you put it."):format(pieces)
+	return ("Your console has new places for %s. Anything you moved stays where you put it."):format(pieces)
 end
 
 local function Build()
@@ -42,10 +42,10 @@ local function Build()
 	card:SetFrameStrata("HIGH")
 	card:EnableMouse(true)   -- so clicks don't fall through to the world
 	card:Hide()
-	UI.Head(card, { title = "Layout update", close = function() U.Hide() end })
+	UI.Head(card, { title = "Console update", close = function() U.Hide() end })
 	local body = UI.Body(card)
 	UI.BodyFit(card, W, H)
-	card.words = UI.Text(body, "", 12)
+	card.words = UI.Text(body, "", UI.TYPE.body)
 	card.words:SetPoint("TOPLEFT", 12, -32)
 	card.words:SetWidth(W - 24)
 	card.words:SetWordWrap(true)
@@ -73,16 +73,18 @@ local function Told()
 	ns.char.updated = nil
 	local notices = Shy.Notices
 	if not (notices and notices.Post) then return end
+	-- (In a fight it says why it waits, and the notice stays for after.)
+	local function Undo()
+		if ns.Layout.Report(ns.Layout.UndoUpdate()) then notices.Clear(NOTICE) end
+	end
 	notices.Post(NOTICE, {
 		order = 70, glyph = "note", color = C.hot,
-		title = "Layout updated",
-		says = "Right-click to put the old layout back.",
+		title = "Console updated",
+		says = "Click to put the old console back or dismiss this.",
 		hold = 60,
+		rows = { { glyph = "left", tint = C.hot, text = "Put the old console back", click = Undo } },
 		menu = function(root)
-			root:CreateButton("Put the old layout back", function()
-				notices.Clear(NOTICE)
-				ns.Layout.Report(ns.Layout.UndoUpdate())
-			end)
+			root:CreateButton("Put the old console back", Undo)
 		end,
 	})
 end

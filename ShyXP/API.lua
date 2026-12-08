@@ -19,6 +19,10 @@
 --   xp:UnderRoom()             -- the height the console keeps under its floor for the bars there, nil when they
 --                              -- aren't there (ShyDock's layout reads it; the bars stand at its UnderSpan).
 --                              -- "SHY_XP_PLACE" fires when you move the bars
+--   xp:UnderFree()             -- the row under the action bars is free for ShyPanel's bar (the game's own bars
+--                              -- aren't there)
+--   xp:UnderLabel()            -- what stands in that room, in a word or two ("XP bar", "Info bar"), and whether
+--                              -- a bar is part of it; nil when nothing does
 --   xp:TrackMenu(owner)        -- the menu of what to track (XP, or a faction), opened at `owner`
 --   The bars (CreateBar), the tooltip (ShowTooltip) and Share follow the mode.
 
@@ -59,6 +63,14 @@ end
 
 function T:UnderRoom()
 	return ns.Under and ns.Under.Room() or nil
+end
+
+function T:UnderFree()
+	return ns.Under ~= nil and ns.Under.Free()
+end
+
+function T:UnderLabel()
+	if ns.Under then return ns.Under.Label() end
 end
 
 function T:TrackMenu(owner)

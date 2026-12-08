@@ -457,7 +457,14 @@ end
 -- A boss's mark: the family's mark, as the dungeon's own on the world's map, its number on it: in the color of
 -- what it has for you (its owner's word, `tones`), lit for the one whose page is open and the one under the
 -- mouse, here or on its owner's list. The way in is one too, signed.
-local STEEL, GRAPHITE = { 0.74, 0.74, 0.78 }, { 0.08, 0.08, 0.09 }
+local STEEL, GRAPHITE = Shy.Theme.MARK.steel, Shy.Theme.MARK.graphite
+-- A mark's number at another size, the text effect worn again on it.
+local function NumberSize(text, size)
+	if text.size == size then return end
+	text.size = size
+	text:SetFont(Shy.FONT_ROUNDED, size, "")
+	Shy.Theme.Wear(text)
+end
 local SILVER = { 0.62, 0.76, 0.92 }   -- a creature that is not always there
 Floors.STEEL, Floors.GRAPHITE = STEEL, GRAPHITE   -- a mark with nothing to say for itself, and the number on a lit one
 local function Mark(pane)
@@ -465,20 +472,20 @@ local function Mark(pane)
 	mark:SetFrameLevel(pane.sheet:GetFrameLevel() + 5)
 	mark.badge = Shy.Maps.Mark(mark, L.mark)
 	mark.badge:SetAllPoints()
-	mark.text = mark.badge:CreateFontString(nil, "OVERLAY")
-	mark.text:SetFont(Shy.FONT_ROUNDED, L.number, "")
+	mark.text = UI.Words(mark.badge, L.number)
+	mark.text.size = L.number
 	Shy.Theme.Centre(mark.text, mark.badge)
 	-- (A way onto another floor wears an arrow: the family's caret, drawn pointing down, turned for up.)
 	mark.arrow = mark.badge:CreateTexture(nil, "OVERLAY")
 	mark.arrow:SetSize(L.arrow, L.arrow)
 	mark.arrow:SetPoint("CENTER")
-	mark.arrow:SetTexture(Shy.Skin.GLYPH.caret)
+	UI.Mipped(mark.arrow, Shy.Skin.GLYPH.caret)
 	mark.arrow:Hide()
 	-- (A boss down this run wears a tick where its number was.)
 	mark.tick = mark.badge:CreateTexture(nil, "OVERLAY")
 	mark.tick:SetSize(L.tick, L.tick)
 	mark.tick:SetPoint("CENTER")
-	mark.tick:SetTexture(Shy.Skin.GLYPH.tick)
+	UI.Mipped(mark.tick, Shy.Skin.GLYPH.tick)
 	mark.tick:Hide()
 	mark:SetScript("OnEnter", function(self)
 		self.hover = true
@@ -572,7 +579,7 @@ function Floors.Pane(parent)
 	shade:SetPoint("BOTTOMLEFT", 1, 1)
 	shade:SetPoint("BOTTOMRIGHT", -1, 1)
 	shade:SetColorTexture(1, 1, 1, 1)
-	shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0.92), CreateColor(0, 0, 0, 0))
+	shade:SetGradient("VERTICAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0))
 	local caption = UI.Words(over, UI.NameFont(L.caption), C.text)
 	caption:SetText("IN THE ORDER YOU MEET THEM")
 	pane.art, pane.shade, pane.caption = art, shade, caption
@@ -634,7 +641,7 @@ function Floors.Pane(parent)
 			elseif mark.rare then
 				-- One that is not always there: small and silver, an R on it.
 				mark.badge:Set(nil, SILVER, mark.hover == true)
-				mark.text:SetFont(Shy.FONT_ROUNDED, L.number - 2, "")
+				NumberSize(mark.text, L.number - 2)
 				mark.text:SetText("R")
 				UI.Ink(mark.text, mark.hover and GRAPHITE or SILVER)
 			elseif index then
@@ -642,7 +649,7 @@ function Floors.Pane(parent)
 				local down = self.done ~= nil and self.done[index] == true
 				local color = (self.next == index and Shy.Theme.Accent) or (self.tones and self.tones[index]) or STEEL
 				mark.badge:Set(nil, color, lit)
-				mark.text:SetFont(Shy.FONT_ROUNDED, away and L.number - 2 or L.number, "")
+				NumberSize(mark.text, away and L.number - 2 or L.number)
 				-- (Its number: which boss of the run it is.)
 				mark.text:SetText(down and "" or J.Step(self.map, index))
 				UI.Ink(mark.text, lit and GRAPHITE or color)
@@ -833,7 +840,7 @@ function Floors.Pane(parent)
 					plate.fill = plate:CreateTexture(nil, "BACKGROUND", nil, 3)
 					plate.fill:SetAllPoints()
 					UI.Paint(plate.fill, C.row, 0.55)
-					plate.text = UI.Text(plate, "Not pictured", 10, false, C.dim)
+					plate.text = UI.Text(plate, "Not pictured", UI.TYPE.small, false, C.dim)
 					plate.text:SetPoint("BOTTOMLEFT", L.bare, L.bare - 1)
 					pane.bare[plates] = plate
 				end

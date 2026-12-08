@@ -29,7 +29,8 @@
 --   Shy.Immersion.Depth()              0 while you play, 1 while you are away (eased between)
 --   Shy.Immersion.AwayLine()           the away board's line (time away, what came in), or nil
 --   Shy.Immersion.board                the board (Away.lua): Set(depth, now, since, came), Drop()
---   Shy.Immersion.Section(parent, width, plan)   the choices: picks into plan.immersion, or live without a plan
+--   Shy.Immersion.Section(parent, width, plan, at)   the choices: picks into plan.immersion, or live without a
+--                                      plan. at: made in turns in a room of the /shy window (UI.InTurns)
 --   Shy.Immersion.GAME                 the game's camera and map switches, as Setup.GAME entries
 --
 -- Bus: SHY_IMMERSION (what, value) when a choice changes: "questText", "textSize", "voice", "greetings", "questing", "turnIn",
@@ -867,7 +868,8 @@ end
 
 local function Update(self, dt)
 	local now = GetTime()
-	local x, y = GetCursorPosition()
+	-- (The family's one look at the cursor this frame: faded, this runs every frame.)
+	local x, y = Shy.Hover.Cursor()
 	if cx and abs(x - cx) + abs(y - cy) > MOVE then
 		last, active = now, now
 		if not InDialog() then moved = now end
@@ -1189,9 +1191,9 @@ local function ArrowCard(parent, width, quest, Get, Set)
 	b.switch:EnableMouse(false)
 	b.switch:SetPoint("RIGHT", -14, 0)
 	-- The name stands just over the card's middle and the sentence under it, so one line or two sit centred.
-	b.name = UI.Text(b, ARROW.title, 13)
+	b.name = UI.Text(b, ARROW.title, UI.TYPE.label)
 	b.name:SetPoint("BOTTOMLEFT", b, "LEFT", x, 1)
-	b.say = UI.Text(b, ARROW.say, 11, false, C.dim)
+	b.say = UI.Text(b, ARROW.say, UI.TYPE.note, false, C.dim)
 	b.say:SetPoint("TOPLEFT", b, "LEFT", x, -3)
 	b.say:SetWidth(width - x - 52)   -- its words end before the tick
 	b.say:SetJustifyV("TOP")
@@ -1271,7 +1273,7 @@ local function Refused(title)
 	core:Print("\"" .. title .. "\" can only be changed in the game's Options window.")
 end
 
-function I.Section(parent, width, plan)
+function I.Section(parent, width, plan, at)
 	local f = CreateFrame("Frame", nil, parent)
 	local quest, arrow = Quest(), Arrow()
 	local function Pick() return plan.immersion end
@@ -1320,17 +1322,20 @@ function I.Section(parent, width, plan)
 		end
 	end
 
-	local y = 0
-	local function Caption(text)
-		local caption = UI.Text(f, text:upper(), 11, true, C.dim)
+	local function Caption(text, y)
+		local caption = UI.Text(f, text:upper(), UI.TYPE.note, true, C.dim)
 		caption:SetPoint("TOPLEFT", 0, -y)
-		y = y + SUB
-		return caption
+		return SUB
 	end
 	-- A choice as tiles: across in one row while each has room for its words, else in two rows.
-	local function Tiles(list, height, choose)
-		local count = #list
-		local per = (width - (count - 1) * GAP) / count >= TILE_MIN and count or math.ceil(count / 2)
+	local function Per(count)
+		return (width - (count - 1) * GAP) / count >= TILE_MIN and count or math.ceil(count / 2)
+	end
+	local function TilesTall(list, height)
+		return math.ceil(#list / Per(#list)) * (height + GAP) - GAP
+	end
+	local function Tiles(list, height, choose, y)
+		local per = Per(#list)
 		local each = (width - (per - 1) * GAP) / per
 		local tiles = {}
 		for i, entry in ipairs(list) do
@@ -1345,7 +1350,6 @@ function I.Section(parent, width, plan)
 			tile.value = entry.value
 			tiles[i] = tile
 		end
-		y = y + math.ceil(count / per) * (height + GAP) - GAP
 		return tiles
 	end
 
@@ -1365,118 +1369,130 @@ function I.Section(parent, width, plan)
 		return turnIn and "turnIn" or text
 	end
 
-	-- Top down: how you quest, then what happens at a quest giver. Without ShyQuest there is no turn-in
-	-- to choose, and the quest text is asked alone.
-	local questing, givers, texts
-	if quest then
-		Caption("Questing")
-		questing = Tiles(QUESTING, TILE_H, function(v) set.questing(v) end)
-		y = y + BREAK
-		Caption("Quest givers")
-		givers = Tiles(GIVERS, TILE_H, Meet)
-	else
-		Caption("Quest text")
-		texts = Tiles(TEXTS, TEXT_H, function(v) set.text(v) end)
+	-- Top down, a piece at a time (UI.InTurns): how you quest, then what happens at a quest giver. Without
+	-- ShyQuest there is no turn-in to choose, and the quest text is asked alone. Each piece, once made, is
+	-- painted with the rest (paints, in order); one made after the section's first reading paints itself.
+	local pieces, paints = {}, {}
+	local function Piece(h, make, paint)
+		pieces[#pieces + 1] = { h = h, make = function(y, later)
+			local tall = make(y)
+			paints[#paints + 1] = paint
+			if later and f.readAt then paint() end
+			return tall
+		end }
 	end
-	-- How large the quest text reads, under how it comes.
-	y = y + GAP
-	local size = SizeCard(f, width, function() return get.size() end, function(v)
-		set.size(v)
-		f:Refresh()
-	end)
-	size:SetPoint("TOPLEFT", 0, -y)
-	f.size = size
-	-- Voices, under the text they speak; only with the voice addon installed. Greetings every time beside
-	-- them, two to a row as the screen's switches are, where that addon's setting can be reached.
-	local voice, greeting
-	if I.ReadAloud() ~= nil then
-		y = y + SIZE_H + 6
-		local both = I.Greetings() ~= nil
-		local wide = both and (width - GAP) / 2 or width
-		voice = S.Row(f, wide, VOICE, function() return get.voice() and true or false end, function(v)
-			set.voice(v)
+	-- In the setup window the tile the game has now is marked "in use".
+	local function Painted(tiles, picked, now)
+		for _, tile in ipairs(tiles) do tile:Paint(picked == tile.value, plan ~= nil and now == tile.value) end
+	end
+	if quest then
+		local questing, givers
+		Piece(SUB + TilesTall(QUESTING, TILE_H), function(y)
+			questing = Tiles(QUESTING, TILE_H, function(v) set.questing(v) end, y + Caption("Questing", y))
+			return SUB + TilesTall(QUESTING, TILE_H)
+		end, function()
+			local has = quest:HasGuide()
+			Painted(questing, get.questing(), I.Questing())
+			for i, tile in ipairs(questing) do
+				if tile.value == "guide" then tile.say:SetText(has and QUESTING[i].say or NO_GUIDE) end
+			end
+		end)
+		Piece(BREAK + SUB + TilesTall(GIVERS, TILE_H), function(y)
+			y = y + BREAK
+			givers = Tiles(GIVERS, TILE_H, Meet, y + Caption("Quest givers", y))
+			return BREAK + SUB + TilesTall(GIVERS, TILE_H)
+		end, function()
+			Painted(givers, Met(get.turnIn(), get.text()), Met(I.InstantTurnIn(), I.QuestText()))
+		end)
+	else
+		local texts
+		Piece(SUB + TilesTall(TEXTS, TEXT_H), function(y)
+			texts = Tiles(TEXTS, TEXT_H, function(v) set.text(v) end, y + Caption("Quest text", y))
+			return SUB + TilesTall(TEXTS, TEXT_H)
+		end, function() Painted(texts, get.text(), I.QuestText()) end)
+	end
+	-- How large the quest text reads, under how it comes. Voices under it, only with the voice addon installed;
+	-- greetings every time beside them, two to a row as the screen's switches are, where that addon's setting can
+	-- be reached.
+	local voiced = I.ReadAloud() ~= nil
+	local under = GAP + SIZE_H + (voiced and 6 or BREAK)
+	Piece(under, function(y)
+		f.size = SizeCard(f, width, function() return get.size() end, function(v)
+			set.size(v)
 			f:Refresh()
 		end)
-		voice:SetPoint("TOPLEFT", 0, -y)
-		f.voice = voice
-		if both then
-			greeting = S.Row(f, wide, GREETING, function() return get.greetings() and true or false end, function(v)
-				set.greetings(v)
+		f.size:SetPoint("TOPLEFT", 0, -(y + GAP))
+		return under
+	end, function() f.size:Refresh() end)
+	if voiced then
+		Piece(ROW + BREAK, function(y)
+			local both = I.Greetings() ~= nil
+			local wide = both and (width - GAP) / 2 or width
+			f.voice = S.Row(f, wide, VOICE, function() return get.voice() and true or false end, function(v)
+				set.voice(v)
 				f:Refresh()
 			end)
-			greeting:SetPoint("TOPLEFT", wide + GAP, -y)
-			f.greeting = greeting
-		end
-		y = y + math.max(voice:GetHeight(), greeting and greeting:GetHeight() or 0) + BREAK
-	else
-		y = y + SIZE_H + BREAK
+			f.voice:SetPoint("TOPLEFT", 0, -y)
+			if both then
+				f.greeting = S.Row(f, wide, GREETING, function() return get.greetings() and true or false end, function(v)
+					set.greetings(v)
+					f:Refresh()
+				end)
+				f.greeting:SetPoint("TOPLEFT", wide + GAP, -y)
+			end
+			return math.max(f.voice:GetHeight(), f.greeting and f.greeting:GetHeight() or 0) + BREAK
+		end, function()
+			f.voice:Refresh()
+			if f.greeting then f.greeting:Refresh() end
+		end)
 	end
 
-	Caption("Screen and camera")
-	local half = (width - GAP) / 2
 	-- The waypoint arrow: one card across. The arrow itself, as ShyQuest draws it on screen, leads in a
 	-- well at the left; what it is fills the middle; its switch ends the card. The whole card is the switch.
-	local band
-	if arrow then
-		band = ArrowCard(f, width, arrow, function() return get.arrow() and true or false end, function(v)
-			set.arrow(v)
-			f:Refresh()
-		end)
-		band:SetPoint("TOPLEFT", 0, -y)
-		f.arrow = band
-		y = y + BAND + 6
-	end
+	local high = SUB + (arrow and BAND + 6 or 0)
+	Piece(high, function(y)
+		y = y + Caption("Screen and camera", y)
+		if arrow then
+			f.arrow = ArrowCard(f, width, arrow, function() return get.arrow() and true or false end, function(v)
+				set.arrow(v)
+				f:Refresh()
+			end)
+			f.arrow:SetPoint("TOPLEFT", 0, -y)
+		end
+		return high
+	end, function() if f.arrow then f.arrow:Refresh() end end)
 
+	-- The switches two to a line, each line as tall as its taller row (a row whose words take two lines is taller).
+	local half = (width - GAP) / 2
 	local items = {}
 	items[#items + 1] = { item = FADE, get = get.fade, set = set.fade }
 	for _, def in ipairs(Switches()) do
 		items[#items + 1] = { item = def, get = function() return get.game(def) end, set = function(v) set.game(def, v) end }
 	end
-	local rows = {}
-	for i, entry in ipairs(items) do
-		rows[i] = S.Row(f, half, entry.item, function() return entry.get() and true or false end, function(v)
-			entry.set(v)
-			f:Refresh()
+	for i = 1, #items, 2 do
+		local line = {}
+		local after = i + 1 < #items and 6 or 0   -- (none under the last line)
+		Piece(ROW + after, function(y)
+			for k = i, math.min(i + 1, #items) do
+				local entry = items[k]
+				local row = S.Row(f, half, entry.item, function() return entry.get() and true or false end, function(v)
+					entry.set(v)
+					f:Refresh()
+				end)
+				row:SetPoint("TOPLEFT", k == i and 0 or half + GAP, -y)
+				line[#line + 1] = row
+			end
+			return math.max(line[1]:GetHeight(), line[2] and line[2]:GetHeight() or 0) + after
+		end, function()
+			for _, row in ipairs(line) do row:Refresh() end
 		end)
 	end
-	-- Two to a line, each line as tall as its taller row (a row whose words take two lines is taller).
-	for i = 1, #rows, 2 do
-		local tall = math.max(rows[i]:GetHeight(), rows[i + 1] and rows[i + 1]:GetHeight() or 0)
-		rows[i]:SetPoint("TOPLEFT", 0, -y)
-		if rows[i + 1] then rows[i + 1]:SetPoint("TOPLEFT", half + GAP, -y) end
-		y = y + tall + 6
-	end
-	if #rows > 0 then y = y - 6 end
-	f:SetSize(width, y)
 
-	-- In the setup window the tile the game has now is marked "in use".
+	f:SetSize(width, 1)
 	function f:Refresh()
-		if questing then
-			local now, has = I.Questing(), quest:HasGuide()
-			for _, tile in ipairs(questing) do
-				tile:Paint(get.questing() == tile.value, plan ~= nil and now == tile.value)
-			end
-			for i, tile in ipairs(questing) do
-				if tile.value == "guide" then tile.say:SetText(has and QUESTING[i].say or NO_GUIDE) end
-			end
-		end
-		if givers then
-			local now, picked = Met(I.InstantTurnIn(), I.QuestText()), Met(get.turnIn(), get.text())
-			for _, tile in ipairs(givers) do
-				tile:Paint(picked == tile.value, plan ~= nil and now == tile.value)
-			end
-		else
-			local now = I.QuestText()
-			for _, tile in ipairs(texts) do
-				tile:Paint(get.text() == tile.value, plan ~= nil and now == tile.value)
-			end
-		end
-		size:Refresh()
-		if voice then voice:Refresh() end
-		if greeting then greeting:Refresh() end
-		if band then band:Refresh() end
-		for _, row in ipairs(rows) do row:Refresh() end
+		for _, paint in ipairs(paints) do paint() end
 	end
+	f.turns = UI.InTurns(f, pieces, at, Shy.Hub and Shy.Hub.Grew)
 	return f
 end
 
@@ -1527,15 +1543,17 @@ end
 -- Each through its row in the Settings room, as a click there would (how you quest and turn-in: ShyQuest's).
 local function Apply(answers)
 	local Settings = Shy.Settings
+	-- (How you quest and turn in are ShyQuest's: picked while it was on, they wait while it's off.)
+	local quests = Shy.addons.Quest ~= nil
 	Settings.Batch(function()
-		if answers.questing ~= nil then
+		if quests and answers.questing ~= nil then
 			-- (Your quests in our tracker; Zone and Guide in the quest window: the one choice, its window too.)
 			Settings.Change("Quest", "card.shown", answers.questing ~= "quests")
 			if answers.questing == "quests" then Settings.Change("Quest", "look.on", true) end
 			Settings.Change("Quest", "levelling", answers.questing ~= "quests")
 			if answers.questing ~= "quests" then Settings.Change("Quest", "questStyle", answers.questing == "guide") end
 		end
-		if answers.turnIn ~= nil then Settings.Change("Quest", "giver.auto", answers.turnIn and true or false) end
+		if quests and answers.turnIn ~= nil then Settings.Change("Quest", "giver.auto", answers.turnIn and true or false) end
 		if answers.text ~= nil then Settings.Change("Core", "questText", answers.text) end
 		if answers.size ~= nil then Settings.Change("Core", "questTextSize", math.floor(answers.size * 100 + 0.5)) end
 		if answers.fade ~= nil then Settings.Change("Core", "fade", answers.fade and true or false) end
@@ -1587,18 +1605,53 @@ S.Step({
 
 -- The /shy window's Play room: the same choices first, each applied as it is made.
 
+-- What it shows changes with a choice here, in Settings or in ShyQuest, a game option, ShyQuest coming or going, a setup taken or
+-- put back, a level (a guide to follow), the theme or the font: read again as it next shows, and only then. The voice
+-- addon's own switches say nothing when changed there: they are looked at as it shows.
+local read = { stamp = 1 }
+do
+	local function Stale() read.stamp = read.stamp + 1 end
+	for _, word in ipairs({ "SHY_IMMERSION", "SHY_SETTING", "SHY_SWITCH", "SHY_ADDON_LOADED", "SHY_SLEPT", "SHY_JOINED", "SHY_SHARE",
+		"SHY_THEME", "SHY_FONT" }) do
+		Shy:On(word, Stale)
+	end
+	local events = CreateFrame("Frame")
+	events:RegisterEvent("CVAR_UPDATE")
+	events:RegisterEvent("PLAYER_LEVEL_UP")
+	events:SetScript("OnEvent", Stale)
+end
+
 Shy.HubSection("play", function(page, top)
-	local section = I.Section(page, page.width)
+	local section = I.Section(page, page.width, nil, { page = page, gap = top == page.origin and 6 or 24 })
 	Shy.HubPlace(page, section, top)
-	return section, function() section:Refresh() end
+	return section, function()
+		local voice, greetings = I.ReadAloud(), I.Greetings()
+		if section.readAt == read.stamp and section.readVoice == voice and section.readGreets == greetings then return end
+		section.readAt, section.readVoice, section.readGreets = read.stamp, voice, greetings
+		section:Refresh()
+	end
 end, 10)
+-- (The room made while the window is open, a section a turn and each a piece a turn: it comes up at once.)
+if Shy.HubAhead then Shy.HubAhead("play") end
 
 Shy.HubBrief("play", function()
 	local quest = Quest()
 	local text = I.InstantTurnIn() and "instant turn-in" or (WORD[I.QuestText()] .. " text")
 	if quest then return (STYLES[I.Questing()] or STYLES.quests) .. ", " .. text end
 	return (text:gsub("^%l", string.upper))
-end)
+end, true)
+-- (Asked again on what its words read: a choice here, ShyQuest's settings, the game's quest text, ShyQuest coming or
+-- going, a setup taken or put back.)
+do
+	local function Stale() Shy.HubBriefStale("play") end
+	for _, word in ipairs({ "SHY_IMMERSION", "SHY_ADDON_LOADED", "SHY_SLEPT", "SHY_JOINED", "SHY_SHARE" }) do Shy:On(word, Stale) end
+	Shy:On("SHY_SWITCH", function(id) if id == "shyquest" then Stale() end end)
+	local options = CreateFrame("Frame")
+	options:RegisterEvent("CVAR_UPDATE")
+	options:SetScript("OnEvent", function(_, _, name)
+		if type(name) == "string" and not issecretvalue(name) and name:lower() == "instantquesttext" then Stale() end
+	end)
+end
 
 -- The same choices in the Settings room, where setup changes them (Run, Apply). How you quest and instant
 -- turn-in are ShyQuest's own rows. Each setter applies itself.
@@ -1620,7 +1673,7 @@ do
 			get = function() return math.floor(I.TextSize() * 100 + 0.5) end,
 			set = function(v) I.SetTextSize(v / 100) end,
 			apply = None, desc = SIZE.desc },
-		{ id = "arrow", label = ARROW.title, default = false, words = "direction distance waypoint",
+		{ id = "arrow", label = ARROW.title, default = true, words = "direction distance waypoint guide",
 			shown = function() return I.WaypointArrow() ~= nil end,
 			get = function() return I.WaypointArrow() == true end, set = I.SetWaypointArrow,
 			apply = None, desc = ARROW.desc },
@@ -1630,7 +1683,7 @@ do
 		{ id = "voiceJoined", label = "Voice addon built in", default = false, words = "voice over spoken quest text recorded addon captions",
 			shown = function() return Shy.Voice.Here() end,
 			get = function() return Shy.Voice.Joined() end, set = function(v) Shy.Voice.SetJoined(v) end,
-			apply = None, desc = "Your voice addon plays in our quest window, with its keys there and its captions in layout mode. Off, it works on its own." },
+			apply = None, desc = "Your voice addon plays in our quest window, with its keys there and its captions in Edit Mode. Off, it works on its own." },
 		{ id = "voice", label = VOICE.title, sub = true, default = true, words = "voice over spoken quest text recorded",
 			shown = function() return I.ReadAloud() ~= nil end,
 			get = function() return I.ReadAloud() == true end, set = I.SetReadAloud,

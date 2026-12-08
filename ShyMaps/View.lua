@@ -15,9 +15,9 @@
 -- game's canvas area) so that the art point cx, cy (shares of the art) stands in the port's middle. The
 -- zoom runs from `fit` (the whole art in the port) to `deep`.
 --
---   View.Show(map, how)   how: nil (as it was left), "here" (centred on you), "whole" (all of it),
---                         "into" / "out" (from the map shown: the new art starts where it lies on the old
---                         and settles from there)
+--   View.Show(map, how)   how: nil (as it was left), "here" (centred on you), "home" (centred on you, and
+--                         no wider than all of it), "whole" (all of it), "into" / "out" (from the map
+--                         shown: the new art starts where it lies on the old and settles from there)
 --   View.Rebase(map)      the same place on screen, told as another map of its world (crossing a zone's edge)
 --   View.World(map) -> world, north, west of its top left, north, west of its bottom right (yards)
 --   View.Corners(map, world) -> north, west of its top left, of its bottom right in that world's yards
@@ -62,15 +62,15 @@ local DEEP_LEAST = 2.5      -- the deepest zoom, at least, times the whole map's
 local GLIDE = 5             -- how fast a thrown map slows
 local CLICK = 20            -- a press that moves less than this (port units, squared) is a click
 local DOUBLE = 0.35         -- seconds between the two clicks of a double click
-local FADE = 0.15           -- seconds a new map takes to come in
+local FADE = Shy.UI.MOTION.fade          -- seconds a new map takes to come in
 local FOLLOW_EDGE = 0.18    -- share of the port's size: nearer its edge than this, you are walking out of sight
 local FOLLOW_WALK = 0.25    -- share of the port's shorter side you walk before a view moved by hand comes back to you
 local FOLLOW_YARDS = 40     -- ... or this far, zoomed out past where that share is a long way
-local GROW = 0.25           -- a pin's extra size at the deepest zoom
+local GROW = Shy.Maps.MARKER.grow - 1   -- a pin's extra size at the deepest zoom, as the game's own grow
 local MARKS_FADE = 0.3      -- seconds what stands on the map takes to fade out or back in
 local FOCUS = {             -- a focus (View.Focus)
 	CROWD = 0,              -- what else stands on the map fades to this (out of sight: nothing of it laid as the view moves)
-	FADE = 0.12,            -- seconds it takes to fade out or back in
+	FADE = Shy.UI.MOTION.quick,          -- seconds it takes to fade out or back in
 	DIM = 0.16,             -- the land, a shade darker all over
 	EDGE = 0.5,             -- ... and this much darker at the port's edges
 	REACH = 0.22,           -- ... the edges' shade reaching this share of the port in
@@ -78,7 +78,11 @@ local FOCUS = {             -- a focus (View.Focus)
 local REST = { 800, 600 }   -- the size the view keeps out of sight, while no window holds it
 local OVERLAY = {
 	HUSH = 0.25,            -- seconds between looks over the overlay for frames that would take the mouse
+	-- ... while the view rests. It looks once as it comes to rest (what it laid running is in), then this far
+	-- apart for frames laid since by a layer's own event, and the hour's opacity with it.
+	REST = 1,
 	ZONE_LOOK = 1,          -- seconds between asks, on the overlay, whether you have walked off the map shown
+	                        -- (at rest only as the game says the zone changed: standing, you walk off nothing)
 	DAWN = { 5, 7 },        -- game hours the overlay goes from its night opacity to its day one
 	DUSK = { 19, 21 },      -- ... and back
 	MARKS_NIGHT = 0.75,     -- what stands on the overlay's map by night, as a share of its opacity by day
@@ -125,6 +129,8 @@ local laid = {                 -- the overlay
 	over = nil,                -- a cover of its own over the map's, for what stands on the map: faded less
 	hushIn = 0,                -- seconds to its next look for frames that would take the mouse
 	zoneIn = 0,                -- ... and to its next ask whether you walked off the map shown
+	quietAt = 0,               -- when it last looked for frames that would take the mouse
+	resting = false,           -- the view rests: its looks come OVERLAY.REST apart
 }
 local map, w, h, most          -- the map shown, its art's size, its art's deepest zoom (times fit)
 local fit, deep = 1, 1
@@ -145,11 +151,51 @@ local flight                  -- the view flying to a map (View.Fly)
 local meX, meY                 -- where you are on the map shown (shares), read each frame
 local seek = 0                 -- until when a glide keeps aiming at you (View.Seek)
 local SEEK = 1.5               -- seconds it does at most, then lands where you were
-local OPEN_FRAMES = 6          -- frames after an opening whose whole length the timing keeps apart
-local sinceOpen                -- frames since the map opened, while those are still counted
+-- The whole game's frames while the map is open, ours and everything else's drawing too: the task manager's
+-- counters ("The map's frames"), never a clock (a whole frame is no work of ours to hold to a budget). An
+-- opening's first frames are kept apart, and one of them a hitch long is written down as one (Shy.Spike).
+local seen = {
+	AFTER = 6,                 -- frames after an opening kept apart
+	after = {},                -- ... each one's milliseconds, at the last opening
+	since = nil,               -- frames since the map opened, while those are still counted
+	n = 0, ms = 0, most = 0,   -- the frames open after those: how many, their milliseconds in all, the longest
+	came = nil,                -- milliseconds from the last opening until all of it came in
+}
 
 local layers, watchers = {}, {}
 local ticking = {}             -- the layers with something to do each frame
+-- The view's frames rest while nothing on it moves (Shy.Driver): it runs while you move, the mouse moves over it,
+-- something eases or comes in, and a moment after each (TAIL), so every look on a timer has its last say. A
+-- layer's Tick says what it still has to do: true for the next frame, a number for a look that many seconds on.
+local wake = {
+	driver = nil,
+	TAIL = 1.1,                -- seconds it runs on after you stop: the slowest layer's look (Travel's) and a little more
+	CURSOR = 0.15,             -- ... after the mouse stops over it
+	SETTLE = 0.2,              -- ... after the view itself stops: the layers' quick looks (Steps.lua's, 0.15) have their say
+	SOON = 0.1,                -- a look wanted sooner than this keeps it running
+	at = nil,                  -- when a look was asked for
+	moved = nil,               -- when you last moved with it running
+	stirred = nil,             -- when the view last moved, eased or came in
+	over = false,              -- the mouse was over it at its last move
+}
+-- Something the view reads changed: it runs from the next frame (for at least `seconds`).
+function View.Wake(seconds)
+	if wake.driver then wake.driver:Wake(seconds) end
+end
+function wake.Run()
+	if wake.at and GetTime() >= wake.at - 0.005 then
+		wake.at = nil
+		View.Wake()
+	end
+end
+-- A look asked for `seconds` on: the earliest asked stands.
+function wake.In(seconds)
+	local now = GetTime()
+	local at = now + seconds
+	if wake.at and wake.at > now and wake.at <= at + 0.005 then return end
+	wake.at = at
+	C_Timer.After(seconds, wake.Run)
+end
 
 function ns.Layer(def)
 	layers[#layers + 1] = def
@@ -204,9 +250,12 @@ end
 -- A layer's Map may lay in parts: it returns a function that lays the next part and returns the one
 -- after it (nil once done). In the opening's turns each part is a turn; told at once, all of them run.
 --
+-- Another map shown while the map is open comes in the same way: the layers marked `later` that the frame's share
+-- doesn't hold are cleared, and laid again in turns over the next frames.
+--
 -- What the view keeps on a layer: on (the map what it laid stands for; nil: nothing of it stands), stale
--- (its own state changed since), more (the next part of its map), wait (still to come in at this
--- opening: "map" to be laid, "open" kept as it is).
+-- (its own state changed since), more (the next part of its map), wait (still to come in: at this opening
+-- "map" to be laid, "open" kept as it is; "again" to be laid for a map shown since).
 local loading               -- { told = the watchers have been told, at = when it began, zoomed = the zoom
                             --   is another than the kept layers stand at }
 local LOAD = {
@@ -214,6 +263,7 @@ local LOAD = {
 	KEEP = 300,             -- seconds a layer's work is kept at most
 	SAME = 1e-6,            -- zooms this near are the same (a share)
 	s = nil,                -- the zoom every layer was last stood at
+	coming = false,         -- layers still to come in after a change of map, the opening over
 }
 
 -- (A size is a change of zoom to the layers.)
@@ -292,14 +342,34 @@ local function TellWatchers(why)
 	if #watchers > 0 then LayerClock(OTHERS, why):Lap(debugprofilestop() - from) end
 end
 
+-- A layer that comes in later, cleared as the map's closing clears it, to be laid again in its turn.
+local function Clear(layer)
+	local was = open
+	open = false
+	LayNow(layer)
+	open = was
+end
+
 local function Tell(why)
+	-- (What a layer is told may set it easing: its Tick has a frame.)
+	View.Wake()
 	if why == "map" then
-		-- (Every layer has the map at once: one still to come in is in with it.)
+		-- What it takes to see the map has the new one at once, and the layers marked `later` while the frame's
+		-- share lasts. The rest are cleared now and come in over the next frames (Serve): told of the opening
+		-- then if it is still under way and they weren't yet, else only laid.
+		local from
 		for _, layer in ipairs(layers) do
-			local waited = layer.wait
-			layer.wait = nil
-			LayNow(layer)
-			if waited then TellLayer(layer, "open") end
+			local unopened = layer.wait ~= nil and layer.wait ~= "again"
+			if layer.later and open then from = from or debugprofilestop() end
+			if not (layer.later and open) or debugprofilestop() - from < LOAD.BUDGET then
+				layer.wait = nil
+				LayNow(layer)
+				if unopened then TellLayer(layer, "open") end
+			else
+				Clear(layer)
+				layer.wait = unopened and "map" or "again"
+				LOAD.coming = true
+			end
 		end
 	else
 		for _, layer in ipairs(layers) do TellLayer(layer, why) end
@@ -361,6 +431,7 @@ end
 function View.Focus(on, room)
 	focus.on = on == true
 	focus.room = focus.on and room or nil
+	View.Wake()
 end
 function View.Focused() return focus.on end
 function View.Clear() return focus.on and focus.alpha <= FOCUS.CROWD end
@@ -399,7 +470,7 @@ local function Quiet()
 	Hush(port, fight)
 	-- (What stands on the map is off the port, on its own cover.)
 	Hush(marks, fight)
-	laid.hushIn = OVERLAY.HUSH
+	laid.hushIn, laid.quietAt = OVERLAY.HUSH, GetTime()
 	Clock("overlay kept from the mouse", debugprofilestop() - from)
 end
 
@@ -471,6 +542,7 @@ function View.Relimit()
 	Limits()
 	if s > deep * 1.0001 then
 		want.s, settled = deep, false
+		View.Wake()
 	end
 end
 
@@ -599,14 +671,15 @@ function View.Pin(level, size, tip, click)
 end
 
 -- Stands a pin at x, y (shares of the art), or hides it for nil.
+-- (Asked again and again as a layer reads what stands: only what changed is set.)
 function View.Stand(pin, x, y)
 	if not x then
-		pin:Hide()
+		if pin:IsShown() then pin:Hide() end
 		return
 	end
 	pin.x, pin.y = x, y
 	View.Place(pin, x, y, 1)
-	pin:Show()
+	if not pin:IsShown() then pin:Show() end
 end
 
 -- What lies past the edge of everything drawn: { r, g, b } (the terrain look's sea), or nil for the panel's dark.
@@ -890,6 +963,7 @@ function View.Show(id, how)
 	if not (using and id) then return false end
 	local nw, nh, nmost = Art(id)
 	if not nw then return false end
+	View.Wake()
 	local was, ws, wx, wy, ww = map, s, cx, cy, w
 	if was and open then Save() end
 	map, w, h, most = id, nw, nh, nmost
@@ -905,8 +979,10 @@ function View.Show(id, how)
 	local saved = T.db.remember and T.db.views[map]
 	local zoom, x, y = 1, 0.5, 0.5
 	if how ~= "out" and how ~= "whole" and how ~= "into" and saved then zoom, x, y = saved.zoom or 1, saved.x or 0.5, saved.y or 0.5 end
+	-- (Home: closer if it was left closer, never further out than the whole map.)
+	if how == "home" then zoom = math.max(zoom, 1) end
 	local onYou = false
-	if how == "here" then
+	if how == "here" or how == "home" then
 		-- (Shown whole, a drawn map has no room to centre on you; the terrain's ground goes on, so it has.)
 		local px, py = View.PlayerAt(map)
 		if px and (zoom > 1.01 or Free()) then x, y, onYou = px, py, true end
@@ -1009,9 +1085,9 @@ end
 
 -- The world's map round a map (the top of its parents).
 local function Top(id)
-	local info, guard = C_Map.GetMapInfo(id), 0
+	local info, guard = Shy.MapInfo(id), 0
 	while info and info.mapType > Enum.UIMapType.World and guard < 8 do
-		info = info.parentMapID and info.parentMapID > 0 and C_Map.GetMapInfo(info.parentMapID) or nil
+		info = info.parentMapID and info.parentMapID > 0 and Shy.MapInfo(info.parentMapID) or nil
 		guard = guard + 1
 	end
 	return info and info.mapType == Enum.UIMapType.World and info.mapID or nil
@@ -1027,7 +1103,7 @@ local function Corners(id, world)
 	local known = corners[key]
 	if known == nil then
 		known = false
-		local info = C_Map.GetMapInfo(id)
+		local info = Shy.MapInfo(id)
 		local own, n0, w0, n1, w1 = View.World(id)
 		if info and info.mapType == Enum.UIMapType.World then
 			known = Sampled(id, world) or false
@@ -1132,6 +1208,7 @@ function View.Glide(x, y, zoom)
 	HoldWant()
 	settled = false
 	Stray()
+	View.Wake()
 end
 
 -- Glides to take in `points` (x, y, x, y ... shares of the map shown) whole, a tenth of the port clear round them, no
@@ -1217,6 +1294,7 @@ function View.Fly(id, done)
 	settled = false
 	flight = f
 	Stray()
+	View.Wake()
 	return true
 end
 
@@ -1285,13 +1363,14 @@ function View.ZoomAt(factor)
 	touched = GetTime()
 	if not following then Stray() end
 	settled = false
+	View.Wake()
 end
 
 -- Coming in
 
 local LOAD_MOST = 4         -- seconds the spinner waits at most for the map's pictures
 local SPIN_AFTER = 0.15     -- seconds of loading before the spinner shows (a quick opening shows none)
-local SPIN_FADE = 0.2       -- seconds the spinner takes to come and go
+local SPIN_FADE = Shy.UI.MOTION.slow      -- seconds the spinner takes to come and go
 local SPIN = 22             -- the spinner, units on screen
 local status, statusAlpha = nil, 0
 
@@ -1301,27 +1380,33 @@ local function Turn(layer)
 		layer.more = Part(layer, layer.more)
 		if layer.more then return false end
 	elseif layer.wait == "open" then
-		if loading.zoomed then TellLayer(layer, "scale") end
+		if loading and loading.zoomed then TellLayer(layer, "scale") end
 	elseif Begin(layer) then
 		return false
 	end
+	local opening = layer.wait ~= "again"
 	layer.wait = nil
-	TellLayer(layer, "open")
+	if opening then TellLayer(layer, "open") end
 	return true
 end
 
--- A frame of the opening: the layers still to come in, in turns until the frame's share is used; then, in
--- a frame of its own, what watches the view; then the wait for the map's pictures.
-local function Load()
+-- The layers still to come in, in turns until the frame's share is used. True when it served any.
+local function Serve()
 	local from, served = debugprofilestop(), false
 	for _, layer in ipairs(layers) do
 		while layer.wait do
-			if served and debugprofilestop() - from >= LOAD.BUDGET then return end
+			if served and debugprofilestop() - from >= LOAD.BUDGET then return true end
 			served = true
 			Turn(layer)
 		end
 	end
-	if served then return end
+	return served
+end
+
+-- A frame of the opening: the layers still to come in (Serve); then, in a frame of its own, what watches the
+-- view; then the wait for the map's pictures.
+local function Load()
+	if Serve() then return end
 	if not loading.told then
 		loading.told = true
 		TellWatchers("open")
@@ -1329,7 +1414,7 @@ local function Load()
 		return
 	end
 	if (ns.Art == nil or ns.Art.Loaded()) or GetTime() - loading.at > LOAD_MOST then
-		Clock("opening, until all came in", (GetTime() - loading.at) * 1000)
+		seen.came = (GetTime() - loading.at) * 1000
 		loading = nil
 	end
 end
@@ -1405,6 +1490,10 @@ end
 -- the hour and, walked off the map shown, a turn to the map you are on. True when it turned (the frame is
 -- the new map's).
 local function OverlayStep(dt)
+	-- (Counted in the game's time: the view may have rested since its last frame.)
+	local now = GetTime()
+	dt = math.max(dt, now - (laid.stepAt or now))
+	laid.stepAt = now
 	laid.hushIn = laid.hushIn - dt
 	if laid.hushIn <= 0 then Quiet() end
 	laid.zoneIn = laid.zoneIn - dt
@@ -1415,31 +1504,133 @@ local function OverlayStep(dt)
 	return zone ~= nil and zone ~= false and zone ~= map and View.Show(zone, "here")
 end
 
-local Step
-local function Tick(self, dt)
-	roomW, roomH = math.max(port:GetWidth(), 1), math.max(port:GetHeight(), 1)
-	local ok, err = pcall(Step, self, dt)
-	roomW, roomH = nil, nil
-	if not ok then geterrorhandler()(err) end
+-- A whole frame of the game's while the map is open (see `seen`). (The first one's length is the frame before
+-- the opening.)
+local function Seen(ms)
+	local since = seen.since
+	if not since then
+		seen.n, seen.ms = seen.n + 1, seen.ms + ms
+		if ms > seen.most then seen.most = ms end
+		return
+	end
+	since = since + 1
+	seen.since = since
+	if since > 1 then seen.after[since - 1] = ms end
+	if since <= seen.AFTER then return end
+	seen.since = nil
+	local worst = 0
+	for i = 1, seen.AFTER do worst = math.max(worst, seen.after[i] or 0) end
+	local hitch = Shy.HITCH and Shy.HITCH.frame
+	if Shy.Spike and hitch and worst >= hitch then
+		local a = seen.after
+		Shy.Spike("the map opening", worst, ("its first frames %.0f, %.0f, %.0f, %.0f, %.0f, %.0f ms"):format(
+			a[1] or 0, a[2] or 0, a[3] or 0, a[4] or 0, a[5] or 0, a[6] or 0))
+	end
 end
 
-function Step(_, dt)
-	if not (using and open and map) then return end
-	-- The whole game's frame, ours and everything else's: an opening's hitch next to a frame at rest.
-	-- (The first frame's length is the one before the opening.)
-	if sinceOpen then
-		sinceOpen = sinceOpen + 1
-		if sinceOpen > 1 then Clock(("whole frame %d after opening"):format(sinceOpen - 1), dt * 1000) end
-		if sinceOpen > OPEN_FRAMES then sinceOpen = nil end
-	else
-		Clock("whole frame, open", dt * 1000)
+if Shy.Counters then
+	Shy.Counters("The map's frames", function(row)
+		row("Frames open", seen.n)
+		row("A frame open, ms", seen.n > 0 and math.floor(seen.ms / seen.n * 10 + 0.5) / 10 or 0)
+		row("Longest frame open, ms", math.floor(seen.most + 0.5))
+		for i = 1, seen.AFTER do row(("Frame %d after the last opening, ms"):format(i), math.floor((seen.after[i] or 0) + 0.5)) end
+		row("Last opening until all came in, ms", seen.came and math.floor(seen.came + 0.5) or "not yet")
+	end, { reset = function() seen.n, seen.ms, seen.most = 0, 0, 0 end })
+end
+
+local Step
+-- (True: run again next frame.)
+local function Tick(dt)
+	roomW, roomH = math.max(port:GetWidth(), 1), math.max(port:GetHeight(), 1)
+	local ok, more = pcall(Step, dt)
+	roomW, roomH = nil, nil
+	if not ok then
+		geterrorhandler()(more)
+		return false
 	end
+	return more
+end
+
+-- What a layer's Tick said it still has to do (see `wake`): true for the next frame, or seconds to its next look.
+local function Asked(more, soonest)
+	if more == true then return 0 end
+	if type(more) == "number" then
+		if more < wake.SOON then return 0 end
+		if not soonest or more < soonest then return more end
+	end
+	return soonest
+end
+
+-- Whether the view still moves, eases or comes in: anything that will look different next frame.
+local function Moves()
+	if drag or flight or anchor or want.x or travel or fading or loading or LOAD.coming or seen.since then return true end
+	if vx ~= 0 or vy ~= 0 or (want.s and s ~= want.s) then return true end
+	if marksAlpha ~= (Bare() and 0 or 1) or focus.alpha ~= (focus.on and FOCUS.CROWD or 1) then return true end
+	if statusAlpha ~= 0 then return true end
+	-- (Following you: the view looks ahead as you go, and comes back over a moment once you stop.)
+	if Follows() and not astray and (lean.x ~= lean.tx or lean.y ~= lean.ty
+		or (T.db.followSmart and lean.world ~= nil and (lean.vn ~= 0 or lean.vw ~= 0))) then
+		return true
+	end
+	return false
+end
+
+-- Each layer's frame: the soonest look they asked for (0: the next frame).
+local function Ticks(dt)
+	-- (Each layer timed apart only while the task manager looks closely: one clock for them all otherwise.)
+	local detail = Shy.ClockDetail()
+	local from = debugprofilestop()
+	local soonest
+	for i = 1, #ticking do
+		local layer = ticking[i]
+		local ok, more = pcall(layer.Tick, dt)
+		if ok then soonest = Asked(more, soonest) else geterrorhandler()(more) end
+		if detail then
+			local now = debugprofilestop()
+			LayerClock(layer, "each frame"):Lap(now - from)
+			from = now
+		end
+	end
+	if not detail then Clock("layers each frame", debugprofilestop() - from) end
+	return soonest
+end
+
+-- Whether the view runs next frame, given the soonest look its layers asked for. At rest, a timer for that look.
+local function Again(soonest)
+	local now = GetTime()
+	if Shy.Moving() then wake.moved = now end
+	if Moves() then wake.stirred = now end
+	if soonest == 0 or now - (wake.moved or 0) < wake.TAIL or now - (wake.stirred or 0) < wake.SETTLE then
+		laid.resting = false
+		return true
+	end
+	-- (On the overlay, its own looks too: OVERLAY.REST.)
+	if laid.on then
+		if not laid.resting then
+			laid.resting = true
+			Quiet()
+		end
+		local next = math.max(0, laid.quietAt + OVERLAY.REST - now)
+		soonest = soonest and math.min(soonest, next) or next
+	end
+	if not soonest then return false end
+	if soonest < wake.SOON then
+		laid.resting = false
+		return true
+	end
+	wake.In(soonest)
+	return false
+end
+
+function Step(dt)
+	if not (using and open and map) then return false end
+	Seen(dt * 1000)
 	local pw, ph = Room()
 	local moved, scaled = false, false
 	local landed
 	meX, meY = View.PlayerAt(map)
 
-	if laid.on and OverlayStep(dt) then return end
+	if laid.on and OverlayStep(dt) then return true end
 
 	if drag then
 		local px, py = CursorPort()
@@ -1528,22 +1719,14 @@ function Step(_, dt)
 		Crowd(crowded > focus.alpha and math.min(crowded, focus.alpha + step) or math.max(crowded, focus.alpha - step))
 	end
 
-	-- (Each layer timed apart only while the task manager looks closely: one clock for them all otherwise.)
-	local detail = Shy.ClockDetail()
-	local from = debugprofilestop()
-	for i = 1, #ticking do
-		local layer = ticking[i]
-		local ok, err = pcall(layer.Tick, dt)
-		if not ok then geterrorhandler()(err) end
-		if detail then
-			local now = debugprofilestop()
-			LayerClock(layer, "each frame"):Lap(now - from)
-			from = now
-		end
+	local soonest = Ticks(dt)
+	if loading then
+		Load()
+	elseif LOAD.coming then
+		LOAD.coming = Serve()
 	end
-	if not detail then Clock("layers each frame", debugprofilestop() - from) end
-	if loading then Load() end
 	Spin(dt)
+	return Again(soonest)
 end
 
 -- The mouse
@@ -1705,9 +1888,11 @@ local function Build()
 	status:SetAlpha(0)
 	status:Hide()
 
-	port:SetScript("OnUpdate", Tick)
+	-- (Our own share of each frame the view is up: what the game spends drawing it is the counters'.)
+	wake.driver = Shy.Driver(port, "view: each frame", Tick, true)
 	port:SetScript("OnMouseDown", function(_, button)
 		if not map then return end
+		View.Wake()
 		if button == "LeftButton" and pen then
 			pen("down")
 		elseif button == "LeftButton" or (button == "RightButton" and pen) then
@@ -1720,7 +1905,10 @@ local function Build()
 			View.right = { CursorPort() }
 		end
 	end)
-	port:SetScript("OnMouseUp", function(_, button) Let(button) end)
+	port:SetScript("OnMouseUp", function(_, button)
+		View.Wake()
+		Let(button)
+	end)
 	port:SetScript("OnMouseWheel", function(_, delta) View.ZoomAt(WHEEL ^ delta) end)
 	port:SetScript("OnSizeChanged", function()
 		if not map then return end
@@ -1734,6 +1922,12 @@ local function Build()
 end
 
 -- The window
+
+-- A zone's map or one inside it (a city, a cave): not a continent or the world.
+local function ZoneOrIn(id)
+	local info = Shy.MapInfo(id)
+	return info ~= nil and info.mapType > Enum.UIMapType.Continent
+end
 
 local function Opened()
 	if not using then return end
@@ -1753,13 +1947,15 @@ local function Opened()
 	elseif T.db.remember and last and last.zone == zone and last.map then
 		if T.db.follow then
 			-- Following you: the map opens on you, at the zoom it was left at (where it was moved to is let go).
-			shown = View.PlayerAt(last.map) ~= nil and View.Show(last.map, "here")
+			-- Left out on a continent or the world, it opens on your zone: that was a look round, not a place.
+			shown = ZoneOrIn(last.map) and View.PlayerAt(last.map) ~= nil and View.Show(last.map, "here")
 		else
 			shown = View.Show(last.map)
 			astray = last.astray == true
 		end
 	end
-	if not shown then View.Show(zone, "here") end
+	-- (Your zone: on you, and at least the whole of it, however far out it was left.)
+	if not shown then View.Show(zone, "home") end
 	local from = debugprofilestop()
 	-- (Still closed: what a layer kept for another map, or of what has changed since, goes before it is seen.)
 	for _, layer in ipairs(layers) do
@@ -1767,7 +1963,8 @@ local function Opened()
 	end
 	open = true
 	touched = 0
-	sinceOpen = 0
+	seen.since = 0
+	wipe(seen.after)
 	-- At once, what it takes to see the map; the rest comes in over the next frames (Load).
 	loading = { told = false, at = GetTime(), zoomed = not (LOAD.s and math.abs(LOAD.s - s) <= LOAD.s * LOAD.SAME) }
 	for _, layer in ipairs(layers) do
@@ -1795,7 +1992,7 @@ local function Closed()
 	open, drag, vx, vy, anchor, flight = false, nil, 0, 0, nil, nil
 	focus.on = false
 	Crowd(1)
-	loading, statusAlpha = nil, 0
+	loading, statusAlpha, LOAD.coming = nil, 0, false
 	status:SetAlpha(0)
 	status:Hide()
 	Tell("close")
@@ -1857,7 +2054,7 @@ local function Lodge(on)
 	cover:SetShown(on)
 	laid.over:SetShown(on)
 	if on then
-		laid.zoneIn = OVERLAY.ZONE_LOOK
+		laid.zoneIn, laid.stepAt = OVERLAY.ZONE_LOOK, nil
 		Quiet()
 	else
 		Unquiet()
@@ -1910,7 +2107,7 @@ local function Use(on)
 	port:SetShown(on)
 	if not on then
 		-- (Given up: nothing is still to come in, and what a layer kept is laid anew when taken up again.)
-		loading = nil
+		loading, LOAD.coming = nil, false
 		for _, layer in ipairs(layers) do
 			layer.wait, layer.more = nil, nil
 			if layer.on ~= nil then layer.stale = true end
@@ -1936,10 +2133,31 @@ end
 ns.OnApply(Apply)
 
 local events = CreateFrame("Frame")
+events:RegisterEvent("GLOBAL_MOUSE_DOWN")
 events:RegisterEvent("GLOBAL_MOUSE_UP")
-events:SetScript("OnEvent", function(_, _, name)
+-- (The overlay asks at once whether you walked off the map shown.)
+for _, event in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do events:RegisterEvent(event) end
+events:SetScript("OnEvent", function(_, event, name)
+	if event:find("^ZONE") then
+		if using and open and laid.on then
+			laid.zoneIn = 0
+			View.Wake()
+		end
+		return
+	end
+	-- (A click on anything over the map may set something on it moving.)
+	if using and open then View.Wake(wake.CURSOR) end
 	-- This client sometimes never tells a frame its button came up.
-	if drag and name == "LeftButton" then Let("LeftButton") end
+	if event == "GLOBAL_MOUSE_UP" and drag and name == "LeftButton" then Let("LeftButton") end
+end)
+
+-- The mouse moved over the view, or off it: what it points at is looked at again.
+Shy.Hover.OnCursor(function()
+	if not (using and open and port) or laid.on then return end
+	local over = port:IsMouseOver()
+	if not (over or wake.over) then return end
+	wake.over = over
+	View.Wake(wake.CURSOR)
 end)
 
 -- As the game's map canvas answers (Shy.addons.Maps:View()).

@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffBuffs|r
 ## Notes: Your buffs by the minimap, debuffs right under them |cff888888/shy buffs|r
 ## Author: Shyce Cream
-## Version: 5.4.10
-## X-Date: 2026-12-04
+## Version: 5.7.1
+## X-Date: 2026-12-07
 ## IconTexture: Interface\AddOns\ShyBuffs\Media\ShyBuffsMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -22,7 +22,10 @@ Shelf.lua
 Plates.lua
 Data\Ranks.lua
 Data\Fare.lua
+Data\Upkeep.lua
 GroupBuffs.lua
+Remind.lua
+Never.lua
 Missing.lua
 Give.lua
 Offer.lua

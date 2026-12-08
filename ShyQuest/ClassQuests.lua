@@ -63,7 +63,7 @@ local function Mine()
 	if mineFor == bit then return mine end
 	mine, mineFor = {}, bit
 	if not bit then return mine end
-	for id, text in pairs(ns.data.quests or {}) do
+	for id, text in D.Each("quests") do
 		local field = ClassField(text)
 		if field > 0 and math.floor(field / bit) % 2 == 1 then mine[#mine + 1] = id end
 	end
@@ -219,11 +219,19 @@ end
 
 -- The class quests you can take now, each at the giver that fits the road best, the best first:
 -- { quest, npc, map, x, y, cost (yards added), at (after which road place: 1 now), teaches }.
-local function Work(road)
-	stale = false
-	open = {}
-	if not ns.char or not W.Known() or not W.north then return open end
-	for _, id in ipairs(Candidates()) do
+-- In a build in turns (over: whether the turn is spent) a quest at a time, going on where it left off while it is
+-- the same road (key): nil until done.
+local working                -- { key, at, open }: what is done so far
+local function Work(road, key, over)
+	if not ns.char or not W.Known() or not W.north then
+		stale, open, working = false, {}, nil
+		return open
+	end
+	if not (working and working.key == key) then working = { key = key, at = 0, open = {} } end
+	local list = Candidates()
+	while working.at < #list do
+		working.at = working.at + 1
+		local id = list[working.at]
 		local quest = D.Quest(id)
 		if quest and not L.Has(id) and Takeable(quest) then
 			local takers, best = Takers(quest), nil
@@ -250,9 +258,11 @@ local function Work(road)
 					end
 				end
 			end
-			if best then open[#open + 1] = best end
+			if best then working.open[#working.open + 1] = best end
 		end
+		if over and working.at < #list and over() then return nil end
 	end
+	stale, open, working = false, working.open, nil
 	-- Of a quest's versions (one from each town), the one that adds least alone.
 	local kept, shut = {}, {}
 	table.sort(open, function(a, b)
@@ -285,6 +295,21 @@ end
 -- loot build the route, and the road is the same.)
 local MOVED = 200
 local workedAt, workedRoad, workedOffers, workedLevel
+-- Whether the quests open are to be worked out again, for the road ahead (key).
+local function Due(key)
+	if not stale and workedAt and W.north and W.Between(workedAt[1], workedAt[2], W.north, W.west) > MOVED then stale = true end
+	if key ~= workedRoad then stale = true end
+	if L.version ~= workedOffers or L.Level() ~= workedLevel then stale = true end
+	return stale
+end
+-- They are worked out: a quest at a time while over() says the turn isn't spent (nil: all of them now). False until
+-- then.
+local function Opened(road, key, over)
+	if not Work(road, ("%s:%s:%d"):format(key, tostring(L.version), L.Level()), over) then return false end
+	workedAt, workedRoad = W.north and { W.north, W.west } or nil, key
+	workedOffers, workedLevel = L.version, L.Level()
+	return true
+end
 function Class.Open()
 	if #Candidates() == 0 then
 		open = nil
@@ -292,14 +317,7 @@ function Class.Open()
 	end
 	local road = Road()
 	local key = RoadKey(road)
-	if not stale and workedAt and W.north and W.Between(workedAt[1], workedAt[2], W.north, W.west) > MOVED then stale = true end
-	if key ~= workedRoad then stale = true end
-	if L.version ~= workedOffers or L.Level() ~= workedLevel then stale = true end
-	if stale then
-		Work(road)
-		workedAt, workedRoad = W.north and { W.north, W.west } or nil, key
-		workedOffers, workedLevel = L.version, L.Level()
-	end
+	if Due(key) then Opened(road, key) end
 	return open or {}
 end
 
@@ -426,4 +444,11 @@ ns.CardSwitch("route", function(root)
 	end)
 end)
 
-R.AddErrand("classquest", Find, "Class quests")
+R.AddErrand("classquest", Find, "Class quests", { bags = false })
+-- A build in turns works them out before its errands. True once they are.
+R.AddWarm(function(over)
+	if not T.db.classQuests.on or Busy() or R.Hushed("classquest") or not ns.Levelling() or #Candidates() == 0 then return true end
+	local road = Road()
+	local key = RoadKey(road)
+	return not Due(key) or Opened(road, key, over)
+end)

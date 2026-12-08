@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffWay|r
 ## Notes: The quickest way anywhere, by foot, flight, boat or portal
 ## Author: Shyce Cream
-## Version: 5.4.10
-## X-Date: 2026-12-04
+## Version: 5.7.1
+## X-Date: 2026-12-07
 ## IconTexture: Interface\AddOns\ShyWay\Media\ShyWayMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -23,6 +23,7 @@ Ride.lua
 Aloft.lua
 Share.lua
 Offer.lua
+Options.lua
 Data\Lifts.lua
 Data\Falls.lua
 Data\Inside.lua

@@ -44,27 +44,35 @@ local function Figure(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetHeight(L.figure)
 	UI.Skin(f, C.bg, C.border)
-	f.word = Shop.Text(f, UI.NameFont(9), C.dim)
+	f.word = Shop.Text(f, UI.NameFont(UI.TYPE.tiny), C.dim)
 	f.word:SetPoint("TOPLEFT", 10, -8)
-	f.value = Shop.Text(f, UI.NameFont(16), C.text)
+	f.value = Shop.Text(f, UI.NameFont(UI.TYPE.lead), C.text)
 	f.value:SetPoint("BOTTOMLEFT", 10, 8)
-	f.aside = Shop.Text(f, UI.TextFont(10), C.dim)
+	f.aside = Shop.Text(f, UI.TextFont(UI.TYPE.small), C.dim)
 	f.aside:SetPoint("LEFT", f.value, "RIGHT", 6, -1)
 	return f
 end
 
+-- Made in two steps, the figures then the list, so the window can make it in turns while another page is up.
+local Steps = {
+	function(frame)
+		page = frame
+		figures = {}
+		for i = 1, 3 do figures[i] = Figure(page) end
+		figures[1].word:SetText("LISTED")
+		figures[2].word:SetText("UNDERCUT")
+		figures[3].word:SetText("SOLD")
+	end,
+	function()
+		scroll = UI.ScrollArea(page, 600, 300, { quiet = true, smooth = true })
+		scroll:SetPoint("TOPLEFT", 12, -(L.figure + 14))
+		scroll:SetPoint("BOTTOMRIGHT", -12, 6)
+		list = P.List(scroll, { height = L.row, spark = false })
+		page:SetScript("OnShow", function() ns.Owned() end)
+	end,
+}
 local function Build(frame)
-	page = frame
-	figures = {}
-	for i = 1, 3 do figures[i] = Figure(page) end
-	figures[1].word:SetText("LISTED")
-	figures[2].word:SetText("UNDERCUT")
-	figures[3].word:SetText("SOLD")
-	scroll = UI.ScrollArea(page, 600, 300, { quiet = true, smooth = true })
-	scroll:SetPoint("TOPLEFT", 12, -(L.figure + 14))
-	scroll:SetPoint("BOTTOMRIGHT", -12, 6)
-	list = P.List(scroll, { height = L.row, spark = false })
-	page:SetScript("OnShow", function() ns.Owned() end)
+	for _, step in ipairs(Steps) do step(frame) end
 end
 
 -- A row's own pieces: time left as a bar, Cancel.
@@ -80,7 +88,7 @@ local function Dress(row)
 	row.bar.fill:SetPoint("TOPLEFT")
 	row.bar.fill:SetPoint("BOTTOMLEFT")
 	row.bar.fill:SetColorTexture(1, 1, 1, 1)
-	row.left = Shop.Text(row, UI.TextFont(10), C.dim)
+	row.left = Shop.Text(row, UI.TextFont(UI.TYPE.small), C.dim)
 	row.left:SetPoint("BOTTOMLEFT", row.bar, "TOPLEFT", 0, 3)
 	row.cancel = Shop.Button(row, nil, function(b)
 		local id = b:GetParent().auctionID
@@ -169,7 +177,7 @@ local function Count()
 	return sold, sold > 0
 end
 
-ns.AddPage({ key = "auctions", label = "Auctions", order = 3, Build = Build, Draw = Draw, Count = Count })
+ns.AddPage({ key = "auctions", label = "Auctions", order = 3, Steps = Steps, Build = Build, Draw = Draw, Count = Count })
 -- (Exposed for inspection.)
 ns.AuctionsPage = { Parts = function() return list, figures end }
 

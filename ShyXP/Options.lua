@@ -65,9 +65,9 @@ local list = {
 		if ns.Rep and T.db.repAtTop ~= top then ns.Rep.SetAtTop(T.db.repAtTop) end
 		ns.Refresh()
 	end,
-	{ key = "place", label = "Where your bars go", words = "place quest window tracker action bars stats window move",
+	{ key = "place", label = "XP and reputation bars", words = "where place quest window tracker action bars stats window move xp rep",
 		items = function() return ns.Places() end, get = function() return ns.Place() end, set = function(v) Put(v) end,
-		desc = "Under your quests, under your action bars or in the stats window." },
+		desc = "Where your XP and reputation bars go: under your quests, under your action bars or in the stats window." },
 	{ note = "Your quests are hidden, so they show in the stats window.", alert = true, shown = StandsIn },
 	{ key = "bubbles", label = "Bubbles", words = "5% twenty segments", shown = function() return not GameBars() end,
 		desc = "Marks every 5% on your bars, 20 bubbles a level." },
@@ -84,7 +84,7 @@ local list = {
 		get = function() return T.db.barStyle end,
 		set = function(v) T.db.barStyle = v end,
 		items = { { value = "auto", text = "Automatic" }, { value = "shy", text = "Restyled" }, { value = "blizzard", text = "Default" } },
-		desc = "Restyled wears your theme and Default keeps the game's bar. Automatic restyles it with the console's layout." },
+		desc = "Restyled wears your theme and Default keeps the game's bar. Automatic restyles it when you use the console." },
 	{ key = "blizzText", label = "Default XP text", sub = true, shown = GameBars,
 		desc = "Keeps the game's own XP numbers on its bar." },
 	{ key = "barText", label = "Progress text",
@@ -92,7 +92,7 @@ local list = {
 		desc = "Shows how far along you are and the time to level on the bars." },
 
 	{ section = "Stats window", shown = Window },
-	{ key = "box.style", label = "Style", words = "card compact box",
+	{ key = "box.style", piece = "shyxp", label = "Style", words = "card compact box",
 		items = { { value = "card", text = "Card" }, { value = "compact", text = "Compact" } },
 		desc = "Card is a bar with the stats switched on below. Compact is one slim line with the first two." },
 }
@@ -113,18 +113,20 @@ Add({
 	{ key = "box.hideInCombat", label = "Hide in combat", desc = "Hides the stats window while you fight." },
 	Shy.Settings.Layout("Move the stats window."),
 })
+if Shy.Settings.Shows then
+	Shy.Settings.Shows(list, "shyxp", "Stats window shows", { shown = Window, words = "xp stats box" })
+end
 
 if ns.Rep then
 	Add({
-		{ section = "Reputation" },
-		{ key = "repAtTop", label = "Reputation at max level", set = function(v) ns.Rep.SetAtTop(v) end,
-			desc = "At max level, the next reputation you gain gets tracked if you aren't tracking one. It shows in the stats window." },
-		{ label = "Tracked reputation", button = "Pick one", run = function(button) T:TrackMenu(button) end,
-			says = function()
-				local data = ns.Rep.Watched()
-				return data and data.name or "None"
-			end,
-			desc = "Right-clicking a bar works too. It gets a bar of its own, or takes your XP's place in the stats window." },
+		{ section = "Reputation, rank and Legacy" },
+		{ key = "repAtTop", label = "Track at max level", words = "reputation pvp rank honor legacy level 60",
+			set = function(v) ns.Rep.SetAtTop(v) end,
+			desc = "At max level your bar follows the next reputation, PvP rank or Legacy you gain, unless you picked one." },
+		{ label = "What it tracks", button = "Pick one", words = "reputation faction pvp rank honor legacy track",
+			run = function(button) T:TrackMenu(button) end,
+			says = function() return ns.Rep.Title() or "None" end,
+			desc = "A reputation, your PvP rank or your Legacy track. Right-clicking a bar picks one too." },
 	})
 end
 
@@ -223,4 +225,4 @@ Shy.HubSection("screen", function(page, top)
 	local tiles = PlaceTiles(page, page.width, ns.Place, Pick)
 	tiles:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -12)
 	return tiles, function() tiles:Refresh() end
-end, 45)
+end, 45, "XP bar")

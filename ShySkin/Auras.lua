@@ -22,6 +22,9 @@ local borders           -- border atlas -> { kind =, icon = }
 local arrow             -- our keyed plate on the collapse button (kit:Key's set: :Turn turns its glyph)
 local dressed = {}      -- target and focus buttons skinned since the last restore
 local refused = setmetatable({}, { __mode = "k" })   -- ... and those that errored
+local apart = setmetatable({}, { __mode = "k" })     -- ... those whose dispel border is the slot's mark -> the slot
+local bared = setmetatable({}, { __mode = "k" })     -- ... -> the finish their slot was last bared for
+local finish = 0                                     -- the slots' finishes so far
 local told = false
 
 -- The aura container's refusals can't be predicted from its source: catch them, report once.
@@ -169,14 +172,44 @@ local function DressUnitAura(kit, button)
 	ns.Number(kit, button:GetCount())
 	local tile = kit:Tile(button, { x = -1, y = -1, well = false, hover = false, icon = button:GetIcon() })
 	if button.GetDispelBorder then
-		kit:Piece(button:GetDispelBorder(), "mark", nil, { size = tile.level })
+		kit:Piece(button:GetDispelBorder(), "mark")
 		tile:Bare(not Shy.Slot.MarkApart())
+		apart[button], bared[button] = tile, finish
 	end
 	kit:Swipe(button:GetCooldown())
 end
 
+-- A new finish: a dispel border's slot goes bare or not, as the finish says (Shy.Slot.MarkApart). Those in sight now;
+-- the rest as a target or focus is taken, or their row is laid out again, whichever is first.
+local stale = false   -- some wait for the finish
+local function Bare(button)
+	local tile = apart[button]
+	bared[button] = finish
+	Try(tile.Bare, tile, not Shy.Slot.MarkApart())
+end
+
+local function Catch(seenOnly)
+	stale = false
+	for button in pairs(apart) do
+		if dressed[button] and bared[button] ~= finish then
+			local seen = true
+			if seenOnly then
+				seen = button:IsVisible()
+				seen = issecretvalue(seen) or seen
+			end
+			if seen then Bare(button) else stale = true end
+		end
+	end
+end
+
+local function Refinished()
+	finish = finish + 1
+	Catch(true)
+end
+
 local function DressUnitAuras(kit, frame)
 	for _, button in ipairs({ frame:GetAuraContainer():GetChildren() }) do
+		if not issecretvalue(button) and dressed[button] and apart[button] and bared[button] ~= finish then Bare(button) end
 		if Allowed(button) then
 			if Try(DressUnitAura, kit, button) then
 				dressed[button] = true
@@ -194,10 +227,13 @@ end
 ns.Module({
 	id = "auras",
 	title = "Buffs and debuffs",
-	desc = "The game's buff and debuff icons take your icon shape. A debuff's frame is the color of its type.",
+	desc = "The game's buff and debuff icons wear your icon frames. A debuff's frame is the color of its type.",
 	group = "screen",
 	words = "auras target focus",
 	shown = function() return ns.Theirs(BuffFrame, DebuffFrame, TargetFrame, FocusFrame) end,
+	-- (A debuff's frame under the target goes bare or not by the finish, Shy.Slot.MarkApart: the rest of each slot
+	-- dresses itself.)
+	slotStyle = Refinished,
 
 	Hook = function(m)
 		borders = {}
@@ -223,6 +259,25 @@ ns.Module({
 			hooksecurefunc(frame, "AnchorAuraContainer", function(self)
 				if m.on then PaintUnitAuras(m.kit, self) end
 			end)
+		end
+		-- A target or focus taken: debuffs that missed a new finish out of sight take it now, before the frame is drawn.
+		local taken = CreateFrame("Frame")
+		taken:RegisterEvent("PLAYER_TARGET_CHANGED")
+		taken:RegisterEvent("PLAYER_FOCUS_CHANGED")
+		taken:SetScript("OnEvent", Shy.Clocked("skin: a target's auras take the slots' finish", function()
+			if m.on and stale then Catch(false) end
+		end))
+	end,
+
+	-- A new theme: a buff's and debuff's colors and the time's face and ink. The slots, the dispel borders and the
+	-- fold's key follow it on their own.
+	Recolor = function(_, kit)
+		for button in pairs(tiles) do
+			ShowKind(kit, button)
+			if not SMALLER_AURA_DURATION_FONT_MIN_THRESHOLD then
+				kit:FontObject(button.Duration, TimeFont(button.Duration))
+			end
+			kit:Text(button.Duration, UI.colors.text)
 		end
 	end,
 

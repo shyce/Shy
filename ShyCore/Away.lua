@@ -20,10 +20,10 @@
 -- the board's own message frame, each as the window holds it (ShyChat's rewriting included), and while
 -- it is up every line that window takes (AddMessage post-hooked on every window) is copied the frame
 -- after, once ShyChat has had its turn. A line is only ever handed on, never read, so one the game
--- keeps secret is safe. Whispers come the same way from the Tells window (Setup's whispers tab, named
--- short to fit the row) when there is one, else from the first window carrying whispers, told apart by
+-- keeps secret is safe. Whispers come the same way from the Whispers window (Setup's whispers tab)
+-- when there is one, else from the first window carrying whispers, told apart by
 -- the event each line came with. The whispers section stands only while there are whispers, and not
--- when the tab you are on is the Tells tab itself. ShyChat, when loaded, dresses both frames in the
+-- when the tab you are on is the Whispers tab itself. ShyChat, when loaded, dresses both frames in the
 -- chat's face and spacing.
 --
 -- The rise is one choreography over the depth: the veil first, the floor rising into place, then the
@@ -46,7 +46,7 @@ local FLOOR_RISE = 40      -- how far the floor rises into place
 local CHAT_W = 0.44        -- the chat column's share of the screen's width
 local CHAT_LIFT = 22       -- the column's foot above the line
 local HEAD_H = 92          -- the header's room over the column
-local TEXT = 18            -- the lines' size
+local TEXT = UI.TYPE.heading   -- the lines' size
 local LINES = 150          -- chat lines the board keeps
 local WHISPER_SHARE = 0.38 -- the most of the column the whispers section takes
 local WHISPER_HEAD = 30    -- its title's room
@@ -113,13 +113,11 @@ local function Shown(frame)
 	return not issecretvalue(shown) and shown == true
 end
 
--- Text in the family's running font, keeping the ink and shadow UI.Text gave it.
+-- Text in the family's running font, keeping the ink and the text effect UI.Text gave it.
 local function Words(parent, size, color, face)
 	local fs = UI.Text(parent, "", size, false, color)
 	fs:SetFontObject(face or UI.TextFont(size))
 	UI.Ink(fs, color or C.text)
-	fs:SetShadowOffset(1, -1)
-	fs:SetShadowColor(0, 0, 0, 1)
 	return fs
 end
 
@@ -155,7 +153,7 @@ local function Current()
 	return found
 end
 
--- Where tells are read from: the Tells window, else the tab you are on if it carries whispers, else
+-- Where tells are read from: the Whispers window, else the tab you are on if it carries whispers, else
 -- the first window that does.
 local function Source()
 	if own then return own end
@@ -334,8 +332,7 @@ local function Messages(parent)
 	local frame = CreateFrame("ScrollingMessageFrame", nil, parent)
 	frame:SetFontObject(UI.TextFont(TEXT))
 	frame:SetJustifyH("LEFT")
-	frame:SetShadowColor(0, 0, 0, 1)
-	frame:SetShadowOffset(1, -1)
+	Shy.Theme.Wear(frame)   -- (its lines wear the text effect, as every word of ours does)
 	frame:SetFading(false)
 	frame:SetMaxLines(LINES)
 	frame:SetTextCopyable(false)
@@ -353,7 +350,7 @@ local function BuildWords()
 	ui.whisperHead = head
 	head:SetHeight(WHISPER_HEAD)
 	head:SetPoint("TOPLEFT", board, "TOPLEFT", EDGE, -(EDGE + HEAD_H))
-	head.title = UI.Text(head, "Whispers", 16, true, C.alert)
+	head.title = UI.Text(head, "Whispers", UI.TYPE.lead, true, C.alert)
 	head.title:SetPoint("BOTTOMLEFT", head, "BOTTOMLEFT", 0, 8)
 	head.rule = head:CreateTexture(nil, "ARTWORK")
 	head.rule:SetColorTexture(1, 1, 1, 1)
@@ -380,27 +377,27 @@ local function BuildWords()
 	-- The header: the emblem, Away, the time, what came in, how things stand.
 	local emblem = B.CreateEmblem(words, Shy.core.mark, EMBLEM)
 	emblem:SetPoint("TOPLEFT", board, "TOPLEFT", EDGE, -(EDGE - 8))
-	ui.title = UI.Text(words, "Away", 26, true)
+	ui.title = UI.Text(words, "Away", UI.TYPE.display, true)
 	ui.title:SetPoint("TOPLEFT", emblem, "TOPRIGHT", 12, -2)
-	ui.since = UI.Text(words, "", 26, true, C.dim)
+	ui.since = UI.Text(words, "", UI.TYPE.display, true, C.dim)
 	ui.since:SetPoint("LEFT", ui.title, "RIGHT", 10, 0)
-	ui.came = Words(words, 14, C.dim)
+	ui.came = Words(words, UI.TYPE.title, C.dim)
 	ui.came:SetPoint("TOPLEFT", ui.title, "BOTTOMLEFT", 0, -4)
-	ui.vitals = Words(words, 14, C.dim)
+	ui.vitals = Words(words, UI.TYPE.title, C.dim)
 	Board.vitals = ui.vitals
 	ui.vitals:SetPoint("TOPLEFT", ui.came, "BOTTOMLEFT", 0, -4)
 	-- The footer, on the floor.
-	ui.name = Words(words, 20, C.text, UI.NameFont(20))
+	ui.name = Words(words, UI.TYPE.page, C.text, UI.NameFont(UI.TYPE.page))
 	ui.name:SetPoint("TOPLEFT", ui.line, "TOPLEFT", EDGE, -14)
-	ui.where = Words(words, 14, C.dim)
+	ui.where = Words(words, UI.TYPE.title, C.dim)
 	ui.where:SetPoint("TOPLEFT", ui.name, "BOTTOMLEFT", 0, -6)
-	ui.clock = UI.Text(words, "", 40, true)
+	ui.clock = UI.Text(words, "", UI.TYPE.hero, true)
 	ui.clock:SetPoint("CENTER", ui.line, "TOP", 0, -FOOT / 2)
 	ui.clock:SetJustifyH("CENTER")
-	ui.gold = Words(words, 18, C.text, UI.NameFont(18))
+	ui.gold = Words(words, UI.TYPE.heading, C.text, UI.NameFont(UI.TYPE.heading))
 	ui.gold:SetPoint("TOPRIGHT", ui.line, "TOPRIGHT", -EDGE, -14)
 	ui.gold:SetJustifyH("RIGHT")
-	ui.friends = Words(words, 14, C.dim)
+	ui.friends = Words(words, UI.TYPE.title, C.dim)
 	ui.friends:SetPoint("TOPRIGHT", ui.gold, "BOTTOMRIGHT", 0, -6)
 	ui.friends:SetJustifyH("RIGHT")
 end
@@ -465,7 +462,7 @@ local function Where()
 end
 
 local function Friends()
-	local n = Plain(C_FriendList.GetNumOnlineFriends())
+	local n = Shy.Facts and Shy.Facts.Friends() or Plain(C_FriendList.GetNumOnlineFriends())
 	if not n or n == 0 then return "" end
 	return n == 1 and "1 friend online" or (n .. " friends online")
 end
@@ -477,13 +474,16 @@ end
 -- How things stand, read afresh each second: the frame rate, the latency to the world (home while the
 -- world's is still unknown), the gear's wear over every worn piece, room in the ordinary bags, and the
 -- rest banked below the cap, as a share of the level. A reading with nothing to say is left out.
+-- (With Shy.Facts, each is the family's one reading: the wear is your most worn piece's.)
 local function Vitals()
 	local parts = {}
-	local fps = Plain(GetFramerate())
+	local F = Shy.Facts
+	local fps = F and F.Fps() or Plain(GetFramerate())
 	if fps and fps > 0 then parts[#parts + 1] = math.floor(fps + 0.5) .. " fps" end
 	local _, _, home, world = GetNetStats()
 	local ms = Plain(world)
 	if not ms or ms <= 0 then ms = Plain(home) end
+	if F then ms = F.Latency() end
 	if ms and ms > 0 then parts[#parts + 1] = math.floor(ms + 0.5) .. " ms" end
 	local left, whole = 0, 0
 	for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
@@ -491,13 +491,19 @@ local function Vitals()
 		cur, most = Plain(cur), Plain(most)
 		if cur and most and most > 0 then left, whole = left + cur, whole + most end
 	end
-	if whole > 0 then parts[#parts + 1] = "durability " .. Percent(left, whole) end
+	local worn = F and F.Durability()
+	if worn then
+		parts[#parts + 1] = "durability " .. worn .. "%"
+	elseif whole > 0 and not F then
+		parts[#parts + 1] = "durability " .. Percent(left, whole)
+	end
 	local open = 0
 	for bag = Enum.BagIndex.Backpack, Enum.BagIndex.Bag_4 do
 		local n, family = C_Container.GetContainerNumFreeSlots(bag)
 		n, family = Plain(n), Plain(family)
 		if n and family == 0 then open = open + n end
 	end
+	if F then open = F.BagRoom() end
 	parts[#parts + 1] = open == 0 and "bags full" or (open == 1 and "1 bag slot free" or (open .. " bag slots free"))
 	if not GameRulesUtil.IsPlayerAtEffectiveMaxLevel() and not IsXPUserDisabled() then
 		local rested, most = Plain(GetXPExhaustion()), Plain(UnitXPMax("player"))
@@ -533,7 +539,7 @@ end
 local STORY = {
 	X = 0.80,          -- the column's left edge, as a share of the width: clear of the figure
 	BIG = 30,          -- a figure at the top
-	SMALL = 12,        -- labels and captions
+	SMALL = UI.TYPE.body,   -- labels and captions
 	VALUE = 17,        -- a statistic
 	STEP = 58,         -- from one figure at the top to the next
 	UNDER = 32,        -- a figure's label under it

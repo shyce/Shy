@@ -580,7 +580,8 @@ local function Home()
 	local left, _, right, top = HUD.Room(V.stand)
 	if Shy.Top and Shy.Top.Plan and not Shy.Top.Moved() then
 		local foot = 0
-		for _, piece in ipairs(Shy.Top.Plan()) do
+		V.top = V.top or {}   -- (the plan kept between asks: nothing made while nothing changed)
+		for _, piece in ipairs(Shy.Top.Plan(nil, V.top)) do
 			if piece.box ~= V.stand and not HUD.IsPlaced(piece.box) then foot = math.max(foot, piece.y + piece.height) end
 		end
 		top = math.min(top, UIParent:GetHeight() - foot - UNDER)
@@ -592,7 +593,7 @@ local function Stand()
 	local box = HUD.Create({
 		id = "shycore.voice", title = "Voice captions",
 		width = STAND.w, height = STAND.h,
-		point = { "BOTTOM", "BOTTOM", 0, 220 },
+		point = { "BOTTOM", "BOTTOM", 0, 220 }, group = "alerts",
 		-- Only in layout mode, and only while the voice addon is joined: the windows on it show themselves. (A
 		-- place, a book or a boss is captioned whatever the quest text, so it is always there to move.)
 		shown = function() return false end,
@@ -610,7 +611,7 @@ local function Stand()
 			hint = "The words on screen as they're spoken",
 		},
 	})
-	local say = Shy.UI.Text(box, "Voice captions show here", 12, false, Shy.UI.colors.dim)
+	local say = Shy.UI.Text(box, "Voice captions show here", Shy.UI.TYPE.body, false, Shy.UI.colors.dim)
 	say:SetPoint("CENTER")
 	V.stand = box
 	Home()

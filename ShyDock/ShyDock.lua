@@ -36,6 +36,10 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyDock",
 	smallIcon = MEDIA .. "ShyDockSmall",
 	savedVariables = "ShyDockDB",
+	-- What a code of your setup carries, with the console's layout. `mine` stays yours: how far off the middle your cockpit is.
+	share = { console = "housing gryphons arrange deck blades cockpitFollow swing cooldownsInCombat menuDrawer joined cooldowns utility "
+		.. "trackedBuffs trackedBars display barsSide cockpitScale", places = "cockpit", mine = "cockpitX",
+		range = { cockpit = { 0, 100 }, cockpitScale = { 0.75, 1.5 } }, items = { barsSide = { "left", "right" } } },
 	-- cockpit: the cockpit's top edge as a percent of screen height; cockpitX: its centre, in units from the screen's.
 	-- cockpitFollow: the cockpit uses the core's background opacity (Theme.Strength); off, it is solid.
 	-- swingWas (not a default): the showSwingTimer CVar as it was before the swing row took it;
@@ -51,9 +55,10 @@ local T = Shy:NewAddon(ADDON, {
 	-- L.ROW_ON); the game's cooldown manager is on while any is. display: the personal resource display. Both switched
 	-- as the console is set up and as they change (L.Switch).
 	-- (housing and swing are off as they ship: the bars stand as the game draws them until you ask for more.)
-	-- gryphons: the game's gryphons at the main bar's ends, in every look (Housing.lua). On as it ships; setup's Screen page
-	-- turns them off with a layout of ours picked, and on again in one click (Offer.lua). Off counts only on a layout of
-	-- ours: on the game's bars, and yours, they always show where the game stands its own.
+	-- gryphons: the game's gryphons at the main bar's ends, in every look (Housing.lua). On as it ships; a layout of ours
+	-- picked turns them off (setup's Screen page, the Screen room, Edit Mode's strip, the Settings row: ns.GryphonsOff),
+	-- unless you turned them on yourself, which stands (gryphonsAsked). Off counts only on a layout of ours: on the
+	-- game's bars, and yours, they always show where the game stands its own.
 	defaults = { housing = false, gryphons = true, arrange = true, deck = true, blades = true, cockpit = 36, cockpitX = 0,
 		cockpitFollow = true, swing = false, cooldownsInCombat = true, menuDrawer = true,
 		cockpitScale = 0.85, barsSide = "left", joined = false, cooldowns = true, utility = true, trackedBuffs = true, trackedBars = true, display = false },
@@ -71,7 +76,8 @@ ns.T = T
 -- asked: the last step offered (Grow.lua).
 local CHAR_DEFAULTS = { placed = {}, loose = {}, shown = {}, seen = {} }
 
-local started
+local started   -- logged in
+local served    -- every part started (T:Apply waits for it)
 
 -- Color functions for UI.SetFill: the HUD background at the core's opacity.
 function ns.Graphite()
@@ -84,6 +90,12 @@ function ns.CockpitGraphite()
 	return c[1], c[2], c[3], T.db.cockpitFollow and c[4] or 1
 end
 
+
+-- A piece you put somewhere yourself: placed, or docked to another piece than the one it was made for. Nothing of
+-- ours seats it, plans room for it where it was, or takes it back.
+function ns.Placed(box)
+	return Shy.HUD.IsPlaced(box) or Shy.HUD.DockedByHand(box) ~= nil
+end
 
 -- Whether the gryphons stand at the main bar's ends. (A "look" kept from before, when they followed the look: on.)
 local left   -- (given back to the game's UI, Shy.Leave: no frame of ours for the rest of the session)
@@ -98,13 +110,23 @@ end
 
 -- The gryphons on or off now, as setup's Screen page puts them: the setting, and the gryphons drawn again. The layout
 -- that keeps room for them is the page's to lay out. -> whether it changed.
-function ns.SetGryphons(on)
+-- asked: the player's own choice of them (the Gryphons setting, setup's choice): no layout picked after undoes it.
+function ns.SetGryphons(on, asked)
 	on = on and true or false
+	if asked then T.db.gryphonsAsked = true end
 	if ns.Gryphons() == on then return false end
 	T.db.gryphons = on
 	if started then ns.Housing.Apply() end
 	Shy.Settings.Refresh()
 	return true
+end
+
+-- A layout of ours picked in place of what stood (`style`: the one picked): its gryphons off, as setup's Screen page
+-- has it. Not the ones you turned on yourself, nor for the layout already in use. -> whether they went off.
+function ns.GryphonsOff(style)
+	if T.db.gryphonsAsked or not ns.Gryphons() then return false end
+	if ns.Layout.IsActive() and style == ns.Layout.Style() then return false end
+	return ns.SetGryphons(false)
 end
 
 -- Whether the bar frame stands round your bars: on, and the look one of ours. A look that keeps the game's own art (the
@@ -127,20 +149,35 @@ end
 
 -- Another look: the gryphons take its colors, and come or go with it (Housing.Apply).
 -- (Into or out of a look that keeps the game's art: the bar frame comes or goes, and everything round it with it.)
+-- (Another color in the same look: what is painted is painted again, and nothing is measured or moved.)
 local gameArt
+local worn = {}
 Shy:On("SHY_THEME", function()
 	if not started then return end
+	local Theme = Shy.Theme
+	local look, stamp = Theme.Look(), Theme.LookStamp()
+	local same = worn.look == look and worn.stamp == stamp
+	worn.look, worn.stamp = look, stamp
 	local now = Shy.UI.LookGameArt() == true
 	if gameArt ~= nil and now ~= gameArt then
 		gameArt = now
 		return T:Apply()
 	end
 	gameArt = now
+	-- (A plan kept unless something it reads changed: your frames' shape can change with a color too.)
+	local L = ns.Layout
+	local g = L.IsActive() and L.Plan() or false
+	local planned = g == worn.g
+	worn.g = g
+	if same and planned then return ns.Housing.Recolor() end
 	ns.Housing.Apply()
+	-- (Your frames can change shape with the look: a round portrait hangs under their bars. In a layout by role the
+	-- tracked bars stand by your frame, so what the plan seats is seated again. They stayed where the last look had them.)
+	ns.Move.Touch()
 end)
 
 function T:Apply()
-	if not started then return end
+	if not served then return end
 	ns.Housing.Apply()
 	ns.Rack.Apply()
 	if ns.PetBar then ns.PetBar.Apply() end
@@ -148,7 +185,7 @@ function T:Apply()
 	if ns.Swing then ns.Swing.Apply() end
 	if ns.Meter then ns.Meter.Apply() end
 	if ns.Pieces then ns.Pieces.Apply() end
-	ns.Arrange.Apply()
+	ns.Arrange.Apply("settings")
 	if ns.Drawers then ns.Drawers.Apply() end
 	if ns.RefreshOptions then ns.RefreshOptions() end
 	if ns.Vessel and ns.Vessel.Refresh then ns.Vessel.Refresh() end
@@ -205,6 +242,9 @@ end
 function T:OnLoad()
 	ShyDockCharDB = Shy.MergeDefaults(ShyDockCharDB or {}, CHAR_DEFAULTS)
 	ns.char = ShyDockCharDB
+	-- (A layout folded into another: this character wears the one it went into.)
+	ns.char.style = ns.char.style and ns.Console.Known(ns.char.style)
+	ns.char.styled = ns.char.styled and ns.Console.Known(ns.char.styled)
 	-- (The bar frame is the theme's now: every look dresses the bars. Set up already, a theme was picked: once, on.)
 	self:Once("frameWithTheme", function(db)
 		if Shy.Setup and Shy.Setup.Done and Shy.Setup.Done() then db.housing = true end
@@ -236,22 +276,52 @@ function T:OnLoad()
 	self.db.cockpitLayout = nil
 end
 
-function T:OnLogin()
-	started = true
-	ns.Housing.Start()
-	ns.Rack.Start()
-	if ns.PetBar then ns.PetBar.Start() end   -- (a new file: loaded once the client restarts)
-	ns.Cockpit.Start()
-	ns.Deck.Start()
-	ns.Arrange.Start()
-	if ns.Drawers then ns.Drawers.Start() end   -- guarded: a newly added file isn't loaded until the client restarts
-	ns.Move.Start()
-	if ns.Pieces then ns.Pieces.Start() end   -- guarded: a newly added file isn't loaded until the client restarts
-	if ns.Swing then ns.Swing.Start() end
+-- The login's steps in their order, each on a clock of its own: the task manager says which of them the login's time
+-- went to. Under the loading screen the parts others ask about as they log in start at once (up to FIRST); the rest
+-- (Edit Mode's stand-ins, taking the cockpit apart, the swing row) in turns of TURN ms a frame, and whatever is left
+-- as the screen comes down, before a frame of it is seen. Then the screen is dressed and arranged, once.
+local LOGIN = { "Housing", "Rack", "PetBar", "Cockpit", "Deck", "Arrange", "Drawers", "Move", "Pieces", "Swing" }
+local login = { FIRST = 7, TURN = 4, next = 1 }
+local function Served()
+	served = true
 	-- (A layout of ours set up before the swing row took the game's place: it does now, once.)
 	if ns.Layout.IsActive() then ns.Layout.TakeSwing() end
 	if ns.Meter then ns.Meter.Start() end
-	self:Apply()
+	Shy.Clocked("ShyDock login: the screen dressed and arranged", T.Apply)(T)
+end
+-- how: "first" the parts up to FIRST, "all" every part left; nil as many as a turn holds (one at least). What is left
+-- waits for the next frame.
+function login.Serve(how)
+	if served then return end
+	local from, first = debugprofilestop(), login.next
+	while login.next <= #LOGIN do
+		local i = login.next
+		if (how == "first" and i > login.FIRST) or (how == nil and i > first and debugprofilestop() - from >= login.TURN) then
+			if not login.later then
+				login.later = true
+				C_Timer.After(0, login.Later)
+			end
+			return
+		end
+		login.next = i + 1
+		local part = LOGIN[i]
+		local start = ns[part] and ns[part].Start
+		if start then Shy.Clocked("ShyDock login: " .. part, start)() end
+	end
+	Served()
+end
+login.Later = Shy.Clocked("ShyDock login: the rest served", function()
+	login.later = false
+	login.Serve()
+end)
+function T:OnLogin()
+	started = true
+	if Shy.Loading() then
+		login.Serve("first")
+		Shy.AfterLoading(function() login.Serve("all") end)
+	else
+		login.Serve("all")   -- (no loading screen up: turned on in play)
+	end
 	-- A stale console is only reported, never rewritten unasked. The delay lets the bars lay out.
 	C_Timer.After(5, function()
 		ns.screenSeen = ns.Screen()
@@ -267,22 +337,39 @@ function T:OnLogin()
 	end)
 end
 
--- The /shy window's Screen room: the console's layout and size, under layout mode's button.
+-- The /shy window's Screen room. Its first tab, the layouts: a card each right under the tabs, scrolling in the room.
+Shy.HubSection("screen", function(page, top)
+	local section = ns.Preview.Section(page, page.width, 400)
+	section:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, 0)
+	function page:Fit(height) section:Fit(height) end
+	return section, function() section:Refresh() end
+end, 5, "Consoles")
+-- (Made ahead while the window is open, its cards and their pictures too: it comes up at once.)
+if Shy.HubAhead then Shy.HubAhead("screen") end
+
+-- Under the size of everything: the console's size.
 Shy.HubSection("screen", function(page, top)
 	local head = Shy.HubHead(page, top, "Console")
-	local words = Shy.UI.Text(page, "How your bars, chat and meter are laid out. With the console in use, a pick shows right away.", 12, false, Shy.UI.colors.dim)
-	words:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
-	words:SetWidth(page.width)
-	words:SetWordWrap(false)
-	local section = ns.Preview.Section(page, page.width)
-	section:SetPoint("TOPLEFT", words, "BOTTOMLEFT", 0, -10)
-	return section, function() if section.Refresh then section:Refresh() end end
-end, 30)
+	local section = ns.Preview.SizeSection(page, page.width)
+	section:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -12)
+	return section, function() section:Refresh() end
+end, 30, "Size")
 
+-- Under Edit Mode's button: the console as it was laid out.
+Shy.HubSection("screen", function(page, top)
+	local head = Shy.HubHead(page, top, "Start over")
+	local section = ns.Preview.ResetSection(page, page.width)
+	section:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
+	return section, function() section:Refresh() end
+end, 70, "Edit Mode")
+
+-- (Asked again once the game's layouts changed or ours was written, Layout.lua's Forget, and once the screen's size
+-- changed: a console too wide for it stands down.)
 Shy.HubBrief("screen", function()
 	if not ns.Layout.IsActive() then return nil end
 	return ns.Preview.STYLES[ns.Layout.Style()]
-end)
+end, true)
+Shy:On("SHY_SCREEN", function() Shy.HubBriefStale("screen") end)
 
 -- The screen changed size while you play (the size of everything picked again, or another resolution): the
 -- console was laid out for the old one. Not while logging in: the game puts its scale on as it starts, and
@@ -304,13 +391,12 @@ end)
 
 -- ShyXP's bars moved under the action bars, or away from there: the room kept for them is no longer the room
 -- the console was laid out with. (Not while setup is open: it fits the console itself.)
-Shy:On("SHY_XP_PLACE", function()
-	if not started or Shy.Setup.IsOpen() then return end
-	if ns.Layout.IsActive() and ns.Layout.IsStale() and not ns.toldStale then
-		ns.toldStale = true
-		T:Print("your XP bars moved, so the console no longer fits them. Type /shy setup to refit it.")
-	end
-end)
+-- What's under your action bars changed, or ShyPanel's bars split or joined: the console fits round it at once.
+local function UnderMoved()
+	if started then C_Timer.After(0, ns.Layout.FitUnder) end
+end
+Shy:On("SHY_XP_PLACE", UnderMoved)
+Shy:On("SHY_PANEL_PLACE", UnderMoved)
 
 -- A wing's art changed size: the layout may no longer meet it.
 Shy:On("SHY_WINGS", function()
@@ -323,29 +409,76 @@ Shy:On("SHY_WINGS", function()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end)
 
+-- A part turned off or on (your frames, buffs, bags, the game's bars dressed): the housing, the racks and the pieces
+-- round them stand again, and you're told once if the console no longer fits.
+local function PartsChanged()
+	if not started or T.asleep then return end
+	ns.Housing.Touch()
+	ns.Rack.Touch()
+	ns.Arrange.Soon("parts")
+	if Shy.Setup.IsOpen() or ns.toldStale or not (ns.Layout.IsActive() and ns.Layout.IsStale()) then return end
+	ns.toldStale = true
+	T:Print("you turned a feature off or on, so the console no longer fits. Type /shy setup to refit it.")
+end
+Shy:On("SHY_SLEPT", function(a) if a ~= T then PartsChanged() end end)
+Shy:On("SHY_JOINED", PartsChanged)
+
 -- /shy dock setup, then a layout, a size, or both, in either order. "reset" is the same, said of a console in
 -- use: every piece back in its place and at its size. A word that is neither sets nothing up.
+-- A layout goes by its name as you see it, in one word or two ("healer side", "healerside"), or by its key (a way's
+-- too: "centerlow").
+local typed
+local function Typed(word)
+	if not typed then
+		typed = {}
+		for _, key in ipairs(ns.Console.STYLE_ORDER) do typed[key] = key end
+		for _, key in ipairs(ns.Console.OFFERED) do typed[((ns.Preview.STYLES[key] or key):lower():gsub("%s", ""))] = key end
+		for old, into in pairs(ns.Console.MERGED) do typed[old] = into end
+	end
+	return word and typed[word] or nil
+end
 local function SetUp(rest)
 	local size, style
-	for word in rest:lower():gmatch("%a+") do
-		if ns.Console.SIZES[word] then
+	local words = {}
+	for word in rest:lower():gmatch("%a+") do words[#words + 1] = word end
+	local i = 1
+	while i <= #words do
+		local word = words[i]
+		local pair = words[i + 1] and Typed(word .. words[i + 1])
+		if pair then
+			style, i = pair, i + 1
+		elseif ns.Console.SIZES[word] then
 			size = word
-		elseif ns.Console.STYLES[word] then
-			style = word
+		elseif Typed(word) then
+			style = Typed(word)
 		else
-			T:Print(("\"%s\" isn't a layout or a size. Layouts: %s. Sizes: %s."):format(word,
-				table.concat(ns.Console.STYLE_ORDER, ", "), table.concat(ns.Console.SIZE_ORDER, ", ")))
+			local names = {}
+			for n, key in ipairs(ns.Console.OFFERED) do names[n] = (ns.Preview.STYLES[key] or key):lower() end
+			T:Print(("\"%s\" isn't a console or a size. Consoles: %s. Sizes: %s."):format(word,
+				table.concat(names, ", "), table.concat(ns.Console.SIZE_ORDER, ", ")))
 			return
 		end
+		i = i + 1
 	end
 	ns.Layout.Report(ns.Layout.SetUp(size, style))
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
-T:Command("setup", "set the console up again, or as another layout or size (open grand)", SetUp)
+T:Command("setup", "set the console up again, or pick another console or size (open grand)", SetUp)
 T:Command("reset", nil, SetUp)
 T:Command("back", "go back to the layout you had before", function()
 	ns.Layout.Report(ns.Layout.GoBack())
 	if ns.RefreshOptions then ns.RefreshOptions() end
+end)
+-- For finding faults: the last arranges, newest first. What asked, the plan (kept, or made new by what changed), KB, ms.
+T:Command("arranges", nil, function()
+	local log, now = ns.Arrange.log, GetTime()
+	local shown = math.min(log.n, log.MOST)
+	T:Print(("the last %d of %d arranges:"):format(shown, log.n))
+	for k = 0, shown - 1 do
+		local row = log.rows[(log.n - 1 - k) % log.MOST + 1]
+		T:Print(("%5.1f s ago  %s%s  plan %s  %.1f KB  %.2f ms"):format(now - row.at, row.why,
+			row.what and (" (" .. tostring(row.what) .. ")") or "", row.plan and ("new: " .. row.plan) or "kept", row.kb, row.ms))
+	end
 end)
 
 -- Going back to the game's UI (Shy.Leave): the layout you had before, ours deleted, what the swing timer and the

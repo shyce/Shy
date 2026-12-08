@@ -44,7 +44,7 @@ local C = UI.colors
 local Shop = {}
 Shy.Shop = Shop
 
-Shop.ICON = { 0.08, 0.92, 0.08, 0.92 }   -- trims an icon's dark rim
+Shop.ICON = UI.ICON_TRIM   -- trims an icon's dark rim (the same table)
 
 local weak = { __mode = "k" }
 
@@ -360,7 +360,7 @@ function Shop.Button(parent, look, onClick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(60, 18)
 	b.look = look
-	b.label = Shop.Text(b, UI.NameFont(11), C.text)
+	b.label = Shop.Text(b, UI.NameFont(UI.TYPE.note), C.text)
 	b.label:SetPoint("CENTER", 0, 0)
 	b:SetScript("OnClick", function(self)
 		if self.off then return end
@@ -393,7 +393,7 @@ end
 function Shop.Chip(parent, label, onClick)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetHeight(18)
-	b.text = Shop.Text(b, UI.NameFont(10), C.text)
+	b.text = Shop.Text(b, UI.NameFont(UI.TYPE.small), C.text)
 	b.text:SetPoint("CENTER", 0, 0)
 	function b:Say(text)
 		self.text:SetText(text)
@@ -414,7 +414,7 @@ function Shop.Search(parent, hint, onText)
 	local box = CreateFrame("EditBox", nil, parent)
 	box:SetSize(150, UI.HEAD.window.control)
 	box:SetAutoFocus(false)
-	box:SetFontObject(UI.TextFont(11))
+	box:SetFontObject(UI.TextFont(UI.TYPE.note))
 	box:SetTextInsets(19, 4, 0, 0)
 	box:SetMaxLetters(40)
 	UI.Skin(box, C.bg, C.border)
@@ -424,7 +424,7 @@ function Shop.Search(parent, hint, onText)
 	box.glass:SetAtlas("common-search-magnifyingglass")
 	box.glass:SetDesaturated(true)
 	UI.Tint(box.glass, C.dim)
-	box.hint = Shop.Text(box, UI.TextFont(11), C.dim)
+	box.hint = Shop.Text(box, UI.TextFont(UI.TYPE.note), C.dim)
 	box.hint:SetPoint("LEFT", 19, 0)
 	box.hint:SetText(hint)
 	box:SetScript("OnEscapePressed", function(self)
@@ -447,7 +447,7 @@ end
 function Shop.Rule(parent)
 	local rule = parent:CreateTexture(nil, "ARTWORK")
 	rule:SetHeight(1)
-	UI.Paint(rule, C.border, 0.9)
+	UI.Paint(rule, C.border, UI.RULE.line)
 	return rule
 end
 
@@ -484,9 +484,9 @@ end
 function Shop.Kicker(parent)
 	local k = CreateFrame("Frame", nil, parent)
 	k:SetHeight(18)
-	k.text = Shop.Text(k, UI.NameFont(9), C.dim)
+	k.text = Shop.Text(k, UI.NameFont(UI.TYPE.tiny), C.dim)
 	k.text:SetPoint("TOPLEFT")
-	k.aside = Shop.Text(k, UI.NameFont(10), C.dim)
+	k.aside = Shop.Text(k, UI.NameFont(UI.TYPE.small), C.dim)
 	k.aside:SetPoint("LEFT", k.text, "RIGHT", 6, 0)
 	k.rule = k:CreateTexture(nil, "ARTWORK")
 	k.rule:SetPoint("TOPLEFT", 0, -15)
@@ -565,14 +565,13 @@ function Shop.Stepper(parent, opts)
 		s.rule = s:CreateTexture(nil, "OVERLAY")
 		s.rule:SetSize(1, tall - 10)
 		s.rule:SetPoint("RIGHT", -WORD, 0)
-		UI.Paint(s.rule, C.border, 0.9)
+		UI.Paint(s.rule, C.border, UI.RULE.line)
 	end
 	local box = CreateFrame("EditBox", nil, s)
 	box:SetPoint("TOPLEFT", STEP, 0)
 	box:SetPoint("BOTTOMRIGHT", -(STEP + WORD), 0)
-	box:SetFontObject(UI.NameFont(13))
-	box:SetShadowOffset(1, -1)
-	box:SetShadowColor(0, 0, 0, 1)
+	box:SetFontObject(UI.NameFont(UI.TYPE.label))
+	Theme.Wear(box)
 	UI.Ink(box, C.head)
 	box:SetJustifyH("CENTER")
 	box:SetAutoFocus(false)
@@ -793,7 +792,7 @@ local Desk = {}
 Desk.__index = Desk
 -- The window's own fade (after no talk), a piece's fade, the gap from a line to the next and the longest any line
 -- waits, how far the risers rise, and the glide from where a talk stood.
-Shop.MOVE = { fade = 0.15, cascade = 0.2, stagger = 0.025, most = 0.3, rise = 8, glide = 0.24 }
+Shop.MOVE = { fade = UI.MOTION.fade, cascade = 0.2, stagger = 0.025, most = 0.3, rise = 8, glide = 0.24 }
 local MOVE = Shop.MOVE
 
 local function Ease(k)

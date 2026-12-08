@@ -111,7 +111,7 @@ local function Fit(h, g)
 	local w, tall, head, foot = g.w, g.tall, g.head or 0, g.foot or 0
 	local n = CH.inset
 	local X0, Y0, X1, Y1 = n, n, w - n, tall - n
-	local k = h.solid and 1 or Theme.Strength() ^ 0.5
+	local k = UI.LookThrough("charred")   -- (the wood fades with the Background, on a window too)
 	local u, v = UI.LookSeed(h, "char")
 	-- The boards: the content's well (the core's), and under a foot band the foot's own.
 	local wells = {}
@@ -334,18 +334,28 @@ local function Seam(owner, line, strip)
 	return { groove, fire }
 end
 
-Shy:On("SHY_THEME", function()
-	for h in pairs(worn) do
-		if h.look == "charred" then UI.LookFit(h, true) else worn[h] = nil end
+do
+	local function Refit(h)
+		if h.look == "charred" then UI.LookFit(h, true) end
 	end
-end)
+	Shy:On("SHY_THEME", function()
+		for h in pairs(worn) do
+			if h.look ~= "charred" then worn[h] = nil
+			elseif not Shy.WhenSeen(h.owner, h, Refit) then Refit(h) end
+		end
+	end)
+end
 
--- A button: a burnt plank in the burnt edge, its face the planed board, a faint ember along its foot at rest (so a
--- plank on a dark window still reads as a button); under the mouse or held, the ember lit (the fire and its core,
--- dying away upward), in your color.
+-- A button: a burnt plank in the burnt edge, its face planed down to the wood under the char (lighter than the boards
+-- round it, lit from above and darker toward its foot, the grain over it), a faint ember along its foot at rest;
+-- under the mouse or held, the ember lit (the fire and its core, dying away upward), in your color.
 -- The primary is the plank scorched in your color, its ember lit at rest; the hover is the ember (no wash), with a
 -- little light along the top.
 local KEY_IN, KEY_EMBER, KEY_SMOULDER, KEY_REST = 1.5, 5, 0.6, 0.25   -- the face's inset; how far up the ember reaches; the primary's at rest; the rest's
+-- The planed wood (a color kin to your accent, as the presets wear it) and how much of it shows over the face: at
+-- rest, on the primary (its scorch shows through), held; its light at the top and the foot.
+local PLANK = { color = { 0.30, 0.25, 0.21 }, rest = 0.6, primary = 0.15, held = 0.6, top = 1.15, foot = 0.65 }
+local plankColor = Theme.Kin(PLANK.color, { "hellfire", "felwood", "cinder" })
 local function KeyLay(f)
 	local s = f.charKey
 	local w, tall = f:GetSize()
@@ -358,6 +368,10 @@ local function KeyBuild(f)
 	local s = {}
 	f.charKey = s
 	s.u, s.v = UI.LookSeed({ owner = f }, "key")
+	s.plank = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+	s.plank:SetColorTexture(1, 1, 1, 1)
+	s.plank:SetPoint("TOPLEFT", KEY_IN, -KEY_IN)
+	s.plank:SetPoint("BOTTOMRIGHT", -KEY_IN, KEY_IN)
 	s.grain = f:CreateTexture(nil, "BACKGROUND", nil, 2)
 	UI.LookWear(s.grain, ART.planed, "REPEAT", "REPEAT")
 	s.grain:SetPoint("TOPLEFT", KEY_IN, -KEY_IN)
@@ -373,11 +387,19 @@ local function KeyBuild(f)
 	end
 	if not (InCombatLockdown() and f:IsProtected()) then f:HookScript("OnSizeChanged", KeyLay) end
 	KeyLay(f)
-	return { s.grain, s.ember, s.core }
+	return { s.plank, s.grain, s.ember, s.core }
 end
 local function KeyMark(f, lit, down, primary)
 	local s = f.charKey
 	if not s then return end
+	local plated = f.shyPlate ~= false or lit or down
+	s.plank:SetShown(plated)
+	if plated then
+		local r, g, b = plankColor()
+		local a = (primary and PLANK.primary or PLANK.rest) * (down and PLANK.held or 1)
+		local top, foot = PLANK.top, PLANK.foot
+		s.plank:SetGradient("VERTICAL", CreateColor(r * foot, g * foot, b * foot, a), CreateColor(min(1, r * top), min(1, g * top), min(1, b * top), a))
+	end
 	s.grain:SetVertexColor(1, 1, 1, primary and 0.3 or CH.plain)
 	-- The primary smoulders at rest, softer than under the mouse; any other plated one barely.
 	local burning = (lit or down) and 1 or primary and KEY_SMOULDER or f.shyPlate ~= false and KEY_REST or nil
@@ -393,10 +415,13 @@ local function KeyMark(f, lit, down, primary)
 	KeyLay(f)
 end
 UI.KEY_MAKES.charred = { edge = { ART.edge, SLICE }, rim = "dark", hot = true, prime = "dye", dye = 0.4,
-	hover = { lift = 0, light = 0.2 }, build = KeyBuild, mark = KeyMark }
+	art = { name = "Charred", rim = "white", hot = false, key = { lift = 0.45, rest = 0.4, add = true }, over = { a = 0.5 } },
+	hover = { lift = 0, light = 0 }, build = KeyBuild, mark = KeyMark }
 
 UI.LookKind("charred", {
 	name = "Charred",
+	-- A crack in the char, the fire alive deep in it.
+	divider = { lines = { { -1, "dark", 0.75 }, { 0, "accent", 0.55 }, { 1, "dark", 0.75 } }, fade = 0.45 },
 	strength = 82,
 	words = "Burnt wood with fire still glowing in your color in the cracks.",
 	short = "Charred wood, still burning",
@@ -411,7 +436,7 @@ UI.LookKind("charred", {
 		{ key = "glow", label = "Glow", kind = "slider", min = 0, max = 100, step = 5, default = CH.glow,
 			desc = "How bright the fire in the wood burns." },
 	},
-	alpha = function(a) return 1 - (1 - a) ^ 2 end,
+	density = UI.LookDense(0.6, 2),
 	fill = function(r, g, b, a)
 		r, g, b = UI.LookBlend(r, g, b, CH.char[1], CH.char[2], CH.char[3], CH.tone)
 		return r, g, b, a
@@ -422,6 +447,8 @@ UI.LookKind("charred", {
 	surface = { file = ART.planed, alpha = CH.plain },   -- a plaque or a card: planed boards, as its buttons
 	inset = CH.inset,
 	border = 5,
+	-- Its ring round a circle (UI.LookRingFiles): the burnt wood bent round, its cracks burning in your color.
+	ring = function() return UI.LookRingFiles(Shy.MEDIA .. "RingCharred", { key = true, light = true, glow = 0.45, fine = true }) end,
 	crisp = true,   -- (its burnt edge is a nine slice: UI.LookKind)
 	rims = false,
 	-- The wood, its char and its fire lie across the whole face (round a content's boards, and the boards under it);

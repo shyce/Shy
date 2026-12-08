@@ -3,16 +3,25 @@
 -- with Accept and Decline at its end. Every one is a row of the column's tray (Shy.Top.Make.Cell). The addons
 -- that know these things say them here: the piece, its look and its settings are one, in layout mode as in play.
 --
---   Shy.Party.Run({ name, count, size, need = "Need healer", full = true, unread = 2,
+--   Shy.Party.Run({ name, count, size, need = { tank = 0, healer = 1, dps = 2 }, full = true, unread = 2,
 --       open = function(replies) end,                -- a click: the run, or (true) the replies
 --       menu = function(root) end })                 -- its right click. nil: no run and nothing waiting
+--       need: what the run still needs, by role, drawn as the family's role marks with a count each
 --   Shy.Party.Offers({ { key, from, color = { r, g, b }, says = "Goldshire  ·  4 min", at, till,
 --       accept = fn, decline = fn, show = fn }, ... })   -- the routes waiting for your answer, oldest first
---   Shy.Party.Setting(key, { label, get, set, hint })    -- a setting of the piece's: an "On" box in its layout panel
+--   Shy.Party.Setting(key, { label, get, set, hint, shown })   -- a setting of the piece's: an "On" box in its layout panel (shown(): only while true)
 --   Shy.Party.Toggle(toggle)                             -- the switch a deck shows for it (HUD.Create's `toggle`)
 --   Shy.Party.Rows()                                     -- what it shows: { { kind = "run" | "replies" | "offer",
 --                                                        -- cell, offer }, ... } (samples in layout mode)
 --   Shy.Party.Box()
+--
+-- A row never cuts our words. Its parts stand by priority in the width it has: the name first and whole, what
+-- stands at its right always, the rest whole or not at all. A name typed by a player that is longer than the row
+-- ends at a word, and the row's hover gives it whole, with whatever else was left out.
+--
+--   UI.RoleMarks(parent, size) -> marks   the family's role marks: a mark and a count for each role still needed
+--     marks:Set(need) -> width            need: { tank, healer, dps } counts (0: left out); 0 wide with none
+--   UI.RoleWords(need)                    the same in words ("a tank, a healer and 2 DPS"), nil with none
 
 local Shy = Shy
 local HUD, UI, Theme, Skin = Shy.HUD, Shy.UI, Shy.Theme, Shy.Skin
@@ -29,11 +38,15 @@ local K = {
 	BUTTON = CELL.ROW,  -- Accept and Decline: square, a row tall
 	MARK = 12,          -- their signs
 	PULSE = 0.8,        -- seconds a new offer's light takes to die
+	ROLE = 12,          -- a role mark
+	APART = 2,          -- between a role's mark and its count
+	ROLES = 6,          -- between two roles
+	CUT = "...",        -- after a name ended at a word
 }
 local DOT = "  \194\183  "
 local TIMES = "\195\151"
 local SAMPLE = {
-	run = { name = "Deadmines", count = 3, size = 5, need = "Need healer", sample = true },
+	run = { name = "Deadmines", count = 3, size = 5, need = { tank = 0, healer = 1, dps = 1 }, sample = true },
 	offer = { key = "sample", from = "Thrall", color = { 0.0, 0.44, 0.87 }, says = "Goldshire" .. DOT .. "4 min", sample = true },
 }
 
@@ -45,7 +58,196 @@ local shown = {}      -- { kind, cell, offer } as laid now
 local cameAt = {}     -- offer key -> when it came (its light)
 
 local function Sampled()
-	return HUD.IsUnlocked() and run == nil and #offers == 0
+	return box ~= nil and HUD.Sampling(box) and run == nil and #offers == 0
+end
+
+---------------------------------------------------------------------------
+-- Role marks
+---------------------------------------------------------------------------
+local ROLE = {
+	order = { "tank", "healer", "dps" },
+	atlas = { tank = "groupfinder-icon-role-micro-tank", healer = "groupfinder-icon-role-micro-heal",
+		dps = "groupfinder-icon-role-micro-dps" },
+	words = { tank = { "a tank", "%d tanks" }, healer = { "a healer", "%d healers" }, dps = { "a DPS", "%d DPS" } },
+}
+
+-- How wide words stand whole, or nil where the game keeps it back.
+local function Wide(fs)
+	local w = fs:GetUnboundedStringWidth()
+	if w == nil or issecretvalue(w) then return nil end
+	return w
+end
+
+local function MarksSet(self, need)
+	local x = 0
+	for _, slot in ipairs(self.slots) do
+		local n = type(need) == "table" and tonumber(need[slot.role]) or 0
+		local on = n > 0
+		slot.icon:SetShown(on)
+		slot.count:SetShown(on)
+		if on then
+			if x > 0 then x = x + K.ROLES end
+			slot.icon:ClearAllPoints()
+			slot.icon:SetPoint("LEFT", self, "LEFT", x, 0)
+			x = x + K.ROLE + K.APART
+			slot.count:SetText(n)
+			slot.count:ClearAllPoints()
+			slot.count:SetPoint("LEFT", self, "LEFT", x, CELL.RIGHT_Y or 0)
+			x = x + math.ceil(Wide(slot.count) or 0)
+		end
+	end
+	self.width = x
+	self:SetWidth(math.max(1, x))
+	return x
+end
+
+function UI.RoleMarks(parent, size)
+	size = size or K.ROLE
+	local f = CreateFrame("Frame", nil, parent)
+	f:EnableMouse(false)
+	f:SetSize(1, size)
+	f.slots = {}
+	for i, role in ipairs(ROLE.order) do
+		local icon = f:CreateTexture(nil, "ARTWORK")
+		icon:SetSize(size, size)
+		icon:SetAtlas(ROLE.atlas[role], false)
+		local count = UI.Words(f, UI.NameFont(CELL.RIGHT), C.head, { wrap = false })
+		f.slots[i] = { role = role, icon = icon, count = count }
+	end
+	f.width = 0
+	f.Set = MarksSet
+	return f
+end
+
+function UI.RoleWords(need)
+	if type(need) ~= "table" then return nil end
+	local parts = {}
+	for _, role in ipairs(ROLE.order) do
+		local n = tonumber(need[role]) or 0
+		if n > 0 then parts[#parts + 1] = n == 1 and ROLE.words[role][1] or ROLE.words[role][2]:format(n) end
+	end
+	if #parts == 0 then return nil end
+	if #parts == 1 then return parts[1] end
+	return table.concat(parts, ", ", 1, #parts - 1) .. " and " .. parts[#parts]
+end
+
+---------------------------------------------------------------------------
+-- A row's words, by priority
+---------------------------------------------------------------------------
+-- `text` in `fs`; nil where its width can't be read.
+local function Say(fs, text)
+	fs:SetText(text)
+	return Wide(fs)
+end
+
+-- `text` in `fs`, ended at a word to fit `room`, K.CUT after it. Whether it was cut. (A single word longer than the
+-- row is ended by the row's edge.)
+local function AtWord(fs, text, room)
+	local w = Say(fs, text)
+	if not w or w <= room then return false end
+	local words = {}
+	for word in text:gmatch("%S+") do words[#words + 1] = word end
+	for n = #words - 1, 1, -1 do
+		local last = words[n]:gsub("[,;:%.%-]+$", "")
+		if last ~= "" then
+			local said = Say(fs, table.concat(words, " ", 1, n - 1) .. (n > 1 and " " or "") .. last .. K.CUT)
+			if said and said <= room then return true end
+		end
+	end
+	fs:SetText(text)
+	return true
+end
+
+-- What a row may add after its name: the run's role marks, or a few words ("Group is full").
+local function Extra(cell)
+	if not cell.marks then
+		cell.marks = UI.RoleMarks(cell.over)
+		cell.extra = UI.Words(cell.over, UI.TitleFont(CELL.NAME), C.dim, { wrap = false })
+	end
+	return cell.marks, cell.extra
+end
+
+-- The name's right end, `from` in from the cell's right.
+local function NameEnds(cell, from)
+	cell.name:SetPoint("RIGHT", cell, "RIGHT", -from, CELL.NAME_Y or 0)
+end
+
+-- A row's parts stood in the width it has (Lay; the sample). Says what was left out for its hover.
+local function Seat(cell, kind, what, width)
+	local marks, extra = Extra(cell)
+	marks:Hide()
+	extra:Hide()
+	cell.whole, cell.wholeSays = nil, nil
+	local left = CELL.TAB + CELL.PAD
+	if kind == "run" then
+		local name = what.name or "Your run"
+		local said = Wide(cell.right) or 0
+		local right = CELL.PAD + (said > 0 and said + CELL.GAP or 0)
+		local room = width - left - right
+		-- Whole or not at all: the marks of what it still needs, else the words it was handed (an older sender), or
+		-- that it is full.
+		local add, wide = nil, 0
+		if what.full == true then
+			extra:SetText("Group is full")
+			add, wide = extra, Wide(extra) or 0
+		elseif type(what.need) == "table" then
+			wide = marks:Set(what.need)
+			if wide > 0 then add = marks end
+		elseif type(what.need) == "string" and what.need ~= "" then
+			extra:SetText(what.need)
+			add, wide = extra, Wide(extra) or 0
+		end
+		local nameWide = Say(cell.name, name) or 0
+		if add and nameWide + CELL.GAP + wide <= room then
+			add:ClearAllPoints()
+			add:SetPoint("RIGHT", cell, "RIGHT", -right, add == marks and 0 or CELL.NAME_Y or 0)
+			add:Show()
+			NameEnds(cell, right + wide + CELL.GAP)
+		else
+			local cut = AtWord(cell.name, name, room)
+			NameEnds(cell, right)
+			if cut or add then
+				cell.whole = name
+				if what.full == true then cell.wholeSays = "Group is full."
+				elseif type(what.need) == "table" then
+					local words = UI.RoleWords(what.need)
+					cell.wholeSays = words and ("Needs " .. words .. ".") or nil
+				elseif add then cell.wholeSays = what.need end
+			end
+		end
+	elseif kind == "replies" then
+		local text = what.unread == 1 and "1 reply waiting" or (what.unread .. " replies waiting")
+		if AtWord(cell.name, text, width - left - CELL.PAD) then cell.whole = text end
+		NameEnds(cell, CELL.PAD)
+	else
+		-- Who first and whole. Then "suggests", then each part of what it says (the place, where, how far), each
+		-- whole where it fits and left out where it doesn't. (Measured plain, then set in color: the same width.)
+		local color = what.color or C.text
+		local who, says = what.from or "", what.says or ""
+		local room = width - left - 2 * K.BUTTON - CELL.PAD
+		local plain, ink, lost = who, UI.Wrap(color, who), false
+		local function Try(part, inked, after)
+			local w = Say(cell.name, plain .. after .. part)
+			if w and w <= room then
+				plain, ink = plain .. after .. part, ink .. after .. inked
+				return true
+			end
+			return false
+		end
+		local told = Try("suggests", UI.Wrap(C.dim, "suggests"), " ")
+		local at = 1
+		while at <= #says do
+			local cut = says:find(DOT, at, true)
+			local part = says:sub(at, (cut or #says + 1) - 1)
+			if part ~= "" then
+				if Try(part, part, told and " " or DOT) then told = false else lost = true end
+			end
+			at = cut and cut + #DOT or #says + 1
+		end
+		cell.name:SetText(ink)
+		if lost then cell.whole, cell.wholeSays = who, says end
+		NameEnds(cell, 2 * K.BUTTON + CELL.PAD)
+	end
 end
 
 -- A row: a cell that is clicked, with Accept and Decline made on it the first time it shows an offer.
@@ -70,7 +272,7 @@ local function Choice(cell, glyph, color, click)
 		Shy.Hover.Glyph(b.sign, glyph, K.MARK)
 		UI.Tint(b.sign, color)
 	else
-		b.sign = UI.Words(b, UI.NameFont(14), color, { justify = "CENTER", wrap = false })
+		b.sign = UI.Words(b, UI.NameFont(UI.TYPE.title), color, { justify = "CENTER", wrap = false })
 		b.sign:SetPoint("CENTER", 0, 1)
 		b.sign:SetText(TIMES)
 	end
@@ -83,13 +285,23 @@ local function Choice(cell, glyph, color, click)
 	return b
 end
 
+-- A row with something left out for room says it whole under the mouse. (Nothing cut: no hover.)
+local function Hover(cell, on)
+	cell:Hot(on)
+	if not on then
+		UI.TipHide(cell)
+	elseif cell.whole then
+		UI.Tip(cell, cell.whole, cell.wholeSays, { side = "TOP" })
+	end
+end
+
 local function Cell(i)
 	local cell = cells[i]
 	if cell then return cell end
 	cell = Shy.Top.Make.Cell(box, "Button")
 	cell:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	cell:SetScript("OnEnter", function(self) self:Hot(true) end)
-	cell:SetScript("OnLeave", function(self) self:Hot(false) end)
+	cell:SetScript("OnEnter", function(self) Hover(self, true) end)
+	cell:SetScript("OnLeave", function(self) Hover(self, false) end)
 	-- A press that moves drags the column (the head leads it); a click is the row's.
 	HUD.Manage(box, cell, false)
 	cell:SetScript("OnClick", function(self, button)
@@ -129,13 +341,23 @@ local function Dress(cell, kind, what)
 	if kind == "run" then
 		local full = what.full == true
 		local color = full and C.good or Theme.Accent
-		local name = what.name or "Your run"
-		if what.need and not full then name = name .. UI.Wrap(C.dim, DOT .. what.need) end
-		if full then name = name .. UI.Wrap(C.dim, DOT .. "Group is full") end
-		need = cell:Set({ file = Shy.MEDIA .. "GlyphPeople", color = color, name = name,
+		need = cell:Set({ file = Shy.MEDIA .. "GlyphPeople", color = color, name = what.name or "Your run",
 			right = what.size and (what.count .. "/" .. what.size) or "", rightColor = full and C.good or C.head,
 			fill = what.size and color or nil })
 		if what.size and what.size > 0 then cell:Share(math.min(1, (what.count or 0) / what.size)) end
+		-- (The marks or the words after the name, as wide as they ask: Seat stands them if there is room.)
+		local marks, extra = Extra(cell)
+		local more = 0
+		if full then
+			extra:SetText("Group is full")
+			more = Wide(extra) or 0
+		elseif type(what.need) == "table" then
+			more = marks:Set(what.need)
+		elseif type(what.need) == "string" then
+			extra:SetText(what.need)
+			more = Wide(extra) or 0
+		end
+		if need and more > 0 then need = need + more + CELL.GAP end
 	elseif kind == "replies" then
 		need = cell:Set({ sign = "talk", color = C.alert,
 			name = what.unread == 1 and "1 reply waiting" or (what.unread .. " replies waiting"), nameColor = C.alert })
@@ -171,13 +393,14 @@ local function Lay()
 		shown[i] = { kind = each[1], cell = cell, offer = cell.offer }
 	end
 	local n = #list
-	local width, inset = tray:Fit(need, n > 0 and n * ROW + (n - 1) * RULE or 0)
+	local width, left, top = tray:Fit(need, n > 0 and n * ROW + (n - 1) * RULE or 0)
 	local hung = Shy.Top.Hung(box)
 	for i, cell in ipairs(cells) do
 		if i <= n then
+			Seat(cell, list[i][1], list[i][2], width)
 			cell:SetWidth(width)
 			cell:ClearAllPoints()
-			cell:SetPoint("TOPLEFT", box, "TOPLEFT", inset, -(inset + (i - 1) * (ROW + RULE)))
+			cell:SetPoint("TOPLEFT", box, "TOPLEFT", left, -(top + (i - 1) * (ROW + RULE)))
 			cell:Rule(hung or i > 1)
 			cell:Show()
 		else
@@ -269,7 +492,9 @@ local function Sample(parent)
 		Dress(cell, kind, SAMPLE[kind])
 		rows[i] = cell
 	end
-	return Shy.Top.Make.Still(f, 300, rows)
+	Shy.Top.Make.Still(f, 300, rows)
+	for i, kind in ipairs({ "run", "offer" }) do Seat(rows[i], kind, SAMPLE[kind], rows[i]:GetWidth()) end
+	return f
 end
 
 local function Build()
@@ -277,8 +502,10 @@ local function Build()
 	box = HUD.Create({
 		id = "shy.party", title = "Group",
 		width = K.LEAST, height = ROW,
-		point = { "TOP", "TOP", 0, -150 },
+		point = { "TOP", "TOP", 0, -150 }, group = "party",
 		shown = function() return (box and box.rows or 0) > 0 end,
+		-- A made-up run while the screen is arranged.
+		sample = function() Changed() end,
 		-- Only while an addon of ours says something here (ShyGroup, ShyWay).
 		away = function() return next(settings) == nil end,
 		-- In the drawer under the head, after the messages.
@@ -288,11 +515,10 @@ local function Build()
 		fit = function(_, width, own) tray:Fix(not own and width or nil) end,
 		docked = function() Lay() end,
 	})
-	box:SetFrameStrata("DIALOG")
 	box.rows = 0
 	box.toggle = P.toggle
 	tray = Shy.Top.Tray(box, { least = K.LEAST, lay = Lay })
-	-- Its layout panel: an "On" box for each setting the addons gave it.
+	-- Its layout panel: an "On" box for each setting the addons gave it (while its `shown`, where it has one, says so).
 	box.panel = function(panel, Put, group)
 		for _, key in ipairs(order) do
 			local s = settings[key]
@@ -303,11 +529,13 @@ local function Build()
 						HUD.Switched(box)
 					end, { desc = s.hint })
 			end
-			Put(s.check, 20)
+			local shown = not s.shown or s.shown()
+			s.check:SetShown(shown)
+			if shown then Put(s.check, 20) end
 		end
 	end
 	Shy:On("SHY_HUD_LAYOUT", Changed)
-	Shy:On("SHY_THEME", Changed)
+	Shy:On("SHY_THEME", function() if not Shy.WhenSeen(box, box, Changed) then Changed() end end)
 	-- Keeps watch with the group while the screen is faded: a reply lights it.
 	if Shy.Immersion and Shy.Immersion.Watch then Shy.Immersion.Watch("group", box) end
 	Changed()

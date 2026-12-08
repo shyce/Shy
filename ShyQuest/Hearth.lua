@@ -67,18 +67,19 @@ local function Travel(continent, north, west, toNorth, toWest)
 	local seconds = legs[key]
 	if seconds then return seconds, true, not legs.rough[key] end
 	local loose, now = legs.loose[key], GetTime()
-	if loose and now - loose.at < LOOSE then return loose.seconds, false, false end
-	local final, settled
-	seconds, final, settled = R.Travel(continent, north, west, toNorth, toWest)
+	if loose and not loose.paused and now - loose.at < LOOSE then return loose.seconds, false, false end
+	local final, settled, paused
+	seconds, final, settled, paused = R.Travel(continent, north, west, toNorth, toWest)
 	if final or settled then
 		legs[key], legs.loose[key], legs.rough[key] = seconds, nil, not final or nil
 		if not loose then legs.n = legs.n + 1 end
 		return seconds, true, final == true
 	end
+	-- (One that stopped on its own time is asked again at the next fitting, not kept for LOOSE.)
 	if loose then
-		loose.seconds, loose.at = seconds, now
+		loose.seconds, loose.at, loose.paused = seconds, now, paused or nil
 	else
-		legs.loose[key] = { seconds = seconds, at = now }
+		legs.loose[key] = { seconds = seconds, at = now, paused = paused or nil }
 		legs.n = legs.n + 1
 	end
 	return seconds, false, false
@@ -213,13 +214,13 @@ local function LeadSaving(home, lead)
 end
 
 -- What lies ahead: the guide's next places, each with the seconds it takes. Read again whenever the guide is
--- (G.stamp: every route built) or you are somewhere else at once (R.forgotten), but what was worked out for it
+-- (G.asked: every route asked for) or you are somewhere else at once (R.forgotten), but what was worked out for it
 -- stands while it reads the same: the same places in the same order, each taking as long.
 local way = {}
 local function Way()
 	local main = G.active[1]
 	if not main then return nil end
-	local stamp = tostring(G.current) .. ":" .. main.step.index .. ":" .. tostring(G.stamp) .. ":" .. tostring(R.forgotten)
+	local stamp = tostring(G.current) .. ":" .. main.step.index .. ":" .. tostring(G.asked) .. ":" .. tostring(R.forgotten)
 	if way.stamp ~= stamp then
 		local places = G.Places(AHEAD)
 		local parts = { tostring(G.current), R.forgotten }

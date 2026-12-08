@@ -44,7 +44,7 @@ local function Build(self)
 		seg:SetValue(0)
 		seg.fill = seg:GetStatusBarTexture()
 		seg.seam = seg:CreateTexture(nil, "OVERLAY")
-		seg.seam:SetColorTexture(0, 0, 0, 0.6)
+		seg.seam:SetColorTexture(0, 0, 0, UI.SEAM_DARK)
 		seg.seam:SetWidth(SEAM)
 		seg.seam:SetPoint("TOPLEFT", seg.fill, "TOPLEFT", 0, 0)
 		seg.seam:SetPoint("BOTTOMLEFT", seg.fill, "BOTTOMLEFT", 0, 0)
@@ -72,14 +72,41 @@ local function Build(self)
 	light:SetSize(CHECK * 2, CHECK * 2)
 	light:SetPoint("CENTER", fill, "RIGHT", -CHECK / 2, 0)
 	local check = meter:CreateTexture(nil, "OVERLAY")
-	check:SetTexture(Shy.MEDIA .. "GlyphCheckS")   -- drawn for 12 units and under
+	UI.Mipped(check, Shy.MEDIA .. "GlyphCheck")
 	check:SetSize(CHECK, CHECK)
 	check:SetPoint("RIGHT", fill, "RIGHT", 0, 0)
-	self.doom = { segs = segs, gate = gate, meter = meter, check = check, light = light }
+	self.doom = { segs = segs, gate = gate, meter = meter, check = check, light = light, rows = {}, count = 0 }
 
 	local c = UI.colors.good
 	check:SetVertexColor(c[1], c[2], c[3])
 	light:SetVertexColor(c[1] * 0.5, c[2] * 0.5, c[3] * 0.5)
+end
+
+-- What ShyDots last said is coming on the unit, kept: it changes only when it says so (SHY_DOTS), not as the health
+-- moves. Asked again for someone else (by GUID; one kept from us is never asked: ShyDots can't tell it) or once
+-- told (`doom.dirty`). -> the rows ({ school, coming }, `doom.count` of them) and the whole, or nil.
+local function Coming(doom, unit, dots)
+	local guid = UnitGUID(unit)
+	if guid == nil or Secret(guid) then
+		doom.guid, doom.total = nil, nil
+		return nil
+	end
+	if guid ~= doom.guid or doom.dirty then
+		doom.guid, doom.dirty = guid, nil
+		local list, total = dots:BreakdownOn(unit)
+		local rows, n = doom.rows, list and #list or 0
+		for i = 1, n do
+			local row = rows[i]
+			if not row then
+				row = {}
+				rows[i] = row
+			end
+			row.school, row.coming = list[i].school, list[i].coming
+		end
+		doom.count, doom.total = n, list and total or nil
+	end
+	if not doom.total then return nil end
+	return doom.rows, doom.total
 end
 
 -- Shown while something is coming on an enemy; the bars get the health raw.
@@ -88,7 +115,11 @@ local function UpdateDoom(self)
 	if not doom then return end
 	local unit, dots = self.unit, Shy.addons.Dots
 	local list, total
-	if unit and ns.T.db.doom and dots and dots:IsOn() and UnitCanAttack("player", unit) then list, total = dots:BreakdownOn(unit) end
+	if unit and ns.T.db.doom and dots and dots:IsOn() and UnitCanAttack("player", unit) then
+		list, total = Coming(doom, unit, dots)
+	else
+		doom.guid = nil   -- (asked afresh when it may be marked again)
+	end
 	local shown = list ~= nil
 	local was = doom.gate:IsShown()
 	if shown ~= was then doom.gate:SetShown(shown) end
@@ -96,11 +127,12 @@ local function UpdateDoom(self)
 	if shown then
 		local max, hp = UnitHealthMax(unit), UnitHealth(unit)
 		local dead = not Secret(max) and max == 0
-		used = math.min(#list, SEGS)
+		local count = doom.count
+		used = math.min(count, SEGS)
 		for i = 1, used do
 			local coming = list[i].coming
 			if i == used then
-				for j = used + 1, #list do coming = coming + list[j].coming end
+				for j = used + 1, count do coming = coming + list[j].coming end
 			end
 			local seg = doom.segs[i]
 			local r, g, b = Theme.School(list[i].school)
@@ -133,10 +165,10 @@ local woven = false
 local function Weave(class)
 	if woven then return end
 	woven = true
-	local arrange, updateHealth = class.Arrange, class.UpdateHealth
+	local fitted, updateHealth = class.Fitted, class.UpdateHealth
 	class.UpdateDoom = UpdateDoom
-	function class:Arrange()
-		arrange(self)
+	function class:Fitted()
+		fitted(self)
 		if self.doom then
 			for _, seg in ipairs(self.doom.segs) do seg:SetWidth(self.rects.health[3]) end
 		end
@@ -155,24 +187,40 @@ function ns.Plate.Create(owner, kind)
 	return self
 end
 
--- Said for one mob at a time: only the frames showing it (or that can't be told apart) are drawn again.
+-- Said for one mob at a time: the frames that showed it (or all, for one that can't be told apart) ask again, once
+-- at the next frame however often it is said in this one.
+local due = false
+local function Each(fn)
+	for _, frame in ipairs(ns.Frames.list) do
+		local plate = rawget(frame, "plate")   -- (one still to be built asks as it is)
+		if plate and plate.doom and plate.unit then fn(plate) end
+	end
+end
+local function Asked(plate)
+	if plate.doom.dirty then UpdateDoom(plate) end
+end
+local Pass = Shy.Clocked("frames: damage to come", function()
+	due = false
+	Each(Asked)
+end)
 local function Told(guid)
 	local all = guid == nil or Secret(guid)
 	for _, frame in ipairs(ns.Frames.list) do
-		local plate = frame.plate
-		if plate and plate.doom and plate.unit then
-			if all then
-				UpdateDoom(plate)
-			else
-				local shows = UnitGUID(plate.unit)
-				if Secret(shows) or shows == guid then UpdateDoom(plate) end
-			end
-		end
+		local plate = rawget(frame, "plate")
+		local doom = plate and plate.doom
+		if doom and (all or doom.guid == guid) then doom.dirty = true end
 	end
+	if due then return end
+	due = true
+	C_Timer.After(0, Pass)
 end
 Shy:On("SHY_DOTS", Told)
 
--- The switch was flipped: every frame that can carry the marks reads again.
+-- The switch was flipped: every frame that can carry the marks reads again, at once.
+local function Again(plate)
+	plate.doom.dirty = true
+	UpdateDoom(plate)
+end
 function ns.Doom()
-	Told()
+	Each(Again)
 end

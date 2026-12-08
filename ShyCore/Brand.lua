@@ -72,8 +72,19 @@ local function Suffix(suffix)
 	return suffix
 end
 
+-- (The lit stem is worked out again only when its letters' colors changed: a title asks at every theme change.)
+local lit = {}
 function B.Name(suffix)
-	return B.Gradient(B.STEM) .. "|cffffffff" .. Suffix(suffix) .. "|r"
+	local n = #B.STEM
+	local same = lit.stem ~= nil
+	for i = 1, n do
+		local r, g, b = Ramp((i - 1) / max(1, n - 1))
+		local k = (i - 1) * 3
+		if lit[k + 1] ~= r or lit[k + 2] ~= g or lit[k + 3] ~= b then same = false end
+		lit[k + 1], lit[k + 2], lit[k + 3] = r, g, b
+	end
+	if not same then lit.stem = B.Gradient(B.STEM) end
+	return lit.stem .. "|cffffffff" .. Suffix(suffix) .. "|r"
 end
 
 -- The same name as plain words, for text that carries no color (copy boxes, tooltips' titles, buttons).
@@ -138,9 +149,40 @@ local POWER_STEP, POWER_TIME = 0.07, 0.22   -- delay between letters lighting, a
 local SCAN_EVERY, SCAN_TIME = 6, 1.0        -- how often a gleam crosses the title, and how long it takes
 
 local Watch   -- (below the updates)
+local REST    -- (below the updates)
 
 local function Step(v)
 	return floor(v * 255 + 0.5)
+end
+
+-- An emblem's glow breathes and a sheen crosses it now and then, both run by the game (UI.LookBreath,
+-- UI.LookDrift): no Lua a frame, and nothing while it is out of sight.
+local SHEEN_EVERY, SHEEN_TIME = 6, 0.9   -- how often a sheen crosses the icon, and how long it takes
+local EMBLEM = { breath = 2 * pi / 1.2, low = 0.5, glow = 0.48, sheen = 0.4 }   -- the breath's seconds and low; the glow's alpha, the sheen's
+
+local function MoveEmblem(f)
+	local UI = Shy.UI
+	UI.LookBreath(f.glow, EMBLEM.breath, EMBLEM.low)
+	local drift = f.sheen.shyDrift
+	local going = drift and drift:IsPlaying()
+	UI.LookDrift(f.sheen, 2 * f.glowSize, 0, SHEEN_TIME, SHEEN_EVERY - SHEEN_TIME)
+	if not going then
+		-- (Begun anew: where in its round this emblem's is.)
+		drift = f.sheen.shyDrift
+		drift:Stop()
+		drift:Play(false, f.delay % SHEEN_EVERY)
+	end
+end
+
+-- The glow round it and the sheen's crossing follow its size (the splash's grows as it lands).
+local function SizeEmblem(f)
+	local size = f:GetWidth()
+	if f.glowSize == size then return end
+	f.glowSize = size
+	f.glow:SetSize(size * 1.9, size * 1.9)
+	f.sheen:SetSize(size, size)
+	f.sheen:SetPoint("CENTER", f, "CENTER", -size, 0)
+	if f:IsVisible() then MoveEmblem(f) end
 end
 
 -- One FontString per letter: lit in sequence on show, then a gleam crosses periodically.
@@ -184,11 +226,12 @@ function B.CreateEmblem(parent, icon, size)
 	f.icon:SetAllPoints()
 	Theme.Icon(f.icon, icon, size)
 	f.sheen = f:CreateTexture(nil, "OVERLAY")
-	f.sheen:SetTexture(B.SHEEN)
+	Shy.UI.Mipped(f.sheen, B.SHEEN)
 	f.sheen:SetBlendMode("ADD")
+	f.sheen:SetVertexColor(1, 1, 1, EMBLEM.sheen)
 	f.sheen:SetAlpha(0)
 	local mask = f:CreateMaskTexture()
-	mask:SetTexture(icon, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	Shy.UI.Mipped(mask, icon, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 	mask:SetAllPoints(f.icon)
 	f.sheen:AddMaskTexture(mask)
 	-- Stagger the sheen so emblems on one screen don't flash together.
@@ -196,7 +239,13 @@ function B.CreateEmblem(parent, icon, size)
 	for _ in pairs(B.emblems) do count = count + 1 end
 	f.delay = count * 0.18
 	B.emblems[f] = true
-	Watch(f, "emblem")
+	-- (Its glow and sheen are run by the game: nothing of it is in the driver.)
+	f.shyKind = "emblem"
+	SizeEmblem(f)
+	f:HookScript("OnSizeChanged", SizeEmblem)
+	f:HookScript("OnShow", MoveEmblem)
+	REST.emblem(f)
+	if f:IsVisible() then MoveEmblem(f) end
 	return f
 end
 
@@ -228,14 +277,8 @@ function B.CreateLine(parent, width, height, segments, solid)
 	f.offset = count * 0.37
 	B.lines[f] = true
 	Watch(f, "line")
-	-- (No accent lines in the game's own look: its windows wear none.)
-	f:SetAlpha(Theme.Look() == "native" and 0 or 1)
 	return f
 end
-Shy:On("SHY_THEME", function()
-	local native = Theme.Look() == "native"
-	for line in pairs(B.lines) do line:SetAlpha(native and 0 or 1) end
-end)
 
 -- Each update returns when its piece is next looked at: the next frame while something crosses it (letters
 -- lighting, a gleam, a sheen, a glimmer), else at CALM, when only its slow breath moves (a step or two of color
@@ -273,40 +316,6 @@ local function UpdateTitle(f, t)
 	if scanAt or age < (n - 1) * POWER_STEP + POWER_TIME then return t end
 	local gleam = age < 1.5 and 1.5 - age or SCAN_EVERY - (age - 1.5) % SCAN_EVERY
 	return t + min(CALM, gleam)
-end
-
-local SHEEN_EVERY, SHEEN_TIME = 6, 0.9   -- how often a sheen crosses the icon, and how long it takes
-
-local function UpdateEmblem(f, t)
-	local size = f:GetWidth()
-	local sized = f.glowSize ~= size   -- (growing, as the splash's does: its glow keeps up frame by frame)
-	if sized then
-		f.glowSize = size
-		f.glow:SetSize(size * 1.9, size * 1.9)
-	end
-	local r, g, b = Ramp(0.3)
-	local a = 0.36 + 0.12 * sin(t * 1.2)
-	local tint = ((Step(r) * 256 + Step(g)) * 256 + Step(b)) * 256 + Step(a)
-	if f.tint ~= tint then
-		f.tint = tint
-		f.glow:SetVertexColor(r, g, b, a)
-	end
-	local sweep = ((t - f.delay) % SHEEN_EVERY) / SHEEN_TIME
-	if sweep <= 1 then
-		if f.sheenSize ~= size then
-			f.sheenSize = size
-			f.sheen:SetSize(size, size)
-		end
-		f.sheen:SetPoint("CENTER", f, "CENTER", (sweep * 2 - 1) * size, 0)
-		f.sheenAlpha = sin(pi * sweep) * 0.4
-		f.sheen:SetAlpha(f.sheenAlpha)
-		return t
-	elseif f.sheenAlpha ~= 0 then
-		f.sheenAlpha = 0
-		f.sheen:SetAlpha(0)
-	end
-	if sized then return t end
-	return t + min(CALM, SHEEN_EVERY - (t - f.delay) % SHEEN_EVERY)
 end
 
 local GLIMMER_EVERY, GLIMMER_WIDTH = 2.6, 0.3   -- in line lengths: spacing between glimmers, and their width
@@ -348,24 +357,49 @@ local function UpdateLine(f, t)
 	return t + (GLIMMER_EVERY - (at + GLIMMER_WIDTH)) / 0.3
 end
 
-local UPDATE = { title = UpdateTitle, emblem = UpdateEmblem, line = UpdateLine }
-local REST = {
+local UPDATE = { title = UpdateTitle, line = UpdateLine }
+REST = {
 	title = function(f) UpdateTitle(f, GetTime()) end,
-	emblem = function(f) UpdateEmblem(f, GetTime()) end,
-	line = PaintLine,
+	emblem = function(f)
+		local r, g, b = Ramp(0.3)
+		f.glow:SetVertexColor(r, g, b, EMBLEM.glow)
+	end,
+	line = function(f)
+		PaintLine(f)
+		-- (No accent lines in the game's own look: its windows wear none.)
+		f:SetAlpha(Shy.UI.LookSays("accentLines") == false and 0 or 1)
+	end,
 }
 
-local awake = {}   -- piece -> its update, while it shows
+-- The driver runs only on frames something is due: between, it is off, and one timer brings it back for the soonest.
+local NEAR = 0.02     -- seconds: due sooner than this, the next frame does it
+local awake = {}      -- piece -> its update, while it shows
+local wakeAt = math.huge
 B.driver = CreateFrame("Frame")
 B.driver:Hide()
+local function Ring()
+	-- (A timer overtaken by a sooner one finds nothing due, and does nothing.)
+	if GetTime() >= wakeAt - NEAR then
+		wakeAt = math.huge
+		B.driver:Show()
+	end
+end
 B.driver:SetScript("OnUpdate", Shy.Clocked("brand: animation", function(self)
 	local t = GetTime()
+	local soonest = math.huge
 	for f, update in pairs(awake) do
 		if t >= f.shyDue then
 			if f:IsVisible() then f.shyDue = update(f, t) else awake[f] = nil end
 		end
+		if awake[f] and f.shyDue < soonest then soonest = f.shyDue end
 	end
-	if not next(awake) then self:Hide() end
+	if soonest - t > NEAR then
+		self:Hide()
+		if soonest < wakeAt then
+			wakeAt = soonest
+			C_Timer.After(soonest - t, Ring)
+		end
+	end
 end))
 
 local function Wake(f)
@@ -386,11 +420,13 @@ Watch = function(f, kind)
 	if f:IsVisible() then Wake(f) end
 end
 
--- An accent change: every piece at rest in the new colors (one showing goes on from there).
+-- An accent change: every piece in sight at rest in the new colors (one showing goes on from there), the rest as
+-- each comes into sight.
+local function Rest(f) REST[f.shyKind](f) end
 Shy:On("SHY_THEME", function()
-	for _, set in ipairs({ B.titles, B.emblems, B.lines }) do
-		for f in pairs(set) do REST[f.shyKind](f) end
-	end
+	Shy.EachSeen(B.titles, Rest)
+	Shy.EachSeen(B.emblems, Rest)
+	Shy.EachSeen(B.lines, Rest)
 end)
 
 -- Login splash

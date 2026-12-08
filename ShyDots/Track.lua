@@ -303,34 +303,48 @@ function K.Coming(guid)
 end
 
 -- Each spell's own share, oldest first: { school, coming, name }, and the total; nil when nothing is coming.
-local breakdown = {}
+-- The list and its rows are this file's, filled again at each ask (a unit frame asks as SHY_DOTS says): read them,
+-- don't keep them.
+local breakdown, rows = {}, {}
+local function Oldest(a, b)
+	if a.at ~= b.at then return a.at < b.at end
+	return a.name < b.name
+end
 function K.Breakdown(guid)
 	local dots = mobs[guid]
 	if not dots then return nil end
-	wipe(breakdown)
-	local total = 0
+	local n, total = 0, 0
 	for name, dot in pairs(dots) do
 		if not dot.doubtful then
 			local coming = math.floor(Remaining(dot) + 0.5)
 			if coming > 0 then
-				breakdown[#breakdown + 1] = { school = dot.school, coming = coming, name = name, at = dot.applied }
+				n = n + 1
+				local row = rows[n]
+				if not row then
+					row = {}
+					rows[n] = row
+				end
+				row.school, row.coming, row.name, row.at = dot.school, coming, name, dot.applied
+				breakdown[n] = row
 				total = total + coming
 			end
 		end
 	end
+	for i = #breakdown, n + 1, -1 do breakdown[i] = nil end
 	if total <= 0 then return nil end
-	table.sort(breakdown, function(a, b)
-		if a.at ~= b.at then return a.at < b.at end
-		return a.name < b.name
-	end)
+	table.sort(breakdown, Oldest)
 	return breakdown, total
 end
 
-local told = {}   -- guid -> what was last told on the bus
+-- What was last told on the bus: guid -> the whole still to come, and how many spells make it. A spell come or gone
+-- is told even where the whole stays the same, so whoever shows the split asks again.
+local told, toldCount = {}, {}
 local function Tell(guid)
-	local coming = K.Coming(guid) or 0
-	if told[guid] ~= coming then
+	local coming, count = K.Coming(guid)
+	coming = coming or 0
+	if told[guid] ~= coming or toldCount[guid] ~= count then
 		told[guid] = coming ~= 0 and coming or nil
+		toldCount[guid] = coming ~= 0 and count or nil
 		Shy:Fire("SHY_DOTS", guid)
 	end
 end
@@ -798,8 +812,9 @@ local function Housekeep()
 	end
 end
 
+local Housekept = Shy.Clocked("dots: ticks due", Housekeep)
 function K.Watch()
-	if not ticker and next(mobs) then ticker = C_Timer.NewTicker(HOUSEKEEP, Housekeep) end
+	if not ticker and next(mobs) then ticker = C_Timer.NewTicker(HOUSEKEEP, Housekept) end
 end
 
 -- Events

@@ -226,9 +226,12 @@ local LEADS = { ready = 1, failed = 2, held = 3, open = 4, far = 5, outgrown = 6
 -- An item's quests as the lines to say of them: one a name (the parts of a chain share theirs, and "turned
 -- in" beside "ready to turn in" under one name reads as a contradiction), and nothing of what is behind
 -- you while another still wants the item. `said`: quests and names with a line already; each quest dealt
--- with here is added to it.
+-- with here is added to it. (The list is ITEM.out, written again at the next item.)
+local ITEM = { said = {}, named = {}, lead = {}, out = {} }
 local function Told(quests, behind, said, named)
-	local lead, out = {}, {}
+	local lead, out = ITEM.lead, ITEM.out
+	wipe(lead)
+	wipe(out)
 	for _, quest in ipairs(quests) do
 		if not said[quest.id] then
 			said[quest.id] = true
@@ -250,8 +253,10 @@ end
 -- Lines for an item: log quests that need it, the quest it starts, and for a pure quest item the
 -- state of its quests, or that it is left over once they are all done.
 function H.Item(tip, ties, id)
-	local said, named = {}, {}
-	for _, tie in ipairs(ties or {}) do
+	local said, named = ITEM.said, ITEM.named
+	wipe(said)
+	wipe(named)
+	for _, tie in ipairs(ties or NONE) do
 		said[tie.id] = true
 		if tie.kind ~= "pickup" then named[tie.title] = true end
 		if tie.kind == "pickup" then
@@ -267,7 +272,7 @@ function H.Item(tip, ties, id)
 	end
 	local quests, behind
 	if id then quests, behind = I.Quests(id) end
-	for _, quest in ipairs(Told(quests or {}, behind, said, named)) do
+	for _, quest in ipairs(Told(quests or NONE, behind, said, named)) do
 		local state = quest.state
 		local name = (quest.starts and (UNTAKEN[state] and "Starts " or "Started ") or "") .. quest.title
 		if state == "ready" then
@@ -391,7 +396,8 @@ local function OnUnit(tip, data)
 end
 
 -- A creature the data says drops what an open objective asks for is read when its nameplate shows (Learn),
--- once each until the log changes, so what it doesn't drop is known before it is hovered.
+-- once each until the log's quests change, so what it doesn't drop is known before it is hovered. (A kill's credit
+-- changes no creature's drops: it reads none again.)
 local read, readAt = {}, nil
 local function Glimpse(_, _, unit)
 	if issecretvalue(unit) or type(unit) ~= "string" then return end
@@ -399,17 +405,18 @@ local function Glimpse(_, _, unit)
 	if issecretvalue(guid) then return end
 	local id = CreatureID(guid)
 	if not id then return end
-	if readAt ~= L.stamp then
+	if readAt ~= L.version then
 		wipe(read)
-		readAt = L.stamp
+		readAt = L.version
 	end
 	if read[id] then return end
-	read[id] = true
 	local asks = false
 	for _, tie in ipairs(I.Npc(id) or NONE) do
 		if tie.kind == "drop" and not tie.done then asks = true end
 	end
+	-- (Asked of nothing yet, it is read once it is: I.Npc says so from what it keeps.)
 	if not asks then return end
+	read[id] = true
 	local data = C_TooltipInfo.GetUnit(unit)
 	if issecretvalue(data) or type(data) ~= "table" then return end
 	local named = Named(data)
@@ -453,19 +460,49 @@ local function OnObject(tip, data)
 	end
 end
 
--- An item's section (Shy.Tips): what quests want it for. It hangs on the log, your bags and your party, so it is
--- kept only a moment (the registry's own), not by a stamp.
+-- An item's section (Shy.Tips): what quests want it for. It hangs on the log (its quests, its counts and your
+-- level), who drops what, what your guide and your bank make of it, your bags and bank as last read where it is
+-- to be taken out of them, and what your group has told: its stamp moves with any of those, and only with them.
+-- An item no quest, guide step or stash wants says nothing: its stamp stands still until one does, whatever the
+-- bags do (a vendor's goods, each sale and purchase).
 local function OnItem(about, out)
 	local id = about.id
 	if type(id) ~= "number" then return end
 	H.Item(out, I.Item(id), id)
+end
+-- (Each part folded in, kept a whole number. Asked at every look at a tooltip: it makes nothing.)
+local STAMP = 2 ^ 40
+local function Fold(stamp, part) return (stamp * 131 + part) % STAMP end
+function H.ItemStamp(about)
+	local id = about and about.id
+	if type(id) ~= "number" then return false end
+	local stash, party = ns.Stash, ns.Party
+	-- (Each asking is of what is kept: the stash's standing of it, the index's ties, the data's record.)
+	-- (The stash speaks of what is wanted now or later. I.Quests speaks only of an item that starts a quest, or of
+	-- a quest item some quest asks for.)
+	local when = stash and stash.Status and stash.Status(id)
+	if when ~= "now" and when ~= "later" and not I.Item(id) then
+		local item = D.Item(id)
+		if not (item and (item.begins or (item.asks and select(6, C_Item.GetItemInfoInstant(id)) == Enum.ItemClass.Questitem))) then
+			return 0
+		end
+	end
+	local stamp = Fold(Fold(Fold(L.stamp, L.version), D.dropsVersion), stash and stash.Stamp and stash.Stamp() or 0)
+	stamp = Fold(stamp, party and party.Version and party.Version() or 0)
+	-- (How many to take out of the bank or the mailbox, only for what is wanted with you now: what the bank and
+	-- the mailbox were last read holding, and how many of it your bags hold.)
+	if when == "now" and stash.Epochs then
+		local _, bank = stash.Epochs()
+		stamp = Fold(Fold(stamp, bank), C_Item.GetItemCount(id))
+	end
+	return stamp
 end
 
 Shy:On("SHY_LOGIN", function()
 	Shy.OnTip(Enum.TooltipDataType.Unit, "a quest's creature", OnUnit)
 	Shy.OnTip(Enum.TooltipDataType.Object, "a quest's object", OnObject)
 	Shy.Tips.Add({ id = "a quest's item", order = 20, on = function() return T.db.hover.items and not Theirs("tooltips") end,
-		build = OnItem })
+		build = OnItem, stamp = H.ItemStamp })
 	-- In a hover the mark before a quest's name is drawn whole, as the row's lead (tooltips, and the
 	-- lines Tips.lua writes for pins and the tracker).
 	for _, kind in ipairs({ "goal", "pickup", "turnin" }) do

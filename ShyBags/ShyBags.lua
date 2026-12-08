@@ -7,9 +7,12 @@
 --   :BagButtons()   where the bag buttons are: "window" (a column beside the items, the default bar off the
 --                   screen) or "screen" (the default bar); :SetBagButtons(where) changes it at once
 --   :BagsKey()      the key that opens the bags, as the game writes it, or nil with none bound
---   :Count(itemID)  total on the account, and who has them where
+--   :Count(itemID)  total on the account, and who has them where (each character's name and record with it)
 --   :Gold()         your characters' gold: { hand, mail, sold, chars } (copper carried, in mailboxes, from auctions sold)
+--   :GoldGlance()   for a hover: { today, week (what your characters made), waiting (in the mail), others (what
+--                   your other characters carry) } in copper; :OpenGold() opens the window with the gold beside it
 --   :Currency(id)   how many of a currency your characters hold
+--   :CurrencyBy(id) the same and who holds it: total, { { name, class, n } }, the most first
 --   :Total(ids)     how many of these items your characters hold anywhere (ids: { [itemID] = true }). These three
 --                   are kept until ShyBags reads something again: cheap to ask often
 --   :RegisterKeyword({ word, help, test })   a search keyword
@@ -54,6 +57,10 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyBags",
 	smallIcon = MEDIA .. "ShyBagsSmall",
 	savedVariables = "ShyBagsDB",
+	-- What a code of your setup carries. `mine` stays yours: what fits your bags, what you keep, your guild's gold.
+	share = { settings = "apart backward bagRow bagbar bar costly keys latest marks oldest order repair repairReport sellJunk sellReport tooltip",
+		mine = "columns bankColumns keptFromSale repairGuild searches",
+		items = { order = { "bags", "type", "worth", "age" }, latest = { "type", "worth", "age" } } },
 	defaults = {},   -- each file adds its own (T.defaults.x = ...)
 	-- Off with no reload (with OnSleep): the game's bag bar as it draws it, nothing sold or repaired, no counts on a tooltip.
 	rest = { bagbar = false, sellJunk = false, repair = false, tooltip = false },
@@ -99,14 +106,11 @@ end
 
 -- Lifecycle
 
-local PARTS = { "Scan", "Mail", "Auctions", "Ledger", "Index", "Search", "Marks", "Room", "Order", "Takeover",
+local PARTS = { "Scan", "Mail", "Auctions", "Ledger", "Index", "Search", "Marks", "Room", "Fresh", "Sets", "Order", "Takeover",
 	"Window", "Professions", "Bank", "Vendor", "BagBar", "BankWindow", "AuctionWindow", "Sellout", "Gear", "Tooltip", "Check" }
 
 function T:OnLoad()
-	-- Migrates the old per-addon slot shape to Shy.Slot, once.
-	local shape = self.db.shape
-	self.db.shape = nil
-	if shape and shape ~= "now" then Shy.Slot.Set(shape) end
+	self.db.shape = nil   -- (a slot shape of its own, once)
 	ns.Store.Open()
 end
 

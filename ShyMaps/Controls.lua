@@ -18,7 +18,8 @@
 --   keeps to what is reached for most (the finder, the look), and it writes its rows into the map's menu
 --   instead (ns.MenuTools, T:MapMenu). `hints` may be a function giving them as the hover opens;
 --   `lit` wears the switch's picked fill while true (asked again as the settings change); `made` is told the
---   button once it is made.
+--   button once it is made. `shown`: on the bar (or in the menu) only while true, asked again as a part of the
+--   family is turned off or on (its owner's, so it goes while that one sleeps).
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
@@ -33,11 +34,13 @@ local BAR_X, BAR_Y = 11, -11
 local SLOT_GAP = 4          -- between the plates on the bar
 local slots = {}            -- other addons' buttons on the bar: { key, order, opts, button }, by order
 
+local function Up(slot) return not slot.opts.shown or slot.opts.shown() == true end
+
 -- The room kept clear at the right of the breadcrumb (Nav.lua): the look switch and the buttons before it.
 function ns.BarRoom()
 	local plated = 0
 	for _, slot in ipairs(slots) do
-		if not slot.opts.menu then plated = plated + 1 end
+		if not slot.opts.menu and Up(slot) then plated = plated + 1 end
 	end
 	return LOOK_W * 2 - BAR_X + 8 + plated * (TALL + SLOT_GAP)
 end
@@ -57,6 +60,9 @@ local READ = 0.05           -- seconds between readings
 local bar, looks, plate, follow, you, keep, mouse
 local readIn = 0
 local elsewhere             -- the name of your map while it isn't the one shown
+-- What was read last: your map while it isn't the one shown, and its name; mouse: the view moved since the mouse's row
+-- was read; x, y: where the cursor was then.
+local looked = { mine = nil, name = nil, mouse = true }
 
 local function Look(style)
 	if T.db.style == style then return end
@@ -81,7 +87,7 @@ local function Half(style, label)
 	local b = CreateFrame("Button", nil, bar)
 	b:SetSize(LOOK_W, TALL)
 	b.style = style
-	b.text = UI.Words(b, UI.TextFont(12), C.text)
+	b.text = UI.Words(b, UI.TextFont(UI.TYPE.body), C.text)
 	b.text:SetPoint("CENTER")
 	b.text:SetText(label)
 	UI.Press(b, { fill = C.bgHot, bare = true, sink = { b.text } })
@@ -134,9 +140,12 @@ local function Slots()
 	local to = bar
 	local window = View.Window()
 	for _, slot in ipairs(slots) do
-		-- (One in the map's menu has no plate on the bar: ns.MenuTools.)
-		if not slot.opts.menu then
+		-- (One in the map's menu has no plate on the bar: ns.MenuTools. One not shown now has none either.)
+		if not slot.opts.menu and not Up(slot) then
+			if slot.plate then slot.plate:Hide() end
+		elseif not slot.opts.menu then
 			if not slot.plate then Slot(slot) end
+			slot.plate:SetShown(bar:IsShown())
 			-- (On the window holding the view, or out of sight with it.)
 			slot.plate:SetParent(window)
 			slot.plate:SetFrameStrata(window:GetFrameStrata())
@@ -153,7 +162,7 @@ function ns.MenuTools()
 	table.sort(slots, function(a, b) return a.order < b.order end)
 	local out = {}
 	for _, slot in ipairs(slots) do
-		if slot.opts.menu then out[#out + 1] = slot.opts.menu end
+		if slot.opts.menu and Up(slot) then out[#out + 1] = slot.opts.menu end
 	end
 	return out
 end
@@ -166,6 +175,14 @@ function T:BarButton(key, opts)
 	if bar then Slots() end
 	if ns.BarRoomChanged then ns.BarRoomChanged() end
 end
+
+-- A part of the family turned off or on: the buttons it owns go or come.
+local function Again()
+	if bar then Slots() end
+	if ns.BarRoomChanged then ns.BarRoomChanged() end
+end
+Shy:On("SHY_SLEPT", Again)
+Shy:On("SHY_JOINED", Again)
 
 -- The view moved into the window or out of it: the bar goes with it, to the strip of the window holding it.
 View.OnHost(function()
@@ -183,19 +200,36 @@ end)
 
 -- x and y in columns of their own, so the digits stand still as they change.
 local function Numbers(row, color, right)
-	row.x = UI.Text(row, "", NUMBER)
-	row.y = UI.Text(row, "", NUMBER)
-	for _, text in ipairs({ row.x, row.y }) do
-		text:SetFont(Shy.FONT_ROUNDED, NUMBER, "")
-		text:SetJustifyH("RIGHT")
-		UI.Ink(text, color)
-	end
+	row.x = UI.Words(row, NUMBER, color, { justify = "RIGHT" })
+	row.y = UI.Words(row, NUMBER, color, { justify = "RIGHT" })
 	row.y:SetPoint("RIGHT", -right, 0)
 end
 
+-- (Read many times a second: the words are made again only when the numbers shown change.)
 local function Say(row, x, y)
+	local k = C_CVar.GetCVarBool("coordsByTenths") and 1000 or 100
+	local sx, sy = math.floor(x * k + 0.5), math.floor(y * k + 0.5)
+	if row.sx == sx and row.sy == sy and row.k == k then return end
+	row.sx, row.sy, row.k = sx, sy, k
 	row.x:SetText(Coord(x) .. ",")
 	row.y:SetText(Coord(y))
+end
+
+-- A row's numbers taken away.
+local function Unsay(row)
+	if row.sx == nil then return end
+	row.sx, row.sy = nil, nil
+	row.x:SetText("")
+	row.y:SetText("")
+end
+
+-- A row's ink, set as it changes.
+local function Dim(row, dim)
+	dim = dim == true
+	if row.dim == dim then return end
+	row.dim = dim
+	UI.Ink(row.x, dim and C.dim or C.text)
+	UI.Ink(row.y, dim and C.dim or C.text)
 end
 
 -- A row stands this far up the plate, `inset` in from its sides.
@@ -224,6 +258,7 @@ local function Width()
 		sample:SetText(Coord(0.888))
 		local y = sample:GetStringWidth()
 		sample:SetText("")
+		you.sx = nil
 		local numbers = math.ceil(x) + COMMA + math.ceil(y)
 		for _, row in ipairs({ you, mouse }) do
 			row.x:SetPoint("RIGHT", row.y, "RIGHT", -(math.ceil(y) + COMMA), 0)
@@ -234,6 +269,7 @@ local function Width()
 	wide = math.max(wide, PAD + math.ceil(keep.text:GetStringWidth()) + PAD)
 	plate:SetWidth(wide)
 	readIn = 0
+	looked.mouse = true
 end
 
 -- Beside the quests' toggle while there is one (it stands as far in from the corner as the coordinates), else in
@@ -271,7 +307,8 @@ local function Tip(self)
 	UI.Tip(self, elsewhere and ("In " .. elsewhere) or "Where you are", nil, { side = "TOP", hints = { { "left", "Show it" } } })
 end
 
--- What the rows say, 20 times a second; whether the mouse's and the offer show is eased every frame.
+-- What the rows say, 20 times a second; whether the mouse's and the offer show is eased every frame. The mouse's
+-- row is read again only once the cursor or the view has moved.
 local function Read()
 	local map = View.Map()
 	elsewhere = nil
@@ -279,26 +316,26 @@ local function Read()
 	if map then
 		x, y = View.PlayerAt(map)
 		if not x then
-			-- On another map: where you are on it, dim, and its name in the hover.
+			-- On another map: where you are on it, dim, and its name in the hover (asked once a map).
 			local mine = C_Map.GetBestMapForUnit("player")
 			local mx, my = View.PlayerAt(mine)
-			local info = mx and C_Map.GetMapInfo(mine)
-			if info then x, y, dim, elsewhere = mx, my, true, info.name end
+			if mx and looked.mine ~= mine then
+				local info = Shy.MapInfo(mine)
+				looked.mine, looked.name = mine, info and info.name
+			end
+			if mx and looked.name then x, y, dim, elsewhere = mx, my, true, looked.name end
 		end
 	end
-	if x then
-		Say(you, x, y)
-	else
-		you.x:SetText("")
-		you.y:SetText("")
-	end
-	UI.Ink(you.x, dim and C.dim or C.text)
-	UI.Ink(you.y, dim and C.dim or C.text)
+	if x then Say(you, x, y) else Unsay(you) end
+	Dim(you, dim)
 
 	-- The offer: the following view was moved by hand and has come to rest with you out of sight.
 	keep.on = map ~= nil and T.db.follow == true and View.Astray() and x ~= nil and not dim
 		and not View.SeesYou() and not View.Busy()
 
+	local mx, my = Shy.Hover.Cursor()
+	if not looked.mouse and mx == looked.x and my == looked.y then return end
+	looked.mouse, looked.x, looked.y = false, mx, my
 	mouse.on = false
 	if map and T.db.coords == true and View.Port():IsMouseOver() and not plate:IsMouseOver() then
 		local cx, cy = View.Cursor()
@@ -379,7 +416,7 @@ local function Build()
 	Numbers(mouse, C.hot, HOVER)
 	MouseAt(PAD + ROW)
 	mouse:SetAlpha(0)
-	mouse.on, mouse.h = false, 0
+	mouse.on, mouse.h, mouse.alpha = false, 0, 0
 	plate.follow, plate.you, plate.keep, plate.mouse = follow, you, keep, mouse
 
 	Stand()
@@ -393,16 +430,21 @@ ns.Layer({
 		if bar then
 			bar:SetShown(on)
 			for _, slot in ipairs(slots) do
-				if slot.plate then slot.plate:SetShown(on) end
+				if slot.plate then slot.plate:SetShown(on and Up(slot)) end
 			end
 			plate:SetShown(on)
 			Stand()
 		end
 	end,
 	Open = function()
+		looked.mouse = true
 		Stand()
 		Paint()
 	end,
+	-- (The map moved under the mouse: what it points at is another place.)
+	Map = function() looked.mouse = true end,
+	Scale = function() looked.mouse = true end,
+	Pan = function() looked.mouse = true end,
 	Tick = function(dt)
 		-- (On the overlay the plate stays with the closed window.)
 		if View.Overlaid() then return end
@@ -427,8 +469,13 @@ ns.Layer({
 			plate.height = height
 			plate:SetHeight(height)
 		end
-		local now, want = mouse:GetAlpha(), mouse.on and 1 or 0
-		if math.abs(now - want) > 0.001 then mouse:SetAlpha(Ease(now, want, dt, 0.02)) end
+		local want = mouse.on and 1 or 0
+		if mouse.alpha ~= want then
+			mouse.alpha = Ease(mouse.alpha, want, dt, 0.02)
+			mouse:SetAlpha(mouse.alpha)
+		end
+		-- (Still opening or closing.)
+		return keep.h ~= keepH or mouse.h ~= mouseH or mouse.alpha ~= want
 	end,
 })
 

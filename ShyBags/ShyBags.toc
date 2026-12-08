@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffBags|r
 ## Notes: Every character's bags, bank and mail, all searchable |cff888888/shy bags|r
 ## Author: Shyce Cream
-## Version: 5.4.10
-## X-Date: 2026-12-04
+## Version: 5.7.1
+## X-Date: 2026-12-07
 ## IconTexture: Interface\AddOns\ShyBags\Media\ShyBagsMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -25,6 +25,8 @@ Index.lua
 Search.lua
 Marks.lua
 Room.lua
+Fresh.lua
+Sets.lua
 Data\Coatings.lua
 Order.lua
 Takeover.lua

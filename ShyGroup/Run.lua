@@ -204,7 +204,8 @@ function R.Start(key, customName)
 	local old = R.Get()
 	local d = D.byKey[key]
 	local level = UnitLevel("player")
-	local run = { key = key, started = time(), roles = old and old.roles or {} }
+	-- classes: the classes you're after (class file name -> true); none means every class.
+	local run = { key = key, started = time(), roles = old and old.roles or {}, classes = {} }
 	if d then
 		run.name, run.min, run.max, run.size = d.name, d.min, d.max, d.size
 	else
@@ -473,8 +474,12 @@ end
 
 local lastPost = -POST_WAIT
 
+function R.PostLeft()
+	return math.max(0, POST_WAIT - (GetTime() - lastPost))
+end
+
 function R.PostWait()
-	return math.max(0, math.ceil(POST_WAIT - (GetTime() - lastPost)))
+	return math.ceil(R.PostLeft())
 end
 
 -- Sending to a channel needs a hardware event: call only from the Post button.

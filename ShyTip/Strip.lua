@@ -73,6 +73,7 @@ local things, pings                      -- the buttons in order, and how many o
 local pending                            -- work queued for the end of combat
 local waiter                             -- frame that retries Start after combat
 local docked = false                     -- ShyDock has the box in the cockpit's bay
+local faded = {}                         -- what its "when it shows" rule fades: the holder
 local fitted                             -- what the block was last laid out for
 local inBay = false                      -- laid out for the cockpit's bay
 
@@ -177,7 +178,7 @@ local function Lay(frame, cells, layout, order)
 	end
 end
 
--- Draws the panel and a slot per button on the box (layout-mode preview) and on the secure holder.
+-- Draws the panel and a slot per button on the box (what you move in Edit Mode) and on the secure holder.
 -- make(parent, thing, index) returns the frame for each slot.
 local function Dress(frame, make)
 	UI.Panel(frame, { hud = true, brackets = false, line = false })
@@ -287,7 +288,8 @@ function Strip.Apply()
 	end
 	strip.ruled = on
 	Shy.HUD.Update(box)
-	Shy:Fire("SHY_SWITCH", "shytip-strip")   -- its switch in layout mode follows the setting
+	if Shy.Visible then Shy.Visible.Refresh() end   -- its rule is in use while it is on and out of the bay
+	Shy:Fire("SHY_SWITCH", "shytip-strip")   -- its switch on the piece follows the setting
 	Stand()
 end
 
@@ -295,6 +297,19 @@ end
 function Strip.Pieces()
 	return box, strip, strip and strip.buttons
 end
+
+-- When it shows (Shy.Visible, by the box's id), on top of Shift and a target: the holder is faded, and while it
+-- is gone its buttons give the mouse away. In the cockpit's bay it comes and goes with the cockpit instead.
+local SHOWS = {
+	frames = function() return faded end,
+	secure = true,
+	shown = function() return ns.T.db.strip == true and not docked end,
+	mouse = function(on)
+		for _, button in ipairs(strip and strip.buttons or faded) do button:EnableMouse(on) end
+	end,
+}
+function Strip.Shows() return SHOWS end
+function Strip.Docked() return docked end
 
 function Strip.Start()
 	if box then return end
@@ -314,13 +329,16 @@ function Strip.Start()
 	local m = Measures()
 	box = Shy.HUD.Create({
 		id = "shytip-strip",
+		group = "screen",
 		title = "Pings and markers",
 		width = m.width,
 		height = m.height,
 		point = { "BOTTOM", "BOTTOM", 0, 300 },
-		-- The box itself only shows in layout mode; in play the secure holder is here.
-		shown = function() return false end,
-		-- Off until you turn it on (in the settings, or on this piece's layout panel).
+		-- The box itself only shows while pieces are arranged, under the strip when it is on; in play the secure
+		-- holder is here.
+		shown = function() return box ~= nil and ns.T.db.strip == true and Shy.HUD.Sampling(box) end,
+		shows = SHOWS,
+		-- Off until you turn it on (in the settings, or on the piece itself).
 		switch = {
 			get = function() return ns.T.db.strip == true end,
 			set = function(on)
@@ -349,6 +367,7 @@ function Strip.Start()
 		return button
 	end)
 	strip.buttons = strip.cells
+	faded[1] = strip
 	-- What the holder's own code needs to stand the buttons (it can move them in combat).
 	strip:SetAttribute("count", #things)
 	for index, button in ipairs(strip.buttons) do strip:SetFrameRef("button" .. index, button) end

@@ -16,7 +16,10 @@
 --   Shy.addons.Dock:Seam() -> the gap between any two pieces
 --   Shy.addons.Dock:Reach() -> how far a housing reaches past its bar's sides
 --   Shy.addons.Dock:UnderSpan() -> left, right, top   the room kept under the floor (ShyXP's bars), UIParent units
---   "SHY_CONSOLE" on the bus       fired only when the rect or the roof changed
+--   Shy.addons.Dock:UnderNest(tall) -> left, right, top, gap   ShyXP's strip, `tall` units, taken into the housing's
+--                                  foot: its frame grows down round it. nil when it can't (then the strip stands in the
+--                                  room with a frame of its own); tall nil: the strip is gone
+--   "SHY_CONSOLE" on the bus       fired only when the rect, the roof or whether the strip can nestle changed
 
 local ADDON, ns = ...
 local T = ns.T
@@ -66,36 +69,46 @@ local function Rect(bar, originX, originY, scale)
 	}
 end
 
--- Stacked on the block: overlapping horizontally and within NEAR vertically. `row`: or beside it in one row,
--- overlapping vertically and within BESIDE horizontally.
-local function Touches(rect, block, row)
+-- Stacked on the block: overlapping horizontally and within NEAR vertically.
+local function Stacked(rect, block)
 	local across = min(rect[3], block[3]) - max(rect[1], block[1])
 	local narrower = min(rect[3] - rect[1], block[3] - block[1])
 	local apart = max(rect[2] - block[4], block[2] - rect[4], 0)
-	if across >= narrower / 2 and apart <= NEAR then return true end
-	if not row then return false end
-	local down = min(rect[4], block[4]) - max(rect[2], block[2])
-	local shorter = min(rect[4] - rect[2], block[4] - block[2])
+	return across >= narrower / 2 and apart <= NEAR
+end
+
+-- Beside it in one row: overlapping `row` (a bottom and a top) by half the shorter, within BESIDE of the block.
+local function Beside(rect, block, row)
+	local down = min(rect[4], row[2]) - max(rect[2], row[1])
+	local shorter = min(rect[4] - rect[2], row[2] - row[1])
 	local aside = max(rect[1] - block[3], block[1] - rect[3], 0)
 	return down >= shorter / 2 and aside <= BESIDE
 end
 
 -- The block around the main bar (or the lowest bar); `main` alone: the main bar's own. nil with no bar on screen;
 -- false when a rect was secret. `loose`: the console's layout isn't the one in use, so the bars stand as the game's
--- layout or the player's own has them: side by side too, the menu and the bags in the row with them, one block.
+-- layout or the player's own has them. There the housing is the main bar's row alone, as the game's own band was:
+-- the bars, the menu and the bags beside it. Bars stacked over it stand bare; the side bars wear racks of their own
+-- (Rack.lua's Loose).
+-- H.inside: the frames in the block as last found, the one it grew from first (the main bar, where it is up).
+H.inside = {}
 local function Block(main, loose)
 	local originX, originY = UIParent:GetScaledRect()
 	local scale = UIParent:GetEffectiveScale()
 	local rects = {}
 	for i, name in ipairs(main and MAIN or BARS) do
-		local rect, secret = Rect(_G[name], originX, originY, scale)
+		local side = i > #Console.ORDER
+		local rect, secret = nil, false
+		if not (loose and side) then rect, secret = Rect(_G[name], originX, originY, scale) end
 		if secret then return false end
 		if rect then
 			rect.main = i == 1
-			rect.side = i > #Console.ORDER   -- a side bar: beside the block it is a rack of its own, never one of its rows
+			rect.side = side   -- a side bar: beside the block it is a rack of its own, never one of its rows
+			rect.frame = _G[name]
 			rects[#rects + 1] = rect
 		end
 	end
+	local inside = H.inside
 	if #rects == 0 then return nil end
 	local seed = 1
 	for i, rect in ipairs(rects) do
@@ -106,6 +119,7 @@ local function Block(main, loose)
 		if rect[2] < rects[seed][2] then seed = i end
 	end
 	local block = table.remove(rects, seed)
+	local row = { block[2], block[4] }   -- (the main bar's own height: what stands in its row)
 	-- (The menu and the bags only join a block of bars: with no bar on screen there is none.)
 	if loose and not main then
 		for _, name in ipairs(ROW) do
@@ -114,25 +128,39 @@ local function Block(main, loose)
 			if not frame:IsRolesetFiltered() then
 				local rect, secret = Rect(frame, originX, originY, scale)
 				if secret then return false end
+				if rect then rect.frame = frame end
 				rects[#rects + 1] = rect
 			end
 		end
 	end
+	local n = 1
+	inside[1] = block.frame
 	local grew = true
 	while grew do
 		grew = false
 		for i = #rects, 1, -1 do
 			local rect = rects[i]
-			if Touches(rect, block, loose and not rect.side) then
+			if (loose and Beside(rect, block, row)) or (not loose and Stacked(rect, block)) then
 				block[1], block[2] = min(block[1], rect[1]), min(block[2], rect[2])
 				block[3], block[4] = max(block[3], rect[3]), max(block[4], rect[4])
+				n = n + 1
+				inside[n] = rect.frame
 				table.remove(rects, i)
 				grew = true
 			end
 		end
 	end
+	for i = #inside, n + 1, -1 do inside[i] = nil end
 	return block
 end
+
+-- The housing told to the screen's pieces (Shy.HUD.SetBlock): they stand against its frame, foot and all, not
+-- against the one bar nearest. Taken back while the bars wear no frame. (Kept while the bars are away a moment, a
+-- vehicle's bar up: what hangs under the housing stays where it is.)
+function H.Told()
+	Shy.HUD.SetBlock(H.span, ns.Housed() and H.inside or nil, H.TITLE)
+end
+H.TITLE = "the action bars"
 
 -- With ShyFrames' plates over the housing, `head` raises its top so the plates meet
 -- the roof (Console.Build). `alone`: the layout shows the main bar alone and fades the others in while you point
@@ -151,10 +179,50 @@ local function Head()
 	loose = not active
 end
 
-local function Tell(changed)
+-- Where ShyXP's strip nestles in the housing's foot: as wide as the bars, the bars' own rim between them, the housing's
+-- foot its top. Only where the strip's room is right under the floor (nothing between: a pet deck, a row kept for one),
+-- as wide as the housing, and deep enough for the rim under it too. left, right, top, gap; nil when it can't.
+local function Nest()
+	local rect, keep = H.rect, H.keep
+	if not (rect and keep and ns.Housed()) then return nil end
+	local left, right, top = T:UnderSpan()
+	if not left then return nil end
+	local drop = rect[2] - top
+	if drop > Console.SHELF + Console.SAME or math.abs(right - rect[3]) > Console.SAME then return nil end
+	if keep[4] > drop + Console.SEAM + Console.SAME then return nil end
+	return rect[1] + keep[1], rect[3] - keep[3], rect[2], keep[4]
+end
+
+-- The frame round the bars, reaching H.foot under the housing's foot (the strip nestled there): the bars and the strip
+-- its content as one, the same rim under the strip as under the bars.
+local function Fit()
+	if not H.keep then return end
+	local foot = H.foot or 0
+	if foot ~= H.reached then
+		H.reached = foot
+		housing:ClearAllPoints()
+		housing:SetPoint("TOPLEFT", dock, "TOPLEFT")
+		housing:SetPoint("BOTTOMRIGHT", dock, "BOTTOMRIGHT", 0, -foot)
+	end
+	-- What the screen's pieces stand against (H.Told): the frame, and the strip under it where it stands apart
+	-- (H.apart: from the housing's foot to the strip's). A piece docked under the bars is under them both.
+	local down = foot + (H.apart or 0)
+	if down ~= H.spanned then
+		H.spanned = down
+		H.span:ClearAllPoints()
+		H.span:SetPoint("TOPLEFT", dock, "TOPLEFT")
+		H.span:SetPoint("BOTTOMRIGHT", dock, "BOTTOMRIGHT", 0, -down)
+	end
+	UI.LookContent(housing.shyLook, H.keep)
+end
+
+-- `following`: Edit Mode's every frame, where whether the strip nestles is left as last asked (it plans the layout).
+local function Tell(changed, following)
 	local roof = T:Roof()
-	if changed or roof ~= H.roof then
-		H.roof = roof
+	local nests = H.nests
+	if following ~= true then nests = Nest() ~= nil end
+	if changed or roof ~= H.roof or nests ~= H.nests then
+		H.roof, H.nests = roof, nests
 		Shy:Fire("SHY_CONSOLE")
 	end
 end
@@ -187,9 +255,13 @@ function H.Measure(following)
 		H.Grow()
 	end
 	-- The buttons are its content: a look with a well sinks them, its rim round them.
-	UI.LookContent(housing.shyLook, { bars[1] - left, top - bars[4], right - bars[3], bars[2] - bottom })
+	local keep = H.keep or {}
+	keep[1], keep[2], keep[3], keep[4] = bars[1] - left, top - bars[4], right - bars[3], bars[2] - bottom
+	H.keep = keep
+	Fit()
 	dock:Show()
-	Tell(changed)
+	H.Told()
+	Tell(changed, following)
 end
 
 -- The minimal layout's reveal (Drawers.lua): the housing grows up over bars 2 and 3 as they fade in, `level` of the
@@ -221,7 +293,8 @@ function T:Roof()
 	if not Console.CORNERS[style] then return ns.Layout.Plan().wingTop end
 	local g = ns.Layout.Plan()
 	if g.roofed then return g.line end
-	if Console.RACKED[style] then return (g.rack.left or g.rack.right) and g.rack.top or nil end
+	-- (Racks beside the bars: the flanks', and the open one's where the screen has no room for its shelves.)
+	if g.rack.kind == "flank" then return (g.rack.left or g.rack.right) and g.rack.top or nil end
 	return nil
 end
 
@@ -231,6 +304,13 @@ end
 -- top is read off the housing where it stands, by as far as the layout in use was written (Layout.lua, L.Drop); a
 -- shelf under it while the bars are framed in another layout (the starter, the plate alone, yours). nil while the
 -- housing is not on screen, or no room is left under it there (the bars on the screen's foot).
+-- (The map in the floor's middle, the bars a block left of it: the room runs under the whole deck, the block and
+-- its mirror.)
+local function SpanRight(rect)
+	local board = ns.Layout.IsActive() and Console.ROLE[ns.Layout.Style()]
+	return board and board.map == "mid" and UIParent:GetWidth() - rect[1] or rect[3]
+end
+
 function T:UnderSpan()
 	local rect = H.rect
 	if not rect then return nil end
@@ -239,17 +319,28 @@ function T:UnderSpan()
 		if top <= Console.SHELF then return nil end
 		return rect[1], rect[3], top
 	end
-	local g, now = ns.Layout.Plan()
-	local top = rect[2] - ns.Layout.Drop(g)
-	-- (A pet deck written right under the bars, before the experience bar came to stand here: the bar goes under
-	-- it until the console is fitted again. A deck in its place under the bar meets the seam under it: the room
-	-- kept holds that seam, so the deck's roof may reach it. Over that, it is in the bar's way.)
-	local deck = ns.PetBar and ns.PetBar.at
-	if deck then
-		local foot, roof = deck[3] - Console.RIM, deck[3] + Console.PET.row.button + Console.RIM
-		if foot < top and roof > top - (now.under or 0) + Console.SEAM then top = foot - Console.SEAM end
+	-- (Always right under the bars, whatever came to stand there since the console was set up: a pet deck written
+	-- for less room gives way at the next setup, never the bars.)
+	local top = rect[2] - ns.Layout.Drop(ns.Layout.Plan())
+	return rect[1], SpanRight(rect), top
+end
+
+function T:UnderNest(tall)
+	local left, right, top, gap = Nest()
+	if not tall then left = nil end
+	local foot = left and tall + gap or 0
+	-- (Standing apart in the room under the floor: how far its foot is under the housing's.)
+	local apart = 0
+	if tall and not left and H.rect then
+		local _, _, at = T:UnderSpan()
+		if at then apart = math.max(0, H.rect[2] - at + tall) end
 	end
-	return rect[1], rect[3], top
+	if foot ~= H.foot or apart ~= H.apart then
+		H.foot, H.apart = foot, apart
+		Fit()
+	end
+	if not left then return nil end
+	return left, right, top, gap
 end
 
 -- Whether the game's own experience bar fits the room under the bars: Edit Mode keeps it no narrower than its least
@@ -259,7 +350,7 @@ end
 function T:UnderFitsGame()
 	local rect = H.rect
 	if not (rect and ns.Layout.IsActive()) then return true end
-	return rect[3] - rect[1] >= ns.Layout.LeastStatusWidth()
+	return SpanRight(rect) - rect[1] >= ns.Layout.LeastStatusWidth()
 end
 
 -- The gap between any two pieces of the console.
@@ -284,7 +375,7 @@ function T:WingEdges()
 	if Console.CORNERS[style] then
 		local g = ns.Layout.Plan()
 		if g.roofed then return g.chat.art[3], g.meter and g.meter.art[1] or rect[3] + Console.SEAM - half end
-		if not Console.RACKED[style] then return nil end
+		if g.rack.kind ~= "flank" then return nil end
 		-- (The racks' inner ends: past the gryphons' room, as the racks stand.)
 		local cap = g.cap or 0
 		return rect[1] - cap - Console.SEAM - half, rect[3] + cap + Console.SEAM - half
@@ -350,6 +441,7 @@ end
 local function Gryphons()
 	if not gryphons then
 		gryphons = CreateFrame("Frame", nil, UIParent)
+		H.caps = gryphons   -- (they come and go with the bars: Drawers.lua)
 		gryphons:SetFrameStrata("MEDIUM")
 		gryphons:SetFrameLevel(GRYPHON.level)
 		gryphons:EnableMouse(false)
@@ -379,7 +471,8 @@ local function Gryphons()
 	gryphons:SetShown(show and true or false)
 	if not show then return end
 	-- As big as the game draws them (Console.GryphonK); their feet on the foot of the bars' background: the housing's
-	-- while it stands, else the game's own bar art's. In over the bars' end until their toes almost meet the buttons
+	-- frame while it stands (under the strip nestled in its foot, as the game's stood beside its XP bar), else the game's
+	-- own bar art's. In over the bars' end until their toes almost meet the buttons
 	-- (Console.GryphonIn).
 	local k = Console.GryphonK()
 	local into = Console.GryphonIn(k)
@@ -398,7 +491,7 @@ local function Gryphons()
 		t:ClearAllPoints()
 		t:SetSize(GRYPHON.w * k, GRYPHON.h * k)
 		if housed then
-			t:SetPoint("BOTTOM" .. def.point, dock, "BOTTOM" .. def.to, def.x * (into + Console.PAD), 0)
+			t:SetPoint("BOTTOM" .. def.point, housing, "BOTTOM" .. def.to, def.x * (into + Console.PAD), 0)
 		elseif cap then
 			t:SetAllPoints(cap)
 		else
@@ -452,12 +545,8 @@ local function Dividers()
 	end
 end
 
-function H.Apply()
-	local on = ns.Housed()
-	housing:SetShown(on)
-	UI.SetFill(housing, ns.Graphite)
-	-- The game's gryphons and bands hidden under the housing through a kit, so they can be restored; ours stand in.
-	kit:Restore()
+-- The game's gryphons and bands hidden under the housing through a kit, so they can be restored; ours stand in.
+local function Under(on)
 	if on then
 		local caps = MainActionBar.EndCaps
 		kit:Hide(caps.LeftEndCap.Texture)
@@ -471,8 +560,22 @@ function H.Apply()
 		end
 		Dividers()
 	end
+end
+
+function H.Apply()
+	local on = ns.Housed()
+	housing:SetShown(on)
+	UI.SetFill(housing, ns.Graphite)
+	kit:Repaint(Under, on)   -- (over what it hides: only what it leaves alone comes back)
 	Gryphons()
 	H.Measure()
+end
+
+-- Another color in the same look: painted again, nothing measured.
+function H.Recolor()
+	UI.SetFill(housing, ns.Graphite)
+	kit:Repaint(Under, ns.Housed())
+	Gryphons()
 end
 
 function H.Start()
@@ -481,10 +584,14 @@ function H.Start()
 		hooksecurefunc(MainActionBar, "UpdateDividers", function() if ns.Housed() then Dividers() end end)
 	end
 	dock = CreateFrame("Frame", "ShyDockHousing", UIParent)
-	-- LOW: under the bars (MEDIUM, ActionBarMixin:UpdateFrameStrata) and over ShyChat's wing
+	-- On the floor (LOW): under the bars (MEDIUM, ActionBarMixin:UpdateFrameStrata) and over ShyChat's wing
 	-- (BACKGROUND). Level 30 clears the chat window (LOW, level 5, raised on click).
-	dock:SetFrameStrata("LOW")
-	dock:SetFrameLevel(Console.HOUSING_LEVEL)
+	if Shy.Layers then
+		Shy.Layers.Put(dock, "floor", Console.HOUSING_LEVEL)
+	else
+		dock:SetFrameStrata("LOW")
+		dock:SetFrameLevel(Console.HOUSING_LEVEL)
+	end
 	dock:EnableMouse(false)
 	dock:Hide()
 	H.dock = dock
@@ -494,6 +601,10 @@ function H.Start()
 	housing:EnableMouse(false)
 	UI.Panel(housing, { cap = true, bars = true, facets = false, line = false, brackets = Console.BRACKETS })
 	H.art = housing
+	-- (Nothing drawn: the housing's reach with the strip under it, for what docks to the bars.)
+	H.span = CreateFrame("Frame", nil, dock)
+	H.span:SetAllPoints()
+	H.span:EnableMouse(false)
 
 	driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
@@ -513,9 +624,10 @@ function H.Start()
 	end, H)
 	Shy:On("SHY_HUD_LAYOUT", H.Touch)
 	Shy:On("SHY_FRAMES", H.Touch)
-	-- A Blizzard frame dragged in layout mode is followed as in Edit Mode.
+	-- A Blizzard frame dragged in layout mode is followed as in Edit Mode. (Not the map: nothing of the housing stands
+	-- by it.)
 	Shy:On("SHY_HUD_MOVING", function(box)
-		if box.foreign then driver:SetScript("OnUpdate", function() H.Measure(true) end) end
+		if box.foreign and box.foreign ~= MinimapCluster then driver:SetScript("OnUpdate", function() H.Measure(true) end) end
 	end)
 	Shy:On("SHY_HUD_MOVED", function()
 		if not EditModeManagerFrame:IsEditModeActive() then driver:SetScript("OnUpdate", nil) end

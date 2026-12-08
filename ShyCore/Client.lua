@@ -107,11 +107,9 @@ local function Notice()
 		click = function() D.Copy() end,
 		menu = function(root)
 			root:CreateButton("Copy the list", function() D.Copy() end)
-			root:CreateButton("Hide until the game updates", function()
-				core.db.dataSeen = game
-				N.Clear("data")
-			end)
 		end,
+		dismiss = function() core.db.dataSeen = game end,
+		dismissText = "Hide until the game updates",
 	})
 end
 

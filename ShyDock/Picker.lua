@@ -366,7 +366,7 @@ function V.Section(parent, width, plan)
 	local look = plan and function() return plan.theme and plan.theme.look end or nil
 
 	local function Label(text, x, y)
-		local label = UI.Text(f, text, 12, true, C.head)
+		local label = UI.Text(f, text, UI.TYPE.body, true, C.head)
 		label:SetPoint("TOPLEFT", x, y)
 	end
 	local function Sizes(x, y)
@@ -555,7 +555,7 @@ local function Keep(p) V.Wear(p) end
 Shy.Setup.Step({
 	id = "cooldowns", order = 21, title = "Cooldowns", glyph = "clock", tab = "screen",
 	ask = "How big should your cooldowns be?",
-	lead = "They sit under your character. Untick what you don't want. In layout mode you can take them apart and move each piece.",
+	lead = "They sit under your character. Untick what you don't want. In Edit Mode you can take them apart and move each piece.",
 	brief = function(plan)
 		local p = plan.cooldowns
 		return (SizeWords(p.scale):gsub("^%l", string.upper)) .. ", bars " .. p.side
@@ -574,7 +574,7 @@ Shy.Setup.Step({
 		local shows = #off == 0 and { text = "Every piece shows" }
 			or { text = table.concat(off, ", ") .. " off", sub = "the rest show" }
 		return { { text = ("Cooldown manager: %s"):format(SizeWords(p.scale)),
-			sub = "under your character. You can move it or take it apart in layout mode" }, shows }
+			sub = "under your character. You can move it or take it apart in Edit Mode" }, shows }
 	end,
 	Run = function(plan)
 		local p = plan.cooldowns
@@ -595,11 +595,11 @@ Shy.Setup.Step({
 -- The /shy window's Screen room, under the console.
 Shy.HubSection("screen", function(page, top)
 	local head = Shy.HubHead(page, top, "Cooldown manager")
-	local words = UI.Text(page, "Pick its size, which side the bars go on and what shows. To move it, use layout mode.", 12, false, C.dim)
+	local words = UI.Text(page, "Pick its size, which side the bars go on and what shows. To move it, use Edit Mode.", UI.TYPE.body, false, C.dim)
 	words:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
 	words:SetWidth(page.width)
 	words:SetWordWrap(false)
 	local section = V.Section(page, page.width)
 	section:SetPoint("TOPLEFT", words, "BOTTOMLEFT", 0, -12)
 	return section, function() section:Refresh() end
-end, 40)
+end, 40, "Cooldowns")

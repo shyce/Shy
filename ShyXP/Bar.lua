@@ -17,7 +17,7 @@ local function ExpBars()
 	return list
 end
 
-local GOLD = { 1, 0.82, 0 }   -- quest XP ready; not a theme color
+local GOLD = ns.BANDS.quest   -- quest XP ready: its band as it ships, not a theme color
 
 -- The stats card for the stats box, the default bar and API callers, with the caller's hints (what its
 -- clicks do). Under the level: how far through it, as a bar with what the quests ready to hand in would
@@ -48,12 +48,16 @@ local function Leaves(owner)
 end
 
 -- The reputation you track as a card: its standing and how far through it, what is left to the next, the
--- pace and what it has gained since you began.
+-- pace and what it has gained since you began. Another track (Rep.Kind) is the same card in its own words,
+-- with what its next step gives.
+local FACTION = { per = "Reputation per hour", amount = "Reputation", steps = "Standings", as = "As %s", gains = "Kills or quests" }
 function ns.ShowRepTooltip(owner, hints)
 	Leaves(owner)
 	local Rep = ns.Rep
 	local into, span, data = Rep.Progress()
 	if not data then return end
+	local kind = Rep.Kind()
+	local words = kind and kind.words or FACTION
 	local word, color = Rep.Standing(data.reaction)
 	local next_ = Rep.Next(data.reaction)
 	local body = { { bar = { have = into / span, gain = 0, more = 0 } } }
@@ -65,10 +69,10 @@ function ns.ShowRepTooltip(owner, hints)
 		local eta = Rep.TimeToNext()
 		if eta then Row(ahead, "Time", "~" .. S.Duration(eta)) end
 		local pace = Rep.Pace()
-		if pace then Row(ahead, "Reputation per hour", S.Number(pace)) end
+		if pace then Row(ahead, words.per, S.Number(pace)) end
 		local count, average = Rep.GainsToNext(), Rep.Average()
 		if count then
-			Row(ahead, "Kills or quests", "~" .. S.Number(count))
+			Row(ahead, words.gains, "~" .. S.Number(count))
 			Under(ahead, ("+%s each, on average"):format(S.Number(average)))
 		end
 	end
@@ -78,20 +82,28 @@ function ns.ShowRepTooltip(owner, hints)
 	end
 	if #ahead > 0 then body[#body + 1] = { title = next_ and ("To " .. next_) or word, rows = ahead } end
 
+	-- What the next step gives, and what stands in its way: a kind's own lines.
+	local more = {}
+	for _, line in ipairs(kind and kind.Rows(data) or more) do
+		if line.under then Under(more, line.under) else Row(more, line[1], line[2], line[3]) end
+	end
+	if #more > 0 then body[#body + 1] = { title = "Ahead", rows = more } end
+
 	-- This standing: how long you have watched it in it, its gains and what they came to; this session's.
+	local time = Rep.Time()
 	local rec = Rep.Record()
 	local now = {}
 	if rec then
-		Row(now, "Time", S.Duration(rec.time))
+		Row(now, "Time", S.Duration(time))
 		if rec.gains > 0 then
-			Row(now, "Kills or quests", S.Number(rec.gains))
-			Row(now, "Reputation", "+" .. S.Number(rec.gained), C.good)
+			Row(now, words.gains, S.Number(rec.gains))
+			Row(now, words.amount, "+" .. S.Number(rec.gained), C.good)
 		end
 		if not rec.whole then Under(now, "Since you began watching it") end
 	end
 	local got = Rep.Session()
 	if got > 0 then Row(now, "This session", "+" .. S.Number(got), C.good) end
-	if #now > 0 then body[#body + 1] = { title = "As " .. word, rows = now } end
+	if #now > 0 then body[#body + 1] = { title = words.as:format(word), rows = now } end
 
 	-- Each standing behind and how long it took (at least, where you began watching it partway).
 	local splits = {}
@@ -100,7 +112,7 @@ function ns.ShowRepTooltip(owner, hints)
 		splits[#splits + 1] = { text = was, right = (split.whole and "" or "at least ") .. S.Duration(split.time),
 			color = wasColor, rightColor = C.text }
 	end
-	if #splits > 0 then body[#body + 1] = { title = "Standings", rows = splits } end
+	if #splits > 0 then body[#body + 1] = { title = words.steps, rows = splits } end
 
 	local key = { { text = ("%d%%"):format(math.floor(into / span * 100)), color = C.hot },
 		{ text = "  \194\183  " .. word, color = color } }
@@ -232,6 +244,13 @@ local function StyleContainer(container)
 	end
 end
 
+-- Words set only when they change: the bars are said again every few seconds as time goes.
+local function Say(fs, text)
+	if fs.said == text then return end
+	fs.said = text
+	fs:SetText(text)
+end
+
 local function UpdateBar(bar)
 	local extra = bars[bar]
 	local cur, max, level = S.Progress()
@@ -249,7 +268,7 @@ local function UpdateBar(bar)
 
 	if shy then
 		extra.shy:Update()
-		extra.shy.text:SetText(ns.BarText("xp"))
+		Say(extra.shy.text, ns.BarText("xp"))
 		extra.shy.text:SetShown(showText)
 		extra.log:Hide()
 		extra.quest:Hide()
@@ -281,7 +300,7 @@ local function UpdateBar(bar)
 	local text = ("%d%%"):format(math.floor(cur / max * 100))
 	local eta = S.TimeToLevel()
 	if eta then text = text .. "  \194\183  ~" .. S.Duration(eta) .. " to " .. (level + 1) end
-	extra.text:SetText(text)
+	Say(extra.text, text)
 	extra.text:SetShown(showText)
 	-- The goal (xp:SetGoal): a tick where it stands on this level.
 	local goal = ns.goal
@@ -369,7 +388,7 @@ local function UpdateRepBar(bar)
 	StyleContainer(bar:GetParent())
 	if not shy then return end
 	extra.shy:Update()
-	extra.shy.text:SetText(ns.BarText("rep"))
+	Say(extra.shy.text, ns.BarText("rep"))
 	extra.shy.text:SetShown(T.db.barText == "always" or (T.db.barText == "hover" and extra.hovered))
 end
 
@@ -421,7 +440,9 @@ end
 local stood
 local function Stand()
 	local place = ns.Place()
-	return place == "under" and (place .. " " .. ns.Style()) or place
+	local panel = Shy.addons.Panel
+	local facts = (panel and panel:Under()) and " facts" or ""
+	return (place == "under" and (place .. " " .. ns.Style()) or place) .. facts
 end
 
 -- A setting changed: everything laid out and said again, the game's bars shown or stood down, and the
@@ -449,12 +470,13 @@ function ns.Refresh()
 end
 
 -- What you have changed (XP, rested, quests ready, the time going by): the numbers said again, the layout
--- left as it stands.
+-- left as it stands. A card out of sight says them as it shows.
+local function Told(card) card:Refresh() end
 function ns.Update()
 	if ns.Under then ns.Under.Refresh() end
 	for bar in pairs(bars) do UpdateBar(bar) end
 	for bar in pairs(repBars) do UpdateRepBar(bar) end
-	for card in pairs(ns.cards) do card:Refresh() end
+	Shy.EachSeen(ns.cards, Told)
 	ns.UpdateBox()
 end
 
@@ -475,8 +497,9 @@ end
 local hiddenByUs = {}
 
 -- The game's own bars show only under the action bars with the default look picked, where they fit (else ours stand
--- there: Under.lua).
+-- there: Under.lua). With ShyXP off they're the game's again.
 local function WantBlizzardBar()
+	if T.asleep then return true end
 	return ns.Place() == "under" and ns.Style() == "blizzard" and ns.GameFits()
 end
 
@@ -524,12 +547,24 @@ local function HookBlizzardBar()
 	end
 end
 
+local function Seen(set)
+	for frame in pairs(set) do
+		if frame:IsVisible() then return true end
+	end
+	return false
+end
+
 function ns.SetupBar()
 	stood = Stand()
 	for _, bar in ipairs(ExpBars()) do Hook(bar) end
 	for _, bar in ipairs(RepBars()) do HookRep(bar) end
 	HookBlizzardBar()
 	ns.ApplyBlizzardBar()
-	-- XP per hour and time to level change between XP gains.
-	C_Timer.NewTicker(10, ns.Update)
+	-- XP per hour and time to level change between XP gains, and the time in a standing: said again while any of
+	-- them is on screen.
+	C_Timer.NewTicker(10, Shy.Clocked("xp: rates as time goes", function()
+		if Seen(bars) or Seen(repBars) or Seen(ns.cards) or (ns.Under and ns.Under.Seen and ns.Under.Seen()) then
+			ns.Update()
+		end
+	end))
 end

@@ -26,9 +26,74 @@ S.finder = { state = "idle", all = {}, kind = nil, when = nil }
 local whoSent, whoPending = -WHO_WAIT, false
 local finderSent = -LOOK_WAIT
 
+-- What the game said, unless it keeps it back or says nothing ("" for no place).
+local function Open(value)
+	if value == nil or issecretvalue(value) or value == "" then return nil end
+	return value
+end
+
+-- Where each name was last seen this session (Who, a listing's leader or member): a whisper's place comes from
+-- here. Kept for the session only, and started again past WHERE_MOST names.
+local where, whereKept = {}, 0
+local WHERE_MOST = 500
+local function Saw(name, area)
+	if not (name and area) then return end
+	if not where[name] then
+		if whereKept >= WHERE_MOST then
+			wipe(where)
+			whereKept = 0
+		end
+		whereKept = whereKept + 1
+	end
+	where[name] = area
+end
+S.Saw = Saw
+
+-- Your friends and guildmates online, by name -> their zone: read whole once after the game says the list changed,
+-- and only when a place is asked for. A row looks up one name; nothing is walked per row.
+local roster = { places = {}, stale = true }
+-- (In the game, not on the phone: a guildmate's zone means something then.)
+local ONLINE = { "Online", "Away", "Busy" }
+
+local function Keep(name, area)
+	name, area = Open(name), Open(area)
+	if name and area then roster.places[ns.Short(name)] = area end
+end
+
+local function ReadRoster()
+	roster.stale = false
+	local places = roster.places
+	wipe(places)
+	for i = 1, C_FriendList.GetNumFriends() do
+		local info = C_FriendList.GetFriendInfoByIndex(i)
+		if info and not issecretvalue(info) and not issecretvalue(info.connected) and info.connected then Keep(info.name, info.area) end
+	end
+	local club = IsInGuild() and C_Club.GetGuildClubId()
+	if club and not issecretvalue(club) then
+		local online = {}
+		for _, key in ipairs(ONLINE) do online[Enum.ClubMemberPresence[key]] = true end
+		for _, member in ipairs(C_Club.GetClubMembers(club) or {}) do
+			local info = C_Club.GetMemberInfo(club, member)
+			local presence = info and not issecretvalue(info) and info.presence
+			if presence and not issecretvalue(presence) and online[presence] and not info.isSelf then Keep(info.name, info.zone) end
+		end
+	end
+end
+
+-- Where someone is: a friend's or guildmate's zone as the game keeps it, else where they were last seen this session.
+function S.Where(name)
+	if not name then return nil end
+	if roster.stale then ReadRoster() end
+	return roster.places[name] or where[name]
+end
+
 local function BlizzardWhoList()
 	return LFGWhoListFrame   -- exists once the Group Finder has loaded
 end
+
+-- Who replies carry nothing that says which search they answer, so ours waits while anyone else's is out, and lets go
+-- the moment another is sent under it: a reply read is always to ours. foreign: when someone else's went out.
+local who = { sending = false, foreign = nil }
 
 local function ReleaseWho()
 	whoPending = false
@@ -37,8 +102,23 @@ local function ReleaseWho()
 	C_FriendList.SetWhoToUi(theirs ~= nil and theirs:IsShown())
 end
 
+-- Any Who sent: the server's wait counts from it. Another's sent under ours: ours is let go unread.
+local function Sent()
+	whoSent = GetTime()
+	if who.sending then return end
+	who.foreign = GetTime()
+	if whoPending then
+		ReleaseWho()
+		S.who.state = "idle"
+		ns.Changed()
+	end
+end
+
 local function OnWho()
-	if not whoPending then return end
+	if not whoPending then
+		who.foreign = nil   -- (their answer: ours may go)
+		return
+	end
 	-- Results accumulate across searches (tanks, then healers...).
 	local who = S.who
 	local byName = {}
@@ -54,10 +134,11 @@ local function OnWho()
 				byName[name] = c
 				who.list[#who.list + 1] = c
 			end
-			c.class, c.level, c.area = info.filename, info.level, info.area
-			c.guild = info.fullGuildName ~= "" and info.fullGuildName or nil
-			c.busy = D.IsInstanceArea(info.area)
+			c.class, c.level, c.area = Open(info.filename), Open(info.level), Open(info.area)
+			c.guild = Open(info.fullGuildName)
+			c.busy = D.IsInstanceArea(c.area)
 			c.seen = time()
+			Saw(name, c.area)
 		end
 	end
 	for i = #who.list, 1, -1 do
@@ -69,26 +150,37 @@ local function OnWho()
 	ns.Changed()
 end
 
-function S.WhoWait()
-	return math.max(0, math.ceil(WHO_WAIT - (GetTime() - whoSent)))
+-- Seconds before a Who can go: the server's wait since the last anyone sent, or another's still out.
+function S.WhoLeft()
+	local left = WHO_WAIT - (GetTime() - whoSent)
+	if who.foreign then
+		local out = WHO_TIMEOUT - (GetTime() - who.foreign)
+		if out <= 0 then who.foreign = nil else left = math.max(left, out) end
+	end
+	return math.max(0, left)
 end
 
--- role: search only classes that can fill it.
+function S.WhoWait()
+	return math.ceil(S.WhoLeft())
+end
+
+-- role: search only classes that can fill it; and with classes picked on the run, only those.
 local function SendWho(run, role)
 	if whoPending or S.WhoWait() > 0 then return end
 	local skip = {}
-	if role then
-		for i = 1, GetNumClasses() do
-			local _, class, id = GetClassInfo(i)
-			if id and not D.CanFill(class, role) then skip[#skip + 1] = id end
-		end
+	local picked = run.classes and next(run.classes) and run.classes
+	for i = 1, GetNumClasses() do
+		local _, class, id = GetClassInfo(i)
+		if id and ((role and not D.CanFill(class, role)) or (picked and not picked[class])) then skip[#skip + 1] = id end
 	end
 	local theirs = BlizzardWhoList()
 	if theirs then theirs:UnregisterEvent("WHO_LIST_UPDATE") end
 	C_FriendList.SetWhoToUi(true)
 	-- classIDs are classes to exclude; empty uiMapIDs means every zone.
+	who.sending = true
 	C_FriendList.SendWho(run.min .. "-" .. run.max, Enum.SocialWhoOrigin.Social,
 		{ classIDs = skip, raceIDs = {}, uiMapIDs = {} })
+	who.sending = false
 	whoSent, whoPending = GetTime(), true
 	S.who.state, S.who.role = "searching", role
 	C_Timer.After(WHO_TIMEOUT, function()
@@ -137,8 +229,12 @@ function S.Kind()
 end
 
 -- Seconds before the Group Finder can be asked again.
+function S.LookLeft()
+	return math.max(0, LOOK_WAIT - (GetTime() - finderSent))
+end
+
 function S.LookWait()
-	return math.max(0, math.ceil(LOOK_WAIT - (GetTime() - finderSent)))
+	return math.ceil(S.LookLeft())
 end
 
 -- Asks the Group Finder for every listing of one category. Skipped while a
@@ -205,9 +301,9 @@ local function Read(resultID)
 		local defeated = C_LFGList.GetSearchResultEncounterInfo(resultID)
 		downs = defeated and not issecretvalue(defeated) and #defeated or 0
 	end
-	local area = leader and leader.areaName
 	local comment, age, style = info.comment, info.age, info.generalPlaystyle
 	local text = comment and not issecretvalue(comment) and comment or ""
+	Saw(ns.Short(info.leaderName), leader and Open(leader.areaName))
 	return {
 		finder = true,
 		id = resultID,
@@ -219,14 +315,14 @@ local function Read(resultID)
 		guild = (info.numGuildMates or 0) > 0 or nil,
 		friends = (info.numBNetFriends or 0) + (info.numCharFriends or 0) > 0 or nil,
 		name = ns.Short(info.leaderName),
-		class = leader and leader.classFilename,
-		level = leader and leader.level,
+		class = leader and Open(leader.classFilename),
+		level = leader and Open(leader.level),
 		kind = solo and "lfg" or "lfm",
 		keys = keys,
 		roles = roles,
 		count = info.numMembers,
 		size = size,
-		area = area and not issecretvalue(area) and area ~= "" and area or nil,
+		area = leader and Open(leader.areaName),
 		comment = comment,
 		text = text,
 		foreign = text ~= "" and ns.Parse.Foreign(text, GetLocale()) or false,
@@ -244,8 +340,10 @@ function S.Members(post)
 	for i = 1, post.count do
 		local m = C_LFGList.GetSearchResultPlayerInfo(post.id, i)
 		if m and not issecretvalue(m) and m.name and not issecretvalue(m.name) then
-			out[#out + 1] = { name = ns.Short(m.name), class = m.classFilename, level = m.level,
-				role = FROM_GAME[m.assignedRole], leader = m.isLeader or false }
+			local role = Open(m.assignedRole)
+			out[#out + 1] = { name = ns.Short(m.name), class = Open(m.classFilename), level = Open(m.level), area = Open(m.areaName),
+				role = role and FROM_GAME[role], leader = not issecretvalue(m.isLeader) and m.isLeader == true }
+			Saw(out[#out].name, out[#out].area)
 		end
 	end
 	return out
@@ -372,8 +470,14 @@ function S.Init()
 	events:RegisterEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 	events:RegisterEvent("LFG_LIST_SEARCH_FAILED")
 	events:RegisterEvent("LFG_LIST_SEARCH_RESULT_UPDATED")
+	events:RegisterEvent("FRIENDLIST_UPDATE")
+	events:RegisterEvent("GUILD_ROSTER_UPDATE")
+	-- (After the game's own call: every Who, from the chat line, the Who list or a link.)
+	hooksecurefunc(C_FriendList, "SendWho", Sent)
 	events:SetScript("OnEvent", function(_, event)
-		if event == "WHO_LIST_UPDATE" then
+		if event == "FRIENDLIST_UPDATE" or event == "GUILD_ROSTER_UPDATE" then
+			roster.stale = true
+		elseif event == "WHO_LIST_UPDATE" then
 			OnWho()
 		elseif event == "LFG_LIST_SEARCH_RESULT_UPDATED" then
 			OnFinderChange()

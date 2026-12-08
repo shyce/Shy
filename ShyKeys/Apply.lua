@@ -15,10 +15,12 @@ local Made, Moved, Owns, Press = ns.Made, ns.Moved, ns.Owns, ns.Press
 local Pressable, Put, Remove, Restore = ns.Pressable, ns.Put, ns.Remove, ns.Restore
 local Seat, Several, Slots, Solid = ns.Seat, ns.Several, ns.Slots, ns.Solid
 local Spots, Standing, Theirs, watched = ns.Spots, ns.Standing, ns.Theirs, ns.watched
-local Keep, Owned = ns.Keep, ns.Owned
+local Keep, Mend, Owned = ns.Keep, ns.Mend, ns.Owned
 
+-- (Turned off with no reload, nothing here lays a key: they stay as you have them. "off" says why.)
 function Keys.Apply(addon, jobs, opts)
 	opts = opts or {}
+	if ns.T.asleep then return nil, "off" end
 	if InCombatLockdown() then return nil, "combat" end
 	ns.live = true               -- (the keys as they are bound, whatever is drawn of the keys to come)
 	Keys.gen = Keys.gen + 1   -- (what the keys show is worked out again)
@@ -33,6 +35,7 @@ function Keys.Apply(addon, jobs, opts)
 	local pinned = before.pinned
 	if not before.theirs then before.theirs = Theirs(made) end   -- (your macros, before the first layout: never deleted here)
 	Owned(made, before)
+	result.doubles = Mend(before, Keys.forced)
 	local function Drop(name)
 		Remove(name, made, before)
 	end
@@ -213,7 +216,7 @@ function Keys.Apply(addon, jobs, opts)
 			if want then
 				Put(want, slot, before, made, taken, owned)
 			elseif not keep[slot] then
-				Empty(slot, before, made, Covered)
+				Empty(slot, before, made, Covered, taken)
 			end
 		end
 		-- (a key the layout bound, still as it bound it; or on the job's own spare button: one an older layout bound)
@@ -229,7 +232,7 @@ function Keys.Apply(addon, jobs, opts)
 	-- another button since: the hotkeys set, or put back) leaves it, and what stood there before comes back.
 	for _, slots in pairs(Standing(made, before)) do
 		for _, slot in ipairs(slots) do
-			if not wants[slot] and not keep[slot] then Empty(slot, before, made, Covered) end
+			if not wants[slot] and not keep[slot] then Empty(slot, before, made, Covered, taken) end
 		end
 	end
 	-- Forced (Keys.Run): a key whose job hasn't come yet presses a blank button. Whatever else stands there
@@ -238,15 +241,15 @@ function Keys.Apply(addon, jobs, opts)
 	if Keys.forced then
 		for slot in pairs(reserved) do
 			if not wants[slot] and not keep[slot] and GetActionInfo(slot) then
-				local was, held, later = before.slots[slot], nil, nil
+				local was, held, later, origin = before.slots[slot], nil, nil, nil
 				if was and Holds(slot, was) then
 					held, later = was, false   -- (what stood there first: Keep would take it for one put there since)
 				else
-					held, later = Keep(slot, before, made)
+					held, later, origin = Keep(slot, before, made)
 				end
 				PickupAction(slot)
 				ClearCursor()
-				if held then taken[#taken + 1] = { slot = slot, held = held, later = later } end
+				if held then taken[#taken + 1] = { slot = slot, held = held, later = later, origin = origin } end
 				result.blanked = (result.blanked or 0) + 1
 			end
 		end
@@ -273,9 +276,12 @@ function Keys.Apply(addon, jobs, opts)
 		local name = not wants[slot] and kind == "spell" and C_Spell.GetSpellName(id)
 		local sort = not wants[slot] and not keep[slot] and kind == "item" and Kind(id)
 		if (name and tidy[name] and not done[name]) or (sort and carried[sort] and not used[sort]) then
-			if before.homes[slot] then
-				-- (moved here by a layout: the button it came from still remembers it)
-				before.homes[slot] = nil
+			local from = before.homes[slot]
+			local first = from and before.slots[from]
+			if from then before.homes[slot] = nil end
+			if first and Holds(slot, first) then
+				-- (moved here by a layout: tidied as the button it came from, which comes back when no key does it)
+				first[3] = true
 			elseif not before.slots[slot] then
 				before.slots[slot] = { kind, id, true }
 			end
@@ -329,13 +335,19 @@ function Keys.Apply(addon, jobs, opts)
 			local sort = Kind(was[2])
 			covered = sort ~= nil and carried[sort] == true
 		end
-		if not covered then
+		local first = entry.origin
+		if covered and first then
+			was[3] = true   -- (moved here by a layout, and a key does it now: tidied, as it would be where it first stood)
+		elseif first and not reserved[first] and not wants[first] and not keep[first] and not GetActionInfo(first) then
+			-- (moved here by a layout, and the button it first stood on is free again: back there)
+			if Restore(first, was) then before.slots[first] = nil end
+		elseif not covered then
 			homes = homes or Homes(jobs, opts, wants, keep)
 			local home = table.remove(homes, 1)
 			if home and Restore(home, was) then
 				-- (what you put there after the layout stays on its new button: the one it left goes back to what
-				-- stood there first)
-				if not entry.later then before.homes[home] = entry.slot end
+				-- stood there first. One a layout had moved already is still known by the button it first stood on.)
+				if not entry.later then before.homes[home] = entry.origin or entry.slot end
 				result.rehomed[#result.rehomed + 1] = { held = was, from = entry.slot, to = home }
 			else
 				result.homeless = result.homeless + 1
@@ -380,6 +392,7 @@ local function BarsBack(addon)
 end
 
 function Keys.Lay(addon, jobs, opts)
+	if ns.T.asleep then return nil, "off" end
 	if InCombatLockdown() then return nil, "combat" end
 	-- (no room for its macros: nothing is begun, so nothing is left half laid out)
 	local space = Keys.Space(addon, jobs, opts)
@@ -405,7 +418,7 @@ end
 -- back, the hotkeys set or returned, and the keys laid out again on what the keyboard then presses.
 --   -> true, or false in a fight
 function Keys.SetMode(mode)
-	if mode ~= "shy" and mode ~= "own" then return false end
+	if ns.T.asleep or (mode ~= "shy" and mode ~= "own") then return false end
 	local mine = watched[1]
 	local laid = mine ~= nil and Keys.Has(mine.addon)
 	local stands = mode == Keys.Mode() and (Hot.On() == (mode == "shy") or not laid)
@@ -438,6 +451,7 @@ function Keys.Revert(addon)
 	Keys.gen = Keys.gen + 1
 	local who = UnitGUID("player")
 	local made, before = Made(addon), Before(addon)
+	Mend(before)
 	local ours = {}          -- the buttons our macros and items stand on: empty once they go
 	for name, slots in pairs(Standing(made, before)) do
 		for _, slot in ipairs(slots) do ours[slot] = true end
@@ -561,6 +575,10 @@ end
 -- are the hotkeys' again, and keys you moved go back to their own buttons. Put back still brings back yours.
 function Keys.Run(addon, jobs, opts, asked, typed)
 	opts = opts or {}
+	if ns.T.asleep then
+		addon:Print("your keys are off, so nothing is changed. Turn Keys on in /shy to set them up.")
+		return
+	end
 	local word = strtrim(tostring(typed or "")):lower():gsub("^%-+", "")
 	if word ~= "" and word ~= "force" then
 		addon:Print(("nothing is changed: \"%s\" isn't a word the keys know. Add force to set up every key, even ones you kept or moved."):format(
@@ -631,6 +649,10 @@ function Keys.Run(addon, jobs, opts, asked, typed)
 	if (result.blanked or 0) > 0 then
 		print(result.blanked == 1 and "  A button waiting for its key's ability is blank again."
 			or ("  %d buttons waiting for their key's ability are blank again."):format(result.blanked))
+	end
+	if (result.doubles or 0) > 0 then
+		print(result.doubles == 1 and "  A doubled button of yours is gone. One copy stays."
+			or ("  %d doubled buttons of yours are gone. One copy of each stays."):format(result.doubles))
 	end
 	if (result.back or 0) > 0 then
 		print(result.back == 1 and "  A key you'd taken off your bars is back."

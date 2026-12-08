@@ -144,15 +144,36 @@ local function Count(n, one, many)
 	return n == 1 and ("1 " .. one) or (n .. " " .. many)
 end
 
--- A dungeon's way in: ShyQuest's word for it, else the entrance the game's own map has of that name.
+-- A dungeon's way in: ShyQuest's word for it, else the entrance the game's own map has of that name. Each answer
+-- is kept (the map's places ask it of every dungeon at each lay) until ShyQuest comes or goes, or a loading screen
+-- (a door noted going in). Read only: callers share it.
+local doors = { kept = {}, count = 0, quest = nil }
+function doors.Forget()
+	wipe(doors.kept)
+	doors.count = 0
+end
 function Journal.Door(map)
 	local quest = Quest()
+	-- (ShyQuest came or went since: its word is asked again.)
+	if doors.quest ~= quest then
+		doors.Forget()
+		doors.quest = quest
+	end
+	local kept = doors.kept[map]
+	if kept ~= nil then return kept or nil end
 	local door = quest and quest.DungeonDoor and quest:DungeonDoor(map)
 	if not door and ns.Sides and ns.Sides.Door then door = ns.Sides.Door(map) end
-	if not door then return nil end
-	local info = C_Map.GetMapInfo(door.map)
-	return { map = door.map, x = door.x, y = door.y, name = info and info.name or nil }
+	if door then
+		local info = Shy.MapInfo(door.map)
+		door = { map = door.map, x = door.x, y = door.y, name = info and info.name or nil }
+	end
+	doors.kept[map], doors.count = door or false, doors.count + 1
+	return door
 end
+doors.events = CreateFrame("Frame")
+doors.events:RegisterEvent("PLAYER_ENTERING_WORLD")
+doors.events:SetScript("OnEvent", doors.Forget)
+if Shy.Memory then Shy.Memory.Cache("dungeons: ways in", doors.Forget, function() return doors.count end) end
 
 -- What a list of drops has for you: the drops to show as pictures (those you starred, then your upgrades, the
 -- best first; with nothing to judge by, its likeliest), and a few words with their color. needed: a quest of
@@ -206,9 +227,9 @@ end
 local function Kicker(parent)
 	local k = CreateFrame("Frame", nil, parent)
 	k:SetHeight(15)
-	k.text = UI.Words(k, UI.NameFont(10), C.text)
+	k.text = UI.Words(k, UI.NameFont(UI.TYPE.small), C.text)
 	k.text:SetPoint("TOPLEFT")
-	k.aside = UI.Words(k, UI.NameFont(10), C.dim)
+	k.aside = UI.Words(k, UI.NameFont(UI.TYPE.small), C.dim)
 	k.aside:SetPoint("LEFT", k.text, "RIGHT", 7, 0)
 	k.rule = k:CreateTexture(nil, "ARTWORK")
 	k.rule:SetPoint("TOPLEFT", 0, -14)
@@ -239,7 +260,7 @@ end
 
 local function Note(y, width, words, color, indent)
 	local note = Take(own.notes, function(parent)
-		local text = UI.Text(parent, "", 11, false, C.dim)
+		local text = UI.Text(parent, "", UI.TYPE.note, false, C.dim)
 		text:SetJustifyH("LEFT")
 		text:SetWordWrap(true)
 		return text
@@ -257,14 +278,14 @@ end
 local function Key(parent, words, onClick, tall, back, quiet)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetHeight(tall)
-	b.text = UI.Text(b, "", 11, true, C.head)
+	b.text = UI.Text(b, "", UI.TYPE.note, true, C.head)
 	local glyphs
 	if back then
 		b.glyph = b:CreateTexture(nil, "OVERLAY")
 		b.glyph:SetSize(L.glyph, L.glyph)
 		b.glyph:SetPoint("LEFT", 7, 0)
 		-- (The family's caret, drawn pointing down: turned to point back.)
-		b.glyph:SetTexture(Shy.Skin.GLYPH.caret)
+		UI.Mipped(b.glyph, Shy.Skin.GLYPH.caret)
 		b.glyph:SetRotation(-math.pi / 2)
 		b.text:SetPoint("LEFT", b.glyph, "RIGHT", 5, 0)
 		glyphs = { b.glyph }
@@ -293,7 +314,7 @@ local function Step(parent, way, onClick)
 	b.glyph = b:CreateTexture(nil, "OVERLAY")
 	b.glyph:SetSize(L.glyph, L.glyph)
 	b.glyph:SetPoint("CENTER")
-	b.glyph:SetTexture(Shy.Skin.GLYPH.caret)
+	UI.Mipped(b.glyph, Shy.Skin.GLYPH.caret)
 	b.glyph:SetRotation(way < 0 and -math.pi / 2 or math.pi / 2)
 	UI.KeyPress(b, { glyphs = { b.glyph }, sink = { b.glyph } })
 	b:SetRest(C.head)
@@ -405,9 +426,9 @@ local function Result(parent)
 	local row = CreateFrame("Button", nil, parent)
 	row:SetHeight(L.result)
 	Journal.Line(row)
-	row.name = UI.Text(row, "", 12, false, C.head)
+	row.name = UI.Text(row, "", UI.TYPE.body, false, C.head)
 	row.name:SetPoint("TOPLEFT", 10, -3)
-	row.under = UI.Text(row, "", 10, false, C.dim)
+	row.under = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 	row.under:SetPoint("BOTTOMLEFT", 10, 3)
 	row:SetScript("OnEnter", function(self) self:Glow(true) end)
 	row:SetScript("OnLeave", function(self) self:Glow(false) end)
@@ -780,13 +801,13 @@ local function FillBand(width, tall, book)
 			own.clock = Pill(Words(), Shy.Theme.Accent)
 			if own.clock then own.clock.words = Words end
 			if not own.ticker then
-				own.ticker = C_Timer.NewTicker(1, function()
+				own.ticker = C_Timer.NewTicker(1, Shy.Clocked("dungeons: a run's clock", function()
 					local pill = own.clock
 					local live = Run.Of(state.map)
 					if pill and pill:IsVisible() and live and not live.ended then
 						pill:Set({ text = pill.words(), color = Shy.Theme.Accent })
 					end
-				end)
+				end))
 			end
 		end
 		local levels, hue = ns.Levels(wing and wing.low or one.low, wing and wing.high or one.high, true)
@@ -883,14 +904,13 @@ local function ListRow(parent)
 	Journal.Line(row)
 	row.badge = Shy.Maps.Mark(row, L.mark)
 	row.badge:SetPoint("LEFT", 3, 0)
-	row.num = row.badge:CreateFontString(nil, "OVERLAY")
-	row.num:SetFont(Shy.FONT_ROUNDED, 11, "")
+	row.num = UI.Words(row.badge, UI.TYPE.note)
 	Shy.Theme.Centre(row.num, row.badge)
 	-- (Down this run: a tick where its number was. The next one standing: a word after its name.)
 	row.tick = row.badge:CreateTexture(nil, "OVERLAY")
 	row.tick:SetSize(10, 10)
 	row.tick:SetPoint("CENTER")
-	row.tick:SetTexture(Shy.Skin.GLYPH.tick)
+	UI.Mipped(row.tick, Shy.Skin.GLYPH.tick)
 	row.tick:Hide()
 	function row:Paint(lit)
 		if type(self.key) ~= "number" then return end
@@ -901,13 +921,13 @@ local function ListRow(parent)
 	end
 	row.glyph = row:CreateTexture(nil, "OVERLAY")
 	row.glyph:SetPoint("CENTER", row, "LEFT", 3 + L.mark / 2, 0)
-	row.name = UI.Text(row, "", 12, true, C.head)
+	row.name = UI.Text(row, "", UI.TYPE.body, true, C.head)
 	row.name:SetPoint("LEFT", 3 + L.mark + 8, 0)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
-	row.tag = UI.Text(row, "NEXT", 9, true, C.head)
+	row.tag = UI.Text(row, "NEXT", UI.TYPE.tiny, true, C.head)
 	row.tag:Hide()
-	row.says = UI.Text(row, "", 11, false, C.dim)
+	row.says = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.says:SetPoint("RIGHT", -8, 0)
 	row.says:SetJustifyH("RIGHT")
 	row.says:SetWordWrap(false)
@@ -1068,13 +1088,17 @@ end
 -- game's, then Classic's), each under its own quiet name. `none`: what to say of a list with nothing in it.
 -- Returns y under it.
 local function LootSections(y, width, rows, none)
-	if own.choices then
-		own.choices:ClearAllPoints()
-		own.choices:SetPoint("TOPRIGHT", own.body.content, "TOPLEFT", width, -y + 4)
-		own.choices:Refresh()
-		own.choices:Show()
+	-- (The choices only while ShyGear is there to choose by.)
+	local choices = Shy.addons.Gear and own.choices
+	if choices then
+		choices:ClearAllPoints()
+		choices:SetPoint("TOPRIGHT", own.body.content, "TOPLEFT", width, -y + 4)
+		choices:Refresh()
+		choices:Show()
+	elseif own.choices then
+		own.choices:Hide()
 	end
-	y = Kick(y, own.choices and width - own.choices:GetWidth() - 8 or width, "Drops") + 3
+	y = Kick(y, choices and width - choices:GetWidth() - 8 or width, "Drops") + 3
 	if #rows == 0 then return Note(y, width, none) + 6 end
 	local picked, left = Loot.Pick(rows)
 	if #picked == 0 then
@@ -1272,15 +1296,15 @@ local function QuestRow(parent)
 	local row = CreateFrame("Button", nil, parent)
 	row:SetHeight(L.quest)
 	Journal.Line(row)
-	row.level = UI.Text(row, "", 10, false, C.dim)
+	row.level = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 	row.level:SetPoint("LEFT", 8, 0)
 	row.level:SetWidth(20)
 	row.level:SetJustifyH("LEFT")
-	row.name = UI.Text(row, "", 12, false, C.head)
+	row.name = UI.Text(row, "", UI.TYPE.body, false, C.head)
 	row.name:SetPoint("LEFT", 30, 0)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
-	row.says = UI.Text(row, "", 10, false, C.dim)
+	row.says = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 	row.says:SetPoint("RIGHT", -8, 0)
 	row:SetScript("OnEnter", function(self)
 		self:Glow(self.to ~= nil)
@@ -1309,7 +1333,7 @@ end
 local function Whereabouts(who)
 	if not who then return nil end
 	if who.inside then return "inside the dungeon" end
-	local info = who.at and C_Map.GetMapInfo(who.at.map)
+	local info = who.at and Shy.MapInfo(who.at.map)
 	return info and info.name and ("in " .. info.name) or nil
 end
 
@@ -1419,13 +1443,21 @@ end
 ---------------------------------------------------------------------------
 -- Laying it out
 ---------------------------------------------------------------------------
+-- The face's size in its own window: the body's (or the size just given) under the header, less the look's frame
+-- each side and under it (UI.BodyFlush).
+local function ShellSize(width, height)
+	local box = own.box
+	local w, h = UI.BodySize(box)
+	local l, r, b = UI.BodyFlush(box)
+	return (width or w) - l - r, (height or h) - HEADER - b
+end
+
 Fill = function()
 	local face = own.face
 	if not (face and Journal.IsOpen()) then return end
 	-- (In its own window it is that window's size under its header, however it came by it.)
 	if own.home == "shell" then
-		local w, h = UI.BodySize(own.box)
-		own.w, own.h = w, h - HEADER
+		own.w, own.h = ShellSize()
 	end
 	face:SetSize(own.w, own.h)
 	local book = state.map and J.Book(state.map)
@@ -1581,21 +1613,21 @@ end
 ---------------------------------------------------------------------------
 -- Making it
 ---------------------------------------------------------------------------
--- The face into its shell, its body's size (its own, or the one it was just given): on its body, clear of the look's
--- work round the edge (UI.Body).
+-- The face into its shell, its body's size (its own, or the one it was just given) less the look's frame and its work
+-- round the edge (UI.BodyFlush): on its body, inside that frame.
 local function Shell(width, height)
 	local box, face = own.box, own.face
 	if own.home ~= "shell" then
 		own.home = "shell"
 		face:SetParent(box)
-		face:ClearAllPoints()
-		face:SetPoint("TOPLEFT", UI.Body(box), "TOPLEFT", 0, -HEADER)
 		face:SetFrameLevel(box:GetFrameLevel() + 1)
 		face.ground:Hide()
 		own.barX, own.k = nil, 1
 	end
-	local w, h = UI.BodySize(box)
-	own.w, own.h = width or w, (height or h) - HEADER
+	local l = UI.BodyFlush(box)
+	face:ClearAllPoints()
+	face:SetPoint("TOPLEFT", UI.Body(box), "TOPLEFT", l, -HEADER)
+	own.w, own.h = ShellSize(width, height)
 	face:Show()
 end
 
@@ -1608,7 +1640,7 @@ local function MakeBar(face)
 	bar.fill:SetAllPoints()
 	UI.Paint(bar.fill, C.bg)
 	bar.rule = bar:CreateTexture(nil, "ARTWORK")
-	UI.Paint(bar.rule, C.border, 0.7)
+	UI.Paint(bar.rule, C.border, UI.RULE.faint)
 	bar.rule:SetHeight(1)
 	bar.rule:SetPoint("BOTTOMLEFT")
 	bar.rule:SetPoint("BOTTOMRIGHT")
@@ -1642,7 +1674,7 @@ local function MakeBand(main)
 	band.shade = band:CreateTexture(nil, "ARTWORK", nil, 1)
 	band.shade:SetAllPoints()
 	band.shade:SetColorTexture(1, 1, 1, 1)
-	band.shade:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, 0.9), CreateColor(0, 0, 0, 0.15))
+	band.shade:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0.15))
 	band.fade = band:CreateTexture(nil, "ARTWORK", nil, 2)
 	band.fade:SetPoint("BOTTOMLEFT")
 	band.fade:SetPoint("BOTTOMRIGHT")
@@ -1668,11 +1700,11 @@ local function MakeBand(main)
 		text:SetJustifyH("LEFT")
 		text:SetWordWrap(false)
 	end
-	band.sub = UI.Letter(UI.Text(over, "", 11, false, C.text), { least = "shadow" })
+	band.sub = UI.Letter(UI.Text(over, "", UI.TYPE.note, false, C.text), { least = "shadow" })
 	-- Where it is: its zone, a way out of the door.
 	band.where = CreateFrame("Button", nil, over)
 	band.where:SetHeight(16)
-	band.where.text = UI.Letter(UI.Text(band.where, "", 11, true, C.hot), { least = "shadow" })
+	band.where.text = UI.Letter(UI.Text(band.where, "", UI.TYPE.note, true, C.hot), { least = "shadow" })
 	band.where.text:SetPoint("LEFT", 4, 0)
 	function band.where:Say(zone)
 		self.text:SetText(zone)
@@ -1690,7 +1722,7 @@ local function MakeBand(main)
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		Journal.Out()
 	end)
-	band.rest = UI.Letter(UI.Text(over, "", 11, false, C.text), { least = "shadow" })
+	band.rest = UI.Letter(UI.Text(over, "", UI.TYPE.note, false, C.text), { least = "shadow" })
 	band.rest:SetPoint("LEFT", band.where, "RIGHT", 0, 0)
 	-- The boss before, and the boss after.
 	-- (The boss before and after, in the order they are met.)
@@ -1707,22 +1739,9 @@ local function MakeBand(main)
 end
 
 local function MakeFoot(main)
-	-- The keys under the column, in the hover's foot's make: a darker floor under a groove and its lip.
-	local foot = CreateFrame("Frame", nil, main)
+	-- The keys under the column, on the family's foot band.
+	local foot = UI.FootBand(CreateFrame("Frame", nil, main))
 	foot:SetHeight(L.foot)
-	foot.floor = foot:CreateTexture(nil, "BACKGROUND", nil, 2)
-	foot.floor:SetAllPoints()
-	foot.floor:SetColorTexture(0, 0, 0, 0.30)
-	foot.groove = foot:CreateTexture(nil, "ARTWORK")
-	foot.groove:SetColorTexture(0, 0, 0, 0.85)
-	foot.groove:SetHeight(1)
-	foot.groove:SetPoint("TOPLEFT")
-	foot.groove:SetPoint("TOPRIGHT")
-	foot.lip = foot:CreateTexture(nil, "ARTWORK")
-	foot.lip:SetColorTexture(1, 1, 1, 0.07)
-	foot.lip:SetHeight(1)
-	foot.lip:SetPoint("TOPLEFT", 0, -1)
-	foot.lip:SetPoint("TOPRIGHT", 0, -1)
 	own.foot = foot
 	-- The one that matters filled, the others quiet.
 	own.run = Key(foot, "Get its quests", function()
@@ -1766,6 +1785,15 @@ local function Create()
 		head = { size = "window", icon = T.mark, title = "Dungeons" },
 	})
 	own.box = box
+	-- (Another look, or the body's clearance changed: the face stands inside the new frame.)
+	local function Reframe()
+		if own.home == "shell" and Journal.IsOpen() then
+			Shell()
+			Fill()
+		end
+	end
+	Shy:On("SHY_THEME", Reframe)
+	Shy:On("SHY_BODY", function(f) if f == box then Reframe() end end)
 
 	-- The face: everything under the header, here or in the map window.
 	local face = CreateFrame("Frame", nil, box)
@@ -1790,7 +1818,7 @@ local function Create()
 	-- Every dungeon: the cards, or what the search finds.
 	own.gallery = UI.ScrollArea(main, L.w - 2 * L.gap, L.h - HEADER - L.bar - 2 * L.gap)
 	own.gallery:SetPoint("TOPLEFT", L.gap + 4, -L.gap)
-	own.empty = UI.Text(main, "", 12, false, C.dim)
+	own.empty = UI.Text(main, "", UI.TYPE.body, false, C.dim)
 	own.empty:SetPoint("TOP", own.gallery, "TOP", 0, -40)
 
 	-- The place, and what stands in its corners over it.
@@ -1819,7 +1847,7 @@ local function Create()
 	own.body = UI.ScrollArea(page, L.col[2], 200)
 	-- Where it all comes from: a quiet word under every page.
 	own.sources = CreateFrame("Button", nil, own.body.content)
-	own.sources.label = UI.Text(own.sources, "Sources", 10, false, C.dim)
+	own.sources.label = UI.Text(own.sources, "Sources", UI.TYPE.small, false, C.dim)
 	own.sources.label:SetPoint("LEFT")
 	own.sources:SetSize(48, 16)
 	own.sources:SetScript("OnEnter", function(self)
@@ -2066,4 +2094,7 @@ Shy:On("SHY_MAPS_WANT", Changed)
 Shy:On("SHY_MAPS_RUN", Changed)
 Shy:On("SHY_GEAR", Changed)
 Shy:On("SHY_DUNGEON_RUN", Changed)
+-- (A part turned off or on: ShyGear's choices, ShyGroup's key, ShyQuest's quests go or come.)
+Shy:On("SHY_SLEPT", Changed)
+Shy:On("SHY_JOINED", Changed)
 ns.OnApply(Changed)

@@ -97,16 +97,20 @@ function Y.To(what, a, b)
 end
 
 -- Everything ShyQuest steps aside for, as one string: a change means it applies its settings again.
+-- What is yielded, as one number: a bit an answer.
+local ASKED = { "tooltips", "drops", "giver", "tracker" }
 local function Signature()
-	local out = {}
-	for _, ask in ipairs({ { "tooltips" }, { "drops" }, { "giver" }, { "tracker" } }) do
-		out[#out + 1] = Y.To(ask[1]) and "1" or "0"
+	local bits, bit = 0, 1
+	for _, ask in ipairs(ASKED) do
+		if Y.To(ask) then bits = bits + bit end
+		bit = bit * 2
 	end
 	for kind in pairs(KINDS) do
-		out[#out + 1] = Y.To("map", kind) and "1" or "0"
-		out[#out + 1] = Y.To("map", kind, true) and "1" or "0"
+		if Y.To("map", kind) then bits = bits + bit end
+		if Y.To("map", kind, true) then bits = bits + bit * 2 end
+		bit = bit * 4
 	end
-	return table.concat(out)
+	return bits
 end
 
 local was
@@ -115,6 +119,7 @@ local function Look()
 	if was ~= nil and now ~= was then ns.Apply() end
 	was = now
 end
+Look = Shy.Clocked("yield: the other quest addon's settings looked at", Look)
 
 Shy:On("SHY_LOGIN", function()
 	if not C_AddOns.IsAddOnLoaded(OTHER) then return end

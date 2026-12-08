@@ -10,6 +10,9 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyGroup",
 	smallIcon = MEDIA .. "ShyGroupSmall",
 	savedVariables = "ShyGroupDB",
+	-- What a code of your setup carries. `mine` stays yours: what you say to people, where you post, who gets invited.
+	share = { settings = "collect expire minimap myLanguage pill takeover", places = "minimapAngle",
+		mine = "autoInvite extraWords friendly playstyle postChannels replies skipChannels templates voice", range = { minimapAngle = { 0, 360 } } },
 	rest = { collect = false, autoInvite = false },   -- (off with no reload, with OnSleep)
 	defaults = {
 		-- {words} are filled in when sent (see Run.Fill)
@@ -39,6 +42,7 @@ local T = Shy:NewAddon(ADDON, {
 		extraWords = {},        -- dungeon key -> extra words players use for it
 		playstyle = Enum.LFGEntryGeneralPlaystyle.FunRelaxed,   -- the style your listing carries
 		friendly = false,       -- the listing says new players are welcome
+		voice = "none",         -- voice chat the listing offers: none | discord | legacy | custom
 		takeover = true,        -- the Group Finder's key and button open ShyGroup
 		pill = true,            -- status box while the window is closed
 		minimap = true,         -- a minimap button of its own, kept in the strip for quick access
@@ -94,6 +98,27 @@ function ns.Ago(t)
 	return math.floor(s / 3600 + 0.5) .. "h"
 end
 
+-- Seconds until ns.Ago(t) says something else: "now" until 45, the minutes at each half minute, the hours at each
+-- half hour. (time() counts whole seconds: never less than one.)
+function ns.AgoWait(t)
+	local s = math.max(0, time() - t)
+	local next
+	if s < 45 then
+		next = 45
+	elseif s < 3600 then
+		next = math.min(3600, (math.floor(s / 60 + 0.5) + 0.5) * 60)
+	else
+		next = (math.floor(s / 3600 + 0.5) + 0.5) * 3600
+	end
+	return math.max(1, next - s)
+end
+
+-- Seconds until a countdown shown as math.ceil(left) says the next number; nil once it has run out.
+function ns.CountWait(left)
+	if left <= 0 then return nil end
+	return left - math.ceil(left) + 1
+end
+
 function T:Apply()
 	ns.Parse.Rebuild(self.db.extraWords)
 	ns.Changed()
@@ -113,9 +138,17 @@ function T:OnLoad()
 		if self.db.templates[key] == old then self.db.templates[key] = self.defaults.templates[key] end
 	end
 	ShyGroupCharDB = ShyGroupCharDB or {}
-	-- kind: the Group Finder category in view (dungeon | raid | zone | custom)
-	ns.char = Shy.MergeDefaults(ShyGroupCharDB, { people = {}, open = false, tab = 1, kind = "dungeon" })
+	-- kind: the Group Finder category in view (dungeon | raid | zone | custom). browse: the Browse tab's filters and
+	-- order; its levels follow yours (low and high unset) until you set them.
+	ns.char = Shy.MergeDefaults(ShyGroupCharDB, { people = {}, open = false, tab = 1, kind = "dungeon", browse = ns.BROWSE })
+	ns.char.browse.search = nil   -- (typed words are the session's own now)
+	local run = ns.char.run
+	if run and not run.classes then run.classes = {} end
 end
+
+-- The Browse tab's filters as a new character starts them, and as Clear filters leaves them (with levels off).
+ns.BROWSE = { kind = false, role = false, dungeon = false, order = 1, source = false,
+	styles = {}, wanted = {}, classes = {}, levels = { on = true } }
 
 function T:OnLogin()
 	ns.Data.Init()
@@ -143,10 +176,18 @@ function T:OpenWindow()
 	ns.Window.SetOpen(true, nil, true)
 end
 
+-- Opened or closed by something that is no click or key: the Group Finder is not asked (a search needs one).
+function T:SetWindow(open)
+	ns.Window.SetOpen(open and true or false)
+end
+function T:WindowOpen()
+	return ns.char ~= nil and ns.char.open == true
+end
+
 -- Another addon asks for a group: for a dungeon, by instance map ID, or for something of its own
 -- (ShyQuest's group quests: `want` = { name, quest, zone, size }), as a run named after it.
 Shy:On("SHY_GROUP_WANTED", function(map, want)
-	if not ns.Window then return end
+	if not ns.Window or T.asleep then return end
 	local run = ns.Run.Get()
 	local d = map and ns.Data.byMap[map]
 	if d then

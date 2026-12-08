@@ -221,40 +221,98 @@ Add({ id = "petShown", label = "Shown as", words = "pet minion demon mind contro
 	desc = "Its health bar is drawn over the rest. With threat colors on, it says how well your pet holds what it fights." })
 Sizes(rows, "pet", "your pet's", With(function() return T.db.ownPet end, "Your pet is shown as friendly NPCs are."))
 
-Add({ section = "On the plate" })
-Add({ key = "level", label = "Level", enabled = On, apply = Names,
-	desc = "The level before the name of players and anything you can attack. Elites and rares always show theirs in a seal." })
-Add({ key = "casts", label = "Cast bar", words = "casting interrupt kick", enabled = On,
+-- From here on the rows go by what a plate is asked: what is it casting, how near is the kill, what is on it,
+-- whose is it, which is mine.
+local CASTS_OFF = "The cast bar is off."
+local function Casting() return T.db.casts end
+local function Casts() D.Tell(ns.Cast.Paint) end
+local function Picked(list)
+	return function()
+		local n = 0
+		for _, on in pairs(T.db[list]) do
+			if on then n = n + 1 end
+		end
+		return n == 0 and "None" or tostring(n)
+	end
+end
+
+Add({ section = "Casts" })
+Add({ key = "casts", label = "Cast bar", words = "casting", enabled = On,
 	apply = function() D.Tell(ns.Cast.Paint, "Berth") end,
-	desc = "Shows what a mob is casting, under its plate. It's in your color if you can interrupt it, or gray with a shield if you can't." })
-Add({ key = "castTime", label = "Cast time left", sub = true, apply = CastTime,
-	enabled = With(function() return T.db.casts end, "The cast bar is off."),
+	desc = "What a mob is casting, under its plate. Gray with a shield means nobody can stop it." })
+Add({ key = "stops", label = "Your interrupt", sub = true, words = "kick pummel counterspell silence stun stop", apply = Casts,
+	shown = function() return Shy.Stops.Has(UnitClassBase("player")) end, enabled = With(Casting, CASTS_OFF),
+	desc = "The bar lights up when you can stop the cast. It dims and counts down while yours is on cooldown." })
+Add({ key = "castTarget", label = "Cast target", sub = true, words = "aimed at who", apply = Casts,
+	enabled = With(Casting, CASTS_OFF),
+	desc = "Who the cast is aimed at, past the bar's end. It's in gold when that's you." })
+Add({ key = "castTime", label = "Cast time left", sub = true, apply = CastTime, enabled = With(Casting, CASTS_OFF),
 	desc = "Seconds left, at the right end of the cast bar." })
-Add({ key = "combo", label = "Combo points", words = "pips", enabled = On,
-	shown = function() return Class("ROGUE", "DRUID") end,
-	apply = function() D.Tell("UpdateCombo") end,
-	desc = "Five pips under your target's plate, gold to crimson as they fill." })
-Add({ key = "execute", label = "Execute line", words = "hammer of wrath finisher 20%", enabled = On,
-	shown = function() return L.FINISHERS[UnitClassBase("player")] == true end, apply = Health,
-	desc = "A line on the health bar at 20%. Below it you can use Execute or Hammer of Wrath." })
+
+Add({ section = "Health" })
+Add({ key = "execute", label = "Finisher range", words = "execute hammer of wrath line 20%", enabled = On,
+	shown = function() return Shy.Finisher.At(UnitClassBase("player"), GetMaxPlayerLevel()) ~= nil end, apply = Health,
+	desc = "A line marks where your finisher opens. Under it the plate glows gold." })
 -- (The marks are the DoT tracker's to switch: this is one of the places they show, there only while it runs.)
 Add({ key = "doom", label = "DoT marks", needs = "Dots", words = "dots damage over time kill as good as dead", enabled = On,
 	shown = Tracking, apply = function() D.Tell(ns.Doom.Update) end,
 	desc = "Your DoT damage still to come shows on nameplates here, with a check once it's enough for the kill." })
 
-Add({ section = "Above the name" })
+Add({ section = "Debuffs" })
 Add({ key = "auras", label = "Your debuffs", words = "dots auras icons", enabled = On, apply = Relay,
 	desc = "Your debuffs and your pet's, the one ending soonest first, with time left and stacks." })
+Add({ key = "auraMost", label = "Most of yours", sub = true, min = 1, max = 8, step = 1, apply = Relay,
+	enabled = With(function() return T.db.auras end, "Your debuffs are off."),
+	desc = "How many debuffs one plate shows before the rest are left out." })
+Add({ id = "always", label = "Always show", button = "Pick", words = "sunder armor curse others whitelist", enabled = On,
+	says = Picked("always"), run = function() ns.Picker.Open("always") end,
+	desc = "Debuffs you want on every plate, whoever cast them. Sunder Armor, a curse, a slow." })
+Add({ id = "never", label = "Never show", button = "Pick", words = "hide blacklist", enabled = On,
+	says = Picked("never"), run = function() ns.Picker.Open("never") end,
+	desc = "Debuffs you'd rather not see on a plate, yours included." })
 Add({ key = "control", label = "Crowd control", words = "cc polymorph sheep sap trap stun", enabled = On, apply = Relay,
 	desc = "Polymorph, Sap, traps and the like from anyone, bigger and first in the row." })
+Add({ key = "controlMost", label = "Most crowd control", sub = true, min = 1, max = 3, step = 1, apply = Relay,
+	enabled = With(function() return T.db.control end, "Crowd control is off."),
+	desc = "How many crowd control effects one plate shows." })
 Add({ key = "steal", label = "Buffs you can remove", words = "dispel purge spellsteal", enabled = On, apply = Relay,
 	desc = "Enemy buffs you can dispel or steal, in a gold frame." })
+Add({ key = "stealMost", label = "Most buffs", sub = true, min = 1, max = 4, step = 1, apply = Relay,
+	enabled = With(function() return T.db.steal end, "Buffs you can remove are off."),
+	desc = "How many of those buffs one plate shows." })
 Add({ key = "auraSize", label = "Icon size", min = 0.8, max = 1.4, step = 0.05, format = Percent, settle = true, apply = Relay,
 	enabled = With(function() return T.db.auras or T.db.control or T.db.steal end, "All three kinds of icon are off."),
 	desc = "How big the icons over the name are." })
-Add({ note = "Changes you make in a fight kick in after it." })
+Add({ note = "Changes you make in a fight kick in after it. You can pick debuffs, but the game won't let anyone pick an enemy's buffs." })
+
+Add({ section = "Threat" })
+Add({ key = "threat", label = "Threat colors", default = true, words = "aggro tank", enabled = On, apply = Colors,
+	get = function() return T.db.threat ~= "off" end,
+	set = function(v) T.db.threat = v and "auto" or "off" end,
+	desc = "In a group, health bars go green, orange, then red as you lose your hold. Solo, a neutral mob turns red once it attacks you." })
+Add({ note = "Blue means another tank has that mob." })
+Add({ key = "threatWarn", label = "Threat warning", words = "aggro pull lose", apply = Colors,
+	enabled = With(function() return T.db.threat ~= "off" end, "Threat colors are off."),
+	desc = "In a group, the bar pulses with light just before you pull a mob. A tank sees it just before losing one." })
+Add({ key = "threatText", label = "Threat number", needs = "Threat", words = "aggro percent lead", enabled = On,
+	apply = function() ns.Threat.Apply() end,
+	desc = "How close you are to pulling your target, as a percent on its health bar. A tank sees the lead instead." })
+
+Add({ section = "Names" })
+Add({ key = "level", label = "Level", enabled = On, apply = Names,
+	desc = "The level before the name of players and anything you can attack. Elites and rares always show theirs in a seal." })
+Add({ key = "classColors", label = "Class colors", enabled = On,
+	apply = function()
+		D.Game()
+		D.Tell("UpdateName", "UpdateColor")
+	end,
+	desc = "Players' names and friends' health bars in class color. An enemy player's bar is red, or yellow while they can't fight you." })
 
 Add({ section = "Your target" })
+Add({ key = "combo", label = "Combo points", words = "pips", enabled = On,
+	shown = function() return Class("ROGUE", "DRUID") end,
+	apply = function() D.Tell("UpdateCombo") end,
+	desc = "Five pips under your target's plate, gold to crimson as they fill." })
 Add({ key = "target", label = "Target mark", words = "highlight line brackets corners", enabled = On, apply = Target,
 	items = {
 		{ value = "lift", text = "Richer colors" },
@@ -267,18 +325,11 @@ Add({ key = "dim", label = "Other plates", min = 0.4, max = 1, step = 0.05, word
 	apply = Target, format = function(v) return v >= 1 and "Not dimmed" or Percent(v) end,
 	desc = "How visible the other plates stay while you have a target." })
 
-Add({ section = "Colors" })
-Add({ key = "classColors", label = "Class colors", enabled = On,
-	apply = function()
-		D.Game()
-		D.Tell("UpdateName", "UpdateColor")
-	end,
-	desc = "Players' names and friends' health bars in class color. An enemy player's bar is red, or yellow while they can't fight you." })
-Add({ key = "threat", label = "Threat colors", default = true, words = "aggro tank", enabled = On, apply = Colors,
-	get = function() return T.db.threat ~= "off" end,
-	set = function(v) T.db.threat = v and "auto" or "off" end,
-	desc = "In a group, health bars go green, orange, then red as you lose your hold. Solo, a neutral mob turns red once it attacks you." })
-Add({ note = "Blue means another tank has that mob." })
+Add({ section = "Try it" })
+Add({ label = "Test plates", button = "Show / hide", words = "sample preview example", enabled = On,
+	says = function() return ns.Test.On() and "On" or "Off" end,
+	run = function() ns.Test.Toggle() end,
+	desc = "Sample plates in the middle of your screen, one for each thing a plate tells you." })
 
 Add({ note = "The game decides who gets a nameplate. You'll find that under Game in this window." })
 

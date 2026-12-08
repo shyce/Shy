@@ -3,6 +3,9 @@
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyChat\\Media\\"
 ns.MEDIA = MEDIA
+-- The most lines kept across a reload, a chat window's or a conversation's. Small on purpose: a few dozen let you
+-- pick up where you were, and the saved file is read whole at every login.
+ns.HISTORY = 50
 
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Chat",
@@ -10,10 +13,18 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyChat",
 	smallIcon = MEDIA .. "ShyChatSmall",
 	savedVariables = "ShyChatDB",
+	-- What a code of your setup carries. `mine` stays yours: the words you typed.
+	share = { settings = "arrowKeys autoBottom brackets bubbleNames bubbleSize bubbles channelStyle classColors compact compactLoot editSkin "
+		.. "enabled fade fadeTime font hideRealm history historyLines hoverLinks maxLines mentionColor mentionName mentionSound move "
+		.. "nameBrackets outline shadow sidebar spacing spam spamWindow timeColor timeCopy timestamps toolbar whisperInChat whisperLines "
+		.. "whisperOpen whisperSound whispers windowSkin", mine = "channelNames typeNames keywords" },
 	-- Off with no reload: the game's chat as it ships, its lines, windows, typing row, bubbles and font, its button
-	-- column, no whisper windows and no repeats hidden.
+	-- column, no whisper windows, no repeats hidden and the whisper sound as often as the game plays it.
 	rest = { enabled = false, windowSkin = false, editSkin = false, bubbles = false, whispers = false, spam = false,
+		whisperSound = false,
 		arrowKeys = false, hoverLinks = false, move = false, font = "game", sidebar = "show", toolbar = "hide" },
+	-- Recommended since you set up: whisper windows, which keep a setting of the game's and so ship off.
+	recommend = function() return { { round = 2, key = "whispers", value = true } } end,
 	defaults = {
 		enabled = true,          -- rewrite chat lines
 		-- channels
@@ -55,13 +66,14 @@ local T = Shy:NewAddon(ADDON, {
 		bubbleNames = true,      -- the speaker's name on a plaque
 		bubbleSize = 13,         -- text size (the game's is 13)
 		-- whispers
-		whispers = true,         -- each conversation in a window of its own
-		whisperOpen = "auto",    -- auto: where you put that person, else where you usually put people | window | tab | chat
-		whisperFight = true,     -- the windows step aside in a fight
-		whisperLines = 50,       -- lines kept per conversation
+		whispers = false,        -- a window for each person you whisper with (it keeps a setting of the game's: asked for)
+		whisperInChat = true,    -- whispers show in the chat as well as in their window
+		whisperOpen = "shell",   -- shell: with your conversations, a whisper window away from the chat | chat: a tab of the chat's row
+		whisperLines = ns.HISTORY,   -- lines kept per conversation
+		whisperSound = false,    -- the whisper sound for every whisper, not only the first in a while
 		maxLines = 300,
 		history = true,
-		historyLines = 100,
+		historyLines = ns.HISTORY,
 		spam = true,
 		spamWindow = 30,
 	},
@@ -119,15 +131,16 @@ local function SyncTimestamps(db)
 	end
 end
 
--- The game's own whisper windows ("popout": a window or tab of its own for each whisper) would open beside ours:
--- whispers stay in the chat while ours are on, and your choice comes back after.
+-- Whisper windows are the game's own, a window for each person you whisper with: its New Whispers setting is kept
+-- there while ours are on (in the chat too, or the window alone), and your choice comes back after.
 local function SyncWhisperMode(db)
 	if left then return end
 	local theirs = GetCVar("whisperMode")
 	if db.whispers and ns.Whispers then
-		if theirs ~= "inline" then
-			db.savedWhisperMode = theirs
-			SetCVar("whisperMode", "inline")
+		local ours = db.whisperInChat and "popout_and_inline" or "popout"
+		if theirs ~= ours then
+			if db.savedWhisperMode == nil then db.savedWhisperMode = theirs end
+			SetCVar("whisperMode", ours)
 		end
 	elseif db.savedWhisperMode then
 		SetCVar("whisperMode", db.savedWhisperMode)
@@ -144,15 +157,16 @@ local function SyncClassColors(db)
 end
 
 local rerenderQueued
+local function Rerender()
+	rerenderQueued = false
+	ns.Format.RerenderAll()
+end
 
 -- Sliders fire many changes a second: re-render once they settle.
 local function QueueRerender()
 	if rerenderQueued then return end
 	rerenderQueued = true
-	C_Timer.After(0.15, function()
-		rerenderQueued = false
-		ns.Format.RerenderAll()
-	end)
+	C_Timer.After(0.15, Rerender)
 end
 
 -- Another addon's message frame (the away board's chat) in the chat's face and spacing, kept so.
@@ -170,6 +184,7 @@ function T:Apply()
 	ns.Window.ApplyAll()
 	if ns.Bubbles then ns.Bubbles.Apply() end
 	if ns.Whispers then ns.Whispers.Apply() end
+	ns.ApplyWhisperSound()
 	QueueRerender()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
@@ -206,10 +221,52 @@ function ns.OnMention(lineID)
 	PlaySound(SOUNDKIT.TELL_MESSAGE)
 end
 
+-- The game plays its whisper sound for a whisper, then not again until five minutes pass without one. With the
+-- setting on, every whisper to you sounds. Ours comes a frame after the whisper, and only when that sound hasn't
+-- just played: the game's, a mention's or ours. Only the event is used, never what was said.
+local Whisper = { GAP = 3, at = -math.huge }   -- at: when the whisper sound last played, whoever played it
+
+local function Sounded(kit)
+	if not issecretvalue(kit) and kit == SOUNDKIT.TELL_MESSAGE then Whisper.at = GetTime() end
+end
+
+local function Sound()
+	if not T.db.whisperSound or GetTime() - Whisper.at < Whisper.GAP then return end
+	PlaySound(SOUNDKIT.TELL_MESSAGE, nil, true)   -- (true: never over one still playing)
+end
+
+-- Off, nothing listens for whispers.
+function ns.ApplyWhisperSound()
+	local on = T.db.whisperSound and true or false
+	if on and not Whisper.frame then
+		hooksecurefunc("PlaySound", Shy.Clocked("chat: sounds heard", Sounded))
+		local later = Shy.Clocked("chat: whisper sound", Sound)
+		Whisper.frame = CreateFrame("Frame")
+		Whisper.frame:SetScript("OnEvent", function() C_Timer.After(0, later) end)
+	end
+	if not Whisper.frame or Whisper.on == on then return end
+	Whisper.on = on
+	if on then
+		Whisper.frame:RegisterEvent("CHAT_MSG_WHISPER")
+		Whisper.frame:RegisterEvent("CHAT_MSG_BN_WHISPER")
+	else
+		Whisper.frame:UnregisterAllEvents()
+	end
+end
+
 function T:OnLoad()
 	ShyChatHistory = ShyChatHistory or {}
 	-- (A report on the tabs was once kept with the settings: let go.)
 	self.db.tabReport = nil
+	-- (More lines could once be asked for than are kept now.)
+	self.db.historyLines = math.min(tonumber(self.db.historyLines) or ns.HISTORY, ns.HISTORY)
+	self.db.whisperLines = math.min(tonumber(self.db.whisperLines) or ns.HISTORY, ns.HISTORY)
+	-- Whisper windows keep the game's New Whispers setting. A save from before they did (it holds a setting they
+	-- had then) is asked first: off, once, and offered on the card of what Shy recommends (`recommend`).
+	if self.db.whisperFight ~= nil then
+		self.db.whisperFight = nil
+		self.db.whispers = false
+	end
 	ns.Format.Init(self.db)
 	ns.Window.Init(self.db)
 	-- The whisper windows can't take the rest of chat down with them.
@@ -220,6 +277,7 @@ function T:OnLoad()
 			ns.Whispers = nil
 		end
 	end
+	if ns.Tells then ns.Tells.Init() end
 	if ns.Bubbles then ns.Bubbles.Init(self.db) end
 
 	local events = CreateFrame("Frame")
@@ -240,7 +298,7 @@ function T:OnLoad()
 end
 
 function T:OnLogin()
-	ns.Window.SetupAll()
+	ns.Window.SetupEach()   -- (painted once, by Apply)
 	ns.Window.RestoreHistory()
 	self:Apply()
 	if ns.Whispers then ns.Whispers.Restore() end
@@ -267,6 +325,10 @@ T:Command("clearhistory", "forget saved chat and whispers", function() ns.Forget
 -- (For finding faults: the whisper windows as they stand, to copy. Not listed.)
 T:Command("whispers", nil, function()
 	if ns.Whispers then Shy.UI.ShowCopyBox("Whisper windows", ns.Whispers.Report()) end
+end)
+-- (The same for every chat window and the rows they stand under.)
+T:Command("windows", nil, function()
+	if ns.Shells and ns.Shells.Report then Shy.UI.ShowCopyBox("Chat windows", ns.Shells.Report()) end
 end)
 
 SLASH_SHYCHAT_CLEAR1 = "/clear"

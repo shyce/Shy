@@ -342,7 +342,7 @@ end
 local UNDER_SEAT = { key = "shyquest-under", set = function(seat)
 	if not seat.art then
 		seat.art = seat:CreateTexture(nil, "ARTWORK")
-		seat.art:SetTexture(ns.UNDER_ART)
+		UI.Mipped(seat.art, ns.UNDER_ART)
 		seat.art:SetSize(14, 14)
 		seat.art:SetPoint("CENTER")
 	end
@@ -1080,7 +1080,7 @@ local function ObjectiveStage(id, index, goal, color)
 	local kind = ns.QuestKind(id, index)
 	return { creature = creature, display = creature and D.Look("n", creature) or nil, file = object and D.Look("o", object) or nil,
 		icon = icon, color = color,
-		art = not icon and { ns.MEDIA .. "MarksLarge", coords = ns.MarkPicture(ns.ToneSign(kind)), color = color } or nil }, quarry, where
+		art = not icon and { ns.MARK_SHEET, coords = ns.MarkPicture(ns.ToneSign(kind)), color = color } or nil }, quarry, where
 end
 
 -- The letter of an objective of a quest of several on a hover's head seat.
@@ -1178,7 +1178,7 @@ end
 function CardHover.Creature(npc, color)
 	color = color or C.hot
 	return { creature = npc, display = D.Look("n", npc), color = color,
-		art = { ns.MEDIA .. "MarksLarge", coords = ns.MarkPicture(ns.ToneSign("kill")), color = color } }
+		art = { ns.MARK_SHEET, coords = ns.MarkPicture(ns.ToneSign("kill")), color = color } }
 end
 
 function CardHover.Objective(owner, stop, id, index, card)
@@ -1281,7 +1281,7 @@ function CardHover.Spawn(spawn)
 	-- Turning on its stage under the lists, at once.
 	body[#body + 1] = { model = { creature = creature, display = creature and D.Look("n", creature) or nil,
 		file = spawn.of == "o" and D.Look("o", thing.id) or nil, icon = icon, color = light,
-		art = not icon and { ns.MEDIA .. "MarksLarge", coords = ns.MarkPicture(ns.ToneSign(spawn.kind)), color = light } or nil } }
+		art = not icon and { ns.MARK_SHEET, coords = ns.MarkPicture(ns.ToneSign(spawn.kind)), color = light } or nil } }
 	return { card = true, title = thing.name, light = light, kind = far, key = #key > 0 and key or nil, body = body,
 		seat = one and LetterSeat(one) or MarkSeat("goal", nil, nil, spawn.kind) }, SLIM_WIDE
 end
@@ -1531,6 +1531,13 @@ function CardHover.Beside(owner, stop, hints, side, mini)
 		local color = one and one.shade or ns.ToneColor(ns.QuestKind(action.id, stop.objective))
 		content.body[#content.body + 1] = { model = (ObjectiveStage(action.id, stop.objective, goal, color)) }
 		if one then content.seat, content.light = LetterSeat(one), color end
+	end
+	-- A map pin on a town service: who is there, since the service's own picture is gone from under it (its badge).
+	local at = owner.standsAt
+	if at then
+		content.sections = content.sections or {}
+		local sections = content.sections
+		sections[#sections + 1] = { rows = { { icon = at.picture, text = at.name, right = at.what, name = true } } }
 	end
 	-- (A click on the pin keeps it: KeepPin.)
 	local opts = { side = side, key = Key(stop), onKeep = OnKeep, width = SLIM_WIDE, keep = true, pin = true }

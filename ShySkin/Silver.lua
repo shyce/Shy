@@ -96,43 +96,90 @@ local function Bars(color, ground)
 	end
 end
 
-local function Dialogs(color)
-	for _, name in ipairs(BORDERED) do
-		local frame = rawget(_G, name)
-		local border = frame and rawget(frame, "Border")
-		if border then
-			for _, key in ipairs(EDGES) do kit:Tint(border[key], color) end
+-- The dialogs, each in a kit of its own: one that is shut wears the metal as it next shows (Shy.WhenSeen). Letting go
+-- never waits.
+local dialogs   -- frame -> its kit
+local function Metal()
+	if T.asleep then return nil end
+	local UI = Shy.UI
+	return UI.NativeMetal and UI.NativeMetal()
+end
+
+local function TintDialog(k, frame, color)
+	local border = rawget(frame, "Border")
+	if border then
+		for _, key in ipairs(EDGES) do k:Tint(border[key], color) end
+	end
+	local header = rawget(frame, "Header")
+	if header then
+		k:Tint(header.LeftBG, color)
+		k:Tint(header.RightBG, color)
+		k:Tint(header.CenterBG, color)
+	end
+	local bg = rawget(frame, "BG")
+	if bg and bg.Top then k:Tint(bg.Top, color) end
+end
+
+local function Dialogs()
+	if not dialogs then
+		dialogs = {}
+		for _, name in ipairs(BORDERED) do
+			local frame = rawget(_G, name)
+			if frame then dialogs[frame] = Shy.Skin.NewKit() end
 		end
-		local header = frame and rawget(frame, "Header")
-		if header then
-			kit:Tint(header.LeftBG, color)
-			kit:Tint(header.RightBG, color)
-			kit:Tint(header.CenterBG, color)
+		for i = 1, POPUPS do
+			local popup = rawget(_G, "StaticPopup" .. i)
+			if popup then dialogs[popup] = Shy.Skin.NewKit() end
 		end
 	end
-	for i = 1, POPUPS do
-		local popup = rawget(_G, "StaticPopup" .. i)
-		local bg = popup and rawget(popup, "BG")
-		if bg then kit:Tint(bg.Top, color) end
+	return dialogs
+end
+
+local function DressDialog(frame)
+	local k, color = Dialogs()[frame], Metal()
+	if not k then return end
+	if color then k:Repaint(TintDialog, k, frame, color) else k:Restore() end
+end
+
+local function WearDialogs()
+	local color = Metal()
+	for frame, k in pairs(Dialogs()) do
+		if not color then
+			k:Restore()
+		elseif not Shy.WhenSeen(frame, frame, DressDialog) then
+			DressDialog(frame)
+		end
 	end
 end
 
--- release: only let go (a part of the skin is about to dress what this held).
-function ns.Silver(release)
-	if not kit then kit = Shy.Skin.NewKit() end
-	kit:Restore()
-	if release or T.asleep then return end
-	local UI = Shy.UI
-	local color = UI.NativeMetal and UI.NativeMetal()
+local function Dress()
+	local color = Metal()
 	if not color then return end
+	local UI = Shy.UI
 	local bars, map = ns.Get("bars"), ns.Get("minimap")
-	if not (bars and bars:IsOn()) or ns.GameArt() then Bars(color, UI.NativeMetal(UI.NATIVE_GROUND)) end
+	if not (bars and bars:IsOn()) or ns.GameArt() then Bars(color, UI.NativeMetal(UI.NATIVE_GROUND_LIT)) end
 	if not (map and map:IsOn()) and MinimapCompassTexture then kit:Tint(MinimapCompassTexture, color) end
 	-- (Those parts keep the game's art in this look: they never dress it here.)
-	Dialogs(color)
 end
 
--- At login, and whenever the theme (its look, its metal) changes. The bars lay their dividers anew as they change
+-- release: only let go (a part of the skin is about to dress what this held). over: no part dresses anything new of
+-- what this holds (the colors changed, a bar laid out again): painted over what it wears (kit:Repaint).
+function ns.Silver(release, over)
+	if not kit then kit = Shy.Skin.NewKit() end
+	if over then
+		kit:Repaint(Dress)
+	else
+		kit:Restore()
+		if not release then Dress() end
+	end
+	if release then
+		for _, k in pairs(Dialogs()) do k:Restore() end
+	else
+		WearDialogs()
+	end
+end
+
+-- At login, and whenever the theme (its look, its metal) changes (ShySkin.lua dresses it then, after the parts). The bars lay their dividers anew as they change
 -- (UpdateDividers), and a bag button its art as its bag does (UpdateTextures): they wear the metal again, next frame,
 -- once however many changed.
 local again = false
@@ -141,7 +188,7 @@ local function Again()
 	again = true
 	C_Timer.After(0, function()
 		again = false
-		ns.Silver()
+		ns.Silver(false, true)
 	end)
 end
 Shy:On("SHY_LOGIN", function()
@@ -156,4 +203,3 @@ Shy:On("SHY_LOGIN", function()
 		if button.UpdateTextures then hooksecurefunc(button, "UpdateTextures", Again) end
 	end
 end)
-Shy:On("SHY_THEME", function() ns.Silver() end)

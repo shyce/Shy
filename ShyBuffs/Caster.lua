@@ -32,7 +32,8 @@ local holder              -- owns the tooltip while it is ours
 local told                -- the first failure, said once
 local last = {}           -- what the last looks found (for /shy buffs who)
 local looks = 0
-local shownKey, shownAt   -- what the tooltip shows, and since when
+local shownKey, shownAt   -- the tooltip shows an icon, and since when
+local shown = {}          -- which: its unit, aura and slot
 
 -- Said once in chat (the game shows no Lua errors), and kept for the report.
 local function Report(where, err)
@@ -57,29 +58,34 @@ local function Sorts()
 	return sorts
 end
 
--- Every aura on `unit` the filter string takes, as the game hands them out. Nil when one can't be read.
-local function Auras(unit, filter)
-	local list, whole = {}, true
-	local function Slots(token, ...)
-		for i = 1, select("#", ...) do
-			local aura = C_UnitAuras.GetAuraDataBySlot(unit, (select(i, ...)))
-			if issecretvalue(aura) then
-				whole = false
-			elseif aura then
-				if issecretvalue(aura.auraInstanceID) or issecretvalue(aura.duration) or issecretvalue(aura.spellId) then
-					whole = false
-				else
-					list[#list + 1] = aura
-				end
+-- Every aura on `unit` the filter string takes, as the game hands them out, into `list` (emptied first). Nil when one
+-- can't be read. (One reading at a time: what it reads into is kept here, not made for each.)
+local reading = { unit = nil, list = nil, whole = true }
+local function Slots(token, ...)
+	local r = reading
+	for i = 1, select("#", ...) do
+		local aura = C_UnitAuras.GetAuraDataBySlot(r.unit, (select(i, ...)))
+		if issecretvalue(aura) then
+			r.whole = false
+		elseif aura then
+			if issecretvalue(aura.auraInstanceID) or issecretvalue(aura.duration) or issecretvalue(aura.spellId) then
+				r.whole = false
+			else
+				r.list[#r.list + 1] = aura
 			end
 		end
-		return token
 	end
+	return token
+end
+local function Auras(unit, filter, list)
+	local r = reading
+	r.unit, r.list, r.whole = unit, wipe(list), true
 	local token
 	repeat
 		token = Slots(C_UnitAuras.GetAuraSlots(unit, filter, nil, token))
 	until token == nil
-	return whole and list or nil
+	r.unit, r.list = nil, nil
+	return r.whole and list or nil
 end
 
 -- The game's candidate filters, as far as ours use them (AuraContainerUtil.DoesAuraPassCandidateFilters).
@@ -88,80 +94,104 @@ local function Passes(aura, filters)
 	if filters.excludeSpellIDs and filters.excludeSpellIDs[aura.spellId] then return false end
 	if filters.includeSpellIDs and not filters.includeSpellIDs[aura.spellId] then return false end
 	if filters.maxDuration and (aura.duration > filters.maxDuration or aura.duration == 0) then return false end
+	local kind = aura.dispelName
+	if filters.includeDispelTypes and not issecretvalue(kind) and not filters.includeDispelTypes[kind or ""] then return false end
 	return true
 end
 
 -- A plan's rows in the order the game lays them out: { layout, hit, list }, a list item being an aura or
--- { slot = inventory slot } for a weapon's coating. Nil when it can't be said.
-local function Rows(plan)
-	local rows = {}
+-- { slot = inventory slot } for a weapon's coating. Nil when it can't be said. Into `rows`, a plan's own: its tables
+-- are filled again at every reading (a row past the last one read has an empty list).
+local COATED = {}   -- inventory slot -> { slot = it }: the same item each time
+local all = {}      -- what a group's filter takes, before ours
+local function Row(rows, n, layout, hit)
+	local row = rows[n]
+	if not row then
+		row = { list = {} }
+		rows[n] = row
+	end
+	row.layout, row.hit = layout, hit
+	wipe(row.list)
+	return row
+end
+local function Rows(plan, rows)
+	local n = 0
 	local coating = plan.coating
 	if coating.layout then
-		local list = {}
+		n = n + 1
+		local list = Row(rows, n, coating.layout, coating.hit).list
 		for _, slot in ipairs(coating.order) do
 			local worn = AuraContainerItemEnchantmentToInventorySlot[slot]
-			if coating.on[slot] and worn and C_PaperDollInfo.GetTemporaryEnchantmentInfo(worn) then list[#list + 1] = { slot = worn } end
+			if coating.on[slot] and worn and C_PaperDollInfo.GetTemporaryEnchantmentInfo(worn) then
+				COATED[worn] = COATED[worn] or { slot = worn }
+				list[#list + 1] = COATED[worn]
+			end
 		end
-		rows[#rows + 1] = { layout = coating.layout, hit = coating.hit, list = list }
 	end
 	for _, group in ipairs(plan.groups) do
 		if group.on then
 			local compare = Sorts()[group.options.sortMethod]
-			local all = compare and Auras(plan.unit, group.filter)
-			if not all then return nil end
-			local list = {}
+			if not (compare and Auras(plan.unit, group.filter, all)) then
+				wipe(all)
+				return nil
+			end
+			n = n + 1
+			local list = Row(rows, n, group.options.layout, group.hit).list
 			for _, aura in ipairs(all) do
 				if Passes(aura, group.filters) then list[#list + 1] = aura end
 			end
+			wipe(all)
 			table.sort(list, compare)
 			local most = group.options.maxFrameCount
 			if most then
 				for i = #list, most + 1, -1 do list[i] = nil end
 			end
-			rows[#rows + 1] = { layout = group.options.layout, hit = group.hit, list = list }
 		end
 	end
+	for i = n + 1, #rows do wipe(rows[i].list) end
 	return rows
 end
 
 -- AnchorUtil.ApplyFlowLayout, for rows that flow sideways: each item's place as distances from the corner the
 -- first one stands in, along the row (`along`) and across the rows (`across`), with the size the mouse can be on.
-local function Cells(rows, line)
-	local cells = {}
+-- Into `cells`, a plan's own: a cell's table is filled again, and `cells.n` says how many stand.
+local function Cells(rows, line, cells)
+	local n = 0
 	local along, across = 0, 0      -- where the next one goes
 	local used, tall = 0, 0         -- the line so far: its length (with the gap after its last), its height
 	local placed = false
-	local function NextLine(gap)
-		along, across = 0, across + tall + gap
-		used, tall = 0, 0
-	end
 	for _, row in ipairs(rows) do
 		local layout = row.layout
 		local gap, lineGap = layout.elementSpacing or 0, layout.lineSpacing or 0
 		local before, groupGap = layout.groupSpacing or 0, layout.groupLineSpacing or lineGap
 		if placed and #row.list > 0 then
-			if layout.forceNewLine then
-				NextLine(groupGap)
+			-- (A new line: at its start, under the line before.)
+			if layout.forceNewLine or (before > 0 and used > 0 and used + before > line) then
+				along, across, used, tall = 0, across + tall + groupGap, 0, 0
 			elseif before > 0 then
-				if used > 0 and used + before > line then
-					NextLine(groupGap)
-				else
-					along, used = along + before, used + before
-				end
+				along, used = along + before, used + before
 			end
 		end
 		for _, item in ipairs(row.list) do
 			local width, height = layout.elementWidth, layout.elementHeight
 			local after = used > 0 and used + width or width
 			if used > 0 and after > line then
-				NextLine(lineGap)
+				along, across, used, tall = 0, across + tall + lineGap, 0, 0
 				after = width
 			end
-			cells[#cells + 1] = { along = along, across = across, w = row.hit[1], h = row.hit[2], item = item }
+			n = n + 1
+			local cell = cells[n]
+			if not cell then
+				cell = {}
+				cells[n] = cell
+			end
+			cell.along, cell.across, cell.w, cell.h, cell.item = along, across, row.hit[1], row.hit[2], item
 			along, used, tall = along + width + gap, after + gap, math.max(tall, height)
 			placed = true
 		end
 	end
+	for i = n + 1, #cells do cells[i].item = nil end
+	cells.n = n
 	return cells
 end
 
@@ -178,7 +208,36 @@ local function Corner(plan)
 	return x * eff + at.x * unit, y * eff + at.y * unit, unit, plan.flow.across == "Left" and -1 or 1, plan.flow.up == "Up" and 1 or -1
 end
 
--- The icon under the mouse: { unit, id | slot, name, left, right, top, bottom (on screen), bar }, or nil.
+-- A plan's icons as last worked out, kept while nothing that moves them was heard and for a second at most. What was
+-- heard is counted by unit (`heard`: one unit's auras) and for all (`everyone`: who they are, a coating, a box let
+-- go of), by Stirred. Only for the units whose auras are heard (C.Start): anyone else's are read at each look. The
+-- mouse crossing a row reads it once.
+local KEEP = 1
+local HEARD = { player = true, target = true, focus = true, party1 = true, party2 = true, party3 = true, party4 = true }
+local heard = { everyone = 0 }   -- unit -> times its auras changed; everyone: times anything else did
+-- plan -> { heard, everyone, at, rows, cells, readable }
+local worked = setmetatable({}, { __mode = "k" })
+local function PlanCells(plan)
+	local now = GetTime()
+	local unit = plan.unit
+	local kept = worked[plan]
+	if kept and kept.heard == heard[unit] and kept.everyone == heard.everyone and now - kept.at < KEEP and HEARD[unit] then
+		return kept.readable and kept.cells
+	end
+	if not kept then
+		kept = { rows = {}, cells = { n = 0 } }
+		worked[plan] = kept
+	end
+	kept.heard, kept.everyone, kept.at = heard[unit], heard.everyone, now
+	local rows = Rows(plan, kept.rows)
+	kept.readable = rows ~= nil
+	if rows then Cells(rows, plan.flow.line or math.huge, kept.cells) end
+	return kept.readable and kept.cells
+end
+
+-- The icon under the mouse: { unit, id | slot, name, left, right, top, bottom (on screen), bar }, or nil. One table,
+-- filled again at every find.
+local found = {}
 local function Find()
 	local mx, my = GetCursorPosition()
 	for _, plan in pairs(K.Plans()) do
@@ -187,17 +246,18 @@ local function Find()
 			if cx then
 				local u, v = (mx - cx) * dx / unit, (my - cy) * dy / unit
 				local reach = plan.flow.line or REACH
-				if u >= 0 and u <= reach and v >= 0 and v <= REACH then
-					local rows = Rows(plan)
-					for _, cell in ipairs(rows and Cells(rows, plan.flow.line or math.huge) or {}) do
-						if u >= cell.along and u <= cell.along + cell.w and v >= cell.across and v <= cell.across + cell.h then
-							local x0, x1 = cx + dx * cell.along * unit, cx + dx * (cell.along + cell.w) * unit
-							local y0, y1 = cy + dy * cell.across * unit, cy + dy * (cell.across + cell.h) * unit
-							local item = cell.item
-							return { unit = plan.unit, id = item.auraInstanceID, slot = item.slot, name = item.name,
-								left = math.min(x0, x1), right = math.max(x0, x1), bottom = math.min(y0, y1), top = math.max(y0, y1),
-								bar = cell.w > 3 * cell.h, down = dy < 0 }
-						end
+				local cells = u >= 0 and u <= reach and v >= 0 and v <= REACH and PlanCells(plan)
+				for i = 1, cells and cells.n or 0 do
+					local cell = cells[i]
+					if u >= cell.along and u <= cell.along + cell.w and v >= cell.across and v <= cell.across + cell.h then
+						local x0, x1 = cx + dx * cell.along * unit, cx + dx * (cell.along + cell.w) * unit
+						local y0, y1 = cy + dy * cell.across * unit, cy + dy * (cell.across + cell.h) * unit
+						local item, hit = cell.item, found
+						hit.unit, hit.id, hit.slot, hit.name, hit.spell = plan.unit, item.auraInstanceID, item.slot, item.name, item.spellId
+						hit.harm = item.isHarmful
+						hit.left, hit.right, hit.bottom, hit.top = math.min(x0, x1), math.max(x0, x1), math.min(y0, y1), math.max(y0, y1)
+						hit.bar, hit.down, hit.rightward = cell.w > 3 * cell.h, dy < 0, dx > 0
+						return hit
 					end
 				end
 			end
@@ -213,15 +273,19 @@ local function Drop()
 	if GameTooltip:IsOwned(holder) then GameTooltip:Hide() end
 end
 
--- Beside the icon, where the icon's own would hang: under a shelf icon to its left, left of a bar, over an
--- icon on a unit frame to its right. `again`: the same icon as before, filled anew where it stands.
+-- Beside the icon, where the icon's own would hang: under a shelf icon on the side its row starts from, beside a
+-- bar there, over an icon on a unit frame to its right. `again`: the same icon as before, filled anew where it stands.
 local function Tip(hit, again)
 	if not again then
 		local scale = UIParent:GetEffectiveScale()
 		GameTooltip:SetOwner(holder, "ANCHOR_NONE")
 		GameTooltip:ClearAllPoints()
-		if hit.bar then
+		if hit.bar and hit.rightward then
+			GameTooltip:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", hit.right / scale + 4, hit.top / scale)
+		elseif hit.bar then
 			GameTooltip:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", hit.left / scale - 4, hit.top / scale)
+		elseif hit.down and hit.rightward then
+			GameTooltip:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", hit.right / scale, hit.bottom / scale - 2)
 		elseif hit.down then
 			GameTooltip:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", hit.left / scale, hit.bottom / scale - 2)
 		else
@@ -235,19 +299,27 @@ local function Tip(hit, again)
 	end
 end
 
--- The mouse resting where nothing was found finds nothing again until something moves: the auras of the units
--- watched (UNIT_AURA), who they are, a weapon's coating. Then nothing is worked out, but once a second, for
--- anything that moves without a word (a box dragged, the screen's scale).
+-- The mouse resting where nothing was found finds nothing again until something moves: the mouse, the auras of the
+-- units watched (UNIT_AURA), who they are, a weapon's coating, a box let go of. Each asks for a look (Soon).
 local still = { x = nil, y = nil, at = 0, dirty = true }
 local STILL = 1
-local function Stirred()
+local Soon   -- (below: a look as soon as one may be had)
+-- (`unit`: an aura event's; anything else stirs every row.)
+local function Stirred(_, event, unit)
 	still.dirty = true
+	if event == "UNIT_AURA" and type(unit) == "string" and HEARD[unit] then
+		heard[unit] = (heard[unit] or 0) + 1
+	else
+		heard.everyone = heard.everyone + 1
+	end
+	if Soon and ticker and ns.Free() then Soon() end
 end
+C.Stir = Stirred
 
 local function Look()
 	looks = looks + 1
 	last.free = ns.Free()
-	if not last.free then
+	if not last.free or Shy.HUD.InHand() then
 		Drop()
 		still.dirty = true
 		return
@@ -265,11 +337,12 @@ local function Look()
 		Drop()
 		return
 	end
-	local key = hit.slot and ("slot" .. hit.slot) or (hit.unit .. ":" .. hit.id)
-	local same = key == shownKey and GameTooltip:IsOwned(holder)
+	local same = shownKey and shown.slot == hit.slot and shown.unit == hit.unit and shown.id == hit.id
+		and GameTooltip:IsOwned(holder)
 	if same and GetTime() - shownAt < REFRESH then return end
 	Tip(hit, same)
-	shownKey, shownAt = key, GetTime()
+	shownKey, shownAt = true, GetTime()
+	shown.unit, shown.id, shown.slot = hit.unit, hit.id, hit.slot
 end
 
 -- A fight is about to keep auras from us: the icons' own tooltip has its place back.
@@ -304,20 +377,38 @@ end
 function C.Menu()
 	local tweaks = Shy.addons.Tweaks
 	local list = tweaks and tweaks.AuraCasters and tweaks:AuraCasters()
+	local hit = ns.Free() and Find()
+	-- A buff of yours under the mouse goes on your "Never show" list from here. (A debuff on you can't be picked
+	-- out by spell: the game shows it all the same.)
+	local spell = hit and hit.spell   -- (the find's table is filled again at the next look)
+	local never = hit and hit.unit == "player" and spell and hit.name and not hit.harm and ns.Never
+		and { text = "Never show it", click = function() ns.Never.Put(spell, true) end } or nil
 	if not list then
-		if C_Secrets.ShouldAurasBeSecret() then T:Print("can't tell who cast what during a fight.") end
+		if never then
+			UI.Menu(UIParent, { { heading = hit.name }, never }, { side = "cursor", keepOn = "RightButton", foot = "Left-click away to close" })
+		elseif C_Secrets.ShouldAurasBeSecret() then
+			T:Print("can't tell who cast what during a fight.")
+		end
 		return
 	end
 	local items
 	-- The buff under the mouse: its caster's menu at once.
-	local hit = ns.Free() and Find()
 	if hit and hit.id and hit.unit == "player" then
 		for _, entry in ipairs(list) do
-			if entry.id == hit.id then items = Person(entry) end
+			if entry.id == hit.id then
+				-- (Its rows are another addon's to keep: ours stand in a list of our own.)
+				items = {}
+				for _, item in ipairs(Person(entry)) do items[#items + 1] = item end
+			end
 		end
-		if not items then
+		if not items and not never then
 			T:Print((hit.name or "that") .. " is yours, or no one knows who cast it.")
 			return
+		end
+		items = items or { { heading = hit.name } }
+		if never then
+			if #items > 1 then items[#items + 1] = { divider = true } end
+			items[#items + 1] = never
 		end
 	elseif #list == 0 then
 		T:Print("nothing on you came from anyone else.")
@@ -337,9 +428,18 @@ local function OnShelf()
 	return unit == "player" and at ~= nil and at[2] == (ns.Shelf.End())
 end
 
+-- Whether the menu can open: out of a fight for your "Never show" list, or ShyTweaks there with its casters on (in
+-- a fight it says why it can't).
+local function Menuable()
+	if ns.Never and ns.Free() then return true end
+	local tweaks = Shy.addons.Tweaks
+	if not (tweaks and tweaks.AuraCasters) then return false end
+	return C_Secrets.ShouldAurasBeSecret() or tweaks:AuraCasters() ~= nil
+end
+
 local function Guard()
 	if not shield then return end
-	local up = (IsShiftKeyDown() and OnShelf()) and true or false
+	local up = (IsShiftKeyDown() and OnShelf() and Menuable()) and true or false
 	if up ~= shielded then
 		shielded = up
 		shield:SetShown(up)
@@ -364,6 +464,37 @@ local function Shield()
 	shield:SetScript("OnEvent", function(_, _, key)
 		if key == "LSHIFT" or key == "RSHIFT" then Guard() end
 	end)
+end
+
+-- A look, and the shield as Shift and the mouse have it. A tooltip of ours shown is looked at again as its time
+-- left changes; nothing else runs while nothing moves.
+local lookedAt, due, refreshing = 0, false, false
+local function Step()
+	Look()
+	Guard()
+end
+local Run, Refresh
+Run = Shy.Clocked("buffs: the icon under the mouse", function()
+	due = false
+	lookedAt = GetTime()
+	local ok, err = pcall(Step)
+	if not ok then Report("looking", err) end
+	if shownKey and not refreshing then
+		refreshing = true
+		C_Timer.After(REFRESH, Refresh)
+	end
+end)
+function Refresh()
+	refreshing = false
+	if shownKey then Run() end
+end
+-- At most one look every LOOK seconds, however fast the mouse moves: one waiting is run when its turn comes.
+function Soon()
+	if due then return end
+	local wait = LOOK - (GetTime() - lookedAt)
+	if wait <= 0 then return Run() end
+	due = true
+	C_Timer.After(wait, Run)
 end
 
 -- /shy buffs who: what the looker found, as text for the copy box.
@@ -396,13 +527,14 @@ function C.Start()
 	holder:RegisterEvent("PLAYER_REGEN_DISABLED")
 	holder:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
 	holder:SetScript("OnEvent", function(_, event, _, state)
-		if event == "ADDON_RESTRICTION_STATE_CHANGED" and state ~= Enum.AddOnRestrictionState.Activating then return end
+		-- (Auras free again: the tooltip may be ours once more.)
+		if event == "ADDON_RESTRICTION_STATE_CHANGED" and state ~= Enum.AddOnRestrictionState.Activating then return Stirred() end
 		local ok, err = pcall(Yield)
 		if not ok then Report("before a fight", err) end
 	end)
 	Shield()
 	-- What changes what the mouse may be on while it rests: the units watched and their auras, your coatings.
-	local stirs = { "player", "target", "party1", "party2", "party3", "party4" }
+	local stirs = { "player", "target", "party1", "party2", "party3", "party4", "focus" }   -- (HEARD, above)
 	local stirred = Shy.Clocked("buffs: an icon may have moved", Stirred)
 	for i = 1, #stirs, 2 do
 		local f = CreateFrame("Frame")
@@ -414,12 +546,10 @@ function C.Start()
 	others:RegisterEvent("PLAYER_TARGET_CHANGED")
 	others:RegisterEvent("GROUP_ROSTER_UPDATE")
 	others:SetScript("OnEvent", stirred)
-	local function Step()
-		Look()
-		Guard()
-	end
-	ticker = C_Timer.NewTicker(LOOK, Shy.Clocked("buffs: the icon under the mouse", function()
-		local ok, err = pcall(Step)
-		if not ok then Report("looking", err) end
-	end))
+	-- (A box let go of, a fight's end: the icons may stand elsewhere, or the tooltip be ours again.)
+	others:RegisterEvent("PLAYER_REGEN_ENABLED")
+	Shy:On("SHY_HUD_MOVED", Stirred)
+	-- The mouse moving is what calls for a look: at rest nothing runs.
+	Shy.Hover.OnCursor(Soon)
+	ticker = true
 end

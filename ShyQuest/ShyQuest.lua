@@ -11,6 +11,13 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyQuest\\Media\\ShyQuest",
 	smallIcon = "Interface\\AddOns\\ShyQuest\\Media\\ShyQuestSmall",
 	savedVariables = "ShyQuestDB",
+	-- What a code of your setup carries. `mine` stays yours: what is done for you (quests taken, flights, your bank and
+	-- gold), what is said to your party, how you play and what it learned.
+	share = { settings = "bags beside camp card classQuests death flights goals grayZone guide hearth hover legacy levelling logMarks logSort "
+		.. "look lowLevel mapPins mapQuests mapSteps minimapPins minimapRim pets pickups pinSize plates repeatable safety services sound spec "
+		.. "stash supplies teleport tips track train weapons xp zones",
+		mine = "doors shops giver party help guide.dungeonPlan guide.dungeons guide.gossip guide.hardcore guide.selfFound guide.setHome "
+		.. "guide.takeFlights guide.xprate stash.auto stash.autoAway stash.take supplies.auto supplies.carry" },
 	-- Per account, not per profile: flight times kept before ShyWay kept them (GuideTimers.lua hands them
 	-- over), escorts timed and walked (Escort.lua), how far the quest survey got (Survey.lua), and whether
 	-- this account gathers quest data for the addon's own files (`dev`), and what creatures the game showed
@@ -51,8 +58,10 @@ local T = Shy:NewAddon(ADDON, {
 		logMarks = true,               -- the map's quest log wears the marks and lights the map (LogRows.lua)
 		logSort = true,                -- ... and lists each zone's quests in the route's order
 		mapQuests = true,              -- your quests in a window docked beside ShyMaps' own map window (LogRows.lua, T:QuestList)
-		services = {                   -- town services kept on the world map, by kind (Pins.lua; set in the finder). Off is false, so a default stays off
-			inn = true, flight = true, repair = true, mail = true, bank = true, auction = true, trainer = true,
+		services = {                   -- town services kept on the world map, by kind (Pins.lua; set in the finder). Every kind is on from the start. Off is false, so one you let go stays off
+			inn = true, flight = true, repair = true, mail = true, bank = true, auction = true, stable = true, trainer = true,
+			profession = true, battle = true, spirit = true, stone = true, food = true, reagents = true, poisons = true,
+			ammo = true, trade = true,
 		},
 		pinSize = 1,
 		mapSteps = 3,                  -- how many of the route's next steps the world map draws the way to (Pins.lua, LEGS.Steps)
@@ -169,9 +178,22 @@ local stale, staleLog = true, true
 local journeyOnly = false
 local guideStale = true   -- what the guide reads may have changed: it is asked again at the next build
 local builtAt          -- when the route was last built
+local now = false      -- the next build is all done at once: a change made by hand (ns.RefreshNow)
 local staleStanding, standingAt = false, 0
 local builtNorth, builtWest
 local listeners, listenerNames = {}, {}
+-- Why the next build is asked for. A build asked only for reasons whose change the route can see in what it reads
+-- (KEYED: Route.lua, R.Same) may find nothing moved and keep the route as it stands. Any other reason, or none
+-- said, builds it all (loose).
+local asked = { loose = true, KEYED = {
+	QUEST_LOG_UPDATE = true, BAG_UPDATE_DELAYED = true, PLAYER_REGEN_ENABLED = true,
+	ZONE_CHANGED = true, ZONE_CHANGED_INDOORS = true, ZONE_CHANGED_NEW_AREA = true, SUPER_TRACKING_CHANGED = true,
+	["a fight began"] = true, ["a fight is over"] = true, ["walked on"] = true, ["onto or off the leading ground"] = true,
+	["where you are came to be known"] = true, gold = true,
+} }
+function asked.Note(why)
+	if not asked.KEYED[why] then asked.loose = true end
+end
 
 -- Timing: every piece of work is a clock of the core's (Shy.Clocked round a frame's script, a lap by
 -- hand through Shy.Clock(name):Lap), read in the task manager under this addon.
@@ -283,6 +305,7 @@ end
 local staleWhy
 local function Asked(why)
 	if not stale then staleWhy = why end
+	asked.Note(why)
 	if why ~= "a journey came to be known" then journeyOnly = false end
 end
 
@@ -314,28 +337,45 @@ end
 -- Rebuild on the next pulse. `log`: the quest log changed too. `why`: what changed, for the timing.
 function ns.Refresh(log, why)
 	if not (stale or staleWhy) then staleWhy = type(why) == "string" and why or Asker() end
+	asked.Note(why)
 	journeyOnly = false
 	stale, guideStale = true, true
 	if log then staleLog = true end
 	-- (Something changed besides a walk: what leads is chosen afresh.)
 	if ns.Route then ns.Route.held = nil end
-	-- (What the guide reads may have changed: what it worked out ahead is worked out again when next asked.)
-	if ns.Guide then ns.Guide.stamp = (ns.Guide.stamp or 0) + 1 end
+	-- (What the guide reads may have changed: what is kept by every ask is worked out again when next asked. What is
+	-- kept by the guide's stamp waits for the guide to be read again: G.Refresh.)
+	if ns.Guide then ns.Guide.asked = (ns.Guide.asked or 0) + 1 end
+end
+
+-- A change made by hand (a step ticked, a guide picked, a run begun or ended): built now, whatever the gap, so the
+-- card, the arrow and the maps show it in the frame you clicked.
+function ns.RefreshNow(why)
+	ns.Refresh(nil, why)
+	builtAt, now = nil, true
+	ns.Pulse()
 end
 
 -- Rebuild on the next pulse for a change only the route's errands read (an aura, a fight): the guide stands.
 function ns.RefreshRoute(why)
 	if not (stale or staleWhy) then staleWhy = type(why) == "string" and why or Asker() end
+	asked.Note(why)
 	journeyOnly = false
 	stale = true
 end
 
 -- The errands alone, on the next pulse: a loot the quests don't read, or a fight that only holds an errand
 -- back. The guide and the stops stay.
-local errandsStale = false
+local errandsStale = false   -- true, or "bags": only the bags changed (Route.lua, R.bagsOnly)
 function ns.RefreshErrands()
 	errandsStale = true
 end
+function ns.RefreshBagErrands()
+	if not errandsStale then errandsStale = "bags" end
+end
+-- (Another part turned off or on: an errand of its, a sale by ShyBags, is fitted again with it or without it.)
+Shy:On("SHY_SLEPT", function(a) if a ~= ns.T then ns.RefreshErrands() end end)
+Shy:On("SHY_JOINED", ns.RefreshErrands)
 
 -- Gold, as the errands weigh it (Shy.MoneyEdges). Each errand lists the prices it held your gold against, read
 -- with Shy.Money(). A coin that crosses none changes nothing they show, and nothing runs for it.
@@ -383,6 +423,21 @@ end
 -- walk is drawn then, and the route is worked out from where it lands.
 function ns.Carried()
 	return UnitOnTaxi("player") or Shy.Way.Riding() ~= nil
+end
+
+-- No trail to the next stop on the maps: carried, or walking an escort. Each draws its own line.
+function ns.Trailless()
+	return ns.Carried() or (ns.Escort ~= nil and ns.Escort.Walking() ~= nil)
+end
+
+-- On a flight. Nothing on the ground is yours to reach till it lands: what follows you on the way rests in the air.
+-- ns.OnFlight(fn): fn() as one takes off or lands, by ShyWay's word or the game taking or giving back control.
+function ns.Flying()
+	return UnitOnTaxi("player") and true or false
+end
+ns.flightHeard = {}
+function ns.OnFlight(fn)
+	ns.flightHeard[#ns.flightHeard + 1] = fn
 end
 
 function ns.RefreshOffers()
@@ -468,8 +523,276 @@ local function ReadLog()
 	end
 end
 
+-- The errands fitted again on the route as it stands (within the build's share of the ground: W.Budgeted). Told only
+-- where that changed something: most fits put back the errands that were there.
+local function Refit(W, R, bagsOnly)
+	local was = R.built
+	R.bagsOnly = bagsOnly or nil
+	local ok, err = pcall(W.Budgeted, R.RefitErrands)
+	R.bagsOnly = nil
+	if not ok then error(err, 0) end
+	if R.built ~= was then Tell(true) end
+end
+
+-- Building in turns
+-- A route is worked out over a few frames, about TURN.ms of each: the guide read again, then what it puts off
+-- (Choice.lua), then each quest's goal (Route.lua, R.Prepare), then the route itself, put in place whole and told.
+-- Until then the card, the arrow and the maps keep the route that stands. Between turns the guide's live steps are
+-- the ones it was built on: the build keeps its own (G.Take). Every turn is worked out from where the build began
+-- (W.From): where the flight lands, or where you stood. What changes meanwhile is built after it, as one.
+-- What you did yourself is built sooner: a quest turned in or taken, a death, a new zone (TURN.urgent a frame);
+-- a click on a step, all of it in the frame you clicked (ns.RefreshNow).
+-- (ns.turnMs: a test cuts at every step with 0, or none with math.huge.)
+local TURN = { ms = 3, urgent = 6 }
+local job                    -- the build under way: what it was asked for, where it is, and what it has spent
+local builder = CreateFrame("Frame")
+
+-- What the last choosing said (Choice.lua), kept with the route it stands under: one that changed nothing, with
+-- nothing it reads moved since (R.Same), would choose the same. built: R.built then, false for none; forgotten:
+-- R.forgotten then (its kept journeys).
+local chosen = { built = false, forgotten = false }
+
+-- In the air (a flight ShyWay knows: Shy.Way.Flight.Now) nothing the route reads can change before it lands, and
+-- where it lands is known. The route is built once from there as it takes off, and kept: from then on the pulse
+-- rests, and what is asked meanwhile is built as it lands. SHY_FLIGHT wakes it at a take-off, at a landing asked
+-- for early and at a landing; so does the game giving you back control, or ShyWay turned off. A change made by
+-- hand still builds (ns.RefreshNow).
+-- built: the route stands on where this flight lands. ticker: the pulse's, nil while it rests. run: the pulse.
+local aloft = { built = false, ticker = nil, run = nil }
+function aloft.Flying()
+	local flight = Shy.Way.Flight
+	return flight ~= nil and flight.Now ~= nil and flight.Now() ~= nil and UnitOnTaxi("player") and true or false
+end
+function aloft.Rest()
+	if aloft.ticker then
+		aloft.ticker:Cancel()
+		aloft.ticker = nil
+	end
+end
+function aloft.Wake()
+	if not aloft.ticker and aloft.run then aloft.ticker = C_Timer.NewTicker(PULSE, aloft.run) end
+end
+-- (Whether the pulse rests now: for a test.)
+function ns.PulseResting()
+	return aloft.run ~= nil and aloft.ticker == nil
+end
+
+-- The end of a build: what it cost, told to the clocks, and what it made, to the listeners.
+local function Built(J)
+	local R = ns.Route
+	R.Prepare(nil)
+	-- (A choosing on a walk alone weighs nothing: it stands for nothing.)
+	if J.unasked or (J.decided and not J.chose and not J.held) then
+		chosen.built, chosen.forgotten = R.built, R.forgotten
+	else
+		chosen.built = false
+	end
+	-- (A setting changed, ns.Apply: what shows changes though the stops are the same ones.)
+	if ns.applied then
+		ns.applied = nil
+		if R.changes then R.changes.same = false end
+	end
+	-- (Kept as it stands: there is nothing new to tell.)
+	if not J.kept then Tell(true) end
+	-- (Built on where the flight lands: it stands till it does.)
+	if J.origin and J.origin.aloft and aloft.Flying() then aloft.built = true end
+	Shy.Clock("rebuild, in all"):Lap(J.work)
+	Shy.Clock("rebuild: read the log"):Lap(J.read - J.from)
+	Shy.Clock("rebuild: the guide"):Lap(J.guideMs)
+	Shy.Clock("rebuild: the route"):Lap(J.routeMs)
+	-- (A slow turn is written down with what the ground did in the build: tiles read, texts unpacked, floor ms, the
+	-- longest step. The route's share of the ground checks the clock between asks, not within one.)
+	if J.longest >= Shy.HITCH.item then
+		local before, after = marks[1], Shy.Way.Mark(marks[2])
+		local made = R.changes
+		Shy.Spike("rebuilt for: " .. (J.why or "?"), J.longest, ("%d turns, %.1f ms in all; log %.1f, guide %.1f, route %.1f ms; ground: %d tiles read, %d texts unpacked, floors %.1f ms, longest step %.1f ms; stops: %d came, %d went, %d changed%s%s"):format(
+			J.turns, J.work, J.read - J.from, J.guideMs, J.routeMs, after.tiles - before.tiles, after.inflates - before.inflates,
+			after.floorMs - before.floorMs, after.step, #made.added, #made.removed, #made.changed, made.moved and ", order moved" or "",
+			made.why and (", first change " .. made.why) or ""))
+	end
+end
+
+-- Each step of a build, as one turn takes them. A step that fails ends the build: the route that stands stays.
+local STEP = {}
+function STEP.guide(J, Over)
+	if J.askGuide and ns.Guide.Refresh(not J.whole and Over or nil) == false then return "guide" end
+	return "choice"
+end
+function STEP.choice(J, Over)
+	-- (A poor far trip is set aside before the route is built on it: Choice.lua. The route is then built whole, the
+	-- guide read again first.)
+	-- (Nothing it reads moved since a choosing that changed nothing, under the route that stands: it would choose
+	-- the same, so it isn't asked. What the build reads is then read here, once.)
+	local R = ns.Route
+	if ns.Choice and not J.decided and J.weighed == nil and not (J.loose or ns.applied) and chosen.built == R.built
+		and chosen.forgotten == R.forgotten and not ns.Choice.Pending() then
+		ns.World.From(J.origin, function() J.weighed = R.Same(J) end)
+		J.fresh = true
+		if J.weighed then J.decided, J.unasked = true, true end
+	end
+	if ns.Choice and not J.decided then
+		-- (Asked: what was chosen before stands for nothing until this one is done.)
+		chosen.built = false
+		J.deciding = J.deciding or {}
+		local changed = ns.Choice.Decide(J.held, not J.whole and Over or nil, J.deciding)
+		-- (nil once it has begun choosing: not done yet.)
+		if changed == nil and J.deciding.me then return "choice" end
+		J.decided = true
+		if changed then
+			J.rides, J.again, J.chose = false, true, true
+			if not J.whole and Over() then return "choice" end
+		end
+	end
+	if J.again and ns.Guide.Refresh(not J.whole and Over or nil) == false then return "choice" end
+	J.again = nil
+	return J.rides and "route" or "goals"
+end
+function STEP.goals(J, Over)
+	local done, same
+	ns.World.From(J.origin, function()
+		-- (Nothing the route reads has moved since the last build, as far as it can see: the errands alone are asked again.)
+		-- (Read by the choosing already, or here: once a build, the first time it comes here.)
+		if J.weighed == nil or J.fresh then
+			if J.weighed == nil then J.weighed = ns.Route.Same(J) end
+			J.fresh = nil
+			same = J.weighed and not (J.loose or J.chose or ns.applied)
+			if same then return end
+		end
+		ns.World.Budgeted(function() done = ns.Route.Prepare(Over) end, J.asked)
+	end)
+	if same then return "probe" end
+	return done and "route" or "goals"
+end
+-- (The errands asked again on the route as it stands: the same, and it stands; else it is all built.)
+function STEP.probe(J, Over)
+	local R, done = ns.Route, false
+	J.assembly = J.assembly or R.Assembly()
+	ns.World.From(J.origin, function()
+		ns.World.Budgeted(function() done = R.Probe(J.assembly, not J.whole and Over or nil) end, J.asked)
+	end)
+	if not done then return "probe" end
+	if R.Kept(J.assembly) then
+		J.kept = true
+		return "done"
+	end
+	J.assembly = nil
+	return "goals"
+end
+function STEP.route(J, Over)
+	local R, done = ns.Route, false
+	-- (The rides alone, where only a journey came to be known: R.Rejourney. In the air, from where it lands.)
+	J.assembly = J.assembly or R.Assembly(J.rides)
+	ns.World.From(J.origin, function()
+		-- (All of it in one turn: what is only worked out ahead for turns to come is left to the build itself.)
+		ns.World.Budgeted(function() done = R.Assemble(J.assembly, not J.whole and Over or nil) end, J.asked)
+	end)
+	return done and "publish" or "route"
+end
+function STEP.publish(J)
+	local R, A = ns.Route, J.assembly
+	ns.World.From(J.origin, function() ns.World.Budgeted(function() (A.rides and R.Rejourney or R.Build)(A) end, J.asked) end)
+	return "done"
+end
+
+-- One turn of the build under way: true while there is more of it. With `budget`, that many ms.
+local function Turn(budget)
+	local J = job
+	if not J then return false end
+	local G, R, L = ns.Guide, ns.Route, ns.Log
+	local start = debugprofilestop()
+	-- (What waits for a quiet frame, ns.Idle, waits for one without a turn too.)
+	idle.busy = GetTime()
+	budget = budget or ns.turnMs or (J.urgent and TURN.urgent or TURN.ms)
+	local function Over() return debugprofilestop() - start >= budget end
+	J.whole = budget == math.huge
+	-- In place for the turn: the build's guide steps, what it was asked for, the build it is (R.making), and
+	-- the log asked once a quest (L.Building).
+	G.Take(J.stood)
+	if not J.guide then
+		-- (The build's walk down the guide has lists of its own from the first: the route that stands keeps its own.)
+		J.guide = G.Take({})
+		J.guide.walkLists = nil
+	end
+	G.Put(J.guide)
+	G.held = true
+	local reuse, held = R.reuse, R.held
+	R.reuse, R.held, R.making = J.reuse, J.held, (R.built or 0) + 1
+	if L.Building then L.Building(true) end
+	local ok, err
+	repeat
+		local phase, from = J.phase, debugprofilestop()
+		ok, err = pcall(STEP[phase], J, Over)
+		local spent = debugprofilestop() - from
+		if phase == "goals" or phase == "probe" or phase == "route" or phase == "publish" then
+			J.asked, J.routeMs = J.asked + spent, J.routeMs + spent
+		else
+			J.guideMs = J.guideMs + spent
+		end
+		-- (A step stays where it is only when the turn is spent. Otherwise it would be asked again for ever.)
+		if ok and err == phase and not Over() then ok, err = false, "route build: no progress at " .. tostring(phase) end
+		if ok then J.phase = err end
+	until not ok or J.phase == "done" or Over()
+	if L.Building then L.Building(false) end
+	R.reuse, R.held, R.making = reuse, held, nil
+	local spent = debugprofilestop() - start
+	J.work, J.turns, J.longest = J.work + spent, J.turns + 1, math.max(J.longest, spent)
+	if not ok then
+		-- (Nothing of it was put in place: the guide's steps go back to those the route stands on.)
+		G.Put(J.stood)
+		G.held, G.owed = nil, nil
+		R.Prepare(nil)
+		job = nil
+		geterrorhandler()(err)
+		return false
+	end
+	if J.phase ~= "done" then
+		J.guide = G.Take(J.guide or {})
+		G.Put(J.stood)
+		G.held = nil
+		return true
+	end
+	job = nil
+	G.Put(nil, true)
+	Built(J)
+	return false
+end
+-- (Each turn is taken through ns.BuildTurn: a test that watches the turns puts its own round it.)
+ns.BuildTurn = Turn
+builder.driver = Shy.Driver(builder, "frame: the route built in turns", function() return ns.BuildTurn() end)
+
+-- A build begun: its first turn now, the rest a frame at a time. at: all of it now.
+local function Begin(J, at)
+	job = J
+	ns.Route.Prepare(nil)
+	Shy.Way.Mark(marks[1])
+	if ns.BuildTurn(at and math.huge or nil) then builder.driver:Wake() end
+end
+-- The build under way let go, before any of it was put in place (a click asks for one now).
+local function Drop()
+	if not job then return end
+	job = nil
+	ns.Guide.held, ns.Guide.owed = nil, nil
+	ns.Route.Prepare(nil)
+end
+-- (Whether a build is under way, the step it is at, and whether it is urgent: for a test that drives the frames itself.)
+function ns.Building()
+	if not job then return false end
+	local A = job.phase == "route" and job.assembly
+	return true, job.phase .. (A and (" " .. A.stage .. (A.sub and ("." .. A.sub) or "")) or ""), job.urgent or false
+end
+
 local function Pulse()
 	local W, L, R = ns.World, ns.Log, ns.Route
+	-- (In the air with the route built on where it lands, or with nowhere known to land: nothing to do till it does.
+	-- The pulse rests.)
+	if not now and not job then
+		if not aloft.Flying() then
+			aloft.built = false
+		elseif aloft.built or not Shy.Way.Landing() then
+			aloft.Rest()
+			return
+		end
+	end
 	idle.pulsed = debugprofilestop()
 	local known = W.Update()
 	R.Moved(ns.Carried(), known and W.north or nil, known and W.west or nil)
@@ -498,8 +821,7 @@ local function Pulse()
 		if not stale and matters then
 			builtFighting, fightBuilt = fighting, fighting
 			errandsStale = false
-			W.Budgeted(R.RefitErrands)
-			Tell(true)
+			Refit(W, R)
 			if fighting then return end
 		elseif stale then
 			stale, builtAt = true, nil
@@ -549,17 +871,25 @@ local function Pulse()
 	ReadLog()
 	-- An accept the log does not list yet: the route stays, and the next pulse reads the log again.
 	if hold then return end
+	-- (A change made by hand lets go of the build under way, and is built whole in this frame.)
+	if now and job and stale then Drop() end
 	if errandsStale and not stale then
+		local bagsOnly = errandsStale == "bags"
 		errandsStale = false
-		-- (Within the build's share of the ground: W.Budgeted.)
-		W.Budgeted(R.RefitErrands)
-		Tell(true)
+		Refit(W, R, bagsOnly)
+	elseif stale and job then
+		-- (A build is under way: what changed since is built after it, the two as one. The route that stands is
+		-- measured meanwhile, as in the gap.)
+		Tell(false, Remeasure(W, R))
 	elseif stale and builtAt and GetTime() - builtAt < ns.rebuildGap then
 		-- (What changed is built in a moment, with whatever else changes by then: a few steps and a few
 		-- events are one route, the same on the card and both maps.)
 		Tell(false, Remeasure(W, R))
 	elseif stale then
 		errandsStale = false
+		-- (What you did yourself, a NOW_EVENT, is built in bigger turns; a click, all of it now: ns.RefreshNow.)
+		local urgent, at = builtAt == nil, now
+		now = false
 		builtAt = GetTime()
 		builtFighting, fightBuilt = fighting, fighting
 		local askGuide = guideStale
@@ -568,7 +898,7 @@ local function Pulse()
 		Shy.Clock("rebuilt for: " .. (why or "?")):Lap(0)
 		staleWhy = nil
 		-- A count, or the last drop of a quest: keep every other quest's stop. Walking far still chooses again.
-		ns.Route.reuse = (why == "QUEST_LOG_UPDATE" or why == "BAG_UPDATE_DELAYED")
+		local reuse = (why == "QUEST_LOG_UPDATE" or why == "BAG_UPDATE_DELAYED")
 			and not (builtNorth and known and W.Between(W.north, W.west, builtNorth, builtWest) >= REBUILD_YARDS)
 		local from = debugprofilestop()
 		if staleLog then
@@ -583,48 +913,13 @@ local function Pulse()
 		journeyOnly = false
 		stale = false
 		builtNorth, builtWest = known and W.north or nil, known and W.west or nil
-		-- (While the guide and the route are worked out, what the game says of done quests is asked once a quest.)
-		local guided
-		local building = L.Building or function() end
-		building(true)
-		Shy.Way.Mark(marks[1])
-		local ok, err = pcall(function()
-			-- (Asked again only when what it reads may have changed: a fight or an aura is nothing to it.)
-			if askGuide then ns.Guide.Refresh() end
-			-- (A poor far trip is set aside before the route is built on it: Choice.lua. The route is then built whole.)
-			if ns.Choice and ns.Choice.Decide(R.held) then
-				ns.Guide.Refresh()
-				rides = false
-			end
-			guided = debugprofilestop()
-			-- (In the air, from where the flight lands. Within the build's share of the ground: W.Budgeted.)
-			W.Budgeted(function() W.FromLanding(rides and R.Rejourney or R.Build) end)
-		end)
+		-- (Asked again only when what it reads may have changed: a fight or an aura is nothing to the guide.)
+		local J = { phase = "guide", askGuide = askGuide, rides = rides, why = why, reuse = reuse, held = R.held,
+			urgent = urgent, origin = W.Origin(), stood = {}, from = from, read = read, loose = asked.loose or at,
+			work = 0, turns = 0, longest = 0, asked = 0, guideMs = 0, routeMs = 0 }
+		asked.loose = false
 		R.reuse, R.held = nil, nil
-		building(false)
-		if not ok then geterrorhandler()(err) end
-		guided = guided or read
-		local built = debugprofilestop()
-		-- (A setting changed, ns.Apply: what shows changes though the stops are the same ones.)
-		if ns.applied then
-			ns.applied = nil
-			if R.changes then R.changes.same = false end
-		end
-		Tell(true)
-		Shy.Clock("rebuild, in all"):Lap(debugprofilestop() - from)
-		Shy.Clock("rebuild: read the log"):Lap(read - from)
-		Shy.Clock("rebuild: the guide"):Lap(guided - read)
-		Shy.Clock("rebuild: the route"):Lap(built - guided)
-		-- (A slow one is written down with what the ground did inside it: tiles read, texts unpacked, floor ms, the
-		-- longest step. The route's share of the ground checks the clock between asks, not within one.)
-		if built - from >= Shy.HITCH.item then
-			local before, after = marks[1], Shy.Way.Mark(marks[2])
-			local made = R.changes
-			Shy.Spike("rebuilt for: " .. (why or "?"), built - from, ("log %.1f, guide %.1f, route %.1f ms; ground: %d tiles read, %d texts unpacked, floors %.1f ms, longest step %.1f ms; stops: %d came, %d went, %d changed%s%s"):format(
-				read - from, guided - read, built - guided, after.tiles - before.tiles, after.inflates - before.inflates,
-				after.floorMs - before.floorMs, after.step, #made.added, #made.removed, #made.changed, made.moved and ", order moved" or "",
-				made.why and (", first change " .. made.why) or ""))
-		end
+		Begin(J, at)
 	else
 		Tell(false, Remeasure(W, R))
 	end
@@ -639,9 +934,11 @@ local LOG_EVENTS = {
 }
 -- These change which quests are available without changing the quest log.
 local STANDING_EVENTS = { UPDATE_FACTION = true, SKILL_LINES_CHANGED = true }
+-- (The quests tracked are the card's to show, not the route's to choose: Card.lua listens for them. Built for
+-- them, the tracker's own arranging after each build asked for the next.)
 local OTHER_EVENTS = {
 	"ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED_INDOORS",
-	"SUPER_TRACKING_CHANGED", "QUEST_POI_UPDATE", "QUEST_WATCH_LIST_CHANGED", "BAG_UPDATE_DELAYED",
+	"SUPER_TRACKING_CHANGED", "QUEST_POI_UPDATE", "BAG_UPDATE_DELAYED",
 	-- The bags are read once a fight ends: a hunter's ammo changes them with every shot.
 	"PLAYER_REGEN_ENABLED",
 	-- A ghost is led back to its body (Death.lua).
@@ -729,7 +1026,11 @@ function T:OnLogin()
 		ns.Route.Heard(event, ...)
 		-- What the player did or where they are is built at once; the rest (the log filling, the bags, the
 		-- ground's news) waits for the gap.
-		if NOW_EVENTS[event] then builtAt = nil end
+		-- (A build under way then goes on in bigger turns: the one after it, with this in, comes sooner.)
+		if NOW_EVENTS[event] then
+			builtAt = nil
+			if job then job.urgent = true end
+		end
 		if event == "PLAYER_LEVEL_UP" then
 			-- The top level reached: levelling help goes (the new level shows the frame after the event).
 			C_Timer.After(0, function()
@@ -761,7 +1062,7 @@ function T:OnLogin()
 			if not ns.Log.BagsChanged() then
 				-- A vendor trash looted, a stack counted: the errands may come or go. The route's stops do not.
 				-- (No reason is noted: one is for a rebuild, and this isn't one. Left, it would name the next.)
-				ns.RefreshErrands()
+				ns.RefreshBagErrands()
 				return
 			end
 		elseif event == "PLAYER_ENTERING_WORLD" then
@@ -791,29 +1092,58 @@ function T:OnLogin()
 			ns.applied = true
 		end
 		Asked(event)
-		ns.Refresh(isLog[event])
+		ns.Refresh(isLog[event], event)
 	end)
-	C_Timer.NewTicker(PULSE, Shy.Clocked("pulse: each quarter second", Pulse))
-	-- Text has the accent color written into it: rebuild on a theme change.
+	aloft.run = Shy.Clocked("pulse: each quarter second", Pulse)
+	aloft.Wake()
+	-- (A take-off, a landing asked for early, a landing: built once for it. The game giving control back, or ShyWay
+	-- turned off, wake it too: the pulse finds out for itself whether it is still in the air.)
+	-- (Told only as you go up or come down: the game and ShyWay each say so, and an early landing changes neither.)
+	local up = ns.Flying()
+	local function Heard()
+		if ns.Flying() == up then return end
+		up = not up
+		for _, fn in ipairs(ns.flightHeard) do
+			local ok, err = pcall(fn)
+			if not ok then geterrorhandler()(err) end
+		end
+	end
+	Shy:On("SHY_FLIGHT", function()
+		aloft.built = false
+		ns.Refresh(nil, "a flight took off or landed")
+		aloft.Wake()
+		Heard()
+	end)
+	Shy:On("SHY_SLEPT", aloft.Wake)
+	local control = CreateFrame("Frame")
+	control:RegisterEvent("PLAYER_CONTROL_GAINED")
+	control:RegisterEvent("PLAYER_CONTROL_LOST")
+	control:SetScript("OnEvent", Shy.Clocked("flight: control taken or given back", function()
+		aloft.Wake()
+		Heard()
+	end))
+	-- The guide's words have the theme's colors written into them: on a theme change they are colored again and
+	-- the route told again, for whatever writes colors into its words. The stops stand: nothing a color changes
+	-- is chosen again.
 	Shy:On("SHY_THEME", function()
-		Asked("the theme changed")
-		ns.Refresh()
+		if ns.Route and ns.Route.Recolor and ns.Route.Recolor() then Tell(true) end
 	end)
 	-- A way over the ground that was being worked out is known (World.lua): what is nearest may have changed.
 	-- (They come a second apart while a trip's ways are worked out: those that come within terrainSettle seconds
 	-- of each other are one measuring of the first stops, a few a pulse. The route is built for the reasons in
 	-- Pulse, not for these: but for a journey of it that was still being worked out when it was built.)
 	local settling = false
+	local function Settled()
+		settling = false
+		-- Ways refined: the yards change, and the lines (each map lays its own again). What leads does
+		-- not: the stops are measured again, a few a pulse, and keep their order.
+		measured.north, measured.next = nil, nil
+		ns.JourneyKnown()
+	end
 	Shy:On("SHY_TERRAIN", function()
 		if settling then return end
 		settling = true
-		C_Timer.After(ns.terrainSettle, function()
-			settling = false
-			-- Ways refined: the yards change, and the lines (each map lays its own again). What leads does
-			-- not: the stops are measured again, a few a pulse, and keep their order.
-			measured.north, measured.next = nil, nil
-			ns.JourneyKnown()
-		end)
+		C_Timer.After(ns.terrainSettle, Settled)
 	end)
 end
 
@@ -829,6 +1159,13 @@ function ns.JourneyKnown()
 	end
 end
 
+-- One part drawn again. A part that fails is said, and the rest still draw.
+local function ApplyPart(fn)
+	if not fn then return end
+	local ok, err = pcall(fn)
+	if not ok then geterrorhandler()(err) end
+end
+
 -- Applies every setting live: rebuilds the route and redraws.
 function ns.Apply()
 	Shy:Fire("SHY_SWITCH", "shyquest")   -- the quest window's switch in layout mode follows its setting
@@ -839,12 +1176,12 @@ function ns.Apply()
 	ns.Zones.Forget()
 	ns.Guide.Forget()
 	ns.Refresh()
-	ns.XP.Apply()
-	if ns.ApplyCard then ns.ApplyCard() end
-	if ns.ApplyTracker then ns.ApplyTracker() end
-	if ns.ApplyLook then ns.ApplyLook() end
-	if ns.ApplyPins then ns.ApplyPins() end
-	for _, fn in ipairs(appliers) do fn() end
+	ApplyPart(ns.XP.Apply)
+	ApplyPart(ns.ApplyCard)
+	ApplyPart(ns.ApplyTracker)
+	ApplyPart(ns.ApplyLook)
+	ApplyPart(ns.ApplyPins)
+	for _, fn in ipairs(appliers) do ApplyPart(fn) end
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
@@ -859,14 +1196,20 @@ end
 -- Turned off with no reload: the waypoint arrow put away (it is the character's, not a setting); back as it was on.
 -- Friendly NPCs' nameplates let go as well, held again on waking.
 function T:OnSleep()
-	self.arrowWas = self:WaypointArrow()
-	if self.arrowWas then self:SetWaypointArrow(false) end
+	-- (The character's own switches kept as they were, so waking gives back exactly them.)
+	local char = ns.char
+	self.arrowWas = char and { on = char.arrow, off = char.arrowOff } or nil
+	if self:WaypointArrow() then self:SetWaypointArrow(false) end
 	Shy.Hold("nameplateShowFriendlyNpcs", nil)
 end
 
 function T:OnWake()
-	if self.arrowWas then self:SetWaypointArrow(true) end
+	local was, char = self.arrowWas, ns.char
 	self.arrowWas = nil
+	if was and char then
+		char.arrow, char.arrowOff = was.on, was.off
+		if self:WaypointArrow() and ns.Apply then ns.Apply() end
+	end
 	ns.FriendPlates()
 end
 
@@ -1036,6 +1379,14 @@ function T:Nearest(kind)
 	return find and find.Nearest and find.Nearest(kind) or nil
 end
 
+-- On ShyPanel's info bars: a right click on mail leads you to the nearest mailbox.
+if Shy.Panel then Shy.Panel.Add({ id = "mail", actions = { { key = "mailbox", text = "Lead me to a mailbox", order = 10,
+	click = function()
+		if Shy.addons.Quest ~= T then return end
+		local at = T:Nearest("mail")
+		if at then T:Go(at.map, at.x, at.y, at.name) end
+	end } } }) end
+
 function T:Find(text)
 	if ns.Find then ns.Find.Toggle(true, text) end
 end
@@ -1175,6 +1526,22 @@ end
 
 function T:Services(map)
 	return ns.Services and map and ns.Services(map) or {}
+end
+
+-- The same, for every kind of service whatever the map's switches say.
+function T:Places(map)
+	return ns.Places and map and ns.Places(map) or {}
+end
+
+-- T:PinOn(map, x, y) -> whether a numbered pin of your route stands on a place (shares) of the world map: its badge
+-- wears what is there, so draw nothing of yours under it. T:PinsSaid() -> a number that moves with where those pins
+-- stand. Bus: SHY_QUEST_PLACES as the route is drawn again (they may have moved).
+function T:PinOn(map, x, y)
+	return ns.PinOn ~= nil and ns.PinOn(map, x, y)
+end
+
+function T:PinsSaid()
+	return ns.PinsSaid and ns.PinsSaid() or 0
 end
 
 -- T:Going(map, x, y) -> whether a place (shares) is a stop of your route; T:Ungo(map, x, y) takes it off.
@@ -1451,7 +1818,7 @@ do
 	local watch = CreateFrame("Frame")
 	watch:RegisterEvent("PLAYER_LEVEL_UP")
 	watch:SetScript("OnEvent", function() C_Timer.After(0, Rethink) end)
-	C_Timer.NewTicker(60, function()
+	C_Timer.NewTicker(60, Shy.Clocked("guide: a dungeon's snooze looked at", function()
 		local snoozed = ns.char and ns.char.snoozed
 		if not snoozed then return end
 		for short in pairs(snoozed) do
@@ -1460,7 +1827,7 @@ do
 				return
 			end
 		end
-	end)
+	end))
 end
 
 -- Commands: /shy quest <word>. The ones with no help line copy a report and aren't listed.

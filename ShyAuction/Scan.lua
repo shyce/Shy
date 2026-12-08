@@ -185,32 +185,35 @@ end))
 
 -- A search's results: the lowest each, how many, in how many listings, and their going price (commodities by the
 -- unit, items by their buyout, which is the price each however many a listing holds).
+-- (The listings read, kept between searches.)
+local all = {}
 local function Searched(item, key)
-	local least, quantity, listings, all = nil, 0, 0, {}
-	local function Take(unit, n)
-		if not unit or issecretvalue(unit) or unit <= 0 then return end
-		n = n or 1
-		if not least or unit < least then least = unit end
-		quantity, listings = quantity + n, listings + 1
-		all[listings] = ns.Book.Listing(unit, n)
-	end
-	if key then
-		local n = C_AuctionHouse.GetNumItemSearchResults(key) or 0
-		for i = 1, math.min(n, K.LOOK) do
+	local least, quantity, listings = nil, 0, 0
+	wipe(all)
+	local n
+	if key then n = C_AuctionHouse.GetNumItemSearchResults(key) else n = C_AuctionHouse.GetNumCommoditySearchResults(item) end
+	n = n or 0
+	for i = 1, math.min(n, K.LOOK) do
+		local unit, count
+		if key then
 			local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
 			if r and r.buyoutAmount and r.quantity and not issecretvalue(r.quantity) and r.quantity > 0 then
-				Take(r.buyoutAmount, r.quantity)
+				unit, count = r.buyoutAmount, r.quantity
 			end
-		end
-	else
-		local n = C_AuctionHouse.GetNumCommoditySearchResults(item) or 0
-		for i = 1, math.min(n, K.LOOK) do
+		else
 			local r = C_AuctionHouse.GetCommoditySearchResultInfo(item, i)
-			if r and not issecretvalue(r.quantity) then Take(r.unitPrice, r.quantity) end
+			if r and not issecretvalue(r.quantity) then unit, count = r.unitPrice, r.quantity end
+		end
+		if unit and not issecretvalue(unit) and unit > 0 then
+			count = count or 1
+			if not least or unit < least then least = unit end
+			quantity, listings = quantity + count, listings + 1
+			all[listings] = ns.Book.Listing(unit, count)
 		end
 	end
 	ns.Book.Seen(item, least, quantity, listings, ns.Book.Going(all))
 end
+
 
 local handlers = {
 	AUCTION_HOUSE_SHOW = function()

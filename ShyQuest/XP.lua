@@ -184,9 +184,9 @@ local function CreateStrip(card)
 
 	-- The bar between the level and the percent, the same gap either side of it: each of the two is as wide
 	-- as its words.
-	strip.level = UI.Text(strip, "", 15, true)
+	strip.level = UI.Text(strip, "", UI.TYPE.card, true)
 	strip.level:SetPoint("LEFT", strip, "TOPLEFT", PAD, STRIP.top)
-	strip.percent = UI.Text(strip, "", 12, true, C.hot)
+	strip.percent = UI.Text(strip, "", UI.TYPE.body, true, C.hot)
 	strip.percent:SetPoint("RIGHT", strip, "TOPRIGHT", -PAD, STRIP.top)
 
 	strip.bar = xp:CreateBar(strip)
@@ -198,7 +198,7 @@ local function CreateStrip(card)
 	-- each after a swatch of its band's color (the color stays in the bar and the swatches: the words are plain,
 	-- a figure bright and what it is quiet).
 	local function Figure(word)
-		local figure = UI.Text(strip, "", 11, false, C.dim)
+		local figure = UI.Text(strip, "", UI.TYPE.note, false, C.dim)
 		figure.word = word
 		figure.pip = strip:CreateTexture(nil, "ARTWORK")
 		figure.pip:SetSize(STRIP.pip, STRIP.pip)
@@ -206,7 +206,7 @@ local function CreateStrip(card)
 		return figure
 	end
 	strip.ready, strip.log = Figure("ready"), Figure("in log")
-	strip.eta = UI.Text(strip, "", 11, false, C.dim)
+	strip.eta = UI.Text(strip, "", UI.TYPE.note, false, C.dim)
 	strip.eta:SetWordWrap(false)
 
 	-- A figure said and stood at the line's right end, or before the one already there (`after`); away while it
@@ -260,7 +260,7 @@ local function CreateStrip(card)
 			row:SetPoint("TOPLEFT", 0, -HEIGHT)
 			row:SetPoint("TOPRIGHT", 0, -HEIGHT)
 			row:SetHeight(REP_ROW)
-			row.percent = UI.Text(row, "", 11, true, C.hot)
+			row.percent = UI.Text(row, "", UI.TYPE.note, true, C.hot)
 			row.percent:SetPoint("RIGHT", row, "TOPRIGHT", -PAD, STRIP.repTop)
 			row.bar = xp:CreateBar(row, "rep")
 			row.bar:SetHeight(STRIP.repBar)
@@ -268,9 +268,9 @@ local function CreateStrip(card)
 			local drop = (HEIGHT - STRIP.repTop - STRIP.repBar / 2) - (1 - STRIP.top + STRIP.bar / 2)
 			row.bar:SetPoint("TOPLEFT", self.bar, "BOTTOMLEFT", 0, -drop)
 			row.bar:SetPoint("TOPRIGHT", self.bar, "BOTTOMRIGHT", 0, -drop)
-			row.left = UI.Text(row, "", 11, false, C.dim)
+			row.left = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 			row.left:SetPoint("RIGHT", row, "TOPRIGHT", -PAD, STRIP.repUnder)
-			row.name = UI.Text(row, "", 11, false, C.text)
+			row.name = UI.Text(row, "", UI.TYPE.note, false, C.text)
 			row.name:SetWordWrap(false)
 			row.name:SetPoint("LEFT", row, "TOPLEFT", PAD, STRIP.repUnder)
 			row.name:SetPoint("RIGHT", row.left, "LEFT", -STRIP.gap, 0)

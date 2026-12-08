@@ -74,7 +74,7 @@ function R.Seat(plate)
 	local size
 	if x then
 		size = math.max(SEAT.least, box.side * SEAT.share)
-		local mirrored = ns.Layout.MIRRORED[plate.kind] == true
+		local mirrored = ns.Layout.Mirrored(plate.kind)
 		x = x + (mirrored and -1 or 1) * size * SEAT.on
 		y = y - size * SEAT.up
 	else

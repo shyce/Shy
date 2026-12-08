@@ -8,26 +8,33 @@
 -- words.
 -- A profession's recipes, a workbench:
 --   the band: your rank and your skill to its cap, a glow on the bar for where Create all should take you;
---   the list: its own filter (All, Can make, Skill-ups, To learn, and with the auction house's prices Profit: the
---   recipes you know that pay, best first, then the ones you could learn now that would, each with its profit), then
---   your favorites and the game's categories
+--   the list, as wide as its filter needs: its own filter (All, Can make, Skill-ups, To learn, and with the auction
+--   house's prices Profit: the recipes you know that pay, best first, then the ones you could learn now that would,
+--   each with its profit), then your favorites and the game's categories
 --   under the family's group heads (a category with a point to gain washed from the left in the best color in it),
---   each recipe's name in the game's difficulty color with the chance of a point and how many you can make;
+--   each recipe's name in the game's difficulty color with the chance of a point and how many you can make (a name
+--   leaves out what every recipe in its category starts with, as its head says it: "Enchant Chest - ");
+--   a right click on one you know: favorite and tracking;
 --   in the title strip, the search (a name, or an item level as the game reads one) and a funnel with the game's
 --   sources and slots;
 --   the recipe on a stage: the profession's painting under a light, what it makes in its quality's color, star and
 --   pin; where it takes your skill (its colors laid over the ranks, you on them); what it needs nearby, and the
 --   recipe that builds it when you know one; its reagents, have against need and the bank's count (and, with prices,
---   what they cost); what it is worth: what it sells for against its reagents, what you lack and whether your gold
+--   what they cost); for an enchant, the item it goes on: picked from what you have, or left for the cursor to ask;
+--   what it is worth: what it sells for against its reagents, what you lack and whether your gold
 --   covers it, a recipe you don't know's own price and the crafts that pay it back; what it makes
---   as the game describes it; the foot: a count you step or type, the skill it should give, Create all, Create; while making,
+--   as the game describes it, or what an enchant does; the foot: a count you step or type where more than one can be
+--   made, the skill it should give, Create all, Create in the game's own word; while making,
 --   the batch on one bar, a piece for each, the ones that gave a point lit; for a recipe you don't know yet, where
 --   to learn it.
 -- Down the right edge, tabs as the spellbook's: your professions, then each one with recipes, its skill under it.
 --
 -- Opening a profession and a profession's spells are casts, so those buttons are secure, and like the spellbook the
--- window can't be dragged in a fight. Crafting is the game's C_TradeSkillUI.CraftRecipe from our button's click; an
--- enchant is cast (the cursor then asks for the item), as enchanting is done.
+-- window can't be dragged in a fight. Crafting is the game's own two calls from Create's click, as its window makes
+-- them: C_TradeSkillUI.CraftEnchant onto the item picked for an enchant, else CraftRecipe (for an enchant with no item
+-- picked, the cursor then asks for one).
+-- A recipe the game opens (a tracked one clicked) is the one shown. Another addon asks for one with a count, and to
+-- make them, through Shy.addons.Skin:Make (ShyQuest's errands); opening its profession is the asker's secure cast.
 -- Built out of a fight: a window first loaded in one stays the game's until it ends.
 
 local ADDON, ns = ...
@@ -46,7 +53,7 @@ local L = {
 	band = 34,               -- the head band under the title strip: rank, skill, what's ahead
 	key = 22, barIn = 3,     -- its row (Link's height) and the skill bar's inset from the row's top and foot
 	bandGap = 12,            -- between the rank, the bar, what's ahead and Link
-	list = 292,              -- the list's width
+	list = 292,              -- the list's width, at the least (its filter may need more)
 	seg = 24,                -- its filter
 	head = 28, fold = 20, row = 30, rowGap = 2, groupTop = 3, groupFoot = 4, between = 4,   -- a group's head and its fold, a recipe row
 	rail = 17, branch = 26, indent = 28,   -- the group's rail, where a branch ends, where its rows begin
@@ -55,9 +62,12 @@ local L = {
 	out = 62, reag = 34,     -- the made item's slot, a reagent's
 	cardH = 44,              -- a reagent's card (two a row share the recipe's width)
 	foot = 28,
-	qty = 96, step = 28,     -- the count's plate, and a step on either end of it
+	qty = 96,                -- the count's plate
 	create = 112, createAll = 132,   -- Create, and Create all beside it
+	clear = 20,              -- the × that clears an enchant's item
+	rowEnd = 5, rowSep = 4,  -- a row's right edge to what stands at it (count, odds, pin), and between two of those
 	most = 999,              -- the most a count may be
+	ask = 10,                -- seconds a recipe asked for waits for the game to list it
 	batch = 7,               -- the batch's bar
 	cut = 5, cutEvery = { 1, 5, 10, 25, 50, 100, 250 },   -- the least room between its cuts, and the steps they may take
 	pane = 148, cardGap = 8, -- a primary profession's card, and between two cards
@@ -68,7 +78,6 @@ local L = {
 L.head0 = HEAD.line + UI.LINE   -- the header's foot
 L.segTop = L.head0 + L.band + 8
 L.listTop = L.segTop + L.seg + 6
-L.detail = L.pad + L.list + L.gap + 9
 L.top = L.head0 + 46
 local ICON = Shop.ICON
 local DIFF = Enum.TradeskillRelativeDifficulty
@@ -84,15 +93,23 @@ local MODES = { "all", "make", "ups", "learn", "profit" }
 local WORDS = {
 	modes = { "All", "Can make", "Skill-ups", "To learn" },
 	favorites = "Favorites", ahead = "All %d should take you to |cffffffff%d|r", learnAhead = "Orange for you until |cffffffff%d|r",
+	aheadMore = "%d more should take you to |cffffffff%d|r",
 	up = "%s went up to |cffffffff%d|r", ups = "Skill-ups", point = "%d gives a skill-up", points = "%d give a skill-up",
 	noPoints = "No skill-ups left", ready = "%d you can make now", recipes = "%d to learn", you = "You, %d",
 	always = "A point every time until |cffffffff%d|r.", now = "%d%% right now", grey = "grey at %d",
 	learnOdds = "Orange as soon as you learn it. A point every time until |cffffffff%d|r.",
-	needs = "Needs", reagents = "Reagents", enough = "enough for %d", makes = "What it makes", bank = "%d in your bank",
-	build = "Build one: %s", createAll = "Create all (%d)", createNone = "Create all", worth = "About |cffffffff+%d|r skill",
+	reagents = "Reagents", enough = "enough for %d", makes = "What it makes", does = "What it does", makesN = "Makes %s",
+	bank = "%d in your bank",
+	build = "Build one: %s", createAll = "Create all", enchantAll = "Enchant all", allN = "%s (%d)",
+	worth = "About |cffffffff+%d|r skill",
 	making = "Making %d of %d", secLeft = "%d sec left", minLeft = "%d min left", learn = "How to learn it",
-	short = "Short of reagents", missing = "Something it needs is missing", needsA = "Needs %s",
+	short = "Short of reagents", missing = "Something it needs is missing", needsA = "Needs %s", readyIn = "Ready in %s",
+	cantNow = "You can't make this right now",
+	target = "Item to enchant", targetLater = "or pick it after you click Enchant", pickTarget = "Pick an item",
+	pickSay = "From your bags or what you wear", worn = "You wear it", inBags = "In your bags", inBagsN = "%d in your bags",
+	noTargets = "Nothing you have takes this enchant",
 	favorite = "Favorite", unfavorite = "Not a favorite", track = "Track", untrack = "Stop tracking",
+	addFavorite = "Add to favorites", dropFavorite = "Take out of favorites",
 	trackSay = "Its reagents count up on your screen as you gather them.",
 	link = "Link", post = "Post it in", theirs = "%s [%s]",
 	profit = "Profit", forProfit = "Make for profit", learnProfit = "Learn for profit", paying = "%d make a profit",
@@ -117,6 +134,12 @@ local heads = {}     -- its groups in the list's order: { key, name, recipes }
 local tally = { all = 0, make = 0, ups = 0 }   -- what each filter would show (the learned ones)
 local picked         -- the recipe shown
 local count = 1      -- how many Create makes
+local allOf = 0      -- what Create all makes now (0: there's no Create all)
+local target         -- the item an enchant goes on ({ recipe, guid }): kept until cleared, another recipe shown, or it's gone
+local prefixes = {}  -- category -> { lead: what every recipe seen in it starts with up to " - " (false once one doesn't), n }
+local folded = {}    -- recipe -> already counted into prefixes
+local listW = L.list -- the list's width: its filter's whole, at the least L.list
+local wanted         -- a craft clicked for and not begun: { recipe, total, icon, color }; nothing is under way until its cast starts
 local making         -- crafting: { recipe, total, skill (at the start), last (skill), ups (craft -> gave a point), icon, color, span (a cast's seconds) }
 local page = "book"  -- "book" (your professions) or "craft" (a profession's recipes)
 local mode = "all"   -- the list's filter
@@ -128,6 +151,8 @@ local made = {}      -- recipe -> what one craft makes and needs, for pricing ({
 local plans = {}     -- recipe -> its plan at the auction house's prices (the list's), or false; let go when prices change
 local byLevel        -- the search is a level range ("~20", "20-30"), not words
 local hidden = 0     -- sources and slots the funnel leaves out
+local asked          -- a recipe to show once the game lists it ({ id, n, at }): asked for (T:Make), or the game opened it
+local reveal         -- the recipe just shown that way: the list scrolls to it
 local Refresh, Stale
 
 local function Frame() return ProfessionsFrame end
@@ -137,8 +162,13 @@ local SIDE = { side = "LEFT", reach = TAB.w }
 -- The game's tooltip for a piece of the window, at its picture's top right corner.
 local function TipAt(piece) return UI.GameTipAt(piece, piece.icon) end
 
+-- Where the recipe starts: past the list, whose width its filter sets (LayList).
+local function DetailX() return L.pad + listW + L.gap + 9 end
+-- The split between the list and the recipe.
+local function SplitX() return L.pad + listW + L.gap / 2 end
+
 -- The room the recipe has now: the window flows, so what is measured is laid at its body's width (UI.Body).
-local function Wide() return math.floor(UI.BodySize(own.box) - L.detail - L.right) end
+local function Wide() return math.floor(UI.BodySize(own.box) - DetailX() - L.right) end
 
 local function Text(parent, font, color)
 	return Shop.Text(parent, font, color)
@@ -149,6 +179,11 @@ local function Global(name)
 end
 
 local function Dot() return " \194\183 " end
+
+-- Words in one of the game's colors (a difficulty's, an item quality's).
+local function Hued(c, text)
+	return ("|cff%02x%02x%02x%s|r"):format(math.floor(c.r * 255 + 0.5), math.floor(c.g * 255 + 0.5), math.floor(c.b * 255 + 0.5), text)
+end
 
 -- Reading the professions
 
@@ -222,6 +257,72 @@ local function Local()
 		or C_TradeSkillUI.IsTradeSkillLinked())
 end
 
+-- Recipes made here: your own, or an NPC's made from your reagents (the game's window has Create for both).
+local function Crafting()
+	return Local() or C_TradeSkillUI.IsNPCCrafting()
+end
+
+-- An enchant, as the game's own page tells one: it goes on an item rather than making one.
+local function Enchant(id)
+	local schematic = C_TradeSkillUI.GetRecipeSchematic(id, false)
+	return schematic ~= nil and schematic.recipeType == Enum.TradeskillRecipeType.Enchant
+end
+
+-- A recipe that can be tracked, as the game's: your own, with reagents to gather.
+local function Trackable(r)
+	return r.learned and Local() and not r.isGatheringRecipe and not C_TradeSkillUI.HasNoReagentCost(r.recipeID)
+end
+
+-- Whether a category's head says every word of a lead ("Chest Enchants" says "Enchant Chest", "Amulet Enchants"
+-- doesn't say "Enchant Necklace"): case and a plural's s aside.
+local function Says(head, lead)
+	if type(head) ~= "string" or issecretvalue(head) then return false end
+	local words = {}
+	for w in head:lower():gmatch("%S+") do words[(w:gsub("s$", ""))] = true end
+	for w in lead:lower():gmatch("%S+") do
+		if not words[(w:gsub("s$", ""))] then return false end
+	end
+	return true
+end
+
+-- What every recipe in a category starts with, up to " - " ("Enchant Chest"), where its head says it: its rows leave
+-- it out. Learned from every recipe the game lists in it, whatever the filter, and only once two share it (one
+-- recipe alone says nothing of the rest). A head that doesn't say it keeps it on every row, whatever the list.
+local function Fold(r)
+	if folded[r.recipeID] then return end
+	folded[r.recipeID] = true
+	local cut = r.name:find(" - ", 1, true)
+	local lead = cut and r.name:sub(1, cut - 1) or false
+	local p = prefixes[r.categoryID]
+	if not p then
+		local about = lead and C_TradeSkillUI.GetCategoryInfo(r.categoryID)
+		if lead and not Says(about and about.name, lead) then lead = false end
+		prefixes[r.categoryID] = { lead = lead, n = 1 }
+	elseif p.lead ~= lead then
+		p.lead = false
+	else
+		p.n = p.n + 1
+	end
+end
+
+-- A recipe's name in its row: without its category's shared start where its category's head stands over it.
+local function RowName(r, inCategory)
+	local p = inCategory and prefixes[r.categoryID]
+	if not (p and p.lead and p.n > 1) then return r.name end
+	return r.name:sub(#p.lead + 4)
+end
+
+-- The item an enchant goes on, while it still takes it: the pick and where it is. Let go once another recipe is shown
+-- or the item is gone.
+local function TargetOf(id)
+	if not target then return nil end
+	if target.recipe == id then
+		local at = C_Item.GetItemLocation(target.guid)
+		if at and C_Item.DoesItemExist(at) and C_TradeSkillUI.IsEnchantTargetValid(id, target.guid, {}) then return target, at end
+	end
+	target = nil
+end
+
 -- Pricing: the auction house's prices, when ShyAuction is in.
 local function Auction() return Shy.addons.Auction end
 
@@ -279,13 +380,14 @@ local function Read()
 	local searching = byLevel or (C_TradeSkillUI.GetRecipeItemNameFilter() or "") ~= ""
 	local learning = mode == "learn"
 	local profiting = mode == "profit"
-	local mine = Local()
+	local crafting = Crafting()
 	local byKey, favorites = {}, nil
 	local all, make, ups = 0, 0, 0
 	for _, id in ipairs(C_TradeSkillUI.GetFilteredRecipeIDs() or {}) do
 		local r = C_TradeSkillUI.GetRecipeInfo(id)
 		if r and not r.isDummyRecipe and (searching or C_TradeSkillUI.IsRecipeInSkillLine(id, info.professionID)) then
-			local n = (r.learned and mine) and C_TradeSkillUI.GetCraftableCount(id) or 0
+			Fold(r)
+			local n = (r.learned and crafting) and C_TradeSkillUI.GetCraftableCount(id) or 0
 			r.made = n
 			if r.learned then
 				all = all + 1
@@ -333,14 +435,24 @@ local function Read()
 		end
 	end
 	if not learning then tally.all, tally.make, tally.ups = all, make, ups end
-	-- The recipe shown stays while it is listed; else the first you can make, else the first.
-	local still
+	-- The recipe shown: one asked for once it is listed, its group open and its count set; else the one shown while
+	-- it is listed; else the first you can make, else the first. (An ask the game never answers is let go.)
+	if asked and GetTime() - asked.at > L.ask then asked = nil end
+	local still, want
 	for _, group in ipairs(heads) do
 		for _, r in ipairs(group.recipes) do
 			if picked and r.recipeID == picked.recipeID then still = r end
+			if asked and r.recipeID == asked.id then
+				want = r
+				folds[group.key] = nil
+			end
 		end
 	end
-	if not still then
+	if want then
+		still, count, reveal = want, asked.n, want.recipeID
+		asked = nil
+		if own.count then own.count:ClearFocus() end
+	elseif not still then
 		for _, group in ipairs(heads) do
 			for _, r in ipairs(group.recipes) do
 				if not still and (r.made or 0) > 0 then still = r end
@@ -403,15 +515,75 @@ end
 
 -- Making
 
+-- The game's own two calls, as its window makes them, from a click: an enchant onto the item picked for it, else
+-- the recipe (an enchant with no item picked: the cursor asks for one). A click only asks. The game may ask you first
+-- (an item already enchanted) or refuse, so the batch starts when its cast does (UNIT_SPELLCAST_START), as many as
+-- the game says it has to make, and a click again asks again in its place. An ask never begun shows nothing.
 local function Craft(n)
-	if not picked or n < 1 or picked.isEnchantingRecipe or not picked.learned then return end
+	if not picked or n < 1 or not picked.learned then return end
+	local id = picked.recipeID
+	local into, at = TargetOf(id)
+	local cursor = not into and Enchant(id)
 	-- Its points are lit in the color it gives them in now (yellow where it's grey: none should come).
 	local d = DIFFICULTY[picked.relativeDifficulty]
 	local c = (d and picked.relativeDifficulty ~= DIFF.Trivial) and d[1] or FAIR_DIFFICULTY_COLOR
-	making = { recipe = picked.recipeID, total = n, skill = Skill(), last = Skill(), ups = {}, icon = picked.icon,
-		color = { c.r, c.g, c.b } }
-	C_TradeSkillUI.CraftRecipe(picked.recipeID, n)
+	wanted = { recipe = id, total = cursor and 1 or n, icon = picked.icon, color = { c.r, c.g, c.b } }
+	if cursor then
+		C_TradeSkillUI.CraftRecipe(id, 1)
+	elseif into then
+		C_TradeSkillUI.CraftEnchant(id, n, {}, at)
+	else
+		C_TradeSkillUI.CraftRecipe(id, n)
+	end
 	Stale()
+end
+
+-- The craft asked for has begun: its batch is under way, this one and what the game has left to make (`done` of them
+-- made already: an instant one).
+local function Begin(done)
+	local w = wanted
+	wanted = nil
+	local left = C_TradeSkillUI.GetRemainingRecasts()
+	local total = left and (left + 1 + done) or w.total
+	making = { recipe = w.recipe, total = math.max(1, total), skill = Skill(), last = Skill(), ups = {}, icon = w.icon,
+		color = w.color }
+end
+
+-- A spell event's spell is the recipe's (a secret one is no one's).
+local function Is(spellID, rec)
+	return rec ~= nil and spellID ~= nil and not issecretvalue(spellID) and spellID == rec.recipe
+end
+
+-- An enchant's item let go: the cursor asks for one again.
+local function ClearTarget()
+	if not target then return end
+	PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+	target = nil
+	Stale()
+end
+
+-- What you have that takes the enchant shown, the game's own list of them: a click on one picks it.
+local function WriteTargets(root)
+	if not picked then return end
+	local id = picked.recipeID
+	local shown = 0
+	for _, guid in ipairs(C_TradeSkillUI.GetEnchantItems(id, {}) or {}) do
+		local at = C_Item.GetItemLocation(guid)
+		if at and C_Item.DoesItemExist(at) then
+			local item = C_Item.GetItemID(at)
+			local quality = C_Item.GetItemQuality(at)
+			local c = quality and ITEM_QUALITY_COLORS[quality]
+			local name = C_Item.GetItemName(at) or ""
+			local entry = root:CreateButton(c and Hued(c, name) or name, function()
+				target = { recipe = id, guid = guid }
+				Stale()
+			end)
+			entry:SetIcon(C_Item.GetItemIcon(at) or C_Item.GetItemIconByID(item))
+			entry:SetSub(at:IsEquipmentSlot() and WORDS.worn or WORDS.inBags)
+			shown = shown + 1
+		end
+	end
+	if shown == 0 then root:CreateTitle(WORDS.noTargets) end
 end
 
 -- A secure button: mouse only, acting on the release (a press can start nothing here).
@@ -431,7 +603,7 @@ local function Bar(parent, width, height)
 	Skin.Hatch(bar:GetStatusBarTexture())
 	-- A framed track, so the room still to go reads on any painting.
 	UI.Skin(bar, C.bg, C.border)
-	bar.text = Text(bar, UI.NameFont(10), C.text)
+	bar.text = Text(bar, UI.NameFont(UI.TYPE.small), C.text)
 	bar.text:SetPoint("RIGHT", -4, 0)
 	return bar
 end
@@ -493,14 +665,14 @@ end
 
 local function PaintTab(tab, on)
 	local r, g, b = Theme.Accent()
-	tab.wash:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.3), CreateColor(r, g, b, 0))
+	Shy.Gradient(tab.wash, "HORIZONTAL", r, g, b, 0.3, r, g, b, 0)
 	local h = C.hot
-	tab.hot:SetGradient("HORIZONTAL", CreateColor(h[1], h[2], h[3], 0.16), CreateColor(h[1], h[2], h[3], 0))
+	Shy.Gradient(tab.hot, "HORIZONTAL", h[1], h[2], h[3], 0.16, h[1], h[2], h[3], 0)
 	tab.line:SetGradient("VERTICAL", CreateColor(Shy.Brand.Ramp(0)), CreateColor(Shy.Brand.Ramp(1)))
 	tab.wash:SetShown(on)
 	tab.line:SetShown(on)
 	tab.slot:Steel(on and C.hot or nil)
-	local v = on and 1 or 0.74
+	local v = on and 1 or UI.TAB_DIM
 	tab.icon:SetVertexColor(v, v, v)
 	-- Its skill, in whole pixels.
 	local has = tab.cap ~= nil and tab.cap > 0
@@ -534,7 +706,7 @@ local function SpellButton(parent, key)
 	b.icon:SetPoint("LEFT")
 	b.icon:SetTexCoord(unpack(ICON))
 	b.slot = Slot.New(b, { to = b.icon, icon = b.icon })
-	b.name = Text(b, UI.TitleFont(13), C.text)
+	b.name = Text(b, UI.TitleFont(UI.TYPE.label), C.text)
 	b.name:SetPoint("LEFT", L.spell + 8, 0)
 	b.name:SetPoint("RIGHT", 0, 0)
 	b:SetScript("OnEnter", function(self)
@@ -558,7 +730,7 @@ local function Card(key, w, h, primary)
 	card.burn:SetAllPoints()
 	card.burn:SetColorTexture(1, 1, 1, 1)
 	card.rim = card:CreateTexture(nil, "BORDER")
-	card.rim:SetTexture(UI.EDGE)
+	UI.Mipped(card.rim, UI.EDGE)
 	card.rim:SetTextureSliceMargins(UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE)
 	card.rim:SetPoint("TOPLEFT", -1, 1)
 	card.rim:SetPoint("BOTTOMRIGHT", 1, -1)
@@ -567,15 +739,15 @@ local function Card(key, w, h, primary)
 	card.icon:SetPoint("TOPLEFT", L.cardIn, -L.cardIn)
 	card.icon:SetTexCoord(unpack(ICON))
 	card.slot = Slot.New(card, { to = card.icon, icon = card.icon, hover = false })
-	card.name = Text(card, UI.TitleFont(18), C.head)
+	card.name = Text(card, UI.TitleFont(UI.TYPE.heading), C.head)
 	card.name:SetPoint("TOPLEFT", card.icon, "TOPRIGHT", 10, -1)
 	card.bar = Bar(card, math.min(260, w - 90))
 	card.bar:SetPoint("BOTTOMLEFT", card.icon, "BOTTOMRIGHT", 10, 2)
 	-- An empty slot: its heading where a profession's name stands, the game's words wrapping under it.
-	card.missing = Text(card, UI.TitleFont(16), C.head)
+	card.missing = Text(card, UI.TitleFont(UI.TYPE.lead), C.head)
 	card.missing:SetPoint("TOPLEFT", card.icon, "TOPRIGHT", 10, -1)
 	card.missing:SetPoint("RIGHT", card, "RIGHT", -16, 0)
-	card.words = Text(card, UI.TextFont(12), C.dim)
+	card.words = Text(card, UI.TextFont(UI.TYPE.body), C.dim)
 	card.words:SetPoint("TOPLEFT", card.missing, "BOTTOMLEFT", 0, -6)
 	card.words:SetPoint("RIGHT", card, "RIGHT", -16, 0)
 	card.words:SetJustifyV("TOP")
@@ -706,7 +878,7 @@ local function Row(i)
 	if row then return row end
 	row = CreateFrame("Button", nil, own.list.content)
 	row:SetHeight(L.row)
-	row:RegisterForClicks("LeftButtonUp")
+	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	-- Picked: your color washed in from the left with a fine line of it at the edge, as a group head wears a meaning
 	-- color. Under the mouse: the head's own glow. (Both behind the words: a HIGHLIGHT texture draws over them.)
 	row.lit = row:CreateTexture(nil, "BACKGROUND")
@@ -722,7 +894,7 @@ local function Row(i)
 	row.edge:Hide()
 	row.hot = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	row.hot:SetAllPoints()
-	UI.Paint(row.hot, C.hot, 0.09)
+	UI.Paint(row.hot, C.hot, UI.HOVER.row)
 	row.hot:Hide()
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(Slot.SIZES.small, Slot.SIZES.small)
@@ -731,44 +903,65 @@ local function Row(i)
 	row.slot = Slot.New(row, { to = row.icon, icon = row.icon, size = Slot.SIZES.small, hover = false })
 	row.pill = row:CreateTexture(nil, "ARTWORK")
 	row.pill:SetHeight(16)
-	row.pill:SetPoint("RIGHT", -5, 0)
+	row.pill:SetPoint("RIGHT", -L.rowEnd, 0)
 	row.pill:SetColorTexture(1, 1, 1, 1)
-	row.count = Text(row, UI.NameFont(10), C.good)
+	row.count = Text(row, UI.NameFont(UI.TYPE.small), C.good)
 	row.count:SetPoint("CENTER", row.pill, "CENTER", 0, 0)
 	row.lock = row:CreateTexture(nil, "ARTWORK")
-	row.lock:SetTexture(Skin.GLYPH.lock)
+	UI.Mipped(row.lock, Skin.GLYPH.lock)
 	UI.GlyphFit(row.lock, 10)
-	row.lock:SetPoint("RIGHT", -8, 0)
+	row.lock:SetPoint("RIGHT", -L.rowEnd, 0)
 	UI.Tint(row.lock, C.dim)
-	row.pct = Text(row, UI.NameFont(10), C.dim)
-	row.pct:SetPoint("RIGHT", -32, 0)
+	row.pct = Text(row, UI.NameFont(UI.TYPE.small), C.dim)
 	row.pct:SetJustifyH("RIGHT")
-	row.profit = Text(row, UI.NameFont(10), C.good)
+	row.profit = Text(row, UI.NameFont(UI.TYPE.small), C.good)
 	row.profit:SetPoint("LEFT", row, "LEFT", 36, -7)
 	row.pin = row:CreateTexture(nil, "ARTWORK")
-	row.pin:SetTexture(Skin.GLYPH.pin)
+	UI.Mipped(row.pin, Skin.GLYPH.pin)
 	UI.GlyphFit(row.pin, 11)
 	UI.Tint(row.pin, C.hot)
-	row.name = Text(row, UI.NameFont(12), C.text)
+	row.name = Text(row, UI.NameFont(UI.TYPE.body), C.text)
 	row.name:SetPoint("LEFT", 36, 0)
-	row.name:SetPoint("RIGHT", row, "RIGHT", -70, 0)
+	row.name:SetWordWrap(false)
 	row:SetScript("OnClick", function(self, button)
-		if not self.recipe then return end
+		local r = self.recipe
+		if not r then return end
+		local id = r.recipeID
+		-- A right click on one you know: the game's favorite and tracking, as its own list has them.
+		if button == "RightButton" then
+			if not (r.learned and Local()) then return end
+			UI.ContextMenu(self, function(root)
+				root:CreateButton(r.favorite and WORDS.dropFavorite or WORDS.addFavorite, function()
+					C_TradeSkillUI.SetRecipeFavorite(id, not r.favorite)
+					Stale()
+				end)
+				if Trackable(r) then
+					local on = C_TradeSkillUI.IsRecipeTracked(id, false)
+					root:CreateButton(on and WORDS.untrack or WORDS.track, function()
+						C_TradeSkillUI.SetRecipeTracked(id, not on, false)
+						Stale()
+					end)
+				end
+			end)
+			return
+		end
 		if IsModifiedClick() then
-			local id = self.recipe.recipeID
-			if not HandleModifiedItemClick(C_TradeSkillUI.GetRecipeLink(id)) and IsModifiedClick("RECIPEWATCHTOGGLE") and self.recipe.learned then
+			if not HandleModifiedItemClick(C_TradeSkillUI.GetRecipeLink(id)) and IsModifiedClick("RECIPEWATCHTOGGLE") and Trackable(r) then
 				C_TradeSkillUI.SetRecipeTracked(id, not C_TradeSkillUI.IsRecipeTracked(id, false), false)
 				Stale()
 			end
 			return
 		end
-		Pick(self.recipe)
+		Pick(r)
 	end)
+	-- Its hover: what it makes, as the game's tooltip for the item; one that makes none (an enchant), its spell's.
 	row:SetScript("OnEnter", function(self)
 		self.hot:Show()
 		if not self.recipe then return end
+		local id = self.recipe.recipeID
 		TipAt(self)
-		GameTooltip:SetRecipeResultItem(self.recipe.recipeID)
+		local out = C_TradeSkillUI.GetRecipeOutputItemData(id)
+		if out and out.itemID then GameTooltip:SetRecipeResultItem(id) else GameTooltip:SetSpellByID(id) end
 		GameTooltip:Show()
 	end)
 	row:SetScript("OnLeave", function(self)
@@ -807,13 +1000,13 @@ local function Reagent(i)
 	r.slot = Slot.New(r, { to = r.icon, icon = r.icon })
 	r.need = r:CreateFontString(nil, "OVERLAY")
 	r.slot:Count(r.need)
-	r.name = Text(r, UI.NameFont(12), C.text)
+	r.name = Text(r, UI.NameFont(UI.TYPE.body), C.text)
 	r.name:SetPoint("TOPLEFT", L.reag + 13, -7)
 	r.name:SetPoint("RIGHT", -8, 0)
-	r.cost = Text(r, UI.NameFont(11), C.dim)
+	r.cost = Text(r, UI.NameFont(UI.TYPE.note), C.dim)
 	r.cost:SetPoint("TOPRIGHT", -8, -8)
 	r.cost:SetJustifyH("RIGHT")
-	r.have = Text(r, UI.NameFont(11), C.dim)
+	r.have = Text(r, UI.NameFont(UI.TYPE.note), C.dim)
 	r.have:SetPoint("TOPLEFT", L.reag + 13, -23)
 	r.have:SetPoint("RIGHT", -8, 0)
 	-- The gauge: have against need, a hairline under the words.
@@ -848,19 +1041,10 @@ local function Need(i)
 	n.glyph = n:CreateTexture(nil, "OVERLAY")
 	UI.GlyphFit(n.glyph, 10)
 	n.glyph:SetPoint("LEFT", 9, 0)
-	n.text = Text(n, UI.NameFont(12), C.text)
+	n.text = Text(n, UI.NameFont(UI.TYPE.body), C.text)
 	n.text:SetPoint("LEFT", 25, 0)
 	own.needs[i] = n
 	return n
-end
-
-local function Line(i)
-	local line = own.lines[i]
-	if line then return line end
-	line = { left = Text(own.item, UI.TextFont(12), C.text), right = Text(own.item, UI.TextFont(12), C.text) }
-	line.right:SetJustifyH("RIGHT")
-	own.lines[i] = line
-	return line
 end
 
 -- The skill ribbon: the recipe's orange, yellow, green and grey over the ranks, you on it.
@@ -876,7 +1060,7 @@ local function Ribbon(parent)
 		rb.segs[i] = t
 	end
 	for i = 1, 3 do
-		local cut = Text(rb, UI.NameFont(10), C.dim)
+		local cut = Text(rb, UI.NameFont(UI.TYPE.small), C.dim)
 		cut:SetJustifyH("CENTER")
 		rb.cuts[i] = cut
 	end
@@ -884,10 +1068,10 @@ local function Ribbon(parent)
 	rb.needle:SetSnapToPixelGrid(true)
 	UI.Paint(rb.needle, C.head)
 	rb.knob = rb:CreateTexture(nil, "OVERLAY", nil, 1)
-	rb.knob:SetTexture(Skin.GLYPH.dot)
+	UI.Mipped(rb.knob, Skin.GLYPH.dot)
 	UI.GlyphFit(rb.knob, 7)
 	UI.Tint(rb.knob, C.head)
-	rb.tag = Text(rb, UI.NameFont(10), C.head)
+	rb.tag = Text(rb, UI.NameFont(UI.TYPE.small), C.head)
 	return rb
 end
 
@@ -906,7 +1090,7 @@ local function SetRibbon(rb, id, learnedAt, skill, wide)
 		t:ClearAllPoints()
 		t:SetPoint("TOPLEFT", rb, "TOPLEFT", left, -8)
 		t:SetWidth(math.max(1, right - left - (i < 4 and 1 or 0)))
-		t:SetGradient("VERTICAL", CreateColor(r, g, b, 0.75), CreateColor(r, g, b, 1))
+		Shy.Gradient(t, "VERTICAL", r, g, b, 0.75, r, g, b, 1)
 	end
 	-- The ranks under it: grey's first, then yellow's and green's where they have room (a cramped range keeps
 	-- where it goes grey).
@@ -943,7 +1127,7 @@ local function BuildCraft(box)
 	local craft = CreateFrame("Frame", nil, box)
 	craft:SetAllPoints(UI.Body(box))
 	own.craft = craft
-	own.rows, own.heads, own.reagents, own.needs, own.lines = {}, {}, {}, {}, {}
+	own.rows, own.heads, own.reagents, own.needs = {}, {}, {}, {}
 
 	-- The band: your rank, your skill to its cap, a glow for what's ahead, and a word when a point comes. One row
 	-- holds it all, Link its full height and the bar a few pixels in from its top and foot (LayBand), so every edge
@@ -953,11 +1137,11 @@ local function BuildCraft(box)
 	band:SetPoint("TOPRIGHT", -L.right, -(L.head0 + (L.band - L.key) / 2))
 	band:SetHeight(L.key)
 	own.band = band
-	own.rank = Text(band, UI.TitleFont(15), C.head)
+	own.rank = Text(band, UI.TitleFont(UI.TYPE.card), C.head)
 	own.rank:SetPoint("LEFT")
 	own.bar = Bar(band, 380, L.key - 2 * L.barIn)
 	own.ghost = own.bar:CreateTexture(nil, "ARTWORK", nil, 2)
-	own.ghost:SetTexture(Skin.HATCH)
+	UI.Mipped(own.ghost, Skin.HATCH)
 	Skin.Hatch(own.ghost)
 	UI.Tint(own.ghost, C.head, 0.6)
 	own.ghost:SetPoint("TOP")
@@ -978,7 +1162,7 @@ local function BuildCraft(box)
 	own.link:SetPoint("TOPRIGHT")
 	own.link:SetPoint("BOTTOMRIGHT")
 	-- What's ahead, its words' own width, against Link; the bar fills from your rank to them.
-	own.ahead = Text(band, UI.TextFont(11), C.dim)
+	own.ahead = Text(band, UI.TextFont(UI.TYPE.note), C.dim)
 	own.ahead:SetJustifyH("RIGHT")
 	-- Laid at every draw and as the band flows: the row's height and the bar's room in whole pixels where it stands.
 	function own.LayBand()
@@ -1011,9 +1195,10 @@ local function BuildCraft(box)
 	-- The list's filter: the family's tabs, the open one lit on its line, a quiet count where it says something.
 	local modes = { unpack(WORDS.modes) }
 	if Auction() then modes[#modes + 1] = WORDS.profit end
+	-- Its words are never cut: the list is as wide as they are (LayList), at the least L.list.
 	own.filter = UI.Tabs(craft, modes, SetMode, L.list, 12, nil, { tall = L.seg, sides = 10 })
 	own.filter:SetPoint("TOPLEFT", L.pad, -L.segTop)
-	own.filter:SetRoom(L.list)
+	own.filter:HookScript("OnSizeChanged", function() if own.LayList then own.LayList() end end)
 	own.filter.selected = 1
 	for j, t in ipairs(own.filter.tabs) do
 		t.bar:SetShown(j == 1)
@@ -1024,15 +1209,19 @@ local function BuildCraft(box)
 	own.list:SetPoint("BOTTOMLEFT", L.pad, L.pad)
 	own.split = craft:CreateTexture(nil, "ARTWORK")
 	own.split:SetWidth(1)
-	own.split:SetPoint("TOPLEFT", L.pad + L.list + L.gap / 2, -L.segTop)
-	own.split:SetPoint("BOTTOMLEFT", L.pad + L.list + L.gap / 2, L.pad)
-	UI.Paint(own.split, C.border, 0.9)
+	UI.Paint(own.split, C.border, UI.RULE.line)
 
 	-- The recipe's stage: the profession's painting, a light behind what it makes.
 	local stage = CreateFrame("Frame", nil, craft)
-	stage:SetPoint("TOPLEFT", L.pad + L.list + L.gap / 2 + 1, -L.head0 - L.band)
-	stage:SetPoint("BOTTOMRIGHT", -2, 2)
 	stage:SetClipsChildren(true)
+	-- (Its light stops inside the look's frame and its work round the edge, UI.BodyFlush: again as they change.)
+	local function Stage()
+		local _, r, b = UI.BodyFlush(box)
+		stage:SetPoint("BOTTOMRIGHT", -math.max(2, r), math.max(2, b))
+	end
+	Stage()
+	Shy:On("SHY_THEME", Stage)
+	Shy:On("SHY_BODY", function(f) if f == box then Stage() end end)
 	own.stage = stage
 	-- The painting covers the stage at its own proportions, its foot and right edge kept (where the game's paintings
 	-- stand their scene), what runs past cut by the stage; laid again at every draw (DrawStage), so it fills as the
@@ -1048,7 +1237,6 @@ local function BuildCraft(box)
 
 	-- The recipe.
 	local d = CreateFrame("Frame", nil, craft)
-	d:SetPoint("TOPLEFT", L.detail, -L.top)
 	d:SetPoint("BOTTOMRIGHT", -L.right, L.pad + L.foot + 8)
 	own.detail = d
 	own.bloom = d:CreateTexture(nil, "BACKGROUND")
@@ -1056,25 +1244,30 @@ local function BuildCraft(box)
 	own.bloom:SetSize(122, 122)
 	own.bloom:SetPoint("CENTER", d, "TOPLEFT", L.out / 2, -L.out / 2)
 	UI.Tint(own.bloom, Theme.Accent, 0.5)
-	own.out = CreateFrame("Frame", nil, d)
+	-- What it makes: its hover the game's tooltip for it (an enchant's, its spell's); a modified click links it, as the
+	-- game's own slot does.
+	own.out = CreateFrame("Button", nil, d)
 	own.out:SetSize(L.out, L.out)
 	own.out:SetPoint("TOPLEFT")
 	own.out.icon = own.out:CreateTexture(nil, "ARTWORK")
 	own.out.icon:SetAllPoints()
 	own.out.icon:SetTexCoord(unpack(ICON))
 	own.out.slot = Slot.New(own.out, { icon = own.out.icon })
-	own.out:EnableMouse(true)
 	own.out:SetScript("OnEnter", function(self)
 		if not picked then return end
 		TipAt(self)
-		GameTooltip:SetRecipeResultItem(picked.recipeID)
+		if self.item then GameTooltip:SetRecipeResultItem(picked.recipeID) else GameTooltip:SetSpellByID(picked.recipeID) end
 		GameTooltip:Show()
 	end)
 	own.out:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	own.name = Text(d, UI.TitleFont(22), C.text)
+	own.out:SetScript("OnClick", function(self)
+		if not picked or not IsModifiedClick() then return end
+		HandleModifiedItemClick(self.link or C_TradeSkillUI.GetRecipeLink(picked.recipeID))
+	end)
+	own.name = Text(d, UI.TitleFont(UI.TYPE.banner), C.text)
 	own.name:SetPoint("TOPLEFT", L.out + 14, -6)
 	own.name:SetPoint("RIGHT", d, "RIGHT", -60, 0)
-	own.sub = Text(d, UI.NameFont(11), C.dim)
+	own.sub = Text(d, UI.NameFont(UI.TYPE.note), C.dim)
 	own.sub:SetPoint("TOPLEFT", L.out + 15, -34)
 	own.sub:SetPoint("RIGHT", d, "RIGHT", -60, 0)
 	-- Star and pin: the game's favorite and tracking.
@@ -1089,7 +1282,7 @@ local function BuildCraft(box)
 	end)
 	own.star:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	own.pin = UI.GlyphButton(d, Skin.GLYPH.pin, 24, function()
-		if not picked or not picked.learned then return end
+		if not picked or not Trackable(picked) then return end
 		C_TradeSkillUI.SetRecipeTracked(picked.recipeID, not C_TradeSkillUI.IsRecipeTracked(picked.recipeID, false), false)
 		Stale()
 	end, { glyph = 12 })
@@ -1104,7 +1297,7 @@ local function BuildCraft(box)
 	own.skillKick:SetPoint("LEFT")
 	own.skillKick:SetPoint("RIGHT")
 	own.ribbon = Ribbon(d)
-	own.odds = Text(d, UI.TextFont(12), C.text)
+	own.odds = Text(d, UI.TextFont(UI.TYPE.body), C.text)
 	own.needKick = Kicker(d)
 	own.needKick:SetPoint("LEFT")
 	own.needKick:SetPoint("RIGHT")
@@ -1124,9 +1317,9 @@ local function BuildCraft(box)
 	for i = 1, 3 do
 		local cell = CreateFrame("Frame", nil, own.worthPlate)
 		cell:SetHeight(42)
-		cell.label = Text(cell, UI.NameFont(10), C.dim)
+		cell.label = Text(cell, UI.NameFont(UI.TYPE.small), C.dim)
 		cell.label:SetPoint("TOPLEFT", 10, -6)
-		cell.money = Text(cell, UI.NameFont(i == 3 and 15 or 13), C.text)
+		cell.money = Text(cell, UI.NameFont(i == 3 and UI.TYPE.card or UI.TYPE.label), C.text)
 		cell.money:SetPoint("BOTTOMLEFT", 10, 6)
 		if i > 1 then
 			cell.rule = cell:CreateTexture(nil, "ARTWORK")
@@ -1137,19 +1330,64 @@ local function BuildCraft(box)
 		end
 		own.worthCells[i] = cell
 	end
-	own.worthSay = Text(d, UI.TextFont(12), C.text)
+	own.worthSay = Text(d, UI.TextFont(UI.TYPE.body), C.text)
 	own.worthSay:SetJustifyH("LEFT")
 	own.worthSay:SetWordWrap(true)
 	own.worthSay:SetSpacing(3)
+	-- An enchant's item: picked from what you have, or left for the cursor to ask once you click Enchant. A click
+	-- lists what takes it; a right click, or the ×, lets it go.
+	own.targetKick = Kicker(d)
+	own.targetKick:SetPoint("LEFT")
+	own.targetKick:SetPoint("RIGHT")
+	local into = UI.KeyPlate(CreateFrame("Button", nil, d))
+	into:SetHeight(L.cardH)
+	into:EnableMouse(true)
+	into:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	into.icon = into:CreateTexture(nil, "ARTWORK")
+	into.icon:SetSize(L.reag, L.reag)
+	into.icon:SetPoint("LEFT", 5, 0)
+	into.icon:SetTexCoord(unpack(ICON))
+	into.slot = Slot.New(into, { to = into.icon, icon = into.icon })
+	into.name = Text(into, UI.NameFont(UI.TYPE.body), C.text)
+	into.name:SetPoint("TOPLEFT", L.reag + 13, -7)
+	into.name:SetPoint("RIGHT", -(L.clear + 12), 0)
+	into.name:SetWordWrap(false)
+	into.where = Text(into, UI.NameFont(UI.TYPE.note), C.dim)
+	into.where:SetPoint("TOPLEFT", L.reag + 13, -23)
+	into.where:SetPoint("RIGHT", -(L.clear + 12), 0)
+	into.where:SetWordWrap(false)
+	into:SetScript("OnClick", function(self, button)
+		if button == "RightButton" then return ClearTarget() end
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		UI.DropMenu(self, WriteTargets)
+	end)
+	-- Its hover, once one is picked: the item as the game's tooltip has it.
+	-- (Hooked: the plate's own lights under the mouse stay.)
+	into:HookScript("OnEnter", function(self)
+		if not self.guid then return end
+		TipAt(self)
+		GameTooltip:SetItemByGUID(self.guid)
+		GameTooltip:Show()
+	end)
+	into:HookScript("OnLeave", function() GameTooltip:Hide() end)
+	into.clear = UI.GlyphButton(into, UI.CLOSE_GLYPH, L.clear, ClearTarget, { glyph = 10 })
+	into.clear:SetPoint("RIGHT", -8, 0)
+	own.target = into
 	own.itemKick = Kicker(d)
 	own.itemKick:SetPoint("LEFT")
 	own.itemKick:SetPoint("RIGHT")
 	own.item = UI.KeyPlate(CreateFrame("Button", nil, d))
+	own.lines = Shop.Lines(own.item, { font = UI.TYPE.body, pad = 10, gap = 2 })
+	-- (What an enchant does: one passage, wrapped.)
+	own.desc = Text(own.item, UI.TextFont(UI.TYPE.body), C.text)
+	own.desc:SetPoint("TOPLEFT", 10, -10)
+	own.desc:SetJustifyH("LEFT")
+	own.desc:SetWordWrap(true)
+	own.desc:SetSpacing(2)
 
 	-- The foot, one line under a hairline: how many (a stepper you can also type in) and the skill they should give,
 	-- then Create all and Create; while making, the batch; for a recipe you don't know, where to learn it.
 	local foot = CreateFrame("Frame", nil, craft)
-	foot:SetPoint("BOTTOMLEFT", L.detail, L.pad + 2)
 	foot:SetPoint("BOTTOMRIGHT", -L.right, L.pad + 2)
 	foot:SetHeight(L.foot)
 	own.foot = foot
@@ -1158,105 +1396,46 @@ local function BuildCraft(box)
 	own.footRule:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", 0, 9)
 	own.footRule:SetHeight(1)
 	own.footRule:SetColorTexture(1, 1, 1, 1)
-	own.qty = UI.KeyPlate(CreateFrame("Button", nil, foot))
-	own.qty:SetSize(L.qty, L.foot)
-	own.qty:SetPoint("LEFT")
-	-- A step: its sign alone on the stepper's plate, brighter under the mouse.
-	local function Step(sign, by, side)
-		local b = CreateFrame("Button", nil, own.qty)
-		b:SetSize(L.step, L.foot)
-		b:SetPoint(side, 0, 0)
-		b.text = Text(b, UI.NameFont(15), C.dim)
-		b.text:SetPoint("CENTER", 0, 1)
-		b.text:SetText(sign)
-		b:SetScript("OnClick", function(self)
-			if self.off then return end
-			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-			own.count:ClearFocus()
-			count = math.max(1, math.min(L.most, count + by))
-			Refresh()
-		end)
-		b:SetScript("OnEnter", function(self) if not self.off then UI.Ink(self.text, C.hot) end end)
-		b:SetScript("OnLeave", function(self) UI.Ink(self.text, self.off and C.border or C.dim) end)
-		function b:SetOff(off)
-			self.off = off
-			UI.Ink(self.text, off and C.border or C.dim)
-		end
-		return b
-	end
-	own.less = Step("\226\136\146", -1, "LEFT")
-	own.more = Step("+", 1, "RIGHT")
-	-- The count, typed: digits only, read as you type (the skill beside it follows); Enter or a click away settles
-	-- it to what you can make, Escape puts back what was there.
-	local box = CreateFrame("EditBox", nil, own.qty)
-	box:SetPoint("TOPLEFT", L.step, 0)
-	box:SetPoint("BOTTOMRIGHT", -L.step, 0)
-	box:SetFontObject(UI.NameFont(14))
-	box:SetShadowOffset(1, -1)
-	box:SetShadowColor(0, 0, 0, 1)
-	UI.Ink(box, C.head)
-	box:SetJustifyH("CENTER")
-	box:SetAutoFocus(false)
-	box:SetNumeric(true)
-	box:SetMaxLetters(#tostring(L.most))
-	box:SetScript("OnEditFocusGained", function(self)
-		self.was = count
-		self:HighlightText()
-		own.qty:SetTone(Theme.Accent, true)
-	end)
-	box:SetScript("OnEditFocusLost", function(self)
-		self:HighlightText(0, 0)
-		own.qty:SetTone(Theme.Accent, false)
+	-- How many: the family's count you step or type, held to what you can make (the skill beside it follows).
+	own.qty = Shop.Stepper(foot, { width = L.qty, height = L.foot, onChange = function(n)
+		count = n
 		Refresh()
-	end)
-	box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-	box:SetScript("OnEscapePressed", function(self)
-		count = self.was or count
-		self:ClearFocus()
-	end)
-	box:SetScript("OnTextChanged", function(self, typed)
-		if not typed then return end
-		local n = tonumber(self:GetText())
-		if n and n >= 1 then
-			count = math.min(L.most, n)
-			Refresh()
-		end
-	end)
-	own.count = box
+	end })
+	own.qty:SetPoint("LEFT")
+	own.count = own.qty.box
 	-- What the count should give, or why nothing can be made: quiet words beside the stepper.
-	own.worth = Text(foot, UI.NameFont(11), C.dim)
+	own.worth = Text(foot, UI.NameFont(UI.TYPE.note), C.dim)
 	own.worth:SetPoint("LEFT", own.qty, "RIGHT", 10, 0)
 	own.worth:SetJustifyH("LEFT")
 	own.worth:SetWordWrap(false)
-	own.status = Text(foot, UI.NameFont(11), C.bad)
+	own.status = Text(foot, UI.NameFont(UI.TYPE.note), C.bad)
 	own.status:SetPoint("LEFT", own.qty, "RIGHT", 10, 0)
 	own.status:SetJustifyH("LEFT")
 	own.status:SetWordWrap(true)
 	own.status:SetMaxLines(2)
-	-- Create: secure, so an enchant can be cast (its attributes set as the recipe is picked, out of a fight); a
-	-- plain recipe is made from its click afterwards.
-	local create = Secure(foot, "ShySkinProfessionCreate")
+	-- Create, in the game's word for the recipe: made from its click, as the game's own button makes it.
+	local create = CreateFrame("Button", nil, foot)
 	create:SetSize(L.create, L.foot)
 	create:SetPoint("RIGHT", 0, 0)
-	UI.ButtonFace(create, CREATE_PROFESSION or "Create")
+	UI.ButtonFace(create, CREATE_PROFESSION)
 	create:SetPrimary(true)
-	create:HookScript("PostClick", function(self)
+	create:SetScript("OnClick", function(self)
 		if self.off then return end
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		own.count:ClearFocus()
 		Craft(count)
 	end)
 	own.create = create
-	-- Create all: as many as your reagents make, in one go.
+	-- Create all: as many as can be made now, in one go (worked out as the recipe is drawn).
 	local all = CreateFrame("Button", nil, foot)
 	all:SetSize(L.createAll, L.foot)
 	all:SetPoint("RIGHT", create, "LEFT", -8, 0)
 	UI.ButtonFace(all, "")
 	all:SetScript("OnClick", function(self)
-		if self.off or not picked then return end
+		if self.off or allOf < 1 then return end
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		own.count:ClearFocus()
-		Craft(math.min(L.most, C_TradeSkillUI.GetCraftableCount(picked.recipeID)))
+		Craft(allOf)
 	end)
 	own.createAll = all
 	-- Cut short of the buttons, never under them.
@@ -1298,10 +1477,10 @@ local function BuildCraft(box)
 	bar.spark:Hide()
 	bar.ups, bar.cuts = {}, {}
 	convey.bar = bar
-	convey.text = Text(convey, UI.NameFont(12), C.text)
+	convey.text = Text(convey, UI.NameFont(UI.TYPE.body), C.text)
 	convey.text:SetPoint("TOPLEFT", convey.icon, "TOPRIGHT", 10, 1)
 	convey.text:SetWordWrap(false)
-	convey.aside = Text(convey, UI.TextFont(11), C.dim)
+	convey.aside = Text(convey, UI.TextFont(UI.TYPE.note), C.dim)
 	convey.aside:SetPoint("LEFT", convey.text, "RIGHT", 6, 0)
 	convey.aside:SetJustifyH("LEFT")
 	convey.aside:SetWordWrap(false)
@@ -1367,7 +1546,7 @@ local function BuildCraft(box)
 		for i = step, total - 1, step do
 			c = c + 1
 			local t = Piece(bar.cuts, c, 5)
-			t:SetVertexColor(0, 0, 0, 0.6)
+			t:SetVertexColor(0, 0, 0, UI.SEAM_DARK)
 			Span(t, math.floor(i * each), 1)
 			t:Show()
 		end
@@ -1395,14 +1574,33 @@ local function BuildCraft(box)
 	own.learn:SetHeight(46)
 	UI.KeyPlate(own.learn)
 	own.learn:SetTone(C.alert)
-	own.learn.title = Text(own.learn, UI.TitleFont(13), C.head)
+	own.learn.title = Text(own.learn, UI.TitleFont(UI.TYPE.label), C.head)
 	own.learn.title:SetPoint("TOPLEFT", 10, -6)
-	own.learn.words = Text(own.learn, UI.TextFont(11), C.text)
+	own.learn.words = Text(own.learn, UI.TextFont(UI.TYPE.note), C.text)
 	own.learn.words:SetPoint("TOPLEFT", 10, -23)
 	own.learn.words:SetPoint("RIGHT", -10, 0)
 	own.learn.words:SetWordWrap(true)
 	own.learn.words:SetMaxLines(2)
 	own.learn:Hide()
+
+	-- The list as wide as its filter, every word of it whole (at the least L.list); the split, the stage, the recipe
+	-- and its foot past it. Again whenever the filter's width changes (a count shown, another font).
+	function own.LayList()
+		local need = own.filter:GetWidth() or 0
+		local w = math.max(L.list, math.ceil(issecretvalue(need) and 0 or need))
+		if w == own.laidW then return end
+		own.laidW, listW = w, w
+		own.list:SetWidth(w)
+		if own.filter.rule then own.filter.rule:SetWidth(w) end
+		own.split:ClearAllPoints()
+		own.split:SetPoint("TOPLEFT", SplitX(), -L.segTop)
+		own.split:SetPoint("BOTTOMLEFT", SplitX(), L.pad)
+		stage:SetPoint("TOPLEFT", SplitX() + 1, -L.head0 - L.band)
+		d:SetPoint("TOPLEFT", DetailX(), -L.top)
+		foot:SetPoint("BOTTOMLEFT", DetailX(), L.pad + 2)
+		if Stale then Stale() end
+	end
+	own.LayList()
 end
 
 -- Building: the window
@@ -1484,7 +1682,7 @@ local function Painting(card, p)
 		card.art:Hide()
 	end
 	local q = C.panel
-	card.burn:SetGradient("HORIZONTAL", CreateColor(q[1], q[2], q[3], 0.92), CreateColor(q[1], q[2], q[3], 0.25))
+	Shy.Gradient(card.burn, "HORIZONTAL", q[1], q[2], q[3], 0.92, q[1], q[2], q[3], 0.25)
 	card.rim:SetVertexColor(Skin.colors.edge[1], Skin.colors.edge[2], Skin.colors.edge[3], 0.75)
 end
 
@@ -1611,7 +1809,10 @@ local function DrawBand()
 		C_Timer.After(4.1, Stale)
 	end
 	if key then seen[key] = skill end
-	local gain = (mine and picked and picked.learned and not making) and Ahead(picked.recipeID, picked.made or 0) or nil
+	-- What's ahead: all Create all would make where it's offered, else as many as your reagents allow one at a time
+	-- (an enchant goes on one item each).
+	local more = allOf > 0 and allOf or (picked and picked.made or 0)
+	local gain = (mine and picked and picked.learned and not making and more > 0) and Ahead(picked.recipeID, more) or nil
 	-- The ghost: from the end of the fill, its share of the bar (laid again as the bar flows).
 	own.ghostShare = (gain and gain > 0.05 and cap > 0) and math.min(gain, cap - skill) / cap or nil
 	own.ghost:SetShown(own.ghostShare ~= nil)
@@ -1622,7 +1823,7 @@ local function DrawBand()
 		local _, yellow = Ranks(picked.recipeID)
 		own.ahead:SetText(Skill() < yellow and WORDS.learnAhead:format(yellow) or "")
 	elseif gain and gain > 0.05 then
-		own.ahead:SetText(WORDS.ahead:format(picked.made, math.floor(skill + gain + 0.5)))
+		own.ahead:SetText((allOf > 0 and WORDS.ahead or WORDS.aheadMore):format(more, math.floor(skill + gain + 0.5)))
 	else
 		own.ahead:SetText("")
 	end
@@ -1667,22 +1868,29 @@ local function Badges(group)
 	return list, said .. "."
 end
 
-local function DrawRow(row, r)
+-- A recipe's row; inCategory: it stands under its category's head (not Favorites or a Profit group).
+local function DrawRow(row, r, inCategory)
 	row.recipe = r
 	row.icon:SetTexture(r.icon)
 	row.icon:SetDesaturated(not r.learned)
-	row.name:SetText(r.name)
+	row.name:SetText(RowName(r, inCategory))
 	local dif = DIFFICULTY[Difficulty(r)]
 	if r.learned and dif then row.name:SetTextColor(dif[1]:GetRGB()) else UI.Ink(row.name, C.dim) end
+	-- What stands at its right flows in from the edge (how many you can make, or the lock; the odds; the pin), and
+	-- the name runs up to the last of them: it takes only the room they leave.
+	local edge = L.rowEnd
 	local n = r.made or 0
 	row.count:SetText(n > 0 and n or "")
 	row.count:SetShown(n > 0)
 	row.pill:SetShown(n > 0)
 	if n > 0 then
-		row.pill:SetWidth(math.max(18, math.ceil(row.count:GetStringWidth()) + 10))
+		local w = math.max(18, math.ceil(row.count:GetStringWidth()) + 10)
+		row.pill:SetWidth(w)
 		UI.Paint(row.pill, C.good, 0.12)
+		edge = edge + w + L.rowSep
 	end
 	row.lock:SetShown(not r.learned)
+	if not r.learned then edge = edge + math.ceil(row.lock:GetWidth()) + L.rowSep end
 	-- The chance of a point, where it is neither every time nor never.
 	local p = r.learned and Chance(r.recipeID, Skill()) or nil
 	local odds = p and p > 0 and p < 1
@@ -1690,6 +1898,9 @@ local function DrawRow(row, r)
 	if odds then
 		row.pct:SetText(math.floor(p * 100 + 0.5) .. "%")
 		row.pct:SetTextColor(dif[1]:GetRGB())
+		row.pct:ClearAllPoints()
+		row.pct:SetPoint("RIGHT", row, "RIGHT", -edge, 0)
+		edge = edge + math.ceil(row.pct:GetStringWidth()) + L.rowSep
 	end
 	-- Under its name, with the auction house's prices: its profit or its loss making one.
 	local plan = PlanOf(r)
@@ -1705,12 +1916,14 @@ local function DrawRow(row, r)
 	row.pin:SetShown(tracked == true)
 	if tracked then
 		row.pin:ClearAllPoints()
-		row.pin:SetPoint("RIGHT", row, "RIGHT", odds and -60 or -34, 0)
+		row.pin:SetPoint("RIGHT", row, "RIGHT", -edge, 0)
+		edge = edge + math.ceil(row.pin:GetWidth()) + L.rowSep
 	end
+	row.name:SetPoint("RIGHT", row, "RIGHT", -edge, 0)
 	local on = picked and picked.recipeID == r.recipeID
 	if on then
 		local cr, cg, cb = Theme.Accent()
-		row.lit:SetGradient("HORIZONTAL", CreateColor(cr, cg, cb, 0.22), CreateColor(cr, cg, cb, 0.02))
+		Shy.Gradient(row.lit, "HORIZONTAL", cr, cg, cb, 0.22, cr, cg, cb, 0.02)
 		row.edge:SetWidth(UI.BoxPixels(row, 2))
 	end
 	row.lit:SetShown(on == true)
@@ -1718,8 +1931,12 @@ local function DrawRow(row, r)
 end
 
 local function DrawList()
-	local y, rowAt = 0, 0
-	local width = L.list - 8
+	-- The filter's counts first: they set its width, and the list's (LayList).
+	own.filter:SetCount(2, tally.make > 0 and tally.make or nil)
+	own.filter:SetCount(3, tally.ups > 0 and tally.ups or nil)
+	own.LayList()
+	local y, rowAt, shown = 0, 0, nil
+	local width = listW - 8
 	for gi, group in ipairs(heads) do
 		local h = Head(gi)
 		h.key = group.key
@@ -1739,14 +1956,16 @@ local function DrawList()
 		if open then
 			y = y + L.groupTop
 			local nodes = {}
+			local inCategory = type(group.key) == "number"   -- (Favorites and the Profit groups are keyed by name)
 			for _, r in ipairs(group.recipes) do
 				rowAt = rowAt + 1
 				local row = Row(rowAt)
 				row:ClearAllPoints()
 				row:SetPoint("TOPLEFT", own.list.content, "TOPLEFT", L.indent, -y)
 				row:SetWidth(width - L.indent)
-				DrawRow(row, r)
+				DrawRow(row, r, inCategory)
 				row:Show()
+				if r.recipeID == reveal then shown = y end
 				nodes[#nodes + 1] = y - top + L.row / 2
 				y = y + L.row + L.rowGap
 			end
@@ -1759,10 +1978,11 @@ local function DrawList()
 	end
 	for i = #heads + 1, #own.heads do own.heads[i]:Hide() end
 	for i = rowAt + 1, #own.rows do own.rows[i]:Hide() end
-	own.list.content:SetSize(L.list, math.max(1, y))
+	own.list.content:SetSize(listW, math.max(1, y))
 	own.list:Update()
-	own.filter:SetCount(2, tally.make > 0 and tally.make or nil)
-	own.filter:SetCount(3, tally.ups > 0 and tally.ups or nil)
+	-- A recipe asked for: in view.
+	if shown then own.list:Reveal(shown, shown + L.row) end
+	reveal = nil
 end
 
 -- Filling the window: the recipe
@@ -1790,35 +2010,42 @@ end
 local function DrawRecipe()
 	local d = own.detail
 	d:SetShown(picked ~= nil)
-	if Free(own.foot) then own.foot:SetShown(picked ~= nil) end   -- it holds Create, a secure button
+	own.foot:SetShown(picked ~= nil)
 	own.bloom:SetShown(picked ~= nil)
+	allOf = 0
+	local into, at = TargetOf(picked and picked.recipeID)   -- (another recipe shown: the item picked is let go)
 	if not picked then return end
 	local id = picked.recipeID
 	local learned = picked.learned == true
 	local mine = Local()
+	local crafting = Crafting()
 	local skill = Skill()
 	local schematic = C_TradeSkillUI.GetRecipeSchematic(id, false)
+	local enchant = schematic ~= nil and schematic.recipeType == Enum.TradeskillRecipeType.Enchant
 	local output = C_TradeSkillUI.GetRecipeOutputItemData(id)
 	local itemID = output and output.itemID
 	local quality = itemID and C_Item.GetItemQualityByID(itemID)
+	own.out.item, own.out.link = itemID, output and output.hyperlink
 	own.out.icon:SetTexture((output and output.icon) or picked.icon)
 	own.out.icon:SetDesaturated(not learned)
 	local qc = quality and ITEM_QUALITY_COLORS[quality]
 	own.out.slot:Quality(quality)
 	own.name:SetText((itemID and ItemName(itemID)) or picked.name)
 	if qc then own.name:SetTextColor(qc.r, qc.g, qc.b) else UI.Ink(own.name, C.text) end
-	local made = schematic and schematic.quantityMin or 1
-	if schematic and schematic.quantityMax and schematic.quantityMax > made then made = made .. "-" .. schematic.quantityMax end
-	local parts = { itemID and ("Makes " .. made) or (picked.alternateVerb ~= "" and picked.alternateVerb) or "" }
+	-- Under the name: how many it makes, then its category; only what there is to say.
+	local parts = {}
+	if itemID then
+		local made = schematic and schematic.quantityMin or 1
+		if schematic and schematic.quantityMax and schematic.quantityMax > made then made = made .. "-" .. schematic.quantityMax end
+		parts[1] = WORDS.makesN:format(made)
+	end
 	local cat = C_TradeSkillUI.GetCategoryInfo(picked.categoryID)
-	if cat and cat.name then parts[#parts + 1] = cat.name end
+	if cat and type(cat.name) == "string" and cat.name ~= "" then parts[#parts + 1] = cat.name end
 	own.sub:SetText(table.concat(parts, Dot()))
 	own.star:SetShown(learned and mine)
-	own.pin:SetShown(learned and mine)
-	if learned and mine then
-		own.star:SetOn(picked.favorite == true)
-		own.pin:SetOn(C_TradeSkillUI.IsRecipeTracked(id, false) == true)
-	end
+	own.pin:SetShown(Trackable(picked))
+	if learned and mine then own.star:SetOn(picked.favorite == true) end
+	if own.pin:IsShown() then own.pin:SetOn(C_TradeSkillUI.IsRecipeTracked(id, false) == true) end
 
 	-- Where it takes your skill.
 	local y = L.out + 20
@@ -1858,13 +2085,18 @@ local function DrawRecipe()
 
 	-- What it needs nearby: the game's requirements, a cooldown, and the recipe that builds what's missing.
 	local needs = {}
-	if learned and mine then
+	if learned and crafting then
 		for _, req in ipairs(C_TradeSkillUI.GetRecipeRequirements(id) or {}) do
 			needs[#needs + 1] = { req.name, req.met, WORDS.needsA:format(req.name) }
 		end
-		local cooldown, _, charges = C_TradeSkillUI.GetRecipeCooldown(id)
-		if cooldown and cooldown > 0 and not (charges and charges > 0) then
-			local ready = "Ready in " .. SecondsToTime(cooldown)
+		-- Its cooldown, as the game's page says it: crafts left where it has charges, else when it's ready.
+		local cooldown, isDay, charges, most = C_TradeSkillUI.GetRecipeCooldown(id)
+		if most and charges and most > 0 and (charges > 0 or not cooldown) then
+			local left = Global("TRADESKILL_CHARGES_REMAINING"):format(charges, most):gsub("%.$", "")
+			needs[#needs + 1] = { left, charges > 0, left }
+		elseif cooldown and cooldown > 0 then
+			local ready = (isDay and cooldown <= SECONDS_PER_DAY) and Global("COOLDOWN_EXPIRES_AT_MIDNIGHT")
+				or WORDS.readyIn:format(SecondsToTime(cooldown))
 			needs[#needs + 1] = { ready, false, ready }
 		end
 	end
@@ -1873,7 +2105,7 @@ local function DrawRecipe()
 	for i, need in ipairs(needs) do
 		local n = Need(i)
 		n.text:SetText(need[1])   -- a tool or a fire alike: its name, ticked or crossed
-		n.glyph:SetTexture(need[2] and Skin.GLYPH.tick or UI.CLOSE_GLYPH)
+		UI.Mipped(n.glyph, need[2] and Skin.GLYPH.tick or UI.CLOSE_GLYPH)
 		UI.Tint(n.glyph, need[2] and C.good or C.bad)
 		UI.Ink(n.text, need[2] and C.text or C.bad)
 		n:SetTone(need[2] and C.good or C.bad)
@@ -1901,14 +2133,21 @@ local function DrawRecipe()
 	local plan = itemID and PlanOf(picked, true)
 	local costs = {}
 	for _, row in ipairs(plan and plan.reagents or {}) do costs[row.item] = row.unit end
-	local can = (learned and mine) and C_TradeSkillUI.GetCraftableCount(id) or 0
+	-- How many can be made at once, as the game's page works it out: none for a recipe that can't be made more than
+	-- once at a go; for an enchant, one unless the item picked stacks (then as many as you hold of it).
+	local free = C_TradeSkillUI.HasNoReagentCost(id) == true
+	local stacks = into ~= nil and (C_Item.GetItemMaxStackSize(at) or 1) > 1
+	local multi = picked.canCreateMultiple ~= false and not free and (not enchant or stacks)
+	local can = (learned and crafting) and C_TradeSkillUI.GetCraftableCount(id) or 0
+	if free and learned and crafting then can = 1 end
+	if stacks then can = math.min(can, Have(C_Item.GetItemID(at))) end
 	own.reagKick:ClearAllPoints()
 	own.reagKick:SetPoint("TOPLEFT", d, "TOPLEFT", 0, -y)
 	own.reagKick:SetPoint("RIGHT", d, "RIGHT")
-	own.reagKick:Say(WORDS.reagents, can > 0 and WORDS.enough:format(can) or nil)
+	own.reagKick:Say(WORDS.reagents, (multi and can > 0) and WORDS.enough:format(can) or nil)
 	y = y + 22
 	local shown = 0
-	local times = learned and math.max(1, count) or 1
+	local times = (learned and multi) and math.max(1, count) or 1
 	for _, slot in ipairs(schematic and schematic.reagentSlotSchematics or {}) do
 		local reagent = slot.required and slot.reagents and slot.reagents[1]
 		local item = reagent and reagent.itemID
@@ -1947,6 +2186,42 @@ local function DrawRecipe()
 	for i = shown + 1, #own.reagents do own.reagents[i]:Hide() end
 	own.reagKick:SetShown(shown > 0)
 	y = y + math.ceil(shown / 2) * (L.cardH + 8) + 6
+
+	-- An enchant's item: the one picked, or a word that you can pick one now or after you click Enchant.
+	local aiming = enchant and learned and crafting
+	own.targetKick:SetShown(aiming)
+	own.target:SetShown(aiming)
+	if aiming then
+		own.targetKick:ClearAllPoints()
+		own.targetKick:SetPoint("TOPLEFT", d, "TOPLEFT", 0, -y)
+		own.targetKick:SetPoint("RIGHT", d, "RIGHT")
+		own.targetKick:Say(WORDS.target, not into and WORDS.targetLater or nil)
+		y = y + 22
+		local t = own.target
+		t.guid = into and into.guid
+		t:SetWidth(math.floor((Wide() - 8) / 2))
+		t:ClearAllPoints()
+		t:SetPoint("TOPLEFT", d, "TOPLEFT", 0, -y)
+		t.clear:SetShown(into ~= nil)
+		t.slot:Empty(not into)
+		t.icon:SetShown(into ~= nil)
+		if into then
+			local q = C_Item.GetItemQuality(at)
+			local c = q and ITEM_QUALITY_COLORS[q]
+			t.icon:SetTexture(C_Item.GetItemIcon(at))
+			t.slot:Quality(q)
+			t.name:SetText(C_Item.GetItemName(at) or "")
+			if c then t.name:SetTextColor(c.r, c.g, c.b) else UI.Ink(t.name, C.text) end
+			local held = stacks and Have(C_Item.GetItemID(at)) or 0
+			t.where:SetText(at:IsEquipmentSlot() and WORDS.worn or (held > 1 and WORDS.inBagsN:format(held)) or WORDS.inBags)
+		else
+			t.slot:Quality(nil)
+			t.name:SetText(WORDS.pickTarget)
+			UI.Ink(t.name, C.text)
+			t.where:SetText(WORDS.pickSay)
+		end
+		y = y + L.cardH + 14
+	end
 
 	-- What it's worth: what it sells for, its reagents and the profit side by side; under them what you lack, or for a
 	-- recipe you don't know, its own price and the crafts that pay it back.
@@ -2004,103 +2279,87 @@ local function DrawRecipe()
 		end
 	end
 
-	-- What it makes, as the game describes the item: its tooltip's lines after the name, as many as fit.
-	local tip = itemID and C_TooltipInfo.GetRecipeResultItem(id)
-	local lines = (type(tip) == "table" and not issecretvalue(tip) and tip.lines) or {}
-	local used = 0
+	-- What it makes, as the game describes the item: its tooltip's lines after the name, as many as fit. One that
+	-- makes none (an enchant): what it does, in the game's words for it.
 	own.itemKick:ClearAllPoints()
 	own.itemKick:SetPoint("TOPLEFT", d, "TOPLEFT", 0, -y)
 	own.itemKick:SetPoint("RIGHT", d, "RIGHT")
-	own.itemKick:Say(WORDS.makes)
-	local ly = 8
-	local room = (select(2, UI.BodySize(own.box)) - L.top - L.pad - L.foot - 8) - y - 30
-	local inner = Wide() - 20   -- the box's width inside its padding
-	for i = 2, #lines do
-		local line = lines[i]
-		local left = line and line.leftText
-		if type(left) == "string" and not issecretvalue(left) and left ~= "" and ly + 15 <= room then
-			used = used + 1
-			local l = Line(used)
-			local right = line.rightText
-			right = type(right) == "string" and not issecretvalue(right) and right or ""
-			-- A line alone wraps to the box (a Use: line runs long), as many lines as are left; one with words at
-			-- its right stays one line, cut short of them.
-			l.left:SetWidth(right ~= "" and math.floor(inner * 0.65) or inner)
-			l.left:SetWordWrap(right == "")
-			l.left:SetMaxLines(right == "" and math.max(1, math.floor((room - ly) / 15)) or 1)
-			l.left:SetText(left)
-			l.left:ClearAllPoints()
-			l.left:SetPoint("TOPLEFT", own.item, "TOPLEFT", 10, -ly)
-			l.right:SetText(right)
-			l.right:ClearAllPoints()
-			l.right:SetPoint("TOPRIGHT", own.item, "TOPRIGHT", -10, -ly)
-			local color = line.leftColor
-			if color and color.GetRGB then l.left:SetTextColor(color:GetRGB()) else UI.Ink(l.left, C.text) end
-			local rc = line.rightColor
-			if rc and rc.GetRGB then l.right:SetTextColor(rc:GetRGB()) else UI.Ink(l.right, C.text) end
-			l.left:Show()
-			l.right:Show()
-			ly = ly + math.max(15, math.ceil(l.left:GetStringHeight())) + 2
+	own.itemKick:Say(itemID and WORDS.makes or WORDS.does)
+	local room = (select(2, UI.BodySize(own.box)) - L.top - L.pad - L.foot - 8) - y - 22
+	local tall = 0
+	if itemID then
+		own.desc:Hide()
+		tall = own.lines:Lay(C_TooltipInfo.GetRecipeResultItem(id), 2, Wide(), room)
+	else
+		own.lines:Lay(nil, 2, Wide(), room)
+		local said = C_TradeSkillUI.GetRecipeDescription(id, {}, into and into.guid or nil)
+		said = type(said) == "string" and not issecretvalue(said) and said or ""
+		own.desc:SetShown(said ~= "")
+		if said ~= "" then
+			own.desc:SetWidth(Wide() - 20)
+			own.desc:SetMaxLines(math.max(1, math.floor((room - 20) / 15)))
+			own.desc:SetText(said)
+			local h = own.desc:GetStringHeight()
+			tall = math.ceil((issecretvalue(h) or not h) and 15 or h) + 20
 		end
 	end
-	for i = used + 1, #own.lines do
-		own.lines[i].left:Hide()
-		own.lines[i].right:Hide()
-	end
-	own.itemKick:SetShown(used > 0)
-	own.item:SetShown(used > 0)
+	own.itemKick:SetShown(tall > 0)
+	own.item:SetShown(tall > 0)
 	own.item:ClearAllPoints()
 	own.item:SetPoint("TOPLEFT", d, "TOPLEFT", 0, -(y + 22))
 	own.item:SetPoint("TOPRIGHT", d, "TOPRIGHT", 0, -(y + 22))
-	own.item:SetHeight(ly + 6)
+	own.item:SetHeight(math.max(1, tall))
 
-	-- The foot.
+	-- The foot. What stops Create, in the game's own order: a recipe it won't make now (its reason), a cooldown or
+	-- something it needs nearby, then reagents.
 	local met, missing = true, nil
 	for _, need in ipairs(needs) do
 		met = met and need[2]
 		if not need[2] then missing = missing or need[3] end
 	end
-	local enchant = picked.isEnchantingRecipe == true
 	local busy = making ~= nil
-	if enchant then count = 1 end
-	count = math.max(1, math.min(count, math.max(can, 1)))
-	local why = (not met and (missing or WORDS.missing)) or (can < 1 and WORDS.short) or nil
-	local usable = learned and can > 0 and met and not busy
-	-- The count as typed stays while you type; settled, it shows what Create will make.
-	local box = own.count
-	local typing = box:HasFocus() and usable and not enchant
-	if box:HasFocus() and not typing then box:ClearFocus() end
-	if not typing then box:SetText(count) end
-	box:EnableMouse(usable and not enchant)
-	-- Beside the count, the skill it should give.
-	local gain = (usable and not enchant) and Ahead(id, count) or nil
+	local reason = picked.disabledReason
+	reason = type(reason) == "string" and not issecretvalue(reason) and reason ~= "" and reason or nil
+	local why = ((picked.disabled or picked.craftable == false) and (reason or WORDS.cantNow))
+		or (not met and (missing or WORDS.missing)) or (can < 1 and WORDS.short) or nil
+	local usable = learned and crafting and why == nil and not busy
+	-- How many: more than one only where the game makes more than one at a go; the stepper only where it can step.
+	local most = multi and math.max(1, math.min(L.most, can)) or 1
+	count = math.max(1, math.min(count, most))
+	allOf = (multi and usable) and math.min(L.most, can) or 0
+	local stepping = learned and crafting and not busy
+	local steps = stepping and usable and most > 1
+	own.qty:SetShown(steps)
+	if steps then own.qty:Set(count, 1, most) elseif own.count:HasFocus() then own.count:ClearFocus() end
+	local besideX = steps and L.qty + 10 or 0
+	own.worth:SetPoint("LEFT", own.foot, "LEFT", besideX, 0)
+	own.status:SetPoint("LEFT", own.foot, "LEFT", besideX, 0)
+	-- Beside it, the skill it should give.
+	local gain = usable and Ahead(id, count) or nil
+	-- Create and Create all, in the game's words for the recipe.
+	local function Said(s) return type(s) == "string" and s ~= "" and s or nil end
 	local create = own.create
 	create.off, create.why = not usable, why
 	create:SetAlpha(usable and 1 or 0.45)
-	if not InCombatLockdown() then
-		create:SetAttribute("type1", (enchant and usable) and "spell" or nil)
-		create:SetAttribute("spell", (enchant and usable) and id or nil)
-	end
+	create.text:SetText((enchant and CREATE_PROFESSION_ENCHANT) or Said(picked.abilityVerb) or Said(picked.alternateVerb)
+		or CREATE_PROFESSION)
 	local all = own.createAll
-	all.off = not usable
-	all:SetAlpha(usable and 1 or 0.45)
-	all.text:SetText(can > 0 and WORDS.createAll:format(math.min(L.most, can)) or WORDS.createNone)
-	own.less:SetOff(not usable or count <= 1 or enchant)
-	own.more:SetOff(not usable or count >= can or enchant)
+	all.off = allOf < 1
+	all:SetAlpha(allOf > 0 and 1 or 0.45)
+	local allWord = (enchant and WORDS.enchantAll) or Said(picked.abilityAllVerb) or WORDS.createAll
+	all.text:SetText(allOf > 0 and WORDS.allN:format(allWord, allOf) or allWord)
 	-- A recipe you don't know: the foot says where to learn it.
 	-- Someone else's list: nothing to make here, as the game's own window has it.
-	local stepping = learned and mine and not busy
 	own.learn:SetShown(not learned and mine)
-	if not InCombatLockdown() then create:SetShown(learned and mine) end
-	own.qty:SetShown(stepping)
-	all:SetShown(stepping and not enchant)
+	create:SetShown(learned and crafting and not picked.isGatheringRecipe)
+	all:SetShown(stepping and multi and not picked.isGatheringRecipe)
 	own.worth:SetShown(stepping and why == nil and gain ~= nil and gain >= 0.5)
 	own.worth:SetText(gain and WORDS.worth:format(math.floor(gain + 0.5)) or "")
 	own.status:SetShown(stepping and why ~= nil)
 	own.status:SetText(why or "")
-	own.footRule:SetShown(learned and mine)
+	own.footRule:SetShown(learned and crafting)
 	local e = C.border
-	own.footRule:SetGradient("HORIZONTAL", CreateColor(e[1], e[2], e[3], 0), CreateColor(e[1], e[2], e[3], 0.9))
+	Shy.Gradient(own.footRule, "HORIZONTAL", e[1], e[2], e[3], 0, e[1], e[2], e[3], 0.9)
 	if not learned and mine then
 		own.learn.title:SetText(WORDS.learn)
 		local source = C_TradeSkillUI.GetRecipeSourceText(id)
@@ -2133,9 +2392,9 @@ local function DrawStage()
 	own.paint:SetShown(info ~= nil)
 	if info then
 		own.paint:SetAtlas(atlas)
-		own.paint:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0.7), CreateColor(1, 1, 1, 0))
+		Shy.Gradient(own.paint, "VERTICAL", 1, 1, 1, 0.7, 1, 1, 1, 0)
 		-- Cover the stage: the window's room less the list and the band, at the painting's own proportions.
-		local w = UI.BodySize(own.box) - (L.pad + L.list + L.gap / 2 + 1) - 2
+		local w = UI.BodySize(own.box) - (SplitX() + 1) - 2
 		local h = select(2, UI.BodySize(own.box)) - (L.head0 + L.band) - 2
 		local aw, ah = info.width or 0, info.height or 0
 		if aw > 0 and ah > 0 then
@@ -2171,7 +2430,7 @@ local function Draw()
 	-- for is kept, so a profession opened while its list is built shows when it arrives).
 	local craft = page == "craft" and Open()
 	if Free(own.book) then own.book:SetShown(not craft) end
-	if Free(own.craft) then own.craft:SetShown(craft) end
+	own.craft:SetShown(craft)
 	-- The title: the profession, and whose it is when someone linked theirs (as the game's title says it).
 	local title = craft and prof and (prof.parentProfessionName or prof.professionName) or TRADE_SKILLS
 	local linked, whose = C_TradeSkillUI.IsTradeSkillLinked()
@@ -2211,8 +2470,8 @@ Stale = Shop.Later(function() Refresh() end)
 
 local EVENTS = { "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_SHOW", "TRADE_SKILL_NAME_UPDATE", "SKILL_LINES_CHANGED", "BAG_UPDATE_DELAYED",
 	"UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED",
-	"TRADE_SKILL_CLOSE", "TRADE_SKILL_FAVORITES_CHANGED", "TRACKED_RECIPE_UPDATE", "PLAYER_REGEN_ENABLED", "ITEM_DATA_LOAD_RESULT",
-	"PLAYER_MONEY" }
+	"UPDATE_TRADESKILL_CAST_STOPPED", "TRADE_SKILL_CLOSE", "TRADE_SKILL_FAVORITES_CHANGED", "TRACKED_RECIPE_UPDATE", "PLAYER_REGEN_ENABLED", "ITEM_DATA_LOAD_RESULT",
+	"PLAYER_MONEY", "OPEN_RECIPE_RESPONSE" }
 
 local function Hook()
 	local f = Frame()
@@ -2222,7 +2481,7 @@ local function Hook()
 		Refresh()
 	end)
 	f:HookScript("OnHide", function()
-		making = nil
+		making, wanted = nil, nil
 		ResetLists()
 	end)
 	-- The game moves between its pages (they are in the attic, so no OnShow comes from them): ours follows its calls.
@@ -2241,17 +2500,34 @@ local function Hook()
 			if not own.waiting[unit] then return end   -- unit is the item here: only ours draw again
 			own.waiting[unit] = nil
 		elseif event:find("^UNIT_SPELLCAST") then
-			if unit ~= "player" or not making then return end
+			if unit ~= "player" or not (making or wanted) then return end
 			local left = C_TradeSkillUI.GetRemainingRecasts() or 0
-			if event == "UNIT_SPELLCAST_SUCCEEDED" then
-				if spellID == making.recipe and left == 0 then making = nil end
+			if Is(spellID, wanted) and not making then
+				-- The craft asked for: under way once its cast starts (or an instant one leaves more to make). A
+				-- refusal leaves the ask as it is: it shows nothing, and a click a moment before it may still begin.
+				if event == "UNIT_SPELLCAST_START" then
+					Begin(0)
+				elseif event == "UNIT_SPELLCAST_SUCCEEDED" and left > 0 then
+					Begin(1)
+				end
+			elseif not making then
+				return
+			elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+				if Is(spellID, making) and left == 0 then making = nil end
 			elseif event ~= "UNIT_SPELLCAST_START" and left == 0 then
 				making = nil   -- stopped or failed with nothing more to make
 			end
+		elseif event == "UPDATE_TRADESKILL_CAST_STOPPED" then
+			-- The game's own page ends its craft here (not a scrap).
+			if unit then return end
+			making, wanted = nil, nil
+		elseif event == "OPEN_RECIPE_RESPONSE" then
+			-- The game opened a recipe (one asked for, a tracked recipe clicked): shown once it is listed.
+			if not (asked and asked.id == unit) then asked = { id = unit, n = 1, at = GetTime() } end
 		elseif event == "TRADE_SKILL_SHOW" then
 			page = "craft"
 		elseif event == "TRADE_SKILL_CLOSE" then
-			making = nil
+			making, wanted = nil, nil
 			ResetLists()
 		elseif event == "PLAYER_REGEN_ENABLED" then
 			if M.on and not own.box then M:Refresh() end   -- first loaded in a fight: built now
@@ -2280,7 +2556,7 @@ end
 
 local function Clear(m)
 	if m.on then return end   -- a repaint: the layout stays
-	making = nil
+	making, wanted = nil, nil
 	ResetLists()
 	if theirs then
 		if theirs.makeable then C_TradeSkillUI.SetOnlyShowMakeableRecipes(true) end
@@ -2308,3 +2584,33 @@ M = ns.Module({
 	Clear = Clear,
 	own = own,   -- exposed for inspection
 })
+
+-- For other addons, through Shy.addons.Skin (ShyQuest's errands): this window on recipe `id` with `n` to make, every
+-- recipe you know listed. Opening a profession is a cast, the asker's to make from a secure click: until it's open
+-- and listed, the recipe waits (a few seconds), then it's shown with its count and Create is the one press left.
+-- With its profession open it's shown now, and with `start`, from a click, it's made in that click.
+-- False while this window is off.
+function ns.T:Make(id, n, start)
+	if not M:IsOn() then return false end
+	asked = { id = id, n = math.max(1, math.min(L.most, math.floor(n or 1))), at = GetTime() }
+	local f = Frame()
+	local shown = M.on and own.box ~= nil and f ~= nil and f:IsShown()
+	if shown then
+		if mode ~= "all" then own.filter:Select(1) end
+		if (own.search:GetText() or "") ~= "" then own.search:SetText("") end
+	end
+	local here = shown and Open() and Local() and not C_TradeSkillUI.IsDataSourceChanging()
+		and C_TradeSkillUI.IsRecipeInSkillLine(id, prof.professionID)
+	if not here then return true end
+	-- Its profession is open: shown now, and made in this click.
+	local r = C_TradeSkillUI.GetRecipeInfo(id)
+	page = "craft"
+	if r then picked, count = r, asked.n end
+	-- (Not an enchant: it goes on an item you pick.)
+	if start and r and r.learned and not Enchant(id) and not making then
+		local can = math.min(asked.n, C_TradeSkillUI.GetCraftableCount(id) or 0)
+		if can > 0 then Craft(can) end
+	end
+	Refresh()
+	return true
+end

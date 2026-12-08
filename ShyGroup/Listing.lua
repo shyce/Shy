@@ -19,6 +19,33 @@ L.STYLES = {
 	{ value = Enum.LFGEntryGeneralPlaystyle.Expert,     text = GROUP_FINDER_GENERAL_PLAYSTYLE4 },
 }
 
+-- Voice chat for the group, as the game's window offers it: Discord only where the game has it on. Kept by name;
+-- the game's value is read as the listing goes out.
+local VOICE = { none = "None", legacy = "Legacy", discord = "Discord", custom = "Custom" }
+local VOICE_WORDS = { none = "VOICE_CHAT_MODE_NONE", legacy = "VOICE_CHAT_MODE_LEGACY", discord = "VOICE_CHAT_MODE_DISCORD",
+	custom = "VOICE_CHAT_MODE_CUSTOM" }
+local VOICE_ORDER = { "none", "discord", "legacy", "custom" }
+
+function L.Voices()
+	local out = {}
+	for _, key in ipairs(VOICE_ORDER) do
+		if key ~= "discord" or C_Discord.IsVoiceEnabled() or T.db.voice == "discord" then
+			out[#out + 1] = { value = key, text = _G[VOICE_WORDS[key]] }
+		end
+	end
+	return out
+end
+
+function L.VoiceMode(key)
+	return Enum.LFGEntryVoiceMode[VOICE[key or T.db.voice] or VOICE.none]
+end
+
+local function VoiceKey(mode)
+	for key, name in pairs(VOICE) do
+		if Enum.LFGEntryVoiceMode[name] == mode then return key end
+	end
+end
+
 function L.StyleName(value)
 	value = value or T.db.playstyle
 	for _, style in ipairs(L.STYLES) do
@@ -99,6 +126,37 @@ function L.Style()
 	local style = entry.generalPlaystyle
 	if style == nil or issecretvalue(style) then return nil end
 	return style
+end
+
+-- What the listing that's up says of new players and voice; nil for what can't be read.
+local function Says()
+	if not C_LFGList.HasActiveEntryInfo() then return nil end
+	local entry = C_LFGList.GetActiveEntryInfo()
+	if not entry or issecretvalue(entry) then return nil end
+	local friendly, voice, style = entry.newPlayerFriendly, entry.voiceMode, entry.generalPlaystyle
+	if issecretvalue(friendly) then friendly = nil end
+	if issecretvalue(voice) then voice = nil end
+	if issecretvalue(style) then style = nil end
+	return friendly, voice, style
+end
+
+-- Whether the listing that's up for the run says something else than your settings (changed in the list, or in the
+-- game's window since): Update sends them.
+function L.Behind()
+	if L.State() ~= "run" then return false end
+	local friendly, voice = Says()
+	if friendly ~= nil and friendly ~= T.db.friendly then return true end
+	return voice ~= nil and voice ~= L.VoiceMode()
+end
+
+-- A listing made in the game's window: its choices are yours from now.
+local function Adopt()
+	local friendly, voice, style = Says()
+	if friendly ~= nil then T.db.friendly = friendly end
+	local key = voice ~= nil and VoiceKey(voice)
+	if key then T.db.voice = key end
+	if style and style ~= Enum.LFGEntryGeneralPlaystyle.None then T.db.playstyle = style end
+	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
 -- How long the listing has been up, in seconds; nil when unknown.
@@ -200,7 +258,8 @@ function L.Post()
 		L.OpenBlizzard(LISTING_TAB)
 		return
 	end
-	local data = { activityIDs = d.ids, newPlayerFriendly = T.db.friendly }
+	-- (Every field the game's own window sends, and the same way: the style goes with a new listing only.)
+	local data = { activityIDs = d.ids, newPlayerFriendly = T.db.friendly, voiceMode = L.VoiceMode() }
 	if C_LFGList.HasActiveEntryInfo() then
 		C_LFGList.UpdateListing(data)
 	else
@@ -208,6 +267,13 @@ function L.Post()
 		C_LFGList.CreateListing(data)
 	end
 	L.SyncRoles()
+end
+
+-- A choice from your own click (a menu): the listing that's up follows it at once.
+function L.Choose(key, value)
+	Shy.Settings.Change("Group", key, value)
+	if L.Behind() and L.CanEdit() then L.Post() end
+	ns.Changed()
 end
 
 function L.Remove()
@@ -279,8 +345,10 @@ function L.Init()
 	events:RegisterEvent("LFG_LIST_ENTRY_EXPIRED_TOO_MANY_PLAYERS")
 	events:RegisterEvent("LFG_LIST_ROLE_UPDATE")
 	events:RegisterEvent("LFG_LIST_AVAILABILITY_UPDATE")
-	events:SetScript("OnEvent", function(_, event)
-		if event == "LFG_LIST_ENTRY_CREATION_FAILED" then
+	events:SetScript("OnEvent", function(_, event, created)
+		if event == "LFG_LIST_ACTIVE_ENTRY_UPDATE" and created == true then
+			Adopt()
+		elseif event == "LFG_LIST_ENTRY_CREATION_FAILED" then
 			T:Print("couldn't list your group. Try again in a moment.")
 		elseif event == "LFG_LIST_ENTRY_EXPIRED_TIMEOUT" then
 			T:Print("your Group Finder listing expired. List again from the Run tab.")

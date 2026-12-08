@@ -25,7 +25,7 @@ local tiles = setmetatable({}, { __mode = "k" })     -- tile -> its state
 local holders = setmetatable({}, { __mode = "k" })   -- grid -> { [bag] = its holder }
 
 -- The bank's slots are gold: a polished bezel of it over a deep gold well, whatever the look (Tile.Gild).
-local GOLD = { frame = { 1.0, 0.80, 0.38 }, well = { 0.20, 0.14, 0.05 }, finish = "band" }
+local GOLD = { frame = Shy.UI.colors.alert, well = { 0.20, 0.14, 0.05 }, finish = "band" }
 Tile.GOLD = GOLD
 
 -- The slot as it is worn: its wells as clear as the Background setting makes the window; a stored slot a print of
@@ -197,7 +197,6 @@ local function Draw(tile, s, item)
 		local kind = hit and Slot.PINS[hit.id] and hit.id or nil
 		if kind and not pin then
 			pin = Slot.Pin(tile, nil, corner)
-			slot:Clip(pin.texture)
 			s.marks[channel] = pin
 		end
 		if pin then pin:Set(kind) end
@@ -210,8 +209,6 @@ local function Draw(tile, s, item)
 		local key = "x" .. channel
 		if def and def.make and not s[key] then
 			s[key] = { def = def, mark = def.make(tile) }
-			-- Clipped to the slot's shape.
-			for _, part in ipairs(s[key].mark.parts or {}) do s.slot:Clip(part) end
 		end
 		local other = s[key]
 		if other then other.def.show(other.mark, (def == other.def) and hit.kind or nil) end

@@ -122,6 +122,9 @@ function Marks.OnRefresh(fn) changed[#changed + 1] = fn end
 function Marks.Refresh(only)
 	for _, fn in ipairs(changed) do ns.Guard(fn, only) end
 end
+-- (Another part turned off or on: its marks, the quests' or the gear's, go or come.)
+Shy:On("SHY_SLEPT", function(a) if a ~= T and not T.asleep then Marks.Refresh() end end)
+Shy:On("SHY_JOINED", function() if not T.asleep then Marks.Refresh() end end)
 
 -- Whether a live slot's item is new (picked up since the bags were last opened). False when the game keeps
 -- the answer back: a secret can't be tested for truth.

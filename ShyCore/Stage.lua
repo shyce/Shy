@@ -33,16 +33,21 @@ local RULE_ROOM = 10
 -- A floor runs past the screen's sides and foot by this, so only its top edge is seen.
 local OVER = 60
 -- What a look does beyond the housings, by look: caption = the name in a caption box in your color.
-local WAYS = { comic = { caption = true } }
 -- The name on the line: this far past the ring, its middle this far over the line; the shadow under it this much wider
 -- and this tall, this dark.
-local NAME = { gap = 7, up = 11, size = 17, poolWide = 90, poolTall = 56, pool = 0.55 }
+local NAME = { gap = 7, up = 11, size = UI.TYPE.figure, poolWide = 90, poolTall = 56, pool = 0.55 }
 
 local talk, away
 
 -- The look the stage wears: the family's own make under Forged, the theme's look otherwise.
 local function Worn()
 	return Theme.Look()
+end
+
+-- A look of frosted glass (it lays the core's frost): the stage keeps its own frost under it.
+local function Frosted(look)
+	local parts = UI.LookSays("parts", look)
+	return parts ~= nil and parts.frost ~= nil
 end
 
 function Stage.Dressed()
@@ -99,20 +104,12 @@ local function DressLine(line, look, plain)
 	if not plain then UI.LookLine(line:GetParent(), line, look, line.room) end
 end
 
--- The caption box's ink: what reads on it. The box is your color held where its words read (UI.colors.face,
--- Theme.FaceFor: a warrior's tan holds neither white nor black at a name's contrast), the ink the one for it.
-local function CaptionInk()
-	local ink = UI.colors.onFace
-	return ink[1], ink[2], ink[3]
-end
-
 local function DressTalk()
 	local t = talk
 	if not t then return end
 	local look = Worn()
-	local plain = look == "forged"
-	local way = WAYS[look] or {}
-	local caption = way.caption and not plain
+	local plain = UI.LookSays("forged", look) == true
+	local caption = UI.LookSays("caption", look) and not plain
 	t.floor:SetShown(not plain)
 	t.plaque:SetShown(caption and t.ui.plaque:IsShown())
 	t.plaque.on = caption
@@ -121,7 +118,7 @@ local function DressTalk()
 	-- plaque's metal, the rule's hairline under Forged alone. The dusk over the world stays, easing it into the floor.
 	local stage = t.ui.stage
 	local art = stage.art
-	Own({ art.frost }, plain or look == "clear")
+	Own({ art.frost }, plain or Frosted(look))
 	Own({ stage.wash, stage.floor, art.shade, art.glow, stage.light }, plain)
 	Own({ t.ui.strip, t.ui.plaque.art.tip, t.ui.plaque.art.gloss }, plain)
 	Own({ t.ui.rule }, plain)
@@ -139,24 +136,24 @@ local function DressTalk()
 		name:SetPoint("LEFT", t.ui.strip, "LEFT", t.m.nameAt[1], t.m.nameAt[2])
 	end
 	t.pool:SetShown(seam)
-	-- The caption: your color under the name, lettered in the ink that reads on it, with no shadow.
+	-- The caption: your color under the name, lettered for it (Theme.Letter with its ground: the ink that reads on it,
+	-- dark words plain, light ones outlined).
 	t.caption:SetShown(caption)
 	if caption then
-		UI.Ink(name, CaptionInk)
-		name:SetShadowColor(0, 0, 0, 0)
+		Theme.Letter(name, { ground = UI.colors.face })
 	else
+		Theme.Letter(name, { ground = false })
 		UI.Ink(name, seam and function() return UI.TitleInk(C.head) end or C.head)
-		name:SetShadowColor(0, 0, 0, 1)
 	end
 end
 
 local function DressAway()
 	local a = away
 	if not a then return end
-	local plain = Worn() == "forged"
+	local plain = UI.LookSays("forged", Worn()) == true
 	a.floor:SetShown(not plain)
 	Own({ a.p.ground, a.p.shade, a.p.glow, a.p.light }, plain)
-	Own({ a.p.frost }, plain or Worn() == "clear")
+	Own({ a.p.frost }, plain or Frosted(Worn()))
 end
 
 local function Dress()

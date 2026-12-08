@@ -30,6 +30,10 @@ local label                 -- the name over the map
 local litAlpha, litWant = 0, 0
 local labelAlpha, labelWant = 0, 0
 local lookIn = 0
+-- What is under the mouse may be another thing now: the cursor moved (x, y: where it was), or the map under it, or a
+-- key was held or let go (stirred); the view was moving at the last look (busy). None of it, and nothing under the
+-- mouse can have changed.
+local watch = { stirred = true, busy = false }
 local cursorPin = false
 
 -- Placing a pin
@@ -48,11 +52,22 @@ end
 
 function Nav.Next(fn)
 	nextClick = fn
+	watch.stirred = true
 end
 
 function Nav.PinNext(on)
 	pinNext = on ~= false and not C_GameRules.IsGameRuleActive(Enum.GameRule.WorldMapTrackingPinDisabled)
+	watch.stirred = true
 	return pinNext
+end
+
+do
+	local keys = CreateFrame("Frame")
+	keys:RegisterEvent("MODIFIER_STATE_CHANGED")
+	keys:SetScript("OnEvent", function()
+		watch.stirred = true
+		if View.IsOpen() then View.Wake() end
+	end)
 end
 
 -- Whether the next click on the map drops the pin (Nav.PinNext).
@@ -95,7 +110,7 @@ local hovered               -- the map under the mouse, inside the one shown
 function Nav.Up(map)
 	local up = ns.Steps and ns.Steps.Up(map)
 	if up then return up end
-	local info = C_Map.GetMapInfo(map)
+	local info = Shy.MapInfo(map)
 	local parent = info and info.parentMapID
 	return parent and parent > 0 and parent or nil
 end
@@ -109,11 +124,11 @@ end
 -- (Over a zone's own art the game also names a zone beside it whose ground the art shows; its highlight
 -- isn't the zone's to light, so that one is told from the continent like the land past the art's edge.)
 local function Within(id, map)
-	local info, guard = C_Map.GetMapInfo(id), 0
+	local info, guard = Shy.MapInfo(id), 0
 	while info and guard < 8 do
 		local parent = info.parentMapID
 		if parent == map then return true end
-		info = parent and parent > 0 and C_Map.GetMapInfo(parent) or nil
+		info = parent and parent > 0 and Shy.MapInfo(parent) or nil
 		guard = guard + 1
 	end
 	return false
@@ -126,7 +141,7 @@ local function Inside(map, x, y)
 		local id = info and info.mapID
 		if id and id ~= map and C_Map.MapHasArt(id) and Within(id, map) then return id, map, x, y end
 	end
-	local kind = C_Map.GetMapInfo(map)
+	local kind = Shy.MapInfo(map)
 	local world, n0, w0, n1, w1 = View.World(map)
 	if not (world and ns.Steps and kind and kind.mapType == Enum.UIMapType.Zone) then return nil end
 	if on then
@@ -178,7 +193,7 @@ function Nav.Go(target)
 	-- (While it flies the hover waits on View.Flying(), and a moment more once it lands while the mouse
 	-- stays where it clicked; a flight ended on the way, by a press or the wheel, hands the hover straight back.)
 	if gone then
-		local info = C_Map.GetMapInfo(target)
+		local info = Shy.MapInfo(target)
 		heldX, heldY = GetCursorPosition()
 		hovered = nil
 		SayZone(target, info and info.name)
@@ -246,11 +261,11 @@ local function Build()
 	label.shade:SetTexture(Shy.MEDIA .. "Glow")
 	label.shade:SetVertexColor(0, 0, 0, 0.55)
 	label.name = label:CreateFontString(nil, "OVERLAY")
-	UI.TitleFace(label.name, 20)
+	UI.TitleFace(label.name, UI.TYPE.page)
 	label.name:SetPoint("TOP", 0, 0)
-	label.levels = UI.Words(label, UI.TextFont(12))
+	label.levels = UI.Words(label, UI.TextFont(UI.TYPE.body))
 	label.levels:SetPoint("TOP", label.name, "BOTTOM", 0, -2)
-	label.fish = UI.Words(label, UI.TextFont(12))
+	label.fish = UI.Words(label, UI.TextFont(UI.TYPE.body))
 	label:SetAlpha(0)
 	label:EnableMouse(false)
 end
@@ -336,7 +351,7 @@ local function Card(zone)
 	local port = View.Port()
 	local quest = zone and Shy.addons.Quest
 	local rows = quest and quest.ZoneSummary and quest:ZoneSummary(zone)
-	local info = rows and #rows > 0 and C_Map.GetMapInfo(zone)
+	local info = rows and #rows > 0 and Shy.MapInfo(zone)
 	if not info then
 		-- (At once: a card left up would stand over the map being flown to.)
 		if card.up then Shy.Hover.Hide(port, true) end
@@ -356,7 +371,7 @@ end
 
 -- A continent's map, or the world's: where a zone is one of many.
 local function Far(map)
-	local info = C_Map.GetMapInfo(map)
+	local info = Shy.MapInfo(map)
 	return info ~= nil and info.mapType <= Enum.UIMapType.Continent
 end
 
@@ -396,7 +411,7 @@ local function Look()
 		if Card(Far(map) and inside or nil) or (ns.Labels and ns.Labels.Has(inside)) then
 			Say(nil)
 		else
-			local info = C_Map.GetMapInfo(inside)
+			local info = Shy.MapInfo(inside)
 			SayZone(inside, info and info.name)
 		end
 		return
@@ -427,16 +442,27 @@ local SIDES_GAP = 6       -- from it to the first crumb
 local crumbs = {}         -- pooled split buttons
 local slashes = {}
 
+-- (The same all session: read once a map. The crumbs ask at every map shown.)
+local kidsOf, floorsOf = {}, {}
+if Shy.Memory then
+	Shy.Memory.Cache("maps: the crumbs' maps inside", function()
+		wipe(kidsOf)
+		wipe(floorsOf)
+	end)
+end
 local function Kids(map)
-	local list = {}
+	local list = kidsOf[map]
+	if list then return list end
+	list = {}
+	kidsOf[map] = list
 	for _, child in ipairs(C_Map.GetMapChildrenInfo(map) or {}) do
 		if C_Map.IsMapValidForNavBarDropdown(child.mapID) then list[#list + 1] = child end
 	end
 	-- A zone's cities, whose maps the game keeps on the continent.
-	local info = C_Map.GetMapInfo(map)
+	local info = Shy.MapInfo(map)
 	if ns.Steps and info and info.mapType == Enum.UIMapType.Zone then
 		for _, city in ipairs(ns.Steps.Cities(map)) do
-			local kid = C_Map.GetMapInfo(city)
+			local kid = Shy.MapInfo(city)
 			if kid then list[#list + 1] = kid end
 		end
 	end
@@ -445,8 +471,13 @@ local function Kids(map)
 end
 
 local function Floors(map)
-	local group = C_Map.GetMapGroupID(map)
-	return group and C_Map.GetMapGroupMembersInfo(group) or nil
+	local floors = floorsOf[map]
+	if floors == nil then
+		local group = C_Map.GetMapGroupID(map)
+		floors = group and C_Map.GetMapGroupMembersInfo(group) or false
+		floorsOf[map] = floors
+	end
+	return floors or nil
 end
 
 -- The maps from the top (the world) down to `map`, each the one a right click goes out to (a city's is
@@ -454,7 +485,7 @@ end
 local function Chain(map)
 	local chain, id = {}, map
 	while id and id > 0 and #chain < 8 do
-		local info = C_Map.GetMapInfo(id)
+		local info = Shy.MapInfo(id)
 		if not info then break end
 		table.insert(chain, 1, info)
 		if info.mapType <= Enum.UIMapType.World then break end
@@ -504,9 +535,23 @@ local function Slash(i)
 	if not text then
 		text = UI.Words(row, UI.NameFont(CRUMB_FONT), Shy.Skin.colors.idle)
 		text:SetText("/")
+		text:Hide()
 		slashes[i] = text
 	end
 	return text
+end
+
+-- The crumbs a map's chain takes (the world, its continent, a zone, a place in it) made ahead of the first opening,
+-- one a turn: the frame the map opens in only writes them.
+local AHEAD = 4
+if ns.Ahead then
+	ns.Ahead(function()
+		if not row or #crumbs >= AHEAD then return false end
+		local i = #crumbs + 1
+		Crumb(i):Hide()
+		Slash(i)
+		return #crumbs < AHEAD
+	end)
 end
 
 -- The terrain look: the middle of the view off the zone's own ground.
@@ -548,7 +593,7 @@ local function Fill(b, info, here, map)
 	b:SetChoices(terrain or (floors and #floors > 1) or #kids > 0)
 	-- The world's crumb wears the globe before its words.
 	-- (Where the side switch leads the row, its globe stands just before these words already.)
-	b:SetIcon(not (sides and sides:IsShown()) and info.mapType <= Enum.UIMapType.World and Shy.MEDIA .. "GlyphGlobeS" or nil)
+	b:SetIcon(not (sides and sides:IsShown()) and info.mapType <= Enum.UIMapType.World and Shy.MEDIA .. "GlyphGlobe" or nil)
 	local name = info.name
 	if terrain and Astray() then name = "Near " .. name end
 	if here and floors and #floors > 1 then
@@ -724,14 +769,18 @@ ns.Layer({
 		Card(nil)
 		-- (A map gone to keeps its name up as it arrives.)
 		if not Held() then labelWant = 0 end
+		watch.stirred = true
 	end,
+	Scale = function() watch.stirred = true end,
 	Pan = function()
+		watch.stirred = true
 		local now = Astray()
 		if now ~= astray then
 			astray = now
 			Lay()
 		end
 	end,
+	Open = function() watch.stirred = true end,
 	Close = function()
 		litWant, labelWant, litAlpha, labelAlpha = 0, 0, 0, 0
 		holdUntil, hovered = 0, nil
@@ -750,7 +799,14 @@ ns.Layer({
 		lookIn = lookIn - dt
 		if lookIn <= 0 then
 			lookIn = LOOK
-			Look()
+			-- (While a map gone to holds its name, the look says when that ends.)
+			local busy = View.Busy()
+			local mx, my = Shy.Hover.Cursor()
+			if mx ~= watch.x or my ~= watch.y then watch.x, watch.y, watch.stirred = mx, my, true end
+			if watch.stirred or busy or watch.busy or holdUntil > 0 or View.Flying() then
+				watch.stirred, watch.busy = false, busy
+				Look()
+			end
 		end
 		if litAlpha ~= litWant then
 			litAlpha = Ease(litAlpha, litWant, dt)
@@ -760,5 +816,7 @@ ns.Layer({
 			labelAlpha = Ease(labelAlpha, labelWant, dt)
 			label:SetAlpha(labelAlpha)
 		end
+		-- (A map gone to holds its name until the mouse moves or its time is up.)
+		return watch.stirred or litAlpha ~= litWant or labelAlpha ~= labelWant or holdUntil > GetTime()
 	end,
 })

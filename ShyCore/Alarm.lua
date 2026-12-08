@@ -4,7 +4,7 @@
 --
 --   warning (`warn`)  the head itself becomes it, in amber: the mark in its circle, its plate the weave,
 --                     draining. It takes the place of the guide's arrow (it is the head's first voice).
---   urgent (`fly`)    the head flashes red, then the alert leaves it and travels down to "Alert end" under
+--   urgent (`fly`)    the head flashes red, then the alert leaves it and travels down to "Urgent alerts" under
 --                     your character (slow, fast, slow, growing to that place's size), the head its guide
 --                     again behind it; it lands with a flash and beats there, quicker as it runs out.
 --   gone              from under your character it goes back up into the head, quickly, and is gone.
@@ -76,7 +76,8 @@ local stage, since                 -- "warn", "fly", "quiet" or "home", and sinc
 local driver                       -- runs Tick each frame, only while the card moves or beats (a stage but "warn")
 local back                         -- going home: where it was, { x, y, scale }
 local unseen = false               -- a quiet alert at no strength at all (your health whole): it stands unseen, and still
-local quiet = { fresh = true, at = 0, RATE = 30 }   -- a quiet alert's beat: looked at RATE times a second (Tick)
+-- A quiet alert: laid as it is raised, read again or its end moves (fresh); its beat run by the game meanwhile (beating).
+local quiet = { fresh = true, beating = false }
 
 -- What an alert says, but for its share: kept as it was last laid (a card's `laid`, the head's voice), to tell
 -- a new share from new words. Words the game keeps secret can't be compared: taken as new.
@@ -110,7 +111,7 @@ local function Card(parent)
 	over:SetAllPoints()
 	over:SetFrameLevel(c.drain:GetFrameLevel() + 3)
 	c.light = over:CreateTexture(nil, "ARTWORK")
-	c.light:SetTexture(MEDIA .. "HoverLight")
+	UI.Mipped(c.light, MEDIA .. "HoverLight")
 	c.light:SetHeight(LIGHT)
 	c.light:SetPoint("TOPLEFT", c.plate, "TOPLEFT", R, 0)
 	c.light:SetPoint("TOPRIGHT", c.plate, "TOPRIGHT", -POINT, 0)
@@ -126,7 +127,7 @@ local function Card(parent)
 	c.burst:SetBlendMode("ADD")
 	c.burst:SetAlpha(0)
 	c.face = over:CreateTexture(nil, "ARTWORK", nil, 2)
-	c.face:SetTexture(MEDIA .. "Dial")
+	UI.Mipped(c.face, MEDIA .. "Dial")
 	c.face:SetSize(FACE, FACE)
 	c.face:SetPoint("CENTER", c.plate, "LEFT")
 	UI.Tint(c.face, Theme.skin.metal)
@@ -139,7 +140,7 @@ local function Card(parent)
 	c.picture:AddMaskTexture(c.round)
 	-- Behind the exclamation mark, the head's arrow's make: the weave on the dark face and a light in its middle.
 	c.weave = over:CreateTexture(nil, "ARTWORK", nil, 3)
-	c.weave:SetTexture(MEDIA .. "HatchDisc" .. PICTURE)
+	UI.Mipped(c.weave, MEDIA .. "HatchDisc")
 	c.weave:SetSize(PICTURE, PICTURE)
 	c.weave:SetPoint("CENTER", c.face, "CENTER")
 	c.beam = over:CreateTexture(nil, "ARTWORK", nil, 4)
@@ -151,7 +152,7 @@ local function Card(parent)
 	UI.Concentric(c.glow, c.burst, c.face, c.picture, c.weave, c.beam, c.sign)
 	-- A light that sweeps along the plate on each beat, kept to the plaque by the weave's mask.
 	c.sweep = c.drain.window:CreateTexture(nil, "OVERLAY")
-	c.sweep:SetTexture(MEDIA .. "Sheen")
+	UI.Mipped(c.sweep, MEDIA .. "Sheen")
 	c.sweep:SetBlendMode("ADD")
 	c.sweep:SetSize(TALL * 2.5, TALL)
 	c.sweep:AddMaskTexture(c.drain.mask)
@@ -195,7 +196,7 @@ local function Card(parent)
 		self.beam:SetShown(not pictured)
 		if pictured then
 			UI.Tint(self.face, Theme.skin.metal)
-			self.picture:SetTexture(def.icon)
+			UI.Mipped(self.picture, def.icon)
 			self.picture:SetTexCoord(ZOOM, 1 - ZOOM, ZOOM, 1 - ZOOM)
 			self.picture:SetDesaturated(def.dim == true)
 		else
@@ -276,18 +277,42 @@ local function Beat(now, def)
 	return math.sin(math.pi * u / SWELL), u / SWELL
 end
 
--- A quiet alert between two beats stands still: its driver sleeps until the next one begins. (Raised or read
--- again meanwhile, it is laid at once: Show.)
-local Wake = Shy.Clocked("alarm: the next beat", function()
-	quiet.waking = false
-	if stage == "quiet" and not unseen and driver then driver:Show() end
-end)
-local function Sleep(now, def)
-	driver:Hide()
-	if quiet.waking then return end
-	quiet.waking = true
-	local period = Period(def)
-	C_Timer.After(period - now % period, Wake)
+-- A quiet alert's beat, run by the game (no Lua a frame): a region swells from `low` to `high` at the start of each
+-- beat (rising as a sine does, then falling) and rests at `low` for the rest of it, in step with Beat's clock.
+local function Beats(region, low, high, period)
+	local group = region.shyBeat
+	if not group then
+		group = region:CreateAnimationGroup()
+		group:SetLooping("REPEAT")
+		local rise, fall, rest = group:CreateAnimation("Alpha"), group:CreateAnimation("Alpha"), group:CreateAnimation("Alpha")
+		rise:SetOrder(1)
+		rise:SetSmoothing("OUT")
+		fall:SetOrder(2)
+		fall:SetSmoothing("IN")
+		rest:SetOrder(3)
+		region.shyBeat, region.shyBeatParts = group, { rise, fall, rest }
+	end
+	if region.shyBeatPeriod ~= period or region.shyBeatLow ~= low then
+		region.shyBeatPeriod, region.shyBeatLow = period, low
+		local rise, fall, rest = unpack(region.shyBeatParts)
+		rise:SetFromAlpha(low)
+		rise:SetToAlpha(high)
+		rise:SetDuration(period * SWELL / 2)
+		fall:SetFromAlpha(high)
+		fall:SetToAlpha(low)
+		fall:SetDuration(period * SWELL / 2)
+		rest:SetFromAlpha(low)
+		rest:SetToAlpha(low)
+		rest:SetDuration(period * (1 - SWELL))
+		group:Stop()
+	end
+	if not group:IsPlaying() then group:Play(false, GetTime() % period) end
+end
+
+local function Unbeat()
+	quiet.beating = false
+	card.halo.shyBeat:Stop()
+	card.glow.shyBeat:Stop()
 end
 
 -- The sweep along the plate, `along` of the way across (nil: none).
@@ -329,25 +354,34 @@ local function Voice(def, tone)
 	Shy.Notices.Voice("alarm", voiced)
 end
 
--- Every frame while there is one (its own clock: the alert is hidden while the head speaks for it).
+-- Every frame while it moves (its own clock: the alert is hidden while the head speaks for it).
 local function Tick()
+	if quiet.beating and (stage ~= "quiet" or unseen) then Unbeat() end
 	if not stage or stage == "warn" then
 		if driver then driver:Hide() end
 		return
 	end
-	if driver and not driver:IsShown() then driver:Show() end
 	local now = GetTime()
 	local t = now - since
-	-- A quiet alert stands where it ends and only its light beats, slowly: laid as it is raised or read again
-	-- (quiet.fresh, Show), then looked at QUIET times a second, and not at all while it stands unseen.
-	if stage == "quiet" and not quiet.fresh then
-		if unseen then
-			driver:Hide()
-			return
+	-- A quiet alert stands where it ends and only its light beats, slowly, run by the game: laid as it is raised or
+	-- read again (quiet.fresh, Show), and nothing a frame. Unseen, it doesn't beat.
+	if stage == "quiet" then
+		driver:Hide()
+		if not quiet.fresh then return end
+		quiet.fresh = false
+		Alpha(card.burst, 0)
+		Sweep(nil)
+		Put(Spot(to))
+		if not unseen then
+			local period = Period(alarms[up])
+			Beats(card.halo, 0.25, 0.55, period)
+			Beats(card.glow, 0.55, 1, period)
+			quiet.beating = true
 		end
-		if now - quiet.at < 1 / quiet.RATE then return end
+		return
 	end
-	quiet.fresh, quiet.at = false, now
+	if driver and not driver:IsShown() then driver:Show() end
+	quiet.fresh = false
 	Alpha(card.burst, 0)
 	Sweep(nil)
 	local x1, y1, s1 = Spot(to)
@@ -365,14 +399,6 @@ local function Tick()
 		return
 	end
 	local def = alarms[up]
-	if stage == "quiet" then
-		local b, along = Beat(now, def)
-		Put(x1, y1, s1)
-		Alpha(card.halo, 0.25 + 0.3 * b)
-		Alpha(card.glow, 0.55 + 0.45 * b)
-		if not along then Sleep(now, def) end
-		return
-	end
 	-- Urgent: the head is red for HOLD, then the alert leaves it.
 	local x0, y0, s0 = Spot(head)
 	t = t - HOLD
@@ -473,13 +499,13 @@ function A.Covers(what)
 end
 
 -- Shown again, and told on the bus when what is up, or what it covers, changed.
-local said
+local said = {}   -- (empty: the first telling always goes out)
 local function Tell()
 	Show()
 	local def = up and alarms[up]
-	local now = (up or "") .. "|" .. tostring(def and def.covers)
-	if now ~= said then
-		said = now
+	local covers = def and def.covers or false
+	if (up or false) ~= said.up or covers ~= said.covers then
+		said.up, said.covers = up or false, covers
 		Shy:Fire("SHY_ALARM")
 	end
 end
@@ -515,7 +541,8 @@ local function Build()
 	local w, h = probe:GetWidth(), probe:GetHeight()
 	probe:Hide()
 	to = HUD.Create({
-		id = "shy.alarm.end", title = "Alert end", width = w, height = h, point = { "CENTER", "CENTER", 0, -140 },
+		id = "shy.alarm.end", title = "Urgent alerts", width = w, height = h, point = { "CENTER", "CENTER", 0, -140 },
+		group = "alerts",
 		shown = function() return false end,
 	})
 	Sample(to):SetPoint("CENTER")

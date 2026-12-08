@@ -1,5 +1,5 @@
 -- Generated file. Do not edit by hand.
--- What 3134 quests give and ask for: money ^ items ^ choices ^ spell ^ what it asks for, in its own sentence.
+-- What 3140 quests give and ask for: money ^ items ^ choices ^ spell ^ what it asks for, in its own sentence.
 local _, ns = ...
 ns.data = ns.data or {}
 ns.data.offers = {
@@ -607,6 +607,7 @@ ns.data.offers = {
 [708]="5000^^^^Take the Corroded Black Box to the Hall of Arms in Ironforge.",
 [709]="^^4746,270074,270075^^Bring the Tablet of Ryun'eh to Theldurin the Lost.",
 [717]="^^11193,11194,11195,11196^^Use the Sign of the Earth to activate the Pillars of Amethyst, Opal, and Diamond and obtain the Runestones. Place the runestones in the Seal of the Earth to free Blacklash and Hematus. Slay them and return Blacklash's Bindings, the Chains of Hematus, and the Sign of the Earth to Garek.",
+[719]="^4978^^^Find Ryedol's Lucky Pick and return it to Prospector Ryedol south of Hammertoe's Dig Site.",
 [727]="^^^^Give the Sigil of the Hammer to Gerrig Bonegrip in the Forlorn Cavern of Ironforge.",
 [728]="^^^^Bring the Sigil of the Hammer to Keeper Bel'dugur in the Undercity.",
 [729]="^^^^Travel south and check on Prospector Remtravel.",
@@ -867,6 +868,8 @@ ns.data.offers = {
 [1049]="^^7747,17508,7749^^Retrieve the Compendium of the Fallen from the Monastery in Tirisfal Glades and return to Sage Truthseeker in Thunder Bluff.",
 [1050]="^7746^^^Retrieve Mythology of the Titans from the Monastery and bring it to Librarian Mae Paledust in Ironforge.",
 [1051]="^7751^7750,4643^^Return Vorrel Sengutz's wedding ring to Monika Sengutz in Tarren Mill.",
+[1052]="^^^^Take Brother Anton's Letter of Commendation to Raleigh the Devout in Southshore.",
+[1053]="^^6829,6830,6831,11262^^Kill High Inquisitor Whitemane, Scarlet Commander Mograine, Herod, the Scarlet Champion and Houndmaster Loksey and then report back to Raleigh the Devout in Southshore.",
 [1054]="1800^1970:2^^^Bring Dal Bloodclaw's Skull to Raene Wolfrunner in Astranaar.",
 [1055]="^^^^Return to Shael'dryn at the moonwell.",
 [1056]="^^^^Travel to Keeper Albagorm on Stonetalon Peak.",
@@ -1745,6 +1748,7 @@ ns.data.offers = {
 [5931]="^^^^Return to Darnassus and speak with Mathrengyl Bearwalker in the Cenarion Enclave.",
 [5932]="^^^^Return to Thunder Bluff and speak with Turak Runetotem on the Elder Rise.",
 [5943]="^^15691,15692,15695,270065^^Escort the Gizelton Caravan through Mannoroc Coven. Talk with Smeed at Scrabblescrew's Camp for your reward.",
+[5944]="^^15411,15413,15418,15421,16058^^Escort Taelan Fordring out of Hearthglen.",
 [6001]="^^^5487^Use the Cenarion Moondust on the Moonkin Stone of Auberdine to bring forth Lunaclaw. From there, you must face Lunaclaw and earn the strength of body and heart it possesses. Speak with Mathrengyl Bearwalker in Darnassus when you are done.",
 [6002]="^^^5487^Use the Cenarion Lunardust on the Moonkin Stone between Mulgore and the Barrens to bring forth Lunaclaw. From there, you must face Lunaclaw and earn the strength of body and heart it possesses. Speak with Turak Runetotem in Thunder Bluff when you are done.",
 [6027]="4500^^16791,16793^^Get the Book of the Ancients and return it to Azore Aldamort at the tower in Ethel Rethor.",
@@ -2077,6 +2081,7 @@ ns.data.offers = {
 [8965]="19800^^^^Obtain Soul Ashes of the Banished and return them to Bodley inside Blackrock Mountain.",
 [8970]="19800^^^^Gather 20 Bloodkelp from the Strashaz naga and then return to Bodley inside Blackrock Mountain.",
 [8981]="^21812^22218:5,22200:5",
+[8985]="^^22192:3,22193:3^^Acquire a Starbreeze Village Relic and return it to Bodley inside Blackrock Mountain.",
 [8987]="^^22192:3,22193:3^^Retrieve a Brilliant Sword of Zealotry and return it to Bodley inside Blackrock Mountain.",
 [8993]="^21812^22218:5,22200:5",
 [9015]="19800^^^^Travel to the Ring of the Law in Blackrock Depths and place the Banner of Provocation in its center as you are sentenced by High Justice Grimstone. Slay Theldren and his gladiators and return to Anthion Harmon in the Eastern Plaguelands with the first piece of Lord Valthalak's amulet.",
@@ -2197,6 +2202,7 @@ ns.data.offers = {
 [86758]="800^281257^^^Find and defeat the crocolisk Daggerfang and bring back Marek's knife.",
 [86776]="2500^3576:10^^^Bring 10 Bronze Bars to Morhan Coppertongue.",
 [86784]="175^279939^^^Collect 6 Dry Branches and bring them to Eleanor Shackleton.",
+[86814]="4000^^260183,260184,260185^^Plant the Timbermaw War Banner at the Legashi Stronghold in Azshara. Kill Prince Halanox, report your victory to Gatekeeper Rageroar at Ursolan.",
 [87288]="^280088^^^Bring 6 Soft Nightsaber Pelts to Aldria.",
 [87318]="^^^^Search for Corma's partner Essene.",
 [87491]="2500^^^^Escort the captive fire elemental out of Dun Modr and to its freedom.",

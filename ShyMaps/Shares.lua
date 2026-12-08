@@ -9,14 +9,12 @@
 -- click accepts it, a right click declines. Something a group member pinged stands the same way for a few
 -- seconds, under its raid mark and name; a click has it lead you there.
 --
--- None of it while ShyWay is off.
+-- Only the pin button without ShyWay (or with it off): sharing, offers and pings are ShyWay's, asked as they're
+-- used, so they come and go with it.
 
 local ADDON, ns = ...
 local T, View = ns.T, ns.View
 local UI = Shy.UI
-
-local Share = Shy.Way.Share
-if Shy.Way.missing or not (Share and Share.Offers) then return end
 
 local K = {
 	PIN = 16,               -- an offered pin, in units on screen
@@ -48,15 +46,15 @@ end
 local function Tip(pin)
 	local ping = pin.ping
 	if ping then
-		Shy.Hover.Show(pin, { title = ping.title, sub = ping.from .. " pinged it", titleColor = Share.Color(ping.class),
+		Shy.Hover.Show(pin, { title = ping.title, sub = ping.from .. " pinged it", titleColor = Shy.Way.Share.Color(ping.class),
 			sections = { { rows = { { glyph = "go", text = ping.where } } } }, hints = { { "left", "Lead me there" } } })
 		return
 	end
 	local offer = pin.offer
 	if not offer then return end
-	local color = Share.Color(offer.class)
+	local color = Shy.Way.Share.Color(offer.class)
 	local rows = { { glyph = "go", text = offer.where } }
-	local seconds, yards = Share.Away(offer)
+	local seconds, yards = Shy.Way.Share.Away(offer)
 	if seconds then
 		rows[#rows + 1] = { glyph = "clock", text = seconds < 60 and "Under a minute away" or ("%d min away"):format(math.floor(seconds / 60 + 0.5)) }
 	elseif yards then
@@ -69,20 +67,20 @@ end
 local function Click(pin, mouse)
 	if pin.ping then
 		UI.TipHide(pin)
-		if mouse == "LeftButton" then Share.Lead(pin.ping) end
+		if mouse == "LeftButton" then Shy.Way.Share.Lead(pin.ping) end
 		return
 	end
 	local offer = pin.offer
 	if not offer then return end
 	UI.TipHide(pin)
-	if mouse == "RightButton" then Share.Decline(offer) else Share.Accept(offer) end
+	if mouse == "RightButton" then Shy.Way.Share.Decline(offer) else Shy.Way.Share.Accept(offer) end
 end
 
 local function Pin(i)
 	local pin = pins[i]
 	if not pin then
 		pin = View.Pin("PIN_FRAME_LEVEL_TOPMOST", K.PIN, Tip, Click)
-		pin.icon:SetTexture(Shy.Skin.GLYPH.pin)
+		UI.Mipped(pin.icon, Shy.Skin.GLYPH.pin)
 		pin.glow = pin:CreateTexture(nil, "BACKGROUND")
 		pin.glow:SetTexture(Shy.MEDIA .. "Glow")
 		pin.glow:SetPoint("CENTER")
@@ -91,7 +89,7 @@ local function Pin(i)
 		pin.ring:SetTexture("Interface\\minimap\\UI-Minimap-Ping-Expand")
 		pin.ring:SetBlendMode("ADD")
 		pin.ring:SetPoint("CENTER")
-		pin.label = UI.Words(pin, UI.NameFont(10, "OUTLINE"), nil, { world = true, justify = "CENTER" })
+		pin.label = UI.Words(pin, UI.NameFont(UI.TYPE.small, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 		pin.label:SetPoint("TOP", pin, "BOTTOM", 0, -1)
 		pins[i] = pin
 	end
@@ -104,7 +102,7 @@ local function Put(record, ping, map)
 	if not x then return end
 	used = used + 1
 	local pin = Pin(used)
-	local color = Share.Color(record.class)
+	local color = Shy.Way.Share.Color(record.class)
 	local r, g, b = 1, 1, 1
 	if color then r, g, b = color[1], color[2], color[3] end
 	pin.offer, pin.ping = not ping and record or nil, ping and record or nil
@@ -112,7 +110,7 @@ local function Put(record, ping, map)
 		pin.icon:SetTexture(K.MARK .. record.mark)
 		pin.icon:SetVertexColor(1, 1, 1, 1)
 	else
-		pin.icon:SetTexture(Shy.Skin.GLYPH.pin)
+		UI.Mipped(pin.icon, Shy.Skin.GLYPH.pin)
 		pin.icon:SetVertexColor(r, g, b, 1)
 	end
 	pin.glow:SetVertexColor(r, g, b, 0.55)
@@ -125,9 +123,9 @@ end
 local function Draw()
 	local map = View.Map()
 	used = 0
-	if map and View.IsOpen() then
-		for _, offer in ipairs(Share.Offers()) do Put(offer, false, map) end
-		for _, ping in ipairs(Share.Pings()) do Put(ping, true, map) end
+	if map and View.IsOpen() and not Shy.Way.missing then
+		for _, offer in ipairs(Shy.Way.Share.Offers()) do Put(offer, false, map) end
+		for _, ping in ipairs(Shy.Way.Share.Pings()) do Put(ping, true, map) end
 	end
 	for i = used + 1, #pins do
 		pins[i].offer, pins[i].ping = nil, nil
@@ -152,6 +150,7 @@ local function Beat()
 		ring:SetSize(size, size)
 		ring:SetAlpha(alpha)
 	end
+	return true
 end
 
 ns.Layer({
@@ -165,7 +164,17 @@ ns.Layer({
 })
 
 Shy:On("SHY_WAY_SHARE", function(what)
-	if (what == "offer" or what == "gone" or what == "ping" or what == "unping") and View.IsOpen() then Draw() end
+	if (what == "offer" or what == "gone" or what == "ping" or what == "unping") and View.IsOpen() then
+		Draw()
+		View.Wake()
+	end
+end)
+-- (ShyWay turned off or on: its offers and pings go or come.)
+Shy:On("SHY_TERRAIN", function(why)
+	if why == "way" and View.IsOpen() then
+		Draw()
+		View.Wake()
+	end
 end)
 
 -- The bar's pin button: a click and the next click on the map drops your pin (another click first: not now). It
@@ -178,7 +187,8 @@ end
 
 -- Sharing where you stand, in the map's menu.
 local function Here(root)
-	if not (Share and Share.Write) then return end
+	if Shy.Way.missing then return end
+	local Share = Shy.Way.Share
 	local here = Share.Write(root, Share.Here, "Share where I am with")
 	if here and not Share.Here() then
 		here:SetEnabled(false)

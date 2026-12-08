@@ -20,13 +20,13 @@
 
 local ADDON, ns = ...
 local T = ns.T
-local UI, Slot = Shy.UI, Shy.Slot
+local UI = Shy.UI
 local C = UI.colors
 
 local Room = {}
 ns.Room = Room
 
-Room.LOW = 3                -- free slots at which the bags count as nearly full
+Room.LOW = Shy.Facts and Shy.Facts.TIGHT or 3   -- free slots at which the bags count as nearly full
 local FEW = 5               -- slots lit while making room
 local FIRST, LAST = Enum.BagIndex.Backpack, Enum.BagIndex.Bag_4
 local EVERY = Enum.BagIndex.ReagentBag   -- the last bag the window shows
@@ -485,6 +485,7 @@ end
 
 -- The price label across the top of a slot
 
+local MARK_INK = { 1, 1, 1 }   -- the price, white on its dark band
 local function MakeLabel(tile)
 	local mark = { tile = tile }
 	mark.band = tile:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -494,13 +495,9 @@ local function MakeLabel(tile)
 	mark.line:SetPoint("TOPLEFT", mark.band, "BOTTOMLEFT", 0, 0)
 	mark.line:SetPoint("TOPRIGHT", mark.band, "BOTTOMRIGHT", 0, 0)
 	mark.line:SetHeight(1)
-	mark.text = tile:CreateFontString(nil, "OVERLAY")
+	mark.text = UI.Words(tile, UI.TYPE.tiny, MARK_INK, { wrap = false })
 	mark.text:SetDrawLayer("OVERLAY", 4)
-	mark.text:SetFont(Shy.FONT_ROUNDED, 9, "")
 	mark.text:SetPoint("CENTER", mark.band, "CENTER", 0, 0)
-	mark.text:SetWordWrap(false)
-	mark.text:SetTextColor(1, 1, 1)
-	mark.parts = { mark.band, mark.line }   -- clipped to the slot's shape by Tile.lua
 	return mark
 end
 
@@ -510,13 +507,12 @@ local function ShowLabel(mark, entry)
 	mark.line:SetShown(on)
 	mark.text:SetShown(on)
 	if not on then return end
-	-- Inside the frame, and below the lip on shapes that have one, so the quality color stays visible.
-	local top = Slot.Lipped() and 5 or 3
-	if mark.top ~= top then
-		mark.top = top
+	-- Inside the frame, so the quality color stays visible.
+	if not mark.placed then
+		mark.placed = true
 		mark.band:ClearAllPoints()
-		mark.band:SetPoint("TOPLEFT", mark.tile, "TOPLEFT", 3, -top)
-		mark.band:SetPoint("TOPRIGHT", mark.tile, "TOPRIGHT", -3, -top)
+		mark.band:SetPoint("TOPLEFT", mark.tile, "TOPLEFT", 3, -3)
+		mark.band:SetPoint("TOPRIGHT", mark.tile, "TOPRIGHT", -3, -3)
 	end
 	mark.text:SetText(Room.Coins(entry.value, true))
 	UI.Paint(mark.line, entry.rank <= Short() and C.alert or Shy.Skin.colors.metal)
@@ -650,10 +646,6 @@ function Room.Init()
 			stale = true
 			if Visible() then Soon() end
 		end
-	end)
-	Shy:On("SHY_SLOT", function()
-		told = nil
-		Follow()
 	end)
 	Recount()
 end

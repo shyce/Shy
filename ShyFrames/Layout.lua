@@ -27,12 +27,13 @@ L.COMBO = { count = 5, rise = 13, inset = 5, top = 3, height = 8, gap = 3.5, glo
 L.BLADE, L.BLADE_WELL, L.BLADE_GLOW = MEDIA .. "Blade", MEDIA .. "BladeWell", MEDIA .. "BladeGlow"
 
 -- Icons on a plate's top edge: `size` square and `gap` apart, in `lines` rows at most (a raid boss's every
--- debuff), in a housing of the look's mini make that hugs them: `foot` between them and the edge, `pad` over them
--- (the housing's own room and its line reaching outward), the first `ends` in from the plate's end. A party
--- member's cell has one row of `cell`. Nothing ever stands past that room.
-L.RISER = { size = 20, lines = 2, cell = 20, gap = 2, pad = 6, foot = 2, ends = 8 }
+-- debuff), with nothing round them: `foot` between them and the frame's line, `pad` over them, the first `ends` in
+-- from the plate's end. A party member's cell has one row of `cell`. Nothing ever stands past that room.
+L.RISER = { size = 20, lines = 2, cell = 20, gap = 2, ends = 8 }
+L.RISER.foot = L.RISER.gap
+L.RISER.pad = L.RISER.gap
 
--- How far that housing rises over the edge: `lines` rows of icons of `size` (a plate's by default).
+-- How far the icons rise over the edge: `lines` rows of `size` (a plate's by default).
 function L.Rise(size, lines)
 	local riser = L.RISER
 	size, lines = size or riser.size, lines or riser.lines
@@ -57,11 +58,14 @@ end
 -- gap of whole screen pixels, `L.GAP` units rounded, the same on every side).
 local PAD = { top = 3, side = 3, bottom = 3 }
 L.GAP = 1
+-- The most of a look's frame the bars keep clear of. A thicker frame's inner work lies under them, so every look
+-- leaves the bars the same room.
+L.EDGE = 3
 
 L.LAYOUTS = {
-	-- Player and target.
+	-- Your frame (and your target's: L.LAYOUTS.target). Its width is its art's (L.GAME_CUT).
 	main = {
-		width = 248, height = 51,
+		height = 64,
 		fades = true,
 		portrait = true,
 		nameLimit = 18,   -- letters before a long name is abbreviated
@@ -86,9 +90,10 @@ L.LAYOUTS = {
 			{ id = "voice", location = "edge_top_right", position = 28, size = 1 },
 		},
 	},
-	-- A party member: one cell of the row over your plate and your target's. Its width comes from L.FitSquad.
+	-- A party member: one cell of the square over your plate and your target's, or of a row or column a layout by
+	-- role asks for. Its width comes from L.FitSquad.
 	squad = {
-		width = 121, height = 36,
+		width = 150, height = 50,
 		pad = { top = 3, side = 3, bottom = 3 },
 		portrait = true,
 		nameLimit = 10,
@@ -98,12 +103,12 @@ L.LAYOUTS = {
 		powerLine = true,    -- power is a line in its kind's color, with no text
 		signals = true,      -- reach, an enemy on them, your target
 		bars = {
-			{ id = "health", size = 24 },
+			{ id = "health", size = 38 },
 			{ id = "power", size = 5 },
 		},
 		texts = {
-			name = { on = "health", font = "name", size = 15 },
-			health = { on = "health", font = "value", size = 11 },
+			name = { on = "health", font = "name", size = 17 },
+			health = { on = "health", font = "value", size = 12 },
 		},
 		-- Buffs and debuffs stand on the top edge, so marks keep to the bottom one.
 		marks = {
@@ -146,11 +151,63 @@ L.LAYOUTS = {
 			{ id = "readyCheck", location = "edge_bottom_right", position = 5, size = 1 },
 		},
 	},
+	-- A raid member: the healing grid's cell, made for forty. The name and what is missing share the top line; the
+	-- health bar's foot is ShyBuffs' (L.RAID.room). Its size is the raid's (L.RaidCell), its name as many letters
+	-- as fit beside the number. What leads the name is a tank's or a healer's sign, a main tank's or main assist's
+	-- over it. Its marks stand inside it: a neighbour is a seam away.
+	raid = {
+		width = 98, height = 44,
+		pad = { top = 3, side = 3, bottom = 3 },
+		nameLimit = 6,
+		first = true,
+		short = true,
+		role = true,
+		roles = { TANK = true, HEALER = true },
+		powerLine = true,
+		signals = true,
+		cell = true,         -- one of many: marks for a raid, no combo points, a line round your target
+		inside = 2,          -- its marks keep this far in from its edges
+		lift = 8,
+		smooth = true,
+		bars = {
+			{ id = "health", size = 36 },
+			{ id = "power", size = 3 },
+		},
+		texts = {
+			name = { on = "health", font = "name", size = 13 },
+			health = { on = "health", font = "value", size = 10 },
+		},
+		marks = {
+			{ id = "raidTarget", location = "edge_bottom", position = 3, size = 0.8, stand = -7 },
+			{ id = "masterLooter", location = "edge_bottom", position = 33, size = 0.6, stand = -7 },
+			{ id = "readyCheck", location = "center", position = 5, size = 1.2 },
+		},
+	},
+	-- A raid member's pet: a low cell with its name and its health.
+	raidpet = {
+		width = 98, height = 20,
+		pad = { top = 3, side = 3, bottom = 3 },
+		nameLimit = 6,
+		first = true,
+		short = true,
+		signals = true,
+		cell = true,
+		inside = 2,
+		smooth = true,
+		bars = {
+			{ id = "health", size = 14 },
+		},
+		texts = {
+			name = { on = "health", font = "name", size = 11 },
+			health = { on = "health", font = "value", size = 9 },
+		},
+		marks = {},
+	},
 	-- A party member's pet: a bar at the end of its owner's cell.
 	sliver = { width = 9, height = 24, gap = 1 },
-	-- Pet, focus.
+	-- Your pet and your target's target. Its width is its art's (L.GAME_CUT).
 	small = {
-		width = 135, height = 40,
+		height = 41,
 		portrait = true,
 		nameLimit = 12,
 		bars = {
@@ -164,129 +221,121 @@ L.LAYOUTS = {
 		},
 		marks = {},
 	},
-	-- Target's target: health alone, as small as the game's, saying only what is missing. Its picture stands at its
-	-- right end, as your target's does: it mirrors the focus frame across your plates.
-	tot = {
-		width = 120, height = 30,
-		portrait = true,
-		nameLimit = 10,
-		first = true,
-		short = true,
-		bars = {
-			{ id = "health", size = 22 },
-		},
-		texts = {
-			name = { on = "health", font = "name", size = 15 },
-			health = { on = "health", font = "value", size = 11 },
-		},
-		marks = {},
-	},
 }
+-- Your target's and your focus's: your frame's, at their art's height (L.MainHeight).
+L.LAYOUTS.target = setmetatable({}, { __index = L.LAYOUTS.main })
 
 for key, layout in pairs(L.LAYOUTS) do layout.key = key end   -- (each knows its own name: L.GAME_ROWS)
 
 -- A portrait at one end of the frame, `seam` from the bars: set into the frame, a square as tall as the bars' room;
 -- or like the game's, a circle as tall as the frame at its very end, as the game's frames of old stood theirs.
 L.COLUMN = { seam = 2 }
--- The round portrait's dial (Media\PortraitFace<circle>, PortraitRing<circle>): the circles it is drawn for, the
--- room round each for its shadow, a dark line's half width, the steel's width (or that share of the circle when
--- more). Its picture reaches the middle of the ring's inner line.
+-- The round portrait's dial (Media\PortraitFace, PortraitRing), one file a piece for every size, each measure a
+-- share of the circle: the room past it all round for its shadow, a dark line's half width, the steel's width
+-- between the lines' middles. Its picture reaches the middle of the ring's inner line. As thin as a look's fine ring
+-- (UI.LookRing's `fine`), which lies over it: the circle's border as thin as the frame's beside it.
 -- Like the game's frames of old, the housing is shorter than the circle and runs in behind it, on the circle's
 -- middle: its top and its foot each `inset` of the circle in from the frame's (the old frames' bars stood 70% as tall
 -- as their portrait), its end at the circle's middle (`house`). Each bar
--- starts where the ring's edge crosses its row farthest from the circle's middle, `tuck` under it, so the ring lies
--- over its end with no gap and its fill grows out from the curve. A bar's words keep `clear` past the ring.
-L.RING = { circles = { 28, 32, 36, 40, 45, 51, 58, 66, 75, 85 }, pad = 4, half = 0.41, band = 2.54, share = 0.075,
+-- starts where the ring reaches farthest across its rows, `tuck` under it. The ring barely laps its end, so the
+-- thinnest sliver of health still shows. A bar's words keep `clear` past the ring.
+L.RING = { pad = 0.08, half = 0.008, band = 0.045,
 	inset = 0.15, house = 0.5, tuck = 1, clear = 2, media = "Interface\\AddOns\\ShyFrames\\Media\\" }
 
--- The circle drawn nearest `across` (by ratio), and the radii of its ring's lines at that size: the picture's edge
--- (the inner line's middle) and the ring's outer edge.
+-- The radii of the dial's lines round a circle `across`: the picture's edge (the inner line's middle) and the
+-- ring's outer edge (the circle's).
 function L.Ring(across)
-	local best, off = nil, math.huge
-	for _, circle in ipairs(L.RING.circles) do
-		local d = math.abs(math.log(across / circle))
-		if d < off then best, off = circle, d end
-	end
-	local k = across / best
-	local out = best / 2 - L.RING.half
-	local inner = out - math.max(L.RING.band, L.RING.share * best)
-	return best, inner * k, (out + L.RING.half) * k
+	return across * (0.5 - L.RING.half - L.RING.band), across / 2
 end
--- Which setting (Portrait.lua) a kind's column follows, and the kinds whose column stands at the right end.
+-- Which setting (Portrait.lua) a kind's column follows.
 L.PORTRAITS = { player = "pair", target = "pair", pet = "small", focus = "small", targettarget = "small", party = "party" }
-L.MIRRORED = { target = true, targettarget = true }
 
--- How tall your frame and your target's are (T.db.height): as the console was cut for, or as tall as the game's own
--- (its portrait is 60 across). The console plans round whichever (T:Sizes); set out of combat only (Place.Apply).
+-- How tall your frame is (T.db.height): as the console was cut for, or as tall as the game's own art. Every frame
+-- shaped as the game's takes the same share of the game's size, so they keep its proportions in every layout and look.
+-- The console plans round whichever (T:Sizes); set out of combat only (Place.Apply).
 L.HEIGHTS = { compact = 51, game = 64 }
 
 function L.MainHeight(pick)
-	L.LAYOUTS.main.height = L.HEIGHTS[pick] or L.HEIGHTS.game
+	local k = (L.HEIGHTS[pick] or L.HEIGHTS.game) / L.GAME_ART[L.GAME_SHAPES.main].box[4]
+	for key, name in pairs(L.GAME_SHAPES) do L.LAYOUTS[key].height = L.GAME_ART[name].box[4] * k end
 end
 
--- Which layout a unit uses, and a width multiplier.
+-- Which layout a kind uses, whether its picture stands at its right end (`mirrored`), and its scale against the others
+-- (`scale`). Your target's target is as small as your pet's, its picture at the right as your target's (the game's art
+-- turned: L.GameArt); your focus is your target's frame at the game's focus size (SMALL_FOCUS_SCALE, its frame not
+-- made larger in Edit Mode).
 L.UNITS = {
 	player = { layout = "main" },
-	target = { layout = "main" },
+	target = { layout = "target", mirrored = true },
 	party = { layout = "squad" },
-	-- (game: the layout it takes standing in for the game's own, cut to its art (L.cut), as the game's is shaped: your
-	-- target's target as small as your pet's, its picture at the left; your focus your target's frame, its picture at
-	-- the right, at the game's focus size (`gameScale`: SMALL_FOCUS_SCALE, its frame not made larger in Edit Mode).)
-	targettarget = { layout = "tot", game = "small", gameMirrored = false },
-	pet = { layout = "small", widthMult = 1.3 },
-	focus = { layout = "small", widthMult = 1.3, game = "main", gameMirrored = true, gameScale = 0.75 },
+	targettarget = { layout = "small", mirrored = true },
+	pet = { layout = "small" },
+	focus = { layout = "target", mirrored = true, scale = 0.75 },
 	partypet = { layout = "sliver" },
+	raid = { layout = "raid" },
+	raidpet = { layout = "raidpet" },
 }
 
--- The layout a kind uses now: its game one while cut to the game's art.
 function L.LayoutKey(unitKind)
-	local def = L.UNITS[unitKind]
-	return L.cut and def.game or def.layout
+	return L.UNITS[unitKind].layout
 end
 function L.Of(unitKind)
-	return L.LAYOUTS[L.LayoutKey(unitKind)]
+	return L.LAYOUTS[L.UNITS[unitKind].layout]
 end
--- Whether its picture stands at its right end (L.MIRRORED, or the game's own shape's while cut).
 function L.Mirrored(unitKind)
-	local def = L.UNITS[unitKind]
-	if L.cut and def.game then return def.gameMirrored == true end
-	return L.MIRRORED[unitKind] == true
+	return L.UNITS[unitKind].mirrored == true
 end
--- Its scale against the others: the game's focus is smaller than your target's frame.
 function L.Scale(unitKind)
-	local def = L.UNITS[unitKind]
-	return L.cut and def.game and def.gameScale or 1
+	return L.UNITS[unitKind].scale or 1
 end
 
--- Standing in the game's own frames' places (Place.lua's GameHomes), a frame is cut to the game's art: as long for
--- its height as the game's from its portrait's edge to its bars' end, so its bars end where the game's do. GAME_CUT:
--- across over tall, by layout (your frame's and your target's art: 187 by 60 of the game's; its pet's and focus's:
--- 114 by 37). L.Cut(on): true when that changed.
-L.GAME_CUT = { main = 187 / 60, small = 114 / 37 }
--- (By kind where its art reaches further: your target's target's mana runs to its frame's end, 115 from its portrait.)
-L.GAME_CUT_OF = { targettarget = 115 / 37 }
 -- Your pet's mood past its frame's end, as the game's happiness: in a ring `ring` across (the core's dial drawn for it,
 -- no taller than the pet's two bars together, 18 of the game's units), `gap` past the housing, on the middle of the
 -- two bars.
 L.MOOD_OUT = { ring = 18, gap = 1 }
 L.MOOD_IN = 16    -- ... and leading its name (a little over the name's 15)
--- Cut to the game's art, a frame's name and bars stand where the game's do: { from the art's top, height }, in the
--- game's units, its art `art` tall. Your frame (art from the portrait's top, 19 down): the name's 12 at 27 down, health
--- 20 at 40, mana 10 at 61. The pet's (art from 5 down): name 10, health 10 at 2 under, mana 7 at 1 under that.
 L.GAME_NAME = 10   -- the game's name size on both (GameFontNormalSmall)
--- The game's frames ours stand in for (in its places: L.cut), by kind, as its art names them; and each one's measures
--- from its frame file, in the game's units: the whole frame (its art is laid on its middle), where its art's span
--- starts in it (ours stands on that span: L.GAME_CUT); each bar's { left, width, y = top, h = height } in it, with the
--- mask the game cuts its fill to its window with ({ atlas, x, y from the bar's top left, w or h where the game sizes
--- it }); its name's box (x, w, y, h, and how it stands in it, v); and its portrait ({ left, top, across, mask, inset:
--- the mask's corners in from the picture's }). As this client sets them: its frame files with its own game's Lua over
--- them (Blizzard_UnitFrame's Camelot files, which this client loads over the Mainline ones and which move the bars,
--- the masks and the names). (Your pet's masks are the party's, as the game's.)
+-- Every frame of yours is shaped as the game's, in every look and layout, so a change of look moves nothing: its box is
+-- where the game's art draws its border, and each look draws its frame inside it (the game's art too).
+-- The game's frames ours are shaped as, by kind, as its art names them; and each one's measures from its frame file,
+-- in the game's units: the whole frame (its art is laid on its middle); `box`, where its art's border is drawn in it
+-- ({ left, top, width, height }: its outer edge, read off the art where it is solid, the faint shadow past it aside),
+-- which is our frame's box; each bar's { left, width, y = top, h = height } in it, with the mask the game cuts its fill
+-- to its window with ({ atlas, x, y from the bar's top left, w or h where the game sizes it }); its name's box (x, w,
+-- y, h, and how it stands in it, v); and its portrait ({ left, top, across, mask, inset: the mask's corners in from
+-- the picture's }). As this client sets them: its frame files with its own game's Lua over them (Blizzard_UnitFrame's
+-- Camelot files, which this client loads over the Mainline ones and which move the bars, the masks and the names).
+-- (Your pet's masks are the party's, as the game's.)
 -- (By kind, its measures' name; `atlas`: the art's own name where two share it: your pet's and your target's target's.)
 L.GAME_FRAMES = { player = "Player", target = "Target", pet = "TargetofTarget", focus = "Target", targettarget = "ToT" }
 function L.Atlas(name)
 	local art = L.GAME_ART[name]
 	return art and art.atlas or name
+end
+
+-- An atlas's own width, height and file, nil where the game has no such atlas. The game hands out a new table for
+-- every read, so each is read once: the frames know a few dozen.
+local sizes, sized = {}, 0
+local SIZES = 200   -- the most kept
+function L.AtlasSize(atlas)
+	local size = sizes[atlas]
+	if size == nil then
+		local info = C_Texture.GetAtlasInfo(atlas)
+		size = info and { info.width, info.height, info.file or info.filename } or false
+		if sized >= SIZES then
+			wipe(sizes)
+			sized = 0
+		end
+		sizes[atlas], sized = size, sized + 1
+	end
+	if not size then return nil end
+	return size[1], size[2], size[3]
+end
+if Shy.Memory then
+	Shy.Memory.Cache("frames: atlas sizes", function()
+		wipe(sizes)
+		sized = 0
+	end, function() return sized end)
 end
 L.GAME_FRAME = "UI-HUD-UnitFrame-%s-PortraitOn"          -- its frame's art
 L.GAME_FILL = "UI-HUD-UnitFrame-%s-PortraitOn-Bar-%s"    -- a bar's fill: Health, or its power's (Mana, Rage...)
@@ -295,7 +344,7 @@ L.GAME_ART = {
 	-- tall; mana at (87, -61); the name 116 wide on (149, -37).
 	-- (round: the frame stands on whole pixels, its art drawn unsnapped, as its frame file has it; your pet's frame
 	-- hangs between pixels, each of its textures snapping itself.)
-	Player = { frame = { 232, 100 }, at = { 24, 19 }, round = true, level = "left",
+	Player = { frame = { 232, 100 }, box = { 22, 17.5, 189, 64 }, round = true, level = "left",
 		health = { 87, 124, y = 43, h = 20, mask = { "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Mask", -2, 6, h = 32 } },
 		power = { 87, 124, y = 61, h = 10, mask = { "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana-Mask", -2, 2, w = 128 } },
 		name = { x = 91, w = 116, y = 31, h = 12, v = "MIDDLE" },
@@ -306,7 +355,7 @@ L.GAME_ART = {
 	-- Your target's: its health's container with its foot right at (147, 9 under the middle), 126 wide, lifting the bar 3,
 	-- the mask 9 over the container (6 over the bar); mana 134 wide, its top right 4 past the container's foot right
 	-- and 1 under; the name 117 wide, 126 left of and 4 under the colored strip's top right at (-82, -26).
-	Target = { frame = { 232, 100 }, at = { 21, 19 }, round = true, level = "right", band = true,
+	Target = { frame = { 232, 100 }, box = { 21, 18.5, 186, 60 }, round = true, level = "right", band = true,
 		health = { 21, 126, y = 41, h = 20, mask = { "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health-Mask", -1, 6 } },
 		power = { 17, 134, y = 60, h = 10, mask = { "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Mana-Mask", -61, 3 } },
 		name = { x = 24, w = 117, y = 30, h = 12, v = "MIDDLE" },
@@ -314,7 +363,7 @@ L.GAME_ART = {
 		flash = { "UI-HUD-UnitFrame-Target-PortraitOn-InCombat", center = { -1, 1 } } },
 	-- Your pet's: health 11 tall, its foot left 3 past the portrait's right middle and 5 under; mana 77 wide, 3 left of
 	-- and 1 under the health's foot left; the name 2 past the portrait's top right and 1 under, set to its box's foot.
-	TargetofTarget = { frame = { 120, 49 }, at = { 5, 5 },
+	TargetofTarget = { frame = { 120, 49 }, box = { 4, 3, 112, 41 },
 		health = { 45, 70, y = 17.5, h = 11, mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health-Mask", -28, 3 } },
 		power = { 42, 77, y = 29.5, h = 7, mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana-Mask", -27, 4 } },
 		name = { x = 44, w = 68, y = 6, h = 10, v = "BOTTOM" },
@@ -324,9 +373,13 @@ L.GAME_ART = {
 	-- Your target's target (Camelot's TargetOfTargetMixin over its 120 by 49 frame): its pet's art and masks, health 70
 	-- wide and 11 tall, its foot right 5 in from the frame's right middle and 4 under; mana 78 wide, 3 left of and 1 under
 	-- the health's foot left; the name 68 by 10, 2 past the portrait's top right and 1 under, on its box's middle. No glows.
-	ToT = { atlas = "TargetofTarget", frame = { 120, 49 }, at = { 5, 5 },
-		health = { 45, 70, y = 17.5, h = 11, mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health-Mask", -28, 3 } },
-		power = { 42, 78, y = 29.5, h = 7, mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana-Mask", -27, 4 } },
+	-- (Turned left for right, its bars' masks stay as they are: Plate:MaskBar. `window`: where each mask is solid
+	-- across its file, read off its art; the health's sits 5 left of the file's middle.)
+	ToT = { atlas = "TargetofTarget", frame = { 120, 49 }, box = { 4, 3, 112, 41 },
+		health = { 45, 70, y = 17.5, h = 11,
+			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health-Mask", -28, 3, window = { 26, 97 } } },
+		power = { 42, 78, y = 29.5, h = 7,
+			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana-Mask", -27, 4, window = { 29, 99 } } },
 		name = { x = 44, w = 68, y = 6, h = 10, v = "MIDDLE" },
 		portrait = { 5, 5, 37, "CircleMask" } },
 }
@@ -341,31 +394,80 @@ L.GAME_BAND = { atlas = "UI-HUD-UnitFrame-Target-PortraitOn-Type", right = 82, t
 -- whether it shows, the game's own call says (UnitFrameUtil.UpdateUnitPvPIndicator), secret units too.
 L.GAME_PVP = { scale = 0.8, top = 65, side = { left = 22, right = 24 } }
 L.HOUSE_LIP = 3    -- the housing past the band's top and the last bar's foot, in the game's units
+-- Each layout's art (its box: GAME_CUT, across over tall; the heights, L.MainHeight).
+L.GAME_SHAPES = { main = "Player", target = "Target", small = "TargetofTarget" }
+L.GAME_CUT = {}
+for key, name in pairs(L.GAME_SHAPES) do L.GAME_CUT[key] = L.GAME_ART[name].box[3] / L.GAME_ART[name].box[4] end
+for _, art in pairs(L.GAME_ART) do art.at = { art.box[1], art.box[2] } end   -- (every measure inside is from its corner)
+-- How far a game frame's health bar ends over its box's foot, in its units. Your frame and your target's side by side
+-- stand so these meet (Place.lua's Level).
+function L.GameSink(name)
+	local art = L.GAME_ART[name]
+	return art.box[2] + art.box[4] - (art.health.y + art.health.h)
+end
+-- In every look, a frame's name and bars stand where the game's do: { from the box's top, height }, in the game's
+-- units, its box `art` tall. Your frame: the name's 12 at 27 down its frame, health 20 at 40, mana 10 at 61. Your pet's:
+-- name 10 at 5 down, health 10 at 17, mana 7 at 28. Your target's: yours, each as far from its foot as yours, less what
+-- it stands higher (L.GameSink), so the two frames' bars meet.
 L.GAME_ROWS = {
-	main = { band = { 8, 12 }, health = { 21, 20 }, power = { 42, 10 }, druid = { 53, 4 }, art = 60 },
-	small = { band = { 0, 10 }, health = { 12, 10 }, power = { 23, 7 }, art = 37 },
+	main = { band = { 9.5, 12 }, health = { 22.5, 20 }, power = { 43.5, 10 }, druid = { 54.5, 4 }, art = 64 },
+	small = { band = { 2, 10 }, health = { 14, 10 }, power = { 25, 7 }, art = 41 },
 }
-L.cut = false
-function L.Cut(on)
-	on = on and true or false
-	if L.cut == on then return false end
-	L.cut = on
-	return true
+do
+	local main, target = L.GAME_ART.Player.box, L.GAME_ART.Target.box
+	local shift = target[4] - main[4] + L.GameSink("Player") - L.GameSink("Target")
+	local rows = { art = target[4] }
+	for id, row in pairs(L.GAME_ROWS.main) do
+		if type(row) == "table" then rows[id] = { row[1] + shift, row[2] } end
+	end
+	L.GAME_ROWS.target = rows
+end
+L.MainHeight("game")
+
+-- The game's art a kind wears (L.GAME_ART), turned left for right where its picture stands at the other end of ours
+-- (your target's target: the game's at its left, yours at its right). Every measure is then taken from the frame's
+-- other side, with `flip` set: its textures and masks are drawn turned too. nil for a kind the game has no art for.
+local turned = {}
+function L.GameArt(unitKind)
+	local name = L.GAME_FRAMES[unitKind]
+	local art = name and L.GAME_ART[name]
+	if not art then return nil end
+	local p = art.portrait
+	if (p[1] + p[3] / 2 > art.frame[1] / 2) == L.Mirrored(unitKind) then return art end
+	if turned[unitKind] then return turned[unitKind] end
+	local W, box = art.frame[1], art.box
+	local function Bar(b)
+		return b and { W - b[1] - b[2], b[2], y = b.y, h = b.h, mask = b.mask }
+	end
+	local n, inset = art.name, p.inset
+	local out = { atlas = art.atlas, frame = art.frame, round = art.round, band = art.band, flip = true,
+		box = { W - box[1] - box[3], box[2], box[3], box[4] }, at = { W - box[1] - box[3], box[2] },
+		level = art.level == "left" and "right" or art.level == "right" and "left" or nil,
+		health = Bar(art.health), power = Bar(art.power),
+		name = { x = W - n.x - n.w, w = n.w, y = n.y, h = n.h, v = n.v },
+		portrait = { W - p[1] - p[3], p[2], p[3], p[4], inset = inset and { inset[3], inset[2], inset[1], inset[4] } },
+		flash = art.flash, status = art.status }
+	turned[unitKind] = out
+	return out
 end
 
+-- A kind's box in its own units: as the game's art for a kind shaped as the game's, else its layout's.
 function L.Size(unitKind)
-	local def = L.UNITS[unitKind]
-	local key = L.LayoutKey(unitKind)
-	local layout = L.LAYOUTS[key]
-	local cut = L.cut and (L.GAME_CUT_OF[unitKind] or L.GAME_CUT[key])
+	local key = L.UNITS[unitKind].layout
+	local layout, cut = L.LAYOUTS[key], L.GAME_CUT[key]
 	if cut then return layout.height * cut, layout.height end
-	return layout.width * (def.widthMult or 1), layout.height
+	return layout.width, layout.height
 end
 
--- Four cells `gap` apart span `width`: the player's plate, the target's and what lies between them.
-function L.FitSquad(width, gap)
-	L.LAYOUTS.squad.width = (width - 3 * gap) / 4
+-- A row's `cells` (four unless said) `gap` apart span `width`. Never narrower than a cell is made (L.CELL): a first
+-- name and what is missing fit beside the portrait. Where the span is narrower, the row reaches past it.
+function L.FitSquad(width, gap, cells)
+	cells = cells or 4
+	L.LAYOUTS.squad.width = math.max(L.CELL.squad[1], (width - (cells - 1) * gap) / cells)
 end
+
+-- The party's "grid" shape: this many across, one more with you among them.
+L.SQUARE = 2
 
 -- What stands in the foot of a grid cell's health bar, from the bar's own corners: `seats` marks of `mark`
 -- from its left, `gap` apart (your own heals, a hair `hair` high under each for the time left), and one debuff
@@ -375,7 +477,7 @@ L.GRID = { seats = 4, mark = 12, gap = 1, hair = 2, harm = 16, foot = 3, ends = 
 -- A party cell as it is made, by its layout: the row's and the column's (its width is the span's or its place's:
 -- L.FitSquad, Place.lua) and the healing grid's. And the least and the most the player may make one (Place.lua):
 -- a first name and what is missing fit the least, the grid's marks its height.
-L.CELL = { squad = { 121, 36 }, grid = { 88, 50 } }
+L.CELL = { squad = { 150, 50 }, grid = { 88, 50 } }
 L.CELL_LEAST = { squad = { 70, 28 }, grid = { 64, 42 } }
 L.CELL_MOST = { 320, 90 }
 
@@ -395,6 +497,33 @@ end
 function L.Party(grid)
 	L.UNITS.party.layout = grid and "grid" or "squad"
 	L.Cell()
+end
+
+-- The raid (Raid.lua). A cell as the game's own default layout makes its raid frames (`cell`), the least and the
+-- most one may be (the game's own most), a group's five, the groups there are and the seam between two cells. A
+-- pet's cell is `pet` of its owner's height. What ShyBuffs marks in the foot of a cell's health bar (`room`: as
+-- L.GRID, a seat fewer and a little smaller). `letter`, `words`: about how wide a letter of a name is, and what
+-- the rest of the top line takes, for how many letters fit. `tall`: a cell this tall has the name's full size.
+L.RAID = { cell = { 98, 44 }, least = { 56, 26 }, most = { 144, 72 }, group = 5, groups = 8, seam = 2, pet = 0.5,
+	room = { seats = 3, mark = 11, gap = 1, hair = 2, harm = 14, foot = 2, ends = 2 },
+	letter = 6, words = 46, tall = 38, low = 30 }
+
+-- The raid's cells at `width` and `height`: their name's size and how many of its letters fit, how far the top
+-- line stands over the bar's middle, and their pets' cells with them. `stamp` says they were made anew: a plate
+-- letters itself again by it (Plate:Arrange).
+function L.RaidCell(width, height)
+	local R, cell, pet = L.RAID, L.LAYOUTS.raid, L.LAYOUTS.raidpet
+	if cell.width == width and cell.height == height then return end
+	cell.width, cell.height = width, height
+	local name = height >= R.tall and 13 or height >= R.low and 12 or 11
+	cell.texts.name.size, cell.texts.health.size = name, name >= 13 and 10 or 9
+	cell.nameLimit = math.max(3, math.min(12, math.floor((width - R.words) / R.letter)))
+	local bar = height - cell.pad.top - cell.pad.bottom
+	cell.lift = math.floor(math.max(0, math.min(9, (bar - name) / 2 - 3)))
+	cell.stamp = (cell.stamp or 0) + 1
+	pet.width, pet.height = width, math.max(16, math.floor(height * R.pet + 0.5))
+	pet.nameLimit = cell.nameLimit + 2
+	pet.stamp = cell.stamp
 end
 
 -- Room for the panel's edge round a layout's bars (`pad`: a plate's own, Plate:Pad).
@@ -420,9 +549,9 @@ function L.Portrait(layout, ringed, pad)
 	pad = L.Pad(layout, pad)
 	if ringed then
 		local side, ring = layout.height, L.RING
-		-- (Cut to the game's art: the housing wraps the name's band and the bars as the game's does, its top and its
+		-- (Shaped as the game's: the housing wraps the name's band and the bars as the game's does, its top and its
 		-- foot each HOUSE_LIP past them; the foot is the eighth.)
-		local rows = L.cut and L.GAME_ROWS[layout.key]
+		local rows = L.GAME_ROWS[layout.key]
 		if rows then
 			local k, last = side / rows.art, 0
 			for id, row in pairs(rows) do
@@ -439,10 +568,10 @@ function L.Portrait(layout, ringed, pad)
 end
 
 -- Where a bar from `top` to `bottom` starts beside a ring of radius `r` standing at the frame's end, its top on the
--- frame's: on the ring's edge at the bar's row farthest from the ring's middle, tucked under it. And how far in from
--- that its words keep, past the ring.
+-- frame's: on the ring's edge at the bar's row nearest the ring's middle, where the ring reaches farthest, tucked
+-- under it. And how far in from that its words keep, past the ring.
 function L.OnCurve(r, top, bottom, side)
-	local dy = math.max(math.abs(top - r), math.abs(bottom - r))
+	local dy = (top <= r and bottom >= r) and 0 or math.min(math.abs(top - r), math.abs(bottom - r))
 	local edge = dy < r and r + math.sqrt(r * r - dy * dy) or side
 	local left = math.max(side, edge - L.RING.tuck)
 	return left, math.max(0, 2 * r + L.RING.clear - left)
@@ -453,41 +582,48 @@ end
 -- `give` (a portrait's room) is taken off every bar's width, at the left end, or at the right end when `mirrored`;
 -- `inset` off the top and the bottom of their room (the housing stood in). With `ring` (a round portrait's radius) each bar
 -- instead starts on the ring's curve (L.OnCurve), and says how far its words keep in (`clear`).
+-- `into`: the answer last given for this layout, written over (nothing is made for a frame only sized again).
 --   -> { [id] = { left, top, width, height, clear = n } }, from the frame's top left, y downward
-function L.Bars(layout, width, present, trim, give, mirrored, inset, ring, pad)
+function L.Bars(layout, width, present, trim, give, mirrored, inset, ring, pad, into)
 	pad = L.Pad(layout, pad)
 	give = give or 0
 	local start = mirrored and 0 or give
-	local shown, points = {}, 0
+	local shown, points = 0, 0
 	for _, bar in ipairs(layout.bars) do
-		if present[bar.id] then
-			shown[#shown + 1] = bar
-			points = points + bar.size
-		end
+		if present[bar.id] then shown, points = shown + 1, points + bar.size end
 	end
 	inset = inset or 0
-	-- (Cut to the game's art: the band and the bars at the game's heights, from where its rows start.)
-	local rows = L.cut and L.GAME_ROWS[layout.key] or nil
-	local room = layout.height - 2 * inset - pad.top - pad.bottom - L.SPACING * (#shown - 1)
+	-- (Shaped as the game's: the band and the bars at the game's heights, from where its rows start.)
+	local rows = L.GAME_ROWS[layout.key]
+	local room = layout.height - 2 * inset - pad.top - pad.bottom - L.SPACING * (shown - 1)
 	local perPoint = room / points
-	local rects, y = {}, inset + pad.top
+	local rects, y = into or {}, inset + pad.top
 	local k = rows and layout.height / rows.art
-	if rows then rects.band = { y = rows.band[1] * k, h = rows.band[2] * k, font = L.GAME_NAME * k } end
-	for _, bar in ipairs(shown) do
-		local row = rows and rows[bar.id]
-		if row then y = row[1] * k end
-		local height = row and row[2] * k or bar.size * perPoint
-		if ring and ring > 0 then
-			local into, clear = L.OnCurve(ring, y, y + height, pad.side)
-			rects[bar.id] = { mirrored and pad.side or into, y, width - pad.side - into, height, clear = clear }
+	local band = rows and (rects.band or {}) or nil
+	rects.band = band
+	if band then band.y, band.h, band.font, band.v = rows.band[1] * k, rows.band[2] * k, L.GAME_NAME * k, nil end
+	for _, bar in ipairs(layout.bars) do
+		local id = bar.id
+		if present[id] then
+			local row = rows and rows[id]
+			if row then y = row[1] * k end
+			local height = row and row[2] * k or bar.size * perPoint
+			local rect = rects[id] or {}
+			rects[id] = rect
+			if ring and ring > 0 then
+				local left, clear = L.OnCurve(ring, y, y + height, pad.side)
+				rect[1], rect[2], rect[3], rect[4], rect.clear = mirrored and pad.side or left, y, width - pad.side - left, height, clear
+			else
+				rect[1], rect[2], rect[3], rect[4], rect.clear = pad.side + start, y, width - pad.side * 2 - give, height, 0
+			end
+			y = y + height + L.SPACING
 		else
-			rects[bar.id] = { pad.side + start, y, width - pad.side * 2 - give, height, clear = 0 }
+			rects[id] = nil
 		end
-		y = y + height + L.SPACING
 	end
 	if trim and rects.health then rects.health[3] = rects.health[3] - trim end
 	-- (The name's band as wide as the health bar under it.)
-	if rects.band and rects.health then rects.band.x, rects.band.w = rects.health[1], rects.health[3] end
+	if band and rects.health then band.x, band.w = rects.health[1], rects.health[3] end
 	return rects
 end
 
@@ -500,45 +636,84 @@ local function HalfWidth(row)
 	return (total + (#row - 1) * L.MARK_SPACING) / 2
 end
 
-local MIDDLE = { edge_top = true, edge_bottom = true }
+local MIDDLE = { edge_top = true, edge_bottom = true, center = true }
+-- Each place's corner as shares of the frame's width and height.
+local CORNER_AT = {
+	edge_top = { 0.5, 0 }, edge_top_left = { 0, 0 }, edge_top_right = { 1, 0 },
+	edge_bottom = { 0.5, 1 }, edge_bottom_left = { 0, 1 }, edge_bottom_right = { 1, 1 },
+	center = { 0.5, 0.5 },
+}
+local function ByPosition(a, b) return a.position < b.position end
+-- What L.Marks works with, kept from one call to the next: a frame's marks are laid every time it is laid whole.
+local marking = { rows = {}, items = {}, spots = {}, out = {} }
 
 -- Marks on the edges: one alone is centered on its corner (or the middle of an edge), several run in a row from there.
 -- `present[id]` = aspect (width/height) of each shown mark; `heights[id]` overrides a height;
 -- `stand` sets a mark on the edge, that far into the frame; `lift[id]` raises it.
---   -> { [id] = { centerX, centerY, width, height } }, from the frame's top left, y downward
+--   -> { [id] = { centerX, centerY, width, height } }, from the frame's top left, y downward. The same tables come
+--   back filled anew at the next call: read them before.
 function L.Marks(layout, width, present, heights, lift)
-	local rows = {}
+	local rows, items, spots, out = marking.rows, marking.items, marking.spots, marking.out
+	for _, row in pairs(rows) do
+		for i = #row, 1, -1 do row[i] = nil end
+	end
+	for id in pairs(out) do out[id] = nil end
 	for _, def in ipairs(layout.marks) do
 		local aspect = present[def.id]
 		if aspect then
 			local size = heights and heights[def.id] and heights[def.id] / L.MARK or def.size
-			rows[def.location] = rows[def.location] or {}
-			table.insert(rows[def.location], { id = def.id, size = size, position = def.position, aspect = aspect, stand = def.stand })
+			local row = rows[def.location]
+			if not row then
+				row = {}
+				rows[def.location] = row
+			end
+			local item = items[def.id]
+			if not item then
+				item = {}
+				items[def.id] = item
+			end
+			item.id, item.size, item.position, item.aspect, item.stand = def.id, size, def.position, aspect, def.stand
+			row[#row + 1] = item
 		end
 	end
-	local corner = {
-		edge_top = { width / 2, 0 }, edge_top_left = { 0, 0 }, edge_top_right = { width, 0 },
-		edge_bottom = { width / 2, layout.height }, edge_bottom_left = { 0, layout.height },
-		edge_bottom_right = { width, layout.height },
-	}
-	local out = {}
+	-- (A cell among many keeps its marks inside it, `inside` from its edges: each row moved in whole.)
+	local inside = layout.inside
 	for location, row in pairs(rows) do
-		table.sort(row, function(a, b) return a.position < b.position end)
-		local at = corner[location]
+		if #row > 1 then table.sort(row, ByPosition) end
+		local share = CORNER_AT[location]
+		local atX, atY = width * share[1], layout.height * share[2]
 		local x
+		local left, right
 		for i, item in ipairs(row) do
 			local h = L.MARK * item.size
 			local w = h * item.aspect
 			if i == 1 then
 				if #row == 1 or not MIDDLE[location] then
-					x = at[1] - w / 2              -- centered on the corner
+					x = atX - w / 2              -- centered on the corner
 				else
-					x = at[1] - HalfWidth(row)     -- a row on an edge's middle is centered as a whole
+					x = atX - HalfWidth(row)     -- a row on an edge's middle is centered as a whole
 				end
+				left = x
 			end
-			local y = item.stand and at[2] - h / 2 + item.stand or at[2]
-			out[item.id] = { x + w / 2, y - (lift and lift[item.id] or 0), w, h }
+			local y = item.stand and atY - h / 2 + item.stand or atY
+			local spot = spots[item.id]
+			if not spot then
+				spot = {}
+				spots[item.id] = spot
+			end
+			spot[1], spot[2], spot[3], spot[4], spot.ring = x + w / 2, y - (lift and lift[item.id] or 0), w, h, nil
+			out[item.id] = spot
+			right = x + w
 			x = x + w + L.MARK_SPACING
+		end
+		if inside and left then
+			local dx = 0
+			if left < inside then dx = inside - left elseif right > width - inside then dx = width - inside - right end
+			for _, item in ipairs(row) do
+				local spot = out[item.id]
+				spot[1] = spot[1] + dx
+				spot[2] = math.max(spot[4] / 2 + inside, math.min(layout.height - spot[4] / 2 - inside, spot[2]))
+			end
 		end
 	end
 	return out

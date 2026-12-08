@@ -132,15 +132,14 @@ local function Learn(d, info)
 	d.low, d.high = info.minLevelSuggestion or 0, info.maxLevelSuggestion or 0
 end
 
--- Whether an activity is for this level, as the game's own filter decides: a
--- bound it doesn't set doesn't apply. A zone's quests take a level either
--- side; a custom listing has no range.
-function D.Fits(d, level)
+-- Whether an activity is for this level, or for anyone from `level` to `top`, as the game's own filter decides:
+-- a bound it doesn't set doesn't apply. A zone's quests take a level either side; a custom listing has no range.
+function D.Fits(d, level, top)
 	if d.kind == "custom" then return true end
 	local slack = d.kind == "dungeon" and 0 or 1
 	local low = d.low or d.min
 	local high = d.high or d.max
-	if low > 0 and level < low - slack then return false end
+	if low > 0 and (top or level) < low - slack then return false end
 	if high > 0 and level > high + slack then return false end
 	return true
 end
@@ -170,6 +169,13 @@ end
 
 -- Localizes names and level ranges, learns the Group Finder's categories and
 -- adds any dungeon, raid or zone not listed above.
+-- Two activities are one place's doors when they share its map, its category and its size. The same map in another
+-- category or size is another thing: a dungeon's raid version (Gnomeregan, Blackfathom Deeps, Sunken Temple), a raid
+-- for fewer players.
+local function Twin(info)
+	return info.mapID .. ":" .. info.categoryID .. ":" .. (info.maxNumPlayers or 0)
+end
+
 function D.Init()
 	local byMap, kinds = {}, {}
 	for _, d in ipairs(D.list) do
@@ -179,7 +185,7 @@ function D.Init()
 			local min, max = Range(info)
 			if min > 0 then d.min, d.max = min, max end
 			Learn(d, info)
-			byMap[info.mapID] = d
+			byMap[Twin(info)] = d
 			kinds[info.categoryID] = d.kind
 		end
 	end
@@ -208,7 +214,7 @@ function D.Init()
 					elseif kind == "zone" then
 						table.insert(D.list, Zone(id, info))
 					else
-						local twin = byMap[info.mapID]
+						local twin = byMap[Twin(info)]
 						if twin then
 							table.insert(twin.ids, id)
 						else
@@ -217,7 +223,7 @@ function D.Init()
 								{ Plain(info.fullName) }, info.maxNumPlayers, kind == "raid")
 							Learn(d, info)
 							table.insert(D.list, d)
-							byMap[info.mapID] = d
+							byMap[Twin(info)] = d
 						end
 					end
 				end
@@ -267,10 +273,14 @@ function D.RangeText(d)
 	return d.min .. "-" .. d.max
 end
 
--- True when a Who result's zone is a listed instance. Quest zones are the
--- open world and don't count.
+-- True when a place's name is inside an instance: one the game's own data calls an instance, or that names a listed
+-- dungeon or raid. A zone of the open world never is.
 function D.IsInstanceArea(area)
-	if not area or area == "" then return false end
+	if area == nil or issecretvalue(area) or area == "" then return false end
+	local Zone = Shy.Zone
+	local inside = Zone and Zone.Inside(area)
+	if inside then return true end
+	if Zone and inside == nil then return false end
 	local plain = Plain(area)
 	for _, d in ipairs(D.list) do
 		if d.kind ~= "zone" then

@@ -1,41 +1,19 @@
--- Fades your frame and your target's out of combat. Off by default.
--- Alpha is the one property of a secure frame that may change in combat.
--- Secret health or power counts as "hurt", so the frames stay visible.
+-- Your frame and your target's away at rest: up for a fight or a target, faint while you're hurt, gone otherwise.
+-- Off by default. The fading itself is the core's (Shy.Visible): alpha and nothing else, the one property of a
+-- secure frame that may change in a fight. What the game keeps of your health or power counts as hurt.
 
 local ADDON, ns = ...
-local T, L, F, Units = ns.T, ns.Layout, ns.Frames, ns.Units
+local T, L, F = ns.T, ns.Layout, ns.Frames
 
 local Fd = {}
 ns.Fader = Fd
 
-local OPACITY = { in_combat = 1, target = 1, hurt = 0.75, out_of_combat = 0 }
-local PER_SECOND = 2   -- a full fade takes half a second
+local ID = "shyframes.fade"
+local RULE = { when = { fight = true, target = true, hurt = true }, levels = { hurt = 0.75 }, rest = 0 }
 
-local state = "out_of_combat"
-local changing = {}    -- frames mid-fade
-local driver = CreateFrame("Frame")
-local pending
-
-function Fd.State()
-	return state
-end
-
--- Hurt: health below full, or power off its resting level.
-local function Recalculate()
-	if UnitAffectingCombat("player") then
-		state = "in_combat"
-	elseif UnitExists("target") then
-		state = "target"
-	else
-		local hp, max, secret = Units.Health("player")
-		local unrested = Units.PowerUnrested()
-		if secret or unrested == nil or hp < max or unrested then
-			state = "hurt"
-		else
-			state = "out_of_combat"
-		end
-	end
-end
+local piece         -- the core's piece: the frames that fade, as one
+local wanted = 1    -- how much of them it is heading for (the bus says)
+local buttons = {}
 
 -- The whole HUD fading when idle takes your frame with it: this fade stands down while that one is on.
 function Fd.Yields()
@@ -47,27 +25,19 @@ function Fd.On()
 	return T.db.fade == true and not Fd.Yields()
 end
 
+local function Fades(frame)
+	return L.LAYOUTS[L.UNITS[frame.kind].layout].fades == true
+end
+
 -- Whether a frame is mid-fade.
 function Fd.Busy()
-	return next(changing) ~= nil
+	return piece ~= nil and piece:Level() ~= wanted
 end
 
+-- How much of a frame shows once its fade is done.
 function Fd.Final(frame)
-	if not Fd.On() or not L.LAYOUTS[L.UNITS[frame.kind].layout].fades then return 1 end
-	return OPACITY[state]
-end
-
-local function Glide(_, elapsed)
-	local step, busy = elapsed * PER_SECOND, false
-	for frame in pairs(changing) do
-		local final = Fd.Final(frame)
-		local alpha = frame.alpha or 1
-		if alpha < final then alpha = math.min(final, alpha + step) else alpha = math.max(final, alpha - step) end
-		frame.alpha = alpha
-		frame.button:SetAlpha(alpha)
-		if alpha == final then changing[frame] = nil else busy = true end
-	end
-	if not busy then driver:SetScript("OnUpdate", nil) end
+	if not piece or not Fades(frame) then return 1 end
+	return wanted
 end
 
 -- A 3D head fades with its frame (Portrait.lua).
@@ -75,49 +45,40 @@ local function Heads()
 	if ns.Portrait then ns.Portrait.Follow() end
 end
 
--- A hidden frame isn't faded: Fd.Shown sets its alpha when it shows.
-local function Start(frame)
-	if not frame.button:IsShown() or (frame.alpha or 1) == Fd.Final(frame) then return end
-	changing[frame] = true
-	driver:SetScript("OnUpdate", Glide)
+-- A frame come on screen: what it shows of itself just now.
+function Fd.Shown(frame)
+	frame.alpha = (piece and Fades(frame)) and piece:Level() or 1
 	Heads()
 end
 
-function Fd.Shown(frame)
-	local final = Fd.Final(frame)
-	frame.alpha = final
-	frame.button:SetAlpha(final)
-	changing[frame] = nil
+local function Buttons()
+	wipe(buttons)
+	for _, frame in ipairs(F.list) do
+		if Fades(frame) then buttons[#buttons + 1] = frame.button end
+	end
+	return buttons
+end
+
+local function Level(level)
+	for _, frame in ipairs(F.list) do
+		if Fades(frame) then frame.alpha = level end
+	end
 	Heads()
 end
 
 function Fd.Apply()
-	Recalculate()
-	for _, frame in ipairs(F.list) do Start(frame) end
-end
-
--- Deferred one frame: a target change and the end of combat arrive together.
-local function Due()
-	pending = nil
-	Fd.Apply()
-end
-local function Soon()
-	if pending then return end
-	pending = true
-	C_Timer.After(0, Due)
+	if piece then piece:Touch() end
 end
 
 function Fd.Start()
-	local events = CreateFrame("Frame")
-	events:RegisterEvent("PLAYER_REGEN_ENABLED")
-	events:RegisterEvent("PLAYER_REGEN_DISABLED")
-	events:RegisterEvent("PLAYER_TARGET_CHANGED")
-	for _, event in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }) do
-		events:RegisterUnitEvent(event, "player")
+	local V = Shy.Visible
+	if V then
+		Shy:On("SHY_VISIBLE", function(id, want)
+			if id == ID then wanted = want end
+		end)
+		piece = V.Wear(ID, { title = "Your frames", frames = Buttons, rule = function() return RULE end, shown = Fd.On,
+			onLevel = Level })
 	end
-	events:SetScript("OnEvent", function()
-		if Fd.On() then Soon() end
-	end)
 	-- The HUD's own fade switched: this one takes over or stands down, and its setting comes or goes.
 	Shy:On("SHY_IMMERSION", function(what)
 		if what ~= "fade" then return end

@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffChat|r
 ## Notes: Cleaner chat, short channel names and whisper windows |cff888888/shy chat|r
 ## Author: Shyce Cream
-## Version: 5.4.10
-## X-Date: 2026-12-04
+## Version: 5.7.1
+## X-Date: 2026-12-07
 ## IconTexture: Interface\AddOns\ShyChat\Media\ShyChatMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -17,8 +17,13 @@
 
 ShyChat.lua
 Format.lua
+Order.lua
 Look.lua
+Row.lua
+Drop.lua
+Shells.lua
 Window.lua
 Whispers.lua
+Tells.lua
 Bubbles.lua
 Options.lua

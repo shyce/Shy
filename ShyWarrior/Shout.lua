@@ -27,7 +27,7 @@ for _, s in ipairs(SHOUTS) do
 end
 local box, any = nil, false
 local icons = {}
-local wantedWas = ""
+local wantedWas
 
 local function Fighting()
 	return InCombatLockdown() or UnitAffectingCombat("player") == true
@@ -90,19 +90,53 @@ function S.Placed(shown)
 	Shy.HUD.Update(box)
 end
 
--- Openings looks again only when what is wanted has changed.
+-- A shout running out sends no event: the moment the next one comes due is waited for, and only that.
+local due = { token = 0 }
+local Came
+local function Plan()
+	local now = GetTime()
+	local soon = Fighting() and SOON_FIGHTING or T.db.shout.warnSeconds
+	local at
+	for _, s in ipairs(SHOUTS) do
+		local e = ends[s.key]
+		if e and e ~= math.huge and e - soon > now and (not at or e - soon < at) then at = e - soon end
+	end
+	if at == due.at then return end
+	due.at, due.token = at, due.token + 1
+	if not at then return end
+	local token = due.token
+	C_Timer.After(at - now + 0.05, function()
+		if token == due.token then Came() end
+	end)
+end
+
+-- Openings looks again only when what is wanted has changed. (Each shout wanted is a bit of one number.)
 local function Check()
-	local now = table.concat(S.Wanted(), ",")
+	local now = 0
+	local wanted = S.Wanted()
+	for i, s in ipairs(SHOUTS) do
+		for _, key in ipairs(wanted) do
+			if key == s.key then now = now + 2 ^ (i - 1) end
+		end
+	end
 	if now ~= wantedWas then
 		wantedWas = now
 		ns.Openings.Update()
 	end
+	Plan()
 end
+
+Came = Shy.Clocked("shout: one comes due", function()
+	due.at = nil
+	ReadAll()
+	Check()
+end)
 
 function ns.SetupShout()
 	local wide = #SHOUTS * SIZE + (#SHOUTS - 1) * GAP + 2 * 40   -- room for both names under them
 	box = Shy.HUD.Create({
 		id = "shywarrior-shout",
+		group = "alerts",
 		title = "Shout reminder",
 		width = wide,
 		height = SIZE + NOTE,
@@ -143,11 +177,6 @@ function ns.SetupShout()
 		else
 			ReadAll()
 		end
-		Check()
-	end)
-	-- A shout running out sends no event.
-	C_Timer.NewTicker(1, function()
-		ReadAll()
 		Check()
 	end)
 	table.insert(ns.refreshers, function()

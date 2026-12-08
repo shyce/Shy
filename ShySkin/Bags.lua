@@ -157,7 +157,7 @@ end
 -- The coin box
 
 local function CountText(owner)
-	return UI.Words(owner, 11)
+	return UI.Words(owner, UI.TYPE.note)
 end
 
 -- Free slots at the left of the coin box: gold when low, red when full.
@@ -238,7 +238,7 @@ local stoodDown = false   -- we hid the gamepad bag bar
 local function SettleGamepadBar(m)
 	local bar = GamepadBagBar
 	local function Settle()
-		local away = m.on and not OnGamepad()
+		local away = m:IsOn() and not OnGamepad()
 		if away == stoodDown then return end
 		stoodDown = away
 		bar:SetShown(not away)
@@ -283,8 +283,11 @@ ns.Module({
 		end)
 	end,
 
+	-- (The bags are dressed as one first opens. The gamepad's bag bar goes from login.)
+	opens = function() return unpack(Bags()) end,
+	Switch = function(m) SettleGamepadBar(m) end,
+
 	Clear = function(m)
-		SettleGamepadBar(m)
 		if not m.on then
 			PutBack(BagItemSearchBox)
 			PutBack(BagItemAutoSortButton)
@@ -292,7 +295,6 @@ ns.Module({
 	end,
 
 	Paint = function(m, kit)
-		SettleGamepadBar(m)
 		if ns.GameArt() then
 			PutBack(BagItemSearchBox)
 			PutBack(BagItemAutoSortButton)

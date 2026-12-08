@@ -14,7 +14,9 @@
 --   Shy.Errors.Popup()       -- true: errors also go to the game's own error window
 --   Shy.Errors.SetPopup(on)
 --
--- Bus: SHY_ERRORS (fresh, total) a frame after the bag changes, never from inside the error handler.
+-- Bus: SHY_ERRORS (fresh, total) a frame after the bag changes (an entry in or out, read, or wanting a look again),
+-- never from inside the error handler. One more of an entry already there is no news: only the window, open, shows
+-- its count.
 --
 -- One entry per error: the same message from the same line is one entry with a count, so an error that
 -- happens every frame is one line, not thousands. The bag keeps the most recent MAX entries, each with
@@ -48,6 +50,44 @@ local pending = false                    -- SHY_ERRORS is on its way
 local told = false                       -- the one chat line of a session was said
 local previous                           -- the handler that was there before ours
 local refused                            -- why the game would not take our handler
+local counted                            -- the window's, while it is open: an entry's count went up
+
+-- A repeat is known at once: what the game handed over (the message, the function refused, the addon) and the
+-- line of the stack it points at lead straight to its entry's key, with no string made. One root a kind; each
+-- keeps SEEN first words at most, so a message that changes with every error (an address in it) can't fill it.
+local SEEN = 80
+local seen = { error = {}, warning = {}, blocked = {}, fight = {}, forbidden = {} }
+local seenCount = {}
+
+local function Recall(root, a, b, c)
+	local t = root[a]
+	t = t and t[b]
+	return t and t[c]
+end
+
+local function Remember(root, a, b, c, key)
+	local t = root[a]
+	if not t then
+		if (seenCount[root] or 0) >= SEEN then
+			wipe(root)
+			seenCount[root] = 0
+		end
+		t = {}
+		root[a] = t
+		seenCount[root] = (seenCount[root] or 0) + 1
+	end
+	local u = t[b]
+	if not u then
+		u = {}
+		t[b] = u
+	end
+	u[c] = key
+end
+
+local function Forget()
+	for _, root in pairs(seen) do wipe(root) end
+	wipe(seenCount)
+end
 
 local function Cut(s, most)
 	if #s > most then return s:sub(1, most) .. " ..." end
@@ -143,31 +183,42 @@ local function Say()
 end
 
 -- A frame later, out of the handler: whatever listens may draw, and an error of its own is just an error.
+local function Spread()
+	pending = false
+	Say()
+	Shy:Fire("SHY_ERRORS", E.Fresh(), #bag.list)
+end
 local function Soon()
 	if pending then return end
 	pending = true
-	C_Timer.After(0, function()
-		pending = false
-		Say()
-		Shy:Fire("SHY_ERRORS", E.Fresh(), #bag.list)
-	end)
+	C_Timer.After(0, Spread)
 end
 
--- Into the bag: a new entry, or one more of one already there. True when it is new.
+-- One more of an entry already in the bag. A count going up is no news: the bag isn't told about, only the window
+-- open shows it. An entry wanting a look again is.
+local function Again(entry)
+	entry.count = entry.count + 1
+	entry.last = GetServerTime()
+	entry.lastSession = bag.session
+	-- Seen in the report and back in a later session: it wants looking at again.
+	if not entry.fresh and entry.read ~= bag.session then
+		entry.fresh = true
+		Soon()
+	elseif counted then
+		counted(entry)
+	end
+end
+
+-- Into the bag: a new entry, or one more of one already there. True when it is new, and its key.
 -- site: the stack line that tells this entry from others with the same message (default: the stack's first).
 local function Put(kind, message, stack, locals, from, site)
 	local key = KeyOf(kind, message, site or stack)
-	local now = GetServerTime()
 	local entry = byKey[key]
 	if entry then
-		entry.count = entry.count + 1
-		entry.last = now
-		-- Seen in the report and back in a later session: it wants looking at again.
-		if not entry.fresh and entry.read ~= bag.session then entry.fresh = true end
-		entry.lastSession = bag.session
-		Soon()
-		return false
+		Again(entry)
+		return false, key
 	end
+	local now = GetServerTime()
 	local addon = from or Owner(message, stack)
 	entry = {
 		key = key, kind = kind, count = 1, first = now, last = now, session = bag.session, lastSession = bag.session,
@@ -178,30 +229,47 @@ local function Put(kind, message, stack, locals, from, site)
 	byKey[key] = entry
 	Trim()
 	Soon()
-	return true
+	return true, key
 end
 
--- The handler. The stack is read here, in the handler itself, so the level counts from the error;
--- the rest runs under pcall.
+-- A line of the stack as the game gave it, or nil where it keeps it from us.
+local function Usable(line)
+	if type(line) ~= "string" or issecretvalue(line) or line == "" then return nil end
+	return line
+end
+
+-- An error, read under pcall from the handler: two levels down from it, so `level`, counted from the handler,
+-- is two more here. A repeat is a count and nothing else. True when it is new.
+local function Catch(message, level)
+	local text = Text(message) or "(no message)"
+	local top = Usable(debugstack(level + 2, 1, 0))
+	local entry = top and byKey[Recall(seen.error, text, top, true)]
+	if entry then
+		Again(entry)
+		return false
+	end
+	local stack = TrimStack(debugstack(level + 2))
+	local key = KeyOf("error", text, stack)
+	local locals
+	if byKey[key] == nil then
+		local dump = debuglocals(level + 2, true)
+		if type(dump) == "string" and not issecretvalue(dump) then locals = dump end
+	end
+	local new
+	new, key = Put("error", text, stack, locals)
+	if top then Remember(seen.error, text, top, true, key) end
+	return new
+end
+
+-- The handler. The level is read here, in the handler itself, so it counts from the error; the rest runs
+-- under pcall.
 local function Handler(message)
 	if busy then return end
 	busy = true
-	local stack, locals, new = "", nil, false
 	local height, errorHeight = GetCallstackHeight(), GetErrorCallstackHeight()
 	local level = errorHeight and (height - (errorHeight - 1)) or 2
 	if level < 2 or level > height then level = 2 end
-	local raw = debugstack(level)
-	local ok = pcall(function()
-		local text = Text(message) or "(no message)"
-		stack = TrimStack(raw)
-		local key = KeyOf("error", text, stack)
-		new = byKey[key] == nil
-		if new then
-			local dump = debuglocals(level + 2, true)
-			if type(dump) == "string" and not issecretvalue(dump) then locals = dump end
-		end
-		new = Put("error", text, stack, locals)
-	end)
+	local ok, new = pcall(Catch, message, level)
 	busy = false
 	if not previous then return end
 	-- The game's own handler, called from here so its stack level still counts from the error.
@@ -227,6 +295,61 @@ Install()
 -- while it is being made, so the stack read here leads to the line that made it; each line is its own entry.
 -- The game names a call it can't put a name to "UNKNOWN()": said here as a protected action.
 local UNNAMED = "UNKNOWN()"
+
+-- Where a repeat of this one is known: a kind's root, and its three keys (the line of the stack is the third's).
+local function Seen(event, a, b)
+	if event == "LUA_WARNING" then return seen.warning, Text(a) or "", true end
+	local root = event == "ADDON_ACTION_FORBIDDEN" and seen.forbidden or InCombatLockdown() and seen.fight or seen.blocked
+	return root, Text(b) or "?", Text(a) or "?"
+end
+
+-- A repeat: one more of its entry. True when it was one.
+local function Known(event, a, b, line)
+	local root, x, z = Seen(event, a, b)
+	local entry = byKey[Recall(root, x, line, z)]
+	if not entry then return false end
+	Again(entry)
+	return true
+end
+
+-- Read under pcall from the event: two levels down from it, so `at`, counted from the event, is two more here.
+-- raw: the stack from the event; line: the first addon line in it, as the game gave it (its level `at`).
+local function Record(event, a, b, raw, at, line)
+	local key
+	if event == "LUA_WARNING" then
+		local stack = TrimStack(raw)
+		local site = stack:match("[^\n]*AddOns[/\\][^\n]*")
+		key = select(2, Put("warning", Cut(Text(a) or "", MESSAGE), site and stack or "", nil, nil, site))
+	else
+		local addon, what = Text(a) or "?", Text(b) or "?"
+		local forbidden = event == "ADDON_ACTION_FORBIDDEN"
+		local unnamed = what == UNNAMED
+		local words
+		if forbidden then
+			words = unnamed and "%s is not allowed to take a protected action" or "%s is not allowed to call %s"
+		else
+			-- In a fight, the lockdown; out of one, a call the game allows only straight from a click or key press.
+			local why = InCombatLockdown() and "in a fight" or "without a click or key press"
+			words = (unnamed and "%s was blocked from a protected action " or "%s was blocked from calling %s ") .. why
+		end
+		local stack = TrimStack(raw)
+		local site = stack:match("[^\n]*AddOns[/\\][^\n]*")
+		if stack == "" then stack = "[" .. addon .. "]" end
+		local kind = forbidden and "forbidden" or "blocked"
+		local message = words:format(addon, what)
+		local locals
+		if at and byKey[KeyOf(kind, message, site or stack)] == nil then
+			local dump = debuglocals(at + 2, true)
+			if type(dump) == "string" and not issecretvalue(dump) and dump ~= "" then locals = dump end
+		end
+		key = select(2, Put(kind, message, stack, locals, addon, site))
+	end
+	if line then
+		local root, x, z = Seen(event, a, b)
+		Remember(root, x, line, z, key)
+	end
+end
+
 local watch = CreateFrame("Frame")
 watch:RegisterEvent("ADDON_ACTION_BLOCKED")
 watch:RegisterEvent("ADDON_ACTION_FORBIDDEN")
@@ -244,46 +367,22 @@ watch:SetScript("OnEvent", function(_, event, a, b)
 	end
 	if busy then return end
 	busy = true
-	-- The stack from the call the game refused, and the level of the first addon line in it (its locals).
-	local raw, at
-	if event ~= "LUA_WARNING" then
-		raw = debugstack(2)
-		for level = 2, 6 do
-			local line = debugstack(level, 1, 0)
-			if type(line) == "string" and not issecretvalue(line) and line:find("AddOns[/\\]") then
-				at = level
-				break
-			end
+	-- The first addon line of the stack from the call the game refused, and its level (its locals). (A warning has no
+	-- stack of its own. Raised inside an addon's call, that call is still on ours: kept, so the warning names its line.)
+	local at, line
+	for level = 2, 6 do
+		local each = Usable(debugstack(level, 1, 0))
+		if each and each:find("AddOns[/\\]") then
+			at, line = level, each
+			break
 		end
 	end
-	pcall(function()
-		if event == "LUA_WARNING" then
-			Put("warning", Cut(Text(a) or "", MESSAGE), "")
-		else
-			local addon, what = Text(a) or "?", Text(b) or "?"
-			local forbidden = event == "ADDON_ACTION_FORBIDDEN"
-			local unnamed = what == UNNAMED
-			local words
-			if forbidden then
-				words = unnamed and "%s is not allowed to take a protected action" or "%s is not allowed to call %s"
-			else
-				-- In a fight, the lockdown; out of one, a call the game allows only straight from a click or key press.
-				local why = InCombatLockdown() and "in a fight" or "without a click or key press"
-				words = (unnamed and "%s was blocked from a protected action " or "%s was blocked from calling %s ") .. why
-			end
-			local stack = TrimStack(raw)
-			local site = stack:match("[^\n]*AddOns[/\\][^\n]*")
-			if stack == "" then stack = "[" .. addon .. "]" end
-			local kind = forbidden and "forbidden" or "blocked"
-			local message = words:format(addon, what)
-			local locals
-			if at and byKey[KeyOf(kind, message, site or stack)] == nil then
-				local dump = debuglocals(at + 2, true)
-				if type(dump) == "string" and not issecretvalue(dump) and dump ~= "" then locals = dump end
-			end
-			Put(kind, message, stack, locals, addon, site)
-		end
-	end)
+	local done = false
+	if line then
+		local ok, known = pcall(Known, event, a, b, line)
+		done = not ok or known
+	end
+	if not done then pcall(Record, event, a, b, debugstack(2), event ~= "LUA_WARNING" and at or nil, line) end
 	busy = false
 end)
 
@@ -309,6 +408,13 @@ Shy:On("SHY_ADDON_LOADED", function(a)
 	end
 	Trim()
 	core.db.errors = bag
+	if Shy.Memory then
+		Shy.Memory.Cache("errors: repeats known", Forget, function()
+			local n = 0
+			for _, count in pairs(seenCount) do n = n + count end
+			return n
+		end)
+	end
 	Shy.Hold("scriptErrors", bag.popup and "1" or "0")
 	if #early > 0 or E.Fresh() > 0 then Soon() end
 end)
@@ -338,6 +444,7 @@ end
 function E.Clear()
 	wipe(bag.list)
 	wipe(byKey)
+	Forget()
 	Soon()
 end
 
@@ -475,10 +582,12 @@ local LIST = 300          -- the list's width
 local ROW = 46            -- a row and the gap under it
 local BAR = 44            -- the picked entry's head: its addon, and the buttons
 local FACT = 70           -- a fact's label
+local RECOUNT = 0.25      -- seconds between tellings of counts gone up, while it is open
 local UI, C, B
 local win, list, details, empty, head
 local rows, facts = {}, {}
 local open, picked = false, nil
+local recount = { due = false, moved = false }
 
 local function Pipes(s)
 	return (tostring(s or ""):gsub("|", "||"))
@@ -490,6 +599,16 @@ local function Ago(t)
 	if d < 3600 then return math.floor(d / 60) .. " min ago" end
 	if d < 86400 then return math.floor(d / 3600) .. " h ago" end
 	return date("%b %d", t)
+end
+
+local function Times(entry)
+	return entry.count == 1 and "Once" or (entry.count .. " times")
+end
+
+-- A row's count and when it was seen last.
+local function Counts(row, entry)
+	row.count:SetText(entry.count > 1 and ("\195\151" .. entry.count) or "")
+	row.when:SetText(Ago(entry.last))
 end
 
 -- A row's line: the file and line, then what went wrong.
@@ -522,7 +641,7 @@ local function Badge(texture, entry, size, on)
 	else
 		Shy.Theme.Plain(texture)
 		texture:SetSize(14, 14)
-		texture:SetTexture(Shy.MEDIA .. "GlyphBug")
+		UI.Mipped(texture, Shy.MEDIA .. "GlyphBug")
 		UI.Tint(texture, on and C.onPickDim or C.dim)
 	end
 end
@@ -588,18 +707,18 @@ local function Row(i)
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(16, 16)
 	row.icon:SetPoint("CENTER", row, "TOPLEFT", 18, -14)
-	row.name = UI.Text(row, "", 13)
+	row.name = UI.Text(row, "", UI.TYPE.label)
 	row.name:SetPoint("TOPLEFT", 32, -7)
 	row.name:SetWidth(LIST - 14 - 32 - 56)
 	row.name:SetWordWrap(false)
-	row.count = UI.Text(row, "", 12, false, C.text)
+	row.count = UI.Text(row, "", UI.TYPE.body, false, C.text)
 	row.count:SetPoint("TOPRIGHT", -8, -7)
 	row.count:SetJustifyH("RIGHT")
-	row.what = UI.Text(row, "", 11, false, C.dim)
+	row.what = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.what:SetPoint("TOPLEFT", 32, -25)
 	row.what:SetWidth(LIST - 14 - 32 - 70)
 	row.what:SetWordWrap(false)
-	row.when = UI.Text(row, "", 11, false, C.dim)
+	row.when = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.when:SetPoint("TOPRIGHT", -8, -25)
 	row.when:SetJustifyH("RIGHT")
 	row:SetScript("OnClick", function(self) Pick(self.key) end)
@@ -626,10 +745,9 @@ local function Show(entry, width)
 	d.message:SetWidth(inner)
 	d.message:SetText(Pipes(entry.message))
 	local y = d.message:GetStringHeight() + 14
-	local seen = entry.count == 1 and "Once" or (entry.count .. " times")
 	local said = {
 		{ "Kind", KIND[entry.kind] or entry.kind },
-		{ "Seen", seen },
+		{ "Seen", Times(entry) },
 		{ "First", When(entry.first) },
 		{ "Last", When(entry.last) },
 		{ "Session", tostring(entry.session or "?") .. (entry.session == bag.session and ", this one" or "") },
@@ -638,7 +756,7 @@ local function Show(entry, width)
 	for i, fact in ipairs(said) do
 		local f = facts[i]
 		if not f then
-			f = { label = UI.Text(d, "", 11, false, C.dim), value = Para(d, 12, C.text) }
+			f = { label = UI.Text(d, "", UI.TYPE.note, false, C.dim), value = Para(d, UI.TYPE.body, C.text) }
 			facts[i] = f
 		end
 		f.label:SetText(fact[1])
@@ -680,12 +798,12 @@ function Fill()
 		picked = sorted[1].key
 		E.Read(picked)
 	end
+	recount.moved = false
 	for i, entry in ipairs(sorted) do
 		local row = Row(i)
 		row.key = entry.key
-		row.count:SetText(entry.count > 1 and ("\195\151" .. entry.count) or "")
+		Counts(row, entry)
 		row.what:SetText(Pipes(Short(entry)))
-		row.when:SetText(Ago(entry.last))
 		row.new:SetShown(entry.fresh == true)
 		Look(row)
 		row:Show()
@@ -699,6 +817,34 @@ function Fill()
 	empty:SetShown(not some)
 	for _, b in ipairs(win.head.buttons) do b:SetUsable(some) end
 	if some then Show(byKey[picked], details:GetWidth()) end
+end
+
+-- Counts gone up while it is open, told a few times a second. The entry seen last already leads the list: its
+-- row's count and time, and its Seen and Last if it is the one picked (one line each: nothing moves). Any other
+-- leads now: the list is laid again.
+function recount.Run()
+	recount.due = false
+	if not win or not open then return end
+	if recount.moved then
+		Fill()
+		return
+	end
+	local row = rows[1]
+	local entry = row and row:IsShown() and byKey[row.key]
+	if not entry then return end
+	Counts(row, entry)
+	if row.key == picked and facts[4] then
+		facts[2].value:SetText(Times(entry))
+		facts[4].value:SetText(When(entry.last))
+	end
+end
+
+counted = function(entry)
+	if not open then return end
+	if not (rows[1] and rows[1].key == entry.key) then recount.moved = true end
+	if recount.due then return end
+	recount.due = true
+	C_Timer.After(RECOUNT, recount.Run)
 end
 
 local function Lay(_, width, height)
@@ -739,7 +885,7 @@ local function Create()
 	head.icon = head:CreateTexture(nil, "ARTWORK")
 	head.icon:SetSize(18, 18)
 	head.icon:SetPoint("CENTER", head, "LEFT", 9, 0)
-	head.name = UI.Text(head, "", 15, true)
+	head.name = UI.Text(head, "", UI.TYPE.card, true)
 	head.name:SetPoint("LEFT", head, "LEFT", 26, 0)
 	head.name:SetWordWrap(false)
 	local clear = UI.Button(head, "Clear", 70, function()
@@ -766,14 +912,14 @@ local function Create()
 	details = UI.ScrollArea(body, WIDTH - LIST - PAD * 3, HEIGHT - top - BAR - PAD)
 	details:SetPoint("TOPLEFT", PAD * 2 + LIST, -top - BAR)
 	local d = details.content
-	d.message = Para(d, 13, C.text)
+	d.message = Para(d, UI.TYPE.label, C.text)
 	d.message:SetPoint("TOPLEFT")
-	d.stackTitle = UI.Text(d, "Stack", 12, true, C.dim)
-	d.stack = Para(d, 12, C.text)
-	d.localsTitle = UI.Text(d, "Locals", 12, true, C.dim)
-	d.locals = Para(d, 11, C.dim)
+	d.stackTitle = UI.Text(d, "Stack", UI.TYPE.body, true, C.dim)
+	d.stack = Para(d, UI.TYPE.body, C.text)
+	d.localsTitle = UI.Text(d, "Locals", UI.TYPE.body, true, C.dim)
+	d.locals = Para(d, UI.TYPE.note, C.dim)
 
-	empty = UI.Text(body, "No errors caught.", 13, false, C.dim)
+	empty = UI.Text(body, "No errors caught.", UI.TYPE.label, false, C.dim)
 	empty:SetPoint("CENTER", 0, -10)
 	empty:SetJustifyH("CENTER")
 
@@ -797,7 +943,7 @@ end
 
 -- The window as it is, for the tests.
 function E.Window()
-	return win, rows, picked, head, empty, details
+	return win, rows, picked, head, empty, details, facts
 end
 
 -- /shy's commands are the hub's, which loads after this file.

@@ -14,8 +14,10 @@
 --   UI.Panel(frame, opts)   -- window, on-screen box or card: fill inside a beveled edge with corner
 --                           -- brackets. opts: fill, title = title strip height, line = false,
 --                           -- brackets = false.
---                           -- hud = true: uses the opacity setting (C.hud, C.hudStrip); windows don't.
---                           -- glazed = true: a window that does (its header a window's: the bags).
+--                           -- hud = true: a piece on screen. It and a window (window = true) stand on
+--                           -- the Background setting's ground (C.hud); the strip, the edge and the head
+--                           -- under it stay solid. glazed = true: a window the look wears as a piece
+--                           -- (its shade, its glass), its header a window's: the bags.
 --                           -- cap = true: a console piece. `title` is then the header's full height
 --                           -- from the top edge to its line (UI.HEAD_STRIP); folds in the bottom
 --                           -- corners (facets = false for none); no brackets without a title.
@@ -49,6 +51,8 @@
 -- UI.ShowCopyBox, UI.OpenColorPicker, UI.Themed, UI.SecureOver, UI.Glimmer, Shy.Reload, Shy.Queue. Each is documented where it is defined.
 -- UI.Showing(region, on): shown or not, told only when that changes (for what is asked at every frame: asking a
 -- region whether it shows is itself a call into the game). Whatever shows or hides it goes through here.
+-- UI.Mipped(texture, file, wrapH, wrapV): art with every smaller size in it (a BLP of ours, drawn a size a level),
+-- laid so the game blends the sizes as it grows and shrinks. Every such piece is laid through here.
 
 local UI = {}
 Shy.UI = UI
@@ -117,6 +121,108 @@ function UI.Showing(region, on)
 	end
 end
 
+-- UI.Mipped(texture, file, wrapH, wrapV): art that carries every smaller size of itself, laid so the game blends
+-- the two sizes nearest the one shown. Laid plainly, the game picks one and the art jumps as it grows or shrinks.
+-- How it was laid is kept beside it (Theme.mipped, never on the texture), so the theme lays it the same way again.
+-- Only our own art is drawn at every size. A game file (an icon) is laid plainly: blended, an icon can crash the
+-- client as it loads.
+local MIPPED = Theme.mipped
+do
+	local ours = setmetatable({}, { __index = function(t, file)
+		local yes = type(file) == "string" and file:lower():find("^interface[/\\]addons[/\\]") ~= nil
+		t[file] = yes
+		return yes
+	end })
+	function UI.Mipped(texture, file, wrapH, wrapV)
+		local filter = file ~= nil and ours[file] and "TRILINEAR" or nil
+		local mip = MIPPED[texture]
+		if not mip then
+			mip = {}
+			MIPPED[texture] = mip
+		end
+		mip[1], mip[2], mip[3], mip[4] = file, wrapH, wrapV, filter
+		return texture:SetTexture(file, wrapH, wrapV, filter)
+	end
+end
+
+-- Shy.Art: the family's painted picture of each subject, the same one on every surface: a marker on a map, a row
+-- in a list, a step on the quest card. Each is a square file with every smaller size drawn for that size. What is
+-- drawn stands in the middle, `fill` of the square, in its own colors with a dark edge round it and a soft shadow:
+-- it is never tinted, and nothing is drawn round it.
+--   Art.PICTURE                       subject -> its picture's name; several subjects may wear one picture
+--   Art.File(subject) -> file         nil for a subject with no picture
+--   Art.Glow(subject) -> file         its own shape, white and soft: tinted and laid under it, 1 / Art.glow its size
+--   Art.Side(drawn) -> side           the square that shows `drawn` units of picture (a map's: Shy.Maps.MARKER)
+--   Art.Set(texture, subject[, drawn]) -> true, or false with no picture of it: the texture is left as it was
+--   Art.TRACKING                      the game's minimap tracking filters (Enum.MinimapTrackingFilter's names) -> subject
+--   Art.Tracked(filterID) -> subject  the subject a tracking filter finds, or nil
+do
+	local Art = { fill = 28 / 32, glow = 0.75 }
+	Shy.Art = Art
+	Art.PICTURE = {
+		["!"] = "Quest", ["?"] = "TurnIn", quest = "Quest", turnin = "TurnIn",
+		kill = "Kill", loot = "Loot", farm = "Loot", gather = "Use", use = "Use", talk = "Talk", go = "Go", explore = "Go",
+		find = "Find", escort = "Escort", escortLate = "EscortLate", escortDone = "EscortDone",
+		sell = "Bag", buy = "Bag", vendor = "Bag", potion = "Potion", herb = "Herb", aid = "Aid", weapon = "Weapon",
+		train = "Train", trainer = "Train", trainers = "Train", talent = "Train", reset = "Train",
+		skill = "Skill", profession = "Skill", pet = "Paw", stable = "Pet", bank = "Bank", mail = "Mail",
+		home = "Home", inn = "Home", hearth = "Home", repair = "Repair", auction = "Auction", food = "Food",
+		reagents = "Reagents", poisons = "Poisons", ammo = "Ammo", stone = "Stone", trade = "Trade", spirit = "Spirit",
+		flight = "Flight", fly = "Fly", sail = "Sail", boat = "Sail", tram = "Tram", zeppelin = "Zeppelin",
+		airboat = "Zeppelin", portal = "Portal", dungeon = "Dungeon", raid = "Raid", rare = "Rare", note = "Note",
+		battle = "Battle", under = "Under",
+	}
+	local files = {}
+
+	function Art.File(subject)
+		local file = files[subject]
+		if file == nil then
+			local name = subject ~= nil and Art.PICTURE[subject]
+			file = name and (Shy.MEDIA .. "Pin" .. name) or false
+			if subject ~= nil then files[subject] = file end
+		end
+		return file or nil
+	end
+
+	function Art.Glow(subject)
+		local file = subject ~= "under" and Art.File(subject)
+		return file and (file .. "Lit") or nil
+	end
+
+	function Art.Side(drawn)
+		return drawn / Art.fill
+	end
+
+	function Art.Set(texture, subject, drawn)
+		local file = Art.File(subject)
+		if not file then return false end
+		UI.Mipped(texture, file)
+		texture:SetTexCoord(0, 1, 0, 1)
+		if drawn then texture:SetSize(drawn / Art.fill, drawn / Art.fill) end
+		return true
+	end
+
+	-- What each kind of the game's tracking finds, so its picture is ours wherever it shows.
+	Art.TRACKING = {
+		TaxiNode = "flight", Innkeeper = "inn", Repair = "repair", Mailbox = "mail", Banker = "bank",
+		Auctioneer = "auction", Stablemaster = "stable", TrainerClass = "trainer", TrainerProfession = "profession",
+		VenderFood = "food", VendorReagent = "reagents", VendorPoison = "poisons", VendorAmmo = "ammo",
+		Battlemaster = "battle",
+	}
+	local tracked
+	function Art.Tracked(filterID)
+		if not tracked then
+			local enum = Enum.MinimapTrackingFilter
+			if not enum then return nil end
+			tracked = {}
+			for name, subject in pairs(Art.TRACKING) do
+				if enum[name] then tracked[enum[name]] = subject end
+			end
+		end
+		return filterID ~= nil and tracked[filterID] or nil
+	end
+end
+
 UI.EDGE = Shy.MEDIA .. "PanelEdge"     -- a panel's beveled edge: a nine slice with an empty middle
 UI.BRACKET = Shy.MEDIA .. "Bracket"    -- top left corner bracket; mirrored for the other three
 UI.GLOSS = Shy.MEDIA .. "Gloss"        -- highlight over a title strip or bar
@@ -127,8 +233,8 @@ UI.BRACKET_SIZE = 10                   -- the one bracket size, on every panel
 UI.LINE = 2                            -- the accent line's height
 -- Headers: one design in three sizes. `line` is where the accent line starts, down from the panel's
 -- top edge; `lip` is what the strip keeps clear at its top, and what stands in the strip is centred
--- between the lip and the line, `pad` in from the sides. Text is the display font at `text`, a
--- logotype (B.CreateTitle) at `brand`; a `window` carries a small icon, a `main` window the emblem. `control` is
+-- between the lip and the line, `pad` in from the sides. Text is the display font at `text`, the same size on every
+-- window, so every window's name reads alike; a `window` carries a small icon, a `main` window the emblem. `control` is
 -- how tall what stands in the strip is (the ×, its buttons), with as much room over it as under, between the lip
 -- and the line; `close` the room each glyph control takes at the strip's right, the ×'s first (the game's windows
 -- keep it too): the control and 2, so a row of them (minimize, maximize, ×) stands 2 apart; `glyph` the glyph
@@ -140,9 +246,9 @@ UI.LINE = 2                            -- the accent line's height
 -- right as over it, UI.HeadCloseRight, so its corner is square).
 UI.HEAD = {
 	piece  = { line = 24, lip = 4, pad = 8, text = 12, close = 16, control = 14, glyph = 10, apart = 2, gap = 8, rowPad = 1 },   -- console pieces, cards, prompts
-	window = { line = 26, lip = 2, pad = 8, text = 14, brand = 16, icon = 16, close = 22, control = 20,
+	window = { line = 26, lip = 2, pad = 8, text = 14, icon = 16, close = 22, control = 20,
 		glyph = 12, clear = 2, apart = 2, gap = 8, rowPad = 1 },  -- windows, and the game's own
-	main   = { line = 40, lip = 2, pad = 12, text = 18, brand = 22, emblem = 28, tabs = 17, close = 28, control = 26, glyph = 14,
+	main   = { line = 40, lip = 2, pad = 12, text = 14, emblem = 28, tabs = 17, close = 28, control = 26, glyph = 14,
 		apart = 2, gap = 8, rowPad = 1 },  -- an addon's main window
 }
 UI.HEAD_STRIP, UI.HEAD_LIP = UI.HEAD.piece.line, UI.HEAD.piece.lip   -- a console piece's header and lip
@@ -161,6 +267,56 @@ end
 -- Where a header's words and controls stand: down from its top edge, the middle between its lip and its line
 -- (a console piece's; UI.Head's head.mid for each size). Every header's title stands there, none nudged.
 UI.HEAD_MID = (UI.HEAD.piece.lip + UI.HEAD.piece.line) / 2
+
+-- The sizes words are set at, by what they are. Every size of ours is one of these; a header's is its UI.HEAD size.
+UI.TYPE = {
+	micro   = 8,      -- the least: a unit under a figure, a key's small mark
+	tiny    = 9,      -- a count or a badge on something, a graph's scale
+	small   = 10,     -- fine print: a caption under a control, a row's second line, a foot's words
+	detail  = 10.5,   -- a figure at a row's end (the rounded face at this very size: UI.Words with a number)
+	note    = 11,     -- secondary words: a description, a quiet line, most list text
+	body    = 12,     -- running words, a row's name, a value
+	label   = 13,     -- a label that leads: a group's caption, a card's name, a button's word
+	title   = 14,     -- a window's name (UI.HEAD.window.text), a strong line
+	card    = 15,     -- a card's title
+	lead    = 16,     -- a section's heading on a page
+	figure  = 17,     -- a big figure beside words (gold made, a clock's line)
+	heading = 18,     -- a heading over a page's part
+	badge   = 19,     -- a number on a ring (a level), a plaque's mark
+	page    = 20,     -- a page's title
+	banner  = 22,     -- a sign or a title across a screen
+	poster  = 24,     -- the largest sample of a font
+	display = 26,     -- a page's subject: your name on setup, the away board's title
+	hero    = 40,     -- the largest words: the away board's clock, the family's name on a page
+}
+
+-- Shared strengths and measures, each the one value every piece of ours uses for it.
+--   HOVER       a wash of your color (C.hot): `row` over a row, a strip or a tile under the mouse; `open` under an
+--               open group's rows
+--   RULE        C.border's alpha on a hairline: `line` between parts, `faint` a quieter one inside a part, `row`
+--               between the rows of a list
+--   SEAM_DARK   the dark between two segments of a bar (combo points, ticks, the XP bar's bubbles)
+--   ICON_TRIM   an icon's tex coords with its dark rim cut off; FACE_TRIM a portrait's, its round edge cut off
+--   MOTION      seconds: `quick` a menu or a tip coming up, `fade` a hover, a press or a piece easing in or out,
+--               `slow` a drawer or a side sliding, `linger` how long a thing waits before it eases away
+--   PRESS       how dark a face held down goes (its color times this)
+--   UNDER_WORDS the dark a picture fades to under words over its foot (a card's name on a loading screen)
+--   TAB_DIM     a tab's icon while its page isn't the open one
+--   FOOT_SHADE  the shade cast over what carries on under a window's foot band
+--   GROOVE      a window's foot band, the family's make: a floor of black at `floor`, a groove of black at `groove`
+--               along its top, a lip of light at `lip` under that (UI.PaintFoot, UI.FootBand, UI.Groove)
+-- Already shared: UI.BRACKET_SIZE, UI.WORLD_SHADOW, UI.GROUND, Shy.HUD.SEAM (the gap between pieces).
+UI.HOVER = { row = 0.08, open = 0.045 }
+UI.RULE = { line = 0.9, faint = 0.7, row = 0.5 }
+UI.SEAM_DARK = 0.6
+UI.ICON_TRIM = { 0.08, 0.92, 0.08, 0.92 }
+UI.FACE_TRIM = { 0.14, 0.86, 0.14, 0.86 }
+UI.MOTION = { quick = 0.1, fade = 0.15, slow = 0.2, linger = 0.6 }
+UI.PRESS = 0.7
+UI.UNDER_WORDS = 0.85
+UI.TAB_DIM = 0.74
+UI.FOOT_SHADE = 0.45
+UI.GROOVE = { floor = 0.30, groove = 0.85, lip = 0.07 }
 UI.CAP = Shy.MEDIA .. "Cap"            -- riveted bar; flipped, it is the housing's foot
 UI.CAP_H, UI.CAP_END = 11, 22          -- its height, and the width of each end (of 96 texels)
 UI.RIB = Shy.MEDIA .. "Rib"            -- join between two pieces (tiles vertically, 16 x 30)
@@ -201,27 +357,30 @@ local KINDS = UI.LOOK_KINDS
 -- whiter than the pane under it, matte; Eclipse the slab, matte, its line flaring; Riveted a darker band of the
 -- plate, its sheen showing through, its line a trim of metal anodized in your color (UI.LOOK_ZONES). A look of its
 -- own file says its own (UI.LookKind's `strip`).
--- Returns r, g, b, a and whether the gloss lies on it.
+-- Returns r, g, b, a and whether the gloss lies on it. `h`: the housing, when there is one (its own accent).
 local STRIP_GLASS, STRIP_FROST = 0.18, { 1, 1, 1, 0.09 }
-function UI.LookStrip(look, r, g, b, a)
+function UI.LookStrip(look, r, g, b, a, h)
+	local m = UI.LookMeta(look)
+	if not m then return r, g, b, a, true end
+	if m.strip then return m.strip(r, g, b, a, h) end
+	return r, g, b, a, false
+end
+
+-- How far a look's border stands out past a piece's edge, in units (UI.LookKind's `margin`: a garland, a vine, a string
+-- of lights growing out of it): what stands beside the piece keeps it clear. 0 for a border inside the edge. `mini`:
+-- its mini border's; `x`: the piece, when it has options of its own.
+function UI.LookMargin(look, mini, x)
 	local kind = KINDS[look]
-	if kind then
-		if kind.strip then return kind.strip(r, g, b, a) end
-		return r, g, b, a, false
-	end
-	if look == "eclipse" then return SLAB[1], SLAB[2], SLAB[3], a, false end
-	if look == "steel" then return r, g, b, a * STRIP_GLASS, true end
-	if look == "clear" then return STRIP_FROST[1], STRIP_FROST[2], STRIP_FROST[3], STRIP_FROST[4], false end
-	if look == "riveted" then return STRIP_STEEL[1], STRIP_STEEL[2], STRIP_STEEL[3], a * STRIP_STEEL_A, false end
-	return r, g, b, a, true
+	local margin = kind and kind.margin
+	if type(margin) == "function" then margin = margin(mini == true, x) end
+	return type(margin) == "number" and margin or 0
 end
 
 -- A housing's fill by look, from its color in the forged make: the riveted look's leans to steel, a look of its own
--- file says its own; the others keep the color (their alpha is UI.LookAlpha's).
-function UI.LookFill(look, r, g, b, a)
-	local kind = KINDS[look]
-	if kind and kind.fill then return kind.fill(r, g, b, a) end
-	if look == "riveted" then r, g, b = Blend(r, g, b, STEEL[1], STEEL[2], STEEL[3], STEEL_TONE) end
+-- file says its own; the others keep the color (their alpha is UI.LookAlpha's). `h` as UI.LookStrip's.
+function UI.LookFill(look, r, g, b, a, h)
+	local fill = UI.LookSays("fill", look or Theme.LOOK_DEFAULT)
+	if fill then return fill(r, g, b, a, h) end
 	return r, g, b, a
 end
 
@@ -230,41 +389,44 @@ end
 -- color; Riveted a fill of steel; a look of its own file its own. Forged is the color itself. Meaning colors (good, bad, alert, the
 -- accent's fill) are never toned.
 local SLAB_TONE = 0.45
-local function ToneFill(c)
-	return function()
-		local r, g, b, a = Color(c)
-		local look = Theme.Look()
-		if c == C.good or c == C.bad or c == C.alert or c == C.fill then return r, g, b, a end
-		local kind = KINDS[look]
-		if kind then
-			if kind.toneFill then r, g, b = kind.toneFill(r, g, b) end
+-- (One for each color, kept, as ToneBorder's below: a color made from yours is learned once by the ramp.)
+-- (Weak both ways: the function holds its color, and the game's Lua keeps a weak key its own value holds. What wears
+-- it holds it, so it stays the same function while anything is painted with it.)
+local ToneFill
+do
+	local made = setmetatable({}, { __mode = "kv" })
+	function ToneFill(c)
+		local fn = made[c]
+		if fn then return fn end
+		fn = function()
+			local r, g, b, a = Color(c)
+			local look = Theme.Look()
+			if c == C.good or c == C.bad or c == C.alert or c == C.fill then return r, g, b, a end
+			local tone = UI.LookSays("toneFill", look)
+			if tone then r, g, b = tone(r, g, b) end
 			return r, g, b, a
 		end
-		if look == "eclipse" then r, g, b = Blend(r, g, b, SLAB[1], SLAB[2], SLAB[3], SLAB_TONE)
-		elseif look == "clear" then r, g, b = Blend(r, g, b, 1, 1, 1, 0.08)
-		elseif look == "riveted" then r, g, b = Blend(r, g, b, STEEL[1], STEEL[2], STEEL[3], STEEL_TONE * 0.6) end
-		return r, g, b, a
+		made[c] = fn
+		return fn
 	end
 end
-local function ToneBorder(c)
-	return function()
-		local r, g, b, a = Color(c)
-		local look = Theme.Look()
-		if c == C.good or c == C.bad or c == C.alert or c == C.hot then return r, g, b, a end
-		local kind = KINDS[look]
-		if kind then
-			if kind.toneBorder then r, g, b = kind.toneBorder(r, g, b) end
+-- (One for each color, kept: the same color asked again is the same function, so the theme has nothing new to paint.)
+local ToneBorder
+do
+	local made = setmetatable({}, { __mode = "kv" })   -- (weak both ways, as ToneFill's)
+	function ToneBorder(c)
+		local fn = made[c]
+		if fn then return fn end
+		fn = function()
+			local r, g, b, a = Color(c)
+			local look = Theme.Look()
+			if c == C.good or c == C.bad or c == C.alert or c == C.hot then return r, g, b, a end
+			local tone = UI.LookSays("toneBorder", look)
+			if tone then r, g, b = tone(r, g, b) end
 			return r, g, b, a
 		end
-		if look == "eclipse" then
-			local ar, ag, ab = Theme.Accent()
-			r, g, b = Blend(r, g, b, ar, ag, ab, 0.35)
-		elseif look == "clear" then r, g, b = Blend(r, g, b, 1, 1, 1, 0.22)
-		elseif look == "steel" then
-			local m = Theme.skin.metal
-			r, g, b = Blend(r, g, b, m[1], m[2], m[3], 0.3)
-		end
-		return r, g, b, a
+		made[c] = fn
+		return fn
 	end
 end
 
@@ -301,12 +463,28 @@ function UI.SetFill(f, c)
 	end
 	local h = f.shyLook
 	if h then
-		-- A housing with a look: the fill's color and (on screen) its alpha are the look's (UI.LookFill,
-		-- UI.LookAlpha), read as it is painted.
-		Theme.Paint(f.shyBg, function()
-			local r, g, b, a = Color(f.shyFill)
-			return UI.LookFill(h.look, r, g, b, h.solid and a or UI.LookAlpha(h.look, a, h))
-		end)
+		-- A housing with a look: the fill's color is the look's (UI.LookFill) and its alpha the look's ground
+		-- (UI.LookFillAlpha: solved against its shade while that shows), read as it is painted. A window's plate in
+		-- a color of its own (not the Background's ground) stays as solid as it is.
+		-- (Kept on the housing: a look laying a ground of its own in the fill's color paints it so, told by h.refill.)
+		if not h.fillPaint then
+			h.fillPaint = function()
+				local r, g, b, a = Color(f.shyFill)
+				if not (h.solid and f.shyFill ~= C.hud) then a = UI.LookFillAlpha(h, a) end
+				return UI.LookFill(h.look, r, g, b, a, h)
+			end
+			h.headPaint = function()
+				local r, g, b = Color(f.shyFill)
+				return UI.LookFill(h.look, r, g, b, h.solid and 1 or UI.LookFillAlpha(h, 1), h)
+			end
+			h.repaint = function()
+				Theme.Paint(f.shyBg, h.fillPaint)
+				if f.shyHeadBack then Theme.Paint(f.shyHeadBack, h.headPaint) end
+			end
+		end
+		-- (Under the head, the same ground as it is at full Background: a header reads the same at any setting.)
+		h.repaint()
+		if h.refill then h.refill() end
 	elseif f.shyControl and type(c) == "table" then
 		Theme.Paint(f.shyBg, ToneFill(c))
 	else
@@ -327,27 +505,21 @@ function UI.Concentric(...)
 	end
 end
 
--- A ring in the look worn, as the head's circle and the column's rows have: the core's dial drawn for the ring
--- nearest `ring` units across (a dark face in a ring of the look's metal, two texels a unit, its shadow round it), the
--- look's own ring over its rim where the look has one (UI.LookRing, drawn for the density it's shown at), and a frame
--- on its face for what stands in it (over the face, under the rim).
+-- A ring in the look worn, as the head's circle and the column's rows have: the core's dial `ring` units across (a
+-- dark face in a ring of the look's metal, its shadow round it), the look's own ring over its rim where the look has
+-- one (UI.LookRing, drawn for the density it's shown at), and a frame on its face for what stands in it (over the
+-- face, under the rim).
 --   UI.Dial(parent, ring) -> f   f.face (the dial), f.inside, f.rim, f.look, f.ring (across), f.inner (the room
 --                                 inside the ring's inner line, across), f.across (the dial's art, its shadow too:
 --                                 f's size)
-local DIALS = {   -- ring across -> the dial drawn for it, its art across, the middle of its inner line from the middle
-	{ 18, "DialTiny", 24, 6.54 }, { 24, "DialSmall", 29, 9.54 }, { 33, "DialPlate", 40, 13.96 }, { 34, "DialMid", 42, 14.66 },
-	{ 36, "DialLead", 44, 15.46 }, { 46, "Dial", 56, 20.6 },
-}
+-- The dial's art is one file at every size: SPAN, its canvas across a ring; ROOM, the face inside its inner line.
+local DIAL = { SPAN = 56 / 46, ROOM = 0.8 }
 function UI.Dial(parent, ring)
-	local best
-	for _, d in ipairs(DIALS) do
-		if not best or math.abs(d[1] - ring) < math.abs(best[1] - ring) then best = d end
-	end
 	local f = CreateFrame("Frame", nil, parent)
-	f:SetSize(best[3], best[3])
-	f.ring, f.inner, f.across = best[1], 2 * (best[4] - 0.41), best[3]
+	f.ring, f.inner, f.across = ring, ring * DIAL.ROOM, ring * DIAL.SPAN
+	f:SetSize(f.across, f.across)
 	local face = f:CreateTexture(nil, "ARTWORK", nil, -1)
-	face:SetTexture(Shy.MEDIA .. best[2])
+	UI.Mipped(face, Shy.MEDIA .. "Dial")
 	face:SetAllPoints()
 	UI.Tint(face, Theme.skin.metal)
 	UI.Concentric(face)
@@ -358,14 +530,14 @@ function UI.Dial(parent, ring)
 	f.rim = CreateFrame("Frame", nil, f)
 	f.rim:SetAllPoints()
 	f.rim:SetFrameLevel(f:GetFrameLevel() + 3)
-	f.look = UI.LookRing(face, best[1], f.rim)
+	f.look = UI.LookRing(face, ring, f.rim)
 	return f
 end
 
 -- Stands in for a blur, which the client can't do: a tiled, uneven layer of the fill color (or
 -- `color`) over a tooltip's fill, so text behind it is broken up. It only adds opacity.
 function UI.Frost(texture, color)
-	texture:SetTexture(UI.FROST, "REPEAT", "REPEAT")
+	UI.Mipped(texture, UI.FROST, "REPEAT", "REPEAT")
 	texture:SetHorizTile(true)
 	texture:SetVertTile(true)
 	Theme.Tint(texture, color or C.panel, 1)
@@ -379,12 +551,56 @@ function UI.SetBorder(f, c)
 	if f.shyEdge then
 		Theme.Tint(f.shyEdge, c)   -- a panel's edge is a texture file: tint, not paint
 		f.shyMetal = c
-		if f.shyLook then Theme.Tint(f.shyLook.edge, c) end   -- the steel look's thin edge, the same
+		-- (the steel look's thin edge, the same: once it is made; a dress tints it as it makes it)
+		local edge = f.shyLook and rawget(f.shyLook, "edge")
+		if edge then Theme.Tint(edge, c) end
 		return
 	end
 	local color = (f.shyControl and type(c) == "table") and ToneBorder(c) or c
 	for _, e in ipairs(f.shyEdges) do Theme.Paint(e, color) end
 end
+
+-- A text field (a search box, an input): skinned as any control (UI.Skin), and in a look that keeps the game's art (the
+-- native look) the game's own field in place of our fill and edge, as its bags' search box wears it
+-- (InputBoxVisualTemplate: common-search-border, its round ends END across), in the game art's color while that is
+-- tinted (UI.NativeMetal), as its buttons are. Its states stay with its lens and its words: the game's field shows
+-- none. Worn again as the look changes.
+--   UI.Field(f)   on a frame UI.Skin has dressed
+local FIELD = { END = 8, ATLAS = { "common-search-border-left", "common-search-border-middle", "common-search-border-right" },
+	all = setmetatable({}, { __mode = "k" }) }
+function FIELD.Wear(f)
+	local on = UI.LookGameArt() == true
+	local art = f.shyField
+	if on and not art then
+		art = {}
+		for i, atlas in ipairs(FIELD.ATLAS) do
+			art[i] = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+			art[i]:SetAtlas(atlas)
+		end
+		art[1]:SetPoint("TOPLEFT")
+		art[1]:SetPoint("BOTTOMLEFT")
+		art[1]:SetWidth(FIELD.END)
+		art[3]:SetPoint("TOPRIGHT")
+		art[3]:SetPoint("BOTTOMRIGHT")
+		art[3]:SetWidth(FIELD.END)
+		art[2]:SetPoint("TOPLEFT", art[1], "TOPRIGHT")
+		art[2]:SetPoint("BOTTOMRIGHT", art[3], "BOTTOMLEFT")
+		f.shyField = art
+	end
+	local metal = on and UI.NativeMetal and UI.NativeMetal() or nil
+	for _, t in ipairs(art or {}) do
+		t:SetShown(on)
+		t:SetDesaturated(metal ~= nil)
+		t:SetVertexColor(metal and metal[1] or 1, metal and metal[2] or 1, metal and metal[3] or 1)
+	end
+	f.shyBg:SetShown(not on)
+	for _, e in ipairs(f.shyEdges) do e:SetShown(not on) end
+end
+function UI.Field(f)
+	FIELD.all[f] = true
+	FIELD.Wear(f)
+end
+Shy:On("SHY_THEME", function() Shy.EachSeen(FIELD.all, FIELD.Wear) end)
 
 -- point, then tex coords that mirror the bracket art for that corner.
 local BRACKETS = {
@@ -421,8 +637,8 @@ end
 -- The looks
 --
 -- Every housing that stays on screen during play (UI.Panel or kit:Plate with `hud` or `cap`) and every window
--- (UI.Head, kit:Head, or `window = true`) wears the look the theme names (Theme.Look()); a window keeps its
--- solid fill in every look, so what is written in it reads. Menus, hovers and the layout editor's own pieces
+-- (UI.Head, kit:Head, or `window = true`) wears the look the theme names (Theme.Look()); a window's ground follows
+-- the Background as a piece's does, its header and frame solid. Menus, hovers and the layout editor's own pieces
 -- keep the forged make. A piece standing inside another housing (a window's inner plate, a card docked in a
 -- deck) carries no look of its own (`looks = false`, UI.SetLook(frame, false)): one housing, one shade and one
 -- halo; a plate whose housing is wider than its own rect fits the look to that (`looks = { to, inset }`).
@@ -456,7 +672,9 @@ end
 -- (Skin.HATCH) follow the look too. No look moves a thing: the gaps pieces keep, their insets and their
 -- rows are the same in every look (the eclipse's glow dies away under its neighbours).
 --   UI.LOOK_NAMES / UI.LOOK_WORDS / UI.LOOK_SHORT   a look's name, its sentence and its few words
---   UI.LookAlpha(look, a)          the fill's alpha in that look for a piece that would be `a` in the forged make
+--   UI.GroundAlpha(look, h)        how dense the ground is in that look at the Background (its `density`, UI.LookKind)
+--   UI.LookGround(look, a, h)      the same at Background `a`; UI.LookAlpha(look, a, h): a shaded piece's fill for it
+--   UI.LookFillAlpha(h, a)         a housing's fill: solved against its shade while that shows, else the ground itself
 --   UI.SetLook(frame, look)        dress a UI.Panel in a look (nil: the theme's again; false: none, an inner piece)
 --   UI.SetAccent(frame, color)     its look's parts in your color wear `color` instead, for what the piece means (a
 --                                  yell's red on a chat bubble); nil: the theme's again
@@ -466,6 +684,8 @@ end
 --   UI.LookArt                     the files and measures, for whoever draws a housing as a picture
 --   UI.LookBuild / UI.LookDress    the regions and their dressing, for Shy.Skin's plates
 --   UI.LookContent(h, keep)        where a housing's content stands: a look with a well sinks it there
+--   UI.LookHold(h, per)            where a content placed in it stands: inside the frame's art, clear of its corners
+--   UI.LookSunk(h)                 the shadow such a content sinks under: depth, dark, tight depth, tight dark
 --   UI.LookLine(owner, line, look, strip)   a header's line by look (the eclipse's flare); an inner piece's too
 -- More looks live in files of their own (Looks/*.lua), each registered with UI.LookKind (its comment lists the
 -- fields) and worn like these; what they share:
@@ -482,6 +702,7 @@ end
 --   UI.LookUnder(region)           a kind's region moved under a game window's own art
 -- Every header is made of the same parts, whoever draws it (UI.Panel, UI.Head, a kit's plate or kit:Head):
 --   UI.HeadLine(owner, under)      the accent line, the one make (UI.LINE fitted to the pixel: UI.LineFit)
+--   UI.LineAlpha(line, a)          the alpha it is held at through every repaint (never line:SetAlpha)
 --   UI.LineMark(owner, line, c)    a lit stretch of it (an open tab); kit:Mark on a game frame
 --   UI.TitleText(parent, t, size)  a header's words in the title font; UI.HEAD's sizes
 --   UI.OnHead(region, point, house, side, x)   placed on a header's middle (UI.HEAD_MID on a console piece)
@@ -494,16 +715,8 @@ end
 --   UI.FillSwatch / UI.SlotSwatch  a bar's fill, two slots, at true size: a pick seen before it is made
 
 -- The looks' ids are older than their names: `steel` is Glass (a pane in a thin steel rim), `clear` is Frosted.
-UI.LOOK_NAMES = { forged = "Forged", steel = "Glass", clear = "Frosted", eclipse = "Eclipse", riveted = "Riveted" }
-UI.LOOK_WORDS = {
-	forged = "A beveled steel frame with brackets in your color at its corners.",
-	steel = "A pane of glass in a thin steel rim, lit along the top in your color.",
-	clear = "Frosted glass that softens the world behind it.",
-	eclipse = "A dark slab with your color glowing around its edge.",
-	riveted = "A plate of brushed steel, riveted along its seams.",
-}
-UI.LOOK_SHORT = { forged = "A bracketed steel frame", steel = "Glass in a steel rim", clear = "Frosted glass", eclipse = "A dark slab, lit from behind",
-	riveted = "Riveted brushed steel" }
+-- Every look's name, sentence and few words, by key: each look's own (UI.LOOK_BUILT, UI.LookKind), gathered here.
+UI.LOOK_NAMES, UI.LOOK_WORDS, UI.LOOK_SHORT = {}, {}, {}
 
 local LOOK = {
 	EDGE = Shy.MEDIA .. "PlateEdge", PANE = Shy.MEDIA .. "Pane", HALO = Shy.MEDIA .. "Halo",
@@ -515,18 +728,24 @@ local LOOK = {
 	-- a part draws true on.
 	SLIVER = 2,
 	FILL_IN = 2,                       -- the fill is set this far in, under the edge's band
-	HALO_REACH = 16, HALO_SLICE = 20,  -- Halo reaches this far past the piece; its nine slice
-	SHADE_SLICE = 28, SHADE_REACH = 18, SHADE_DROP = 3,   -- HoverShade's slice; it reaches this far past the piece, dropped a little
+	-- A content placed in a housing (a map, a picture) stands HOLD in from where the frame's art ends (UI.LookHold), and
+	-- sinks under a shadow SUNK[1] deep at its edge, SUNK[2] dark there, and a tight one SUNK[3] deep, SUNK[4] dark.
+	HOLD = 2, SUNK = { 7, 0.34, 2, 0.3 },
+	-- Halo reaches this far past the piece, at HALO_A; its nine slice. Pieces sit a seam apart, so a glow or a shade
+	-- that reached far lay over the next piece.
+	HALO_REACH = 12, HALO_SLICE = 20, HALO_A = 0.5,
+	SHADE_SLICE = 28, SHADE_REACH = 14, SHADE_DROP = 2,   -- HoverShade's slice; it reaches this far past the piece, dropped a little
 	SHADE_MID = 0.5,                   -- how dark the shade is under the whole piece: the steel fill is solved against it
 	LIGHT_H = 12, LIGHT_IN = 4,        -- HoverLight's height; it stops this short of each end
 	-- The light along the seam over a typing row (a chat window's edit box): its top row the lit seam, a glow
 	-- under it, easing away to nothing at its right end. A texel a unit; tinted with the channel's color.
 	SEAM = Shy.MEDIA .. "SeamLight", SEAM_H = 12,
-	REST = 0.6,                        -- the light's (and the halo's) strength at rest
-	-- Clear: the shade under the pane is lighter (glass casts less); the fill is this share of the strength; the sky
-	-- lies in the top of the pane (white, `sky` at the top edge, gone `down` of the height down); the band of light
-	-- crosses it from `at` of its width when there is room; the foot is darker, `footH` tall at most.
-	CLEAR = { shade = 0.7, fill = 0.55, sky = 0.16, down = 0.45, sheen = 0.08, at = 0.22, wide = 1.6, band = { 0.19, 0.56 }, foot = 0.30, footH = 10, frost = 0.5 },
+	REST = 0.6,                        -- the light's strength at rest
+	-- Clear: the shade under the pane is lighter (glass casts less); its ground is `ground[1]` dense at no Background
+	-- and `ground[2]` more at full; the sky lies in the top of the pane (white, `sky` at the top edge, gone `down` of
+	-- the height down); the band of light crosses it from `at` of its width when there is room; the foot is darker,
+	-- `footH` tall at most.
+	CLEAR = { shade = 0.7, ground = { 0.35, 0.55 }, sky = 0.16, down = 0.45, sheen = 0.08, at = 0.22, wide = 1.6, band = { 0.19, 0.56 }, foot = 0.30, footH = 10, frost = 0.5 },
 	-- Eclipse: the shade under the slab (the light has something dark to fall on); the fill set in under the hairline.
 	ECLIPSE = { shade = 0.8, inset = 1 },
 	-- A button's face of hide: the grain (a texel a unit, tiled), unless its make names its own face.
@@ -547,6 +766,13 @@ local LOOK = {
 	METAL_WELL = Shy.MEDIA .. "MetalWell", WELL_SLICE = 4, METAL_TRIM = Shy.MEDIA .. "MetalTrim",
 }
 UI.LookArt = LOOK
+-- The ground behind what every window and piece holds: one density by look (its `density`, UI.LookKind), and these
+-- shares of it.
+--   through   a look's own art over the ground shows at a ^ through (its `through` says otherwise)
+--   track     a bar's empty part lays this much of the ground over it (a look's `track` says otherwise)
+--   glaze     an empty slot's well on a see-through piece never goes clearer than this
+--   focus     the ground of Edit Mode's frame round the piece in hand
+UI.GROUND = { through = 0.5, track = 0.5, glaze = 0.35, focus = 0.9 }
 -- The zones of a housing: its head (from its top edge down to where the title strip's line is), its content (from
 -- there down to its foot) and its foot (a band along the bottom some pieces have: chat's typing row). A look may
 -- wear each its own way; one that names no zones wears the housing whole. The housing knows its head and foot
@@ -561,9 +787,7 @@ UI.LookArt = LOOK
 --          riveted look's rivets stand only along the head, and along the foot when it is tall enough for them)
 --   footWell  the foot band sunk the same way (color, alpha, solid, art, slice, IN): from IN over the bottom edge up
 --          to a seam under the content's well, IN in from the sides
-UI.LOOK_ZONES = {
-	riveted = { trim = LOOK.METAL_TRIM, well = { color = { 0.035, 0.037, 0.042 }, alpha = 0.62, solid = 0.62, art = LOOK.METAL_WELL, slice = LOOK.WELL_SLICE, IN = 3, GAP = 1 } },
-}
+UI.LOOK_ZONES = {}   -- each look's own `zones`, gathered by key
 -- Every region of the looks other than the forged make's (UI.LookBuild), by name: what a kit records and a fade
 -- fades. The rivets are made as a housing's size calls for them (h.rivets, recorded as they are made): a fade
 -- takes them with the rest from UI.LookParts(h).
@@ -580,18 +804,146 @@ UI.LOOK_BEHIND = { "halo", "shade" }
 local DARK, WHITE = { 0, 0, 0 }, { 1, 1, 1 }
 local looked = setmetatable({}, { __mode = "k" })   -- housing -> function dressing it in the theme's look again
 
+-- A look's `density` that lets `clear` of the world through at no Background and closes toward full as `power`
+-- says: 1 - clear * (1 - a) ^ power.
+function UI.LookDense(clear, power)
+	return function(a) return 1 - clear * (1 - a) ^ power end
+end
+
+-- The built-in looks, each described as a look of its own file describes itself (UI.LookKind's fields), so the UI
+-- asks every look the same questions (UI.LookMeta, UI.LookSays) and never goes by a look's name. Their regions are
+-- the core's shared ones (UI.LOOK_PARTS), made on every housing.
+do
+	local CL, EC, RV = LOOK.CLEAR, LOOK.ECLIPSE, LOOK.RIVETED
+	local function Ring(name, spec)
+		return function() return UI.LookRingFiles(Shy.MEDIA .. "Ring" .. name, spec) end
+	end
+	UI.LOOK_BUILT = {
+		forged = {
+			name = "Forged", words = "A beveled steel frame with brackets in your color at its corners.", short = "A bracketed steel frame",
+			forged = true, crisp = true, border = LOOK.FILL_IN, inset = 0, shade = false, keyShade = 1,
+			strip = function(r, g, b, a) return r, g, b, a, true end,
+			bar = "hatch", ground = "forged", slot = "bevel", ring = Ring("Forged", { grey = true, fine = true }),
+			edgeRim = { lines = { { 2, 0, true } }, corners = "bracket" },
+			-- A groove in the steel, the menu's rule on end.
+			divider = { lines = { { 0, "dark", 0.55 }, { 1, "text", 0.16 } } },
+		},
+		steel = {
+			name = "Glass", words = "A pane of glass in a thin steel rim, lit along the top in your color.", short = "Glass in a steel rim",
+			crisp = true, border = LOOK.FILL_IN, inside = 3, strength = 70,
+			-- (The pane is as dense as the Background: its shade alone is half that, so it is never clearer.)
+			density = function(a) return max(a, LOOK.SHADE_MID) end,
+			strip = function(r, g, b, a) return r, g, b, a * STRIP_GLASS, true end,
+			toneBorder = function(r, g, b)
+				local m = Theme.skin.metal
+				return Blend(r, g, b, m[1], m[2], m[3], 0.3)
+			end,
+			parts = { edge = true, light = true },
+			bar = "glass", ground = "glass", slot = "hairline",
+			ring = Ring("Glass", { grey = true, key = true, light = true, glow = 0.5, fine = true }),
+			edgeRim = { lines = { { 1, 0, true } }, lights = true },
+			-- A hairline of its steel rim.
+			divider = { lines = { { 0, "metal", 0.45 } }, fade = 0.45 },
+		},
+		clear = {
+			name = "Frosted", words = "Frosted glass that softens the world behind it.", short = "Frosted glass",
+			crisp = true, border = LOOK.FILL_IN, strength = 66, shade = CL.shade, lineAlpha = 0.6,
+			density = function(a) return CL.ground[1] + CL.ground[2] * a end,
+			strip = function() return STRIP_FROST[1], STRIP_FROST[2], STRIP_FROST[3], STRIP_FROST[4], false end,
+			toneFill = function(r, g, b) return Blend(r, g, b, 1, 1, 1, 0.08) end,
+			toneBorder = function(r, g, b) return Blend(r, g, b, 1, 1, 1, 0.22) end,
+			-- (A window's content, a map or a list, is never under glass: the frost, sky, sheen and foot are a piece's.)
+			parts = { pane = true, light = true, frost = "piece", sky = "piece", sheen = "piece", foot = "piece" },
+			bar = "frosted", ground = "frost", slot = "etched", ring = Ring("Frosted", { key = true, fine = true }),
+			edgeRim = { lines = { { 1, 0, false, tone = { 1, 1, 1, 0.6 } }, { 1, 2, true } } },
+			-- Etched into the frost: the cut catching the light, its shadow beside it.
+			divider = { lines = { { 0, "light", 0.24 }, { 1, "dark", 0.18 } } },
+		},
+		eclipse = {
+			name = "Eclipse", words = "A dark slab with your color glowing around its edge.", short = "A dark slab, lit from behind",
+			crisp = true, border = EC.inset, inside = 2, inset = EC.inset, strength = 65, shade = EC.shade, keyShade = 0,
+			density = UI.LookDense(0.6, 2),
+			strip = function(_, _, _, a) return SLAB[1], SLAB[2], SLAB[3], a, false end,
+			toneFill = function(r, g, b) return Blend(r, g, b, SLAB[1], SLAB[2], SLAB[3], SLAB_TONE) end,
+			toneBorder = function(r, g, b)
+				local ar, ag, ab = Theme.Accent()
+				return Blend(r, g, b, ar, ag, ab, 0.35)
+			end,
+			parts = { halo = true, pane = true }, pane = DARK, flare = true,
+			bar = "backlit", ground = "obsidian", slot = "dark",
+			ring = Ring("Eclipse", { key = true, light = true, glow = 0.45, fine = true }),
+			edgeRim = { lines = { { 1, 0, true }, { 1, 1, false, tone = { 0, 0, 0, 0.5 } } }, halo = true, glow = 0.75 },
+			-- The slab's dark hairline, your light getting round it.
+			divider = { lines = { { -1, "accent", 0.16 }, { 0, "dark", 0.8 }, { 1, "accent", 0.16 } }, fade = 0.45 },
+		},
+		riveted = {
+			name = "Riveted", words = "A plate of brushed steel, riveted along its seams.", short = "Riveted brushed steel",
+			crisp = true, border = RV.inset, inside = 2, inset = RV.inset, strength = 78, shade = RV.shade,
+			density = UI.LookDense(0.7, 2),
+			strip = function(_, _, _, a) return STRIP_STEEL[1], STRIP_STEEL[2], STRIP_STEEL[3], a * STRIP_STEEL_A, false end,
+			fill = function(r, g, b, a)
+				r, g, b = Blend(r, g, b, STEEL[1], STEEL[2], STEEL[3], STEEL_TONE)
+				return r, g, b, a
+			end,
+			toneFill = function(r, g, b) return Blend(r, g, b, STEEL[1], STEEL[2], STEEL[3], STEEL_TONE * 0.6) end,
+			zones = { trim = LOOK.METAL_TRIM, well = { color = { 0.035, 0.037, 0.042 }, alpha = 0.62, solid = 0.62, art = LOOK.METAL_WELL, slice = LOOK.WELL_SLICE, IN = 3, GAP = 1 } },
+			parts = { brushed = true, plateSheen = true, brushedLit = true, metalEdge = true, foot = "piece" },
+			footAlpha = RV.foot, rivets = true,
+			bar = "machined", ground = "brushed", slot = "riveted", ring = Ring("Riveted", { fine = true }),
+			-- A seam between two plates: its dark gap, the next plate's edge catching the light.
+			divider = { lines = { { 0, { 0.02, 0.022, 0.026 }, 0.7 }, { 1, "metal", 0.4 } } },
+			edgeRim = { lines = { { 1, 0, false, tone = function()
+				local m = Shy.Skin.colors.metal
+				return m[1], m[2], m[3], 0.9
+			end }, { 1, 1, true } }, corners = "rivet" },
+		},
+	}
+	for key, def in pairs(UI.LOOK_BUILT) do
+		UI.LOOK_NAMES[key], UI.LOOK_WORDS[key], UI.LOOK_SHORT[key] = def.name, def.words, def.short
+		UI.LOOK_ZONES[key] = def.zones
+	end
+end
+
+-- What a look says of itself: its own file's description (UI.LookKind), or a built-in look's (UI.LOOK_BUILT); nil for
+-- no such look. UI.LookSays(key, look): one thing it says, of the look worn when none is named.
+function UI.LookMeta(look)
+	return KINDS[look] or UI.LOOK_BUILT[look]
+end
+function UI.LookSays(key, look)
+	local m = UI.LookMeta(look or Theme.Look())
+	return m and m[key]
+end
+
+-- Whether a housing shows one of the core's shared regions (UI.LOOK_PARTS) in the look it wears: its `parts` say so,
+-- "piece" only on one the world shows through (not a window, whose housing may stand over its content).
+function UI.LookShows(h, part)
+	local parts = UI.LookSays("parts", h.look)
+	local on = parts and parts[part]
+	return on == true or (on == "piece" and not h.solid)
+end
+
 -- A look of its own file (Looks/*.lua), registered once at load. Every field is optional but `name`:
 --   name, words, short     its name, sentence and few words (UI.LOOK_NAMES, LOOK_WORDS, LOOK_SHORT)
 --   zones                  its UI.LOOK_ZONES entry: trim, well, footWell (the zones above)
 --   options                its options (Theme.AddLook): { key, label, kind = "choice" | "switch" | "slider",
 --                          choices = { { value, text, item } } | min, max, step, default, desc }, read with
 --                          Theme.LookOption (a choice's item: a game item's ID, its icon shown beside the choice)
---   alpha(a, h)            the fill's alpha for a piece that would be `a` in the forged make (UI.LookAlpha; h its housing,
---                          when known: a hover's says h.tip)
---   fill(r, g, b, a)       the fill's color (UI.LookFill); strip(r, g, b, a) -> r, g, b, a, gloss (UI.LookStrip)
+--   density(a, h)          the ground behind what a housing holds at Background `a`: how dense it is on screen, 0 to 1,
+--                          its shade and its fill together (none: `a`). The one source of every ground's opacity: a
+--                          piece showing its shade solves its fill against it (UI.LookAlpha), any other ground is
+--                          painted at it (UI.LookGround, UI.GroundAlpha). Still showing at Theme.LEAST, the least
+--                          the Background goes to. h only as h.tip (a hover) and h.cap (a housing
+--                          on screen): the answer is kept by those (UI.LookDense makes the usual curve)
+--   shade                  the shared shade's alpha under a piece on screen (false: none): it lays SHADE_MID of it over
+--                          the piece, that much of the density the shade carries; inset the fill's inset
+--   through(a)             how strongly its own art over the ground (a grain, a sky, boards) shows at Background `a`
+--                          (UI.LookThrough; none: a ^ UI.GROUND.through)
+--   fill(r, g, b, a, h)    the fill's color (UI.LookFill); strip(r, g, b, a, h) -> r, g, b, a, gloss (UI.LookStrip);
+--                          h the housing when there is one (its accent, UI.LookAccent)
 --   toneFill(r, g, b), toneBorder(r, g, b)   a control's fill and edge (UI.Skin)
---   shade                  the shared shade's alpha under a piece on screen (false: none); inset the fill's inset
---   surface                { file, alpha, color }: the face a plaque, a card or a nameplate wears in it, for a look
+--   track                  how much of the ground a bar's empty part lays over it (Kit:Track's ground; none:
+--                          UI.GROUND.track)
+--   surface               { file, alpha, color }: the face a plaque, a card or a nameplate wears in it, for a look
 --                          whose buttons lay their face in their own pieces (UI.LookMaterial)
 --   miniArt() -> { rim, rimSlice, band, out, run, join, sides = { Top, Foot, Left, Right } }   its mini border (h.mini:
 --                          the look's own smaller, simpler make, worn by `mini` housings: UI.Panel's and kit:Plate's
@@ -606,14 +958,21 @@ local looked = setmetatable({}, { __mode = "k" })   -- housing -> function dress
 --                          `span` across on the circle's middle. `tpu`: the texels a unit wanted (none: the HUD's two; 1
 --                          on a nameplate, which is shown at about a pixel a unit and an addon's picture has no smaller
 --                          copies to shrink to); a look with one set only gives that
+--   margin                 how far its border stands out past a piece's edge (UI.LookMargin), in units: what stands
+--                          beside the piece (a nameplate's name, a line of words over a bar) keeps that clear. A
+--                          number, or margin(mini, x) -> number: mini for its mini border, x the piece when there is
+--                          one (its own options). None: its border lies inside the edge
 --   rims                   false: no band round a placed content's well (UI.LookContent; drawn in the strip's color)
 --   band(h)                the title bar it lays a window's head on (UI.HeadBand), or nil
+--   titleText(h)           the words it says a window's name in on that bar (UI.TitleWords), nil while the head's own
+--                          stand
 --   undress(h)             a housing leaves it for another look: give back what it changed of the window's own (its
 --                          head's words, its × moved)
 --   unfilled(h)            true: the housing's fill is put away, the look laying the whole ground itself (the native
 --                          look's windows: the game's own background inside the game's own frame)
 --   bar, slot              the bars' fill and the slots' finish it wears ("auto" picks)
---   strength, wells        the Background strength and the Icon wells (percents) it is at its best at: a preset in
+--   gilt                   how far a gilt slot follows your color (Theme.Gilt's lean: 1 unless told, 0 keeps the gold)
+--   strength, wells       the Background strength and the Icon wells (percents) it is at its best at: a preset in
 --                          it puts them on as it goes on (Theme.BestStrength, Theme.BestWells)
 --   ground                 its slots' well, under whatever finish frames them (a key of Shy.Slot.GROUNDS)
 --   build(h, kit)          its regions on a housing, made the first time the housing is dressed in it: kit.Reg(name,
@@ -636,7 +995,10 @@ local looked = setmetatable({}, { __mode = "k" })   -- housing -> function dress
 --                          measured in that art's texels (UI.LookBorder, g.texel). A look whose frame is other art
 --                          (a garden, the game's own) leaves it out: its nine slices are drawn crisp all the same
 --   line(owner, line, strip) -> regions   what it lays over a header's line, made once a line, shown with the line
---                          while it is worn; lineAlpha the line's own alpha under them (0: put away)
+--                          while it is worn; lineAlpha the line's own alpha under them (0: put away). A region marked
+--                          shyUnder lies under the head's words (the head's own material, over its strip): it stays
+--                          on the piece when the line is stood over a window's frames (UI.LineOver). A second return,
+--                          lay(): lays them again in the look's options as they are now, once a theme change
 --   title(fontString, on)  a header's words dressed in it (on), or given back (on false: the core's ink is put back)
 --   titleInk() -> r, g, b  the ink that reads on the ground it sets a title off on (UI.TitleInk: words it doesn't letter)
 --   face                   names of its regions and pools that lie over the face (UI.LOOK_FACE): a housing standing
@@ -644,6 +1006,14 @@ local looked = setmetatable({}, { __mode = "k" })   -- housing -> function dress
 --                          with any mask they are cut by (h.faceMasks)
 --   edge                   names of the rest: on its edge, its head or its foot band. Every region and pool a look
 --                          lays is named in one or the other (a test holds every look to it)
+--   corners                its corner accents, what stands at a corner and could be left off it: { TL = { names },
+--                          TR =, BL =, BR = }. A corner standing against another piece wears none (UI.Meet), so
+--                          pieces side by side keep the corners of their whole shape alone. A look that sizes
+--                          them by the piece asks UI.Meet.Reach for the side to go by, and sets h.noCorners in
+--                          its fit on a piece it gives none of its frame (one that carries no outline on)
+--   sides                  what it lays along each side over its rim, which a side can do without: { T = { names },
+--                          B =, L =, R = }. Two pieces side on side wear none down the join (UI.Meet): each
+--                          leaves its own off, a long side with a small piece against it alone keeping its
 --   behind                 those of its edge's that lie behind the piece, on the world round it (a halo,
 --                          UI.LOOK_BEHIND): a housing standing over its content lays them under it (UI.LookFace)
 --   text                   its own text effect (a Theme.TEXTS key), worn while the player picks none
@@ -657,11 +1027,23 @@ local looked = setmetatable({}, { __mode = "k" })   -- housing -> function dress
 --                          number for all four sides, { left, top, right, bottom }, or function(housing) for a
 --                          frame that sizes itself: Heritage's Frame option). A header's icon and title nest
 --                          inside its left, its controls inside its right, native and custom alike; content
---                          on screen inside the widest (UI.LookFillIn). A built-in look's is UI.LOOK_BORDER.
+--                          on screen inside the widest (UI.LookFillIn). A built-in look's is in UI.LOOK_BUILT.
 --   inside                 where its frame's art ends on each side, when that is further in than its border: what is
 --                          laid over a housing (a head's alarm, a bar's fill) stands flush there (UI.LookInside: a
---                          number, a table of four, or function(housing)). A built-in look's is UI.LOOK_INSIDE
---   out                    how far past the piece's edge the frame is drawn (UI.LookOut: a number, or
+--                          number, a table of four, or function(housing)). A built-in look's is in UI.LOOK_BUILT
+--   holds                  how far in from where its frame's art ends a content its owner places stands (a map, a
+--                          picture: UI.LookHold): a number, or function(housing). None said, LOOK.HOLD
+--   reach                  where its frame's art visibly ends, when its border keeps a gap past that (UI.LookReach): a
+--                          number, a table of four, or function(housing). None said, its inside
+--   flush                  where its frame's art stands over what the housing holds (its owner's shyLineOver): how
+--                          far in content that sits flush stands, its edge under the art (UI.LookHold): a number, a
+--                          table of four, or function(housing). None said, it stands clear by `holds`
+--   sunk                   the shadow such a content sinks under at its edges (UI.LookSunk): { depth, dark, tight
+--                          depth, tight dark }, or false for none. None said, LOOK.SUNK
+--   under                  how far a fill may run on under its frame, where the frame stands over what the housing
+--                          holds (its owner's shyLineOver): a number, a table of four, or function(housing). None
+--                          said, a fill stops at its inside (UI.LookBed)
+--   out                   how far past the piece's edge the frame is drawn (UI.LookOut: a number, or
 --                          function(housing)); none said, it keeps inside the edge
 --   gameArt                the game's own art stays where the game draws it while it is worn (UI.LookGameArt): the
 --                          gryphons and the bands behind the action bars and the micro menu
@@ -676,6 +1058,29 @@ local looked = setmetatable({}, { __mode = "k" })   -- housing -> function dress
 --                          the game's own windows
 --   inks                   { head = { r, g, b } }: the ink our headings and names wear in it (UI.LookInks, Theme's
 --                          ui.head), where the theme's would stand apart from the look's own lettering
+--   key                    its buttons' make (UI.KEY_MAKES): a built-in look's; a look of its own file sets
+--                          UI.KEY_MAKES[key] beside its kind
+--   forged                 it wears the forged make: its edge, brackets, caps and facets, its brackets its corners
+--   parts                  the core's shared regions it shows (UI.LOOK_PARTS: halo, edge, pane...), by name: true on
+--                          every housing, "piece" on one the world shows through only (UI.LookShows); pane the pane's
+--                          tint, footAlpha the foot's
+--   flare                  its header line flares from its middle; rivets: rivets along its seams
+--   keyShade               the shade under a key in it (UI.LookMaterial), where it isn't its `shade`
+--   accentLines            false: no accent lines of ours in it (a header's line, a tab's mark, the brand's lines)
+--   foot                   { fill, fillA, rule, ruleA }: a window's foot band its own way (UI.PaintFoot)
+--   names                  how many points larger unit frames draw names in it (Theme.NameBoost; none: 1)
+--   titleBar               its windows say their name in a title bar and hold the family's mark in a portrait: a
+--                          window's own heading and mark over its words stand down
+--   chrome() -> metal      the game's own windows keep the game's chrome in it, in this metal ("bronze", "silver")
+--   chromeColors           { [metal] = { metal, edge, glyph, lit, idle, strip } }: the game's chrome in each metal `chrome`
+--                          names, for our pieces standing in its place (the minimap's rim and tools)
+--   caption                the talk stage names who speaks on a caption plaque
+--   edgeRim                the screen edge's rim in it (ShyCore's Edge): { lines = { { width, inset, colored, tone =
+--                          { r, g, b, a } or function }, ... }, lights (the hover's light along top and foot), corners
+--                          ("bracket", "rivet"), halo (the corners' glow at the halo's size), glow (its strength) }.
+--                          None: the forged look's
+--   divider                the line between two things side by side on one line, its own way (UI.Divider: lines,
+--                          tall, fade, dash). None: the family's groove
 function UI.LookKind(key, def)
 	KINDS[key] = def
 	UI.LOOK_NAMES[key], UI.LOOK_WORDS[key], UI.LOOK_SHORT[key] = def.name, def.words or "", def.short or def.name
@@ -733,8 +1138,11 @@ do
 		Keep(t)
 		return t
 	end
+	local was   -- (Only a look that lights or unlights them changes anything.)
 	Shy:On("SHY_THEME", function()
-		local unlit = UI.LookUnlit()
+		local unlit = UI.LookUnlit() and true or false
+		if unlit == was then return end
+		was = unlit
 		busy = true
 		for t, want in pairs(wanted) do t:SetShown(want and not unlit) end
 		busy = false
@@ -781,6 +1189,10 @@ end
 
 -- A number pair 0 to 1 of a housing's own (salt: one use's), the same each time it is asked: where a tiling sheet
 -- starts on it, so no two pieces are stamped from the same place. From its owner's shySeedKey or name, else its own identity.
+-- (Its two sums are stirred into each other and squared round a prime a few times. Else names a letter apart, like
+-- glint1 and glint2, land side by side and a look's scattered stars clump. The squares stay whole in a double.)
+do
+local SEED = { PRIME = 67108859, ROUNDS = 3, MIX = { 3, 5 }, ADD = { 7919, 104729 } }
 function UI.LookSeed(h, salt)
 	salt = salt or ""
 	-- (A housing keeps each pair it was asked: they are asked at every fit.)
@@ -802,7 +1214,12 @@ function UI.LookSeed(h, salt)
 		a = (a * 33 + c) % 4294967296
 		b = (b * 31 + c * 7) % 2147483647
 	end
-	local x, y = (a % 997) / 997, (b % 991) / 991
+	local p = SEED.PRIME
+	local x, y = (a + SEED.MIX[1] * b) % p, (b + SEED.MIX[2] * a) % p
+	for _ = 1, SEED.ROUNDS do
+		x, y = (x * x + SEED.ADD[1]) % p, (y * y + SEED.ADD[2]) % p
+	end
+	x, y = x / p, y / p
 	if h.kinds then
 		if not kept then
 			kept, keptB = {}, {}
@@ -811,6 +1228,7 @@ function UI.LookSeed(h, salt)
 		kept[salt], keptB[salt] = x, y
 	end
 	return x, y
+end
 end
 
 -- One of a list, a piece's own (salt: one use's), the same each time it is asked: a piece keeps its pick for as long
@@ -952,7 +1370,7 @@ function UI.Glimmer(button, on, color)
 		g.clip:SetAllPoints()
 		g.clip:SetClipsChildren(true)
 		g.sheen = g.clip:CreateTexture(nil, "OVERLAY")
-		g.sheen:SetTexture(Shy.MEDIA .. "Sheen")
+		UI.Mipped(g.sheen, Shy.MEDIA .. "Sheen")
 		g.sheen:SetBlendMode("ADD")
 		g.sheen:SetSize(h, h)
 		g.sheen:SetPoint("CENTER", button, "LEFT", -h / 2, 0)
@@ -1032,6 +1450,7 @@ local Kin = { Pool = {}, UNDER = { BACKGROUND = 4, BORDER = 6, ARTWORK = 7, OVER
 Kin.Pool.__index = Kin.Pool
 Kin.NONE = { 0, 0, 0, 0 }   -- no inset
 Kin.NONE_OUTS = {}   -- (a housing with nothing laid past it)
+Kin.NONE_LIST = {}
 
 -- A region laid `out` past a housing's edges (`drop` lower: a shade), on whole pixels where the housing stands. A
 -- frame's nine slice (art sliced a texel a unit, UI.LookWear's `slice`) is drawn crisp there (UI.Crisp): each texel
@@ -1082,12 +1501,35 @@ function Kin.LayOne(h, region, o)
 		region:SetScale(k)
 	end
 	local out, drop = o[1], o[2]
+	-- (A face across a join reaches to the gap's middle, where the face beside it meets it: UI.LookJoin.)
+	local j = h.joinOut and Kin.OfFace(h, region, o) and h.joinOut or Kin.NO_JOIN
+	local l, t, r, b = Kin.Reach(inset[1] - out, j[1]), Kin.Reach(inset[2] - out, j[2]), Kin.Reach(inset[3] - out, j[3]), Kin.Reach(inset[4] - out, j[4])
 	-- (Its two corners set again replace the last: only this lays it, so nothing else is there to clear.)
-	region:SetPoint("TOPLEFT", to, "TOPLEFT", UI.Px(inset[1] - out, per) / k, -UI.Px(inset[2] - out + drop, per) / k)
-	region:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -UI.Px(inset[3] - out, per) / k, UI.Px(inset[4] - out - drop, per) / k)
+	region:SetPoint("TOPLEFT", to, "TOPLEFT", UI.Px(l, per) / k, -UI.Px(t + drop, per) / k)
+	region:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -UI.Px(r, per) / k, UI.Px(b - drop, per) / k)
 end
+-- How far in from the housing's frame a side of a region is laid: its own step, or past the edge to a join's middle.
+function Kin.Reach(own, join)
+	if join > 0 then return -join end
+	return own
+end
+Kin.NO_JOIN = { 0, 0, 0, 0 }
+-- Whether a region is one of its look's face (a kind's `face`, by name on the housing). Kept on its lay once found:
+-- a region is the same part for good. (Read raw: a part not made yet is not this region, and asking would make it.)
+function Kin.OfFace(h, region, o)
+	if o.face then return true end
+	local kind = KINDS[h.look]
+	for _, name in ipairs(kind and kind.face or Kin.NONE_FACE) do
+		if rawget(h, name) == region then
+			o.face = true
+			return true
+		end
+	end
+	return false
+end
+Kin.NONE_FACE = {}
 function Kin.LayAll(h)
-	for region, o in pairs(h.outs or {}) do Kin.LayLive(h, region, o) end
+	for region, o in pairs(h.outs or Kin.NONE_OUTS) do Kin.LayLive(h, region, o) end
 	Kin.LayFill(h)
 end
 -- A housing's fill, set in under its frame by the look's `inset` (a crisp look's in its art's texels, drawn as its
@@ -1100,10 +1542,14 @@ function Kin.LayFill(h)
 	if type(inset) == "table" then l, t, r, b = inset[1], inset[2], inset[3], inset[4] end
 	l, t, r, b = Kin.Fitted(h.look, h, l, t, r, b)
 	local per, at = h.per, lay.at
-	l, t, r, b = UI.Px(at[1] + l, per), UI.Px(at[2] + t, per), UI.Px(at[3] + r, per), UI.Px(at[4] + b, per)
+	local j = h.joinOut or Kin.NO_JOIN
+	l, t = UI.Px(at[1] + Kin.Reach(l, j[1]), per), UI.Px(at[2] + Kin.Reach(t, j[2]), per)
+	r, b = UI.Px(at[3] + Kin.Reach(r, j[3]), per), UI.Px(at[4] + Kin.Reach(b, j[4]), per)
 	local was = h.fillAt
 	if was and was[1] == l and was[2] == t and was[3] == r and was[4] == b then return end
-	h.fillAt = { l, t, r, b }
+	was = h.fillOwn or {}
+	h.fillOwn, h.fillAt = was, was
+	was[1], was[2], was[3], was[4] = l, t, r, b
 	local fill, to = lay.fill, lay.to
 	fill:ClearAllPoints()
 	fill:SetPoint("TOPLEFT", to, "TOPLEFT", l, -t)
@@ -1112,9 +1558,24 @@ end
 function UI.LookLay(h, region, out, drop)
 	if h then Kin.Lay(h, region, out, drop) end
 end
+-- Where a side's border is left off for a join (UI.Meet), the face reaches out over the gap to the piece beside it:
+-- left, top, right, bottom in the housing's own units (0: its own edge). Pieces joined read as one ground.
+function UI.LookJoin(h, l, t, r, b)
+	local was = h.joinOut or Kin.NO_JOIN
+	if was[1] == l and was[2] == t and was[3] == r and was[4] == b then return end
+	local out = nil
+	if l ~= 0 or t ~= 0 or r ~= 0 or b ~= 0 then
+		-- (Its own list, filled in place: joins change as pieces move.)
+		out = h.joinOwn or {}
+		h.joinOwn = out
+		out[1], out[2], out[3], out[4] = l, t, r, b
+	end
+	h.joinOut = out
+	Kin.LayAll(h)
+end
 function Kin.Pool:Get(i)
 	local t = self.list[i]
-	if not t then
+	if t then Theme.Wake(t) else
 		t = self.h.owner:CreateTexture(nil, self.layer, nil, self.sublevel)
 		self.list[i] = t
 		if self.h.make then self.h.make(self.name .. i, t, true) end
@@ -1172,7 +1633,7 @@ function Kin.Again(region)
 	if a.atlas then
 		region:SetAtlas(a.atlas)
 	else
-		region:SetTexture(a[1], a[2], a[3])
+		UI.Mipped(region, a[1], a[2], a[3])
 		if a[4] then region:SetTextureSliceMargins(a[4], a[4], a[4], a[4]) end
 		if a[5] then
 			region:SetHorizTile(true)
@@ -1203,9 +1664,20 @@ Kin.all = setmetatable({}, { __mode = "k" })
 
 -- A housing's art given back without dressing it again (every theme change, when its look and options stay): every
 -- part's and its line's, then what goes by size laid on it again.
+-- (Only the look worn: another's parts are put away, and take their art as it is worn again, UI.LookDress.)
+function Kin.AgainWorn(h)
+	for _, key in ipairs(UI.LOOK_PARTS) do Kin.Again(rawget(h, key)) end
+	for _, t in ipairs(h.rivets) do Kin.Again(t) end
+	for _, t in ipairs(h.kinds[h.look] or Kin.NONE_LIST) do Kin.Again(t) end
+	for _, pool in pairs(h.pools) do
+		if pool.kind == h.look then
+			for _, t in ipairs(pool.list) do Kin.Again(t) end
+		end
+	end
+end
 function UI.LookRestore(h)
 	if not h then return end
-	for _, t in ipairs(UI.LookParts(h)) do Kin.Again(t) end
+	Kin.AgainWorn(h)
 	local line = h.line
 	if line then
 		for _, t in ipairs(line.shyFlare or {}) do
@@ -1239,7 +1711,7 @@ function UI.LookAudit()
 			out[#out + 1] = string.format("%s  look %s  options %s/%s%s", name, tostring(h.look), tostring(h.stamp), tostring(Theme.LookStamp()),
 				h.options and "  own options" or "")
 			local named = {}
-			for _, key in ipairs(UI.LOOK_PARTS) do if h[key] then named[h[key]] = key end end
+			for _, key in ipairs(UI.LOOK_PARTS) do if rawget(h, key) then named[rawget(h, key)] = key end end
 			for key, parts in pairs(h.kinds) do
 				for i, t in ipairs(parts) do named[t] = named[t] or (key .. i) end
 			end
@@ -1283,18 +1755,19 @@ function Kin.Faced(h)
 	local behind = h.behindOn
 	if behind then
 		for _, key in ipairs(UI.LOOK_BEHIND) do
-			local t = h[key]
+			local t = rawget(h, key)
 			if t and t:GetParent() ~= behind then t:SetParent(behind) end
 		end
 	end
 	local under = h.faceOn
 	if not under then return end
 	for _, key in ipairs(UI.LOOK_FACE) do
-		local t = h[key]
+		local t = rawget(h, key)
 		if t and t:GetParent() ~= under then t:SetParent(under) end
 	end
-	if h.litMask and h.litMask:GetParent() ~= under then h.litMask:SetParent(under) end
-	for _, mask in ipairs(h.faceMasks or {}) do
+	local mask = rawget(h, "litMask")
+	if mask and mask:GetParent() ~= under then mask:SetParent(under) end
+	for _, mask in ipairs(h.faceMasks or Kin.NONE_LIST) do
 		if mask:GetParent() ~= under then mask:SetParent(under) end
 	end
 	for _, pool in pairs(h.pools) do
@@ -1326,21 +1799,68 @@ function Kin.Kindled(h, key, def)
 		return region
 	end
 	function kit.Out(region, out, drop) Kin.Lay(h, region, out, drop, true) end
+	-- A group of its regions made only when the look first shows it (UI.LookMade): build() records them with Reg.
+	function kit.Later(group, build)
+		local later = h.later
+		if not later then
+			later = {}
+			h.later = later
+		end
+		later[group] = build
+	end
 	h.building = key
 	if def.build then def.build(h, kit) end
 	h.building = nil
 	Kin.Faced(h)
 end
 
--- Every region of a look kind on a housing (`key`), or of every kind but `but`, hidden.
+-- A group a look's build left until it shows (kit.Later), made the first time it is asked for: true then, else false.
+-- Its regions are the look's as any other, laid under the content and placed by the outline as the rest are.
+function UI.LookMade(h, group)
+	local later = h.later
+	local build = later and later[group]
+	if not build then return false end
+	later[group] = nil
+	local was = h.building
+	h.building = h.look
+	build()
+	h.building = was
+	Kin.Faced(h)
+	if UI.Meet and UI.Meet.Made then UI.Meet.Made(h) end
+	return true
+end
+
+-- Every region of every look kind on a housing but `but` hidden and put away (Theme.Sleep: no theme change paints
+-- it meanwhile); the kind `but`'s woken, in the theme's colors now.
+-- (A kind put away stays so until it is worn again: h.slept[key]. Only what a dress or a fit of it shows it.)
 function Kin.Unkindle(h, but)
+	-- (A housing no look kind has made anything on has nothing to put away.)
+	if next(h.kinds) == nil and next(h.pools) == nil then return end
+	local slept = h.slept
+	if not slept then
+		slept = {}
+		h.slept = slept
+	end
 	for key, parts in pairs(h.kinds) do
-		if key ~= but then
-			for _, t in ipairs(parts) do t:Hide() end
+		if key == but then
+			slept[key] = nil
+			for _, t in ipairs(parts) do Theme.Wake(t) end
+		elseif not slept[key] then
+			slept[key] = true
+			for _, t in ipairs(parts) do
+				t:Hide()
+				Theme.Sleep(t)
+			end
 		end
 	end
 	for _, pool in pairs(h.pools) do
-		if pool.kind ~= but then pool:Done(0) end
+		if pool.kind ~= but and not pool.slept then
+			pool.slept = true
+			pool:Done(0)
+			for _, t in ipairs(pool.list) do Theme.Sleep(t) end
+		elseif pool.kind == but then
+			pool.slept = nil
+		end
 	end
 end
 
@@ -1414,25 +1934,109 @@ function UI.LookOptions(parent, opts)
 			if c.Refresh then c:Refresh() end
 		end
 	end
-	Shy:On("SHY_THEME", function() if not f.look then f:Refresh() end end)
+	Shy:On("SHY_THEME", function() if not f.look and not Shy.WhenSeen(f, f, f.Refresh) then f:Refresh() end end)
 	Build()
 	return f
 end
 
+-- How strong the shade a look casts under a piece is (its `shade`): 0 for a look that casts none.
+function UI.LookShade(look)
+	local shade = UI.LookSays("shade", look or Theme.LOOK_DEFAULT)
+	if shade == false then return 0 end
+	return shade or 1
+end
+
+-- The ground's density and a shaded piece's fill, by look, by the kind of housing (the rest, a hover, a cap) and
+-- by Background: asked for every region painted, worked out once. Let go with each change of the theme.
+local Grounds = { by = {}, kept = false }
+function Grounds.Clear() wipe(Grounds.by) end
+function Grounds.Cell(look, h, solved)
+	local by = Grounds.by[look]
+	if not by then
+		by = {}
+		Grounds.by[look] = by
+		if not Grounds.kept and Shy.Memory then
+			Grounds.kept = true
+			Shy.Memory.Cache("look grounds", Grounds.Clear, function()
+				local n = 0
+				for _ in pairs(Grounds.by) do n = n + 1 end
+				return n
+			end)
+		end
+	end
+	local kind = (h and (h.tip and 2 or h.cap and 3) or 1) + (solved and 3 or 0)
+	local cell = by[kind]
+	if not cell then
+		cell = {}
+		by[kind] = cell
+	end
+	return cell
+end
+Shy:On("SHY_THEME", Grounds.Clear)
+
+-- The ground behind what a housing holds in a look at Background `a` (its `density`; none: a). A window and every
+-- ground with no shade of its own is painted at it. (A fill asked at none is none: a plate laid clear.)
+function UI.LookGround(look, a, h)
+	look = look or Theme.LOOK_DEFAULT
+	local cell = Grounds.Cell(look, h)
+	local d = cell[a]
+	if d == nil then
+		local density = a > 0 and UI.LookSays("density", look)
+		d = a > 0 and max(0, min(1, density and density(a, h) or a)) or 0
+		cell[a] = d
+	end
+	return d
+end
+
+-- The same at the Background setting, in the theme's look unless one is named: the reader every ground uses.
+function UI.GroundAlpha(look, h)
+	return UI.LookGround(look or Theme.Look(), Theme.Strength(), h)
+end
+
+-- A plain ground of ours with no housing (a reading page, a pill): the panel's color at the ground's density. A
+-- color function for Theme.Paint and Theme.Tint.
+function UI.GroundColor()
+	local c = C.hud
+	return c[1], c[2], c[3], UI.GroundAlpha()
+end
+
+-- A piece's fill when its shade shows under it: solved against the shade, so the two together are the ground.
 function UI.LookAlpha(look, a, h)
-	local kind = KINDS[look]
-	if kind then return kind.alpha and kind.alpha(a, h) or a end
-	if look == "clear" then return a * LOOK.CLEAR.fill end
-	if look == "eclipse" then return 1 - (1 - a) ^ 2 end
-	if look == "steel" then return max(0, 1 - (1 - a) / (1 - LOOK.SHADE_MID)) end
-	if look == "riveted" then return 1 - (1 - a) ^ 2 end
-	return a
+	look = look or Theme.LOOK_DEFAULT
+	local cell = Grounds.Cell(look, h, true)
+	local fill = cell[a]
+	if fill == nil then
+		local d, s = UI.LookGround(look, a, h), LOOK.SHADE_MID * UI.LookShade(look)
+		fill = max(0, 1 - (1 - d) / (1 - s))
+		cell[a] = fill
+	end
+	return fill
+end
+
+-- A housing's fill at `a`: solved against its shade while that shows (UI.LookFit says), else the ground itself.
+function UI.LookFillAlpha(h, a)
+	if h.shadeOn then return UI.LookAlpha(h.look, a, h) end
+	return UI.LookGround(h.look, a, h)
+end
+
+-- How strongly a look's own art over its ground shows at the Background (its `through`).
+function UI.LookThrough(look)
+	local through = UI.LookSays("through", look)
+	local a = Theme.Strength()
+	if through then return through(a) end
+	return a ^ UI.GROUND.through
+end
+
+-- A housing's fill painted again: its shade shown or put away changes what it is solved against.
+function Kin.Refill(h)
+	if h.repaint then h.repaint() end
+	if h.refill then h.refill() end
 end
 
 -- Every region a housing's look has made so far: its parts and its rivets. `out`: a list to add them to, else a new one.
 function UI.LookParts(h, out)
 	out = out or {}
-	for _, key in ipairs(UI.LOOK_PARTS) do out[#out + 1] = h[key] end
+	for _, key in ipairs(UI.LOOK_PARTS) do out[#out + 1] = rawget(h, key) end
 	for _, t in ipairs(h.rivets) do out[#out + 1] = t end
 	for _, parts in pairs(h.kinds) do
 		for _, t in ipairs(parts) do out[#out + 1] = t end
@@ -1443,122 +2047,266 @@ function UI.LookParts(h, out)
 	return out
 end
 
+-- A housing's edges as a region that draws nothing: where its look's border runs, the rect Meet joins by. Every
+-- piece lines up, sizes and docks by it (HUD's Face), ours and the game's alike. `t`: the region to stand there,
+-- else the housing's own, made the first time it is asked for.
+function UI.LookOutline(h, t)
+	if not t and h.outline then
+		h.outline:Show()
+		return h.outline
+	end
+	if not t then
+		t = h.owner:CreateTexture(nil, "BACKGROUND")
+		h.outline = t
+	end
+	local i = h.inset
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", h.to, "TOPLEFT", i[1], -i[2])
+	t:SetPoint("BOTTOMRIGHT", h.to, "BOTTOMRIGHT", -i[3], i[4])
+	t:Show()
+	return t
+end
+
+-- The shared parts (UI.LOOK_PARTS), each made the first time a look shows it or anything asks for it: most of a
+-- housing's parts belong to looks it never wears. Made hidden; the dress shows it. Kin.PART[name](h) makes one on
+-- h[name]. A part made first makes the parts before it that share its layer, so they draw in the order they always did.
+do
+	local P = {}
+	Kin.PART = P
+	-- part -> the layer and sublevel it is drawn in, in the order made
+	local ORDER = { { "shade", "B-8" }, { "halo", "B-7" }, { "frost", "B-5" }, { "sky", "B-5" }, { "sheen", "B-4" },
+		{ "foot", "B-3" }, { "edge", "R0" }, { "pane", "R0" }, { "light", "A1" }, { "brushed", "B-5" },
+		{ "plateSheen", "B-4" }, { "brushedLit", "B-3" }, { "metalEdge", "R0" }, { "wellFill", "B-2" }, { "well", "R1" },
+		{ "rims", "B-2" }, { "footFill", "B-2" }, { "footWell", "R1" } }
+	Kin.PART_ORDER, Kin.BEFORE = {}, {}
+	for i, part in ipairs(ORDER) do
+		local before = {}
+		for j = 1, i - 1 do
+			if ORDER[j][2] == part[2] then before[#before + 1] = ORDER[j][1] end
+		end
+		Kin.PART_ORDER[i], Kin.BEFORE[part[1]] = part[1], before
+	end
+	-- What asking for a key makes: the part it belongs to.
+	Kin.MADE_BY = { rimTop = "rims", rimBottom = "rims", rimLeft = "rims", rimRight = "rims", litMask = "brushedLit" }
+	for _, part in ipairs(ORDER) do Kin.MADE_BY[part[1]] = part[1] end
+	local function New(h, name, layer, sublevel)
+		local t = h.owner:CreateTexture(nil, layer, nil, sublevel)
+		t:Hide()
+		h[name] = t
+		if h.make then h.make(name, t) end
+		return t
+	end
+	local function Out(h, t, out, drop) Kin.Lay(h, t, out, drop, true) end
+	local function Slice(t, slice) t:SetTextureSliceMargins(slice, slice, slice, slice) end
+	-- (The art each wears, set again whenever the housing is dressed: UI.LookWear.)
+	local function Art(t, file, wrapH, wrapV, slice, tiled) Kin.art[t] = { file, wrapH, wrapV, slice, tiled } end
+	local function Tiled(t)
+		t:SetHorizTile(true)
+		t:SetVertTile(true)
+	end
+	function P.shade(h)
+		local t = New(h, "shade", "BACKGROUND", -8)
+		UI.Mipped(t, LOOK.SHADE)
+		Slice(t, LOOK.SHADE_SLICE)
+		Out(h, t, LOOK.SHADE_REACH, LOOK.SHADE_DROP)
+		Art(t, LOOK.SHADE, nil, nil, LOOK.SHADE_SLICE)
+	end
+	function P.halo(h)
+		local t = New(h, "halo", "BACKGROUND", -7)
+		UI.Mipped(t, LOOK.HALO)
+		Slice(t, LOOK.HALO_SLICE)
+		t:SetBlendMode("ADD")
+		Out(h, t, LOOK.HALO_REACH)
+		Theme.Tint(t, UI.LookAccent(h), 1)
+		t:SetAlpha(LOOK.HALO_A)
+		Art(t, LOOK.HALO, nil, nil, LOOK.HALO_SLICE)
+	end
+	-- Frosted: the frost (the hover's uneven layer) over the fill, so what is behind is softened, not seen.
+	function P.frost(h)
+		local t = New(h, "frost", "BACKGROUND", -5)
+		UI.Frost(t, C.panel)
+		t:SetAlpha(LOOK.CLEAR.frost)
+		Out(h, t, -LOOK.FILL_IN)
+		Art(t, UI.FROST, "REPEAT", "REPEAT", nil, true)
+	end
+	function P.sky(h)
+		local t, to, inset = New(h, "sky", "BACKGROUND", -5), h.to, h.inset
+		t:SetColorTexture(1, 1, 1, 1)
+		Shy.Gradient(t, "VERTICAL", 1, 1, 1, 0, 1, 1, 1, LOOK.CLEAR.sky)
+		t:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + 2, -inset[2] - 2)
+		t:SetPoint("TOPRIGHT", to, "TOPRIGHT", -inset[3] - 2, -inset[2] - 2)
+		t:SetHeight(1)
+	end
+	function P.sheen(h)
+		local t = New(h, "sheen", "BACKGROUND", -4)
+		UI.Mipped(t, LOOK.SHEEN)
+		Theme.Tint(t, WHITE, LOOK.CLEAR.sheen)
+		t:SetSize(1, 1)
+		Art(t, LOOK.SHEEN)
+	end
+	function P.foot(h)
+		local t, to, inset = New(h, "foot", "BACKGROUND", -3), h.to, h.inset
+		t:SetColorTexture(1, 1, 1, 1)
+		Shy.Gradient(t, "VERTICAL", 0, 0, 0, LOOK.CLEAR.foot, 0, 0, 0, 0)
+		t:SetPoint("BOTTOMLEFT", to, "BOTTOMLEFT", inset[1] + 2, inset[4] + 2)
+		t:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -inset[3] - 2, inset[4] + 2)
+		t:SetHeight(1)
+	end
+	function P.edge(h)
+		local t = New(h, "edge", "BORDER")
+		UI.Mipped(t, LOOK.EDGE)
+		Slice(t, LOOK.EDGE_SLICE)
+		Out(h, t, 0)
+		Art(t, LOOK.EDGE, nil, nil, LOOK.EDGE_SLICE)
+	end
+	function P.pane(h)
+		local t = New(h, "pane", "BORDER")
+		UI.Mipped(t, LOOK.PANE)
+		Slice(t, LOOK.EDGE_SLICE)
+		Out(h, t, 0)
+		Art(t, LOOK.PANE, nil, nil, LOOK.EDGE_SLICE)
+	end
+	function P.light(h)
+		local t, to, inset = New(h, "light", "ARTWORK", 1), h.to, h.inset
+		UI.Mipped(t, LOOK.LIGHT)
+		t:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + LOOK.LIGHT_IN, -inset[2])
+		t:SetPoint("TOPRIGHT", to, "TOPRIGHT", -inset[3] - LOOK.LIGHT_IN, -inset[2])
+		t:SetHeight(LOOK.LIGHT_H)
+		Theme.Tint(t, UI.LookAccent(h), 1)
+		t:SetAlpha(LOOK.REST)
+		Art(t, LOOK.LIGHT)
+	end
+	-- Riveted: the brushing over the fill, the sheen over it, the lit grooves where the sheen falls (masked by
+	-- it), the edge, and a row of rivets along each side (made and laid by LookFit).
+	function P.brushed(h)
+		local t = New(h, "brushed", "BACKGROUND", -5)
+		UI.Mipped(t, LOOK.BRUSHED, "REPEAT", "REPEAT")
+		Tiled(t)
+		Out(h, t, -LOOK.RIVETED.inset)
+		Art(t, LOOK.BRUSHED, "REPEAT", "REPEAT", nil, true)
+	end
+	function P.plateSheen(h)
+		local t = New(h, "plateSheen", "BACKGROUND", -4)
+		UI.Mipped(t, LOOK.METAL_SHEEN)
+		Out(h, t, -LOOK.RIVETED.inset)
+		Art(t, LOOK.METAL_SHEEN)
+	end
+	function P.brushedLit(h)
+		local t = New(h, "brushedLit", "BACKGROUND", -3)
+		UI.Mipped(t, LOOK.BRUSHED_LIT, "REPEAT", "REPEAT")
+		Tiled(t)
+		Out(h, t, -LOOK.RIVETED.inset)
+		local mask = h.owner:CreateMaskTexture()
+		UI.Mipped(mask, LOOK.METAL_SHEEN, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		Kin.Lay(h, mask, -LOOK.RIVETED.inset)   -- (a mask isn't shown or hidden: laid at once)
+		t:AddMaskTexture(mask)
+		h.litMask = mask
+		Art(t, LOOK.BRUSHED_LIT, "REPEAT", "REPEAT", nil, true)
+	end
+	function P.metalEdge(h)
+		local t = New(h, "metalEdge", "BORDER")
+		UI.Mipped(t, LOOK.METAL_EDGE)
+		Slice(t, LOOK.METAL_EDGE_SLICE)
+		Out(h, t, 0)
+		Art(t, LOOK.METAL_EDGE, nil, nil, LOOK.METAL_EDGE_SLICE)
+	end
+	-- (A well's part made outside a dress is dressed as it is made: the dress dresses those it makes itself.)
+	local function Zoned(h, name, t)
+		if not h.dressing then Kin.DressWell(h, name, t) end
+	end
+	-- The content's well (a look's zones; laid by LookFit under the head and over the foot).
+	function P.wellFill(h)
+		local t = New(h, "wellFill", "BACKGROUND", -2)
+		t:SetColorTexture(1, 1, 1, 1)
+		Zoned(h, "wellFill", t)
+	end
+	function P.well(h) Zoned(h, "well", New(h, "well", "BORDER", 1)) end
+	-- Round a placed content the rim is the plate as a header is (laid by LookFit): the strip's band of darker
+	-- steel at a header strip's strength (the look's, UI.LookAlpha), over the fill, in four pieces round the well.
+	local RIMS = { "rimTop", "rimBottom", "rimLeft", "rimRight" }
+	function P.rims(h)
+		local rims = {}
+		for i, name in ipairs(RIMS) do
+			local t = New(h, name, "BACKGROUND", -2)   -- where a header's strip stands
+			t:SetColorTexture(1, 1, 1, 1)
+			rims[i] = t
+		end
+		h.rims = rims
+		Zoned(h, "rims", rims)
+	end
+	-- A second well along the foot band (a look's zones.footWell): laid by LookFit under the band.
+	function P.footFill(h)
+		local t = New(h, "footFill", "BACKGROUND", -2)
+		t:SetColorTexture(1, 1, 1, 1)
+		Zoned(h, "footFill", t)
+	end
+	function P.footWell(h) Zoned(h, "footWell", New(h, "footWell", "BORDER", 1)) end
+
+	-- Whether some look shows the two parts at once (by its `parts`). The wells and rims go by the zones: always.
+	local ZONED, LOOKS = { wellFill = true, well = true, rims = true, footFill = true, footWell = true }, { UI.LOOK_BUILT, KINDS }
+	local function Together(a, b)
+		if ZONED[a] then return true end
+		for _, looks in ipairs(LOOKS) do
+			for _, m in pairs(looks) do
+				local parts = m.parts
+				if parts and parts[a] and parts[b] then return true end
+			end
+		end
+		return false
+	end
+	-- The part `name` on h, made now if it wasn't (and before it, the parts drawn under it in its layer that a look
+	-- shows with it).
+	function Kin.Make(h, name)
+		local made = rawget(h, name)
+		if made then return made end
+		for _, before in ipairs(Kin.BEFORE[name]) do
+			if rawget(h, before) == nil and Together(name, before) then P[before](h) end
+		end
+		P[name](h)
+		-- (A housing over its content keeps its face's parts and those behind it on frames of their own.)
+		if h.faceOn or h.behindOn then Kin.Faced(h) end
+		return rawget(h, name)
+	end
+	-- Asking a housing for a part it hasn't made makes it.
+	Kin.LAZY = { __index = function(h, key)
+		local name = Kin.MADE_BY[key]
+		if not name then return nil end
+		Kin.Make(h, name)
+		return rawget(h, key)
+	end }
+	-- A part shown (made if need be) or hidden (only if it was made). Returns it, or nil when there is none.
+	function Kin.Show(h, name, on)
+		local t
+		if on then
+			t = Kin.Make(h, name)
+			t:Show()
+		else
+			t = rawget(h, name)
+			if t then t:Hide() end
+		end
+		return t
+	end
+end
+
 -- The regions of the other looks, on `owner`, fitted to `to` inside `inset` ({ left, top, right, bottom }).
--- Returns them as h; `make(name, region)` is told of each (a kit records them to restore), the rivets too as
--- LookFit makes them.
+-- Returns them as h; `make(name, region)` is told of each as it is made (a kit records them to restore), the rivets
+-- too as LookFit makes them. The shared parts are made as a look first shows them (Kin.Make).
 --   h.shade, h.halo, h.edge, h.pane, h.sky, h.sheen, h.foot, h.light; h.look is the look dressed
 --   h.rivets            the rivets made so far; h.rivetLayer { layer, sublevel } the ones made later go on
 function UI.LookBuild(owner, to, inset, make)
-	local h = { owner = owner, to = to, inset = inset, make = make, accent = owner.shyAccent, options = owner.shyOptions,
-		outs = {} }
-	local function Reg(name, region)
-		h[name] = region
-		if make then make(name, region) end
-		return region
-	end
-	local function Out(region, out, drop) Kin.Lay(h, region, out, drop, true) end
-	local shade = Reg("shade", owner:CreateTexture(nil, "BACKGROUND", nil, -8))
-	shade:SetTexture(LOOK.SHADE)
-	shade:SetTextureSliceMargins(LOOK.SHADE_SLICE, LOOK.SHADE_SLICE, LOOK.SHADE_SLICE, LOOK.SHADE_SLICE)
-	Out(shade, LOOK.SHADE_REACH, LOOK.SHADE_DROP)
-	local halo = Reg("halo", owner:CreateTexture(nil, "BACKGROUND", nil, -7))
-	halo:SetTexture(LOOK.HALO)
-	halo:SetTextureSliceMargins(LOOK.HALO_SLICE, LOOK.HALO_SLICE, LOOK.HALO_SLICE, LOOK.HALO_SLICE)
-	halo:SetBlendMode("ADD")
-	Out(halo, LOOK.HALO_REACH)
-	Theme.Tint(halo, UI.LookAccent(h), 1)
-	halo:SetAlpha(LOOK.REST)
-	-- Frosted: the frost (the hover's uneven layer) over the fill, so what is behind is softened, not seen.
-	local frost = Reg("frost", owner:CreateTexture(nil, "BACKGROUND", nil, -5))
-	UI.Frost(frost, C.panel)
-	frost:SetAlpha(LOOK.CLEAR.frost)
-	Out(frost, -LOOK.FILL_IN)
-	local sky = Reg("sky", owner:CreateTexture(nil, "BACKGROUND", nil, -5))
-	sky:SetColorTexture(1, 1, 1, 1)
-	sky:SetGradient("VERTICAL", CreateColor(1, 1, 1, 0), CreateColor(1, 1, 1, LOOK.CLEAR.sky))
-	sky:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + 2, -inset[2] - 2)
-	sky:SetPoint("TOPRIGHT", to, "TOPRIGHT", -inset[3] - 2, -inset[2] - 2)
-	sky:SetHeight(1)
-	local sheen = Reg("sheen", owner:CreateTexture(nil, "BACKGROUND", nil, -4))
-	sheen:SetTexture(LOOK.SHEEN)
-	Theme.Tint(sheen, WHITE, LOOK.CLEAR.sheen)
-	sheen:SetSize(1, 1)
-	local foot = Reg("foot", owner:CreateTexture(nil, "BACKGROUND", nil, -3))
-	foot:SetColorTexture(1, 1, 1, 1)
-	foot:SetGradient("VERTICAL", CreateColor(0, 0, 0, LOOK.CLEAR.foot), CreateColor(0, 0, 0, 0))
-	foot:SetPoint("BOTTOMLEFT", to, "BOTTOMLEFT", inset[1] + 2, inset[4] + 2)
-	foot:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -inset[3] - 2, inset[4] + 2)
-	foot:SetHeight(1)
-	local edge = Reg("edge", owner:CreateTexture(nil, "BORDER"))
-	edge:SetTexture(LOOK.EDGE)
-	edge:SetTextureSliceMargins(LOOK.EDGE_SLICE, LOOK.EDGE_SLICE, LOOK.EDGE_SLICE, LOOK.EDGE_SLICE)
-	Out(edge, 0)
-	local pane = Reg("pane", owner:CreateTexture(nil, "BORDER"))
-	pane:SetTexture(LOOK.PANE)
-	pane:SetTextureSliceMargins(LOOK.EDGE_SLICE, LOOK.EDGE_SLICE, LOOK.EDGE_SLICE, LOOK.EDGE_SLICE)
-	Out(pane, 0)
-	local light = Reg("light", owner:CreateTexture(nil, "ARTWORK", nil, 1))
-	light:SetTexture(LOOK.LIGHT)
-	light:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + LOOK.LIGHT_IN, -inset[2])
-	light:SetPoint("TOPRIGHT", to, "TOPRIGHT", -inset[3] - LOOK.LIGHT_IN, -inset[2])
-	light:SetHeight(LOOK.LIGHT_H)
-	Theme.Tint(light, UI.LookAccent(h), 1)
-	light:SetAlpha(LOOK.REST)
-	-- Riveted: the brushing over the fill, the sheen over it, the lit grooves where the sheen falls (masked by
-	-- it), the edge, and a row of rivets along each side (made and laid by LookFit).
-	local RV = LOOK.RIVETED
-	local brushed = Reg("brushed", owner:CreateTexture(nil, "BACKGROUND", nil, -5))
-	brushed:SetTexture(LOOK.BRUSHED, "REPEAT", "REPEAT")
-	brushed:SetHorizTile(true)
-	brushed:SetVertTile(true)
-	Out(brushed, -RV.inset)
-	local plateSheen = Reg("plateSheen", owner:CreateTexture(nil, "BACKGROUND", nil, -4))
-	plateSheen:SetTexture(LOOK.METAL_SHEEN)
-	Out(plateSheen, -RV.inset)
-	local lit = Reg("brushedLit", owner:CreateTexture(nil, "BACKGROUND", nil, -3))
-	lit:SetTexture(LOOK.BRUSHED_LIT, "REPEAT", "REPEAT")
-	lit:SetHorizTile(true)
-	lit:SetVertTile(true)
-	Out(lit, -RV.inset)
-	local mask = owner:CreateMaskTexture()
-	mask:SetTexture(LOOK.METAL_SHEEN, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-	Kin.Lay(h, mask, -RV.inset)   -- (a mask isn't shown or hidden: laid at once)
-	lit:AddMaskTexture(mask)
-	h.litMask = mask
-	local metalEdge = Reg("metalEdge", owner:CreateTexture(nil, "BORDER"))
-	metalEdge:SetTexture(LOOK.METAL_EDGE)
-	metalEdge:SetTextureSliceMargins(LOOK.METAL_EDGE_SLICE, LOOK.METAL_EDGE_SLICE, LOOK.METAL_EDGE_SLICE, LOOK.METAL_EDGE_SLICE)
-	Out(metalEdge, 0)
+	local h = setmetatable({ owner = owner, to = to, inset = inset, make = make, accent = owner.shyAccent,
+		options = owner.shyOptions, outs = {} }, Kin.LAZY)
 	h.rivets, h.rivetLayer = {}, { "BORDER", 2 }
-	-- The content's well (a look's zones; laid by LookFit under the head and over the foot).
-	Reg("wellFill", owner:CreateTexture(nil, "BACKGROUND", nil, -2)):SetColorTexture(1, 1, 1, 1)
-	Reg("well", owner:CreateTexture(nil, "BORDER", nil, 1))
-	-- Round a placed content the rim is the plate as a header is (laid by LookFit): the strip's band of darker
-	-- steel at a header strip's strength (the look's, UI.LookAlpha), over the fill, in four pieces round the well.
-	h.rims = {}
-	for i, name in ipairs({ "rimTop", "rimBottom", "rimLeft", "rimRight" }) do
-		local t = Reg(name, owner:CreateTexture(nil, "BACKGROUND", nil, -2))   -- where a header's strip stands
-		t:SetColorTexture(1, 1, 1, 1)
-		h.rims[i] = t
-	end
-	-- A second well along the foot band (a look's zones.footWell): laid by LookFit under the band.
-	Reg("footFill", owner:CreateTexture(nil, "BACKGROUND", nil, -2)):SetColorTexture(1, 1, 1, 1)
-	Reg("footWell", owner:CreateTexture(nil, "BORDER", nil, 1))
 	h.zoneHead, h.zoneFoot = 0, 0
-	-- The art each wears, set again whenever the housing is dressed (UI.LookWear).
-	for region, art in pairs({
-		[shade] = { LOOK.SHADE, nil, nil, LOOK.SHADE_SLICE }, [halo] = { LOOK.HALO, nil, nil, LOOK.HALO_SLICE },
-		[frost] = { UI.FROST, "REPEAT", "REPEAT", nil, true }, [sheen] = { LOOK.SHEEN }, [light] = { LOOK.LIGHT },
-		[edge] = { LOOK.EDGE, nil, nil, LOOK.EDGE_SLICE }, [pane] = { LOOK.PANE, nil, nil, LOOK.EDGE_SLICE },
-		[brushed] = { LOOK.BRUSHED, "REPEAT", "REPEAT", nil, true }, [plateSheen] = { LOOK.METAL_SHEEN },
-		[lit] = { LOOK.BRUSHED_LIT, "REPEAT", "REPEAT", nil, true }, [metalEdge] = { LOOK.METAL_EDGE, nil, nil, LOOK.METAL_EDGE_SLICE },
-	}) do Kin.art[region] = art end
 	-- The look kinds made on it (key -> their regions) and its pools (UI.LookKind, UI.LookPool).
 	h.kinds, h.pools = {}, {}
 	Kin.all[h] = true
 	-- The parts that go by the piece's size follow it (a plate fitted to a texture, which has no size script,
 	-- is fitted again whenever it is dressed).
-	if to.HasScript and to:HasScript("OnSizeChanged") then to:HookScript("OnSizeChanged", function() UI.LookFit(h) end) end
+	-- (Never on a frame the game shows with a secret: a script of ours there makes the game's own show fail.)
+	if to.HasScript and not (Shy.IsScriptless and Shy.IsScriptless(to)) and to:HasScript("OnSizeChanged") then
+		to:HookScript("OnSizeChanged", function() UI.LookFit(h) end)
+	end
 	return h
 end
 
@@ -1589,6 +2337,71 @@ local function Rivet(h, i)
 		Kin.art[t] = { LOOK.RIVET }
 	end
 	return t
+end
+-- A region laid from `point` of `to` at x0, y0 to its bottom right at x1, y1.
+function Kin.Span(region, to, point, x0, y0, x1, y1)
+	region:ClearAllPoints()
+	region:SetPoint("TOPLEFT", to, point, x0, y0)
+	region:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", x1, y1)
+end
+-- The rivets' rows: a row along each side, a rivet at each corner and the rest spread evenly about PERIOD apart.
+-- Worked out in one table kept for it (a fit makes nothing). Returns how many it laid.
+Kin.RIV = { band = {}, CORNER = { { "BOTTOMRIGHT", "BOTTOMLEFT" }, { "TOPRIGHT", "TOPLEFT" } } }
+-- One rivet, its middle `a` half pixels in from the left or right edge and `b` from the top or foot: on a pixel's
+-- middle or between two, each way (the cell drawn for it: the file's rows).
+function Kin.Rivet(R, top, left, a, b)
+	local RC, s, mid, per = LOOK.RIVET_CELLS, R.s, R.mid, R.per
+	R.used = R.used + 1
+	local rivet = Rivet(R.h, R.used)
+	local x = left and floor(a / 2) - mid or floor((a + 1) / 2) - s + mid
+	local y = top and floor(b / 2) - mid or floor((b + 1) / 2) - s + mid
+	local v = (a % 2 == 0 and 1 or 0) + (b % 2 == 0 and 2 or 0)
+	local point = R.CORNER[top and 2 or 1][left and 2 or 1]
+	rivet:ClearAllPoints()
+	rivet:SetPoint(point, R.to, point, left and R.x0 + x / per or -R.x1 - x / per, top and -R.y0 - y / per or R.y1 + y / per)
+	rivet:SetSize(R.size, R.size)
+	local v0 = v * (RC.most + 1)
+	Kin.Again(rivet)   -- its art as it should be, whatever was done to it
+	rivet:SetTexCoord(R.u / RC.w, (R.u + s) / RC.w, v0 / RC.h, (v0 + s) / RC.h)
+	rivet:Show()
+end
+-- Along a side `long` pixels: the first middle `from` half pixels in from its start, the last `upto` in from its
+-- end, the rest spread evenly between, each counted from the end it is nearer. Across: the top and foot rows (the
+-- foot's when `low`); else the sides' rows, which hold the rivets between the corners'.
+function Kin.RivetRow(R, long, from, upto, across, low)
+	local band = R.band
+	local span = 2 * long - from - upto
+	local n = max(1, floor(span / R.step + 0.5))
+	for i = 0, n do
+		local near = i * 2 <= n
+		local p = (near and from or upto) + floor((near and i or n - i) * span / n + 0.5)
+		if across then
+			Kin.Rivet(R, true, near, p, band[2])
+			if low then Kin.Rivet(R, false, near, p, band[4]) end
+		elseif i > 0 and i < n then
+			Kin.Rivet(R, near, true, band[1], p)
+			Kin.Rivet(R, near, false, band[3], p)
+		end
+	end
+end
+-- Each row's middle SEW in from its edge, or round a content placed in a well, half way across the rim between the
+-- edge's bevel and the well. A well under a head keeps them to the head, and to a foot tall enough for a row.
+function Kin.Rivets(h, w, tall, per, rim, around, foot)
+	local RV, RC, R = LOOK.RIVETED, LOOK.RIVET_CELLS, Kin.RIV
+	local s = min(RC.most, max(RC.least, floor(RV.row * per + 0.5)))
+	R.h, R.to, R.per, R.used, R.s = h, h.to, per, 0, s
+	R.mid, R.size = floor(s / 2), s / per                      -- the rivet's middle in its cell, in texels
+	R.u = (s - RC.least) * (s + RC.least + 1) / 2              -- the cell's left in the file
+	local inset = h.inset
+	R.x0, R.y0, R.x1, R.y1 = inset[1], inset[2], inset[3], inset[4]
+	-- Where a row's middles stand in from each edge { left, top, right, bottom }, in half pixels.
+	local band, sew = R.band, floor(2 * RV.sew * per + 0.5)
+	for i = 1, 4 do band[i] = rim and floor(RV.edge * per + rim[i] + 0.5) or sew end
+	R.step = 2 * RV.period * per
+	Kin.RivetRow(R, w * per, band[1], band[3], true, around or foot >= 2 * RV.sew + 1)
+	if around then Kin.RivetRow(R, tall * per, band[2], band[4], false) end
+	R.h, R.to = nil, nil
+	return R.used
 end
 -- Fitted only when what it goes by changed: the piece's size, the pixels a unit, its head and its foot, or its
 -- fill put away or brought back. A housing's size script runs at every step of a glide, a title's words are set
@@ -1629,24 +2442,36 @@ function UI.LookFit(h, again)
 	-- A housing its owner has put away (its fill hidden: chat's panel for a width no longer used) is fitted but
 	-- shows nothing: what goes by its size is only shown again when it is dressed again.
 	if away then
-		for _, key in ipairs(Kin.FIT_HIDES) do h[key]:Hide() end
+		for _, key in ipairs(Kin.FIT_HIDES) do Kin.Show(h, key, false) end
 		for _, t in ipairs(h.rivets) do t:Hide() end
-		for _, t in ipairs(h.rims) do t:Hide() end
+		for _, t in ipairs(rawget(h, "rims") or Kin.NONE_LIST) do t:Hide() end
 		Kin.Unkindle(h)
+		if UI.Meet then UI.Meet.Fitted(h) end
 		return
 	end
-	h.shade:SetShown(h.shaded == true and w >= SHADE_ROOM and tall >= SHADE_ROOM)
+	-- (The fill is solved against the shade while it shows: painted again when that changes, so a piece too small
+	-- for it is as dense as one with it.)
+	local shadeOn = h.shaded == true and w >= SHADE_ROOM and tall >= SHADE_ROOM
+	Kin.Show(h, "shade", shadeOn)
+	if shadeOn ~= h.shadeOn then
+		h.shadeOn = shadeOn
+		Kin.Refill(h)
+	end
 	-- (The sheen's band runs corner to corner of its file: its middle rows alone, so the band leaves the pane through
-	-- its top and foot, never cut square at its sides.)
+	-- its top and foot, never cut square at its sides.) Each of these only once its look has made it.
 	local at, wide = 2 + w * LOOK.CLEAR.at, tall * LOOK.CLEAR.wide
-	h.sheen:ClearAllPoints()
-	h.sheen:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + at, -inset[2] - 2)
-	h.sheen:SetSize(wide, max(1, tall - 4))
-	local sheen = h.look == "clear" and not h.solid and at + wide <= w - 2
-	h.sheen:SetShown(sheen)
-	if sheen then h.sheen:SetTexCoord(0, 1, LOOK.CLEAR.band[1], LOOK.CLEAR.band[2]) end
-	h.sky:SetHeight(max(1, tall * LOOK.CLEAR.down))
-	h.foot:SetHeight(max(1, min(LOOK.CLEAR.footH, tall * 0.3)))
+	local sheen = UI.LookShows(h, "sheen") and at + wide <= w - 2
+	local glint = sheen and Kin.Make(h, "sheen") or rawget(h, "sheen")
+	if glint then
+		glint:ClearAllPoints()
+		glint:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + at, -inset[2] - 2)
+		glint:SetSize(wide, max(1, tall - 4))
+		glint:SetShown(sheen)
+		if sheen then glint:SetTexCoord(0, 1, LOOK.CLEAR.band[1], LOOK.CLEAR.band[2]) end
+	end
+	local sky, low = rawget(h, "sky"), rawget(h, "foot")
+	if sky then sky:SetHeight(max(1, tall * LOOK.CLEAR.down)) end
+	if low then low:SetHeight(max(1, min(LOOK.CLEAR.footH, tall * 0.3))) end
 	-- The content's well, when the look sinks it: under a head, flush under it, IN in from the sides and from the
 	-- foot (just over a foot band when there is one); round a content its owner placed (UI.LookContent), GAP
 	-- round it, its edges whole pixels in from the plate's (`rim`, { left, top, right, bottom }).
@@ -1655,7 +2480,8 @@ function UI.LookFit(h, again)
 	local keep = h.content
 	local rim, l, t, r, b
 	if well and keep and per then
-		rim = {}
+		rim = h.rimOwn or {}
+		h.rimOwn = rim
 		for i = 1, 4 do rim[i] = max(0, floor((keep[i] - well.GAP) * per + 0.5)) end
 		l, t, r, b = rim[1] / per, rim[2] / per, rim[3] / per, rim[4] / per
 	elseif well and head > 0 then
@@ -1663,29 +2489,24 @@ function UI.LookFit(h, again)
 	end
 	local sunk = l ~= nil and w - l - r > 2 * well.slice and tall - t - b > 2 * well.slice
 	if sunk then
-		for _, region in ipairs({ h.wellFill, h.well }) do
-			region:ClearAllPoints()
-			region:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + l, -inset[2] - t)
-			region:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -inset[3] - r, inset[4] + b)
-		end
+		Kin.Span(h.wellFill, to, "TOPLEFT", inset[1] + l, -inset[2] - t, -inset[3] - r, inset[4] + b)
+		Kin.Span(h.well, to, "TOPLEFT", inset[1] + l, -inset[2] - t, -inset[3] - r, inset[4] + b)
 	else
 		rim = nil
 	end
-	h.wellFill:SetShown(sunk)
-	h.well:SetShown(sunk)
+	Kin.Show(h, "wellFill", sunk)
+	Kin.Show(h, "well", sunk)
 	-- The foot band's own well (zones.footWell): under the band, IN in from the sides and the foot, a seam's two units
 	-- clear of the content's well over it.
 	local footWell = zone and zone.footWell
 	local floored = footWell ~= nil and foot > 0 and w > 2 * (footWell.IN + footWell.slice) and foot - 1 - footWell.IN > 2 * footWell.slice
 	if floored then
-		for _, region in ipairs({ h.footFill, h.footWell }) do
-			region:ClearAllPoints()
-			region:SetPoint("TOPLEFT", to, "BOTTOMLEFT", inset[1] + footWell.IN, inset[4] + foot - 1)
-			region:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -inset[3] - footWell.IN, inset[4] + footWell.IN)
-		end
+		local x0, y0, x1, y1 = inset[1] + footWell.IN, inset[4] + foot - 1, -inset[3] - footWell.IN, inset[4] + footWell.IN
+		Kin.Span(h.footFill, to, "BOTTOMLEFT", x0, y0, x1, y1)
+		Kin.Span(h.footWell, to, "BOTTOMLEFT", x0, y0, x1, y1)
 	end
-	h.footFill:SetShown(floored)
-	h.footWell:SetShown(floored)
+	Kin.Show(h, "footFill", floored)
+	Kin.Show(h, "footWell", floored)
 	-- Round a placed content the rim is the plate as a header is: the strip's band of darker steel (h.rims) over
 	-- the fill, which stays whole, as a header's strip lies over its piece's fill. A look kind may wear none.
 	local kind = KINDS[h.look]
@@ -1705,63 +2526,15 @@ function UI.LookFit(h, again)
 		right:SetPoint("TOPLEFT", to, "TOPRIGHT", -inset[3] - r, -inset[2] - t)
 		right:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -x1, inset[4] + b)
 	end
-	for _, region in ipairs(h.rims) do region:SetShown(rim ~= nil) end
+	for _, region in ipairs(rawget(h, "rims") or Kin.NONE_LIST) do region:SetShown(rim ~= nil) end
 	-- The rivets: a row along each side, a rivet at each corner and the rest spread evenly about PERIOD apart;
 	-- the sides' rows hold the rivets between the corners'. Each row's middle SEW in from its edge, or round a
 	-- content placed in a well, half way across the rim between the edge's bevel and the well. None on a piece
 	-- too small for them, and a well under a head keeps them to the head, and to a foot tall enough for a row.
-	local RV, RC = LOOK.RIVETED, LOOK.RIVET_CELLS
+	local RV = LOOK.RIVETED
 	local used = 0
-	if per and h.look == "riveted" and w >= RV.least and tall >= RV.least then
-		local s = min(RC.most, max(RC.least, floor(RV.row * per + 0.5)))
-		local mid, size = floor(s / 2), s / per                  -- the rivet's middle in its cell, in texels
-		local u = (s - RC.least) * (s + RC.least + 1) / 2         -- the cell's left in the file
-		local x0, y0, x1, y1 = inset[1], inset[2], inset[3], inset[4]
-		-- Where a row's middles stand in from each edge { left, top, right, bottom }, in half pixels.
-		local band, sew = {}, floor(2 * RV.sew * per + 0.5)
-		for i = 1, 4 do band[i] = rim and floor(RV.edge * per + rim[i] + 0.5) or sew end
-		-- One rivet, its middle `a` half pixels in from the left or right edge and `b` from the top or foot: on
-		-- a pixel's middle or between two, each way (the cell drawn for it: the file's rows).
-		local function Lay(top, left, a, b)
-			used = used + 1
-			local rivet = Rivet(h, used)
-			local x = left and floor(a / 2) - mid or floor((a + 1) / 2) - s + mid
-			local y = top and floor(b / 2) - mid or floor((b + 1) / 2) - s + mid
-			local v = (a % 2 == 0 and 1 or 0) + (b % 2 == 0 and 2 or 0)
-			rivet:ClearAllPoints()
-			rivet:SetPoint((top and "TOP" or "BOTTOM") .. (left and "LEFT" or "RIGHT"), to, (top and "TOP" or "BOTTOM") .. (left and "LEFT" or "RIGHT"),
-				left and x0 + x / per or -x1 - x / per, top and -y0 - y / per or y1 + y / per)
-			rivet:SetSize(size, size)
-			local v0 = v * (RC.most + 1)
-			Kin.Again(rivet)   -- its art as it should be, whatever was done to it
-			rivet:SetTexCoord(u / RC.w, (u + s) / RC.w, v0 / RC.h, (v0 + s) / RC.h)
-			rivet:Show()
-		end
-		-- Along a side `long` pixels: the first middle `from` half pixels in from its start, the last `to` in from
-		-- its end, the rest spread evenly between, each counted from the end it is nearer.
-		local step = 2 * RV.period * per
-		local function Along(long, from, upto, each)
-			local span = 2 * long - from - upto
-			local n = max(1, floor(span / step + 0.5))
-			for i = 0, n do
-				local near = i * 2 <= n
-				each(i, n, near, (near and from or upto) + floor((near and i or n - i) * span / n + 0.5))
-			end
-		end
-		local around = not sunk or rim ~= nil
-		local low = around or foot >= 2 * RV.sew + 1
-		Along(w * per, band[1], band[3], function(_, _, near, p)
-			Lay(true, near, p, band[2])
-			if low then Lay(false, near, p, band[4]) end
-		end)
-		if around then
-			Along(tall * per, band[2], band[4], function(i, n, near, p)
-				if i > 0 and i < n then
-					Lay(near, true, band[1], p)
-					Lay(near, false, band[3], p)
-				end
-			end)
-		end
+	if per and UI.LookSays("rivets", h.look) and w >= RV.least and tall >= RV.least then
+		used = Kin.Rivets(h, w, tall, per, rim, not sunk or rim ~= nil, foot)
 	end
 	for i = used + 1, #h.rivets do h.rivets[i]:Hide() end
 	-- (Fitted again at a new scale: its rivets, and its edge's art laid on the pixels, Kin.Lay.)
@@ -1789,6 +2562,8 @@ function UI.LookFit(h, again)
 		studded[h] = true
 	end
 	Kin.LayShown(h)
+	-- (Its corners against another piece's: looked at next frame, with every other fitted in this one.)
+	if UI.Meet then UI.Meet.Fitted(h) end
 	Kin.fitClock:Lap(debugprofilestop() - began)
 end
 
@@ -1910,11 +2685,15 @@ local FLARE_H, FLARE_ALPHA = 18, 1
 local flares = setmetatable({}, { __mode = "k" })   -- flare texture -> { from, to } (its alpha at each end)
 local function Flare(t, ends)
 	local r, g, b = Color(t.shyAccent or Theme.Accent)
-	t:SetGradient("HORIZONTAL", CreateColor(r, g, b, ends[1] * FLARE_ALPHA), CreateColor(r, g, b, ends[2] * FLARE_ALPHA))
+	Shy.Gradient(t, "HORIZONTAL", r, g, b, ends[1] * FLARE_ALPHA, r, g, b, ends[2] * FLARE_ALPHA)
 end
-Shy:On("SHY_THEME", function()
-	for t, ends in pairs(flares) do Flare(t, ends) end
-end)
+do
+	local function Reflare(t)
+		local ends = flares[t]
+		if ends then Flare(t, ends) end
+	end
+	Shy:On("SHY_THEME", function() Shy.EachSeen(flares, Reflare) end)
+end
 -- What a look lays over a line (the riveted trim, the eclipse's flare, a look kind's own) and its marks are shown with
 -- the line: one hidden by its owner (a docked card's, the line of a panel put away, a kit's restored) takes them with it.
 local function Over(line)
@@ -2001,11 +2780,11 @@ function UI.Badge(parent)
 	b.glyph = b:CreateTexture(nil, "OVERLAY")
 	UI.GlyphFit(b.glyph, 8)
 	b.glyph:SetPoint("LEFT", 6, 0)
-	b.text = UI.Words(b, UI.NameFont(10))
+	b.text = UI.Words(b, UI.NameFont(UI.TYPE.small))
 	function b:Set(item)
 		self.glyph:SetShown(item.glyph ~= nil)
 		if item.glyph then
-			self.glyph:SetTexture(item.glyph)
+			UI.Mipped(self.glyph, item.glyph)
 			self.glyph:SetRotation(item.turn or 0)
 			UI.Tint(self.glyph, item.color)
 		end
@@ -2114,16 +2893,16 @@ do
 		h.rule:SetHeight(1)
 		h.rule:SetPoint("TOPLEFT")
 		h.rule:SetPoint("TOPRIGHT")
-		UI.Paint(h.rule, C.border, 0.9)
+		UI.Paint(h.rule, C.border, UI.RULE.line)
 		h.glow = h:CreateTexture(nil, "BACKGROUND", nil, 2)
 		h.glow:SetAllPoints()
-		UI.Paint(h.glow, C.hot, 0.09)
+		UI.Paint(h.glow, C.hot, UI.HOVER.row)
 		h.glow:Hide()
 		-- The group under it: the wash from the head's foot down, the rail and branches on the head (so they move with it).
 		h.wash = h:CreateTexture(nil, "BACKGROUND", nil, -1)
 		h.wash:SetPoint("TOPLEFT", h, "BOTTOMLEFT")
 		h.wash:SetPoint("TOPRIGHT", h, "BOTTOMRIGHT")
-		UI.Paint(h.wash, C.hot, 0.045)
+		UI.Paint(h.wash, C.hot, UI.HOVER.open)
 		h.wash:Hide()
 		h.rail = Snapped(h:CreateTexture(nil, "BACKGROUND", nil, 1))
 		UI.Paint(h.rail, C.hot, 0.55)
@@ -2137,7 +2916,7 @@ do
 		-- The words: the name over what is in it; or, on one line, the name on the band's middle and what is in it as
 		-- badges at the right (h:SetBadges).
 		h.badges = {}
-		h.text = UI.Text(h, "", opts.title or 12, true)
+		h.text = UI.Text(h, "", opts.title or UI.TYPE.body, true)
 		h.text:SetJustifyH("LEFT")
 		h.text:SetWordWrap(false)
 		if o.line then
@@ -2146,7 +2925,7 @@ do
 			h.text:SetPoint("TOPLEFT", o.gutter, -4)
 		end
 		h.text:SetPoint("RIGHT", h, "RIGHT", -o.right, 0)
-		h.sub = UI.Text(h, "", opts.sub or 10, false, C.dim)
+		h.sub = UI.Text(h, "", opts.sub or UI.TYPE.small, false, C.dim)
 		h.sub:SetPoint("TOPLEFT", o.gutter, -(o.height - 13))
 		h.sub:SetPoint("RIGHT", h, "RIGHT", -o.right, 0)
 		h.sub:SetJustifyH("LEFT")
@@ -2193,7 +2972,7 @@ do
 			self.edge:SetShown(color ~= nil)
 			if not color then return end
 			local r, g, b = Color(color)
-			self.accent:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.14), CreateColor(r, g, b, 0))
+			Shy.Gradient(self.accent, "HORIZONTAL", r, g, b, 0.14, r, g, b, 0)
 			self.edge:SetVertexColor(r, g, b, 0.8)
 			self.edge:SetWidth(UI.BoxPixels(self, 2))
 		end
@@ -2225,21 +3004,28 @@ end
 --   local s = UI.Segments(parent, labels, onSelect(i), opts)
 --     opts.width: the row spread evenly over it (else each as wide as its words), opts.height (24)
 --   s:Select(i)   s:SetLabel(i, text)   s:SetCount(i, n | nil): a dim number after the words   s.buttons
+--   s:SetOffered(i, on): a choice with nothing in it leaves the row, and the rest close up   s:Offered(): how many stand
 do
 	local GAP = 4
 	local function Fit(s)
 		local o = s.opts
-		local at = 0
-		local each = o.width and (o.width - GAP * (#s.buttons - 1)) / #s.buttons
+		local at, n = 0, 0
 		for _, b in ipairs(s.buttons) do
-			local words = b.text:GetStringWidth() + (b.count:IsShown() and b.count:GetStringWidth() + 4 or 0)
-			b:SetWidth(each or (words + 22))
-			b.text:ClearAllPoints()
-			b.text:SetPoint("CENTER", b, "CENTER", -(b.count:IsShown() and (b.count:GetStringWidth() + 4) / 2 or 0), 0)
-			b:ClearAllPoints()
-			b:SetPoint("LEFT", s, "LEFT", at, 0)
-			at = at + b:GetWidth() + GAP
+			if not b.out then n = n + 1 end
 		end
+		local each = o.width and n > 0 and (o.width - GAP * (n - 1)) / n
+		for _, b in ipairs(s.buttons) do
+			if not b.out then
+				local words = b.text:GetStringWidth() + (b.count:IsShown() and b.count:GetStringWidth() + 4 or 0)
+				b:SetWidth(each or (words + 22))
+				b.text:ClearAllPoints()
+				b.text:SetPoint("CENTER", b, "CENTER", -(b.count:IsShown() and (b.count:GetStringWidth() + 4) / 2 or 0), 0)
+				b:ClearAllPoints()
+				b:SetPoint("LEFT", s, "LEFT", at, 0)
+				at = at + b:GetWidth() + GAP
+			end
+		end
+		s.offered = n
 		s:SetWidth(max(1, at - GAP))
 	end
 	function UI.Segments(parent, labels, onSelect, opts)
@@ -2253,7 +3039,7 @@ do
 				onSelect(i)
 			end)
 			b:SetHeight(s.opts.height or 24)
-			b.count = UI.Words(b, UI.NameFont(10))
+			b.count = UI.Words(b, UI.NameFont(UI.TYPE.small))
 			b.count:SetPoint("LEFT", b.text, "RIGHT", 4, 0)
 			b.count:Hide()
 			s.buttons[i] = b
@@ -2281,6 +3067,15 @@ do
 			b.count:SetShown(text ~= nil)
 			Fit(self)
 		end
+		function s:SetOffered(i, on)
+			local b = self.buttons[i]
+			on = on and true or false
+			if not b or (not b.out) == on then return end
+			b.out = not on or nil
+			b:SetShown(on)
+			Fit(self)
+		end
+		function s:Offered() return self.offered end
 		Fit(s)
 		s:Select(1)
 		return s
@@ -2308,16 +3103,21 @@ refit:SetScript("OnEvent", Shy.Clocked("ui: fitted again for the screen's scale"
 --   UI.OnHead(count, "RIGHT", house, "RIGHT", -PAD)
 -- UI.HeadPoint gives the same as an anchor, { point, to, relativePoint, x, y }: for a kit's Place (a region of the
 -- game's, put back when the kit lets go).
-function UI.HeadPoint(point, house, side, x)
+-- (Kin.HeadAt: the same five as values, for a part stood at once: nothing made.)
+Kin.EDGE_OF = { LEFT = "TOPLEFT", RIGHT = "TOPRIGHT", CENTER = "TOP" }
+function Kin.HeadAt(point, house, side, x)
 	local to, y = house, house.shyHeadMid
 	if not y then to, y = house.headTo, house.headY end
 	if not y then y = UI.HeadMid(house) end
 	side = side or "LEFT"
-	return { point, to, side == "CENTER" and "TOP" or "TOP" .. side, x or 0, -y }
+	return point, to, Kin.EDGE_OF[side] or ("TOP" .. side), x or 0, -y
+end
+function UI.HeadPoint(point, house, side, x)
+	return { Kin.HeadAt(point, house, side, x) }
 end
 
 function UI.OnHead(region, point, house, side, x)
-	region:SetPoint(unpack(UI.HeadPoint(point, house, side, x)))
+	region:SetPoint(Kin.HeadAt(point, house, side, x))
 end
 
 -- A header's middle down from its top edge: half way between its lip (UI.HEAD's: a console piece's or a window's)
@@ -2329,12 +3129,10 @@ end
 -- The border of a look: how far in from a housing's edge the frame's inner face stands on each side, in units
 -- { left, top, right, bottom }. Whatever stands in a housing nests inside it (a header's icon and title from the
 -- left, its controls from the right, a piece's content all round), so nothing of ours sits on the frame in any
--- look, and a frame that grows (Heritage's Frame option) moves them in with it. Every look names it: a built-in
--- in UI.LOOK_BORDER (its fill's inset: the edge is a hairline), a look of its own file through its `border` (a
--- number for all four sides, a table of four, or a function(housing) for a frame sized by the piece). Read it
--- only through UI.LookBorder: the one measure both header makers (UI.Head, kit:Head) nest by.
-UI.LOOK_BORDER = { forged = LOOK.FILL_IN, steel = LOOK.FILL_IN, clear = LOOK.FILL_IN,
-	eclipse = LOOK.ECLIPSE.inset, riveted = LOOK.RIVETED.inset }
+-- look, and a frame that grows (Heritage's Frame option) moves them in with it. Every look names it through its
+-- `border` (a number for all four sides, a table of four, or a function(housing) for a frame sized by the piece); a
+-- built-in look's is its fill's inset, the edge a hairline. Read it only through UI.LookBorder: the one measure both
+-- header makers (UI.Head, kit:Head) nest by.
 
 local function Sides(b)
 	if type(b) == "table" then return b[1] or b.left or 0, b[2] or b.top or 0, b[3] or b.right or 0, b[4] or b.bottom or 0 end
@@ -2342,72 +3140,148 @@ local function Sides(b)
 	return b, b, b, b
 end
 
+-- A housing still owed the theme's dress (shut when it changed) puts it on before it is measured. Set with Redress.
+local Due
+
 -- The look `x` is in: a look's key, a housing (UI.LookBuild's), or nil for a piece wearing no look (the forged
 -- make's measure).
 local function LookOf(x)
 	local h = type(x) == "table" and x or nil
+	if h and h.owed then Due(h) end
 	local name = h and (type(h.look) == "string" and h.look or h.building) or x
 	if type(name) == "table" then name = name.look end
 	return name, h
 end
 
--- A look whose frame is its edge's nine slice (UI.LOOK_CRISP; a look kind's `crisp`) measures its border and its
+-- A look whose frame is its edge's nine slice (its `crisp`) measures its border and its
 -- inside in that art's texels. The art is drawn crisp (Kin.Lay), so each stands where the art's texel does: its texels
 -- at the step drawn, a whole number of pixels. On a housing at the scale it stands at (fitted yet or not); asked of a
 -- look by name, at the screen's, so a game window's header and ours agree (UI.Texels).
-UI.LOOK_CRISP = { forged = true, steel = true, clear = true, eclipse = true, riveted = true }
 -- Pixels a unit where a housing stands: as last fitted, else read off its owner; nil for none.
 function UI.LookPer(h)
 	if type(h) ~= "table" then return nil end
 	return h.per or (h.owner and h.owner.GetEffectiveScale and UI.Per(h.owner)) or nil
 end
 local function Fitted(name, h, l, t, r, b)
-	local kind = KINDS[name]
-	if not (kind and kind.crisp or not kind and UI.LOOK_CRISP[name or "forged"]) then return l, t, r, b end
+	if not UI.LookSays("crisp", name or Theme.LOOK_DEFAULT) then return l, t, r, b end
 	local per, Texels = UI.LookPer(h), UI.Texels
 	return Texels(l, per), Texels(t, per), Texels(r, per), Texels(b, per)
 end
 Kin.Fitted = Fitted
 
--- left, top, right, bottom of the border in that look (see UI.LOOK_BORDER).
+-- left, top, right, bottom of the border in that look (its `border`).
 function UI.LookBorder(x)
 	local name, h = LookOf(x)
-	local kind = name and KINDS[name]
-	local b = kind and (kind.border or kind.headOut) or (name and UI.LOOK_BORDER[name]) or LOOK.FILL_IN
+	local m = name and UI.LookMeta(name)
+	local b = m and (m.border or m.headOut) or LOOK.FILL_IN
 	if type(b) == "function" then b = b(h) end
 	return Fitted(name, h, Sides(b))
 end
 
 -- Where a fill, a plate or a background laid over a housing stands flush inside its frame: left, top, right, bottom,
--- in from its edge. A look's own `inside` where its frame's art reaches further in than its border; a built-in look's
--- in UI.LOOK_INSIDE; else its border. Pass the housing: its mini make answers for itself. Nil: the look worn.
-UI.LOOK_INSIDE = { steel = 3, eclipse = 2.5, riveted = 2 }
+-- in from its edge. A look's own `inside` where its frame's art reaches further in than its border; else its border.
+-- Pass the housing: its mini make answers for itself. Nil: the look worn.
 function UI.LookInside(x)
 	x = x or Theme.Look()
 	local name, h = LookOf(x)
-	local kind = name and KINDS[name]
-	local n = kind and kind.inside
+	local n = name and UI.LookSays("inside", name)
 	if type(n) == "function" then n = n(h) end
-	if n == nil and name then n = UI.LOOK_INSIDE[name] end
 	if n ~= nil then return Fitted(name, h, Sides(n)) end
 	return UI.LookBorder(x)
+end
+
+-- Where a look's frame art visibly ends, in from the edge: left, top, right, bottom. A look's own `reach` where its
+-- border keeps a clear gap past its art; else UI.LookInside. Content with a margin of its own on both sides (the bags'
+-- rail) stands by this, so its room reads the same either side.
+function UI.LookReach(x)
+	x = x or Theme.Look()
+	local name, h = LookOf(x)
+	local kind = name and KINDS[name]
+	local n = kind and kind.reach
+	if type(n) == "function" then n = n(h) end
+	if n ~= nil then return Fitted(name, h, Sides(n)) end
+	return UI.LookInside(x)
 end
 
 -- Where what a piece holds stands flush inside its frame, on whole pixels: left, top, right, bottom in from its edge,
 -- each the frame's (UI.LookBorder; `inside` true: where its art ends, UI.LookInside) rounded to the pixel where it
 -- stands, and `gap` units more (a whole number of pixels, at least one: the same all round). `per`: pixels a unit
--- (the housing's own when it is one and none is given); without one, the measures as they are. What a bar, a fill
--- or a plate's content lays by, so it meets the frame's art on every side alike.
-function UI.LookFlush(x, per, gap, inside)
+-- (the housing's own when it is one and none is given); without one, the measures as they are. `most`: no side
+-- further in than that, so a thick frame's inner work lies under what's laid. What a bar, a fill or a plate's content
+-- lays by, so it meets the frame's art on every side alike.
+function UI.LookFlush(x, per, gap, inside, most)
 	local l, t, r, b = (inside and UI.LookInside or UI.LookBorder)(x)
+	if most then
+		local min = math.min
+		l, t, r, b = min(l, most), min(t, most), min(r, most), min(b, most)
+	end
 	per = per or (type(x) == "table" and x.per) or nil
 	if not per then
 		gap = gap or 0
 		return l + gap, t + gap, r + gap, b + gap
 	end
 	local g = gap and gap > 0 and UI.Pixels(gap, per, 1) or 0
-	local function In(side) return (UI.Pixels(side, per) + g) / per end
-	return In(l), In(t), In(r), In(b)
+	local Pixels = UI.Pixels
+	return (Pixels(l, per) + g) / per, (Pixels(t, per) + g) / per, (Pixels(r, per) + g) / per, (Pixels(b, per) + g) / per
+end
+
+-- Where a bar, a fill or a run of cells laid over a housing reaches on each side: left, top, right, bottom in from its
+-- edge, each a whole number of pixels. Flush with the inside of its frame (UI.LookInside), so it neither runs under
+-- the frame nor leaves a strip of ground short of it. A look whose frame stands over what its housing holds (its
+-- owner raises it: shyLineOver) may let a fill run on under it (its kind's `under`). `per`: pixels a unit (the
+-- housing's own, else the screen's). Every row of cells in a drawer or a tray is laid by this.
+function UI.LookBed(x, per)
+	x = x or Theme.Look()
+	local l, t, r, b = UI.LookInside(x)
+	local name, h = LookOf(x)
+	local kind = name and KINDS[name]
+	local under = kind and kind.under
+	if type(under) == "function" then under = under(h) end
+	if under then
+		local ul, ut, ur, ub = Sides(under)
+		l, t, r, b = l - ul, t - ut, r - ur, b - ub
+	end
+	per = per or UI.LookPer(h) or UI.Per(UIParent)
+	if not per then return max(0, l), max(0, t), max(0, r), max(0, b) end
+	local Pixels = UI.Pixels
+	return max(0, Pixels(l, per)) / per, max(0, Pixels(t, per)) / per, max(0, Pixels(r, per)) / per,
+		max(0, Pixels(b, per)) / per
+end
+
+-- Where content that sits flush in a housing (a map, a picture) stands in from its edge: left, top, right, bottom,
+-- on whole pixels. Padded content (buttons, words) goes by the border instead (UI.LookBorder, UI.BodyFlush).
+-- Inside where the frame's art ends (UI.LookInside) by the look's `holds`, and clear of a cut corner (UI.LookCut), so
+-- neither lies over the other however thick the frame. A look that draws its art over what the piece holds (the
+-- owner's shyLineOver: UI.LookOver) says where it meets the art instead (its `flush`): its edge hides under it.
+-- `per`: pixels a unit (the housing's own, else the screen's).
+function UI.LookHold(x, per)
+	local name, h = LookOf(x)
+	local kind = name and KINDS[name]
+	local flush = kind and kind.flush
+	if type(flush) == "function" then flush = flush(h) end
+	if flush and h and h.owner and h.owner.shyLineOver then
+		per = per or UI.LookPer(h) or UI.Per(UIParent)
+		local l, t, r, b = Sides(flush)
+		if not per then return l, t, r, b end
+		local Pixels = UI.Pixels
+		return Pixels(l, per) / per, Pixels(t, per) / per, Pixels(r, per) / per, Pixels(b, per) / per
+	end
+	local gap = kind and kind.holds
+	if type(gap) == "function" then gap = gap(h) end
+	gap = max(tonumber(gap) or LOOK.HOLD, math.ceil(UI.LookCut(x) / 2))
+	return UI.LookFlush(x, per or UI.LookPer(h) or UI.Per(UIParent), gap, true)
+end
+
+-- The shadow a content placed in a housing sinks under at its edges (UI.LookHold's): depth, dark, tight depth, tight
+-- dark, in units and alphas. Nil where the look sinks none.
+function UI.LookSunk(x)
+	local name, h = LookOf(x)
+	local kind = name and KINDS[name]
+	local sunk = kind and kind.sunk
+	if type(sunk) == "function" then sunk = sunk(h) end
+	if sunk == false then return nil end
+	sunk = type(sunk) == "table" and sunk or LOOK.SUNK
+	return sunk[1], sunk[2], sunk[3], sunk[4]
 end
 
 -- How far a look's frame cuts into its inside at a corner (45 degrees, that far along each side): its own `cut`, a
@@ -2485,8 +3359,13 @@ function UI.PlaceBody(f)
 		UI.BodyWaiting[f] = true
 		return
 	end
-	local l, t, r, b = UI.LookContentIn(f.shyLook)
-	t = t + (f.shyLook and f.shyLook.headGrow or 0)   -- (under a header grown for its look: UI.HeadFit)
+	local l, t, r, b
+	if f.shyBodyIn then
+		l, t, r, b = f.shyBodyIn()   -- (a window standing over its header says where its body stands: UI.WindowFold)
+	else
+		l, t, r, b = UI.LookContentIn(f.shyLook)
+		t = t + (f.shyLook and f.shyLook.headGrow or 0)   -- (under a header grown for its look: UI.HeadFit)
+	end
 	local was = body.shyIn
 	if was[1] == l and was[2] == t and was[3] == r and was[4] == b and body.shyPlaced then return end
 	was[1], was[2], was[3], was[4], body.shyPlaced = l, t, r, b, true
@@ -2510,54 +3389,6 @@ function UI.Body(f)
 	return body
 end
 
--- A window is two surfaces with a setting each, not one.
---   the housing   its fill, its strip, its edge and the look's work round them, at Theme.Strength()
---   the sheet     what its content is read off, under the rows and words, at Theme.Sheet()
--- So the world can show through the frame of a window without washing out what the window is for. The sheet
--- is laid on the body -- the rect a window's content already stands on -- and is the thing to anchor to when
--- something must cover the content rather than the window (a bar at the foot).
---   UI.BodySheet(f, true)                   under the head, to the body's other three edges
---   UI.BodySheet(f, true, { l, t, r, b })   further in than that (the hub leaves its rail off the sheet)
---   UI.BodySheet(f, false)                  none
---   -> the sheet, or nil
--- It is the content's, so it stops at the frame: never nearer the window's sides and foot than the look's
--- border (UI.LookBorder), whose inner face it meets. It lies over the housing, and would cover the frame there.
--- Laid again as the look or its options change (UI.SetLook).
-function UI.BodySheet(f, on, inset)
-	local body = f and f.shyBody
-	if not body then return nil end
-	body.shySheetOn, body.shySheetIn = on and true or false, on and inset or nil
-	if not on then
-		if body.shySheet then body.shySheet:Hide() end
-		return nil
-	end
-	local sheet = body.shySheet
-	if not sheet then
-		-- (under everything the body holds, over the window's own fill and the look's work beneath it)
-		sheet = body:CreateTexture(nil, "BACKGROUND", nil, -8)
-		body.shySheet = sheet
-		Theme.Paint(sheet, C.sheet)
-	end
-	-- (the head is the housing's, never the content's: the sheet starts under it unless told otherwise)
-	-- (Under the head's accent line, never over it: the body is a frame over the window's own, so a sheet laid from the
-	-- line's top would hide it. A grown header's line less what the body already stands down by for it: UI.HeadFit.)
-	local h = f.shyLook
-	local head = (h and h.headLine) and (h.headLine + UI.LINE - (h.headGrow or 0)) or 0
-	local l, t, r, b = 0, head, 0, 0
-	if type(inset) == "table" then
-		l, t, r, b = inset[1] or l, inset[2] or t, inset[3] or r, inset[4] or b
-	end
-	-- (the body may stand in from the edge already, by the look's clearance: only what is left of the border)
-	local bl, _, br, bb = UI.LookBorder(f.shyLook)
-	local il, _, ir, ib = UI.BodyIn(f)
-	l, r, b = max(l, bl - il), max(r, br - ir), max(b, bb - ib)
-	sheet:ClearAllPoints()
-	sheet:SetPoint("TOPLEFT", body, "TOPLEFT", l, -t)
-	sheet:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -r, b)
-	sheet:Show()
-	return sheet
-end
-
 -- left, top, right, bottom the body stands in from its window's edges now; 0 for a window without a body.
 function UI.BodyIn(f)
 	local body = f and f.shyBody
@@ -2566,10 +3397,35 @@ function UI.BodyIn(f)
 	return i[1], i[2], i[3], i[4]
 end
 
+-- left, right, bottom: how far in from its body's edges a fill laid across a window stands, so it meets the inside of
+-- the look's frame and covers none of its work (UI.LookInside, less what the body stands in already). A window's
+-- strips (UI.PlaceFoot, UI.PlaceBand) and the talk's shell lay by it. 0 where the body clears it all.
+function UI.BodyFlush(f)
+	local h = f and f.shyLook
+	local l, _, r, b = (h and UI.LookInside or UI.LookBorder)(h)
+	local il, _, ir, ib = UI.BodyIn(f)
+	return max(0, l - il), max(0, r - ir), max(0, b - ib)
+end
+
+-- The same to where the look's art visibly ends (UI.LookReach): for content that brings its own margin.
+function UI.BodyReach(f)
+	local h = f and f.shyLook
+	local l, _, r, b = (h and UI.LookReach or UI.LookBorder)(h)
+	local il, _, ir, ib = UI.BodyIn(f)
+	return max(0, l - il), max(0, r - ir), max(0, b - ib)
+end
+
 -- The body's width and height: the window's less its look's clearance.
 function UI.BodySize(f)
 	local l, t, r, b = UI.BodyIn(f)
 	return f:GetWidth() - l - r, f:GetHeight() - t - b
+end
+
+-- The width a window's band and foot stand across (UI.PlaceBand, UI.PlaceFoot): its body's less the look's frame each
+-- side (UI.BodyFlush). What a window lays between them goes by it, so nothing runs under a thick frame.
+function UI.BodyAcross(f)
+	local l, r = UI.BodyFlush(f)
+	return UI.BodySize(f) - l - r
 end
 
 -- A window that sizes itself to what it holds: `width` and `height` as though its look kept nothing clear round
@@ -2664,6 +3520,116 @@ function UI.LookEdges(h, out)
 	return out
 end
 
+-- A housing's corner accents in the look it wears now: corner ("TL", "TR", "BL", "BR") -> its regions, by name on
+-- the housing or themselves. A look kind's `corners`; the forged make's brackets. nil for a look with none.
+Kin.CORNER = { TOPLEFT = "TL", TOPRIGHT = "TR", BOTTOMLEFT = "BL", BOTTOMRIGHT = "BR" }
+function UI.LookCorners(h)
+	local kind = KINDS[h.look]
+	if kind then return kind.corners end
+	local brackets = h.brackets
+	if not UI.LookSays("forged", h.look) or not (brackets and brackets[1]) then return nil end
+	local corners = h.bracketCorners
+	if not corners then
+		corners = {}
+		for i, def in ipairs(BRACKETS) do corners[Kin.CORNER[def[1]]] = { brackets[i] } end
+		h.bracketCorners = corners
+	end
+	return corners
+end
+
+-- What a housing's look lays along each side, apart from its rim: side ("T", "B", "L", "R") -> its regions, by name on
+-- the housing. A look kind's `sides`. nil for a look whose frame is one piece.
+function UI.LookSides(h)
+	local kind = KINDS[h.look]
+	return kind and kind.sides or nil
+end
+
+-- The frame a look's work round the edge stands on over what the housing holds, made the first time it is asked for:
+-- over a window's content (`levels` over the window's own), or just over the frame a piece says is drawn over it (its
+-- owner's shyLineOver: the minimap's map). nil on any other piece: what it holds stays whole, the work under it.
+function UI.LookOver(h, levels)
+	local owner = h.owner
+	local lined = owner.shyLineOver
+	if not (lined or owner.shyWindow == true) then return nil end
+	local over = h.over
+	if not over then
+		over = CreateFrame("Frame", nil, owner)
+		over:SetAllPoints(owner)
+		over:EnableMouse(false)
+		h.over = over
+	end
+	if lined then
+		-- (Over the lined frame's own line too, a level up on its child: flush content's edge hides under the art.)
+		over:SetFrameStrata(lined:GetFrameStrata())
+		over:SetFrameLevel(lined:GetFrameLevel() + 2)
+	else
+		over:SetFrameLevel(owner:GetFrameLevel() + (levels or 1))
+	end
+	-- (The looks that asked for it: UI.LookRaised.)
+	if type(h.look) == "string" then
+		h.raised = h.raised or {}
+		h.raised[h.look] = true
+	end
+	return over
+end
+
+-- The frame a housing's look lays its art on over what the housing holds (UI.LookOver), while the look it wears does
+-- that; nil for any other look. What must read through that art washes it from just over this frame (UI.Wash).
+function UI.LookRaised(h)
+	local name, x = LookOf(h)
+	if type(x) ~= "table" or not x.over or not x.raised or not x.raised[name] then return nil end
+	return x.over
+end
+
+-- A wash: one texture that multiplies all drawn under it where it stands (the game's MOD blend). A bar under a look's
+-- raised art (snow, moss, a garland) wears its fill's color on a wash just over that art: all of it there takes the
+-- color at once, whatever the look draws, at no cost a frame. A multiply ignores alpha, so it would tint the world
+-- through a faded screen: every wash stands down while the HUD fades.
+--   UI.Wash(parent, told) -> wash   a texture on a frame of its own; place and size it as you like. told(on): it came or
+--                                   went (stood over art, put away, the HUD faded or back)
+--   UI.WashOver(wash, over) -> on   stands it just over `over` (UI.LookRaised's frame), or puts it away (nil)
+do
+	local washes = setmetatable({}, { __mode = "k" })
+	local faded = false
+
+	local function Stand(wash)
+		local over = wash.over
+		local on = over ~= nil and not faded
+		if on then
+			wash.holder:SetFrameStrata(over:GetFrameStrata())
+			wash.holder:SetFrameLevel(over:GetFrameLevel() + 1)
+		end
+		wash.holder:SetShown(on)
+		if on ~= wash.on then
+			wash.on = on
+			if wash.told then wash.told(on) end
+		end
+		return on
+	end
+
+	function UI.Wash(parent, told)
+		local holder = CreateFrame("Frame", nil, parent)
+		holder:SetAllPoints()
+		holder:Hide()
+		local wash = holder:CreateTexture(nil, "OVERLAY", nil, 7)
+		wash:SetColorTexture(1, 1, 1, 1)
+		wash:SetBlendMode("MOD")
+		wash.holder, wash.told, wash.on = holder, told, false
+		washes[wash] = true
+		return wash
+	end
+
+	function UI.WashOver(wash, over)
+		wash.over = over
+		return Stand(wash)
+	end
+
+	Shy:On("SHY_IMMERSION_FADE", function(now)
+		faded = now == true
+		for wash in pairs(washes) do Stand(wash) end
+	end)
+end
+
 -- The border's right side alone, as the header makers of old asked it.
 function UI.LookHeadIn(look)
 	local _, _, right = UI.LookHeadSides(look)
@@ -2743,6 +3709,16 @@ function UI.HeadBand(house)
 	local kind = type(h.look) == "string" and KINDS[h.look]
 	if not (kind and kind.band) then return nil end
 	return kind.band(h)
+end
+
+-- The words a window's name stands in now: the look's own on a bar of its own (its kind's `titleText`: the native
+-- look's middle), else its head's title.
+function UI.TitleWords(box)
+	local h = box and box.shyLook
+	local kind = h and type(h.look) == "string" and KINDS[h.look]
+	local own = kind and kind.titleText and kind.titleText(h)
+	if own then return own end
+	return box and box.head and box.head.title or nil
 end
 
 -- Where a header × sits: in from the look's inner face by as much room as the strip leaves over it, so the corner
@@ -2866,7 +3842,8 @@ function UI.HeadLay(h)
 end
 
 -- A window's header stood as tall as its look asks (UI.HeadGrow): its strip and line, the head's own height and what
--- it holds, and its body under it (so a window's content moves down with it, and its sheet starts under the line).
+-- it holds, and its body under it (so a window's content moves down with it). The head's own ground is the strip's
+-- rect (UI.Panel's shyHeadBack), so it grows with it.
 function UI.HeadFit(house)
 	local f = house and house.owner
 	if not (f and house.headStripH0) then return end
@@ -2885,11 +3862,7 @@ function UI.HeadFit(house)
 	if house.zoneHead0 == nil then house.zoneHead0 = house.zoneHead or 0 end
 	house.zoneHead = house.zoneHead0 + grow
 	if f.head and f.head.Place then f.head:Place() end
-	if f.shyBody then
-		UI.PlaceBody(f)
-		local body = f.shyBody
-		if body.shySheetOn then UI.BodySheet(f, true, body.shySheetIn) end
-	end
+	if f.shyBody then UI.PlaceBody(f) end
 end
 
 -- How far a console piece's words and controls stand under its strip's own middle (UI.HEAD_MID) in the look it wears.
@@ -2903,6 +3876,45 @@ function UI.HeadDrop(house)
 	local top = UI.LookHeadTop(x)
 	if type(top) ~= "number" or issecretvalue(top) or top <= UI.HEAD.piece.lip then return 0 end
 	return min(3, (top - UI.HEAD.piece.lip) / 2)
+end
+
+-- A console piece's header, laid one way for every piece (UI.PieceHead uses these; nothing else measures a piece's
+-- header). Words and controls stand on the strip's middle, down by UI.HeadDrop in a thick frame. They start at
+-- UI.PieceLeft and end at UI.PieceRight, nested in the look's frame the same on both sides. `house`: a UI.Panel with
+-- a title, or a kit plate with one. `x` is in from `side`'s edge (- is outward: a button's room round its glyph).
+--   UI.PiecePoint(point, house, side, x) -> { point, to, relativePoint, x, y }   an anchor, for a kit's Place
+--   UI.OnPiece(region, point, house, side, x)   a part stood so (a piece's tools standing in another's header too)
+-- (Kin.PieceAt: the same five as values, for a part stood at once: nothing made.)
+function Kin.PieceAt(point, house, side, x)
+	side = side or "LEFT"
+	x = x or 0
+	if side == "LEFT" then
+		x = UI.PieceLeft(house) + x
+	elseif side == "RIGHT" then
+		x = -(UI.PieceRight(house) + x)
+	end
+	local p, to, rel, ax, y = Kin.HeadAt(point, house, side, x)
+	return p, to, rel, ax, y - UI.HeadDrop(house)
+end
+function UI.PiecePoint(point, house, side, x)
+	return { Kin.PieceAt(point, house, side, x) }
+end
+function UI.OnPiece(region, point, house, side, x)
+	region:ClearAllPoints()
+	region:SetPoint(Kin.PieceAt(point, house, side, x))
+end
+-- The strip's middle down from the header's top edge, the drop counted.
+function UI.PieceMid(house)
+	local _, _, _, _, y = Kin.PieceAt("LEFT", house, "CENTER")
+	return -y
+end
+function UI.PieceLeft(house)
+	return UI.HeadLeft(house, UI.HEAD.piece)
+end
+function UI.PieceRight(house)
+	local band = UI.HeadBand(house)
+	if band then return band.right end
+	return UI.HeadInnerRight(house) + UI.HEAD.piece.pad - UI.Texels(LOOK.FILL_IN, UI.LookPer(HeadLook(house)))
 end
 
 -- SetPoint y on TOP* anchors for a title strip (same sign as Kit:Head's mid = -headY).
@@ -3019,6 +4031,7 @@ end
 function UI.PanelHead(f, shown)
 	f.shyHeadless = not shown or nil
 	if f.shyStrip then f.shyStrip:SetShown(shown) end
+	if f.shyHeadBack then f.shyHeadBack:SetShown(shown) end
 	if f.shyGloss then
 		local look = f.shyLook and f.shyLook.look or Theme.Look()
 		f.shyGloss:SetShown(shown and (select(5, UI.LookStrip(look, 0, 0, 0, 1))) or false)
@@ -3029,7 +4042,7 @@ end
 -- Whether a header's line shows has two halves. Its owner says whether it wants one (a head shown, a fold open). Its
 -- look says whether it wears one (the game's own look wears none). Each sets only its half, so neither undoes the
 -- other. (They once took turns: a drawer's slide showed the line each step, the look's fit hid it the next frame.)
--- A fold's line is the fold's alone in every look: it shows the piece is open (UI.FoldHead marks it).
+-- A fold's line is the fold's alone in every look: it shows the piece is open (UI.PieceHead marks it).
 --   UI.LineWanted(line, on)   the owner's half
 --   UI.LineAway(line, away)   the look's half
 function UI.LineWanted(line, on)
@@ -3049,34 +4062,45 @@ end
 local ramped = setmetatable({}, { __mode = "k" })
 -- One color: the accent from its deep shade to its light. A ramp worn: the ramp itself (Theme's "The gradient"),
 -- the line being painted in the accent.
-local WHITE_LINE = { 1, 1, 1, 1 }
-local function Ramp(line)
+-- Laid at the alpha the line is held at (UI.LineAlpha), and the colors carry it: a texture's tint and its alpha are
+-- one value, so a line its look put away would come back whole as the ramp is laid again. `own`: that alpha even in
+-- the game's own look, which wears no accent lines (put away there, given back after; a window's own head line the
+-- native look puts away itself, by the look the window wears).
+-- (Its two colors made once and filled in place: the game copies them as the gradient is set.)
+local LINE_RAMP = { white = { 1, 1, 1, 1 } }
+local function Ramp(line, own)
+	local a = line.shyLineAlpha or 1
 	if line.shyAccent then
 		-- A sample's own accent, one color. (A ramp laid before stays in the corners' colors under a paint: gone first.)
-		line:SetVertexColor(1, 1, 1, 1)
-		return Theme.Paint(line, line.shyAccent)
-	end
-	if Theme.Gradient() then
-		Theme.Paint(line, Theme.Accent)
+		line:SetVertexColor(1, 1, 1, a)
+		Theme.Paint(line, line.shyAccent)
 	else
-		Theme.Paint(line, WHITE_LINE)
-		line:SetGradient("HORIZONTAL", CreateColor(B.Ramp(0)), CreateColor(B.Ramp(1)))
+		if not own and UI.LookSays("accentLines") == false then a = 0 end
+		if Theme.Gradient() then
+			Theme.Paint(line, Theme.Accent, a)
+		else
+			Theme.Paint(line, LINE_RAMP.white)
+			local from, to = LINE_RAMP.from, LINE_RAMP.to
+			if not from then
+				from, to = CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0)
+				LINE_RAMP.from, LINE_RAMP.to = from, to
+			end
+			from.r, from.g, from.b = B.Ramp(0)
+			to.r, to.g, to.b = B.Ramp(1)
+			from.a, to.a = a, a
+			line:SetGradient("HORIZONTAL", from, to)
+		end
 	end
-	-- (The game's own look wears no accent lines: put away there, and given back after. Set after the paint: a ramp
-	-- is drawn in slices that copy the line's alpha as it is set, and the paint may have just made them. A window's own
-	-- head line the native look puts away itself, by the look the window wears.)
-	local native = Theme.Look() == "native"
-	if native then
-		line.shyNativeHid = true
-		line:SetAlpha(0)
-	elseif line.shyNativeHid then
-		line.shyNativeHid = nil
-		line:SetAlpha(1)
-	end
+	-- (Set after the paint too: a ramp is drawn in slices that copy the line's alpha as it is set, and the paint may
+	-- have just made them.)
+	line:SetAlpha(a)
 end
-Shy:On("SHY_THEME", function()
-	for line in pairs(ramped) do Ramp(line) end
-end)
+do
+	local function Reramp(line)
+		if ramped[line] then Ramp(line) end
+	end
+	Shy:On("SHY_THEME", function() Shy.EachSeen(ramped, Reramp) end)
+end
 
 function UI.HeadLine(owner, under)
 	local line = owner:CreateTexture(nil, "BORDER", nil, 2)   -- over the edge (0) and the brackets (1)
@@ -3090,6 +4114,17 @@ function UI.HeadLine(owner, under)
 	ramped[line] = true
 	Ramp(line)
 	return line
+end
+
+-- The alpha a header's line is held at, kept as the theme changes: its look's (UI.LookLine), or its owner's for a
+-- line it keeps put away with its marks still lit. 1 or nil: whole.
+function UI.LineAlpha(line, a)
+	if a == 1 then a = nil end
+	if line.shyLineAlpha ~= a then
+		line.shyLineAlpha = a
+		if ramped[line] then return Ramp(line, true) end
+	end
+	line:SetAlpha(a or 1)
 end
 
 -- A lit stretch of a header's line: an open tab's. As tall as the line, fitted to the
@@ -3109,11 +4144,14 @@ local function DressMark(mark)
 		mark:SetColorTexture(1, 1, 1, 1)
 	end
 	-- (None in the game's own look: an open tab says so by its words alone.)
-	Theme.Tint(mark, mark.shyColor, Theme.Look() == "native" and 0 or 1)
+	Theme.Tint(mark, mark.shyColor, UI.LookSays("accentLines") == false and 0 or 1)
 end
-Shy:On("SHY_THEME", function()
-	for mark in pairs(marks) do DressMark(mark) end
-end)
+do
+	local function Remark(mark)
+		if marks[mark] then DressMark(mark) end
+	end
+	Shy:On("SHY_THEME", function() Shy.EachSeen(marks, Remark) end)
+end
 
 local function Span(mark, from, to, inLeft, inRight)
 	mark:ClearAllPoints()
@@ -3168,7 +4206,9 @@ function UI.RowLight(frame, out, host)
 	bar:Hide()
 	local light = { back = back, bar = bar }
 	-- (On a host, the frame's hiding does not hide them: they go with it.)
-	if host and host ~= frame then frame:HookScript("OnHide", function() light:Set(false, false) end) end
+	if host and host ~= frame and not (Shy.IsScriptless and Shy.IsScriptless(frame)) then
+		frame:HookScript("OnHide", function() light:Set(false, false) end)
+	end
 	function light:Set(over, held)
 		self.over, self.held = over and true or false, held and true or false
 		local on = self.over or self.held
@@ -3189,23 +4229,57 @@ function UI.LineOver(line, over)
 	if line.shyTrim then line.shyTrim:SetParent(over) end
 	for _, t in ipairs(line.shyFlare or {}) do t:SetParent(over) end
 	for _, regions in pairs(line.shyKinds or {}) do
-		for _, t in ipairs(regions) do if t.SetParent then t:SetParent(over) end end
+		for _, t in ipairs(regions) do if t.SetParent and not t.shyUnder then t:SetParent(over) end end
 	end
 end
+
+-- The shadow a head casts on the piece under it, for a look whose head stands proud of its piece (a ribbon, a band of
+-- leaves): `tall` units down from the strip's foot, `shade` dark under the head and gone by its end. It lies under the
+-- head's words (shyUnder); a look's `line` names it among its regions, so it shows with the head.
+function UI.HeadCast(strip, tall, shade)
+	local t = strip:GetParent():CreateTexture(nil, "BACKGROUND", nil, 0)
+	t.shyUnder = true
+	t:SetPoint("TOPLEFT", strip, "BOTTOMLEFT")
+	t:SetPoint("TOPRIGHT", strip, "BOTTOMRIGHT")
+	t:SetHeight(tall)
+	t:SetColorTexture(1, 1, 1, 1)
+	t:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, shade))
+	return t
+end
+
+-- Theme changes so far: a line's look art is laid again at most once a change (UI.LookLine).
+local lineTurn = 0
+Shy:On("SHY_THEME", function() lineTurn = lineTurn + 1 end)
 
 function UI.LookLine(owner, line, look, strip)
 	UI.LineFit(line)
 	local zone = look and UI.LOOK_ZONES[look]
 	local trimmed = zone and zone.trim
 	local kind = look and KINDS[look]
-	line:SetAlpha((look == "clear" and 0.6) or (trimmed and 0) or (kind and kind.lineAlpha) or 1)
+	local flaring = look and UI.LookSays("flare", look) == true
+	UI.LineAlpha(line, (trimmed and 0) or (look and UI.LookSays("lineAlpha", look)) or 1)
 	-- A look kind's own regions over the line (UI.LookKind's `line`): made once a line, shown with it while worn.
-	if kind and kind.line and not (line.shyKinds and line.shyKinds[look]) then
+	-- Its second return lays them in the look's options as they are now. Whoever wears the line (a housing, or
+	-- an inner piece whose housing is another frame: the meter's head) gets them laid again as the theme changes.
+	local lays = line.shyLays
+	if kind and kind.line and line.shyKinds and line.shyKinds[look] then
+		local lay = lays and lays[look]
+		if lay and line.shyLaid ~= lineTurn then
+			line.shyLaid = lineTurn
+			lay()
+		end
+	elseif kind and kind.line then
 		line.shyKinds = line.shyKinds or {}
-		local regions = kind.line(owner, line, strip) or {}
+		local regions, lay = kind.line(owner, line, strip)
+		regions = regions or {}
 		line.shyKinds[look] = regions
+		if lay then
+			line.shyLays = lays or {}
+			line.shyLays[look] = lay
+			line.shyLaid = lineTurn
+		end
 		if line.shyOver then
-			for _, t in ipairs(regions) do if t.SetParent then t:SetParent(line.shyOver) end end
+			for _, t in ipairs(regions) do if t.SetParent and not t.shyUnder then t:SetParent(line.shyOver) end end
 		end
 		for _, t in ipairs(regions) do
 			Kin.Claim(t)   -- on a game frame's line: ours, never taken for the game's art
@@ -3236,7 +4310,7 @@ function UI.LookLine(owner, line, look, strip)
 	end
 	Over(line)
 	local flare = line.shyFlare
-	if look == "eclipse" and not flare then
+	if flaring and not flare then
 		flare = {}
 		-- Two halves, each fading toward its own end: brightest in the middle, gone at the ends.
 		for i = 1, 2 do
@@ -3253,9 +4327,88 @@ function UI.LookLine(owner, line, look, strip)
 		line.shyFlare = flare
 	end
 	if flare then
-		line.shyFlared = look == "eclipse"
+		line.shyFlared = flaring
 		Follow(line)
 		Over(line)
+	end
+end
+
+-- A housing's own colors, each read from the look it wears now (h.look, h.lookZone): made once a housing.
+function LOOK.Tones(h)
+	local RV = LOOK.RIVETED
+	-- (The plate is the ground: on a window as on a piece, it fades with the Background.)
+	local function Through() return min(1, Theme.Strength() * 1.6) end
+	local function Well(key)
+		return function()
+			local w = h.lookZone and h.lookZone[key]
+			if not w then return 0, 0, 0, 0 end
+			local c = w.color
+			return c[1], c[2], c[3], (h.solid and w.solid or w.alpha) * UI.LookThrough(h.look)
+		end
+	end
+	return {
+		well = Well("well"),
+		foot = Well("footWell"),
+		rim = function()
+			local c = C.hudStrip
+			return UI.LookStrip(h.look, c[1], c[2], c[3], h.solid and 1 or UI.LookAlpha(h.look, c[4]), h)
+		end,
+		brushed = function() return 1, 1, 1, UI.LookThrough(h.look) end,
+		sheen = function() return 1, 1, 1, RV.sheen * (h.solid and RV.solid or 1) * Through() end,
+		lit = function() return 1, 1, 1, RV.lit * Through() end,
+	}
+end
+-- A housing's tones, made the first time a part of it asks.
+function Kin.Tones(h)
+	local tones = h.lookTones
+	if not tones then
+		tones = LOOK.Tones(h)
+		h.lookTones = tones
+	end
+	return tones
+end
+
+-- The shared parts a look shows on h, made now: at a dress, before a look kind's own regions are. A well only where it
+-- is sunk now (under a head, round a placed content, over a foot band); one sunk later is made then. The rims are
+-- made as a fit lays them (a look kind with a well wears none).
+function Kin.Need(h, zone)
+	local Shows = UI.LookShows
+	local deep = zone and zone.well and ((h.zoneHead or 0) > 0 or h.content ~= nil)
+	local low = zone and zone.footWell and (h.zoneFoot or 0) > 0
+	for _, name in ipairs(Kin.PART_ORDER) do
+		local need
+		if name == "shade" then
+			need = h.shaded
+		elseif name == "wellFill" or name == "well" then
+			need = deep
+		elseif name == "footFill" or name == "footWell" then
+			need = low
+		elseif name ~= "rims" then
+			need = Shows(h, name)
+		end
+		if need and rawget(h, name) == nil then Kin.Make(h, name) end
+	end
+end
+
+-- A well's part (or the rims) in the look's zones: its art and color, or hidden in a look without that well.
+Kin.ZONED = { "well", "wellFill", "footWell", "footFill", "rims" }
+Kin.WELL_OF = { well = "well", wellFill = "well", footWell = "footWell", footFill = "footWell" }
+Kin.TONE_OF = { wellFill = "well", footFill = "foot" }
+function Kin.DressWell(h, name, t)
+	if name == "rims" then
+		local rim = Kin.Tones(h).rim
+		for _, region in ipairs(t) do Theme.Paint(region, rim) end
+		return
+	end
+	local zone = h.lookZone
+	local w = zone and zone[Kin.WELL_OF[name]]
+	if not w then
+		t:Hide()
+	elseif Kin.TONE_OF[name] then
+		Theme.Paint(t, Kin.Tones(h)[Kin.TONE_OF[name]])
+	else
+		UI.Mipped(t, w.art)
+		t:SetTextureSliceMargins(w.slice, w.slice, w.slice, w.slice)
 	end
 end
 
@@ -3266,107 +4419,91 @@ end
 function UI.LookDress(h, look, p)
 	-- (Leaving a look of its own file: it gives back what it changed of the window's own, its `undress`.)
 	local was = h.look and KINDS[h.look]
-	if was and was.undress and h.look ~= (look or "forged") then
+	if was and was.undress and h.look ~= (look or Theme.LOOK_DEFAULT) then
 		local ok, err = pcall(was.undress, h)
 		if not ok then geterrorhandler()(err) end
 	end
-	h.look = look or "forged"
+	h.look = look or Theme.LOOK_DEFAULT
 	if p and p.fill then h.fill = p.fill end
+	h.bare = look == false or nil   -- in no look: part of the piece it stands in, with no outline of its own (UI.Meet)
+	h.noCorners = nil               -- (a look's fit says so again: a piece it gives none of its frame)
 	if look == false then
 		h.shaded = false
+		if h.shadeOn then
+			h.shadeOn = false
+			Kin.Refill(h)
+		end
 		for _, region in ipairs(UI.LookParts(h)) do region:Hide() end
 		if p and p.line then UI.LookLine(h.owner, p.line, false, p.strip) end
+		if UI.Meet then UI.Meet.Fitted(h) end
 		return
 	end
 	h.stamp = Theme.LookStamp()   -- the look options dressed in (a change of one dresses it again)
 	h.dressed = (h.dressed or 0) + 1   -- counts its dresses: what a fit set for one dress it sets again for the next
 	local began = debugprofilestop()
 	if p and p.line then h.line = p.line end
-	local forged, clear, eclipse = look == "forged", look == "clear", look == "eclipse"
-	local steel, riveted = look == "steel", look == "riveted"
-	local RV = LOOK.RIVETED
+	local Shows = UI.LookShows
+	-- The shade is for a piece the world shows through; a window's housing may stand over its content (a
+	-- map's border frame over the map), so a solid one casts none (nor one too small for it: LookFit).
+	h.shaded = not h.solid and UI.LookShade(look) > 0
+	-- The content's well, in the look's zones (its shape is LookFit's).
+	local zone = UI.LOOK_ZONES[h.look]
+	h.lookZone = zone
+	-- The shared parts this look shows, made before a look kind's own regions: drawn under them, as they always were.
+	h.dressing = true
+	Kin.Need(h, zone)
 	-- A look of its own file: its regions made the first time, every other kind's put away.
 	local kind = KINDS[h.look]
 	if kind then Kin.Kindled(h, h.look, kind) end
 	Kin.Unkindle(h, kind and h.look or nil)
-	-- Every part's art as it should be (UI.LookWear), before what goes by size lays its coordinates on it.
-	for _, t in ipairs(UI.LookParts(h)) do Kin.Again(t) end
-	-- A window's content (a map, a list) is never under glass: the frost, sky, sheen and foot are the HUD's.
-	local glassy = clear and not h.solid
-	for _, region in ipairs(p.forged) do region:SetShown(forged) end
-	-- The shade is for a piece the world shows through; a window's housing may stand over its content (a
-	-- map's border frame over the map), so a solid one casts none (nor one too small for it: LookFit).
-	h.shaded = not forged and not h.solid and not (kind and kind.shade == false)
-	h.shade:SetShown(h.shaded)
-	h.shade:SetAlpha(clear and LOOK.CLEAR.shade or eclipse and LOOK.ECLIPSE.shade or riveted and RV.shade
-		or kind and kind.shade or 1)
-	h.halo:SetShown(eclipse)
-	Theme.Tint(h.halo, UI.LookAccent(h), 1)
-	h.edge:SetShown(steel)
-	Theme.Tint(h.edge, p.metal)
-	h.pane:SetShown(clear or eclipse)
-	Theme.Tint(h.pane, eclipse and DARK or WHITE, 1)
-	h.frost:SetShown(glassy)
-	h.sky:SetShown(glassy)
-	h.sky:SetAlpha(1)
-	h.foot:SetShown(glassy or (riveted and not h.solid))
-	h.foot:SetAlpha(riveted and RV.foot or 1)
-	if not glassy then h.sheen:Hide() end   -- frosted: LookFit shows it when the pane is wide enough
-	h.light:SetShown(steel or clear)
-	Theme.Tint(h.light, UI.LookAccent(h), 1)
-	-- The steel: its brushing and sheen fade with the fill on screen (the world through it is never filmed over),
-	-- the sheen a little softer in a window, over what is written there.
-	h.brushed:SetShown(riveted)
-	h.plateSheen:SetShown(riveted)
-	h.brushedLit:SetShown(riveted)
-	h.metalEdge:SetShown(riveted)
-	-- The content's well, in the look's zones (its shape is LookFit's).
-	local zone = UI.LOOK_ZONES[h.look]
-	local well = zone and zone.well
-	if well then
-		h.well:SetTexture(well.art)
-		h.well:SetTextureSliceMargins(well.slice, well.slice, well.slice, well.slice)
-		Theme.Paint(h.wellFill, function()
-			local c = well.color
-			return c[1], c[2], c[3], h.solid and well.solid or well.alpha * Theme.Strength() ^ 0.5
-		end)
-	else
-		h.wellFill:Hide()
-		h.well:Hide()
+	-- Every part's art as it should be (UI.LookWear), before what goes by size lays its coordinates on it: the parts
+	-- the look worn shows (another kind's stay put away, and take theirs as that kind is worn).
+	Kin.AgainWorn(h)
+	-- The core's shared regions, as the look's `parts` show them; the forged make's own, where it wears that make.
+	-- (One it hides is hidden only if it was ever made.)
+	for _, region in ipairs(p.forged) do region:SetShown(UI.LookSays("forged", h.look) == true) end
+	local t = Kin.Show(h, "shade", h.shaded)
+	if t then t:SetAlpha(UI.LookShade(look)) end
+	t = Kin.Show(h, "halo", Shows(h, "halo"))
+	if t then Theme.Tint(t, UI.LookAccent(h), 1) end
+	t = Kin.Show(h, "edge", Shows(h, "edge"))
+	if t then Theme.Tint(t, p.metal) end
+	t = Kin.Show(h, "pane", Shows(h, "pane"))
+	if t then Theme.Tint(t, UI.LookSays("pane", h.look) or WHITE, 1) end
+	Kin.Show(h, "frost", Shows(h, "frost"))
+	t = Kin.Show(h, "sky", Shows(h, "sky"))
+	if t then t:SetAlpha(1) end
+	t = Kin.Show(h, "foot", Shows(h, "foot"))
+	if t then t:SetAlpha(UI.LookSays("footAlpha", h.look) or 1) end
+	if not Shows(h, "sheen") then Kin.Show(h, "sheen", false) end   -- LookFit shows it when the pane is wide enough
+	t = Kin.Show(h, "light", Shows(h, "light"))
+	if t then Theme.Tint(t, UI.LookAccent(h), 1) end
+	-- The steel: its brushing and sheen fade with the fill (the world through it is never filmed over), the sheen a
+	-- little softer in a window, over what is written there.
+	local brushed = Kin.Show(h, "brushed", Shows(h, "brushed"))
+	local plateSheen = Kin.Show(h, "plateSheen", Shows(h, "plateSheen"))
+	local lit = Kin.Show(h, "brushedLit", Shows(h, "brushedLit"))
+	Kin.Show(h, "metalEdge", Shows(h, "metalEdge"))
+	-- The wells and the rims made so far, in this look's zones (those made later are dressed as they are made).
+	for _, name in ipairs(Kin.ZONED) do
+		local part = rawget(h, name)
+		if part then Kin.DressWell(h, name, part) end
 	end
-	local footWell = zone and zone.footWell
-	if footWell then
-		h.footWell:SetTexture(footWell.art)
-		h.footWell:SetTextureSliceMargins(footWell.slice, footWell.slice, footWell.slice, footWell.slice)
-		Theme.Paint(h.footFill, function()
-			local c = footWell.color
-			return c[1], c[2], c[3], h.solid and footWell.solid or footWell.alpha * Theme.Strength() ^ 0.5
-		end)
-	else
-		h.footFill:Hide()
-		h.footWell:Hide()
-	end
-	-- Round a placed content (LookFit lays them): the band a header's strip is, in this look, at a strip's strength.
-	for _, t in ipairs(h.rims) do
-		Theme.Paint(t, function()
-			local c = C.hudStrip
-			return UI.LookStrip(h.look, c[1], c[2], c[3], h.solid and 1 or UI.LookAlpha(h.look, c[4]))
-		end)
-	end
-	local function Through() return h.solid and 1 or min(1, Theme.Strength() * 1.6) end
-	Theme.Tint(h.brushed, function() return 1, 1, 1, h.solid and 1 or Theme.Strength() ^ 0.5 end)
-	Theme.Tint(h.plateSheen, function() return 1, 1, 1, RV.sheen * (h.solid and RV.solid or Through()) end)
-	Theme.Tint(h.brushedLit, function() return 1, 1, 1, RV.lit * Through() end)
+	if brushed then Theme.Tint(brushed, Kin.Tones(h).brushed) end
+	if plateSheen then Theme.Tint(plateSheen, Kin.Tones(h).sheen) end
+	if lit then Theme.Tint(lit, Kin.Tones(h).lit) end
+	h.dressing = nil
 	-- The title strip: its gloss where the look has one (UI.LookStrip); its line by look (UI.LookLine).
 	if p.gloss then p.gloss:SetShown((select(5, UI.LookStrip(look, 0, 0, 0, 1)))) end
 	if p.line then UI.LookLine(h.owner, p.line, look, p.strip) end
 	-- The fill is set in under the edge's band (the forged edge covers its own). A look's own `inset`: one number for
 	-- every side, or a function of the housing giving that or { left, top, right, bottom } (a frame of the game's whose
 	-- border hangs further out one side, as its background sits).
-	local inset = forged and 0 or eclipse and LOOK.ECLIPSE.inset or riveted and RV.inset
-		or kind and kind.inset or LOOK.FILL_IN
+	local inset = UI.LookSays("inset", h.look) or LOOK.FILL_IN
 	if type(inset) == "function" then inset = inset(h) end
-	h.fillLay = { fill = p.fill, to = p.fitTo or h.to, at = p.fitInset or h.inset, inset = inset }
+	local lay = h.fillLay or {}   -- (its own, filled in place at each dress)
+	h.fillLay = lay
+	lay.fill, lay.to, lay.at, lay.inset = p.fill, p.fitTo or h.to, p.fitInset or h.inset, inset
 	h.fillAt = nil
 	Kin.LayFill(h)
 	UI.HeadLay(h)   -- (its strip inside this look's edge)
@@ -3383,7 +4520,7 @@ end
 -- false: in none, as a piece standing inside another housing (a card docked in a deck).
 -- A housing's own accent in place of the theme's, for what it means (a chat bubble's yell, in yell red): every part
 -- of its look that wears your color wears this one instead, in every look (a galaxy's halo and glow, a grove's gems
--- and leaves, the matrix's phosphor, a leather's neon and stitching), and it is dressed again at once. A table
+-- and leaves, the terminal's phosphor, a leather's neon and stitching), and it is dressed again at once. A table
 -- of r, g, b (kept: asking again for the same one changes nothing), or nil for the theme's again.
 function UI.SetAccent(f, color)
 	if f.shyAccentOf == color then return end
@@ -3442,41 +4579,74 @@ function UI.SetLook(f, look)
 	local h = f.shyLook
 	if not h then return end
 	f.shyLookFixed = look
-	local function Dress()
-		local wear = f.shyLookFixed
-		if wear == nil then wear = Theme.Look() end
-		-- (A header put away, UI.PanelHead, stays so: its gloss isn't shown again.)
-		UI.LookDress(h, wear, { fill = f.shyBg, fitTo = h.fitTo, fitInset = h.fitInset, forged = h.forged, metal = f.shyMetal or Theme.skin.metal,
-			gloss = not f.shyHeadless and f.shyGloss or nil, line = f.shyLine, strip = f.shyStrip })
-		UI.PlaceBody(f)   -- its content clear of this look's work round the edge (UI.Body)
-		-- (and its sheet inside this look's frame)
-		local body = f.shyBody
-		if body and body.shySheetOn then UI.BodySheet(f, true, body.shySheetIn) end
-		UI.SetFill(f, f.shyFill)
-		if f.shyStrip then
-			-- The strip by look (UI.LookStrip), at the look's opacity as the fill is (a window's stays solid).
-			local strip = f.shyStripColor
-			-- Kept on the panel too: what its tabs' words stand on (UI.Tabs).
-			f.shyStripFace = f.shyStripFace or function()
-				local r, g, b, a = Color(strip)
-				r, g, b, a = UI.LookStrip(h.look, r, g, b, h.solid and a or UI.LookAlpha(h.look, a))
-				return r, g, b, a
-			end
-			Theme.Paint(f.shyStrip, f.shyStripFace)
-			if f.shyGloss then
-				f.shyGloss:SetShown(not f.shyHeadless and (select(5, UI.LookStrip(h.look, 0, 0, 0, 1))) or false)
-				if not h.solid then Theme.Tint(f.shyGloss, function() return 1, 1, 1, UI.LookAlpha(h.look, (select(4, Color(strip)))) end) end
+	looked[f] = look == nil and Kin.PanelDress or nil
+	Kin.PanelDress(f)
+end
+-- A panel dressed in its look (the one it is fixed to, else the theme's). One function for every panel, and one list
+-- of what it is dressed with a panel, filled in place: a theme change dresses many.
+function Kin.PanelDress(f)
+	local h = f.shyLook
+	local wear = f.shyLookFixed
+	if wear == nil then wear = Theme.Look() end
+	local p = f.shyDressWith or {}
+	f.shyDressWith = p
+	p.fill, p.fitTo, p.fitInset, p.forged, p.metal = f.shyBg, h.fitTo, h.fitInset, h.forged, f.shyMetal or Theme.skin.metal
+	-- (A header put away, UI.PanelHead, stays so: its gloss isn't shown again.)
+	p.gloss, p.line, p.strip = not f.shyHeadless and f.shyGloss or nil, f.shyLine, f.shyStrip
+	UI.LookDress(h, wear, p)
+	UI.PlaceBody(f)   -- its content clear of this look's work round the edge (UI.Body)
+	-- (The head's ground goes where the fill goes: a look laying its own ground puts both away.)
+	if f.shyHeadBack then f.shyHeadBack:SetAlpha(f.shyBg:GetAlpha()) end
+	UI.SetFill(f, f.shyFill)
+	if f.shyStrip then
+		-- The strip by look (UI.LookStrip), at the look's alpha for a solid strip (a window's as it is).
+		local strip = f.shyStripColor
+		-- Kept on the panel too: what its tabs' words stand on (UI.Tabs).
+		f.shyStripFace = f.shyStripFace or function()
+			local r, g, b, a = Color(strip)
+			r, g, b, a = UI.LookStrip(h.look, r, g, b, h.solid and a or UI.LookAlpha(h.look, a), h)
+			return r, g, b, a
+		end
+		Theme.Paint(f.shyStrip, f.shyStripFace)
+		if f.shyGloss then
+			f.shyGloss:SetShown(not f.shyHeadless and (select(5, UI.LookStrip(h.look, 0, 0, 0, 1))) or false)
+			if not h.solid then
+				f.shyGlossTone = f.shyGlossTone or function()
+					return 1, 1, 1, UI.LookAlpha(f.shyLook.look, (select(4, Color(f.shyStripColor))))
+				end
+				Theme.Tint(f.shyGloss, f.shyGlossTone)
 			end
 		end
 	end
-	looked[f] = look == nil and Dress or nil
-	Dress()
 end
 
+-- A housing in the theme's look, dressed again as the theme changes: at once when in sight, else as it comes into sight
+-- (a shut window as it opens). Dressed whole for another look or its options, else its art given back and fitted.
+local function Redress(f)
+	local dress, h = looked[f], f.shyLook
+	if not (dress and h and h.owed) then return end
+	h.owed = nil
+	-- (Same look, same colors and font: only the words' effect changed, and nothing of the housing's.)
+	local painted, font = Theme.Painted(), Theme.FontShown()
+	if h.look ~= Theme.Look() or h.stamp ~= Theme.LookStamp() then
+		dress(f)
+	elseif h.painted ~= painted or h.paintedFont ~= font then
+		UI.LookRestore(h)
+	end
+	h.painted, h.paintedFont = painted, font
+end
+function Due(h)
+	h.owed = nil
+	local f = h.owner
+	if f and f.shyLook == h then
+		h.owed = true
+		Redress(f)
+	end
+end
 Shy:On("SHY_THEME", function()
-	local look = Theme.Look()
-	for f, dress in pairs(looked) do
-		if f.shyLook.look ~= look or f.shyLook.stamp ~= Theme.LookStamp() then dress() else UI.LookRestore(f.shyLook) end
+	for f in pairs(looked) do
+		if f.shyLook then f.shyLook.owed = true end
+		if not Shy.WhenSeen(f, f, Redress) then Redress(f) end
 	end
 end)
 
@@ -3514,7 +4684,7 @@ function UI.Panel(f, opts)
 		f.shyBg:SetAllPoints()
 		f.shyEdge = House(f:CreateTexture(nil, "BORDER"))
 		f.shyEdge:SetAllPoints()
-		f.shyEdge:SetTexture(UI.EDGE)
+		UI.Mipped(f.shyEdge, UI.EDGE)
 		f.shyEdge:SetTextureSliceMargins(UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE)
 		forged[#forged + 1] = f.shyEdge
 		local top = 2   -- the title strip starts inside the edge
@@ -3554,7 +4724,7 @@ function UI.Panel(f, opts)
 			f.shyBrackets = {}
 			for i, def in ipairs(BRACKETS) do
 				local t = House(f:CreateTexture(nil, "BORDER", nil, 1))
-				t:SetTexture(UI.BRACKET)
+				UI.Mipped(t, UI.BRACKET)
 				t:SetTexCoord(def[2], def[3], def[4], def[5])
 				t:SetSize(size, size)
 				t:SetPoint(def[1])
@@ -3575,7 +4745,7 @@ function UI.Panel(f, opts)
 			f.shyHeadMid = UI.HeadMiddle(top, strip, opts.lip or ((opts.cap or opts.hud) and UI.HEAD.piece.lip or UI.HEAD.window.lip))
 			local gloss = House(f:CreateTexture(nil, "BACKGROUND", nil, looks and -1 or -6))
 			gloss:SetAllPoints(f.shyStrip)
-			gloss:SetTexture(UI.GLOSS)
+			UI.Mipped(gloss, UI.GLOSS)
 			f.shyGloss = gloss
 			-- The gloss takes the strip's opacity.
 			if opts.hud or opts.glazed then Theme.Tint(gloss, function() return 1, 1, 1, C.hudStrip[4] end) end
@@ -3598,10 +4768,20 @@ function UI.Panel(f, opts)
 				Kin.Lay(f.shyLook, f.shyEdge, 0)
 			end
 			UI.HeadParts(f.shyLook, { strip = f.shyStrip, line = f.shyLine, to = f, rim = top, height = strip or 0 })
+			-- Under the strip, the head's own ground at the fill's sublevel (UI.SetFill paints it): in a look whose strip
+			-- lets the plate show, the head stays as solid as the frame whatever the Background. (Where it meets the fill
+			-- the two are one color, so neither lies over the other.)
+			if f.shyStrip then
+				f.shyHeadBack = House(f:CreateTexture(nil, "BACKGROUND", nil, -6))
+				f.shyHeadBack:SetAllPoints(f.shyStrip)
+			end
 			f.shyLook.mini = opts.mini == true   -- the look's mini border (its own simpler, smaller make: h.mini)
 			-- A bar's housing (h.slim): long, and barely taller than a frame's corners. A look whose frame is sized by
 			-- the piece keeps it whole on one while its corners fit at all (Heritage).
 			f.shyLook.slim = opts.slim == true
+			-- A row of icons on a frame's edge (h.row): a look whose nameplates wear a make of their own wears it here
+			-- too (Native: its small line, as a plate's).
+			f.shyLook.row = opts.row == true
 			-- (A piece that can't be measured tells its size: { w, tall, per }, UI.LookTell.)
 			f.shyLook.told = opts.told
 			f.shyLook.tip = opts.tip == true   -- a hover's (a look may wear its tooltip's make: Native, the game's own)
@@ -3615,7 +4795,9 @@ function UI.Panel(f, opts)
 				f.shyLook.headY = UI.HeadMiddle(top, strip, lip)
 			end
 			f.shyLook.forged = forged
-			f.shyLook.solid = not (opts.hud or opts.cap or opts.glazed)   -- a window keeps its solid fill in every look
+			f.shyLook.brackets = f.shyBrackets   -- (the forged make's corner accents: UI.LookCorners)
+			-- A window: no shade or glass round it, its ground at the Background itself rather than through the look's curve.
+			f.shyLook.solid = not (opts.hud or opts.cap or opts.glazed)
 			f.shyLook.cap = opts.cap and true or nil   -- a housing (the console's deck behind the bars): a look may ground it
 			f.shyLook.bars = opts.bars and true or nil   -- the action bars' own housing: a look may frame it as the game's bars
 			-- (`fill`: the fill's own inset in the panel's rect, when it goes with the look's: a housing standing past it.)
@@ -3624,7 +4806,8 @@ function UI.Panel(f, opts)
 			f.shyLook.zoneHead = (fit and fit.head) or (strip and not fit and top + strip + UI.LINE) or 0
 		end
 	end
-	UI.SetFill(f, opts.fill or ((opts.hud or opts.glazed) and C.hud) or C.panel)
+	-- A window's ground and a piece's are the one Background setting's (a plain plate's, a card's, stay solid).
+	UI.SetFill(f, opts.fill or ((opts.hud or opts.glazed or opts.window) and C.hud) or C.panel)
 	UI.SetBorder(f, opts.border or Theme.skin.metal)
 	if f.shyLook then UI.SetLook(f, opts.look or f.shyLookFixed) end
 	return f
@@ -3725,7 +4908,7 @@ function UI.LookCard(parent, width, look, opts)
 		track:SetPoint("TOPLEFT", 8, -y)
 		track:SetPoint("TOPRIGHT", -8, -y)
 		track:SetHeight(h)
-		track:SetColorTexture(0.02, 0.02, 0.025, 1)
+		UI.Paint(track, C.track)
 		local fill = piece:CreateTexture(nil, "ARTWORK", nil, 1)
 		fill:SetPoint("TOPLEFT", track, "TOPLEFT", 1, -1)
 		fill:SetPoint("BOTTOMLEFT", track, "BOTTOMLEFT", 1, 1)
@@ -3737,20 +4920,20 @@ function UI.LookCard(parent, width, look, opts)
 	Bar(STAGE.tile / 2 + 16, 6, opts.accent or Theme.Accent)
 	function card:SetBar(file)
 		for _, fill in ipairs(self.fills) do
-			fill:SetTexture(file, "REPEAT", "CLAMP")
+			UI.Mipped(fill, file, "REPEAT", "CLAMP")
 			fill:SetHorizTile(true)
 		end
 	end
 	card:SetBar(Shy.Skin and Shy.Skin.HatchFor(look) or Shy.MEDIA .. "Bar")
 
-	card.name = UI.Text(card, UI.LOOK_NAMES[look], 15, true)
+	card.name = UI.Text(card, UI.LOOK_NAMES[look], UI.TYPE.card, true)
 	card.name:SetPoint("TOPLEFT", 10, -sceneH - 8)
 	-- "In use" on the picture's corner, a badge over it: never on the name's line, which a long name fills.
 	card.used = UI.Badge(card)
 	card.used:SetFrameLevel(card:GetFrameLevel() + STAGE.badgeLevel)
 	card.used:SetPoint("TOPRIGHT", scene, "TOPRIGHT", -STAGE.badgeIn, -STAGE.badgeIn)
 	card.used:Set({ text = "In use", color = C.good })
-	card.words = UI.Text(card, opts.short and UI.LOOK_SHORT[look] or UI.LOOK_WORDS[look], 11, false, C.dim)
+	card.words = UI.Text(card, opts.short and UI.LOOK_SHORT[look] or UI.LOOK_WORDS[look], UI.TYPE.note, false, C.dim)
 	card.words:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -3)
 	card.words:SetWidth(width - 20)
 	card.words:SetWordWrap(not opts.short)
@@ -3797,21 +4980,21 @@ end
 -- Coins sit level with the digits of whichever string of ours they land on (UI.MoneyFit, read off that string
 -- as the words are set). A price is often made before its string is known, so the string fits it.
 -- (Set first, before any other wrap of SetText: Theme's effect wraps over this one.)
+-- (One function for every string: the string keeps the setter it had.)
+function UI.CoinsSet(self, text, ...)
+	return self.shySet(self, UI.MoneyFit(text, self), ...)
+end
 local function FitsCoins(fs)
-	local set = fs.SetText
-	fs.SetText = function(self, text, ...)
-		return set(self, UI.MoneyFit(text, self), ...)
-	end
+	fs.shySet = fs.SetText
+	fs.SetText = UI.CoinsSet
 end
 
 function UI.Text(parent, text, size, brand, color)
 	local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	FitsCoins(fs)
-	if brand then Theme.Face(fs, size or 14)   -- Shy's own words: the theme's font, following it
+	if brand then Theme.Face(fs, size or UI.TYPE.title)   -- Shy's own words: the theme's font, following it
 	elseif size then fs:SetFont((GameFontHighlight:GetFont()), size, "") end
-	fs:SetShadowOffset(1, -1)
-	fs:SetShadowColor(0, 0, 0, 1)
-	if not brand then Theme.Wear(fs) end
+	if not brand then Theme.Wear(fs) end   -- (either way it wears the text effect: Theme.Face letters it too)
 	Theme.Ink(fs, color or C.text)
 	fs:SetText(text or "")
 	fs:SetJustifyH("LEFT")
@@ -3861,8 +5044,6 @@ function UI.Words(parent, font, color, opts)
 		fs:SetShadowColor(0, 0, 0, 1)
 	else
 		UI.Follow(fs)   -- a title keeps up with the theme's font
-		fs:SetShadowOffset(1, -1)
-		fs:SetShadowColor(0, 0, 0, 1)
 		Theme.Wear(fs)
 	end
 	-- (After the font: a font object brings its own color. Words over the world are colored by their owner as they
@@ -3947,11 +5128,25 @@ local ASIAN_FILES = {
 	simplifiedchinese = "Fonts\\ARKai_T.ttf",
 	traditionalchinese = "Fonts\\blei00d.TTF",
 }
-local families = {}
+local families = { asked = {} }   -- by its name; asked: by look, flags and size as they were asked for
 
 function UI.NameFont(size, flags, files, look)
 	flags = flags or ""
+	-- (Asked for again: found with no name made.)
+	local asked = families.asked
+	local byLook = asked[look or "shy"]
+	if not byLook then
+		byLook = {}
+		asked[look or "shy"] = byLook
+	end
+	local bySize = byLook[flags]
+	if not bySize then
+		bySize = {}
+		byLook[flags] = bySize
+	end
+	if bySize[size] then return bySize[size] end
 	local id = ("ShyNames_%s_%d_%s"):format(look or "shy", size, (flags:gsub("%A", "")))
+	bySize[size] = families[id]
 	if not families[id] then
 		local members = {}
 		for alphabet, file in pairs(files or NAME_FILES) do
@@ -3963,6 +5158,7 @@ function UI.NameFont(size, flags, files, look)
 			end
 		end
 		families[id] = CreateFontFamily(id, members)
+		bySize[size] = families[id]
 	end
 	return families[id]
 end
@@ -4004,11 +5200,27 @@ function UI.NameLift(size)
 	return size * NAME_INK + SHADOW_LIFT
 end
 
+-- (Each asked once: the text effect asks again for every string it letters.)
+Kin.titleFonts = {}   -- font key -> size -> flags -> object
 function UI.TitleFont(size, flags, key)
 	size = size or UI.TITLE_SIZE
+	local fontKey = key or Theme.FontShown()
+	local bySize = Kin.titleFonts[fontKey]
+	if not bySize then
+		bySize = {}
+		Kin.titleFonts[fontKey] = bySize
+	end
+	local byFlags = bySize[size]
+	if not byFlags then
+		byFlags = {}
+		bySize[size] = byFlags
+	end
+	local object = byFlags[flags or ""]
+	if object then return object end
 	local files, font = Theme.FontFiles(key, size)   -- a face that cramps small hands small words to its pair
-	local object = UI.NameFont(size, flags, files, font == Theme.FONT and "title" or "title-" .. font)
+	object = UI.NameFont(size, flags, files, font == Theme.FONT and "title" or "title-" .. font)
 	madeTitle[object] = madeTitle[object] or { size = size, flags = flags }
+	byFlags[flags or ""] = object
 	return object
 end
 
@@ -4026,10 +5238,15 @@ UI.Centre = Theme.Centre   -- a number or a letter on a ring's middle, by its in
 -- A header's words in the theme's look: the core's ink, or a look kind's lettering (UI.LookKind's `title`).
 do
 	local titled = setmetatable({}, { __mode = "k" })   -- font string -> { size, color, kind dressed in }
+	-- The look kind whose lettering titles wear (nil: the core's).
+	local function Wanted()
+		local look = Theme.Look()
+		local kind = KINDS[look]
+		return kind and kind.title and look or nil, kind
+	end
 	local function Letter(fs)
 		local t = titled[fs]
-		local kind = KINDS[Theme.Look()]
-		local want = kind and kind.title and Theme.Look() or nil
+		local want, kind = Wanted()
 		if t.kind == want then return end
 		if t.kind and KINDS[t.kind] then KINDS[t.kind].title(fs, false) end
 		Theme.Face(fs, t.size)
@@ -4039,8 +5256,12 @@ do
 		t.kind = want
 		if want then kind.title(fs, true) end
 	end
+	-- (Only words whose lettering changes, each as it comes into sight.)
 	Shy:On("SHY_THEME", function()
-		for fs in pairs(titled) do Letter(fs) end
+		local want = Wanted()
+		for fs, t in pairs(titled) do
+			if t.kind ~= want and not Shy.WhenSeen(fs, fs, Letter) then Letter(fs) end
+		end
 	end)
 
 	function UI.TitleText(parent, text, size, color)
@@ -4055,6 +5276,25 @@ do
 		Letter(fs)
 		return fs
 	end
+
+	-- Words of the game's, or of a control of ours, standing as a header's title (UI.PieceHead's `words`): in the title
+	-- font, the ink and the look's lettering as UI.TitleText's, until UI.TitleRelease. Whoever gives the game's words
+	-- back (a kit) keeps their font and color first.
+	function UI.TitleAdopt(fs, size, color)
+		titled[fs] = { size = size, color = color or C.head }
+		Theme.Face(fs, size)
+		fs:SetShadowOffset(1, -1)
+		fs:SetShadowColor(0, 0, 0, 1)
+		Theme.Ink(fs, color or C.head)
+		Letter(fs)
+		return fs
+	end
+	function UI.TitleRelease(fs)
+		local t = titled[fs]
+		if not t then return end
+		titled[fs] = nil
+		if t.kind and KINDS[t.kind] then KINDS[t.kind].title(fs, false) end
+	end
 end
 
 -- Hover text for an addon's own content (Hover.lua documents `opts`). GameTooltip is only for what
@@ -4067,13 +5307,11 @@ end
 -- while they are flagged. nil for anyone else, anyone not flagged, or what the game keeps secret. Wherever a unit's
 -- name stands (a nameplate, a tooltip's plate) the crest stands before it, so a flag is seen at a glance.
 --   UI.PvPCrest(unit) -> "Alliance" | "Horde" | "FFA" | nil
---   UI.Crest(texture, crest, tall[, tpu]) -> width, height   -- shows it on the texture, `tall` high; hides it for nil
+--   UI.Crest(texture, crest, tall) -> width, height   -- shows it on the texture, `tall` high; hides it for nil
 -- The game's art is drawn for a player frame and has no smaller copies; before a name a crest is a few pixels, so
--- the family's are drawn for the heights they are shown at (CREST.sizes), at two texels a unit and, for a nameplate
--- or a HUD with a unit on a pixel (`tpu` under 2: UI.TexelsFor), at a nameplate's (CREST.texels). `shape` is each
--- one's width, of its height; a picture is a whole number of texels each way, so its size is worked out from those.
-local CREST = { shape = { Alliance = 0.840, Horde = 0.840, FFA = 0.622 },
-	sizes = { { 15, 16 }, { 16 } }, texels = { 1.5, 2 }, made = { {}, {} } }
+-- the family's (Media\Crest<kind>) holds every smaller size of it. Each is a square, the crest as tall as it in its
+-- middle: `shape` is the crest's width, of its height, and only that middle share of the square is shown.
+local CREST = { shape = { Alliance = 0.840, Horde = 0.840, FFA = 0.622 } }
 function UI.PvPCrest(unit)
 	local player = UnitIsPlayer(unit)
 	if issecretvalue(player) or not player then return nil end
@@ -4087,31 +5325,14 @@ function UI.PvPCrest(unit)
 	return faction
 end
 
-function UI.Crest(texture, crest, tall, tpu)
+function UI.Crest(texture, crest, tall)
 	local shape = crest and CREST.shape[crest]
 	texture:SetShown(shape ~= nil)
 	if not shape then return 0, 0 end
-	local fine = (tpu or 2) < 2 and 1 or 2
-	local made = CREST.made[fine][crest]
-	if not made then
-		made = {}
-		CREST.made[fine][crest] = made
-	end
-	local art = made[tall]
-	if not art then
-		local best
-		for _, drawn in ipairs(CREST.sizes[fine]) do
-			if not best or math.abs(drawn - tall) < math.abs(best - tall) then best = drawn end
-		end
-		local texels = CREST.texels[fine]
-		art = { file = Shy.MEDIA .. "Crest" .. crest .. best .. (fine == 1 and "Plate" or ""),
-			wide = math.ceil(shape * best * texels) / texels * tall / best,
-			tall = math.ceil(best * texels) / texels * tall / best }
-		made[tall] = art
-	end
-	texture:SetTexture(art.file)
-	texture:SetSize(art.wide, art.tall)
-	return art.wide, art.tall
+	UI.Mipped(texture, Shy.MEDIA .. "Crest" .. crest)
+	texture:SetTexCoord(0.5 - shape / 2, 0.5 + shape / 2, 0, 1)
+	texture:SetSize(shape * tall, tall)
+	return shape * tall, tall
 end
 
 -- A unit's rank, as its dragon frames it: "boss", "rareelite", "elite", "rare", or nil (none, or secret).
@@ -4128,7 +5349,7 @@ end
 -- A unit's level on a tab, the same everywhere (the hover's plate, a nameplate). Its face a deep shade of the tab's
 -- color (Theme.Deep at `deep`), lit toward its top by `lift`, the level white on it. A rank's mark on its top corner
 -- (RankGlyphs: skull, star, shield, wings across): gold, a rare's silver.
-UI.LEVEL_TAB = { deep = 95, lift = 1.4, gold = { 1, 0.88, 0.29 }, silver = { 0.86, 0.87, 0.90 },
+UI.LEVEL_TAB = { deep = 95, lift = 1.4, gold = Theme.CLASSIFICATION.elite, silver = Theme.CLASSIFICATION.rare,
 	glyphs = Shy.MEDIA .. "RankGlyphs", marks = { boss = 0, rare = 1, elite = 3, rareelite = 3 } }
 
 -- Paints a tab's face (a texture) for a color: gold for none, or one the game keeps secret. Returns the face's color.
@@ -4139,8 +5360,7 @@ function UI.LevelTabFace(t, color)
 	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) then r, g, b = tab.gold[1], tab.gold[2], tab.gold[3] end
 	r, g, b = Theme.Deep(r, g, b, tab.deep)
 	local lift = tab.lift
-	t:SetGradient("VERTICAL", CreateColor(r, g, b, 1),
-		CreateColor(math.min(1, r * lift), math.min(1, g * lift), math.min(1, b * lift), 1))
+	Shy.Gradient(t, "VERTICAL", r, g, b, 1, math.min(1, r * lift), math.min(1, g * lift), math.min(1, b * lift), 1)
 	return r, g, b
 end
 
@@ -4152,7 +5372,7 @@ function UI.LevelTabMark(t, rank)
 	t:SetShown(mark ~= nil)
 	if mark then
 		t:SetTexCoord(mark / 4, (mark + 1) / 4, 0, 1)
-		UI.Tint(t, (rank == "rare" or rank == "rareelite") and tab.silver or UI.colors.alert)
+		UI.Tint(t, Theme.CLASSIFICATION[rank] or Theme.CLASSIFICATION.elite)   -- (a boss's in the elite's gold)
 	end
 	return mark
 end
@@ -4168,7 +5388,7 @@ function UI.LevelTabCut(t, owner, cut)
 		t.shyCuts = cuts
 		for _, corner in ipairs({ "TOPLEFT", "BOTTOMLEFT" }) do
 			local m = owner:CreateMaskTexture()
-			m:SetTexture(Shy.MEDIA .. (corner == "TOPLEFT" and "BevelTL" or "BevelBL"), "CLAMPTOWHITE", "CLAMPTOWHITE")
+			UI.Mipped(m, Shy.MEDIA .. (corner == "TOPLEFT" and "BevelTL" or "BevelBL"), "CLAMPTOWHITE", "CLAMPTOWHITE")
 			m:SetPoint(corner, t, corner)
 			cuts[#cuts + 1] = m
 		end
@@ -4203,44 +5423,26 @@ function UI.UnitDead(unit, ghost)
 end
 
 -- The rank's dragon round a circle `size` across (UI.UnitRank's rank): the game's own target frame dragons (gold an
--- elite's, silver a rare's, winged a rare elite's and a boss's), drawn for the family's circles at the sizes they are
--- shown (DRAGON.sizes, at two texels a unit, or a texel a unit for a nameplate), curled round
--- the circle's left. -> { file, span } (a square `span` across on the circle's middle), or nil.
--- (Each answer is worked out once and kept: the same list for the same rank, size and density, not to be written to.)
-local DRAGON = { reach = 1.060, sizes = { [1] = { 33, 25, 20 }, [2] = { 33 } },
-	kinds = { boss = "Boss", rareelite = "RareElite", elite = "Elite", rare = "Rare" }, made = { {}, {} } }
-function UI.RankDragon(rank, size, tpu)
+-- elite's, silver a rare's, winged a rare elite's and a boss's), curled round the circle's left, one file a rank that
+-- holds every smaller size of it (Media\Dragon<kind>). -> { file, span } (a square `span` across on the circle's
+-- middle), or nil.
+-- (Each answer is worked out once and kept: the same list for the same rank and size, not to be written to.)
+local DRAGON = { reach = 1.060,
+	kinds = { boss = "Boss", rareelite = "RareElite", elite = "Elite", rare = "Rare" }, made = {} }
+function UI.RankDragon(rank, size)
 	local kind = rank and DRAGON.kinds[rank]
 	if not kind then return nil end
-	local texels = (tpu or 2) < 2 and 1 or 2
-	local made = DRAGON.made[texels][kind]
+	local made = DRAGON.made[kind]
 	if not made then
 		made = {}
-		DRAGON.made[texels][kind] = made
+		DRAGON.made[kind] = made
 	end
 	local art = made[size]
 	if not art then
-		local plate = texels == 1
-		local best
-		for _, drawn in ipairs(DRAGON.sizes[texels]) do
-			if not best or math.abs(drawn - size) < math.abs(best - size) then best = drawn end
-		end
-		local span = math.ceil(2 * DRAGON.reach * best * texels) / texels * size / best
-		art = { file = Shy.MEDIA .. "Dragon" .. kind .. best .. (plate and "Plate" or ""), span = span }
+		art = { file = Shy.MEDIA .. "Dragon" .. kind, span = 2 * DRAGON.reach * size }
 		made[size] = art
 	end
 	return art
-end
-
--- The texels a unit to draw a picture at for where `region` stands (1 or 2): the screen's pixels a unit there, the
--- nearer. An addon's picture has no smaller copies, so one drawn finer than it is shown is sampled a texel here and
--- there; the family's art comes at two (the HUD at a UI scale near 1) and, where it matters, at one (a nameplate, or
--- the HUD at a UI scale that puts a unit on a pixel: 1440 high with the game's UI scale off). Two when it can't be told.
-function UI.TexelsFor(region)
-	local scale = region and region:GetEffectiveScale()
-	local _, height = GetPhysicalScreenSize()
-	if not scale or issecretvalue(scale) or not height or height <= 0 then return 2 end
-	return scale * height / 768 < 1.5 and 1 or 2
 end
 
 function UI.Tip(owner, title, text, opts)
@@ -4333,13 +5535,13 @@ end
 function UI.Header(parent, text, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width or 260, 22)
-	local fs = UI.Text(f, text, 16, true, C.head)
+	local fs = UI.Text(f, text, UI.TYPE.lead, true, C.head)
 	fs:SetPoint("TOPLEFT")
 	local accent = UI.HeadLine(f)
 	accent:SetWidth(36)
 	accent:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", 0, -3)
 	local rule = f:CreateTexture(nil, "ARTWORK")
-	Theme.Paint(rule, C.border, 0.7)
+	Theme.Paint(rule, C.border, UI.RULE.faint)
 	rule:SetHeight(1)
 	rule:SetPoint("LEFT", accent, "RIGHT", 0, 0)
 	rule:SetPoint("RIGHT", f, "RIGHT")
@@ -4354,17 +5556,17 @@ UI.LEAD_H = 44
 function UI.Lead(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, UI.LEAD_H)
-	f.ask = UI.Text(f, "", 15, true, C.head)
+	f.ask = UI.Text(f, "", UI.TYPE.card, true, C.head)
 	f.ask:SetPoint("TOPLEFT")
 	local accent = B.CreateLine(f, 36, 2, 12, true)
 	accent:SetPoint("TOPLEFT", f.ask, "BOTTOMLEFT", 0, -3)
 	local rule = f:CreateTexture(nil, "ARTWORK")
-	Theme.Paint(rule, C.border, 0.7)
+	Theme.Paint(rule, C.border, UI.RULE.faint)
 	rule:SetHeight(1)
 	rule:SetPoint("LEFT", accent, "RIGHT", 0, 0)
 	rule:SetPoint("RIGHT", f, "RIGHT", 0, 0)
 	rule:SetPoint("TOP", accent, "TOP", 0, 0)
-	f.words = UI.Text(f, "", 12, false, C.dim)
+	f.words = UI.Text(f, "", UI.TYPE.body, false, C.dim)
 	f.words:SetPoint("TOPLEFT", f.ask, "BOTTOMLEFT", 0, -12)
 	f.words:SetWidth(width)
 	f.words:SetWordWrap(false)
@@ -4373,6 +5575,79 @@ function UI.Lead(parent, width)
 		self.words:SetText(words or "")
 	end
 	return f
+end
+
+-- UI.InTurns: something tall in a room of the /shy window, made a piece at a time from the top. What is in sight
+-- as it is made (it shows, and the piece starts within the room's height) is made then; the rest in the window's
+-- spare frames (Shy.HubWarm), a few ms a frame, and what is in sight as it first shows, if the turns haven't made it.
+-- Each piece stands under the last. The frame is as tall as those made and the guesses for the rest.
+--   UI.InTurns(f, pieces, at, grew) -> turns
+--     pieces[i] = { h = its height, guessed; make = function(y, later) -> its height }   y: down from f's top;
+--                 later: made after f was (it paints itself then, if f has been read: f.readAt)
+--     at: { page = the room's page, gap = from what stands above }: f stands that far under what the room's sections
+--         before it took (page.shyDown, which it tells the next). nil: every piece now
+--     grew(): told after a later turn changed f's height
+--   page.shyTurns: every section's turns on the page (to make the room whole now, before a glide to its foot)
+--   turns.done: every piece made; turns.y: how far down they reach; turns.sight: the room it had in sight as it was
+--   made.   turns:Rest(): the rest made now
+function UI.InTurns(f, pieces, at, grew)
+	local t = { at = 1, y = 0, done = false }
+	local sight
+	if at then
+		local page = at.page
+		local down = (page.shyDown or (page.lead and UI.LEAD_H or 0)) + (at.gap or 0)
+		sight = page:GetHeight() - down
+		t.down, t.sight = down, sight
+		page.shyTurns = page.shyTurns or {}
+		table.insert(page.shyTurns, t)
+	end
+	local function Fit()
+		local tall = t.y
+		for i = t.at, #pieces do tall = tall + pieces[i].h end
+		if math.abs(f:GetHeight() - tall) < 0.5 then return false end
+		f:SetHeight(tall)
+		return true
+	end
+	-- Made on from where it stopped: all of it, or what is in sight, and at least one until `stop` passes.
+	local function Step(stop, all, later)
+		local made = 0
+		while t.at <= #pieces do
+			local seen = sight and t.y < sight and f:IsVisible()
+			if not (all or seen or (stop and (made == 0 or debugprofilestop() < stop))) then break end
+			local piece = pieces[t.at]
+			t.at, made = t.at + 1, made + 1
+			t.y = t.y + (piece.make(t.y, later) or piece.h)
+		end
+		t.done = t.at > #pieces
+		return made > 0 and Fit()
+	end
+	function t:Rest()
+		if not self.done and Step(nil, true, true) and grew then grew() end
+	end
+	if not at then
+		Step(nil, true)
+		return t
+	end
+	Step()
+	Fit()
+	at.page.shyDown = t.down + f:GetHeight()
+	if t.done then return t end
+	local function Warm(deadline)
+		if not t.done and Step(deadline, false, true) and grew then grew() end
+		return t.done
+	end
+	local function Seen()
+		if t.done then return end
+		if Step(nil, false, true) and grew then grew() end
+		if not t.done then Shy.HubWarm(Warm, true) end
+	end
+	if f:IsVisible() then
+		Shy.HubWarm(Warm, true)
+	else
+		Shy.WhenSeen(f, t, Seen)
+		Shy.HubWarm(Warm)
+	end
+	return t
 end
 
 -- Buttons
@@ -4404,6 +5679,9 @@ UI.KEY_FACE, UI.KEY_EDGE, UI.KEY_SLICE = Shy.MEDIA .. "TalkFace", Shy.MEDIA .. "
 UI.LIGHT = Shy.MEDIA .. "HoverLight"   -- light along a lit piece's top, added
 -- A press (the face pushed below its edge), the eclipse's light round a button, a forged button's bracket.
 UI.KEY_INSET, UI.KEY_HALO, UI.KEY_BRACKET = Shy.MEDIA .. "KeyInset", Shy.MEDIA .. "KeyHalo", Shy.MEDIA .. "KeyBracket"
+-- A box's edge (a checkbox): the buttons' own shape, lit on every side. A button's foot is dark, the shadow under a
+-- raised face; round an empty well on a dark page that is a side missing.
+UI.KEY_WELL = Shy.MEDIA .. "KeyWell"
 
 -- The makes, by look. A make's fields, all but `edge` left out when not worn:
 --   edge = { file, slice }     the edge's nine slice, a texel a unit
@@ -4411,7 +5689,8 @@ UI.KEY_INSET, UI.KEY_HALO, UI.KEY_BRACKET = Shy.MEDIA .. "KeyInset", Shy.MEDIA .
 --   hot                        it goes hot while lit, and on the primary
 --   gloss                      a gloss on the face's upper half (true: the family's; a number: that strong)
 --   rest                       light along its top at rest (Glass: the light in its top edge)
---   lean = { r, g, b, k }      the face leans this far to that color (Glass a cool pane, Frosted frost, Riveted steel)
+--   lean = { r, g, b, k }      the face leans this far to that color (Glass a cool pane, Frosted frost, Riveted steel);
+--                              or a function giving r, g, b, k (UI.KeyLean: a color kin to your accent)
 --   clear                      the face this opaque, the scene behind it showing through (Glass)
 --   grain / brushed / frost    a texture over the face: the hide's grain at `grain` (or, with `face`, the file
 --                              face() names, at `grain`); brushed steel and its sheen; frost at `frost`
@@ -4433,43 +5712,70 @@ UI.KEY_INSET, UI.KEY_HALO, UI.KEY_BRACKET = Shy.MEDIA .. "KeyInset", Shy.MEDIA .
 --                              at rest). A press (the face below its edge) and the words sinking come with every make
 --   own                        its own pieces are its face and edge (the game's own button art): ours are put away,
 --                              the press with them (its mark shows its own)
-UI.KEY_MAKES = {
-	-- Forged: its brackets light, the bevel goes hot and catches the light along its top.
-	forged   = { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, rim = "metal", hot = true, gloss = true, trim = "bracket", bracketRest = 0.5,
-		hover = { color = { 1, 1, 1 }, lift = 0.06, light = 0.45 } },
-	-- Glass: the pane brightens and its top edge flares.
-	steel    = { edge = { LOOK.EDGE, LOOK.EDGE_SLICE }, rim = "metal", hot = true, gloss = 0.4, rest = 0.8,
-		lean = { 0.62, 0.70, 0.86, 0.22 }, clear = 0.55, prime = "light", lift = 0.9,
-		hover = { color = { 0.85, 0.92, 1 }, lift = 0.12, light = 1 } },
-	-- Frosted: the frost lifts toward white.
-	clear    = { edge = { LOOK.PANE, LOOK.EDGE_SLICE }, rim = "white", hot = true, frost = 0.3,
-		lean = { 0.80, 0.82, 0.86, 0.22 }, prime = "dye", dye = 0.45, lift = 0.9,
-		hover = { color = { 1, 1, 1 }, lift = 0.2, light = 0.3 } },
-	-- Eclipse: the light in your color comes up round the slab; the slab itself stays dark.
-	eclipse  = { edge = { LOOK.PANE, LOOK.EDGE_SLICE }, rim = "dark", halo = true, haloRest = 0.32, prime = "halo",
-		hover = { lift = 0, light = 0, halo = 0.65 } },
-	-- Riveted: the sheen comes up across the brushed face.
-	riveted  = { edge = { LOOK.METAL_EDGE, LOOK.METAL_EDGE_SLICE }, rim = "white", hot = true, brushed = true, trim = "rivet",
-		lean = { 0.42, 0.44, 0.48, 0.32 }, foot = 0.4, prime = "dye", dye = 0.45,
-		hover = { color = { 1, 1, 1 }, lift = 0.05, light = 0.3, sheen = 0.8 } },
-}
+--   again(frame)               its own pieces painted again at rest, when the piece changed under a still pointer (a
+--                              maximize turned to restore)
+--   art                        the look's own button, drawn for it (UI.KEY_ART; a table, or a function of the piece
+--                              giving one: a dressing's, a garden's). Its files are Key<name><Part>, each state its
+--                              own drawing: Edge the rim and Face the face under it, Form the light on the face, Over
+--                              under the mouse, Held pressed, On chosen, Prime the one to press, Off out of use.
+--     name                     the files' name
+--     rim, hot                 the rim's color and whether it goes hot, when not the make's ("white": as drawn)
+--     over = { color, lift, a, rest, blend }   Over's color (yours when none; `lift` toward white), how strong under
+--                              the mouse (1) and at rest (0); added unless `blend`
+--     on, prime = { color, lift }   On's and Prime's color when not yours, lifted
+--     key = { color, lift, rest, lit, add }    Key: your color's part of the rim (the same fields; laid over
+--                              unless `add`), at `rest` and `lit`
+--     run = { period, thick, sides, color, lift, rest, lit }   RunT, R, B, L: what repeats along the sides named
+--                              ("TRBL", "TB"), `period` units long and `thick` deep, a whole number of them between
+--                              the corners; colored as a key (white when none: as drawn)
+--     halo                     Halo: the make's light round it in its own art
+--                              (With it the make names no gloss and no light along its top: Form and Over are those.)
+-- A make's lean in a color kin to your accent (Theme.Kin): `color` as its presets (`beside`) wear it, `k` how far.
+function UI.KeyLean(color, k, beside)
+	local kin = Theme.Kin(color, beside)
+	return function()
+		local r, g, b = kin()
+		return r, g, b, k
+	end
+end
+-- A built-in look's make is its UI.LOOK_BUILT entry's `key`; a look of its own file sets UI.KEY_MAKES[look].
+-- UI.KEY_MAKES[look] reads either.
+UI.KEY_MAKES = setmetatable({}, { __index = function(_, look)
+	local meta = look and UI.LookMeta(look)
+	return meta and meta.key or nil
+end })
+local BUILT = UI.LOOK_BUILT
+-- Forged: struck steel, a bevel round a face a little rounded. The bevel goes hot and its top catches fire.
+BUILT.forged.key = { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, rim = "metal", hot = true,
+	art = { name = "Forged", over = { color = C.hot } },
+	hover = { color = { 1, 1, 1 }, lift = 0.05, light = 0 } }
+-- Glass: a polished hairline round a clear pane. The pane brightens and its top edge flares.
+BUILT.steel.key = { edge = { LOOK.EDGE, LOOK.EDGE_SLICE }, rim = "metal", hot = true,
+	lean = UI.KeyLean({ 0.62, 0.70, 0.86 }, 0.22, { "emerald", "spellglass" }), clear = 0.55, prime = "light", lift = 0.9,
+	art = { name = "Glass", over = { color = Theme.Kin({ 0.85, 0.92, 1 }, { "emerald", "spellglass" }) } },
+	hover = { color = Theme.Kin({ 0.85, 0.92, 1 }, { "emerald", "spellglass" }), lift = 0.1, light = 0 } }
+-- Frosted: a pane of cool frosted glass in a white hairline, frost grown in from its corners. The frost thickens.
+BUILT.clear.key = { edge = { LOOK.PANE, LOOK.EDGE_SLICE }, rim = "white", hot = true, frost = 0.12,
+	lean = UI.KeyLean({ 0.30, 0.34, 0.40 }, 0.2, { "arctic", "aurora" }), prime = "dye", dye = 0.45, lift = 0.9,
+	art = { name = "Frosted", over = { color = { 1, 1, 1 }, a = 0.85 } },
+	hover = { color = { 1, 1, 1 }, lift = 0.1, light = 0 } }
+-- Eclipse: the light in your color comes up round the slab and over its lip; the slab itself stays dark.
+BUILT.eclipse.key = { edge = { LOOK.PANE, LOOK.EDGE_SLICE }, rim = "dark", halo = true, haloRest = 0.32, prime = "halo",
+	art = { name = "Eclipse", rim = "white", halo = true, over = { lift = 0.3, a = 0.9 } },
+	hover = { lift = 0, light = 0, halo = 0.75 } }
+-- Riveted: a brushed plate, darker to its foot. The sheen comes up across it.
+BUILT.riveted.key = { edge = { LOOK.METAL_EDGE, LOOK.METAL_EDGE_SLICE }, rim = "white", hot = true, brushed = true, trim = "rivet",
+	lean = UI.KeyLean({ 0.42, 0.44, 0.48 }, 0.32, { "ironclad", "gunmetal", "dwarven", "forgefire" }), prime = "dye", dye = 0.45,
+	art = { name = "Riveted", over = { color = { 1, 1, 1 }, a = 0.9 } },
+	hover = { color = { 1, 1, 1 }, lift = 0.04, light = 0, sheen = 0.8 } }
 function UI.KeyMake(look)
-	return UI.KEY_MAKES[look] or UI.KEY_MAKES.forged
+	return UI.KEY_MAKES[look] or UI.KEY_MAKES[Theme.LOOK_DEFAULT]
 end
 
--- Heritage: the game's own red button (128-RedButton) cut in nine: its corners and rim from the ends' outer EDGE
--- texels, the face from its middle, so the rim stands RIM units wide on a piece of any size (a tall card wears the
--- same thin rim as a button), less on one too small for it. Without its color and tinted in yours unless the look
--- wears the game's own colors, its light laid again, added, as the heritage frame's is (its Shine); held, its own art
--- turned half round (lit from the other side: pushed in); out of use the game's disabled art; under the mouse its
--- highlight in your color.
-do
-local RED = "128-RedButton"
-local WHITE_EDGE = { 1, 1, 1 }   -- the game's own colors
-local HERITAGE_KEY = { EDGE = 32, RIM = 5 }
--- A slice of an atlas, as the game's NineSlice crops one: its file, and the part of it from u0 to u1 across and v0 to
--- v1 down (0 to 1 of the atlas's own picture).
-local function Cut(t, name, u0, u1, v0, v1)
+-- UI.AtlasCut(t, name, u0, u1, v0, v1): a slice of an atlas, as the game's NineSlice crops one: its file, and the
+-- part of it from u0 to u1 across and v0 to v1 down (0 to 1 of the atlas's own picture); u1 before u0 mirrors it.
+-- False: no such atlas.
+function UI.AtlasCut(t, name, u0, u1, v0, v1)
 	local info = C_Texture.GetAtlasInfo(name)
 	if not info then return false end
 	local l, r, top, bottom = info.leftTexCoord, info.rightTexCoord, info.topTexCoord, info.bottomTexCoord
@@ -4481,201 +5787,7 @@ local function Cut(t, name, u0, u1, v0, v1)
 	t.shyAtlas = name
 	return true
 end
--- UI.AtlasCut(t, name, u0, u1, v0, v1): the same cut on any texture (u1 before u0 mirrors it). False: no such atlas.
-UI.AtlasCut = Cut
-local function HeritageMark(f, lit, down, primary)
-	local parts = f.heritageButton
-	local w, h = f:GetSize()
-	if issecretvalue(w) or issecretvalue(h) or not (w and h) or w <= 0 or h <= 0 then return end
-	local left, right = C_Texture.GetAtlasInfo(RED .. "-Left"), C_Texture.GetAtlasInfo(RED .. "-Right")
-	if not (left and right and left.height > 0 and left.width > 0 and right.width > 0) then return end
-	local game = Theme.LookOption("heritage", "color") == "game"
-	local shine = game and 0 or (Theme.LookOption("heritage", "shine") or 55) / 100
-	local off = f.IsEnabled and not f:IsEnabled()
-	-- Held, its own art turned about: the light from the other side, so the face reads as pushed in (the game's
-	-- pressed art moves its face down and right, which no slicing keeps whole on a tall piece).
-	local state = off and "-Disabled" or ""
-	local turned = down and not off
-	-- The rim: RIM units, no more than the art at the piece's height gives it, nor half the piece.
-	local K = HERITAGE_KEY
-	local rim = min(K.RIM, h * K.EDGE / left.height, w / 2, h / 2)
-	-- Placed, cut and greyed again only when what they go by changed: a slice placed anew has no place on screen
-	-- until the next frame, and a ramp tinted then shows its key color for that frame (the lit card flashing as
-	-- another is pointed at).
-	if parts.rim ~= rim then
-		parts.rim = rim
-		-- Each line between slices held to the edge it is nearest (so a piece sized again keeps its rim).
-		local xs = { { "LEFT", 0 }, { "LEFT", rim }, { "RIGHT", -rim }, { "RIGHT", 0 } }
-		local ys = { { "TOP", 0 }, { "TOP", -rim }, { "BOTTOM", rim }, { "BOTTOM", 0 } }
-		for i = 1, 18 do
-			local at = (i - 1) % 9
-			local row, col = floor(at / 3) + 1, at % 3 + 1
-			local x0, x1, y0, y1 = xs[col], xs[col + 1], ys[row], ys[row + 1]
-			local t = parts[i]
-			t:ClearAllPoints()
-			t:SetPoint("TOPLEFT", f, y0[1] .. x0[1], x0[2], y0[2])
-			t:SetPoint("BOTTOMRIGHT", f, y1[1] .. x1[1], x1[2], y1[2])
-		end
-	end
-	if parts.state ~= state or parts.turned ~= turned then
-		parts.state, parts.turned = state, turned
-		local ev = K.EDGE / left.height
-		local cols = {   -- each column's atlas and the part of it across
-			{ RED .. "-Left" .. state, 0, K.EDGE / left.width },
-			{ "_" .. RED .. "-Center" .. state, 0, 1 },
-			{ RED .. "-Right" .. state, 1 - K.EDGE / right.width, 1 },
-		}
-		local rows = { { 0, ev }, { ev, 1 - ev }, { 1 - ev, 1 } }
-		for i = 1, 18 do
-			local at = (i - 1) % 9
-			local col, row = at % 3 + 1, floor(at / 3) + 1
-			if turned then
-				-- (each slice the opposite one's, its coordinates run backward: the art half a turn round)
-				local c, v = cols[4 - col], rows[4 - row]
-				parts[i].shyCut = Cut(parts[i], c[1], c[3], c[2], v[2], v[1])
-			else
-				local c, v = cols[col], rows[row]
-				parts[i].shyCut = Cut(parts[i], c[1], c[2], c[3], v[1], v[2])
-			end
-		end
-	end
-	local glow = parts[19]
-	if parts.game ~= game then
-		parts.game = game
-		for i = 1, 19 do parts[i]:SetDesaturated(not game) end
-	end
-	local accent = UI.LookAccent(f)
-	for i = 1, 18 do
-		local t, added = parts[i], i > 9
-		Theme.Tint(t, game and WHITE_EDGE or accent, added and shine * (primary and 1.3 or 1) or 1)
-		-- (a tint leaving a ramp gives the texture its file back, which takes its cut with it: the cut again)
-		local uv = t.shyUV
-		if uv then t:SetTexCoord(uv[1], uv[2], uv[3], uv[4]) end
-		t:SetShown(t.shyCut and (not added or shine > 0))
-	end
-	-- Its highlight under the mouse, eased in and out as every hover is.
-	Theme.Tint(glow, game and WHITE_EDGE or accent, 1)
-	glow:Show()
-	UI.KeyFade(glow, (lit and not off) and 0.6 or 0)
-end
-UI.KEY_MAKES.heritage = { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true,
-	build = function(f)
-		local parts = {}
-		for i = 1, 18 do
-			parts[i] = f:CreateTexture(nil, "BACKGROUND", nil, i <= 9 and 1 or 2)
-			if i > 9 then parts[i]:SetBlendMode("ADD") end
-		end
-		for i = 1, 18 do parts[i]:SetHorizTile(false) end
-		local glow = f:CreateTexture(nil, "ARTWORK", nil, 0)
-		glow:SetAtlas(RED .. "-Highlight")
-		glow:SetAllPoints()
-		glow:SetBlendMode("ADD")
-		glow:SetAlpha(0)   -- (unlit until a hover eases it up: never a frame at full)
-		parts[19] = glow
-		f.heritageButton = parts
-		return parts
-	end,
-	mark = HeritageMark }
-end
--- Native: the game's own buttons, as its templates make them. A button is UI-Panel-Button (UIPanelButtonTemplate's),
--- Down while held, Disabled out of use, and the template's highlight under the mouse. Cut in nine: its ends 12
--- texels wide and its rims ROW texels tall at the art's own size (less on a piece too small for them), only the
--- middle stretched, so a tall card wears the same rim as a button (three slices sized by the height swelled a card's
--- ends and corners). At a button's own 22 the same picture as the template's. A window's × (UI.Close) is the game's red close button
--- (UIPanelCloseButton's RedButton-Exit), over the whole of it.
-do
-local PANEL = "Interface\\Buttons\\UI-Panel-Button-"
--- (Texels of its 128 by 32 file: the art 80 by 22 from its top left; columns at 0, 12, 68, 80, rows at 0, ROW, 22 - ROW,
--- 22.)
-local SLICE = { END = 12, TALL = 22, ROW = 7, FILE_W = 128, FILE_H = 32, ART_W = 80,
-	L = { 0, 0.09375 }, M = { 0.09375, 0.53125 }, R = { 0.53125, 0.625 }, V = 0.6875 }
-local ROWS = { { 0, SLICE.ROW / SLICE.FILE_H }, { SLICE.ROW / SLICE.FILE_H, (SLICE.TALL - SLICE.ROW) / SLICE.FILE_H },
-	{ (SLICE.TALL - SLICE.ROW) / SLICE.FILE_H, SLICE.V } }
-local COLS = { SLICE.L, SLICE.M, SLICE.R }
-local EXIT = { up = "RedButton-Exit", down = "RedButton-exit-pressed", off = "RedButton-Exit-Disabled", lit = "RedButton-Highlight" }
-local EXPAND = { up = "RedButton-Expand", down = "RedButton-Expand-Pressed", off = "RedButton-Expand-Disabled" }
-local CONDENSE = { up = "RedButton-Condense", down = "RedButton-Condense-Pressed", off = "RedButton-Condense-disabled" }
--- The ends and rims at the art's own size (its texel a unit at a button's 22), smaller only on a piece too small for
--- them, never past half of it. (Fitted as it is sized too.)
-local function NativeCaps(f)
-	local parts = f.nativeButton
-	local w, h = f:GetSize()
-	if not parts or issecretvalue(w) or issecretvalue(h) or not (w and h) or w <= 0 or h <= 0 then return false end
-	local k = min(1, h / SLICE.TALL)
-	local cap, rim = min(SLICE.END * k, w / 2), min(SLICE.ROW * k, h / 2)
-	if parts.cap ~= cap or parts.rim ~= rim then
-		parts.cap, parts.rim = cap, rim
-		local xs = { { "LEFT", 0 }, { "LEFT", cap }, { "RIGHT", -cap }, { "RIGHT", 0 } }
-		local ys = { { "TOP", 0 }, { "TOP", -rim }, { "BOTTOM", rim }, { "BOTTOM", 0 } }
-		for i, t in ipairs(parts.slices) do
-			local row, col = floor((i - 1) / 3) + 1, (i - 1) % 3 + 1
-			local x0, x1, y0, y1 = xs[col], xs[col + 1], ys[row], ys[row + 1]
-			t:ClearAllPoints()
-			t:SetPoint("TOPLEFT", f, y0[1] .. x0[1], x0[2], y0[2])
-			t:SetPoint("BOTTOMRIGHT", f, y1[1] .. x1[1], x1[2], y1[2])
-		end
-	end
-	return true
-end
-local function NativeMark(f, lit, down)
-	local parts = f.nativeButton
-	local off = f.IsEnabled and not f:IsEnabled()
-	if f.cross or f.maxi then
-		-- (The × and the maximize: the game's red buttons over our glyph, the highlight added under the mouse.)
-		for _, t in ipairs(parts.slices) do t:Hide() end
-		parts.glow:Hide()
-		local art = f.cross and EXIT or f.maxed and CONDENSE or EXPAND
-		parts.exit:SetAtlas(off and art.off or down and art.down or art.up)
-		-- The whole button in the game art's color while its art is tinted (UI.NativeMetal), else the game's red.
-		local metal = UI.NativeMetal and UI.NativeMetal()
-		parts.exit:SetDesaturated(metal ~= nil)
-		parts.exit:SetVertexColor(metal and metal[1] or 1, metal and metal[2] or 1, metal and metal[3] or 1)
-		parts.exit:Show()
-		parts.exitLit:SetShown(lit and not off)
-		return
-	end
-	parts.exit:Hide()
-	parts.exitLit:Hide()
-	if not NativeCaps(f) then return end
-	-- (A choice that is on or off: the game's button while it is on, its dark one while it isn't.)
-	local s = f.shyPress
-	local idle = s and s.toggle and not s.on and not down
-	local file = PANEL .. ((off or idle) and "Disabled" or down and "Down" or "Up")
-	for i, t in ipairs(parts.slices) do
-		local u, v = COLS[(i - 1) % 3 + 1], ROWS[floor((i - 1) / 3) + 1]
-		t:SetTexture(file)
-		t:SetTexCoord(u[1], u[2], v[1], v[2])
-		t:Show()
-	end
-	parts.glow:SetShown(lit and not off)
-end
--- (Painted again at rest: a maximize turned to restore while nothing about the pointer changed.)
-function UI.NativeMarkAgain(f) NativeMark(f, false, false) end
-UI.KEY_MAKES.native = { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true,
-	build = function(f)
-		local slices = {}
-		for i = 1, 9 do slices[i] = f:CreateTexture(nil, "BACKGROUND", nil, 1) end
-		local glow = f:CreateTexture(nil, "ARTWORK", nil, 0)
-		glow:SetTexture(PANEL .. "Highlight")
-		glow:SetTexCoord(0, 0.625, 0, SLICE.V)
-		glow:SetBlendMode("ADD")
-		glow:SetAllPoints()
-		-- The ×: over its cross (OVERLAY), the whole button.
-		local exit = f:CreateTexture(nil, "OVERLAY", nil, 6)
-		exit:SetAllPoints()
-		local exitLit = f:CreateTexture(nil, "OVERLAY", nil, 7)
-		exitLit:SetAtlas(EXIT.lit)
-		exitLit:SetBlendMode("ADD")
-		exitLit:SetAllPoints()
-		local parts = { slices = slices, glow = glow, exit = exit, exitLit = exitLit }
-		f.nativeButton = parts
-		if f.HasScript and f:HasScript("OnSizeChanged") then f:HookScript("OnSizeChanged", NativeCaps) end
-		local all = { glow, exit, exitLit }
-		for _, t in ipairs(slices) do all[#all + 1] = t end
-		return all
-	end,
-	mark = NativeMark }
-end
+
 -- The marks' measures (units): the eclipse's light reaches HALO past the piece (its art's slice HALO_SLICE); a
 -- bracket is BRACKET a side; a face's texture stands FACE_IN in, its corners hidden under the edge; a rivet ROW
 -- across, its middle SEW in from both its edges, none on a piece under WIDE x TALL.
@@ -4686,7 +5798,12 @@ local KEY = { HALO = 6, HALO_SLICE = 12, BRACKET = 4, FACE_IN = 1.5,
 	DARK = { 0, 0, 0 }, WHITE = { 1, 1, 1 }, SHEEN = 0.35, GLYPH_LC = 45,
 	HOVER = { color = { 1, 1, 1 }, lift = 0.06, light = 0.4, halo = 0.6 },
 	TONE = { rest = 0.24, hot = 0.42, held = 0.14, edge = 0.7 },
-	RIVET = { row = 6, sew = 4.5, wide = 40, tall = 20 }, FOOT = 7 }
+	RIVET = { row = 6, sew = 4.5, wide = 40, tall = 20 }, FOOT = 7,
+	-- round: the theme's changes so far; painted: frame -> the round it was last painted whole in.
+	-- AHEAD: buttons made out of sight, dressed at rest. WAIT seconds after logging in (past what others begin at
+	-- five: a frame never pays for both); SHARE ms a frame.
+	round = 0, painted = setmetatable({}, { __mode = "k" }),
+	AHEAD = { WAIT = 6, SHARE = 1, list = {}, first = 1, last = 0, due = setmetatable({}, { __mode = "k" }) } }
 
 local KeyFit   -- what goes by a piece's size: its corners, its rivets (below)
 
@@ -4700,15 +5817,21 @@ local function Corners(f)
 	if cap == f.shyCorners then return end
 	f.shyCorners = cap
 	for _, t in ipairs(f.shySlices) do
-		local m = min(t.shyMargin or UI.KEY_SLICE, cap)
-		t:SetTextureSliceMargins(m, m, m, m)
+		-- (One in a look's own art is laid with it: KEY.ArtFit. shyM: what it was given here, forgotten by
+		-- whatever else gives it margins.)
+		if not t.shyArt then
+			local m = min(t.shyMargin or UI.KEY_SLICE, cap)
+			if t.shyM ~= m then
+				t.shyM = m
+				t:SetTextureSliceMargins(m, m, m, m)
+			end
+		end
 	end
 end
 
 local function KeySliced(f, file, layer, sub)
 	local t = f:CreateTexture(nil, layer, nil, sub)
-	t:SetTexture(file)
-	t:SetTextureSliceMargins(UI.KEY_SLICE, UI.KEY_SLICE, UI.KEY_SLICE, UI.KEY_SLICE)
+	UI.Mipped(t, file)
 	t:SetAllPoints()
 	-- (Its edge is a line a pixel thin: snapped to the grid where the box stands between two pixels, a checkbox in a
 	-- row of an odd height, its bottom line vanished. Drawn where it truly lies, as UI.Skin's edges are.)
@@ -4719,8 +5842,17 @@ local function KeySliced(f, file, layer, sub)
 		f:HookScript("OnSizeChanged", function(self) KeyFit(self) end)
 	end
 	f.shySlices[#f.shySlices + 1] = t
-	f.shyCorners = nil
-	Corners(f)
+	-- Its corners as the piece's fit: this one alone where they are known, else every slice once it has a size.
+	local cap = f.shyCorners
+	if not cap then
+		Corners(f)
+		cap = f.shyCorners
+	end
+	local m = cap and min(UI.KEY_SLICE, cap) or UI.KEY_SLICE
+	if t.shyM ~= m then
+		t.shyM = m
+		t:SetTextureSliceMargins(m, m, m, m)
+	end
 	return t
 end
 
@@ -4730,19 +5862,20 @@ function UI.LookGloss()
 	return (select(5, UI.LookStrip(Theme.Look(), 0, 0, 0, 1))) == true
 end
 
-function UI.Keyed(f)
+-- edge: its edge's art when not the buttons' (UI.KEY_WELL, a box).
+function UI.Keyed(f, edge)
 	f.fill = KeySliced(f, UI.KEY_FACE, "BACKGROUND", 0)
 	Theme.Tint(f.fill, C.bg, 0.94)
 	-- The gloss from just under the top edge to the middle, at any height (over a make's face texture).
 	f.gloss = f:CreateTexture(nil, "BACKGROUND", nil, 3)
-	f.gloss:SetTexture(UI.GLOSS)
+	UI.Mipped(f.gloss, UI.GLOSS)
 	f.gloss:SetPoint("TOPLEFT", 3, -2)
 	f.gloss:SetPoint("BOTTOMRIGHT", f, "RIGHT", -3, 0)
 	f.gloss:SetAlpha(0.18)
-	f.edge = KeySliced(f, UI.KEY_EDGE, "BORDER", 0)
+	f.edge = KeySliced(f, edge or UI.KEY_EDGE, "BORDER", 0)
 	Theme.Tint(f.edge, Theme.skin.metal)
 	f.light = f:CreateTexture(nil, "ARTWORK")
-	f.light:SetTexture(UI.LIGHT)
+	UI.Mipped(f.light, UI.LIGHT)
 	f.light:SetBlendMode("ADD")
 	Theme.Tint(f.light, Theme.light)
 	f.light.shyTintBeforeFade = function()
@@ -4762,6 +5895,7 @@ end
 -- lit state (the accent: what is picked). It must be a Button (the make follows a button's states).
 --   UI.KeyPlate(button)   button:SetTone(color | nil, lit)   (Theme.Accent: lit in your color, untoned)
 function UI.KeyPlate(f)
+	f.shyKeyPlate = true   -- (a surface, not a button: a look may dress the two apart)
 	UI.KeyPress(f, { fill = C.bg })
 	f:EnableMouse(false)
 	local tone = f.SetTone
@@ -4819,16 +5953,21 @@ end
 function KeyFit(f)
 	if f.shySlices then Corners(f) end
 	Studs(f)
+	KEY.ArtFit(f)
 end
 -- For a make on a game button (Kit:Key): its measures, and its rivets laid on a holder (shyStuds, shyKeyMake,
 -- shyPlate, shyPlateOf: the plate they stand on); studded ones laid again on a new scale.
 UI.KEY_MEASURES = KEY
 
--- Rivets are laid again when the UI's scale or a HUD piece's changes (KEY.studded: the pieces wearing them).
+-- Rivets and a look's own art are laid again when the UI's scale or a HUD piece's changes (KEY.studded: the pieces
+-- wearing them).
 KEY.studded = setmetatable({}, { __mode = "k" })
 do
 	local function Restud()
-		for f in pairs(KEY.studded) do Studs(f) end
+		for f in pairs(KEY.studded) do
+			Studs(f)
+			KEY.ArtFit(f)
+		end
 	end
 	-- A HUD piece given a new scale moves only what stands in it on the pixel grid: its own frames and regions
 	-- are fitted again, walked down from it, and nothing else on the screen is touched. (Nothing is made: the
@@ -4853,7 +5992,10 @@ do
 		local h = Kin.housingOf[f]
 		if h and studded[h] then UI.LookFit(h) end
 		UI.GroupLay(f)
-		if KEY.studded[f] then Studs(f) end
+		if KEY.studded[f] then
+			Studs(f)
+			KEY.ArtFit(f)
+		end
 		Regions(f:GetRegions())
 		if depth < 24 then Kids(depth + 1, f:GetChildren()) end
 	end
@@ -4866,8 +6008,308 @@ do
 	restud:SetScript("OnEvent", Restud)
 end
 function UI.KeyLay(holder)
-	if holder.shyStuds then KEY.studded[holder] = true end
+	if holder.shyStuds or holder.shyArt then KEY.studded[holder] = true end
 	Studs(holder)
+	KEY.ArtFit(holder)
+end
+
+-- A look's own button (a make's `art`): drawn DENSE texels a unit, a corner SLICE units, and laid crisp as a
+-- housing's frame is (Kin.LayOne): a texel on a whole pixel, or a pixel on a texel of a smaller level. A halo
+-- reaches REACH units past the plate. Its pieces stand on a holder: a button of ours, or a game button's set
+-- (Kit:Key), which names its plate (shyPlateOf) and its frame (owner).
+--   UI.KeyArt(make, piece) -> the art the make wears on it (no piece: as the theme has it), or nil
+--   UI.KeyArtWear(holder, art, new)   -- its pieces made (new(key, kind) -> a texture: "form", "key", "run",
+--                                     -- "over") and given their files; nil puts them away
+--   UI.KeyArtSlice(holder, key, art, part, file, margin)   -- one of the holder's own slices (its edge, its press)
+--                                     -- in the art's `part`, or back in `file` at `margin`
+--   UI.KeyArtMark(holder, plate, hov, press, on, primary, off, easing)   -- shown for a state: how far under the
+--                                     -- mouse and held (0 to 1), chosen, the primary, out of use. Every piece is made
+--                                     -- when the art is first worn: a state only shows, hides and fades them
+UI.KEY_ART = { SLICE = 6, DENSE = 2, REACH = 6, SIDES = { "T", "R", "B", "L" },
+	PARTS = { "artFace", "artForm", "artKey", "artOver", "artOn", "artPrime", "artOff" }, LIT = { lift = 0.35 } }
+do
+	local ART = UI.KEY_ART
+	ART.MARGIN, ART.OUT = ART.SLICE * ART.DENSE, ART.REACH * ART.DENSE
+	for _, side in ipairs(ART.SIDES) do ART.PARTS[#ART.PARTS + 1] = "artRun" .. side end
+
+	function UI.KeyArt(make, f)
+		local art = make.art
+		if type(art) == "function" then return art(f) end
+		return art
+	end
+	-- (Each art's files named once: a look worn asks for every part of every key.)
+	ART.files = setmetatable({}, { __mode = "k" })   -- art -> part -> file
+	function UI.KeyArtFile(art, part)
+		local files = ART.files[art]
+		if not files then
+			files = {}
+			ART.files[art] = files
+		end
+		local file = files[part]
+		if not file then
+			file = Shy.MEDIA .. "Key" .. art.name .. part
+			files[part] = file
+		end
+		return file
+	end
+
+	-- The scale a texel of it is drawn at where `region` stands: a whole number of pixels, or a level's share.
+	local function Scale(region)
+		local per = UI.Per(region)
+		if not per then return 1 / ART.DENSE end
+		local p = UI.Step(per) / ART.DENSE
+		if p > 1 and p ~= floor(p) then p = UI.Step(per / ART.DENSE) end
+		return p / per
+	end
+	ART.Scale = Scale
+
+	-- A slice of it on the plate, `out` texels past it, its corners `texels` (never over half the piece: `room`).
+	-- (A scaled region reads its offsets in its own units: a texel each.)
+	local function Lay(t, to, k, texels, out, room)
+		if t.shyArtK ~= k then
+			t.shyArtK = k
+			t:SetScale(k)
+		end
+		if t.shyArtOut ~= out or t.shyArtTo ~= to then
+			t.shyArtOut, t.shyArtTo = out, to
+			t:ClearAllPoints()
+			t:SetPoint("TOPLEFT", to, "TOPLEFT", -out, out)
+			t:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", out, -out)
+		end
+		local m = room and min(texels, room + out) or texels
+		if t.shyArtM ~= m then
+			t.shyArtM = m
+			t:SetTextureSliceMargins(m, m, m, m)
+		end
+	end
+
+	function UI.KeyArtSlice(h, key, art, part, file, margin)
+		local t = h[key]
+		if not t then return end
+		local to = h.shyPlateOf or h
+		-- (shyM: the corners' margin it was given, forgotten here: the art's are its own, and one told goes as told)
+		if art then
+			UI.Mipped(t, UI.KeyArtFile(art, part))
+			t.shyArt, t.shyM = true, nil
+			return
+		end
+		UI.Mipped(t, file)
+		if t.shyArt then
+			t.shyArt, t.shyArtK, t.shyArtOut, t.shyArtTo, t.shyArtM = nil, nil, nil, nil, nil
+			t:SetScale(1)
+			t:ClearAllPoints()
+			t:SetAllPoints(to)
+		end
+		if margin then
+			t.shyM = nil
+			t:SetTextureSliceMargins(margin, margin, margin, margin)
+		end
+	end
+
+	-- The pieces only a state wears (chosen, the primary, out of use, under the mouse): made the first time it shows,
+	-- laid where the rest stand. Most buttons are never chosen, the primary or out of use.
+	ART.LATER = { artOn = { "on", "On", "ADD" }, artPrime = { "prime", "Prime" }, artOff = { "off", "Off" }, artOver = { "over", "Over" } }
+	function ART.Later(h, key)
+		local art, spec = h.shyArt, ART.LATER[key]
+		local t, made = h[key], false
+		if not t then
+			t, made = h.shyArtNew(key, spec[1]), true
+			h[key] = t
+		end
+		UI.Mipped(t, UI.KeyArtFile(art, spec[2]))
+		if key == "artOver" then t:SetBlendMode(art.over.blend and "BLEND" or "ADD")
+		elseif spec[3] then t:SetBlendMode(spec[3]) end
+		if made then UI.KeyArtLay(h, t) end
+		return t
+	end
+	-- One piece made after the rest were laid: laid where they are (none yet: KEY.ArtFit lays it with them).
+	function UI.KeyArtLay(h, t)
+		local w, tall, k = h.shyArtW, h.shyArtH, h.shyArtAt
+		if w then Lay(t, h.shyPlateOf or h, k, ART.MARGIN, 0, w > 0 and tall > 0 and floor(min(w, tall) / k / 2) or nil) end
+	end
+
+	function UI.KeyArtWear(h, art, new)
+		local was = h.shyArt
+		h.shyArt, h.shyArtW, h.shyArtNew = art, nil, new
+		if not art then
+			if was then
+				for _, key in ipairs(ART.PARTS) do
+					if h[key] then h[key]:Hide() end
+				end
+			end
+			return
+		end
+		local function Part(key, kind, part, wrapH, wrapV)
+			local t = h[key]
+			if not t then
+				t = new(key, kind)
+				h[key] = t
+			end
+			UI.Mipped(t, UI.KeyArtFile(art, part), wrapH, wrapV)
+			return t
+		end
+		-- (A game button's plate is what the rest stands on: its face in the art is a piece of its own.)
+		if h.shyPlateOf then Part("artFace", "face", "Face") end
+		Part("artForm", "form", "Form")
+		-- (a state's pieces made already: in this art now)
+		for key in pairs(ART.LATER) do
+			if h[key] and (key ~= "artOver" or art.over) then ART.Later(h, key) end
+		end
+		if art.key then Part("artKey", "key", "Key"):SetBlendMode(art.key.add and "ADD" or "BLEND") end
+		local run = art.run
+		for _, side in ipairs(ART.SIDES) do
+			local key = "artRun" .. side
+			local worn = run ~= nil and run.sides:find(side, 1, true) ~= nil
+			if worn then
+				local flat = side == "T" or side == "B"
+				Part(key, "run", "Run" .. side, flat and "REPEAT" or "CLAMP", flat and "CLAMP" or "REPEAT")
+			end
+			if h[key] then h[key].shyWorn = worn end
+		end
+	end
+
+	-- What repeats along a side: a whole number of its periods between the corners, none on a side too short.
+	local function Run(t, side, to, k, long, run)
+		local period = run.period * ART.DENSE
+		local n = floor(long / period + 0.5)
+		t.shyRoom = n >= 1
+		if n < 1 then return end
+		if t.shyArtK ~= k then
+			t.shyArtK = k
+			t:SetScale(k)
+		end
+		local m, thick = ART.MARGIN, run.thick * ART.DENSE
+		t:ClearAllPoints()
+		if side == "T" or side == "B" then
+			local at = side == "T" and "TOP" or "BOTTOM"
+			t:SetPoint(at .. "LEFT", to, at .. "LEFT", m, 0)
+			t:SetPoint(at .. "RIGHT", to, at .. "RIGHT", -m, 0)
+			t:SetHeight(thick)
+			t:SetTexCoord(0, n, 0, 1)
+		else
+			t:SetPoint("TOP" .. (side == "L" and "LEFT" or "RIGHT"), to, "TOP" .. (side == "L" and "LEFT" or "RIGHT"), 0, -m)
+			t:SetPoint("BOTTOM" .. (side == "L" and "LEFT" or "RIGHT"), to, "BOTTOM" .. (side == "L" and "LEFT" or "RIGHT"), 0, m)
+			t:SetWidth(thick)
+			t:SetTexCoord(0, 1, 0, n)
+		end
+	end
+
+	-- Its pieces laid where the plate stands now: again at every new size and scale.
+	function KEY.ArtFit(h)
+		local art = h.shyArt
+		if not art then return end
+		local to = h.shyPlateOf or h
+		local w, tall = to:GetSize()
+		local sized = w and tall and not issecretvalue(w) and not issecretvalue(tall) and w > 0 and tall > 0 or false
+		local k = Scale(to)
+		if not sized then w, tall = 0, 0 end
+		if h.shyArtW == w and h.shyArtH == tall and h.shyArtAt == k then return end
+		h.shyArtW, h.shyArtH, h.shyArtAt = w, tall, k
+		local room = sized and floor(min(w, tall) / k / 2) or nil
+		for _, key in ipairs(ART.OWN) do
+			local t = h[key]
+			if t and t.shyArt then Lay(t, to, k, ART.MARGIN, 0, room) end
+		end
+		for _, key in ipairs(ART.SLICES) do
+			if h[key] then Lay(h[key], to, k, ART.MARGIN, 0, room) end
+		end
+		if h.halo and h.halo.shyArt then Lay(h.halo, to, k, ART.MARGIN + ART.OUT, ART.OUT, room) end
+		local run = art.run
+		for _, side in ipairs(ART.SIDES) do
+			local t = h["artRun" .. side]
+			if t then
+				if run and t.shyWorn and sized then
+					Run(t, side, to, k, ((side == "T" or side == "B") and w or tall) / k - 2 * ART.MARGIN, run)
+				else
+					t.shyRoom = false
+				end
+			end
+		end
+	end
+	-- A holder's own slices that wear the art's files (UI.KeyArtSlice), and the art's own.
+	ART.OWN = { "fill", "lift", "wash", "shyWash", "edge", "hot", "inset" }
+	ART.SLICES = { "artFace", "artForm", "artKey", "artOver", "artOn", "artPrime", "artOff" }
+
+	-- (A game button's set wears the theme's color: only a piece of ours may carry its own.)
+	local function Ink(t, spec, h)
+		local r, g, b = Color(spec.color or UI.LookAccent(not h.shyPlateOf and h or nil))
+		local k = spec.lift
+		if k then r, g, b = r + (1 - r) * k, g + (1 - g) * k, b + (1 - b) * k end
+		t:SetVertexColor(r, g, b, 1)
+	end
+
+	function UI.KeyArtMark(h, plate, hov, press, on, primary, off, easing)
+		local art = h.shyArt
+		local show = plate and art ~= nil
+		local live = show and not off
+		local up = hov * (1 - press)
+		local lit = (on or primary) and 1 or hov
+		-- (a state's own piece, the first time it is worn: inked now, whatever is easing)
+		if live and on and not h.artOn then Ink(ART.Later(h, "artOn"), art.on or ART.LIT, h) end
+		if live and primary and not h.artPrime then Ink(ART.Later(h, "artPrime"), art.prime or ART.LIT, h) end
+		if show and off and not h.artOff then ART.Later(h, "artOff") end
+		local o = show and not off and not h.artOver and art.over or nil
+		if o and (o.rest or 0) * (1 - 0.5 * press) + ((o.a or 1) - (o.rest or 0)) * up > 0.004 then Ink(ART.Later(h, "artOver"), o, h) end
+		if h.artFace then h.artFace:SetShown(show) end
+		-- Out of use: the light on its face gone, its own drawing over it.
+		if h.artForm then
+			h.artForm:SetShown(live)
+			if live then h.artForm:SetAlpha(1 / (1 + 1.5 * press)) end
+		end
+		if h.artOff then h.artOff:SetShown(show and off or false) end
+		-- Chosen, and the one to press: each its own drawing, dimmer held.
+		if h.artOn then
+			local shown = live and on or false
+			h.artOn:SetShown(shown)
+			if shown then
+				if not easing then Ink(h.artOn, art.on or ART.LIT, h) end
+				h.artOn:SetAlpha(1 - 0.5 * press)
+			end
+		end
+		if h.artPrime then
+			local shown = live and primary or false
+			h.artPrime:SetShown(shown)
+			if shown then
+				if not easing then Ink(h.artPrime, art.prime or ART.LIT, h) end
+				h.artPrime:SetAlpha(1 - 0.4 * press)
+			end
+		end
+		if off then lit, up = 0, 0 end
+		local key = show and art.key or nil
+		if h.artKey then
+			h.artKey:SetShown(key ~= nil)
+			if key then
+				if not easing then Ink(h.artKey, key, h) end
+				local rest = key.rest or 1
+				h.artKey:SetAlpha((rest + ((key.lit or 1) - rest) * lit) * (1 - 0.4 * press))
+			end
+		end
+		local run = show and art.run or nil
+		for _, side in ipairs(ART.SIDES) do
+			local t = h["artRun" .. side]
+			if t then
+				local worn = run ~= nil and t.shyWorn and t.shyRoom or false
+				t:SetShown(worn)
+				if worn then
+					if not easing then Ink(t, run, h) end
+					local rest = run.rest or 1
+					t:SetAlpha((rest + ((run.lit or 1) - rest) * lit) * (1 - 0.4 * press))
+				end
+			end
+		end
+		local over = show and art.over or nil
+		if h.artOver then
+			local a = 0
+			if over and not off then
+				local peak, rest = over.a or 1, over.rest or 0
+				a = rest + (peak - rest) * up - rest * 0.5 * press
+			end
+			-- (Its color before it rises: a state is laid before it eases.)
+			if over and not easing then Ink(h.artOver, over, h) end
+			h.artOver:SetShown(a > 0.004)
+			h.artOver:SetAlpha(a)
+		end
+	end
 end
 
 -- Hover atlases (KEY_FACE and the like): vertex tint before alpha rises, without Theme.Tint's Lay (SetTexture
@@ -4886,7 +6328,7 @@ end
 -- mouse down or up, so lift, wash, light and the pressed inset crossfade smoothly.
 local blendAnims = setmetatable({}, { __mode = "k" })   -- s -> { hov = { from, to, t }, press = ... }
 local fader, FadeStep
-local FADE = 0.16   -- hover/press blend and texture fades (seconds)
+local FADE = UI.MOTION.fade   -- hover/press blend and texture fades (seconds)
 
 local function EaseBlend(s, key, to, now)
 	s.blend = s.blend or { hov = 0, press = 0 }
@@ -4929,20 +6371,34 @@ end
 
 -- A keyed piece dressed in its look's make: its edge's art, its face's texture and the marks the make wears,
 -- made the first time they're worn and put away when another make doesn't wear them. Again only when the look
--- changed. Returns the make.
+-- or one of its options changed. Returns the make.
+KEY.ART_LAYER = { form = { "BACKGROUND", 4 }, prime = { "BACKGROUND", 5 }, on = { "BACKGROUND", 6 }, key = { "BORDER", 1 }, run = { "BORDER", 2 },
+	off = { "BORDER", 3 }, over = { "ARTWORK", 3 } }
+function KEY.ArtNew(f)
+	return function(_, kind)
+		local at = KEY.ART_LAYER[kind]
+		local t = f:CreateTexture(nil, at[1], nil, at[2])
+		t:SetSnapToPixelGrid(true)
+		t:SetTexelSnappingBias(0)
+		return t
+	end
+end
 local function KeyDress(f)
-	local look = f.shyKeyFixed or Theme.Look()
-	if f.shyKeyLook == look then return f.shyKeyMake end
+	local look, stamp = f.shyKeyFixed or Theme.Look(), Theme.LookStamp()
+	if f.shyKeyLook == look and f.shyKeyStamp == stamp then return f.shyKeyMake end
 	local make = UI.KeyMake(look)
-	f.shyKeyLook, f.shyKeyMake = look, make
-	f.edge:SetTexture(make.edge[1])
+	f.shyKeyLook, f.shyKeyStamp, f.shyKeyMake = look, stamp, make
+	-- The look's own art (its edge, the light on its face, its hover and its press), or an edge a texel a unit.
+	local art = UI.KeyArt(make, f)
 	f.edge.shyMargin = make.edge[2]
-	f.shyCorners = nil
+	UI.KeyArtSlice(f, "edge", art, "Edge", make.edge[1])
+	UI.KeyArtWear(f, art, art and KEY.ArtNew(f))
+	if art then KEY.studded[f] = true end   -- (laid again at a new scale)
 	-- The face's texture: the make's own, the hide's grain, brushed steel, frost.
 	local file = (make.face and make.face()) or (make.grain and LOOK.GRAIN) or (make.brushed and LOOK.BRUSHED) or (make.frost and UI.FROST) or nil
 	if file then
 		local t = Mark(f, "face", "BACKGROUND", 1)
-		t:SetTexture(file, "REPEAT", "REPEAT")
+		UI.Mipped(t, file, "REPEAT", "REPEAT")
 		t:SetHorizTile(true)
 		t:SetVertTile(true)
 		t:ClearAllPoints()
@@ -4952,7 +6408,7 @@ local function KeyDress(f)
 	if f.face then f.face:SetShown(file ~= nil) end
 	if make.brushed then
 		local t = Mark(f, "sheen", "BACKGROUND", 2)
-		t:SetTexture(LOOK.METAL_SHEEN)
+		UI.Mipped(t, LOOK.METAL_SHEEN)
 		t:ClearAllPoints()
 		t:SetPoint("TOPLEFT", KEY.FACE_IN, -KEY.FACE_IN)
 		t:SetPoint("BOTTOMRIGHT", -KEY.FACE_IN, KEY.FACE_IN)
@@ -4964,53 +6420,47 @@ local function KeyDress(f)
 	if make.foot then
 		local t = Mark(f, "footBand", "BACKGROUND", 2)
 		t:SetColorTexture(1, 1, 1, 1)
-		t:SetGradient("VERTICAL", CreateColor(0, 0, 0, make.foot), CreateColor(0, 0, 0, 0))
+		Shy.Gradient(t, "VERTICAL", 0, 0, 0, make.foot, 0, 0, 0, 0)
 		t:ClearAllPoints()
 		t:SetPoint("BOTTOMLEFT", KEY.FACE_IN, KEY.FACE_IN)
 		t:SetPoint("BOTTOMRIGHT", -KEY.FACE_IN, KEY.FACE_IN)
 		t:SetHeight(KEY.FOOT)
 	end
 	if f.footBand then f.footBand:SetShown(make.foot ~= nil) end
-	-- The hover's lift: a wash of the make's hover color over the face, in the face's own shape (every make; none
-	-- shown at rest).
-	local lift = Mark(f, "lift", "ARTWORK", 0)
-	if not lift.shyMargin then
-		lift:SetTexture(UI.KEY_FACE)
-		lift:SetAllPoints()
-		lift.shyMargin = UI.KEY_SLICE
-		f.shySlices[#f.shySlices + 1] = lift
-		local hover = UI.KeyHover(make)
-		Theme.Tint(lift, hover.color or KEY.WHITE, 1)
-		lift:SetAlpha(0)
-	end
-	-- A press: the face below its edge (every make).
-	local inset = Mark(f, "inset", "ARTWORK", 2)
-	if not inset.shyMargin then
-		inset:SetTexture(UI.KEY_INSET)
-		inset:SetAllPoints()
-		inset.shyMargin = UI.KEY_SLICE
-		f.shySlices[#f.shySlices + 1] = inset
-		inset:SetAlpha(0)
-	end
+	-- The hover's lift and the press's inset are made as it is first hovered and held (KEY.Lift, KEY.Inset).
+	UI.KeyArtSlice(f, "inset", art, "Held", UI.KEY_INSET)
+	-- Its face in the art's own shape, and what washes over it in that shape.
+	UI.KeyArtSlice(f, "fill", art, "Face", UI.KEY_FACE)
+	UI.KeyArtSlice(f, "lift", art, "Face", UI.KEY_FACE)
+	UI.KeyArtSlice(f, "shyWash", art, "Face", UI.KEY_FACE)
 	if make.halo then
 		local t = Mark(f, "halo", "BACKGROUND", -2)
 		if not t.shyLaid then
 			t.shyLaid = true
-			t:SetTexture(UI.KEY_HALO)
-			t:SetTextureSliceMargins(KEY.HALO_SLICE, KEY.HALO_SLICE, KEY.HALO_SLICE, KEY.HALO_SLICE)
 			t:SetBlendMode("ADD")
-			t:SetPoint("TOPLEFT", -KEY.HALO, KEY.HALO)
-			t:SetPoint("BOTTOMRIGHT", KEY.HALO, -KEY.HALO)
 			Theme.Tint(t, Theme.Accent, 1)
 			t:SetAlpha(0)
 		end
+		if art and art.halo then
+			UI.KeyArtSlice(f, "halo", art, "Halo")
+		else
+			UI.KeyArtSlice(f, "halo", nil, nil, UI.KEY_HALO, KEY.HALO_SLICE)
+			t:ClearAllPoints()
+			t:SetPoint("TOPLEFT", -KEY.HALO, KEY.HALO)
+			t:SetPoint("BOTTOMRIGHT", KEY.HALO, -KEY.HALO)
+		end
+	end
+	-- (Every slice on the pixel grid with the art, so its face ends where its rim does; as it lies without.)
+	if f.shySnapped ~= (art ~= nil) then
+		f.shySnapped = art ~= nil
+		for _, t in ipairs(f.shySlices) do t:SetSnapToPixelGrid(art ~= nil) end
 	end
 	if f.halo then f.halo:SetShown(make.halo == true) end
 	if make.trim == "bracket" and not f.shyBrackets then
 		f.shyBrackets = {}
 		for i, corner in ipairs(BRACKETS) do
 			local t = f:CreateTexture(nil, "BORDER", nil, 2)
-			t:SetTexture(UI.KEY_BRACKET)
+			UI.Mipped(t, UI.KEY_BRACKET)
 			t:SetTexCoord(corner[2], corner[3], corner[4], corner[5])
 			t:SetSize(KEY.BRACKET, KEY.BRACKET)
 			t:SetPoint(corner[1])
@@ -5041,10 +6491,40 @@ local function KeyDress(f)
 			end
 		end
 	end
+	f.shyCorners = nil
 	KeyFit(f)
 	return make
 end
 UI.KeyDress = KeyDress
+
+-- A slice of the face's own shape over a dressed piece, made the first time its state shows: as the dress
+-- would have made it, in the art worn now or in `file`.
+local function LateSlice(f, key, sub, file, part)
+	local t = Mark(f, key, "ARTWORK", sub)
+	t:SetAllPoints()
+	t.shyMargin = UI.KEY_SLICE
+	f.shySlices[#f.shySlices + 1] = t
+	t:SetSnapToPixelGrid(f.shySnapped == true)
+	UI.KeyArtSlice(f, key, f.shyArt, part, file)
+	if t.shyArt then
+		UI.KeyArtLay(f, t)
+	else
+		local cap = f.shyCorners
+		local m = cap and min(UI.KEY_SLICE, cap) or UI.KEY_SLICE
+		t.shyM = m
+		t:SetTextureSliceMargins(m, m, m, m)
+	end
+	t:SetAlpha(0)
+	return t
+end
+-- The hover's lift: a wash of the make's hover color over the face. A press: the face below its edge.
+function KEY.Lift(f, make)
+	local t = LateSlice(f, "lift", 0, UI.KEY_FACE, "Face")
+	Theme.Tint(t, UI.KeyHover(make).color or KEY.WHITE, 1)
+	t:SetAlpha(0)
+	return t
+end
+function KEY.Inset(f) return LateSlice(f, "inset", 2, UI.KEY_INSET, "Held") end
 
 -- A texture's alpha eased to `to` over FADE seconds (now, or unseen: at once). One driver for every fade,
 -- running only while one moves. Keyed buttons also ease hover and press blends here, then dress again.
@@ -5078,10 +6558,14 @@ end
 UI.KeyFade = Fade   -- (for a make's own pieces: their hover eased as the family's is)
 
 -- Every keyed piece paints its whole state again on a change of theme, as a hover does: its layers aren't
--- left to follow one by one.
+-- left to follow one by one. One out of sight paints as it comes into sight.
 local keyed = setmetatable({}, { __mode = "k" })   -- frame -> function(frame) that repaints it
 Shy:On("SHY_THEME", function()
-	for f, repaint in pairs(keyed) do repaint(f) end
+	-- (one job a piece, the same its own paint waits on: shown, it paints once)
+	KEY.round = KEY.round + 1
+	for f, repaint in pairs(keyed) do
+		if not Shy.WhenSeen(f, f, KEY.Repaint) then repaint(f) end
+	end
 end)
 
 -- A piece sized to its words measures them again when the font on screen changes (a wider face would run past
@@ -5100,13 +6584,19 @@ do
 	end)
 end
 
--- A fill's tone, held down.
+-- A fill's tone, held down. (One for each color, kept, as ToneFill's, and weak both ways as it is.)
+KEY.held = setmetatable({}, { __mode = "kv" })
 local function Held(c)
+	local fn = KEY.held[c]
+	if fn then return fn end
 	local tone = ToneFill(c)
-	return function()
+	fn = function()
 		local r, g, b, a = tone()
-		return r * 0.7, g * 0.7, b * 0.7, a
+		local k = UI.PRESS
+		return r * k, g * k, b * k, a
 	end
+	KEY.held[c] = fn
+	return fn
 end
 
 -- A button's tones, for a make on a frame of the game's (Kit:Key): each a color function for Theme.Tint.
@@ -5136,17 +6626,41 @@ local function Ours(fs, c)
 end
 
 -- A meaning color's own shades for a button in it (a merchant's gold): its face deep, its edge pale.
+-- (Each made once for a color and a share: a button eased in a meaning color paints every frame.)
+-- (Kept for the session: an ease reads them each frame without wearing them, so nothing else holds them. The keys
+-- are the palette's meaning colors. A color table made anew for each ask would stay here.)
+KEY.shades, KEY.pales = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
 local function Shade(c, k)
-	return function()
-		local r, g, b = Color(c)
-		return r * k, g * k, b * k, 1
+	local by = KEY.shades[c]
+	if not by then
+		by = {}
+		KEY.shades[c] = by
 	end
+	local fn = by[k]
+	if not fn then
+		fn = function()
+			local r, g, b = Color(c)
+			return r * k, g * k, b * k, 1
+		end
+		by[k] = fn
+	end
+	return fn
 end
 local function Pale(c, k)
-	return function()
-		local r, g, b = Color(c)
-		return r + (1 - r) * k, g + (1 - g) * k, b + (1 - b) * k, 1
+	local by = KEY.pales[c]
+	if not by then
+		by = {}
+		KEY.pales[c] = by
 	end
+	local fn = by[k]
+	if not fn then
+		fn = function()
+			local r, g, b = Color(c)
+			return r + (1 - r) * k, g + (1 - g) * k, b + (1 - b) * k, 1
+		end
+		by[k] = fn
+	end
+	return fn
 end
 
 -- Its content held down a unit, or let up: each region by its first anchor.
@@ -5176,14 +6690,17 @@ local function KeyFace(make, c, primary, down)
 			r, g, b = Color(C.fill)
 		else
 			r, g, b = tone()
-			if lean then r, g, b = Blend(r, g, b, lean[1], lean[2], lean[3], lean[4]) end
+			if lean then
+				local lr, lg, lb, lk = Color(lean)
+				r, g, b = Blend(r, g, b, lr, lg, lb, lk)
+			end
 			if own == "dye" then
 				local fr, fg, fb = Color(C.fill)
 				r, g, b = Blend(r, g, b, fr, fg, fb, make.dye or 0.5)
 			end
 			a = clear or 1
 		end
-		if down then r, g, b = r * 0.7, g * 0.7, b * 0.7 end
+		if down then r, g, b = r * UI.PRESS, g * UI.PRESS, b * UI.PRESS end
 		return r, g, b, a
 	end
 end
@@ -5206,7 +6723,6 @@ end
 --                                  SHY_THEME at the strength last given. s:SetShown(on) puts it away or back
 do
 	local RIM = { metal = { 1, 1, 1 }, white = { 1, 1, 1 }, dark = { 0.32, 0.32, 0.35 } }
-	local SHADE = { clear = 0.7, eclipse = 0, riveted = 0.6 }
 	local NONE = {}
 	local cache = {}   -- look -> its material (made again on SHY_THEME: a look's options change its face)
 
@@ -5218,7 +6734,7 @@ do
 		local kind = KINDS[look]
 		local own = kind and kind.surface or NONE
 		m = { look = look, rim = RIM[make and make.rim or "metal"] or RIM.metal, halo = make ~= nil and make.halo == true }
-		if make and look ~= "forged" then
+		if make and not UI.LookSays("forged", look) then
 			m.tone, m.clear = KeyFace(make, C.panel, false, false), make.clear
 			if own.file then m.face, m.faceAlpha, m.faceColor = own.file, own.alpha or 1, own.color
 			elseif make.face and make.grain then m.face, m.faceAlpha = make.face(), make.grain
@@ -5226,9 +6742,10 @@ do
 			elseif make.brushed then m.face, m.faceAlpha, m.sheen = LOOK.BRUSHED, 1, KEY.SHEEN
 			elseif make.frost then m.face, m.faceAlpha = UI.FROST, make.frost end
 		end
-		if kind and kind.shade == false then m.shade = 0
-		elseif kind and type(kind.shade) == "number" then m.shade = kind.shade
-		else m.shade = SHADE[look] or 1 end
+		-- (A key's shade: the look's `keyShade`, else its piece's.)
+		local shade = UI.LookSays("keyShade", look)
+		if shade == nil then shade = UI.LookSays("shade", look) end
+		m.shade = shade == false and 0 or type(shade) == "number" and shade or 1
 		cache[look] = m
 		return m
 	end
@@ -5262,7 +6779,7 @@ do
 		if on and m.face then
 			if self.file ~= m.face then
 				self.file = m.face
-				self.face:SetTexture(m.face, "REPEAT", "REPEAT")
+				UI.Mipped(self.face, m.face, "REPEAT", "REPEAT")
 				self.face:SetHorizTile(true)
 				self.face:SetVertTile(true)
 			end
@@ -5281,53 +6798,138 @@ do
 		s.tone:SetColorTexture(1, 1, 1, 1)
 		s.face = owner:CreateTexture(nil, layer, nil, min(7, sub + 1))
 		s.sheen = owner:CreateTexture(nil, layer, nil, min(7, sub + 1))
-		s.sheen:SetTexture(LOOK.METAL_SHEEN)
+		UI.Mipped(s.sheen, LOOK.METAL_SHEEN)
 		s.list = { s.tone, s.face, s.sheen }
 		for _, t in ipairs(s.list) do t:Hide() end
 		surfaces[s] = true
 		return s
 	end
 
+	local function Redress(s)
+		if s.alpha then s:Dress(s.alpha, s.fixed) end
+	end
 	Shy:On("SHY_THEME", function()
 		wipe(cache)
 		for s in pairs(surfaces) do
-			if s.alpha then s:Dress(s.alpha, s.fixed) end
+			if s.alpha and not Shy.WhenSeen(s.owner, s, Redress) then Redress(s) end
 		end
 	end)
 end
 
--- A circle's border in the look worn: the look's own ring (UI.LookKind's `ring`: its border bent round a circle, drawn
--- for it) laid over the rim of a circle of ours (a dial: the steel ring a sign, a level or an arrow stands in). A look
--- with none leaves the dial as it is. It goes where its dial goes (shown and hidden with it) and is dressed again on
--- SHY_THEME. A dial in a meaning's color (a danger, a thing done) shows its own rim, which carries that color: its
--- owner says so (ring:Plain(false)) and the look's ring stands down for as long.
---   UI.LookRing(dial, size, owner) -> ring   dial: the circle's own texture; size: the circle across (units); owner:
---                                     the frame its art is made on (the dial's own when none: one above it where
---                                     something else is drawn over the dial's rim)
+-- Every look has a ring: its own frame bent round a circle (its edge out and in, its face between, what it sets along
+-- its edges), the one border every round piece of ours wears in it (a dial, the head, a portrait, a nameplate's lead).
+-- Each layer is one file shown at any size, every smaller size of it in the file, each drawn for its own circle; its
+-- art reaches RING_PAD of the circle past it all round. Ring<Name> holds what keeps its own colors, <file>Grey what the
+-- look tints (under it: its metal, or a tint of its own, a leather's dye), <file>Key what is in your color,
+-- <file>Light your color's light, added. A look of its own file gives its own through its `ring` (UI.LookRingFiles
+-- makes the answer from its files); so does every built-in look (UI.LOOK_BUILT).
+--   UI.LookRingArt(look, size, fine) -> { file, grey, key, light, span, glow, tint, keyTint } or nil
+--                                     the look's ring round a circle `size` across (nil: the look worn); any layer
+--                                     it doesn't have is nil. `fine`: its fine make, about half as wide, where it has
+--                                     one (a unit frame's portrait: as thin as the frame beside it)
+--   UI.LookRingFiles(prefix, spec) -> art   its files: true in spec for each layer it has (base: false when it has
+--                                     only its others), fine (it has a fine make too, <prefix>Fine...), pad (its art
+--                                     past the circle, a share of it: RING_PAD when none), glow, tint (a color or a
+--                                     function: the grey's, the theme's metal when none), keyTint (the key's, when it
+--                                     isn't your color itself: a color kin to it)
+--   UI.LookRingTint(art) -> r, g, b   the color its grey wears
+UI.RING_PAD = 0.125
+
+function UI.LookRingFiles(prefix, spec, fine)
+	local art = {
+		file = spec.base ~= false and prefix or nil, grey = spec.grey and prefix .. "Grey" or nil,
+		key = spec.key and prefix .. "Key" or nil, light = spec.light and prefix .. "Light" or nil,
+		pad = spec.pad or UI.RING_PAD, glow = spec.glow, tint = spec.tint, keyTint = spec.keyTint,
+	}
+	-- (Its fine make: the same files, Fine after the look's name. `fine` true: this is it.)
+	if spec.fine and not fine then art.fine = UI.LookRingFiles(prefix .. "Fine", spec, true) end
+	return art
+end
+
+-- (A look's ring is asked of it once while its options stand, and each size of it made once: the same answer, the
+-- same table. Don't change what it hands back.)
+Kin.ringArt = setmetatable({}, { __mode = "k" })   -- the look's ring function -> its art, as it stands at ringStamp
+function UI.LookRingArt(look, size, fine)
+	look = look or Theme.Look()
+	local ring = UI.LookSays("ring", look)
+	if not ring then return nil end
+	local stamp = Theme.LookStamp()
+	if Kin.ringStamp ~= stamp then
+		Kin.ringStamp = stamp
+		for k in pairs(Kin.ringArt) do Kin.ringArt[k] = nil end
+	end
+	local art = Kin.ringArt[ring]
+	if art == nil then
+		art = ring() or false
+		Kin.ringArt[ring] = art
+	end
+	if not art then return nil end
+	if fine and art.fine then art = art.fine end
+	local sized = art.sized
+	if not sized then
+		sized = {}
+		art.sized = sized
+	end
+	local out = sized[size]
+	if not out then
+		out = {}
+		for k, v in pairs(art) do
+			if k ~= "sized" then out[k] = v end
+		end
+		out.span = size * (1 + 2 * art.pad)
+		sized[size] = out
+	end
+	return out
+end
+
+function UI.LookRingTint(art)
+	local c = art and art.tint or Theme.skin.metal
+	if type(c) == "function" then return c() end
+	return c[1], c[2], c[3]
+end
+
+-- A circle's border in the look worn: the look's ring (UI.LookRingArt) laid over the rim of a circle of ours (a dial:
+-- the steel ring a sign, a level or an arrow stands in). It goes where its dial goes (shown and hidden with it) and is
+-- dressed again on SHY_THEME. A dial in a meaning's color (a danger, a thing done) shows its own rim, which carries that
+-- color: its owner says so (ring:Plain(false)) and the look's ring stands down for as long.
+--   UI.LookRing(dial, size, owner, fine) -> ring   dial: the circle's own texture; size: the circle across (units);
+--                                     owner: the frame its art is made on (the dial's own when none: one above it
+--                                     where something else is drawn over the dial's rim); fine: the look's fine ring
 --   ring:Plain(plain)                 false while the dial wears a meaning's color
 --   ring:Worn()                       whether the look's ring is on it now (its owner puts the dial's rim to glass)
 do
 	local rings = setmetatable({}, { __mode = "k" })
 	local Ring = {}
 	Ring.__index = Ring
+	local PARTS = { "grey", "base", "key", "light" }   -- (laid in this order, each over the one before)
+	local FILES = { grey = "grey", base = "file", key = "key", light = "light" }
 
 	function Ring:Dress()
-		local kind = KINDS[Theme.Look()]
-		-- (The look's art drawn for the density it is shown at: UI.TexelsFor.)
-		local art = kind and kind.ring and kind.ring(self.size, UI.TexelsFor(self.dial)) or nil
+		-- (One file shown at any size: the game draws it from the smaller size of it nearest the one shown.)
+		local art = UI.LookRingArt(Theme.Look(), self.size, self.fine)
 		local on = art ~= nil and self.plain and self.dial:IsShown()
 		self.on = on and true or false
-		for _, t in ipairs(self.parts) do t:SetShown(on) end
-		if not on then return end
-		if self.file ~= art.file then
-			self.file = art.file
-			self.base:SetTexture(art.file)
-			self.key:SetTexture(art.key)
-			self.light:SetTexture(art.light)
+		-- (Worn as it was: nothing to tell its parts. Their colors follow the theme by themselves: Theme.Tint.)
+		-- (The look's art for this size is one table while the look's options stand: the same one, worn as it was.)
+		local key = on and art or false
+		if key == self.worn then return end
+		self.worn = key
+		for _, name in ipairs(PARTS) do
+			local t = self[name]
+			local file = on and art[FILES[name]] or nil
+			t:SetShown(file ~= nil)
+			if file then
+				if t.shyRingFile ~= file then
+					t.shyRingFile = file
+					UI.Mipped(t, file)
+				end
+				t:SetSize(art.span, art.span)
+			end
 		end
-		for _, t in ipairs(self.parts) do t:SetSize(art.span, art.span) end
+		if not on then return end
 		local lift = art.glow or 0.5
-		Theme.Tint(self.key, Theme.Accent, 1)
+		Theme.Tint(self.grey, function() return UI.LookRingTint(art) end, 1)
+		Theme.Tint(self.key, art.keyTint or Theme.Accent, 1)
 		Theme.Tint(self.light, function()
 			local r, g, b = Theme.Accent()
 			return r + (1 - r) * lift, g + (1 - g) * lift, b + (1 - b) * lift
@@ -5347,15 +6949,15 @@ do
 		self:Dress()
 	end
 
-	function UI.LookRing(dial, size, owner)
+	function UI.LookRing(dial, size, owner, fine)
 		local layer, sub = "ARTWORK", 0
 		if not owner then
 			owner = dial:GetParent()
 			layer, sub = dial:GetDrawLayer()
 			layer, sub = layer or "ARTWORK", sub or 0
 		end
-		local ring = setmetatable({ dial = dial, size = size, plain = true, parts = {} }, Ring)
-		for i, name in ipairs({ "base", "key", "light" }) do
+		local ring = setmetatable({ dial = dial, size = size, fine = fine == true, plain = true, parts = {} }, Ring)
+		for i, name in ipairs(PARTS) do
 			local t = owner:CreateTexture(nil, layer, nil, min(7, sub + i))
 			t:SetPoint("CENTER", dial, "CENTER")
 			if name == "light" then t:SetBlendMode("ADD") end
@@ -5374,9 +6976,100 @@ do
 		return ring
 	end
 
+	local function Redress(ring) ring:Dress() end
 	Shy:On("SHY_THEME", function()
-		for ring in pairs(rings) do ring:Dress() end
+		for ring in pairs(rings) do
+			if not Shy.WhenSeen(ring.dial, ring, Redress) then ring:Dress() end
+		end
 	end)
+end
+
+-- A state lit round a piece from behind it, as the game lights its own unit frames: your frame gold while you rest,
+-- red while you attack (the palette's rest and fight). Its strength pulses as the game's does, from STATUS.low to
+-- whole and back, STATUS.span seconds each way, evenly. The pulse is an animation on the region: no Lua while it
+-- runs, nothing while it is out.
+--   UI.StatusPulse(t, color, strength)          t lit in color ({ r, g, b }) at strength (STATUS.strength) and
+--                                               pulsing; nil puts it out
+--   UI.StatusHalo(f, color)                     round housing f, past its frame and never over it: the halo
+--                                               (Media\Halo) laid its reach past the frame's outer edge
+--                                               (UI.LookOut), under the housing's face, laid again with it
+--   UI.StatusCircle(f, at, size, color)         on f too, round a circle `size` across on `at`'s middle (a round
+--                                               portrait): Media\RingHalo, STATUS.halo of the circle past it
+UI.STATUS = { span = 0.5, low = 55 / 255, strength = 0.85, halo = 0.2 }
+
+function UI.StatusPulse(t, color, strength)
+	local group = t.shyPulse
+	if not color then
+		if group then group:Stop() end
+		t:Hide()
+		return
+	end
+	if not group then
+		group = t:CreateAnimationGroup()
+		group:SetLooping("BOUNCE")
+		local fade = group:CreateAnimation("Alpha")
+		fade:SetFromAlpha(UI.STATUS.low)
+		fade:SetToAlpha(1)
+		fade:SetDuration(UI.STATUS.span)
+		fade:SetSmoothing("NONE")
+		t.shyPulse = group
+	end
+	t:SetVertexColor(color[1], color[2], color[3], strength or UI.STATUS.strength)
+	t:Show()
+	if not group:IsPlaying() then group:Play() end
+end
+
+do
+	-- (Over the housing's shade, under its fill and frame: BACKGROUND -7, as the eclipse's own halo.)
+	local function StatusRegion(f, key)
+		local t = f[key]
+		if not t then
+			t = f:CreateTexture(nil, "BACKGROUND", nil, -7)
+			t:SetBlendMode("ADD")
+			t:Hide()
+			f[key] = t
+		end
+		return t
+	end
+
+	function UI.StatusHalo(f, color)
+		if not (color or f.shyStatusHalo) then return end
+		local t = StatusRegion(f, "shyStatusHalo")
+		if color then
+			if not t.shyHalo then
+				t.shyHalo = true
+				UI.Mipped(t, LOOK.HALO)
+				t:SetTextureSliceMargins(LOOK.HALO_SLICE, LOOK.HALO_SLICE, LOOK.HALO_SLICE, LOOK.HALO_SLICE)
+			end
+			local h = f.shyLook
+			local out = LOOK.HALO_REACH + UI.LookOut(h or Theme.Look())
+			if h and h.to then
+				Kin.Lay(h, t, out)
+			else
+				t:SetPoint("TOPLEFT", f, "TOPLEFT", -out, out)
+				t:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", out, -out)
+			end
+		end
+		UI.StatusPulse(t, color)
+	end
+
+	function UI.StatusCircle(f, at, size, color)
+		if not (color or f.shyStatusCircle) then return end
+		local t = StatusRegion(f, "shyStatusCircle")
+		if color then
+			if not t.shyRing then
+				t.shyRing = true
+				UI.Mipped(t, Shy.MEDIA .. "RingHalo")
+				t:SetSnapToPixelGrid(false)   -- (on the circle's own middle)
+				t:SetTexelSnappingBias(0)
+			end
+			local span = size * (1 + 2 * UI.STATUS.halo)
+			t:SetSize(span, span)
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", at, "CENTER")
+		end
+		UI.StatusPulse(t, color)
+	end
 end
 
 -- A texture's shine: its own art laid over it a second time, added, so the art itself grows lighter in its own
@@ -5518,14 +7211,51 @@ do
 	end
 end
 
-local function KeyFacePress(make, c, primary, press)
-	if press <= 0 then return KeyFace(make, c, primary, false) end
-	if press >= 1 then return KeyFace(make, c, primary, true) end
-	return function()
-		local r0, g0, b0, a0 = KeyFace(make, c, primary, false)()
-		local r1, g1, b1, a1 = KeyFace(make, c, primary, true)()
-		return r0 + (r1 - r0) * press, g0 + (g1 - g0) * press, b0 + (b1 - b0) * press, a0 + (a1 - a0) * press
+-- A button's face `press` of the way down, in KEY.PRESS_STEPS steps. Its faces are made once for its make, its
+-- fill and whether it is the primary, kept on its state `s`: a press eased paints every frame and makes nothing.
+KEY.PRESS_STEPS = 16
+-- (Shared by every button of a make, a fill and a part: the ramp learns each color made from yours once.)
+KEY.faceSets = setmetatable({}, { __mode = "k" })   -- make -> fill -> primary -> its faces
+function KEY.FaceSet(make, c, primary)
+	local byFill = KEY.faceSets[make]
+	if not byFill then
+		byFill = setmetatable({}, { __mode = "k" })
+		KEY.faceSets[make] = byFill
 	end
+	local byPart = byFill[c or KEY]
+	if not byPart then
+		-- (Weak by value: a set holds its make and fill, and the game's Lua keeps a weak key its own value holds.
+		-- Every button wearing a set holds it on its state.)
+		byPart = setmetatable({}, { __mode = "v" })
+		byFill[c or KEY] = byPart
+	end
+	local f = byPart[primary and true or false]
+	if not f then
+		f = { make = make, c = c, primary = primary, up = KeyFace(make, c, primary, false), down = KeyFace(make, c, primary, true) }
+		byPart[primary and true or false] = f
+	end
+	return f
+end
+local function KeyFacePress(s, make, c, primary, press)
+	local f = s.faces
+	if not (f and f.make == make and f.c == c and f.primary == primary) then
+		f = KEY.FaceSet(make, c, primary)
+		s.faces = f
+	end
+	local step = floor(press * KEY.PRESS_STEPS + 0.5)
+	if step <= 0 then return f.up end
+	if step >= KEY.PRESS_STEPS then return f.down end
+	local fn = f[step]
+	if not fn then
+		local k, up, down = step / KEY.PRESS_STEPS, f.up, f.down
+		fn = function()
+			local r0, g0, b0, a0 = up()
+			local r1, g1, b1, a1 = down()
+			return r0 + (r1 - r0) * k, g0 + (g1 - g0) * k, b0 + (b1 - b0) * k, a0 + (a1 - a0) * k
+		end
+		f[step] = fn
+	end
+	return fn
 end
 UI.KeyFace = KeyFace
 
@@ -5534,10 +7264,11 @@ UI.KeyFace = KeyFace
 do
 -- The accent where a piece stands (a gradient's color at its middle: across the screen, or along its frame).
 local function AccentAt(f)
-	if not Theme.Measurable(f) then return Theme.Accent() end
+	-- (One color: the same wherever it stands, nothing measured.)
+	local g = Theme.Gradient()
+	if not g or not Theme.Measurable(f) then return Theme.Accent() end
 	local left, right = f:GetLeft(), f:GetRight()
 	if issecretvalue(left) or issecretvalue(right) or not (left and right) or right < left then return Theme.Accent() end
-	local g = Theme.Stops()
 	local mid = (left + right) / 2
 	if g.spread == "along" then
 		local frame = f:GetParent()
@@ -5668,9 +7399,7 @@ function UI.FaceInk(fs, piece, face, ink)
 	FaceDress(fs)
 end
 
-Shy:On("SHY_THEME", function()
-	for fs in pairs(faced) do FaceDress(fs) end
-end)
+Shy:On("SHY_THEME", function() Shy.EachSeen(faced, FaceDress) end)
 
 -- A unit's health through this curve is 1 while any is missing and 0 at full: an alpha for what shows only once
 -- they are hurt (a percent), passed straight to SetAlpha, since the health itself may be secret. Made once.
@@ -5685,6 +7414,26 @@ function UI.HurtCurve()
 		hurt:AddPoint(1, 0)
 	end
 	return hurt
+end
+
+-- An aura's time left in one unit with no space before it ("40m", "8s"), so it never wraps. Each unit is kept to
+-- half again its range, as the game keeps it: 90 seconds is "90s", 90 minutes "90m". A formatter for a duration's
+-- text (a binding's SetFormatter, an aura button's textFormatter), so a secret time is shown too. Made once.
+do
+	local tight
+	function UI.AuraTime()
+		if not tight then
+			tight = C_StringUtil.CreateNumericRuleFormatter()
+			local up, down = Enum.NumericRuleFormatRounding.Up, Enum.NumericRuleFormatRounding.Down
+			tight:SetBreakpoints({
+				{ threshold = 0, format = "%ds", components = { { step = 1, rounding = up } } },
+				{ threshold = 1 + 1.5 * SECONDS_PER_MIN, format = "%dm", components = { { div = SECONDS_PER_MIN, step = 1, rounding = down } } },
+				{ threshold = 1 + 1.5 * SECONDS_PER_HOUR, format = "%dh", components = { { div = SECONDS_PER_HOUR, step = 1, rounding = down } } },
+				{ threshold = 1 + 1.5 * SECONDS_PER_DAY, format = "%dd", components = { { div = SECONDS_PER_DAY, step = 1, rounding = down } } },
+			})
+		end
+		return tight
+	end
 end
 
 -- A page to read on (a quest's words, a letter): a card a shade off the ground with hairline edges, or a paper of the
@@ -5766,7 +7515,7 @@ local function PaperLay(page, paper)
 	-- The feather: the paper's own tone darkened, from the page's edge in.
 	local r, g, b = tone[1] * 0.35, tone[2] * 0.35, tone[3] * 0.35
 	for _, f in ipairs(page.feather) do
-		f:SetGradient(f.way, CreateColor(r, g, b, 0.85 * f.from), CreateColor(r, g, b, 0.85 * f.to))
+		Shy.Gradient(f, f.way, r, g, b, 0.85 * f.from, r, g, b, 0.85 * f.to)
 	end
 	return tone, GetMaterialTextColors(paper.material)
 end
@@ -5828,16 +7577,32 @@ local function GlyphShade(glyph)
 		t:SetPoint("BOTTOMRIGHT", glyph, "BOTTOMRIGHT", 1, -1)
 		glyph.shyShade = t
 	end
-	-- Its picture as the glyph's is now (a file, or an atlas), turned and cut as it is.
-	local atlas = glyph.GetAtlas and glyph:GetAtlas()
+	-- Its picture as the glyph's is now (a file, or an atlas), turned and cut as it is. Copied only once it changed:
+	-- what was copied is kept on the shade.
+	local atlas = glyph:GetAtlas()
 	if type(atlas) == "string" and atlas ~= "" then
-		t:SetAtlas(atlas)
+		if t.shyAtlas ~= atlas then
+			t.shyAtlas, t.shyFile, t.shyTurn = atlas, nil, nil
+			t:SetAtlas(atlas)
+		end
 	else
-		t:SetTexture(glyph:GetTexture())
-		t:SetTexCoord(glyph:GetTexCoord())
+		local file = glyph:GetTexture()
+		local a, b, c, d, e, f, g, h = glyph:GetTexCoord()
+		local cut = t.shyCut
+		if t.shyAtlas or t.shyFile ~= file or not cut or cut[1] ~= a or cut[2] ~= b or cut[3] ~= c or cut[4] ~= d
+			or cut[5] ~= e or cut[6] ~= f or cut[7] ~= g or cut[8] ~= h then
+			cut = cut or {}
+			cut[1], cut[2], cut[3], cut[4], cut[5], cut[6], cut[7], cut[8] = a, b, c, d, e, f, g, h
+			t.shyAtlas, t.shyFile, t.shyCut, t.shyTurn = nil, file, cut, nil
+			UI.Mipped(t, file)
+			t:SetTexCoord(a, b, c, d, e, f, g, h)
+		end
 	end
-	local turn = glyph.GetRotation and glyph:GetRotation()
-	if type(turn) == "number" then t:SetRotation(turn) end
+	local turn = glyph:GetRotation()
+	if type(turn) == "number" and t.shyTurn ~= turn then
+		t.shyTurn = turn
+		t:SetRotation(turn)
+	end
 	return t
 end
 
@@ -5848,8 +7613,16 @@ local function Lifted(make, glyphs, shown)
 	for _, glyph in ipairs(glyphs or {}) do
 		if a > 0 or glyph.shyShade then
 			local t = GlyphShade(glyph)
-			t:SetVertexColor(0, 0, 0, a)
-			t:SetShown(a > 0 and glyph:IsShown() and shown ~= false)
+			-- (Only what changed: a state flipped touches nothing here.)
+			if t.shyLift ~= a then
+				t.shyLift = a
+				t:SetVertexColor(0, 0, 0, a)
+			end
+			local on = (a > 0 and glyph:IsShown() and shown ~= false) and true or false
+			if t.shyOn ~= on then
+				t.shyOn = on
+				t:SetShown(on)
+			end
 		end
 	end
 end
@@ -5861,10 +7634,17 @@ function UI.KeyGloss(make)
 end
 
 -- The edge's color in a make, lit or at rest (rim: the control's edge at rest, toned by the look).
-function UI.KeyRim(make, hot, rim)
-	if hot and make.hot then return C.hot end
-	if make.rim == "white" then return KEY.WHITE end
-	if make.rim == "dark" then return KEY.DARK end
+-- art: the look's own art it wears, whose rim may be its own (a color, too).
+function UI.KeyRim(make, hot, rim, art)
+	local kind, goes = make.rim, make.hot
+	if art then
+		if art.rim ~= nil then kind = art.rim end
+		if art.hot ~= nil then goes = art.hot end
+	end
+	if hot and goes then return C.hot end
+	if kind == "white" then return KEY.WHITE end
+	if kind == "dark" then return KEY.DARK end
+	if kind and kind ~= "metal" then return kind end
 	return ToneBorder(rim or Theme.skin.metal)
 end
 
@@ -5880,16 +7660,17 @@ end
 -- The marks a make wears for a state, on a plated piece (plate false: a bare one at rest, none shown): lit (under
 -- the mouse or on), over (under the mouse), held, the primary. A tone (a meaning color) keeps its own edge: the
 -- caller tints it.
-local function Marks(f, make, plate, lit, down, primary, now, over, easing)
+local function Marks(f, make, plate, lit, down, primary, now, over, easing, off)
 	f.shyPlate = plate
 	local hover = UI.KeyHover(make)
 	local s = f.shyButton
 	local hb = s and s.blend and s.blend.hov or ((plate and over and not down and not (s and s.on)) and 1 or 0)
 	local pb = s and s.blend and s.blend.press or ((plate and down and not make.own) and 1 or 0)
-	-- The hover's lift over the face (a slice of the face's own shape), eased.
+	-- The hover's lift over the face (a slice of the face's own shape), eased: made as it is first hovered.
+	local liftA = (hover.lift or 0) * hb * (1 - pb)
+	if primary and not tone and liftA > 0 then liftA = min(0.22, liftA * 1.35) end
+	if liftA > 0 and not f.lift and f.shySlices then KEY.Lift(f, make) end
 	if f.lift then
-		local liftA = (hover.lift or 0) * hb * (1 - pb)
-		if primary and not tone and liftA > 0 then liftA = min(0.22, liftA * 1.35) end
 		if liftA > 0 then HoverVertex(f.lift, hover.color or KEY.WHITE) end
 		f.lift:SetShown(plate and not make.own and liftA > 0.004)
 		f.lift:SetAlpha(liftA)
@@ -5908,6 +7689,7 @@ local function Marks(f, make, plate, lit, down, primary, now, over, easing)
 		f.sheen:SetAlpha(sheenA)
 	end
 	if f.footBand then f.footBand:SetShown(plate and make.foot ~= nil) end
+	if (down or pb > 0.004) and not f.inset and f.shySlices then KEY.Inset(f) end
 	if f.inset then
 		f.inset:SetShown(plate and not make.own and (down or pb > 0.004))
 		f.inset:SetAlpha(down and pb or 0)
@@ -5928,6 +7710,8 @@ local function Marks(f, make, plate, lit, down, primary, now, over, easing)
 		end
 		f.halo:SetAlpha(haloA)
 	end
+	-- The look's own art: the light on its face, your color's part of it, what lights under the mouse.
+	if f.artForm then UI.KeyArtMark(f, plate, hb, pb, lit and s ~= nil and s.on or false, primary, off, easing) end
 	-- (On its way between two states only what eases is set: the rest is the state's, laid as it changed.)
 	if easing then
 		if make.mark then make.mark(f, plate and lit, plate and down, primary) end
@@ -5949,7 +7733,7 @@ end
 -- chosen), held, the primary; rim its edge's color at rest.
 function UI.KeyMarks(f, lit, down, primary, rim, now)
 	local make = KeyDress(f)
-	Theme.Tint(f.edge, UI.KeyRim(make, lit or primary, rim))
+	Theme.Tint(f.edge, UI.KeyRim(make, lit or primary, rim, f.shyArt))
 	f.gloss:SetShown(make.gloss and not make.own and true or false)
 	f.gloss:SetAlpha(UI.KeyGloss(make))
 	-- A make of the game's own art is its face and edge.
@@ -5958,10 +7742,62 @@ function UI.KeyMarks(f, lit, down, primary, rim, now)
 	Marks(f, make, true, lit, down, primary, now, lit)
 end
 
+-- The colors a button's ink is worked out from, kept on the button by what each was made from: painted again in a
+-- state it had, it hands the theme the same color as before (a new one each time is new work for the theme).
+function KEY.SeenOf(s, b, face, wash)
+	local by = s.seenBy
+	if not by then
+		by = setmetatable({}, { __mode = "k" })
+		s.seenBy = by
+	end
+	local at = by[face]
+	if not at then
+		at = {}
+		by[face] = at
+	end
+	local fn = at[wash]
+	if not fn then
+		fn = UI.KeySeen(b, face, wash)
+		at[wash] = fn
+	end
+	return fn
+end
+function KEY.FloorOf(s, ink, seen, lc, polar)
+	local by = s.floorBy
+	if not by then
+		by = setmetatable({}, { __mode = "k" })
+		s.floorBy = by
+	end
+	local at = by[seen]
+	if not at then
+		at = {}
+		by[seen] = at
+	end
+	local of = at[ink]
+	if not of then
+		of = {}
+		at[ink] = of
+	end
+	local key = polar == "light" and lc or -lc
+	local fn = of[key]
+	if not fn then
+		fn = UI.KeyFloor(ink, seen, lc, polar)
+		of[key] = fn
+	end
+	return fn
+end
+
 -- A plated button's whole state, painted. Lit: under the mouse (its own hover, or a hot edge someone's hover
 -- gave it) or on. The ink: the fill's on the primary, the tone's in a tone, the head's lit; at rest the
 -- words keep the text ink (or anyone's own) and a glyph the dim one.
 function KeyLook(b, now, easing)
+	-- (Never dressed and out of sight: dressed as it first shows, in the state it has then. A button made on a
+	-- page not shown yet pays for its make only when it is seen.)
+	if not b.shyKeyMake and not KEY.ahead and Shy.WhenSeen(b, b, KEY.Repaint) then
+		KEY.Due(b)
+		return
+	end
+	if now then KEY.painted[b] = KEY.round end
 	local s = b.shyButton
 	local make = KeyDress(b)
 	local live = b:IsEnabled() and not b.dimmed
@@ -5989,13 +7825,14 @@ function KeyLook(b, now, easing)
 		if not easing then Theme.Tint(b.edge, lit and Pale(tone, KEY.TONE.edge) or tone) end
 	else
 		-- (On its way its face is tinted only as the press moves; its edge is the state's.)
-		if not easing or s.pressed ~= pb then
-			s.pressed = pb
-			Theme.Tint(b.fill, KeyFacePress(make, s.fill, primary, pb))
+		local face = KeyFacePress(s, make, s.fill, primary, pb)
+		if not easing or s.pressed ~= face then
+			s.pressed = face
+			Theme.Tint(b.fill, face)
 		end
 		if not easing then
 			local rim = (s.rim == C.border or s.rim == C.hot) and Theme.skin.metal or s.rim
-			Theme.Tint(b.edge, UI.KeyRim(make, lit or primary, rim))
+			Theme.Tint(b.edge, UI.KeyRim(make, lit or primary, rim, b.shyArt))
 		end
 	end
 	b.gloss:SetAlpha(UI.KeyGloss(make) / (1 + 2 * pb))
@@ -6004,7 +7841,7 @@ function KeyLook(b, now, easing)
 	b.fill:SetShown(ours)
 	b.gloss:SetShown(ours and make.gloss and true or false)
 	b.edge:SetShown(ours)
-	Marks(b, make, plate, lit and not tone, down, primary and not tone, now, over and not tone, easing)
+	Marks(b, make, plate, lit and not tone, down, primary and not tone, now, over and not tone, easing, not live)
 	-- The primary's own way: its color as light in a clear pane (a stronger wash), or as the light round a slab
 	-- (no wash, no light along its top: the slab stays dark). On: the accent's wash steady; under the mouse a lighter
 	-- one, the hover's lift and light doing the rest; held, a little.
@@ -6041,6 +7878,8 @@ function KeyLook(b, now, easing)
 		end
 	end
 	local lightTo = lightIdle + (lightHov - lightIdle) * hb * (1 - pb) + (lightPress - lightIdle) * pb
+	-- (A look's own art lights itself: what comes up under the mouse is drawn for it.)
+	if b.shyArt then lightTo = 0 end
 	if lightTo > 0.004 and b.light.shyTintBeforeFade then b.light.shyTintBeforeFade() end
 	b.light:SetAlpha(lightTo)
 	-- (On its way between two states only its face and lights move: the ink is laid as the state changes, and
@@ -6051,15 +7890,15 @@ function KeyLook(b, now, easing)
 	end
 	-- The ink, held to read on the face as it is seen (the contrast floor): the words at a label's, a glyph at a
 	-- glyph's, whatever the accent or the ramp where the button stands.
-	local face = tone and Shade(tone, (down and KEY.TONE.held) or (lit and KEY.TONE.hot) or KEY.TONE.rest) or KeyFace(make, s.fill, primary, down)
-	local seen = UI.KeySeen(b, face, washTo + (over and not down and (hover.lift or 0) or 0))
+	local face = tone and Shade(tone, (down and KEY.TONE.held) or (lit and KEY.TONE.hot) or KEY.TONE.rest) or KeyFacePress(s, make, s.fill, primary, down and 1 or 0)
+	local seen = KEY.SeenOf(s, b, face, washTo + (over and not down and (hover.lift or 0) or 0))
 	-- The side its ink keeps (light or dark), as its face is seen at rest: every state keeps it.
-	local still = tone and Shade(tone, KEY.TONE.rest) or KeyFace(make, s.fill, primary, false)
-	local polar = UI.KeyPolar(UI.KeySeen(b, still, prime == "light" and 0.4 or 0))
-	local dyed = prime and prime ~= "fill" and UI.KeyFloor(C.head, face, Theme.LC_LABEL, polar) or nil
+	local still = tone and Shade(tone, KEY.TONE.rest) or KeyFacePress(s, make, s.fill, primary, 0)
+	local polar = UI.KeyPolar(KEY.SeenOf(s, b, still, prime == "light" and 0.4 or 0))
+	local dyed = prime and prime ~= "fill" and KEY.FloorOf(s, C.head, face, Theme.LC_LABEL, polar) or nil
 	local ink = (primary and (dyed or C.onFill)) or tone or s.mark or (lit and C.head) or nil
 	if s.words and Ours(s.words, s.ink) then
-		s.ink = plate and UI.KeyFloor(ink or C.text, seen, Theme.LC_LABEL, polar) or (ink or C.text)
+		s.ink = plate and KEY.FloorOf(s, ink or C.text, seen, Theme.LC_LABEL, polar) or (ink or C.text)
 		Theme.Ink(s.words, s.ink)
 	end
 	-- Its words in the theme's text effect, at least a shadow where the look lifts what stands on its buttons
@@ -6071,11 +7910,63 @@ function KeyLook(b, now, easing)
 	-- (A bare piece at rest shows no face: its glyphs stand on what is behind them, in the ink their owner gave.)
 	for _, glyph in ipairs(s.glyphs) do
 		local mark = ink or s.rest or C.dim
-		Theme.Tint(glyph, plate and UI.KeyFloor(mark, seen, KEY.GLYPH_LC, polar) or mark)
+		Theme.Tint(glyph, plate and KEY.FloorOf(s, mark, seen, KEY.GLYPH_LC, polar) or mark)
 	end
 	UI.KeyLifted(make, s.glyphs, plate or not s.bare)
 	Sink(s, down)
 	if b.OnLook then b:OnLook(s) end
+end
+
+-- A piece that waited out of sight: painted as it shows, unless it was painted ahead since the theme last changed.
+function KEY.Repaint(f)
+	if KEY.painted[f] == KEY.round then return end
+	local repaint = keyed[f]
+	if repaint then repaint(f) else KeyLook(f, true) end
+end
+
+-- A button made out of sight is dressed ahead, at rest: a few a frame within a share, a while after you log in,
+-- never in a fight. One shown before its turn is dressed as it shows.
+do
+	local A = KEY.AHEAD
+	function KEY.Due(b)
+		if A.due[b] then return end
+		A.due[b] = true
+		A.last = A.last + 1
+		A.list[A.last] = b
+		if A.begun then A.driver:Wake() end
+	end
+	local function Dress(b)
+		KEY.ahead = true
+		local ok, err = pcall(KeyLook, b, true)
+		KEY.ahead = false
+		if not ok then geterrorhandler()(err) end
+	end
+	local frame = CreateFrame("Frame")
+	A.driver = Shy.Driver(frame, "ui: buttons dressed ahead", function()
+		if not A.begun or InCombatLockdown() then return false end
+		local list, from = A.list, debugprofilestop()
+		while A.first <= A.last do
+			local b = list[A.first]
+			list[A.first] = nil
+			A.first = A.first + 1
+			if A.due[b] then
+				A.due[b] = nil
+				if not b.shyKeyMake then Dress(b) end
+				if debugprofilestop() - from >= A.SHARE then break end
+			end
+		end
+		if A.first <= A.last then return true end
+		A.first, A.last = 1, 0
+		return false
+	end)
+	frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+	frame:SetScript("OnEvent", function() if A.begun then A.driver:Wake() end end)
+	Shy:On("SHY_LOGIN", function()
+		C_Timer.After(A.WAIT, function()
+			A.begun = true
+			A.driver:Wake()
+		end)
+	end)
 end
 
 -- UI.KeyPress: the family's button make and its states on a button of your own making: the plated twin of
@@ -6098,7 +7989,7 @@ function UI.KeyPress(b, opts)
 	s.wash = KeySliced(b, UI.KEY_FACE, "ARTWORK", 1)
 	Theme.Tint(s.wash, Theme.AccentSolid)
 	s.wash:SetAlpha(0)
-	b.shyButton, b.shyPress, b.shyFill = s, s, s.fill
+	b.shyButton, b.shyPress, b.shyFill, b.shyWash = s, s, s.fill, s.wash
 	b:HookScript("OnEnter", function(self) s.over = true; KeyLook(self) end)
 	b:HookScript("OnLeave", function(self) s.over = false; KeyLook(self) end)
 	b:HookScript("OnMouseDown", function(self) s.down = true; KeyLook(self) end)
@@ -6112,6 +8003,8 @@ function UI.KeyPress(b, opts)
 	end)
 	b:HookScript("OnEnable", function(self) KeyLook(self, true) end)
 	b:HookScript("OnDisable", function(self) KeyLook(self, true) end)
+	-- (Shown where the scale is another than where it was made: its look's art is laid for it.)
+	b:HookScript("OnShow", KEY.ArtFit)
 	-- (The first call makes it a choice, off as well as on: a look may draw an unchosen one apart from a plain
 	-- button. Asked again for what it has, it isn't painted again.)
 	function b:SetOn(on)
@@ -6163,7 +8056,7 @@ end
 -- here unless the button has its own.
 function UI.ButtonFace(b, text, fill)
 	if not b.text then
-		b.text = UI.Text(b, text, 13, true)
+		b.text = UI.Text(b, text, UI.TYPE.label, true)
 		b.text:SetPoint("CENTER")
 	end
 	return UI.KeyPress(b, { fill = fill, words = b.text, sink = { b.text } })
@@ -6267,6 +8160,7 @@ end
 -- shade in the hot edge, lit along its top, the check drawn in light. Under the mouse the edge goes hot and
 -- the accent washes over the box. opts.box: the box's size (18); opts.size: the label's text size (the
 -- default). A smaller box takes a smaller check and gap, for a checkbox on a plate in a corner.
+-- (Its edge is the box's own, UI.KEY_WELL: all four sides read, where the buttons' edge has a dark foot.)
 function UI.Checkbox(parent, label, get, set, opts)
 	local size = opts and opts.box or 18
 	local gap = size < 18 and 6 or 8
@@ -6275,13 +8169,13 @@ function UI.Checkbox(parent, label, get, set, opts)
 	local box = CreateFrame("Frame", nil, b)
 	box:SetSize(size, size)
 	box:SetPoint("LEFT")
-	UI.Keyed(box)
+	UI.Keyed(box, UI.KEY_WELL)
 	local wash = KeySliced(box, UI.KEY_FACE, "ARTWORK", 1)
 	Theme.Tint(wash, Theme.AccentSolid)
 	wash:SetAlpha(0)
 	wash.shyTintBeforeFade = function() WashVertex(wash) end
 	local check = box:CreateTexture(nil, "OVERLAY")
-	check:SetTexture(Shy.MEDIA .. (size < 16 and "GlyphCheckS" or "GlyphCheck"))
+	UI.Mipped(check, Shy.MEDIA .. "GlyphCheck")
 	check:SetSize(size - 4, size - 4)
 	check:SetPoint("CENTER")
 	Theme.Tint(check, C.onFill)
@@ -6294,6 +8188,8 @@ function UI.Checkbox(parent, label, get, set, opts)
 	-- on: as get() last answered (made empty: it is asked from the first Refresh on).
 	local over, on = false, false
 	local function Look(now)
+		-- (out of sight: painted as it shows, in the state it has then)
+		if now and Shy.WhenSeen(b, b, KEY.Repaint) then return end
 		local hot = over and not b.dimmed
 		Theme.Tint(box.fill, on and ToneFill(C.fill) or Held(C.bg), 1)
 		Theme.Tint(box.edge, (on or hot) and C.hot or ToneBorder(Theme.skin.metal))
@@ -6352,7 +8248,8 @@ end
 -- the knob is held): a piece laid out again at every step jumps about under the knob, and takes the slider
 -- with it where the slider stands by the piece. A slider that only paints (a color, an opacity) stays live.
 -- opts.bare: for a row that has the label itself. No label, one line tall: the value at the left in a column
--- opts.says wide (52), the groove the rest of the width. opts.wheel = false: the wheel is the list's it stands in.
+-- opts.says wide (its widest value's: UI.SliderSays, with opts.widest its `also`), the groove the rest of the width.
+-- f:SetSays(wide) gives the column another width and keeps the groove's. opts.wheel = false: the wheel is the list's it stands in.
 
 local SLIDER = {
 	trackH = 8,
@@ -6362,7 +8259,49 @@ local SLIDER = {
 	dot = 8,
 	halo = 44,
 	fillMask = 512,  -- the pictures' sizes (the knob's holds its shadow)
+	says = 52,
+	gap = 10,   -- a bare one's value: its column at the least, and from the value to the groove
+	text = UI.TYPE.label,
+	walk = 8,   -- with this many steps at most, every value is read for its width; with more, those at its ends
 }
+
+-- The column a bare slider's value needs: its widest value and the gap to the groove, a short number's at the
+-- least. A value is measured by its shape, digits as noughts, once for a font: all the family's sliders are a
+-- dozen strings laid out. A slider of a few steps (words, perhaps) is read at every one. A longer one is read at
+-- its ends and the step beside each, and at `also` where its widest value stands somewhere else (a word for
+-- nought in the middle). The settings' audit holds a list to that.
+-- It goes by the font on screen: ask again when that changes (SHY_FONT).
+--   UI.SliderSays(minV, maxV, step, format, also) -> width
+do
+	local ruler
+	local shapes = {}   -- a value's shape -> its width in the font on screen
+	local function Wide(format, v)
+		local shape = tostring(format and format(v) or v):gsub("%d", "0")
+		local wide = shapes[shape]
+		if not wide then
+			if not ruler then
+				ruler = UI.Text(CreateFrame("Frame"), "", SLIDER.text, true)
+				ruler:GetParent():Hide()
+			end
+			ruler:SetText(shape)
+			wide = ruler:GetUnboundedStringWidth() or 0
+			shapes[shape] = wide
+		end
+		return wide
+	end
+	function UI.SliderSays(minV, maxV, step, format, also)
+		local steps = floor((maxV - minV) / step + 0.5)
+		local most = 0
+		if steps <= SLIDER.walk then
+			for i = 0, steps do most = max(most, Wide(format, i * step + minV)) end
+		else
+			most = max(Wide(format, minV), Wide(format, step + minV), Wide(format, (steps - 1) * step + minV), Wide(format, steps * step + minV))
+			if also then most = max(most, Wide(format, also)) end
+		end
+		return max(SLIDER.says, math.ceil(most) + SLIDER.gap)
+	end
+	Shy:On("SHY_FONT", function() wipe(shapes) end)
+end
 
 function UI.Slider(parent, label, minV, maxV, step, get, set, opts)
 	opts = opts or {}
@@ -6371,16 +8310,23 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, opts)
 
 	local f = CreateFrame("Frame", nil, parent)
 	local bare = opts.bare
-	local says = bare and (opts.says or 52) or 0
+	local says = bare and (opts.says or UI.SliderSays(minV, maxV, step, opts.format, opts.widest)) or 0
 	f:SetSize(width, bare and SLIDER.knob or 38)
 	f.label = UI.Text(f, label)
 	f.label:SetPoint("TOPLEFT")
 	f.label:SetShown(not bare)
-	f.value = UI.Text(f, "", 13, true, C.head)
+	f.value = UI.Text(f, "", SLIDER.text, true, C.head)
 	if bare then
-		f.value:SetPoint("RIGHT", f, "LEFT", says - 10, 0)
+		f.value:SetPoint("RIGHT", f, "LEFT", says - SLIDER.gap, 0)
 		f.value:SetJustifyH("RIGHT")
 		width = width - says
+		-- (The groove keeps its width and its place at the right: the frame grows or shrinks at its left.)
+		function f:SetSays(wide)
+			if wide == says then return end
+			says = wide
+			self:SetWidth(width + says)
+			self.value:SetPoint("RIGHT", self, "LEFT", says - SLIDER.gap, 0)
+		end
 	else
 		f.value:SetPoint("TOPRIGHT")
 	end
@@ -6403,7 +8349,7 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, opts)
 	local cap = SLIDER.trackH / 2
 	local function Groove(l, r)
 		local t = track:CreateTexture(nil, "BACKGROUND")
-		t:SetTexture(Shy.MEDIA .. "SliderTrack")
+		UI.Mipped(t, Shy.MEDIA .. "SliderTrack")
 		t:SetTexCoord(l, r, 0, 1)
 		Theme.Tint(t, Theme.skin.inset, 1)
 		return t
@@ -6432,7 +8378,7 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, opts)
 	Shy.Skin.Hatch(fill)
 	Theme.Tint(fill, Theme.Accent, 1)
 	local round = clip:CreateMaskTexture()
-	round:SetTexture(Shy.MEDIA .. "SliderMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	UI.Mipped(round, Shy.MEDIA .. "SliderMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 	round:SetSize(SLIDER.fillMask, SLIDER.fillH)
 	round:SetPoint("LEFT", fill, "LEFT")
 	fill:AddMaskTexture(round)
@@ -6447,7 +8393,7 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, opts)
 	over:SetFrameLevel(track:GetFrameLevel() + 2)
 	local function Piece(file, size, layer)
 		local t = over:CreateTexture(nil, layer)
-		t:SetTexture(Shy.MEDIA .. file)
+		UI.Mipped(t, Shy.MEDIA .. file)
 		t:SetSize(size, size)
 		t:SetPoint("CENTER", thumb, "CENTER")
 		return t
@@ -6566,7 +8512,7 @@ local function PressLook(b)
 	for _, e in ipairs(b.shyEdges) do e:SetShown(plate) end
 	-- On: a menu's fill and edge, so an open menu reads as one piece with its button.
 	if down then
-		b.shyBg:SetColorTexture(0.03, 0.03, 0.03, 1)
+		Theme.Paint(b.shyBg, C.pressed, 1)
 	elseif s.on then
 		Theme.Paint(b.shyBg, C.panel, 1)
 	else
@@ -6637,7 +8583,7 @@ end
 --       keep = true             the menu stays open after the click
 --       tip = "..."             hover text beside the menu
 --       enter = function(item, row)   the mouse came onto the row (a pick shown before it is made)
---       items = { ... }         a submenu, opened in place with a back row
+--       items = { ... }         a submenu: it flies out beside the row as the mouse comes onto it (or a click)
 --       secure = { ... }        see "Secure rows"
 --   { heading = "ShyBags" }
 --   { divider = true }
@@ -6645,9 +8591,11 @@ end
 --   width    minimum width (it grows to fit its text)
 --   fit      true: at least as wide as its owner
 --   side     "below" (default; flips above without room), "above", "right", "cursor"
---   align    "RIGHT": right edges aligned
+--   align    "RIGHT": right edges aligned. "CENTER": centered over or under it (a list at a piece's foot)
 --   join     true: its outline merges with the owner's (a UI.Press button)
 --   at       frame to anchor to instead of the owner
+--   from     the part of `at` it drops from (a split button's caret): it hangs flush, an accent tab on its edge
+--            under that part, so the two read as one
 --   rows     rows shown before it scrolls (12)
 --   font     font object for the rows (UI.NameFont(11))
 --   icon     icon slot size (16); `art`: drawn icon size (the same)
@@ -6661,7 +8609,7 @@ end
 --                       round at the ends; returns its item
 --   UI.MenuTake()       clicks the lit row; false when none is lit
 
--- The glyphs a menu row wears on its rail (MenuGlyphs.tga: 32px cells, eight across, drawn for a row's
+-- The glyphs a menu row wears on its rail (MenuGlyphs: 32px cells, eight across, drawn for a row's
 -- 16 units at two texels a unit; this list is the sheet's cells, in their order).
 --   UI.MenuGlyph(name, color)   the glyph as an entry's icon (entry:SetIcon): one layer, cropped, in a color
 UI.MENU_GLYPHS = { "route", "group", "log", "guide", "shows", "errands", "options", "window",
@@ -6682,17 +8630,21 @@ end
 local MENU = {
 	pad = 3,                          -- inside the edge
 	row = 20, tall = 32,              -- row height; with a sub line
-	head = 17, rule = 7,              -- heading; divider
+	head = 18, rule = 11,             -- heading; divider
 	icon = 16, inset = 8, gap = 7,    -- icon size; padding at a row's ends; between its parts
 	check = 10,
+	faceSize = 13,                    -- a row in a font of its own (a list of fonts)
 	rows = 16, min = 120, max = 440,  -- rows before a list scrolls; a menu's least and most width
-	fade = 0.12,                      -- fade-in seconds
+	fade = UI.MOTION.quick,           -- fade-in seconds
 	edge = 2,                         -- outline: a black line, then a steel one
+	tab = 3,                          -- the accent tab under the part a menu drops from (opts.from)
 	rail = 22,                        -- dark rail down the left for icons and the check (wider for bigger icons)
 	foot = 20,
 	rowMost = 100,                    -- a right-clicked owner this tall at most is a row: the menu hangs from it
+	dwell = 0.3,                      -- seconds the mouse rests on another row before an open flyout gives way to it
 }
-local menu   -- the one menu frame, created on first use
+local menu   -- the one menu frame, created on first use (its flyouts hang from it: menu.child, and theirs)
+local Fly = {}   -- flyouts (after MenuBuild)
 
 -- Esc closes only the menu, not the window under it. Key propagation can't be changed in combat,
 -- so this frame hides there and Esc closes the window (and the menu with it).
@@ -6723,19 +8675,18 @@ end
 local function MenuRowLook(row)
 	local item = row.item
 	local live = not item.disabled
-	local over, down = (row.over or row.lit) and live, row.down and live
+	local over, down = (row.over or row.lit or row.level.opened == row) and live, row.down and live
 	row.fill:SetShown(over)
-	if down then row.fill:SetColorTexture(0.03, 0.03, 0.03, 1) else Theme.Paint(row.fill, C.bgHot, 1) end
+	if down then Theme.Paint(row.fill, C.pressed, 1) else Theme.Paint(row.fill, C.bgHot, 1) end
 	local wash = (down and 0) or (over and row.on and 0.30) or (over and 0.20) or (row.on and 0.12) or 0
 	row.wash:SetShown(wash > 0)
 	if wash > 0 then
 		local r, g, b = Theme.Accent()
-		row.wash:SetGradient("HORIZONTAL", CreateColor(r, g, b, wash), CreateColor(r, g, b, 0))
+		Shy.Gradient(row.wash, "HORIZONTAL", r, g, b, wash, r, g, b, 0)
 	end
 	row.light:SetShown(row.on)
 	row.check:SetShown(row.on and (not row.led or row.tickRight == true))
 	row.more:SetShown(item.items ~= nil)
-	row.back:SetShown(item.back == true)
 	row.body:SetAlpha(live and 1 or 0.36)
 	if live and not item.heading then row.text:SetAlpha((over or row.on) and 1 or 0.84) end
 	local step = down and 1 or 0
@@ -6743,10 +8694,11 @@ local function MenuRowLook(row)
 	row.body:SetPoint("BOTTOMRIGHT", step, -step)
 end
 
-local function MenuRow(index)
-	local row = menu.rows[index]
+local function MenuRow(m, index)
+	local row = m.rows[index]
 	if row then return row end
-	row = CreateFrame("Button", nil, menu.area.content)
+	row = CreateFrame("Button", nil, m.area.content)
+	row.level, row.index = m, index
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")   -- the right button only on rows that ask for it (SetRightClick)
 	row.fill = row:CreateTexture(nil, "BACKGROUND")
 	row.fill:SetAllPoints()
@@ -6761,37 +8713,37 @@ local function MenuRow(index)
 	-- The row's content is on its own frame, which shifts on a press.
 	local body = CreateFrame("Frame", nil, row)
 	row.body = body
-	row.rule = body:CreateTexture(nil, "ARTWORK")
-	row.rule:SetHeight(1)
-	Theme.Paint(row.rule, C.border, 0.9)
+	row.rule = UI.MenuRule(body)
 	row.art = {}
 	row.iconText = body:CreateFontString(nil, "OVERLAY")
-	row.iconText:SetFontObject(UI.NameFont(9))
+	row.iconText:SetFontObject(UI.NameFont(UI.TYPE.tiny))
 	row.iconText:SetShadowColor(0, 0, 0, 0)
 	row.text = body:CreateFontString(nil, "OVERLAY")
 	row.text:SetJustifyH("LEFT")
 	row.text:SetWordWrap(false)
 	Theme.Wear(row.text)
-	row.sub = UI.Words(body, UI.NameFont(10), nil, { wrap = false })
+	row.sub = UI.Words(body, UI.NameFont(UI.TYPE.small), nil, { wrap = false })
 	Theme.Ink(row.sub, C.dim)
-	row.detail = UI.Words(body, 10.5, nil, { justify = "RIGHT" })
+	row.detail = UI.Words(body, UI.TYPE.detail, nil, { justify = "RIGHT" })
 	row.check = body:CreateTexture(nil, "ARTWORK")
-	row.check:SetTexture(Shy.MEDIA .. "GlyphCheckS")   -- the check drawn for 12 units and under
+	UI.Mipped(row.check, Shy.MEDIA .. "GlyphCheck")
 	row.check:SetSize(MENU.check, MENU.check)
 	Theme.Tint(row.check, Theme.light)
 
 	row:SetScript("OnEnter", function(self)
 		self.over = true
+		local m = self.level
 		-- The mouse takes over from the keyboard's row (UI.MenuStep).
-		local lit = menu.lit and menu.rows[menu.lit]
+		local lit = m.lit and m.rows[m.lit]
 		if lit and lit ~= self then
-			menu.lit, lit.lit = nil, false
+			m.lit, lit.lit = nil, false
 			MenuRowLook(lit)
 		end
 		MenuRowLook(self)
 		local item = self.item
-		if item.tip then UI.Tip(self, item.text or "", item.tip, { side = "RIGHT" }) end
+		if item.tip and not item.items then UI.Tip(self, item.text or "", item.tip, { side = "RIGHT" }) end
 		if item.enter then item.enter(item, self) end
+		Fly.Toward(m, self)
 	end)
 	row:SetScript("OnLeave", function(self)
 		self.over, self.down = false, false
@@ -6800,52 +8752,32 @@ local function MenuRow(index)
 	end)
 	row:SetScript("OnMouseDown", function(self) self.down = true; MenuRowLook(self) end)
 	row:SetScript("OnMouseUp", function(self) self.down = false; MenuRowLook(self) end)
-	-- Submenu caret at the right; back caret at the left.
+	-- Submenu caret at the right.
 	row.more = body:CreateTexture(nil, "ARTWORK")
-	row.more:SetTexture(Shy.MEDIA .. "GlyphCaret")
+	UI.Mipped(row.more, Shy.MEDIA .. "GlyphCaret")
 	row.more:SetSize(10, 10)
 	row.more:SetPoint("RIGHT", -MENU.inset, 0)
 	row.more:SetRotation(math.pi / 2)
 	Theme.Tint(row.more, C.dim)
-	row.back = body:CreateTexture(nil, "ARTWORK")
-	row.back:SetTexture(Shy.MEDIA .. "GlyphCaret")
-	row.back:SetSize(10, 10)
-	row.back:SetRotation(-math.pi / 2)
-	Theme.Tint(row.back, C.head)
 
 	row:SetScript("OnClick", function(self, mouseButton)
 		local item, owner = self.item, menu.owner
 		if item.disabled then return end
 		if mouseButton == "RightButton" and not item.anyButton then return end
-		Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
-		-- Submenus replace the list in place.
-		if item.items or item.back then
-			if item.back then
-				menu.source = table.remove(menu.trail)
-			else
-				if item.later then
-					local rows = item.items.rows
-					item.items = item.later()
-					item.items.rows = item.items.rows or rows
-				end
-				menu.trail[#menu.trail + 1] = menu.source
-				local list = { { text = item.text, back = true }, { divider = true } }
-				for _, child in ipairs(item.items) do list[#list + 1] = child end
-				list.rows = item.items.rows
-				menu.source = list
-			end
-			menu:Fill()
-			menu.area:SetVerticalScroll(0)
-			menu.area:Update()
+		-- A row with entries of its own flies them out at once (a click doesn't wait, nor put them away).
+		if item.items then
+			Fly.Open(self.level, self)
 			return
 		end
+		Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
 		-- A secure row is clicked through the secure button over it. In combat that button is hidden
 		-- and the row does nothing.
 		if item.secure and not item.click then return end
 		if not item.keep then UI.CloseMenu() end
 		if item.click then item.click(item, owner, mouseButton or "LeftButton") end
 		if item.keep and menu:IsShown() and menu.owner == owner then
-			menu:Fill()
+			Fly.Shut(self.level)
+			self.level:Fill()
 			-- The row under the mouse may say something else now.
 			local now = self.item
 			if self.over and now and now.tip then
@@ -6855,7 +8787,7 @@ local function MenuRow(index)
 			end
 		end
 	end)
-	menu.rows[index] = row
+	m.rows[index] = row
 	return row
 end
 
@@ -6879,7 +8811,7 @@ local function MenuRowArt(row, item, rail, drawn)
 		if type(layer) == "table" and layer.atlas then
 			t:SetAtlas(layer.atlas)
 		else
-			t:SetTexture(file)
+			UI.Mipped(t, file)
 			-- Always set the coords: an atlas shown on this texture earlier leaves its crop behind.
 			local crop = type(layer) == "table" and layer.coords
 			if crop then t:SetTexCoord(crop[1], crop[2], crop[3], crop[4]) else t:SetTexCoord(0, 1, 0, 1) end
@@ -6907,8 +8839,22 @@ local function StringWidth(fs)
 	return width or 0
 end
 
+-- A row's words always take a font object. A row once given a font file kept it after the font list, so every
+-- later menu showed a font a row.
+local menuFaces = { made = 0 }   -- font file -> its object, at a sample's size
+local function MenuFace(file)
+	local face = menuFaces[file]
+	if not face then
+		menuFaces.made = menuFaces.made + 1
+		face = CreateFont("ShyMenuFace" .. menuFaces.made)
+		face:SetFont(file, MENU.faceSize, "")
+		menuFaces[file] = face
+	end
+	return face
+end
+
 -- Lays the rows out. Returns total height, needed width, and the y of the first row that is on.
-local function MenuRows(items, opts)
+local function MenuRows(m, items, opts)
 	local size = opts.icon or MENU.icon
 	local led = false
 	for _, item in ipairs(items) do
@@ -6917,13 +8863,15 @@ local function MenuRows(items, opts)
 	local rail = led and max(MENU.rail, size + 10) or MENU.rail
 	local textX, tail = rail + MENU.inset, MENU.inset + 2
 	local y, wide, onY = 0, 0, nil
-	menu.railWidth = rail
+	m.railWidth = rail
+	-- Pixels a unit where the menu stands: it wears the scale of what it opens on (MenuPlace).
+	local per = UI.Per(opts.at or m.owner)
 
 	for index, item in ipairs(items) do
-		local row = MenuRow(index)
+		local row = MenuRow(m, index)
 		local plain = not (item.divider or item.heading)
 		row.item, row.over, row.down, row.led = item, false, false, led
-		row.lit, row.y = index == menu.lit, y
+		row.lit, row.y = index == m.lit, y
 		row.on = plain and IsOn(item)
 		local height = (item.divider and MENU.rule) or (item.heading and MENU.head)
 			or max(item.sub and MENU.tall or MENU.row, led and (size + 6) or 0)
@@ -6933,8 +8881,7 @@ local function MenuRows(items, opts)
 		row:SetHeight(height)
 		row:EnableMouse(plain and not item.info)
 		row.rule:SetShown(item.divider == true)
-		row.rule:SetPoint("LEFT", rail, 0)
-		row.rule:SetPoint("RIGHT", 0, 0)
+		if item.divider then row.rule:Lay(row.body, rail, per) end
 		-- A checkbox among rows with pictures keeps its tick, at the row's right end (the rail holds its picture).
 		row.tickRight = led and item.keep == true and item.on ~= nil
 		row.check:ClearAllPoints()
@@ -6943,17 +8890,16 @@ local function MenuRows(items, opts)
 		else
 			row.check:SetPoint("CENTER", row.body, "LEFT", rail / 2, 0)
 		end
-		row.back:SetPoint("CENTER", row.body, "LEFT", rail / 2, 0)
 
 		local text = row.text
 		text:ClearAllPoints()
 		text:SetAlpha(1)
 		if item.heading then
-			text:SetFontObject(UI.NameFont(9))
+			text:SetFontObject(UI.NameFont(UI.TYPE.tiny))
 			text:SetPoint("BOTTOMLEFT", textX, 3)
 			Theme.Ink(text, C.dim)
 		else
-			if item.font then text:SetFont(item.font, 13, "") else text:SetFontObject(opts.font or UI.NameFont(11)) end
+			text:SetFontObject(item.font and MenuFace(item.font) or opts.font or UI.NameFont(UI.TYPE.note))
 			text:SetPoint("LEFT", textX, item.sub and 6 or 0)
 			Theme.Ink(text, item.color or C.text)
 		end
@@ -6989,7 +8935,7 @@ local function MenuRows(items, opts)
 		row:Show()
 		y = y + height
 	end
-	for index = #items + 1, #menu.rows do menu.rows[index]:Hide() end
+	for index = #items + 1, #m.rows do m.rows[index]:Hide() end
 	return y, wide, onY
 end
 
@@ -6997,11 +8943,14 @@ local function MenuPlace(opts)
 	local at = opts.at or menu.owner
 	menu:SetScale(at:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	menu:ClearAllPoints()
-	local side, right = opts.side or "below", opts.align == "RIGHT"
+	local side, right, center = opts.side or "below", opts.align == "RIGHT", opts.align == "CENTER"
+	-- Above or below: the owner's corner on that side, or the middle of its edge.
+	local function Corner(edge) return center and edge or edge .. (right and "RIGHT" or "LEFT") end
 	local accent = menu.accent
 	accent:ClearAllPoints()
 	accent:SetPoint("TOPLEFT", MENU.edge, -MENU.edge)
 	accent:SetPoint("BOTTOMLEFT", MENU.edge, MENU.edge)
+	menu.tab:Hide()
 	if side == "cursor" then
 		local x, y = GetCursorPosition()
 		local scale = menu:GetEffectiveScale()
@@ -7028,11 +8977,22 @@ local function MenuPlace(opts)
 	if side == "below" and below < height + 6 and (at:GetTop() or 0) > below then side = "above" end
 	-- join: the menu overlaps the button's outline and the stretch between them is covered (menu.gap),
 	-- so button and menu read as one piece. Otherwise it sits 3 units clear.
-	local join = opts.join and not right
-	local lap, clear = join and MENU.edge or -3, join and -1 or 0
-	local gap = menu.gap
+	local join = opts.join and not right and not center
+	-- from: flush with the part it drops from, a tab of the accent on its edge under that part (where it opened).
+	local from = side ~= "right" and opts.from or nil
+	local lap, clear = join and MENU.edge or (from and 0 or -3), join and -1 or 0
+	local gap, tab = menu.gap, menu.tab
 	gap:SetShown(join == true)
 	gap:ClearAllPoints()
+	tab:SetShown(from ~= nil)
+	tab:ClearAllPoints()
+	if from then
+		local edge = side == "above" and "BOTTOM" or "TOP"
+		local onIt = side == "above" and "TOP" or "BOTTOM"
+		local y = side == "above" and -lap or lap
+		tab:SetPoint(edge .. "LEFT", from, onIt .. "LEFT", 0, y)
+		tab:SetPoint(edge .. "RIGHT", from, onIt .. "RIGHT", 0, y)
+	end
 	if side == "right" then
 		-- Down from the owner's top, or up from its bottom when it is low on the screen.
 		local up = below < height
@@ -7040,13 +9000,13 @@ local function MenuPlace(opts)
 		gap:SetPoint(up and "BOTTOMLEFT" or "TOPLEFT", 0, up and 2 or -2)
 		gap:SetSize(MENU.edge, at:GetHeight() - 2)
 	elseif side == "above" then
-		menu:SetPoint(right and "BOTTOMRIGHT" or "BOTTOMLEFT", at, right and "TOPRIGHT" or "TOPLEFT", clear, -lap)
+		menu:SetPoint(Corner("BOTTOM"), at, Corner("TOP"), clear, -lap)
 		gap:SetPoint("BOTTOMLEFT", 2, 0)
 		gap:SetSize(at:GetWidth() - 2, MENU.edge)
 		-- Joined, the accent line runs through into the button's own.
 		if join then accent:SetPoint("BOTTOMLEFT", MENU.edge, 0) end
 	else
-		menu:SetPoint(right and "TOPRIGHT" or "TOPLEFT", at, right and "BOTTOMRIGHT" or "BOTTOMLEFT", clear, lap)
+		menu:SetPoint(Corner("TOP"), at, Corner("BOTTOM"), clear, lap)
 		gap:SetPoint("TOPLEFT", 2, 0)
 		gap:SetSize(at:GetWidth() - 2, MENU.edge)
 		if join then accent:SetPoint("TOPLEFT", MENU.edge, 0) end
@@ -7278,7 +9238,10 @@ do
 		for _, pool in ipairs(pools) do
 			if event == "PLAYER_REGEN_DISABLED" then
 				pool.used = 0
-				for _, b in ipairs(pool.buttons) do Away(b) end
+				-- (One already away is left be: nothing protected is touched that needn't be.)
+				for _, b in ipairs(pool.buttons) do
+					if b:IsShown() then Away(b) end
+				end
 			elseif pool.opts.again then
 				pool.opts.again()
 			end
@@ -7304,10 +9267,14 @@ local secureRows = UI.SecureOver("ShyMenuSecureRow", {
 -- Lays a secure button over every visible secure row, at the row's current position.
 local function PlaceSecureRows()
 	if InCombatLockdown() or not (menu and menu:IsShown()) then return end
-	for _, row in ipairs(menu.rows) do
-		local item = row:IsShown() and row.item
-		local secure = item and not item.disabled and item.secure
-		if secure then secureRows:Lay(row, secure, menu.area) end
+	local m = menu
+	while m and m:IsShown() do
+		for _, row in ipairs(m.rows) do
+			local item = row:IsShown() and row.item
+			local secure = item and not item.disabled and item.secure
+			if secure then secureRows:Lay(row, secure, m.area) end
+		end
+		m = m.child
 	end
 	secureRows:Done()
 end
@@ -7356,8 +9323,196 @@ function UI.MenuHousing(f)
 	return parts
 end
 
-local function MenuBuild()
+-- A menu's divider, the one every menu draws (ours, and the game's own as ShySkin dresses them): a groove, a dark pixel
+-- over a lit one, on the screen's pixels, along the middle of a row from `left` in to its right end. The lit one is in
+-- the text's color, so it shows on any panel the words read on.
+--   local rule = UI.MenuRule(parent)   rule:Lay(row, left, per)   (per: pixels a unit there; nil: the row's own now)
+--   rule:SetShown(on)   rule:Hide()
+do
+local Rule = {}
+Rule.__index = Rule
+function Rule:Lay(row, left, per)
+	per = per or UI.Per(row)
+	local pixel = per and 1 / per or 1
+	local dark, lit = self.dark, self.lit
+	dark:ClearAllPoints()
+	dark:SetPoint("BOTTOMLEFT", row, "LEFT", left, 0)
+	dark:SetPoint("BOTTOMRIGHT", row, "RIGHT", 0, 0)
+	dark:SetHeight(pixel)
+	lit:ClearAllPoints()
+	lit:SetPoint("TOPLEFT", row, "LEFT", left, 0)
+	lit:SetPoint("TOPRIGHT", row, "RIGHT", 0, 0)
+	lit:SetHeight(pixel)
+end
+function Rule:SetShown(on)
+	self.dark:SetShown(on)
+	self.lit:SetShown(on)
+end
+function Rule:Hide() self:SetShown(false) end
+function UI.MenuRule(parent)
+	local rule = setmetatable({ dark = parent:CreateTexture(nil, "ARTWORK"), lit = parent:CreateTexture(nil, "ARTWORK") }, Rule)
+	rule.dark:SetColorTexture(0, 0, 0, 0.6)
+	Theme.Paint(rule.lit, C.text, 0.16)
+	for _, line in ipairs({ rule.dark, rule.lit }) do
+		line:SetSnapToPixelGrid(true)
+		line:SetTexelSnappingBias(0)
+	end
+	return rule
+end
+end
+
+-- A divider between two things side by side on one line (the info bar's plugins), in the look's own make: its
+-- `divider` (UI.LookKind), else the family's groove (the menu's rule stood on end). Each of its lines is a whole
+-- pixel wide and fades out toward both ends, so it rises out of the ground and sinks back into it: never a stub.
+--   local d = UI.Divider(parent)   d:Dress(look)   d:Lay(x, tall)   d:SetShown(on)   d:Hide()
+-- (x: its middle from the parent's left; tall: the parent's height it stands in. Dressed again on a theme change.)
+-- A look's `divider`:
+--   lines   { { at, color, alpha }, ... }: at, whole pixels from its middle (-1, 0, 1); color { r, g, b }, a function
+--           returning r, g, b, or a name: "accent" (yours), "text", "metal" (the look's own), "dark", "light"
+--   tall    its share of the height (UI.DIVIDER.tall); fade: the share at each end that fades (UI.DIVIDER.fade)
+--   dash    { on, off } in pixels: a row of stitches, each as bright as the line would be where it stands
+UI.DIVIDER = { tall = 0.62, fade = 0.4, groove = { lines = { { 0, "dark", 0.55 }, { 1, "text", 0.16 } } } }
+do
+local Divider = {}
+Divider.__index = Divider
+
+local function Color(name, look)
+	if type(name) == "function" then return name() end
+	if type(name) == "table" then return name[1], name[2], name[3] end
+	if name == "accent" then return Theme.Accent() end
+	if name == "metal" then
+		local m = UI.LookMetal(look) or Theme.skin.metal
+		return m[1], m[2], m[3]
+	end
+	if name == "dark" then return 0, 0, 0 end
+	if name == "light" then return 1, 1, 1 end
+	return C.text[1], C.text[2], C.text[3]
+end
+
+-- How bright it is a share s down its height: full in the middle, easing to nothing at its ends.
+local function Fade(s, fade)
+	local edge = math.min(s, 1 - s)
+	if fade <= 0 or edge >= fade then return 1 end
+	local k = math.max(0, edge / fade)
+	return k * k * (3 - 2 * k)
+end
+
+-- (Its shades kept in place: dressed again in what it wears already, it isn't laid again.)
+function Divider:Dress(look)
+	look = look or Theme.Look()
+	local spec = UI.LookSays("divider", look) or UI.DIVIDER.groove
+	local shades = self.shades or {}
+	local changed = self.spec ~= spec or self.shades == nil
+	self.spec, self.shades = spec, shades
+	local n = #spec.lines
+	for i = 1, n do
+		local line = spec.lines[i]
+		local r, g, b = Color(line[2], look)
+		local a = line[3] or 1
+		local s = shades[i]
+		if not s then
+			s = {}
+			shades[i] = s
+		end
+		if s[1] ~= r or s[2] ~= g or s[3] ~= b or s[4] ~= a then
+			s[1], s[2], s[3], s[4] = r, g, b, a
+			changed = true
+		end
+	end
+	for i = n + 1, #shades do shades[i] = nil end
+	if changed then self.laidAt = nil end
+	if self.x then self:Lay(self.x, self.tall) end
+end
+
+local function Piece(self, used)
+	local t = self.pool[used]
+	if not t then
+		t = self.parent:CreateTexture(nil, "ARTWORK")
+		t:SetColorTexture(1, 1, 1, 1)
+		t:SetSnapToPixelGrid(true)
+		t:SetTexelSnappingBias(0)
+		self.pool[used] = t
+	end
+	return t
+end
+
+-- One stretch of a line: from `top` down `h` in a divider `high` tall, its alpha a0 at its top and a1 at its foot.
+-- Its two colors are the divider's own, set again in place.
+local function Put(self, cx, top, h, shade, a0, a1, high, pixel)
+	if h <= 0 then return end
+	local used = self.used + 1
+	self.used = used
+	local t = Piece(self, used)
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", self.parent, "LEFT", cx, high / 2 - top)
+	t:SetSize(pixel, h)
+	local r, g, b, a = shade[1], shade[2], shade[3], shade[4]
+	local foot, head = self.foot, self.head
+	if not foot then
+		foot, head = CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0)
+		self.foot, self.head = foot, head
+	end
+	-- (A color's four fields, as ColorMixin:SetRGBA writes them.)
+	foot.r, foot.g, foot.b, foot.a = r, g, b, a * a1
+	head.r, head.g, head.b, head.a = r, g, b, a * a0
+	-- (A vertical gradient runs from its foot, the first color, to its top.)
+	t:SetGradient("VERTICAL", foot, head)
+	t:SetShown(self.shown ~= false)
+end
+
+-- (Laid again where it was, at the size and scale it was, in the same shades: nothing is set.)
+function Divider:Lay(x, tall)
+	self.x, self.tall = x, tall
+	if not self.spec then return self:Dress() end
+	local spec, per = self.spec, UI.Per(self.parent)
+	local at = self.laidAt
+	if at and at[1] == x and at[2] == tall and at[3] == per then return end
+	if not at then
+		at = {}
+		self.laidAt = at
+	end
+	at[1], at[2], at[3] = x, tall, per
+	local pixel = (per and per > 0) and 1 / per or 1
+	local high = math.floor(tall * (spec.tall or UI.DIVIDER.tall) / pixel + 0.5) * pixel
+	local fade = spec.fade or UI.DIVIDER.fade
+	local mid = math.floor(x / pixel + 0.5) * pixel
+	self.used = 0
+	for i, line in ipairs(spec.lines) do
+		local cx, shade = mid + (line[1] or 0) * pixel, self.shades[i]
+		if spec.dash then
+			local on, off = spec.dash[1] * pixel, spec.dash[2] * pixel
+			local count = math.max(1, math.floor((high + off) / (on + off)))
+			local top = (high - (count * on + (count - 1) * off)) / 2
+			for n = 0, count - 1 do
+				local y = top + n * (on + off)
+				local a = Fade((y + on / 2) / high, fade)
+				Put(self, cx, y, on, shade, a, a, high, pixel)
+			end
+		else
+			local ends = math.floor(high * fade / pixel + 0.5) * pixel
+			Put(self, cx, 0, ends, shade, 0, 1, high, pixel)
+			Put(self, cx, ends, high - 2 * ends, shade, 1, 1, high, pixel)
+			Put(self, cx, high - ends, ends, shade, 1, 0, high, pixel)
+		end
+	end
+	for n = self.used + 1, #self.pool do self.pool[n]:Hide() end
+end
+
+function Divider:SetShown(on)
+	self.shown = on and true or false
+	for n = 1, self.used or 0 do self.pool[n]:SetShown(self.shown) end
+end
+function Divider:Hide() self:SetShown(false) end
+
+function UI.Divider(parent)
+	return setmetatable({ parent = parent, pool = {} }, Divider)
+end
+end
+
+-- The menu, or a flyout of `parent` (a level of it).
+local function MenuBuild(parent)
 	local f = CreateFrame("Frame", nil, UIParent)
+	f.parent = parent
 	f:SetFrameStrata("FULLSCREEN_DIALOG")
 	f:SetClampedToScreen(true)
 	f:EnableMouse(true)   -- so a click between rows doesn't fall through
@@ -7369,15 +9524,22 @@ local function MenuBuild()
 	-- Covers the outline where the menu joins its button (MenuPlace).
 	f.gap = f:CreateTexture(nil, "BACKGROUND", nil, -2)
 	Theme.Paint(f.gap, C.panel, 1)
+	-- The tab on its edge under the part it drops from (opts.from), over the outline.
+	f.tab = f:CreateTexture(nil, "BORDER")
+	f.tab:SetHeight(MENU.tab)
+	f.tab:SetSnapToPixelGrid(true)
+	f.tab:SetTexelSnappingBias(0)
+	Theme.Paint(f.tab, Theme.Accent)
+	f.tab:Hide()
 	f.area = UI.ScrollArea(f, 100, 100)
 	f.area:SetPoint("TOPLEFT", MENU.edge, -MENU.edge - 1)
 	Theme.Paint(f.area.thumb, Theme.skin.metal, 0.75)
 	f.rows = {}
 	f.footRule = f:CreateTexture(nil, "ARTWORK")
 	f.footRule:SetHeight(1)
-	Theme.Paint(f.footRule, C.border, 0.9)
-	f.footLeft = UI.Words(f, UI.NameFont(10), C.dim)
-	f.foot = UI.Words(f, 10.5, C.text, { justify = "RIGHT" })
+	Theme.Paint(f.footRule, C.border, UI.RULE.line)
+	f.footLeft = UI.Words(f, UI.NameFont(UI.TYPE.small), C.dim)
+	f.foot = UI.Words(f, UI.TYPE.detail, C.text, { justify = "RIGHT" })
 	f.fade = f:CreateAnimationGroup()
 	local alpha = f.fade:CreateAnimation("Alpha")
 	alpha:SetFromAlpha(0)
@@ -7388,7 +9550,7 @@ local function MenuBuild()
 		local owner, opts = self.owner, self.opts
 		local items = self.source
 		if type(items) == "function" then items = items(owner) end
-		local height, wide, onY = MenuRows(items, opts)
+		local height, wide, onY = MenuRows(self, items, opts)
 		local foot, total = opts.foot, nil
 		if type(foot) == "function" then foot, total = foot(owner) end
 		self.footLeft:SetText(foot or "")
@@ -7434,26 +9596,166 @@ local function MenuBuild()
 		end
 	end
 
-	f:SetScript("OnShow", function(self) self:RegisterEvent("GLOBAL_MOUSE_DOWN") end)
+	-- (The menu itself hears clicks for all its levels; a level going takes its flyouts with it.)
+	f:SetScript("OnShow", function(self)
+		if not self.parent then self:RegisterEvent("GLOBAL_MOUSE_DOWN") end
+	end)
 	f:SetScript("OnHide", function(self)
 		self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
-		secureRows:Clear()
+		Fly.Shut(self)
+		if not self.parent then secureRows:Clear() end
 	end)
 	f:SetScript("OnEvent", function(self, _, button)
 		-- opts.keepOn: that button elsewhere doesn't close the menu (the right button turns the camera).
 		if button ~= nil and self.opts.keepOn == button then return end
 		-- A click on the owner is left to the owner, which toggles the menu. A cursor menu has no owner button.
 		local onOwner = self.opts.side ~= "cursor" and self.owner:IsMouseOver()
-		if not self:IsMouseOver() and not onOwner then UI.CloseMenu() end
+		if not Fly.Over(self) and not onOwner then UI.CloseMenu() end
 	end)
 	f:SetScript("OnUpdate", Shy.Clocked("ui: a menu open", function(self)
-		if not self.owner:IsVisible() then
-			UI.CloseMenu()
-			return
+		if not self.parent then
+			if not self.owner:IsVisible() then
+				UI.CloseMenu()
+				return
+			end
+			PlaceSecureRows()   -- every frame: the list may have scrolled or been refilled
 		end
-		PlaceSecureRows()   -- every frame: the list may have scrolled or been refilled
+		Fly.Intent(self)
 	end))
 	return f
+end
+
+-- Flyouts. A row with entries of its own opens them in a menu beside it as the mouse comes onto it. That menu
+-- stays while the mouse is on its way to it, across other rows on the way: another row takes over only once the
+-- mouse rests on it (MENU.dwell) or turns away from the flyout. The mouse leaving the menu leaves it all open; a
+-- pick, a click elsewhere or Esc puts it away. A flyout opens on the side its parent did while that side has room
+-- (the right at first), else on the other, and is kept on the screen.
+function Fly.Shut(m)
+	m.want = nil
+	local row = m.opened
+	m.opened = nil
+	if m.child and m.child:IsShown() then m.child:Hide() end
+	if row then MenuRowLook(row) end
+end
+
+-- The mouse is over the level m or a flyout of it.
+function Fly.Over(m)
+	while m and m:IsShown() do
+		if m:IsMouseOver() then return true end
+		m = m.child
+	end
+	return false
+end
+
+-- Beside its row, the row's top level with its first row, over its parent's outline (no gap to cross).
+function Fly.Place(m, child, row)
+	child.gap:Hide()
+	child.tab:Hide()
+	local accent = child.accent
+	accent:ClearAllPoints()
+	accent:SetPoint("TOPLEFT", MENU.edge, -MENU.edge)
+	accent:SetPoint("BOTTOMLEFT", MENU.edge, MENU.edge)
+	local scale = child:GetEffectiveScale()
+	local screen = UIParent:GetRight() * UIParent:GetEffectiveScale()
+	local need = (child:GetWidth() - MENU.edge) * scale
+	local roomLeft, roomRight = (m:GetLeft() or 0) * scale, screen - (m:GetRight() or 0) * scale
+	local leftward
+	if m.leftward then
+		leftward = roomLeft >= need or roomLeft > roomRight
+	else
+		leftward = roomRight < need and roomLeft > roomRight
+	end
+	child.leftward = leftward
+	child:ClearAllPoints()
+	local y = MENU.edge + 1
+	if leftward then
+		child:SetPoint("TOPRIGHT", row, "TOPLEFT", (m:GetLeft() - row:GetLeft()) + MENU.edge, y)
+	else
+		child:SetPoint("TOPLEFT", row, "TOPRIGHT", (m:GetRight() - row:GetRight()) - MENU.edge, y)
+	end
+end
+
+function Fly.Open(m, row)
+	m.want = nil
+	local child = m.child
+	if child and child:IsShown() and m.opened == row then return end
+	Fly.Shut(m)
+	local item = row.item
+	if item.later then
+		local rows = item.items.rows
+		item.items = item.later()
+		item.items.rows = item.items.rows or rows
+	end
+	child = child or MenuBuild(m)
+	m.child = child
+	local opts = menu.opts
+	child.owner, child.source, child.lit = menu.owner, item.items, nil
+	child.opts = { font = opts.font, icon = opts.icon, art = opts.art, at = row }
+	child:SetScale(m:GetScale())
+	child:SetFrameLevel(m:GetFrameLevel() + 20)
+	if child:Fill() == 0 then return end
+	Fly.Place(m, child, row)
+	child.area:SetVerticalScroll(0)
+	child:Show()
+	child.area:Update()
+	child.fade:Stop()
+	child.fade:Play()
+	m.opened = row
+	MenuRowLook(row)
+end
+
+-- The mouse came onto a row of level m: its flyout opens at once when none is open; with one open, the row takes
+-- over once the mouse rests on it (Fly.Intent).
+function Fly.Toward(m, row)
+	local open = m.child and m.child:IsShown()
+	if open and m.opened == row then
+		m.want = nil
+		return
+	end
+	if not open then
+		if row.item.items and not row.item.disabled then Fly.Open(m, row) end
+		return
+	end
+	m.want, m.wantAt = row, GetTime() + MENU.dwell
+end
+
+-- The point (px, py) in the triangle a, b, c.
+function Fly.Inside(px, py, ax, ay, bx, by, cx, cy)
+	local d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by)
+	local d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy)
+	local d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay)
+	local neg = d1 < 0 or d2 < 0 or d3 < 0
+	local pos = d1 > 0 or d2 > 0 or d3 > 0
+	return not (neg and pos)
+end
+
+-- Every frame a level is up: a row waiting to take over does once the mouse rests on it, unless the mouse got into
+-- the open flyout. While it moves toward that flyout (inside the triangle from where it was to the flyout's near
+-- edge) the wait starts again.
+function Fly.Intent(m)
+	local x, y = GetCursorPosition()
+	local lastX, lastY = m.cursorX, m.cursorY
+	m.cursorX, m.cursorY = x, y
+	local row = m.want
+	if not row then return end
+	local child = m.child
+	if not (child and child:IsShown()) or child:IsMouseOver() then
+		m.want = nil
+		return
+	end
+	local now = GetTime()
+	if lastX and (x ~= lastX or y ~= lastY) then
+		local scale = child:GetEffectiveScale()
+		local left, right, top, bottom = child:GetLeft(), child:GetRight(), child:GetTop(), child:GetBottom()
+		if left and top then
+			local edge = (child.leftward and right or left) * scale
+			if Fly.Inside(x, y, lastX, lastY, edge, top * scale, edge, bottom * scale) then m.wantAt = now + MENU.dwell end
+		end
+	end
+	if now < m.wantAt then return end
+	m.want = nil
+	if not row.over then return end
+	if row.item.items and not row.item.disabled then Fly.Open(m, row) else Fly.Shut(m) end
 end
 
 function UI.MenuOwner()
@@ -7463,7 +9765,11 @@ end
 -- True when frame is part of the menu (one of its rows).
 function UI.InMenu(frame)
 	while frame do
-		if frame == menu then return true end
+		local m = menu
+		while m do
+			if frame == m then return true end
+			m = m.child
+		end
 		frame = frame:GetParent()
 	end
 	return false
@@ -7494,7 +9800,8 @@ function UI.Menu(owner, items, opts)
 		for index, row in ipairs(menu.rows) do
 			if row.over and row:IsShown() then hovered = index end
 		end
-		menu.opts, menu.source, menu.trail, menu.lit = opts, items, {}, nil
+		Fly.Shut(menu)
+		menu.opts, menu.source, menu.lit = opts, items, nil
 		if menu:Fill() == 0 then
 			UI.CloseMenu()
 			return
@@ -7512,7 +9819,7 @@ function UI.Menu(owner, items, opts)
 	end
 	UI.CloseMenu()
 	menu = menu or MenuBuild()
-	menu.owner, menu.opts, menu.source, menu.trail, menu.lit = owner, opts, items, {}, nil
+	menu.owner, menu.opts, menu.source, menu.lit = owner, opts, items, nil
 	local count, view, height, onY = menu:Fill()
 	if count == 0 then return end
 	MenuPlace(opts)
@@ -7934,10 +10241,10 @@ function UI.MenuButton(parent, opts)
 	local inset = opts.inset or 9
 	local b = CreateFrame("Button", nil, parent)
 	b:SetHeight(opts.height or 18)
-	b.text = UI.Words(b, opts.font or UI.TextFont(12), C.text, { wrap = false })
+	b.text = UI.Words(b, opts.font or UI.TextFont(UI.TYPE.body), C.text, { wrap = false })
 	b.text:SetPoint("LEFT", inset, 0)
 	b.caret = b:CreateTexture(nil, "ARTWORK")
-	b.caret:SetTexture(Shy.MEDIA .. "GlyphCaret")
+	UI.Mipped(b.caret, Shy.MEDIA .. "GlyphCaret")
 	b.caret:SetSize(10, 10)
 	-- The caret stands on the middle of the words' small letters, which is not the middle of their line:
 	-- a face with tall lines (one with every alphabet) has its letters high in it, and takes opts.caretY.
@@ -8039,7 +10346,7 @@ function UI.MenuButton(parent, opts)
 		end
 		if self.icon then
 			self.icon:SetShown(file ~= nil)
-			if file then self.icon:SetTexture(file) end
+			if file then UI.Mipped(self.icon, file) end
 		end
 		lead = file and inset + MENU_ROOM.icon or inset
 		self.text:SetPoint("LEFT", lead + step, -step)
@@ -8143,14 +10450,16 @@ function UI.SplitButton(parent, opts)
 	return b
 end
 
--- Dropdown. items = { { value = v, text = "Label", font = optionalFontPath, icon = optionalIcon }, ... }; f:SetItems(items)
--- (icon: a picture beside the words in the open list, as UI.Menu's item.icon)
+-- Dropdown. items = { { value = v, text = "Label", font = optionalFontPath, icon = optionalIcon, sub = optionalLine }, ... }; f:SetItems(items)
+-- (icon: a picture beside the words in the open list, as UI.Menu's item.icon. sub: what the choice does, a dim
+-- line under it, as UI.Menu's; or a function giving it, read as the list opens)
 -- opts.preview(value): the value the mouse is on in the open list, shown before it is picked; nil as the list
 -- closes (a pick has been set by then). label may be nil: the button alone, for a row that has the label itself.
 -- The small one, for a corner of the HUD (the floor you're on, at the minimap's foot):
 --   opts.small = true    shorter, and as wide as its words
 --   opts.bare = true     just its words until the mouse is on it or its list is open; then the whole control
---   opts.side            where its list opens (UI.Menu's: "above" at a piece's foot)
+--   opts.side            where its list opens (UI.Menu's)
+--   opts.align           UI.Menu's ("CENTER": the list centered over its words)
 --   opts.foot            a last line under the list (UI.Menu's)
 --   opts.say(value, item) -> text, color   the words shown for the pick, in a meaning color (nil: the text's)
 local DROP = { tall = 24, small = 18, labelled = 22 }
@@ -8160,7 +10469,7 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 	local small = opts.small
 	local width = not small and (opts.width or 260) or nil
 	local tall = small and DROP.small or DROP.tall
-	local font = small and UI.TextFont(12) or GameFontHighlight
+	local font = small and UI.TextFont(UI.TYPE.body) or GameFontHighlight
 
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width or 1, label and tall + DROP.labelled or tall)
@@ -8172,12 +10481,14 @@ function UI.Dropdown(parent, label, items, get, set, opts)
 	local preview = opts.preview
 	local btn = UI.MenuButton(f, {
 		plate = true, width = width, height = tall, font = font,
-		menu = { fit = true, font = font, side = opts.side, foot = opts.foot, onHide = preview and function() preview(nil) end },
+		menu = { fit = true, font = font, side = opts.side, align = opts.align, foot = opts.foot, onHide = preview and function() preview(nil) end },
 		items = function()
 			local current, list = get(), {}
 			for i, item in ipairs(items) do
+				local sub = item.sub
+				if type(sub) == "function" then sub = sub() end
 				list[i] = {
-					text = item.text, font = item.font, icon = item.icon, on = item.value == current,
+					text = item.text, font = item.font, icon = item.icon, sub = sub, on = item.value == current,
 					enter = preview and function() preview(item.value) end,
 					click = function()
 						set(item.value)
@@ -8281,7 +10592,7 @@ function UI.FillSwatch(parent, width, height)
 	f.fill:SetHorizTile(true)
 	Theme.Tint(f.fill, Theme.Accent)
 	function f:SetFill(file)
-		self.fill:SetTexture(file, "REPEAT", "CLAMP")
+		UI.Mipped(self.fill, file, "REPEAT", "CLAMP")
 		self.fill:SetHorizTile(true)
 	end
 	return f
@@ -8378,8 +10689,9 @@ end
 -- a glint in your color, held to read on that face (drawn lighter on a dark strip, darker on a light one, just far
 -- enough: Theme.Legible), so it shows there is more that way. UI.EdgeArt makes the two on a frame along its `side`;
 -- UI.PaintEdge paints them for a face of r, g, b (again as the theme changes).
--- The face's and the glint's alpha at the edge, the glint's share of the width, and how far it stands off the face.
-local EDGE = { face = 0.95, glint = 0.5, reach = 0.5, ratio = 3 }
+-- The face's and the glint's alpha at the edge, and how far it stands off the face. The glint reaches half way
+-- across: to the frame's middle, whatever size the frame takes (nothing is measured, at build or after).
+local EDGE = { face = 0.95, glint = 0.5, ratio = 3, OTHER = { LEFT = "RIGHT", RIGHT = "LEFT" } }
 
 function UI.EdgeArt(frame, side)
 	local fill = frame:CreateTexture(nil, "ARTWORK")
@@ -8387,23 +10699,20 @@ function UI.EdgeArt(frame, side)
 	fill:SetColorTexture(1, 1, 1, 1)
 	local glint = frame:CreateTexture(nil, "ARTWORK", nil, 1)
 	glint:SetPoint("TOP" .. side)
-	glint:SetPoint("BOTTOM" .. side)
-	glint:SetWidth(math.max(1, frame:GetWidth() * EDGE.reach))
+	glint:SetPoint("BOTTOM" .. EDGE.OTHER[side], frame, "BOTTOM")
 	glint:SetColorTexture(1, 1, 1, 1)
 	return fill, glint
 end
 
 function UI.PaintEdge(fill, glint, side, r, g, b)
-	local solid, clear = CreateColor(r, g, b, EDGE.face), CreateColor(r, g, b, 0)
 	local ar, ag, ab = Theme.AccentSolid()
 	local ir, ig, ib = Theme.Legible(ar, ag, ab, r, g, b, EDGE.ratio)
-	local lit, unlit = CreateColor(ir, ig, ib, EDGE.glint), CreateColor(ir, ig, ib, 0)
 	if side == "LEFT" then
-		fill:SetGradient("HORIZONTAL", solid, clear)
-		glint:SetGradient("HORIZONTAL", lit, unlit)
+		Shy.Gradient(fill, "HORIZONTAL", r, g, b, EDGE.face, r, g, b, 0)
+		Shy.Gradient(glint, "HORIZONTAL", ir, ig, ib, EDGE.glint, ir, ig, ib, 0)
 	else
-		fill:SetGradient("HORIZONTAL", clear, solid)
-		glint:SetGradient("HORIZONTAL", unlit, lit)
+		Shy.Gradient(fill, "HORIZONTAL", r, g, b, 0, r, g, b, EDGE.face)
+		Shy.Gradient(glint, "HORIZONTAL", ir, ig, ib, 0, ir, ig, ib, EDGE.glint)
 	end
 end
 
@@ -8411,6 +10720,12 @@ end
 -- out over; WHEEL how far a notch of the wheel scrolls them; WASH how much of the accent the open tab's glow lays
 -- under its words. MARK: a mark's size after a tab's words; SHUT: a locked tab's alpha.
 local TAB = { GLOW = 28, FADE = 24, WHEEL = 40, WASH = 0.35, MARK = 12, SHUT = 0.55 }
+-- A tab clicked: its page opens (what the page builds is timed with it).
+TAB.Picked = Shy.Clocked("ui: a tab picked", function(self)
+	if self.locked then return end
+	Sound("IG_CHARACTER_INFO_TAB")
+	self.shyTabs:Select(self.shyTab)
+end)
 
 -- What a tab's words stand on: the window's strip as its look paints it, or the panel on a page.
 local function PanelFace()
@@ -8420,7 +10735,7 @@ end
 
 local function StripLight(tab, panel, tall)
 	local glow = tab:CreateTexture(nil, "BACKGROUND")
-	glow:SetTexture(UI.GLOSS)
+	UI.Mipped(glow, UI.GLOSS)
 	glow:SetTexCoord(0, 1, 1, 0)   -- flipped: light from below
 	glow:SetPoint("BOTTOMLEFT", 0, 2)
 	glow:SetPoint("BOTTOMRIGHT", 0, 2)
@@ -8452,7 +10767,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 	end
 	local function Make(i, label)
 		local t = CreateFrame("Button", nil, f)
-		t.text = UI.TitleText(t, label, size or 17, C.text)
+		t.text = UI.TitleText(t, label, size or UI.TYPE.figure, C.text)
 		-- Its words held to read on what they stand on (the contrast floor), the open one's on its glow too:
 		-- made once, worked out again only as the theme or the look changes.
 		t.inkRest = UI.KeyFloor(C.dim, UI.KeySeen(t, face, 0), Theme.LC_LABEL)
@@ -8472,11 +10787,8 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			t.bar:SetPoint("BOTTOMLEFT")
 			t.bar:SetPoint("BOTTOMRIGHT")
 		end
-		t:SetScript("OnClick", function(self)
-			if self.locked then return end
-			Sound("IG_CHARACTER_INFO_TAB")
-			f:Select(i)
-		end)
+		t.shyTabs, t.shyTab = f, i
+		t:SetScript("OnClick", TAB.Picked)
 		t:SetScript("OnEnter", function(self)
 			if self.locked then
 				UI.Tip(self, self.text:GetText(), self.locked, { side = "TOP" })
@@ -8535,7 +10847,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 				s:Hide()
 				f.shades[i] = s
 			end
-			Shy:On("SHY_THEME", function() if f.room then Line() end end)
+			Shy:On("SHY_THEME", function() if f.room and not Shy.WhenSeen(f, f, Line) then Line() end end)
 		end
 		local r, g, b = face()
 		for i, on in ipairs({ left == true, right == true }) do
@@ -8565,9 +10877,10 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 	for i, label in ipairs(labels) do Make(i, label) end
 	if not strip then
 		local rule = f:CreateTexture(nil, "BACKGROUND")
-		Theme.Paint(rule, C.border, 0.7)
+		Theme.Paint(rule, C.border, UI.RULE.faint)
 		rule:SetSize(width or 580, 1)
 		rule:SetPoint("BOTTOMLEFT")
+		f.rule = rule   -- (its owner may run it to another width)
 	end
 	Line()
 
@@ -8715,7 +11028,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			t.mark:SetPoint("LEFT", t.text, "RIGHT", 4, 0)
 		end
 		if glyph then
-			t.mark:SetTexture(glyph)
+			UI.Mipped(t.mark, glyph)
 			UI.GlyphFit(t.mark, TAB.MARK)
 			Theme.Tint(t.mark, color or C.text)
 		end
@@ -8735,7 +11048,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		local t = self.tabs[i]
 		if not t then return end
 		if not t.count then
-			t.count = UI.Words(t, UI.NameFont(10), C.dim)
+			t.count = UI.Words(t, UI.NameFont(UI.TYPE.small), C.dim)
 			t.count:SetPoint("LEFT", t.text, "RIGHT", 4, 0)
 		end
 		local text = n and tostring(n) or ""
@@ -8753,7 +11066,7 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			badge.bg = badge:CreateTexture(nil, "BACKGROUND")
 			badge.bg:SetAllPoints()
 			Theme.Paint(badge.bg, C.alert)
-			badge.text = UI.Text(badge, "", 11, true, C.onAlert)
+			badge.text = UI.Text(badge, "", UI.TYPE.note, true, C.onAlert)
 			badge.text:SetShadowColor(0, 0, 0, 0)   -- no shadow under dark text on gold
 			Theme.Centre(badge.text, badge)
 			t.badge = badge
@@ -8806,42 +11119,64 @@ function UI.GlyphArt(texture, name)
 		return RAIL.HOVER
 	elseif MENU_CELL[name] then
 		local layer = UI.MenuGlyph(name)[1]
-		texture:SetTexture(layer[1])
+		UI.Mipped(texture, layer[1])
 		texture:SetTexCoord(layer.coords[1], layer.coords[2], layer.coords[3], layer.coords[4])
 		texture:SetSize(RAIL.MENU, RAIL.MENU)
 		return RAIL.MENU
 	end
-	texture:SetTexture(name)
+	UI.Mipped(texture, name)
 	texture:SetTexCoord(0, 1, 0, 1)
 end
 
--- A page coming up: its alpha from none to whole over `seconds`. The fade is the page's own, never that of
--- a frame holding every page (the game takes the beginning of a fade through all a frame holds, the pages out
--- of sight too: 226 ms of every room opened in the /shy window). One whose beginning still costs more than a
--- frame (FADE_IN.most ms) is not faded again this session: it shows at once.
-local FADE_IN = { most = 8 }
+-- A page coming up: its alpha from none to what it had over `seconds`, in a straight line. One driver steps
+-- every page fading in: one alpha set a frame on each, whatever it holds, and it rests when none is. (An
+-- animation begun on a page went through all it holds, the pages out of sight too: 40 ms on a full room.)
+-- frame.shyFade is its fade: { spent, span, to }, kept for the next.
+local FADE_IN = { going = {} }
+function FADE_IN.Step(elapsed)
+	local left = false
+	for frame, fade in pairs(FADE_IN.going) do
+		fade.spent = fade.spent + elapsed
+		if fade.spent >= fade.span then
+			FADE_IN.going[frame] = nil
+			frame:SetAlpha(fade.to)
+		else
+			frame:SetAlpha(fade.to * fade.spent / fade.span)
+			left = true
+		end
+	end
+	return left
+end
+-- A fade cut short: the page whole at once.
+function FADE_IN.Done(frame)
+	local fade = FADE_IN.going[frame]
+	if not fade then return end
+	FADE_IN.going[frame] = nil
+	frame:SetAlpha(fade.to)
+end
 function UI.FadeIn(frame, seconds)
-	if frame.shyPlain then return end
+	if frame.shyOut and frame.shyOut:IsPlaying() then frame.shyOut:Stop() end
 	local fade = frame.shyFade
 	if not fade then
-		fade = frame:CreateAnimationGroup()
-		local alpha = fade:CreateAnimation("Alpha")
-		alpha:SetFromAlpha(0)
-		alpha:SetToAlpha(1)
-		alpha:SetDuration(seconds)
+		fade = {}
 		frame.shyFade = fade
 	end
-	if frame.shyOut and frame.shyOut:IsPlaying() then frame.shyOut:Stop() end
-	if fade:IsPlaying() then fade:Stop() end
-	local from = debugprofilestop()
-	fade:Play()
-	if debugprofilestop() - from > FADE_IN.most then frame.shyPlain = true end
+	-- (Begun again while it fades: to where it was going.)
+	if not FADE_IN.going[frame] then fade.to = frame:GetAlpha() end
+	fade.spent, fade.span = 0, math.max(seconds or 0, 0.01)
+	FADE_IN.going[frame] = fade
+	frame:SetAlpha(0)
+	if not FADE_IN.driver then
+		FADE_IN.driver = Shy.Driver(CreateFrame("Frame"), "ui: a page faded in", FADE_IN.Step)
+	end
+	FADE_IN.driver:Wake()
 end
 
 -- A piece going: its alpha to none over `seconds`, then hidden, then `done()`. Shown again first (UI.FadeIn or
 -- UI.StayIn), it stays. Already going, it goes on as it was.
 function UI.FadeOut(frame, seconds, done)
 	frame.shyGone = done
+	FADE_IN.Done(frame)
 	if not frame:IsShown() then
 		if done then done() end
 		return
@@ -8909,18 +11244,18 @@ function UI.Rail(parent, onSelect, opts)
 		row.glyph = row:CreateTexture(nil, "OVERLAY")
 		row.glyph:SetPoint("CENTER", row, "LEFT", RAIL.MID, 0)
 		row.check = row:CreateTexture(nil, "OVERLAY")
-		row.check:SetTexture(Shy.MEDIA .. "GlyphCheckS")   -- drawn for 12 units
+		UI.Mipped(row.check, Shy.MEDIA .. "GlyphCheck")
 		row.check:SetSize(12, 12)
 		row.check:SetPoint("RIGHT", -12, 0)
 		-- The caret of a row that holds lines: across while they are folded, down once they hang.
 		row.caret = row:CreateTexture(nil, "OVERLAY")
-		row.caret:SetTexture(Shy.Skin.GLYPH.caret)
+		UI.Mipped(row.caret, Shy.Skin.GLYPH.caret)
 		row.caret:SetSize(RAIL.CARET, RAIL.CARET)
 		row.caret:SetPoint("RIGHT", -12, 0)
-		row.label = UI.TitleText(row, "", 14, C.dim)
+		row.label = UI.TitleText(row, "", UI.TYPE.title, C.dim)
 		row.label:SetJustifyH("LEFT")
 		row.label:SetWordWrap(false)
-		row.sub = UI.Text(row, "", 11, false, C.dim)
+		row.sub = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 		row.sub:SetPoint("TOPLEFT", row.label, "BOTTOMLEFT", 0, -3)
 		row.sub:SetPoint("RIGHT", row, "RIGHT", -10, 0)
 		row.sub:SetJustifyH("LEFT")
@@ -8945,12 +11280,15 @@ function UI.Rail(parent, onSelect, opts)
 			Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
 			f:Select(self.key)
 		end)
+		-- (f.over: the key of the row under the mouse, for whoever does work ahead for what you may pick)
 		row:SetScript("OnEnter", function(self)
 			self.hover = true
+			f.over = self.key
 			f:Paint()
 		end)
 		row:SetScript("OnLeave", function(self)
 			self.hover = false
+			if f.over == self.key then f.over = nil end
 			f:Paint()
 		end)
 		f.rows[#f.rows + 1] = row
@@ -8976,7 +11314,7 @@ function UI.Rail(parent, onSelect, opts)
 		line.mark:SetSize(3, RAIL.KID - 10)
 		line.mark:SetPoint("CENTER", line, "LEFT", RAIL.MID, 0)
 		line.mark:SetColorTexture(1, 1, 1, 1)
-		line.label = UI.Text(line, "", 12)
+		line.label = UI.Text(line, "", UI.TYPE.body)
 		line.label:SetPoint("LEFT", RAIL.WORDS, 0)
 		line.label:SetPoint("RIGHT", -12, 0)
 		line.label:SetJustifyH("LEFT")
@@ -9000,12 +11338,12 @@ function UI.Rail(parent, onSelect, opts)
 	end
 
 	local function Caption()
-		local fs = UI.Text(f, "", 11, true, C.dim)
+		local fs = UI.Text(f, "", UI.TYPE.note, true, C.dim)
 		fs:SetJustifyH("LEFT")
 		fs:SetWordWrap(false)
 		fs.rule = f:CreateTexture(nil, "ARTWORK")
 		fs.rule:SetHeight(1)
-		Theme.Paint(fs.rule, C.border, 0.6)
+		Theme.Paint(fs.rule, C.border, UI.RULE.faint)
 		f.captions[#f.captions + 1] = fs
 		return fs
 	end
@@ -9034,7 +11372,7 @@ function UI.Rail(parent, onSelect, opts)
 						line.painted = stands
 						line.lift:SetShown(line.hover or false)
 						Theme.Paint(line.lift, C.row, 0.5)
-						Theme.Paint(line.tick, C.border, 0.9)
+						Theme.Paint(line.tick, C.border, UI.RULE.line)
 						line.mark:SetShown(lit)
 						Theme.Tint(line.mark, Theme.Accent)
 						Theme.Ink(line.label, lit and C.head or line.hover and C.text or C.dim)
@@ -9046,7 +11384,7 @@ function UI.Rail(parent, onSelect, opts)
 				row.lift:SetShown(on or row.hover or false)
 				Theme.Paint(row.lift, C.row, on and 1 or 0.5)
 				row.wash:SetShown(on)
-				row.wash:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.18), CreateColor(r, g, b, 0.02))
+				Shy.Gradient(row.wash, "HORIZONTAL", r, g, b, 0.18, r, g, b, 0.02)
 				row.bar:SetShown(on)
 				Theme.Tint(row.bar, Theme.Accent)
 				Theme.Tint(row.glow, Theme.Accent, 0.4)
@@ -9059,7 +11397,7 @@ function UI.Rail(parent, onSelect, opts)
 				row.check:SetShown(done and not on and not holds or false)
 				row.caret:SetShown(holds)
 				Theme.Tint(row.caret, (on or row.hover) and C.text or C.dim, on and 1 or 0.7)
-				Theme.Paint(row.hold.trunk, C.border, 0.9)
+				Theme.Paint(row.hold.trunk, C.border, UI.RULE.line)
 			end
 		end
 	end
@@ -9079,32 +11417,43 @@ function UI.Rail(parent, onSelect, opts)
 	end
 
 	-- Down the rail as it stands now: each row, the lines it holds as far as they are unfolded, each caption.
+	-- (Asked again by every change to the rows, several in a row as the window's rooms are told again: each row and
+	-- caption is placed only where it stands otherwise than it was last placed. laid: where; folded: how far open.)
 	local function Ease(t) return t * t * (3 - 2 * t) end
 	function f:Layout()
 		local y = 0
 		for _, item in ipairs(self.order) do
 			local row, fs = item.row, item.caption
 			if row then
-				row:ClearAllPoints()
-				row:SetPoint("TOPLEFT", 0, -y)
-				row:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+				if row.laid ~= y then
+					row.laid = y
+					row:ClearAllPoints()
+					row:SetPoint("TOPLEFT", 0, -y)
+					row:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+				end
 				y = y + RAIL.ROW
 				local kids = self.kids[row.key]
 				local share = kids and Ease(self.share[row.key] or 0) or 0
 				local full = kids and #kids * RAIL.KID or 0
 				local open = math.floor(full * share + 0.5)
-				row.hold:SetShown(open > 0)
-				row.hold:SetHeight(math.max(open, 1))
-				row.hold:SetAlpha(share)
-				row.caret:SetRotation((1 - share) * math.pi / 2)
+				if row.folded ~= share or row.foldedTo ~= open then
+					row.folded, row.foldedTo = share, open
+					row.hold:SetShown(open > 0)
+					row.hold:SetHeight(math.max(open, 1))
+					row.hold:SetAlpha(share)
+					row.caret:SetRotation((1 - share) * math.pi / 2)
+				end
 				y = y + open
 			elseif fs then
-				fs:ClearAllPoints()
-				fs:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 14, -(y + RAIL.CAPTION) + 5)
-				fs.rule:ClearAllPoints()
-				fs.rule:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -y - 4)
-				fs.rule:SetPoint("RIGHT", f, "RIGHT", 0, 0)
-				fs.rule:SetShown(y > 0)
+				if fs.laid ~= y then
+					fs.laid = y
+					fs:ClearAllPoints()
+					fs:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 14, -(y + RAIL.CAPTION) + 5)
+					fs.rule:ClearAllPoints()
+					fs.rule:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -y - 4)
+					fs.rule:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+					fs.rule:SetShown(y > 0)
+				end
 				y = y + RAIL.CAPTION
 			end
 		end
@@ -9172,12 +11521,15 @@ function UI.Rail(parent, onSelect, opts)
 				self.order[#self.order + 1] = { caption = fs }
 			end
 		end
+		-- (Put away: placed and folded again as they next stand.)
 		for i = rows + 1, #self.rows do
-			self.rows[i].key = nil
-			self.rows[i]:Hide()
-			self.rows[i].hold:Hide()
+			local row = self.rows[i]
+			row.key, row.laid, row.folded = nil, nil, nil
+			row:Hide()
+			row.hold:Hide()
 		end
 		for i = captions + 1, #self.captions do
+			self.captions[i].laid = nil
 			self.captions[i]:Hide()
 			self.captions[i].rule:Hide()
 		end
@@ -9190,6 +11542,8 @@ function UI.Rail(parent, onSelect, opts)
 		local row = self.byKey[key]
 		if not row then return end
 		if kids and #kids == 0 then kids = nil end
+		-- (None held, and none told: nothing changes. Every row is told so as the rooms are told again.)
+		if not kids and not self.kids[key] then return end
 		self.kids[key] = kids
 		for i, kid in ipairs(kids or {}) do
 			local line = Line(row, i)
@@ -9248,13 +11602,64 @@ function UI.Rail(parent, onSelect, opts)
 	RAIL.lists[f] = true
 	return f
 end
-Shy:On("SHY_THEME", function()
-	for list in pairs(RAIL.lists) do list:Paint() end
+do
+	local function PaintList(list) list:Paint() end
+	Shy:On("SHY_THEME", function() Shy.EachSeen(RAIL.lists, PaintList) end)
+end
+
+-- What is typed into an edit box, told once the keys rest (REST seconds), not at every key. One look a frame
+-- serves every field, and only while one waits; a field keeps one due time, nothing is made per key. A click
+-- anywhere tells what waits first: a button pressed right after typing reads what you typed.
+--   local Typed, Now, Waits = UI.Settle(edit, tell[, seconds][, current])
+--       Typed()   a key changed the text: told once the keys rest (emptied: at once; seconds 0: at once)
+--       Now()     told at once if it differs;   Waits() -> whether a text waits
+--       tell(text): never twice the same running;  current() -> what was last told, where the field keeps it itself
+local settle = { REST = 0.2, at = setmetatable({}, { __mode = "k" }), waiting = {}, heard = false,
+	ears = CreateFrame("Frame") }
+UI.settling = CreateFrame("Frame")
+UI.settling.ears = settle.ears   -- (its own frame: the driver's has no events)
+settle.driver = Shy.Driver(UI.settling, "search: what you type settles", function()
+	local now, any = GetTime(), false
+	for edit, tell in pairs(settle.waiting) do
+		if now >= settle.at[edit] then tell() else any = true end
+	end
+	if not any and settle.heard then
+		settle.heard = false
+		settle.ears:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+	end
+	return any
 end)
+settle.ears:SetScript("OnEvent", Shy.Clocked("search: a click tells what you typed", function()
+	for _, tell in pairs(settle.waiting) do tell() end
+end))
+
+function UI.Settle(edit, tell, seconds, current)
+	local wait = seconds or settle.REST
+	local told = edit:GetText()
+	local function Now()
+		settle.waiting[edit] = nil
+		local text = edit:GetText()
+		if text == (current and (current() or "") or told) then return end
+		told = text
+		tell(text)
+	end
+	local function Typed()
+		if wait <= 0 or edit:GetText() == "" then return Now() end
+		settle.at[edit] = GetTime() + wait
+		settle.waiting[edit] = Now
+		settle.driver:Wake()
+		if not settle.heard then
+			settle.heard = true
+			settle.ears:RegisterEvent("GLOBAL_MOUSE_DOWN")
+		end
+	end
+	local function Waits() return settle.waiting[edit] ~= nil end
+	return Typed, Now, Waits
+end
 
 -- Text input. Commits on Enter or when focus leaves; Escape reverts. label may be nil.
 -- opts.placeholder = function() -> text shown while empty
--- opts.live = true -> call set on every keystroke (search boxes)
+-- opts.live = true -> call set as you type, once your keys rest (UI.Settle; opts.settle = 0: at every key)
 -- opts.maxLetters
 
 function UI.Input(parent, label, get, set, opts)
@@ -9278,6 +11683,7 @@ function UI.Input(parent, label, get, set, opts)
 	box:SetTextInsets(8, 8, 0, 0)
 	box:SetMaxLetters(opts.maxLetters or 200)
 	UI.Skin(box)
+	UI.Field(box)
 	f.box = box
 
 	local placeholder = UI.Text(box, "", nil, false, C.dim)
@@ -9293,7 +11699,14 @@ function UI.Input(parent, label, get, set, opts)
 	end
 	Hint()
 
+	-- (Live: what you type is told once your keys rest, and at once on Enter, Esc, a click or the field put away.)
+	local Typed, Now, Waits
+	if opts.live then
+		Typed, Now, Waits = UI.Settle(box, set, opts.settle, get)
+		f:HookScript("OnHide", function() if Waits() then Now() end end)
+	end
 	local function Commit(self)
+		if Now then return Now() end
 		if self:GetText() ~= (get() or "") then set(self:GetText()) end
 	end
 	box:SetScript("OnEnterPressed", function(self) Commit(self); self:ClearFocus() end)
@@ -9301,7 +11714,7 @@ function UI.Input(parent, label, get, set, opts)
 	box:SetScript("OnEscapePressed", function(self)
 		local was = self.was or get() or ""
 		self:SetText(was)
-		if opts.live and was ~= (get() or "") then set(was) end
+		if opts.live then Now() end
 		self:ClearFocus()
 	end)
 	box:SetScript("OnEditFocusGained", function(self)
@@ -9312,9 +11725,9 @@ function UI.Input(parent, label, get, set, opts)
 		UI.SetBorder(self, C.border)
 		Commit(self)
 	end)
-	box:SetScript("OnTextChanged", function(self, userInput)
+	box:SetScript("OnTextChanged", function(_, userInput)
 		Hint()
-		if opts.live and userInput then set(self:GetText()) end
+		if Typed and userInput then Typed() end
 	end)
 
 	function f:Refresh()
@@ -9341,8 +11754,9 @@ end
 local TYPEAHEAD = { caret = 24, cross = 20, art = 16, inset = 8 }
 function UI.Typeahead(parent, get, set, opts)
 	opts = opts or {}
+	-- (At every key: its list follows what is written, and what you write is the value taken.)
 	local f = UI.Input(parent, nil, get, set, {
-		live = true, maxLetters = opts.maxLetters, placeholder = opts.placeholder, width = opts.width,
+		live = true, settle = 0, maxLetters = opts.maxLetters, placeholder = opts.placeholder, width = opts.width,
 	})
 	local box = f.box
 	box:ClearAllPoints()
@@ -9357,7 +11771,7 @@ function UI.Typeahead(parent, get, set, opts)
 	caret:SetWidth(TYPEAHEAD.caret)
 	caret:SetFrameLevel(box:GetFrameLevel() + 2)
 	caret.glyph = caret:CreateTexture(nil, "ARTWORK")
-	caret.glyph:SetTexture(Shy.MEDIA .. "FieldCaret")
+	UI.Mipped(caret.glyph, Shy.MEDIA .. "FieldCaret")
 	caret.glyph:SetPoint("CENTER")
 	UI.GlyphFit(caret.glyph, TYPEAHEAD.art)
 	f.caret = caret
@@ -9367,7 +11781,7 @@ function UI.Typeahead(parent, get, set, opts)
 	cross:SetWidth(TYPEAHEAD.cross)
 	cross:SetFrameLevel(box:GetFrameLevel() + 2)
 	cross.glyph = cross:CreateTexture(nil, "ARTWORK")
-	cross.glyph:SetTexture(Shy.MEDIA .. "FieldClear")
+	UI.Mipped(cross.glyph, Shy.MEDIA .. "FieldClear")
 	cross.glyph:SetPoint("CENTER")
 	UI.GlyphFit(cross.glyph, TYPEAHEAD.art)
 	Theme.Tint(cross.glyph, C.dim)
@@ -9496,12 +11910,42 @@ end
 --   get() -> the lit choice's index (false: none lit, the pill put away); set(index) when another is clicked;
 --   f:Refresh() reads get again
 --   opts.width (120: the least it takes), opts.height (22), opts.tips = { [index] = "hover text" }
+--   opts.again(index) -> true: the lit choice takes a click too, and set(index) runs again (one that opens something)
+--   UI.SegmentedNeeds(labels) -> the least width at which the choices are all one width and every word fits: a
+--   pill given that much never grows. A word is measured once for a font. By the font on screen: ask again when
+--   that changes (SHY_FONT)
+UI.SEGMENTED = { inset = 2, air = 6, text = UI.TYPE.note }   -- the groove's margin round the lit pill; the least room either side of a choice's words
+
+do
+	local ruler
+	local words = {}   -- a choice's word -> its width in the font on screen
+	function UI.SegmentedNeeds(labels)
+		local S, widest = UI.SEGMENTED, 0
+		for i = 1, #labels do
+			local label = labels[i]
+			local wide = words[label]
+			if not wide then
+				if not ruler then
+					ruler = UI.Text(CreateFrame("Frame"), "", S.text, true)
+					ruler:GetParent():Hide()
+				end
+				ruler:SetText(label)
+				wide = ruler:GetUnboundedStringWidth() or 0
+				words[label] = wide
+			end
+			if wide > widest then widest = wide end
+		end
+		return #labels * (math.ceil(widest) + S.air * 2) + S.inset * 2
+	end
+	Shy:On("SHY_FONT", function() wipe(words) end)
+end
+
 function UI.Segmented(parent, labels, get, set, opts)
 	opts = opts or {}
 	local n = #labels
 	local width, height = opts.width or 120, opts.height or 22
-	local inset, ease = 2, 16               -- the groove's margin round the lit pill; how fast it glides (per second)
-	local air = 6                           -- the least room either side of a choice's words
+	local inset, ease = UI.SEGMENTED.inset, 16   -- how fast the lit pill glides (per second)
+	local air = UI.SEGMENTED.air
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, height)
 	f.groove = f:CreateTexture(nil, "BACKGROUND")
@@ -9552,7 +11996,7 @@ function UI.Segmented(parent, labels, get, set, opts)
 		local b = CreateFrame("Button", nil, f)
 		b:SetHeight(height)
 		b:SetFrameLevel(f:GetFrameLevel() + 2)
-		b.text = UI.Text(b, label, 11, true)
+		b.text = UI.Text(b, label, UI.SEGMENTED.text, true)
 		b.text:SetPoint("CENTER")
 		b:SetScript("OnEnter", function()
 			over = i
@@ -9565,7 +12009,7 @@ function UI.Segmented(parent, labels, get, set, opts)
 			UI.TipHide(b)
 		end)
 		b:SetScript("OnClick", function()
-			if Lit() == i then return end
+			if Lit() == i and not (opts.again and opts.again(i)) then return end
 			set(i)
 			f:Refresh()
 		end)
@@ -9607,6 +12051,12 @@ function UI.Segmented(parent, labels, get, set, opts)
 	end
 	Lay()
 	UI.KeyWords(f, Lay)
+	-- (Another least width: the choices share it again. A narrow card's switch takes its whole row.)
+	function f:SetLeast(w)
+		if math.abs(w - width) < 0.5 then return end
+		width = w
+		Lay()
+	end
 
 	function f:Refresh()
 		local lit = Lit()
@@ -9643,7 +12093,7 @@ function UI.Switch(parent, label, get, set, opts)
 		local parts = {}
 		for i, u in ipairs({ { 0, 0.25 }, { 0.75, 1 }, { 0.25, 0.75 } }) do
 			local t = b:CreateTexture(nil, "BACKGROUND", nil, sub)
-			t:SetTexture(Shy.MEDIA .. "SliderTrack")
+			UI.Mipped(t, Shy.MEDIA .. "SliderTrack")
 			t:SetTexCoord(u[1], u[2], 0, 1)
 			Theme.Tint(t, color, 1)
 			parts[i] = t
@@ -9678,7 +12128,7 @@ function UI.Switch(parent, label, get, set, opts)
 	-- The knob, its glow and its dot, at the slider's proportions.
 	local function Piece(file, size, layer)
 		local t = b:CreateTexture(nil, layer)
-		t:SetTexture(Shy.MEDIA .. file)
+		UI.Mipped(t, Shy.MEDIA .. file)
 		local s = floor(size * SWITCH.KNOB / SLIDER.knob + 0.5)
 		t:SetSize(s, s)
 		return t
@@ -9858,7 +12308,7 @@ end
 -- area:Rest(on)             stands still: no bar, no wheel, at its top, whatever it holds (what it holds
 --                           scrolls by itself, and two bars side by side are one too many)
 
-local SCROLL = { step = 48, ease = 14, shade = 18 }
+local SCROLL = { step = 48, ease = 14, shade = 18, least = 1 }
 
 -- A look's own scroll bar (UI.LookKind's `scroll`): told when an area starts wearing it and when it is put away.
 SCROLL.looks = setmetatable({}, { __mode = "k" })   -- area -> the look it wears its bar in
@@ -9872,7 +12322,10 @@ function SCROLL.Look(area)
 	if kind and kind.scroll then kind.scroll(area, area.thumb, area.track, true) end
 end
 Shy:On("SHY_THEME", function()
-	for area in pairs(SCROLL.looks) do SCROLL.Look(area) end
+	local look = Theme.Look()
+	for area, wore in pairs(SCROLL.looks) do
+		if wore ~= look and not Shy.WhenSeen(area, area, SCROLL.Look) then SCROLL.Look(area) end
+	end
 end)
 
 function UI.ScrollArea(parent, width, height, opts)
@@ -9898,11 +12351,12 @@ function UI.ScrollArea(parent, width, height, opts)
 	-- Scroll range and offset become secret numbers while the content holds text sized by a secret
 	-- value (chat or names in combat or instances), and secrets can't be compared. These keep the
 	-- last readable value.
+	-- (Under a unit is none: content a hair taller than its area, from rounding, shows no bar.)
 	local range, at = 0, 0
 	function scroll:Range()
 		if opts.range then return opts.range() end
 		local now = self:GetVerticalScrollRange()
-		if not issecretvalue(now) then range = now end
+		if not issecretvalue(now) then range = now >= SCROLL.least and now or 0 end
 		return range
 	end
 	function scroll:At()
@@ -9949,11 +12403,22 @@ function UI.ScrollArea(parent, width, height, opts)
 	end
 	-- (Painted when shown: the surface's color and its strength follow the theme and the Background setting,
 	-- so the shade is the surface itself thickening, never a band on a glassy piece.)
+	-- (Each shade keeps its two colors, filled in place: painted again only when the surface changed.)
 	local function Shade(shade, on, up)
 		shade:SetShown(on)
 		if not on then return end
 		local c = opts.shades
-		local solid, clear = CreateColor(c[1], c[2], c[3], (c[4] or 1) * 0.95), CreateColor(c[1], c[2], c[3], 0)
+		local r, g, b, a = c[1], c[2], c[3], (c[4] or 1) * 0.95
+		local solid, clear = shade.shySolid, shade.shyClear
+		if not solid then
+			solid, clear = CreateColor(r, g, b, a), CreateColor(r, g, b, 0)
+			shade.shySolid, shade.shyClear = solid, clear
+		elseif solid.r == r and solid.g == g and solid.b == b and solid.a == a then
+			return
+		else
+			solid.r, solid.g, solid.b, solid.a = r, g, b, a
+			clear.r, clear.g, clear.b = r, g, b
+		end
 		if up then shade:SetGradient("VERTICAL", clear, solid) else shade:SetGradient("VERTICAL", solid, clear) end
 	end
 
@@ -9989,6 +12454,11 @@ function UI.ScrollArea(parent, width, height, opts)
 			Shade(foot, far > 0 and now < far - 0.5, false)
 		end
 		if opts.quiet then self:EnableMouseWheel(far > 0) end
+		-- (What it holds moved: the ramp finds it where it stands.)
+		if now ~= self.stirredAt then
+			self.stirredAt = now
+			Theme.Stir(self)
+		end
 		if opts.onScroll then opts.onScroll(self, now) end
 	end
 
@@ -10122,7 +12592,7 @@ function CopyBox:Row(i)
 	Theme.Paint(row.lit, C.fill, 0.4)
 	local hover = row:CreateTexture(nil, "HIGHLIGHT")
 	hover:SetAllPoints()
-	Theme.Paint(hover, C.hot, 0.1)
+	Theme.Paint(hover, C.hot, UI.HOVER.row)
 	row.text = UI.Words(row, ChatFontNormal, C.text)
 	row.text:SetPoint("TOPLEFT", COPY_BOX.padX, -COPY_BOX.padY)
 	row.text:SetWidth(content:GetWidth() - 2 * COPY_BOX.padX)
@@ -10218,13 +12688,13 @@ function UI.Spinner(parent, size)
 	f:SetSize(size or 24, size or 24)
 	local track = f:CreateTexture(nil, "ARTWORK")
 	track:SetAllPoints()
-	track:SetTexture(SPIN.art .. "Track", nil, nil, "TRILINEAR")
+	UI.Mipped(track, SPIN.art .. "Track")
 	UI.Tint(track, Theme.skin.on, SPIN.track)
 	local turning = {}
 	for i, part in ipairs({ { "Arc", Theme.skin.on, 1 }, { "Head", Theme.light, 0.9 } }) do
 		local t = f:CreateTexture(nil, "ARTWORK", nil, i)
 		t:SetAllPoints()
-		t:SetTexture(SPIN.art .. part[1], nil, nil, "TRILINEAR")
+		UI.Mipped(t, SPIN.art .. part[1])
 		UI.Tint(t, part[2], part[3])
 		local group = t:CreateAnimationGroup()
 		local turn = group:CreateAnimation("Rotation")
@@ -10262,9 +12732,9 @@ local function CreateCopyBox()
 	UI.BodyFit(f, COPY_BOX.w, COPY_BOX.h)
 	f.rows = {}
 	f.title = head.title
-	local hint = UI.Text(head, "Click or drag to select  \194\183  Ctrl+A for all  \194\183  Ctrl+C to copy", 12, false, C.dim)
+	local hint = UI.Text(head, "Click or drag to select  \194\183  Ctrl+A for all  \194\183  Ctrl+C to copy", UI.TYPE.body, false, C.dim)
 	hint:SetPoint("RIGHT", head.close, "LEFT", -10, 0)
-	f.status = UI.Text(body, "", 12, false, C.dim)
+	f.status = UI.Text(body, "", UI.TYPE.body, false, C.dim)
 	f.status:SetPoint("BOTTOMLEFT", 14, 10)
 
 	local top = head:GetHeight() + 10
@@ -10332,7 +12802,7 @@ end
 --                    sight still puts it away
 --   UI.CopyFieldOf() -> the field while one is up (.owner, .text), else nil;   UI.CopyFieldClose()
 do
-	local COPY = { hint = "Ctrl+C to copy", done = "Copied", least = 170, row = 22, pad = 7, gap = 10, stay = 0.7, size = 12 }
+	local COPY = { hint = "Ctrl+C to copy", done = "Copied", least = 170, row = 22, pad = 7, gap = 10, stay = 0.7, size = UI.TYPE.body }
 	local field
 
 	local function Close()
@@ -10357,7 +12827,7 @@ do
 		f.back:SetAllPoints()
 		Theme.Paint(f.back, C.panel, 1)
 		UI.Skin(f, C.bg, C.hot)
-		f.hint = UI.Text(f, COPY.hint, 10, false, C.dim)
+		f.hint = UI.Text(f, COPY.hint, UI.TYPE.small, false, C.dim)
 		f.measure = f:CreateFontString(nil, "BACKGROUND")
 		f.measure:SetFontObject(UI.TextFont(COPY.size))
 		f.measure:SetJustifyH("LEFT")
@@ -10458,7 +12928,7 @@ end
 --   UI.WriteField(owner, text, done, opts) -> the field   opts.width (WRITE.wide), opts.hint ("Enter to keep"),
 --       opts.most (letters, WRITE.most); UI.WriteFieldOf() -> the field while one is up, else nil
 do
-	local WRITE = { hint = "Enter to keep", wide = 240, most = 120, row = 24, pad = 7, size = 12 }
+	local WRITE = { hint = "Enter to keep", wide = 240, most = 120, row = 24, pad = 7, size = UI.TYPE.body }
 	local field
 
 	local function Finish(text)
@@ -10484,7 +12954,7 @@ do
 		f.back:SetAllPoints()
 		Theme.Paint(f.back, C.panel, 1)
 		UI.Skin(f, C.bg, C.hot)
-		f.hint = UI.Text(f, WRITE.hint, 10, false, C.dim)
+		f.hint = UI.Text(f, WRITE.hint, UI.TYPE.small, false, C.dim)
 		f.hint:SetPoint("RIGHT", -WRITE.pad, 0)
 		local edit = CreateFrame("EditBox", nil, f)
 		edit:SetAutoFocus(false)
@@ -10536,7 +13006,7 @@ end
 --       opts.width (ASK.wide), opts.no ("Cancel"), opts.cancel(): called when it is let go
 --   UI.ConfirmOf() -> the card while one is up, else nil;   UI.ConfirmClose() lets it go
 do
-	local ASK = { wide = 300, pad = 12, gap = 10, button = 24, least = 90, size = 12, apart = 6 }
+	local ASK = { wide = 300, pad = 12, gap = 10, button = 24, least = 90, size = UI.TYPE.body, apart = 6 }
 	local card
 
 	local function Finish(yes)
@@ -10710,7 +13180,7 @@ function UI.PageHeader(parent, addon, titleSize)
 	local emblem = B.CreateEmblem(parent, addon.mark, 64)
 	emblem:SetPoint("TOPLEFT", 24, -22)
 
-	local title = B.CreateTitle(parent, addon.internal and "" or addon.suffix, titleSize or 40)
+	local title = B.CreateTitle(parent, addon.internal and "" or addon.suffix, titleSize or UI.TYPE.hero)
 	title:SetPoint("TOPLEFT", emblem, "TOPRIGHT", 22, 8)
 
 	local bar = B.CreateLine(parent, 300, 2)
@@ -10734,7 +13204,7 @@ function UI.GlyphButton(parent, glyph, size, onClick, opts)
 	local b = CreateFrame("Button", opts.name, parent, opts.secure and "SecureActionButtonTemplate" or nil)
 	b:SetSize(opts.width or size, size)
 	b.glyph = b:CreateTexture(nil, "OVERLAY")
-	b.glyph:SetTexture(glyph)
+	UI.Mipped(b.glyph, glyph)
 	b.glyph:SetPoint("CENTER")
 	UI.GlyphFit(b.glyph, opts.glyph or size - 8)
 	if opts.secure then
@@ -10750,6 +13220,7 @@ function UI.GlyphButton(parent, glyph, size, onClick, opts)
 	-- (A window's ×, known as one before its first paint: a look may dress it as the game's own close button.)
 	if opts.cross then b.cross = b.glyph end
 	if opts.maxi then b.maxi = true end   -- (a window's maximize: likewise, the game's own expand button)
+	if opts.mini then b.mini = true end   -- (a window's minimize: the game's own hide button)
 	return UI.KeyPress(b, { fill = opts.fill, glyphs = { b.glyph }, sink = { b.glyph } })
 end
 
@@ -10804,8 +13275,8 @@ local function PlaceHead(head)
 	for i, b in ipairs(head.buttons or {}) do
 		local def = opts.buttons[i]
 		if not def.glyph then b:SetHeight(band and math.min(band.control, size.control) or size.control) end
-		-- (The maximize on a look's bar stands beside the ×, where the bar's right already counts it.)
-		if band and def.maxi then
+		-- (The maximize and minimize on a look's bar stand beside the ×, where the bar's right already counts them.)
+		if band and (def.maxi or def.mini) then
 			b:ClearAllPoints()
 			b:SetPoint("RIGHT", head, "TOPRIGHT", -right, mid)
 		elseif not (def.hidden and not b:IsShown()) then
@@ -10818,7 +13289,7 @@ local function PlaceHead(head)
 	-- Past the cluster the title's gap; with no controls, the strip's pad.
 	right = any and right - apart + (size.gap or 8) or right + size.pad
 	head.right = right
-	if head.title and not (opts and opts.brand) then
+	if head.title then
 		head.title:SetPoint("RIGHT", head, "TOPRIGHT", -right, mid + lift)
 	end
 	-- (A look that seats the × its own way seats it again: one the window was given after it was dressed too.)
@@ -10855,10 +13326,14 @@ PlaceTabs = function(head)
 	if not issecretvalue(wide) and wide and wide > 0 and head.right then tabs:SetRoom(math.max(60, wide - left - head.right)) end
 end
 
+-- (A head out of sight is laid as it comes into sight.)
+local function Replace(head)
+	PlaceHead(head)
+	PlaceTabs(head)
+end
 Shy:On("SHY_THEME", function()
 	for head in pairs(heads) do
-		PlaceHead(head)
-		PlaceTabs(head)
+		if not Shy.WhenSeen(head, head, Replace) then Replace(head) end
 	end
 end)
 Shy:On("SHY_FONT", function()
@@ -10870,7 +13345,7 @@ end)
 --   local head = UI.Head(frame, {
 --       size = "piece" | "window" | "main",   -- "piece" unless told
 --       title = "Find",                       -- words in the display font, or
---       brand = "Quest",                      -- the lit Shy<suffix> logotype
+--       brand = "Quest",                      -- an addon's own name (ShyQuest), as words like any title
 --       height = 34,                         -- the strip's height (UI.HeadSize): taller than its size's own, for a header that
 --                                            -- holds more (a search box, tabs); never under what its controls need
 --       lift = 7,                             -- the title stands this far above the middle (a line under it)
@@ -10903,17 +13378,13 @@ function UI.Head(f, opts)
 		-- its accent line runs just inside the top edge and its content starts under it.
 		if not opts.bare then panel.title = panel.cap and size.line or size.line - 2 end
 		panel.lip = size.lip
-		-- A window wears the theme's look as the pieces on screen do, on a solid fill.
+		-- A window wears the theme's look as the pieces on screen do.
 		if panel.window == nil and panel.looks == nil then panel.window = true end
 		UI.Panel(f, panel)
 		-- Where its content stands, clear of the look's work (UI.Body): every window's; a piece on screen's only where
 		-- it says so (opts.body), since a piece keeps the size the screen's plan gives it and its content must have
 		-- room to step in. (A piece without one wears no work inside its edge: g.cleared.)
 		if opts.body or (opts.body == nil and not panel.hud) then UI.Body(f) end
-		-- And the sheet it is read off, under the head: a window is two surfaces with a setting each, so
-		-- every one of them answers the same two. (A piece on screen is one surface and keeps to the one
-		-- setting; a window that lays its own, as the /shy window does, says where it goes.)
-		if f.shyBody and panel.window and panel.sheet ~= false then UI.BodySheet(f, true) end
 	end
 	-- (A window's header grows in a look with a thick frame: UI.HeadGrow. A piece's words drop instead: UI.HeadDrop.)
 	if f.shyLook and (opts.size == "window" or opts.size == "main") then f.shyLook.headGrows, f.shyLook.headSize = true, size end
@@ -10925,7 +13396,7 @@ function UI.Head(f, opts)
 	-- (Where its window's content starts under it: a bare one's starts at the top, its controls over it.)
 	head.shyUnder = opts.bare and 0 or head.shyDesignH
 	head.size, head.mid = size, UI.HeadMiddle(2, size.line - 2, size.lip)   -- the middle every header's words stand on
-	if opts.brand then head.brandWords = B.Plain(opts.brand) end   -- (its logotype's name, for a look that titles it)
+	if opts.brand then head.brandWords = B.Plain(opts.brand) end   -- (its name, for a look that titles it)
 	if opts.drag then Shy.HUD.DragHandle(opts.drag, head) end
 
 	local x = size.pad
@@ -10943,15 +13414,14 @@ function UI.Head(f, opts)
 		end
 	end
 	head.x = x
-	if opts.brand then
-		head.title = B.CreateTitle(head, opts.brand, size.brand)
-	elseif opts.title then
-		head.title = UI.TitleText(head, opts.title, size.text)
+	local words = opts.brand and B.Plain(opts.brand) or opts.title
+	if words then
+		head.title = UI.TitleText(head, words, size.text)
 		head.title:SetWordWrap(false)
+		head.title:SetPoint("LEFT", head, "TOPLEFT", x, -head.mid + (opts.lift or 0))
 	end
-	if head.title then head.title:SetPoint("LEFT", head, "TOPLEFT", x, -head.mid + (opts.lift or 0)) end
-	-- Its words are the head's title (a look may set them off: UI.LookTitle); a logotype stands as it is.
-	if head.title and not opts.brand and f.shyLook then UI.LookTitle(f.shyLook, head.title, true) end
+	-- Its words are the head's title (a look may set them off: UI.LookTitle).
+	if head.title and f.shyLook then UI.LookTitle(f.shyLook, head.title, true) end
 
 	head._house, head._opts = f, opts
 	if not f.head then f.head = head end
@@ -10962,7 +13432,8 @@ function UI.Head(f, opts)
 	for i, def in ipairs(opts.buttons or {}) do
 		local b
 		if def.glyph then
-			b = UI.GlyphButton(head, def.glyph, size.control, def.click, { glyph = size.glyph, fill = C.bg, tip = def.tip, maxi = def.maxi })
+			b = UI.GlyphButton(head, def.glyph, size.control, def.click, { glyph = size.glyph, fill = C.bg, tip = def.tip, maxi = def.maxi,
+				mini = def.mini })
 		elseif def.search then
 			b = UI.SearchBox(head, def.width, { height = size.control, placeholder = def.search.placeholder,
 				onChange = def.search.onChange, onEnter = def.search.onEnter })
@@ -10995,8 +13466,8 @@ function UI.Head(f, opts)
 	return head
 end
 
--- A window: a Shy.HUD box (window = true) on a solid panel with a header, over what is under it,
--- closed by Esc. opts are Shy.HUD.Create's (id, title, width, height, point, shown, secure, inCombat, hang, grip:
+-- A window: a Shy.HUD box (window = true) on a panel with a header, over what is under it,
+-- closed by Esc. opts are Shy.HUD.Create's (id, title, width, height, point, shown, secure, inCombat, hang, free, grip:
 -- every corner and side scales a window unless `grip` says it flows) and:
 --   name      a global name for the box, so Esc closes it (UISpecialFrames)
 --   strata    frame strata
@@ -11006,6 +13477,8 @@ end
 --   maximize  true: a glyph in the header fills the screen with the window and puts it back (UI.Maximize)
 --   portrait  false: no round portrait in a look that shows one (the native look); its content starts under the bar.
 --             A picture (a game icon's path or file): what that portrait shows.
+--   fold      true: a window that stays up while you play (the map, its quests). A click on its header folds it to the
+--             header and opens it again, and it turns over its header where there's no room under it (UI.WindowFold)
 -- Returns the box, with .head.
 
 -- UI.Maximize(box, on, follow): a window fills the screen, over what is under it, or goes back to its own size and
@@ -11017,6 +13490,7 @@ function UI.Maximize(box, on, follow)
 	on = on and true or false
 	if on == (box.maxed ~= nil) then return end
 	if InCombatLockdown() and box:IsProtected() then return end   -- (a protected window stays as it is in a fight)
+	if on and UI.IsFolded and UI.IsFolded(box) then UI.SetFolded(box, false) end   -- (folded, it opens first)
 	if on then
 		box.maxed = { box:GetWidth(), box:GetHeight(), box:GetFrameStrata() }
 		box:ClearAllPoints()
@@ -11040,9 +13514,11 @@ function UI.Maximize(box, on, follow)
 		box:SetFrameStrata(size[3])
 	end
 	if box.maxButton then
-		box.maxButton.glyph:SetTexture(Shy.MEDIA .. (on and "GlyphRestore" or "GlyphMaximize"))
+		UI.Mipped(box.maxButton.glyph, Shy.MEDIA .. (on and "GlyphRestore" or "GlyphMaximize"))
 		box.maxButton.maxed = on and true or nil
-		if box.maxButton.nativeButton and UI.NativeMarkAgain then UI.NativeMarkAgain(box.maxButton) end
+		-- (Only while it wears the game's button: its red art stays built after another look is worn.)
+		local wears = box.maxButton.shyKeyMake
+		if wears and wears.again then wears.again(box.maxButton) end
 	end
 	if box.shyFlow then
 		-- (told its body's size, as the grip tells it: UI.Body)
@@ -11051,6 +13527,7 @@ function UI.Maximize(box, on, follow)
 		if on then w, h = UIParent:GetWidth(), UIParent:GetHeight() end
 		box.shyFlow(box, w - l - r, h - t - b)
 	end
+	UI.FoldLookAgain(box)   -- (filling the screen it hangs under its header; given back, it may turn again)
 end
 -- A maximized window whose look's clearance changes is laid out again for the room its body has now.
 Shy:On("SHY_BODY", function(box)
@@ -11060,46 +13537,129 @@ Shy:On("SHY_HUD_MOVING", function(box)
 	if type(box) == "table" and box.shyMaximize and box.maxed then UI.Maximize(box, false, true) end
 end)
 
--- A window's foot band (a strip under a rule, holding its buttons): in the game's own look the warm dark of its frame's
--- title band under a line of its bronze, so the foot reads as part of the frame; else the family's dark under a hairline.
---   UI.PaintFoot(fill, rule)   painted for the look worn now; call again on SHY_THEME
-local FOOT = { fill = { 0.09, 0.065, 0.045 }, fillA = 0.9, rule = { 0.55, 0.42, 0.26 }, ruleA = 0.6 }
-function UI.PaintFoot(fill, rule)
-	if Theme.Look() == "native" then
-		if fill then UI.Paint(fill, FOOT.fill, FOOT.fillA) end
-		if rule then UI.Paint(rule, FOOT.rule, FOOT.ruleA) end
+-- A window's foot band (a strip holding its buttons): a look's own `foot` where it gives one (the game's own look: its
+-- frame's title band under a line of its bronze), so the foot reads as part of the frame; else the family's make
+-- (UI.GROOVE): a floor a little darker than the window, a groove along its top and a lip of light under the groove.
+-- Every foot of ours is one of these, painted here, so a look's foot reaches them all.
+--   UI.FootBand(frame)          the band on a frame: frame.floor, frame.groove, frame.lip, painted now and on every
+--                               change of theme. Returns the frame
+--   UI.Groove(frame, side)      the groove alone along a frame's "TOP" (the default) or "BOTTOM" edge, the lip inside
+--                               it: a seam between two parts. Returns groove, lip
+--   UI.PaintFoot(fill, rule, lip)   textures of your own painted for the look worn now (any may be nil; a look's own
+--                               foot puts the lip away); call again on SHY_THEME
+local FOOT_INKS = { dark = { 0, 0, 0 }, light = { 1, 1, 1 } }
+function UI.PaintFoot(fill, rule, lip)
+	local foot = UI.LookSays("foot")
+	local G = UI.GROOVE
+	if foot then
+		if fill then UI.Paint(fill, foot.fill, foot.fillA) end
+		if rule then UI.Paint(rule, foot.rule, foot.ruleA) end
 	else
-		if fill then UI.Paint(fill, C.bg, 0.55) end
-		if rule then UI.Paint(rule, C.border, 0.9) end
+		if fill then UI.Paint(fill, FOOT_INKS.dark, G.floor) end
+		if rule then UI.Paint(rule, FOOT_INKS.dark, G.groove) end
+	end
+	if lip then
+		UI.Paint(lip, FOOT_INKS.light, G.lip)
+		lip:SetShown(not foot)
 	end
 end
 
--- A window's foot band, laid on its body's bottom inside its look's border: a look whose border lies inside the
--- window's edge (Matrix's line, the native frame) keeps it in sight under the foot. `x` more in from each side, the
--- foot's own. Placed again as the look or the body's clearance changes.
---   UI.PlaceFoot(foot, box [, x])
+do
+	local function Line(frame, side)
+		local top = side ~= "BOTTOM"
+		local groove = frame:CreateTexture(nil, "BORDER")
+		groove:SetHeight(1)
+		groove:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT")
+		groove:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT")
+		local lip = frame:CreateTexture(nil, "BORDER")
+		lip:SetHeight(1)
+		lip:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT", 0, top and -1 or 1)
+		lip:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT", 0, top and -1 or 1)
+		return groove, lip
+	end
+	-- (Every groove and band dyed again by one listener, as each comes into sight.)
+	local grooves = setmetatable({}, { __mode = "k" })   -- groove -> its lip
+	local bands = setmetatable({}, { __mode = "k" })
+	local function DyeGroove(groove) UI.PaintFoot(nil, groove, grooves[groove]) end
+	local function DyeBand(frame) UI.PaintFoot(frame.floor, frame.groove, frame.lip) end
+	Shy:On("SHY_THEME", function()
+		Shy.EachSeen(grooves, DyeGroove)
+		Shy.EachSeen(bands, DyeBand)
+	end)
+	function UI.Groove(frame, side)
+		local groove, lip = Line(frame, side)
+		grooves[groove] = lip
+		DyeGroove(groove)
+		return groove, lip
+	end
+	function UI.FootBand(frame)
+		frame.floor = frame:CreateTexture(nil, "BACKGROUND")
+		frame.floor:SetAllPoints()
+		frame.groove, frame.lip = Line(frame, "TOP")
+		bands[frame] = true
+		DyeBand(frame)
+		return frame
+	end
+end
+
+-- A strip across a window, inside its look's frame and its work (UI.BodyFlush): a foot on its body's bottom, or a
+-- band `y` under its body's top. A look whose frame lies inside the window's edge (the terminal look's line, the
+-- native frame, the tooled leather's carving) keeps it in sight beside the strip. `x` more in from each side, the
+-- strip's own. `tall`: a foot's top stays that far over the body's bottom, whatever the frame takes under it (what
+-- stands over the foot ends there). Placed again as the look or the body's clearance changes.
+--   UI.PlaceFoot(foot, box [, x [, tall]])
+--   UI.PlaceBand(band, box, y [, x])
 local feet = setmetatable({}, { __mode = "k" })
-local function FootAgain(foot, box, x)
+local stripsWaiting = setmetatable({}, { __mode = "k" })   -- protected strips to place once a fight is over
+local function FootAgain(strip, box, at)
+	if InCombatLockdown() and strip:IsProtected() then
+		stripsWaiting[strip] = true
+		return
+	end
 	local body = box.shyBody or box
-	local bl, _, br, bb = UI.LookBorder(box.shyLook)
-	local il, _, ir, ib = UI.BodyIn(box)
-	local l, r, b = max(0, bl - il), max(0, br - ir), max(0, bb - ib)
-	foot:ClearAllPoints()
-	foot:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", l + x, b)
-	foot:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -(r + x), b)
+	local x, y, tall = at[2], at[3], at[4]
+	local l, r, b = UI.BodyFlush(box)
+	strip:ClearAllPoints()
+	if y then
+		strip:SetPoint("TOPLEFT", body, "TOPLEFT", l + x, -y)
+		strip:SetPoint("TOPRIGHT", body, "TOPRIGHT", -(r + x), -y)
+	else
+		strip:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", l + x, b)
+		strip:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -(r + x), b)
+		if tall then strip:SetHeight(max(1, tall - b)) end
+	end
 end
-function UI.PlaceFoot(foot, box, x)
-	feet[foot] = { box, x or 0 }
-	FootAgain(foot, box, x or 0)
+function UI.PlaceFoot(foot, box, x, tall)
+	feet[foot] = { box, x or 0, nil, tall }
+	FootAgain(foot, box, feet[foot])
 end
-Shy:On("SHY_THEME", function()
-	for foot, at in pairs(feet) do FootAgain(foot, at[1], at[2]) end
-end)
+function UI.PlaceBand(band, box, y, x)
+	feet[band] = { box, x or 0, y or 0 }
+	FootAgain(band, box, feet[band])
+end
+do
+	local function Refoot(strip)
+		local at = feet[strip]
+		if at then FootAgain(strip, at[1], at) end
+	end
+	Shy:On("SHY_THEME", function() Shy.EachSeen(feet, Refoot) end)
+end
 Shy:On("SHY_BODY", function(box)
-	for foot, at in pairs(feet) do
-		if at[1] == box then FootAgain(foot, box, at[2]) end
+	for strip, at in pairs(feet) do
+		if at[1] == box then FootAgain(strip, box, at) end
 	end
 end)
+do
+	local wait = CreateFrame("Frame")
+	wait:RegisterEvent("PLAYER_REGEN_ENABLED")
+	wait:SetScript("OnEvent", function()
+		for strip in pairs(stripsWaiting) do
+			stripsWaiting[strip] = nil
+			local at = feet[strip]
+			if at then FootAgain(strip, at[1], at) end
+		end
+	end)
+end
 
 -- A window's name said anew (its words change: a greeting by name), for a look that titles windows its own way (the
 -- native look's title bar: UI.OnWindowTitle, which it sets).
@@ -11121,6 +13681,7 @@ function UI.Window(opts)
 		id = opts.id, title = opts.title, name = opts.name, width = opts.width, height = opts.height,
 		point = opts.point, shown = opts.shown, secure = opts.secure, inCombat = opts.inCombat, hang = opts.hang, grip = opts.grip, window = true,
 		dock = opts.dock,   -- (beside another window: Shy.HUD's `dock`)
+		free = opts.free,
 	})
 	box:SetToplevel(true)
 	box:EnableMouse(true)   -- so clicks don't fall through to the world
@@ -11164,6 +13725,8 @@ function UI.Window(opts)
 		box.maxButton = box.head.buttons[1]
 		if box.shyLook then UI.LookFit(box.shyLook, true) end
 	end
+	-- One that stays up while you play folds to its header, and turns over it where there's no room under it.
+	if opts.fold then UI.WindowFold(box) end
 	-- Its content laid on its body (UI.Body), and the window as big as it was made with its look's clearance besides:
 	-- one that flows through its grip, which counts it from here on (its made size is its body's: box.shyMade).
 	if opts.grip and opts.grip.flow then
@@ -11178,670 +13741,6 @@ function UI.Window(opts)
 	return box
 end
 
--- Tabbed windows: a family of windows whose tabs dock together and come apart as a browser's do. A tab dragged
--- along its strip moves there, onto another window joins it (on its strip where it is let go, anywhere else at
--- the end), anywhere off its window opens a window of its own there. A window dragged by its header (or its one
--- tab) onto another docks into it, every tab. While something is carried, every place that would take it lights
--- faintly (nothing else takes it), the window on top under the cursor that it would join lights whole, washed and
--- outlined in your color, and a bar in its strip marks where it goes (only moving along its own strip, the strip alone
--- lights); held at a strip's shaded edge, the tabs scroll. A carried tab shows as a tab where it would go or stay,
--- anywhere else as the window it would open there (its size, where it would stand), as the game carries its chat
--- windows whole. Windows
--- flow (resized, never scaled): tabs past
--- the strip scroll, shaded at the edges they run past, and a list button by the controls shows them all.
---   local set = UI.TabWindows({
---       id = "shychat.whispers", title = "Whispers", most = 8,   -- window n is the HUD box `id .. n`
---       width, height, point, least = { w, h }, step = 24,       -- a new window stands `step` down and right of the last
---       shown = function(win) end, onClose = function(win) end,  -- UI.Window's, for each window
---       controls = { { key = "max", glyph, tip, click = function(win) end }, ... },   -- right to left after the ×
---       list = { title, words },                                  -- the list button's hover
---       build = function(win) end,           -- each window's body, once, on win.box
---       label = function(key, win) end,      -- a tab's words
---       name = function(key) end,            -- its whole name: the list's rows, the carried tab
---       tint = function(key) end,            -- its color or nil: the carried tab's edge
---       picked = function(win, key) end,     -- a tab opened
---       moved = function(win) end,           -- a window's tabs changed (joined, left, moved along)
---       emptied = function(win) end,         -- its last tab left: the owner lets it go (hide it, quietly)
---       menu = function(tab, win, key) end,  -- a tab right-clicked
---       row = function(entry, key, win) end, -- a row of the list, to add a sub line or a detail
---       placed = function(key, win) end,     -- you carried a tab (or a window's every tab) into another window
---   })
--- set.wins[n]; set.of[key] the window a tab is in; win = { n, box, head, tabs, keys, current, open, buttons, room }
--- (open: it holds tabs). set:Window() a window with none (stepped from the last opened while that one shows; one
--- the owner marks `maxed` is not stepped from), set:Make(n), set:Join(win, key, at), set:Leave(key),
--- set:Show(key), set:Own(key, spot), set:Merge(from, to, at), set:Clear(win), set:Fits(win, label), set:Lay(win).
--- A host: a place of the owner's that holds tabs as a window does (the chat's own strip), carried into and out of
--- as any window. Never handed out by set:Window(); its one tab carries itself, not the host.
---   local win = set:Host({
---       box,      -- shows the open tab (the owner shows it); build(win) lays it out
---       zone,     -- where a carried tab or window lets go into it, while shown
---       strip,    -- its tabs stand on it: UI.Tabs' strip (shyLine, shyStripColor), sized by the owner
---       tall, mid, gap,                   -- the tabs' height, their words' middle and their spacing (UI.Tabs' opts)
---       band,                             -- optional: the row a drop lands along (its whole header), the strip's place
---                                         -- in it by the cursor (before the first when left of them)
---       up = function() end,              -- whether its open tab is in view: else none of its tabs reads as open
---   })   -- win.host is the table given; set.hosts lists them
--- set:Hint(win) lights `win` faintly as a place to go for a drag of the owner's own (a game window carried to the chat);
--- set:Unhint() puts it out.
-do
-	local K = {
-		GHOST_H = 22,   -- a carried tab
-		GRAB = { 40, 12 },   -- where the cursor holds a window a carried tab would open: in from its left, down from its top
-		SHELL = 0.75,   -- how much of that window shows as it is carried
-		HINT = { wash = 0.05, edge = 0.4 },   -- a place that would take what is carried, lit faintly the whole time
-		NUDGE = 6,      -- a window let go of nearer than this to where it was pressed was only clicked
-		CREEP = 6,      -- a carried tab held at a strip's shaded edge scrolls it this far a frame
-		EDGE = 2,       -- the outline round a window it would join
-		STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 },
-		sets = {}, owners = setmetatable({}, { __mode = "k" }),
-		driver = CreateFrame("Frame"),
-	}
-
-	-- What is carried: over a place that would take it (or along its own strip), the tab itself, by the bar marking
-	-- where it goes; anywhere else the window it would open, as big as it would be and where it would stand, named in
-	-- its header, as a window of the game's is carried whole off its dock. (K.Shape picks.)
-	function K.Shell()
-		if K.shell then return K.shell end
-		local w = CreateFrame("Frame", nil, UIParent)
-		w:SetFrameStrata("TOOLTIP")
-		UI.Skin(w, C.bg, C.hot)
-		w:SetAlpha(K.SHELL)
-		w.head = w:CreateTexture(nil, "BORDER")
-		w.head:SetPoint("TOPLEFT", 1, -1)
-		w.head:SetPoint("TOPRIGHT", -1, -1)
-		w.head:SetHeight(UI.HEAD_STRIP - 1)
-		Theme.Paint(w.head, C.bgHot)
-		w.line = w:CreateTexture(nil, "ARTWORK")
-		w.line:SetPoint("TOPLEFT", w.head, "BOTTOMLEFT")
-		w.line:SetPoint("TOPRIGHT", w.head, "BOTTOMRIGHT")
-		w.line:SetHeight(UI.LINE)
-		w.text = UI.TitleText(w, "", UI.TITLE_SIZE, C.text)
-		w.text:SetPoint("LEFT", w, "TOPLEFT", 12, -UI.HEAD_MID)
-		w:SetScript("OnUpdate", function(self)
-			local x, y = GetCursorPosition()
-			local s = UIParent:GetEffectiveScale()
-			self:ClearAllPoints()
-			self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / s - K.GRAB[1], y / s + K.GRAB[2])
-		end)
-		w:Hide()
-		K.shell = w
-		return w
-	end
-
-	-- The size a window a tab is carried out into would be: its window's (a window of the set's make), else one the set
-	-- has made, else the set's own.
-	function K.Size(set, from)
-		local box = from and not from.host and from.box
-		if not box then
-			for n = 1, set.most do
-				if set.wins[n] then
-					box = set.wins[n].box
-					break
-				end
-			end
-		end
-		if box then return box:GetWidth(), box:GetHeight() end
-		return set.opts.width, set.opts.height
-	end
-
-	function K.Shape(tab)
-		local d = K.dragging
-		if not d or d.tab == tab then return end
-		d.tab = tab
-		K.Ghost():SetShown(tab)
-		K.Shell():SetShown(not tab)
-	end
-
-	-- Every place that would take what is carried, lit faintly the whole time it is carried (the one under the cursor
-	-- lit full, K.Mark): what isn't lit takes nothing. A tab's own window takes it only along its strip.
-	K.hints = {}
-	function K.Hint(set, but, home, only)
-		local n = 0
-		for i = 1, set.most + #set.hosts do
-			local win = set.wins[i] or set.hosts[i - set.most]
-			if win and win ~= but and (not only or only == win) and (win.open or win.host) and K.Zone(win):IsVisible() then
-				n = n + 1
-				local h = K.hints[n]
-				if not h then
-					h = CreateFrame("Frame", nil, UIParent)
-					h:SetFrameStrata("FULLSCREEN_DIALOG")
-					h:EnableMouse(false)
-					h.wash = h:CreateTexture(nil, "BACKGROUND")
-					h.wash:SetAllPoints()
-					h.edges = {}
-					for e, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
-						local t = h:CreateTexture(nil, "BORDER")
-						local across = e <= 2
-						t:SetPoint(across and (side .. "LEFT") or ("TOP" .. side))
-						t:SetPoint(across and (side .. "RIGHT") or ("BOTTOM" .. side))
-						if across then t:SetHeight(1) else t:SetWidth(1) end
-						h.edges[e] = t
-					end
-					K.hints[n] = h
-				end
-				local over = win == home and (win.band or win.head) or K.Zone(win)
-				h:ClearAllPoints()
-				h:SetAllPoints(over)
-				Theme.Paint(h.wash, C.hot, K.HINT.wash)
-				for _, t in ipairs(h.edges) do Theme.Paint(t, C.hot, K.HINT.edge) end
-				h:Show()
-			end
-		end
-		for i = n + 1, #K.hints do K.hints[i]:Hide() end
-	end
-
-	function K.Unhint()
-		for _, h in ipairs(K.hints) do h:Hide() end
-	end
-
-	function K.Ghost()
-		if K.ghost then return K.ghost end
-		K.ghost = CreateFrame("Frame", nil, UIParent)
-		K.ghost:SetFrameStrata("TOOLTIP")
-		K.ghost:SetSize(120, K.GHOST_H)
-		UI.Skin(K.ghost, C.bg, C.hot)
-		K.ghost.text = UI.TitleText(K.ghost, "", UI.TITLE_SIZE, C.text)
-		K.ghost.text:SetPoint("CENTER")
-		K.ghost:SetScript("OnUpdate", function(self)
-			local x, y = GetCursorPosition()
-			local s = UIParent:GetEffectiveScale()
-			self:ClearAllPoints()
-			self:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x / s + 8, y / s - 8)
-		end)
-		K.ghost:Hide()
-		return K.ghost
-	end
-
-	-- What shows where a carried tab or window would go: the strip washed in your color, a bar at the place.
-	-- A window it would join lights whole (washed and outlined); a strip it would only move along lights alone.
-	-- Under the carried tab's ghost, over every window.
-	function K.Drop()
-		if K.drop then return K.drop end
-		local d = CreateFrame("Frame", nil, UIParent)
-		d:SetFrameStrata("FULLSCREEN_DIALOG")
-		d.wash = d:CreateTexture(nil, "BACKGROUND")
-		d.wash:SetAllPoints()
-		d.edges = {}
-		for i, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
-			local e = d:CreateTexture(nil, "BORDER")
-			local across = i <= 2
-			e:SetPoint(across and (side .. "LEFT") or ("TOP" .. side))
-			e:SetPoint(across and (side .. "RIGHT") or ("BOTTOM" .. side))
-			if across then e:SetHeight(K.EDGE) else e:SetWidth(K.EDGE) end
-			d.edges[i] = e
-		end
-		d.bar = d:CreateTexture(nil, "OVERLAY")
-		d.bar:SetWidth(2)
-		d:Hide()
-		K.drop = d
-		return d
-	end
-
-	-- Which of two windows stands over the other: by strata, then level.
-	function K.Over(box)
-		return (K.STRATA[box:GetFrameStrata()] or 0) * 100000 + box:GetFrameLevel()
-	end
-
-	function K.Index(win, key)
-		for i, k in ipairs(win.keys) do
-			if k == key then return i end
-		end
-	end
-
-	-- Where along a strip the cursor would put a tab: before the first tab whose middle is past it.
-	function K.Slot(win)
-		local x = GetCursorPosition() / win.tabs:GetEffectiveScale()
-		for i = 1, #win.keys do
-			local t = win.tabs.tabs[i]
-			local mid = t and t:GetCenter()
-			if mid and x < mid then return i end
-		end
-		return #win.keys + 1
-	end
-
-	-- The strip under the cursor among the set's windows (never `but`'s), and the place in it.
-	-- The window on top under the cursor (never `but`, the one carried) and where a tab would go in it: anywhere on
-	-- another window joins it (on its strip at the place, elsewhere at the end); on `home`, the window a tab comes
-	-- from, only its strip counts. Returns the window, the place, and whether it would join (not only move along).
-	-- A window takes a drop while it holds tabs and shows; a host whenever its zone shows.
-	function K.Zone(win) return win.zone or win.box end
-
-	function K.Target(set, but, home)
-		local best, over, strip
-		for n = 1, set.most + #set.hosts do
-			local win = set.wins[n] or set.hosts[n - set.most]
-			local zone = win and K.Zone(win)
-			if win and win ~= but and (win.open or win.host) and zone:IsVisible() then
-				-- (a host's whole header row, when it names one: a drop over the tabs before its own lands first)
-				local band = win.band or win.head
-				local onStrip = band:IsVisible() and band:IsMouseOver()
-				if onStrip or zone:IsMouseOver() then
-					local rank = K.Over(zone)
-					if not best or rank > over then best, over, strip = win, rank, onStrip end
-				end
-			end
-		end
-		if not best or (best == home and not strip) then return nil end
-		return best, strip and K.Slot(best) or #best.keys + 1, best ~= home
-	end
-
-	function K.Mark(win, at, join)
-		local d = K.Drop()
-		if not win then
-			d:Hide()
-			return
-		end
-		local over = join and K.Zone(win) or win.tabs
-		d:ClearAllPoints()
-		d:SetPoint("TOPLEFT", over, "TOPLEFT")
-		d:SetPoint("BOTTOMRIGHT", over, "BOTTOMRIGHT")
-		Theme.Paint(d.wash, C.hot, join and 0.16 or 0.12)
-		for _, e in ipairs(d.edges) do
-			Theme.Paint(e, C.hot)
-			e:SetShown(join == true)
-		end
-		Theme.Paint(d.bar, C.hot)
-		local t, side = win.tabs.tabs[at], "LEFT"
-		if at > #win.keys or not t then t, side = win.tabs.tabs[#win.keys], "RIGHT" end
-		-- No tab yet: where the first will stand, at the strip's start.
-		if #win.keys == 0 then t, side = win.tabs, "LEFT" end
-		d.bar:ClearAllPoints()
-		d.bar:SetPoint("TOP", t, "TOP" .. side, side == "LEFT" and -2 or 2, 0)
-		d.bar:SetPoint("BOTTOM", t, "BOTTOM" .. side, side == "LEFT" and -2 or 2, 0)
-		d.bar:SetHeight(t:GetHeight())
-		d.bar:Show()
-		d:Show()
-	end
-
-	-- A carried tab held over a strip's shaded edge scrolls it.
-	function K.Creep(win)
-		local tabs = win and win.tabs
-		if not (tabs and tabs.overflow and tabs:GetLeft()) then return end
-		local x = GetCursorPosition() / tabs:GetEffectiveScale() - tabs:GetLeft()
-		if x < TAB.FADE then
-			tabs:ScrollBy(-K.CREEP)
-		elseif x > tabs:GetWidth() - TAB.FADE then
-			tabs:ScrollBy(K.CREEP)
-		end
-	end
-
-	function K.Follow()
-		if K.dragging then
-			local d = K.dragging
-			local home = d.set.of[d.key]
-			local win, at, join = K.Target(d.set, nil, home)
-			K.Creep(win)
-			K.Mark(win, at, join)
-			-- A tab where it goes, or where it stays (over its own window); else the window it would open.
-			K.Shape(win ~= nil or (home ~= nil and K.Zone(home):IsMouseOver()))
-		elseif K.carrying then
-			K.Mark(K.Target(K.carrying.set, K.carrying.win))
-		end
-	end
-
-	function K.Start()
-		K.driver:SetScript("OnUpdate", K.Follow)
-		K.driver:RegisterEvent("GLOBAL_MOUSE_UP")
-	end
-
-	function K.Stop()
-		K.driver:SetScript("OnUpdate", nil)
-		K.driver:UnregisterEvent("GLOBAL_MOUSE_UP")
-		K.Mark(nil)
-		K.Unhint()
-		if K.shell then K.shell:Hide() end
-	end
-
-	function K.Lift(set, win, key)
-		K.dragging = { set = set, key = key }
-		local tint = set.opts.tint and set.opts.tint(key) or C.hot
-		local g = K.Ghost()
-		g.text:SetText(set.opts.label(key, win))
-		UI.SetBorder(g, tint)
-		g:SetWidth(g.text:GetStringWidth() + 24)
-		local w = K.Shell()
-		w.text:SetText(set.opts.name and set.opts.name(key) or set.opts.label(key, win))
-		UI.SetBorder(w, tint)
-		Theme.Paint(w.line, tint)
-		w:SetSize(K.Size(set, win))
-		K.Shape(true)   -- it starts on its own strip
-		K.Hint(set, nil, win)
-		K.Start()
-	end
-
-	-- Let go of: onto a strip it goes there; over its own window it stays; anywhere else it is a window of its own.
-	function K.Let()
-		local d = K.dragging
-		K.dragging = nil
-		if K.ghost then K.ghost:Hide() end
-		K.Stop()
-		if not d then return end
-		local set, key = d.set, d.key
-		local from = set.of[key]
-		if not from then return end
-		local win, at = K.Target(set, nil, from)
-		if win then
-			set:Join(win, key, at)
-			set:Show(key)
-			win.box:Raise()
-			if win ~= from then K.Placed(set, key, win) end
-			return
-		end
-		if K.Zone(from):IsMouseOver() then return end
-		-- Where the carried window showed it would stand.
-		local x, y = GetCursorPosition()
-		local s = UIParent:GetEffectiveScale()
-		local _, tall = K.Size(set, from)
-		local own = set:Own(key, { x = x / s - K.GRAB[1], y = y / s + K.GRAB[2] - tall })
-		if own then K.Placed(set, key, own) end
-	end
-
-	function K.Placed(set, key, win)
-		if set.opts.placed then set.opts.placed(key, win) end
-	end
-
-	K.driver:SetScript("OnEvent", function()
-		if K.dragging then K.Let() end
-	end)
-
-	-- A whole window carried by its header: docked into the strip it is let go of over.
-	Shy:On("SHY_HUD_MOVING", function(box)
-		local win = K.owners[box]
-		if not (win and win.open) then return end
-		local x, y = GetCursorPosition()
-		K.carrying = { set = win.set, win = win, x = x, y = y }
-		K.Hint(win.set, win)
-		K.Start()
-	end)
-	Shy:On("SHY_HUD_MOVED", function(box)
-		local c = K.carrying
-		if not (c and c.win.box == box) then return end
-		K.carrying = nil
-		K.Stop()
-		-- Only pressed, not carried: judged by the cursor, which goes where the window can't (past the screen's edge).
-		local x, y = GetCursorPosition()
-		local s = UIParent:GetEffectiveScale()
-		if (abs(x - c.x) + abs(y - c.y)) / s < K.NUDGE then return end
-		local to, at = K.Target(c.set, c.win)
-		if not to then return end
-		local keys = { unpack(c.win.keys) }
-		c.set:Merge(c.win, to, at)
-		for _, key in ipairs(keys) do K.Placed(c.set, key, to) end
-	end)
-
-	local Set = {}
-	Set.__index = Set
-
-	-- The tabs' room: the strip up to the controls; the list button shows while they run past it.
-	function K.Room(set, win)
-		-- A host's tabs take what they need: the place it stands them in scrolls (the chat's tab row).
-		if win.host then
-			win.room = nil
-			win.head:SetWidth(max(1, win.tabs:GetWidth()))
-			return
-		end
-		local head = win.head
-		win.tabs:ClearAllPoints()
-		win.tabs:SetPoint("TOPLEFT", head, "TOPLEFT", head.x - 4, 0)
-		local function Fit() return max(40, win.box:GetWidth() - head.x + 4 - head.right) end
-		win.room = Fit()
-		win.tabs:SetRoom(win.room)
-		local over = win.tabs.overflow == true
-		if over ~= win.more:IsShown() then
-			win.more:SetShown(over)
-			head:Place()
-			win.room = Fit()
-			win.tabs:SetRoom(win.room)
-		end
-	end
-
-	function K.List(set, win)
-		local opts = set.opts
-		UI.DropMenu(win.more, function(root)
-			root:CreateTitle(opts.list and opts.list[1] or opts.title)
-			for _, key in ipairs(win.keys) do
-				local entry = root:CreateButton(opts.name and opts.name(key) or opts.label(key, win), function() set:Show(key) end)
-				if opts.row then opts.row(entry, key, win) end
-			end
-		end)
-	end
-
-	function K.Dress(set, win, tab)
-		tab.shyTabbed = true
-		tab:RegisterForDrag("LeftButton")
-		tab:SetScript("OnDragStart", function(self)
-			local key = win.keys[self.shyIndex]
-			if key and (#win.keys > 1 or win.host) then K.Lift(set, win, key) end
-		end)
-		tab:SetScript("OnDragStop", function() if K.dragging then K.Let() end end)
-		-- With one tab, the tab carries its window as the header does (a host's stays where it is).
-		if not win.host then Shy.HUD.Manage(win.box, tab, false, function() return #win.keys < 2 end) end
-		tab:HookScript("OnMouseUp", function(self, button)
-			if button ~= "RightButton" or not set.opts.menu then return end
-			local key = win.keys[self.shyIndex]
-			if key then set.opts.menu(self, win, key) end
-		end)
-	end
-
-	function Set:Lay(win)
-		local labels = {}
-		for i, key in ipairs(win.keys) do labels[i] = self.opts.label(key, win) end
-		for i, tab in ipairs(win.tabs:SetLabels(labels)) do
-			tab.shyIndex = i
-			if i <= #labels and not tab.shyTabbed then K.Dress(self, win, tab) end
-		end
-		K.Room(self, win)
-		local i = win.current and K.Index(win, win.current)
-		-- A host's open tab reads as open only while it is in view.
-		if win.host and not win.host.up() then
-			if win.tabs.selected then win.tabs:Select(nil) end
-		elseif i then
-			win.tabs:Select(i)
-		end
-	end
-
-	function K.Moved(set, win)
-		win.open = win.keys[1] ~= nil
-		if set.opts.moved then set.opts.moved(win) end
-	end
-
-	-- A window a tab left: laid again, or let go of once it holds none.
-	function K.Settle(set, win)
-		if win.keys[1] then
-			set:Lay(win)
-			K.Moved(set, win)
-			return
-		end
-		win.current, win.open = nil, false
-		if set.last == win then set.last = nil end
-		set:Lay(win)
-		if set.opts.emptied then set.opts.emptied(win) end
-	end
-
-	-- Out of its window, the open tab handed to its neighbour.
-	function K.Take(set, win, key)
-		local i = K.Index(win, key)
-		if not i then return end
-		table.remove(win.keys, i)
-		set.of[key] = nil
-		if win.current == key then win.current = win.keys[i] or win.keys[i - 1] end
-	end
-
-	function Set:Join(win, key, at)
-		local from = self.of[key]
-		if from == win then
-			local i = K.Index(win, key)
-			if not at or at == i or at == i + 1 then return end
-			table.remove(win.keys, i)
-			if at > i then at = at - 1 end
-			table.insert(win.keys, at, key)
-			self:Lay(win)
-			K.Moved(self, win)
-			return
-		end
-		if from then K.Take(self, from, key) end
-		at = max(1, min(at or #win.keys + 1, #win.keys + 1))
-		table.insert(win.keys, at, key)
-		self.of[key] = win
-		if not win.current then win.current = key end
-		self:Lay(win)
-		K.Moved(self, win)
-		if from then K.Settle(self, from) end
-	end
-
-	function Set:Leave(key)
-		local win = self.of[key]
-		if not win then return end
-		K.Take(self, win, key)
-		K.Settle(self, win)
-	end
-
-	-- Every tab let go of at once, with no word to the owner (it is letting the window go itself).
-	function Set:Clear(win)
-		for _, key in ipairs(win.keys) do self.of[key] = nil end
-		wipe(win.keys)
-		win.current, win.open = nil, false
-		if self.last == win then self.last = nil end
-		self:Lay(win)
-	end
-
-	function Set:Show(key)
-		local win = self.of[key]
-		local i = win and K.Index(win, key)
-		if i then win.tabs:Select(i) end
-	end
-
-	-- Whether a tab of these words fits beside the window's others without scrolling.
-	function Set:Fits(win, label)
-		win.probe:SetText(label)
-		return win.tabs:GetWidth() + win.probe:GetStringWidth() + 24 <= win.room
-	end
-
-	function Set:Make(n)
-		local opts, set = self.opts, self
-		local win = { n = n, keys = {}, set = self, buttons = {}, open = false }
-		local controls = {}
-		for i, c in ipairs(opts.controls or {}) do
-			controls[i] = { glyph = c.glyph, tip = c.tip, click = function() c.click(win) end }
-		end
-		controls[#controls + 1] = { glyph = Shy.MEDIA .. "GlyphCaret", tip = opts.list, hidden = true,
-			click = function() K.List(set, win) end }
-		local box = UI.Window({
-			id = opts.id .. n, title = opts.title,   -- no name: Esc doesn't close it
-			width = opts.width, height = opts.height, point = opts.point,
-			shown = opts.shown and function() return opts.shown(win) end,
-			grip = { flow = true, min = opts.least },
-			onClose = opts.onClose and function() opts.onClose(win) end,
-			head = { size = "piece", buttons = controls },
-		})
-		win.box, win.head = box, box.head
-		for i, c in ipairs(opts.controls or {}) do
-			if c.key then win.buttons[c.key] = box.head.buttons[i] end
-		end
-		win.more = box.head.buttons[#controls]
-		local head = box.head
-		win.tabs = UI.Tabs(head, {}, function(i) K.Pick(set, win, i) end, nil, UI.TITLE_SIZE, box,
-			{ tall = head.size.line + UI.LINE, mid = head.mid })
-		win.probe = UI.TitleText(head, "", UI.TITLE_SIZE)
-		win.probe:Hide()
-		K.owners[box] = win
-		self.wins[n] = win
-		if opts.build then opts.build(win) end
-		box:HookScript("OnSizeChanged", function() K.Room(set, win) end)
-		K.Room(self, win)
-		return win
-	end
-
-	-- A tab opened (none: a host's put out of view).
-	function K.Pick(set, win, i)
-		local key = i and win.keys[i]
-		if not key then return end
-		win.current = key
-		if set.opts.picked then set.opts.picked(win, key) end
-	end
-
-	function Set:Host(h)
-		local set = self
-		local strip = h.strip
-		local win = { n = "host", keys = {}, set = self, buttons = {}, open = false, host = h,
-			box = h.box, zone = h.zone, head = strip, band = h.band }
-		win.tabs = UI.Tabs(strip, {}, function(i) K.Pick(set, win, i) end, nil, UI.TITLE_SIZE, strip,
-			{ tall = h.tall, mid = h.mid, gap = h.gap })
-		win.tabs:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT")
-		win.probe = UI.TitleText(strip, "", UI.TITLE_SIZE)
-		win.probe:Hide()
-		self.hosts[#self.hosts + 1] = win
-		if self.opts.build then self.opts.build(win) end
-		strip:HookScript("OnSizeChanged", function() K.Room(set, win) end)
-		K.Room(self, win)
-		return win
-	end
-
-	-- What lights for a drag of the owner's own (a chat window of the game's carried towards the chat): `win` alone, faintly,
-	-- as a place it can go, until Unhint.
-	function Set:Hint(win) K.Hint(self, nil, nil, win) end
-	function Set:Unhint() K.Unhint() end
-
-	function Set:Window()
-		local win
-		for n = 1, self.most do
-			local free = self.wins[n]
-			if not free then
-				win = self:Make(n)
-				break
-			elseif not free.open then
-				win = free
-				break
-			end
-		end
-		if not win then return nil end
-		local from = self.last
-		if from and from ~= win and from.open and from.box:IsVisible() and not from.maxed then
-			local k = from.box:GetEffectiveScale() / win.box:GetEffectiveScale()
-			local left, top = from.box:GetLeft() * k, from.box:GetTop() * k
-			Shy.HUD.SetSpot(win.box, { x = left + self.step, y = top - self.step - win.box:GetHeight() })
-		end
-		self.last = win
-		return win
-	end
-
-	-- A tab out into a window of its own (`spot`: where its corner stands).
-	function Set:Own(key, spot)
-		local win = self:Window()
-		if not win then return nil end
-		if spot then Shy.HUD.SetSpot(win.box, spot) end
-		self:Join(win, key)
-		self:Show(key)
-		win.box:Raise()
-		return win
-	end
-
-	-- Every tab of one window docked into another at `at`, the one open there open here.
-	function Set:Merge(from, to, at)
-		local keys, current = { unpack(from.keys) }, from.current
-		at = at or #to.keys + 1
-		for i, key in ipairs(keys) do self:Join(to, key, at + i - 1) end
-		if current then self:Show(current) end
-		to.box:Raise()
-	end
-
-	Shy:On("SHY_THEME", function()
-		for set in pairs(K.sets) do
-			for _, win in pairs(set.wins) do
-				win.head:Place()
-				K.Room(set, win)
-			end
-			for _, win in ipairs(set.hosts) do K.Room(set, win) end
-		end
-	end)
-
-	function UI.TabWindows(opts)
-		local set = setmetatable({ opts = opts, wins = {}, hosts = {}, of = {}, most = opts.most or 8, step = opts.step or 24 }, Set)
-		K.sets[set] = true
-		return set
-	end
-end
-
 -- Text with the accent in escape codes (B.Name, UI.Hex) keeps the color it was written in.
 -- UI.Themed writes it now and again on every theme change.
 --   UI.Themed(fontString, function() return B.Name("Tip") end)
@@ -11853,9 +13752,13 @@ function UI.Themed(fontString, write)
 	fontString:SetText(write())
 end
 
-Shy:On("SHY_THEME", function()
-	for fontString, write in pairs(themed) do fontString:SetText(write()) end
-end)
+do
+	local function Rewrite(fontString)
+		local write = themed[fontString]
+		if write then fontString:SetText(write()) end
+	end
+	Shy:On("SHY_THEME", function() Shy.EachSeen(themed, Rewrite) end)
+end
 
 UI.Hex, UI.Wrap = Theme.Hex, Theme.Wrap
 
@@ -11888,9 +13791,8 @@ do
 		local r, g, b = Lit(color, 0.3)
 		for _, t in ipairs(self.brackets) do t:SetColorTexture(r, g, b) end
 		r, g, b = Lit(color, 0.6)
-		local faint, lit = CreateColor(color[1], color[2], color[3], 0), CreateColor(r, g, b, 1)
-		self.rise:SetGradient("HORIZONTAL", faint, lit)
-		self.fall:SetGradient("HORIZONTAL", lit, faint)
+		Shy.Gradient(self.rise, "HORIZONTAL", color[1], color[2], color[3], 0, r, g, b, 1)
+		Shy.Gradient(self.fall, "HORIZONTAL", r, g, b, 1, color[1], color[2], color[3], 0)
 		self.cycle, self.crossing = cycle or 2.6, crossing or 1.4
 		-- Re-arming while shown doesn't restart the light.
 		if not self:IsShown() then self.since = GetTime() end
@@ -12022,17 +13924,17 @@ function UI.Stepper(parent, compact)
 				item = CreateFrame("Button", nil, self)
 				item:SetHeight(K.DOT)
 				item.dot = item:CreateTexture(nil, "ARTWORK")
-				item.dot:SetTexture(Shy.Skin.GLYPH.dot)
+				UI.Mipped(item.dot, Shy.Skin.GLYPH.dot)
 				item.dot:SetSize(K.DOT, K.DOT)
 				item.dot:SetPoint("LEFT")
 				item.ring = item:CreateTexture(nil, "ARTWORK", nil, 1)
-				item.ring:SetTexture(Shy.Skin.GLYPH.dot)
+				UI.Mipped(item.ring, Shy.Skin.GLYPH.dot)
 				item.ring:SetSize(K.DOT - 3, K.DOT - 3)
 				item.ring:SetPoint("CENTER", item.dot)
-				item.num = UI.Text(item, "", 10, true, C.bg)
+				item.num = UI.Text(item, "", UI.TYPE.small, true, C.bg)
 				Theme.Centre(item.num, item.dot)
 				item.check = item:CreateTexture(nil, "OVERLAY")
-				item.check:SetTexture(Shy.MEDIA .. "GlyphCheck")
+				UI.Mipped(item.check, Shy.MEDIA .. "GlyphCheck")
 				item.check:SetSize(10, 10)
 				item.check:SetPoint("CENTER", item.dot)
 				-- (The name in a frame that shows only as much of it as is out: it comes out from the dot.)
@@ -12040,7 +13942,7 @@ function UI.Stepper(parent, compact)
 				item.clip:SetPoint("LEFT", item.dot, "RIGHT", K.GAP, 0)
 				item.clip:SetHeight(K.DOT)
 				item.clip:SetClipsChildren(true)
-				item.name = UI.Text(item.clip, "", 12, false, C.text)
+				item.name = UI.Text(item.clip, "", UI.TYPE.body, false, C.text)
 				item.name:SetPoint("LEFT")
 				item.name:SetWordWrap(false)
 				item.rule = item:CreateTexture(nil, "ARTWORK")
@@ -12107,20 +14009,20 @@ end
 -- returns whether it was.
 -- From a button, a timer or an event, call this. ReloadUI() does work from a typed slash command (/rl).
 --
--- Every reason asked for is kept until the reload, and the panel says them all: one reload answers them together.
--- Shy.Reload(words, true): one that can wait. A character about to be offered setup (Shy.Setup.Pending) is shown
+-- Every reason asked for is kept until the reload: one reload answers them together. The panel says one alone as it
+-- is, and several as one plain line. Shy.Reload(words, patient, key): `key` names what asked, so Shy.Unreload(key)
+-- takes the reason back once that is undone (a part turned on, then put back to sleep). Shy.Reload(words, true): one that can wait. A character about to be offered setup (Shy.Setup.Pending) is shown
 -- no panel for it: setup's own reload is that reload. While setup is up (Shy.Setup.Holding) none is shown at all:
 -- its Finish reloads.
 --   Shy.ReloadOwed()   whether a reason waits       Shy.ReloadAsk()   the panel now, if one does (setup put away)
 --   Shy.ReloadAway()   the panel put away, its reasons kept
 -- Bus SHY_RELOAD when a new reason waits.
 
-local reload = { frame = nil, waiting = nil, reasons = {} }
+local reload = { frame = nil, waiting = nil, reasons = {}, keys = {} }
 
--- The panel: its headline under a line, how many changes wait, a line each in a box, and its foot: Later, and
--- Reload (a secure macro button: the click runs /reload). W: its width; LINE: a reason's line; BAND: the foot.
-local RELOAD = { W = 440, PAD = 16, LINE = 32, BAND = 48, WELL = 22 }
-local NUMBER = { "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine" }
+-- The panel: its headline under a line, what waits in a sentence, and its foot: Later, and Reload (a secure macro
+-- button: the click runs /reload). W: its width; GAP: under the sentence; BAND: the foot. MANY: several reasons.
+local RELOAD = { W = 400, PAD = 16, GAP = 18, BAND = 48, MANY = "One quick reload and you're all set." }
 
 local function BuildReload()
 	local K = RELOAD
@@ -12134,23 +14036,20 @@ local function BuildReload()
 	local body = UI.Body(f)
 	local inner = K.W - 2 * K.PAD
 	local top = 36
-	f.title = UI.Text(body, "Reload to finish", 20, true, C.hot)
+	f.title = UI.Text(body, "Almost done", UI.TYPE.page, true, C.hot)
 	f.title:SetPoint("TOPLEFT", K.PAD, -top)
 	f.rule = B.CreateLine(body, 72, 2, 16, true)
 	f.rule:SetPoint("TOPLEFT", K.PAD, -(top + 28))
-	f.lead = UI.Text(body, "", 13, false, C.text)
-	f.lead:SetPoint("TOPLEFT", K.PAD, -(top + 40))
-	f.top = top + 66
-	f.box = CreateFrame("Frame", nil, body)
-	f.box:SetPoint("TOPLEFT", K.PAD, -f.top)
-	f.box:SetWidth(inner)
-	UI.Skin(f.box, C.row, C.border)
-	f.lines = {}
+	f.top = top + 40
+	f.lead = UI.Text(body, "", UI.TYPE.label, false, C.text)
+	f.lead:SetPoint("TOPLEFT", K.PAD, -f.top)
+	f.lead:SetWidth(inner)
+	f.lead:SetJustifyH("LEFT")
+	f.lead:SetWordWrap(true)
 
+	-- (inside the look's frame and its work round the edge, its top where the lines' room ends: UI.PlaceFoot)
 	f.band = CreateFrame("Frame", nil, body)
-	f.band:SetPoint("BOTTOMLEFT")
-	f.band:SetPoint("BOTTOMRIGHT")
-	f.band:SetHeight(K.BAND)
+	UI.PlaceFoot(f.band, f, 0, K.BAND)
 	local fill = f.band:CreateTexture(nil, "BACKGROUND")
 	fill:SetAllPoints()
 	UI.Paint(fill, C.bg, 0.55)
@@ -12158,13 +14057,13 @@ local function BuildReload()
 	seam:SetPoint("TOPLEFT")
 	seam:SetPoint("TOPRIGHT")
 	seam:SetHeight(1)
-	UI.Paint(seam, C.border, 0.9)
+	UI.Paint(seam, C.border, UI.RULE.line)
 	f.later = UI.Button(f.band, "Later", 86, function()
 		if InCombatLockdown() then return end
 		f:Hide()
 	end)
 	f.later:SetPoint("LEFT", K.PAD, 0)
-	f.when = UI.Text(f.band, "Takes a few seconds.", 11, false, C.dim)
+	f.when = UI.Text(f.band, "Takes a few seconds.", UI.TYPE.note, false, C.dim)
 	f.when:SetPoint("LEFT", f.later, "RIGHT", 12, 0)
 	local go = CreateFrame("Button", nil, f.band, "SecureActionButtonTemplate")
 	go:SetSize(120, 24)
@@ -12179,46 +14078,14 @@ local function BuildReload()
 	return f
 end
 
--- The panel, a line a reason, as tall as they make it.
+-- The panel: one reason as it is, several as one plain line. Nobody reads a list to press one button.
 local function ShowReload()
 	local K = RELOAD
 	local f = reload.frame or BuildReload()
 	reload.frame = f
 	local n = #reload.reasons
-	f.lead:SetText(n == 1 and "One change needs a quick reload." or ((NUMBER[n] or n) .. " changes need a quick reload."))
-	for i, words in ipairs(reload.reasons) do
-		local line = f.lines[i]
-		if not line then
-			line = CreateFrame("Frame", nil, f.box)
-			line:SetSize(f.box:GetWidth() - 2, K.LINE)
-			line:SetPoint("TOPLEFT", 1, -(1 + (i - 1) * K.LINE))
-			line.well = CreateFrame("Frame", nil, line)
-			line.well:SetSize(K.WELL, K.WELL)
-			line.well:SetPoint("LEFT", 8, 0)
-			UI.Skin(line.well, C.bg, C.border)
-			line.glyph = line.well:CreateTexture(nil, "ARTWORK")
-			UI.GlyphArt(line.glyph, "reset")
-			line.glyph:SetSize(12, 12)
-			line.glyph:SetPoint("CENTER")
-			UI.Tint(line.glyph, C.text)
-			line.text = UI.Text(line, "", 12, false, C.text)
-			line.text:SetPoint("LEFT", line.well, "RIGHT", 10, 0)
-			line.text:SetPoint("RIGHT", -8, 0)
-			line.text:SetJustifyH("LEFT")
-			line.rule = line:CreateTexture(nil, "BORDER")
-			line.rule:SetPoint("BOTTOMLEFT", 6, 0)
-			line.rule:SetPoint("BOTTOMRIGHT", -6, 0)
-			line.rule:SetHeight(1)
-			UI.Paint(line.rule, C.border, 0.5)
-			f.lines[i] = line
-		end
-		line.text:SetText(words)
-		line.rule:SetShown(i < n)
-		line:Show()
-	end
-	for i = n + 1, #f.lines do f.lines[i]:Hide() end
-	f.box:SetHeight(n * K.LINE + 2)
-	UI.BodyFit(f, K.W, f.top + n * K.LINE + 2 + 18 + K.BAND)
+	f.lead:SetText(n == 1 and reload.reasons[1] or K.MANY)
+	UI.BodyFit(f, K.W, f.top + f.lead:GetStringHeight() + K.GAP + K.BAND)
 	f:Show()
 end
 
@@ -12250,12 +14117,28 @@ function Shy.ReloadAsk()
 	ShowReload()
 end
 
-function Shy.Reload(words, patient)
+-- A reason taken back: what asked for it (`key`) was undone. With none left the panel goes.
+function Shy.Unreload(key)
+	if key == nil then return end
+	local reasons = reload.reasons
+	for i = #reasons, 1, -1 do
+		if reload.keys[reasons[i]] == key then
+			reload.keys[reasons[i]] = nil
+			table.remove(reasons, i)
+		end
+	end
+	local f = reload.frame
+	if not (f and f:IsShown()) or InCombatLockdown() then return end
+	if #reasons == 0 then f:Hide() else ShowReload() end
+end
+
+function Shy.Reload(words, patient, key)
 	words = words or "A reload is needed to apply this."
 	local known = false
 	for _, reason in ipairs(reload.reasons) do
 		if reason == words then known = true end
 	end
+	if key ~= nil then reload.keys[words] = key end
 	if not known then
 		reload.reasons[#reload.reasons + 1] = words
 		Shy:Fire("SHY_RELOAD")

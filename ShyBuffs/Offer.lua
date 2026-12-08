@@ -1,23 +1,25 @@
 -- What you could cast on the friendly player you target, in a row of its own under the one beside the minimap:
--- "Buff Ruth", then what they lack of yours, glimmering in your class's color (a click casts it), then what they
+-- "Buff Ruth Ashby", then what they lack of yours, glimmering in your class's color (a click casts it), then what they
 -- have that you could renew, quieter, its frame running out with the time it has left. Only what's of use to them:
 -- no Might for a priest, no Intellect for a warrior (GroupBuffs.lua, B.Offers). Read out of a fight only: in one,
 -- the row steps aside.
 
 local ADDON, ns = ...
 local T, B, M = ns.T, ns.GroupBuffs, ns.Missing
-local UI, Slot = Shy.UI, Shy.Slot
+local UI, Slot, K, Theme = Shy.UI, Shy.Slot, ns.Kit, Shy.Theme
 
 local O = {}
 ns.Offer = O
 
-local GAP, BELOW, LABEL = 2, 6, 6   -- between icons; under the row above; between the words and the icons
+local BELOW, LABEL = 6, 6          -- under the row above; between the words and the icons
+local OVER = 15                     -- past bars: the words' line over the column
+local SHADE = 3                     -- how far the shade under the words stands clear of their ink
 local QUIET = 0.8                   -- one they have: how bright
 local FAR = 0.45                    -- one you can't reach them with
 local TICK = 1                      -- seconds between looks at the time left and your reach, while it shows
 local SETTLE = 0.2                  -- seconds an aura event waits, for the rest of its burst
 
-local tray, label, ticker
+local tray, label, shade, ticker, box
 local offers = {}
 local who = { name = nil, class = nil }
 
@@ -70,26 +72,15 @@ end
 local function Icon(n)
 	local icon = tray.icons[n]
 	if icon then return icon end
-	local size = tray.size
-	icon = CreateFrame("Frame", nil, tray)
-	icon:SetSize(size, size)
-	icon.picture = icon:CreateTexture(nil, "ARTWORK")
-	icon.picture:SetAllPoints()
-	icon.picture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-	icon.slot = Slot.New(icon, { icon = icon.picture, size = size, hover = false })
-	-- One they have: its frame runs out round it with the time left.
-	icon.ring = CreateFrame("Cooldown", nil, icon, "CooldownFrameTemplate")
+	icon = K.Entry(tray)
+	-- One they have: its frame runs out round it with the time left (a bar's fill does, past bars).
+	icon.ring = CreateFrame("Cooldown", nil, icon.cell, "CooldownFrameTemplate")
 	icon.ring:SetAllPoints(icon.picture)
 	icon.ring:SetDrawBling(false)
 	icon.ring:SetDrawEdge(false)
 	icon.ring:SetHideCountdownNumbers(true)
 	icon.ring:SetReverse(false)
-	Slot.Ring(icon.ring, { color = { Shy.Theme.Accent() }, size = size })
-	local words = CreateFrame("Frame", nil, icon)
-	words:SetAllPoints()
-	words:SetFrameLevel(icon.ring:GetFrameLevel() + 1)
-	icon.count = words:CreateFontString(nil, "OVERLAY")
-	icon.slot:Count(icon.count)
+	Slot.Ring(icon.ring, { color = { Shy.Theme.Accent() } })
 	icon:EnableMouse(true)
 	icon:HookScript("OnEnter", ShowTip)
 	icon:HookScript("OnLeave", function(self) Shy.Hover.Hide(self) end)
@@ -109,9 +100,13 @@ local function Tick()
 		if icon.far ~= far then
 			icon.far = far
 			icon:SetAlpha(far and FAR or 1)
-			UI.Glimmer(icon, o.fresh and not far, tray.color)
+			UI.Glimmer(icon.cell, o.fresh and not far, tray.color)
 		end
-		if o.ends then icon.count:SetText(Short(o.ends - now)) end
+		if o.ends then
+			local left = o.ends - now
+			K.Say(icon, o.spell, Short(left), true, o.fresh and 1 or QUIET)
+			K.Run(icon, o.length and math.max(0, left / o.length) or 1)
+		end
 	end
 end
 
@@ -124,9 +119,11 @@ end
 
 local function Fill()
 	local count = #offers
-	local size = tray.size
+	local shape, scale = ns.Shelf.Shape()
+	tray:SetScale(scale)
 	local color = B.Glow()
 	tray.color = color
+	local at, tall = 0, 0
 	for n = 1, math.max(count, #tray.icons) do
 		local icon = n <= count and Icon(n) or tray.icons[n]
 		if n <= count then
@@ -139,32 +136,37 @@ local function Fill()
 				icon.picture:SetTexture(picture)
 			end
 			icon.name = o.spell or ""
-			-- What they lack: whole, in your color, glimmering. What they have: quieter, its time running out.
+			K.Shape(icon, shape)
+			-- What they lack: whole, in your color, glimmering, its bar empty. What they have: quieter, its time
+			-- running out round it, or down its bar.
 			icon.picture:SetAlpha(o.fresh and 1 or QUIET)
-			if o.fresh and color then icon.slot:Mark(color[1], color[2], color[3]) else icon.slot:Mark() end
-			UI.Glimmer(icon, o.fresh, color)
+			if o.fresh and color then K.Mark(icon, color[1], color[2], color[3]) else K.Mark(icon) end
+			UI.Glimmer(icon.cell, o.fresh, color)
 			o.ends = o.left and GetTime() + o.left or nil
-			if o.ends and o.length then
+			if o.ends and o.length and not shape.down then
 				icon.ring:SetCooldown(o.ends - o.length, o.length)
 				icon.ring:Show()
 			else
 				icon.ring:Clear()
 				icon.ring:Hide()
 			end
-			icon.count:SetText(Short(o.left))
-			icon:ClearAllPoints()
-			icon:SetPoint("BOTTOMRIGHT", tray, "BOTTOMRIGHT", -(n - 1) * (size + GAP), 0)
+			K.Say(icon, icon.name, Short(o.left), true, o.fresh and 1 or QUIET)
+			K.Run(icon, o.left and o.length and math.max(0, o.left / o.length) or 0)
+			ns.Shelf.Seat(icon, tray, at)
+			at = at + (shape.down and icon.height or icon.width) + shape.gap
+			tall = math.max(tall, shape.down and icon.width or icon.height)
 			icon:SetAlpha(1)
 			icon:Show()
 		elseif icon then
 			icon.offer, icon.buff, icon.attrs = nil, nil, nil
-			UI.Glimmer(icon, false)
+			UI.Glimmer(icon.cell, false)
 			icon:Hide()
 		end
 	end
 	tray.count = count
 	if count > 0 then
-		tray:SetSize(count * size + (count - 1) * GAP, size)
+		local long = at - shape.gap
+		if shape.down then tray:SetSize(tall, long) else tray:SetSize(long, tall) end
 		local color = who.class and C_ClassColor.GetClassColor(who.class)
 		local name = who.name or ""
 		if color then
@@ -172,6 +174,14 @@ local function Fill()
 			name = ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5), name)
 		end
 		label:SetText("Buff " .. name)
+		-- A soft shade under the words, laid by their capitals' ink, so they read over anything behind.
+		local top, foot = Theme.Capitals(label)
+		top, foot = top or 2, foot or label:GetStringHeight()
+		local gap = SHADE + UI.WORD_SHADE.fade / 2
+		shade:ClearAllPoints()
+		shade:SetPoint("TOPLEFT", label, "TOPLEFT", -gap, -(top - gap))
+		shade:SetPoint("BOTTOMRIGHT", label, "TOPRIGHT", gap, -(foot + gap))
+		O.Stand()
 		tray:Show()
 		Tick()
 		if not ticker then ticker = C_Timer.NewTicker(TICK, Shy.Clocked("ShyBuffs: buffs for your target", Tick)) end
@@ -186,9 +196,8 @@ function O.Refresh()
 	if not tray then return end
 	local unit = T.db.offer and T.db.missing and ns.Free() and B.Aimed() or nil
 	if unit then
-		local name = UnitName(unit)
 		local _, class = UnitClass(unit)
-		who.name = not issecretvalue(name) and name or nil
+		who.name = B.FullName(unit)
 		who.class = not issecretvalue(class) and class or nil
 		B.Offers(unit, offers)
 		if ns.Wish then ns.Wish.Target(unit) end
@@ -200,9 +209,36 @@ end
 
 function O.Apply()
 	if not tray then return end
-	local _, size = ns.Shelf.End()
-	tray:SetScale(size / tray.size)
 	O.Refresh()
+end
+
+-- Under the row beside the buffs (what you give, then what you lack), its near end on that row's, the words past
+-- its far end. Past bars: down the column under them, the words over it.
+function O.Stand()
+	if not tray then return end
+	local shape = ns.Shelf.Shape()
+	local right = ns.Shelf.Side() == "RIGHT"
+	label:ClearAllPoints()
+	if shape.down then
+		local over = M.Foot() or (ns.Give and ns.Give.Foot())
+		if over then
+			ns.Shelf.After(tray, over, BELOW + OVER)
+		else
+			ns.Shelf.Beyond(tray, box, shape.out, -OVER)
+		end
+		label:SetPoint(right and "BOTTOMLEFT" or "BOTTOMRIGHT", tray, right and "TOPLEFT" or "TOPRIGHT", 0, 3)
+		return
+	end
+	local row = shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
+	ns.Shelf.Beyond(tray, box, shape.out, -(row + BELOW))
+	-- (Level with the icons by the middle of the capitals' ink, not of the line's box.)
+	local top, foot = Theme.Capitals(label)
+	local up = top and (top + foot) / 2 - label:GetStringHeight() / 2 or 0
+	if right then
+		label:SetPoint("LEFT", tray, "RIGHT", LABEL, up)
+	else
+		label:SetPoint("RIGHT", tray, "LEFT", -LABEL, up)
+	end
 end
 
 -- For tests: how many stand, and the icons.
@@ -221,17 +257,19 @@ local function Soon()
 end
 
 function O.Start()
-	local box, size = ns.Shelf.End()
+	box = ns.Shelf.End()
 	tray = CreateFrame("Frame", nil, box)
-	tray.size, tray.icons = size, {}
+	tray.icons = {}
 	tray:SetSize(1, 1)
-	-- Under the row beside the minimap (what you give, then what you lack), its right end on that row's.
-	tray:SetPoint("TOPRIGHT", box, "TOPLEFT", -8, -(size + BELOW))
 	tray:Hide()
-	label = tray:CreateFontString(nil, "OVERLAY")
-	label:SetFontObject(UI.NameFont(11))
-	label:SetPoint("RIGHT", tray, "LEFT", -LABEL, 0)
-	Shy.Theme.Ink(label, UI.colors.text)
+	-- (Words over the world: outlined, so they read on any ground.)
+	label = UI.Words(tray, UI.NameFont(10, "OUTLINE"), UI.colors.text, { world = true })
+	shade = UI.WordShade(tray)
+	O.Stand()
+	ns.Shelf.OnSide(function()
+		O.Stand()
+		O.Refresh()
+	end)
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("PLAYER_TARGET_CHANGED")
 	events:RegisterEvent("PLAYER_REGEN_DISABLED")

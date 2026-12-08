@@ -2,15 +2,15 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffFarm|r
 ## Notes: What your grinding and fishing are worth, in gold an hour |cff888888/shy farm|r
 ## Author: Shyce Cream
-## Version: 5.4.10
-## X-Date: 2026-12-04
+## Version: 5.7.1
+## X-Date: 2026-12-07
 ## IconTexture: Interface\AddOns\ShyFarm\Media\ShyFarmMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
 ## X-Shy-Load: setup
 ## X-Shy-Feature: Farming
 ## X-Shy-Group: leveling
-## OptionalDeps: ShyQuest, ShyDock, ShyWay
+## OptionalDeps: ShyQuest, ShyDock
 ## Group: ShyCore
 ## SavedVariables: ShyFarmDB
 ## SavedVariablesPerCharacter: ShyFarmCharDB

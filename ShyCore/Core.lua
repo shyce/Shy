@@ -12,8 +12,12 @@
 --       savedVariables = "ShyTipDB",            -- optional; becomes T.db with defaults merged in
 --       defaults = { ... },
 --       keep = { key = true },                  -- optional; saved keys that are account-wide, not per profile
+--       share = { settings = "size look", mine = "names" },   -- optional; which settings a code carries (Share.lua).
+--                                               -- One not named stays yours
 --       rest = { enabled = false },             -- optional; turned off with no reload (see "Asleep" below)
 --       before = { enabled = true },            -- optional; on for a character set up before (see "Carried over")
+--       recommend = function() return { ... } end,   -- optional; settings it started recommending later, in
+--                                               -- rounds, offered to profiles from before (Recommend.lua)
 --   })
 --   function T:OnSleep() end  T:OnWake()        -- optional; more to do as it's turned off or on with no reload
 --   function T:OnLoad() end                     -- ADDON_LOADED; T.db is ready
@@ -28,13 +32,14 @@
 --   T:Settings(list)   T:Command(word, help, fn)   T:OpenOptions()   -- its settings and its words after /shy (Hub.lua)
 --   Shy:On(event, fn)   Shy:Off(event, fn)   Shy:Fire(event, ...)
 --   Shy:OnFor(event, key, fn)   Shy:OffFor(event, key, fn)   -- only when the event's first value is `key`
+--   Shy:After(event, fn)                        -- once every listener of a fire has had its turn
+--   Shy.WhenSeen(region, key, fn)   Shy.EachSeen(set, fn)   -- see "Out of sight" below
 --   Shy.Profiles                               -- see "Profiles" below
 --   Shy.Hold(setting, value)                    -- see "Game settings an addon holds" below
 --   Shy.Plural(noun)   Shy.Count(n, noun)       -- "Stranglethorn Tigresses", "3 wolves"
 --
 -- Bus events: SHY_ADDON_LOADED (addon), SHY_LOGIN, SHY_COMM (addon, msg, sender, channel),
--- SHY_BN_COMM (addon, msg, gameAccountID), SHY_THEME (accent changed, Theme.lua), SHY_SLOT (icon slot
--- shape changed, Skin.lua), SHY_SLEPT (addon turned off with no reload), SHY_JOINED (a part came on)
+-- SHY_BN_COMM (addon, msg, gameAccountID), SHY_THEME (accent changed, Theme.lua), SHY_SLEPT (addon turned off with no reload), SHY_JOINED (a part came on)
 
 local CORE = ...
 Shy = {}
@@ -127,6 +132,13 @@ function Shy.Per(region)
 	return scale / PixelUtil.GetPixelToUIUnitFactor()
 end
 
+-- How see-through a frame is drawn, its parents' fade counted. nil when the game won't say: a secret, or none yet.
+function Shy.Alpha(frame)
+	local alpha = frame:GetEffectiveAlpha()
+	if alpha == nil or issecretvalue(alpha) then return nil end
+	return alpha
+end
+
 -- Tables
 
 function Shy.CopyTable(t)
@@ -173,7 +185,8 @@ local function Caller(level)
 	local line = debugstack(level + 1, 1, 0)
 	-- (Read from tainted code in a fight, the stack is secret: nobody's, then.)
 	if issecretvalue(line) or not line then return "ShyCore", nil end
-	local file, at = line:match("([%w_]+%.lua):(%d+)")
+	-- (The game writes `[...File.lua]:12:`, a string chunk `File.lua"]:12:`.)
+	local file, at = line:match("([%w_]+%.lua)[%]\"]*:(%d+)")
 	return line:match("AddOns[/\\](Shy[%w_]*)[/\\]") or "ShyCore", file and (file .. ":" .. at) or nil
 end
 function Shy.AddonOf(level)
@@ -334,7 +347,9 @@ function census.Set(frame, script, fn)
 end
 function census.Start()
 	if census.on then return end
-	census.on, census.runs = true, setmetatable({}, { __mode = "k" })
+	-- (Weak both ways: a run holds the function it times, and the game's Lua would keep the pair for ever by a weak
+	-- key alone. The frame whose script it is holds the run; once that is set anew, both go.)
+	census.on, census.runs = true, setmetatable({}, { __mode = "kv" })
 	census.unread = {}
 	if ShyCoreDB then ShyCoreDB.censusUnread = census.unread end
 	local seen = {}
@@ -442,6 +457,8 @@ end
 -- goes on through the list it began with, and firing copies nothing.
 local listeners = {}
 local owners = setmetatable({}, { __mode = "k" })   -- a listener's addon, for the detail clocks
+local sites = setmetatable({}, { __mode = "k" })    -- and its file:line
+local afters = {}   -- event -> what runs once every listener has had its turn (Shy:After)
 
 -- (lateLogin: while the family joins after you logged in, what its addons ask to hear at login. Shy.Join calls them.)
 local lateLogin
@@ -449,7 +466,7 @@ function Shy:On(event, fn)
 	local list = { unpack(listeners[event] or {}) }
 	list[#list + 1] = fn
 	listeners[event] = list
-	owners[fn] = Shy.AddonOf(2)
+	owners[fn], sites[fn] = Caller(2)
 	if lateLogin and event == "SHY_LOGIN" then lateLogin[#lateLogin + 1] = fn end
 	return fn
 end
@@ -478,7 +495,17 @@ function Shy:OnFor(event, key, fn)
 	local list = { unpack(byKey[key] or {}) }
 	list[#list + 1] = fn
 	byKey[key] = list
-	owners[fn] = Shy.AddonOf(2)
+	owners[fn], sites[fn] = Caller(2)
+	if not listeners[event] then listeners[event] = {} end   -- so Fire looks
+	return fn
+end
+
+-- A pass over what an event's listeners left undone: run once they all have had their turn, each fire.
+function Shy:After(event, fn)
+	local list = { unpack(afters[event] or {}) }
+	list[#list + 1] = fn
+	afters[event] = list
+	owners[fn], sites[fn] = Caller(2)
 	if not listeners[event] then listeners[event] = {} end   -- so Fire looks
 	return fn
 end
@@ -495,8 +522,8 @@ function Shy:OffFor(event, key, fn)
 end
 
 -- One listener's error never stops the others. Each event's listeners are timed together as "bus EVENT"
--- (ShyCore's, since the game charges it with them); in detail, each addon's listeners also as
--- "bus EVENT → Addon", so the monitor can show whose work it was.
+-- (ShyCore's, since the game charges it with them); in detail, each listener also as "bus EVENT → Addon File.lua
+-- line", so the monitor can show whose work it was and where.
 local busClocks, busBy = {}, {}
 local function FireFor(event, ...)
 	local byKey = keyed[event]
@@ -510,6 +537,34 @@ local function FireFor(event, ...)
 		if not ok then geterrorhandler()(err) end
 	end
 end
+local function Run(event, list, ...)
+	if not detail then
+		for i = 1, #list do
+			local ok, err = pcall(list[i], ...)
+			if not ok then geterrorhandler()(err) end
+		end
+		return
+	end
+	local by = busBy[event]
+	if not by then
+		by = setmetatable({}, { __mode = "k" })   -- listener -> its clock
+		busBy[event] = by
+	end
+	for i = 1, #list do
+		local fn = list[i]
+		local each = by[fn]
+		if not each then
+			local addon, site = owners[fn] or "ShyCore", sites[fn]
+			each = Clock("bus " .. tostring(event) .. " \226\134\146 " .. addon .. (site and (" " .. (site:gsub(":", " "))) or ""), addon)
+			by[fn] = each
+		end
+		local at, heap = debugprofilestop(), collectgarbage("count")
+		local ok, err = pcall(fn, ...)
+		Made(each, heap)
+		Took(each, at)
+		if not ok then geterrorhandler()(err) end
+	end
+end
 function Shy:Fire(event, ...)
 	local list = listeners[event]
 	if not list then return end
@@ -519,34 +574,199 @@ function Shy:Fire(event, ...)
 		busClocks[event] = clock
 	end
 	local from = debugprofilestop()
-	if detail then
-		local by = busBy[event]
-		if not by then
-			by = {}
-			busBy[event] = by
+	Run(event, list, ...)
+	FireFor(event, ...)
+	local after = afters[event]
+	if after then Run(event, after, ...) end
+	Took(clock, from)
+end
+
+-- Out of sight
+--
+-- Work a change asks of what can't be seen (a housing in a shut window, its slots) waits until it shows: a theme
+-- change dresses what you see at once, and a window the moment it opens.
+--   Shy.WhenSeen(region, key, fn) -> true when it waits, false when the region is in sight (do it now); a font object
+--                                     stands on no frame, so false
+-- fn(key) runs once, as the nearest of the region's frame and its parents that is hidden shows (a window opened, a
+-- page in it turned to), before anything else waiting there that was asked for later. A job is its fn and its key: asked again it waits
+-- once, and found in sight its wait is let go. fn takes the key, so a job holds nothing of its own. A protected frame
+-- can't be hooked in a fight: false there.
+--   Shy.EachSeen(set, fn)   fn(region) for every region `set` holds as a key: now for one in sight, else as it shows
+--
+-- A texture's gradient, from one color to another, with nothing made: the game takes the two colors' numbers as
+-- it is called, so one pair kept here serves every texture. (A color made anew is a table of every method it has.)
+--   Shy.Gradient(texture, "HORIZONTAL" or "VERTICAL", r, g, b, a, r2, g2, b2, a2)
+do
+	local from, to = CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 1)
+	function Shy.Gradient(texture, way, r, g, b, a, r2, g2, b2, a2)
+		from.r, from.g, from.b, from.a = r, g, b, a or 1
+		to.r, to.g, to.b, to.a = r2, g2, b2, a2 or 1
+		texture:SetGradient(way, from, to)
+	end
+end
+
+-- A frame the game shows and hides with a value it keeps from us (an aura button of its own container) takes no
+-- script: with one on it the game's own SetShown is refused. Whoever is handed such a frame says so once. Nothing
+-- waits on it to show: what a change asks of it is done now, or waits on a hidden frame of ours above it.
+-- The game also shuts such a frame to us while it keeps auras secret: any call into it is then refused as
+-- forbidden. Ask Shy.Sealed before calling into one. Shy.WhenSeen asks for you: a job for a sealed frame waits
+-- until auras are told again.
+--   Shy.Scriptless(frame)   it takes no script of ours       Shy.IsScriptless(frame) -> true for one
+--   Shy.Sealed(frame) -> true while no call into it is allowed
+--   Shy.AnyScriptless() -> true once any frame was said to be one (until then nobody need ask)
+do
+	local scriptless = setmetatable({}, { __mode = "k" })
+	local any = false
+	function Shy.Scriptless(frame) scriptless[frame], any = true, true end
+	function Shy.IsScriptless(frame) return scriptless[frame] == true end
+	function Shy.AnyScriptless() return any end
+	function Shy.Sealed(frame) return scriptless[frame] == true and C_Secrets.ShouldAurasBeSecret() end
+	-- Jobs for sealed frames, in order: { fn, key, fn, key, ... }, each once.
+	local kept = setmetatable({}, { __mode = "k" })     -- fn -> key -> true while it waits
+	local queue = {}
+	local function Later(fn, key)
+		local set = kept[fn]
+		if not set then
+			set = setmetatable({}, { __mode = "k" })
+			kept[fn] = set
 		end
-		for i = 1, #list do
-			local fn = list[i]
-			local addon = owners[fn] or "ShyCore"
-			local each = by[addon]
-			if not each then
-				each = Clock("bus " .. tostring(event) .. " \226\134\146 " .. addon, addon)
-				by[addon] = each
-			end
-			local at, heap = debugprofilestop(), collectgarbage("count")
-			local ok, err = pcall(fn, ...)
-			Made(each, heap)
-			Took(each, at)
-			if not ok then geterrorhandler()(err) end
+		if not set[key] then
+			set[key] = true
+			queue[#queue + 1] = fn
+			queue[#queue + 1] = key
 		end
-	else
-		for i = 1, #list do
-			local ok, err = pcall(list[i], ...)
+		return true
+	end
+	local function Freed()
+		if #queue == 0 or C_Secrets.ShouldAurasBeSecret() then return end
+		local list = queue
+		queue = {}
+		for i = 1, #list, 2 do
+			local fn, key = list[i], list[i + 1]
+			local set = kept[fn]
+			if set then set[key] = nil end
+			local ok, err = pcall(fn, key)
 			if not ok then geterrorhandler()(err) end
 		end
 	end
-	FireFor(event, ...)
-	Took(clock, from)
+	local free = CreateFrame("Frame")
+	free:RegisterEvent("PLAYER_REGEN_ENABLED")
+	free:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+	-- (The next frame: the game says a restriction ended while it still holds.)
+	free:SetScript("OnEvent", function() if #queue > 0 then C_Timer.After(0, Freed) end end)
+	local waits = setmetatable({}, { __mode = "k" })    -- fn -> key -> the frame it waits on last
+	local at = setmetatable({}, { __mode = "k" })       -- hidden frame -> { fn, key, fn, key, ... } in order
+	local hooked = setmetatable({}, { __mode = "k" })   -- frames whose OnShow runs them
+	local function Shown(frame)
+		local list = at[frame]
+		if not list then return end
+		at[frame] = nil
+		for i = 1, #list, 2 do
+			local fn, key = list[i], list[i + 1]
+			local waiting = waits[fn]
+			if waiting and waiting[key] then
+				waiting[key] = nil
+				local ok, err = pcall(fn, key)
+				if not ok then geterrorhandler()(err) end
+			end
+		end
+	end
+	-- The nearest of the frame and its parents not shown: it shows before the frame can be seen.
+	-- A window's hundred parts are asked of one after another (a look worn): what was found for a frame is kept
+	-- for the rest of this moment, for it and every frame passed on the way up, and trusted while still hidden.
+	local found = setmetatable({}, { __mode = "kv" })   -- frame -> the hidden frame found above it
+	local foundAt, path = nil, {}
+	local function Shut(frame)
+		local now = GetTime()
+		if now ~= foundAt then
+			wipe(found)
+			foundAt = now
+		end
+		local f, n, shut = frame, 0, nil
+		while f do
+			local known = found[f]
+			if known then
+				local shown = known:IsShown()
+				if not issecretvalue(shown) and not shown then
+					shut = known
+					break
+				end
+			end
+			local shown = f:IsShown()
+			if issecretvalue(shown) then break end
+			if not shown then
+				shut = f
+				break
+			end
+			n = n + 1
+			path[n] = f
+			f = f:GetParent()
+		end
+		for i = 1, n do
+			if shut then found[path[i]] = shut end
+			path[i] = nil
+		end
+		return shut
+	end
+	function Shy.WhenSeen(region, key, fn)
+		local waiting = waits[fn]
+		-- (Waiting already on a frame still hidden: nothing more to ask.)
+		local was = waiting and waiting[key]
+		if was then
+			local shown = was:IsShown()
+			if not issecretvalue(shown) and not shown then return true end
+		end
+		-- (A texture or words: the frame it is on. A font object is on none: nothing to wait for.)
+		local frame = region
+		local hidden = C_Secrets.ShouldAurasBeSecret()   -- the game keeps auras from us now
+		if frame and not frame.HookScript then
+			local up = frame.GetParent
+			if not up then return false end
+			if hidden then
+				-- (A region on a sealed frame may be shut as its frame is: it waits with it.)
+				local ok, parent = pcall(up, frame)
+				if not ok then return Later(fn, key) end
+				frame = parent
+			else
+				frame = up(frame)
+			end
+		end
+		if not frame then return false end
+		if hidden and scriptless[frame] then return Later(fn, key) end
+		local visible = frame:IsVisible()
+		if issecretvalue(visible) or visible then
+			if waiting then waiting[key] = nil end
+			return false
+		end
+		local shut = Shut(frame)
+		-- (One that takes no script: the nearest hidden frame above it that does.)
+		while shut and scriptless[shut] do shut = Shut(shut:GetParent()) end
+		if not shut then return false end
+		if not hooked[shut] then
+			if InCombatLockdown() and shut:IsProtected() then return false end
+			if not pcall(shut.HookScript, shut, "OnShow", Shown) then return false end
+			hooked[shut] = true
+		end
+		if not waiting then
+			waiting = setmetatable({}, { __mode = "k" })
+			waits[fn] = waiting
+		end
+		if waiting[key] == shut then return true end   -- (listed there already)
+		waiting[key] = shut
+		local list = at[shut]
+		if not list then
+			list = {}
+			at[shut] = list
+		end
+		list[#list + 1] = fn
+		list[#list + 1] = key
+		return true
+	end
+	function Shy.EachSeen(set, fn)
+		for region in pairs(set) do
+			if not Shy.WhenSeen(region, region, fn) then fn(region) end
+		end
+	end
 end
 
 -- Facts
@@ -724,6 +944,48 @@ do
 	end)
 end
 
+-- The loading screen
+--
+-- The game says when its loading screen goes up and when it comes down, just before the world is seen. Work nobody
+-- needs to watch is served under it, and what is left is done as it comes down. It is up while the family loads
+-- (a login, a reload), so it is taken for up until the game has said you are logged in and it has come down.
+--   Shy.Loading() -> true while the screen is up
+--   Shy.AfterLoading(fn)    fn() as the screen next comes down, before the first frame seen; at once where none is up
+--   bus "SHY_LOADING", up   as it goes up (true) and as it has come down (false, after the jobs above)
+do
+	local screen = { up = not IsLoggedIn(), jobs = {}, n = 0 }
+	function Shy.Loading() return screen.up end
+	function Shy.AfterLoading(fn)
+		if not screen.up then
+			fn()
+			return
+		end
+		screen.n = screen.n + 1
+		screen.jobs[screen.n] = fn
+	end
+	local frame = CreateFrame("Frame")
+	frame:RegisterEvent("LOADING_SCREEN_ENABLED")
+	frame:RegisterEvent("LOADING_SCREEN_DISABLED")
+	frame:SetScript("OnEvent", function(_, event)
+		if event == "LOADING_SCREEN_ENABLED" then
+			screen.up = true
+			Shy:Fire("SHY_LOADING", true)
+			return
+		end
+		screen.up = false
+		-- (A job that asks for another runs it at once: the screen is down.)
+		local jobs, n = screen.jobs, screen.n
+		screen.n = 0
+		for i = 1, n do
+			local fn = jobs[i]
+			jobs[i] = nil
+			local ok, err = pcall(fn)
+			if not ok then geterrorhandler()(err) end
+		end
+		Shy:Fire("SHY_LOADING", false)
+	end)
+end
+
 -- Where the player is
 --
 -- The game says where the player stands on a map as a vector, and where that is in the world as another: each a
@@ -740,6 +1002,7 @@ end
 --                                                 not been learned yet this session (it is, out of doors)
 --   Shy.HereOn([fresh]) -> map, x, y              the map the game puts the player on, and where on it (0 to 1);
 --                                                 x nil where it says nothing
+--   Shy.MapInfo(map) -> the game's table for a map (name, mapType, parentMapID), asked once and kept: read only
 --   Shy.MapFrame(map) -> { continent, north, west, north across, west across } | false
 --                                                 how a map lies on its continent: its top left corner and how
 --                                                 far it runs each way (asked once a map); false for one with no
@@ -766,6 +1029,21 @@ do
 			frames[map] = frame
 		end
 		return frame
+	end
+
+	-- What the game says of a map (its name, kind, parent): a new table at every asking, and the same all session.
+	-- Asked once a map and kept. Shared by all who ask: read it, never write into it.
+	local infos = {}
+	function Shy.MapInfo(map)
+		if not map then return nil end
+		local info = infos[map]
+		if info == nil then
+			info = C_Map.GetMapInfo(map)
+			-- (Nothing said: asked again next time.)
+			if info == nil then return nil end
+			infos[map] = info
+		end
+		return info
 	end
 
 	-- Which of UnitPosition's two is north: 1 the first, 2 the second; nil where neither way is the place.
@@ -854,6 +1132,138 @@ do
 		zones:RegisterEvent(event)
 	end
 	zones:SetScript("OnEvent", function() here.checked = -math.huge end)
+end
+
+-- Motion and drivers
+--
+-- What follows you (an arrow, a distance, a pin on the minimap) has nothing to do while you stand: your place and
+-- the way you face can't change. The game says when a key or the mouse starts and stops moving, turning or looking
+-- round. What moves you with no key held (a flight, a boat, a lift, a fall, a knock, the rest of a jump) is seen by
+-- a slow look at where you stand, and that look is also what ends it: you are still once nothing is held and two
+-- looks agree.
+--   Shy.Moving() -> true while your place or your facing can be changing
+--   bus SHY_MOVING (moving)   it began, or it ended
+-- A flight moves you along a line the data already holds: where you will stand is known from take-off, so what
+-- follows your own feet (a route, an arrow, a distance) has nothing to work out until you land.
+--   Shy.Carried() -> true while a flight carries you
+--   bus SHY_CARRIED (carried)   it took off, or it landed
+--
+-- A driver is a frame's OnUpdate that rests: set while there is something to do, taken off while there isn't.
+--   Shy.Driver(frame, name, fn[, follows]) -> driver
+--       fn(elapsed) -> true to run again next frame;  name: its clock;  follows: it also runs while you move
+--       (true: however you move, as what shows the world does; "afoot": not while a flight carries you)
+--   driver:Wake([seconds])   something changed: fn runs from the next frame, for at least `seconds`
+--   driver:Rest()            off now, whatever fn said
+--   driver:Awake() -> whether it runs
+-- It starts awake, and wakes as its frame shows (hidden, a frame runs no OnUpdate: what changed meanwhile was not
+-- seen). Whoever changes what fn reads wakes it. Nothing else may set the frame's OnUpdate.
+do
+	local motion = { on = false, held = 0, LOOK = 0.3, SAME = 0.0005,
+		EVENTS = { PLAYER_STARTED_MOVING = 1, PLAYER_STARTED_TURNING = 1, PLAYER_STARTED_LOOKING = 1,
+			PLAYER_STOPPED_MOVING = -1, PLAYER_STOPPED_TURNING = -1, PLAYER_STOPPED_LOOKING = -1 } }
+	Shy.motion = motion   -- (for a test of how it is read)
+	local followers = setmetatable({}, { __mode = "k" })
+	local abs = math.abs
+
+	function Shy.Moving() return motion.on end
+	function Shy.Carried() return motion.carried == true end
+
+	-- Followers woken: all of them, or those that follow your own feet (as a flight ends).
+	local function Wake(afoot)
+		for driver, how in pairs(followers) do
+			if (how == "afoot") == afoot or (not afoot and not motion.carried) then driver:Wake() end
+		end
+	end
+
+	local function Set(on)
+		if motion.on == on then return end
+		motion.on = on
+		if on then Wake(false) end
+		Shy:Fire("SHY_MOVING", on)
+	end
+
+	-- A flight carries you: seen at the slow look, as it begins and as it ends.
+	local function Carry()
+		local carried = UnitOnTaxi("player") == true
+		if carried == (motion.carried == true) then return end
+		motion.carried = carried
+		if not carried and motion.on then Wake(true) end
+		Shy:Fire("SHY_CARRIED", carried)
+	end
+
+	-- Whether the place or the facing differs from the last look's. Where the game says neither (an instance),
+	-- nothing can be seen to differ: the keys alone say.
+	local function Differs()
+		local a, b, up = UnitPosition("player")
+		local facing = GetPlayerFacing()
+		if a == nil or b == nil or issecretvalue(a) or issecretvalue(b) or issecretvalue(up) then a, b, up = nil, nil, nil end
+		if facing == nil or issecretvalue(facing) then facing = nil end
+		local was = motion
+		local differs = (a ~= nil and was.a ~= nil and (abs(a - was.a) > was.SAME or abs(b - was.b) > was.SAME
+				or abs((up or 0) - (was.up or 0)) > was.SAME))
+			or (facing ~= nil and was.facing ~= nil and abs(facing - was.facing) > was.SAME)
+		was.a, was.b, was.up, was.facing = a, b, up, facing
+		return differs
+	end
+
+	local watch = CreateFrame("Frame")
+	for event in pairs(motion.EVENTS) do watch:RegisterEvent(event) end
+	watch:RegisterEvent("PLAYER_ENTERING_WORLD")
+	watch:SetScript("OnEvent", Shy.Clocked("motion: a key held or let go", function(_, event)
+		local step = motion.EVENTS[event]
+		if not step then
+			-- (A loading screen lets every key go, and puts you somewhere else.)
+			motion.held = 0
+			Set(true)
+			return
+		end
+		motion.held = math.max(0, motion.held + step)
+		if step > 0 then Set(true) end
+	end))
+	C_Timer.NewTicker(motion.LOOK, Shy.Clocked("motion: a look at where you stand", function()
+		Carry()
+		if Differs() then Set(true) elseif motion.held == 0 then Set(false) end
+	end))
+
+	local Driver = {}
+	Driver.__index = Driver
+	function Driver:Wake(seconds)
+		self.woken = true
+		if seconds then
+			local till = GetTime() + seconds
+			if till > self.till then self.till = till end
+		end
+		if not self.on then
+			self.on = true
+			self.frame:SetScript("OnUpdate", self.run)
+		end
+	end
+	function Driver:Rest()
+		self.till = 0
+		if self.on then
+			self.on = false
+			self.frame:SetScript("OnUpdate", nil)
+		end
+	end
+	function Driver:Awake() return self.on end
+
+	function Shy.Driver(frame, name, fn, follows)
+		local driver = setmetatable({ frame = frame, on = false, till = 0, woken = false }, Driver)
+		Clock(name, Shy.AddonOf(2))   -- (named for the addon asking; Clocked takes the clock as it stands)
+		driver.run = Shy.Clocked(name, function(_, elapsed)
+			driver.woken = false
+			if fn(elapsed) or driver.woken or GetTime() < driver.till then return end
+			if follows and motion.on and not (follows == "afoot" and motion.carried) then return end
+			driver.on = false
+			frame:SetScript("OnUpdate", nil)
+		end)
+		if follows then followers[driver] = follows end
+		if not (InCombatLockdown() and frame:IsProtected()) then
+			frame:HookScript("OnShow", function() driver:Wake() end)
+		end
+		driver:Wake()
+		return driver
+	end
 end
 
 -- Addons
@@ -962,6 +1372,8 @@ end
 --   P.Delete(name)       true when deleted (never Global or the one in use)
 --   P.Free(name)         the trimmed name if it is available, else nil, why ("empty" | "taken")
 --   P.Fresh(name, kind)  create or empty a profile on default settings and switch to it: needs a reload
+--   P.Wear(name, lay)    switch to it now, with no reload: lay(addon, settings) lays its settings over the live ones
+--   P.Held(name)         a copy of what a profile keeps for each loaded addon, by addon name (nil: none kept)
 --   P.Label(entry)       display text for a List entry
 
 local GLOBAL, NONE = "Global", ""
@@ -1003,6 +1415,12 @@ function P.Fold()
 			t[stray] = nil
 		end
 	end
+end
+
+-- (The /shy window's rail says which profile is in use: told when that changes.)
+local function Used(store, name)
+	store.uses[P.Character()] = name
+	if Shy.HubBriefStale then Shy.HubBriefStale("profiles") end
 end
 
 function P.Current()
@@ -1077,7 +1495,7 @@ local function Start(name, kind)
 			store.live[a.name] = name
 		end
 	end
-	store.uses[P.Character()] = name
+	Used(store, name)
 end
 
 function P.List()
@@ -1131,7 +1549,7 @@ function P.Fresh(name, kind)
 	for addon in pairs(store.seen) do
 		if (store.live[addon] or GLOBAL) == name then store.live[addon] = NONE end
 	end
-	store.uses[P.Character()] = name ~= GLOBAL and name or nil
+	Used(store, name ~= GLOBAL and name or nil)
 	return true
 end
 
@@ -1143,8 +1561,41 @@ function P.Use(name)
 		return false
 	end
 	if not Profile(name) then return false end
-	store.uses[me] = name ~= GLOBAL and name or nil
+	Used(store, name ~= GLOBAL and name or nil)
 	return true
+end
+
+-- Switched to now, for a caller that can lay settings over the live ones in place (Share.lua). Each loaded addon's
+-- settings are kept under the profile it held. Then `lay(addon, settings)` makes its table hold the wanted
+-- profile's. One the profile keeps nothing of stays as it is, as at a load.
+function P.Wear(name, lay)
+	local store, profile = Store(), Profile(name)
+	if not profile or name == P.Current() then return false end
+	for _, a in ipairs(Shy.order) do
+		if a.savedVariables and a.db and Holds(a) ~= name then
+			Take(a, Holds(a))
+			local settings = profile.data[a.name]
+			if settings then
+				lay(a, settings)
+				profile.data[a.name] = nil
+			end
+			store.live[a.name] = name ~= GLOBAL and name or nil
+		end
+	end
+	Used(store, name ~= GLOBAL and name or nil)
+	return true
+end
+
+-- What a profile keeps for the addons loaded now, each a copy. The one in use keeps none: its settings are live.
+function P.Held(name)
+	local profile = Store().profiles[name]
+	if not (profile and profile.data) then return nil end
+	local out = {}
+	for _, a in ipairs(Shy.order) do
+		local settings = a.db and profile.data[a.name]
+		if settings then out[a.name] = Shy.CopyTable(settings) end
+	end
+	return out
 end
 
 -- Applied as the addons next load; until then their tables are marked NONE.
@@ -1216,6 +1667,77 @@ function Shy.GroupChannel()
 	if IsInGuild() then return "GUILD" end
 end
 
+-- Names. A character has a first name and a surname. A unit gives the two apart; chat, Who, the friends list and
+-- addon messages give them as one string, the realm after a dash where it is not yours. Shown, a name is whole:
+-- both parts, joined as the game joins them. Everything of ours that shows a character's name asks here.
+--   Shy.Name.Full(first, surname)   the two joined; the first alone where there is no surname. nil with no first
+--                                   name, or where the game keeps either secret (Write shows those)
+--   Shy.Name.Unit(unit)             a unit's whole name, or nil (no such unit, or its name is kept secret)
+--   Shy.Name.Write(text, unit, pattern)   a unit's whole name set on a font string, secret or not. pattern: the
+--                                   words round it, one %s where the name goes (the name alone unless told).
+--                                   False with no such unit: the font string is left as it is
+--   Shy.Name.Said(name)             a name as chat gave it, as it is shown: whole, your own realm left off. A
+--                                   secret one comes back as it came, for a setter
+--   Shy.Name.Split(name)            a name as chat gave it, apart: first name, surname, realm (nil where it has none)
+--   Shy.Name.SEPARATOR              what the game writes between the two
+do
+	local Name = {}
+	Shy.Name = Name
+	local SEPARATOR = Constants.CharacterNameSeparatorConsts.CHARACTERNAME_SURNAME_SEPARATOR
+	Name.SEPARATOR = SEPARATOR
+	local ONE = "%s"
+	-- A pattern with room for both parts where it had room for one, made once.
+	local both = setmetatable({}, { __index = function(made, pattern)
+		local two = pattern:gsub("%%s", function() return ONE .. SEPARATOR:gsub("%%", "%%%%") .. ONE end, 1)
+		made[pattern] = two
+		return two
+	end })
+
+	function Name.Full(first, surname)
+		if issecretvalue(first) or issecretvalue(surname) then return nil end
+		if type(first) ~= "string" or first == "" then return nil end
+		if type(surname) ~= "string" or surname == "" then return first end
+		return first .. SEPARATOR .. surname
+	end
+
+	function Name.Unit(unit)
+		return Name.Full(UnitName(unit))
+	end
+
+	function Name.Write(text, unit, pattern)
+		local first, surname = UnitName(unit)
+		pattern = pattern or ONE
+		if issecretvalue(first) or issecretvalue(surname) then
+			-- (Not read: a surname kept secret is written as one that is there.)
+			if issecretvalue(surname) or surname ~= nil then
+				text:SetFormattedText(both[pattern], first, surname)
+			else
+				text:SetFormattedText(pattern, first)
+			end
+			return true
+		end
+		local whole = Name.Full(first, surname)
+		if not whole then return false end
+		text:SetFormattedText(pattern, whole)
+		return true
+	end
+
+	function Name.Said(name)
+		if issecretvalue(name) or type(name) ~= "string" then return name end
+		return Ambiguate(name, "none")
+	end
+
+	function Name.Split(name)
+		if issecretvalue(name) or type(name) ~= "string" or name == "" then return nil end
+		local who, realm = name, nil
+		local dash = name:find("-", 1, true)
+		if dash then who, realm = name:sub(1, dash - 1), name:sub(dash + 1) end
+		local at = who:find(SEPARATOR, 1, true)
+		if at and at > 1 then return who:sub(1, at - 1), who:sub(at + #SEPARATOR), realm end
+		return who, nil, realm
+	end
+end
+
 -- Chat and addon messages give "First Surname" as one string; a unit gives them apart.
 -- False for a secret name.
 function Shy.IsMe(sender)
@@ -1285,7 +1807,7 @@ do
 		if not role then return nil end
 		if from == "group" then return NAMED[role] .. ", your role in this group" end
 		if from == "build" then return ("%s, from your %s build"):format(NAMED[role], name) end
-		return NAMED[role] .. ", from your screen's layout"
+		return NAMED[role] .. ", from your console"
 	end
 
 	-- Said when the build or the layout changes the answer.
@@ -1506,32 +2028,42 @@ do
 
 	local function Readable(v) return not issecretvalue(v) and v ~= nil end
 
-	-- The units to ask, each with what tells its mob apart when the GUID won't.
+	-- The units to ask, each with what tells its mob apart when the GUID won't. (Filled anew at each look.)
+	local units, marks, seen = {}, {}, {}
 	local function Units()
-		local list = {}
+		local n = 0
 		for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
-			if not plate:IsForbidden() and plate.unitToken then list[#list + 1] = { plate.unitToken, plate } end
+			if not plate:IsForbidden() and plate.unitToken then
+				n = n + 1
+				units[n], marks[n] = plate.unitToken, plate
+			end
 		end
-		if UnitExists("target") and not C_NamePlate.GetNamePlateForUnit("target") then list[#list + 1] = { "target", "target" } end
-		return list
+		if UnitExists("target") and not C_NamePlate.GetNamePlateForUnit("target") then
+			n = n + 1
+			units[n], marks[n] = "target", "target"
+		end
+		return n
 	end
 
 	-- Of two changes in one look, the one to tell: a loss first, then a pull, then one taken back.
 	local RANK = { lost = 3, pulled = 2, back = 1 }
+	local change
+	local function Note(what)
+		if not change or RANK[what] > RANK[change] then change = what end
+	end
 
-	local function Look()
+	local Look = Shy.Clocked("aggro: a look in a fight", function()
 		local tank = Shy.ThreatRole() == "tank"
 		local mode = tank and "tank" or "dps"
-		local least, count, change = nil, 0, nil
-		local seen = {}
-		local function Note(what)
-			if not change or RANK[what] > RANK[change] then change = what end
-		end
+		local least, count = nil, 0
+		change = nil
+		wipe(seen)
 		-- (Solo there is no one to lose a mob to: nothing is read.)
-		for _, u in ipairs(IsInGroup() and Units() or {}) do
-			local unit = u[1]
+		local n = IsInGroup() and Units() or 0
+		for i = 1, n do
+			local unit = units[i]
 			local guid = UnitGUID(unit)
-			local key = Readable(guid) and guid or u[2]
+			local key = Readable(guid) and guid or marks[i]
 			local can = UnitCanAttack("player", unit)
 			if not seen[key] and Readable(can) and can then
 				seen[key] = true
@@ -1561,6 +2093,8 @@ do
 		for key in pairs(held) do
 			if not seen[key] then held[key] = nil end
 		end
+		-- (The plates named are let go: a nameplate is the game's to give to another mob.)
+		for i = 1, n do units[i], marks[i] = nil, nil end
 		if not tank or not IsInGroup() then count = nil end
 		local moved = change ~= nil or least ~= worst or count ~= loose
 		worst, loose = least, count
@@ -1569,7 +2103,7 @@ do
 			PlaySound(SOUNDKIT.UI_RAID_BOSS_WHISPER_WARNING, "Master")
 		end
 		if moved then Shy:Fire("SHY_AGGRO", change) end
-	end
+	end)
 
 	local function Wake()
 		local on = next(A.wanted) ~= nil and UnitAffectingCombat("player") == true
@@ -1579,6 +2113,7 @@ do
 			return
 		end
 		wipe(held)
+		wipe(seen)
 		if worst ~= nil or loose ~= nil then
 			worst, loose = nil, nil
 			Shy:Fire("SHY_AGGRO", nil)
@@ -1853,12 +2388,18 @@ function Shy.Bare() return bare end
 
 -- Something of the core's own that changes how the game looks (the head and the column at the top, the countdown):
 -- run as you log in once this character has started setup, else as it starts it (Shy.Join). Until then the game
--- looks as it ships.
+-- looks as it ships. Once: a part loaded or woken later (SHY_JOINED again) makes nothing twice.
 function Shy.OnStarted(fn)
+	local ran = false
+	local function Run()
+		if ran then return end
+		ran = true
+		fn()
+	end
 	Shy:On("SHY_LOGIN", function()
-		if not bare then fn() end
+		if not bare then Run() end
 	end)
-	Shy:On("SHY_JOINED", fn)
+	Shy:On("SHY_JOINED", Run)
 end
 
 local function Records()
@@ -1969,7 +2510,9 @@ function Shy.Entered(frame)
 	if entering then entering[#entering + 1] = frame end
 end
 
+-- (frames nil: a login run inside another took the list first. It told them.)
 local function Tell(frames, events)
+	if not frames then return end
 	for _, frame in ipairs(frames) do
 		local script = frame:GetScript("OnEvent")
 		for _, event in ipairs(events) do
@@ -1985,12 +2528,14 @@ end
 -- OnLogin, what it asked to hear at login, then what its frames missed.
 local function LateIn(load)
 	local had = #Shy.order
+	-- (One brought in while you log in keeps the login's own lists: they're put back after.)
+	local outerHeard, outerFrames = lateLogin, entering
 	lateLogin, entering = {}, {}
 	local ok, result = pcall(load)
 	if not ok then geterrorhandler()(result) end
 	for i = had + 1, #Shy.order do SafeCall(Shy.order[i], "OnLogin") end
 	local heard, frames = lateLogin, entering
-	lateLogin, entering = nil, nil
+	lateLogin, entering = outerHeard, outerFrames
 	for _, fn in ipairs(heard) do
 		local called, why = pcall(fn)
 		if not called then geterrorhandler()(why) end
@@ -2211,6 +2756,7 @@ end
 -- One part switched off for this character. One that can sleep does so now. True while one is still here: the next
 -- reload takes it away.
 function Shy.Drop(name)
+	if Shy.Unreload then Shy.Unreload("part:" .. name) end   -- (one asked for as it came: it's gone again)
 	C_AddOns.DisableAddOn(name, UnitGUID("player"))
 	C_AddOns.SaveAddOns()
 	if not C_AddOns.IsAddOnLoaded(name) then return false end
@@ -2249,6 +2795,7 @@ local function WaitingFor(name)
 end
 
 function Shy.Bring(name)
+	if Shy.Unreload then Shy.Unreload("part:" .. name) end   -- (one asked for as it went: it's back)
 	local guid = UnitGUID("player")
 	C_AddOns.EnableAddOn(name, guid)
 	C_AddOns.SaveAddOns()
@@ -2272,7 +2819,7 @@ function Shy.Bring(name)
 		-- (Another part took up nothing of it as it loaded: the reload that lets it, asked for. Setup's own is that one.)
 		if WaitingFor(name) and Shy.Reload then
 			local title = C_AddOns.GetAddOnMetadata(name, "X-Shy-Feature") or name
-			Shy.Reload(title .. " is on. Reload to finish turning it on.", true)
+			Shy.Reload(title .. " is ready after a quick reload.", true, "part:" .. name)
 		end
 	end
 	return loaded and true or false
@@ -2356,13 +2903,30 @@ Shy.core = Shy:NewAddon(CORE, {
 	smallIcon = Shy.SMALL_ICON,
 	internal = true,
 	savedVariables = "ShyCoreDB",
-	-- strength: panel opacity in percent (Theme.lua). rest: seconds the mouse rests on a thing before its
-	-- hover shows more (Hover.lua). immersion: Immersion.lua.
-	defaults = { splash = true, minimap = true, minimapAngle = 200, hud = {}, theme = { mode = "class", hue = 212 }, slot = "now",
-		strength = 55, sheet = 88, rest = 1, immersion = { immersive = false, fade = false },
+	-- strength: the Background, how solid the ground behind words is, in percent (Theme.lua). rest: seconds the
+	-- mouse rests on a thing before its hover shows more (Hover.lua). immersion: Immersion.lua.
+	defaults = { splash = true, minimap = true, minimapAngle = 200, hud = {}, theme = { mode = "class", hue = 212 },
+		strength = 55, rest = 1, immersion = { immersive = false, fade = false },
+		-- edgeArt: a look's art on corners and sides on the screen's edge (Meet.lua). Off: none hangs past it.
+		edgeArt = false,
 		-- threat: how it is read for you and whether aggro changing hands sounds (Shy.ThreatRole, Shy.ThreatSound).
 		threat = { role = "auto", sound = true },
-		-- grid: the grid under what you move or size (Grid.lua).
-		grid = { shown = true, step = 32, snap = true, see = true } },
-	keep = { profiles = true, uses = true, live = true, seen = true, held = true, pendingBy = true },
+		-- grid: the grid under what you move or size (Grid.lua). Off until you ask for it.
+		grid = { shown = false, step = 32, snap = true, see = true },
+		-- alerts: your spell alerts' switches (AlertRules.lua). cost: the mark on your power bar (Cost.lua).
+		alerts = { on = false, fight = true, early = 3 }, cost = { on = true, pick = {} },
+		-- regen: the five-second spark on your mana bar (Regen.lua).
+		regen = true,
+		-- editMode: whose Edit Mode opens, "ours" or "game" (HUD.Ours).
+		editMode = "ours",
+		-- moments: the layout that comes up by itself in a raid, a party and so on, by moment (Moments.lua).
+		moments = {} },
+	keep = { profiles = true, uses = true, live = true, seen = true, held = true, pendingBy = true, lookTerminal = true, slotSquare = true,
+		oneBackground = true },
+	-- (The look, the places and when things show go their own way into a code: Share.lua. How you are read in a
+	-- fight is yours, and so is what you placed for one of the game's layouts.)
+	share = { look = "theme strength bar slotStyle slotGround wellArt health healthHSL", places = "hud minimapAngle",
+		settings = "splash minimap gather rest immersion threat grid shows alerts cost regen editMode edgeArt",
+		mine = "threat.role layouts layoutKey layoutBar cost.pick moments",
+		range = { minimapAngle = { 0, 360 }, ["alerts.early"] = { 1, 5 } } },
 })

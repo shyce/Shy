@@ -14,10 +14,31 @@ local ART = {
 	left = MEDIA .. "SalvageWearLeft", right = MEDIA .. "SalvageWearRight",
 	paint = MEDIA .. "SalvagePaint", paintEnd = MEDIA .. "SalvagePaintEnd",
 	bare = MEDIA .. "SalvagePaintBare", bareEnd = MEDIA .. "SalvagePaintBareEnd",
+	-- The rust in the wear and under a bolt, laid over it on its own (grey, tinted the rust's color).
+	boltRust = MEDIA .. "SalvageBoltRust", cornersRust = MEDIA .. "SalvageWearCornersRust", bottomRust = MEDIA .. "SalvageWearBottomRust",
 }
 -- The plate under (its fill leans to it), the plates bolted over it (olive paint), the steel under the trim's paint,
 -- and how far a placed content's rim leans back to the plate (it frames the buttons, never competes with them).
 local BODY, TONE, PAINT, LINE, RIM = { 0.075, 0.080, 0.072 }, 0.85, { 0.150, 0.158, 0.120 }, { 0.20, 0.205, 0.20 }, 0.45
+-- Its colors as its presets wear them, each moving with your color (Theme.Kin): the paint, the scratches' steel, the
+-- hover's worn steel, the rust (in the wear, under a bolt, along the foot), a run of rust, and the ring's paint and
+-- rust. The steel itself stays steel.
+local BESIDE = { "grunge", "junkyard", "toxic" }
+local KIN = {
+	paint = PAINT, scratch = { 0.75, 0.76, 0.70 }, hover = { 0.55, 0.56, 0.5 },
+	rust = { 0.36, 0.192, 0.108 }, run = { 0.432, 0.228, 0.12 }, ringPaint = { 0.225, 0.237, 0.18 }, ringRust = { 0.36, 0.17, 0.07 },
+}
+local kins = setmetatable({}, { __mode = "k" })   -- an accent -> its colors
+local function Kin(accent)
+	accent = accent or Theme.Accent
+	local set = kins[accent]
+	if not set then
+		set = {}
+		for name, color in pairs(KIN) do set[name] = Theme.Kin(color, BESIDE, accent) end
+		kins[accent] = set
+	end
+	return set
+end
 -- The art's measures, in units, as the files are drawn: the face's sheets a side; the edge's corners a
 -- side and each side's run; the wear beside a bolt; a bolt on a head or a foot and round a rim; the bolt's cells (a cell
 -- for each size in pixels, left to right a texel apart: the file w x h); a run of rust; the rust along a foot; the
@@ -29,9 +50,9 @@ local BOLTS = { least = 4, most = 24, w = 314, h = 24 }
 local STREAK_W, STREAK_H = 5, 48
 local FOOT_W, FOOT_H = 256, 16
 local TRIM, TRIM_END = 512, 32
--- The face's strengths: the grime, the scratches (tinted this steel), the rust along a foot, the runs from a head's top
--- edge (one about every RUNS_EVERY units); a plate's lit top and its seam.
-local GRIME_A, SCRATCH_A, SCRATCH_TINT, FOOT_A, RUNS_A, RUNS_EVERY = 0.75, 0.30, { 0.75, 0.76, 0.70 }, 0.8, 0.55, 70
+-- The face's strengths: the grime, the scratches, the rust along a foot, the runs from a head's top edge (one about
+-- every RUNS_EVERY units); a plate's lit top and its seam.
+local GRIME_A, SCRATCH_A, FOOT_A, RUNS_A, RUNS_EVERY = 0.75, 0.30, 0.8, 0.55, 70
 -- How worn (the Wear option): the edge's chips, the grime, the scratches, the runs from the head's top edge (times
 -- how many), and the wear beside the bolts.
 local WORN = {
@@ -42,8 +63,9 @@ local WORN = {
 -- A placed content's rim, calm: the wear, the bolts' grey, the grime, the scratches and the rust along the foot.
 local CALM = { wear = 0.35, bolt = 0.6, grime = 0.7, scratch = 0.6, foot = 0.35 }
 
--- On screen the face fades with the fill (the world through it is never filmed over); a window keeps it whole.
-local function Through(h) return h.solid and 1 or Theme.Strength() ^ 0.5 end
+-- The face fades with the fill, on a window as on a piece (the world through it is never filmed over). A strip, a
+-- kick plate and a rim are the frame's: solid at any Background.
+local function Through() return UI.LookThrough("salvage") end
 local function StripAlpha(h) return h.solid and 1 or UI.LookAlpha("salvage", C.hudStrip[4]) end
 
 -- A region laid `l`, `t`, `r`, `b` units in from the plate's edges, on whole pixels.
@@ -150,7 +172,7 @@ local function Line(owner, line)
 	if owner.HookScript and owner:HasScript("OnSizeChanged") then owner:HookScript("OnSizeChanged", Again) end
 	Again()
 	C_Timer.After(0, Again)   -- laid again once the line has a width (a piece made before it is placed)
-	return { base, parts.paint, parts.paintLeft, parts.paintRight, parts.bare, parts.bareLeft, parts.bareRight }
+	return { base, parts.paint, parts.paintLeft, parts.paintRight, parts.bare, parts.bareLeft, parts.bareRight }, Again
 end
 
 local function Build(h, kit)
@@ -163,9 +185,12 @@ local function Build(h, kit)
 	end
 	-- The plates bolted over the fill: a placed content's rim (four bands round its well) and the kick plate along a
 	-- foot band, where a header's strip stands; a plate's lit top, the kick plate's seam.
+	-- (The plates made the first time the piece shows one: nothing else of the look's is on their sublevel.)
 	h.salvageRims = {}
-	for i = 1, 4 do h.salvageRims[i] = Tex("salvageRim" .. i, "BACKGROUND", -2) end
-	Tex("salvageKick", "BACKGROUND", -2)
+	kit.Later("salvagePlates", function()
+		for i = 1, 4 do h.salvageRims[i] = Tex("salvageRim" .. i, "BACKGROUND", -2) end
+		Tex("salvageKick", "BACKGROUND", -2)
+	end)
 	Tex("salvageKickSeam", "BACKGROUND", -1)
 	Tex("salvageKickLit", "BACKGROUND", -1)
 	Tex("salvageLip", "BACKGROUND", -1)
@@ -177,37 +202,75 @@ local function Build(h, kit)
 		h.salvageScratch[i] = Tex("salvageScratch" .. i, "BACKGROUND", -1, ART.scratch, "REPEAT", "REPEAT")
 	end
 	Tex("salvageFoot", "BACKGROUND", -1, ART.foot, "REPEAT", "CLAMP")
-	-- The edge's wear: four corners, four runs repeating along their sides.
-	h.salvageCorners = {}
-	for i = 1, 4 do h.salvageCorners[i] = Tex("salvageCorner" .. i, "BORDER", -1, ART.corners) end
-	h.salvageTop = Tex("salvageWearTop", "BORDER", -1, ART.top, "REPEAT", "CLAMP")
-	h.salvageBottom = Tex("salvageWearBottom", "BORDER", -1, ART.bottom, "REPEAT", "CLAMP")
-	h.salvageLeft = Tex("salvageWearLeft", "BORDER", -1, ART.left, "CLAMP", "REPEAT")
-	h.salvageRight = Tex("salvageWearRight", "BORDER", -1, ART.right, "CLAMP", "REPEAT")
+	-- The edge's wear: four corners, four runs repeating along their sides; the rust in the corners' and the foot's
+	-- laid over them.
+	h.salvageCorners, h.salvageCornersRust = {}, {}
+	for i = 1, 4 do
+		h.salvageCorners[i] = Tex("salvageCorner" .. i, "BORDER", -2, ART.corners)
+		h.salvageCornersRust[i] = Tex("salvageCornerRust" .. i, "BORDER", -1, ART.cornersRust)
+	end
+	h.salvageTop = Tex("salvageWearTop", "BORDER", -2, ART.top, "REPEAT", "CLAMP")
+	h.salvageBottom = Tex("salvageWearBottom", "BORDER", -2, ART.bottom, "REPEAT", "CLAMP")
+	h.salvageBottomRust = Tex("salvageWearBottomRust", "BORDER", -1, ART.bottomRust, "REPEAT", "CLAMP")
+	-- (The side runs made the first time the piece is tall enough for them: they touch nothing else on their sublevel.)
+	kit.Later("salvageSides", function()
+		h.salvageLeft = Tex("salvageWearLeft", "BORDER", -2, ART.left, "CLAMP", "REPEAT")
+		h.salvageRight = Tex("salvageWearRight", "BORDER", -2, ART.right, "CLAMP", "REPEAT")
+	end)
 end
 
-local function Dress(h)
-	local function Face() return 1, 1, 1, Through(h) end
+-- The plates in the piece's paint, once made.
+local function DressPlates(h, kin)
+	if not h.salvageKick then return end
 	for i = 1, 4 do
-		Theme.Tint(h.salvageGrime[i], Face)
-		Theme.Tint(h.salvageScratch[i], function() return SCRATCH_TINT[1], SCRATCH_TINT[2], SCRATCH_TINT[3], Through(h) end)
 		Theme.Paint(h.salvageRims[i], function()
-			local r, g, b = Blend(PAINT[1], PAINT[2], PAINT[3], BODY[1], BODY[2], BODY[3], RIM)
+			local pr, pg, pb = kin.paint()
+			local r, g, b = Blend(pr, pg, pb, BODY[1], BODY[2], BODY[3], RIM)
 			return r, g, b, StripAlpha(h)
 		end)
 	end
-	Theme.Tint(h.salvageFoot, Face)
-	Theme.Paint(h.salvageKick, function() return PAINT[1], PAINT[2], PAINT[3], StripAlpha(h) end)
+	Theme.Paint(h.salvageKick, function()
+		local r, g, b = kin.paint()
+		return r, g, b, StripAlpha(h)
+	end)
+end
+
+local function Dress(h)
+	local kin = Kin(UI.LookAccent(h))
+	local function Face() return 1, 1, 1, Through(h) end
+	for i = 1, 4 do
+		Theme.Tint(h.salvageGrime[i], Face)
+		Theme.Tint(h.salvageScratch[i], function()
+			local r, g, b = kin.scratch()
+			return r, g, b, Through(h)
+		end)
+		Theme.Tint(h.salvageCornersRust[i], kin.rust, 1)
+	end
+	Theme.Tint(h.salvageBottomRust, kin.rust, 1)
+	Theme.Tint(h.salvageFoot, function()
+		local r, g, b = kin.rust()
+		return r, g, b, Through(h)
+	end)
+	DressPlates(h, kin)
 	Theme.Paint(h.salvageKickSeam, { 0, 0, 0, 0.75 })
 	Theme.Paint(h.salvageKickLit, { 1, 1, 1, 0.10 })
 	Theme.Paint(h.salvageLip, { 1, 1, 1, 0.10 })
 end
 
--- A bolt's cell in the file for a size in pixels.
-local function BoltCell(t, s)
+-- A bolt's cell in the file for a size in pixels (`file`: its rust's, laid over it).
+local function BoltCell(t, s, file)
 	local u = (s - BOLTS.least) * (s + BOLTS.least + 1) / 2
-	UI.LookWear(t, ART.bolt)
+	UI.LookWear(t, file or ART.bolt)
 	t:SetTexCoord(u / BOLTS.w, (u + s) / BOLTS.w, 0, s / BOLTS.h)
+end
+
+-- A bolt's rust: the rust's color, as dark as the bolt (its `tone`, or what `tone` gives).
+local function BoltRust(t, rust, tone)
+	Theme.Tint(t, function()
+		local r, g, b = rust()
+		local k = type(tone) == "function" and tone() or tone
+		return r * k, g * k, b * k
+	end, 1)
 end
 
 local function Fit(h, g)
@@ -250,6 +313,8 @@ local function Fit(h, g)
 		st:SetShown(on)
 	end
 	-- A placed content's rim: the plate painted over, round the well.
+	local kicked = foot > 2
+	if (calm or kicked) and UI.LookMade(h, "salvagePlates") then DressPlates(h, Kin(UI.LookAccent(h))) end
 	for i, t in ipairs(h.salvageRims) do
 		if calm then
 			local l, top, r, b = well[1], well[2], well[3], well[4]
@@ -259,13 +324,12 @@ local function Fit(h, g)
 		t:SetShown(calm)
 	end
 	-- The kick plate along a foot band: the head's paint, a dark seam over it and a lit edge under that.
-	local kicked = foot > 2
 	if kicked then
 		Band(h.salvageKick, g, "BOTTOM", 2, foot - 2, 2, 2)
 		Band(h.salvageKickSeam, g, "BOTTOM", foot - 1, 1, 2, 2)
 		Band(h.salvageKickLit, g, "BOTTOM", foot - 2, 1, 2, 2)
 	end
-	h.salvageKick:SetShown(kicked)
+	if h.salvageKick then h.salvageKick:SetShown(kicked) end
 	h.salvageKickSeam:SetShown(kicked)
 	h.salvageKickLit:SetShown(kicked)
 	-- A plate's top catching the light (a head's, a rim's).
@@ -295,32 +359,45 @@ local function Fit(h, g)
 	for i, t in ipairs(h.salvageCorners) do
 		local c = cells[i]
 		local on = c[2] > 0 and c[3] > 0
-		if on then
-			Stick(t, g, c[1], 0, 0, c[2], c[3])
-			t:SetTexCoord((i - 1 + c[4]) * q, (i - 1 + c[5]) * q, c[6], c[7])
+		for _, each in ipairs({ t, h.salvageCornersRust[i] }) do
+			if on then
+				Stick(each, g, c[1], 0, 0, c[2], c[3])
+				each:SetTexCoord((i - 1 + c[4]) * q, (i - 1 + c[5]) * q, c[6], c[7])
+			end
+			each:SetAlpha(wear)
+			each:SetShown(on)
 		end
-		t:SetAlpha(wear)
-		t:SetShown(on)
 	end
 	local a, b = UI.LookSeed(h, "edge")
 	local across, down = w - 2 * WEAR, tall - 2 * WEAR
 	if across > 0 and mt > 0 then Band(h.salvageTop, g, "TOP", 0, mt, WEAR, WEAR) end
 	h.salvageTop:SetTexCoord(a, a + across / RUN, 0, mt / WEAR)
-	if across > 0 and mb > 0 then Band(h.salvageBottom, g, "BOTTOM", 0, mb, WEAR, WEAR) end
-	h.salvageBottom:SetTexCoord(b, b + across / RUN, 1 - mb / WEAR, 1)
-	if down > 0 and ml > 0 then Band(h.salvageLeft, g, "LEFT", 0, ml, WEAR, WEAR) end
-	h.salvageLeft:SetTexCoord(0, ml / WEAR, a, a + down / RUN)
-	if down > 0 and mr > 0 then Band(h.salvageRight, g, "RIGHT", 0, mr, WEAR, WEAR) end
-	h.salvageRight:SetTexCoord(1 - mr / WEAR, 1, b, b + down / RUN)
-	for _, t in ipairs({ h.salvageTop, h.salvageBottom, h.salvageLeft, h.salvageRight }) do t:SetAlpha(wear) end
+	for _, t in ipairs({ h.salvageBottom, h.salvageBottomRust }) do
+		if across > 0 and mb > 0 then Band(t, g, "BOTTOM", 0, mb, WEAR, WEAR) end
+		t:SetTexCoord(b, b + across / RUN, 1 - mb / WEAR, 1)
+	end
+	if down > 0 and (ml > 0 or mr > 0) then UI.LookMade(h, "salvageSides") end
+	local left, right = h.salvageLeft, h.salvageRight
+	if left then
+		if down > 0 and ml > 0 then Band(left, g, "LEFT", 0, ml, WEAR, WEAR) end
+		left:SetTexCoord(0, ml / WEAR, a, a + down / RUN)
+		if down > 0 and mr > 0 then Band(right, g, "RIGHT", 0, mr, WEAR, WEAR) end
+		right:SetTexCoord(1 - mr / WEAR, 1, b, b + down / RUN)
+		left:SetAlpha(wear)
+		right:SetAlpha(wear)
+		left:SetShown(down > 0 and ml > 0)
+		right:SetShown(down > 0 and mr > 0)
+	end
+	for _, t in ipairs({ h.salvageTop, h.salvageBottom, h.salvageBottomRust }) do t:SetAlpha(wear) end
 	h.salvageTop:SetShown(across > 0 and mt > 0)
 	h.salvageBottom:SetShown(across > 0 and mb > 0)
-	h.salvageLeft:SetShown(down > 0 and ml > 0)
-	h.salvageRight:SetShown(down > 0 and mr > 0)
+	h.salvageBottomRust:SetShown(across > 0 and mb > 0)
 	-- The bolts, each the cell drawn for its size on screen, on whole pixels: one at each end of a head and of a kick
 	-- plate (worn round where it was knocked, rust run down from it), a dark one at each corner of a placed content's rim.
 	local bolts, scuffs, streaks = UI.LookPool(h, "salvageBolt", "BORDER", 2), UI.LookPool(h, "salvageScuff", "BORDER", 0),
 		UI.LookPool(h, "salvageStreak", "BORDER", 1)
+	local rusts = UI.LookPool(h, "salvageBoltRust", "BORDER", 3)
+	local kin = Kin(UI.LookAccent(h))
 	local nb, ns, nr = 0, 0, 0
 	-- A run of rust from `near` to `far` in from the top (or, `low`, the foot), its middle `cx` in from the left (or,
 	-- `right`, the right), falling down the plate either way.
@@ -331,7 +408,10 @@ local function Fit(h, g)
 		UI.LookWear(t, ART.streak)
 		Stick(t, g, (low and "BOTTOM" or "TOP") .. (right and "RIGHT" or "LEFT"), cx - STREAK_W / 2, near, STREAK_W, far - near)
 		t:SetTexCoord(0, 1, 0, min(1, (far - near) / STREAK_H))
-		Theme.Tint(t, function() return 1, 1, 1, k * Through(h) end)
+		Theme.Tint(t, function()
+			local r, g, b = kin.run()
+			return r, g, b, k * Through(h)
+		end)
 		t:Show()
 	end
 	-- The wear beside a bolt `cx`, `cy` in from a corner, cropped to the plate (2 in from its side) and between `lo`
@@ -358,11 +438,15 @@ local function Fit(h, g)
 	local function Bolt(units, x, y, right, bottom, tone)
 		local s = min(BOLTS.most, max(BOLTS.least, floor(units * per + 0.5)))
 		nb = nb + 1
-		local t = bolts:Get(nb)
+		local t, rust = bolts:Get(nb), rusts:Get(nb)
 		BoltCell(t, s)
-		UI.LookStamp(h, t, floor(x * per - s / 2 + 0.5), floor(y * per - s / 2 + 0.5), s, per, right, bottom)
+		BoltCell(rust, s, ART.boltRust)
+		for _, each in ipairs({ t, rust }) do
+			UI.LookStamp(h, each, floor(x * per - s / 2 + 0.5), floor(y * per - s / 2 + 0.5), s, per, right, bottom)
+			each:Show()
+		end
 		t:SetVertexColor(tone, tone, tone, 1)
-		t:Show()
+		BoltRust(rust, kin.rust, tone)
 	end
 	if per and w >= 3 * WEAR and tall >= 2 * WEAR then
 		if head > 0 then
@@ -400,6 +484,7 @@ local function Fit(h, g)
 		end
 	end
 	bolts:Done(nb)
+	rusts:Done(nb)
 	scuffs:Done(ns)
 	streaks:Done(nr)
 end
@@ -425,16 +510,19 @@ local function KeyLay(f)
 	if not on then return end
 	s.grime:SetTexCoord(s.u, s.u + (w - 2 * KEY_FACE) / GRIME, s.v, s.v + (tall - 2 * KEY_FACE) / GRIME)
 	local c = KEY_CHIP / WEAR
-	s.chips[1]:SetTexCoord(0, c * 0.25, 0, c)                      -- the top left corner's cell
-	s.chips[2]:SetTexCoord(1 - c * 0.25, 1, 1 - c, 1)              -- the bottom right's
+	for i = 1, #s.chips, 2 do
+		s.chips[i]:SetTexCoord(0, c * 0.25, 0, c)                  -- the top left corner's cell (and its rust)
+		s.chips[i + 1]:SetTexCoord(1 - c * 0.25, 1, 1 - c, 1)      -- the bottom right's
+	end
 	if bolted then
 		local px = min(BOLTS.most, max(BOLTS.least, floor(KEY_BOLT * per + 0.5)))
 		local x = floor(KEY_IN * per - px / 2 + 0.5) / per
 		for i, t in ipairs(s.bolts) do
-			BoltCell(t, px)
-			local corner = i == 1 and "TOPRIGHT" or "BOTTOMLEFT"
+			BoltCell(t, px, i > 2 and ART.boltRust or nil)
+			local top = i % 2 == 1
+			local corner = top and "TOPRIGHT" or "BOTTOMLEFT"
 			t:ClearAllPoints()
-			t:SetPoint(corner, f, corner, i == 1 and -x or x, i == 1 and -x or x)
+			t:SetPoint(corner, f, corner, top and -x or x, top and -x or x)
 			t:SetSize(px / per, px / per)
 		end
 	end
@@ -449,16 +537,27 @@ local function KeyBuild(f)
 	UI.LookWear(s.grime, ART.grime, "REPEAT", "REPEAT")
 	s.grime:SetPoint("TOPLEFT", KEY_FACE, -KEY_FACE)
 	s.grime:SetPoint("BOTTOMRIGHT", -KEY_FACE, KEY_FACE)
-	for i, corner in ipairs({ "TOPLEFT", "BOTTOMRIGHT" }) do
-		local t = f:CreateTexture(nil, "BORDER", nil, 1)
-		UI.LookWear(t, ART.corners)
+	-- Two chips and two bolts, then the rust of each laid over it (1, 2 the steel; 3, 4 their rust).
+	local kin = Kin()
+	for i, corner in ipairs({ "TOPLEFT", "BOTTOMRIGHT", "TOPLEFT", "BOTTOMRIGHT" }) do
+		local t = f:CreateTexture(nil, "BORDER", nil, i > 2 and 2 or 1)
+		UI.LookWear(t, i > 2 and ART.cornersRust or ART.corners)
 		t:SetPoint(corner)
 		t:SetSize(KEY_CHIP, KEY_CHIP)
+		if i > 2 then Theme.Tint(t, kin.rust, 1) end
 		s.chips[i] = t
 	end
-	for i = 1, 2 do s.bolts[i] = f:CreateTexture(nil, "BORDER", nil, 2) end
+	s.tone = CALM.bolt
+	for i = 1, 4 do
+		s.bolts[i] = f:CreateTexture(nil, "BORDER", nil, i > 2 and 3 or 2)
+		if i > 2 then BoltRust(s.bolts[i], kin.rust, function() return s.tone end) end
+	end
 	f:HookScript("OnSizeChanged", KeyLay)
-	return { s.grime, s.chips[1], s.chips[2], s.bolts[1], s.bolts[2] }
+	local all = { s.grime }
+	for _, list in ipairs({ s.chips, s.bolts }) do
+		for _, t in ipairs(list) do all[#all + 1] = t end
+	end
+	return all
 end
 
 -- A state: the grime lighter over the primary's accent; the bolts a little lighter while lit.
@@ -467,19 +566,29 @@ local function KeyMark(f, lit, _, primary)
 	if not s then return end
 	s.grime:SetVertexColor(1, 1, 1, primary and 0.3 or 0.6)
 	local tone = lit and 0.8 or CALM.bolt
-	for _, t in ipairs(s.bolts) do t:SetVertexColor(tone, tone, tone, 1) end
+	for i = 1, 2 do s.bolts[i]:SetVertexColor(tone, tone, tone, 1) end
+	if tone ~= s.tone then
+		s.tone = tone
+		for i = 3, 4 do Theme.Rewear(s.bolts[i]) end
+	end
 	KeyLay(f)
 end
 
 -- The face leans to the plates' olive paint; the primary is paint in your color over it (its chips show the steel);
 -- under the mouse a wash of worn steel comes over it and the bolts lighten.
 UI.KEY_MAKES.salvage = { edge = { UI.LookArt.METAL_EDGE, UI.LookArt.METAL_EDGE_SLICE }, rim = "dark", hot = true,
-	lean = { PAINT[1], PAINT[2], PAINT[3], 0.4 }, prime = "dye", dye = 0.5,
-	hover = { color = { 0.55, 0.56, 0.5 }, lift = 0.08, light = 0.3 },
+	lean = UI.KeyLean(PAINT, 0.4, BESIDE), prime = "dye", dye = 0.5,
+	art = { name = "Salvage", rim = "white", hot = false, over = { color = Kin().hover, a = 0.9 } },
+	hover = { color = Kin().hover, lift = 0.08, light = 0 },
 	build = KeyBuild, mark = KeyMark }
+
+-- Its ring: the paint (grey, in the paint's color) under the steel and the bolts, the rust over them.
+local RING = { grey = true, key = true, fine = true, tint = Kin().ringPaint, keyTint = Kin().ringRust }
 
 UI.LookKind("salvage", {
 	name = "Salvage",
+	-- A weld seam between the plates.
+	divider = { lines = { { 0, "dark", 0.75 }, { 1, "metal", 0.22 } } },
 	strength = 88,
 	words = "Scrap steel plates bolted on, the paint chipped and streaked with rust.",
 	short = "Bolted scrap steel",
@@ -489,14 +598,22 @@ UI.LookKind("salvage", {
 			choices = { { value = "light", text = "Light" }, { value = "worn", text = "Worn" }, { value = "battered", text = "Battered" } } },
 		{ key = "rust", label = "Rust", kind = "switch", default = true, desc = "Rust runs down from the bolts and gathers along the bottom." },
 	},
-	alpha = function(a) return 1 - (1 - a) ^ 2 end,
+	density = UI.LookDense(0.625, 2),
 	fill = function(r, g, b, a)
 		r, g, b = Blend(r, g, b, BODY[1], BODY[2], BODY[3], TONE)
 		return r, g, b, a
 	end,
-	strip = function(_, _, _, a) return PAINT[1], PAINT[2], PAINT[3], a, false end,
-	toneFill = function(r, g, b) return Blend(r, g, b, PAINT[1], PAINT[2], PAINT[3], 0.5) end,
+	strip = function(_, _, _, a, h)
+		local r, g, b = Kin(UI.LookAccent(h)).paint()
+		return r, g, b, a, false
+	end,
+	toneFill = function(r, g, b)
+		local pr, pg, pb = Kin().paint()
+		return Blend(r, g, b, pr, pg, pb, 0.5)
+	end,
 	shade = 0.75, inset = 1, border = 2, rims = false,
+	-- Its ring round a circle (UI.LookRingFiles): worn olive paint on oily steel, bolted round.
+	ring = function() return UI.LookRingFiles(Shy.MEDIA .. "RingSalvage", RING) end,
 	surface = { file = ART.grime, alpha = 0.6 },   -- a plaque or a card: the paint's grime, as its buttons
 	bar = "chipped", slot = "sunken", ground = "rust",
 	build = Build,
@@ -513,6 +630,7 @@ UI.LookKind("salvage", {
 			{ { fill = true }, { file = ART.grime, tile = GRIME, color = { 1, 1, 1 }, alpha = GRIME_A * level.grime } }
 	end,
 	edge = { "salvageRim1", "salvageRim2", "salvageRim3", "salvageRim4", "salvageKick", "salvageKickSeam", "salvageKickLit",
-		"salvageLip", "salvageCorner1", "salvageCorner2", "salvageCorner3", "salvageCorner4", "salvageWearTop",
-		"salvageWearBottom", "salvageWearLeft", "salvageWearRight", "salvageBolt", "salvageScuff" },
+		"salvageLip", "salvageCorner1", "salvageCorner2", "salvageCorner3", "salvageCorner4", "salvageCornerRust1",
+		"salvageCornerRust2", "salvageCornerRust3", "salvageCornerRust4", "salvageWearTop", "salvageWearBottom",
+		"salvageWearBottomRust", "salvageWearLeft", "salvageWearRight", "salvageBolt", "salvageBoltRust", "salvageScuff" },
 })

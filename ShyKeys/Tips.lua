@@ -101,12 +101,39 @@ Shy.OnTip(TooltipDataProcessor.AllTypes, "a key's job", Keys.Tip)
 Shy:On("SHY_LOGIN", function()
 	C_Timer.After(SOON, Hot.Follow)
 	C_Timer.After(SOON, function()
+		HOT.entered = true
 		local mine = watched[1]
 		if mine and Keys.Old(mine.addon) then
 			mine.addon:Print("there's a new key layout. Look at it in /shy keys. Your keys stay as they are until you take it.")
 		end
 	end)
+	-- A flyout's bar may stand another way: the number row follows it the next frame, once the game has laid the
+	-- bar, however often it said so. (Another layout says so as it is applied, with the bars already in their new
+	-- shape. A bar you turn in Edit Mode is looked at again as Edit Mode closes. As you log in it waits as the
+	-- first look does.)
+	local Follow = Shy.Clocked("keys: the number row follows its bar", function()
+		HOT.laying = nil
+		Hot.Follow()
+	end)
+	local function Turned()
+		Keys.gen = Keys.gen + 1
+		if HOT.laying then return end
+		HOT.laying = true
+		C_Timer.After(HOT.entered and 0 or SOON, Follow)
+	end
 	local keyboard = CreateFrame("Frame")
+	EventRegistry:RegisterCallback("EditMode.Exit", Turned, keyboard)
+	-- A layout on trial waits for your answer, and so do your keys. One tried in the Screen room is kept or let go.
+	-- One worn in Edit Mode is saved or not as it closes. Then the row follows its bars once. Let go, the bars are
+	-- as they were, and nothing moves.
+	Shy:On("SHY_TRYING", function(on)
+		HOT.trying = on or nil
+		if not on then Turned() end
+	end)
+	Shy:On("SHY_HUD_LAYOUT", function(on)
+		HOT.arranging = on or nil
+		if not on then Turned() end
+	end)
 	keyboard:RegisterEvent("UPDATE_BINDINGS")
 	keyboard:RegisterEvent("PLAYER_REGEN_ENABLED")
 	keyboard:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
@@ -122,9 +149,7 @@ Shy:On("SHY_LOGIN", function()
 			Keys.Later()
 			C_Timer.After(SOON, Hot.Follow)
 		elseif event == "EDIT_MODE_LAYOUTS_UPDATED" then
-			-- (another layout: a flyout's bar may stand another way, and the number row follows it once it has)
-			Keys.gen = Keys.gen + 1
-			C_Timer.After(SOON, Hot.Follow)
+			Turned()
 		elseif HOT.follow then
 			Hot.Follow()
 		end

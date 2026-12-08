@@ -23,7 +23,7 @@ local GLYPH = 14            -- its spinner, or its check
 local NAME_MOST = 200       -- the widest a place's name stands
 local LINGER = 1.4          -- seconds it stays once every way is found
 local FADE = 0.25           -- seconds it takes to come and go, and a name to give way to the next
-local CHECK = Shy.MEDIA .. "GlyphCheckS"
+local CHECK = Shy.MEDIA .. "GlyphCheck"
 
 local holder, plate
 local alpha, want = 0, 0
@@ -46,14 +46,14 @@ local function Build()
 	plate.spin = UI.Spinner(plate, GLYPH)
 	plate.spin:SetPoint("LEFT", PAD, 0)
 	plate.done = plate:CreateTexture(nil, "ARTWORK")
-	plate.done:SetTexture(CHECK)
+	UI.Mipped(plate.done, CHECK)
 	plate.done:SetSize(GLYPH, GLYPH)
 	plate.done:SetPoint("CENTER", plate.spin, "CENTER")
 	UI.Tint(plate.done, Shy.Skin.colors.on)
-	plate.name = UI.Text(plate, "", 12, false, C.text)
+	plate.name = UI.Text(plate, "", UI.TYPE.body, false, C.text)
 	plate.name:SetPoint("LEFT", plate.spin, "RIGHT", 7, 0)
 	plate.name:SetWordWrap(false)
-	plate.count = UI.Text(plate, "", 11, false, C.dim)
+	plate.count = UI.Text(plate, "", UI.TYPE.note, false, C.dim)
 	plate.count:SetPoint("LEFT", plate.name, "RIGHT", 8, 0)
 	plate:SetAlpha(0)
 	holder:Hide()

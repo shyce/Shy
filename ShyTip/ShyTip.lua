@@ -12,6 +12,9 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyTip",
 	smallIcon = MEDIA .. "ShyTipSmall",
 	savedVariables = "ShyTipDB",
+	-- What a code of your setup carries.
+	share = { settings = "bgTint colorBorder colorBy colorHealth colorName colors customBg danger emotes enabled follow font grayTapped "
+		.. "hideInCombat hideOnTarget instantHide point replace scale shyLook specialBorder strip theme x y" },
 	-- Off with no reload: the game's tooltips as it ships them, where it puts them, in its look, letters and size.
 	rest = { enabled = false, replace = false, shyLook = false, customBg = false, theme = false, danger = false,
 		instantHide = false, hideInCombat = false, hideOnTarget = false, font = "default", scale = 1 },
@@ -44,15 +47,16 @@ local T = Shy:NewAddon(ADDON, {
 		specialBorder = true,    -- elites, rares and bosses get their own border
 		grayTapped = true,
 		danger = true,           -- mark dangerous mobs
+		-- Yours to change, so each starts as a copy of the family's color.
 		colors = {
-			hostile   = { 1.00, 0.27, 0.27 },
-			neutral   = { 1.00, 0.85, 0.25 },
-			friendly  = { 0.35, 1.00, 0.40 },
-			tapped    = { 0.55, 0.55, 0.55 },
-			elite     = { 1.00, 0.78, 0.20 },
-			rare      = { 0.78, 0.84, 0.95 },
-			rareelite = { 0.72, 0.45, 1.00 },
-			worldboss = { 1.00, 0.45, 0.10 },
+			hostile   = Shy.CopyTable(Shy.Theme.REACTION.hostile),
+			neutral   = Shy.CopyTable(Shy.Theme.REACTION.neutral),
+			friendly  = Shy.CopyTable(Shy.Theme.REACTION.friendly),
+			tapped    = Shy.CopyTable(Shy.Theme.REACTION.tapped),
+			elite     = Shy.CopyTable(Shy.Theme.CLASSIFICATION.elite),
+			rare      = Shy.CopyTable(Shy.Theme.CLASSIFICATION.rare),
+			rareelite = { 0.72, 0.45, 1.00 },   -- a row of its own here, so a color of its own
+			worldboss = Shy.CopyTable(Shy.Theme.CLASSIFICATION.worldboss),
 			background = { 0, 0, 0 },
 		},
 	},
@@ -168,10 +172,12 @@ end
 -- UI.Frost texture inside the border, under the tooltip's own center piece.
 local FROST_INSET = 4
 
+-- (Painted again only for another color, or once the theme or a setting changed it: l.frosted is cleared then.)
 local function Frost(tip, l)
 	local c = BaseColor()
 	if not c then
 		if l.frost then l.frost:Hide() end
+		l.frosted = nil
 		return
 	end
 	if not l.frost then
@@ -179,7 +185,10 @@ local function Frost(tip, l)
 		l.frost:SetPoint("TOPLEFT", FROST_INSET, -FROST_INSET)
 		l.frost:SetPoint("BOTTOMRIGHT", -FROST_INSET, FROST_INSET)
 	end
-	UI.Frost(l.frost, { c[1], c[2], c[3] })
+	if l.frosted ~= c then
+		UI.Frost(l.frost, { c[1], c[2], c[3] })
+		l.frosted = c
+	end
 	l.frost:Show()
 end
 
@@ -192,9 +201,12 @@ local function BaseBorder(l)
 	return unpack(l.border)
 end
 
--- Back to the base look. A tooltip never restyled is left untouched.
+-- Back to the base look. A tooltip never restyled is left untouched. One already in it is left as it is (l.based):
+-- the game clears a tooltip each time it writes it, five times a second while you point at a button.
+-- Whatever dresses it or puts the game's colors back clears l.based (Unbased).
 local function ResetLook(tip)
 	local l = Look(tip)
+	if l.based then return end
 	l.unit, l.health, l.class = nil, nil, nil
 	l.edge, l.wash, l.danger = nil, nil, nil   -- read by Wing.lua through ns.LookOf
 	if l.mark then l.mark:Hide() end
@@ -205,6 +217,14 @@ local function ResetLook(tip)
 		Frost(tip, l)
 		l.dressed = ours or nil
 	end
+	l.based = true
+end
+
+-- The look must be laid again: the game put its colors back, a unit dressed it, or the theme or a setting changed.
+local function Unbased(tip, painted)
+	local l = Look(tip)
+	l.based = nil
+	if painted then l.frosted = nil end
 end
 
 local function Color(key)
@@ -220,10 +240,23 @@ local function ReactionColor(unit)
 	return Color("friendly")
 end
 
+-- A class's color as { r, g, b }, read from the game once per class (it hands a new color back each time).
+local classColors = {}
+function ns.ClassColor(class)
+	if type(class) ~= "string" or issecretvalue(class) then return nil end
+	local kept = classColors[class]
+	if kept == nil then
+		local color = C_ClassColor.GetClassColor(class)
+		kept = color and { color:GetRGB() } or false
+		classColors[class] = kept
+	end
+	return kept or nil
+end
+
 local function ClassColor(unit)
 	local _, class = UnitClass(unit)
-	local color = class and C_ClassColor.GetClassColor(class)
-	if color then return color:GetRGB() end
+	local c = ns.ClassColor(class)
+	if c then return c[1], c[2], c[3] end
 end
 
 -- r, g, b, and true when that is their class's color.
@@ -240,12 +273,50 @@ end
 
 local SPECIAL = { elite = true, rare = true, rareelite = true, worldboss = true }
 
+-- A unit's color as a table, one table for each color: the game writes a unit's tooltip again and again while you
+-- point at it, a group's frames crossed wear a few colors between them, and the cards read these (Wing.lua). Never
+-- changed once made. (The colors are class and reaction colors: past a few dozen, the list starts again.)
+local inks = { by = {}, n = 0, MOST = 64 }
+local function Same(l, key, r, g, b, a)
+	if issecretvalue(r) or issecretvalue(g) or issecretvalue(b) or issecretvalue(a) then return { r, g, b, a } end
+	if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" or r ~= r or g ~= g or b ~= b or a ~= a then
+		return { r, g, b, a }
+	end
+	local byR = inks.by[r]
+	if not byR then
+		byR = {}
+		inks.by[r] = byR
+	end
+	local byG = byR[g]
+	if not byG then
+		byG = {}
+		byR[g] = byG
+	end
+	local byB = byG[b]
+	if not byB then
+		byB = {}
+		byG[b] = byB
+	end
+	local t = byB[a or false]
+	if not t then
+		if inks.n >= inks.MOST then
+			inks.by, inks.n = {}, 0
+		end
+		t = { r, g, b, a }
+		byB[a or false], inks.n = t, inks.n + 1
+	end
+	return t
+end
+if Shy.Memory and Shy.Memory.Cache then
+	Shy.Memory.Cache("tip: a unit's colors", function() inks.by, inks.n = {}, 0 end, function() return inks.n end)
+end
+
 local function StyleUnit(tip, unit)
 	local l = Look(tip)  -- capture before recoloring
-	l.unit = true
+	l.unit, l.based = true, nil
 	local r, g, b, classed = UnitColor(unit)
 	-- Their class's color, for the card's plate: an ally's name wears it there (Unit.lua).
-	l.class = classed and { r, g, b } or nil
+	l.class = classed and Same(l, "classKept", r, g, b) or nil
 
 	local br, bg, bb
 	if db.colorBorder then br, bg, bb = r, g, b end
@@ -254,7 +325,7 @@ local function StyleUnit(tip, unit)
 	if br then
 		SetBorder(tip, br, bg, bb, 1)
 		l.dressed = true
-		l.edge = { br, bg, bb }
+		l.edge = Same(l, "edgeKept", br, bg, bb)
 	end
 
 	if not r then return end
@@ -264,10 +335,10 @@ local function StyleUnit(tip, unit)
 		local t = db.bgTint
 		SetCenter(tip, cr + (r - cr) * t, cg + (g - cg) * t, cb + (b - cb) * t, ca)
 		l.dressed = true
-		l.wash = { r, g, b, t }
+		l.wash = Same(l, "washKept", r, g, b, t)
 	end
 	if db.colorHealth then
-		l.health = { r, g, b }
+		l.health = Same(l, "healthKept", r, g, b)
 		tip.StatusBar:SetStatusBarColor(r, g, b)
 	end
 end
@@ -417,9 +488,14 @@ local function Warn(tip, unit)
 	local grade, level, above = Danger(unit)
 	if not grade then return end
 	local l = Look(tip)
-	l.unit = true
+	l.unit, l.based = true, nil
 	local color = Arm(tip, grade)
-	l.danger = { color = { Lit(color, 0.3) }, pace = PACE[grade][1], base = color, above = above }
+	local d = l.dangerKept
+	if not (d and d.base == color and d.above == above and d.pace == PACE[grade][1]) then
+		d = { color = { Lit(color, 0.3) }, pace = PACE[grade][1], base = color, above = above }
+		l.dangerKept = d
+	end
+	l.danger = d
 	LevelLine(tip, level, above, color)
 end
 
@@ -516,7 +592,10 @@ end
 
 -- Every tooltip back to its base look. A unit's colors come again with its next tooltip.
 function ns.Looks()
-	for tip in pairs(looks) do ResetLook(tip) end
+	for tip in pairs(looks) do
+		Unbased(tip, true)
+		ResetLook(tip)
+	end
 	-- Wing.lua may be missing until the client restarts.
 	if ns.Wing then ns.Wing.Apply() end
 end
@@ -539,34 +618,51 @@ end
 Shy:On("SHY_THEME", function()
 	if not db then return end
 	for tip, l in pairs(looks) do
-		if not l.unit then ResetLook(tip) end
+		l.frosted = nil
+		if not l.unit then
+			l.based = nil
+			ResetLook(tip)
+		end
 	end
 end)
 
 -- Hooks
+
+-- A tooltip at the cursor, looked at as the mouse moves, your target changes or the unit under the mouse does.
+-- (The mouse has no event: the family's one look at it a frame tells us when it moved. A still mouse costs nothing.)
+local function Watch(tip)
+	if OverTarget(tip) then
+		tip:Hide()
+		return
+	end
+	if db.enabled and db.follow then PlaceAtCursor(tip) end
+	if db.instantHide then
+		-- The unit is secret in instances and combat; the default fade is kept then.
+		local _, unit = tip:GetUnit()
+		if not issecretvalue(unit) and unit == "mouseover" then
+			local exists = UnitExists("mouseover")
+			if not issecretvalue(exists) and not exists then tip:Hide() end
+		end
+	end
+end
+local Watched = Shy.Clocked("tip: tooltips at the cursor", function()
+	if not db then return end
+	for tip in pairs(defaultAnchored) do
+		if tip:IsShown() then Watch(tip) end
+	end
+end)
+Shy.Hover.OnCursor(Watched)
+local told = CreateFrame("Frame")
+told:RegisterEvent("PLAYER_TARGET_CHANGED")
+told:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+-- (The next frame: the game writes the new unit into its tooltip after it says so.)
+told:SetScript("OnEvent", function() if next(defaultAnchored) then C_Timer.After(0, Watched) end end)
 
 local function HookTooltip(tip)
 	if hooked[tip] then return end
 	hooked[tip] = true
 	-- Any later SetOwner means someone else chose an anchor.
 	hooksecurefunc(tip, "SetOwner", function(self) defaultAnchored[self] = nil end)
-	tip:HookScript("OnUpdate", function(self)
-		if not defaultAnchored[self] then return end
-		-- (Targeted while the mouse rests on it.)
-		if OverTarget(self) then
-			self:Hide()
-			return
-		end
-		if db.enabled and db.follow then PlaceAtCursor(self) end
-		if db.instantHide then
-			-- The unit is secret in instances and combat; the default fade is kept then.
-			local _, unit = self:GetUnit()
-			if not issecretvalue(unit) and unit == "mouseover" then
-				local exists = UnitExists("mouseover")
-				if not issecretvalue(exists) and not exists then self:Hide() end
-			end
-		end
-	end)
 	tip:HookScript("OnShow", function(self)
 		if ns.Hushed(self) then self:Hide() end
 	end)
@@ -594,7 +690,10 @@ function T:OnLoad()
 		Look(tip)  -- capture Blizzard's colors first
 		-- Blizzard may have reset the colors while hidden.
 		tip:HookScript("OnShow", function(self)
-			if not looks[self].unit then ResetLook(self) end
+			if not looks[self].unit then
+				Unbased(self)
+				ResetLook(self)
+			end
 		end)
 	end
 	for _, name in ipairs(DRESSED) do Adopt(_G[name]) end
@@ -605,6 +704,7 @@ function T:OnLoad()
 			if tip:IsForbidden() or embedded or tip.IsEmbedded or not tip.NineSlice then return end
 			Adopt(tip)
 		end
+		Unbased(tip)
 		ResetLook(tip)
 	end)
 

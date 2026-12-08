@@ -108,6 +108,31 @@ function O.Hash(name)
 	return h
 end
 
+-- Whether an addon loaded now drives a piece of the game's ("minimap") that a part of Shy would drive too. Two
+-- hands on one frame clash, so that part stands down while it's here: decided or not yet, kept or not.
+-- (Asked on every paint: worked out once a piece, and again when an addon loads.)
+local drives = {}
+function O.Drives(piece)
+	local known = drives[piece]
+	if known == nil then
+		known = false
+		for i = 1, Shy.OTHERS_DRIVE and C_AddOns.GetNumAddOns() or 0 do
+			local name = C_AddOns.GetAddOnInfo(i)
+			if name and Shy.OTHERS_DRIVE[O.Hash(name)] == piece and C_AddOns.IsAddOnLoaded(name) then
+				known = true
+				break
+			end
+		end
+		drives[piece] = known
+	end
+	return known
+end
+do
+	local loads = CreateFrame("Frame")
+	loads:RegisterEvent("ADDON_LOADED")
+	loads:SetScript("OnEvent", function() wipe(drives) end)
+end
+
 -- A folder Shy knows by name: the job, while the Shy addon that does it is here.
 local ALL = { by = "ShyCore", say = "Already covered" }
 local function Known(name)
@@ -386,7 +411,7 @@ end
 
 -- LINE: an addon's line, its icon ICON, its name NAME and job JOB wide; HEAD: a group's heading, past GROUP lines.
 local K = {
-	WIDTH = 680, PAD = 14, GAP = 6, TEXT = 12, SMALL = 11, LINE = 34, HEAD = 28, GROUP = 7, ICON = 22, NAME = 120, JOB = 96, SWITCH = 76,
+	WIDTH = 680, PAD = 14, GAP = 6, TEXT = UI.TYPE.body, SMALL = UI.TYPE.note, LINE = 34, HEAD = 28, GROUP = 7, ICON = 22, NAME = 120, JOB = 96, SWITCH = 76,
 	BUTTON = 24, LEAST_BUTTON = 110,
 }
 
@@ -461,7 +486,7 @@ function O.Lines(parent, pad, y, list, keep, changed, width)
 			head.icon:SetSize(14, 14)
 			head.icon:SetPoint("LEFT", parent, "TOPLEFT", pad + 4, mid)
 			local shy = first.by and Shy.addons[first.by:sub(4)]
-			head.icon:SetTexture(shy and shy.icon or Shy.ICON)
+			UI.Mipped(head.icon, shy and shy.icon or Shy.ICON)
 			head.name = keep(UI.Text(parent, first.what or "Others", K.TEXT, true, C.head))
 			head.name:SetPoint("LEFT", head.icon, "RIGHT", 8, 0)
 			head.count = keep(UI.Text(parent, tostring(#members), K.SMALL, true, C.dim))
@@ -508,7 +533,7 @@ function O.Lines(parent, pad, y, list, keep, changed, width)
 		icon:SetPoint("TOPLEFT", 2, -2)
 		icon:SetPoint("BOTTOMRIGHT", -2, 2)
 		local shy = entry.by and Shy.addons[entry.by:sub(4)]
-		icon:SetTexture(shy and shy.icon or Shy.ICON)
+		UI.Mipped(icon, shy and shy.icon or Shy.ICON)
 		local name = keep(UI.Text(parent, entry.title, K.TEXT, true, C.text))
 		name:SetPoint("LEFT", well, "RIGHT", 8, 0)
 		name:SetWidth(K.NAME)
@@ -538,7 +563,7 @@ function O.Lines(parent, pad, y, list, keep, changed, width)
 		rule:SetPoint("TOPLEFT", parent, "TOPLEFT", pad - 4, -(y + K.LINE))
 		rule:SetPoint("TOPRIGHT", parent, "TOPLEFT", width - pad + 4, -(y + K.LINE))
 		rule:SetHeight(1)
-		UI.Paint(rule, C.border, 0.45)
+		UI.Paint(rule, C.border, UI.RULE.row)
 		lines[#lines + 1] = { well = well, name = name, job = job, by = by, state = state, mark = mark, button = button, entry = entry }
 		y = y + K.LINE
 	end
@@ -578,7 +603,7 @@ function O.Tell(lines)
 		UI.Ink(row.state, color)
 		row.mark:SetShown(glyph ~= nil)
 		if glyph then
-			row.mark:SetTexture(glyph)
+			UI.Mipped(row.mark, glyph)
 			UI.Tint(row.mark, color)
 		end
 		local a = on and 1 or 0.45
@@ -633,6 +658,11 @@ local function Create()
 	end)
 	win.go:SetPrimary(true)
 	win.go:SetPoint("BOTTOMRIGHT", win.body, "BOTTOMRIGHT", -K.PAD, K.PAD)
+	-- Reload: the click itself reloads, keeping those left on first. No second panel to press.
+	Shy.HUD.ReloadKey(win.go, function() return O.Asks(shown) == "reload" and not Waits() end, function()
+		O.KeepOn(shown)
+		open = false
+	end)
 	win.keep:SetPoint("RIGHT", win.go, "LEFT", -K.GAP, 0)
 end
 

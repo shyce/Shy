@@ -27,7 +27,7 @@ local function Option(feature, o)
 	entry.key = "options." .. feature.id .. "." .. o.key
 	entry.set = function(v) feature:SetOption(o.key, v) end
 	if o.kind == "slider" then
-		entry.min, entry.max, entry.step, entry.format = o.min, o.max, o.step, o.format
+		entry.min, entry.max, entry.step, entry.format, entry.widest = o.min, o.max, o.step, o.format, o.widest
 	elseif o.kind == "dropdown" then
 		entry.items = o.items
 	elseif o.kind == "input" then

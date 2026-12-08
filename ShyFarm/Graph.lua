@@ -13,9 +13,9 @@ local CAPTION = { items = "AN HOUR", gold = "GOLD AN HOUR" }
 function ns.Graph(parent, width, height)
 	local g = CreateFrame("Button", nil, parent)
 	g:SetSize(width, height)
-	g.caption = UI.Text(g, "", 9, true, C.dim)
+	g.caption = UI.Text(g, "", UI.TYPE.tiny, true, C.dim)
 	g.caption:SetPoint("TOPLEFT", 0, 0)
-	g.figure = UI.Words(g, UI.NameFont(11), C.text, { justify = "RIGHT" })
+	g.figure = UI.Words(g, UI.NameFont(UI.TYPE.note), C.text, { justify = "RIGHT" })
 	g.figure:SetPoint("TOPRIGHT", 0, 1)
 	g.base = g:CreateTexture(nil, "ARTWORK")
 	g.base:SetHeight(1)
@@ -38,7 +38,7 @@ function ns.Graph(parent, width, height)
 		Skin.Hatch(bar)
 		g.bars[i] = bar
 	end
-	g.empty = UI.Text(g, "No sessions yet", 10, false, C.dim)
+	g.empty = UI.Text(g, "No sessions yet", UI.TYPE.small, false, C.dim)
 	g.empty:SetPoint("CENTER", 0, -K.HEAD / 2)
 
 	-- Draws an item's sessions in the graph's mode.

@@ -24,7 +24,8 @@
 --                                       -- { point, relativeTo, relativePoint, x, y }; w, h may be nil
 --   kit:Bar(statusBar, opts)            -- hatch fill (keeps the bar's color) over a dark hatched track.
 --                                       -- opts.track = false or a color. Returns the track's parts
---   kit:Track(statusBar, color)         -- the track alone (a cast bar, whose fill Blizzard keeps changing)
+--   kit:Track(statusBar, color)         -- the track alone (a cast bar, whose fill Blizzard keeps changing); color
+--                                       -- "ground": a share of the piece's ground (Skin.GroundTrack)
 --   kit:Art(texture, art, opts)         -- replace the art of a texture Blizzard shows and hides itself.
 --                                       -- art: a file or a color. opts: fit = region (x, y insets),
 --                                       -- slice, color, blend, coords = { l, r, t, b }, tile = true
@@ -41,7 +42,7 @@
 --   kit:Frame(owner, opts)              -- the square steel frame alone, for a bar. opts: x, y, to, color
 --   kit:Lit(texture, button, color)     -- a pushed / checked texture of Blizzard's as the slot's glow
 --   kit:Piece(texture, piece, to, opts) -- a texture Blizzard colors itself as a slot piece ("mark")
---   kit:Swipe(cooldown, opts)           -- cooldown swipe in the slot's shape (opts as Slot.Swipe's)
+--   kit:Swipe(cooldown, opts)           -- cooldown swipe over the slot (opts as Slot.Swipe's)
 --   kit:Plate(owner, opts)              -- flat panel with a thin border, for buttons, tabs, edit boxes.
 --                                       -- opts: key (more than one per frame), x, y or
 --                                       -- inset = { left, top, right, bottom }, to = region to cover
@@ -53,9 +54,12 @@
 --                                       -- the frame's art).
 --                                       -- panel = true: a UI.Panel look instead (windows);
 --                                       -- brackets = false for none.
+--                                       -- sunk = true: what it frames sinks under the look's shadow at
+--                                       -- its edges, inside its line (UI.LookSunk: a map in its panel)
 --                                       -- cap = true as well: a console piece; `title` is then the
 --                                       -- header's full height; cap = "both" adds a bar along the foot.
---                                       -- hud = true: uses the opacity setting (C.hud, C.hudStrip, C.hudMetal)
+--                                       -- hud = true (a piece) or window = true: the fill follows the
+--                                       -- Background (C.hud); strip and edge stay solid (C.hudStrip, C.hudMetal)
 --                                       -- A panel plate with hud or cap wears the theme's look (UI.lua, "The
 --                                       -- looks") and is dressed again when the look changes.
 --   kit:Head(owner, opts)               -- a Plate with the header of one of UI.HEAD's sizes, Blizzard's
@@ -67,6 +71,8 @@
 --
 --   kit:Has(region)
 --   kit:Restore()
+--   kit:Repaint(paint, ...)             -- paint(...) over what it wears (the theme changed): only what it leaves
+--                                       -- alone goes back (Kit:Begin)
 --
 -- Colors are { r, g, b } or { r, g, b, a }. A tint never changes alpha: Blizzard fades many textures itself.
 -- Skin.colors changes in place with the theme, but painted regions keep their color: repaint on "SHY_THEME".
@@ -74,7 +80,7 @@
 -- Never draw on a frame that lays itself out (action bars, the bag bar, the micro menu): Blizzard
 -- measures every region on those to size them. Draw on their buttons instead.
 --
--- Shy.Slot: the frame every icon uses, in one of three shapes picked on the hub.
+-- Shy.Slot: the square frame every icon stands in.
 --
 --   local slot = Shy.Slot.New(owner, opts)   -- see Slot.New
 --   slot:Set(opts)
@@ -90,35 +96,44 @@
 --   slot:Bare(bare)                     -- no frame, well only
 --   slot:Steel(color)                   -- frame color override
 --   slot:Fresh(fresh)                   -- the "new item" line of light
---   slot:Clip(region)                   -- mask another region to the shape
---   slot:Light(texture, color)          -- a pushed texture as the shape's glow
+--   slot:Light(texture, color)          -- a pushed texture as the frame's glow
 --   slot:Count(fontString)              -- style and place a stack count, its text sized for the slot (Slot.COUNT)
 --   Slot.CountSize(units), Slot.CountSeat()  -- a count of the game's on a slot, set through a kit: its text size for a
---                                       -- slot that wide, and where it stands in the shape worn (in from the right, up)
---   slot.well, .frame, .lip, .new, .hover   -- pieces: fade them, never color them
+--                                       -- slot that wide, and where it stands (in from the right, up)
+--   Numbers on an icon (a count, a time left) stand inside its inner face at every size, never on its frame:
+--   Slot.Face(units, slim)              -- how far in a slot `units` across has its inner face (Slot.FACE of it;
+--                                       -- a slim slot's Slot.SLIM times less)
+--   Slot.NumberSize(room, widest, most, per, file, flags)   -- the largest whole size, `most` at most, at which
+--                                       -- `widest` (Slot.WIDEST: "99", "90m") fits `room` units with a pixel clear
+--                                       -- each side for its outline (`per`: pixels a unit, the screen's when nil)
+--   Slot.SeatNumber(fs, to, point, inset, size, file, up)   -- its figures `inset` inside `to` at `point` (TOP,
+--                                       -- BOTTOM, TOPRIGHT, RIGHT...; `up` the inset up or down, if not the same), by
+--                                       -- their ink rather than the string's box
+--   Slot.NumberSeat(point, inset, size, file, up) -> side, x, y   -- the same as an anchor, for a kit's Place
+--   Slot.NumberWidth(widest, size, file, flags)   -- how wide `widest` stands at `size`
+--   Slot.RoundRise(r, width)            -- how far up from a circle's foot a line `width` across first fits inside it
+--   slot:Count seats its count so, a pixel clear of the frame, and sizes it for the digits it says: two always fit
+--                                       -- at the slot's size, more take a smaller one
+--   slot.well, .frame, .lip, .new, .hover   -- pieces: fade them, never color them (.lip and .new are made as a
+--                                       -- state first shows them, or hidden as they are first asked for)
 --
---   Slot.Shape() / Slot.Set(shape)      -- "now", "cut" or "pocket"; Slot.SHAPES for a dropdown
 --   Slot.Style() / Slot.SetStyle(key)   -- the finish: "auto" (the look's own) or a key of Slot.STYLES (for a
 --                                       -- dropdown); Slot.StyleFor(look, pick) the finish a look wears
 --   opts.style, opts.look               -- a sample slot in a finish, or a look, of its own (a picker's card)
---   Slot.Follow(texture, piece, to, x, y, size)    -- any texture as a slot piece ("glow", "frame", "well",
---                                       -- "mark", or "mask" for a mask texture); Slot.Unfollow(texture). size: the
---                                       -- slot's width in units where `to` has none yet (else measured)
---   Slot.Swipe(cooldown, { inside, color, square, size }) / Slot.Unswipe(cooldown)
---   Slot.Ring(cooldown, { color, size })    -- the cooldown swipes the frame's band: a bezel running out
---   Slot.Square(point)                  -- is that corner of the shape square
---   Slot.Lipped()                       -- does the shape have a lip (a mark color goes on it)
+--   Slot.Follow(texture, piece, to, x, y)    -- any texture as a slot piece ("glow", "frame", "well", "mark", or
+--                                       -- "mask" for a mask texture); Slot.Unfollow(texture)
+--   Slot.Swipe(cooldown, { color, square }) / Slot.Unswipe(cooldown)
+--   Slot.Ring(cooldown, { color })      -- the cooldown swipes the frame's band: a bezel running out
 --   Slot.WellArt() / Slot.SetWellArt(percent)   -- how opaque the wells are (the Icon wells setting), 0 to 1
---   Slot.MarkApart()                    -- does a mark color go on a piece of its own (a lip, an inked slot's
---                                       -- tone), the frame keeping its color
+--   Slot.MarkApart()                    -- does a mark color go on a piece of its own (an inked slot's tone), the
+--                                       -- frame keeping its color
 --
--- Every drawn piece is drawn for each of Slot.LEVELS (units across, 2 texels a unit, its lines whole texels) and
--- a slot wears the level nearest its width: opts.size, else measured from its region. Slot.Level(units) is that
--- pick. "SHY_SLOT" fires after a shape change,
--- "SHY_SLOT_STYLE" after a finish change.
+-- Every drawn piece is one file holding each smaller size of itself, each drawn for its size with its lines at least
+-- a texel, laid so the game blends the two nearest the size shown: a slot of any size wears it over its whole region.
+-- "SHY_SLOT_STYLE" fires after a finish change.
 --
 -- Bars: every bar that shows an amount uses Skin.HATCH. It tiles horizontally at one texel per unit
--- (6 units per weave) and stretches vertically, so the weave is the same on every bar; a status bar
+-- (about 6.1 units a weave) and stretches vertically, so the weave is the same on every bar; a status bar
 -- crops its fill rather than squeezing it, so fill and track stay aligned. No gloss goes on it. A bar on
 -- the head's 34 unit plaque uses Skin.HATCH_TALL, the same weave drawn for that height (Skin.Hatch(t, true)).
 -- Skin.BAR is the plain fill, for strips too thin for the weave.
@@ -143,12 +158,14 @@ Skin.GLYPH = {
 	gear     = Shy.MEDIA .. "GlyphGear",      -- settings (12)
 	minus    = Shy.MEDIA .. "GlyphMinus",     -- collapse
 	plus     = Shy.MEDIA .. "GlyphPlus",      -- expand
-	tick     = Shy.MEDIA .. "GlyphCheckS",    -- a menu row's check (drawn for 12 units and under)
+	tick     = Shy.MEDIA .. "GlyphCheck",     -- a menu row's check
 	funnel   = Shy.MEDIA .. "GlyphFunnel",    -- what is shown: filters (12)
 	pin      = Shy.MEDIA .. "GlyphPin",       -- a pin of your own on a map (14)
 	maximize = Shy.MEDIA .. "GlyphMaximize",  -- fill the screen (8)
 	restore  = Shy.MEDIA .. "GlyphRestore",   -- back into its window (9)
 	chevron  = Shy.MEDIA .. "GlyphChevron",   -- points onward (7)
+	pageBack = Shy.MEDIA .. "GlyphPageBack",  -- a step back: a header's pager (12)
+	pageSkip = Shy.MEDIA .. "GlyphPageSkip",  -- past this step: a header's pager (12)
 	sword    = Shy.MEDIA .. "GlyphSword",     -- a fight: the damage meter's current segment (12)
 	sum      = Shy.MEDIA .. "GlyphSum",       -- everything added up: the meter's overall segment (12)
 	clock    = Shy.MEDIA .. "GlyphClock",     -- a time gone by: a fight picked from the meter's list (12)
@@ -159,10 +176,16 @@ Skin.GLYPH = {
 	star     = Shy.MEDIA .. "GlyphStar",      -- a favorite (12)
 	voice    = Shy.MEDIA .. "GlyphVoice",     -- a voice speaking: the quest window's voice key (12)
 	lens     = Shy.MEDIA .. "GlyphLens",      -- looking for something: the minimap's tracking with nothing found (12)
+	calendar = Shy.MEDIA .. "GlyphCalendar",  -- the days ahead: the minimap's calendar (12)
+	sun      = Shy.MEDIA .. "GlyphSun",       -- day: the minimap's dial (12)
+	moon     = Shy.MEDIA .. "GlyphMoon",      -- night: the minimap's dial (12)
+	locked   = Shy.MEDIA .. "GlyphLocked",    -- the screen locked: nothing is dragged out of layout mode (12)
+	unlocked = Shy.MEDIA .. "GlyphUnlocked",  -- the screen open: pieces move by their headers and handles (12)
+	mail     = Shy.MEDIA .. "GlyphMail",      -- mail waits for you: the minimap's letter (16)
 }
 
 -- Nine-slice margins, in texels.
-local FRAME_SLICE, GLOW_SLICE, WELL_SLICE = 5, 12, 12
+local FRAME_SLICE, GLOW_SLICE = 5, 12
 Skin.FRAME_SLICE, Skin.GLOW_SLICE = FRAME_SLICE, GLOW_SLICE
 
 -- Tints multiply grey art, so these are lighter than the flat palette in UI.colors.
@@ -182,17 +205,11 @@ local NINE_SLICE = {
 	"TopEdge", "BottomEdge", "LeftEdge", "RightEdge",
 }
 
-local function AnySecret(...)
-	for i = 1, select("#", ...) do
-		if issecretvalue((select(i, ...))) then return true end
-	end
-	return false
-end
-
--- False when the call errors or any result is secret.
-local function Read(region, method)
+-- False when the call errors or any result is secret. `one`: only the first is asked for, and only it is looked at.
+local function Read(region, method, one)
 	local ok, a, b, c, d = pcall(region[method], region)
-	if not ok or AnySecret(a, b, c, d) or a == nil then return false end
+	if not ok or issecretvalue(a) or a == nil then return false end
+	if not one and (issecretvalue(b) or issecretvalue(c) or issecretvalue(d)) then return false end
 	return true, a, b, c, d
 end
 
@@ -213,7 +230,7 @@ end
 
 -- Tiles horizontally, stretches vertically. A file only tiles when loaded with "REPEAT" wrap.
 local function Tile(texture, file)
-	texture:SetTexture(file, "REPEAT", "CLAMP")
+	UI.Mipped(texture, file, "REPEAT", "CLAMP")
 	texture:SetHorizTile(true)
 end
 
@@ -250,18 +267,35 @@ Skin.BARS = {
 	{ key = "gem", name = "Gem", file = Shy.MEDIA .. "BarGem" },            -- a rod of cut gem, step facets along it
 	{ key = "bark", name = "Bark", file = Shy.MEDIA .. "BarBark" },         -- a length of branch, its bark grooved along it
 	{ key = "galaxy", name = "Galaxy", file = Shy.MEDIA .. "BarGalaxy" },   -- black glass, a highlight along its top, stars in it
+	{ key = "cane", name = "Candy", file = Shy.MEDIA .. "BarCane" },        -- a stick of candy, stripes wound round it
 }
 local BAR_BY_KEY = {}
 for _, bar in ipairs(Skin.BARS) do BAR_BY_KEY[bar.key] = bar end
--- A look of its own file says its own (UI.LookKind's `bar`: a key, or a function giving one by its options).
-local function KindPick(look, field, known)
-	local kind = Shy.UI.LOOK_KINDS[look]
-	local pick = kind and kind[field]
-	if type(pick) == "function" then pick = pick() end
-	return known[pick] and pick or nil
+-- Every look says its own (its `bar`, `ground`, `slot`: a key, or a function giving one by its options). Asked by
+-- every bar and slot as it is painted: each answer kept by look until a look option changes (Theme.LookStamp, moved
+-- on before anyone is told, so no painter reads one gone stale). false: the look names none that is known.
+local picked, pickedAt = {}, -1
+local function LookPick(look, field, known)
+	local stamp = Shy.Theme.LookStamp()
+	if stamp ~= pickedAt then
+		wipe(picked)
+		pickedAt = stamp
+	end
+	local by = picked[field]
+	if not by then
+		by = {}
+		picked[field] = by
+	end
+	local pick = by[look]
+	if pick == nil then
+		pick = Shy.UI.LookSays(field, look)
+		if type(pick) == "function" then pick = pick() end
+		pick = known[pick] and pick or false
+		by[look] = pick
+	end
+	return pick or nil
 end
-local BAR_BY_LOOK = setmetatable({ forged = "hatch", steel = "glass", clear = "frosted", eclipse = "backlit", riveted = "machined" },
-	{ __index = function(_, look) return KindPick(look, "bar", BAR_BY_KEY) end })
+local BAR_BY_LOOK = setmetatable({}, { __index = function(_, look) return LookPick(look, "bar", BAR_BY_KEY) end })
 local hatched = setmetatable({}, { __mode = "k" })   -- texture -> tall?; status bar -> "bar"
 
 -- The pick: a design's key, or "auto" (the look's own).
@@ -271,10 +305,10 @@ function Skin.Bar()
 	return BAR_BY_KEY[key] and key or "auto"
 end
 
--- The design in use for a look: the pick, or the look's own.
+-- The design in use for a look (nil: the look worn): the pick, or the look's own.
 function Skin.BarFor(look)
 	local key = Skin.Bar()
-	if key == "auto" then key = BAR_BY_LOOK[look] or "hatch" end
+	if key == "auto" then key = BAR_BY_LOOK[look or Shy.Theme.Look()] or "hatch" end
 	return BAR_BY_KEY[key]
 end
 
@@ -283,10 +317,11 @@ function Skin.HatchFor(look, tall)
 	return tall and (bar.tall or bar.file) or bar.file
 end
 
--- The file a pick would give a look (a page showing a pick before it is made): "auto" is the look's own.
+-- The file a pick would give a look (a page showing a pick before it is made; nil: the look worn): "auto" is the
+-- look's own.
 function Skin.BarFile(pick, look)
 	local key = pick
-	if key == nil or key == "auto" or not BAR_BY_KEY[key] then key = BAR_BY_LOOK[look] or "hatch" end
+	if key == nil or key == "auto" or not BAR_BY_KEY[key] then key = BAR_BY_LOOK[look or Shy.Theme.Look()] or "hatch" end
 	return BAR_BY_KEY[key].file
 end
 
@@ -313,6 +348,7 @@ end
 function Skin.SetBar(key)
 	if key ~= "auto" and not BAR_BY_KEY[key] then return end
 	Shy.core.db.bar = key ~= "auto" and key or nil
+	if Shy.Theme.Later("SHY_BAR", Skin.Bar()) then return end   -- (refiled by SHY_THEME at the batch's end)
 	Refile()
 	Shy:Fire("SHY_BAR", Skin.Bar())
 end
@@ -381,9 +417,8 @@ function Skin.HealthRGB(key)
 		return Shy.Theme.HueColor(own[1] or 120, own[2], own[3])
 	end
 	if key == "class" then
-		local class = UnitClassBase("player")
-		local color = class and C_ClassColor.GetClassColor(class)
-		if color then return color:GetRGB() end
+		local r, g, b = Shy.Theme.ClassRGB(UnitClassBase("player"))
+		if r then return r, g, b end
 		return GAME_GREEN[1], GAME_GREEN[2], GAME_GREEN[3]
 	end
 	return Shy.Theme.PresetColor(key)
@@ -398,7 +433,9 @@ function Skin.HealthHSL()
 	return math.floor(h + 0.5) % 360, math.max(SR[1], math.min(SR[2], s)), math.max(LR[1], math.min(LR[2], l))
 end
 
-local function Told() Shy:Fire("SHY_HEALTH", Skin.HealthColor()) end
+local function Told()
+	if not Shy.Theme.Later("SHY_HEALTH", Skin.HealthColor()) then Shy:Fire("SHY_HEALTH", Skin.HealthColor()) end
+end
 
 function Skin.SetHealthColor(key)
 	if not Known(key) then return end
@@ -477,11 +514,11 @@ end
 
 -- The weave on a round face: the bars' crosshatch as a disc, strongest in the middle and fading evenly to
 -- the rim, on the face's own middle. One face's weave is the one look every circle wears, in the color of
--- what it holds: Skin.Weave makes it (a diameter a disc is made for: HatchDisc<N> in Media), Skin.WeaveTint
--- colors it as its face.
+-- what it holds: Skin.Weave makes it (the one disc, drawn for a face 40 across, holding each smaller size of itself),
+-- Skin.WeaveTint colors it as its face.
 function Skin.Weave(parent, diameter, layer, sub)
 	local t = parent:CreateTexture(nil, layer or "ARTWORK", nil, sub or 0)
-	t:SetTexture(Shy.MEDIA .. "HatchDisc" .. diameter)
+	UI.Mipped(t, Shy.MEDIA .. "HatchDisc")
 	t:SetSize(diameter, diameter)
 	t:SetPoint("CENTER")
 	return t
@@ -498,24 +535,42 @@ function Skin.NewKit()
 	return setmetatable({ seen = {}, own = {} }, Kit)
 end
 
-local function Entry(kit, region)
+-- An entry keeps, for each thing the kit changed on a region (`prop`), the game's own to put back. While a kit paints
+-- over itself (Kit:Begin), each change also marks its thing with that paint's number.
+local function Mark(kit, e, prop)
+	local sweep = kit.sweep
+	if not sweep then return end
+	local marks = e.marks
+	if not marks then
+		marks = {}
+		e.marks = marks
+	end
+	marks[prop] = sweep
+	e.at = sweep
+end
+
+local function Entry(kit, region, prop)
 	local e = kit.seen[region]
 	if not e then
 		e = {}
 		kit.seen[region] = e
 	end
+	if prop then Mark(kit, e, prop) end
 	return e
 end
 
+-- Whether the kit changed `region`; while it paints over itself, whether this paint has yet.
 function Kit:Has(region)
-	return self.seen[region] ~= nil
+	local e = self.seen[region]
+	if not e then return false end
+	return not self.sweep or e.at == self.sweep
 end
 
 -- Changing Blizzard's regions
 
 function Kit:Tint(texture, color, keepColors)
 	if not texture then return end
-	local e = Entry(self, texture)
+	local e = Entry(self, texture, "color")
 	if e.color == false then return end   -- secret color: left alone
 	local ok, r, g, b, a = Read(texture, "GetVertexColor")
 	if not ok then
@@ -524,7 +579,7 @@ function Kit:Tint(texture, color, keepColors)
 	end
 	if e.color == nil then
 		if not keepColors then
-			local okGray, wasGray = Read(texture, "IsDesaturated")
+			local okGray, wasGray = Read(texture, "IsDesaturated", true)
 			if not okGray then
 				e.color = false
 				return
@@ -534,6 +589,9 @@ function Kit:Tint(texture, color, keepColors)
 		e.color = { r, g, b }
 	end
 	if e.gray ~= nil then texture:SetDesaturated(true) end
+	-- (A color it holds already is not set again: a bar's every button is tinted at each paint.)
+	local SAME, abs = 0.002, math.abs
+	if abs(r - color[1]) < SAME and abs(g - color[2]) < SAME and abs(b - color[3]) < SAME then return end
 	texture:SetVertexColor(color[1], color[2], color[3], a)
 end
 
@@ -556,7 +614,7 @@ end
 
 function Kit:Text(fontString, color)
 	if not fontString then return end
-	local e = Entry(self, fontString)
+	local e = Entry(self, fontString, "text")
 	if e.text == false then return end
 	local ok, r, g, b, a = Read(fontString, "GetTextColor")
 	if not ok then
@@ -569,7 +627,7 @@ end
 
 function Kit:Justify(fontString, side)
 	if not fontString then return end
-	local e = Entry(self, fontString)
+	local e = Entry(self, fontString, "justify")
 	if not e.justify then e.justify = fontString:GetJustifyH() end
 	fontString:SetJustifyH(side)
 end
@@ -581,18 +639,23 @@ local fading = setmetatable({}, { __mode = "k" })   -- region -> { alpha = befor
 
 function Kit:Fade(region, alpha)
 	if not region then return end
-	local e = Entry(self, region)
+	local e = Entry(self, region, "alpha")
 	if e.alpha == false then return end
 	if e.alpha == nil then
 		local shared = fading[region]
 		if not shared then
-			local ok, was = Read(region, "GetAlpha")
+			local ok, was = Read(region, "GetAlpha", true)
 			if not ok then
 				e.alpha = false
 				return
 			end
 			shared = { alpha = was, kits = {} }
 			fading[region] = shared
+			if was == alpha then
+				shared.kits[self] = true
+				e.alpha = was
+				return
+			end
 		end
 		shared.kits[self] = true
 		e.alpha = shared.alpha
@@ -613,7 +676,7 @@ function Kit:HideRegions(frame)
 end
 
 local function KeepFont(kit, fontString)
-	local e = Entry(kit, fontString)
+	local e = Entry(kit, fontString, "font")
 	if not e.font then
 		local file, size, flags = fontString:GetFont()
 		e.font = { object = fontString:GetFontObject(), file = file, size = size, flags = flags }
@@ -645,7 +708,7 @@ end
 function Kit:ButtonFont(button, object)
 	local text = button and button:GetFontString()
 	if not text then return end
-	local e = Entry(self, button)
+	local e = Entry(self, button, "states")
 	if not e.states then e.states = { button:GetNormalFontObject(), button:GetHighlightFontObject(), button:GetDisabledFontObject() } end
 	if e.states[1] then button:SetNormalFontObject(object) end
 	if e.states[2] then button:SetHighlightFontObject(object) end
@@ -663,13 +726,13 @@ end
 
 function Kit:Unmask(texture, mask)
 	if not (texture and mask) then return end
-	Entry(self, texture).mask = mask
+	Entry(self, texture, "mask").mask = mask
 	texture:RemoveMaskTexture(mask)
 end
 
 function Kit:Crop(texture, left, right, top, bottom)
 	if not texture then return end
-	local e = Entry(self, texture)
+	local e = Entry(self, texture, "crop")
 	if not e.crop then e.crop = { texture:GetTexCoord() } end
 	texture:SetTexCoord(left, right, top, bottom)
 end
@@ -727,7 +790,7 @@ end
 -- Regions only (textures, font strings): never a Blizzard frame.
 function Kit:Place(region, width, height, ...)
 	if not region then return end
-	KeepPlace(Entry(self, region), region)
+	KeepPlace(Entry(self, region, "points"), region)
 	region:ClearAllPoints()
 	for i = 1, select("#", ...) do region:SetPoint(unpack((select(i, ...)))) end
 	if width then region:SetWidth(width) end
@@ -736,7 +799,7 @@ end
 
 function Kit:Bar(statusBar, opts)
 	if not statusBar then return end
-	local e = Entry(self, statusBar)
+	local e = Entry(self, statusBar, "bar")
 	if not e.bar then
 		local fill = statusBar:GetStatusBarTexture()   -- nil on a bar that has none yet
 		if fill then
@@ -753,7 +816,7 @@ local NO_OPTS = {}   -- read only
 function Kit:Art(texture, art, opts)
 	if not texture then return end
 	opts = opts or NO_OPTS
-	local e = Entry(self, texture)
+	local e = Entry(self, texture, "art")
 	-- Blizzard may have changed the atlas since the last call: restore to the current one. (The entry's own
 	-- record of an atlas is written again in place: art the game sets anew at every refresh makes nothing here.)
 	local atlas = AtlasOf(texture)
@@ -773,7 +836,7 @@ function Kit:Art(texture, art, opts)
 			if e.tiled == nil then e.tiled = texture:GetHorizTile() end
 			Tile(texture, art)
 		else
-			texture:SetTexture(art)
+			UI.Mipped(texture, art)
 			if e.tiled ~= nil then texture:SetHorizTile(false) end   -- tiled by an earlier call
 		end
 		if opts.coords then
@@ -783,14 +846,17 @@ function Kit:Art(texture, art, opts)
 		end
 	end
 	if opts.slice then
+		Mark(self, e, "sliced")
 		e.sliced = true
 		texture:SetTextureSliceMargins(opts.slice, opts.slice, opts.slice, opts.slice)
 	end
 	if opts.blend then
+		Mark(self, e, "blend")
 		if not e.blend then e.blend = texture:GetBlendMode() end
 		texture:SetBlendMode(opts.blend)
 	end
 	if opts.fit then
+		Mark(self, e, "points")
 		KeepPlace(e, texture)
 		Fit(texture, opts.fit, opts.x or 0, opts.y or 0)
 	end
@@ -803,61 +869,100 @@ local Slot = {}
 Shy.Slot = Slot
 
 Slot.SIZE, Slot.GAP = 37, 5   -- a bag slot and the gap between two
--- The sizes the drawn pieces are drawn for, in units: neighbours at most 1.23 times
--- apart, so a slot is never more than about a tenth off its drawing and its lines stay whole pixels.
-Slot.LEVELS = { 18, 22, 26, 30, 37, 45 }
--- The sizes a slot is built at, by name: each a level, so its art is drawn exactly for it. Build with these,
--- never a number of your own.
+-- The sizes a slot is built at, by name. Build with these, never a number of your own.
 Slot.SIZES = { tiny = 18, small = 22, compact = 26, medium = 30, bag = 37, button = 45 }
--- A stack count's text at each level: read on the picture without covering it (Slot.CountSize, slot:Count).
+-- A stack count's text by the size a slot is nearest: read on the picture without covering it (Slot.CountSize,
+-- slot:Count).
 Slot.COUNT = { [18] = 9, [22] = 9, [26] = 10, [30] = 10, [37] = 11, [45] = 12 }
-Slot.HALO = 3                 -- how far the halo reaches past the slot, in units (drawn into the halo piece)
-Slot.INSIDE = 3               -- how far inside its slot an action button's cooldown sits (drawn into swipeIn)
--- A level's drawing stands in the top left of a power-of-two canvas: the share of it the drawing holds, for a
--- piece (2 texels a unit) and for a halo (the slot and its reach).
-local DRAWN, HALO_DRAWN = {}, {}
-for _, level in ipairs(Slot.LEVELS) do
-	for _, out in ipairs({ { DRAWN, 2 * level }, { HALO_DRAWN, 2 * (level + 2 * Slot.HALO) } }) do
-		local side, canvas = out[2], 32
-		while canvas < side do canvas = canvas * 2 end
-		out[1][level] = side / canvas
-	end
-end
+local COUNTED = { 18, 22, 26, 30, 37, 45 }
+Slot.HALO = 3                 -- how far the halo reaches past a bag slot, in units: the same share of any slot
 
--- The level a slot `units` across wears: the nearest by ratio.
-function Slot.Level(units)
-	local best, off = Slot.SIZE, math.huge
-	for _, level in ipairs(Slot.LEVELS) do
-		local d = math.abs(math.log(units / level))
-		if d < off then best, off = level, d end
-	end
-	return best
-end
-
--- A stack count's text size for a slot `units` across (a count of your own, beside a slot).
+-- A stack count's text size for a slot `units` across (a count of your own, beside a slot): the nearest size's, by
+-- ratio.
 function Slot.CountSize(units)
-	return Slot.COUNT[Slot.Level(units)]
+	local best, off = Slot.SIZE, math.huge
+	for _, size in ipairs(COUNTED) do
+		local d = math.abs(math.log(units / size))
+		if d < off then best, off = size, d end
+	end
+	return Slot.COUNT[best]
 end
 
-Slot.SHAPES = {
-	{ value = "now", text = "Square" },
-	{ value = "cut", text = "Cut corners" },
-	{ value = "pocket", text = "Pocket" },
-}
-Slot.DESC = "Square is the plain frame. Cut corners trims two opposite corners. Pocket has a rounded foot and shows quality and debuff colors on its top lip only."
+-- A number on an icon (a count, a time left) stands inside the icon's inner face at every size the icon is shown:
+-- never on its frame, never past it. REF: the size a number is measured at; LEAST: the smallest it is ever made;
+-- EM: a figure's share of its size where the game can't be asked (the rounded face's).
+local NUMBER = { REF = 20, LEAST = 6, EM = 0.62, em = {} }
+Slot.FACE = 4.5 / 37                           -- the frame's share of a slot's side, in the widest finish
+Slot.SLIM = 1.6                                -- a slim slot's frame is drawn for a slot this many times as wide
+Slot.WIDEST = { stack = "99", time = "90m" }   -- the widest each says (a time: UI.AuraTime's)
+Slot.COUNT_DIGITS, Slot.COUNT_MOST = 2, 6      -- a slot's count is fitted for two digits at least, six at most
+
+function Slot.Face(units, slim)
+	return units * Slot.FACE / (slim and Slot.SLIM or 1)
+end
+
+-- How wide `widest` stands at a size of one, in that face.
+local function NumberEm(widest, file, flags)
+	local key = file .. "\n" .. flags .. "\n" .. widest
+	local em = NUMBER.em[key]
+	if em then return em end
+	local ruler = Shy.Theme.Ruler()
+	ruler:SetFont(file, NUMBER.REF, flags)
+	local w = ruler:GetUnboundedStringWidthForText(widest)
+	if type(w) ~= "number" or issecretvalue(w) or w <= 0 then return #widest * NUMBER.EM end   -- (asked again next time)
+	em = w / NUMBER.REF
+	NUMBER.em[key] = em
+	return em
+end
+
+function Slot.NumberSize(room, widest, most, per, file, flags)
+	file, flags = file or Shy.FONT_ROUNDED, flags or "OUTLINE"
+	per = per or Shy.Per(UIParent) or 1
+	local fit = math.floor((room - 2 / per) / NumberEm(widest, file, flags))
+	return math.max(NUMBER.LEAST, math.min(most, fit))
+end
+
+function Slot.NumberWidth(widest, size, file, flags)
+	return NumberEm(widest, file or Shy.FONT_ROUNDED, flags or "OUTLINE") * size
+end
+
+function Slot.NumberSeat(point, inset, size, file, up)
+	local face = Shy.Faces and Shy.Faces[((file or Shy.FONT_ROUNDED):lower():match("[^\\/]+$"))]
+	local fig = face and face.fig or 716
+	local under = face and ((face.up - face.down) / 2 - fig / 2) * size / 1000 or 0
+	local half = fig * size / 2000
+	up = up or inset
+	local y = point:find("TOP") and -(up + half) or point:find("BOTTOM") and up + half or 0
+	local side = point:find("LEFT") and "LEFT" or point:find("RIGHT") and "RIGHT" or "CENTER"
+	local x = side == "LEFT" and inset or side == "RIGHT" and -inset or 0
+	-- (The game centres a face's ascender and descender on the string's middle: its figures' middle lies `under` off.)
+	return side, x, y + under
+end
+
+function Slot.SeatNumber(fs, to, point, inset, size, file, up)
+	local side, x, y = Slot.NumberSeat(point, inset, size, file, up)
+	fs:ClearAllPoints()
+	fs:SetPoint(side, to, point, x, y)
+end
+
+function Slot.RoundRise(r, width)
+	local half = math.min(r, width / 2)
+	return r - math.sqrt(r * r - half * half)
+end
 
 -- The slot's finish: the look's own (Slot.Style() "auto"), or one picked from these on /shy or in the setup's
--- theme section (Slot.SetStyle). Each its own make, told apart at a glance: the frame piece (a shape's, see
--- SHAPES: the beveled frame, a glass rim, an obsidian bezel, an engraved line, a polished bezel, beveled
+-- theme section (Slot.SetStyle). Each its own make, told apart at a glance: the frame piece (the beveled frame, a glass rim, an obsidian bezel, an engraved line, a polished bezel, beveled
 -- brackets, a sunken socket, or none), its color at rest and when the slot is empty (a name in Skin.colors,
 -- "accent", a color, or a function giving one), the well's color when not the theme's, and when the halo of your color hugs the slot
 -- ("rest", "hover": under the mouse alone, or never). Every one is modelled (lit from the top left), none a flat
--- line. By look: Forged the beveled steel frame, Glass a glass rim in steel, Frosted the engraved line in light,
+-- line. By look: Forged the beveled steel frame, Glass a glass rim in steel, Frosted the engraved line in steel,
 -- Eclipse dark through and through (an obsidian bezel and a dark well, a filled slot the one bright thing; the
 -- halo under the mouse), Stitched by its leather (a neon line in black hide, a saddle stitch, a gilt rule), Riveted a bezel of brushed steel with a
 -- rivet at each corner (plain steel: the color is the icon's), Comic inked round by hand as its panels are (a
 -- stroke a side, swelling and thinning, heavier down the shadow sides, crossing at the corners; your color's halo
--- under the mouse), Grove three vines braided round it in their own colors. A finish whose frame can't carry a mark
+-- under the mouse), Grove three vines braided round it in their own colors. Rainbow Road wears Glass bevel: a bevel
+-- of black glass round its glass pane, lit at its inner edge (`frameTone`: its second layer worn in a tone of your
+-- color, so a gradient runs through a bar of them; `added`: as light). A finish whose frame can't carry a mark
 -- color (Inked's black ink a tint can't color; the Phosphor, Neon and Gilt frames' lines too fine to read, the Vine
 -- frame's own colors) names the piece its mark goes on instead (`mark`: Inked's flat tone
 -- inside the ink, the others' glowing band just inside the outline). The well under any finish is the look's own (GROUNDS).
@@ -865,15 +970,43 @@ local SLAB_WELL = { 0.05, 0.05, 0.06 }
 -- Obsidian's tint: the art keeps its body near black and its rim light, so the tint is a mid grey.
 local OBSIDIAN, OBSIDIAN_IDLE = { 0.62, 0.62, 0.68 }, { 0.42, 0.42, 0.46 }
 local PLAIN_STEEL, PLAIN_STEEL_IDLE = { 0.80, 0.81, 0.84 }, { 0.52, 0.53, 0.56 }
+-- Glass bevel's black glass: the art keeps its body near black and its lip bright, so the tint is a pale cool grey.
+-- Your color is its second layer, the glass's glow at its inner edge.
+local TRAIL = { glass = { 0.86, 0.88, 0.94 }, idle = { 0.62, 0.63, 0.68 } }
+-- A shade of your color: its hue, `s` of saturation at most, lightness `l`.
+local function Hued(s, l)
+	return function()
+		local Theme = Shy.Theme
+		local h, sat = Theme.ToHSL(Theme.Accent())
+		local r, g, b = Theme.FromHSL(h, math.min(sat, s), l)
+		return { r, g, b }
+	end
+end
 -- Laced: the cord your color deepened, as the housings' lace is (it would crowd a bar of icons at full strength).
 local function Laced()
 	local r, g, b = Shy.Theme.Accent()
 	return { r * 0.7, g * 0.7, b * 0.7 }
 end
--- Gilt: the art's hide is dark and its rule light, so the tint is the gold itself.
-local GILT, GILT_IDLE = { 0.88, 0.70, 0.34 }, { 0.55, 0.44, 0.22 }
--- Vine: drawn in its own colors (tinted white), a little dimmer round an empty slot.
+-- Gilt: the art's hide is dark and its rule light, so the tint is the gilt itself (Theme.Gilt: the metal your color
+-- gilds in, as far as the look lets it: UI.LookKind's `gilt`); dimmer round an empty slot (IDLE of each channel).
+local GILT = { IDLE = { 0.55 / 0.88, 0.44 / 0.70, 0.22 / 0.34 } }
+function GILT.Leaf(idle)
+	local Theme = Shy.Theme
+	local kind = Shy.UI.LOOK_KINDS[Theme.Look()]
+	local r, g, b = Theme.Gilt(nil, kind and kind.gilt)
+	if idle then
+		local k = GILT.IDLE
+		r, g, b = r * k[1], g * k[2], b * k[3]
+	end
+	return { r, g, b }
+end
+local function Gilt() return GILT.Leaf(false) end
+local function GiltIdle() return GILT.Leaf(true) end
+-- Vine: drawn in its own colors (tinted white), a little dimmer round an empty slot. Its fine strands have a second
+-- layer over them (the frame's key), white and tinted a muted shade of your color: a row of icons stays calm in a
+-- bright accent, and a green one gives the vines' own green.
 local VINED, VINED_IDLE = { 1, 1, 1 }, { 0.72, 0.72, 0.72 }
+local VINE_KEY = Hued(0.36, 0.42)
 -- Inked: the art is the ink alone, white, and its tint is the ink's own black (full or empty), so an item's
 -- quality can color it as it does any frame. Black itself, nothing near it: the screen shows a dark tint lighter
 -- than its number (0.03 came out a tenth, a grey line where the ink was black). Its well is your color sunk DEEP of
@@ -881,48 +1014,81 @@ local VINED, VINED_IDLE = { 1, 1, 1 }, { 0.72, 0.72, 0.72 }
 -- reads round an empty slot as round a full one.
 local INKED = { 0, 0, 0 }
 local INK_WELL = { deep = 0.45 }
-function INK_WELL.color()
-	local r, g, b = Shy.Theme.Accent()
-	r, g, b = Shy.Theme.Sink(r, g, b, INK_WELL.deep)
-	return { r, g, b }
-end
 -- The wells, each the floor of a look's own material as its bars are (GROUND_BY_LOOK: whatever finish frames it).
 -- Each is drawn in `hands` hands (a slot wears one, picked when it is made, so a grid of empty slots never repeats a
 -- mark). Its art's body stands at `body` of its color, so the color is the theme's well lifted (lift) to put the body
 -- where the plain well was and let the material's light show over it, or a color of its own: Eclipse's and
 -- Charred's your color deepened (light leaking round a dark slab, fire in the cracks of char), Comic's your
--- color sunk in its own hue, Salvage's a neutral grey (its rust is drawn in its own colors), Lichen's a soft shade
--- of your color (LICHEN: its saturation at most, its lightness), as lichen grows in any color.
+-- color sunk in its own hue, Moss's and Lichen's soft shades of your color (its saturation at most, a lightness of
+-- their own), as each grows in any color. A well of two materials has a second layer (`key`: its color), drawn white
+-- over the first: Salvage's rust in your color over steel in a neutral grey, deep space's light round its glass in
+-- your color (its nebula keeps its own colors).
+-- Every well is a tone of your color (Theme.Tone), so in a gradient each takes the ramp where its slot stands. One
+-- of a grey material (Wash) takes the ramp's hue at its own lightness, WASH of the way, so a row of icons reads as one
+-- gradient; in one color it is as it always was.
+-- fillLight: a color asked for (a special bag's, deep) lighting a well whose color is its light, raised to this at
+-- its brightest channel, as bright as a theme color.
+local WELL = { wash = 0.6, fillLight = 0.85 }
+-- base: the well's color in one color (a table, or a function giving one), lifted by k.
+function WELL.Wash(base, k)
+	local fn = type(base) == "function"
+	return Shy.Theme.Tone(function()
+		local c = fn and base() or base
+		local r, g, b = c[1] * k, c[2] * k, c[3] * k
+		return r > 1 and 1 or r, g > 1 and 1 or g, b > 1 and 1 or b
+	end, function(r, g, b)
+		local c = fn and base() or base
+		local cr, cg, cb = c[1], c[2], c[3]
+		local y = 0.299 * r + 0.587 * g + 0.114 * b
+		if y > 0.001 then
+			local s, w = (0.299 * cr + 0.587 * cg + 0.114 * cb) / y, WELL.wash
+			cr, cg, cb = cr + (r * s - cr) * w, cg + (g * s - cg) * w, cb + (b * s - cb) * w
+		end
+		return cr * k, cg * k, cb * k
+	end)
+end
 local function Lifted(k)
-	return function()
-		local w = Shy.Skin.colors.well
-		return { math.min(1, w[1] * k), math.min(1, w[2] * k), math.min(1, w[3] * k) }
-	end
+	return WELL.Wash(C.well, k)
 end
 local function Deepened(k)
-	return function()
+	return Shy.Theme.Tone(function()
 		local r, g, b = Shy.Theme.Accent()
-		return { r * k, g * k, b * k }
-	end
+		return r * k, g * k, b * k
+	end, function(r, g, b) return r * k, g * k, b * k end)
 end
--- The game's own icon art, as its action buttons wear it in this client (ActionButtonTemplate.xml): a frame and a
--- well of the kit like any other, worn by the game's own look and yours to pick in any. `wider`: the frame stands a unit
--- past the right of its button (46 on a 45). Its color is the theme's metal (Slot.GameMetal), as the game's bars are.
-local GAME = { frame = "UI-HUD-ActionBar-IconFrame", full = "UI-HUD-ActionBar-IconFrame-Background",
-	empty = "ui-hud-actionbar-iconframe-slot", wider = 1,
+-- A shade of your color for a well: its hue, `s` of saturation at most, lightness `l`.
+function WELL.Hued(s, l)
+	local function Of(r, g, b)
+		local Theme = Shy.Theme
+		local h, sat = Theme.ToHSL(r, g, b)
+		return Theme.FromHSL(h, sat < s and sat or s, l)
+	end
+	return Shy.Theme.Tone(function() return Of(Shy.Theme.Accent()) end, Of)
+end
+-- Inked's well: your color sunk (INK_WELL).
+WELL.ink = Shy.Theme.Tone(function()
+	local r, g, b = Shy.Theme.Accent()
+	return Shy.Theme.Sink(r, g, b, INK_WELL.deep)
+end, function(r, g, b) return Shy.Theme.Sink(r, g, b, INK_WELL.deep) end)
+-- A well's second layer in your color itself, the ramp's own where it stands.
+WELL.key = Shy.Theme.Tone(function() return Shy.Theme.Accent() end, function(r, g, b) return r, g, b end)
+-- The slab under a finish with no well of the look's, and the plain well.
+WELL.slab = WELL.Wash(SLAB_WELL, 1)
+WELL.plain = WELL.Wash(C.well, 1)
+-- The game's own action button (ActionButtonTemplate.xml), drawn again as a frame and a well of the kit like any
+-- other: worn by the game's own look and yours to pick in any. The game's art is a texel a unit with no smaller sizes,
+-- made to stand over the world: on a dark ground its line goes faint and its slot vanishes. Ours keeps its make, at
+-- every size, for any ground: the frame (piece "forever"), and the wells under an icon and of an empty slot (pieces).
+-- Its color is the theme's metal (Slot.GameMetal), as the game's bars are.
+local GAME = { frame = "forever", full = "foreverWell", empty = "foreverEmpty",
 	-- A slot of your bags (opts.bag) wears the game's bags' own (ContainerFrame.lua): an empty one its blank slot (its
 	-- bag's icon over it, as in every look: slot:BagIcon), a filled one its slot under the item, and round it the white
 	-- frame the game colors by the item's quality.
 	bagFull = "bags-item-slot64", bagEmpty = "bags-item-slot-blank", bagFrame = "Interface\\Common\\WhiteIconFrame" }
 local BAG_ICON = { 0.5, 0.5, 0.5, 0.6 }
 local WHITE = { 1, 1, 1 }
-local LICHEN = { s = 0.5, l = 0.62 }
-function LICHEN.color()
-	local Theme = Shy.Theme
-	local h, s = Theme.ToHSL(Theme.Accent())
-	local r, g, b = Theme.FromHSL(h, math.min(s, LICHEN.s), LICHEN.l)
-	return { r, g, b }
-end
+-- The game's well, in the theme's metal (Slot.GameMetal).
+WELL.game = WELL.Wash(function() return (Slot.GameMetal("well")) end, 1)
 local GROUNDS = {
 	game = { name = "Forever", hands = 0, body = 1, game = true },                  -- the game's own slot, as its buttons have it
 	forged = { file = "WellForged", hands = 1, body = 0.5, color = Lifted(2.0) },      -- a knurled steel floor
@@ -932,37 +1098,34 @@ local GROUNDS = {
 	hide = { file = "WellHide", hands = 1, body = 0.38, color = Lifted(2.6) },         -- padded leather, its grain pressed in
 	brushed = { file = "WellBrushed", hands = 1, body = 0.5, color = Lifted(2.0) },    -- brushed steel, sunk under its bezel
 	bronze = { file = "WellBronze", hands = 2, body = 0.5, color = Lifted(2.0) },      -- hammered bronze
-	rust = { file = "WellRust", hands = 3, body = 0.36, color = { 0.50, 0.49, 0.48 } },   -- scrap steel, rust blooming on it
+	rust = { file = "WellRust", hands = 3, body = 0.36, color = { 0.50, 0.49, 0.48 }, key = WELL.key },   -- scrap steel, rust blooming on it
 	char = { file = "WellChar", hands = 3, body = 0.15, color = Deepened(0.55) },      -- char, fire in its cracks
-	ink = { file = "WellInk", hands = 3, body = 0.64, color = INK_WELL.color },        -- brushed, a dry glint across it
+	ink = { file = "WellInk", hands = 3, body = 0.64, color = WELL.ink },        -- brushed, a dry glint across it
 	scales = { file = "WellScales", hands = 1, body = 0.42, color = Lifted(2.6) },     -- black reptile hide
 	bound = { file = "WellBound", hands = 1, body = 0.42, color = Deepened(0.5) },     -- polished leather, dyed deep
 	rain = { file = "WellRain", hands = 3, body = 0.12, color = Deepened(0.6) },       -- a dark screen, a little rain in it
-	moss = { file = "WellMoss", hands = 3, body = 0.4, color = { 0.40, 0.62, 0.36 } }, -- dark loam, moss grown over it
-	lichen = { file = "WellMoss", hands = 3, body = 0.4, color = LICHEN.color },      -- the same loam, lichen in your color over it
-	galaxy = { file = "WellGalaxy", hands = 3, body = 0.5, color = { 0.5, 0.5, 0.5 } },  -- deep space in black glass (in its own colors)
+	moss = { file = "WellMoss", hands = 3, body = 0.4, color = WELL.Hued(0.265, 0.49) },  -- dark loam, moss in your color grown over it
+	lichen = { file = "WellMoss", hands = 3, body = 0.4, color = WELL.Hued(0.5, 0.62) },  -- the same loam, lichen in your color over it
+	galaxy = { file = "WellGalaxy", hands = 3, body = 0.5, color = { 0.5, 0.5, 0.5 }, key = WELL.key },  -- deep space in black glass
+	-- a sleek pane of glass, slightly rounded, lit through in your color (added: it is light; fillKey: a special
+	-- bag's color lights it too)
+	road = { file = "WellRoad", hands = 1, body = 1, color = { 1, 1, 1 }, key = WELL.key, added = true, fillKey = true },
 }
 Slot.GROUNDS = GROUNDS
 -- The wells to pick from (Slot.SetGround), in the order the theme's picker lists them, each by its name.
 local GROUND_NAMES = { forged = "Knurled steel", glass = "Dark glass", frost = "Frosted glass", obsidian = "Obsidian",
 	hide = "Padded leather", brushed = "Brushed steel", bronze = "Hammered bronze", rust = "Scrap steel", char = "Char",
 	ink = "Brushed ink", scales = "Reptile hide", bound = "Polished leather", rain = "Rain", moss = "Moss", lichen = "Lichen",
-	galaxy = "Deep space" }
+	galaxy = "Deep space", road = "Glass pane" }
 Slot.GROUND_ORDER = { "game", "forged", "glass", "frost", "obsidian", "hide", "brushed", "bronze", "rust", "char", "ink", "scales",
-	"bound", "rain", "moss", "lichen", "galaxy" }
+	"bound", "rain", "moss", "lichen", "galaxy", "road" }
 for key, name in pairs(GROUND_NAMES) do GROUNDS[key].name = name end
--- A look of its own file says its own (UI.LookKind's `ground`: a key, or a function giving one by its options).
-local GROUND_BY_LOOK = setmetatable({ forged = "forged", steel = "glass", clear = "frost", eclipse = "obsidian", riveted = "brushed" },
-	{ __index = function(_, look)
-		local kind = Shy.UI.LOOK_KINDS[look]
-		local pick = kind and kind.ground
-		if type(pick) == "function" then pick = pick() end
-		return GROUNDS[pick] and pick or nil
-	end })
+-- Every look says its own (its `ground`).
+local GROUND_BY_LOOK = setmetatable({}, { __index = function(_, look) return LookPick(look, "ground", GROUNDS) end })
 Slot.STYLES = {
 	{ key = "bevel", name = "Beveled", piece = "frame", color = "metal", empty = "idle" },
 	{ key = "hairline", name = "Glass rim", piece = "glass", color = "metal", empty = "idle" },
-	{ key = "etched", name = "Etched", piece = "double", color = "lit", empty = "idle" },
+	{ key = "etched", name = "Etched", piece = "double", color = "metal", empty = "idle" },
 	{ key = "dark", name = "Dark", piece = "obsidian", color = OBSIDIAN, empty = OBSIDIAN_IDLE, well = SLAB_WELL, halo = "hover" },
 	{ key = "lit", name = "Lit", piece = "obsidian", color = OBSIDIAN, empty = OBSIDIAN_IDLE, well = SLAB_WELL, halo = "rest" },
 	{ key = "band", name = "Steel band", piece = "band", color = "metal", empty = "idle" },
@@ -971,97 +1134,82 @@ Slot.STYLES = {
 	{ key = "stitched", name = "Stitched", piece = "stitch", color = "accent", empty = "accent", well = SLAB_WELL },
 	{ key = "laced", name = "Laced", piece = "lace", color = Laced, empty = Laced, well = SLAB_WELL },
 	{ key = "saddle", name = "Saddle stitch", piece = "saddle", color = "accent", empty = "accent", well = SLAB_WELL },
-	{ key = "gilt", name = "Gilt", piece = "gilt", color = GILT, empty = GILT_IDLE, well = SLAB_WELL, mark = "markBand" },
+	{ key = "gilt", name = "Gilt", piece = "gilt", color = Gilt, empty = GiltIdle, well = SLAB_WELL, mark = "markBand" },
 	{ key = "neon", name = "Neon", piece = "neon", color = "accent", empty = Laced, well = SLAB_WELL, mark = "markBand" },
 	{ key = "phosphor", name = "Phosphor", piece = "phosphor", color = "accent", empty = Laced, well = SLAB_WELL, mark = "markBand" },
-	{ key = "vine", name = "Vine", piece = "vine", color = VINED, empty = VINED_IDLE, well = SLAB_WELL, mark = "markBand", own = true },
+	{ key = "vine", name = "Vine", piece = "vine", color = VINED, empty = VINED_IDLE, well = SLAB_WELL, mark = "markBand", own = true,
+		frameKey = VINE_KEY },
 	{ key = "riveted", name = "Riveted", piece = "plate", color = PLAIN_STEEL, empty = PLAIN_STEEL_IDLE },
-	{ key = "inked", name = "Inked", piece = "ink", color = INKED, empty = INKED, well = INK_WELL.color, halo = "hover", mark = "inkTone" },
-	{ key = "game", name = "Forever", piece = "game", game = true, own = true },
+	{ key = "inked", name = "Inked", piece = "ink", color = INKED, empty = INKED, well = WELL.ink, halo = "hover", mark = "inkTone" },
+	{ key = "trail", name = "Glass bevel", piece = "trail", color = TRAIL.glass, empty = TRAIL.idle, well = SLAB_WELL, halo = "hover",
+		frameTone = WELL.key, added = true },
+	{ key = "game", name = "Forever", piece = "forever", game = true, own = true },
 	{ key = "none", name = "No frame", piece = false, color = "metal", empty = "idle" },
 }
 local STYLE_BY_KEY = {}
 for _, style in ipairs(Slot.STYLES) do STYLE_BY_KEY[style.key] = style end
--- A look of its own file says its own (UI.LookKind's `slot`).
-local STYLE_BY_LOOK = setmetatable({ forged = "bevel", steel = "hairline", clear = "etched", eclipse = "dark", riveted = "riveted" },
-	{ __index = function(_, look)
-		local kind = Shy.UI.LOOK_KINDS[look]
-		local pick = kind and kind.slot
-		if type(pick) == "function" then pick = pick() end
-		return STYLE_BY_KEY[pick] and pick or nil
-	end })
+-- Every look says its own (its `slot`).
+local STYLE_BY_LOOK = setmetatable({}, { __index = function(_, look) return LookPick(look, "slot", STYLE_BY_KEY) end })
 
 local MEDIA = Shy.MEDIA
 local SOLID = "Interface\\Buttons\\WHITE8X8"
-local SHADE = { 0, 0, 0, 0.64 }   -- the default swipe color (CooldownFrameTemplate)
+local SHADE = Shy.Theme.SWIPE   -- the default swipe color (CooldownFrameTemplate)
 
--- A shape's pieces (a drawn one's file is its name and a level, Slot.LEVELS):
---   frame, well, glow   nine slices, or art drawn for the shape
+-- The slot's pieces, each a file holding every smaller size of itself (SlotNow<File>):
+--   frame, well, glow   the beveled steel frame, the plain well, the frame as light
 --   flat                hairline frame, for display-only slots (a remembered slot: a print of the hardware)
 --   new                 the "new item" line inside the frame
---   lip                 takes the mark color instead of the frame
---   mask                clips the icon
---   swipe, swipeIn      cooldown swipe: filling the slot, or 3 units inside it
 --   ring                the frame's band alone: a bezel that runs out
---   halo                light round the slot, past it by Slot.HALO
---   count               stack count offset from the bottom right, in a 37-unit slot
---   square              which corners are square
---   band, glass, obsidian, double, corners, inset, stitch, plate, ink, lace, saddle, gilt   the finishes' frames
---                       (Slot.STYLES): a polished bezel, a glass rim, an obsidian bezel, an engraved line, beveled
---                       brackets, a sunken socket, a band of hide sewn round, a riveted bezel, a line inked by hand, a
---                       cord laced over hide, a saddle stitch, a gilt rule in polished hide, a neon line in black hide
+--   drop                a tab on the frame's foot with a dropdown's vee (slot:Drop)
+--   halo                light round the slot, past it by Slot.HALO on a bag slot (the same share of any)
+--   band, glass, obsidian, double, corners, inset, stitch, plate, ink, lace, saddle, gilt, neon, phosphor, vine, trail
+--                       the finishes' frames (Slot.STYLES)
 --   inkTone             the flat color inside the ink, where an inked slot's mark (a debuff's kind) shows
 --   markBand            a glowing band just inside the outline, where a fine-lined finish's mark shows
 --   quality, glint      an item's quality (slot:Quality): a line of its color round the slot's outer edge, and the
---                       light that line catches (the pocket has no line: its lip carries the color)
-local EVERY = { TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true }
-local DRAWN_PIECES = { "flat", "new", "ring", "drop", "halo", "band", "glass", "obsidian", "double", "corners", "inset", "stitch", "plate", "ink", "inkTone",
-	"lace", "saddle", "gilt", "neon", "phosphor", "vine", "markBand", "quality", "glint" }
-local FILES = { flat = "Flat", new = "New", ring = "Ring", drop = "Drop", halo = "Halo", band = "Band", glass = "Glass", obsidian = "Obsidian",
-	double = "Double", corners = "Corners", inset = "Inset", stitch = "Stitch", plate = "Plate", ink = "Ink", inkTone = "InkTone",
-	lace = "Lace", saddle = "Saddle", gilt = "Gilt", neon = "Neon", phosphor = "Phosphor", vine = "Vine", markBand = "MarkBand",
-	quality = "Quality", glint = "Glint",
-	frame = "Frame", well = "Well", glow = "Glow", mask = "Mask", swipe = "Swipe", swipeIn = "SwipeIn", lip = "Lip" }
--- A themed well's hands: pieces "ground<key>", "ground<key>2", ... (files <Shape><file>, <Shape><file>2, ...).
-local function GroundPiece(key, hand)
-	return "ground" .. key .. (hand > 1 and hand or "")
+--                       light that line catches
+--   vineKey             the vine finish's second layer, over its fine strands
+--   trailKey            the glass bevel finish's second layer: the glass's glow at its inner edge, added in your color
+--   forever, foreverWell, foreverEmpty   Forever's frame, and its wells under an icon and of an empty slot (GAME)
+local DRAWN_PIECES = { "frame", "well", "glow", "flat", "new", "ring", "drop", "halo", "band", "glass", "obsidian", "double", "corners",
+	"inset", "stitch", "plate", "ink", "inkTone", "lace", "saddle", "gilt", "neon", "phosphor", "vine", "vineKey", "trail", "trailKey", "markBand", "quality", "glint",
+	"forever", "foreverWell", "foreverEmpty" }
+local FILES = { frame = "Frame", well = "Well", glow = "Glow", flat = "Flat", new = "New", ring = "Ring", drop = "Drop", halo = "Halo",
+	band = "Band", glass = "Glass", obsidian = "Obsidian", double = "Double", corners = "Corners", inset = "Inset", stitch = "Stitch",
+	plate = "Plate", ink = "Ink", inkTone = "InkTone", lace = "Lace", saddle = "Saddle", gilt = "Gilt", neon = "Neon",
+	phosphor = "Phosphor", vine = "Vine", vineKey = "VineKey", trail = "Trail", trailKey = "TrailKey", markBand = "MarkBand", quality = "Quality", glint = "Glint",
+	forever = "Forever", foreverWell = "WellForever", foreverEmpty = "WellForeverEmpty" }
+-- A themed well's hands: pieces "ground<key>", "ground<key>2", ... (files SlotNow<file>, SlotNow<file>2, ...), and a
+-- well of two materials its second layer "ground<key>Key", ... (files SlotNow<file>Key, SlotNow<file>2Key, ...).
+local function GroundPiece(key, hand, second)
+	return "ground" .. key .. (hand > 1 and hand or "") .. (second and "Key" or "")
 end
 for key, ground in pairs(GROUNDS) do
 	for hand = 1, ground.hands do
-		local piece = GroundPiece(key, hand)
-		DRAWN_PIECES[#DRAWN_PIECES + 1] = piece
-		FILES[piece] = ground.file .. (hand > 1 and hand or "")
+		for _, second in ipairs(ground.key and { false, true } or { false }) do
+			local piece = GroundPiece(key, hand, second)
+			DRAWN_PIECES[#DRAWN_PIECES + 1] = piece
+			FILES[piece] = ground.file .. (hand > 1 and hand or "") .. (second and "Key" or "")
+		end
 	end
 end
-local function Pieces(name, own)
-	local shape = own
-	for _, piece in ipairs(DRAWN_PIECES) do shape[piece] = MEDIA .. name .. FILES[piece] end
-	for _, piece in ipairs({ "frame", "well", "glow", "mask", "swipe", "swipeIn" }) do
-		if shape[piece] == true then shape[piece] = MEDIA .. name .. FILES[piece] end
-	end
-	return shape
-end
-local SHAPES = {
-	now = Pieces("SlotNow", { frame = Skin.FRAME, well = Skin.WELL, glow = Skin.GLOW, count = { 3, 2 }, square = EVERY }),
-	cut = Pieces("SlotCut", { frame = true, well = true, glow = true, mask = true, swipe = true, swipeIn = true,
-		count = { 5, 2 }, square = { TOPRIGHT = true, BOTTOMLEFT = true } }),
-	pocket = Pieces("SlotPocket", { frame = true, well = true, glow = true, mask = true, swipe = true, swipeIn = true,
-		lip = MEDIA .. "SlotPocketLip", count = { 5, 3 }, square = { TOPLEFT = true, TOPRIGHT = true } }),
-}
-local SLICE = { [Skin.FRAME] = FRAME_SLICE, [Skin.WELL] = WELL_SLICE, [Skin.GLOW] = GLOW_SLICE }
+-- Piece -> its file. count: where a stack count stands, in from the bottom right of a 37-unit slot.
+local SQUARE = { count = { 3, 2 } }
+for _, piece in ipairs(DRAWN_PIECES) do SQUARE[piece] = MEDIA .. "SlotNow" .. FILES[piece] end
+-- The slim set (SlotSlim<File>): what a button's frame wears, drawn for a slot Slot.SLIM times as wide, so its every
+-- band is that much thinner. A slim slot wears these over the region it covers (on: region -> true), and so does art
+-- following it there. What has no slim drawing (a quality's line, the drop tab) wears the square's.
+local SLIM = { files = {}, on = setmetatable({}, { __mode = "k" }), pieces = { "frame", "glow", "new", "markBand", "inkTone",
+	"vineKey", "band", "glass", "obsidian", "double", "corners", "inset", "stitch", "plate", "ink", "lace", "saddle", "gilt",
+	"neon", "phosphor", "vine", "trail", "trailKey", "forever" } }
+for _, piece in ipairs(SLIM.pieces) do SLIM.files[piece] = MEDIA .. "SlotSlim" .. FILES[piece] end
 
-local slots = setmetatable({}, { __mode = "k" })       -- every slot, for shape changes
+local slots = setmetatable({}, { __mode = "k" })       -- every slot, dressed again when the finish changes
 -- A slot lives as long as its pieces do: a caller may keep no hold of the slot it made, and the game never
 -- collects a texture, so the slot is kept by its well (weak keys; the slot itself is held).
 local heldBy = setmetatable({}, { __mode = "k" })
 local following = setmetatable({}, { __mode = "k" })   -- texture -> { piece, to, x, y, size }
 local shaded = setmetatable({}, { __mode = "k" })      -- cooldown -> its swipe settings
-
-function Slot.Shape()
-	local db = Shy.core.db
-	local key = db and db.slot
-	return SHAPES[key] and key or "now"
-end
 
 -- The finish picked: a key of Slot.STYLES, or "auto" (the look's own).
 function Slot.Style()
@@ -1098,62 +1246,53 @@ end
 -- art (the native look) greyed and lit in your color (UI.NativeMetal); in any other the look's steel. Returns the
 -- color, and whether the art is greyed first. `part`: "bag", a bag slot's border, stays the game's in the native look
 -- (in your color it would read as an item's quality); "well" is lit only halfway, as the game's grounds are.
-function Slot.GameMetal(part)
+-- `gameArt`: whether the look keeps the game's art, when the caller has asked already.
+function Slot.GameMetal(part, gameArt)
 	local UI = Shy.UI
-	if UI.LookGameArt and UI.LookGameArt() then
-		local metal = part ~= "bag" and UI.NativeMetal and UI.NativeMetal(part == "well" and UI.NATIVE_GROUND or nil)
+	if gameArt == nil then gameArt = UI.LookGameArt and UI.LookGameArt() end
+	if gameArt then
+		local metal = part ~= "bag" and UI.NativeMetal and UI.NativeMetal(part == "well" and UI.NATIVE_GROUND_LIT or nil)
 		if metal then return metal, true end
 		return WHITE, false
 	end
 	return C.metal, true
 end
 
--- The game's well for a slot, as it stands: a bag's or a button's, empty or holding something.
+-- The game's well for a slot, as it stands: a bag's (the game's atlas) or a button's (our piece), empty or holding
+-- something.
 local function GameWell(slot)
 	if slot.bag then return slot.empty and GAME.bagEmpty or GAME.bagFull end
 	return slot.empty and GAME.empty or GAME.full
 end
 
--- The game's art on a slot's texture: its atlas over the slot's region (inset x, y), `wider` past its right.
-local function GameLay(texture, atlas, to, x, y, wider)
+-- The game's art on a slot's texture: its atlas over the slot's region (inset x, y).
+local function GameLay(texture, atlas, to, x, y)
+	Slot.Unlaid(texture)
 	texture:ClearTextureSlice()
 	texture:SetAtlas(atlas)
 	if not to then return end
 	texture:ClearAllPoints()
 	texture:SetPoint("TOPLEFT", to, "TOPLEFT", x, -y)
-	texture:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -x + (wider or 0), y)
+	texture:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -x, y)
 end
 
-local function Shape()
-	return SHAPES[Slot.Shape()]
-end
-
-function Slot.Lipped()
-	return Shape().lip ~= nil
-end
-
--- Where a stack count stands in a slot of the shape worn: in from its right edge, up from its foot (slot:Count seats
--- its own there; a count of the game's is placed there through a kit).
+-- Where a stack count stands in a slot: in from its right edge, up from its foot (slot:Count seats its own there; a
+-- count of the game's is placed there through a kit).
 function Slot.CountSeat()
-	local at = Shape().count
+	local at = SQUARE.count
 	return at[1], at[2]
 end
 
--- The piece a mark color goes on when it isn't the frame: the shape's lip, else the finish's own (nil: the frame).
--- A slot showing only a print of itself (flat) or no frame at all keeps it on the frame.
-local function MarkPiece(shape, style, flat)
-	if shape.lip then return "lip" end
+-- The piece a mark color goes on when it isn't the frame: the finish's own (nil: the frame). A slot showing only a
+-- print of itself (flat) or no frame at all keeps it on the frame.
+local function MarkPiece(style, flat)
 	if flat or style.piece == false then return nil end
 	return style.mark
 end
 
--- Does a mark color go on a piece of its own (a lip, an inked slot's tone), the frame keeping its own color?
+-- Does a mark color go on a piece of its own (an inked slot's tone), the frame keeping its own color?
 function Slot.MarkApart()
-	return MarkPiece(Shape(), Slot.StyleFor()) ~= nil
-end
-
-function Slot.Square(point)
-	return Shape().square[point] == true
+	return MarkPiece(Slot.StyleFor()) ~= nil
 end
 
 -- Without `to` the region keeps its anchors.
@@ -1164,73 +1303,105 @@ local function Over(region, to, x, y)
 	region:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -x, y)
 end
 
--- The level of a slot covering `to` inset by x: the size it was told (its caller knows it before the game has laid
--- the region out), else its measured width, else a bag slot's.
-local function LevelOf(to, x, size)
-	if size then return Slot.Level(size) end
-	local ok, width = Read(to, "GetWidth")
+-- The width of a slot covering `to` inset by x, in units: the size it was told (its caller knows it before the game
+-- has laid the region out), else its measured width, else a bag slot's.
+local function SizeOf(to, x, size)
+	if size then return size end
+	local ok, width = Read(to, "GetWidth", true)
 	width = (ok and width or 0) - 2 * (x or 0)
-	return Slot.Level(width > 0 and width or Slot.SIZE)
+	return width > 0 and width or Slot.SIZE
 end
 
--- A nine slice is fitted to the region. A drawn piece shows its level's drawing (the top left of its canvas)
--- stretched over the region, so the shape keeps its proportions and its lines their width.
-local function Lay(texture, shape, piece, to, x, y, level)
-	if piece == "mark" then piece = MarkPiece(shape, Slot.StyleFor()) or "frame" end
+-- A drawn piece: one file holding each smaller size of itself, laid so the game blends the two sizes nearest the
+-- one shown. On a region of the game's (theirs) nothing of ours is written: the file is laid as it is.
+local function Mip(texture, file, theirs)
+	if theirs then return texture:SetTexture(file, nil, nil, "TRILINEAR") end
+	return UI.Mipped(texture, file)
+end
+
+-- A piece is stretched over the region whole: each of its sizes is drawn with the slot's proportions, its lines their
+-- width.
+-- A slot's own piece keeps what it was last laid with (where and which file): only what changed is set again, so a
+-- slot dressed afresh as it stands costs a few reads. (The game's own regions are laid in full every time: the game
+-- may have moved them or set their art.) Something else that lays one of the pieces lets this go (Slot.Unlaid).
+local laid = setmetatable({}, { __mode = "k" })   -- texture -> { to, x, y, file }
+function Slot.Unlaid(texture) laid[texture] = nil end
+local function Lay(texture, piece, to, x, y, theirs)
+	local style = (piece == "mark" or piece == "frame") and Slot.StyleFor() or nil
+	if piece == "mark" then piece = MarkPiece(style) or "frame" end
 	-- Art following a slot's frame wears the finish's own frame (none for no frame).
 	if piece == "frame" then
-		local finish = Slot.StyleFor().piece
+		local finish = style.piece
 		if not finish then
+			laid[texture] = nil
 			texture:SetTexture(nil)
 			return
 		end
-		if finish == "game" then return GameLay(texture, GAME.frame, to, x, y, GAME.wider) end
 		piece = finish
 	end
-	local file = shape[piece]
-	local slice = SLICE[file]
-	Over(texture, to, x, y)
-	if slice then
-		texture:SetTexture(file)
-		texture:SetTexCoord(0, 1, 0, 1)
-		texture:SetTextureSliceMargins(slice, slice, slice, slice)
-	else
-		texture:SetTexture(file .. level)
+	local file = (to and SLIM.on[to] and SLIM.files[piece]) or SQUARE[piece]
+	if theirs then
+		Over(texture, to, x, y)
+		Mip(texture, file, true)
 		texture:ClearTextureSlice()
-		local d = (piece == "halo" and HALO_DRAWN or DRAWN)[level]
-		texture:SetTexCoord(0, d, 0, d)
+		texture:SetTexCoord(0, 1, 0, 1)
+		return
+	end
+	local was = laid[texture]
+	if not was then
+		was = {}
+		laid[texture] = was
+	end
+	if to and (was.to ~= to or was.x ~= x or was.y ~= y) then
+		was.to, was.x, was.y = to, x, y
+		Over(texture, to, x, y)
+	end
+	if was.file ~= file then
+		was.file = file
+		Mip(texture, file)
+		if was.clean then
+			was.clean = nil
+		else
+			texture:ClearTextureSlice()
+			texture:SetTexCoord(0, 1, 0, 1)
+		end
 	end
 end
 
--- A mask shows its level's drawing as the pieces do. The square shape has none, so a solid texture stands in.
-local function LayMask(mask, shape, to, x, y, level)
-	if shape.mask then
-		mask:SetTexture(shape.mask .. level, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-		mask:SetTexCoord(0, DRAWN[level], 0, DRAWN[level])
-	else
-		mask:SetTexture(Skin.WELL, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-		mask:SetTexCoord(0, 1, 0, 1)
-	end
+-- The game's well on a slot as it stands (GameWell): a bag's atlas, or a button's piece. Without `to` it keeps its
+-- anchors.
+local function LayGameWell(slot, to, x, y)
+	local art = GameWell(slot)
+	slot.wellArt = art
+	if slot.bag then return GameLay(slot.well, art, to, x, y) end
+	Lay(slot.well, art, to, x, y)
+end
+
+-- A mask over the slot: the whole of it, solid.
+local function LayMask(mask, to, x, y)
+	mask:SetTexture(Skin.WELL, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	mask:SetTexCoord(0, 1, 0, 1)
 	Over(mask, to, x, y)
 end
 
 local function LayFollower(texture, f)
-	local shape = Shape()
-	local level = LevelOf(f.to or texture, f.x, f.size)
 	if f.piece == "mask" then
-		LayMask(texture, shape, f.to, f.x, f.y, level)
+		LayMask(texture, f.to, f.x, f.y)
 	else
-		Lay(texture, shape, f.piece, f.to, f.x, f.y, level)
+		Lay(texture, f.piece, f.to, f.x, f.y, true)   -- (most are the game's own: a button's light, a dispel border)
 	end
 end
 
 -- piece: "glow", "frame", "well", "mark" (whichever piece takes a color: the frame, a lip, an inked slot's tone) or
 -- "mask".
--- to: region to cover, inset by x, y; nil keeps the texture's anchors. size: the slot's width in units (else
--- measured).
-function Slot.Follow(texture, piece, to, x, y, size)
-	local f = { piece = piece, to = to, x = x or 0, y = y or 0, size = size }
-	following[texture] = f
+-- to: region to cover, inset by x, y; nil keeps the texture's anchors.
+function Slot.Follow(texture, piece, to, x, y)
+	local f = following[texture]
+	if not f then
+		f = {}
+		following[texture] = f
+	end
+	f.piece, f.to, f.x, f.y = piece, to, x or 0, y or 0
 	LayFollower(texture, f)
 end
 
@@ -1238,54 +1409,43 @@ function Slot.Unfollow(texture)
 	following[texture] = nil
 end
 
--- The swipe shows its level's drawing (the cooldown's own size) through the cooldown's texture coordinates.
+-- The swipe: the game's solid shade, the art asked for, or the frame's band (a ring).
 local WHOLE, ORIGIN = nil, nil
 local function Shade(cooldown, f)
-	local shape = Shape()
-	local file = (f.ring and shape.ring) or (f.inside and shape.swipeIn) or (not f.inside and shape.swipe) or nil
-	if not file and not f.ours and not f.square then return end   -- square shape and still the default swipe
-	f.ours = file ~= nil or f.square ~= nil
+	local file = f.ring and SQUARE.ring or f.square
+	if not file and not f.ours then return end   -- still the default swipe
+	f.ours = file ~= nil
 	ORIGIN = ORIGIN or CreateVector2D(0, 0)
-	if file then
-		local level = LevelOf(cooldown, f.inside and -Slot.INSIDE or 0, f.size)   -- an inside one: the slot round it
-		cooldown:SetSwipeTexture(file .. level, f[1], f[2], f[3], f[4])
-		cooldown:SetTexCoordRange(ORIGIN, CreateVector2D(DRAWN[level], DRAWN[level]))
-	else
-		WHOLE = WHOLE or CreateVector2D(1, 1)
-		cooldown:SetSwipeTexture(f.square or SOLID, f[1], f[2], f[3], f[4])
-		cooldown:SetTexCoordRange(ORIGIN, WHOLE)
-	end
+	WHOLE = WHOLE or CreateVector2D(1, 1)
+	cooldown:SetSwipeTexture(file or SOLID, f[1], f[2], f[3], f[4])
+	cooldown:SetTexCoordRange(ORIGIN, WHOLE)
 end
 
--- What a cooldown was told, kept for the next change of shape.
+-- What a cooldown was told, kept for the next dress.
 local function Shaded(cooldown, opts)
 	local f = shaded[cooldown] or {}
 	shaded[cooldown] = f
 	local color = opts.color or SHADE
 	f[1], f[2], f[3], f[4] = color[1], color[2], color[3], color[4] or 1
-	f.size = opts.size or f.size
 	return f
 end
 
--- The cooldown's shade in the slot's shape. opts (all optional):
---   inside  the cooldown sits Slot.INSIDE units inside its button (action buttons)
+-- The cooldown's shade over the slot. opts (all optional):
 --   color   { r, g, b, a } (the game's own dark)
---   square  the swipe's art for the square shape, which has none of its own (else a solid one)
---   size    the slot's width in units, kept until another is given (else the cooldown's, measured)
+--   square  the swipe's art (else a solid one)
 -- A swipe texture can't be read back, so restoring sets the solid default.
 function Slot.Swipe(cooldown, opts)
 	opts = opts or {}
 	local f = Shaded(cooldown, opts)
-	f.inside, f.ring, f.square = opts.inside, nil, opts.square
+	f.ring, f.square = nil, opts.square
 	Shade(cooldown, f)
 end
 
 -- A bezel: the cooldown swipes the slot frame's band alone, so the frame itself runs out round the icon
--- (for the time left, leave the cooldown unreversed). opts: color { r, g, b, a }, size (as Slot.Swipe's).
--- Follows shape changes as Slot.Swipe does.
+-- (for the time left, leave the cooldown unreversed). opts: color { r, g, b, a }.
 function Slot.Ring(cooldown, opts)
-	local f = Shaded(cooldown, opts)
-	f.ring, f.inside = true, nil
+	local f = Shaded(cooldown, opts or {})
+	f.ring = true
 	Shade(cooldown, f)
 end
 
@@ -1310,14 +1470,34 @@ local function Tinted(region, c)
 	region:SetAlpha(alpha)
 end
 
+-- A well's color (a tone of yours, or a color of its own) at its alpha, through the theme so a tone follows a gradient;
+-- written only when it changes or something else faded it. (Its tint and its alpha are one value: the alpha rides on
+-- the tint.)
+local function Toned(region, c, a)
+	if region.shyTone == c and region.shyA == a then
+		local now = region:GetAlpha()
+		if (issecretvalue(now) or math.abs(now - a) < 0.004)
+			and (type(c) == "function" or (region.shyR == c[1] and region.shyG == c[2] and region.shyB == c[3])) then return end
+	end
+	region.shyTone, region.shyA = c, a
+	if type(c) == "function" then
+		region.shyR, region.shyG, region.shyB = c()
+		Shy.Theme.Tint(region, c, a)
+	else
+		region.shyR, region.shyG, region.shyB = c[1], c[2], c[3]
+		Shy.Theme.Tint(region, c[1], c[2], c[3], a)
+	end
+	region:SetAlpha(a)
+end
+
 local SlotMixin = {}
 SlotMixin.__index = SlotMixin
 
 -- The slot wears the finish (Slot.STYLES: the look's own, or the one picked). The mark and the steel colors
 -- still go on the frame. The halo is light round the outside of the slot (its own piece, reaching Slot.HALO past
 -- it, nothing over the picture), added to what is under it: on the slot's own layer when the finish has it at
--- rest, on the highlight layer when under the mouse alone.
-local HALO_ALPHA = 0.7
+-- rest, on the highlight layer when under the mouse alone. At rest it is a faint glow: a bar of icons stays calm.
+local HALO_ALPHA, HALO_REST = 0.7, 0.32
 
 local function Look()
 	return Shy.Theme.Look()
@@ -1343,8 +1523,8 @@ local function Hue(c)
 end
 
 -- A glazed slot's well (opts.glazed) is as clear as the Background setting makes the pieces round it, never
--- clearer than GLAZE: an empty slot still reads on a clear piece.
-local GLAZE = 0.35
+-- clearer than GLAZE (UI.GROUND.glaze): an empty slot still reads on a clear piece.
+local GLAZE = UI.GROUND.glaze
 
 -- A frame wearing no mark carries no more color than the steel does (CALM: the most chroma it keeps, the steel's
 -- share of your color at most), drawn toward its own grey: hues belong to the marks, so a plain item never reads as
@@ -1369,7 +1549,7 @@ end
 -- to pewter). So a border says white, grey, green, blue in every look alike: an item's frame wears its
 -- quality over steel whatever the finish wears empty (the Comic look's ink is black round an empty slot, light
 -- round a white item). Every finish's frame takes it: a frame is art in one color (a finish drawn in several,
--- `own`, keeps them under the line). The pocket carries the color on its lip; a print (flat) on its hairline.
+-- `own`, keeps them under the line). A print (flat) carries the color on its hairline.
 local QUALITY = {
 	glint = 0.55, light = 0.55, tone = 0.55, depth = 0.78, white = 0.8, dull = 0.5, worn = 0.9, pewter = { 0.15, 0.15, 0.17 },
 	bloom = { 0.16, 0.30, 0.42, 0.55 },
@@ -1426,13 +1606,12 @@ function QUALITY.Lay(slot)
 		slot.glint:SetBlendMode("ADD")
 		slot[#slot + 1], slot[#slot + 2] = slot.gem, slot.glint
 	end
-	local shape = slot.shape
-	if not shape.lip then Lay(slot.gem, shape, "quality", slot.to, slot.x, slot.y, slot.level) end
-	Lay(slot.glint, shape, "glint", slot.to, slot.x, slot.y, slot.level)
+	Lay(slot.gem, "quality", slot.to, slot.x, slot.y)
+	Lay(slot.glint, "glint", slot.to, slot.x, slot.y)
 end
 
--- The mark color goes on a piece of its own when there is one (the shape's lip, an inked slot's tone; slot.lip
--- wears it), else on the frame.
+-- The mark color goes on a piece of its own when the finish has one (an inked slot's tone, a fine-lined finish's band;
+-- slot.lip wears it), else on the frame.
 -- Greyed or not (the game's art, worn in a color): set only when it changes.
 local function Grey(region, on)
 	on = on and true or false
@@ -1440,41 +1619,153 @@ local function Grey(region, on)
 	region.shyGrey = on
 	region:SetDesaturated(on)
 end
+-- Shown or not, set only when it changes. Only the slot and its kit show and hide these pieces (a kit's own show and
+-- hide forget what was set: Own, LetGo).
+local function Shown(region, on)
+	on = on and true or false
+	if region.shyShown == on then return end
+	region.shyShown = on
+	region:SetShown(on)
+end
+-- The halo is made with the slot, hidden, so it draws under whatever else stands on its sublevel (a button's light
+-- shares it), as it always has; it is laid the first time it shows.
+local function LayHalo(slot)
+	slot.haloLaid = true
+	local reach = Slot.HALO * slot.size / Slot.SIZE
+	Lay(slot.halo, "halo", slot.to, slot.x - reach, slot.y - reach)
+end
+-- A piece only some states show (a mark's lip, the new line), made and laid the first time one asks for it. Nothing
+-- else on the button shares their sublevels. (Our own texture on the button: made the same in a fight.)
+local LATE_PIECES = { lip = { "OVERLAY", -8 }, new = { "OVERLAY", -7 } }
+local function SlotPiece(slot, name)
+	local t = rawget(slot, name)
+	if t then return t end
+	local p = LATE_PIECES[name]
+	t = slot.owner:CreateTexture(nil, p[1], nil, p[2])
+	slot[#slot + 1], slot[name] = t, t
+	Skin.Claim(t)
+	laid[t] = { clean = true }
+	t.shyShown = true   -- (made shown)
+	if name == "new" then
+		Lay(t, "new", slot.to, slot.x, slot.y)
+		if slot.dim then t:SetAlpha(QUALITY.faintNew) end
+	else
+		if slot.markPiece then Lay(t, slot.markPiece, slot.to, slot.x, slot.y) end
+		if slot.dim then t:SetAlpha(QUALITY.faint) end
+	end
+	return t
+end
+-- Made hidden ahead of a piece on its layer that must draw over it, as it always has (the frame's second layer over
+-- the lip, the quality's glint over the new line).
+local function Under(slot, name)
+	if not rawget(slot, name) then Shown(SlotPiece(slot, name), false) end
+end
+-- (Asked for from outside before any state showed it: made then, hidden, so slot.lip and .new are always there.)
+SlotMixin.__index = function(slot, key)
+	local v = SlotMixin[key]
+	if v ~= nil or not LATE_PIECES[key] or not rawget(slot, "owner") then return v end
+	Under(slot, key)
+	return rawget(slot, key)
+end
 
-local function Colors(slot)
-	local shape, mark, off = slot.shape, slot.mark, slot.off or slot.hidden
+-- A well's second layer, made the first time a slot wears a well of two materials. It follows the well: shown, hidden
+-- and faded with it, by whoever does so. It goes by what each call said, never by reading the well back: on an aura's
+-- button in a fight the well's state reads secret, and a secret can't say whether to show.
+local function KeyFollows(well, shown, alpha)
+	local slot = heldBy[well]
+	local key = slot and slot.wellKey
+	if not key then return end
+	if shown ~= nil then slot.wellShown = shown end
+	key:SetShown(slot.keyed == true and slot.wellShown ~= false)
+	if alpha ~= nil then key:SetAlpha(alpha) end   -- (a secret alpha may be handed on)
+end
+local FOLLOWS = {
+	Show = function(well) KeyFollows(well, true) end,
+	Hide = function(well) KeyFollows(well, false) end,
+	SetShown = function(well, shown)
+		if issecretvalue(shown) then return end
+		KeyFollows(well, shown and true or false)
+	end,
+	SetAlpha = function(well, alpha) KeyFollows(well, nil, alpha) end,
+}
+for method, fn in pairs(FOLLOWS) do FOLLOWS[method] = Shy.Clocked("slot: a well's second layer", fn) end
+local function WellKey(slot)
+	local key = slot.wellKey
+	if key then return key end
+	key = slot.owner:CreateTexture(nil, "BACKGROUND", nil, -7)
+	slot.wellKey = key
+	key:SetAlpha(slot.well:GetAlpha())
+	local shown = slot.well:IsShown()
+	if not issecretvalue(shown) then slot.wellShown = shown end
+	for method, fn in pairs(FOLLOWS) do hooksecurefunc(slot.well, method, fn) end
+	return key
+end
+
+-- A frame's second layer, made the first time a slot wears a finish of two layers (over the frame). Colors shows it.
+local function FrameKey(slot)
+	local key = slot.frameKey
+	if key then return key end
+	Under(slot, "lip")
+	key = slot.owner:CreateTexture(nil, "OVERLAY", nil, -8)
+	slot.frameKey = key
+	return key
+end
+
+local function Colors(slot, tones)
+	local mark, off = slot.mark, slot.off or slot.hidden
 	local style = StyleOf(slot)
 	-- (The game's art, a frame or a well, wears the theme's metal: Slot.GameMetal.)
-	local metal, grey = Slot.GameMetal(slot.bag and "bag" or nil)
-	local wellMetal, wellGrey = Slot.GameMetal("well")
+	local gameArt = (UI.LookGameArt and UI.LookGameArt()) or false
+	local metal, grey = Slot.GameMetal(slot.bag and "bag" or nil, gameArt)
+	local _, wellGrey = Slot.GameMetal("well", gameArt)
 	-- A mark speaks first; a quality only on a slot that shows its frame.
 	local quality = not mark and not slot.bare and not off and slot.quality or nil
 	local jewel = quality and quality > Enum.ItemQuality.Common and QUALITY.Jewel(quality) or nil
-	local apart = jewel ~= nil and slot.markPiece ~= nil and shape.lip ~= nil
-	local lined = jewel ~= nil and not apart and not slot.flat
-	local lipped = (mark ~= nil or apart) and slot.markPiece ~= nil
+	local lined = jewel ~= nil and not slot.flat
+	local lipped = mark ~= nil and slot.markPiece ~= nil
 	-- The look's well in its own color; a color the caller asked for lifted as the art's body asks (the body where
 	-- that color would be); with no well of the look's, the finish's or the theme's.
 	local ground = slot.ground and GROUNDS[slot.ground]
 	local gameWell = ground ~= nil and ground.game == true
-	if gameWell then
-		-- (The game's slot, empty or holding something: its own art for each.)
-		local atlas = GameWell(slot)
-		if slot.wellAtlas ~= atlas then
-			slot.wellAtlas = atlas
-			slot.well:SetAtlas(atlas)
+	-- (The game's slot, empty or holding something: its own art for each.)
+	if gameWell and slot.wellArt ~= GameWell(slot) then LayGameWell(slot) end
+	-- (A well is a tone of your color, following a gradient where it stands; one in a color asked for, a special bag's,
+	-- keeps that.) As opaque as the Icon wells setting asks (Slot.WellArt), a glazed one as clear as the Background
+	-- makes it: the alpha rides on the tint.
+	local alpha = (slot.glazed and GLAZE + (1 - GLAZE) * UI.GroundAlpha(not slot.lookFixed and slot.look or nil) or 1) * Slot.WellArt()
+	local well, keyFill = slot.fill, nil
+	if well then
+		if type(well) == "function" then well = well() end
+		if ground and ground.fillKey then
+			-- (A well whose color is its light: the color asked for lights it, raised to WELL.fillLight at its
+			-- brightest, and its glass keeps its own.)
+			local k = WELL.fillLight / math.max(well[1], well[2], well[3], 1e-3)
+			slot.keyFill = slot.keyFill or {}
+			slot.keyFill[1], slot.keyFill[2], slot.keyFill[3] = math.min(1, well[1] * k), math.min(1, well[2] * k), math.min(1, well[3] * k)
+			keyFill, well = slot.keyFill, ground.color
+		elseif ground then
+			local k = 1 / ground.body
+			slot.lifted = slot.lifted or {}
+			slot.lifted[1], slot.lifted[2], slot.lifted[3] = math.min(1, well[1] * k), math.min(1, well[2] * k), math.min(1, well[3] * k)
+			well = slot.lifted
 		end
+	elseif gameWell then
+		well = WELL.game
+	elseif ground then
+		well = ground.color
+	elseif style.well == SLAB_WELL then
+		well = WELL.slab
+	else
+		well = style.well or WELL.plain
 	end
-	local well = slot.fill or (ground and (gameWell and wellMetal or ground.color)) or style.well or C.well
-	if type(well) == "function" then well = well() end
-	if slot.fill and ground then
-		local k = 1 / ground.body
-		slot.lifted = slot.lifted or {}
-		slot.lifted[1], slot.lifted[2], slot.lifted[3] = math.min(1, well[1] * k), math.min(1, well[2] * k), math.min(1, well[3] * k)
-		well = slot.lifted
-	end
-	Tinted(slot.well, well)
+	Toned(slot.well, well, alpha)
 	Grey(slot.well, gameWell and (wellGrey or slot.fill ~= nil))
+	-- A well of two materials: its second layer in its own color over the first, unless the well wears one asked for
+	-- (a well whose color is its light wears it there). (It is shown with the well: WellKey; faded with it here.)
+	if slot.wellKey then
+		slot.keyed = ground ~= nil and ground.key ~= nil and (not slot.fill or keyFill ~= nil)
+		if slot.keyed then Toned(slot.wellKey, keyFill or ground.key, alpha) end
+	end
 	-- An empty slot of your bags, in any look: its bag's icon greyed over the well, as the game's combined bags show it,
 	-- and lit in your accent, as faint as the game has it (EMPTY_BAG_SLOT_EFFECT_COLOR's alpha; BAG_ICON's while that
 	-- can't be read).
@@ -1487,11 +1778,9 @@ local function Colors(slot)
 			local r, g, b = Shy.Theme.Accent()
 			bagIcon:SetVertexColor(r, g, b, alpha)
 		end
-		bagIcon:SetShown(show)
+		Shown(bagIcon, show)
 	end
-	-- As opaque as the Icon wells setting asks (Slot.WellArt), and a glazed one as clear as the Background makes it.
-	slot.well:SetAlpha((slot.glazed and GLAZE + (1 - GLAZE) * Shy.Theme.Strength() or 1) * Slot.WellArt())
-	local frame = (mark and not lipped and mark) or slot.steel
+	local frame =(mark and not lipped and mark) or slot.steel
 	-- (A bag slot's steel is the game's metal, never your color: in it a plain item would read as another quality.)
 	local bagSteel = slot.bag and Shy.UI.NativeGameMetal and Shy.UI.NativeGameMetal() or nil
 	if not frame then
@@ -1519,17 +1808,45 @@ local function Colors(slot)
 	Tinted(slot.frame, frame)
 	-- (The game's frame greyed for silver or steel, and for any color it wears: a mark's, a quality's.)
 	Grey(slot.frame, style.game and (grey or frame ~= metal))
+	-- A frame of two layers: its second in its own color (dimmer round an empty slot), unless the frame wears one asked
+	-- for.
+	local frameKey = slot.frameKey
+	if frameKey then
+		local keyed = slot.frameKeyed and not slot.steel and not off and not slot.bare
+		if keyed and style.frameTone then
+			-- (A tone of your color, worn through the theme: it follows a gradient where the slot stands.)
+			Toned(frameKey, style.frameTone, (slot.empty and VINED_IDLE[1] or 1) * (slot.dim and QUALITY.faint or 1))
+		elseif keyed then
+			local c, k = style.frameKey(), slot.empty and VINED_IDLE[1] or 1
+			local tint = slot.keyTint or {}
+			slot.keyTint = tint
+			tint[1], tint[2], tint[3] = c[1] * k, c[2] * k, c[3] * k
+			Tinted(frameKey, tint)
+			frameKey:SetAlpha(slot.dim and QUALITY.faint or 1)
+		end
+		Shown(frameKey, keyed)
+	end
 	Tinted(slot.hover, C.hover)
-	Tinted(slot.new, UI.colors.hot)
-	if lipped then Tinted(slot.lip, mark or jewel.line) end
-	slot.well:SetShown(not off and slot.showWell)
-	slot.frame:SetShown(not off and not slot.bare and style.piece ~= false)
-	slot.hover:SetShown(not off and slot.showHover)
-	slot.lip:SetShown(not off and lipped and not slot.bare)
-	slot.new:SetShown(not off and slot.fresh == true)
-	-- The quality's line (none on a pocket: its lip has the color) and the light on it.
-	local lit = jewel ~= nil and not slot.flat and (lined or shape.lip ~= nil)
-	if lit and not slot.gem then QUALITY.Lay(slot) end
+	-- (The lip and the new line are made the first time a slot shows them.)
+	local lip, new = not off and lipped and not slot.bare, not off and slot.fresh == true
+	local hasLip, hasNew = rawget(slot, "lip"), rawget(slot, "new")
+	if new or hasNew then hasNew = SlotPiece(slot, "new") Tinted(hasNew, UI.colors.hot) end
+	if lipped and (lip or hasLip) then hasLip = SlotPiece(slot, "lip") Tinted(hasLip, mark) end
+	-- (Colors alone, as an accent changes: what shows stays as it is.)
+	if not tones then
+		slot.well:SetShown(not off and slot.showWell)
+		if slot.wellKey then KeyFollows(slot.well) end
+		Shown(slot.frame, not off and not slot.bare and style.piece ~= false)
+		Shown(slot.hover, not off and slot.showHover)
+		if hasLip then Shown(hasLip, lip) end
+		if hasNew then Shown(hasNew, new) end
+	end
+	-- The quality's line and the light on it.
+	local lit = lined
+	if lit and not slot.gem then
+		Under(slot, "new")
+		QUALITY.Lay(slot)
+	end
 	if slot.gem then
 		if lit then
 			Tinted(slot.gem, jewel.line)
@@ -1537,16 +1854,28 @@ local function Colors(slot)
 			slot.gem:SetAlpha(slot.dim and QUALITY.faint or 1)
 			slot.glint:SetAlpha(slot.dim and 0 or QUALITY.glint)
 		end
-		slot.gem:SetShown(lined)
-		slot.glint:SetShown(lit)
+		Shown(slot.gem, lined)
+		Shown(slot.glint, lit)
 	end
 	-- The halo: the finish's, in your color; a quality's light round the slot comes before it, in the quality's.
 	local bloom = lit and not slot.dim and QUALITY.bloom[math.min(quality - Enum.ItemQuality.Common, #QUALITY.bloom)] or nil
 	local halo = style.halo
-	Tinted(slot.halo, bloom and jewel.line or { Shy.Theme.Accent() })
-	slot.halo:SetAlpha(bloom or HALO_ALPHA)
-	if halo == "hover" and not bloom then slot.halo:SetDrawLayer("HIGHLIGHT", 1) else slot.halo:SetDrawLayer("ARTWORK", 6) end
-	slot.halo:SetShown(not off and not slot.bare and (bloom ~= nil or (halo ~= nil and (halo ~= "hover" or slot.showHover))))
+	-- (Your color worn through the theme, so it follows a gradient where the slot stands. A quality's is its own, and so
+	-- is a color asked for the slot: a herb bag's slot glows green.)
+	local haloShown = not off and not slot.bare and (bloom ~= nil or (halo ~= nil and (halo ~= "hover" or slot.showHover)))
+	if haloShown or slot.haloLaid then
+		local t = slot.halo
+		if not slot.haloLaid then LayHalo(slot) end
+		Toned(t, bloom and jewel.line or slot.steel or Shy.Theme.Accent, bloom or (halo == "rest" and HALO_REST) or HALO_ALPHA)
+		local high = halo == "hover" and not bloom
+		if slot.haloHigh ~= high then
+			slot.haloHigh = high
+			if high then t:SetDrawLayer("HIGHLIGHT", 1) else t:SetDrawLayer("ARTWORK", 6) end
+		end
+		Shown(t, haloShown)
+	else
+		Shown(slot.halo, false)
+	end
 	-- The drop tab (slot:Drop): the mark's color, else your accent; lit, a step toward white.
 	local tab = slot.dropTab
 	if tab then
@@ -1561,70 +1890,97 @@ local function Colors(slot)
 			tab:SetVertexColor(r, g, b)
 			tab:SetAlpha(slot.dim and QUALITY.faint or 1)
 		end
-		tab:SetShown(show)
+		Shown(tab, show)
 	end
 end
 
+-- Its text the size a slot this wide gives a count (Slot.CountSize), smaller where the digits it says wouldn't fit
+-- inside its face (two always fit); its figures a pixel clear of the frame's inner face, in from the bottom right
+-- (Slot.SeatNumber).
+local COUNTED = setmetatable({}, { __mode = "k" })   -- font string -> the slot it counts for
 local function PlaceCount(slot)
-	local count, at = slot.count, slot.shape.count
+	local count, size = slot.count, slot.size
 	if not count then return end
-	count:ClearAllPoints()
-	count:SetPoint("BOTTOMRIGHT", slot.to, "BOTTOMRIGHT", -at[1] - slot.x, at[2] + slot.y)
-end
-
--- slot.clipped: region -> whether it has the mask now.
-local function Clip(slot)
-	local shape = slot.shape
-	local on = shape.mask ~= nil and not slot.off
-	if on then LayMask(slot.mask, shape, slot.to, slot.x, slot.y, slot.level) end
-	-- Under pcall: some Blizzard textures refuse a mask (some target auras) and stay square.
-	for region, wears in pairs(slot.clipped) do
-		if on and not wears then
-			slot.clipped[region] = pcall(region.AddMaskTexture, region, slot.mask)
-		elseif wears and not on then
-			pcall(region.RemoveMaskTexture, region, slot.mask)
-			slot.clipped[region] = false
-		end
+	local digits = slot.countDigits or Slot.COUNT_DIGITS
+	if slot.countFor ~= size or slot.countFitted ~= digits or slot.countSlim ~= slot.slim then
+		slot.countFor, slot.countFitted, slot.countSlim = size, digits, slot.slim
+		slot.countSize = Slot.NumberSize(size - 2 * Slot.Face(size, slot.slim), ("9"):rep(digits), Slot.CountSize(size))
+		count:SetFont(Shy.FONT_ROUNDED, slot.countSize, "OUTLINE")
 	end
+	local per = Shy.Per(slot.to) or Shy.Per(UIParent)
+	local face = Slot.Face(size, slot.slim) + (per and 1 / per or 1)
+	Slot.SeatNumber(count, slot.to, "BOTTOMRIGHT", slot.x + face, slot.countSize, nil, slot.y + face)
 end
 
-local function Dress(slot)
-	local shape = Shape()
-	local to, x, y, level = slot.to, slot.x, slot.y, slot.level
-	local look = slot.lookFixed or Look()
+local function Digits(fs)
+	local said = fs:GetText()
+	if type(said) ~= "string" or issecretvalue(said) then return Slot.COUNT_DIGITS end
+	return math.min(Slot.COUNT_MOST, math.max(Slot.COUNT_DIGITS, #said))
+end
+
+-- Its words changed: fitted again only when they say more or fewer digits than it was fitted for.
+local function Recount(fs)
+	local slot = COUNTED[fs]
+	if not (slot and slot.count == fs) then return end
+	local digits = Digits(fs)
+	if digits == slot.countDigits then return end
+	slot.countDigits = digits
+	PlaceCount(slot)
+end
+
+-- `look`: the one it wears, when the caller has it.
+local function Dress(slot, look)
+	slot.owesDress = nil
+	local to, x, y, size = slot.to, slot.x, slot.y, slot.size
+	look = look or slot.lookFixed or Look()
 	local style = Slot.StyleFor(look, slot.styleKey)
-	slot.shape, slot.look, slot.style = shape, look, style
-	-- The well: the one picked or the look's own, in the slot's hand, else the plain one; the game's is its atlas.
+	slot.look, slot.style = look, style
+	-- The well: the one picked or the look's own, in the slot's hand, else the plain one; the game's for what it holds.
 	slot.ground = Slot.GroundFor(look)
 	local ground = slot.ground and GROUNDS[slot.ground]
+	-- (Its wells belong to the bar it stands in: watched with it in a gradient, and along it.)
+	local bar = slot.owner:GetParent()
+	if issecretvalue(bar) then bar = nil end
+	Shy.Theme.Along(slot.well, bar)
 	if ground and ground.game then
-		slot.wellAtlas = GameWell(slot)
-		GameLay(slot.well, slot.wellAtlas, to, x, y)
+		LayGameWell(slot, to, x, y)
 	else
-		slot.wellAtlas = nil
-		Lay(slot.well, shape, ground and GroundPiece(slot.ground, (slot.hand - 1) % ground.hands + 1) or "well", to, x, y, level)
+		slot.wellArt = nil
+		local hand = ground and (slot.hand - 1) % ground.hands + 1
+		Lay(slot.well, ground and GroundPiece(slot.ground, hand) or "well", to, x, y)
+		if ground and ground.key then
+			Lay(WellKey(slot), GroundPiece(slot.ground, hand, true), to, x, y)
+			slot.wellKey:SetBlendMode(ground.added and "ADD" or "BLEND")
+		end
 	end
+	if slot.wellKey then Shy.Theme.Along(slot.wellKey, bar) end
 	local piece = FrameFor(slot, style)
-	if piece == "game" and slot.bag then
+	if piece == GAME.frame and slot.bag then
 		-- (A bag's: the white frame the game colors by quality, a file and not an atlas, over the slot whole.)
+		laid[slot.frame] = nil
 		slot.frame:ClearTextureSlice()
 		slot.frame:SetTexture(GAME.bagFrame)
 		slot.frame:SetTexCoord(0, 1, 0, 1)
 		Over(slot.frame, to, x, y)
-	elseif piece == "game" then
-		GameLay(slot.frame, GAME.frame, to, x, y, GAME.wider)
 	elseif piece then
-		Lay(slot.frame, shape, piece, to, x, y, level)
+		Lay(slot.frame, piece, to, x, y)
 	end
-	Lay(slot.new, shape, "new", to, x, y, level)
-	Lay(slot.hover, shape, "glow", to, x, y, level)
-	Lay(slot.halo, shape, "halo", to, x - Slot.HALO, y - Slot.HALO, level)
-	-- The piece a mark goes on, when not the frame: the lip or the finish's own (under Blizzard's overlays either way).
-	slot.markPiece = MarkPiece(shape, style, slot.flat)
-	if slot.markPiece then Lay(slot.lip, shape, slot.markPiece, to, x, y, level) end
+	slot.frameKeyed = piece ~= nil and piece == style.piece and (style.frameKey ~= nil or style.frameTone ~= nil)
+	if slot.frameKeyed then
+		Lay(FrameKey(slot), piece .. "Key", to, x, y)
+		-- (Light in your color, as its well's is: added, and watched with the bar in a gradient.)
+		slot.frameKey:SetBlendMode(style.added and "ADD" or "BLEND")
+		Shy.Theme.Along(slot.frameKey, bar)
+	end
+	local new, lip = rawget(slot, "new"), rawget(slot, "lip")
+	if new then Lay(new, "new", to, x, y) end
+	Lay(slot.hover, "glow", to, x, y)
+	if slot.haloLaid then LayHalo(slot) end
+	-- The piece a mark goes on, when not the frame: the finish's own (under Blizzard's overlays).
+	slot.markPiece = MarkPiece(style, slot.flat)
+	if slot.markPiece and lip then Lay(lip, slot.markPiece, to, x, y) end
 	if slot.gem then QUALITY.Lay(slot) end
-	if slot.dropTab then Lay(slot.dropTab, shape, "drop", to, x, y, level) end
-	Clip(slot)
+	if slot.dropTab then Lay(slot.dropTab, "drop", to, x, y) end
 	PlaceCount(slot)
 	Colors(slot)
 end
@@ -1633,8 +1989,7 @@ end
 -- Textures only, so a protected Blizzard button is a safe owner. opts (all optional; slot:Set takes the same):
 --   to           region to cover instead of the owner (an icon inside a bigger button)
 --   x, y         inset
---   icon         the icon texture: masked to the shape
---   size         its width in units (else measured from the region): picks the level drawn for it
+--   size         its width in units (else measured from the region): how far its halo reaches, its count's size
 --   flat         hairline frame, for display-only slots
 --   well, hover  false for none
 --   color        frame color override
@@ -1642,6 +1997,8 @@ end
 --   style        a finish of its own (a key of Slot.STYLES) whatever the look's
 --   glazed       the well as clear as the Background setting makes the pieces round it (a slot on a piece that
 --                follows that setting: the bags), never clearer than GLAZE
+--   slim         its frame Slot.SLIM times thinner, for buttons standing close (the game's own bar layouts); art
+--                following it (Slot.Follow on the same region) wears the slim set too
 -- The hand a new slot's well is drawn in: a sequence that wanders (Park and Miller's), so neighbours made one after
 -- another in a grid don't fall into a pattern.
 local HANDS = { seed = 20261108, a = 16807, m = 2147483647, of = 6 }
@@ -1650,26 +2007,34 @@ local function NextHand()
 	return HANDS.seed % HANDS.of + 1
 end
 
-function Slot.New(owner, opts)
-	local slot = setmetatable({ owner = owner, clipped = {}, hand = NextHand() }, SlotMixin)
-	local function Piece(name, layer, sublevel)
-		local t = owner:CreateTexture(nil, layer, nil, sublevel)
-		slot[#slot + 1] = t   -- array part: a kit shows and hides the pieces through it
-		slot[name] = t
-		return t
+-- Its pieces made, not yet dressed (Kit:Tile shows them all first, then dresses it once).
+-- name, layer, sublevel, and whether Lay lays its art (a texture made now holds no slices and its whole art: the first
+-- lay sets neither). The frame above the icon, below Blizzard's own overlays (quality, equipped, new).
+-- The halo made hidden and laid as it first shows (LayHalo); a lip and the new line made as a state first shows them
+-- (SlotPiece).
+local PIECES = { { "well", "BACKGROUND", -8 }, { "frame", "ARTWORK", 7, true }, { "hover", "HIGHLIGHT", 0, true },
+	{ "halo", "ARTWORK", 6, true } }
+local function Made(owner)
+	local slot = setmetatable({ owner = owner, hand = NextHand() }, SlotMixin)
+	for i, p in ipairs(PIECES) do
+		local t = owner:CreateTexture(nil, p[2], nil, p[3])
+		slot[i] = t   -- array part: a kit shows and hides the pieces through it
+		slot[p[1]] = t
+		t.shyShown = true   -- (made shown)
+		if p[4] then laid[t] = { clean = true } end
 	end
-	Piece("well", "BACKGROUND", -8)
-	-- Above the icon, below Blizzard's own overlays (quality, equipped, new).
-	Piece("frame", "ARTWORK", 7)
-	Piece("lip", "OVERLAY", -8)
-	Piece("new", "OVERLAY", -7)
-	Piece("hover", "HIGHLIGHT", 0):SetBlendMode("BLEND")
-	local halo = Piece("halo", "ARTWORK", 6)
+	slot.hover:SetBlendMode("BLEND")
+	local halo = slot.halo
 	halo:SetBlendMode("ADD")
-	halo:SetAlpha(HALO_ALPHA)
-	slot.mask = owner:CreateMaskTexture()
+	halo:Hide()
+	halo.shyShown = false
 	slots[slot] = true
 	heldBy[slot.well] = slot
+	return slot
+end
+
+function Slot.New(owner, opts)
+	local slot = Made(owner)
 	slot:Set(opts)
 	return slot
 end
@@ -1680,25 +2045,35 @@ function SlotMixin:Set(opts)
 	opts = opts or {}
 	local to, x, y = opts.to or self.owner, opts.x or 0, opts.y or 0
 	local flat = opts.flat and true or false
-	-- The level drawn nearest its width: measured, else the size it was told.
-	local level = LevelOf(to, x, opts.size)
+	-- Its width: the size it was told, else measured.
+	local size = SizeOf(to, x, opts.size)
 	local showWell, showHover = opts.well ~= false, opts.hover ~= false
 	local look = opts.look or Look()
 	local glazed = opts.glazed and true or false
 	local bag = opts.bag and true or false
-	local same = self.dressed and not self.off and self.shape == Shape() and self.look == look and self.to == to and self.x == x and self.y == y
-		and self.flat == flat and self.level == level and self.showWell == showWell and self.showHover == showHover
-		and self.steel == opts.color and self.fill == opts.fill and (not opts.icon or self.clipped[opts.icon] ~= nil)
+	local slim = opts.slim and true or nil
+	local same = self.dressed and not self.off and self.look == look and self.to == to and self.x == x and self.y == y
+		and self.flat == flat and self.size == size and self.showWell == showWell and self.showHover == showHover
+		and self.steel == opts.color and self.fill == opts.fill
 		and self.lookFixed == opts.look and self.styleKey == opts.style and self.glazed == glazed and (self.bag or false) == bag
+		and self.slim == slim
 	if same then return end
-	self.to, self.x, self.y, self.flat, self.level, self.glazed = to, x, y, flat, level, glazed
+	-- (Slim or not, the art following it over the region goes with it.)
+	local thinned = SLIM.on[to] ~= slim
+	if self.to and self.to ~= to and SLIM.on[self.to] then SLIM.on[self.to] = nil end
+	SLIM.on[to], self.slim = slim, slim
+	if thinned then
+		for texture, f in pairs(following) do
+			if f.to == to then pcall(LayFollower, texture, f) end
+		end
+	end
+	self.to, self.x, self.y, self.flat, self.size, self.glazed = to, x, y, flat, size, glazed
 	self.bag = bag or nil   -- (a slot of your bags: the game's bags' own art in Forever's well and frame)
 	self.showWell, self.showHover = showWell, showHover
 	self.steel, self.fill = opts.color, opts.fill
 	self.lookFixed, self.styleKey = opts.look, opts.style
 	self.off = false
-	if opts.icon and self.clipped[opts.icon] == nil then self.clipped[opts.icon] = false end
-	Dress(self)
+	Dress(self, look)
 	self.dressed = true
 end
 
@@ -1708,7 +2083,7 @@ function SlotMixin:BagIcon(file)
 	if self.bagFile == file then return end
 	self.bagFile = file
 	if file and not self.bagIcon then
-		local t = self.owner:CreateTexture(nil, "BACKGROUND", nil, -7)   -- (over the well, under the icon)
+		local t = self.owner:CreateTexture(nil, "BACKGROUND", nil, -6)   -- (over the well and its second layer, under the icon)
 		t:SetPoint("TOPLEFT", self.to or self.owner, "TOPLEFT", 3, -3)
 		t:SetPoint("BOTTOMRIGHT", self.to or self.owner, "BOTTOMRIGHT", -3, 3)
 		t:SetDesaturated(true)
@@ -1749,9 +2124,11 @@ function SlotMixin:Dim(dim)
 	self.dim = dim
 	local faint = dim and QUALITY.faint or 1
 	self.frame:SetDesaturated(dim)
+	if self.frameKey then self.frameKey:SetDesaturated(dim) end
 	self.frame:SetAlpha(faint)
-	self.lip:SetAlpha(faint)
-	self.new:SetAlpha(dim and QUALITY.faintNew or 1)
+	local lip, new = rawget(self, "lip"), rawget(self, "new")
+	if lip then lip:SetAlpha(faint) end
+	if new then new:SetAlpha(dim and QUALITY.faintNew or 1) end
 	Colors(self)
 end
 
@@ -1766,7 +2143,7 @@ function SlotMixin:Drop(shown, lit)
 		-- (Over the frame and the new line, under the pins.)
 		self.dropTab = self.owner:CreateTexture(nil, "OVERLAY", nil, -6)
 		self[#self + 1] = self.dropTab
-		if self.shape then Lay(self.dropTab, self.shape, "drop", self.to, self.x, self.y, self.level) end
+		Lay(self.dropTab, "drop", self.to, self.x, self.y)
 	end
 	Colors(self)
 end
@@ -1798,22 +2175,20 @@ function SlotMixin:Fresh(fresh)
 	Colors(self)
 end
 
-function SlotMixin:Clip(region)
-	if self.clipped[region] ~= nil then return end
-	self.clipped[region] = false
-	Clip(self)
-end
-
 function SlotMixin:Light(texture, color)
 	texture:SetBlendMode("BLEND")
-	Slot.Follow(texture, "glow", self.to, self.x, self.y, self.level)
+	Slot.Follow(texture, "glow", self.to, self.x, self.y)
 	if color then UI.Tint(texture, color) end
 end
 
--- Its text sized for the slot's level (Slot.COUNT).
+-- Its count, sized and seated for the slot and the digits it says (PlaceCount).
 function SlotMixin:Count(fontString)
-	self.count = fontString
-	fontString:SetFont(Shy.FONT_ROUNDED, Slot.COUNT[self.level], "OUTLINE")
+	self.count, self.countFor, self.countDigits = fontString, nil, Digits(fontString)
+	if not COUNTED[fontString] then
+		hooksecurefunc(fontString, "SetText", Recount)
+		hooksecurefunc(fontString, "SetFormattedText", Recount)
+	end
+	COUNTED[fontString] = self
 	PlaceCount(self)
 end
 
@@ -1827,39 +2202,39 @@ end
 function SlotMixin:Show() self:SetShown(true) end
 function SlotMixin:Hide() self:SetShown(false) end
 
--- Called by Kit:Restore: hides every piece and removes the masks.
+-- Called by Kit:Restore: hides every piece.
 function SlotMixin:Undress()
 	self.off = true
 	self.mark, self.quality, self.empty, self.bare, self.fresh = nil, nil, false, false, false
 	self.drops, self.dropLit = false, false
-	Clip(self)
-	wipe(self.clipped)
+	if self.slim and self.to then SLIM.on[self.to] = nil end
+	self.slim = nil
 	Colors(self)
 end
 
 -- Pins: what stands on a slot's corner to say something of the thing in it. Each is one small picture in its own
--- colors with nothing under it (SlotPins.tga, a cell each), so the picture shows all round it; every addon's marks
+-- colors with nothing under it (SlotPin<Kind>, a file each), so the picture shows all round it; every addon's marks
 -- on an icon are these. A quest's stone is one mark in three states, each a shape of its own (never told apart by
 -- color alone): whole and gold (quest, needed), gold in outline (ahead), broken and red (over).
 --   local pin = Shy.Slot.Pin(host, anchor, corner, size)   -- a texture on `host` (never a frame: a bag's slot is a
 --                                       -- protected button), on that corner of `anchor` (the host's own);
 --                                       -- corner nil: the kind's own. size: Slot.PIN units by default
 --   pin:Set(kind)                       -- a key of Slot.PINS, or nil for none
---   pin.parts                           -- its textures, for a slot's :Clip and a caller's alpha
-Slot.PIN, Slot.PIN_SEAT = 16, 7   -- a pin's cell in units, and its middle in from the corner's two sides
+--   pin.parts                           -- its textures, for a caller's alpha
+Slot.PIN, Slot.PIN_SEAT = 16, 7   -- a pin's size in units, and its middle in from the corner's two sides
 Slot.PINS = {
-	quest = { 1, "TOPRIGHT" },      -- a quest's item
-	needed = { 1, "TOPRIGHT" },     -- no quest item, but a quest needs it
-	starter = { 2, "TOPRIGHT" },    -- it starts a quest
-	over = { 3, "TOPRIGHT" },       -- no quest wants it any more: the stone broken, in red
-	junk = { 4, "BOTTOMLEFT" },     -- a vendor's
-	boe = { 5, "BOTTOMLEFT" },      -- binds once worn: still to trade or sell
-	upgrade = { 6, "TOPLEFT" },     -- better than what you wear
-	later = { 7, "TOPLEFT" },       -- better, at a level to come
-	sell = { 8, "BOTTOMLEFT" },     -- worth the most to sell
-	ahead = { 9, "TOPRIGHT" },      -- a quest will want it later: the stone in outline
+	quest = { "Quest", "TOPRIGHT" },        -- a quest's item
+	needed = { "Quest", "TOPRIGHT" },       -- no quest item, but a quest needs it
+	starter = { "Starter", "TOPRIGHT" },    -- it starts a quest
+	over = { "Over", "TOPRIGHT" },          -- no quest wants it any more: the stone broken, in red
+	junk = { "Junk", "BOTTOMLEFT" },        -- a vendor's
+	boe = { "Boe", "BOTTOMLEFT" },          -- binds once worn: still to trade or sell
+	upgrade = { "Upgrade", "TOPLEFT" },     -- better than what you wear
+	later = { "Later", "TOPLEFT" },         -- better, at a level to come
+	sell = { "Sell", "BOTTOMLEFT" },        -- worth the most to sell
+	ahead = { "Ahead", "TOPRIGHT" },        -- a quest will want it later: the stone in outline
 }
-local PIN = { file = MEDIA .. "SlotPins", across = 4, down = 4, x = { TOPLEFT = 1, BOTTOMLEFT = 1, TOPRIGHT = -1, BOTTOMRIGHT = -1 },
+local PIN = { file = MEDIA .. "SlotPin", x = { TOPLEFT = 1, BOTTOMLEFT = 1, TOPRIGHT = -1, BOTTOMRIGHT = -1 },
 	y = { TOPLEFT = -1, TOPRIGHT = -1, BOTTOMLEFT = 1, BOTTOMRIGHT = 1 } }
 local PinMixin = {}
 PinMixin.__index = PinMixin
@@ -1877,32 +2252,41 @@ function PinMixin:Set(kind)
 			texture:ClearAllPoints()
 			texture:SetPoint("CENTER", self.anchor, corner, PIN.x[corner] * seat, PIN.y[corner] * seat)
 		end
-		local column, row = (cell[1] - 1) % PIN.across, math.floor((cell[1] - 1) / PIN.across)
-		texture:SetTexCoord(column / PIN.across, (column + 1) / PIN.across, row / PIN.down, (row + 1) / PIN.down)
+		Mip(texture, PIN.file .. cell[1])
 	end
 	texture:SetShown(cell ~= nil)
 end
 
 function Slot.Pin(host, anchor, corner, size)
 	local texture = host:CreateTexture(nil, "OVERLAY", nil, 6)
-	texture:SetTexture(PIN.file)
 	texture:SetSize(size or Slot.PIN, size or Slot.PIN)
 	texture:Hide()
 	return setmetatable({ texture = texture, parts = { texture }, anchor = anchor or host, corner = corner, size = size or Slot.PIN }, PinMixin)
 end
 
--- Under pcall: a slot on one of the game's aura buttons can't be touched in a fight, and must not stop the rest.
+-- Under pcall: a slot that fails must not stop the rest. One on an aura's button shut to us while auras are secret
+-- (Shy.Sealed) isn't touched: it is dressed as auras are told again (Shy.WhenSeen waits for that).
+local wore = { Shy.Theme.LOOK_DEFAULT }   -- what the slots were last dressed for: the look, its options' stamp, the finish, the well
+local function Owed(slot)
+	if slot.owesDress then pcall(Dress, slot) else pcall(Colors, slot) end
+end
+-- Its colors alone again (an accent, the metal, the wells' opacity): what it shows and where stay.
+local function Recolor(slot)
+	if slot.owesDress then pcall(Dress, slot) else pcall(Colors, slot, true) end
+end
+local function Sealed(slot, dress)
+	if not Shy.Sealed(slot.owner) then return false end
+	if dress then slot.owesDress = true end
+	Shy.WhenSeen(slot.owner, slot, Owed)
+	return true
+end
 local function Redress()
-	for slot in pairs(slots) do pcall(Dress, slot) end
+	wore[1], wore[2], wore[3], wore[4] = Look(), Shy.Theme.LookStamp(), Slot.Style(), Slot.Ground()
+	for slot in pairs(slots) do
+		if not Sealed(slot, true) then pcall(Dress, slot) end
+	end
 	for texture, f in pairs(following) do pcall(LayFollower, texture, f) end
 	for cooldown, f in pairs(shaded) do pcall(Shade, cooldown, f) end
-end
-
-function Slot.Set(key)
-	if not SHAPES[key] or key == Slot.Shape() then return end
-	Shy.core.db.slot = key
-	Redress()
-	Shy:Fire("SHY_SLOT", key)
 end
 
 -- How opaque the wells are, 0 to 1 (core.db.wellArt, a percent: the Icon wells setting): its art whole at 100, what
@@ -1918,7 +2302,10 @@ function Slot.SetWellArt(percent)
 	percent = math.max(0, math.min(100, math.floor(percent + 0.5)))
 	if percent == math.floor(Slot.WellArt() * 100 + 0.5) then return end
 	Shy.core.db.wellArt = percent ~= Slot.WELL_ART and percent or nil
-	for slot in pairs(slots) do pcall(Colors, slot) end
+	if Shy.Theme.Later("SHY_SLOT_WELL", percent) then return end   -- (colored by SHY_THEME at the batch's end)
+	for slot in pairs(slots) do
+		if not Sealed(slot) then pcall(Colors, slot) end
+	end
 	Shy:Fire("SHY_SLOT_WELL", percent)
 end
 
@@ -1926,6 +2313,7 @@ function Slot.SetStyle(key)
 	if key ~= "auto" and not STYLE_BY_KEY[key] then return end
 	if key == Slot.Style() then return end
 	Shy.core.db.slotStyle = key ~= "auto" and key or nil
+	if Shy.Theme.Later("SHY_SLOT_STYLE", key) then return end   -- (dressed by SHY_THEME at the batch's end)
 	Redress()
 	Shy:Fire("SHY_SLOT_STYLE", key)
 end
@@ -1935,23 +2323,33 @@ function Slot.SetGround(key)
 	if key ~= "auto" and key ~= "plain" and not GROUNDS[key] then return end
 	if key == Slot.Ground() then return end
 	Shy.core.db.slotGround = key ~= "auto" and key or nil
+	if Shy.Theme.Later("SHY_SLOT_STYLE", key) then return end
 	Redress()
 	Shy:Fire("SHY_SLOT_STYLE", key)
 end
 
--- The saved shape is only known once the core's settings have loaded.
+-- The saved finish and well are only known once the core's settings have loaded.
 Shy:On("SHY_ADDON_LOADED", function(addon)
-	if addon == Shy.core then Redress() end
+	if addon ~= Shy.core then return end
+	-- (Icons came in three shapes once. The one picked goes, once, on every profile.)
+	addon:Once("slotSquare", function(db) db.slot = nil end)
+	Redress()
 end)
--- The accent: colors again. The look or its options: every slot dressed again (its frame or its well another piece).
-local lookWas, stampWas = "forged", nil
+-- The accent: colors again. The look, its options, the finish or the well: every slot dressed again (its frame or its
+-- well another piece). One out of sight is done as it shows (Shy.WhenSeen); a dress it still owes outlasts a later
+-- accent's colors.
 Shy:On("SHY_THEME", function()
-	local look, stamp = Look(), Shy.Theme.LookStamp()
-	if look ~= lookWas or stamp ~= stampWas then
-		lookWas, stampWas = look, stamp
-		Redress()
-	else
-		for slot in pairs(slots) do pcall(Colors, slot) end
+	local look, stamp, style, ground = Look(), Shy.Theme.LookStamp(), Slot.Style(), Slot.Ground()
+	local again = look ~= wore[1] or stamp ~= wore[2] or style ~= wore[3] or ground ~= wore[4]
+	wore[1], wore[2], wore[3], wore[4] = look, stamp, style, ground
+	local job = again and Owed or Recolor
+	for slot in pairs(slots) do
+		if again then slot.owesDress = true end
+		if not Shy.WhenSeen(slot.owner, slot, job) then job(slot) end
+	end
+	if again then
+		for texture, f in pairs(following) do pcall(LayFollower, texture, f) end
+		for cooldown, f in pairs(shaded) do pcall(Shade, cooldown, f) end
 	end
 end)
 
@@ -2034,59 +2432,85 @@ end
 -- owner has put away (its fill hidden: ShyChat's wing for a width no longer used) is left so: dressing it would
 -- show it again, a dark slab past the housing in use. Brought back (kit:Plate), it is dressed in the look then.
 -- Its colors follow every change of the theme (the Background strength, the accent): most owners paint their plates
--- again on SHY_THEME, so once they have, a plate none painted for this theme (set.paintedAt) is dressed again.
+-- again on SHY_THEME, so once every listener has had its turn, a plate none painted for this theme (set.paintedAt) is
+-- dressed again: at once when in sight, else as it comes into sight (Shy.WhenSeen). Each is dressed once a change.
 local looked = setmetatable({}, { __mode = "k" })
 local themed = 0   -- SHY_THEMEs so far: a plate painted since the last one is in its colors
-local function Unpainted()
-	for set in pairs(looked) do
-		if set.paintedAt ~= themed and set.fill:IsShown() then set.redress() end
-	end
+local function Unpainted(set)
+	if set.paintedAt ~= themed and set.fill:IsShown() then set.redress() end
 end
-Shy:On("SHY_THEME", function()
-	themed = themed + 1
-	local look = Shy.Theme.Look()
+Shy:On("SHY_THEME", function() themed = themed + 1 end)   -- (first: a plate any listener paints is counted painted)
+Shy:After("SHY_THEME", function()
 	for set in pairs(looked) do
-		local wore = set.look and set.look.look or set.wore
-		local stale = set.look and set.look.stamp ~= Shy.Theme.LookStamp()   -- a look option changed since
-		if (wore ~= look or stale) and set.fill:IsShown() then
-			set.redress()
-		elseif set.look and set.fill:IsShown() then
-			UI.LookRestore(set.look)   -- its art given back, whatever a sweep over the game's frame did to it
-		end
+		if set.paintedAt ~= themed and set.fill:IsShown() and not Shy.WhenSeen(set.fill, set, Unpainted) then set.redress() end
 	end
-	C_Timer.After(0, Unpainted)   -- (after every listener of this one has had its turn)
 end)
 
-local function Own(kit, owner, key, build)
+-- born: the set's pieces are made shown and dressed after (a slot): nothing to show the first time.
+local function Own(kit, owner, key, build, born)
 	local sets = made[owner]
 	if not sets then
 		sets = {}
 		made[owner] = sets
 	end
 	local set = sets[key]
-	if not set then
+	local fresh = not set
+	if fresh then
 		set = build()
 		sets[key] = set
 		homes = homes + 1
 		for _, region in ipairs(set) do owned[region] = true end
 	end
 	kit.own[set] = true
-	for _, region in ipairs(set) do region:Show() end
+	-- (A plate its look dressed shows as its look left it while the kit holds it and its owner leaves it out: Kit:Plate.)
+	if set.kept and not set.fill:IsShown() then set.kept = nil end
+	if not set.kept and not (fresh and born) then
+		for _, region in ipairs(set) do
+			region.shyShown = nil   -- (a slot's pieces: shown again by the slot as it is dressed)
+			region:Show()
+		end
+	end
 	return set
+end
+
+-- A slot's piece over a region of the game's: its art, its place and its blend kept to put back (as Kit:Art keeps
+-- them), then the piece laid over it whole (Slot.Follow). Nothing is laid twice and no table is made: a bar's every
+-- button comes here at each paint.
+local function Laid(kit, texture, piece, to, x, y, color, blend)
+	local e = Entry(kit, texture, "art")
+	local atlas = AtlasOf(texture)
+	if atlas then
+		local was = e.art
+		if was and was.atlas and Skin.FirstArt[texture] ~= was then was.atlas = atlas else e.art = { atlas = atlas } end
+	elseif not e.art then
+		e.art = Skin.FirstArt[texture] or { file = texture:GetTexture(), coords = { texture:GetTexCoord() } }
+		Skin.FirstArt[texture] = e.art
+	end
+	if e.tiled ~= nil then texture:SetHorizTile(false) end   -- (tiled by an earlier call)
+	if blend then
+		Mark(kit, e, "blend")
+		if not e.blend then e.blend = texture:GetBlendMode() end
+		texture:SetBlendMode(blend)
+	end
+	if to then
+		Mark(kit, e, "points")
+		KeepPlace(e, texture)
+	end
+	if color then kit:Tint(texture, color, true) end
+	Entry(kit, texture, "follows").follows = true
+	Slot.Follow(texture, piece, to, x, y)
 end
 
 -- Blended, not additive like Blizzard's, so the color holds over a bright icon.
 function Kit:Lit(texture, button, color, x, y)
-	self:Piece(texture, "glow", button, { x = x, y = y, color = color, blend = "BLEND" })
+	if texture then Laid(self, texture, "glow", button, x, y, color, "BLEND") end
 end
 
--- piece and to as in Slot.Follow. opts: x, y, size, color, blend.
+-- piece and to as in Slot.Follow. opts: x, y, color, blend.
 function Kit:Piece(texture, piece, to, opts)
 	if not texture then return end
-	opts = opts or {}
-	self:Art(texture, Skin.FRAME, { fit = to, x = opts.x, y = opts.y, slice = FRAME_SLICE, color = opts.color, blend = opts.blend })
-	Entry(self, texture).follows = true
-	Slot.Follow(texture, piece, to, opts.x, opts.y, opts.size)
+	opts = opts or NO_OPTS
+	Laid(self, texture, piece, to, opts.x, opts.y, opts.color, opts.blend)
 end
 
 function Kit:Number(fontString)
@@ -2096,7 +2520,7 @@ end
 -- opts as Slot.Swipe's.
 function Kit:Swipe(cooldown, opts)
 	if not cooldown then return end
-	Entry(self, cooldown).shaded = true
+	Entry(self, cooldown, "shaded").shaded = true
 	Slot.Swipe(cooldown, opts)
 end
 
@@ -2118,31 +2542,150 @@ end
 function Kit:Tile(owner, opts)
 	local sets = made[owner]
 	local slot = sets and sets.tile
-	if slot and self.own[slot] then
+	-- (Held already, or before this paint over itself, Kit:Begin: set again as it stands, dressed only if it changed.)
+	if slot and (self.own[slot] or (self.held and self.held[slot])) then
+		self.own[slot] = true
 		slot:Set(opts)
 		return slot
 	end
-	slot = Own(self, owner, "tile", function() return Slot.New(owner, opts) end)
-	-- (Every piece just shown: dressed again in full.)
-	slot.dressed = false
+	local fresh = not slot
+	slot = Own(self, owner, "tile", function() return Made(owner) end, true)
+	-- (Every piece just shown: dressed again in full. A slot made now is dressed here, once.)
+	if not fresh then slot.dressed = false end
 	slot:Set(opts)
 	return slot
 end
 
--- A key's label on a button of the game's that never fills its own (a stance button's): a font string of the kit's,
--- in the font the game gives its keys (it has the "in range" dot), at the top right where an action button has its
--- key. One per button, put away with the kit's other art. text nil: hidden. Returns the font string.
-function Kit:KeyLabel(owner, text)
+-- A key as a button's corner says it: the key, after a dim letter for each modifier ("sQ", "cM4"), the long ones
+-- short ("M4", "WU", "N5"), the game's own short name for the rest. nil for no key.
+local KEY_NAMES = {
+	MOUSEWHEELUP = "WU", MOUSEWHEELDOWN = "WD", MIDDLEMOUSE = "M3", SPACE = "Sp", BACKSPACE = "Bs", ESCAPE = "Esc",
+	TAB = "Tab", ENTER = "Ent", CAPSLOCK = "Cap", INSERT = "Ins", DELETE = "Del", HOME = "Hm", END = "End",
+	PAGEUP = "PU", PAGEDOWN = "PD", UP = "Up", DOWN = "Dn", LEFT = "Lt", RIGHT = "Rt", NUMPADPLUS = "N+",
+	NUMPADMINUS = "N-", NUMPADMULTIPLY = "N*", NUMPADDIVIDE = "N/", NUMPADDECIMAL = "N.",
+}
+local KEY_MODS = { { "ALT", "a" }, { "CTRL", "c" }, { "SHIFT", "s" }, { "META", "m" } }
+local KEY_MOD_INK = "|cff8c8c8c"
+function Skin.KeyCaption(key)
+	if type(key) ~= "string" or key == "" then return nil end
+	local mods, base = "", key
+	local found = true
+	while found do
+		found = false
+		for _, mod in ipairs(KEY_MODS) do
+			local rest = base:match("^" .. mod[1] .. "%-(.+)$")
+			if rest then mods, base, found = mods .. mod[2], rest, true end
+		end
+	end
+	local name = KEY_NAMES[base]
+	if not name then
+		local mouse, pad = base:match("^BUTTON(%d+)$"), base:match("^NUMPAD(%d)$")
+		name = mouse and ("M" .. mouse) or pad and ("N" .. pad) or (#base <= 3 and base) or GetBindingText(base, 1)
+	end
+	return mods == "" and name or (KEY_MOD_INK .. mods .. "|r" .. name)
+end
+
+-- The words a kit lays on a game button stand on its words' own layer when it has one (an action button's
+-- TextOverlayContainer), over every piece of art on it.
+local function WordsOn(owner)
+	local over = owner.TextOverlayContainer
+	return type(over) == "table" and over or owner
+end
+
+-- A key's label on a game button, at its top right: a font string of the kit's, in the family's name face at `size`
+-- (Skin.KeyCaption says the key). One per button, put away with the kit's other art. text nil: hidden. Returns the
+-- font string.
+-- (A label is made with its font, the game taking no words before one; it is laid out the first time it has words
+-- to show: a button with no key or no macro pays for no more.)
+function Kit:KeyLabel(owner, text, size)
 	local set = Own(self, owner, "keylabel", function()
 		local s = {}
-		local label = Add(s, "label", owner:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmallGray"))
-		label:SetJustifyH("RIGHT")
-		label:SetPoint("TOPRIGHT", owner, "TOPRIGHT", -2, -3)
+		local label = Add(s, "label", WordsOn(owner):CreateFontString(nil, "OVERLAY"))
+		label:SetFontObject(UI.NameFont(size or UI.TYPE.body, "OUTLINE"))
+		label.shySize = size or 12
 		return s
-	end)
-	set.label:SetText(text or "")
-	set.label:SetShown(text ~= nil and text ~= "")
-	return set.label
+	end, true)   -- (shown or hidden below)
+	local label = set.label
+	if text == nil or text == "" then
+		if label.shyLaid then label:SetText("") end
+		label:SetShown(false)
+		return label
+	end
+	if not label.shyLaid then
+		label.shyLaid = true
+		label:SetJustifyH("RIGHT")
+		label:SetWordWrap(false)
+		label:SetPoint("TOPRIGHT", owner, "TOPRIGHT", -3, -3)
+	end
+	size = size or 12
+	if label.shySize ~= size then
+		label.shySize = size
+		label:SetFontObject(UI.NameFont(size, "OUTLINE"))
+	end
+	label:SetText(text)
+	label:SetShown(true)
+	return label
+end
+
+-- A macro's name along a game button's foot, on one line: whole at `size` if it fits the button's width; a name of
+-- several words then short as a nameplate has it (UI.ShortName: "S. Kick"), smaller down to `least` until it fits; a
+-- single word smaller; and only then cut. In the text face (player-made: any alphabet). text nil: hidden. Returns
+-- the font string.
+local NAME_IN = 2
+local function Fits(label, text, size, room)
+	label:SetFontObject(UI.TextFont(size, "OUTLINE"))
+	label:SetText(text)
+	local width = label:GetUnboundedStringWidth()
+	return issecretvalue(width) or width <= room
+end
+function Kit:NameLabel(owner, text, size, least)
+	local set = Own(self, owner, "namelabel", function()
+		local s = {}
+		local label = Add(s, "label", WordsOn(owner):CreateFontString(nil, "OVERLAY"))
+		label:SetFontObject(UI.TextFont(size, "OUTLINE"))
+		return s
+	end, true)   -- (shown or hidden below)
+	local label = set.label
+	local words = issecretvalue(text) or (type(text) == "string" and text ~= "")
+	if not words then
+		label.shyFit = nil
+		if label.shyLaid then label:SetText("") end
+		label:SetShown(false)
+		return label
+	end
+	if not label.shyLaid then
+		label.shyLaid = true
+		label:SetJustifyH("CENTER")
+		label:SetJustifyV("BOTTOM")
+		label:SetWordWrap(false)
+		label:SetPoint("BOTTOMLEFT", owner, "BOTTOMLEFT", NAME_IN, NAME_IN)
+		label:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", -NAME_IN, NAME_IN)
+	end
+	if issecretvalue(text) then
+		-- (Unmeasured: the game's own words, as they are.)
+		label.shyFit = nil
+		label:SetFontObject(UI.TextFont(size, "OUTLINE"))
+		label:SetText(text)
+		label:Show()
+		return label
+	end
+	label:Show()
+	local width = owner:GetWidth()
+	if issecretvalue(width) then return label end
+	local room = width - 2 * NAME_IN
+	local key = ("%s|%d|%d|%d"):format(text, size, least, room)
+	if label.shyFit == key then return label end
+	label.shyFit = key
+	if Fits(label, text, size, room) then return label end
+	local words = text:match("%S%s+%S") and text:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+	local short = words and UI.ShortName(words, UI.Letters(words) - 1) or text
+	for s = size, least, -1 do
+		if Fits(label, short, s, room) then return label end
+	end
+	-- (A letter at a time from the end.)
+	local letters = UI.Letters(short)
+	while letters > 1 and not Fits(label, UI.Cut(short, 1, letters), least, room) do letters = letters - 1 end
+	return label
 end
 
 function Kit:Frame(owner, opts)
@@ -2162,6 +2705,28 @@ local EDGES = {
 	{ "TOPLEFT", "TOPRIGHT", "SetHeight" }, { "BOTTOMLEFT", "BOTTOMRIGHT", "SetHeight" },
 	{ "TOPLEFT", "BOTTOMLEFT", "SetWidth" }, { "TOPRIGHT", "BOTTOMRIGHT", "SetWidth" },
 }
+
+-- A plate's sunk shadows in the look worn (UI.LookSunk), each its depth on whole pixels, dark at the side it runs along
+-- and clear at its inner end. None where the look sinks none.
+local SINK_TURN = { { "VERTICAL", false }, { "VERTICAL", true }, { "HORIZONTAL", true }, { "HORIZONTAL", false } }
+local function SinkPlate(set, owner)
+	local depth, dark, tight, tightDark = UI.LookSunk(set.look or Shy.Theme.Look())
+	local per = UI.Per(owner)
+	for i, def in ipairs(EDGES) do
+		local turn = SINK_TURN[i]
+		for j = 1, 2 do
+			local t = set.sunk[(i - 1) * 2 + j]
+			local d, a = depth, dark
+			if j == 2 then d, a = tight, tightDark end
+			t:SetShown(d ~= nil)
+			if d then
+				t[def[3]](t, UI.Px(d, per, 1))
+				-- (VERTICAL runs bottom to top, HORIZONTAL left to right: `turn[2]` where the dark end comes first.)
+				if turn[2] then Shy.Gradient(t, turn[1], 0, 0, 0, a, 0, 0, 0, 0) else Shy.Gradient(t, turn[1], 0, 0, 0, 0, 0, 0, 0, a) end
+			end
+		end
+	end
+end
 
 -- inset: { left, top, right, bottom }.
 local function Corner(region, point, owner, inset)
@@ -2183,7 +2748,9 @@ local function Border(owner, layer, inset, to)
 end
 
 local function LightLine(band)
-	band:SetGradient("HORIZONTAL", CreateColor(B.Ramp(0)), CreateColor(B.Ramp(1)))
+	local r, g, b = B.Ramp(0)
+	local r2, g2, b2 = B.Ramp(1)
+	Shy.Gradient(band, "HORIZONTAL", r, g, b, 1, r2, g2, b2, 1)
 end
 
 -- The header's line along `under`'s foot: every header's make (UI.HeadLine), worn by the look as every header's
@@ -2224,15 +2791,33 @@ function Kit:Track(statusBar, color)
 		local ok, layer, sublevel = Read(fill, "GetDrawLayer")
 		if ok then set.track:SetDrawLayer(layer, math.max(-8, sublevel - 1)) end
 	end
+	if color == "ground" then
+		Skin.grounded[set.track] = true
+		Skin.GroundTrack(set.track)
+		return set
+	end
+	Skin.grounded[set.track] = nil
 	local c = color or C.well
 	set.track:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
 	return set
 end
 
+-- A track on a piece's ground (kit:Track's "ground": the meter's rows): the bar's empty part lays the look's share of
+-- the ground over it (its `track`), so a piece full of bars is no more solid than one without. Painted again with the
+-- theme.
+Skin.grounded = setmetatable({}, { __mode = "k" })
+function Skin.GroundTrack(track)
+	local c = C.well
+	track:SetVertexColor(c[1], c[2], c[3], UI.GroundAlpha() * (UI.LookSays("track") or UI.GROUND.track))
+end
+Shy:On("SHY_THEME", function()
+	for track in pairs(Skin.grounded) do Skin.GroundTrack(track) end
+end)
+
 -- A panel's beveled edge and four corner brackets.
 local function PanelArt(s, owner, layer, inset, to, brackets)
 	local edge = Add(s, "edge", owner:CreateTexture(nil, layer))
-	edge:SetTexture(UI.EDGE)
+	UI.Mipped(edge, UI.EDGE)
 	edge:SetTextureSliceMargins(UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE, UI.EDGE_SLICE)
 	Corner(edge, "TOPLEFT", to, inset)
 	Corner(edge, "BOTTOMRIGHT", to, inset)
@@ -2240,7 +2825,7 @@ local function PanelArt(s, owner, layer, inset, to, brackets)
 	if brackets == false then return end
 	for i, def in ipairs(UI.BRACKETS) do
 		local t = Add(s, "bracket" .. i, owner:CreateTexture(nil, layer, nil, 1))
-		t:SetTexture(UI.BRACKET)
+		UI.Mipped(t, UI.BRACKET)
 		t:SetTexCoord(def[2], def[3], def[4], def[5])
 		t:SetSize(UI.BRACKET_SIZE, UI.BRACKET_SIZE)   -- always this size; a number in opts.brackets is ignored
 		Corner(t, def[1], to, inset)
@@ -2275,123 +2860,193 @@ local function CapArt(s, owner, layer, inset, to, foot)
 	right:SetSize(UI.CAP_END, UI.CAP_H)
 end
 
-function Kit:Plate(owner, opts)
-	opts = opts or {}
+-- A plate's work is kept on its set (set.plating: what it was last asked, and in what look), so painting it again
+-- makes nothing: its alpha, its fill's paint and its redress read from there. One plate is built at a time
+-- (Plating.building: its owner, options and whether it wears a look).
+local Plating = { building = {} }
+
+function Plating.Alpha(set, a, isGround)
+	local p, h = set.plating, set.look
+	if h then
+		if h.solid and not isGround then return a end
+		if h.shadeOn then return UI.LookAlpha(p.look, a, h) end
+		return UI.LookGround(p.look, a, h)
+	end
+	if p.inner then return UI.LookAlpha(p.look, a) end
+	if isGround then return UI.GroundAlpha() end
+	return a
+end
+
+function Plating.Fill(set)
+	local p = set.plating
+	local fill = p.fill
+	return UI.LookFill(p.look, fill[1], fill[2], fill[3], Plating.Alpha(set, fill[4] or 1, p.ground))
+end
+
+function Plating.Repaint(set)
+	local p = set.plating
+	set.fill:SetColorTexture(Plating.Fill(set))
+	if set.headBack then
+		local fill = p.fill
+		set.headBack:SetColorTexture(UI.LookFill(p.look, fill[1], fill[2], fill[3], Plating.Alpha(set, 1)))
+	end
+end
+
+function Plating.Redress(set)
+	local p = set.plating
+	if p.kit.own[set] then p.kit:Plate(p.owner, p.opts) end
+end
+
+-- A panel plate on screen during play, or a window's (window = true), wears the theme's look: its fill, strip
+-- and gloss stand a few sublevels up, leaving the look's shade and halo room under them (UI.lua, "The
+-- looks"). looks = false: an inner piece of a housing, none; looks = { to, inset, fill, head }: fitted to that rect (a
+-- plate whose housing is the whole window; `fill` the fill's own inset when it stops short of the edge's). A
+-- window's fill and a piece's follow the Background; strip, edge and head stay solid.
+function Plating.Build()
+	local b = Plating.building
+	local owner, opts, looks = b.owner, b.opts, b.looks
 	local x, y = opts.x or 0, opts.y or 0
 	local inset = opts.inset or { x, y, x, y }
-	-- A panel plate on screen during play, or a window's (window = true), wears the theme's look: its fill, strip
-	-- and gloss stand a few sublevels up, leaving the look's shade and halo room under them (UI.lua, "The
-	-- looks"). looks = false: an inner piece of a housing, none; looks = { to, inset, fill, head }: fitted to that rect (a
-	-- plate whose housing is the whole window; `fill` the fill's own inset when it stops short of the edge's); a
-	-- window keeps its solid fill.
-	local looks = opts.panel and opts.looks ~= false and (opts.hud or opts.cap or opts.window or opts.looks) and true or false
-	local set = Own(self, owner, opts.key or "plate", function()
-		local s = { edges = {}, hot = {}, brackets = {}, caps = {}, plate = true }
-		local to = opts.to or owner
-		local fill = Add(s, "fill", owner:CreateTexture(nil, "BACKGROUND", nil, looks and -6 or -8))
-		Corner(fill, "TOPLEFT", to, inset)
-		Corner(fill, "BOTTOMRIGHT", to, inset)
-		local layer = opts.over and "OVERLAY" or "BORDER"
-		s.bounds = { owner = owner, to = to, inset = inset }   -- for Kit.Outline
+	local s = { edges = {}, hot = {}, brackets = {}, caps = {}, plate = true, plating = {} }
+	local to = opts.to or owner
+	local fill = Add(s, "fill", owner:CreateTexture(nil, "BACKGROUND", nil, looks and -6 or -8))
+	Corner(fill, "TOPLEFT", to, inset)
+	Corner(fill, "BOTTOMRIGHT", to, inset)
+	local layer = opts.over and "OVERLAY" or "BORDER"
+	s.bounds = { owner = owner, to = to, inset = inset }   -- for Kit.Outline
+	if opts.panel then
+		-- A console piece has brackets only when it has a title.
+		local brackets = opts.brackets
+		if opts.cap and brackets == nil then brackets = opts.title and UI.BRACKET_SIZE or false end
+		PanelArt(s, owner, layer, inset, to, brackets)
+		if opts.cap == "both" then CapArt(s, owner, layer, inset, to, true) end
+	else
+		for i, t in ipairs(Border(owner, layer, inset, to)) do s.edges[i] = Add(s, "edge" .. i, t) end
+	end
+	if opts.hover then
+		for i, t in ipairs(Border(owner, "HIGHLIGHT", inset, to)) do s.hot[i] = Add(s, "hot" .. i, t) end
+	end
+	-- (Sunk: a soft shadow and a tight one along each side, inside its line, under it.)
+	if opts.sunk then
+		s.sunk = {}
+		local within = { inset[1] + 1, inset[2] + 1, inset[3] + 1, inset[4] + 1 }
+		for i, def in ipairs(EDGES) do
+			for j = 1, 2 do
+				local t = Add(s, "sunk" .. i .. j, owner:CreateTexture(nil, "ARTWORK", nil, j - 2))
+				Corner(t, def[1], to, within)
+				Corner(t, def[2], to, within)
+				t:SetColorTexture(1, 1, 1, 1)
+				s.sunk[#s.sunk + 1] = t
+			end
+		end
+	end
+	if opts.title then
+		local strip = Add(s, "strip", owner:CreateTexture(nil, "BACKGROUND", nil, looks and -2 or -7))
+		-- Inside the border: 1 for the thin line, 2 for a panel's rim (must match UI.Panel).
+		local rim = opts.panel and 2 or 1
+		strip:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + rim, -inset[2] - rim)
+		strip:SetPoint("TOPRIGHT", to, "TOPRIGHT", -inset[3] - rim, -inset[2] - rim)
+		-- A console piece's `title` is its whole header height, top edge to line.
+		strip:SetHeight((opts.panel and opts.cap) and opts.title - rim or opts.title)
+		-- Its middle (UI.OnHead), from `to`'s top: a piece on screen keeps a console piece's lip, a window a
+		-- window's (opts.lip: kit:Head's).
+		s.headTo = to
+		local stripH = strip:GetHeight()
+		s.headStripTop = inset[2] + rim
+		s.headStripH = stripH
+		s.headLine = s.headStripTop + stripH
+		-- (From the plate's own top edge, which stands inset[2] under `to`'s: above it where the plate grows up.)
+		s.headY = inset[2] + UI.HeadMiddle(rim, stripH,
+			opts.lip or ((opts.cap or opts.hud) and UI.HEAD.piece.lip or UI.HEAD.window.lip))
 		if opts.panel then
-			-- A console piece has brackets only when it has a title.
-			local brackets = opts.brackets
-			if opts.cap and brackets == nil then brackets = opts.title and UI.BRACKET_SIZE or false end
-			PanelArt(s, owner, layer, inset, to, brackets)
-			if opts.cap == "both" then CapArt(s, owner, layer, inset, to, true) end
-		else
-			for i, t in ipairs(Border(owner, layer, inset, to)) do s.edges[i] = Add(s, "edge" .. i, t) end
+			local gloss = Add(s, "gloss", owner:CreateTexture(nil, "BACKGROUND", nil, looks and -1 or -6))
+			gloss:SetAllPoints(strip)
+			UI.Mipped(gloss, UI.GLOSS)
 		end
-		if opts.hover then
-			for i, t in ipairs(Border(owner, "HIGHLIGHT", inset, to)) do s.hot[i] = Add(s, "hot" .. i, t) end
+		Add(s, "line", UI.HeadLine(owner, strip))
+	end
+	if opts.band then
+		local band = Add(s, "band", owner:CreateTexture(nil, "BACKGROUND", nil, looks and -2 or -7))
+		band:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + 1, -inset[2] - 1)
+		band:SetPoint("TOPRIGHT", to, "TOPRIGHT", -inset[3] - 1, -inset[2] - 1)
+		band:SetHeight(opts.band)
+		band:SetColorTexture(1, 1, 1, 1)
+	end
+	if opts.icon then
+		local icon = Add(s, "icon", owner:CreateTexture(nil, "ARTWORK"))
+		icon:SetPoint("CENTER", fill, "CENTER", 0, 0)
+	end
+	if opts.label then
+		local label = Add(s, "label", owner:CreateFontString(nil, "OVERLAY"))
+		UI.TitleFace(label, opts.labelSize or UI.TYPE.title)
+		label:SetPoint("CENTER", fill, "CENTER", 0, 0)
+		label:SetText(opts.label)
+	end
+	-- The other looks' regions last, after the forged make's (whose places in the set are kept).
+	if looks then
+		local fit = type(opts.looks) == "table" and opts.looks or nil
+		s.look = UI.LookBuild(owner, fit and fit.to or to, fit and fit.inset or inset, function(name, region)
+			Add(s, "look" .. name, region)
+			owned[region] = true   -- (a rivet is made when the plate's size calls for it, after the set is owned)
+		end)
+		local forged = { s.edge }
+		for _, t in ipairs(s.brackets) do forged[#forged + 1] = t end
+		for _, t in ipairs(s.caps) do forged[#forged + 1] = t end
+		s.look.forged = forged
+		s.look.brackets = s.brackets   -- (the forged make's corner accents: UI.LookCorners)
+		s.look.solid = not (opts.hud or opts.cap)
+		-- A housing on screen, as UI.Panel's `cap`: a look may ground it (the game's own stands it on its rock).
+		s.look.cap = (opts.cap and opts.hud) and true or nil
+		s.look.mini = opts.mini == true   -- the look's mini border (its own simpler, smaller make: h.mini)
+		-- (`fill`: the fill's own inset in the plate's rect, when it stops short of the edge's: under a head.)
+		if fit then s.look.fitTo, s.look.fitInset = to, fit.fill or inset end
+		-- Its head (the zones, UI.LOOK_ZONES): its strip down to its line's foot (a console piece's `title` is
+		-- the whole header, edge to line); a plate fitted to another rect says its own (`looks.head`).
+		local rim = opts.panel and 2 or 1
+		s.look.zoneHead = (fit and fit.head) or (opts.title and not fit and ((opts.panel and opts.cap) and opts.title or rim + opts.title) + UI.LINE) or 0
+		-- The forged make's edge drawn crisp with the look's own, the strip inside it on the same pixels (its line
+		-- hangs from the strip's foot): UI.LookLay, UI.HeadParts.
+		if s.edge and not fit then
+			UI.LookWear(s.edge, UI.EDGE, nil, nil, UI.EDGE_SLICE)
+			UI.LookLay(s.look, s.edge, 0)
 		end
-		if opts.title then
-			local strip = Add(s, "strip", owner:CreateTexture(nil, "BACKGROUND", nil, looks and -2 or -7))
-			-- Inside the border: 1 for the thin line, 2 for a panel's rim (must match UI.Panel).
-			local rim = opts.panel and 2 or 1
-			strip:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + rim, -inset[2] - rim)
-			strip:SetPoint("TOPRIGHT", to, "TOPRIGHT", -inset[3] - rim, -inset[2] - rim)
-			-- A console piece's `title` is its whole header height, top edge to line.
-			strip:SetHeight((opts.panel and opts.cap) and opts.title - rim or opts.title)
-			-- Its middle (UI.OnHead), from `to`'s top: a piece on screen keeps a console piece's lip, a window a
-			-- window's (opts.lip: kit:Head's).
-			s.headTo = to
-			local stripH = strip:GetHeight()
-			s.headStripTop = inset[2] + rim
-			s.headStripH = stripH
-			s.headLine = s.headStripTop + stripH
-			-- (From the plate's own top edge, which stands inset[2] under `to`'s: above it where the plate grows up.)
-			s.headY = inset[2] + UI.HeadMiddle(rim, stripH,
-				opts.lip or ((opts.cap or opts.hud) and UI.HEAD.piece.lip or UI.HEAD.window.lip))
-			if opts.panel then
-				local gloss = Add(s, "gloss", owner:CreateTexture(nil, "BACKGROUND", nil, looks and -1 or -6))
-				gloss:SetAllPoints(strip)
-				gloss:SetTexture(UI.GLOSS)
-			end
-			Add(s, "line", UI.HeadLine(owner, strip))
+		if s.strip then
+			UI.HeadParts(s.look, { strip = s.strip, to = to, inset = inset, rim = rim, height = s.headStripH, under = true })
+			-- The head's own ground under the strip, at the fill's sublevel: as solid as at full Background
+			-- (UI.Panel's). Made last, so the places in the set stay as they were.
+			local back = Add(s, "headBack", owner:CreateTexture(nil, "BACKGROUND", nil, -6))
+			back:SetAllPoints(s.strip)
 		end
-		if opts.band then
-			local band = Add(s, "band", owner:CreateTexture(nil, "BACKGROUND", nil, looks and -2 or -7))
-			band:SetPoint("TOPLEFT", to, "TOPLEFT", inset[1] + 1, -inset[2] - 1)
-			band:SetPoint("TOPRIGHT", to, "TOPRIGHT", -inset[3] - 1, -inset[2] - 1)
-			band:SetHeight(opts.band)
-			band:SetColorTexture(1, 1, 1, 1)
-		end
-		if opts.icon then
-			local icon = Add(s, "icon", owner:CreateTexture(nil, "ARTWORK"))
-			icon:SetPoint("CENTER", fill, "CENTER", 0, 0)
-		end
-		if opts.label then
-			local label = Add(s, "label", owner:CreateFontString(nil, "OVERLAY"))
-			UI.TitleFace(label, opts.labelSize or 14)
-			label:SetPoint("CENTER", fill, "CENTER", 0, 0)
-			label:SetText(opts.label)
-		end
-		-- The other looks' regions last, after the forged make's (whose places in the set are kept).
-		if looks then
-			local fit = type(opts.looks) == "table" and opts.looks or nil
-			s.look = UI.LookBuild(owner, fit and fit.to or to, fit and fit.inset or inset, function(name, region)
-				Add(s, "look" .. name, region)
-				owned[region] = true   -- (a rivet is made when the plate's size calls for it, after the set is owned)
-			end)
-			local forged = { s.edge }
-			for _, t in ipairs(s.brackets) do forged[#forged + 1] = t end
-			for _, t in ipairs(s.caps) do forged[#forged + 1] = t end
-			s.look.forged = forged
-			s.look.solid = not (opts.hud or opts.cap)
-			s.look.mini = opts.mini == true   -- the look's mini border (its own simpler, smaller make: h.mini)
-			-- (`fill`: the fill's own inset in the plate's rect, when it stops short of the edge's: under a head.)
-			if fit then s.look.fitTo, s.look.fitInset = to, fit.fill or inset end
-			-- Its head (the zones, UI.LOOK_ZONES): its strip down to its line's foot (a console piece's `title` is
-			-- the whole header, edge to line); a plate fitted to another rect says its own (`looks.head`).
-			local rim = opts.panel and 2 or 1
-			s.look.zoneHead = (fit and fit.head) or (opts.title and not fit and ((opts.panel and opts.cap) and opts.title or rim + opts.title) + UI.LINE) or 0
-			-- The forged make's edge drawn crisp with the look's own, the strip inside it on the same pixels (its line
-			-- hangs from the strip's foot): UI.LookLay, UI.HeadParts.
-			if s.edge and not fit then
-				UI.LookWear(s.edge, UI.EDGE, nil, nil, UI.EDGE_SLICE)
-				UI.LookLay(s.look, s.edge, 0)
-			end
-			if s.strip then
-				UI.HeadParts(s.look, { strip = s.strip, to = to, inset = inset, rim = rim, height = s.headStripH, under = true })
-			end
-		end
-		return s
-	end)
-	-- hud: fill at the opacity setting; edge, strip and gloss slightly stronger (Theme.lua).
+		-- (Its fill painted again from what it was last asked: Kin.Refill, a shade showing or going.)
+		s.look.fillPaint = function() return Plating.Fill(s) end
+		s.look.repaint = function() Plating.Repaint(s) end
+	end
+	s.redress = function() Plating.Redress(s) end
+	return s
+end
+
+function Kit:Plate(owner, opts)
+	opts = opts or NO_OPTS
+	local b = Plating.building
+	b.owner, b.opts = owner, opts
+	b.looks = opts.panel and opts.looks ~= false and (opts.hud or opts.cap or opts.window or opts.looks) and true or false
+	local set = Own(self, owner, opts.key or "plate", Plating.Build)
+	-- hud: fill at the Background; edge, strip and gloss solid (Theme.lua).
 	local hud = opts.hud and true or false
 	set.paintedAt = themed
-	-- With a look, the fill, strip and gloss take the look's opacity (UI.LookAlpha) and are dressed again when it changes.
-	-- An inner piece on screen (the damage meter's head) takes its housing's, the theme's look, as every header does.
+	-- With a look, the fill takes the look's ground (UI.LookFillAlpha: solved against its shade while that shows), the
+	-- strip and gloss its opacity, each dressed again when it changes. An inner piece on screen (the damage meter's
+	-- head) takes its housing's, the theme's look, as every header does.
 	local inner = hud and opts.panel and opts.looks == false
-	local look = (set.look or inner) and Shy.Theme.Look() or "forged"
-	local function Alpha(a)
-		if set.look then return set.look.solid and a or UI.LookAlpha(look, a) end
-		if inner then return UI.LookAlpha(look, a) end
-		return a
-	end
-	local fill = opts.fill or (hud and C.hud) or (opts.panel and C.panel) or UI.colors.bg
-	set.fill:SetColorTexture(UI.LookFill(look, fill[1], fill[2], fill[3], Alpha(fill[4] or 1)))
+	local look = (set.look or inner) and Shy.Theme.Look() or Shy.Theme.LOOK_DEFAULT
+	local fill = opts.fill or ((hud or opts.window) and C.hud) or (opts.panel and C.panel) or UI.colors.bg
+	local ground = fill == C.hud
+	local p = set.plating
+	p.kit, p.owner, p.opts, p.look, p.fill, p.ground, p.inner = self, owner, opts, look, fill, ground, inner
+	-- (Its color kept on the housing, as UI.SetFill keeps a panel's: a look laying a ground in it paints it so; painted
+	-- again when its shade shows or goes, Kin.Refill.)
+	Plating.Repaint(set)
+	if set.look and set.look.refill then set.look.refill() end
 	for _, t in ipairs(set.edges) do Paint(t, opts.border or C.edge) end
 	if set.edge then
 		local c = opts.border or (hud and C.hudMetal) or C.metal
@@ -2401,17 +3056,32 @@ function Kit:Plate(owner, opts)
 		for _, t in ipairs(set.brackets) do t:SetVertexColor(r, g, b, c[4] or 1) end
 		for _, t in ipairs(set.caps) do t:SetVertexColor(C.metal[1], C.metal[2], C.metal[3], c[4] or 1) end
 		if set.look then
-			UI.LookDress(set.look, look, { fill = set.fill, fitTo = set.look.fitTo, fitInset = set.look.fitInset, forged = set.look.forged, metal = c,
-				gloss = set.gloss, line = set.line, strip = set.strip })
-			set.redress = function()
-				if self.own[set] then self:Plate(owner, opts) end
+			-- Held since its look dressed it, in the same look, options, metal and font (only the colors changed): its
+			-- art given back, as a housing's is. Else dressed whole.
+			local h, font = set.look, Shy.Theme.FontShown()
+			local painted = Shy.Theme.Painted()
+			if set.kept and h.look == look and h.stamp == Shy.Theme.LookStamp() and h.plateMetal == c and h.plateFont == font then
+				-- (Painted again with nothing of the theme's changed: nothing to give back.)
+				if h.platePainted ~= painted then UI.LookRestore(h) end
+			else
+				-- (Its options filled in place: a swap dresses every plate.)
+				local with = set.dressWith or {}
+				set.dressWith = with
+				with.fill, with.fitTo, with.fitInset, with.forged, with.metal = set.fill, h.fitTo, h.fitInset, h.forged, c
+				with.gloss, with.line, with.strip = set.gloss, set.line, set.strip
+				UI.LookDress(h, look, with)
+				h.plateMetal, h.plateFont = c, font
 			end
+			h.platePainted = painted
+			-- (A look laying its own ground puts the head's away with the fill.)
+			if set.headBack then set.headBack:SetAlpha(set.fill:GetAlpha()) end
+			set.kept = true
 			looked[set] = true
 		elseif opts.panel and opts.looks == false then
 			-- An inner piece of a housing wearing a look: its forged make (edge, brackets, caps) is the housing's,
 			-- put away with it in the other looks; in Forged its owner says what shows.
 			local wear = Shy.Theme.Look()
-			if wear ~= "forged" then
+			if not UI.LookSays("forged", wear) then
 				set.edge:Hide()
 				for _, t in ipairs(set.brackets) do t:Hide() end
 				for _, t in ipairs(set.caps) do t:Hide() end
@@ -2419,23 +3089,21 @@ function Kit:Plate(owner, opts)
 			-- Its strip and its line are the housing's too (painted below, by the housing's look).
 			if set.line then UI.LookLine(owner, set.line, wear, set.strip) end
 			set.wore = wear
-			-- Dressed again with the look, as the housing is.
-			set.redress = function()
-				if self.own[set] then self:Plate(owner, opts) end
-			end
+			-- Dressed again with the look, as the housing is (set.redress).
 			looked[set] = true
 		end
 	end
 	for _, t in ipairs(set.hot) do Paint(t, C.hover) end
+	if set.sunk then SinkPlate(set, owner) end
 	-- The title strip by look (UI.LookStrip): a plate wearing one, or an inner piece of a housing wearing one.
-	local stripLook = set.look and look or (opts.panel and opts.looks == false and Shy.Theme.Look()) or "forged"
+	local stripLook = set.look and look or (opts.panel and opts.looks == false and Shy.Theme.Look()) or Shy.Theme.LOOK_DEFAULT
 	if set.strip then
 		local c = hud and C.hudStrip or C.strip
-		local r, g, b, a = UI.LookStrip(stripLook, c[1], c[2], c[3], Alpha(c[4] or 1))
+		local r, g, b, a = UI.LookStrip(stripLook, c[1], c[2], c[3], Plating.Alpha(set, c[4] or 1))
 		set.strip:SetColorTexture(r, g, b, a)
 	end
 	if set.gloss then
-		set.gloss:SetAlpha(Alpha(hud and C.hudStrip[4] or 1))
+		set.gloss:SetAlpha(Plating.Alpha(set, hud and C.hudStrip[4] or 1))
 		set.gloss:SetShown((select(5, UI.LookStrip(stripLook, 0, 0, 0, 1))))
 	end
 	-- A plate wearing no look of its own (a list's panel) still wears the theme's line.
@@ -2445,7 +3113,7 @@ function Kit:Plate(owner, opts)
 	if set.band then LightLine(set.band) end
 	if set.label then set.label:SetTextColor(C.text[1], C.text[2], C.text[3]) end
 	if set.icon then
-		set.icon:SetTexture(opts.icon)
+		UI.Mipped(set.icon, opts.icon)
 		set.icon:SetSize(opts.iconSize or 12, opts.iconSize or 12)
 		set.icon:SetVertexColor(C.glyph[1], C.glyph[2], C.glyph[3])
 	end
@@ -2466,10 +3134,13 @@ end
 -- (Its stack is our own button's, a few sublevels down: the face at FACE, what lies under it at UNDER.)
 local KEY_LIGHT, KEY_ON, KEY_WASH = 0.9, 0.3, 0.08   -- light along its top: the primary's, on; the hover's wash
 local KEY_SUB = { UNDER = -8, FACE = -7, TEXTURE = -6, SHEEN = -5, GLOSS = -4 }
+-- A look's own art (UI.KEY_ART): where each of its pieces is drawn.
+KEY_SUB.ART = { face = { "BACKGROUND", KEY_SUB.FACE }, form = { "BACKGROUND", KEY_SUB.GLOSS }, prime = { "BACKGROUND", -3 }, on = { "BACKGROUND", -2 },
+	key = { "BORDER", 1 }, run = { "BORDER", 2 }, off = { "BORDER", 4 }, over = { "ARTWORK", 2 } }
 
 local function KeyLight(s, name, owner, layer, sub, plate)
 	local t = Add(s, name, owner:CreateTexture(nil, layer, nil, sub))
-	t:SetTexture(UI.LIGHT)
+	UI.Mipped(t, UI.LIGHT)
 	t:SetBlendMode("ADD")
 	t:SetPoint("TOPLEFT", plate, "TOPLEFT", 3, 1)
 	t:SetPoint("TOPRIGHT", plate, "TOPRIGHT", -3, 1)
@@ -2482,6 +3153,9 @@ local function KeyFace(s)
 	local fill = s.primary and UI.colors.fill or UI.colors.bgHot
 	-- The face in the look's make (leaning, clear, the primary its own way), held darker.
 	Shy.Theme.Tint(s.fill, UI.KeyFace(make, fill, s.primary, s.held))
+	-- (In a look's own art the face is the art's: the plate under it stays where it is, unseen.)
+	if s.artFace and s.shyArt then Shy.Theme.Tint(s.artFace, UI.KeyFace(make, fill, s.primary, s.held)) end
+	s.fill:SetAlpha(s.shyArt and 0 or 1)
 	-- (The gloss's strength in its tint: the region's own alpha is what fades it.)
 	local gloss = type(make.gloss) == "number" and make.gloss or 0.18
 	s.gloss:SetVertexColor(1, 1, 1, s.held and gloss / 3 or gloss)
@@ -2494,6 +3168,11 @@ local function KeyFace(s)
 		if s.primary and make.prime == "halo" then a = 1 end
 		s.halo:SetAlpha(a)
 	end
+	-- The look's own art for the state: no easing here, the game shows a hover at once.
+	if s.artForm then
+		local live = not s.owner.IsEnabled or s.owner:IsEnabled()
+		UI.KeyArtMark(s, true, (s.over and not s.held and live) and 1 or 0, s.held and 1 or 0, s.on == true, s.primary == true, not live)
+	end
 end
 
 -- The look's button make on a game button's set (UI.KEY_MAKES): the edge and its hot twin in the make's art, its
@@ -2505,12 +3184,34 @@ local keys = setmetatable({}, { __mode = "k" })   -- set -> the kit holding it
 -- the steel (as its make keeps them).
 local function KeyBrackets(set)
 	local make = set.shyKeyMake
-	local hot = set.over or set.primary or set.on
+	local owner = set.owner
+	local hot = (set.over and (not owner.IsEnabled or owner:IsEnabled())) or set.primary or set.on
 	for _, t in ipairs(set.brackets or {}) do
 		t:SetShown(make ~= nil and make.trim == "bracket" and (hot or make.bracketRest ~= nil))
 		if hot then Shy.Theme.Tint(t, UI.colors.hot, 1) else Shy.Theme.Tint(t, Shy.Theme.skin.metal, make and make.bracketRest or 0) end
 	end
 end
+
+-- Keys lit under the mouse, looked at every frame while any is: one the mouse has left, or hidden, goes back to rest
+-- even when no OnLeave told it. (The game's menus set a button's hover scripts again as they fill; a hook can be
+-- lost there.) Resting as soon as none is lit.
+local hovered = {}
+local hoverWatch = CreateFrame("Frame")
+hoverWatch:Hide()
+hoverWatch:SetScript("OnUpdate", Shy.Clocked("skin: a key under the mouse", function(self)
+	for set in pairs(hovered) do
+		local owner = set.owner
+		local here = owner:IsVisible() and owner:IsMouseOver()
+		if issecretvalue(here) then here = true end
+		if not set.over then
+			hovered[set] = nil
+		elseif not here then
+			hovered[set] = nil
+			set.Rest()
+		end
+	end
+	if not next(hovered) then self:Hide() end
+end))
 
 -- A make's pieces on a set, made the first time a make wears them: a texture over the face and the riveted sheen,
 -- the eclipse's light round it and the forged brackets (in the HIGHLIGHT layer: under the mouse), a seam, rivets.
@@ -2533,13 +3234,13 @@ local function KeyPieces(set, make)
 	if make.brushed and not set.sheen then
 		local sheen = KeyPiece(set, "sheen", "BACKGROUND", KEY_SUB.SHEEN)
 		sheen:SetAllPoints(set.face)
-		sheen:SetTexture(UI.LookArt.METAL_SHEEN)
+		UI.Mipped(sheen, UI.LookArt.METAL_SHEEN)
 		sheen:SetVertexColor(1, 1, 1, 0.35)
 	end
 	-- (Behind the face, as on our own: only what gets round its edge is seen.)
 	if make.halo and not set.halo then
 		local halo = KeyPiece(set, "halo", "BACKGROUND", KEY_SUB.UNDER)
-		halo:SetTexture(UI.KEY_HALO)
+		UI.Mipped(halo, UI.KEY_HALO)
 		halo:SetTextureSliceMargins(M.HALO_SLICE, M.HALO_SLICE, M.HALO_SLICE, M.HALO_SLICE)
 		halo:SetPoint("TOPLEFT", fill, "TOPLEFT", -M.HALO, M.HALO)
 		halo:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", M.HALO, -M.HALO)
@@ -2550,25 +3251,13 @@ local function KeyPieces(set, make)
 		set.brackets = {}
 		for i, corner in ipairs(UI.BRACKETS) do
 			local t = KeyPiece(set, "bracket" .. i, "BORDER", 3)
-			t:SetTexture(UI.KEY_BRACKET)
+			UI.Mipped(t, UI.KEY_BRACKET)
 			t:SetTexCoord(corner[2], corner[3], corner[4], corner[5])
 			t:SetSize(M.BRACKET, M.BRACKET)
 			t:SetPoint(corner[1], fill, corner[1])
 			set.brackets[i] = t
 		end
-		-- Lit under the mouse, dim in the steel at rest (KeyBrackets).
-		set.owner:HookScript("OnEnter", function(b)
-			if set.kit.own[set] then
-				set.over = b:IsEnabled()
-				KeyBrackets(set)
-			end
-		end)
-		set.owner:HookScript("OnLeave", function()
-			if set.kit.own[set] then
-				set.over = false
-				KeyBrackets(set)
-			end
-		end)
+		-- (Lit under the mouse, dim in the steel at rest: KeyBrackets, from the key's own hover.)
 	end
 	if make.foot and not set.footBand then
 		local band = KeyPiece(set, "footBand", "BACKGROUND", KEY_SUB.SHEEN)
@@ -2676,6 +3365,7 @@ local function KeyOwnArt(set, make)
 	for _, name in ipairs({ "fill", "edge", "gloss", "light", "lift", "wash", "hot", "glow", "inset", "face", "sheen", "halo" }) do
 		if set[name] then set[name]:Hide() end
 	end
+	UI.KeyArtWear(set, nil)
 	KeyMarks(set)
 end
 
@@ -2683,7 +3373,7 @@ local function KeyMake(set)
 	local Theme = Shy.Theme
 	local make = UI.KeyMake(Theme.Look())
 	-- A make all of the game's own art: on a header close (opts.own) it is worn; other game buttons keep forged.
-	if make.own and not set.allowOwn then make = UI.KEY_MAKES.forged end
+	if make.own and not set.allowOwn then make = UI.KeyMake(Theme.LOOK_DEFAULT) end
 	set.shyKeyMake, set.keyLook, set.keyStamp = make, Theme.Look(), Theme.LookStamp()
 	if make.own and set.allowOwn then
 		KeyOwnArt(set, make)
@@ -2698,13 +3388,23 @@ local function KeyMake(set)
 	local m = make.edge[2]
 	local w, h = set.fill:GetSize()
 	if w and h and not issecretvalue(w) and not issecretvalue(h) and w > 0 and h > 0 then m = math.min(m, math.floor(math.min(w, h) / 2)) end
-	for _, t in ipairs({ set.edge, set.hot }) do
-		t:SetTexture(make.edge[1])
-		t:SetTextureSliceMargins(m, m, m, m)
-	end
+	-- The look's own art (its edge and the hot twin, the light on its face, its hover, its press), or an edge a
+	-- texel a unit.
+	local art = UI.KeyArt(make)
+	UI.KeyArtSlice(set, "edge", art, "Edge", make.edge[1], m)
+	UI.KeyArtSlice(set, "hot", art, "Edge", make.edge[1], m)
+	UI.KeyArtSlice(set, "inset", art, "Held", UI.KEY_INSET, UI.KEY_SLICE)
+	UI.KeyArtSlice(set, "lift", art, "Face", UI.KEY_FACE, UI.KEY_SLICE)
+	UI.KeyArtSlice(set, "wash", art, "Face", UI.KEY_FACE, UI.KEY_SLICE)
+	UI.KeyArtWear(set, art, art and function(key, kind)
+		local at = KEY_SUB.ART[kind]
+		return KeyPiece(set, key, at[1], at[2])
+	end)
 	local lit = set.primary or set.on
-	Theme.Tint(set.edge, UI.KeyRim(make, lit, Theme.skin.metal))
-	set.hot:SetShown(make.hot == true)
+	Theme.Tint(set.edge, UI.KeyRim(make, lit, Theme.skin.metal, art))
+	local hot = make.hot == true
+	if art and art.hot ~= nil then hot = art.hot == true end
+	set.hot:SetShown(hot)
 	-- Its hover as the make has it (UI.KeyHover): a lift of its color over the face, light along its top, the
 	-- accent's wash (none where the make says none: paper isn't lit, a slab stays dark).
 	local hover = UI.KeyHover(make)
@@ -2712,12 +3412,22 @@ local function KeyMake(set)
 	set.lift:SetAlpha(hover.lift or 0)
 	set.lift:SetShown((hover.lift or 0) > 0)
 	Theme.Tint(set.glow, Theme.light, hover.light or 0.4)
-	set.glow:SetShown(not set.primary and (hover.light or 0.4) > 0)
+	set.glow:SetShown(not art and not set.primary and (hover.light or 0.4) > 0)
 	Theme.Tint(set.wash, Theme.AccentSolid, set.primary and KEY_WASH * 0.7 or KEY_WASH)
 	KeyPieces(set, make)
+	if set.halo then
+		if art and art.halo then
+			UI.KeyArtSlice(set, "halo", art, "Halo")
+		elseif set.halo.shyArt then
+			UI.KeyArtSlice(set, "halo", nil, nil, UI.KEY_HALO, M.HALO_SLICE)
+			set.halo:ClearAllPoints()
+			set.halo:SetPoint("TOPLEFT", set.fill, "TOPLEFT", -M.HALO, M.HALO)
+			set.halo:SetPoint("BOTTOMRIGHT", set.fill, "BOTTOMRIGHT", M.HALO, -M.HALO)
+		end
+	end
 	local file = (make.face and make.face()) or (make.grain and UI.LookArt.GRAIN) or (make.brushed and UI.LookArt.BRUSHED) or (make.frost and UI.FROST) or nil
 	if file then
-		set.face:SetTexture(file, "REPEAT", "REPEAT")
+		UI.Mipped(set.face, file, "REPEAT", "REPEAT")
 		set.face:SetHorizTile(true)
 		set.face:SetVertTile(true)
 		set.face:SetVertexColor(1, 1, 1, make.grain and make.grain * (set.primary and 0.5 or 1) or make.frost or 1)
@@ -2727,7 +3437,7 @@ local function KeyMake(set)
 	if set.halo then set.halo:SetShown(make.halo == true) end
 	if set.footBand then
 		set.footBand:SetShown(make.foot ~= nil)
-		if make.foot then set.footBand:SetGradient("VERTICAL", CreateColor(0, 0, 0, make.foot), CreateColor(0, 0, 0, 0)) end
+		if make.foot then Shy.Gradient(set.footBand, "VERTICAL", 0, 0, 0, make.foot, 0, 0, 0, 0) end
 	end
 	KeyBrackets(set)
 	-- At rest a light along its top where the make keeps one (Glass), unless lit already.
@@ -2737,16 +3447,31 @@ local function KeyMake(set)
 	else
 		set.light:Show()
 	end
+	-- (A look's own art lights itself.)
+	if art then set.light:Hide() end
 	set.shyPlate = true
 	UI.KeyLay(set)
 	KeyFace(set)
 	KeyInks(set)
 	KeyMarks(set)
 end
-Shy:On("SHY_THEME", function()
+-- A key made for another look, that no listener made again (its kit's paint does), once they all have had their turn:
+-- at once when in sight, else as it comes into sight.
+local function Unmade(set)
+	local kit = keys[set]
+	if kit and kit.own[set] and (set.keyLook ~= Shy.Theme.Look() or set.keyStamp ~= Shy.Theme.LookStamp()) then KeyMake(set) end
+end
+Shy:After("SHY_THEME", function()
 	local look, stamp = Shy.Theme.Look(), Shy.Theme.LookStamp()
 	for set, kit in pairs(keys) do
-		if (set.keyLook ~= look or set.keyStamp ~= stamp) and kit.own[set] then KeyMake(set) end
+		if (set.keyLook ~= look or set.keyStamp ~= stamp) and kit.own[set] then
+			-- (On an aura's button shut to us now: made again once auras are told, nothing asked of it meanwhile.)
+			if set.scriptless and Shy.Sealed(set.owner) then
+				Shy.WhenSeen(set.owner, set, Unmade)
+			elseif not Shy.WhenSeen(set.fill, set, Unmade) then
+				KeyMake(set)
+			end
+		end
 	end
 end)
 
@@ -2772,7 +3497,7 @@ function Kit:Key(owner, opts)
 		end
 		-- The gloss from just under the top edge to the middle.
 		local gloss = Add(s, "gloss", owner:CreateTexture(nil, "BACKGROUND", nil, KEY_SUB.GLOSS))
-		gloss:SetTexture(UI.GLOSS)
+		UI.Mipped(gloss, UI.GLOSS)
 		gloss:SetPoint("TOPLEFT", fill, "TOPLEFT", 3, -2)
 		gloss:SetPoint("BOTTOMRIGHT", fill, "RIGHT", -3, 0)
 		Piece("edge", UI.KEY_EDGE, "BORDER", 0)
@@ -2785,9 +3510,13 @@ function Kit:Key(owner, opts)
 		Piece("inset", UI.KEY_INSET, "ARTWORK", 1)
 		s.inset:Hide()
 		s.owner, s.kit, s.shyPlateOf = owner, kit, fill
-		owner:HookScript("OnSizeChanged", function()
-			if kit.own[s] then UI.KeyLay(s) end
-		end)
+		-- (A frame the game shows with a secret takes no script of ours: the game would refuse to show it.)
+		s.scriptless = Shy.IsScriptless and Shy.IsScriptless(owner) or nil
+		if not s.scriptless then
+			owner:HookScript("OnSizeChanged", function()
+				if kit.own[s] then UI.KeyLay(s) end
+			end)
+		end
 		if opts.icon then
 			for _, piece in ipairs({ { "icon", "OVERLAY" }, { "iconHot", "HIGHLIGHT" } }) do
 				local t = Add(s, piece[1], owner:CreateTexture(nil, piece[2], nil, 3))
@@ -2812,7 +3541,7 @@ function Kit:Key(owner, opts)
 		elseif opts.label then
 			for _, piece in ipairs({ { "label", "OVERLAY" }, { "labelHot", "HIGHLIGHT" } }) do
 				local t = Add(s, piece[1], owner:CreateFontString(nil, piece[2]))
-				UI.TitleFace(t, opts.labelSize or 12)
+				UI.TitleFace(t, opts.labelSize or UI.TYPE.body)
 				t:SetPoint("CENTER", s.fill, "CENTER")
 			end
 		end
@@ -2824,15 +3553,40 @@ function Kit:Key(owner, opts)
 				KeyMarks(s)
 			end
 		end
-		owner:HookScript("OnEnter", function()
-			if kit.own[s] then
-				s.over = true
-				OwnLook()
-			end
-		end)
-		owner:HookScript("OnLeave", function()
+		-- Back at rest: not under the mouse.
+		function s.Rest()
 			s.over = false
-			if kit.own[s] then OwnLook() end
+			hovered[s] = nil
+			if kit.own[s] then
+				OwnLook()
+				KeyBrackets(s)
+			end
+		end
+		-- Under the mouse. The game's menus set a button's hover scripts again as they fill, which can drop a hook:
+		-- they are hooked again whenever the button is dressed after that (below), and a lit key is watched till
+		-- the mouse leaves it (hovered), whether OnLeave comes or not.
+		function s.Arm()
+			if s.scriptless then return end
+			owner:HookScript("OnEnter", function()
+				if kit.own[s] then
+					s.over = true
+					hovered[s] = true
+					hoverWatch:Show()
+					OwnLook()
+					KeyBrackets(s)
+				end
+			end)
+			owner:HookScript("OnLeave", s.Rest)
+			s.armed = owner:GetScript("OnEnter")
+		end
+		s.Arm()
+		if s.scriptless then return s end
+		-- Hidden while hovered or held: no OnLeave or OnMouseUp follows (a click that closes its window), so it
+		-- would come back lit. Both cleared.
+		owner:HookScript("OnHide", function()
+			if not (s.over or s.held) then return end
+			s.held = false
+			s.Rest()
 		end)
 		owner:HookScript("OnMouseDown", function(b)
 			if kit.own[s] and b:IsEnabled() then
@@ -2846,8 +3600,21 @@ function Kit:Key(owner, opts)
 				OwnLook()
 			end
 		end)
+		-- Out of use and back: a look's own art draws that state.
+		local function Usable()
+			if kit.own[s] and s.shyArt then OwnLook() end
+		end
+		if owner:HasScript("OnEnable") then
+			owner:HookScript("OnEnable", Usable)
+			owner:HookScript("OnDisable", Usable)
+		end
 		return s
 	end)
+	-- (Its hover hooks dropped since it was last dressed: hooked again, and nothing it showed then is under the mouse now.)
+	if not set.scriptless and owner:GetScript("OnEnter") ~= set.armed then
+		set.over, hovered[set] = false, nil
+		set.Arm()
+	end
 	set.primary, set.held, set.allowOwn = opts.primary == true, false, opts.own == true
 	local Theme = Shy.Theme
 	-- on: lit at rest (a tool in use): the hot edge and a softer light along its top.
@@ -2862,7 +3629,7 @@ function Kit:Key(owner, opts)
 	if set.icon and opts.icon then
 		local size = opts.iconSize or 12
 		for _, t in ipairs({ set.icon, set.iconHot, set.iconShade }) do
-			t:SetTexture(opts.icon)
+			UI.Mipped(t, opts.icon)
 			Shy.UI.GlyphFit(t, size)   -- whole pixels, as the family's own glyph buttons
 		end
 	end
@@ -2877,21 +3644,31 @@ end
 -- A plate's outline, drawing nothing, made the first time it is asked for: what a grip stands on, since a
 -- look other than the forged one sets the fill in from the edge (or under a head). Nil while the kit
 -- doesn't hold the plate; it goes with the plate's art when the kit lets it go.
+-- Its edges are the border the look draws. A plate whose look is fitted to another rect (`looks = { to, inset }`)
+-- has them there, where Meet joins it (UI.LookOutline). The forged make draws its edge on the plate. Snap, size and
+-- dock go by the same. (Laid again on every ask: the look may have changed since.)
 function Kit:Outline(set)
 	if not self.own[set] then
 		if set.outline then set.outline:Hide() end
 		return nil
 	end
-	if not set.outline then
-		local b = set.bounds
-		local t = b.owner:CreateTexture(nil, "BACKGROUND")
-		Corner(t, "TOPLEFT", b.to, b.inset)
-		Corner(t, "BOTTOMRIGHT", b.to, b.inset)
+	local t = set.outline
+	if not t then
+		t = set.bounds.owner:CreateTexture(nil, "BACKGROUND")
 		set.outline = t
 		set.Undress = function() t:Hide() end
 	end
-	set.outline:Show()
-	return set.outline
+	local h = set.look
+	if h and not h.bare and not UI.LookSays("forged", h.look) then
+		UI.LookOutline(h, t)
+	else
+		local b = set.bounds
+		t:ClearAllPoints()
+		Corner(t, "TOPLEFT", b.to, b.inset)
+		Corner(t, "BOTTOMRIGHT", b.to, b.inset)
+		t:Show()
+	end
+	return t
 end
 
 -- A header on a frame of the game's: the panel plate with the title strip of one of UI.HEAD's sizes
@@ -2937,82 +3714,157 @@ function Kit:Head(owner, opts)
 	return set
 end
 
+-- What a kit puts back of a region, each thing it changed, in this order (a font brings its own color and side).
+-- PUT[prop](kit, region, e) runs only for a thing it holds; Forget lets go of the thing and what goes with it.
+local PUT_ORDER = { "follows", "shaded", "sliced", "art", "bar", "blend", "points", "mask", "crop", "color", "states", "font",
+	"justify", "text", "alpha" }
+local PUT_WITH = { art = "tiled", bar = "barTiled", points = "size", color = "gray" }
+local PUT = {}
+function PUT.follows(_, region) Slot.Unfollow(region) end
+function PUT.shaded(_, region) Slot.Unswipe(region) end
+function PUT.sliced(_, region) region:ClearTextureSlice() end
+function PUT.art(_, region, e)
+	if e.art.atlas then
+		region:SetAtlas(e.art.atlas)
+	else
+		region:SetTexture(e.art.file)
+		region:SetTexCoord(unpack(e.art.coords))
+	end
+	if e.tiled ~= nil then region:SetHorizTile(e.tiled) end
+end
+-- A hatched fill handed back to Blizzard must be un-tiled.
+function PUT.bar(_, region, e)
+	region:SetStatusBarTexture(e.bar)
+	region:GetStatusBarTexture():SetHorizTile(e.barTiled)
+end
+function PUT.blend(_, region, e) region:SetBlendMode(e.blend) end
+function PUT.points(_, region, e)
+	region:ClearAllPoints()
+	if #e.points == 0 and region:IsObjectType("Frame") then
+		-- A frame with no anchors was not placed yet (one of ours, stood on a header by a rail): it keeps its
+		-- size, never stretched over its parent.
+		if e.size[1] > 0 and e.size[2] > 0 then region:SetSize(e.size[1], e.size[2]) end
+	elseif #e.points == 0 then
+		region:SetAllPoints()   -- it had no anchors: it filled its frame
+	else
+		-- (Each was made whole when it was read, ReadPoints: put back as it is.)
+		for _, point in ipairs(e.points) do
+			region:SetPoint(point[1], point[2], point[3], point[4], point[5])
+		end
+		if e.size[1] > 0 and e.size[2] > 0 then region:SetSize(e.size[1], e.size[2]) end
+	end
+end
+function PUT.mask(_, region, e) region:AddMaskTexture(e.mask) end
+function PUT.crop(_, region, e) region:SetTexCoord(unpack(e.crop)) end
+function PUT.color(_, region, e)
+	-- Keep the current alpha: Blizzard may have faded it since.
+	local ok, _, _, _, a = Read(region, "GetVertexColor")
+	if ok then region:SetVertexColor(e.color[1], e.color[2], e.color[3], a) end
+	if e.gray ~= nil then region:SetDesaturated(e.gray) end
+end
+function PUT.states(_, region, e)
+	if e.states[1] then region:SetNormalFontObject(e.states[1]) end
+	if e.states[2] then region:SetHighlightFontObject(e.states[2]) end
+	if e.states[3] then region:SetDisabledFontObject(e.states[3]) end
+end
+function PUT.font(_, region, e)
+	if e.font.object then
+		region:SetFontObject(e.font.object)
+	else
+		region:SetFont(e.font.file, e.font.size, e.font.flags)
+	end
+end
+function PUT.justify(_, region, e) region:SetJustifyH(e.justify) end
+function PUT.text(_, region, e)
+	local ok, _, _, _, a = Read(region, "GetTextColor")
+	if ok then region:SetTextColor(e.text[1], e.text[2], e.text[3], a) end
+end
+function PUT.alpha(kit, region, e)
+	-- (Another kit still fading it: it stays as that one has it. The last to let go gives it back.)
+	local shared = fading[region]
+	if shared then shared.kits[kit] = nil end
+	if not (shared and next(shared.kits)) then
+		fading[region] = nil
+		region:SetAlpha(e.alpha)
+	end
+end
+local function Forget(e, prop)
+	e[prop] = nil
+	local with = PUT_WITH[prop]
+	if with then e[with] = nil end
+end
+
+-- Its own pieces it no longer holds put away (a slot undressed).
+local function LetGo(set)
+	set.kept = nil   -- (shown whole and dressed again as the kit takes it back)
+	for _, region in ipairs(set) do
+		region.shyShown = nil
+		region:Hide()
+	end
+	if set.Undress then set:Undress() end   -- a slot
+end
+
 function Kit:Restore()
 	for region, e in pairs(self.seen) do
-		if e.follows then Slot.Unfollow(region) end
-		if e.shaded then Slot.Unswipe(region) end
-		if e.art then
-			if e.sliced then region:ClearTextureSlice() end
-			if e.art.atlas then
-				region:SetAtlas(e.art.atlas)
-			else
-				region:SetTexture(e.art.file)
-				region:SetTexCoord(unpack(e.art.coords))
-			end
-			if e.tiled ~= nil then region:SetHorizTile(e.tiled) end
-		end
-		-- A hatched fill handed back to Blizzard must be un-tiled.
-		if e.bar then
-			region:SetStatusBarTexture(e.bar)
-			region:GetStatusBarTexture():SetHorizTile(e.barTiled)
-		end
-		if e.blend then region:SetBlendMode(e.blend) end
-		if type(e.points) == "table" then
-			region:ClearAllPoints()
-			if #e.points == 0 and region:IsObjectType("Frame") then
-				-- A frame with no anchors was not placed yet (one of ours, stood on a header by a rail): it keeps its
-				-- size, never stretched over its parent.
-				if e.size[1] > 0 and e.size[2] > 0 then region:SetSize(e.size[1], e.size[2]) end
-			elseif #e.points == 0 then
-				region:SetAllPoints()   -- it had no anchors: it filled its frame
-			else
-				-- (Each was made whole when it was read, ReadPoints: put back as it is.)
-				for _, point in ipairs(e.points) do
-					region:SetPoint(point[1], point[2], point[3], point[4], point[5])
-				end
-				if e.size[1] > 0 and e.size[2] > 0 then region:SetSize(e.size[1], e.size[2]) end
-			end
-		end
-		if e.mask then region:AddMaskTexture(e.mask) end
-		if e.crop then region:SetTexCoord(unpack(e.crop)) end
-		if e.color then
-			-- Keep the current alpha: Blizzard may have faded it since.
-			local ok, _, _, _, a = Read(region, "GetVertexColor")
-			if ok then region:SetVertexColor(e.color[1], e.color[2], e.color[3], a) end
-			if e.gray ~= nil then region:SetDesaturated(e.gray) end
-		end
-		-- Font before text color and side: a font object brings its own color and its own side.
-		if e.states then
-			if e.states[1] then region:SetNormalFontObject(e.states[1]) end
-			if e.states[2] then region:SetHighlightFontObject(e.states[2]) end
-			if e.states[3] then region:SetDisabledFontObject(e.states[3]) end
-		end
-		if e.font then
-			if e.font.object then
-				region:SetFontObject(e.font.object)
-			else
-				region:SetFont(e.font.file, e.font.size, e.font.flags)
-			end
-		end
-		if e.justify then region:SetJustifyH(e.justify) end
-		if e.text then
-			local ok, _, _, _, a = Read(region, "GetTextColor")
-			if ok then region:SetTextColor(e.text[1], e.text[2], e.text[3], a) end
-		end
-		if e.alpha then
-			-- (Another kit still fading it: it stays as that one has it. The last to let go gives it back.)
-			local shared = fading[region]
-			if shared then shared.kits[self] = nil end
-			if not (shared and next(shared.kits)) then
-				fading[region] = nil
-				region:SetAlpha(e.alpha)
-			end
+		for _, prop in ipairs(PUT_ORDER) do
+			if e[prop] then PUT[prop](self, region, e) end
 		end
 	end
 	wipe(self.seen)
-	for set in pairs(self.own) do
-		for _, region in ipairs(set) do region:Hide() end
-		if set.Undress then set:Undress() end   -- a slot
-	end
+	for set in pairs(self.own) do LetGo(set) end
 	wipe(self.own)
+	if self.held then
+		for set in pairs(self.held) do LetGo(set) end
+		self.held, self.sweep = nil, nil
+	end
+end
+
+-- Painted again over what it wears, never put back first: kit:Begin(), the paint, kit:Finish(), or kit:Repaint(paint,
+-- ...) for all three. What the paint changes again stays changed, the game's own still kept to put back. Only what it
+-- left alone this time goes back as the game had it, and its own pieces it didn't ask for again are put away. Nothing
+-- is laid out twice, and the game's art never shows between. A paint that puts nothing on ends as kit:Restore() does.
+local sweeps = 0
+function Kit:Begin()
+	sweeps = sweeps + 1
+	local held = self.held
+	if held then
+		for set in pairs(self.own) do held[set] = true end   -- (one begun and never finished: its pieces still held)
+	else
+		held = self.own
+	end
+	self.sweep, self.held, self.own = sweeps, held, {}
+end
+
+function Kit:Finish()
+	local sweep = self.sweep
+	if not sweep then return end
+	self.sweep = nil
+	local seen = self.seen
+	for region, e in pairs(seen) do
+		local marks, kept = e.marks, false
+		for _, prop in ipairs(PUT_ORDER) do
+			local v = e[prop]
+			if v ~= nil then
+				if marks and marks[prop] == sweep then
+					kept = true
+				else
+					if v then PUT[prop](self, region, e) end
+					Forget(e, prop)
+				end
+			end
+		end
+		if not kept then seen[region] = nil end
+	end
+	for set in pairs(self.held) do
+		if not self.own[set] then LetGo(set) end
+	end
+	self.held = nil
+end
+
+-- kit:Begin(), paint(...), kit:Finish(). A paint that fails is still finished, then its error raised.
+function Kit:Repaint(paint, ...)
+	self:Begin()
+	local ok, err = pcall(paint, ...)
+	self:Finish()
+	if not ok then error(err, 0) end
 end

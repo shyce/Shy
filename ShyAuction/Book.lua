@@ -27,13 +27,20 @@ local K = {
 	DAY = 86400,         -- seconds in a day
 	FORGET = 60 * 86400, -- seconds: your own sightings older than this are let go at login
 	SEND = 14 * 86400,   -- ... and only those newer than this are packed to send in
+	VIEWS = 2000,        -- items whose price answer is kept
 	PACKED = "2",        -- the packing's version, first in what is sent
 }
 B.K = K
 
 local side                   -- the side of the auction house open now (nil: your own faction's)
 local shared, sharedKey      -- other players' prices on that market: [item] = { u, q, n, at, m }
-local views, stamp = {}, 0   -- T:Price's answers, kept until anything changes (stamp)
+-- T:Price's answers, kept until their item is seen again, or the book changes as a whole (whole). stamp goes up with
+-- any change; touched: the items seen since the deals were last read.
+local views, stamp, whole, touched = {}, 0, 0, {}
+local made = 0   -- answers made since views were last let go
+-- Each item's own stamp (B.ItemStamp): the book's when it was last seen (at), past `epoch`, which moves when the book
+-- changes as a whole, the market changes, or so many items were seen that all are let go.
+local moved = { at = {}, n = 0, epoch = 0 }
 
 -- Your ruleset (Shy.Ruleset): Hardcore by the game's rules, else as your shard's name says it ("... Realm 4 PvP").
 function B.Ruleset()
@@ -56,9 +63,11 @@ end
 
 -- The auction house opened is this auctioneer's side: a faction's, or a goblin's (Neutral). nil: none open.
 function B.House(open, faction)
+	local was = B.Key()
 	if not open then side = nil
 	elseif faction == "Alliance" or faction == "Horde" then side = faction
 	else side = "Neutral" end
+	if B.Key() ~= was then moved.epoch = moved.epoch + 1 end
 end
 
 -- Your market's own record ({ at, asked, items }); made when asked to.
@@ -86,8 +95,13 @@ local function Shared()
 	return shared
 end
 
+-- (Lists only worked over here and let go, kept between uses: the deals read every item in the book.)
+local sorting, sighted = {}, {}
+local scratch = { days = {}, prices = {}, counts = {} }
+
 local function Middle(list)
-	local sorted = {}
+	local sorted = sorting
+	wipe(sorted)
 	for i, v in ipairs(list) do sorted[i] = v end
 	table.sort(sorted)
 	local n = #sorted
@@ -96,12 +110,38 @@ local function Middle(list)
 	return math.floor((sorted[n / 2] + sorted[n / 2 + 1]) / 2 + 0.5)
 end
 
-local function Changed()
+-- item: the one item seen; nil: the book as a whole.
+local function Changed(item)
 	stamp = stamp + 1
+	if item then
+		views[item] = nil
+		touched[item] = true
+		local at = moved.at
+		if at[item] == nil then
+			moved.n = moved.n + 1
+			if moved.n > K.VIEWS then
+				wipe(at)
+				moved.n, moved.epoch = 1, moved.epoch + 1
+			end
+		end
+		at[item] = stamp
+	else
+		whole = whole + 1
+		wipe(views)
+		made = 0
+		wipe(touched)
+		wipe(moved.at)
+		moved.n, moved.epoch = 0, moved.epoch + 1
+	end
 end
 
 -- How many times prices have changed: what others keep is good while this holds still.
 function B.Stamp() return stamp end
+
+-- The same of one item's price: it moves only when that item is seen, or the book or the market changes as a whole.
+function B.ItemStamp(item)
+	return moved.epoch * 4294967296 + (moved.at[item] or 0)
+end
 
 local function Today(at) return math.floor((at or time()) / K.DAY) end
 
@@ -224,15 +264,78 @@ local function Appended(d, today, price)
 end
 
 -- Days' days, prices and sightings, without the sightings kept: an older day's one price is its middle as it is.
-local function Prices(d, today)
-	local days, prices, counts, n = {}, {}, {}, 0
-	for written, count, list in (d or ""):gmatch("(%d+):(%d+):([%d/]+)") do
+-- Written into the lists given (wiped first), else new ones.
+-- (Read straight from the digits as Join writes them: the deals read every item in the book, and a piece of text cut
+-- out of each is what they made most of. nil: written some other way, for the patterns below.)
+local byte = string.byte
+local function Digits(d, i)
+	local b = byte(d, i)
+	if not b or b < 48 or b > 57 then return nil, i end
+	local v = 0
+	repeat
+		v = v * 10 + b - 48
+		i = i + 1
+		b = byte(d, i)
+	until not b or b < 48 or b > 57
+	return v, i
+end
+local COLON, SLASH, COMMA = 58, 47, 44
+local function Read(d, today, days, prices, counts)
+	local i, n = 1, 0
+	if d == "" then return 0 end
+	while true do
+		local day, count, p
+		day, i = Digits(d, i)
+		if not day or byte(d, i) ~= COLON then return nil end
+		count, i = Digits(d, i + 1)
+		if not count or byte(d, i) ~= COLON then return nil end
+		local seen = sighted
+		wipe(seen)
+		repeat
+			p, i = Digits(d, i + 1)
+			if not p then return nil end
+			seen[#seen + 1] = p
+		until byte(d, i) ~= SLASH
+		if day > today - K.DAYS then
+			n = n + 1
+			days[n], prices[n], counts[n] = day, #seen > 1 and Middle(seen) or seen[1], count
+		end
+		local b = byte(d, i)
+		if not b then return n end
+		if b ~= COMMA then return nil end
+		i = i + 1
+	end
+end
+
+local function Prices(d, today, days, prices, counts)
+	days, prices, counts = days or {}, prices or {}, counts or {}
+	wipe(days)
+	wipe(prices)
+	wipe(counts)
+	d = d or ""
+	if Read(d, today, days, prices, counts) then return days, prices, counts end
+	wipe(days)
+	wipe(prices)
+	wipe(counts)
+	local n = 0
+	local from = 1
+	while true do
+		local _, last, written, count, list = d:find("(%d+):(%d+):([%d/]+)", from)
+		if not last then break end
+		from = last + 1
 		local day = tonumber(written)
 		if day > today - K.DAYS then
 			local price
 			if list:find("/", 1, true) then
-				local seen = {}
-				for p in list:gmatch("%d+") do seen[#seen + 1] = tonumber(p) end
+				local seen = sighted
+				wipe(seen)
+				local at = 1
+				while true do
+					local _, stop, p = list:find("(%d+)", at)
+					if not stop then break end
+					at = stop + 1
+					seen[#seen + 1] = tonumber(p)
+				end
 				price = Middle(seen)
 			else
 				price = tonumber(list)
@@ -288,11 +391,14 @@ local function Note(items, item, unit, quantity, listings, going, at)
 	entry.at = at
 end
 
+local gained = 0   -- items that came to have a price since the book was last changed as a whole
 function B.Seen(item, unit, quantity, listings, going)
 	local market = Market(true)
 	if not market then return end
+	local was = market.items[item]
+	if unit and not (was and was.u) then gained = gained + 1 end
 	Note(market.items, item, unit, quantity, listings, going, time())
-	Changed()
+	Changed(item)
 	ns.Fire("price", item)
 end
 
@@ -309,7 +415,8 @@ end
 -- An entry's market and how many of your own days it is from, worked out again only when its days, the day or the
 -- other player's sighting folded in change (prices change a search at a time; the rest stand).
 local worked = setmetatable({}, { __mode = "k" })
-local function Worked(own, newer, today)
+-- keep false: worked out and not kept (the deals weigh every item; only those asked for are kept).
+local function Worked(own, newer, today, keep)
 	local w = worked[own]
 	local at = newer and newer.at or 0
 	if w and w.d == own.d and w.today == today and w.at == at then return w.market, w.days end
@@ -318,12 +425,17 @@ local function Worked(own, newer, today)
 	if newer and newer.m then
 		days, prices, counts, kept = Days(own.d, today)
 	else
-		days, prices, counts = Prices(own.d, today)
+		days, prices, counts = Prices(own.d, today, scratch.days, scratch.prices, scratch.counts)
 	end
 	local mine = #days
 	if newer and newer.m then Add(days, prices, counts, kept, Today(newer.at), newer.m) end
 	local market = Worth(days, prices, counts, today) or own.p or own.u
-	worked[own] = { d = own.d, today = today, at = at, market = market, days = mine }
+	if keep == false then return market, mine end
+	if w then
+		w.d, w.today, w.at, w.market, w.days = own.d, today, at, market, mine
+	else
+		worked[own] = { d = own.d, today = today, at = at, market = market, days = mine }
+	end
 	return market, mine
 end
 
@@ -365,8 +477,8 @@ end
 
 function B.Price(item)
 	local key = B.Key()
-	local view = views[item]
-	if view and view.stamp == stamp and view.key == key then return view.price end
+	local view, today = views[item], Today()
+	if view and view.key == key and view.today == today then return view.price end
 	local market = Market()
 	local own = market and market.items[item]
 	local their = Shared()[item]
@@ -374,14 +486,24 @@ function B.Price(item)
 	if own and own.u then
 		-- Theirs newer: their listing for now, their market one more sighting on its day.
 		local newer = their and their.at > (own.at or 0) and their or nil
-		local worth, days = Worked(own, newer, Today())
+		local worth, days = Worked(own, newer, today)
 		local now = newer or own
 		price = { unit = now.u, quantity = now.q or 0, listings = now.n or 0, at = now.at, market = worth,
 			going = own.p or own.u, days = days, shared = newer ~= nil }
 	elseif their then
 		price = { unit = their.u, quantity = their.q, listings = their.n, at = their.at, market = their.m, days = 0, shared = true }
 	end
-	views[item] = { stamp = stamp, key = key, price = price }
+	if view then
+		view.key, view.today, view.price = key, today, price
+	else
+		-- (Answers kept for so many items at most: past that all are let go, and asked again as they are wanted.)
+		made = made + 1
+		if made > K.VIEWS then
+			wipe(views)
+			made = 1
+		end
+		views[item] = { key = key, today = today, price = price }
+	end
 	return price
 end
 
@@ -394,47 +516,90 @@ function B.Basis(price)
 	return ("%d days of scans"):format(days)
 end
 
--- An item's going price day by day on your market (each day's middle), oldest first, or nil.
+-- An item's going price day by day on your market (each day's middle), oldest first, or nil. Read again only when its
+-- days or the day change: a list draws one a row. Read it, don't change it.
+local histories = setmetatable({}, { __mode = "k" })   -- entry -> { d, today, prices }
 function B.History(item)
 	local market = Market()
 	local entry = market and market.items[item]
 	if not (entry and entry.d) then return nil end
-	local _, prices = Days(entry.d, Today())
-	return #prices > 0 and prices or nil
+	local today = Today()
+	local h = histories[entry]
+	if not (h and h.d == entry.d and h.today == today) then
+		local _, prices = Prices(entry.d, today, scratch.days, {}, scratch.counts)
+		h = { d = entry.d, today = today, prices = #prices > 0 and prices or nil }
+		histories[entry] = h
+	end
+	return h.prices
 end
 
 -- What is listed under its market now on your market, the best first: { { item, unit, market, quantity, off } }
--- (off: the share under the market), at most `most`, none less than `least` under (0.1 unless told).
-local dealsKept = {}
-function B.Deals(most, least)
-	least = least or 0.1
-	local k = B.Key()
-	if dealsKept.stamp == stamp and dealsKept.key == k and dealsKept.most == most and dealsKept.least == least then return dealsKept.list end
-	local out = {}
-	local market = Market()
-	for item, entry in pairs(market and market.items or {}) do
-		local price = entry.u and (entry.q or 0) > 0 and B.Price(item)
-		if price and not price.shared and price.market > 0 then
-			local off = 1 - price.unit / price.market
-			if off >= least then
-				out[#out + 1] = { item = item, unit = price.unit, market = price.market, quantity = price.quantity, off = off }
-			end
+-- (off: the share under the market), at most `most`, none less than `least` under (0.1 unless told). Kept item by
+-- item: a search weighs again only what it saw. The list and its deals are kept and written over: read them, don't
+-- keep them.
+local deals = { set = {}, list = {} }   -- set: item -> its deal, of every item under its market by `least`
+local function Better(a, b)
+	if a.off ~= b.off then return a.off > b.off end
+	return a.item < b.item
+end
+-- (As B.Price says it, without keeping an answer for every item in the book: an item another's newer sighting
+-- stands for is never a deal.)
+local function Weigh(market, item, least, today, theirs)
+	local set = deals.set
+	local entry = market.items[item]
+	local off, worth
+	if entry and entry.u and (entry.q or 0) > 0 then
+		local their = theirs[item]
+		if not (their and their.at > (entry.at or 0)) then
+			worth = Worked(entry, nil, today, false)
+			off = worth > 0 and 1 - entry.u / worth
 		end
 	end
-	table.sort(out, function(a, b)
-		if a.off ~= b.off then return a.off > b.off end
-		return a.item < b.item
-	end)
-	for i = #out, (most or 50) + 1, -1 do out[i] = nil end
-	dealsKept = { stamp = stamp, key = k, most = most, least = least, list = out }
-	return out
+	if not (off and off >= least) then
+		set[item] = nil
+		return
+	end
+	local deal = set[item]
+	if not deal then
+		deal = { item = item }
+		set[item] = deal
+	end
+	deal.unit, deal.market, deal.quantity, deal.off = entry.u, worth, entry.q or 0, off
+end
+function B.Deals(most, least)
+	least, most = least or 0.1, most or 50
+	local k = B.Key()
+	local market = Market()
+	local set, list = deals.set, deals.list
+	local today = Today()
+	if deals.whole ~= whole or deals.key ~= k or deals.least ~= least or deals.today ~= today then
+		deals.whole, deals.key, deals.least, deals.today = whole, k, least, today
+		wipe(set)
+		wipe(touched)
+		local theirs = Shared()
+		for item in pairs(market and market.items or {}) do Weigh(market, item, least, today, theirs) end
+	elseif next(touched) then
+		local theirs = Shared()
+		for item in pairs(touched) do
+			if market then Weigh(market, item, least, today, theirs) else set[item] = nil end
+		end
+		wipe(touched)
+	elseif deals.most == most then
+		return list
+	end
+	deals.most = most
+	wipe(list)
+	for _, deal in pairs(set) do list[#list + 1] = deal end
+	table.sort(list, Better)
+	for i = #list, most + 1, -1 do list[i] = nil end
+	return list
 end
 
 -- How many items the book has a price for on your market.
 local counted = {}
 function B.Count()
 	local k = B.Key()
-	if counted.stamp == stamp and counted.key == k then return counted.n end
+	if counted.whole == whole and counted.gained == gained and counted.key == k then return counted.n end
 	local seen = {}
 	local market = Market()
 	for item, entry in pairs(market and market.items or {}) do
@@ -443,7 +608,7 @@ function B.Count()
 	for item in pairs(Shared()) do seen[item] = true end
 	local n = 0
 	for _ in pairs(seen) do n = n + 1 end
-	counted = { stamp = stamp, key = k, n = n }
+	counted.whole, counted.gained, counted.key, counted.n = whole, gained, k, n
 	return n
 end
 
@@ -486,6 +651,18 @@ function B.Start()
 		end
 	end
 	Changed()
+	if Shy.Memory then
+		Shy.Memory.Cache("auction: prices", function()
+			wipe(views)
+			wipe(deals.set)
+			wipe(deals.list)
+			deals.whole = nil
+		end, function()
+			local n = 0
+			for _ in pairs(views) do n = n + 1 end
+			return n
+		end)
+	end
 end
 
 local events = CreateFrame("Frame")

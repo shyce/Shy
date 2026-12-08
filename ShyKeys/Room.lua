@@ -25,10 +25,16 @@ local function Laid()
 end
 
 -- What your keys are, as the welcome and the overview say it: the same words before Save and after the reload.
+-- (Its words are made again only when they change.)
+local briefed = {}
 local function Brief()
 	local def = Laid() and HOTVIEW.picks[Keys.Mode()]
-	if def then return Scheme().name .. ", " .. def.brief end
-	return Scheme().name .. (Laid() and ", set up" or ", not set up")
+	local name = Scheme().name
+	local state = def and def.brief or (Laid() and "set up" or "not set up")
+	if briefed.name ~= name or briefed.state ~= state then
+		briefed.name, briefed.state, briefed.words = name, state, name .. ", " .. state
+	end
+	return briefed.words
 end
 
 -- The /shy window's Keys room: one page to change your keys on, not setup's walk again. Each part is a line on
@@ -46,7 +52,7 @@ end
 local ROOM_PARTS = {
 	{ label = "How they work", ask = "How your keys work", order = 10,
 		lead = "Set them up for your class, keep your own hotkeys, or leave them alone. Pick one, then press the button under them.",
-		build = function(page) return Keys.Panel(page, page.width, nil, "choose") end },
+		build = function(page, cut) return Keys.Panel(page, page.width, nil, "choose", cut) end },
 	{ label = "How you move", ask = "How do you move?", order = 20,
 		lead = "Your keys are laid out around the hand you move with.",
 		build = function(page) return Keys.Movement(page, page.width) end },
@@ -54,14 +60,14 @@ local ROOM_PARTS = {
 	-- is for, not the same word a third time)
 	{ label = "What changes", ask = "What changes", order = 30,
 		lead = "Here's every key that changes, and where its old job goes.",
-		build = function(page)
-			local panel = Keys.Panel(page, page.width, nil, "changes")
+		build = function(page, cut)
+			local panel = Keys.Panel(page, page.width, nil, "changes", cut)
 			panel.hot.foot = function(bar) Shy.HubFoot(page, bar) end
 			return panel
 		end },
 	{ label = "Level by level", ask = "Your keys, level by level", order = 40,
 		lead = "Drag the level to see what comes when. Point at a key to see what it does.",
-		build = function(page) return Keys.Panel(page, page.width, nil, "board") end },
+		build = function(page, cut) return Keys.Panel(page, page.width, nil, "board", cut) end },
 	{ label = "How to play", ask = "How to play", order = 50,
 		lead = "What to press and when, at the level the keys show.",
 		build = function(page)
@@ -69,8 +75,8 @@ local ROOM_PARTS = {
 			local holder = CreateFrame("Frame", nil, page)
 			holder.guide = Keys.Guide(holder, page.width)
 			holder.guide:SetPoint("TOPLEFT")
-			function holder:Refresh()
-				self.guide:Show(self.guide.level)
+			function holder:Refresh(kept)
+				self.guide:Show(self.guide.level, kept)
 				self:SetSize(page.width, math.max(1, self.guide:GetHeight()))
 			end
 			holder:Refresh()
@@ -80,23 +86,73 @@ local ROOM_PARTS = {
 for _, def in ipairs(ROOM_PARTS) do
 	Shy.HubSection("keys", function(page, top)
 		local head = Shy.HubHead(page, top, def.ask, def.lead, def.label)
-		local piece = def.build(page)
+		-- (cut: made in the window's turns, it may stop between its parts: Shy.HubTurn)
+		local piece = def.build(page, true)
 		piece:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -12)
-		return piece, function() piece:Refresh() end
+		-- (read again as the room shows: kept as drawn while nothing it shows has moved)
+		return piece, function() piece:Refresh(true) end
 	end, def.order)
 end
 
-Shy.HubBrief("keys", Brief)
+-- (Asked again as your keys are laid or put back, as how you move changes, or the game's bindings do.)
+Shy.HubBrief("keys", Brief, true)
+do
+	local function Stale() if Shy.HubBriefStale then Shy.HubBriefStale("keys") end end
+	for _, event in ipairs({ "SHY_KEYS_MODE", "SHY_KEYS_SCHEME" }) do Shy:On(event, Stale) end
+	local bindings = CreateFrame("Frame")
+	bindings:RegisterEvent("UPDATE_BINDINGS")
+	bindings:SetScript("OnEvent", Stale)
+end
+
+-- The room's heavy parts made ahead while the window is open, a few ms a frame: the board's caps, the little
+-- boards of how you move, and your keys level by level. (Worked out in turns a level at a time; begun again if
+-- anything it reads changes meanwhile.)
+local ahead = {}
+local function Yield()
+	if debugprofilestop() > ahead.deadline then coroutine.yield() end
+end
+local function Stands()
+	return ahead.gen == Keys.gen and ahead.bars == Keys.bars and ahead.look == Keys.look
+		and ahead.scheme == Keys.Scheme() and ahead.level == UnitLevel("player")
+end
+local function Story(deadline)
+	local mine = Keys.Mine()
+	if not mine then return true end
+	if ahead.co and not Stands() then ahead.co = nil end
+	if not ahead.co then
+		ahead.gen, ahead.bars, ahead.look, ahead.scheme, ahead.level = Keys.gen, Keys.bars, Keys.look, Keys.Scheme(), UnitLevel("player")
+		ahead.co = coroutine.create(function() Keys.Story(mine.jobs, mine.opts, mine.addon) end)
+	end
+	ahead.deadline = deadline
+	ns.Pause = Yield
+	local ok, err = coroutine.resume(ahead.co)
+	ns.Pause = nil
+	if not ok then geterrorhandler()(err) end
+	if not ok or coroutine.status(ahead.co) == "dead" then
+		ahead.co = nil
+		return true
+	end
+	return false
+end
+if Shy.HubWarm then
+	Shy.HubWarm(function(deadline)
+		local width = Shy.Hub.PageWidth and Shy.Hub.PageWidth() or Keys.WIDE
+		return Keys.Ahead(width, deadline) and Keys.AheadTurns(deadline) and Keys.AheadMini(2, deadline)
+			and Keys.AheadSteps(deadline) and Story(deadline)
+	end, false, "keys")
+end
+-- (then the room itself, a part at a time, from what was made ahead)
+if Shy.HubAhead then Shy.HubAhead("keys") end
 
 -- The whole of it in one column, captioned as the room is: how you move, your keys, how to play.
 --   Keys.Room(parent, width)   f:Refresh()
 local function Caption(parent, text, width)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, 14)
-	local words = UI.Text(f, text:upper(), 11, true, C.dim)
+	local words = UI.Text(f, text:upper(), UI.TYPE.note, true, C.dim)
 	words:SetPoint("LEFT")
 	local rule = f:CreateTexture(nil, "ARTWORK")
-	Theme.Paint(rule, C.border, 0.6)
+	Theme.Paint(rule, C.border, Shy.UI.RULE.faint)
 	rule:SetHeight(1)
 	rule:SetPoint("LEFT", words, "RIGHT", 10, 0)
 	rule:SetPoint("RIGHT")
@@ -119,11 +175,11 @@ function Keys.Room(parent, width, plan)
 	local guide = Keys.Guide(f, width)
 	if plan then guide:Hide() else Under(panel, "How to play", guide) end
 	f.moving, f.panel, f.guide = moving, panel, guide
-	function f:Refresh()
-		if Drawn(self) then return end
-		moving:Refresh()
-		panel:Refresh()
-		if not plan then guide:Show(guide.level) end
+	function f:Refresh(kept)
+		if Drawn(self, nil, kept) then return end
+		moving:Refresh(kept)
+		panel:Refresh(kept)
+		if not plan then guide:Show(guide.level, kept) end
 		local tall = 0
 		for _, piece in ipairs(pieces) do tall = tall + 14 + 12 + 26 + piece:GetHeight() end
 		self:SetSize(width, tall)
@@ -133,7 +189,7 @@ function Keys.Room(parent, width, plan)
 		f:Refresh()
 		if plan and Shy.Setup and Shy.Setup.Grew then Shy.Setup.Grew() end
 	end
-	f:SetScript("OnShow", f.Refresh)
+	f:SetScript("OnShow", function(self) self:Refresh(true) end)
 	return f
 end
 
@@ -170,11 +226,11 @@ function Keys.Ask(parent, width, plan, room)
 	-- (the keys you move with, lit, over the question: what it is about, at a glance)
 	f.board = MiniBoard(column, function(letter) return Scheme().move[letter] == true end)
 	f.board:SetPoint("TOP")
-	f.question = UI.Text(column, Keys.QUESTION, 18, true, C.head)
+	f.question = UI.Text(column, Keys.QUESTION, UI.TYPE.heading, true, C.head)
 	f.question:SetPoint("TOP", f.board, "BOTTOM", 0, -ASK.board)
-	f.say = UI.Text(column, Keys.SAY, 12, false, C.dim)
+	f.say = UI.Text(column, Keys.SAY, UI.TYPE.body, false, C.dim)
 	f.say:SetPoint("TOP", f.question, "BOTTOM", 0, -10)
-	f.answer = UI.Text(column, "", 12, false, C.text)
+	f.answer = UI.Text(column, "", UI.TYPE.body, false, C.text)
 	for _, text in ipairs({ f.question, f.say, f.answer }) do
 		text:SetWidth(ASK.width)
 		text:SetJustifyH("CENTER")
@@ -303,7 +359,7 @@ local function BarsLine()
 	if #off == 0 then return nil end
 	local list = #off == 1 and off[1] or (table.concat(off, ", ", 1, #off - 1) .. " and " .. off[#off])
 	return { text = "Your keys turn on " .. list,
-		sub = "they stand on three rows and both side bars. Your layout and everything else stay as you picked them" }
+		sub = "they stand on three rows and both side bars. Your console and everything else stay as you picked them" }
 end
 
 -- (guided: on the walk Next takes, after the other pages: turned on, Key layout is asked about in its turn, never

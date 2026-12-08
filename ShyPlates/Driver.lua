@@ -15,6 +15,11 @@ local D = {}
 ns.Driver = D
 
 local SPARES = 12          -- plates built ahead of need
+-- Out of a fight the store follows the crowd: it grows, in its paced turns, until it and the plates up hold the most
+-- that were up at once this session and `margin` more (a store's worth), up to `ceiling` (the game gives out 40
+-- nameplates at most: no crowd needs more). A plate is never let go: the game never frees a frame, so one let go
+-- would be kept all the same. (`most`: the most up at once so far.)
+local CROWD = { margin = SPARES, ceiling = 40, most = 0 }
 local HOVER_TICK = 0.1     -- there is an event for mouseover gained, none for lost
 
 local active = {}          -- nameplate -> our plate on it
@@ -25,6 +30,9 @@ local spares = {}          -- plates in the store, never on a nameplate yet
 -- dressed as it was.
 local idle, idling = {}, 0 -- plates let go, each still on the nameplate it had (plate.home)
 local seated = {}          -- nameplate -> a plate let go there
+-- A plate let go whose nameplate another took meanwhile (a unit back in sight brings its own): it is the next for a
+-- nameplate that has none, before a spare.
+local loose = {}           -- plate -> true
 local parked = {}          -- GUID -> the plate let go that last showed it
 -- A unit come up while plates hide behind walls is unseen until the first look anyway. Its plate is dressed at that
 -- look, not before: while the camera turns most are gone again by then, and cost nothing.
@@ -36,68 +44,160 @@ local hooked = setmetatable({}, { __mode = "k" })   -- Blizzard UnitFrames with 
 local hidden, store        -- never shown: parents for hidden Blizzard frames and for spares
 local hoverTicker
 local started = false
+local hadTarget   -- whether you had a target at the last change
 
 -- Spares
 
-local builtAt   -- the frame (GetTime) a plate was last built on
+local building          -- the spare being built between turns
+-- A spare has its debuff row from the start while rows were wanted lately (Auras.Lately). One built on the spot
+-- has none: its row is made in turns when it shows one (Auras.Attach).
 local function NewPlate()
-	builtAt = GetTime()
 	local plate = P.Create(store, U)
 	plate.root:Hide()
+	if building and coroutine.running() == building and ns.Auras.Lately() then ns.Auras.Ahead(plate) end
 	return plate
 end
 
--- Builds two spares a tenth of a second out of a fight until the store is full. In one, a pull that brings more
--- plates than the store holds would build each on the spot, several on one frame: so the store is filled again a
--- plate a frame, and never on a frame that has built one already. A build the game refuses in a fight waits for
--- its end, as it always did, and is said once.
+-- The store is filled a slice at a time: a spare is built over a few frames, BUILD.slice ms of it a frame at most
+-- (P.Create waits between its parts: P.Pace), so filling it never costs a frame. A pull that brings more plates than
+-- the store holds builds each on the spot. A build the game refuses in a fight waits for its end, as it always did,
+-- and is said once. A full store gives its spares their debuff rows the same way, while rows are wanted. A turn
+-- takes no more than the frame has left of its share (P.Left): what is built on the spot comes first.
+-- A turn ends at a part's end when the next part could take it past its share: `part` is the longest part lately,
+-- forgotten slowly (`forget` a part). `whole`: the longest plate built on the spot lately, the same way.
+local BUILD = { slice = 2, part = 0, whole = 0, forget = 0.9 }
 local stocking, refused = false, false
-local onScreen = 0   -- plates of ours on nameplates now
-local Restock        -- Stock under its clock, for its timers
+local soon = false     -- plates wait to be put on the next frame (Soon): the store's turn comes after theirs
+local spare            -- whether what is under way is a plate (not a spare's row)
+local turn             -- when this turn began
+local paced            -- when the part under way began
+local share = BUILD.slice   -- this turn's ms
+local onScreen = 0     -- plates of ours on nameplates now
+local Restock          -- Stock under its clock, for its timers
+function P.Pace()
+	if not building or coroutine.running() ~= building then return end
+	local now = debugprofilestop()
+	BUILD.part = math.max(now - (paced or turn), BUILD.part * BUILD.forget)
+	paced = now
+	if now - turn + BUILD.part >= share then
+		coroutine.yield()
+		paced = debugprofilestop()
+	end
+end
+-- A spare with no debuff row, where they are wanted: its place in the store.
+local function Rowless()
+	if not ns.Auras.Lately() then return end
+	for i = #spares, 1, -1 do
+		if not spares[i].auras then return i end
+	end
+end
 local function Stock()
 	-- In a fight the store grows toward what is on screen (a second pull as large as this one), up to twice its size.
 	-- (PLAYER_REGEN_DISABLED comes a moment before the lockdown does: the fight is yours already.)
 	local fighting = InCombatLockdown() or UnitAffectingCombat("player")
 	local want = SPARES
 	if fighting then want = math.min(math.max(SPARES, onScreen), SPARES * 2) end
-	if #spares + idling >= want then
+	local held = #spares + idling
+	local short = held < want
+	if not fighting and not short then
+		short = onScreen + held < math.min(CROWD.most + CROWD.margin, CROWD.ceiling)
+	end
+	if not building and not short and not Rowless() then
 		stocking = false
 		return
 	end
 	stocking = true
-	if not fighting then
-		for _ = 1, 2 do spares[#spares + 1] = NewPlate() end
+	if fighting and refused then
 		C_Timer.After(0.1, Restock)
-	elseif refused then
-		C_Timer.After(0.1, Restock)
-	else
-		if builtAt ~= GetTime() then
-			local ok, plate = pcall(NewPlate)
-			if ok then
-				spares[#spares + 1] = plate
-			else
-				refused = true
-				geterrorhandler()(plate)
-			end
-		end
-		C_Timer.After(0, Restock)
+		return
 	end
+	if soon then
+		C_Timer.After(0, Restock)
+		return
+	end
+	-- (Its turn comes when the frame has room for a part: lowest of all, it waits for a quiet frame if need be.)
+	share = math.min(BUILD.slice, P.Left())
+	if share <= 0 or not P.Fits(BUILD.part) then
+		C_Timer.After(0, Restock)
+		return
+	end
+	if not building then
+		spare = short
+		if short then
+			building = coroutine.create(NewPlate)
+		else
+			-- (Out of the store while its row is made: back once it is whole.)
+			local plate = table.remove(spares, Rowless())
+			building = coroutine.create(function()
+				ns.Auras.Ahead(plate)
+				return plate
+			end)
+		end
+	end
+	turn = debugprofilestop()
+	paced = turn
+	local ok, plate = coroutine.resume(building)
+	P.Spend(turn)
+	if not ok then
+		building = nil
+		geterrorhandler()(plate)
+		if not fighting then
+			stocking = false
+			return
+		end
+		refused = true
+	elseif coroutine.status(building) == "dead" then
+		building = nil
+		spares[#spares + 1] = plate
+	end
+	C_Timer.After(0, Restock)
 end
 Restock = Shy.Clocked("plates: spare plates", Stock)
+-- More plates come than the store holds: built whole on the spot, the spare half built first if there is one (a
+-- spare's row under way is left to the store). Its time counts against the frame's (P.Room).
+local function Built()
+	local thread = building
+	if thread and spare then
+		building, turn = nil, math.huge   -- (no waiting now)
+		paced = debugprofilestop()
+		local ok, plate = coroutine.resume(thread)
+		if ok and coroutine.status(thread) == "dead" then return plate end
+		if not ok then geterrorhandler()(plate) end
+	end
+	return NewPlate()
+end
+D.Built = Shy.Clocked("plates: one comes, built on the spot", function()
+	local from = debugprofilestop()
+	local plate = Built()
+	BUILD.whole = math.max(debugprofilestop() - from, BUILD.whole * BUILD.forget)
+	P.Spend(from)
+	return plate
+end)
 
 -- A plate let go no longer: off the lists that find one.
 local function Wake(plate)
 	idle[plate] = nil
 	idling = idling - 1
+	loose[plate] = nil
 	if seated[plate.home] == plate then seated[plate.home] = nil end
 	if plate.parked and parked[plate.parked] == plate then parked[plate.parked] = nil end
 	plate.parked = nil
 end
 
--- The plate for a unit come on `nameplate`: the one that last showed it, then the one let go there, then a spare,
--- then any let go elsewhere. The caller moves it onto the nameplate where plate.home says it is elsewhere.
+-- The plate for a unit come on `nameplate`: the one that last showed it, then the one let go there, then one whose
+-- nameplate was taken, then a spare, then any let go elsewhere. The caller moves it onto the nameplate where
+-- plate.home says it is elsewhere. (Only a spare taken or a plate built asks the store to fill again.)
 local function Acquire(nameplate, guid)
-	local plate = guid and parked[guid] or seated[nameplate]
+	local plate = guid and parked[guid]
+	if plate and plate.home ~= nameplate then
+		-- (It brings itself: the plate let go here has no nameplate of its own now.)
+		local here = seated[nameplate]
+		if here then
+			seated[nameplate] = nil
+			loose[here] = true
+		end
+	end
+	plate = plate or seated[nameplate] or next(loose)
 	if plate then
 		Wake(plate)
 		return plate
@@ -105,7 +205,7 @@ local function Acquire(nameplate, guid)
 	plate = table.remove(spares)
 	if not plate then
 		plate = next(idle)
-		if plate then Wake(plate) else plate = NewPlate() end
+		if plate then Wake(plate) else plate = D.Built() end
 	end
 	-- Stocked from the next frame: this one is already busy with the plate that came.
 	if not stocking then
@@ -120,6 +220,14 @@ end
 local byGuid, blind = {}, {}
 local function Index(plate)
 	onScreen = onScreen + 1
+	-- (A crowd larger than any yet: the store grows toward it, in its turns.)
+	if onScreen > CROWD.most then
+		CROWD.most = onScreen
+		if not stocking then
+			stocking = true
+			C_Timer.After(0, Restock)
+		end
+	end
 	if plate.guid then byGuid[plate.guid] = plate else blind[plate] = true end
 end
 local function Unindex(plate)
@@ -144,6 +252,8 @@ local function Release(plate)
 	end
 	idle[plate] = true
 	idling = idling + 1
+	local was = seated[plate.home]
+	if was and was ~= plate then loose[was] = true end
 	seated[plate.home] = plate
 	if guid then
 		parked[guid] = plate
@@ -204,6 +314,7 @@ end
 -- Units added and removed
 
 local Watch   -- what runs only while a plate is up (below)
+local Hurry, Soon   -- plates waiting dressed now, or the rest the next frame (below)
 
 -- The player's own nameplate is found by frame, as Blizzard does: UnitIsUnit can be secret.
 local function Ours(unit, nameplate)
@@ -285,6 +396,21 @@ local function Dress(unit, nameplate)
 	Watch()
 end
 
+-- Whether a plate can be put on for a unit come on `nameplate` this frame: while the frame has room, and has room
+-- for a whole plate if one must be built (the first of a frame always can).
+local function Fits(nameplate, guid)
+	if (guid and parked[guid]) or seated[nameplate] or next(loose) or spares[1] or next(idle) then return P.Room() end
+	return P.Fits(BUILD.whole)
+end
+
+-- Put on with its time counted against the frame's share (P.Room), as a plate built is: a crowd that comes at once
+-- is put on over a few frames, never all in one. (What it built on the spot counted itself already.)
+local function Put(unit, nameplate)
+	local from, was = debugprofilestop(), P.Spent()
+	Dress(unit, nameplate)
+	P.Spend(from, was)
+end
+
 local function Added(unit)
 	if Secret(unit) or type(unit) ~= "string" then return end
 	if byUnit[unit] or waiting[unit] then Removed(unit) end
@@ -295,22 +421,66 @@ local function Added(unit)
 		return
 	end
 	claimed[nameplate] = true
-	if Urgent(unit) then return Dress(unit, nameplate) end
+	-- (Past the frame's share, a plate waits a frame: Hurry. Behind walls, only what shows the moment it comes is put
+	-- on now, built or not.)
+	local hide = T.db.walls == "hide"
+	if Urgent(unit) and (hide or Fits(nameplate, U.Guid(unit))) then return Put(unit, nameplate) end
 	waiting[unit], waitingOn[nameplate] = nameplate, unit
+	if not hide then Soon() end
 	Watch()
 end
 
--- Every plate still waiting dressed now (`which`: only the one that is this unit, your new target).
-local function Hurry(which)
-	for unit, nameplate in pairs(waiting) do
-		local same = not which or UnitIsUnit(unit, which)
-		if Secret(same) or same then
+-- The plates still waiting dressed now (`which`: only the one on that unit's nameplate, your new target's; found by
+-- frame first, as UnitIsUnit may be secret, and a secret answer is left to the look that is soon due). What doesn't
+-- fit in the frame's share (Fits) waits for the next frame.
+function Hurry(which)
+	if which then
+		local nameplate = C_NamePlate.GetNamePlateForUnit(which)
+		local unit = nameplate and waitingOn[nameplate]
+		if not unit then
+			for other in pairs(waiting) do
+				local same = UnitIsUnit(other, which)
+				if not Secret(same) and same then unit, nameplate = other, waiting[other] break end
+			end
+		end
+		if unit then
 			waiting[unit], waitingOn[nameplate] = nil, nil
-			Dress(unit, nameplate)
+			Put(unit, nameplate)
+		end
+		return
+	end
+	local left = false
+	for unit, nameplate in pairs(waiting) do
+		if not P.Room() then
+			left = true
+			break
+		end
+		if Fits(nameplate, U.Guid(unit)) then
+			waiting[unit], waitingOn[nameplate] = nil, nil
+			Put(unit, nameplate)
+		else
+			left = true
 		end
 	end
+	if left then Soon() end
 end
 D.Hurry = Hurry
+-- The rest, the next frame. Behind walls they were the look's: each has its first now (First), as it would have had
+-- in the look.
+local First
+local Later = Shy.Clocked("plates: those still waiting dressed", function()
+	soon = false
+	Hurry()
+	if T.db.walls ~= "hide" then return end
+	for nameplate, plate in pairs(active) do
+		if plate.unseen then First(nameplate, plate) end
+	end
+end)
+function Soon()
+	if soon then return end
+	soon = true
+	C_Timer.After(0, Later)
+end
 
 -- Brings every nameplate in line with the on/off switch. Switching off resets hit test points,
 -- which can't be done in combat, so it waits for PLAYER_REGEN_ENABLED.
@@ -553,7 +723,6 @@ local function Pick(set, guid)
 	return order
 end
 
-local hadTarget
 local function Retarget(token)
 	if next(waiting) then Hurry(token) end   -- (what you pick out shows at once)
 	local exists = UnitExists("target") and true or false
@@ -617,20 +786,27 @@ function Hover(polled)
 	end
 end
 
--- Behind walls (L.WALL): every nameplate's alpha read a few times a second, while there are plates and they fade.
-local wallTicker
+-- Behind walls (L.WALL): every nameplate's alpha read while there are plates and they fade. Ten times a second while
+-- you move or turn; standing, a few times (L.WALL.rest), and once soon after a plate comes.
+local wallTicker, wallEvery, wallSoon
+-- Whether a plate's nameplate is behind a wall now. (Your own pet's plate stands over the rest wherever it is. An
+-- alpha the game keeps reads as in sight.)
+local function Behind(nameplate, plate)
+	local alpha = nameplate:GetAlpha()
+	return plate.minion ~= "mine" and not Secret(alpha) and alpha < L.WALL.cut
+end
+-- Just come up: the first look says. In sight it fades in; behind a wall the wall has it.
+function First(nameplate, plate, behind)
+	if behind == nil then behind = Behind(nameplate, plate) end
+	plate.unseen, plate.wallReads = nil, nil
+	if behind then plate:Wall(true) else plate:Fade() end
+end
 local function Look()
 	local wall = L.WALL
-	-- (The plates still waiting are dressed first: this look is their first.)
-	if next(waiting) then Hurry() end
 	for nameplate, plate in pairs(active) do
-		local alpha = nameplate:GetAlpha()
-		-- (Your own pet's plate stands over the rest wherever it is. An alpha the game keeps reads as in sight.)
-		local behind = plate.minion ~= "mine" and not Secret(alpha) and alpha < wall.cut
+		local behind = Behind(nameplate, plate)
 		if plate.unseen then
-			-- (Just come up: the first look says. In sight it fades in; behind a wall the wall has it.)
-			plate.unseen, plate.wallReads = nil, nil
-			if behind then plate:Wall(true) else plate:Fade() end
+			First(nameplate, plate, behind)
 		elseif behind == (plate.behind == true) then
 			plate.wallReads = nil
 		else
@@ -647,21 +823,37 @@ end
 -- What runs only while a plate is up: the look behind walls, and your combo points on your target's plate (the
 -- game says every change of your energy or mana with them). With no plate on screen nothing is listened for.
 local Looked = Shy.Clocked("plates: behind walls", Look)
+-- (The plates still waiting are dressed first, each under its own clocks: this look is their first.)
+-- The beat: on its ticker while plates are up, and once soon after a plate comes (its ticker gone, it does nothing).
+-- Two looks that fall together count as one: a wall is told by reads a beat apart.
+local wallLast = -math.huge
+local Beat = Shy.Clocked("plates: the walls' beat", function()
+	wallSoon = false
+	local now = GetTime()
+	if not wallTicker or now - wallLast < L.WALL.tick / 2 then return end
+	wallLast = now
+	if next(waiting) then Hurry() end
+	Looked()
+end)
 local combos, listening
 function Watch()
 	local db = T.db
 	local any = db.on and (next(active) ~= nil or next(waiting) ~= nil)
-	local want = any and db.walls ~= "full"
-	if want and not wallTicker then
-		wallTicker = C_Timer.NewTicker(L.WALL.tick, Looked)
-	elseif not want and wallTicker then
-		wallTicker:Cancel()
-		wallTicker = nil
+	local every = (any and db.walls ~= "full") and (Shy.Moving() and L.WALL.tick or L.WALL.rest) or nil
+	if every ~= wallEvery then
+		if wallTicker then wallTicker:Cancel() end
+		wallEvery = every
+		wallTicker = every and C_Timer.NewTicker(every, Beat) or nil
 	end
-	want = any and db.combo and true or false
-	if combos and want ~= listening then
-		listening = want
-		if want then
+	-- (A plate come while you stand is looked at as soon as it would be while you move.)
+	if every == L.WALL.rest and next(waiting) and not wallSoon then
+		wallSoon = true
+		C_Timer.After(L.WALL.tick, Beat)
+	end
+	local combo = any and db.combo and true or false
+	if combos and combo ~= listening then
+		listening = combo
+		if combo then
 			combos:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")
 			combos:RegisterUnitEvent("UNIT_DISPLAYPOWER", "player")
 		else
@@ -690,22 +882,29 @@ function D.Walls()
 	end
 end
 
--- Settings changed: lay out every plate again, spares included.
+-- Settings changed: every plate on screen laid out again. The spares and the plates let go are laid out as they
+-- are given a unit (P.Fresh): out of sight, nothing of theirs shows it.
 local function Rearrange()
 	ns.Auras.waiting = false
+	P.arranged = P.arranged + 1
 	for _, plate in pairs(active) do
+		plate.arranged = P.arranged
 		plate:Arrange()
 		plate:Update()
 	end
-	for _, plate in ipairs(spares) do plate:Arrange() end
-	for plate in pairs(idle) do plate:Arrange() end
 end
 
 -- The plate's parts or the game's style changed: the housing's height again (P.Measure: every plate laid out again
--- where it changed), and every plate painted.
+-- where it changed), and every plate that shows painted. The rest are painted as they are given a unit (P.Fresh).
 function D.Restyle()
+	P.styled = P.styled + 1
 	if P.Measure() then Rearrange() end
-	for plate in pairs(P.all) do plate:Paint() end
+	for plate in pairs(P.all) do
+		if plate.root:IsShown() then
+			plate.styled = P.styled
+			plate:Paint()
+		end
+	end
 end
 
 -- Enemies' or friendly players' plates shown or hidden (the game's keys, its settings): friendly NPCs' follow, and
@@ -759,7 +958,7 @@ local HANDLERS = {
 	PLAYER_REGEN_DISABLED = function()
 		if not stocking then
 			stocking = true
-			C_Timer.After(0.5, Stock)   -- past the fight's first moments, which are busy enough
+			C_Timer.After(0.5, Restock)   -- past the fight's first moments, which are busy enough
 		end
 	end,
 	-- Work deferred by combat lockdown.
@@ -778,6 +977,11 @@ local HANDLERS = {
 		end
 		-- Only the plates whose aura groups waited (built in the fight, or a setting changed in it).
 		if ns.Auras.waiting and not ns.Auras.Restricted() then ns.Auras.CatchUp() end
+		-- The store follows the crowd again (CROWD), in its turns.
+		if not stocking then
+			stocking = true
+			C_Timer.After(0, Restock)
+		end
 	end,
 	ADDON_RESTRICTION_STATE_CHANGED = function()
 		if ns.Auras.waiting and not ns.Auras.Restricted() then ns.Auras.CatchUp() end
@@ -820,6 +1024,8 @@ function D.Start()
 	if started then return end
 	started = true
 	P.Measure()   -- (the housing's height before the first plate is made)
+	-- (Known from the start: the first change of target tells the plates it is about, not every one.)
+	hadTarget = UnitExists("target") and true or false
 	hidden = CreateFrame("Frame")
 	hidden:Hide()
 	store = CreateFrame("Frame")
@@ -839,6 +1045,12 @@ function D.Start()
 	threats:SetScript("OnEvent", Shy.Clocked("plates: your pet's threat", Heard))
 	P.Mine = Mine
 	Mine()
+	-- Debuff rows wanted again after a quiet while: the store gives its spares theirs (Stock).
+	ns.Auras.Wanted = function()
+		if stocking or not Rowless() then return end
+		stocking = true
+		C_Timer.After(0, Restock)
+	end
 
 	-- A new scale for the screen: every plate laid on its new whole pixels (its bar, its look's frame).
 	local rescaled = CreateFrame("Frame")
@@ -860,7 +1072,11 @@ function D.Start()
 		if plate and active[plate.nameplate] == plate then ns.Doom.Update(plate) end
 	end)
 	-- A tank's or healer's layout put on or taken off: threat colors read by your role (Shy.Role).
+	-- You began or stopped moving: the look behind walls keeps the pace that goes with it.
+	Shy:On("SHY_MOVING", function() Watch() end)
 	Shy:On("SHY_ROLE", function() Each("UpdateColor") end)
+	-- Your finisher learned, or lost: its line and its light, on every plate.
+	Shy:On("SHY_FINISHER", Shy.Clocked("plates: your finisher learned", Rearrange))
 -- How you are read, picked here or on the threat meter: the same colors at once.
 Shy:On("SHY_THREAT_ROLE", function() Each("UpdateColor") end)
 	-- A quest dialog has the screen: the plates in the world fade with the rest (Shy.Immersion).

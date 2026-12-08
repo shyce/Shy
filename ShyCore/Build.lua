@@ -436,7 +436,8 @@ Shy.core:Settings({
 -- (Setup.Follow). With no plan (the /shy window's Play room) a click picks it at once.
 --   B.Tiles(parent, width, plan, opts)   opts.per: tiles to a row (2); opts.caption: a caption over them;
 --                                        opts.picked(build): after a click; opts.asked: a question still open
---                                        (the welcome), so none is lit until one is picked or a point is spent
+--                                        (the welcome), so none is lit until one is picked or a point is spent;
+--                                        opts.at: made a card a turn in a room of the /shy window (UI.InTurns)
 -- TILE: a tile's height (a why of two lines and a caution of two); GAP: between tiles; CAPTION: a caption's room.
 local TILE, GAP, CAPTION = 96, 8, 22
 
@@ -457,7 +458,7 @@ function B.Tiles(parent, width, plan, opts)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetSize(width, top + math.ceil(#builds / per) * (TILE + GAP) - GAP)
 	if opts.caption then
-		f.caption = UI.Text(f, opts.caption:upper(), 11, true, C.dim)
+		f.caption = UI.Text(f, opts.caption:upper(), UI.TYPE.note, true, C.dim)
 		f.caption:SetPoint("TOPLEFT")
 	end
 	local function Held()
@@ -470,7 +471,7 @@ function B.Tiles(parent, width, plan, opts)
 		return build and build.id
 	end
 	f.tiles = {}
-	for index, build in ipairs(builds) do
+	local function Make(index, build)
 		local tile = Shy.Setup.Tile(f, each, nil, build.name, function()
 			if plan then
 				plan.talents = plan.talents or {}
@@ -488,8 +489,9 @@ function B.Tiles(parent, width, plan, opts)
 		f.tiles[index] = tile
 	end
 	-- Cards stand as tall as the tallest one's words, a row of them a line (again as their catches change). A
-	-- short last row stands in the middle.
+	-- short last row stands in the middle. (Laid once every card is made.)
 	local function Lay()
+		if #f.tiles < #builds then return f:GetHeight() end
 		local tall = TILE
 		for _, tile in ipairs(f.tiles) do
 			if tile.Fit then tall = math.max(tall, tile:Fit()) end
@@ -502,24 +504,44 @@ function B.Tiles(parent, width, plan, opts)
 			tile:ClearAllPoints()
 			tile:SetPoint("TOPLEFT", inset + ((index - 1) % per) * (each + GAP), -top - row * (tall + GAP))
 		end
-		f:SetHeight(top + math.ceil(#builds / per) * (tall + GAP) - GAP)
+		local high = top + math.ceil(#builds / per) * (tall + GAP) - GAP
+		f:SetHeight(high)
+		return high
 	end
 	function f:Refresh()
 		local held = Held()
 		for index, one in ipairs(B.Builds()) do
 			local tile = self.tiles[index]
-			tile:SetIcon(B.Icon(one.build))
-			-- Its tag is its own word; that it takes a talent reset is a catch, said with the others.
-			local note = one.build.note
-			if one.reset then note = RESET .. (note and ("\n" .. note) or "") end
-			tile.note:SetText(note or "")
-			tile:Paint(one.build.id == held, one.tag, false, index == 1 and C.hot or nil)
-			-- (asked on the welcome: once one is picked, the others step back)
-			if opts.asked and held and one.build.id ~= held then tile:SetAlpha(0.5) end
+			if tile then
+				tile:SetIcon(B.Icon(one.build))
+				-- Its tag is its own word; that it takes a talent reset is a catch, said with the others.
+				local note = one.build.note
+				if one.reset then note = RESET .. (note and ("\n" .. note) or "") end
+				tile.note:SetText(note or "")
+				tile:Paint(one.build.id == held, one.tag, false, index == 1 and C.hot or nil)
+				-- (asked on the welcome: once one is picked, the others step back)
+				if opts.asked and held and one.build.id ~= held then tile:SetAlpha(0.5) end
+			end
 		end
 		Lay()
 	end
-	Lay()
+	-- A card a piece (UI.InTurns), side by side: the last one lays them all, painted there if made after the first
+	-- reading.
+	local pieces = {}
+	for index, build in ipairs(builds) do
+		local whole = index == #builds
+		pieces[index] = { h = whole and f:GetHeight() or 0, make = function(_, later)
+			Make(index, build)
+			if not whole then return 0 end
+			-- (Painting lays them too.)
+			if later and f.readAt then
+				f:Refresh()
+				return f:GetHeight()
+			end
+			return Lay()
+		end }
+	end
+	f.turns = UI.InTurns(f, pieces, opts.at, Shy.Hub and Shy.Hub.Grew)
 	return f
 end
 
@@ -550,8 +572,8 @@ B.Step = {
 	lead = function()
 		local quest = Shy.addons.Quest
 		local from = quest and quest.TalentsFrom and quest:TalentsFrom() or 10
-		if UnitLevel("player") >= from then return "Your layout, keys and gear advice go by it. You can change it any time in /shy." end
-		return ("Your layout, keys and gear advice go by it. Talent points start at level %d."):format(from)
+		if UnitLevel("player") >= from then return "Your console, keys and gear advice go by it. You can change it any time in /shy." end
+		return ("Your console, keys and gear advice go by it. Talent points start at level %d."):format(from)
 	end,
 	-- (picked: the player chose it in this setup, so it counts whatever the talents say yet. A plan filled again
 	-- keeps such a pick.)
@@ -592,11 +614,20 @@ B.Step = {
 if Shy.Setup then Shy.Setup.Step(B.Step) end
 
 -- The /shy window's Play room: the same tiles first, a click picking the build at once.
+-- (Read again as it shows only once what it shows may have changed: the talents, a pick, the theme or the font.)
 if Shy.Setup and Shy.HubSection then
+	local read = { stamp = 1 }
+	local function Stale() read.stamp = read.stamp + 1 end
+	events:HookScript("OnEvent", Stale)
+	for _, word in ipairs({ "SHY_SPELLS", "SHY_BUILD", "SHY_THEME", "SHY_FONT" }) do Shy:On(word, Stale) end
 	Shy.HubSection("play", function(page, top)
 		if #B.Builds() < 2 then return nil end
-		local section = B.Tiles(page, page.width, nil, { caption = "What you play" })
+		local section = B.Tiles(page, page.width, nil, { caption = "What you play", at = { page = page, gap = top == page.origin and 6 or 24 } })
 		Shy.HubPlace(page, section, top)
-		return section, function() section:Refresh() end
+		return section, function()
+			if section.readAt == read.stamp then return end
+			section.readAt = read.stamp
+			section:Refresh()
+		end
 	end, 5)
 end

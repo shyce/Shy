@@ -44,7 +44,7 @@ local function Label()
 	if not label then
 		label = CreateFrame("Frame", nil, UIParent)
 		label:SetSize(30, 10)
-		label.text = UI.Words(label, 9)
+		label.text = UI.Words(label, UI.TYPE.tiny)
 		label.text:SetPoint("CENTER")
 	end
 	return label
@@ -135,7 +135,7 @@ local function Badge()
 	if not badge then
 		badge = CreateFrame("Frame", nil, header)
 		badge:SetHeight(14)
-		badge.text = UI.Text(badge, "", 10, false, C.dim)
+		badge.text = UI.Text(badge, "", UI.TYPE.small, false, C.dim)
 		badge.text:SetPoint("RIGHT")
 		badge:SetPoint("RIGHT", header.MinimizeButton, "LEFT", -6, 0)
 		badge:EnableMouse(true)

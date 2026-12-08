@@ -11,7 +11,11 @@ local C = UI.colors
 -- The line is a row of the column's tray (Shy.Top.Make.Cell), in the drawer under the head with the rest: the
 -- killing sign on its tab, who killed you, how long ago, and the x.
 local CELL = Shy.Top.Make.CELL
+-- Its words wear a cell's two fonts: the name's, and the quiet one a cell keeps at its right for the rest. Lift()
+-- takes the quiet words from the name's middle to their own, so all stand on one baseline. The cell seats its words
+-- again as the font changes, so these are read as a line is laid, never kept.
 local LINE = { w = 360, h = CELL.ROW, left = CELL.TAB + CELL.PAD, right = 30, close = 4 }
+local function Lift() return CELL.RIGHT_Y - CELL.NAME_Y end
 local LEDGER = { w = 460, top = 56, step = 23, row = 22, foot = 30, pad = 14, bar = 70, inner = 418, prior = 20 }
 ns.LINE, ns.LEDGER = LINE, LEDGER
 
@@ -26,8 +30,6 @@ local DOT = " \194\183 "
 local function Face(fs, font, justify)
 	fs:SetFontObject(font)
 	fs:SetJustifyH(justify or "LEFT")
-	fs:SetShadowOffset(1, -1)
-	fs:SetShadowColor(0, 0, 0, 1)
 	Shy.Theme.Wear(fs)
 end
 
@@ -54,7 +56,7 @@ end
 local function Close(parent)
 	local button = CreateFrame("Button", nil, parent)
 	button:SetSize(18, 18)
-	button.glyph = Text(button, UI.NameFont(13), C.dim, "CENTER")
+	button.glyph = Text(button, UI.NameFont(UI.TYPE.label), C.dim, "CENTER")
 	button.glyph:SetPoint("CENTER", 0, 0)
 	button.glyph:SetText(TIMES)
 	button:SetScript("OnEnter", function(self) UI.Ink(self.glyph, C.hot) end)
@@ -143,7 +145,11 @@ local function LineSet(line, view)
 	line.verb:SetShown(verb ~= nil)
 	line.verb:SetText(verb or "")
 	line.verb:ClearAllPoints()
-	line.verb:SetPoint("LEFT", more > 0 and line.more or line.name, "RIGHT", 4, 0)
+	if more > 0 then
+		line.verb:SetPoint("LEFT", line.more, "RIGHT", 4, 0)
+	else
+		line.verb:SetPoint("LEFT", line.name, "RIGHT", 4, Lift())
+	end
 	line:Light()
 	line:Tick()
 end
@@ -169,6 +175,20 @@ local function LineLight(line)
 	UI.Tint(line.sign, fresh and Theme.Harm or C.dim)
 end
 
+-- Seats a line's words on the cell's baselines; again on every change of font.
+local lines = setmetatable({}, { __mode = "k" })
+local function LineSeat(line)
+	line.name:SetPoint("LEFT", line, "LEFT", LINE.left, CELL.NAME_Y)
+	line.more:SetPoint("LEFT", line.name, "RIGHT", 4, Lift())
+	line.ago:SetPoint("RIGHT", line, "RIGHT", -LINE.right, CELL.RIGHT_Y)
+	if line.view and line.verb:IsShown() and not line.more:IsShown() then
+		line.verb:SetPoint("LEFT", line.name, "RIGHT", 4, Lift())
+	end
+end
+Shy:On("SHY_FONT", function()
+	for line in pairs(lines) do LineSeat(line) end
+end)
+
 function ns.CreateLine(parent)
 	local Make = Shy.Top.Make
 	local line = CreateFrame("Frame", nil, parent)
@@ -182,13 +202,12 @@ function ns.CreateLine(parent)
 	function line:Rule(on) cell:Rule(on) end
 	local over = cell.over
 
-	line.name = Text(over, UI.NameFont(13))
-	line.name:SetPoint("LEFT", line, "LEFT", LINE.left, CELL.NAME_Y)
-	line.more = Text(over, UI.NameFont(12), C.dim)
-	line.more:SetPoint("LEFT", line.name, "RIGHT", 4, 0)
-	line.verb = Text(over, UI.TextFont(12), C.dim)
-	line.ago = Brand(over, 12, C.head, "RIGHT")
-	line.ago:SetPoint("RIGHT", line, "RIGHT", -LINE.right, CELL.RIGHT_Y)
+	line.name = Text(over, UI.TitleFont(CELL.NAME))
+	line.more = Text(over, UI.NameFont(CELL.RIGHT), C.dim)
+	line.verb = Text(over, UI.NameFont(CELL.RIGHT), C.dim)
+	line.ago = Text(over, UI.NameFont(CELL.RIGHT), C.head, "RIGHT")
+	LineSeat(line)
+	lines[line] = true
 	line.close = Close(line)
 	line.close:SetFrameLevel(over:GetFrameLevel() + 1)
 	line.close:SetPoint("RIGHT", line, "RIGHT", -LINE.close, 0)
@@ -222,7 +241,7 @@ local function Row(ledger, i)
 	row.mark:SetWidth(2)
 	row.mark:SetColorTexture(r, g, b, 1)
 
-	row.time = Text(row, UI.NameFont(10), C.dim, "RIGHT")
+	row.time = Text(row, UI.NameFont(UI.TYPE.small), C.dim, "RIGHT")
 	row.time:SetPoint("RIGHT", row, "LEFT", 42, 0)
 
 	-- Spell icon; an empty well when there is none.
@@ -232,17 +251,17 @@ local function Row(ledger, i)
 	UI.Paint(row.well, Theme.skin.well)
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetAllPoints(row.well)
-	row.icon:SetTexCoord(0.054, 0.946, 0.054, 0.946)
+	row.icon:SetTexCoord(unpack(UI.ICON_TRIM))
 	-- Shy.Slot frame round the icon: a small slot, its frame outside the tiny icon.
 	local out = (Shy.Slot.SIZES.small - Shy.Slot.SIZES.tiny) / 2
 	row.slot = Shy.Slot.New(row, { to = row.well, x = -out, y = -out, icon = row.icon, well = false, hover = false, size = Shy.Slot.SIZES.small })
 
-	row.spell = Text(row, UI.TextFont(12))
+	row.spell = Text(row, UI.TextFont(UI.TYPE.body))
 	row.spell:SetPoint("LEFT", 74, 0)
-	row.by = Text(row, UI.NameFont(11))
+	row.by = Text(row, UI.NameFont(UI.TYPE.note))
 	row.by:SetPoint("LEFT", row.spell, "RIGHT", 6, 0)
-	row.crit = Text(row, UI.TextFont(10), C.dim)
-	row.amount = Text(row, UI.NameFont(13), C.text, "RIGHT")
+	row.crit = Text(row, UI.TextFont(UI.TYPE.small), C.dim)
+	row.amount = Text(row, UI.NameFont(UI.TYPE.label), C.text, "RIGHT")
 	row.amount:SetPoint("RIGHT", -(LEDGER.bar + 16), 0)
 
 	-- Health bar: health left in the accent color, health the blow removed in red.
@@ -259,7 +278,7 @@ local function Row(ledger, i)
 	dark:SetColorTexture(0, 0, 0, 1)
 	local floor = bar:CreateTexture(nil, "BACKGROUND", nil, 3)
 	floor:SetAllPoints()
-	floor:SetColorTexture(0.02, 0.02, 0.024, 1)
+	UI.Paint(floor, C.track)
 	bar.left = bar:CreateTexture(nil, "ARTWORK")
 	bar.left:SetPoint("TOPLEFT")
 	bar.left:SetPoint("BOTTOMLEFT")
@@ -308,7 +327,7 @@ local function RowSet(row, death, blow, kill, biggest)
 	row.crit:SetPoint("LEFT", a and row.by or row.spell, "RIGHT", 5, 0)
 
 	-- The hardest blow is larger; the killing blow is red.
-	Face(row.amount, UI.NameFont(biggest and 15 or 13), "RIGHT")
+	Face(row.amount, UI.NameFont(biggest and UI.TYPE.card or UI.TYPE.label), "RIGHT")
 	row.amount:SetText(blow.amount and Amount(blow.amount) or "")
 	UI.Ink(row.amount, SchoolColor(blow, kill))
 
@@ -344,11 +363,11 @@ local function Prior(f)
 	line:SetHeight(LEDGER.prior - 3)
 	line:SetPoint("TOPLEFT", 8, -(LEDGER.top - 2))
 	line:SetPoint("TOPRIGHT", -8, -(LEDGER.top - 2))
-	line.time = Text(line, UI.NameFont(10), C.dim, "RIGHT")
+	line.time = Text(line, UI.NameFont(UI.TYPE.small), C.dim, "RIGHT")
 	line.time:SetPoint("RIGHT", line, "LEFT", 42, 0)
-	line.words = Text(line, UI.TextFont(11), C.dim)
+	line.words = Text(line, UI.TextFont(UI.TYPE.note), C.dim)
 	line.words:SetPoint("LEFT", 74, 0)
-	line.amount = Text(line, UI.NameFont(12), C.dim, "RIGHT")
+	line.amount = Text(line, UI.NameFont(UI.TYPE.body), C.dim, "RIGHT")
 	line.amount:SetPoint("RIGHT", -(LEDGER.bar + 16), 0)
 	local hair = line:CreateTexture(nil, "ARTWORK")
 	hair:SetHeight(1)
@@ -544,9 +563,9 @@ end
 
 local function Entry(f)
 	local entry = CreateFrame("Button", nil, f)
-	entry.time = Text(entry, UI.TextFont(11), C.dim)
+	entry.time = Text(entry, UI.TextFont(UI.TYPE.note), C.dim)
 	entry.time:SetPoint("LEFT", 0, 0)
-	entry.name = Text(entry, UI.NameFont(11))
+	entry.name = Text(entry, UI.NameFont(UI.TYPE.note))
 	entry.name:SetPoint("LEFT", entry.time, "RIGHT", 4, 0)
 	entry:SetScript("OnEnter", function(self)
 		if not f.onEarlier then return end
@@ -574,29 +593,29 @@ function ns.CreateLedger(parent)
 
 	f.name = Text(f, UI.NameFont(head.size.text))
 	UI.OnHead(f.name, "LEFT", f, "LEFT", pad)
-	f.joint = Text(f, UI.NameFont(11), C.dim)
+	f.joint = Text(f, UI.NameFont(UI.TYPE.note), C.dim)
 	f.joint:SetPoint("BOTTOMLEFT", f.name, "BOTTOMRIGHT", 0, 2)
-	f.second = Text(f, UI.NameFont(11))
+	f.second = Text(f, UI.NameFont(UI.TYPE.note))
 	f.second:SetPoint("BOTTOMLEFT", f.joint, "BOTTOMRIGHT", 0, 0)
-	f.sub = Text(f, UI.TextFont(11))
+	f.sub = Text(f, UI.TextFont(UI.TYPE.note))
 	f.sub:SetPoint("TOPLEFT", body, "TOPLEFT", pad, -34)
-	f.guild = Text(f, UI.TextFont(11), C.dim)
+	f.guild = Text(f, UI.TextFont(UI.TYPE.note), C.dim)
 	f.chip = CreateFrame("Frame", nil, f)
 	f.chip:SetHeight(14)
 	local fill = f.chip:CreateTexture(nil, "ARTWORK")
 	fill:SetAllPoints()
 	UI.Paint(fill, C.fill)
-	f.chip.text = Text(f.chip, UI.NameFont(10), WHITE, "CENTER")
+	f.chip.text = Text(f.chip, UI.NameFont(UI.TYPE.small), WHITE, "CENTER")
 	f.chip.text:SetPoint("CENTER", 0, 0)
 
 	f.ago = Brand(f, head.size.text, C.head, "RIGHT")
 	f.ago:SetPoint("RIGHT", head.close, "LEFT", -8, 0)
-	f.where = Text(f, UI.TextFont(11), C.dim, "RIGHT")
+	f.where = Text(f, UI.TextFont(UI.TYPE.note), C.dim, "RIGHT")
 	f.where:SetPoint("TOPRIGHT", body, "TOPRIGHT", -pad, -34)
 	f.close = head.close
 
 	f.rows = {}
-	f.none = Text(f, UI.TextFont(12), C.dim, "CENTER")
+	f.none = Text(f, UI.TextFont(UI.TYPE.body), C.dim, "CENTER")
 	f.none:SetPoint("TOP", body, "TOP", 0, -(LEDGER.top + 4))
 	f.none:SetText("No damage was recorded for this death.")
 
@@ -605,20 +624,20 @@ function ns.CreateLedger(parent)
 	hair:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 8, 25)
 	hair:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -8, 25)
 	UI.Paint(hair, C.rowEdge)
-	f.lost = Text(f, UI.NameFont(11), C.head)
+	f.lost = Text(f, UI.NameFont(UI.TYPE.note), C.head)
 	f.lost:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", pad, 7)
-	f.lostWord = Text(f, UI.TextFont(11), C.dim)
+	f.lostWord = Text(f, UI.TextFont(UI.TYPE.note), C.dim)
 	f.lostWord:SetPoint("BOTTOMLEFT", f.lost, "BOTTOMRIGHT", 0, 0)
-	f.span = Text(f, UI.NameFont(11), C.head)
+	f.span = Text(f, UI.NameFont(UI.TYPE.note), C.head)
 	f.span:SetPoint("BOTTOMLEFT", f.lostWord, "BOTTOMRIGHT", 0, 0)
 
-	f.first = Text(f, UI.TextFont(11), C.dim, "RIGHT")
+	f.first = Text(f, UI.TextFont(UI.TYPE.note), C.dim, "RIGHT")
 	f.first:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -pad, 7)
 	f.first:SetText("Your first death today")
 	f.kicker = Brand(f, 9, Theme.Accent, "RIGHT")
 	f.kicker:SetText("EARLIER")
 	f.entries = { Entry(f), Entry(f) }
-	f.dot = Text(f, UI.TextFont(11), C.dim, "CENTER")
+	f.dot = Text(f, UI.TextFont(UI.TYPE.note), C.dim, "CENTER")
 	f.dot:SetWidth(12)
 	f.dot:SetText("\194\183")
 

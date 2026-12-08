@@ -18,10 +18,14 @@ ns.Doom = Doom
 local SOLID = "Interface\\Buttons\\WHITE8X8"
 local DEEP = 0.88   -- a segment's color is its school's, this much of it, so the live fill stays the brightest
 
+-- The pieces are made the first time something is coming (Make): most plates never show any.
 function Doom.Build(plate)
-	local health = plate.health
-	health:SetClipsChildren(true)   -- the segments stop at the bar's start
+	plate.health:SetClipsChildren(true)   -- the segments stop at the bar's start
+end
 
+-- Laid to whole pixels as the rest of the housing is (Plate.lua's Create), then laid out and painted.
+local function Make(plate)
+	local health = plate.health
 	local segs = {}
 	for i = 1, L.DOOM_SEGS do
 		local seg = CreateFrame("StatusBar", nil, health)
@@ -41,7 +45,7 @@ function Doom.Build(plate)
 		seg.fill = seg:GetStatusBarTexture()
 		-- The seam at its far end.
 		seg.seam = seg:CreateTexture(nil, "OVERLAY")
-		seg.seam:SetColorTexture(0, 0, 0, 0.6)
+		seg.seam:SetColorTexture(0, 0, 0, UI.SEAM_DARK)
 		seg.seam:SetWidth(L.DOOM_SEAM)
 		seg.seam:SetPoint("TOPLEFT", seg.fill, "TOPLEFT", 0, 0)
 		seg.seam:SetPoint("BOTTOMLEFT", seg.fill, "BOTTOMLEFT", 0, 0)
@@ -69,15 +73,20 @@ function Doom.Build(plate)
 	light:SetSize(L.DOOM * 2, L.DOOM * 2)
 	light:SetPoint("CENTER", fill, "RIGHT", -L.DOOM / 2, 0)
 	local check = meter:CreateTexture(nil, "OVERLAY")
-	check:SetTexture(Shy.MEDIA .. "GlyphCheckS")   -- drawn for 12 units and under
+	UI.Mipped(check, Shy.MEDIA .. "GlyphCheck")
 	check:SetSize(L.DOOM, L.DOOM)
 	check:SetPoint("RIGHT", fill, "RIGHT", 0, 0)
 	plate.doom = { segs = segs, gate = gate, meter = meter, check = check, light = light }
+	for _, seg in ipairs(segs) do PixelUtil.SetRoundLayoutToNearestPixelRecursively(seg, true) end
+	PixelUtil.SetRoundLayoutToNearestPixelRecursively(gate, true)
+	Doom.Arrange(plate)
 	Doom.Paint(plate)
+	return plate.doom
 end
 
 function Doom.Arrange(plate)
 	local doom, side = plate.doom, L.DOOM
+	if not doom then return end
 	local fill = L.Fill(plate.width, plate:Pixel())
 	for _, seg in ipairs(doom.segs) do seg:SetWidth(fill) end
 	-- (The window, its bar, the light and the check by the housing's height now: L.DOOM.)
@@ -91,9 +100,11 @@ function Doom.Arrange(plate)
 end
 
 function Doom.Paint(plate)
+	local doom = plate.doom
+	if not doom then return end
 	local c = UI.colors.good
-	plate.doom.check:SetVertexColor(c[1], c[2], c[3])
-	plate.doom.light:SetVertexColor(c[1] * 0.5, c[2] * 0.5, c[3] * 0.5)
+	doom.check:SetVertexColor(c[1], c[2], c[3])
+	doom.light:SetVertexColor(c[1] * 0.5, c[2] * 0.5, c[3] * 0.5)
 end
 
 -- Shown while something is coming on an enemy's full plate; the bars get the health raw.
@@ -102,6 +113,10 @@ function Doom.Update(plate)
 	local list, total
 	if unit and db.doom and plate.mode == "full" and R.CanAttack(unit) then list, total = R.Breakdown(unit) end
 	local shown = list ~= nil
+	if not doom then
+		if not shown then return end
+		doom = Make(plate)
+	end
 	-- Asked on every change of the unit's health: what shows is told only when it changes.
 	if shown ~= doom.shown then
 		doom.shown = shown
@@ -124,6 +139,7 @@ end
 function Doom.Clear(plate)
 	-- Every plate let go of is cleared (each kill): only what shows is hidden.
 	local doom = plate.doom
+	if not doom then return end
 	if doom.shown ~= false then doom.gate:Hide() end
 	if doom.used ~= 0 then
 		for _, seg in ipairs(doom.segs) do seg:Hide() end

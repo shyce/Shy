@@ -4,9 +4,6 @@
 local ADDON, ns = ...
 local C = Shy.Skin.colors
 
--- ShyBags skins the bag bar itself and loads first.
-if Shy.addons.Bags then return end
-
 local CROP = 0.08   -- trims the icon's own dark rim
 
 -- The backpack and key ring always count as filled; a bag slot only with a bag in it.
@@ -30,13 +27,18 @@ local function PaintButton(kit, button)
 	ns.Number(kit, button.FreeSlots)   -- the backpack's count of free slots
 end
 
-ns.Module({
+-- ShyBags dresses the bag bar itself while it's on.
+local function BagsOn() return Shy.addons.Bags ~= nil end
+
+local m = ns.Module({
 	id = "bagbar",
 	title = "Bag bar",
 	desc = "Your bag buttons get steel frames and light up while their bag is open.",
 	group = "screen",
 	words = "backpack key ring",
 	keepsGameArt = true,   -- (under the game's own look its bag buttons stay the game's, tinted with its bars: Silver.lua)
+	shown = function() return not BagsOn() end,
+	yields = BagsOn,
 
 	Hook = function(m)
 		for _, button in MainMenuBarBagManager:EnumerateBagButtons() do
@@ -56,3 +58,8 @@ ns.Module({
 		ns.HideDividers(kit, BagsBar)
 	end,
 })
+
+-- ShyBags turned off or on: the bar is dressed here, or left to it.
+local function Follow() if not ns.T.asleep then m:Refresh() end end
+Shy:On("SHY_SLEPT", function(a) if a ~= ns.T then Follow() end end)
+Shy:On("SHY_JOINED", Follow)

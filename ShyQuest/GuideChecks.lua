@@ -230,21 +230,67 @@ end
 -- Events
 
 local watching = false       -- a live step uses .cooldown or .aura
+local banked = false         -- a live step reads what is in the bank
+local TIMED = { cooldown = true, aura = true }
+local BANKED = { bankdeposit = true, bankwithdraw = true }
+local timed = { parts = {}, said = {}, none = {} }   -- the live steps' cooldown and aura parts, and what each said when last asked
 
-local function Uses(entry, wanted)
-	for _, part in ipairs(entry.parts) do
-		if wanted[part.element.command] then return true end
-	end
-	return false
+-- Whether a part counts the bank: a deposit or a withdrawal, or a collect that counts it (flag 8).
+local function Banks(element)
+	if BANKED[element.command] then return true end
+	if element.command ~= "collect" then return false end
+	local flags = tonumber(Args(element)[5]) or 0
+	return flags >= 0 and flags % 16 >= 8
 end
 
-local TIMED = { cooldown = true, aura = true }
+local function Said(a, b)
+	if a == "skip" then return 2 end
+	if a then return b and 3 or 4 end
+	return 1
+end
+
+-- Whether a cooldown or an effect a live step asks about now says otherwise than when last asked. An event of
+-- theirs in a fight that changes none of them (most: every swing's cooldown, every buff) asks the guide nothing.
+local function TimedChanged()
+	local changed = false
+	for i, part in ipairs(timed.parts) do
+		local now = Said(checks[part.element.command](part.element))
+		if timed.said[i] ~= now then timed.said[i], changed = now, true end
+	end
+	return changed
+end
+
+local function Gather(entry)
+	for _, part in ipairs(entry.parts) do
+		local element = part.element
+		if TIMED[element.command] then timed.parts[#timed.parts + 1] = part end
+		if Banks(element) then banked = true end
+	end
+end
+
+-- No event fires when a cooldown ends, or an effect runs down to what a step asks: looked at every 5 seconds, only
+-- while a live step waits on one.
+local function Look()
+	if watching and TimedChanged() then ns.Refresh() end
+end
+Look = Shy.Clocked("guide: a cooldown waited on", Look)
 
 Shy:On("SHY_LOGIN", function()
 	G.OnLive(function()
-		watching = false
+		wipe(timed.parts)
+		wipe(timed.said)
+		banked = false
 		for _, entry in ipairs(G.active) do
-			if Uses(entry, TIMED) then watching = true end
+			Gather(entry)
+			for _, ghost in ipairs(entry.ghosts or timed.none) do Gather(ghost) end
+		end
+		watching = #timed.parts > 0
+		TimedChanged()
+		if watching and not timed.ticker then
+			timed.ticker = C_Timer.NewTicker(5, Look)
+		elseif not watching and timed.ticker then
+			timed.ticker:Cancel()
+			timed.ticker = nil
 		end
 	end)
 
@@ -269,15 +315,14 @@ Shy:On("SHY_LOGIN", function()
 			return
 		elseif event == "PLAYER_EQUIPMENT_CHANGED" then
 			wipe(worn)
+		elseif event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" then
+			-- (What the bank holds is read only while it is open: nothing else of a step changes with it.)
+			if not banked then return end
 		elseif event == "SPELL_UPDATE_COOLDOWN" or event == "BAG_UPDATE_COOLDOWN" or event == "UNIT_AURA" then
-			-- Frequent in combat: only refresh while a live step needs them.
-			if not watching then return end
+			-- Frequent in combat: only refresh while a live step needs them, and one of them says otherwise.
+			if not (watching and TimedChanged()) then return end
 		end
 		ns.Refresh()
-	end)
-	-- No event fires when a cooldown ends, so poll.
-	C_Timer.NewTicker(5, function()
-		if watching then ns.Refresh() end
 	end)
 end)
 

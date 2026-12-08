@@ -46,7 +46,7 @@ local KINDS = { "quests", "npcs", "objects", "items" }
 local SIGNS = {
 	inn = "inn", flight = "fly", repair = "repair", mail = "mail", bank = "bank", auction = "auction", stable = "stable",
 	trainer = "book", food = "food", reagents = "reagents", poisons = "poisons", ammo = "ammo", bags = "bag",
-	trade = "trade", spirit = "spirit", stone = "stone", profession = "profession", trainers = "trainers",
+	trade = "trade", spirit = "spirit", stone = "stone", profession = "profession", trainers = "trainers", battle = "kill",
 }
 local WORD = { quests = "Quest", npcs = "Creature", objects = "Object", items = "Item" }
 
@@ -84,6 +84,8 @@ local function Places()
 	end
 	return places
 end
+-- (ShyWay turned off or on: its flight points go or come.)
+Shy:On("SHY_TERRAIN", function(why) if why == "way" then places = nil end end)
 
 local box, input, scroll, empty, zoneButton
 local side, rule             -- the left pane, and the hairline between the panes
@@ -101,6 +103,24 @@ local folded = { missed = true, done = true }   -- headings folded shut
 -- Your route (Plan.lua) heads the list: its heading, then its stops. While you search it folds to the heading
 -- alone; adding a stop, or a click on its heading, opens it.
 local routeHead, stopRows, routeShut = nil, {}, false
+-- What the list was last said from, so a pulse of your route that changed none of it does nothing: the log, your
+-- level and zone (what the rows say), where you stood (their distances), the rows and stops laid.
+local said = { rows = 0, stops = 0 }
+
+-- Words and ink set only where they differ from what the region was last given. (Every writer of a region kept
+-- this way goes through these.)
+local function Say(region, text)
+	if region.shySaid ~= text then
+		region.shySaid = text
+		region:SetText(text)
+	end
+end
+local function InkOnce(region, color)
+	if region.shyInk ~= color then
+		region.shyInk = color
+		UI.Ink(region, color)
+	end
+end
 
 -- Locations
 
@@ -225,10 +245,19 @@ local function Sign(result)
 end
 
 -- A result is { kind, name, ids, detail, points, exact, mark }; points and detail are filled in when it is
--- first listed. A result that stands for one place of many (split) comes with its points.
+-- first listed. A result that stands for one place of many (split) comes with its points. What a search found of a
+-- quest (why) is said after its detail, again only once it differs.
+local Made
 local function Finish(result)
-	if result.finished then return result end
-	result.finished = true
+	if not result.finished then Made(result) end
+	if result.told ~= result.why then
+		result.told = result.why
+		result.detail = result.why and (result.base .. "  \194\183  " .. result.why) or result.base
+	end
+	return result
+end
+function Made(result)
+	result.finished, result.north, result.west = true, W.north, W.west
 	local kind, id = result.kind, result.ids[1]
 	if kind == "places" then
 		local place = result.place
@@ -265,46 +294,87 @@ local function Finish(result)
 	end
 	result.nearest, result.yards = nearest, yards
 	if nearest and not yards then result.detail = result.detail .. ", " .. (W.MapName(nearest.map) or "far away") end
-	-- (A quest found by its words: what was found of it, lit, after the rest.)
-	if result.why then result.detail = result.detail .. "  \194\183  " .. result.why end
-	return result
+	-- (A quest found by its words: what was found of it, lit, after the rest. Said by Finish.)
+	result.base, result.told = result.detail, nil
 end
 
--- The names searched through (D.Names) are read and put in order the first time each kind is asked for, 36,000 of
--- them in all. As the window opens they are read a kind a frame, so the first letters typed don't wait on them.
--- They are let go of while the window is shut, and read again when it opens.
-do
-	local at, begun = 0, false
-	local Next
-	Next = Shy.Clocked("ShyQuest search: names", function()
-		if not begun then return end
-		at = at + 1
-		if not KINDS[at] then return end
-		D.Names(KINDS[at])
-		C_Timer.After(0, Next)
-	end)
-	function F.WarmNames()
-		if begun then return end
-		begun = true
-		C_Timer.After(0, Next)
+-- A search's results, kept while nothing they say could change (the log, your level and zone as they were): typed
+-- again, a thing's row is the one made before, its places and words not made again. by[kind][id]; KEPT at most.
+local kept = { by = {}, n = 0, KEPT = 512 }
+local function Forget()
+	for _, each in pairs(kept.by) do wipe(each) end
+	kept.n = 0
+end
+if Shy.Memory then Shy.Memory.Cache("quest finder: results kept", Forget, function() return kept.n end) end
+local function Fresh()
+	local level = L.Level()
+	if kept.version ~= L.version or kept.stamp ~= L.stamp or kept.level ~= level or kept.map ~= W.map then
+		Forget()
+		kept.version, kept.stamp, kept.level, kept.map = L.version, L.stamp, level, W.map
 	end
-	local function Forget()
-		D.ForgetNames()
-		at, begun = 0, false
+end
+-- The result kept for a thing, as no search found it yet: nil, none.
+local function Kept(kind, id)
+	local each = kept.by[kind]
+	local result = each and each[id]
+	if not result then return nil end
+	result.found, result.why = nil, nil
+	-- (You moved since: how far, said again.)
+	if result.finished and (result.north ~= W.north or result.west ~= W.west) then result.finished = nil end
+	return result
+end
+local function Keep(result, id)
+	if kept.n >= kept.KEPT then Forget() end
+	local each = kept.by[result.kind]
+	if not each then
+		each = {}
+		kept.by[result.kind] = each
 	end
-	if Shy.Memory then
-		Shy.Memory.Cache("ShyQuest search: names", Forget, D.NamesKept)
-		Shy.Memory.OnTidy(function()
-			if not (F.Window and F.Window() and F.Window():IsShown()) then Forget() end
-		end)
-	end
+	each[id], kept.n = result, kept.n + 1
+	return result
 end
 
 -- A quest the words found (Seek.lua): what was found of it, unless that is its name.
 local function Found(id)
 	local Seek = ns.Seek
 	local field = Seek.Field(id)
-	return { kind = "quests", name = D.Name("quests", id), ids = { id }, found = field or true, why = Seek.Why(id, field) }
+	local result = Kept("quests", id) or Keep({ kind = "quests", name = D.Name("quests", id), ids = { id } }, id)
+	result.found, result.why = field or true, Seek.Why(id, field)
+	return result
+end
+
+-- One kind's names holding `text` (D.NameHit), as results added to `into` until it holds EACH. begins: true, only
+-- names that begin with it; false, only those with it further in; nil, either. Creatures and objects of one name
+-- are one result; quests and items one an ID, each as `ok(id)` lets it.
+local scratch = {}
+local function Named(kind, text, into, begins, ok)
+	local needle = begins and ("\n" .. text) or text
+	local merge = kind == "npcs" or kind == "objects"
+	local from = 1
+	while #into < EACH do
+		local on, first, last, starts = D.NameHit(kind, needle, from)
+		if not on then return end
+		from = on
+		if begins ~= false or not starts then
+			local ids, n = D.NameIds(kind, first, last, scratch)
+			if merge then
+				local result = Kept(kind, ids[1])
+				if not result then
+					local all = {}
+					for i = 1, n do all[i] = ids[i] end
+					result = Keep({ kind = kind, name = D.Name(kind, all[1]), ids = all }, all[1])
+				end
+				into[#into + 1] = result
+			else
+				for i = 1, n do
+					local id = ids[i]
+					if #into < EACH and (not ok or ok(id)) then
+						into[#into + 1] = Kept(kind, id) or Keep({ kind = kind, name = D.Name(kind, id), ids = { id } }, id)
+					end
+				end
+			end
+		end
+	end
 end
 
 -- Everything whose name contains `text`: prefix matches first, up to EACH per kind,
@@ -313,7 +383,12 @@ end
 -- the rest, found in their rewards, their objectives or their giver's words, come last, under QUEST TEXT. A search
 -- that asks for more than words (reward:bag, level:20-30, -not, a|b, "a phrase") lists quests alone, the best
 -- SHOWN under a heading that says how many there are.
-function F.Search(text)
+-- quick: the words of every quest aren't waited for while they are being read (Seek.Ready). The names are listed
+-- now, and the second result says the rest is to come. found, n: the quests' search already made (Seek.Go's).
+local function Unseen(id) return not ns.Seek.Listed(id) and ns.Seek.Yours(id) end
+local function Yours(id) return not ns.Seek or ns.Seek.Yours(id) end
+function F.Search(text, quick, found, count)
+	Fresh()
 	local list = {}
 	local typed = strtrim(text or "")
 	text = typed:lower()
@@ -324,25 +399,32 @@ function F.Search(text)
 		return list
 	end
 	local Seek = ns.Seek
+	local waits = quick and Seek and not Seek.Ready()
 	if Seek and Seek.Asks(typed) then
-		local ids, n = Seek.Find(typed)
+		if waits then return list, true end
+		local ids, n = found, count
+		if not ids then ids, n = Seek.Find(typed) end
 		if n == 0 then return list end
 		list[1] = { head = n > SHOWN and ("THE %d BEST"):format(SHOWN) or "QUESTS", key = "found", count = n }
 		for i = 1, math.min(n, SHOWN) do list[#list + 1] = Found(ids[i]) end
 		return list
 	end
-	if #text < 2 then return list end
+	-- (Tabs and line breaks stand between the names: a name holds none.)
+	if #text < 2 or text:find("[\t\n]") then return list end
 	-- Quests by their words: by name, and by the rest.
-	local named, worded, seen, words = {}, {}, {}, 0
-	if Seek then
-		local ids, n = Seek.Find(typed)
+	-- (Every one is counted. Only the first EACH of each are made rows, and they stand first in the order found.)
+	local named, worded, words, searched = {}, {}, 0, Seek and not waits
+	if searched then
+		local ids, n = found, count
+		if not ids then ids, n = Seek.Find(typed) end
+		local byName = Seek.ByName()
+		words = n - byName
+		local wantNamed, wantWorded = math.min(EACH, byName), math.min(EACH, words)
 		for i = 1, n do
+			if #named >= wantNamed and #worded >= wantWorded then break end
 			local field, all = Seek.Field(ids[i])
-			local byName = field == "name" and all
-			if not byName then words = words + 1 end
-			local into = byName and named or worded
+			local into = field == "name" and all and named or worded
 			if #into < EACH then into[#into + 1] = Found(ids[i]) end
-			seen[ids[i]] = true
 		end
 	end
 	-- (Room is kept for the quest text's rows and their heading.)
@@ -353,7 +435,8 @@ function F.Search(text)
 		local at = place.lower:find(text, 1, true)
 		if at then
 			local into = at == 1 and starts or has
-			into[#into + 1] = { kind = "places", name = place.name, ids = { place.name }, place = place }
+			into[#into + 1] = Kept("places", place) or Keep({ kind = "places", name = place.name, ids = { place.name },
+				place = place }, place)
 		end
 	end
 	local taken = 0
@@ -366,27 +449,15 @@ function F.Search(text)
 		end
 	end
 	for _, kind in ipairs(KINDS) do
-		local starts, has, by = {}, {}, {}
-		-- (Quests found by their name lead; then any with the text inside a word of it.)
-		if kind == "quests" then starts = named end
-		for _, entry in ipairs(D.Names(kind)) do
-			local at = entry[2]:find(text, 1, true)
-			-- (A quest the words left out isn't yours: another side's, or never offered.)
-			if at and kind == "quests" and (seen[entry[1]] or (Seek and not Seek.Yours(entry[1]))) then at = nil end
-			if at then
-				local result = by[entry[2]]
-				if result and kind ~= "quests" and kind ~= "items" then
-					result.ids[#result.ids + 1] = entry[1]
-				else
-					-- (No more than EACH of a kind are listed: past that, a find makes no row to throw away.)
-					local into = (kind ~= "quests" and at == 1) and starts or has
-					if #into < EACH then
-						result = { kind = kind, name = D.Name(kind, entry[1]), ids = { entry[1] } }
-						by[entry[2]] = result
-						into[#into + 1] = result
-					end
-				end
-			end
+		local starts, has = {}, {}
+		if kind == "quests" then
+			-- (Quests found by their name lead; then any with the text inside a word of it. One the words left out
+			-- isn't yours: another side's, or never offered.)
+			starts = named
+			Named(kind, text, has, nil, searched and Unseen or Yours)
+		else
+			Named(kind, text, starts, true)
+			Named(kind, text, has, false)
 		end
 		local taken = 0
 		for _, from in ipairs({ starts, has }) do
@@ -402,7 +473,7 @@ function F.Search(text)
 		list[#list + 1] = { head = "QUEST TEXT", key = "words", count = words }
 		for _, result in ipairs(worded) do list[#list + 1] = result end
 	end
-	return list
+	return list, waits
 end
 
 -- Where an item comes from, nearest first (no place known last): { kind = "npc" | "object" | "vendor", id, name,
@@ -636,9 +707,13 @@ local function Route(owner, result)
 	end)
 end
 
--- (A place can go to someone as a route of theirs only while ShyWay is on: ns.ShareMenu.)
-local SHARES = not Shy.Way.missing
-local HINTS = { { "left", "More about it" }, { "right", SHARES and "Go here next, or share it" or "Go here next" } }
+-- (A place can go to someone as a route of theirs only while ShyWay is on: ns.ShareMenu. Asked each time: it may
+-- be turned off or on with no reload.)
+local HINTS = {
+	with = { { "left", "More about it" }, { "right", "Go here next, or share it" } },
+	without = { { "left", "More about it" }, { "right", "Go here next" } },
+}
+local function Hints() return Shy.Way.missing and HINTS.without or HINTS.with end
 
 -- A click on a row: what it is, in the window beside this one (Detail.lua), with the ways on from there: onto your
 -- route, onto the map, and for a chain of quests, your guide stepping aside for it.
@@ -679,7 +754,7 @@ local function Tip(row)
 	local result = row.result
 	local id = result.ids[1]
 	if result.kind == "quests" and not L.Has(id) and ns.Why then
-		local content = ns.Why.Content(id, HINTS)
+		local content = ns.Why.Content(id, Hints())
 		if content then
 			if result.found and ns.Seek then Told(content, id) end
 			Shy.Hover.Show(row, content)
@@ -731,13 +806,22 @@ local function Tip(row)
 		end
 		if #result.ids > 1 then Tips.Line(lines, ("%d with that name"):format(#result.ids), C.dim) end
 	end
-	Tips.Open(row, lines, { hints = HINTS })
+	Tips.Open(row, lines, { hints = Hints() })
 end
 
 -- The window
 
 local Fill
 local Light   -- the left pane's chosen row lit and its counts said (set below)
+local Lit     -- ... the row lit alone, its counts as they were
+
+-- A row's edge, set only where it changes. (Every writer of a result row's edge goes through this.)
+local function Edge(row, color)
+	if row.edge ~= color then
+		row.edge = color
+		UI.SetBorder(row, color)
+	end
+end
 
 local FarmTip, FarmMenu, Pick   -- something to farm: its hover, its menu, and farming it (the farm side, below)
 
@@ -763,6 +847,7 @@ end
 
 local function FavMenu(row)
 	local farm, entry = Shy.addons.Farm, row.entry
+	if not (farm and entry) then return end
 	Shy.UI.DropMenu(row, function(root)
 		root:CreateTitle(entry.name)
 		root:CreateButton(entry.goal and ("Farm " .. entry.goal .. " again") or "Farm it again", function() FarmIt(entry, entry.goal) end)
@@ -772,7 +857,10 @@ local function FavMenu(row)
 			Show({ kind = "items", name = entry.name, ids = entry.ids, points = entry.points, exact = entry.exact })
 		end)
 		root:CreateDivider()
-		root:CreateButton("No longer a favorite", function() farm:Favorite(entry.item, false) end)
+		root:CreateButton("No longer a favorite", function()
+			local now = Shy.addons.Farm
+			if now then now:Favorite(entry.item, false) end
+		end)
 	end)
 end
 
@@ -787,15 +875,15 @@ local function FavRow(i)
 	row.icon:SetSize(FAV.BIG, FAV.BIG)
 	row.icon:SetPoint("LEFT", 10, 0)
 	row.slot = Shy.Slot.New(row, { to = row.icon, icon = row.icon, size = FAV.BIG, hover = false })
-	row.name = UI.Text(row, "", 13, false, C.text)
+	row.name = UI.Text(row, "", UI.TYPE.label, false, C.text)
 	row.name:SetPoint("TOPLEFT", row, "TOPLEFT", 10 + FAV.BIG + 10, -7)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
-	row.line = UI.Text(row, "", 11, false, C.dim)
+	row.line = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.line:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -4)
 	row.line:SetJustifyH("LEFT")
 	row.line:SetWordWrap(false)
-	row.more = UI.Text(row, "", 11, false, C.dim)
+	row.more = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.more:SetPoint("TOPLEFT", row.line, "BOTTOMLEFT", 0, -3)
 	row.more:SetJustifyH("LEFT")
 	row.more:SetWordWrap(false)
@@ -884,20 +972,20 @@ local function Row(i)
 	row.dot:SetSize(12, 12)
 	row.dot:SetPoint("CENTER", row, "LEFT", RAIL, 0)
 	row.dot:Hide()
-	row.name = UI.Text(row, "", 13, false, C.text)
+	row.name = UI.Text(row, "", UI.TYPE.label, false, C.text)
 	row.name:SetPoint("TOPLEFT", NAMES, -4)
 	row.name:SetWidth(wide - PAD * 2 - 120)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
-	row.detail = UI.Text(row, "", 11, false, C.dim)
+	row.detail = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.detail:SetPoint("TOPLEFT", NAMES, -19)
 	row.detail:SetWidth(wide - PAD * 2 - 70)
 	row.detail:SetJustifyH("LEFT")
 	row.detail:SetWordWrap(false)
-	row.far = UI.Text(row, "", 12, false, C.hot)
+	row.far = UI.Text(row, "", UI.TYPE.body, false, C.hot)
 	row.far:SetPoint("TOPRIGHT", -10, -5)
 	-- (Something to farm: its worth over it, what that is of and how far under it.)
-	row.sub = UI.Text(row, "", 11, false, C.dim)
+	row.sub = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.sub:SetPoint("TOPRIGHT", -10, -19)
 	row.sub:SetJustifyH("RIGHT")
 	row.sub:Hide()
@@ -907,7 +995,7 @@ local function Row(i)
 	row.add:SetPoint("RIGHT", -8, 0)
 	row.add.glyph = row.add:CreateTexture(nil, "ARTWORK")
 	row.add.glyph:SetAllPoints()
-	row.add.glyph:SetTexture(Shy.Skin.GLYPH.plus)
+	UI.Mipped(row.add.glyph, Shy.Skin.GLYPH.plus)
 	UI.Tint(row.add.glyph, C.hot)
 	row.add:Hide()
 	row.add:SetScript("OnClick", function(self) Add(self:GetParent().result) end)
@@ -950,7 +1038,7 @@ local function Row(i)
 	row.star.glyph = row.star:CreateTexture(nil, "ARTWORK")
 	row.star.glyph:SetSize(STAR, STAR)
 	row.star.glyph:SetPoint("CENTER")
-	row.star.glyph:SetTexture(Shy.MEDIA .. "GlyphStar")
+	UI.Mipped(row.star.glyph, Shy.MEDIA .. "GlyphStar")
 	row.star:Hide()
 	local function Starred(self)
 		local farm, result = Shy.addons.Farm, self:GetParent().result
@@ -978,7 +1066,7 @@ local function Row(i)
 	row.star.Starred = Starred
 	row:EnableMouse(true)
 	row:SetScript("OnEnter", function(self)
-		UI.SetBorder(self, C.hot)
+		Edge(self, C.hot)
 		local farm = Shy.addons.Farm
 		-- (Something to farm is farmed with a click: only an item's star stands in for the figures.)
 		if self.result and self.result.farm then
@@ -1005,7 +1093,7 @@ local function Row(i)
 	end)
 	row:SetScript("OnLeave", function(self)
 		if self.add:IsMouseOver() or self.farm:IsMouseOver() or self.star:IsMouseOver() then return end
-		UI.SetBorder(self, Is(self.result) and C.hot or C.rowEdge)
+		Edge(self, Is(self.result) and C.hot or C.rowEdge)
 		self.add:Hide()
 		self.farm:Hide()
 		self.star:Hide()
@@ -1034,12 +1122,12 @@ local function Head(i)
 	head.caret = head:CreateTexture(nil, "ARTWORK")
 	head.caret:SetSize(13, 13)
 	head.caret:SetPoint("CENTER", head, "LEFT", RAIL, -1)
-	head.caret:SetTexture(Shy.Skin.GLYPH.caret)
+	UI.Mipped(head.caret, Shy.Skin.GLYPH.caret)
 	UI.Tint(head.caret, C.text, 0.85)
-	head.text = UI.Text(head, "", 10, false, C.dim)
+	head.text = UI.Text(head, "", UI.TYPE.small, false, C.dim)
 	head.text:SetPoint("BOTTOMLEFT", NAMES, 6)
 	head.text:SetWordWrap(false)
-	head.count = UI.Text(head, "", 11, false, C.dim)
+	head.count = UI.Text(head, "", UI.TYPE.note, false, C.dim)
 	head.count:SetPoint("BOTTOMRIGHT", -10, 6)
 	head:SetScript("OnEnter", function(self)
 		UI.Ink(self.text, C.hot)
@@ -1070,24 +1158,42 @@ end
 
 local PaintFarm   -- something to farm's row (below)
 
-local function PaintRow(row, result)
-	if result.farm and PaintFarm then return PaintFarm(row, result) end
-	row.sign:Hide()
-	row.sub:Hide()
-	row.name:SetWidth(row:GetWidth() - 106)
-	row.detail:SetWidth(row:GetWidth() - 56)
-	Finish(result)
-	row.result = result
-	-- (The one the window beside this shows stays lit.)
-	UI.SetBorder(row, Is(result) and C.hot or C.rowEdge)
-	row.name:SetText(result.name)
-	UI.Ink(row.name, result.quiet and C.dim or C.text)
-	row.detail:SetText(result.detail)
-	-- (One already in your route says so where its distance would be.)
+-- A row's right: how far, or its number on your route where it is a stop of it already.
+local function Far(row, result)
 	local nearest = result.nearest
 	local routed = nearest and ns.Plan.Has(nearest.map, nearest.x, nearest.y)
-	row.far:SetText(routed and ("Stop " .. routed) or result.quiet and "" or W.Yards(result.yards))
-	UI.Ink(row.far, routed and C.good or C.hot)
+	Say(row.far, routed and ("Stop " .. routed) or result.quiet and "" or W.Yards(result.yards))
+	InkOnce(row.far, routed and C.good or C.hot)
+end
+
+local function PaintRow(row, result)
+	if result.farm and PaintFarm then return PaintFarm(row, result) end
+	Finish(result)
+	-- (The same thing said as it was, at the same width: only its lit edge and how far, which change by themselves.)
+	local width = row:GetWidth()
+	-- (An item's picture the game hadn't yet is asked for again.)
+	if row.result == result and row.sized == width and row.painted == result.detail and row.paintedMark == result.mark
+		and row.paintedQuiet == result.quiet and (result.kind ~= "items" or row.pictured) then
+		Edge(row, Is(result) and C.hot or C.rowEdge)
+		Far(row, result)
+		return
+	end
+	row.painted, row.paintedMark, row.paintedQuiet = result.detail, result.mark, result.quiet
+	row.sign:Hide()
+	row.sub:Hide()
+	-- (Widths as a quest's row has them, said again only after something else sized them: the window, a farm's row.)
+	if row.sized ~= width then
+		row.sized = width
+		row.name:SetWidth(width - 106)
+		row.detail:SetWidth(width - 56)
+	end
+	row.result = result
+	-- (The one the window beside this shows stays lit.)
+	Edge(row, Is(result) and C.hot or C.rowEdge)
+	Say(row.name, result.name)
+	InkOnce(row.name, result.quiet and C.dim or C.text)
+	Say(row.detail, result.detail)
+	Far(row, result)
 	if result.kind == "friends" then
 		local color = result.class and C_ClassColor.GetClassColor(result.class)
 		local r, g, b = 1, 1, 1
@@ -1095,6 +1201,7 @@ local function PaintRow(row, result)
 		row.dot:SetVertexColor(r, g, b, result.placed and 1 or 0.45)
 		row.dot:Show()
 		row.name:SetTextColor(r, g, b)
+		row.name.shyInk = nil
 		row.mark:Hide()
 		row.icon:Hide()
 		row.slot:Hide()
@@ -1102,6 +1209,7 @@ local function PaintRow(row, result)
 	end
 	row.dot:Hide()
 	local picture = result.kind == "items" and C_Item.GetItemIconByID(result.ids[1])
+	row.pictured = picture
 	row.icon:SetShown(picture ~= nil and picture ~= false)
 	-- (Only an item's picture stands in a slot: a mark or a glyph stands alone.)
 	row.slot:SetShown(picture ~= nil and picture ~= false)
@@ -1180,7 +1288,7 @@ end
 -- Its hover: the quest's, headed by what the goal is and how far along it you are, with why it matters.
 local function GoalTip(row, words)
 	local goal, id = row.goal, row.goal.id
-	local content = not L.Has(id) and ns.Why and ns.Why.Content(id, HINTS)
+	local content = not L.Has(id) and ns.Why and ns.Why.Content(id, Hints())
 	if not content then return Tip(row) end
 	content.strip = goal.words
 	content.note = goal.steps > 1 and ("Step %d of %d"):format(goal.step, goal.steps) or words
@@ -1202,7 +1310,7 @@ end
 
 local function Dot(row, layer)
 	local dot = row:CreateTexture(nil, layer or "ARTWORK")
-	dot:SetTexture(Shy.MEDIA .. "GlyphDot")
+	UI.Mipped(dot, Shy.MEDIA .. "GlyphDot")
 	return dot
 end
 
@@ -1223,27 +1331,27 @@ local function GoalRow(i)
 	row.sign = row:CreateTexture(nil, "ARTWORK")
 	row.sign:SetSize(GOAL.SIGN, GOAL.SIGN)
 	row.sign:SetPoint("CENTER", row, "TOPLEFT", RAIL, -16)
-	row.title = UI.Text(row, "", 14, true, C.alert)
+	row.title = UI.Text(row, "", UI.TYPE.title, true, C.alert)
 	row.title:SetPoint("TOPLEFT", NAMES, -8)
 	row.title:SetPoint("RIGHT", row, "RIGHT", -(GOAL.MOST * GOAL.STEP + 18), 0)
 	row.title:SetJustifyH("LEFT")
 	row.title:SetWordWrap(false)
-	row.next = UI.Text(row, "Next", 10, false, C.dim)
+	row.next = UI.Text(row, "Next", UI.TYPE.small, false, C.dim)
 	row.next:SetPoint("TOPLEFT", NAMES, -29)
-	row.quest = UI.Text(row, "", 12, false, C.text)
+	row.quest = UI.Text(row, "", UI.TYPE.body, false, C.text)
 	row.quest:SetPoint("TOPLEFT", NAMES + GOAL.NEXT, -27)
 	row.quest:SetPoint("RIGHT", row, "RIGHT", -64, 0)
 	row.quest:SetJustifyH("LEFT")
 	row.quest:SetWordWrap(false)
-	row.where = UI.Text(row, "", 11, false, C.dim)
+	row.where = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.where:SetPoint("TOPLEFT", NAMES + GOAL.NEXT, -42)
 	row.where:SetPoint("RIGHT", row, "RIGHT", -10, 0)
 	row.where:SetJustifyH("LEFT")
 	row.where:SetWordWrap(false)
-	row.far = UI.Text(row, "", 12, false, C.hot)
+	row.far = UI.Text(row, "", UI.TYPE.body, false, C.hot)
 	row.far:SetPoint("TOPRIGHT", -10, -27)
 	row.pips, row.links = {}, {}
-	row.count = UI.Text(row, "", 10, false, C.dim)
+	row.count = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 	row.trackBack = row:CreateTexture(nil, "ARTWORK")
 	row.trackBack:SetSize(GOAL.TRACK_W, GOAL.TRACK_H)
 	row.trackBack:SetPoint("TOPRIGHT", -10, -15)
@@ -1345,17 +1453,17 @@ local function LaterRow(i)
 	UI.Tint(row.lit, C.alert, 0.08)
 	row.lit:Hide()
 	-- (The level it opens at stands in the marks' column: when, where the goals above show what.)
-	row.level = UI.Text(row, "", 12, false, C.hot)
+	row.level = UI.Text(row, "", UI.TYPE.body, false, C.hot)
 	Shy.Theme.Centre(row.level, row, RAIL, 0, "LEFT")
 	row.sign = row:CreateTexture(nil, "ARTWORK")
 	row.sign:SetSize(GOAL.SMALL, GOAL.SMALL)
 	row.sign:SetPoint("LEFT", NAMES, 0)
-	row.name = UI.Text(row, "", 12, false, C.text)
+	row.name = UI.Text(row, "", UI.TYPE.body, false, C.text)
 	row.name:SetPoint("LEFT", NAMES + GOAL.SMALL + 8, 0)
 	row.name:SetPoint("RIGHT", row, "RIGHT", -70, 0)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
-	row.steps = UI.Text(row, "", 11, false, C.dim)
+	row.steps = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.steps:SetPoint("RIGHT", -10, 0)
 	Pointed(row)
 	row:SetScript("OnEnter", function(self)
@@ -1399,11 +1507,11 @@ local function RouteHead()
 	head.caret = head:CreateTexture(nil, "ARTWORK")
 	head.caret:SetSize(13, 13)
 	head.caret:SetPoint("CENTER", head, "LEFT", RAIL, -1)
-	head.caret:SetTexture(Shy.Skin.GLYPH.caret)
+	UI.Mipped(head.caret, Shy.Skin.GLYPH.caret)
 	UI.Tint(head.caret, C.text, 0.85)
-	head.text = UI.Text(head, "YOUR ROUTE", 10, false, C.text)
+	head.text = UI.Text(head, "YOUR ROUTE", UI.TYPE.small, false, C.text)
 	head.text:SetPoint("LEFT", NAMES, 0)
-	head.count = UI.Text(head, "", 11, false, C.hot)
+	head.count = UI.Text(head, "", UI.TYPE.note, false, C.hot)
 	head.count:SetPoint("LEFT", head.text, "RIGHT", 8, 0)
 	head.clear = UI.Button(head, "Clear", 50, function() ns.Plan.Clear() end)
 	head.clear:SetHeight(20)
@@ -1436,7 +1544,7 @@ local function StopTip(row)
 	Tips.Double(lines, stop.title, Minutes(leg and leg.seconds), C.text, C.hot)
 	Tips.Line(lines, stop.where, C.dim)
 	for _, ride in ipairs(leg and leg.rides or {}) do Tips.Line(lines, ride, C.text) end
-	Tips.Open(row, lines, { hints = { { "left", "See it on the map, or drag to reorder" }, { "right", SHARES and "Remove, go here first or share it" or "Remove, go here first" } } })
+	Tips.Open(row, lines, { hints = { { "left", "See it on the map, or drag to reorder" }, { "right", Shy.Way.missing and "Remove, go here first" or "Remove, go here first or share it" } } })
 end
 
 -- A stop's menu.
@@ -1466,17 +1574,17 @@ local function StopRow(i)
 	row.mark:SetPoint("CENTER", row, "LEFT", RAIL, 0)
 	-- (A list's mark is its emblem alone: the ring is the map's.)
 	row.mark:SetFlat(true)
-	row.name = UI.Text(row, "", 13, false, C.text)
+	row.name = UI.Text(row, "", UI.TYPE.label, false, C.text)
 	row.name:SetPoint("TOPLEFT", NAMES, -4)
 	row.name:SetWidth(wide - PAD * 2 - 120)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
-	row.detail = UI.Text(row, "", 11, false, C.dim)
+	row.detail = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.detail:SetPoint("TOPLEFT", NAMES, -19)
 	row.detail:SetWidth(wide - PAD * 2 - 70)
 	row.detail:SetJustifyH("LEFT")
 	row.detail:SetWordWrap(false)
-	row.far = UI.Text(row, "", 12, false, C.hot)
+	row.far = UI.Text(row, "", UI.TYPE.body, false, C.hot)
 	row.far:SetPoint("TOPRIGHT", -10, -5)
 	row:EnableMouse(true)
 	row:RegisterForDrag("LeftButton")
@@ -1517,15 +1625,34 @@ local function StopRow(i)
 	return row
 end
 
+-- A stop's words that hang on where you stand: where it is and the rides there ("Orgrimmar  ·  Fly to
+-- Orgrimmar"), and the minutes to it.
+local function StopTimes(row, stop, leg)
+	local rides = leg and #leg.rides > 0 and ("  \194\183  " .. table.concat(leg.rides, ", ")) or ""
+	Say(row.detail, stop.where .. rides)
+	Say(row.far, Minutes(leg and leg.seconds))
+end
+
+-- Your route's times said again from where you stand now, the stops left where they are laid.
+local function RouteTimes()
+	local stops = ns.Plan.List()
+	if said.stops == 0 or #stops ~= said.stops then return end
+	local legs, total = ns.Plan.Legs()
+	Say(routeHead.count, ("%d %s%s"):format(#stops, #stops == 1 and "stop" or "stops", total and ("  \194\183  " .. Minutes(total)) or ""))
+	if routeShut then return end
+	for i, stop in ipairs(stops) do StopTimes(stopRows[i], stop, legs[i]) end
+end
+
 -- Lays your route at the list's head from `y`; returns where the list goes on.
 local function LayRoute(y)
 	if routeHead then routeHead:Hide() end
 	for _, row in ipairs(stopRows) do row:Hide() end
 	local stops = ns.Plan.List()
+	said.stops = #stops
 	if #stops == 0 then return y end
 	local legs, total = ns.Plan.Legs()
 	local head = RouteHead()
-	head.count:SetText(("%d %s%s"):format(#stops, #stops == 1 and "stop" or "stops", total and ("  \194\183  " .. Minutes(total)) or ""))
+	Say(head.count, ("%d %s%s"):format(#stops, #stops == 1 and "stop" or "stops", total and ("  \194\183  " .. Minutes(total)) or ""))
 	head.caret:SetRotation(routeShut and math.pi / 2 or math.pi)
 	head.quick:Refresh()
 	head:ClearAllPoints()
@@ -1538,10 +1665,7 @@ local function LayRoute(y)
 			row.index, row.stop, row.leg = i, stop, leg
 			row.mark:Set("way", nil, i)
 			row.name:SetText(stop.title)
-			-- (Where it is, and the rides there: "Orgrimmar  ·  Fly to Orgrimmar".)
-			local rides = leg and #leg.rides > 0 and ("  \194\183  " .. table.concat(leg.rides, ", ")) or ""
-			row.detail:SetText(stop.where .. rides)
-			row.far:SetText(Minutes(leg and leg.seconds))
+			StopTimes(row, stop, leg)
 			row:ClearAllPoints()
 			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, -y)
 			row:Show()
@@ -1600,13 +1724,18 @@ function Fill()
 			used = used + 1
 			local row = Row(used)
 			PaintRow(row, entry)
-			row:ClearAllPoints()
-			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, -y)
-			row:Show()
+			-- (Only Fill places, shows and hides these rows: what it last did to each stands.)
+			if row.at ~= y then
+				row.at = y
+				row:ClearAllPoints()
+				row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, -y)
+			end
+			if used > said.rows then row:Show() end
 			y = y + ROW
 		end
 	end
-	for i = used + 1, #rows do rows[i]:Hide() end
+	for i = used + 1, said.rows do rows[i]:Hide() end
+	said.rows = used
 	for i = headsUsed + 1, #heads do heads[i]:Hide() end
 	for i = favUsed + 1, #favRows do favRows[i]:Hide() end
 	for i = goalsUsed + 1, #goalRows do goalRows[i]:Hide() end
@@ -1715,8 +1844,9 @@ end
 local function FarmRight(row, result)
 	local f, farm = result.farm, Shy.addons.Farm
 	if f.kind == "any" then
-		row.far:SetText("")
-		row.sub:SetText("")
+		Say(row.far, "")
+		Say(row.sub, "")
+		row.sized = nil
 		row.name:SetWidth(row:GetWidth() - NAMES - 20)
 		row.detail:SetWidth(row:GetWidth() - NAMES - 20)
 		return
@@ -1733,18 +1863,19 @@ local function FarmRight(row, result)
 	local now = (f.kind == "creature" and mob == f.id) or (f.kind == "item" and want == f.id)
 	local far = f.best and "" or W.Yards(result.yards)
 	if copper and copper > 0 then
-		row.far:SetText(UI.Money(math.floor(copper + 0.5), true, 12, row.far))
-		UI.Ink(row.far, C.text)
-		row.sub:SetText(now and "farming now" or (far ~= "" and (what .. SEP .. far) or what))
+		Say(row.far, UI.Money(math.floor(copper + 0.5), true, 12, row.far))
+		InkOnce(row.far, C.text)
+		Say(row.sub, now and "farming now" or (far ~= "" and (what .. SEP .. far) or what))
 	else
-		row.far:SetText(now and "" or far)
-		UI.Ink(row.far, C.hot)
-		row.sub:SetText(now and "farming now" or "")
+		Say(row.far, now and "" or far)
+		InkOnce(row.far, C.hot)
+		Say(row.sub, now and "farming now" or "")
 	end
-	UI.Ink(row.sub, now and C.good or C.dim)
+	InkOnce(row.sub, now and C.good or C.dim)
 	row.sub:Show()
 	-- (The name and the line under it give way to the figures at the right.)
 	local width = row:GetWidth() - NAMES
+	row.sized = nil
 	row.name:SetWidth(math.max(40, width - row.far:GetStringWidth() - 20))
 	row.detail:SetWidth(math.max(40, width - row.sub:GetStringWidth() - 20))
 end
@@ -1755,8 +1886,8 @@ PaintFarm = function(row, result)
 	local f = result.farm
 	row.mark:Hide()
 	row.dot:Hide()
-	row.name:SetText(result.name)
-	row.detail:SetText(result.detail)
+	Say(row.name, result.name)
+	Say(row.detail, result.detail)
 	if f.kind == "item" then
 		row.icon:SetTexture(C_Item.GetItemIconByID(f.id) or QUESTION_MARK_ICON)
 		row.icon:Show()
@@ -1766,8 +1897,9 @@ PaintFarm = function(row, result)
 		local quality = C_Item.GetItemQualityByID(f.id)
 		if quality then
 			row.name:SetTextColor(C_Item.GetItemQualityColor(quality))
+			row.name.shyInk = nil
 		else
-			UI.Ink(row.name, C.text)
+			InkOnce(row.name, C.text)
 		end
 	else
 		row.icon:Hide()
@@ -1777,7 +1909,7 @@ PaintFarm = function(row, result)
 		-- auction house's farm page lights it.)
 		Shy.Hover.Glyph(row.sign, f.kind == "any" and "bag" or "kill", FAV.SIGN)
 		UI.Tint(row.sign, (f.rank == 1 or f.kind == "any") and C.alert or C.text, (f.rank == 1 or f.kind == "any") and 1 or 0.85)
-		UI.Ink(row.name, C.text)
+		InkOnce(row.name, C.text)
 	end
 	FarmRight(row, result)
 end
@@ -1877,6 +2009,27 @@ FarmMenu = function(row, result)
 	end)
 end
 
+-- The quests' words are searched in turns (Seek.Start, Seek.Go), a little a frame. The rows of the last answer stay
+-- until the new one is whole, and it lands whole: the rows and order of a search made at once. A quick one lands in
+-- the frame it was typed in; one that took more of its frame than LAND, in the next (listing it is a frame's work of
+-- its own). The box tells what you typed once your keys rest (UI.Settle); a newer text meanwhile drops the search
+-- under way for its own. Past a fifth of a second the list says it is still searching.
+local TURNS = {
+	TURN = 1,      -- ms of a frame's search
+	LAND = 0.2,    -- ... past this much of it, what was found is made rows in the next frame
+	SHOW = 0.8,    -- ... and past this much of the frame, they are shown in the next
+	SAY = 0.2,     -- seconds before the list says it is still searching
+}
+local searching = {}   -- typed: the search under way; since; said: the list says so; ids, n: its answer, to list
+local searchDriver
+
+-- A search under way is dropped: the list is going to show something else, or none.
+local function Halt()
+	if not searching.typed then return end
+	searching.typed, searching.ids, searching.list = nil, nil, nil
+	if ns.Seek then ns.Seek.Stop() end
+end
+
 -- The best farms for you (ShyFarm's, weighed over a few frames the first time): a creature each, best first.
 -- Second: "working" while they are weighed (ShyFarm says them once, settled). Once shown the list keeps its order
 -- while it stays on screen, its rows said again in place; picked again, it is weighed again and its order taken anew.
@@ -1951,6 +2104,11 @@ local function FarmList()
 	for _, each in ipairs(farms) do results[#results + 1] = each end
 end
 
+-- A list just made, its counts said: what it was made from, kept (said).
+local function Stated()
+	said.version, said.stamp, said.level, said.map = L.version, L.stamp, L.Level(), W.map
+end
+
 -- Picks a Farm row on the left: its list, the search box looking only for what you could farm. (The best farms
 -- picked again: weighed again, their order taken anew.)
 local function FarmSide(key)
@@ -1960,17 +2118,20 @@ local function FarmSide(key)
 		if BEST.order and farm and farm.RankFarms and not working then farm:RankFarms() end
 		BEST.order = nil
 	end
+	Halt()
 	query = ""
 	if not town then routeShut = true end
 	farmSide, town, chosen = true, { key = key }, key
 	if input then input:Refresh() end
 	FarmList()
 	Light()
+	Stated()
 	Fill()
 end
 
 -- Nothing asked: the zone's quests, the one you are in unless another was picked.
 local function Browse()
+	Halt()
 	query, town, routeShut, chosen = "", nil, false, "quests"
 	farmSide, picker = false, nil
 	if input then input:Refresh() end
@@ -1978,11 +2139,89 @@ local function Browse()
 	results = F.Zone(browsed)
 	heading = browsed and "No quests start here." or nil
 	Light()
+	Stated()
 	Fill()
 end
 
-local function Look(text)
+local SEARCHING_ROW = { head = "SEARCHING QUESTS...", count = "" }
+
+-- True when F.Search would search the quests' words for `typed` (their words ready).
+local function Seeks(typed)
+	local Seek = ns.Seek
+	if not (Seek and Seek.Ready()) then return false end
+	local text = typed:lower()
+	if tonumber(text:match("^#?(%d+)$") or "") then return false end
+	return Seek.Asks(typed) or (#text >= 2 and not text:find("[\t\n]"))
+end
+
+-- What the list says of what was found: nothing, or that nothing was.
+local function Heading(waits)
+	return waits and "Searching quests..."
+		or (#strtrim(query) >= 2 or tonumber(strtrim(query):match("^#?(%d+)$") or "")) and "No matches." or nil
+end
+
+-- What was found, on the screen whole.
+local function Show(list)
+	searching.typed, searching.ids, searching.list = nil, nil, nil
+	results = list
+	heading = Heading(false)
+	Lit()
+	Fill()
+end
+
+-- What was found, made rows: shown now if the frame (begun at `from`) has room left for it, else in the next.
+-- True once shown.
+local function Land(ids, n, from)
+	local list = F.Search(query, true, ids, n)
+	if debugprofilestop() - from <= TURNS.SHOW then
+		Show(list)
+		return true
+	end
+	searching.ids, searching.list = nil, list
+	return false
+end
+
+local Look
+-- A frame of the search under way; false once there is none.
+local function SearchTurn()
+	local typed = searching.typed
+	if not typed then return false end
+	if searching.list then
+		Show(searching.list)
+		return false
+	end
+	if searching.ids then return not Land(searching.ids, searching.n, debugprofilestop()) end
+	local Seek = ns.Seek
+	if not Seek.Ready() then
+		-- (The words were let go of: searched for again once they are in.)
+		searching.typed = nil
+		Look(query)
+		return false
+	end
+	local from = debugprofilestop()
+	local ids, n = Seek.Go(TURNS.TURN)
+	if ids then
+		searching.ids, searching.n = ids, n
+		if debugprofilestop() - from <= TURNS.LAND then return not Land(ids, n, from) end
+		return true
+	end
+	if n == nil then Seek.Start(typed) end   -- (dropped by a search made at once meanwhile: begun again)
+	if not searching.said and GetTime() - searching.since >= TURNS.SAY then
+		searching.said = true
+		if #results > 0 then
+			table.insert(results, 1, SEARCHING_ROW)
+		else
+			heading = "Searching quests..."
+		end
+		Fill()
+	end
+	return true
+end
+
+local Relook
+function Look(text)
 	if farmSide then
+		Halt()
 		query = text or ""
 		local typed = strtrim(query)
 		if typed == "" then
@@ -1991,7 +2230,8 @@ local function Look(text)
 			results = F.FarmSearch(typed)
 			heading = #typed >= 2 and "Nothing to farm by that name." or nil
 		end
-		Light()
+		-- (Typing changes no count: the pane's counts stand as they were.)
+		Lit()
 		Fill()
 		return
 	end
@@ -2003,14 +2243,34 @@ local function Look(text)
 		return
 	end
 	town, chosen = nil, nil
-	results = F.Search(query)
-	heading = (#strtrim(query) >= 2 or tonumber(strtrim(query):match("^#?(%d+)$") or "")) and "No matches." or nil
-	Light()
+	local typed = strtrim(query)
+	if Seeks(typed) then
+		local from = debugprofilestop()
+		ns.Seek.Start(typed)
+		local ids, n = ns.Seek.Go(TURNS.TURN)
+		if not searching.typed then searching.since, searching.said = GetTime(), false end
+		searching.typed, searching.ids, searching.n, searching.list = typed, ids, n, nil
+		if ids and debugprofilestop() - from <= TURNS.LAND and Land(ids, n, from) then return end
+		searchDriver:Wake()
+		return
+	end
+	Halt()
+	local waits
+	results, waits = F.Search(query, true)
+	-- (The quests' words come a little a frame: this search is made again once they are in.)
+	if waits then ns.Seek.Warm(Relook) end
+	heading = Heading(waits)
+	Lit()
 	Fill()
+end
+
+function Relook()
+	if open and not farmSide and not town and strtrim(query) ~= "" then Look(query) end
 end
 
 -- Lists a service (or, "friends", your friends online).
 local function Nearby(key, kind, title, word, nothing, profession)
+	Halt()
 	query = ""
 	farmSide, picker = false, nil
 	if input then input:Refresh() end
@@ -2024,6 +2284,7 @@ local function Nearby(key, kind, title, word, nothing, profession)
 		heading = nothing
 	end
 	Light()
+	Stated()
 	Fill()
 end
 
@@ -2088,6 +2349,7 @@ local SECTIONS = {
 		{ key = "ammo", label = "Ammunition", word = "Sells ammunition", sign = SIGNS.ammo },
 		{ key = "bags", label = "Bags", word = "Sells bags", sign = SIGNS.bags },
 		{ key = "trade", label = "Trade goods", word = "Sells trade goods", sign = SIGNS.trade },
+		{ key = "battle", label = "Battlemaster", word = "Battlemaster", sign = SIGNS.battle },
 		{ key = "spirit", label = "Spirit healer", word = "Spirit healer", sign = SIGNS.spirit },
 		{ key = "stone", label = "Meeting stone", word = "Meeting stone", sign = SIGNS.stone },
 		{ key = "profession", label = "Professions", menu = ProfessionMenu, help = "Profession trainers.", sign = SIGNS.profession },
@@ -2098,7 +2360,7 @@ local SECTIONS = {
 -- Menu names of the services that can stay on the map (Pins.lua draws them).
 local KEPT = { inn = "Innkeepers", flight = "Flight masters", repair = "Repair vendors", mail = "Mailboxes", bank = "Bankers",
 	auction = "Auctioneers", stable = "Stable masters", trainer = "Trainers for your class", profession = "Profession trainers",
-	spirit = "Spirit healers", stone = "Meeting stones", food = "Food and drink", reagents = "Reagent vendors",
+	battle = "Battlemasters", spirit = "Spirit healers", stone = "Meeting stones", food = "Food and drink", reagents = "Reagent vendors",
 	poisons = "Poison vendors", ammo = "Ammunition vendors", trade = "Trade goods" }
 ns.KEPT = KEPT   -- the map's own menu lists them too (LogRows.lua)
 
@@ -2160,24 +2422,24 @@ local function Category(spec, y)
 		tile.icon = tile:CreateTexture(nil, "ARTWORK")
 		tile.icon:SetSize(TILE - GLYPH_IN * 2, TILE - GLYPH_IN * 2)
 		tile.icon:SetPoint("CENTER")
-		if spec.sign then Shy.Hover.Glyph(tile.icon, spec.sign, TILE - GLYPH_IN * 2) else tile.icon:SetTexture(spec.glyph) end
+		if spec.sign then Shy.Hover.Glyph(tile.icon, spec.sign, TILE - GLYPH_IN * 2) else UI.Mipped(tile.icon, spec.glyph) end
 		UI.Tint(tile.icon, C.hot, 1)
 		tile.slot = Shy.Slot.New(tile, { size = TILE, well = false })
 		tile.slot:Empty(true)
 	end
 	row.tile = tile
-	row.label = UI.Text(row, spec.label, 13, false, C.text)
+	row.label = UI.Text(row, spec.label, UI.TYPE.label, false, C.text)
 	row.label:SetPoint("LEFT", tile, "RIGHT", 10, 0)
 	row.label:SetWidth(SIDE - 14 - 8 - TILE - 10 - 44)
 	row.label:SetJustifyH("LEFT")
 	row.label:SetWordWrap(false)
-	row.right = UI.Text(row, "", 11, false, C.hot)
+	row.right = UI.Text(row, "", UI.TYPE.note, false, C.hot)
 	row.right:SetPoint("RIGHT", -10, 0)
 	if spec.menu then
 		row.caret = row:CreateTexture(nil, "ARTWORK")
 		row.caret:SetSize(10, 10)
 		row.caret:SetPoint("RIGHT", -10, 0)
-		row.caret:SetTexture(Shy.Skin.GLYPH.caret)
+		UI.Mipped(row.caret, Shy.Skin.GLYPH.caret)
 		row.caret:SetRotation(math.pi / 2)
 		UI.Tint(row.caret, C.text, 0.85)
 	end
@@ -2188,7 +2450,7 @@ local function Category(spec, y)
 		star.glyph = star:CreateTexture(nil, "ARTWORK")
 		star.glyph:SetSize(STAR, STAR)
 		star.glyph:SetPoint("CENTER")
-		star.glyph:SetTexture(Shy.MEDIA .. "GlyphStar")
+		UI.Mipped(star.glyph, Shy.MEDIA .. "GlyphStar")
 		star:SetScript("OnClick", function()
 			T.db.services[spec.key] = not T.db.services[spec.key]
 			ns.Apply()
@@ -2196,6 +2458,7 @@ local function Category(spec, y)
 		end)
 		star:SetScript("OnEnter", function(self)
 			UI.Tint(self.glyph, C.alert, 1)
+			self.kept = nil
 			UI.Tip(self, "Keep on the map", ("%s stay on the map no matter what you search for."):format(KEPT[spec.key] or spec.label), { side = "CURSOR" })
 		end)
 		star:SetScript("OnLeave", function(self)
@@ -2227,16 +2490,28 @@ local function Category(spec, y)
 	return row
 end
 
+-- Each section made the first time it stands, and laid again whenever asked: a section another addon answers
+-- for stands only while it's on (ShyFarm's favorites), so the pane follows it turned off or on.
 local function BuildSide()
 	local y = 4
 	for _, section in ipairs(SECTIONS) do
-		-- (A section another addon answers for stands only with it: ShyFarm's favorites.)
-		if not section.when or section.when() then
-			local head = UI.Text(side.content, section.head, 10, false, C.dim)
-			head:SetPoint("TOPLEFT", 8, -y - (SIDE_HEAD - 12))
+		local shown = not section.when or section.when()
+		if shown and not section.made then
+			section.made = { head = UI.Text(side.content, section.head, UI.TYPE.small, false, C.dim) }
+			for i, spec in ipairs(section.rows) do section.made[i] = Category(spec, 0) end
+		end
+		local made = section.made
+		if made then
+			made.head:SetShown(shown)
+			for i = 1, #section.rows do made[i]:SetShown(shown) end
+		end
+		if shown then
+			made.head:ClearAllPoints()
+			made.head:SetPoint("TOPLEFT", 8, -y - (SIDE_HEAD - 12))
 			y = y + SIDE_HEAD
-			for _, spec in ipairs(section.rows) do
-				Category(spec, y)
+			for i = 1, #section.rows do
+				made[i]:ClearAllPoints()
+				made[i]:SetPoint("TOPLEFT", 0, -y)
 				y = y + SIDE_ROW
 			end
 			y = y + 6
@@ -2248,20 +2523,33 @@ end
 
 -- The chosen row lit (the professions' and trainers' rows for any of theirs), every star as kept or not,
 -- and the counts.
-Light = function()
+-- (Each set only where it changed: typing a search lights nothing again.)
+Lit = function()
 	for _, row in ipairs(cats) do
-		local key, spec = row.key, row.spec
+		local key = row.key
 		local on = chosen == key
 		if chosen and key == "profession" and chosen:sub(1, 2) == "p:" then on = true end
 		if chosen and key == "trainers" and chosen:sub(1, 2) == "t:" then on = true end
-		row:SetOn(on)
-		if row.star then
-			local kept = T.db.services[key] == true
-			UI.Tint(row.star.glyph, kept and C.alert or C.dim, kept and 1 or 0.35)
+		if row.lit ~= on then
+			row.lit = on
+			row:SetOn(on)
 		end
-		if spec.count then
-			local n = spec.count()
-			row.right:SetText(n > 0 and tostring(n) or "")
+		local star = row.star
+		if star then
+			local kept = T.db.services[key] == true
+			if star.kept ~= kept then
+				star.kept = kept
+				UI.Tint(star.glyph, kept and C.alert or C.dim, kept and 1 or 0.35)
+			end
+		end
+	end
+end
+Light = function()
+	Lit()
+	for _, row in ipairs(cats) do
+		if row.spec.count then
+			local n = row.spec.count()
+			Say(row.right, n > 0 and tostring(n) or "")
 		end
 	end
 end
@@ -2287,6 +2575,7 @@ local function Lay(_, width, height)
 		row:SetWidth(listW - 14)
 		row.name:SetWidth(listW - 120)
 		row.detail:SetWidth(listW - 70)
+		row.sized = nil
 	end
 	for _, head in ipairs(heads) do head:SetWidth(listW - 14) end
 	if routeHead then routeHead:SetWidth(listW - 14) end
@@ -2305,7 +2594,7 @@ local function Create()
 	box = UI.Window({
 		id = "shyquest.find", portrait = "Interface\\Icons\\INV_Misc_Spyglass_02",
 		name = "ShyQuestFinder",
-		title = "ShyQuest finder",
+		title = "Quest finder",
 		width = WIDTH,
 		height = HEIGHT,
 		point = { "CENTER", "CENTER", 260, 20 },
@@ -2318,14 +2607,12 @@ local function Create()
 	})
 	-- Open or shut, however it happened (its lens, Esc, its ×, a command): the quest card's lens stays lit with it.
 	box:HookScript("OnShow", function()
-		-- (Every quest's words, made a little a frame, and the names read a kind a frame: ready by the time you type.)
-		if ns.Seek then ns.Seek.Warm() end
-		F.WarmNames()
 		Shy:Fire("SHYQUEST_FINDER", true)
 	end)
 	box:HookScript("OnHide", function()
-		-- (Shut, it was a picker for nobody any more.)
+		-- (Shut, it was a picker for nobody any more, and a search under way is for nobody either.)
 		picker = nil
+		Halt()
 		Shy:Fire("SHYQUEST_FINDER", false)
 	end)
 
@@ -2354,19 +2641,24 @@ local function Create()
 		UI.Tip(self, "Find quests by their words", nil, { sections = { { rows = ns.Seek.HELP } } })
 	end)
 	input.box:HookScript("OnLeave", function(self) UI.TipHide(self) end)
+	-- (Every quest's words are made a little a frame from the moment you go to type: a list browsed needs none.)
+	input.box:HookScript("OnEditFocusGained", function()
+		if not farmSide and ns.Seek then ns.Seek.Warm() end
+	end)
 	input:Refresh()
 	scroll = UI.ScrollArea(body, listW, HEIGHT - HEADER - 10 - SEARCH - 10 - PAD)
 	scroll:SetPoint("TOPLEFT", listX, -HEADER - 10 - SEARCH - 10)
 	-- The zone the list is of, in the list's head: its caret picks another.
 	zoneButton = UI.MenuButton(scroll.content, { write = ZoneMenu, width = listW - 14, height = ZONE - 6,
-		font = UI.NameFont(13), caretY = 1, inset = NAMES, menu = { fit = true } })
+		font = UI.NameFont(UI.TYPE.label), caretY = 1, inset = NAMES, menu = { fit = true } })
 	zoneButton:Hide()
-	empty = UI.Text(body, "", 13, false, C.dim)
+	empty = UI.Text(body, "", UI.TYPE.label, false, C.dim)
 	empty:SetPoint("TOP", scroll, "TOP", 0, -40)
 	empty:SetWidth(listW - 40)
 	empty:SetJustifyH("CENTER")
 	Lay(box, WIDTH, HEIGHT)
 	Light()
+	searchDriver = Shy.Driver(box, "frame: quest finder search", SearchTurn)
 
 	-- Your farming changed (ShyFarm): the farm side's list again (the best farms as they are weighed, the favorites
 	-- with their stats, what you farm now), and the counts.
@@ -2389,38 +2681,51 @@ local function Create()
 	ns.Plan.Watch(function()
 		if open then Fill() end
 	end)
+	-- Told of your route, a build or a pulse between: what the list says hangs on the log, your level and your zone,
+	-- its distances and your route's times on where you stand. A telling that moved none of those does nothing.
 	ns.OnRoute(function()
 		if not open then return end
-		Light()
-		-- (Your route's times are from where you stand: they are said again as you go.)
-		if #ns.Plan.List() > 0 then LayRoute(0) end
-		-- The zone's list again when how its quests stand has changed, or you walked into another zone.
-		if query == "" and not town and ns.Why then
-			local map = picked and browsed or W.map
-			if map ~= browsed or (map and ListSig(map) ~= shownSig) then
-				Browse()
-				return
-			end
-			-- How far along a quest in the log is isn't in the list's sig: those rows are said again.
-			for _, row in ipairs(rows) do
-				local result = row:IsShown() and row.result
-				if result and result.state == "log" then
-					result.finished = nil
-					PaintRow(row, result)
+		if said.version ~= L.version or said.stamp ~= L.stamp or said.level ~= L.Level() or said.map ~= W.map then
+			Stated()
+			Light()
+			-- The zone's list again when how its quests stand has changed, or you walked into another zone.
+			if query == "" and not town and ns.Why then
+				local map = picked and browsed or W.map
+				if map ~= browsed or (map and ListSig(map) ~= shownSig) then
+					Browse()
+					return
+				end
+				-- How far along a quest in the log is isn't in the list's sig: those rows are said again.
+				for i = 1, said.rows do
+					local row = rows[i]
+					local result = row.result
+					if result and result.state == "log" then
+						result.finished = nil
+						PaintRow(row, result)
+					end
 				end
 			end
 		end
-		for _, row in ipairs(rows) do
-			local result = row:IsShown() and row.result
+		if W.north == said.north and W.west == said.west then return end
+		said.north, said.west = W.north, W.west
+		-- (Your route's times are from where you stand: they are said again as you go.)
+		RouteTimes()
+		for i = 1, said.rows do
+			local row = rows[i]
+			local result = row.result
 			if result and result.points then
 				result.nearest, result.yards = Nearest(result.points)
-				if result.farm then
-					FarmRight(row, result)
-				else
-					row.far:SetText(result.quiet and "" or W.Yards(result.yards))
-				end
+				if result.farm then FarmRight(row, result) else Far(row, result) end
 			end
 		end
+	end)
+	-- Your friends online counted again as they come and go.
+	local friends = CreateFrame("Frame")
+	for _, event in ipairs({ "FRIENDLIST_UPDATE", "BN_FRIEND_ACCOUNT_ONLINE", "BN_FRIEND_ACCOUNT_OFFLINE" }) do
+		friends:RegisterEvent(event)
+	end
+	friends:SetScript("OnEvent", function()
+		if open then Light() end
 	end)
 end
 
@@ -2463,12 +2768,28 @@ function F.Toggle(show, text, map)
 			-- (A search asked for is of everything, whatever side the window was left on.)
 			farmSide, picker = false, nil
 			Look(text)
+			Light()
 			input:Refresh()
 		elseif map or (query == "" and not town) then
 			Browse()
 			input:Refresh()
 		else
+			Light()
 			Fill()
 		end
 	end
 end
+
+-- ShyFarm turned off or on: its section comes or goes, and a list of its own goes back to the zone's quests.
+local function Farmed(a)
+	if a and a.suffix ~= "Farm" then return end
+	if not side then return end
+	BuildSide()
+	if farmSide and not Shy.addons.Farm then
+		Browse()
+		input:Refresh()
+	end
+	Light()
+end
+Shy:On("SHY_SLEPT", Farmed)
+Shy:On("SHY_JOINED", function() Farmed() end)

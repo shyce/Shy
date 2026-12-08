@@ -13,6 +13,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyWarrior",
 	smallIcon = MEDIA .. "ShyWarriorSmall",
 	savedVariables = "ShyWarriorDB",
+	share = { settings = "openings rage shout threat" },   -- what a code of your setup carries
 	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- the macros made for your keys are no setting: a reset keeps them yours
 	defaults = {
 		openings = { shown = true, interrupt = true, charge = true, sound = false },

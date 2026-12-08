@@ -22,8 +22,8 @@ local PIXELS = 2            -- a room picture's pixels a yard
 local NEAR = 3              -- yards over or under a room's floors that are still on its floor
 local TOUCH = 2             -- yards apart two rooms' boxes may be and still lead into each other
 -- The game's pictures have no smaller sizes of their own, so ours stand in further out (Media/Rooms: a
--- quarter, then a sixteenth of each side): each is shown down to a quarter of a pixel a port unit.
-local SIZES = { { near = 1, path = nil }, { near = 0.25, path = "_1" }, { near = 1 / 16, path = "_2" } }
+-- quarter of each side, with every size under that): the game's is shown down to a pixel a port unit.
+local SIZES = { { near = 1, ours = false }, { near = 0.25, ours = true } }
 local SHOW = 1 / 32         -- port units a yard from which rooms are laid at all
 local SMALLER = "Interface\\AddOns\\ShyMaps\\Media\\Rooms\\"
 local LOOK = 0.5            -- seconds between looks at where you are
@@ -266,8 +266,7 @@ end
 
 local function Paint(t, size)
 	local file = t.picture.r[t.picture.at + 4]
-	local path = SIZES[size].path
-	t:SetTexture(path and (SMALLER .. file .. path) or file, nil, nil, "LINEAR")
+	Shy.UI.Mipped(t, SIZES[size].ours and (SMALLER .. file) or file)
 end
 
 local function Take(p, pic, size)

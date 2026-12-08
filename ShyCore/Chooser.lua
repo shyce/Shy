@@ -30,10 +30,18 @@ local LOOK_SCENE = 56               -- a look card's scene in the Look part
 local COL, COL_GAP = 260, 16        -- a part's controls: two columns
 local ROW_GAP = 14                  -- between rows of controls
 local HUES = 36                     -- swatches along the hue slider
-local TRACK = { 0.02, 0.02, 0.025, 1 }   -- a bar's empty track
+local TRACK = UI.colors.track   -- a bar's empty track
 
--- Every part's change, as the core tells it.
+-- Every part's change, as the core tells it. `told.stamp` moves on at each: what was drawn for a stamp holds
+-- until it moves.
 local EVENTS = { "SHY_THEME", "SHY_BAR", "SHY_SLOT_STYLE", "SHY_HEALTH", "SHY_FONT" }
+local told = { stamp = 0 }
+for _, event in ipairs(EVENTS) do
+	Shy:On(event, function()
+		told.stamp = told.stamp + 1
+		if Shy.HubBriefStale then Shy.HubBriefStale("theme") end
+	end)
+end
 local function Follow(f)
 	for _, event in ipairs(EVENTS) do
 		Shy:On(event, function()
@@ -228,7 +236,7 @@ function Chooser.Preview(parent, width, height)
 	if chat.shyLook then UI.LookZones(chat.shyLook, nil, CHAT_FOOT) end
 	local y = strip + 8
 	for _, line in ipairs(CHAT_LINES) do
-		local fs = UI.Words(chat, UI.TextFont(11), C.text, { wrap = false })
+		local fs = UI.Words(chat, UI.TextFont(UI.TYPE.note), C.text, { wrap = false })
 		fs:SetPoint("TOPLEFT", 9, -y)
 		fs:SetPoint("RIGHT", chat, "RIGHT", -8, 0)
 		fs:SetText(line[1] == "" and line[2] or (UI.Wrap(C.dim, line[1]) .. line[2]))
@@ -238,8 +246,8 @@ function Chooser.Preview(parent, width, height)
 	seam:SetHeight(1)
 	seam:SetPoint("BOTTOMLEFT", 4, CHAT_FOOT)
 	seam:SetPoint("BOTTOMRIGHT", -4, CHAT_FOOT)
-	Theme.Paint(seam, C.border, 0.8)
-	local typing = UI.Words(chat, UI.TextFont(11), C.text)
+	Theme.Paint(seam, C.border, UI.RULE.line)
+	local typing = UI.Words(chat, UI.TextFont(UI.TYPE.note), C.text)
 	typing:SetPoint("BOTTOMLEFT", 9, (CHAT_FOOT - 11) / 2)
 	typing:SetText("Say: on my way|")
 	f.plate, f.console, f.chat = plate, console, chat
@@ -273,17 +281,17 @@ end
 function Chooser.Summary(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	-- (The brand's words in the theme's font, not a header's: a look's header lettering is for its own strip.)
-	f.title = UI.Text(f, "", 18, true, C.head)
+	f.title = UI.Text(f, "", UI.TYPE.heading, true, C.head)
 	f.title:SetPoint("TOPLEFT")
-	f.words = UI.Text(f, "", 12, false, C.dim)
+	f.words = UI.Text(f, "", UI.TYPE.body, false, C.dim)
 	f.words:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -5)
 	f.words:SetWidth(width)
 	f.words:SetWordWrap(true)
 	f.rows = {}
 	local labelW = 96
 	for i, row in ipairs(SUMMARY_ROWS) do
-		local label = UI.Text(f, row[2], 12, false, C.dim)
-		local value = UI.Text(f, "", 12, false, C.text)
+		local label = UI.Text(f, row[2], UI.TYPE.body, false, C.dim)
+		local value = UI.Text(f, "", UI.TYPE.body, false, C.text)
 		value:SetWidth(width - labelW)
 		value:SetWordWrap(false)
 		f.rows[i] = { key = row[1], label = label, value = value }
@@ -343,9 +351,9 @@ local function Alike(a, b)
 	return true
 end
 
--- Every part of `t` (Chooser.Snapshot's shape) put on. Each change restyles the whole screen, so only the
--- parts that differ from what is worn go on: putting back a look nobody changed costs nothing.
-function Chooser.Wear(t)
+-- Every part of `t` (Chooser.Snapshot's shape) put on, as one change (Theme.Batch): the screen is restyled once.
+-- Only the parts that differ from what is worn go on: putting back a look nobody changed costs nothing.
+local function Put(t)
 	local now = Chooser.Snapshot()
 	for key, value in pairs(t.options or {}) do
 		if Theme.LookOption(t.look, key) ~= value then Theme.SetLookOption(t.look, key, value) end
@@ -377,6 +385,9 @@ function Chooser.Wear(t)
 	if t.textStrength and t.textStrength ~= now.textStrength then Theme.SetTextStrength(t.textStrength) end
 	if t.text ~= nil and t.text ~= now.text then Theme.SetTextEffect(t.text or nil) end
 end
+function Chooser.Wear(t)
+	Theme.Batch(Put, t)
+end
 
 -- A preset put on; the mix worn before it is kept when it was your own.
 function Chooser.Pick(key)
@@ -396,7 +407,7 @@ local function PresetCard(parent, width, preset)
 		options = parts and parts.options, onClick = function() Chooser.Pick(preset.key) end })
 	card.key = preset.key
 	card.name:SetText(preset.name)
-	if UI.TitleFace then UI.TitleFace(card.name, 15, "", preset.font or Theme.FONT) end
+	if UI.TitleFace then UI.TitleFace(card.name, UI.TYPE.card, "", preset.font or Theme.FONT) end
 	-- (One short line under its name: "your" left out, so it never runs past the card.)
 	card.words:SetText(UI.LOOK_NAMES[preset.look] .. ", " .. (PresetColorWords(preset):gsub("^your ", "")))
 	card:SetBar(Skin.BarFile(preset.bar, preset.look))
@@ -460,6 +471,10 @@ end
 
 -- opts.perRow: the fewest to a row. A wider room (the window maximized) takes more, each no wider than CARD_WIDE:
 -- it shows more presets, never the same ones larger.
+-- A card is a look's housing with its art: the ones in sight are made as the gallery is, the row under them a few
+-- at a time after (CARD_TURN ms a frame, while it shows), and any that scrolls into sight first is made as it does.
+-- Every card is the same size, so where each stands is known before it is made. f.cards[i] makes the one asked for.
+local CARD_TURN = 3
 function Chooser.Gallery(parent, width, opts)
 	opts = opts or {}
 	local usable = width - (opts.height and 14 or 0)
@@ -467,25 +482,98 @@ function Chooser.Gallery(parent, width, opts)
 	local each = floor((usable - (perRow - 1) * CARD_GAP) / perRow)
 	local f = CreateFrame("Frame", nil, parent)
 	local area, holder
+	local tall, view, pitch = 0, opts.height, 1
+	local InSight
 	if opts.height then
-		area = UI.ScrollArea(f, width, opts.height)
+		-- (How far it scrolls, from its own cards: known at once, so a place kept can be put back as it is made.)
+		area = UI.ScrollArea(f, width, opts.height, { range = function() return max(0, tall - view) end,
+			onScroll = function() if InSight then InSight() end end })
 		area:SetPoint("TOPLEFT")
 		holder = area.content
 	else
 		holder = f
 	end
-	-- (A preset of a look that isn't there can't be put on, so it isn't offered.)
-	local cards = { OwnCard(holder, each) }
+	-- (A preset of a look that isn't there can't be put on, so it isn't offered.) By place: false is your own.
+	local offered = { false }
 	for _, preset in ipairs(Theme.PRESETS) do
-		if UI.LOOK_NAMES[preset.look] then cards[#cards + 1] = PresetCard(holder, each, preset) end
+		if UI.LOOK_NAMES[preset.look] then offered[#offered + 1] = preset end
 	end
-	local tall = 0
-	for i, card in ipairs(cards) do
+	local made, painted = {}, nil   -- painted: the preset the made cards are lit for
+	local function Place(i, card)
 		local column, row = (i - 1) % perRow, floor((i - 1) / perRow)
-		card:SetPoint("TOPLEFT", column * (each + CARD_GAP), -row * (card:GetHeight() + CARD_GAP))
-		tall = (row + 1) * card:GetHeight() + row * CARD_GAP
+		card:SetPoint("TOPLEFT", column * (each + CARD_GAP), -row * pitch)
 	end
-	f.cards, f.area = cards, area
+	made[1] = OwnCard(holder, each)
+	local high = made[1]:GetHeight()
+	pitch = high + CARD_GAP
+	Place(1, made[1])
+	local rows = math.ceil(#offered / perRow)
+	tall = rows * high + (rows - 1) * CARD_GAP
+	local function Make(i)
+		local card = made[i]
+		if card or not offered[i] then return card end
+		card = PresetCard(holder, each, offered[i])
+		Place(i, card)
+		made[i] = card
+		if painted ~= nil then card:Paint(card.key == painted) end
+		return card
+	end
+	-- The cards on the rows in sight, if only a sliver of one: the first and the last.
+	local function Sight()
+		local top = area and area:At() or 0
+		local from = max(0, floor(top / pitch))
+		local to = math.min(rows - 1, floor((top + (area and view or tall)) / pitch))
+		return from * perRow + 1, math.min(#offered, (to + 1) * perRow)
+	end
+	-- (Made ahead, out of sight: as it first shows, if the /shy window's turns haven't made them yet.)
+	local driver
+	function InSight()
+		if Shy.WhenSeen(f, f, InSight) then return end
+		local first, last = Sight()
+		for i = first, last do Make(i) end
+		if driver then driver:Wake() end
+	end
+	InSight()
+	-- The row under those in sight, in turns while it shows (from the frame after it shows, which is busy enough):
+	-- there before you scroll to it. The rest wait to be scrolled near.
+	local fresh = false
+	f:HookScript("OnShow", function() fresh = true end)
+	driver = Shy.Driver(f, "theme: the presets' cards made", function()
+		if fresh then
+			fresh = false
+			return true
+		end
+		local first, last = Sight()
+		last = math.min(#offered, last + perRow)
+		local stop = debugprofilestop() + CARD_TURN
+		for i = first, last do
+			if not made[i] then
+				Make(i)
+				if debugprofilestop() > stop then return i < last end
+			end
+		end
+		return false
+	end)
+	-- Those in sight made in the /shy window's turns while it is open: the room comes up with them.
+	if Shy.HubWarm then
+		Shy.HubWarm(function(deadline)
+			local first, last = Sight()
+			for i = first, last do
+				if not made[i] then
+					Make(i)
+					if debugprofilestop() > deadline then return i >= last end
+				end
+			end
+			return true
+		end, false, "theme")
+	end
+	-- (Read from outside, a card asked for is there: made then if it wasn't yet. f.count is how many: the game's
+	-- Lua counts no table by its __len, so walk it by number.)
+	f.count = #offered
+	f.cards = setmetatable({}, { __index = function(_, i)
+		if type(i) == "number" then return Make(i) end
+	end, __len = function() return #offered end })
+	f.area = area
 	if area then
 		f.handlesScroll = true
 		holder:SetHeight(tall)
@@ -496,13 +584,40 @@ function Chooser.Gallery(parent, width, opts)
 	end
 	function f:Fit(height)
 		if not area then return end
+		view = height
 		area:SetHeight(height)
 		self:SetHeight(height)
 		area:Update()
+		InSight()
 	end
+	-- Where it stands is kept by the card at its top (opts.keep, a table its room hands every gallery it makes): the
+	-- window makes the room again for another width when a look's border changes its own, and you are still where
+	-- you were in the list.
+	local keep = area and opts.keep
+	if keep then
+		local function Stand()
+			if not keep.card then return end
+			local at = floor((keep.card - 1) / perRow) * pitch + keep.off
+			area:SetVerticalScroll(math.min(at, area:Range()))
+			area:Update()
+			InSight()
+		end
+		f:HookScript("OnHide", function()
+			local at = area:At()
+			local row = floor(at / pitch)
+			keep.card, keep.off = row * perRow + 1, at - row * pitch
+		end)
+		f:HookScript("OnShow", Stand)
+		Stand()
+	end
+	-- (Drawn again only when the theme moved on since: a room shown again, or read again as it shows, asks often.)
+	local drawn
 	function f:Refresh()
+		if drawn == told.stamp then return end
+		drawn = told.stamp
 		local worn = Theme.PresetWorn()
-		local own = cards[1]
+		painted = worn
+		local own = made[1]
 		-- Your own card shows what you wear while it is yours, else the mix kept for you; none yet: dimmed.
 		local mix = worn == "own" and Chooser.Snapshot() or ownMix
 		own.look = mix and mix.look or Theme.Look()
@@ -522,7 +637,7 @@ function Chooser.Gallery(parent, width, opts)
 		else
 			own.ramp:SetRamp(mix.gradient or { stops = { { at = 0, h = mix.hue, s = mix.sat, l = mix.light } }, mids = {} })
 		end
-		for _, card in ipairs(cards) do
+		for _, card in pairs(made) do
 			card:Paint(card.key == worn)
 		end
 	end
@@ -690,7 +805,7 @@ function Parts.font(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
 	local picker = UI.FontPicker(f, { width = COL })
 	picker:SetPoint("TOPLEFT")
-	local words = UI.Text(f, "Your font is on every title, header, tab and button. Chat and names keep a font made for reading.", 12, false, C.dim)
+	local words = UI.Text(f, "Your font is on every title, header, tab and button. Chat and names keep a font made for reading.", UI.TYPE.body, false, C.dim)
 	words:SetPoint("TOPLEFT", COL + COL_GAP, -4)
 	words:SetWidth(width - COL - COL_GAP)
 	words:SetWordWrap(true)
@@ -709,7 +824,7 @@ function Parts.font(parent, width)
 			desc = "How deep the shadow under text is." })
 	deep:SetPoint("TOPLEFT", text, "TOPRIGHT", COL_GAP, 0)
 	-- The worn font at a few sizes, as headers and titles show it.
-	local big = UI.TitleText(f, "Shyce Cream", 24, C.head)
+	local big = UI.TitleText(f, "Shyce Cream", UI.TYPE.poster, C.head)
 	big:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -ROW_GAP - 6)
 	local mid = UI.TitleText(f, "General   Trade   Guild   Party", UI.HEAD.window.text, C.text)
 	mid:SetPoint("TOPLEFT", big, "BOTTOMLEFT", 0, -10)
@@ -724,51 +839,14 @@ function Parts.font(parent, width)
 	return f
 end
 
--- The icons' shape, with what you wear in it: an empty slot, a plain one, two in quality colors, one in debuff red.
-local ICON_UNKNOWN = 134400   -- question mark, for an empty equipment slot
-local WORN = { 16, 5, 8, 1 }  -- inventory slot ids: main hand, chest, feet, head
-
-local function Shape(f)
-	local shape = UI.Dropdown(f, "Icon shape", Slot.SHAPES, Slot.Shape, Slot.Set, { width = COL, desc = Slot.DESC })
-	shape:SetPoint("TOPLEFT")
-	local uncommon = ColorManager.GetColorDataForBagItemQuality(Enum.ItemQuality.Uncommon)
-	local rare = ColorManager.GetColorDataForBagItemQuality(Enum.ItemQuality.Rare)
-	local marks = { false, { uncommon.r, uncommon.g, uncommon.b }, { rare.r, rare.g, rare.b }, { Theme.Harm() } }
-	local samples = {}
-	for i = 0, #WORN do
-		local holder = CreateFrame("Frame", nil, f)
-		holder:SetSize(Slot.SIZE, Slot.SIZE)
-		holder:SetPoint("LEFT", shape, "RIGHT", COL_GAP + i * (Slot.SIZE + Slot.GAP), -6)
-		holder:EnableMouse(true)   -- so the slot's hover light shows
-		local icon = holder:CreateTexture(nil, "BORDER")
-		icon:SetAllPoints(holder)
-		local slot = Slot.New(holder, { icon = icon })
-		local mark = marks[i]
-		if mark then slot:Mark(mark[1], mark[2], mark[3]) end
-		slot:Empty(i == 0)
-		samples[i + 1] = { icon = icon, worn = WORN[i] }
-	end
-	function shape.Samples()
-		for _, sample in ipairs(samples) do
-			local picture = sample.worn and (GetInventoryItemTexture("player", sample.worn) or ICON_UNKNOWN) or nil
-			sample.icon:SetTexture(picture)
-			sample.icon:SetShown(picture ~= nil)
-		end
-	end
-	return shape
-end
-
--- The bars' fill and the icons' frames, each with a sample at true size, and your health's color. opts.shape: the
--- icons' shape first (the /shy window: it is no part of a theme, so setup leaves it be).
-function Parts.finish(parent, width, opts)
+-- The bars' fill and the icons' frames, each with a sample at true size, and your health's color.
+function Parts.finish(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
-	local shape = opts and opts.shape and Shape(f) or nil
-	local top = shape and 46 + ROW_GAP or 0
 	local fills = { { value = "auto", text = "By look" } }
 	for _, bar in ipairs(Skin.BARS) do fills[#fills + 1] = { value = bar.key, text = bar.name } end
 	local bars = UI.Dropdown(f, "Bar fill", fills, Skin.Bar, Skin.SetBar,
 		{ width = COL, desc = "The texture that fills every health, power and cast bar. By look uses the one your look comes with." })
-	bars:SetPoint("TOPLEFT", 0, -top)
+	bars:SetPoint("TOPLEFT")
 	local swatch = UI.FillSwatch(f, COL, 18)
 	swatch:SetPoint("LEFT", bars, "RIGHT", COL_GAP, -11)
 	local finishes = { { value = "auto", text = "By look" } }
@@ -813,17 +891,12 @@ function Parts.finish(parent, width, opts)
 	local hLight = UI.Slider(f, "Lightness", LR[1] * 100, LR[2] * 100, 1, function() return floor(select(3, HSL()) * 100 + 0.5) end,
 		function(v) Move(3, v / 100) end, { width = COL, format = Percent, desc = "How light your health bar's color is." })
 	hLight:SetPoint("TOPLEFT", hSat, "TOPRIGHT", COL_GAP, 0)
-	f:SetSize(width, top + 6 * 46 + 5 * ROW_GAP + 8)
+	f:SetSize(width, 6 * 46 + 5 * ROW_GAP + 8)
 	function f:Refresh()
 		for _, c in ipairs({ bars, slots, backs, wells, health, hHue, hSat, hLight }) do c:Refresh() end
 		swatch:SetFill(Skin.HATCH)
 		tiles:SetStyle(nil, nil)
-		if shape then
-			shape:Refresh()
-			shape.Samples()
-		end
 	end
-	f.shape = shape
 	return f
 end
 
@@ -833,24 +906,17 @@ function Parts.options(parent, width, opts)
 	local Lay
 	local options = UI.LookOptions(f, { width = COL, perRow = 2, changed = function() if Lay then Lay() end end })
 	options:SetPoint("TOPLEFT")
-	local none = UI.Text(f, "", 12, false, C.dim)
+	local none = UI.Text(f, "", UI.TYPE.body, false, C.dim)
 	none:SetPoint("TOPLEFT")
-	local strength, through, sheet, reads
+	local strength, through
 	if opts and opts.background then
-		strength = UI.Slider(f, "Background", 0, 100, 5, function() return floor(Theme.Strength() * 100 + 0.5) end, Theme.StrengthSoon,
-			{ width = COL, format = function(v) return v .. "%" end, desc = "How solid the console, chat, quest tracker and HUD boxes are." })
-		through = UI.Text(f, "Lower shows more of the world. Tooltips follow it but stay darker.", 12, false, C.dim)
+		strength = UI.Slider(f, "Background", Theme.LEAST, 100, 5, function() return floor(Theme.Strength() * 100 + 0.5) end, Theme.StrengthSoon,
+			{ width = COL, format = function(v) return v .. "%" end,
+				desc = "How solid the ground behind your windows, chat, tracker and HUD boxes is." })
+		through = UI.Text(f, "Lower shows more of the world. Headers, frames and words stay solid.", UI.TYPE.body, false, C.dim)
 		through:SetPoint("LEFT", strength, "RIGHT", COL_GAP, -9)
 		through:SetWidth(width - COL - COL_GAP)
 		through:SetWordWrap(true)
-		-- The two are set apart: the frame of a window can let the world through without the window's own
-		-- words going with it.
-		sheet = UI.Slider(f, "Window content", 0, 100, 5, function() return floor(Theme.Sheet() * 100 + 0.5) end, Theme.SheetSoon,
-			{ width = COL, format = function(v) return v .. "%" end, desc = "How solid a window's background is." })
-		reads = UI.Text(f, "This sits behind a window's rows and text. The frame around them follows Background.", 12, false, C.dim)
-		reads:SetPoint("LEFT", sheet, "RIGHT", COL_GAP, -9)
-		reads:SetWidth(width - COL - COL_GAP)
-		reads:SetWordWrap(true)
 	end
 	function Lay()
 		local y = 0
@@ -865,9 +931,6 @@ function Parts.options(parent, width, opts)
 		if strength then
 			strength:ClearAllPoints()
 			strength:SetPoint("TOPLEFT", 0, -y)
-			y = y + 46
-			sheet:ClearAllPoints()
-			sheet:SetPoint("TOPLEFT", 0, -y)
 			y = y + 46
 		end
 		f:SetSize(width, max(1, y))
@@ -891,8 +954,9 @@ end
 
 -- The whole flow in one place (the /shy window's Theme room, the setup window's Theme page): the presets, then
 -- each part, a tab each. The presets scroll in the room they are given (f:Fit(height) as it changes); a part
--- taller than it makes f taller. opts.perRow: presets to a row (4); opts.shape: the icons' shape with the bars
--- and icons.
+-- taller than it makes f taller. opts.perRow: presets to a row (4).
+-- opts.keep: a table the presets' place in their list is kept in (Chooser.Gallery), the same one each time the room
+-- is made.
 --   f.tabs, f.gallery, f.parts[key]
 -- A part is made the first time its tab is opened, or it is asked for (f.parts[key]): the presets alone show
 -- as the room comes up, and making all five parts with them was most of the room's 170 ms.
@@ -914,7 +978,7 @@ function Chooser.Room(parent, width, room, opts)
 	local function Made(index)
 		local frame, part = frames[index], offered[index - 1]
 		if frame or not part then return frame end
-		frame = Chooser.Part(part.key, f, width, { background = true, shape = opts.shape })
+		frame = Chooser.Part(part.key, f, width, { background = true })
 		frame:SetPoint("TOPLEFT", 0, -body)
 		frame:SetShown(open == index)
 		frames[index] = frame
@@ -935,7 +999,7 @@ function Chooser.Room(parent, width, room, opts)
 		if f.Refresh then f:Refresh() end
 	end, width, 15)
 	tabs:SetPoint("TOPLEFT")
-	local gallery = Chooser.Gallery(f, width, { perRow = opts.perRow or 4, height = room - body })
+	local gallery = Chooser.Gallery(f, width, { perRow = opts.perRow or 4, height = room - body, keep = opts.keep })
 	gallery:SetPoint("TOPLEFT", 0, -body)
 	frames[1] = gallery
 	-- simple: the presets alone, with no tabs over them (f:Simple: the setup's guided walk), a little under the
@@ -968,23 +1032,35 @@ function Chooser.Room(parent, width, room, opts)
 end
 
 if Shy.HubSection then
+	local stood = {}   -- where the presets stand in their list, whichever width the room is made for
 	Shy.HubSection("theme", function(page, top)
-		local room = Chooser.Room(page, page.width, page:GetHeight() - UI.LEAD_H - 6, { shape = true })
+		local room = Chooser.Room(page, page.width, page:GetHeight() - UI.LEAD_H - 6, { keep = stood })
 		Shy.HubPlace(page, room, top)
 		-- The presets scroll in the room: the page takes the window's height, and gives it on.
 		function page:Fit(height) room:Fit(height - 6) end
 		page.theme = room
 		return room, function() room:Refresh() end
 	end)
-	-- The preset worn (or that it is your own mix), and the look.
+	-- (Made while the window is open, its presets a card a turn: it comes up at once.)
+	if Shy.HubAhead then Shy.HubAhead("theme") end
+	-- The preset worn (or that it is your own mix), and the look: asked again once the theme moved on (EVENTS).
+	local briefed = {}
 	Shy.HubBrief("theme", function()
+		if briefed.stamp == told.stamp then return briefed.words end
+		briefed.stamp = told.stamp
 		local worn = Theme.PresetWorn()
-		local preset = worn ~= "own" and Named(Theme.PRESETS, worn)
+		local preset = worn ~= "own" and Named(Theme.PRESETS, worn) or nil
 		local look = UI.LOOK_NAMES[Theme.Look()]
+		if briefed.made and briefed.preset == preset and briefed.look == look then return briefed.words end
+		briefed.made, briefed.preset, briefed.look = true, preset, look
 		-- (A preset named for its look says it once: "Native Silver", not "Native Silver, Native".)
-		if preset and look and not preset:find(look, 1, true) then return preset .. ", " .. look end
-		return preset or (look and ("Your own, " .. look)) or nil
-	end)
+		if preset and look and not preset:find(look, 1, true) then
+			briefed.words = preset .. ", " .. look
+		else
+			briefed.words = preset or (look and ("Your own, " .. look)) or nil
+		end
+		return briefed.words
+	end, true)
 end
 
 -- The setup window's step: the same room as its page, the presets and every part a tab each. Its picks are the
@@ -995,6 +1071,7 @@ local S = Shy.Setup
 if not (S and S.Step) then return end
 
 local planned   -- the plan the window is showing
+local stood = setmetatable({}, { __mode = "k" })   -- by plan: where its presets stand in their list
 
 local function Capture()
 	if not (planned and planned.theme and S.IsOpen and S.IsOpen()) then return end
@@ -1008,7 +1085,8 @@ for _, event in ipairs(EVENTS) do Shy:On(event, Capture) end
 -- The setup's page: the room, its presets alone in the guided walk and every part with the advanced pages on show.
 local function ThemePage(parent, width, plan, room)
 	planned = plan
-	local f = Chooser.Room(parent, width, room or 494, { perRow = 5 })
+	stood[plan] = stood[plan] or {}
+	local f = Chooser.Room(parent, width, room or 494, { perRow = 5, keep = stood[plan] })
 	local refresh = f.Refresh
 	function f:Refresh()
 		self:Simple(not S.Advanced())

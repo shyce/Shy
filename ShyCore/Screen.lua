@@ -270,12 +270,12 @@ local function Strip(parent, width, state)
 	edge:SetWidth(EDGE)
 	Theme.Paint(edge, Theme.Accent, 1)
 
-	local name = UI.Text(panel, "Size", 16, true, C.head)
+	local name = UI.Text(panel, "Size", UI.TYPE.lead, true, C.head)
 	name:SetPoint("TOPLEFT", PAD + EDGE, -13)
-	local screen = UI.Text(panel, "", 11, false, C.dim)
+	local screen = UI.Text(panel, "", UI.TYPE.note, false, C.dim)
 	screen:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -3)
 
-	local value = UI.Text(panel, "", 22, true, C.head)
+	local value = UI.Text(panel, "", UI.TYPE.banner, true, C.head)
 	value:SetJustifyH("RIGHT")
 	value:SetWidth(VALUE_W)
 
@@ -320,7 +320,7 @@ local function Strip(parent, width, state)
 	end
 	picks.suggested:SetPoint("RIGHT", picks.game, "LEFT", -PICK_GAP, 0)
 
-	local note = UI.Text(f, "", 11, false, C.dim)
+	local note = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	note:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", PAD + EDGE, -6)
 	note:SetWidth(width - 2 * PAD)
 	note:SetWordWrap(false)
@@ -406,9 +406,11 @@ Shy.HubSection("screen", function(page, top)
 	Shy.HubPlace(page, section, top)
 	Shy:On("SHY_SCREEN", function() if section:IsVisible() then section:Refresh() end end)
 	return section, function() section:Refresh() end
-end, 10)
+end, 10, "Size")
 
+-- (Asked again once the scale or the screen changed: SHY_SCREEN.)
 Shy.HubBrief("screen", function()
 	local own = Sc.Own()
 	return Percent(own and Sc.Size(own) or 100)
-end)
+end, true)
+Shy:On("SHY_SCREEN", function() Shy.HubBriefStale("screen") end)

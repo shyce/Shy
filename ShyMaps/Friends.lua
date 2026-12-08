@@ -28,8 +28,8 @@
 -- How fast we say things follows the game's own answers: a little faster while it takes all of it, back to the
 -- start when it drops one. With many looking, each hears in turn, and is told how long the place holds.
 --
--- The lists are read when they change, the guild's at most every few seconds (a large guild is many members to
--- read). Who stands where is worked out when something changed (Plan), never while the map only moves: a pan or
+-- The lists are read when they change and something wants them (Needed), at most once a second, the guild's at
+-- most every few seconds (a large guild is many members to read). Each read keeps the entries it had. Who stands where is worked out when something changed (Plan), never while the map only moves: a pan or
 -- a zoom lays what is planned (Lay). A friend gone offline is asked afresh when back.
 --
 -- Every friend online is a pin, as everyone on the map is (ns.Person, Units.lua: your group wears the same, with this
@@ -92,7 +92,6 @@ local SILENT = 6            -- seconds after a second ask with no word before a 
 local GUILD = "\1guild"     -- who a word to the guild's channel waits for
 local DOT = ns.Person.DOT   -- a person's dot (Units.lua)
 local BADGE = 18            -- the guild's badge for a zone
-local WORLD = 947           -- the map every zone lies under
 
 local DIM = 0.55            -- alpha of a friend placed by the list alone
 local WAITING = 0.8         -- ... and of one waiting at the rim
@@ -122,9 +121,14 @@ local cast = {              -- your place said to the guild
 }
 local ask = { every = ASK } -- seconds between asks now (longer with many friends to ask)
 local roster = {            -- the lists
-	dirty = false,          -- the friends list changed: read at the next beat
+	dirty = false,          -- the friends list changed: read when something wants it (Needed), READ after the last
 	guildDirty = true,      -- the guild's members changed: read at the next beat GUILD_READ after the last
 	guildAt = -math.huge,
+	at = -math.huge,        -- when the lists were last read
+	read = 0,               -- how many reads so far (Entry)
+	READ = 1,               -- seconds between reads at the least, however often the game says they changed
+	bn = {},                -- Battle.net friends the game says changed, by their index: looked at alone (Changed)
+	byIndex = {},           -- index -> who a Battle.net friend was in this game at the last read (false: nobody)
 }
 local plan = {              -- who stands where on the map shown (Plan), laid as the map moves (Lay)
 	dirty = true, expires = math.huge,
@@ -173,11 +177,19 @@ end
 
 -- The friends list
 
+-- Someone's entry, as this read of the lists finds them: the one they had, said afresh. (A read keeps each entry
+-- and lets go only of who is no longer online: nothing is made for who stays.)
+local ENTRY = { "friend", "guild", "tell", "guid", "level", "className", "class", "area", "note", "afk", "dnd", "bnet",
+	"account", "bnetAccount" }
 local function Entry(name)
 	local e = online[name]
 	if not e then
 		e = { name = name }
 		online[name] = e
+	end
+	if e.read ~= roster.read then
+		e.read = roster.read
+		for i = 1, #ENTRY do e[ENTRY[i]] = nil end
 	end
 	return e
 end
@@ -198,29 +210,66 @@ end
 -- Your guild, as its club has it (withheld in some fights: then those read before stand): every member online
 -- in the game but you, joined to a friend's entry where they are one.
 local guildmates = {}
+-- What is known of the guild between reads. Its members are listed, and each one's table read, only at the first
+-- read, when the game says one joined or left, and SWEEP seconds apart. Between those, a read asks only after
+-- those who can show on the map (in the game, not on their phone): the game says as each comes and goes.
+local guild = {
+	club = nil, ids = nil,   -- the guild's club and its members' ids, as last listed (nil: to list again)
+	on = {},                 -- id -> true: in the game at the last word of them
+	at = -math.huge,         -- when they were last listed
+	SWEEP = 300,
+	classes = {},            -- classID -> the game's class info (the same all session)
+}
+function guild.Shows(presence)
+	local P = Enum.ClubMemberPresence
+	return presence ~= nil and presence ~= P.Offline and presence ~= P.Unknown and presence ~= P.OnlineMobile
+end
+function guild.Class(classID)
+	local class = guild.classes[classID]
+	if class == nil then
+		class = C_CreatureInfo.GetClassInfo(classID) or false
+		guild.classes[classID] = class
+	end
+	return class or nil
+end
 local function ReadGuild()
 	if not (T.db.guild and IsInGuild()) then
 		wipe(guildmates)
+		guild.ids = nil
 		return
 	end
 	local club = Plain(C_Club.GetGuildClubId())
-	local ids = club and Given(C_Club.GetClubMembers(club))
-	if not ids then return end
-	local P = Enum.ClubMemberPresence
-	local list = {}
-	for _, id in ipairs(ids) do
-		local info = Given(C_Club.GetMemberInfo(club, id))
+	if not club then return end
+	local now = GetTime()
+	local sweep = club ~= guild.club or not guild.ids or now - guild.at >= guild.SWEEP
+	if sweep then
+		local ids = Given(C_Club.GetClubMembers(club))
+		if not ids then return end
+		guild.club, guild.ids, guild.at = club, ids, now
+		wipe(guild.on)
+	end
+	-- (Each member online in a record kept from read to read.)
+	local n = 0
+	for _, id in ipairs(guild.ids) do
+		local info = (sweep or guild.on[id]) and Given(C_Club.GetMemberInfo(club, id))
 		local full = info and Plain(info.name)
 		local presence = info and Plain(info.presence)
-		if type(full) == "string" and full ~= "" and info.isSelf ~= true and presence and presence ~= P.Offline
-			and presence ~= P.Unknown and presence ~= P.OnlineMobile then
+		if info then guild.on[id] = guild.Shows(presence) or nil end
+		if type(full) == "string" and full ~= "" and info.isSelf ~= true and guild.Shows(presence) then
 			local classID = Plain(info.classID)
-			local class = classID and C_CreatureInfo.GetClassInfo(classID)
-			list[#list + 1] = { full = full, name = Short(full), level = Plain(info.level), zone = Plain(info.zone),
-				class = class and class.classFile, className = class and class.className, note = Plain(info.memberNote) }
+			local class = classID and guild.Class(classID)
+			n = n + 1
+			local m = guildmates[n]
+			if not m then
+				m = {}
+				guildmates[n] = m
+			end
+			if m.full ~= full then m.full, m.name = full, Short(full) end
+			m.level, m.zone, m.note = Plain(info.level), Plain(info.zone), Plain(info.memberNote)
+			m.class, m.className = class and class.classFile, class and class.className
 		end
 	end
-	guildmates = list
+	for i = #guildmates, n + 1, -1 do guildmates[i] = nil end
 end
 
 Guild = function()
@@ -255,13 +304,14 @@ end
 -- read: a large guild is a thousand members asked one by one (force: now, whatever the last read).
 local function Roster(force)
 	local now = GetTime()
-	roster.dirty = false
+	roster.dirty, roster.at, roster.read = false, now, roster.read + 1
 	if force or (roster.guildDirty and now - roster.guildAt >= GUILD_READ) then
 		roster.guildDirty, roster.guildAt = false, now
 		ReadGuild()
 	end
-	wipe(online)
 	wipe(byAccount)
+	wipe(roster.bn)
+	wipe(roster.byIndex)
 	for i = 1, C_FriendList.GetNumFriends() or 0 do
 		local info = C_FriendList.GetFriendInfoByIndex(i)
 		local name = info and info.connected and Short(info.name)
@@ -279,6 +329,7 @@ local function Roster(force)
 			local account = C_BattleNet.GetFriendAccountInfo(i)
 			local game = account and GameAccount(i, account)
 			local name = game and Short(game.characterName)
+			roster.byIndex[i] = name or false
 			if name then
 				local e = Entry(name)
 				e.friend = true
@@ -297,6 +348,10 @@ local function Roster(force)
 		end
 	end
 	Guild()
+	-- (No longer on the lists or online: let go.)
+	for name, e in pairs(online) do
+		if e.read ~= roster.read then online[name] = nil end
+	end
 	-- (Gone offline: what their copy said is let go, and they are asked afresh when they are back.)
 	for name in pairs(asked) do
 		if not online[name] then asked[name] = nil end
@@ -306,6 +361,27 @@ local function Roster(force)
 	end
 	plan.dirty = true
 	Pending()
+end
+
+-- A Battle.net friend the game says changed: the lists are read again only if they are, or were, in this game.
+-- (Most such changes are friends in other games, and a whole read for each was most of what the beat made.)
+local function Changed(i)
+	local account = C_BattleNet.GetFriendAccountInfo(i)
+	local game = account and GameAccount(i, account)
+	local name = game and Short(game.characterName)
+	if name or roster.byIndex[i] ~= false then roster.dirty = true end
+end
+
+-- The lists read again if they changed since, no sooner than READ after the last read.
+local function Current()
+	if not roster.dirty and next(roster.bn) and BNConnected() then
+		for i in pairs(roster.bn) do
+			Changed(i)
+			if roster.dirty then break end
+		end
+		wipe(roster.bn)
+	end
+	if roster.dirty and GetTime() - roster.at >= roster.READ then Roster() end
 end
 
 -- Asks the server for the list (the game fills it only when its own window asks).
@@ -634,6 +710,8 @@ end
 function Friends.Heard(msg, sender, channel)
 	local name = Short(sender)
 	if not name then return end
+	-- (Someone not read yet: the lists may have them now.)
+	if not online[name] then Current() end
 	if channel == "GUILD" then
 		if Shy.IsMe(sender) then return end
 		local e = online[name]
@@ -678,10 +756,7 @@ local function OnShown(at, map)
 	map = map or View.Map()
 	if not (map and at and at.c) then return nil end
 	local x, y = ns.OnMap(map, at.c, at.n, at.w)
-	if not x then
-		local _, pos = C_Map.GetMapPosFromWorldPos(at.c, CreateVector2D(at.n, at.w), map)
-		if pos then x, y = pos:GetXY() end
-	end
+	if not x then x, y = Shy.Maps.ToMap(map, at.c, at.n, at.w) end
 	if x and x >= 0 and x <= 1 and y >= 0 and y <= 1 then return x, y end
 	return nil
 end
@@ -694,7 +769,7 @@ end
 -- The zone they answered from, else the one the friends list gives. (at, e: theirs, where the caller has them.)
 local function Where(name, at, e)
 	at = at or places[name]
-	local info = at and at.map and C_Map.GetMapInfo(at.map)
+	local info = at and at.map and Shy.MapInfo(at.map)
 	if info and info.name then return info.name end
 	e = e or online[name]
 	local area = e and e.area
@@ -721,22 +796,11 @@ local function Ago(seconds)
 	return ("%d min"):format(math.floor(seconds / 60))
 end
 
--- Every zone by name (each continent's), for a friend the list places but who doesn't answer.
-local zonesByName
+-- The zone a friend's place names, for one the list places but who doesn't answer: by the zone's map name or its
+-- area's, which the list may say instead.
 local function ZoneNamed(name)
-	if not zonesByName then
-		zonesByName = {}
-		for _, continent in ipairs(C_Map.GetMapChildrenInfo(WORLD, Enum.UIMapType.Continent) or {}) do
-			if continent.mapType == Enum.UIMapType.Continent then
-				for _, zone in ipairs(C_Map.GetMapChildrenInfo(continent.mapID, Enum.UIMapType.Zone) or {}) do
-					if zone.mapType == Enum.UIMapType.Zone and zone.name and not zonesByName[zone.name] then
-						zonesByName[zone.name] = zone.mapID
-					end
-				end
-			end
-		end
-	end
-	return zonesByName[name]
+	local zone = Shy.Zone
+	return zone and zone.Named(name) or nil
 end
 
 -- What a friend can be asked for
@@ -1033,7 +1097,7 @@ local function RimPin(i)
 		pin.icon:SetAllPoints()
 		ns.Person.Dress(pin)
 		pin.caret = pin:CreateTexture(nil, "OVERLAY")
-		pin.caret:SetTexture(Shy.MEDIA .. "GlyphCaret")
+		UI.Mipped(pin.caret, Shy.MEDIA .. "GlyphCaret")
 		pin.caret:SetSize(CARET, CARET)
 		pin:SetScript("OnEnter", Tip)
 		pin:SetScript("OnLeave", function(self) UI.TipHide(self) end)
@@ -1120,7 +1184,7 @@ local function Badge(i)
 	if not badge then
 		badge = View.Pin("PIN_FRAME_LEVEL_GROUP_MEMBER", BADGE, BadgeTip, BadgeClick)
 		badge.icon:SetAtlas("WhiteCircle-RaidBlips")
-		badge.count = UI.Words(badge, UI.NameFont(10, "OUTLINE"), nil, { world = true, justify = "CENTER" })
+		badge.count = UI.Words(badge, UI.NameFont(UI.TYPE.small, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 		Shy.Theme.Centre(badge.count, badge)
 		badge:SetAlpha(DIM)
 		badges[i] = badge
@@ -1138,7 +1202,7 @@ local function Plan()
 	local map = View.Map()
 	if map and View.Port() and View.IsOpen() and (T.db.friends or T.db.guild) and not ns.Inside() then
 		local now = GetTime()
-		local info = C_Map.GetMapInfo(map)
+		local info = Shy.MapInfo(map)
 		local wide = info ~= nil and info.mapType <= Enum.UIMapType.Continent
 		local crowd = 0
 		for name, e in pairs(online) do
@@ -1208,7 +1272,7 @@ local function Plan()
 					b = {}
 					plan.badges[nb] = b
 				end
-				local named = C_Map.GetMapInfo(zone)
+				local named = Shy.MapInfo(zone)
 				b.zone, b.title, b.names, b.x, b.y = zone, named and named.name or "", z.names, x, y
 			end
 		end
@@ -1322,9 +1386,19 @@ end
 -- The beat: answers while someone looks, asks while our map is open (or someone is followed), the
 -- paced queue, and the map's drawing.
 
+-- Whether anything wants the lists now: the map open with friends or the guild on it, someone else asking where
+-- friends are (List), a friend looking at us or asking first, or one followed. Else a change waits until something does.
+local function Needed()
+	return (View.IsOpen() and (T.db.friends or T.db.guild) == true) or GetTime() < wanted or next(lookers) ~= nil
+		or next(pending) ~= nil or followed ~= nil
+end
+
 local function Beat()
 	local now = GetTime()
-	if roster.dirty or (roster.guildDirty and now - roster.guildAt >= GUILD_READ) then Roster() end
+	-- (The lists are read only while something wants them.)
+	if Needed() then
+		if roster.guildDirty and now - roster.guildAt >= GUILD_READ then Roster() else Current() end
+	end
 	Answer(false)
 	Cast()
 	-- (Asked while the map is open, and for a while after something else asked where they are: List.)
@@ -1350,7 +1424,7 @@ local function Beat()
 		Lay()
 	end
 	local idle = #queue == 0 and next(lookers) == nil and next(pending) == nil and not View.IsOpen() and not followed
-		and now >= wanted and not cast.on and not roster.dirty
+		and now >= wanted and not cast.on
 	if idle and ticker then
 		ticker:Cancel()
 		ticker = nil
@@ -1358,7 +1432,7 @@ local function Beat()
 end
 
 Wake = function()
-	if not ticker then ticker = C_Timer.NewTicker(PACE, Beat) end
+	if not ticker then ticker = C_Timer.NewTicker(PACE, Shy.Clocked("friends: the beat", Beat)) end
 end
 
 -- What is going on, for the copy box (/shy maps friends).
@@ -1409,6 +1483,8 @@ function Friends.List()
 		wanted = GetTime() + LOOKED
 		Wake()
 	end
+	-- (The lists as they are now: changes heard while nothing wanted them were left until now.)
+	Current()
 	local list = {}
 	for _, name in ipairs(Names()) do
 		local e = online[name]
@@ -1476,8 +1552,27 @@ Shy.Entered(events)
 events:RegisterEvent("USER_WAYPOINT_UPDATED")
 events:RegisterEvent("GROUP_ROSTER_UPDATE")
 for event in pairs(LISTS) do events:RegisterEvent(event) end
-events:SetScript("OnEvent", function(_, event)
-	if event == "PLAYER_LOGIN" then
+-- (The guild's members: one comes or goes from the game, or joins or leaves. ReadGuild.)
+local CLUB = { CLUB_MEMBER_PRESENCE_UPDATED = true, CLUB_MEMBER_ADDED = true, CLUB_MEMBER_REMOVED = true }
+for event in pairs(CLUB) do events:RegisterEvent(event) end
+events:SetScript("OnEvent", function(_, event, index, member, presence)
+	if event == "BN_FRIEND_INFO_CHANGED" and not issecretvalue(index) and type(index) == "number" then
+		-- (One friend: looked at alone, unless the whole lists are owed a read already.)
+		if not roster.dirty then roster.bn[index] = true end
+		if Needed() then Wake() end
+	elseif CLUB[event] then
+		-- (index: the club. Only your guild's, and only once it is known.)
+		if issecretvalue(index) or index == nil or index ~= guild.club then return end
+		if event ~= "CLUB_MEMBER_PRESENCE_UPDATED" then
+			guild.ids = nil
+		elseif not issecretvalue(member) and not issecretvalue(presence) and member ~= nil then
+			guild.on[member] = guild.Shows(presence) or nil
+		else
+			guild.ids = nil
+		end
+		roster.dirty, roster.guildDirty = true, true
+		if Needed() then Wake() end
+	elseif event == "PLAYER_LOGIN" then
 		Fresh()
 	elseif event == "USER_WAYPOINT_UPDATED" then
 		PinMoved()
@@ -1487,6 +1582,6 @@ events:SetScript("OnEvent", function(_, event)
 	else
 		roster.dirty = true
 		if event == "GUILD_ROSTER_UPDATE" then roster.guildDirty = true end
-		Wake()
+		if Needed() then Wake() end
 	end
 end)

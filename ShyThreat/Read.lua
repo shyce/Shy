@@ -46,11 +46,20 @@ watch:SetScript("OnEvent", function(_, event, unit)
 	end
 end)
 
+-- (A unit's key where the GUID is secret: made once a turn, not once a look.)
+local keyed = {}   -- unit -> { turn, key }
 function Rd.Key(unit)
 	if not unit then return nil end
 	local guid = UnitGUID(unit)
 	if Readable(guid) then return guid end
-	return unit .. "#" .. (turns[unit] or 0)
+	local turn = turns[unit] or 0
+	local k = keyed[unit]
+	if not k then
+		k = {}
+		keyed[unit] = k
+	end
+	if k[1] ~= turn then k[1], k[2] = turn, unit .. "#" .. turn end
+	return k[2]
 end
 
 -- A unit we can fight: it exists, is no friend and is alive. False when the game won't say.
@@ -106,19 +115,19 @@ local function IsMe(unit)
 	return Readable(a) and Readable(b) and a == b
 end
 
--- One member's standing on the mob, or nil when they aren't on its list.
-local function Standing(unit, owner, mob, order)
+-- One member's standing on the mob, written into `row` (every field, so a row reused says nothing of the last
+-- look), or nil when they aren't on its list.
+local function Standing(unit, owner, mob, order, row)
 	if not UnitExists(unit) then return nil end
 	local status = UnitThreatSituation(unit, mob)
 	if not Secret(status) and status == nil then return nil end   -- not on the list
 	local tanking, _, scaled, raw = UnitDetailedThreatSituation(unit, mob)
 	local _, class = UnitClass(owner or unit)
-	local row = {
-		unit = unit, owner = owner, pet = owner ~= nil, order = order,
-		name = UnitName(unit), class = class,
-		status = status, tanking = tanking, scaled = scaled, raw = raw,
-		me = not owner and IsMe(unit),
-	}
+	row.unit, row.owner, row.pet, row.order = unit, owner, owner ~= nil, order
+	row.name, row.class = UnitName(unit), class
+	row.status, row.tanking, row.scaled, row.raw = status, tanking, scaled, raw
+	row.me = not owner and IsMe(unit)
+	row.astray, row.lead, row.step = nil, nil, nil
 	row.readable = Readable(raw) and Readable(scaled)
 	-- Whether they hold it: the game's word, else its state (2 and 3: it is on them).
 	if Readable(tanking) then
@@ -169,37 +178,58 @@ function Rd.Alone()
 	return not IsInGroup() and not UnitExists("pet")
 end
 
+-- Two tables of rows, read into by turns: a look reads into the one not shown, so the table shown last (which the
+-- meter keeps while it lingers) stands as it was. Each keeps its row tables, a look's rows written over them.
+local EMPTY = {}
+local spare = { list = {}, pool = {} }
+local shown = { list = {}, pool = {} }
+
 -- Reads the game. Returns whether there is anything to show.
 function Rd.Look()
 	local mob = Rd.Mob()
-	local rows = {}
+	local rows, pool = spare.list, spare.pool
+	local n = 0
 	local sorted = true
 	if mob then
 		for i, m in ipairs(Members()) do
-			local row = Standing(m[1], m[2], mob, i)
-			if row then
-				rows[#rows + 1] = row
+			local row = pool[n + 1]
+			if not row then
+				row = {}
+				pool[n + 1] = row
+			end
+			if Standing(m[1], m[2], mob, i, row) then
+				n = n + 1
+				rows[n] = row
 				if not row.readable then sorted = false end
 			end
 		end
-		table.sort(rows, Order)
 	end
+	for i = #rows, n + 1, -1 do rows[i] = nil end
+	if n > 1 then table.sort(rows, Order) end
 	-- Only you (and your pet) on the list, out of a group: nothing a meter says that the plate doesn't, unless asked.
-	if T.db.when == "group" and not IsInGroup() then wipe(rows) end
+	if T.db.when == "group" and not IsInGroup() then n = 0 end
 	-- You alone on it (no group, no pet): there is nobody to be ahead of or behind, so no table at all, unless
 	-- the meter is asked to stand always.
-	if #rows < 2 and T.db.when ~= "always" and Rd.Alone() then wipe(rows) end
-	Rd.mob, Rd.rows, Rd.sorted = #rows > 0 and mob or nil, rows, sorted
+	if n < 2 and T.db.when ~= "always" and Rd.Alone() then n = 0 end
+	if n > 0 then
+		spare, shown = shown, spare
+		Rd.mob, Rd.rows, Rd.sorted = mob, rows, sorted
+	else
+		for i = #rows, 1, -1 do rows[i] = nil end
+		Rd.mob, Rd.rows, Rd.sorted = nil, EMPTY, sorted
+	end
 	Rd.key, Rd.name = nil, nil
 	if Rd.mob then Rd.key, Rd.name = Rd.Key(mob), UnitName(mob) end
 	Rd.margin = Rd.mob and Shy.Threat(mob, T:IsTank() and "tank" or "dps") or nil
-	return #rows > 0
+	return n > 0
 end
 
--- The rows to draw: the first `most`, your own in the last place when it would fall out.
-function Rd.Shown(rows, most)
+-- The rows to draw: the first `most`, your own in the last place when it would fall out. `out`: a table to write
+-- them into when they are cut (the caller's own, kept).
+function Rd.Shown(rows, most, out)
 	if #rows <= most then return rows end
-	local out = {}
+	out = out or {}
+	for i = #out, most + 1, -1 do out[i] = nil end
 	for i = 1, most do out[i] = rows[i] end
 	for i = most + 1, #rows do
 		if rows[i].me then
@@ -220,9 +250,14 @@ local SAMPLE = {
 	{ name = "Merrow", class = "PRIEST", status = 0, scaled = 22, raw = 29 },
 	{ name = "Odric", class = "HUNTER", status = 0, scaled = 17, raw = 22 },
 }
+-- (Made once for each way pets are set: it is painted at every look while it shows.)
+local samples = {}
 function Rd.Sample()
+	local made = samples[T.db.pets and true or false]
+	if made then return made, "Defias Overseer" end
 	local _, class = UnitClass("player")
 	local rows = {}
+	samples[T.db.pets and true or false] = rows
 	for i, s in ipairs(SAMPLE) do
 		-- (Pets switched off: none here either, so the switch shows on it.)
 		if T.db.pets or not s.pet then

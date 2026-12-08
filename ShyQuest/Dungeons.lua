@@ -164,7 +164,7 @@ local function Page(parent, width, plan)
 		for _, one in ipairs(Dungeons.Instances()) do
 			if one.kind == kind[1] then
 				if count == 0 then
-					local caption = UI.Text(f, kind[2], 11, true, C.dim)
+					local caption = UI.Text(f, kind[2], UI.TYPE.note, true, C.dim)
 					caption:SetPoint("TOPLEFT", 0, -y)
 					y = y + CAPTION
 				end

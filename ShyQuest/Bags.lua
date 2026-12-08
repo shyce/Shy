@@ -322,7 +322,7 @@ local function Plate()
 	plate:SetFrameStrata("DIALOG")
 	plate:SetIgnoreParentAlpha(true)     -- seen with the game's dialog while immersive quest text quiets the screen
 	UI.Panel(plate, { window = true })   -- beside the game's dialog: the theme's look, as a window wears it
-	plate.text = UI.Text(plate, "", 12, false, C.bad)
+	plate.text = UI.Text(plate, "", UI.TYPE.body, false, C.bad)
 	plate.text:SetPoint("LEFT", 12, 0)
 	plate.text:SetPoint("RIGHT", -12, 0)
 	plate.text:SetWordWrap(false)
@@ -431,6 +431,7 @@ local function Stands(id)
 	if not (stash and stash.Status) then return nil end
 	return stash.Status(id)
 end
+-- (Registered once. Asleep, this addon marks nothing and lights no door; what a quest needs is still never sold.)
 local function Keep()
 	local shy = Shy.addons.Bags
 	if kept or not (shy and shy.Keep) then return end
@@ -443,12 +444,14 @@ local function Keep()
 	end)
 	if shy.Needed then
 		shy:Needed(function(id)
+			if T.asleep then return nil end
 			local how, _, soon = Stands(id)
 			if how == "now" or how == "later" then return how, soon end
 		end)
 	end
 	if shy.Leftover and ns.Index and ns.Index.Quests then
 		shy:Leftover(function(id)
+			if T.asleep then return false end
 			if ns.Stash and ns.Stash.Status then return ns.Stash.Status(id) == "over" end
 			local _, behind = ns.Index.Quests(id, true)
 			return behind == true
@@ -460,6 +463,7 @@ local function Keep()
 	-- (Which of the bags' doors, the bank's and the mailbox's, has something to fetch behind it.)
 	if shy.Holds and ns.Stash and ns.Stash.Plan then
 		shy:Holds(function(place)
+			if T.asleep then return false end
 			local found = ns.Stash.Plan()
 			return #(place == "bank" and found.take or place == "mail" and found.post or {}) > 0
 		end)

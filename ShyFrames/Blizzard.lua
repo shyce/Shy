@@ -12,8 +12,11 @@ local BLOCKED = "alwaysBlocked"
 -- Unit switch -> the default frame it replaces. PetFrame is listed in case Edit Mode detached it from PlayerFrame.
 local FRAMES = { player = "PlayerFrame", pet = "PetFrame", target = "TargetFrame", focus = "FocusFrame", party = "PartyFrame" }
 
+local RAID = "CompactRaidFrameContainer"
+
 local own = {}      -- frame name -> its rolesets before we blocked it (false for none)
 local refused       -- the engine didn't filter them: don't retry this session
+local left          -- the raid's frames were given back for good (Shy.Leave)
 
 local function Restore(name)
 	_G[name]:SetRolesets(own[name] or nil)
@@ -31,7 +34,27 @@ local function StandDown(name)
 	return true
 end
 
+-- The game's raid frames stand down only while the raid's are ours (T.db.raid.on), whatever hideBlizzard says.
+-- Its raid tools at the screen's edge stay: we have none. If the engine won't hide them, the raid stays the game's.
+local function SyncRaid()
+	local frame = _G[RAID]
+	if not frame then return end
+	local want = T.db.raid.on == "ours" and not left
+	if want and own[RAID] == nil then
+		if refused or not StandDown(RAID) then
+			if own[RAID] ~= nil then Restore(RAID) end
+			T.db.raid.on = "game"
+			T:Print("couldn't hide the game's raid frames, so the raid stays the game's.")
+			T:Apply()
+			if ns.RefreshOptions then ns.RefreshOptions() end
+		end
+	elseif not want and own[RAID] ~= nil then
+		Restore(RAID)
+	end
+end
+
 local function Sync()
+	SyncRaid()
 	for unit, name in pairs(FRAMES) do
 		local want = T.db.hideBlizzard and T.db.units[unit] and not refused
 		if want and own[name] == nil then
@@ -45,6 +68,20 @@ local function Sync()
 			Restore(name)
 		end
 	end
+end
+
+function B.RaidDown()
+	return own[RAID] ~= nil
+end
+
+-- Back to the game's own UI: its raid frames again, and left alone from then on.
+if Shy.Leave then
+	Shy.Leave.Part({ id = "frames.raid", order = 40, title = "The game's raid frames",
+		has = B.RaidDown,
+		back = function()
+			left = true
+			if own[RAID] ~= nil then Restore(RAID) end
+		end })
 end
 
 function B.IsDown(unit)

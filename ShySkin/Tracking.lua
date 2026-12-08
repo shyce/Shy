@@ -10,11 +10,12 @@
 -- names them all. They are made the first time a second find is on and move only while they are dealt, so
 -- one find costs what it did.
 -- The tray is the column's make (Shy.Top.Make): the lens and what it says, a cell for each thing you
--- can find, two abreast, then a strip of squares for what the map shows, named by the heading over it.
+-- can find, two abreast, then a strip of squares for what the map shows, named by the heading over it. A
+-- square wears the family's painted picture of what it shows (Shy.Art), the game's where there is none.
 -- A spell's row is a cast, so what was asked for shows at once and for ASKED seconds, then what the game
 -- says (MINIMAP_UPDATE_TRACKING).
--- The game's own tracking button is faded and deaf meanwhile and its mail flag stands in the strip, so the
--- map's corner is the lens's alone (Minimap.lua, Place); nothing of the game's is touched here.
+-- The game's own tracking button and its mail flag are faded and deaf meanwhile, so the map's corner is the
+-- lens's alone (Minimap.lua, Place); nothing of the game's is touched here.
 -- A picture of the game's is set once, plainly, as every slot sets its own: set again with another filter
 -- while the game was still reading it, a spell's picture took the client down. Our own art is drawn for the
 -- size it is shown at.
@@ -30,7 +31,7 @@ ns.Lens = L
 
 local K = {
 	ON_MAP = 3,                    -- in from the map's corner, as the zoom and the dial
-	LEVEL = 10,                    -- over the map, as the zoom
+	LEVEL = Shy.MINIMAP_LEVEL.over,   -- over the map and its pins, as the zoom
 	GLASS = 18,                    -- the picture under the glass (the small dial's)
 	CROP = 0.08,                   -- a spell picture's own frame, cut off
 	GLYPH = 12, REST = 0.62,       -- the lens with nothing in it, and how quiet it is at rest
@@ -39,7 +40,7 @@ local K = {
 	ASKED = 1.5,                   -- seconds a pick shows before the game has said so
 	GLEAM = 0.7, GLEAM_REACH = 150, GLEAM_WIDE = 2,
 	WORDS = 6,                     -- the tray's words, past the lens
-	CAPTION = 9, TITLE = 15, APART = 6.5,
+	CAPTION = UI.TYPE.tiny, TITLE = UI.TYPE.card, APART = 6.5,
 	PICTURE = 16,                  -- a square's picture, in the strip of what the map shows
 	WASH = 0.5, BAND = 2, OFF = 0.5,
 	NAME = 11,                     -- a find's name, two cells abreast
@@ -118,6 +119,9 @@ local function Read()
 				-- Stopped by the game while you are dead, not by you: what the lens offers to find again.
 				if not real and was[row.spell] and not asked and not Alive() then dropped = row.spell end
 			elseif MinimapConstants.OPTIONAL_FILTERS[filter.filterID] then
+				-- (The family's painted picture of what it finds, where there is one.)
+				row.subject = Shy.Art.Tracked and Shy.Art.Tracked(filter.filterID) or nil
+				if row.subject and not Shy.Art.File(row.subject) then row.subject = nil end
 				shows[#shows + 1] = row
 			end
 		end
@@ -451,9 +455,16 @@ function Fill()
 	for i, row in ipairs(shows) do
 		local b = tray.strip.squares[i]
 		b.row = row
-		if b.shows ~= row.texture then   -- only when it changed: a picture is never set over itself
-			b.shows = row.texture
-			b.picture:SetTexture(row.texture)
+		local shows = row.subject or row.texture
+		if b.shows ~= shows then   -- only when it changed: a picture is never set over itself
+			b.shows = shows
+			if row.subject then
+				-- Ours stands as large as the game's picture: its drawing, not its square.
+				Shy.Art.Set(b.picture, row.subject, K.PICTURE)
+			else
+				UI.Mipped(b.picture, row.texture)   -- (a game file: laid plainly)
+				b.picture:SetSize(K.PICTURE, K.PICTURE)
+			end
 		end
 		b.picture:SetDesaturated(not row.on)
 		b.picture:SetAlpha(row.on and 1 or K.OFF)
@@ -485,7 +496,7 @@ end
 local function Glass(frame)
 	frame:SetSize(Make.FACE, Make.FACE)
 	frame.ring = frame:CreateTexture(nil, "ARTWORK", nil, 1)
-	frame.ring:SetTexture(Shy.MEDIA .. "DialSmall")
+	UI.Mipped(frame.ring, Shy.MEDIA .. "Dial")
 	frame.ring:SetSize(Make.FACE, Make.FACE)
 	frame.ring:SetPoint("CENTER")
 	frame.picture = frame:CreateTexture(nil, "ARTWORK", nil, 2)
@@ -734,7 +745,7 @@ local function MakeLens()
 	lens.glow:SetBlendMode("ADD")
 	lens.glow:Hide()
 	lens.glyph = lens:CreateTexture(nil, "ARTWORK", nil, 2)
-	lens.glyph:SetTexture(Shy.Skin.GLYPH.lens)
+	UI.Mipped(lens.glyph, Shy.Skin.GLYPH.lens)
 	lens.glyph:SetSize(K.GLYPH, K.GLYPH)
 	lens.glyph:SetPoint("CENTER")
 	UI.Concentric(lens.glow, lens.glyph)
@@ -836,7 +847,7 @@ end
 -- corner by whole screen pixels, so the ring's edge is not drawn between two.
 function L.Seat()
 	if not stage then return end
-	stage:SetScale(1 / MinimapCluster.MinimapContainer:GetScale())
+	stage:SetScale(1 / (MinimapCluster.MinimapContainer:GetScale() * Minimap:GetScale()))   -- (whatever the map's scale)
 	lens.inset = UI.BoxPixels(lens, K.ON_MAP)
 	lens:ClearAllPoints()
 	lens:SetPoint("TOPLEFT", lens.inset, -lens.inset)

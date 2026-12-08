@@ -102,7 +102,7 @@ local demons
 local function DemonTrainers()
 	if demons then return demons end
 	demons = {}
-	for id, text in pairs(ns.data.npcs or {}) do
+	for id, text in D.Each("npcs", DEMON_TRAINER) do
 		if text:find(DEMON_TRAINER, 1, true) then
 			local npc = D.Npc(id)
 			if npc and npc.title == DEMON_TRAINER then demons[#demons + 1] = id end
@@ -373,7 +373,7 @@ local function PetQuests(class)
 	local bit = CLASSES[class]
 	if not bit then return quests end
 	local class = {}
-	for id, text in pairs(ns.data.quests or {}) do
+	for id, text in D.Each("quests") do
 		if ClassBit(text) == bit then
 			class[#class + 1] = id
 			local quest = D.Quest(id)
@@ -581,7 +581,7 @@ end)
 ns.OnApply(function() stale = true end)
 
 if R and R.AddErrand then
-	R.AddErrand("pettrainer", Trainer, "Pet trainer")
-	R.AddErrand("teach", Teach, "Teaching your pet")
-	R.AddErrand("petquest", Quest, "Pet quests")
+	R.AddErrand("pettrainer", Trainer, "Pet trainer", { bags = false })
+	R.AddErrand("teach", Teach, "Teaching your pet", { bags = false })
+	R.AddErrand("petquest", Quest, "Pet quests", { bags = false })
 end

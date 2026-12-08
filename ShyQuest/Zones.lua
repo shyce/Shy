@@ -192,7 +192,7 @@ local SUMMARY = { most = 5,
 function SUMMARY.Within(map, zone)
 	for _ = 1, 4 do
 		if map == zone then return true end
-		local info = map and map > 0 and C_Map.GetMapInfo(map)
+		local info = map and map > 0 and Shy.MapInfo(map)
 		map = info and info.parentMapID
 		if not map then return false end
 	end

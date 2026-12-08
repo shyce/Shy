@@ -23,6 +23,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyHots\\Media\\ShyHots",
 	smallIcon = "Interface\\AddOns\\ShyHots\\Media\\ShyHotsSmall",
 	savedVariables = "ShyHotsDB",
+	share = { settings = "on", mine = "family healFamily heals shares spans" },   -- what a code of your setup carries; what it learned stays
 	defaults = {
 		on = true,
 		shares = {},    -- learned: how much more (or less) a spell's tick is than its own numbers say, by spell

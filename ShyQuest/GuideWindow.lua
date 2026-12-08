@@ -23,7 +23,7 @@ local C = UI.colors
 -- words' drop into it, as the card's. GO, GO_TALL: the button on a row of what is set aside.
 local K = {
 	WIDTH = 270, PAD = 10, GUTTER = 46, RAIL = 23, MARK = 22,
-	ROW = 30, NODE = 12, HEAD = 16, STRIP = 14, PERCENT = 28, SLICE = 1.5, FADE = 0.18, CUT = 44,
+	ROW = 30, NODE = 12, HEAD = 16, STRIP = 14, PERCENT = 28, SLICE = 1.5, FADE = UI.MOTION.slow, CUT = 44,
 	HEADING = 14, LIP = 3, GO = 76, GO_TALL = 22,
 }
 K.BAR = K.WIDTH - K.PAD * 2 - K.PERCENT - 4
@@ -70,14 +70,17 @@ local function IsLive(index)
 end
 
 -- A step as shown, kept while the guide stands as it did (G.stamp). nil, state for one that isn't shown now.
+-- (What they read is noted, views.read: a refresh that reads the guide the same moves the stamp if it reads otherwise.)
 local function View(index)
-	if views.stamp ~= G.stamp or views.guide ~= G.current then
-		views.stamp, views.guide = G.stamp, G.current
+	if views.stamp ~= G.stamp or views.guide ~= G.current or views.tint ~= G.tint or not views.read then
+		views.stamp, views.guide, views.tint = G.stamp, G.current, G.tint
+		views.read = G.Reading and G.Reading("window") or {}
 		wipe(views.of)
 	end
 	local kept = views.of[index]
 	if not kept then
-		local view, state = G.View(index)
+		local view, state
+		if G.Noting then view, state = G.Noting(views.read, G.View, index) else view, state = G.View(index) end
 		kept = { view = view, state = state }
 		views.of[index] = kept
 	end
@@ -352,18 +355,18 @@ local function NewRow(slot)
 	UI.Paint(row.rail, C.border, 1)
 	row.mark = ns.CreateMark(row, K.MARK)
 	row.mark:SetPoint("CENTER", row, "TOPLEFT", K.RAIL, -K.NODE)
-	row.title = UI.Text(row, "", 12, true)
+	row.title = UI.Text(row, "", UI.TYPE.body, true)
 	row.title:SetPoint("TOPLEFT", K.GUTTER, -3)
 	row.title:SetWordWrap(false)
 	row.title:SetJustifyH("LEFT")
-	row.tag = UI.Text(row, "", 11, false, C.dim)
+	row.tag = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.tag:SetPoint("TOPRIGHT", -K.PAD, -4)
 	row.tag:SetWordWrap(false)
-	row.line = UI.Text(row, "", 12, false, C.text)
+	row.line = UI.Text(row, "", UI.TYPE.body, false, C.text)
 	row.line:SetPoint("TOPLEFT", K.GUTTER, -K.HEAD)
 	row.line:SetWordWrap(false)
 	row.line:SetJustifyH("LEFT")
-	row.where = UI.Text(row, "", 10, false, C.hot)
+	row.where = UI.Text(row, "", UI.TYPE.small, false, C.hot)
 	row.where:SetPoint("TOPRIGHT", -K.PAD, -K.HEAD - 1)
 	row.where:SetWordWrap(false)
 	row:EnableMouse(true)
@@ -588,11 +591,11 @@ local function AsideRow(i)
 	row.go = UI.Button(row, "Do it now", K.GO, function() ns.Choice.Now(row.quest) end)
 	row.go:SetHeight(K.GO_TALL)
 	row.go:SetPoint("RIGHT", -K.PAD, 0)
-	row.title = UI.Text(row, "", 12, true)
+	row.title = UI.Text(row, "", UI.TYPE.body, true)
 	row.title:SetPoint("TOPLEFT", K.GUTTER, -3)
 	row.title:SetWordWrap(false)
 	row.title:SetJustifyH("LEFT")
-	row.line = UI.Text(row, "", 11, false, C.dim)
+	row.line = UI.Text(row, "", UI.TYPE.note, false, C.dim)
 	row.line:SetPoint("TOPLEFT", K.GUTTER, -K.HEAD)
 	row.line:SetWordWrap(false)
 	row.line:SetJustifyH("LEFT")
@@ -606,7 +609,7 @@ end
 
 local function AsideHead()
 	local body = card.body.content
-	local head = UI.Text(body, "SET ASIDE", 10, false, C.dim)
+	local head = UI.Text(body, "SET ASIDE", UI.TYPE.small, false, C.dim)
 	head:SetWordWrap(false)
 	head.rule = body:CreateTexture(nil, "ARTWORK")
 	head.rule:SetHeight(1)
@@ -735,7 +738,7 @@ end
 local function CreateProgress()
 	progress = CreateFrame("Frame", nil, card)
 	progress:SetHeight(K.STRIP)
-	progress.share = UI.Text(progress, "", 10, false, C.dim)
+	progress.share = UI.Text(progress, "", UI.TYPE.small, false, C.dim)
 	progress.share:SetPoint("RIGHT", -K.PAD, 0)
 	progress.share:SetWidth(K.PERCENT)
 	progress.share:SetJustifyH("RIGHT")

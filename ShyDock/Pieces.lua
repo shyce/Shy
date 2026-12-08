@@ -188,7 +188,9 @@ local Shelve
 
 local function Watch()
 	local box, key = tracking.box, tracking.key
-	local near = Near(box, key)
+	-- (Over another piece's seat, it docks there: its socket stays dark.)
+	tracking.docking = box.docking ~= nil
+	local near = not tracking.docking and Near(box, key)
 	local want = near and key or nil
 	if want ~= lit then
 		lit = want
@@ -224,11 +226,12 @@ end
 
 P.Watching = Watch   -- (each frame of a drag: the socket lit as the piece in hand comes within reach)
 
-local function Dropped(box, key, from, wasLoose)
-	if Unmoved(from, box) then
+-- docked: let go onto another piece's seat. It stays docked there, however near its socket.
+local function Dropped(box, key, from, wasLoose, docked)
+	if not docked and Unmoved(from, box) then
 		ns.char.loose[key] = wasLoose
 		if not wasLoose then HUD.Forget(box) end
-	elseif Near(box, key) or Over(box) or OnShell(box) then
+	elseif not docked and (Near(box, key) or Over(box) or OnShell(box)) then
 		ns.char.loose[key] = nil
 		HUD.Forget(box, true)
 	else
@@ -237,7 +240,7 @@ local function Dropped(box, key, from, wasLoose)
 	end
 	lit = nil
 	ns.Move.Touch()
-	ns.Arrange.Soon()
+	ns.Arrange.Soon("pieces")
 	T:Apply()
 end
 
@@ -245,14 +248,14 @@ end
 -- no piece stands in, whatever the screen's size and the layout), so it lies on nothing. It is the cooldown
 -- manager's own piece meanwhile: its panel and menu are the stand-in's.
 function Shelve()
-	if not shell or HUD.IsPlaced(shell) then return end
+	if not shell or ns.Placed(shell) then return end
 	local left, bottom, _, top = HUD.Room(shell)
 	HUD.SetHome(shell, { "LEFT", "BOTTOMLEFT", left, (bottom + top) / 2 })
 end
 
 local function Shell()
 	shell = HUD.Create({
-		id = "shydock-shell", title = "Cooldown manager",
+		id = "shydock-shell", title = "Cooldown manager", group = "screen",
 		width = SHELL_W, height = SHELL_H,
 		point = { "CENTER", "CENTER", 0, 0 },   -- placeholder: Shelve seats it
 		shown = function() return false end,      -- in layout mode only,
@@ -285,7 +288,7 @@ function P.Enter()
 	Shelve()
 	HUD.Update(shell)
 	ns.Move.Sync()
-	ns.Arrange.Soon()
+	ns.Arrange.Soon("pieces")
 	return true
 end
 
@@ -299,7 +302,7 @@ function P.Leave()
 	HUD.Update(ns.Move.handle)
 	if shell then HUD.Update(shell) end
 	ns.Move.Sync()
-	ns.Arrange.Soon()
+	ns.Arrange.Soon("pieces")
 	T:Apply()
 end
 
@@ -324,7 +327,7 @@ function P.SetLoose(key, loose)
 		if box then HUD.Forget(box, true) end
 	end
 	ns.Move.Touch()
-	ns.Arrange.Soon()
+	ns.Arrange.Soon("pieces")
 	T:Apply()
 end
 
@@ -335,7 +338,7 @@ function P.PutAll()
 	end
 	wipe(ns.char.loose)
 	ns.Move.Touch()
-	ns.Arrange.Soon()
+	ns.Arrange.Soon("pieces")
 	T:Apply()
 end
 
@@ -375,7 +378,7 @@ local function Row(panel, group, width, label, keys, height, get, set, make, des
 	local V = ns.Vessel
 	local row = CreateFrame("Frame", nil, panel)
 	row:SetSize(width, ROW_LABEL + height)
-	row.label = UI.Text(row, label, 11, false, C.dim)
+	row.label = UI.Text(row, label, UI.TYPE.note, false, C.dim)
 	row.label:SetPoint("TOPLEFT")
 	row.buttons = {}
 	local each = (width - (#keys - 1) * 6) / #keys
@@ -421,7 +424,7 @@ local function SideChip(b, key)
 	local flap = Little(b, 8, 8)
 	box:SetPoint("LEFT", key == "left" and 14 or 5, 0)
 	flap:SetPoint(key == "left" and "RIGHT" or "LEFT", box, key == "left" and "LEFT" or "RIGHT", key == "left" and -2 or 2, 0)
-	b.name = UI.Text(b, V.NAMES[key], 11, true)
+	b.name = UI.Text(b, V.NAMES[key], UI.TYPE.note, true)
 	b.name:SetPoint("RIGHT", -6, 0)
 end
 
@@ -497,10 +500,10 @@ end
 local function LetGo(box)
 	if not (tracking and tracking.box == box) then return end
 	local key, from, wasLoose = tracking.key, tracking.from, tracking.wasLoose
-	tracking = nil
+	local docked = tracking.docking or box.docking ~= nil or HUD.DockedByHand(box) ~= nil	tracking = nil
 	if driver then driver:Hide() end
 	if not apart and holder then holder:Hide() end
-	Dropped(box, key, from, wasLoose)
+	Dropped(box, key, from, wasLoose, docked)
 end
 
 -- Alongside Edit Mode the game's frames are dragged by Edit Mode itself: its drag's start and end
@@ -522,7 +525,7 @@ function P.Tidy(c)
 	if c then plan = c end
 	for key, how in pairs(ns.char.loose) do
 		local box = BoxOf(key)
-		if ns.Move.Unused(key) or (box and how ~= "wait" and Over(box)) then
+		if ns.Move.Unused(key) or (box and how ~= "wait" and not HUD.DockedByHand(box) and Over(box)) then
 			ns.char.loose[key] = nil
 			if box then HUD.Forget(box, true) end
 		end

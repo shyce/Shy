@@ -22,26 +22,12 @@ local Ticking   -- (below: the footer's hide stops it)
 local EMBLEM = { Alliance = "communities-icon-faction-alliance", Horde = "communities-icon-faction-horde" }
 local SIDE = { Alliance = "Alliance auction house", Horde = "Horde auction house", Neutral = "Neutral auction house" }
 
--- The band every foot of the window stands in (the scan bar's, a page's own): a floor a little darker than the window,
--- a groove along its top, a lip of light under it. On the window's body (UI.Body).
+-- The band every foot of the window stands in (the scan bar's, a page's own): the family's foot band (UI.FootBand). On
+-- the window's body (UI.Body), inside the look's frame and its work round the edge, its top `tall` over the body's foot
+-- (UI.PlaceFoot).
 function F.Band(body, tall)
-	local band = CreateFrame("Frame", nil, body)
-	band:SetPoint("BOTTOMLEFT", 2, 2)
-	band:SetPoint("BOTTOMRIGHT", -2, 2)
-	band:SetHeight(tall - 2)
-	band.floor = band:CreateTexture(nil, "BACKGROUND")
-	band.floor:SetAllPoints()
-	band.floor:SetColorTexture(0, 0, 0, 0.3)
-	band.groove = band:CreateTexture(nil, "BORDER")
-	band.groove:SetPoint("TOPLEFT")
-	band.groove:SetPoint("TOPRIGHT")
-	band.groove:SetHeight(1)
-	band.groove:SetColorTexture(0, 0, 0, 0.85)
-	band.lip = band:CreateTexture(nil, "BORDER")
-	band.lip:SetPoint("TOPLEFT", 0, -1)
-	band.lip:SetPoint("TOPRIGHT", 0, -1)
-	band.lip:SetHeight(1)
-	band.lip:SetColorTexture(1, 1, 1, 0.07)
+	local band = UI.FootBand(CreateFrame("Frame", nil, body))
+	UI.PlaceFoot(band, body:GetParent(), 0, tall)
 	return band
 end
 
@@ -57,9 +43,9 @@ function F.Build(body, tall)
 	foot.emblem = foot:CreateTexture(nil, "ARTWORK")
 	foot.emblem:SetSize(26, 26)
 	foot.emblem:SetPoint("LEFT", L.pad, 0)
-	foot.house = Shop.Text(foot, UI.TitleFont(14), C.head)
+	foot.house = Shop.Text(foot, UI.TitleFont(UI.TYPE.title), C.head)
 	foot.house:SetPoint("BOTTOMLEFT", foot.emblem, "RIGHT", 8, 0)
-	foot.where = Shop.Text(foot, UI.TextFont(10), C.dim)
+	foot.where = Shop.Text(foot, UI.TextFont(UI.TYPE.small), C.dim)
 	foot.where:SetPoint("TOPLEFT", foot.house, "BOTTOMLEFT", 0, -2)
 
 	-- The bar: a well, its fill hatched, a light at the fill's tip, the words over it, a line of facts under it.
@@ -81,11 +67,11 @@ function F.Build(body, tall)
 	foot.edge = CreateFrame("Frame", nil, foot.bar)
 	foot.edge:SetAllPoints()
 	UI.Skin(foot.edge, { 0, 0, 0, 0 }, C.border)
-	foot.words = Shop.Text(foot.bar, UI.NameFont(11), C.text)
+	foot.words = Shop.Text(foot.bar, UI.NameFont(UI.TYPE.note), C.text)
 	foot.words:SetPoint("CENTER", 0, 0)
-	foot.left = Shop.Text(foot, UI.TextFont(10), C.dim)
+	foot.left = Shop.Text(foot, UI.TextFont(UI.TYPE.small), C.dim)
 	foot.left:SetPoint("TOPLEFT", foot.bar, "BOTTOMLEFT", 0, -3)
-	foot.right = Shop.Text(foot, UI.TextFont(10), C.dim)
+	foot.right = Shop.Text(foot, UI.TextFont(UI.TYPE.small), C.dim)
 	foot.right:SetPoint("TOPRIGHT", foot.bar, "BOTTOMRIGHT", 0, -3)
 	foot.right:SetJustifyH("RIGHT")
 

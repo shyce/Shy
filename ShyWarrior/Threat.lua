@@ -18,7 +18,7 @@ local EVERY = 0.2            -- seconds between looks in a fight
 local GLIDE = 3              -- how fast the light follows (per second)
 local TROUBLE = 0.5          -- a tank's margin under this is threat trouble: it takes the light over
 local DPS_FROM = 0.6         -- anyone else's
-local LOST = { 0.95, 0.24, 0.32 }
+local LOST = Theme.THREAT.lost
 local TRY = {                -- /shy warrior light: a second each (rage as the gate would let it through)
 	{ gate = 0.45 }, { gate = 1 }, { margin = 0.4 }, { margin = 0.2 }, { margin = 0 },
 }
@@ -192,7 +192,7 @@ function ns.SetupThreat()
 	driver = CreateFrame("Frame")
 	driver:Hide()
 	local wait = 0
-	driver:SetScript("OnUpdate", function(_, dt)
+	driver:SetScript("OnUpdate", Shy.Clocked("threat light: a look in a fight", function(_, dt)
 		wait = wait - dt
 		if wait > 0 then return end
 		wait = EVERY
@@ -202,7 +202,7 @@ function ns.SetupThreat()
 			return
 		end
 		Look()
-	end)
+	end))
 
 	local events = CreateFrame("Frame")
 	for _, event in ipairs({ "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE",

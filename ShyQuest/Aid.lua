@@ -9,7 +9,9 @@
 --     (ns.char.aid). The skill is read the way the game's skills window reads it (C_SkillInfo).
 --   Vials and spices are vendor goods. Supplies.lua buys them (Supplies.Mats).
 --   Everything follows the healing potions amount (Supplies.lua). Set to Off, none of this shows.
--- Nothing is trained, made or bought for you.
+--   Making: the row's count follows the bags, and a batch begun keeps its row until it's made. "Do this now"
+--     makes them (Card.lua, ns.MakeNow).
+-- Nothing is trained or bought for you, and nothing is made until you ask.
 
 local ADDON, ns = ...
 local T = ns.T
@@ -38,6 +40,7 @@ local line = {}              -- skill lines: aid, tailor, herbs
 local state, from            -- last result of Work, and the supplies it went by
 local stale = true
 local put                    -- "Not now": the row to make this, this many, stays away
+local begun                  -- the recipe you're making a batch of: its row stays until the batch is made
 
 local function Load()
 	if recipes then return end
@@ -57,6 +60,10 @@ local function Load()
 		if a.yellow ~= b.yellow then return a.yellow > b.yellow end
 		return a.spell < b.spell
 	end)
+	-- (What the potions are made of, counted with the supplies: Supplies.Mats reads it.)
+	for _, recipe in ipairs(recipes) do
+		for _, need in ipairs(recipe.needs) do Supplies.Counted(need[1]) end
+	end
 	local aid, tailor, herbs = (ns.data.skills or ""):match("^(%d+),(%d+),(%d+)$")
 	line.aid, line.tailor, line.herbs = tonumber(aid), tonumber(tailor), tonumber(herbs)
 end
@@ -382,6 +389,7 @@ end
 
 -- What to make from the bags now: the potions short, else the bandages the cloth is best made
 -- into (Plans). Returns the recipe, how many, and for the skill the points they should bring.
+-- Bandages begun stay however few points the rest is worth: the row counts down to the last one.
 local function Makes(now)
 	local plan, recipe = now.plan, now.potion
 	if recipe and plan and plan.have < plan.carry then
@@ -390,10 +398,12 @@ local function Makes(now)
 	end
 	local cloth = Plans(now)
 	local leg = cloth.legs[1]
-	if leg and cloth.points >= WORTH then return leg.recipe, leg.count, leg.points end
+	if begun and not (leg and leg.recipe.spell == begun) then begun = nil end
+	if leg and (cloth.points >= WORTH or begun) then return leg.recipe, leg.count, leg.points end
 end
 
--- The row to make them, as a route errand with nowhere to go (R.AddErrand), or nil.
+-- The row to make them, as a route errand with nowhere to go (R.AddErrand), or nil. Its count follows the bags
+-- as they're made. A click opens the recipe with that many to make; "Do this now" makes them (ns.MakeNow).
 local function Make()
 	local now = Aid.Now()
 	if not now or not now.has then return nil end
@@ -402,6 +412,7 @@ local function Make()
 	local key = recipe.spell .. ":" .. count
 	if put == key then return nil end
 	local plan, name = now.plan, Name(recipe.item)
+	local make = { spell = recipe.spell, count = count, skill = line.aid }
 	return {
 		title = ("Make %d %s"):format(count * recipe.count, name),
 		lines = { forSkill and ("First Aid %d of %d: worth about %s"):format(now.skill, now.cap, Points(forSkill))
@@ -410,9 +421,10 @@ local function Make()
 			or ("%s HEALING POTIONS  \194\183  MAKE THEM"):format(plan.have == 0 and "OUT OF" or "LOW ON"),
 		mark = forSkill and "aid" or "potion",
 		first = (not forSkill and not Busy() and plan.have <= plan.low) or nil,
-		click = function()
-			if not InCombatLockdown() then C_TradeSkillUI.OpenRecipe(recipe.spell) end
-		end,
+		make = make,
+		hint = "Open the recipe",
+		over = function(row) ns.MakeOver(row, make, "aidmake") end,
+		click = function() ns.MakeNow(make) end,
 		hover = function()
 			local used = {}
 			for i, need in ipairs(recipe.needs) do
@@ -509,9 +521,17 @@ local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED", "TRAINER_SHOW", "TRAINER_UPDATE", "AUCTION_HOUSE_SHOW" }) do
 	events:RegisterEvent(event)
 end
+events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 Shy.Entered(events)
-events:SetScript("OnEvent", function(_, event, id)
+events:SetScript("OnEvent", function(_, event, id, _, spell)
 	if not ns.char then return end
+	if event == "UNIT_SPELLCAST_SUCCEEDED" then
+		-- One made: a batch of it is begun. (The bags tell the row how many are left.)
+		if issecretvalue(spell) or spell == begun or not (ns.data.aid and ns.data.aid[spell]) then return end
+		begun = spell
+		ns.RefreshErrands()
+		return
+	end
 	if event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then
 		Read()
 	elseif event == "NEW_RECIPE_LEARNED" then
@@ -531,9 +551,14 @@ events:SetScript("OnEvent", function(_, event, id)
 		return
 	end
 	stale = true
+	-- (A change in the bags builds the route again already, ShyQuest.lua: the guide is asked only when it reads them.
+	-- The supplies are worked out again where what they count changed.)
+	if event == "BAG_UPDATE_DELAYED" then
+		Load()
+		Supplies.Recount()
+		return
+	end
 	Supplies.Stale()
-	-- (A change in the bags builds the route again already, ShyQuest.lua: the guide is asked only when it reads them.)
-	if event == "BAG_UPDATE_DELAYED" then return end
 	-- (Gold, a trainer's list, a recipe: the first-aid errand's alone. The errands are fitted again, not the route.)
 	ns.RefreshErrands()
 end)

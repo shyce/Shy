@@ -34,10 +34,11 @@ local S = {
 	gap = 4, zoneGap = 3,                   -- between two quests, and over a zone after the first
 	letter = 12, bar = 30, barTall = 3, check = 10, caret = 10,
 	tile = 22, seam = 4,                    -- an item's button; the seam kept from what stands under it
+	over = 20,                              -- levels the item buttons stand over the piece
 	least = 120,                            -- the least room it is given
 	-- Sized by hand: its narrowest and widest, its shortest, and how little height a corner's drag may add
 	-- before it counts as one (a corner dragged to widen it drifts up or down a little).
-	size = { least = 200, most = 520, short = 80, slack = 6, foot = { "BOTTOM", "BOTTOMLEFT", "BOTTOMRIGHT" } },
+	size = { least = 200, most = 520, short = 80 },
 	tick = 1,                               -- seconds between a timer's redraws
 }
 -- What it keeps clear of under it, standing alone: the bottom bars, chat and the meter.
@@ -58,7 +59,11 @@ function O.Wanted()
 	return not (ns.Yield ~= nil and ns.Yield.To("tracker"))
 end
 
-local shaping                     -- a handle is dragged: the size as it was pressed (w, h), and the one asked (wide, tall)
+-- Sized as every flowing piece is: Shy.HUD's grip sizes the box as you drag, holds what lies opposite still and keeps
+-- the size with its place ("Reset size" gives it up). The rows flow to the box's size.
+local flown                       -- the size the grip last gave the box (w, h: its own units)
+local sizing = false              -- a handle of its own is dragged: the grip has its size
+local least = { S.size.least, S.size.short }   -- what the grip sizes it down to (less while it holds less)
 
 -- The size you gave it, kept with its place (w and h: "Reset size" gives them up).
 local function Kept()
@@ -68,14 +73,15 @@ end
 
 -- ShyDock's column says how wide it is. Elsewhere it is as wide as you made it.
 local function Width()
+	if sizing and flown then return flown.w end
 	if given then return given end
 	local kept = Kept()
-	return shaping and shaping.wide or kept and kept.w or S.width
+	return kept and kept.w or S.width
 end
 
 -- The height you made it, or nil: as tall as its quests.
 local function Tall()
-	if shaping and shaping.tall then return shaping.tall end
+	if sizing then return flown and flown.h end
 	local kept = Kept()
 	return kept and kept.h or nil
 end
@@ -261,9 +267,9 @@ end
 local function Line(row, i)
 	local line = row.lines[i]
 	if line then return line end
-	line = UI.Text(row, "", 11, false, C.text)
+	line = UI.Text(row, "", UI.TYPE.note, false, C.text)
 	line:SetWordWrap(false)
-	line.right = UI.Text(row, "", 10, false, C.text)
+	line.right = UI.Text(row, "", UI.TYPE.small, false, C.text)
 	line.right:SetJustifyH("RIGHT")
 	line.track = row:CreateTexture(nil, "ARTWORK")
 	UI.BoxFit(line.track, S.bar, S.barTall)
@@ -273,7 +279,7 @@ local function Line(row, i)
 	UI.Paint(line.fill, Shy.Theme.Accent)
 	line.check = row:CreateTexture(nil, "ARTWORK")
 	line.check:SetSize(S.check, S.check)
-	line.check:SetTexture(ns.MEDIA .. "Check")
+	UI.Mipped(line.check, ns.MEDIA .. "Check")
 	UI.Tint(line.check, C.good)
 	line.letter = ns.CreateLetter(row, S.letter)
 	row.lines[i] = line
@@ -285,24 +291,24 @@ local function NewRow()
 	row:RegisterForClicks("LeftButtonUp")
 	row.light = row:CreateTexture(nil, "BACKGROUND", nil, 2)
 	row.light:SetAllPoints()
-	UI.Paint(row.light, C.hot, 0.06)
+	UI.Paint(row.light, C.hot, UI.HOVER.row)
 	row.light:Hide()
 	row.mark = ns.CreateMark(row, S.mark)
 	row.mark:SetFlat(true)   -- (a list's marks: the emblem alone, as in the quests beside the map)
 	row.mark:SetPoint("CENTER", row, "TOPLEFT", S.rail, -S.title / 2)
 	row.caret = row:CreateTexture(nil, "ARTWORK")
 	row.caret:SetSize(S.caret, S.caret)
-	row.caret:SetTexture(Shy.Skin.GLYPH.caret)
+	UI.Mipped(row.caret, Shy.Skin.GLYPH.caret)
 	row.caret:SetPoint("CENTER", row, "TOPLEFT", S.rail, -S.zone / 2)
-	row.title = UI.Text(row, "", 12, true, C.text)
+	row.title = UI.Text(row, "", UI.TYPE.body, true, C.text)
 	row.title:SetWordWrap(false)
-	row.sub = UI.Text(row, "", 10, false, C.dim)
+	row.sub = UI.Text(row, "", UI.TYPE.small, false, C.dim)
 	row.sub:SetJustifyH("RIGHT")
 	row.lines = {}
 	row:SetScript("OnEnter", RowEnter)
 	row:SetScript("OnLeave", RowLeave)
 	row:SetScript("OnClick", RowClick)
-	Shy.HUD.Manage(box, row, function(root) RowMenu(root, row) end)
+	Shy.HUD.Menu(box, row, function(root) RowMenu(root, row) end)
 	return row
 end
 
@@ -449,7 +455,7 @@ local function NewTile(n)
 	tile.icon = tile:CreateTexture(nil, "ARTWORK")
 	tile.icon:SetPoint("TOPLEFT", 1, -1)
 	tile.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-	tile.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	tile.icon:SetTexCoord(unpack(UI.ICON_TRIM))
 	tile.count = tile:CreateFontString(nil, "OVERLAY")
 	tile.slot = Shy.Slot.New(tile, { icon = tile.icon })
 	tile.slot:Count(tile.count)
@@ -594,7 +600,13 @@ local function Lay()
 			y = y + ns.XP.Height() - S.foot
 		end
 	end
-	box:SetHeight(shut and UI.FOLDED or (y + S.foot))
+	local tall = shut and UI.FOLDED or (y + S.foot)
+	box:SetHeight(tall)
+	-- Unsized, standing alone, what it holds is the size it is made at: the grip puts it on, or the one you kept.
+	if not (shut or given or sizing or Tall()) and Shy.HUD.Made then
+		least[2] = math.min(S.size.short, tall)
+		Shy.HUD.Made(box, S.width, tall)
+	end
 	Shy.HUD.Folded(box, shut)
 	Shy.HUD.Update(box)
 	C_Timer.After(0, Stand)
@@ -634,40 +646,11 @@ local function RehomeSoon()
 	end)
 end
 
--- A handle dragged (Shy.HUD.Grip's shape): so much wider and taller than it was when pressed. The rows flow to it.
-local function Reshape(wider, taller, phase, point)
-	local z = S.size
-	if phase == "start" then
-		shaping = { w = box:GetWidth(), h = box:GetHeight() }
-		-- (In ShyDock's column the column places it: nothing of its own to hold still.)
-		if not box.arranged then shaping.hold = Shy.HUD.Hold(box, point) end
-	end
-	local s = shaping
-	if not s then return end
-	if wider and not given then s.wide = math.floor(math.max(z.least, math.min(z.most, s.w + wider)) + 0.5) end
-	if taller then s.tall = math.floor(math.max(z.short, s.h + taller) + 0.5) end
-	Lay()
-	if phase == "stop" then
-		local kept = Kept()
-		local wide = s.wide or kept and kept.w or S.width
-		local tall = kept and kept.h or nil
-		if s.tall and math.abs(s.tall - s.h) >= z.slack then tall = s.tall end
-		if tall or math.abs(wide - S.width) >= 0.5 then
-			kept = Shy.HUD.Act.Keep(box)
-			kept.w, kept.h = wide, tall
-		elseif kept then
-			kept.w, kept.h = nil, nil
-		end
-		shaping = nil
-		Lay()
-	end
-	if s.hold then s.hold(phase == "stop") end
-end
-
 local function Build()
 	box = Shy.HUD.Create({
 		id = "shyquest-objectives",
-		title = "ShyQuest: objectives",
+		group = "trackers",
+		title = "Objectives",
 		width = S.width,
 		height = 60,
 		point = ns.QuestHome(S.width),
@@ -700,7 +683,7 @@ local function Build()
 	bar:SetPoint("TOPRIGHT", -2, -2)
 	bar:SetHeight(S.strip)
 	bar:SetFrameLevel(list:GetFrameLevel() + 2)
-	O.fold = UI.FoldHead(bar, list, { title = "Objectives" })
+	O.fold = UI.PieceHead(list, { button = bar, title = "Objectives" })
 	bar:SetScript("OnMouseUp", function(_, button)
 		if button ~= "LeftButton" or Shy.HUD.WasDragged(box) then return end
 		ns.char.objectivesShut = not ns.char.objectivesShut or nil
@@ -709,17 +692,29 @@ local function Build()
 	-- Its header's right-click: the quest window instead (ns.SwapMenu), over the window's own entries.
 	Shy.HUD.Manage(box, bar, function(root) ns.SwapMenu(root) end)
 	O.head = bar
-	list.count = UI.Text(list, "", 10, false, C.dim)
-	UI.OnHead(list.count, "RIGHT", list, "RIGHT", -S.pad)
-	list.more = UI.Text(list, "", 10, false, C.dim)
+	list.count = UI.Text(list, "", UI.TYPE.small, false, C.dim)
+	O.fold:Stand(list.count, "RIGHT", "RIGHT")
+	list.more = UI.Text(list, "", UI.TYPE.small, false, C.dim)
 	list.more:Hide()
-	-- Held by every corner and side; by its foot alone in ShyDock's column.
+	-- Held by every corner and side, in ShyDock's column too.
 	if Shy.HUD.Grip then
 		Shy.HUD.Grip(box, {
-			over = list, shape = Reshape, corners = "foot",
-			points = function() return box.arranged and S.size.foot or nil end,
-			tip = function() return box.arranged and "Drag to make your quests taller or shorter." or "Drag to make your quests wider or taller." end,
+			over = list, corners = "foot", min = least, max = { S.size.most },
+			flow = function(_, w, h)
+				flown = { w = w, h = h }
+				Lay()
+			end,
+			tip = "Drag to make your quests wider or taller.",
 		})
+		-- One of its handles in your hand: the grip has its size until you let go.
+		Shy:On("SHY_HUD_MOVING", function(moving)
+			if moving == box and Shy.HUD.Sizing() then sizing = true end
+		end)
+		Shy:On("SHY_HUD_MOVED", function(moved)
+			if moved ~= box or not sizing then return end
+			sizing = false
+			Lay()
+		end)
 		-- Placed again (a reset, another layout, "Reset size"): the size kept for it now.
 		hooksecurefunc(Shy.HUD, "Apply", function(placed)
 			if placed == box then O.Refresh() end
@@ -727,8 +722,12 @@ local function Build()
 	end
 	holder = CreateFrame("Frame", nil, UIParent)
 	holder:SetAllPoints(UIParent)
-	holder:SetFrameStrata("MEDIUM")
-	holder:SetFrameLevel(box:GetFrameLevel() + 20)
+	-- (Over the rows, wherever the piece stands among the others.)
+	if Shy.Layers then
+		Shy.Layers.Follow(holder, box, S.over)
+	else
+		holder:SetFrameLevel(box:GetFrameLevel() + S.over)
+	end
 	box:HookScript("OnShow", function() C_Timer.After(0, Stand) end)
 	box:HookScript("OnHide", function() Stand() end)
 	-- A timed quest's clock, once a second.

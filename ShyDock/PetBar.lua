@@ -38,6 +38,7 @@ local BARS = {
 	{ bar = "StanceBar", name = "ShyDockStanceBar", level = 31,   -- over the housing's lip, which it stands on
 		wears = function(active) return not active end },
 }
+local PANEL = { hud = true, mini = true, slim = true, brackets = false, line = false }   -- the slim pieces' make
 local driver, pending
 local shutter, deck   -- the deck, and the window it slides in (its top edge is the piece above's foot)
 
@@ -52,6 +53,11 @@ local function Measure(def)
 	-- Held by the bar's own corners: it goes where the bar goes (a cast moving the stance bar down, a fight's end
 	-- bringing it back up), in a fight too, with nothing measured again.
 	local pad, bar = Console.PET.pad, _G[def.bar]
+	-- (Its look is made the first time it shows: many never do, a bar the class doesn't have.)
+	if not piece.shyLook then
+		UI.Panel(piece, PANEL)
+		UI.SetFill(piece, ns.Graphite)
+	end
 	piece:ClearAllPoints()
 	piece:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", -pad, -pad)
 	piece:SetPoint("TOPRIGHT", bar, "TOPRIGHT", pad, pad)
@@ -77,7 +83,7 @@ local function Find()
 	if InCombatLockdown() then return end
 	local was = B.at and B.at[3]
 	B.at = Written()
-	-- (What stands under the bars keeps clear of the deck: told when it comes, goes or moves. Housing.lua, UnderSpan.)
+	-- (What stands round the console is told when it comes, goes or moves.)
 	if (B.at and B.at[3] or nil) ~= (was or nil) then Shy:Fire("SHY_CONSOLE") end
 end
 
@@ -184,7 +190,9 @@ end
 
 function B.Apply()
 	if not B.frame then return end
-	for _, def in ipairs(BARS) do UI.SetFill(def.piece, ns.Graphite) end
+	for _, def in ipairs(BARS) do
+		if def.piece.shyLook then UI.SetFill(def.piece, ns.Graphite) end
+	end
 	if deck then UI.SetFill(deck, ns.Graphite) end
 	B.Measure()
 end
@@ -197,7 +205,6 @@ function B.Start()
 		piece:SetFrameLevel(def.level or Console.HOUSING_LEVEL)
 		piece:EnableMouse(false)
 		piece:Hide()
-		UI.Panel(piece, { hud = true, mini = true, slim = true, brackets = false, line = false })
 		def.piece = piece
 		-- The game shows and hides the bar itself, in a fight too: the housing goes with it.
 		local bar = _G[def.bar]

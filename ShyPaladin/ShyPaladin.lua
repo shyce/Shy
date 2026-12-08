@@ -10,6 +10,7 @@ local T = Shy:NewAddon(ADDON, {
 	icon = MEDIA .. "ShyPaladin",
 	smallIcon = MEDIA .. "ShyPaladinSmall",
 	savedVariables = "ShyPaladinDB",
+	share = { settings = "color twist" },   -- what a code of your setup carries
 	keep = { keysMade = true, keysBuild = true, keysBefore = true },   -- the macros made for your keys are no setting: a reset keeps them yours
 	-- color: the bar in the seal's color. twist: "off", "light", or the light and a sound's key (Twist.lua's SOUNDS).
 	defaults = { color = true, twist = "ding" },

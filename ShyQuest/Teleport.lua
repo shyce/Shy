@@ -45,18 +45,21 @@ local function List()
 end
 
 -- Seconds of a journey, and whether it is known (not still being worked out, nor the walk reckoned instead).
+-- Last, whether it stopped on its own time: asked again at the next fitting (R.Paused), not kept for LOOSE.
 local function Seconds(from, to)
-	local journey, state = Shy.Way.Journey(from, to)
-	if not journey then return nil, false end
-	return journey.seconds, state == nil
+	local journey, state, paused = Shy.Way.Journey(from, to)
+	paused = state == "working" and paused == true
+	if paused and R.Paused then R.Paused() end
+	if not journey then return nil, false, paused end
+	return journey.seconds, state == nil, paused
 end
 
 -- The teleport that saves the most on the way to `lead`: { tele, saved, known }, or nil.
 local function Work(lead)
 	local here = Shy.Way.Place(W.continent, W.north, W.west)
 	local to = Shy.Way.Place(lead.continent, lead.north, lead.west)
-	local walked, walkKnown = Seconds(here, to)
-	if not walked then return nil, false end
+	local walked, walkKnown, paused = Seconds(here, to)
+	if not walked then return nil, false, paused end
 	local away = W.continent == lead.continent and W.Between(W.north, W.west, lead.north, lead.west) or nil
 	local best, loose = nil, not walkKnown
 	for _, tele in ipairs(List()) do
@@ -68,15 +71,16 @@ local function Work(lead)
 				local info = C_Spell.GetSpellInfo(tele.spell)
 				tele.cast = info and (info.castTime or 0) / 1000 or 10
 			end
-			local jumped, known = Seconds(tele.place, to)
+			local jumped, known, stopped = Seconds(tele.place, to)
 			if not known then loose = true end
+			paused = paused or stopped
 			local saved = jumped and walked - jumped - tele.cast
 			if saved and known and walkKnown and (not best or saved > best.saved) then
 				best = { tele = tele, saved = saved }
 			end
 		end
 	end
-	return best, loose
+	return best, loose, paused
 end
 
 -- The answer for `lead`, kept while it still holds.
@@ -85,12 +89,12 @@ local function Best(lead)
 	if k and k.gen == gen and k.forgotten == R.forgotten and k.continent == lead.continent and k.north == lead.north
 		and k.west == lead.west and k.on == W.continent
 		and W.Between(W.north, W.west, k.hereNorth, k.hereWest) <= REDO
-		and not (k.loose and GetTime() - k.at >= LOOSE) then
+		and not (k.loose and GetTime() - k.at >= LOOSE) and not k.paused then
 		return k.best
 	end
-	local best, loose = Work(lead)
+	local best, loose, paused = Work(lead)
 	kept = { gen = gen, forgotten = R.forgotten, continent = lead.continent, north = lead.north, west = lead.west,
-		on = W.continent, hereNorth = W.north, hereWest = W.west, at = GetTime(), best = best, loose = loose }
+		on = W.continent, hereNorth = W.north, hereWest = W.west, at = GetTime(), best = best, loose = loose, paused = paused }
 	return best
 end
 
@@ -141,8 +145,9 @@ end
 Shy:On("SHY_SPELLS", function() gen = gen + 1 end)
 
 -- Whether your class has a teleport (its switch is in the errands' settings: Safety.lua).
+-- (The time it saves comes from ShyWay's journeys: none without it.)
 function Teleport.Has()
-	return #List() > 0
+	return not Shy.Way.missing and #List() > 0
 end
 
 Teleport.Use = Use

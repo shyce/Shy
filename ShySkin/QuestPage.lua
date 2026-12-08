@@ -172,7 +172,7 @@ local function PaintPage(kit)
 	kit:Hide(show.Texture)
 	kit:Hide(show.Highlight)
 	kit:Key(show, { inset = KEY })
-	Face(kit, show.Text, UI.TextFont(12))
+	Face(kit, show.Text, UI.TextFont(UI.TYPE.body))
 	kit:Text(show.Text, C.text)
 	kit:Place(show.Text, nil, nil, { "CENTER", show, "CENTER", 0, 0 })
 
@@ -191,6 +191,7 @@ ns.Module({
 	Ready = function()
 		return QuestLogPopupDetailFrame ~= nil and ns.Window ~= nil
 	end,
+	opens = function() return QuestLogPopupDetailFrame end,
 
 	Hook = function(m)
 		hooksecurefunc("QuestInfo_Display", function(_, parent) InkQuest(m, parent) end)

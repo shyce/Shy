@@ -170,10 +170,7 @@ local function Given(value)
 end
 
 local CLASSES = {}
-for i = 1, GetNumClasses() do
-	local name, file = GetClassInfo(i)
-	if name then CLASSES[name] = file end
-end
+for _, c in ipairs(Shy.Classes()) do CLASSES[c.name] = c.class end
 
 -- The friends list
 

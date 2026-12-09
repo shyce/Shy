@@ -146,6 +146,7 @@ end
 -- opts.game: one of the game's own windows (not one made new). In the game's own look it keeps the game's chrome, its
 -- frame, rock, portrait and × as it ships them (the very frame our own windows wear there), in silver when the look's
 -- metal is; the set returned says so (`native`) and names the title's words (`titleText`).
+-- opts.read: a window read at a glance over the world (the loot window): its ground no clearer than UI.GROUND.read.
 function ns.Window(kit, frame, opts)
 	opts = opts or {}
 	-- (native: in the game's own look whatever the theme's, a window kept out of your theme: its Standard switch.)
@@ -206,7 +207,7 @@ function ns.Window(kit, frame, opts)
 	local tall = size.line + UI.HeadGrowFor(size)
 	local lineAt = opts.lineAt or size.line
 	local set = kit:Head(frame, { size = head, height = tall ~= size.line and tall or nil, inset = { 0, lineAt - tall, 0, 0 },
-		to = to, text = title, icon = icon, right = opts.right, leading = opts.leading })
+		to = to, text = title, icon = icon, right = opts.right, leading = opts.leading, read = opts.read })
 	set.owner = frame
 	-- The accent line under the title bar, over what the window lays at its top (its inset, its tabs): those are frames of
 	-- its own, which stand over anything drawn on the window itself.

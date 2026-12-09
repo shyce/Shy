@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffWarrior|r
 ## Notes: Shows when Overpower, Execute or Revenge is up |cff888888/shy warrior|r
 ## Author: Shyce Cream
-## Version: 5.7.3
-## X-Date: 2026-12-08
+## Version: 5.7.4
+## X-Date: 2026-12-09
 ## IconTexture: Interface\AddOns\ShyWarrior\Media\ShyWarriorMarkColor
 ## Dependencies: ShyCore
 ## OptionalDeps: ShyKeys

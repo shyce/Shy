@@ -936,9 +936,8 @@ local classes
 function W.Classes()
 	if not classes then
 		classes = {}
-		for i = 1, GetNumClasses() do
-			local name, class = GetClassInfo(i)
-			if class and CLASS_ICON_TCOORDS[class] then classes[#classes + 1] = { class = class, name = name or class } end
+		for _, c in ipairs(Shy.Classes()) do
+			if CLASS_ICON_TCOORDS[c.class] then classes[#classes + 1] = c end
 		end
 	end
 	return classes

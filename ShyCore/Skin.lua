@@ -60,6 +60,7 @@
 --                                       -- header's full height; cap = "both" adds a bar along the foot.
 --                                       -- hud = true (a piece) or window = true: the fill follows the
 --                                       -- Background (C.hud); strip and edge stay solid (C.hudStrip, C.hudMetal)
+--                                       -- read = true: no clearer than UI.GROUND.read (UI.Panel's `read`)
 --                                       -- A panel plate with hud or cap wears the theme's look (UI.lua, "The
 --                                       -- looks") and is dressed again when the look changes.
 --   kit:Head(owner, opts)               -- a Plate with the header of one of UI.HEAD's sizes, Blizzard's
@@ -2998,6 +2999,7 @@ function Plating.Build()
 		-- A housing on screen, as UI.Panel's `cap`: a look may ground it (the game's own stands it on its rock).
 		s.look.cap = (opts.cap and opts.hud) and true or nil
 		s.look.mini = opts.mini == true   -- the look's mini border (its own simpler, smaller make: h.mini)
+		s.look.read = opts.read == true   -- read at a glance over the world (UI.Panel's `read`)
 		-- (`fill`: the fill's own inset in the plate's rect, when it stops short of the edge's: under a head.)
 		if fit then s.look.fitTo, s.look.fitInset = to, fit.fill or inset end
 		-- Its head (the zones, UI.LOOK_ZONES): its strip down to its line's foot (a console piece's `title` is
@@ -3674,7 +3676,7 @@ end
 -- A header on a frame of the game's: the panel plate with the title strip of one of UI.HEAD's sizes
 -- ("window" unless told), Blizzard's title in the display font of that size, left in the strip past
 -- the icon. Returns the plate's parts.
---   kit:Head(frame, { size, height (the strip's height: UI.HeadSize), to, inset (or x, y), key, cap, hud, brackets, fill, border,
+--   kit:Head(frame, { size, height (the strip's height: UI.HeadSize), to, inset (or x, y), key, cap, hud, read, brackets, fill, border,
 --                     text = the title font string, icon = a texture (true: room kept for one),
 --                     right = room kept at the right (the × button's, unless told) })
 function Kit:Head(owner, opts)
@@ -3683,7 +3685,7 @@ function Kit:Head(owner, opts)
 	local x, y = opts.x or 0, opts.y or 0
 	local inset = opts.inset or { x, y, x, y }
 	local set = self:Plate(owner, { key = opts.key, panel = true, to = opts.to, inset = inset, cap = opts.cap,
-		hud = opts.hud, brackets = opts.brackets, fill = opts.fill, border = opts.border, window = true,
+		hud = opts.hud, brackets = opts.brackets, fill = opts.fill, border = opts.border, window = true, read = opts.read,
 		title = opts.cap and size.line or size.line - 2, lip = size.lip })
 	local to = opts.to or owner
 	local mid = UI.HeadStripMid(set, size)

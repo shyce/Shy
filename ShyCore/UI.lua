@@ -16,7 +16,9 @@
 --                           -- brackets = false.
 --                           -- hud = true: a piece on screen. It and a window (window = true) stand on
 --                           -- the Background setting's ground (C.hud); the strip, the edge and the head
---                           -- under it stay solid. glazed = true: a window the look wears as a piece
+--                           -- under it stay solid. read = true: one read at a glance over the world (a
+--                           -- loot roll): its ground never clearer than UI.GROUND.read, whatever the
+--                           -- look and the Background. glazed = true: a window the look wears as a piece
 --                           -- (its shade, its glass), its header a window's: the bags.
 --                           -- cap = true: a console piece. `title` is then the header's full height
 --                           -- from the top edge to its line (UI.HEAD_STRIP); folds in the bottom
@@ -785,7 +787,9 @@ UI.LookArt = LOOK
 --   track     a bar's empty part lays this much of the ground over it (a look's `track` says otherwise)
 --   glaze     an empty slot's well on a see-through piece never goes clearer than this
 --   focus     the ground of Edit Mode's frame round the piece in hand
-UI.GROUND = { through = 0.5, track = 0.5, glaze = 0.35, focus = 0.9 }
+--   read      the least ground behind a housing read at a glance over the world (UI.Panel's and kit:Plate's `read`:
+--             the loot window, a loot roll), in every look and at every Background
+UI.GROUND = { through = 0.5, track = 0.5, glaze = 0.35, focus = 0.9, read = 0.85 }
 -- The zones of a housing: its head (from its top edge down to where the title strip's line is), its content (from
 -- there down to its foot) and its foot (a band along the bottom some pieces have: chat's typing row). A look may
 -- wear each its own way; one that names no zones wears the housing whole. The housing knows its head and foot
@@ -1999,7 +2003,9 @@ function Grounds.Cell(look, h, solved)
 			end)
 		end
 	end
-	local kind = (h and (h.tip and 2 or h.cap and 3 or UI.LookWindow(h) and 7) or 1) + (solved and 3 or 0)
+	-- (A housing read at a glance has a floor of its own: a window 8, a piece 9.)
+	local window = h and UI.LookWindow(h)
+	local kind = (h and (h.tip and 2 or h.cap and 3 or h.read and (window and 8 or 9) or window and 7) or 1) + (solved and 3 or 0)
 	local cell = by[kind]
 	if not cell then
 		cell = {}
@@ -2021,6 +2027,8 @@ function UI.LookGround(look, a, h)
 		-- A window in a look that says how much of that it lets through (its `window`).
 		local clear = d > 0 and UI.LookWindow(h) and UI.LookSays("window", look)
 		if clear then d = 1 - clear * (1 - d) end
+		-- One read at a glance over the world never goes clearer than the floor (a plate laid clear stays clear).
+		if d > 0 and h and h.read then d = max(d, UI.GROUND.read) end
 		cell[a] = d
 	end
 	return d
@@ -4677,6 +4685,8 @@ end
 function UI.GlassThin(f)
 	local a = f.shyGlass
 	if a == nil then a = Theme.Strength() end
+	-- (One read at a glance keeps a ground no clearer than UI.GROUND.read.)
+	if a > 0 and f.shyLook and f.shyLook.read then return false end
 	return a * 100 < UI.GLASS_THIN
 end
 -- A panel dressed in its look (the one it is fixed to, else the theme's). One function for every panel, and one list
@@ -4882,6 +4892,7 @@ function UI.Panel(f, opts)
 			-- (A piece that can't be measured tells its size: { w, tall, per }, UI.LookTell.)
 			f.shyLook.told = opts.told
 			f.shyLook.tip = opts.tip == true   -- a hover's (a look may wear its tooltip's make: Native, the game's own)
+			f.shyLook.read = opts.read == true   -- read at a glance over the world: its ground no clearer than UI.GROUND.read
 			if strip then
 				local lip = (opts.cap or opts.hud) and UI.HEAD.piece.lip or UI.HEAD.window.lip
 				f.shyLook.headStripTop = top

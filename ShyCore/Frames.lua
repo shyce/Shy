@@ -170,6 +170,80 @@ function F.Alerts()
 	return box
 end
 
+-- Loot rolls (GroupLootFrame1 to 4) stand in a column the game hangs in its stack over the main bar, wherever the
+-- bars are. A piece of ours stands for the column, up only while you arrange. Placed, or given a home by an addon of
+-- ours (HUD.SetHome), each roll stands in its slot from the piece's foot up, a seam apart, at the piece's scale; the
+-- game still decides which slot a roll takes. Never placed or homed, the game lays its rolls as it ships.
+local ROLLS = { id = "game.GroupLootContainer", title = "Loot rolls", frames = 4, foot = 200 }
+F.ROLLS = ROLLS
+
+local function Readable(v) return type(v) == "number" and not issecretvalue(v) end
+
+-- The height a roll takes in the column, the seam over it included.
+function F.RollPitch()
+	local frame = rawget(_G, "GroupLootFrame1")
+	local tall = frame and frame:GetHeight()
+	return (Readable(tall) and tall or 0) + HUD.SEAM
+end
+
+function F.Rolls()
+	local column, first = rawget(_G, "GroupLootContainer"), rawget(_G, "GroupLootFrame1")
+	if ROLLS.box or not (column and first and type(column.rollFrames) == "table") then return ROLLS.box end
+	local wide, pitch = first:GetWidth(), F.RollPitch()
+	if not Readable(wide) or pitch <= HUD.SEAM then return end
+	-- (Where the game's stack starts: only where the outline shows while nothing of ours seats the rolls.)
+	local stack = rawget(_G, "BottomManagedFrameContainer")
+	local foot = stack and stack:GetBottom()
+	local made = { "BOTTOM", "BOTTOM", 0, Readable(foot) and foot or ROLLS.foot }
+	local box = HUD.Create({
+		id = ROLLS.id, title = ROLLS.title, width = wide, height = ROLLS.frames * pitch - HUD.SEAM,
+		point = made, group = "loot",
+		shown = function() return false end,
+	})
+	ROLLS.box = box
+	box:EnableMouse(false)
+	local held, busy = false, false
+	local function Seated()
+		return HUD.IsPlaced(box) or box.defaultPoint ~= box.madePoint
+	end
+	-- Each roll in its slot. (The game lays them again as one comes or goes, then this runs after it.)
+	local function Lay()
+		if busy or not held or InputUtil.IsGamepadUIEnabled() then return end
+		busy = true
+		local scale = box:GetScale()
+		for i = 1, column.maxIndex or 0 do
+			local frame = column.rollFrames[i]
+			if frame then
+				frame:SetScale(scale)
+				frame:ClearAllPoints()
+				frame:SetPoint("BOTTOM", box, "BOTTOM", 0, (i - 1) * pitch)
+			end
+		end
+		busy = false
+	end
+	local function Follow()
+		local seated = Seated()
+		if seated ~= held then
+			held = seated
+			if not seated then
+				-- Given back: the game's own scale, and its own places for the rolls up now.
+				for i = 1, ROLLS.frames do
+					local frame = rawget(_G, "GroupLootFrame" .. i)
+					if frame then frame:SetScale(1) end
+				end
+				if (column.maxIndex or 0) > 0 and GroupLootContainer_Update then GroupLootContainer_Update(column) end
+				return
+			end
+		end
+		Lay()
+	end
+	hooksecurefunc(box, "SetPoint", Follow)
+	hooksecurefunc(box, "SetScale", Follow)
+	if GroupLootContainer_Update then hooksecurefunc("GroupLootContainer_Update", Lay) end
+	Follow()
+	return box
+end
+
 local function Adopt(frame, id, title, editMode, scale, ghost, group)
 	if HUD.Adopted(frame) then return end
 	local system = frame.system ~= nil and NameOf(Enum.EditModeSystem, frame.system)
@@ -190,6 +264,7 @@ function F.AdoptAll()
 		end
 	end
 	F.Alerts()
+	F.Rolls()
 	local reporter = PTR_IssueReporter   -- only on a client with the beta's reporting tool
 	if reporter then Adopt(reporter, "game.PTR_IssueReporter", "Issue reporter", false, true, nil, "screen") end
 end

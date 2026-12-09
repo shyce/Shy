@@ -590,8 +590,9 @@ end
 --                                     stands on no frame, so false
 -- fn(key) runs once, as the nearest of the region's frame and its parents that is hidden shows (a window opened, a
 -- page in it turned to), before anything else waiting there that was asked for later. A job is its fn and its key: asked again it waits
--- once, and found in sight its wait is let go. fn takes the key, so a job holds nothing of its own. A protected frame
--- can't be hooked in a fight: false there.
+-- once, and found in sight its wait is let go. fn takes the key, so a job holds nothing of its own. Nothing waits on
+-- a protected frame, in a fight or out of one: false there. The game refuses to show or hide its own secure frame in
+-- a fight while it carries a script of ours (an action button the game hides when empty).
 --   Shy.EachSeen(set, fn)   fn(region) for every region `set` holds as a key: now for one in sight, else as it shows
 --
 -- A texture's gradient, from one color to another, with nothing made: the game takes the two colors' numbers as
@@ -744,7 +745,8 @@ do
 		while shut and scriptless[shut] do shut = Shut(shut:GetParent()) end
 		if not shut then return false end
 		if not hooked[shut] then
-			if InCombatLockdown() and shut:IsProtected() then return false end
+			-- (A protected frame never takes our OnShow: see the header.)
+			if shut:IsProtected() then return false end
 			if not pcall(shut.HookScript, shut, "OnShow", Shown) then return false end
 			hooked[shut] = true
 		end
@@ -1801,6 +1803,7 @@ end
 --                           made for (ShyDock's tank and healer layouts), when your class can play it. nil when
 --                           none says
 --   Shy.CanFill(class, role) whether a class can play a role (an unlisted class counts as able to do anything)
+--   Shy.Classes()           every class the game has, by class ID: { { id, class, name }, ... } (class: "DRUID")
 --   Shy.SetLayoutRole(role) ShyDock: the layout in use's role, "tank" or "healer", nil for any other
 --   Shy.RoleSays()          how your role is told, in words ("Tank, from your Protection build"), or nil
 -- Bus SHY_ROLE when the answer changes by the build or the layout (the group's own change is the game's
@@ -1826,6 +1829,19 @@ do
 	function Shy.CanFill(class, role)
 		local roles = class and CLASS_ROLES[class]
 		return not roles or roles[role] or false
+	end
+
+	-- Class IDs have gaps (Druid is 11 of 9 classes), so they come from the game's list, not a count.
+	local classes
+	function Shy.Classes()
+		if not classes then
+			classes = {}
+			for _, id in ipairs(C_SpecializationInfo.GetAllClassIDs()) do
+				local name, class = GetClassInfo(id)
+				if class then classes[#classes + 1] = { id = id, class = class, name = name or class } end
+			end
+		end
+		return classes
 	end
 
 	-- The build you play (Build.lua): its role, and its name.

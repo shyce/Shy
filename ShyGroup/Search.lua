@@ -169,9 +169,8 @@ local function SendWho(run, role)
 	if whoPending or S.WhoWait() > 0 then return end
 	local skip = {}
 	local picked = run.classes and next(run.classes) and run.classes
-	for i = 1, GetNumClasses() do
-		local _, class, id = GetClassInfo(i)
-		if id and ((role and not D.CanFill(class, role)) or (picked and not picked[class])) then skip[#skip + 1] = id end
+	for _, c in ipairs(Shy.Classes()) do
+		if (role and not D.CanFill(c.class, role)) or (picked and not picked[c.class]) then skip[#skip + 1] = c.id end
 	end
 	local theirs = BlizzardWhoList()
 	if theirs then theirs:UnregisterEvent("WHO_LIST_UPDATE") end

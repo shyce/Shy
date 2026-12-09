@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.7.4 (9 Dec 2026)
+
+### Fixed
+- **ShyDock:** Loot rolls and the loot window covered your action bars. Every layout gives them a spot beside your character now
+- **ShyGroup:** The class filter in the group finder skipped Druids. They get a button too. Searches for other classes leave them out
+- **ShyQuest:** Crossing another quest's ground on the way to your step stopped the arrow dead. It keeps pointing where you're headed
+- **ShySkin:** Some looks made the loot window and roll cards too see-through to read. They stay solid enough at any Background setting
+- **ShySkin:** Hovering an empty button on your bottom bars in a fight flooded you with blocked-action warnings. The bars stay quiet now
+
 ## 5.7.3 (8 Dec 2026)
 
 ### Fixed

@@ -9,6 +9,8 @@
 -- A button's key and its macro's name are words of ours (Kit:KeyLabel, Kit:NameLabel) over the game's own, put away:
 -- the game's cut both short in a box of its own size. The key still goes red out of range, and a button with no key
 -- shows the game's range dot.
+-- No script of ours goes on a button, its holder or its bar: the game refuses to show or hide its own secure frame in a
+-- fight while it carries one. A button out of sight is dressed from post-hooks on the game's own updates instead.
 
 local ADDON, ns = ...
 local C = Shy.Skin.colors
@@ -87,9 +89,10 @@ end
 -- What each button's key label says (nil: no key), whether its action is out of range, and the label itself.
 local keys, far, labels = {}, {}, {}
 -- The buttons dressed: one out of sight (its bar switched off, no pet, an empty slot the game hides, a stance you
--- don't have) is dressed as it shows. The buttons whose blink is dressed: as the game first starts it, or with the
--- button when it blinks already. And those whose equipped item's mark is: as the game first shows it.
-local dressed, flashes, bordered = {}, {}, {}
+-- don't have) is dressed as the game shows it (Catch). The buttons whose blink is dressed: as the game first starts
+-- it, or with the button when it blinks already. And those whose equipped item's mark is: as the game first shows it.
+-- The bars with a button still waiting.
+local dressed, flashes, bordered, waits = {}, {}, {}, {}
 
 -- The key's ink: the theme's text, the game's red out of range.
 local function KeyInk(label, button)
@@ -212,25 +215,24 @@ local function RecolorButton(kit, button)
 	if label then KeyInk(label, button) end
 end
 
--- Whether a bar (or the extra button) is in sight now; one that can't say is taken to be.
+-- Whether a button is in sight now; one that can't say is taken to be.
 local function Seen(frame)
 	local v = frame:IsVisible()
 	return issecretvalue(v) or v == true
 end
 
--- A button now, or as it shows: its bar's showing, then its own (a protected one that can't be waited on in a fight:
--- now, then). Dressing touches only regions, never the secure button itself.
-local M   -- the part, for a button dressed as it shows
-local function DressButton(button)
-	if not (M and M.on) or dressed[button] then return end
-	if not Seen(button) and Shy.WhenSeen(button, button, DressButton) then return end
-	PaintButton(M, M.kit, button)
-end
-local function DressExtra()
-	if M and M.on then PaintExtra(M, M.kit) end
-end
-local function Bar(bar)
-	for _, button in ipairs(bar.actionButtons) do DressButton(button) end
+-- A bar's buttons in sight, dressed now; the rest wait for the game to show them. It is asked again as the game
+-- decides which of the bar's buttons show (UpdateShownButtons: an action placed, the grid shown while you drag,
+-- forms learned, a pet called). An action button the game updates as it shows (its bar coming into sight) is dressed
+-- then (the Update hook). Dressing touches only regions, never the secure button itself, so it is safe in a fight.
+local function Catch(m, bar)
+	local left = false
+	for _, button in ipairs(bar.actionButtons) do
+		if not dressed[button] then
+			if Seen(button) then PaintButton(m, m.kit, button) else left = true end
+		end
+	end
+	waits[bar] = left
 end
 
 -- Heal fit
@@ -467,7 +469,6 @@ ns.Module({
 	},
 
 	Hook = function(m)
-		M = m
 		bars = {
 			MainActionBar, MultiBarBottomLeft, MultiBarBottomRight, MultiBarLeft, MultiBarRight,
 			MultiBar5, MultiBar6, MultiBar7, StanceBar, PetActionBar, PossessActionBar,
@@ -502,10 +503,16 @@ ns.Module({
 				hooksecurefunc(button, "UpdateButtonArt", function(self)
 					if m.on and dressed[self] then PaintButton(m, m.kit, self) end
 				end)
-				-- The game shows the mark on an item you wear as it updates the button.
+				-- The game shows the mark on an item you wear as it updates the button. It updates an action button
+				-- as it shows, too: one whose bar just came into sight is dressed then.
 				if button.Update and button.Border then
 					hooksecurefunc(button, "Update", function(self)
-						if m.on and dressed[self] and not bordered[self] then PaintBorder(m.kit, self) end
+						if not m.on then return end
+						if not dressed[self] then
+							if Seen(self) then PaintButton(m, m.kit, self) end
+						elseif not bordered[self] then
+							PaintBorder(m.kit, self)
+						end
 					end)
 				end
 				-- The game starts a blink before it shows it: dressed then, the first time.
@@ -522,6 +529,10 @@ ns.Module({
 				for _, button in ipairs(self.actionButtons) do
 					if dressed[button] then PaintFill(m, m.kit, button) end
 				end
+			end)
+			-- (Runs at every hover of a button: one look-up unless a button of the bar waits.)
+			hooksecurefunc(bar, "UpdateShownButtons", function(self)
+				if m.on and waits[self] then Catch(m, self) end
 			end)
 		end
 		hooksecurefunc(MainActionBar, "UpdateDividers", function(self)
@@ -554,13 +565,13 @@ ns.Module({
 		end)
 	end,
 
-	-- (A button out of sight is dressed as it shows: Bar. A paint over itself lets go of what it doesn't touch again.)
+	-- (A button out of sight is dressed as the game shows it: Catch. A paint over itself lets go of what it doesn't
+	-- touch again. The extra button is dressed now, shown or not: the game shows it in a fight.)
 	Paint = function(m, kit)
 		slim = Slim()
 		wipe(dressed)
-		for _, bar in ipairs(bars) do Bar(bar) end
-		local extra = ExtraActionButton1
-		if Seen(extra) or not Shy.WhenSeen(extra, extra, DressExtra) then PaintExtra(m, kit) end
+		for _, bar in ipairs(bars) do Catch(m, bar) end
+		PaintExtra(m, kit)
 		PaintMainBar(m, kit)
 		ns.Claim("barText", true)
 		FitButtons(m)
@@ -583,6 +594,7 @@ ns.Module({
 			wipe(dressed)
 			wipe(flashes)
 			wipe(bordered)
+			wipe(waits)
 			ns.Claim("barText", false)
 			FitButtons(m)
 		end

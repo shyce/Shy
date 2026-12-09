@@ -48,7 +48,8 @@ M = ns.Module({
 	end,
 	Paint = function(m, kit)
 		local frame = Frame()
-		local set = ns.Window(kit, frame, { portrait = false, game = true, x = frame.ClosePanelButton })
+		-- (Read at a glance over the world: its ground never as clear as a low Background.)
+		local set = ns.Window(kit, frame, { portrait = false, game = true, x = frame.ClosePanelButton, read = true })
 		m.native = set.native == true
 		if m.native then return end
 		ns.ScrollBar(kit, frame.ScrollBar)

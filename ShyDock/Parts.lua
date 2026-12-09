@@ -1388,3 +1388,142 @@ function P.List(g, now, c, s)
 	end
 	return list
 end
+
+-- Loot: where the loot window and the loot rolls stand. Beside your character's room (Console.Character), where the
+-- eye is: the rolls right of it, the loot window left, each as near the room's side and its middle height as it can
+-- stand clear of every piece the plan lists (P.List), a seam off. The rolls stand on their foot and grow up, a row a
+-- roll (all of them where they fit, else as many as do, the loot window keeping a home before a row more does); the
+-- loot window hangs from its top, and only where nothing else is left may it stand over what shows only at times
+-- (the threat meter, a farming session). A side with no room sends a piece to the other; one with no room at all
+-- gets nil (the game's own place).
+--   P.Loot(g, now, c, s, rolls, loot) -> { rolls = { l, b, r, t }, rows = n, loot = { l, b, r, t } }
+--     rolls   { width, pitch (a row's height, its seam included), rows }, or nil
+--     loot    { width, height }, or nil
+--   c, s as P.List's. Kept while the plan, the cockpit and the sizes are the same.
+-- step: how far apart the places tried stand. skip: kinds a larger piece already covers (a housing's buttons, the
+-- buff row's icons, the pet bar in its deck), and the outline round the unit frames, which takes in the room itself.
+-- least: the rows the rolls keep for the loot window's sake; under that the window goes to the game's own place.
+P.LOOT = { step = 8, least = 2, skip = { button = true, plates = true, buff = true, debuff = true, petbar = true } }
+local Loot = { list = {}, band = {}, out = {}, SIDES = { 1, -1 } }
+
+-- Whether l, b, r, t stands a seam clear of the first n rects in `list` and of `also`.
+function Loot.Clear(list, n, l, b, r, t, also)
+	local S = Console.SEAM - Console.HAIR
+	for i = 1, n do
+		local q = list[i]
+		if l < q[3] + S and r > q[1] - S and b < q[4] + S and t > q[2] - S then return false end
+	end
+	if also and l < also[3] + S and r > also[1] - S and b < also[4] + S and t > also[2] - S then return false end
+	return true
+end
+
+-- The nearest place w by h clear of the first n rects of Loot.list, beside the room on `side` (1: right, -1: left):
+-- its left and bottom, or nil. Tried outward from the room's side at its middle height, nearest first, so the search
+-- stops as soon as nothing nearer is left.
+function Loot.Find(n, w, h, side, room, half, H, also)
+	local S, CORNER, step, HAIR = Console.SEAM, Console.CORNER, P.LOOT.step, Console.HAIR
+	local near = side > 0 and room[3] + S or room[1] - S - w   -- the left edge nearest the room
+	local far = side > 0 and half - CORNER - w or -half + CORNER
+	local across = math.floor(((far - near) * side + HAIR) / step)
+	local low, high = CORNER, H - CORNER - h
+	if across < 0 or high < low then return nil end
+	-- Only what stands across the band searched can be in the way.
+	local x1, x2 = min(near, far) - S, max(near, far) + w + S
+	local band, m = Loot.band, 0
+	for i = 1, n do
+		local q = Loot.list[i]
+		if q[3] > x1 and q[1] < x2 then
+			m = m + 1
+			band[m] = q
+		end
+	end
+	local mid = max(low, min(high, (room[2] + room[4]) / 2 - h / 2))   -- the bottom at the room's middle height
+	local reach = math.ceil(max(mid - low, high - mid) / step)
+	local best, bestL, bestB
+	for i = 0, across do
+		local dx = i * step
+		if best and dx * dx >= best then break end
+		local l = near + side * dx
+		-- 0, -1, 1, -2, 2...: ever further from the middle height.
+		for j = 0, 2 * reach do
+			local k = j % 2 == 0 and j / 2 or -(j + 1) / 2
+			local dy = k * step
+			if best and dx * dx + dy * dy >= best then break end
+			local b = mid + dy
+			if b >= low - HAIR and b <= high + HAIR and Loot.Clear(band, m, l, b, l + w, b + h, also) then
+				best, bestL, bestB = dx * dx + dy * dy, l, b
+			end
+		end
+	end
+	return bestL, bestB
+end
+
+function P.Loot(g, now, c, s, rolls, loot)
+	local out = Loot.out
+	local rw, rp, rn = rolls and rolls[1], rolls and rolls[2], rolls and rolls[3]
+	local lw, lh = loot and loot[1], loot and loot[2]
+	s = s or {}
+	-- (The pieces that come and go are kept by their addons: one that changes is a new table.)
+	if Loot.g == g and Loot.now == now and Loot.c == c and Loot.rw == rw and Loot.rp == rp and Loot.rn == rn
+		and Loot.lw == lw and Loot.lh == lh and Loot.threat == s.threat and Loot.stand == s.stand and Loot.farm == s.farm
+		and Loot.deck == s.deck then return out end
+	Loot.g, Loot.now, Loot.c, Loot.rw, Loot.rp, Loot.rn, Loot.lw, Loot.lh = g, now, c, rw, rp, rn, lw, lh
+	Loot.threat, Loot.stand, Loot.farm, Loot.deck = s.threat, s.stand, s.farm, s.deck
+	-- What stands on the screen, less what a larger piece covers: your character's room and what stays first, then
+	-- what shows only at times (`faint`: the threat meter in a fight, a farming session).
+	local list, n = Loot.list, 1
+	local half, H = now.screen / 2, now.height
+	local room = Console.Character(now.screen, H)
+	list[1] = room
+	local parts = P.List(g, now, c, s)
+	for pass = 1, 2 do
+		for _, part in ipairs(parts) do
+			if not P.LOOT.skip[part.kind] and (part.faint == true) == (pass == 2) then
+				n = n + 1
+				list[n] = part
+			end
+		end
+		if pass == 1 then Loot.firm = n end
+	end
+	for i = n + 1, #list do list[i] = nil end
+	Loot.n, Loot.room, Loot.half, Loot.H = n, room, half, H
+	out.rolls, out.rows, out.loot = nil, nil, nil
+	if not rw then
+		out.loot = Loot.Window(lw, lh, -1, nil)
+		return out
+	end
+	-- The rolls clear of everything: every row, right then left, with the loot window somewhere; fewer rows (down to
+	-- P.LOOT.least) before the window goes without a home; else the most rows alone.
+	local alone, aloneRows
+	for rows = rn, 1, -1 do
+		local h = rows * rp - Console.SEAM
+		for _, side in ipairs(Loot.SIDES) do
+			local l, b = Loot.Find(n, rw, h, side, room, half, H)
+			if l then
+				local rect = { l, b, l + rw, b + h }
+				local window = (rows >= min(rn, P.LOOT.least) or not alone) and Loot.Window(lw, lh, -side, rect) or nil
+				if window or not lw then
+					out.rolls, out.rows, out.loot = rect, rows, window
+					return out
+				end
+				if not alone then alone, aloneRows = rect, rows end
+			end
+		end
+	end
+	out.rolls, out.rows = alone, aloneRows
+	return out
+end
+
+-- The loot window's place, w by h: on `side` of the room, else the other, clear of the rolls (`also`); where it
+-- finds none, it may stand over what shows only at times (it comes up as you loot, mostly out of a fight). nil for
+-- no window, or no place.
+function Loot.Window(w, h, side, also)
+	if not w then return nil end
+	local room, half, H = Loot.room, Loot.half, Loot.H
+	for _, n in ipairs({ Loot.n, Loot.firm }) do
+		local l, b = Loot.Find(n, w, h, side, room, half, H, also)
+		if not l then l, b = Loot.Find(n, w, h, -side, room, half, H, also) end
+		if l then return { l, b, l + w, b + h } end
+	end
+	return nil
+end

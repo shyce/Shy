@@ -2565,8 +2565,11 @@ local working                -- quest whose objective led last time (RULES.atWor
 local LEAD = {
 	turned = 150,  -- yards the player may drift from the stop that leads before it is let go
 	handIn = 0.5,  -- a hand-in this share of the way to the lead (or less) goes first
+	jump = 400,    -- yards moved between two builds that no walk covers (the route is built every 150 at most)
 }
-local holding = {}           -- the stop that led last time: .key, and .least (the nearest the player came)
+-- The stop that led last time: .key, .least (the nearest the player came), and .north, .west (where the player
+-- stood then).
+local holding = {}
 
 local function LeadKey(stop)
 	local action = stop.actions and stop.actions[1]
@@ -2623,10 +2626,14 @@ local function Order(stops, led)
 			if not least or yards < least then pick, least = i, yards end
 		end
 		-- The stop that led keeps the lead while the player is on the way to it. It is let go only for a
-		-- reason: it is done or gone, the player has turned away from it, or a hand-in is right here.
+		-- reason: it is done or gone, the player has turned away from it, or a hand-in is right here. Ground
+		-- underfoot is no reason: another quest's work there never takes the lead from it.
 		if #route == 0 then
-			-- A new zone is a new start: nothing is held across it.
-			if holding.map ~= W.map then holding.key, holding.least, holding.map = nil, nil, W.map end
+			-- A new zone is a new start: nothing is held across it. So is a jump (a teleport, a hearth, a
+			-- flight landed): the hold is for a way walked.
+			local jumped = holding.north ~= nil and W.Between(W.north, W.west, holding.north, holding.west) > LEAD.jump
+			if holding.map ~= W.map or jumped then holding.key, holding.least, holding.map = nil, nil, W.map end
+			holding.north, holding.west = W.north, W.west
 			local at, own
 			for i, stop in ipairs(near) do
 				if LeadKey(stop) == holding.key then at, own = i, stop end
@@ -2638,9 +2645,6 @@ local function Order(stops, led)
 					local turned = yards > holding.least + LEAD.turned
 					local handIn = near[pick].kind == "turnin" and own.kind ~= "turnin" and near[pick].yards
 						and near[pick].yards < yards * LEAD.handIn
-					-- Standing at another stop's work is reason enough: it is where the player is.
-					local here = yards > RULES.atWork and (near[pick].among or (Entered(near[pick]).yards or math.huge) <= RULES.atWork)
-					turned = turned or (here and near[pick].kind == "goal") == true
 					-- Once there (RULES.atWork), the nearest goes first as before: the hold is for the way.
 					turned = turned or yards <= RULES.atWork
 					if at ~= pick and not turned and not handIn then
@@ -2655,14 +2659,13 @@ local function Order(stops, led)
 			end
 			holding.key = LeadKey(near[pick])
 		end
-		-- On the ground of an objective still to do, a turn-in just outside it does not take the lead.
+		-- On the ground of the objective that led, a turn-in just outside it does not take the lead.
 		-- The pin stays. The way there is walked once the work is done, not every step around the area.
+		-- (Only the one that led: another quest's ground keeps nothing.)
 		if #route == 0 and near[pick].kind == "turnin" then
-			local keep
 			for i, stop in ipairs(near) do
-				if stop.kind == "goal" and stop.among and (not keep or stop.actions[1].id == working) then keep = i end
+				if stop.kind == "goal" and stop.among and stop.actions[1].id == working then pick = i end
 			end
-			if keep then pick = keep end
 		end
 		-- The objective that led keeps the lead while within RULES.atWork; a turn-in or pickup can still go first.
 		if #route == 0 and near[pick].kind == "goal" then
@@ -2670,8 +2673,9 @@ local function Order(stops, led)
 				local at = Entered(stop)
 				if stop.kind == "goal" and stop.actions[1].id == working and (stop.among or (at.yards and at.yards <= RULES.atWork)) then pick = i end
 			end
-			working = near[pick].actions[1].id
 		end
+		-- (Whatever else leads, no objective is being worked on.)
+		if #route == 0 then working = near[pick].kind == "goal" and near[pick].actions[1].id or nil end
 		local stop = table.remove(near, pick)
 		route[#route + 1] = stop
 		north, west = stop.north, stop.west
@@ -3746,11 +3750,12 @@ local function Detour(stop, lead, grind)
 			if seconds > 2 * EFFORT.handle then return false end
 		end
 	end
-	-- Hysteresis (RULES.atWork): a detoured objective keeps the lead while the player is at it, and
-	-- none takes it while the player is working on the guide's own step.
+	-- Hysteresis (RULES.atWork): a detoured objective keeps the lead while the player is at it, as long as
+	-- one of the guide's next few steps still has it. None takes it while the player is working on the
+	-- guide's own step.
 	if stop.kind == "goal" and not grind then
 		if detoured["goal" .. stop.actions[1].id] then
-			if stop.among or stop.yards <= RULES.atWork then return true end
+			if (stop.among or stop.yards <= RULES.atWork) and Ahead().of["goal" .. stop.actions[1].id] then return true end
 		elseif ledStep == lead.view.step.index and (lead.among or (lead.yards and lead.yards <= RULES.atWork)) and AtWork(lead) then
 			return false
 		end
@@ -3789,13 +3794,16 @@ local function Detour(stop, lead, grind)
 		reach = (grind or placed) and RULES.handInReach or RULES.handInNear
 	elseif stop.kind == "goal" then
 		reach = RULES.workReach
+		local begun = detoured["goal" .. stop.actions[1].id]
+		local fair = placed and stop.yards <= FORWARD.reach * hold and (begun or (stop.yards <= lead.yards and extra <= lead.yards * FORWARD.aside))
+		-- (The guide's next steps are read only where they can matter.)
+		if fair or stop.yards <= reach * hold then soon = Ahead().of["goal" .. stop.actions[1].id] end
+		-- Only the guide's own work goes before its step: an objective one of its next few steps has. Walking
+		-- over the ground of any other quest never takes the lead, however near.
+		if not soon then return false end
 		if placed and not grind then
-			local begun = detoured["goal" .. stop.actions[1].id]
-			local fair = stop.yards <= FORWARD.reach * hold and (begun or (stop.yards <= lead.yards and extra <= lead.yards * FORWARD.aside))
-			-- (The guide's next steps are read only where they can matter.)
-			if fair or stop.yards <= reach * hold then soon = Ahead().of["goal" .. stop.actions[1].id] end
 			-- The step the stop stands in for; once begun, the quest's first step ahead will do.
-			local at = soon ~= nil and fair and not TooHigh(stop) and (Camped(stop) or (begun and soon)) or nil
+			local at = fair and not TooHigh(stop) and (Camped(stop) or (begun and soon)) or nil
 			sooner = at ~= nil and Shorter(stop, lead, at, hold)
 				and (begun or not G.ComesBack(stop.north, stop.west, RULES.onTheWay, FORWARD.back, Reckoned()))
 		end
@@ -3805,11 +3813,10 @@ local function Detour(stop, lead, grind)
 	if stop.yards > reach * hold then return sooner == true end
 	if grind or not placed then return true end
 	if stop.kind == "goal" then
-		-- The guide's step goes first when it is nearer and the objective is in reach from it.
-		-- An objective the guide has a step for soon only detours in passing, or as the shorter walk.
+		-- The guide's step goes first when it is nearer and the objective is in reach from it. Otherwise the
+		-- objective detours in passing, or as the shorter walk.
 		local behind = lead.yards * hold < stop.yards and apart <= reach
-		if soon then return sooner or (not behind and extra <= RULES.inPassing * hold) end
-		if behind then return false end
+		return sooner or (not behind and extra <= RULES.inPassing * hold)
 	elseif stop.kind == "turnin" and lead.yards <= RULES.atWork and lead.yards * hold < stop.yards then
 		-- With the guide's step right here, a turn-in the guide makes later waits.
 		local guides = true

@@ -2,6 +2,9 @@
 -- What each release changed, newest first: its version, its date and its groups (Added, Changed, Fixed),
 -- each line the addon it is about and what you'll notice. Read by What's new.
 Shy.CHANGES = {
+	{ version = "5.7.4", date = "2026-12-09", groups = {
+		{ title = "Fixed", { "ShyDock", "Loot rolls and the loot window covered your action bars. Every layout gives them a spot beside your character now" }, { "ShyGroup", "The class filter in the group finder skipped Druids. They get a button too. Searches for other classes leave them out" }, { "ShyQuest", "Crossing another quest's ground on the way to your step stopped the arrow dead. It keeps pointing where you're headed" }, { "ShySkin", "Some looks made the loot window and roll cards too see-through to read. They stay solid enough at any Background setting" }, { "ShySkin", "Hovering an empty button on your bottom bars in a fight flooded you with blocked-action warnings. The bars stay quiet now" } },
+	} },
 	{ version = "5.7.3", date = "2026-12-08", groups = {
 		{ title = "Fixed", { "ShyCore", "Carrying a piece to a new spot could throw an error over its name label. The label has a font from the start now" }, { "ShyCore", "Pieces that fade in could throw an error when the game hid their opacity from us. They just appear now" } },
 	} },
@@ -52,10 +55,5 @@ Shy.CHANGES = {
 	{ version = "5.4.7", date = "2026-12-02", groups = {
 		{ title = "Changed", { "ShyCore", "If you had your voice addon built in before, you get one gold note after login. It says it works on its own now and where to build it in again" } },
 		{ title = "Fixed", { "ShyCore", "Some notices were cut short when a look used its own letters. They fit their words now" }, { "ShyQuest", "The road to your pin kept its old shape after you zoomed the map. It redraws to fit now" } },
-	} },
-	{ version = "5.4.6", date = "2026-12-02", groups = {
-		{ title = "Added", { "ShySkin", "Setup lists your voice addon under the quest window. Tick it to build it in, or leave it on its own" } },
-		{ title = "Changed", { "ShyCore", "Your voice addon plays in our quest window only when you join it. There's a skip key beside play, and it stays on its own until then" }, { "ShySkin", "The talent window has a search now. Your spec shows a tick, and the game's talent tab opens ours" } },
-		{ title = "Fixed", { "ShySkin", "The talent button in the menu bar sometimes stopped answering clicks after the bar moved. It answers again" }, { "ShySkin", "The talent window lost the game's frames and rings when you wore the game's own look. They stay now" } },
 	} },
 }

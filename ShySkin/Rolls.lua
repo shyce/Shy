@@ -1,5 +1,6 @@
--- Loot rolls: the game's roll frames (GroupLootFrame1 to 4) emptied, a card of ours in each, where the game
--- stands them and at their size. A card answers, in the order you ask:
+-- Loot rolls: the game's roll frames (GroupLootFrame1 to 4) emptied, a card of ours in each, where the frame
+-- stands (the game's column, or the piece that seats it: ShyCore's Frames.lua) and at its size. A card answers, in
+-- the order you ask:
 --   what it is        the item in its slot, its name in its quality's color
 --   is it for you     ShyGear's verdict against what you wear ("Upgrade: +4% damage"), while ShyGear is on
 --   what you may do   Need, Greed and Pass as keys; one the game refuses is dim and says why under the mouse
@@ -231,7 +232,7 @@ local function Card(frame)
 	card:SetPoint("CENTER")
 	card:SetFrameLevel(frame:GetFrameLevel() + 2)
 	card:EnableMouse(true)
-	UI.Panel(card, { hud = true })
+	UI.Panel(card, { hud = true, read = true })   -- (read at a glance over the world: never as clear as a low Background)
 	card.icon = card:CreateTexture(nil, "ARTWORK")
 	card.icon:SetSize(L.slot, L.slot)
 	card.icon:SetPoint("LEFT", L.pad, 1)

@@ -116,6 +116,78 @@ local TRACKER = "shyquest-tracker"
 local LIST = "shyquest-objectives"   -- ShyQuest's own tracker: it hangs where the game's would
 local List
 
+-- Loot: the loot rolls' piece (ShyCore's Frames.lua stands the game's rolls in it) and the game's loot window,
+-- beside your character's room (Parts.lua, P.Loot). The window is seated only while it comes up where the game's
+-- layout keeps it: never at the cursor (the game's own setting) or with a gamepad, nor once you moved it in the
+-- game's Edit Mode. Sizes in UIParent units, kept tables filled again.
+local LOOT = { rolls = {}, loot = {}, top = {}, s = {}, setting = "lootundermouse" }
+A.Loot = LOOT   -- exposed for inspection
+
+function LOOT.Frame() return rawget(_G, "LootFrame") end
+
+function LOOT.Seatable()
+	local frame = LOOT.Frame()
+	if not (frame and HUD.Adopted(frame)) then return false end
+	if C_CVar.GetCVarBool("lootUnderMouse") or InputUtil.IsGamepadUIEnabled() then return false end
+	return frame:IsInDefaultPosition()
+end
+
+-- How far the window's header stands up past the frame's top (ShySkin's window head, the look's growth).
+function LOOT.Rise()
+	return Shy.UI.HeadGrowFor(Shy.UI.HEAD.window)
+end
+
+function LOOT.Plan(g, now)
+	local F = HUD.Frames
+	local box = F and F.ROLLS and HUD.Find(F.ROLLS.id)
+	local rolls, loot
+	if box then
+		local k = box:GetScale()
+		rolls = LOOT.rolls
+		rolls[1], rolls[2], rolls[3] = box:GetWidth() * k, F.RollPitch() * k, F.ROLLS.frames
+	end
+	if LOOT.Seatable() then
+		local frame, k = LOOT.Frame(), LOOT.Frame():GetScale()
+		loot = LOOT.loot
+		loot[1], loot[2] = frame:GetMaxPossibleWidth() * k, frame:GetPanelMaxHeight() * k + LOOT.Rise()
+	end
+	if not (rolls or loot) then return nil end
+	local s, skin, farm = LOOT.s, Shy.addons.Skin, Shy.addons.Farm
+	s.deck, s.arrange = T.db.deck, T.db.arrange
+	s.top = Shy.Top and Shy.Top.Plan(true, LOOT.top) or nil
+	s.stand = skin and skin.StandPiece and skin:StandPiece() or nil
+	s.threat = ThreatPiece()
+	s.farm = farm and farm.Piece and farm:Piece() or nil
+	return ns.Parts.Loot(g, now, ns.Layout.Fighting(now), s, rolls, loot)
+end
+
+-- The rolls' piece: beside your character, standing on its foot. Returns a point, or nil.
+function LOOT.RollsAt(g, now)
+	local plan = LOOT.Plan(g, now)
+	local r = plan and plan.rolls
+	if r then return "BOTTOMLEFT", "BOTTOM", r[1], r[2] end
+	return nil
+end
+
+-- The loot window at its place in the plan (nil: given back to the game).
+function LOOT.Seat(plan)
+	local frame = LOOT.Frame()
+	local box = frame and HUD.Adopted(frame)
+	if not box then return end
+	local r = plan and plan.loot
+	if r and LOOT.Seatable() then
+		local x, y = r[1], r[4] - LOOT.Rise()
+		local was = box.given
+		if not (was and was[1] == "TOPLEFT" and was[2] == "BOTTOM" and was[3] == x and was[4] == y) then
+			HUD.SetHome(box, { "TOPLEFT", "BOTTOM", x, y })
+		end
+		LOOT.seated = true
+	elseif LOOT.seated then
+		LOOT.seated = false
+		if box.given then HUD.SetHome(box, nil) end
+	end
+end
+
 -- By box id, in stacking order from the wing up:
 --   at(g, now)   position: box point, screen point, x, y
 --   piece        part of the cockpit while `at` returns a slot: docked there with no mover of
@@ -175,6 +247,7 @@ local HOMES = {
 			local C = ns.Console
 			return "TOPRIGHT", "TOPRIGHT", -(C.CORNER + now.map.width + C.SEAM), -C.CORNER - (now.topStack or 0)
 		end },
+	{ id = "game.GroupLootContainer", at = function(g, now) return LOOT.RollsAt(g, now) end },   -- the loot rolls (LOOT)
 	{ id = FARM, at = FarmAt },   -- the top left's corner (ShyFarm's session)
 	{ id = HOW, at = HowAt },     -- how to play: under the session while it shows, else its own corner
 	{ id = "shyrogue-poisons", stack = 134 },
@@ -682,6 +755,7 @@ local function Restore()
 	List(nil)
 	RowsBack()
 	if RacksBack() then ns.Rack.Touch() end
+	LOOT.Seat(nil)
 end
 
 -- A watched box shown or hidden: A.Stirred says when the column is arranged again. Sized: the next frame, once for
@@ -1328,6 +1402,8 @@ local function Stack(again)
 			end
 		end
 	end
+	-- The loot window beside your character, clear of the rolls (asked once with them: the same plan).
+	LOOT.Seat(LOOT.Plan(g, now))
 end
 
 -- The column's head while the map stands low (Head), by the plan the screen was last arranged by: Auras.lua stands
@@ -1680,8 +1756,11 @@ function A.Start()
 	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:RegisterEvent("UI_SCALE_CHANGED")
 	events:RegisterEvent("DISPLAY_SIZE_CHANGED")
-	events:SetScript("OnEvent", Shy.Clocked("ShyDock arrange: the game's news", function(_, event)
-		if event == "PLAYER_REGEN_ENABLED" then
+	events:RegisterEvent("CVAR_UPDATE")   -- the loot window at the cursor, or where the layout keeps it (LOOT)
+	events:SetScript("OnEvent", Shy.Clocked("ShyDock arrange: the game's news", function(_, event, setting)
+		if event == "CVAR_UPDATE" then
+			if type(setting) == "string" and setting:lower() == LOOT.setting then A.Soon(event) end
+		elseif event == "PLAYER_REGEN_ENABLED" then
 			if waiting == "pieces" then Pieces() elseif waiting then A.Apply("fight over") end
 		elseif event ~= "GROUP_ROSTER_UPDATE" or Grouped() then
 			A.Soon(event)

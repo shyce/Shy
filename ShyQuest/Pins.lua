@@ -94,7 +94,7 @@ local LEG = {
 	miniLine = 0.65,  -- scale of lines on the minimap
 	miniClear = 0.16,
 	miniClearLow = 0,  -- a pin within this share of the minimap's range fades, to this much at its middle
-	miniYou = 10,  -- the minimap trail starts this far from its middle, clear of the player arrow
+	miniYou = 10,  -- the minimap trail is cut this far from the player; its first piece then runs in to the arrow's outline
 	glide = 0.3,  -- seconds the leading pin takes to slide along the rim to where the trail now leaves
 	homeEvery = 0.2,  -- seconds a reading of whether the player is home on the lit ground is kept (ns.Home)
 }
@@ -448,14 +448,15 @@ local function Hints(pin)
 	end
 	if stop.kind == "zone" then
 		first[2] = pin.picked and "Hide quest givers" or "Show quest givers"
-		return { first, { "right", stop.chosen and "Let the route choose" or "Head there" } }
+		return { first, { "right", ns.GoWords(stop) } }
 	end
 	-- (A step or an errand is taken as on the card: ns.TakeHint. A ride or your own place, the route goes by already.)
 	local take = ns.TakeHint and ns.TakeHint(stop)
 	if stop.kind == "errand" or stop.kind == "way" then return { take and { "right", take } or nil } end
 	if stop.party then return { first } end
 	if stop.kind == "guide" or stop.kind == "fly" then return { first, take and { "right", take } or nil } end
-	return { first, { "right", stop.chosen and "Remove from my route" or "Go here next" } }
+	-- (A right click on a pin acts at once, so the hint names the action, in the menus' words: ns.GoWords.)
+	return { first, { "right", ns.GoWords(stop) } }
 end
 
 -- A pin on either map: a painted picture of its thing (mark:SetPainted), as big as the game's own beside it
@@ -832,7 +833,7 @@ end
 local function ServiceTip(pin)
 	local service = pin.service
 	if not service then return end
-	local hints = ns.Plan and { { "left", ServiceStop(service) and "Remove from my route" or "Go here next" } } or nil
+	local hints = ns.Plan and { { "left", ServiceStop(service) and ns.SAY.untake or ns.SAY.take } } or nil
 	UI.Tip(pin, service.thing.name, service.thing.title or SERVICES[service.kind].what,
 		{ side = "RIGHT", note = W.Yards(W.Distance(service.map, service.x, service.y)), hints = hints })
 end
@@ -1893,6 +1894,8 @@ local function LayYou()
 	local way, at, short
 	-- (Into the cave a stop is in, not onto the hill over it: W.Prefer.)
 	if stop and stop.north and W.Known() then way, at, short = ns.TrailWay(stop) end
+	-- (Shut in where you stand, no way out on foot: no straight line through the rock either. NoPath.lua.)
+	local shut = stop ~= nil and stop.noWay ~= nil and stop.noWay.shut == true
 	-- (short: the ground knows no way up to the stop. The line ends at the foot of it, where the way does,
 	-- and nothing is drawn on to the pin: that would run through whatever seals it.)
 	local path = you.path
@@ -1925,7 +1928,7 @@ local function LayYou()
 	record.x, record.y, record.to, record.way, record.at = x, y, to, way, at
 	if not you.Kept(way or false, onward or false, shownMap, width, height, to.unit, to.rim or false, to.x or false, to.y or false,
 		to.off or false, you.color or false, short or false, at == "working", stop and stop.north or false, stop and stop.west or false,
-		lo, not behind and x, not behind and y, Maps.TrailColor()) then
+		lo, not behind and x, not behind and y, Maps.TrailColor(), shut) then
 		Begin(youPen, to.unit)
 		-- (Its strokes are found under the mouse: ns.LEGS.Hit.)
 		Maps.Tag(youPen, "you")
@@ -1952,7 +1955,7 @@ local function LayYou()
 			local within = you.Within(x, y, lo, hi)
 			if within and onward then
 				first, final = onward, path.n
-			elseif within and at ~= "working" and not short and stop and stop.north then
+			elseif within and at ~= "working" and not short and not shut and stop and stop.north then
 				local sx, sy = WorldOnMap(shownMap, stop.continent, stop.north, stop.west, true)
 				if sx then
 					-- (The place itself, kept before the path's first point.)
@@ -4942,8 +4945,8 @@ miniAt.walkers, miniAt.list, miniAt.walks, miniAt.picked = {}, {}, {}, false
 function miniAt.Pin(stop, kind, lit, count)
 	Walkers(stop, lit, miniAt.walkers)
 	local pin = miniPins:Next()
-	-- (Your body's is never too small to hide the game's gravestone: miniAt.Cover. The trail to it ends a seam
-	-- short of the skull, as it does while the pin waits inside the game's arrow.)
+	-- (The body's pin is never smaller than the game's gravestone: miniAt.Cover. Where the trail to it ends is
+	-- worked out as the trail is laid: miniAt.Trail.)
 	local body = stop.tone == "body"
 	local sized = body and math.max(miniScale, miniAt.Cover()) or miniScale
 	local drawn = kind == "goal" and stop.mark == "buy" and "buy" or kind
@@ -4963,7 +4966,7 @@ function miniAt.Pin(stop, kind, lit, count)
 		and was.tone == tone and was.mood == mood and was.letter == letter and was.under == under and was.sign == sign
 		and was.signTone == signTone and was.subject == subject and was.held == held
 	pin.stop, pin.next, pin.sized, pin.drawn = stop, false, sized, drawn
-	pin.rim = count and 0 or body and miniAt.Skull(pin) + miniAt.SEAM or PIN.miniSize * LEG.rim * sized
+	pin.rim = (count or body) and 0 or PIN.miniSize * LEG.rim * sized
 	pin.inside = Inside(stop)
 	pin.standsAt, pin.picked = place, held
 	if held then miniAt.picked = stop end
@@ -4997,33 +5000,42 @@ local ChooseMini
 miniAt.AHEAD, miniAt.AGAIN, miniAt.KEEP, miniAt.GLIDING, miniAt.WAY_ASKS = 2, 1.1, 250, 0.1, 5
 miniAt.WAY_WAITS = 20
 -- SLACK: the share of the room a pin has before it shows otherwise that the player may walk and no pin be looked
--- at again (PlaceMiniPins). START: pixels walked on the plate before the trail's start is looked at again.
-miniAt.SLACK, miniAt.START = 0.98, 0.5
--- While you're a ghost the game marks your body on the minimap itself, and no addon can move or hide either mark.
--- Near you it is a gravestone on the body's own place. Further off it is a red arrow toward the body, its middle on a
--- ring BODY_RING of the way out, and it shows well before the body nears the rim. The body's pin stands on the body's
--- own place at full strength and is never too small to hide the stone (miniAt.Cover). It never stands nearer the rim
--- than just inside the arrow: there it waits, a seam between the skull and the arrow's tail whichever way the arrow
--- turns, so the arrow points on from it (miniAt.Rings). The trail ends at the skull. It gives way only under your
--- own arrow.
--- In the minimap's own units (the game's marks grow with the map and with its Icon Scale): the stone is 12 by 16 at
--- most (Shy.Maps.BODY.stone); the arrow's tail and the shadow under it end ARROW_IN in from its middle; your own
--- arrow reaches ME from its own.
-miniAt.BODY_RING, miniAt.ARROW_IN, miniAt.SEAM, miniAt.ME = 0.875, 11, 3, 8
--- "arrow" (your body lies past where its pin may stand: the pin waits inside the game's arrow), "stone" (the pin
--- stands on the body's own place), or nil: no ghost, or the pin isn't the body's. With either, miniAt.Rings' two.
--- sin, cos: how the minimap is turned.
-function miniAt.Body(pin, continent, north, west, reach, radius, sin, cos)
+-- at again (PlaceMiniPins).
+miniAt.SLACK = 0.98
+-- The player's arrow, for the trail that starts on it (Shy.Maps.ARROW): the direction it points on the minimap
+-- (x, y, from the `facing` last read: miniAt.Face) and the game's Icon Scale (read at the beat). The trail's pen
+-- holds this table (SetupMini).
+miniAt.arrow = { scale = 1, facing = false }
+
+-- The body on the minimap, while a ghost.
+-- The game draws its own marks there and no addon can move or hide them: a gravestone on the body's place
+-- while it is near, and further off a red arrow toward it, the arrow's middle on a ring BODY_RING of the way out
+-- to the rim. The trail leads to the body. The body's pin (the skull) is hidden while the body is far. It shows on
+-- the body's own place once that place is on the minimap's face, where it covers the gravestone (miniAt.Cover).
+-- It never waits at the rim or beside the game's arrow.
+--   SKULL   when the skull shows. "face": the body's place is on the face, far enough in that the skull stays
+--           SEAM clear of the game's arrow (miniAt.Ring). "reach": only once the body is in reach, when the card
+--           says "Your body is here".
+--   HOLD    a skull comes on this share of the radius inside that ring and goes off at the ring, so it does not
+--           flicker at the edge
+--   TOUCH   the trail ends this far inside the skull's outline, so no ground shows between them
+-- In the minimap's units (the game's marks grow with the map and its Icon Scale): the gravestone is 12 by 16 at
+-- most (Shy.Maps.BODY.stone); the red arrow's tail and shadow end ARROW_IN in from its middle.
+miniAt.SKULL = "face"
+miniAt.BODY_RING, miniAt.ARROW_IN, miniAt.SEAM, miniAt.HOLD, miniAt.TOUCH = 0.875, 11, 3, 0.03, 1
+-- Whether the skull shows for the leading pin: true (on the body's place), false (the body is too far), or nil
+-- when the pin isn't the body's. In "face" mode also the ring it shows inside, as a share of the minimap's radius.
+-- shown: whether the skull showed at the last look. sin, cos: how the minimap is turned.
+function miniAt.Body(pin, shown, continent, north, west, reach, radius, sin, cos)
 	local stop = pin and pin.stop
-	if not (stop and stop.tone == "body" and stop.north and stop.continent == continent and UnitIsGhost("player")) then
-		return nil
-	end
+	if not (stop and stop.tone == "body" and stop.north and stop.continent == continent) then return nil end
+	if miniAt.SKULL == "reach" then return stop.among == "body" end
 	local east, up = west - stop.west, stop.north - north
 	local far = math.sqrt(east * east + up * up)
-	if far <= 0 then return "stone", miniAt.Rings(pin, radius, 0, 1) end
-	east, up = east / far, up / far
-	local ring, short = miniAt.Rings(pin, radius, east * cos + up * sin, up * cos - east * sin)
-	return far > ring * reach and "arrow" or "stone", ring, short
+	local dx, dy = 0, 1
+	if far > 0 then dx, dy = (east * cos + up * sin) / far, (up * cos - east * sin) / far end
+	local ring = miniAt.Ring(pin, radius, dx, dy)
+	return far / reach <= (shown and ring or ring - miniAt.HOLD), ring
 end
 -- The game's own scale for what it draws on the minimap (Edit Mode's Icon Scale), which its marks of the body take.
 function miniAt.Icons()
@@ -5046,13 +5058,17 @@ end
 function miniAt.SkullToward(pin, dx, dy)
 	return PIN.miniSize * ns.BODY_SIDE * Maps.BodyReach(dx, dy) * pin.sized
 end
--- With your body toward (dx, dy) on the minimap: the ring its pin stands no further out than, the skull a seam
--- inside the game's arrow, and the ring the trail is cut at while the pin waits there, a seam short of the skull.
--- Both as shares of the minimap's radius.
-function miniAt.Rings(pin, radius, dx, dy)
-	local arrow = miniAt.ARROW_IN * miniAt.Icons() + miniAt.SEAM
-	local at = math.max(0, miniAt.BODY_RING - (arrow + miniAt.SkullToward(pin, dx, dy)) / radius)
-	return at, at - (miniAt.SkullToward(pin, -dx, -dy) + miniAt.SEAM) / radius
+-- Whether a stop is the body's while no body is led to: the player is alive again and the route is not built
+-- again yet. Such a stop gets no pin and no trail.
+function miniAt.Past(stop)
+	local death = ns.Death
+	return stop ~= nil and stop.tone == "body" and death ~= nil and death.Leads ~= nil and not death.Leads()
+end
+-- The ring the body's pin shows inside, as a share of the minimap's radius, with the body toward (dx, dy) on the
+-- minimap. On it the skull is SEAM clear of the tail of the game's red arrow.
+function miniAt.Ring(pin, radius, dx, dy)
+	local arrow = miniAt.ARROW_IN * miniAt.arrow.scale + miniAt.SEAM
+	return math.max(0, miniAt.BODY_RING - (arrow + miniAt.SkullToward(pin, dx, dy)) / radius)
 end
 -- laid: what the trail was last laid from (miniAt.Stands); lays: how many times it has been; walked: the walks.
 miniAt.laid, miniAt.lays, miniAt.walked = {}, 0, { n = 0 }
@@ -5115,7 +5131,7 @@ end
 -- comes first; clear of the pin at the end.
 -- Along a way it begins at the way's corner behind the player, not where they stand: laid again while they
 -- walk the same stretch, every piece is where it stood and nothing of it is set again (Shy.Maps' strokes set
--- only what moved). Shy.Maps.Start cuts it to begin clear of the player's arrow.
+-- only what moved). Shy.Maps.Start hides what is behind the player and starts the line on the player's arrow.
 -- Returns how many there are. miniAt.short: it stops short of the place. miniAt.onward: the way's smoothed
 -- point its second point is (miniAt.Toward). miniAt.leadX, leadY: where its last stretch runs on to, when
 -- it was cut short there (the trail's link leads on toward it, not to where the laying stopped).
@@ -5214,10 +5230,18 @@ function miniAt.Trail(to, shot, north, west)
 	-- (The player is on the level the way sets out on.)
 	if not behind then depth[1] = depth[2] or 0 end
 	miniAt.short = short
-	-- (Nothing of its start is cut here. Shy.Maps.Start keeps it clear of the arrow, standing and as the player
-	-- walks on: one that began a way off them would read as left. Its points are counted from its first, too:
-	-- miniAt.Toward.)
-	return Trim(adding.count, 0, short and 0 or to.rim)
+	local tail = short and 0 or to.rim
+	-- The body: with its skull shown the trail ends TOUCH inside the skull's outline, on the side the trail comes
+	-- from. With no skull it runs to the body's place.
+	if not short and stop.tone == "body" and miniAt.skull then
+		local count = adding.count
+		local dx, dy = xs[count - 1] - xs[count], ys[count - 1] - ys[count]
+		local long = math.sqrt(dx * dx + dy * dy)
+		if long > 0 then tail = math.max(0, miniAt.SkullToward(to, dx / long, dy / long) - miniAt.TOUCH) end
+	end
+	-- (Its start is not cut here. Shy.Maps.Start puts it on the player's arrow at every frame. Its points are
+	-- counted from its first, too: miniAt.Toward.)
+	return Trim(adding.count, 0, tail)
 end
 
 -- The trail's point the player walks toward as ShyWay has it (the way's `at`, read at the beat), for
@@ -5365,16 +5389,6 @@ end
 function miniAt.Wait(pin, px, py, radius, square, scale)
 	local stop = pin.stop
 	scale = pin.sized or scale
-	if miniAt.arrowed then
-		-- (Your body: inside the game's arrow, straight toward it, as the arrow stands. It never glides.)
-		local far = math.sqrt(pin.fx * pin.fx + pin.fy * pin.fy)
-		if far > 0 then
-			local share = miniAt.ring / far
-			pin.glided = nil
-			miniAt.Hold(pin, Minimap, pin.fx * share * radius / scale, pin.fy * share * radius / scale)
-			return
-		end
-	end
 	local x, y = miniAt.Rim(pin.fx, pin.fy, px, py, radius, square)
 	local now = GetTime()
 	if pin.glided == stop and pin.glidedFor == R.built and pin.gx then
@@ -5493,6 +5507,10 @@ end
 function miniAt.Beat(now, carried)
 	miniAt.turns = C_CVar.GetCVarBool("rotateMinimap") and true or false
 	miniAt.square = Shy.MinimapShape() == "SQUARE"
+	-- The Icon Scale sizes the player's arrow. A new one: the arrow's direction is forgotten, so miniAt.Face
+	-- reports a change and the trail's start is placed again.
+	local arrow, icons = miniAt.arrow, miniAt.Icons()
+	if icons ~= arrow.scale then arrow.scale, arrow.facing = icons, false end
 	-- Already on the lit ground: the area is the direction. No ribbon is asked for, and none is kept. (Unless the
 	-- way in changes level: then it is laid as anywhere, ns.Home.)
 	-- Carried: no way to walk.
@@ -5527,18 +5545,34 @@ function miniAt.Wake(seconds)
 	if miniAt.driver then miniAt.driver:Wake(seconds) end
 end
 -- Whether what the minimap shows can be changing as you go: a key moving you, your place moved since the last frame
--- (a flight, a fall), or turning round on a minimap that turns with you. Turning the camera on one that doesn't
--- changes nothing on it: it rests.
+-- (a flight, a fall), or turning round. A turn shows on a minimap that turns with you, and on any minimap while a
+-- trail starts on your arrow (miniAt.faces): the arrow turns, and the trail's start with it.
 -- (A loading screen lets every key go.)
 miniAt.MOVES = { PLAYER_STARTED_MOVING = true, PLAYER_STOPPED_MOVING = false, PLAYER_ENTERING_WORLD = false,
 	PLAYER_STARTED_TURNING = true, PLAYER_STARTED_LOOKING = true }
 function miniAt.Going()
 	if not Shy.Moving() then return false end
-	if miniAt.walking or miniAt.turns then return true end
+	if miniAt.walking or miniAt.turns or miniAt.faces then return true end
 	local north, west = W.Here()
 	local moved = north ~= miniAt.wentNorth or west ~= miniAt.wentWest
 	miniAt.wentNorth, miniAt.wentWest = north, west
 	return moved
+end
+
+-- Sets the direction the player's arrow points on the minimap (miniAt.arrow.x, y): up on a minimap that turns
+-- with the player, else the player's facing. No direction while the game gives no facing. Returns whether it
+-- changed. facing: GetPlayerFacing's answer, or nil.
+function miniAt.Face(facing)
+	local arrow = miniAt.arrow
+	local now = miniAt.turns and 0 or facing
+	if now == arrow.facing then return false end
+	arrow.facing = now
+	if now then arrow.x, arrow.y = -math.sin(now), math.cos(now) else arrow.x, arrow.y = nil, nil end
+	return true
+end
+-- The trail's start placed again on the arrow, for a player who only turned. Nothing else on the minimap moved.
+function miniAt.Restart(north, west)
+	if miniAt.startX then Maps.Start(miniYou, miniAt.startX, miniAt.startY, LEG.miniYou, miniAt.Toward(north, west)) end
 end
 
 -- Every frame while anything shows. Standing still with nothing new, nothing is set. Walking, the
@@ -5561,7 +5595,7 @@ local function PlaceMiniPins()
 		Finish(miniYou)
 		miniAt.laid.shot, miniAt.lays = nil, miniAt.lays + 1
 		LayMiniWalks()
-		miniAt.stale, miniAt.room, miniAt.waiter, miniAt.startX = true, nil, nil, nil
+		miniAt.stale, miniAt.room, miniAt.waiter, miniAt.startX, miniAt.faces = true, nil, nil, nil, false
 		if Ground then Ground.PlaceMini() end
 		-- (Where you are comes back with a move, or a new place: motion wakes it then.)
 		return false
@@ -5587,13 +5621,20 @@ local function PlaceMiniPins()
 		clocks.beat:Lap(debugprofilestop() - from)
 	end
 	local home, square = miniAt.home, miniAt.square
-	local facing = miniAt.turns and GetPlayerFacing() or 0
+	-- The player's facing can be nil or secret (an instance): the view is then not turned, and the arrow has no
+	-- direction (miniAt.Face).
+	local faces = GetPlayerFacing()
+	if issecretvalue(faces) then faces = nil end
+	local facing = miniAt.turns and faces or 0
+	-- faced: the arrow points another way than at the last frame. The trail's start is placed again for it.
+	local faced = miniAt.Face(faces)
 	local v = miniAt.view
 	-- Standing still between two beats with nothing new, the ground at rest (Ground.MiniRests): placed again for
 	-- the same view, nothing would be set. (At a beat it is all placed: whatever else is read is seen then.)
 	local last = miniAt.shot
 	if not (beat or moved or miniAt.stale or miniAt.gliding) and last and last.ok and last.gen == miniAt.gen and facing == miniAt.facing
 		and reach == v.reach and radius == v.radius and continent == v.continent and (not Ground or Ground.MiniRests()) then
+		if faced then miniAt.Restart(north, west) end
 		return miniAt.Busy()
 	end
 	miniAt.facing = facing
@@ -5608,17 +5649,17 @@ local function PlaceMiniPins()
 	local shot, plate = miniAt.Carry(v)
 	local drawn = shot ~= miniAt.shot or shot.gen ~= miniAt.gen
 	-- Standing still with nothing new: the plate has not moved, nor anything on it.
-	if not (drawn or miniAt.stale or miniAt.gliding or moved) then return miniAt.Busy() end
+	if not (drawn or miniAt.stale or miniAt.gliding or moved) then
+		if faced then miniAt.Restart(north, west) end
+		return miniAt.Busy()
+	end
 	miniAt.north, miniAt.west = north, west
-	-- (Your body, as the game marks it now: miniAt.Body.)
-	local body, ring, short = miniAt.Body(miniHeading, continent, north, west, reach, radius, sin, cos)
-	local arrowed, stoned = body == "arrow", body == "stone"
-	-- (It comes onto its own place or leaves it: every pin is looked at again.)
-	local turned = body ~= miniAt.bodied
-	miniAt.arrowed, miniAt.ring, miniAt.bodied = arrowed, ring, body
-	local cut = radius
-	if arrowed then cut = radius * math.max(0, short) / Maps.RIM end
-	miniAt.Mask(cut, square and not arrowed)
+	-- The body's skull: shown or not (miniAt.Body). When that changes every pin is looked at again and the trail
+	-- is laid again, since it ends at the skull or at the body's place.
+	local skull, ring = miniAt.Body(miniHeading, miniAt.skull, continent, north, west, reach, radius, sin, cos)
+	local turned = skull ~= miniAt.skull
+	miniAt.skull = skull
+	miniAt.Mask(radius, square)
 	local px, py = miniAt.On(shot, north, west)
 	-- SetPoint offsets are in the pin's own scale.
 	local scale = miniScale
@@ -5644,27 +5685,29 @@ local function PlaceMiniPins()
 					out = square and math.max(math.abs(lx), math.abs(ly)) or math.sqrt(lx * lx + ly * ly)
 					pin.fx, pin.fy = lx, ly
 				end
-				-- (Your body far off waits inside the game's arrow, in a corner too. Nearer it stands on its own place, over
-				-- the game's gravestone: miniAt.Body.)
-				local ringed = arrowed and pin == miniHeading
-				local graved = stoned and pin == miniHeading
-				local waiting = ringed or (out >= PIN.edge and not graved)
+				-- The body's pin never waits at the rim. Its skull shows on the body's place or not at all (miniAt.Body).
+				-- pin.on stays true while the skull is hidden, so the trail is still laid to the body.
+				local body = skull ~= nil and pin == miniHeading
+				local waiting = not body and out >= PIN.edge
 				local shown = here and (not waiting or pin.next)
-				pin.on, pin.near = shown, here and not waiting
+				if body then shown = here and skull end
+				pin.on, pin.near = body and here or shown, here and not waiting
 				local far, touch
 				if here then
 					local spare = math.abs(out - PIN.edge)
-					if not waiting and not graved then spare = math.min(spare, out - LEG.miniClear) end
-					if pin == miniHeading and stop.tone == "body" then
-						-- (Your body comes onto its own place or leaves it: looked at again there. And where it meets your arrow.)
+					if body then
+						-- Looked at again where the skull comes on or goes off, and where it meets the player's arrow.
 						far = math.sqrt(pin.fx * pin.fx + pin.fy * pin.fy)
-						if ring then spare = math.min(spare, math.abs(far - ring)) end
-						if graved then
-							touch = (miniAt.ME + miniAt.Skull(pin)) / radius
-							-- (It changes only between touching your arrow and being gone under it.)
+						spare = math.huge
+						if ring then spare = math.abs(far - (skull and ring or ring - miniAt.HOLD)) end
+						if skull then
+							touch = (Maps.ARROW.tip * miniAt.arrow.scale + miniAt.Skull(pin)) / radius
+							-- (It changes only between touching the arrow and being gone under it.)
 							local gone = touch * Maps.BODY.gone
 							spare = math.min(spare, far > touch and far - touch or far < gone and gone - far or 0)
 						end
+					elseif not waiting then
+						spare = math.min(spare, out - LEG.miniClear)
 					end
 					if spare < room then room = spare end
 				end
@@ -5676,8 +5719,8 @@ local function PlaceMiniPins()
 					-- (A pin over the player's arrow fades with its nearness, so the arrow shows through. The skull on the
 					-- gravestone keeps its strength until the two meet: Shy.Maps.Clear.)
 					local clear = out < LEG.miniClear and (LEG.miniClearLow + (1 - LEG.miniClearLow) * out / LEG.miniClear) or 1
-					if graved then clear = Maps.Clear(far, touch) end
-					local alpha = math.floor((ringed and 1 or waiting and PIN.waiting or (stop.party and 0.75 or 1) * clear) * 255 + 0.5) / 255
+					if touch then clear = Maps.Clear(far, touch) end
+					local alpha = math.floor((waiting and PIN.waiting or (stop.party and 0.75 or 1) * clear) * 255 + 0.5) / 255
 					if alpha ~= pin.alphaAs then
 						pin.alphaAs = alpha
 						pin:SetAlpha(alpha)
@@ -5704,10 +5747,10 @@ local function PlaceMiniPins()
 	-- them, on it or off it (Shy.Maps.Start: off it, its link leads on from where they stand, and nothing of the
 	-- trail is laid again for that). (Chosen anew, and all it was laid from the same: it stands, miniAt.Stands.)
 	local to = miniHeading
-	local relay = drawn or (to and to.on or false) ~= miniAt.trailOn
+	local relay = drawn or turned or (to and to.on or false) ~= miniAt.trailOn
 	if miniAt.stale and not relay then relay = not miniAt.Stands(to, shot, north, west) end
-	-- (Its start is looked at again every START pixels walked: Shy.Maps.Start cuts it again only every few.)
-	if not relay and (not miniAt.startX or (px - miniAt.startX) ^ 2 + (py - miniAt.startY) ^ 2 >= miniAt.START ^ 2) then
+	-- Its start is put on the player's arrow at every frame that gets here, so it never trails the arrow.
+	if not relay then
 		Maps.Start(miniYou, px, py, LEG.miniYou, miniAt.Toward(north, west))
 		miniAt.startX, miniAt.startY = px, py
 		-- Laid short of the place (AHEAD of the reach along the way): laid again from here, back to AHEAD,
@@ -5736,6 +5779,8 @@ local function PlaceMiniPins()
 		LayMiniWalks(shot, plate)
 	end
 	miniAt.stale, miniAt.shot, miniAt.gen, miniAt.gliding = false, shot, shot.gen, false
+	-- (A trail laid starts on the arrow: the frame also runs while the player only turns, miniAt.Going.)
+	miniAt.faces = miniYou.firstPiece ~= nil
 	if waiter then miniAt.Wait(waiter, px, py, radius, square, scale) end
 	return miniAt.Busy()
 end
@@ -5794,8 +5839,11 @@ local function DrawMini(how)
 		local places, _, way, leading = TheWay(PIN.guide)
 		lap = Lap("minimap chosen: the way ahead", lap)
 		for _, place in ipairs(places) do
-			local pin = Pin(Stands(place), "step", place.lit, place.number)
-			if place.lit and not miniHeading then miniHeading = pin end
+			local stop = Stands(place)
+			if not miniAt.Past(stop) then
+				local pin = Pin(stop, "step", place.lit, place.number)
+				if place.lit and not miniHeading then miniHeading = pin end
+			end
 		end
 		-- Everything else on the current zone's map, merged within a pin's reach in yards at this zoom
 		-- (objectives within PIN.same, as on the zone map).
@@ -5842,6 +5890,7 @@ local function DrawMini(how)
 		-- at takes the trail instead.
 		local pointed = you.Pointed()
 		local lead = pointed or R.stops[1]
+		if miniAt.Past(lead) then lead = nil end
 		if (pointed or not miniHeading) and lead and lead.kind ~= "zone" and lead.north then
 			ns.StopKey(lead, "lead")
 			miniHeading = Pin(lead, ns.StopMark(lead), true)
@@ -5890,6 +5939,13 @@ local function DrawMini(how)
 	if how ~= "others" then miniAt.Show() end
 end
 ChooseMini = DrawMini
+
+-- Death.lua calls this when the player dies, releases or comes back to life. Alive again, the minimap's pins
+-- are chosen again at once, so the body's trail and skull are gone in that frame and not when the route is
+-- next built.
+function ns.BodyNews()
+	if miniAt.Past(miniHeading and miniHeading.stop) then DrawMini() end
+end
 
 -- What a told drawing left (DrawMini), a piece at a time until look.TURN milliseconds have gone since `from`: the
 -- ground under the pins, the objectives' camps a few at a time, the marks off the route once all are chosen.
@@ -5987,6 +6043,8 @@ local function SetupMini()
 	miniAt.plate:SetPoint("CENTER", Minimap, "CENTER", 0, 0)
 	miniYou = Pen(miniDriver, "CENTER", Minimap, false, true)
 	miniYou.mask = miniAt.mask
+	-- The trail starts on the player's arrow (Shy.Maps.ARROW).
+	miniYou.arrow = miniAt.arrow
 	-- (Its link: the piece that leads to it from where the player stands, off it. Shy.Maps.Start.)
 	miniYou.link = Pen(miniDriver, "CENTER", Minimap, false, true)
 	miniYou.link.mask = miniAt.mask
@@ -6036,8 +6094,8 @@ local function SetupMini()
 		local move = miniAt.MOVES[event]
 		if move ~= nil then
 			if event ~= "PLAYER_STARTED_TURNING" and event ~= "PLAYER_STARTED_LOOKING" then miniAt.walking = move end
-			-- (Turning or looking round shows only on a minimap that turns with you.)
-			if move and (event == "PLAYER_STARTED_MOVING" or miniAt.turns) then miniAt.Wake() end
+			-- (Turning or looking round shows on a minimap that turns with you, and where a trail starts on your arrow.)
+			if move and (event == "PLAYER_STARTED_MOVING" or miniAt.turns or miniAt.faces) then miniAt.Wake() end
 		elseif event == "MINIMAP_UPDATE_ZOOM" then
 			miniAt.Wake()
 		elseif type(name) == "string" and name:lower() == "rotateminimap" then

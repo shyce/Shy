@@ -109,7 +109,6 @@ local WORDS = {
 	pickSay = "From your bags or what you wear", worn = "You wear it", inBags = "In your bags", inBagsN = "%d in your bags",
 	noTargets = "Nothing you have takes this enchant",
 	favorite = "Favorite", unfavorite = "Not a favorite", track = "Track", untrack = "Stop tracking",
-	addFavorite = "Add to favorites", dropFavorite = "Take out of favorites",
 	trackSay = "Its reagents count up on your screen as you gather them.",
 	link = "Link", post = "Post it in", theirs = "%s [%s]",
 	profit = "Profit", forProfit = "Make for profit", learnProfit = "Learn for profit", paying = "%d make a profit",
@@ -117,7 +116,7 @@ local WORDS = {
 	vendorPays = "A vendor pays", reagentsCost = "Reagents", profitCell = "Profit", lossCell = "Loss", noPrice = "No price",
 	afterCut = "after the auction house's %d%% cut", lack = "You're missing %s of them",
 	lackPoor = "You're missing %s of them, more than you have", recipeCost = "The recipe costs %s", payback = ", paid back in %d",
-	showAll = "Show all",
+	showAll = "Show all", noneHidden = "Nothing is hidden.",
 }
 -- The secondary professions' cards: the game's painting and words for each.
 local SECONDARY = {
@@ -562,10 +561,12 @@ local function ClearTarget()
 	Stale()
 end
 
--- What you have that takes the enchant shown, the game's own list of them: a click on one picks it.
+-- What you have that takes the enchant shown, the game's own list of them: a click on one picks it, and the one
+-- picked is marked. (The slot's × and its right click let it go.)
 local function WriteTargets(root)
 	if not picked then return end
 	local id = picked.recipeID
+	root:CreateTitle(WORDS.target)
 	local shown = 0
 	for _, guid in ipairs(C_TradeSkillUI.GetEnchantItems(id, {}) or {}) do
 		local at = C_Item.GetItemLocation(guid)
@@ -574,7 +575,9 @@ local function WriteTargets(root)
 			local quality = C_Item.GetItemQuality(at)
 			local c = quality and ITEM_QUALITY_COLORS[quality]
 			local name = C_Item.GetItemName(at) or ""
-			local entry = root:CreateButton(c and Hued(c, name) or name, function()
+			local entry = root:CreateRadio(c and Hued(c, name) or name, function()
+				return target ~= nil and target.guid == guid
+			end, function()
 				target = { recipe = id, guid = guid }
 				Stale()
 			end)
@@ -583,7 +586,7 @@ local function WriteTargets(root)
 			shown = shown + 1
 		end
 	end
-	if shown == 0 then root:CreateTitle(WORDS.noTargets) end
+	if shown == 0 then root:CreateInfo(WORDS.noTargets) end
 end
 
 -- A secure button: mouse only, acting on the release (a press can start nothing here).
@@ -832,30 +835,46 @@ local function Hidden()
 	return n
 end
 
--- The funnel's menu. The game's two calls take opposite senses: a source is set filtered, a slot set shown.
+-- The funnel's menu: sources and slots, each a row whose flyout ticks them, how many are shown at its right; then
+-- Show all, greyed while nothing is hidden. The game's two calls take opposite senses: a source is set filtered, a
+-- slot set shown.
+local function Ticked(item) return ("%d of %d"):format(UI.MenuTicked(item)) end
 local function WriteFilters(root)
-	root:CreateSection(Global("SOURCES"))
-	for _, i in ipairs(Sources()) do
-		root:CreateCheckbox(Global("BATTLE_PET_SOURCE_" .. i), function() return not C_TradeSkillUI.IsRecipeSourceTypeFiltered(i) end,
-			function()
-				C_TradeSkillUI.SetRecipeSourceTypeFilter(i, not C_TradeSkillUI.IsRecipeSourceTypeFiltered(i))
-				Stale()
-			end)
+	root:CreateTitle(Global("FILTER"))
+	local sources = Sources()
+	if #sources > 0 then
+		local row = root:CreateButton(Global("SOURCES"))
+		for _, i in ipairs(sources) do
+			row:CreateCheckbox(Global("BATTLE_PET_SOURCE_" .. i), function() return not C_TradeSkillUI.IsRecipeSourceTypeFiltered(i) end,
+				function()
+					C_TradeSkillUI.SetRecipeSourceTypeFilter(i, not C_TradeSkillUI.IsRecipeSourceTypeFiltered(i))
+					Stale()
+				end)
+		end
+		row:SetDetail(Ticked)
 	end
-	root:CreateSection(Global("TRADESKILL_FILTER_SLOTS"))
-	for i = 1, Slots() do
-		root:CreateCheckbox(C_TradeSkillUI.GetFilterableInventorySlotName(i), function() return not C_TradeSkillUI.IsInventorySlotFiltered(i) end,
-			function()
-				C_TradeSkillUI.SetInventorySlotFilter(i, C_TradeSkillUI.IsInventorySlotFiltered(i))
-				Stale()
-			end)
+	local slots = Slots()
+	if slots > 0 then
+		local row = root:CreateButton(Global("TRADESKILL_FILTER_SLOTS"))
+		for i = 1, slots do
+			row:CreateCheckbox(C_TradeSkillUI.GetFilterableInventorySlotName(i), function() return not C_TradeSkillUI.IsInventorySlotFiltered(i) end,
+				function()
+					C_TradeSkillUI.SetInventorySlotFilter(i, C_TradeSkillUI.IsInventorySlotFiltered(i))
+					Stale()
+				end)
+		end
+		row:SetDetail(Ticked)
 	end
 	root:CreateDivider()
-	root:CreateButton(WORDS.showAll, function()
+	local all = root:CreateButton(WORDS.showAll, function()
 		C_TradeSkillUI.ClearRecipeSourceTypeFilter()
 		C_TradeSkillUI.ClearInventorySlotFilter()
 		Stale()
-	end):SetEnabled(Hidden() > 0)
+	end)
+	if Hidden() == 0 then
+		all:SetEnabled(false)
+		all:SetTooltip(WORDS.noneHidden)
+	end
 end
 
 -- A small section word over a hairline that fades out ("REAGENTS"): the one the vendor and the trainer wear too.
@@ -930,19 +949,24 @@ local function Row(i)
 		-- A right click on one you know: the game's favorite and tracking, as its own list has them.
 		if button == "RightButton" then
 			if not (r.learned and Local()) then return end
+			-- (Two ticks under the recipe's name. Each shows its state. The menu stands on the row.)
+			local favorite = r.favorite == true
+			local tracked = Trackable(r) and C_TradeSkillUI.IsRecipeTracked(id, false) == true
 			UI.ContextMenu(self, function(root)
-				root:CreateButton(r.favorite and WORDS.dropFavorite or WORDS.addFavorite, function()
-					C_TradeSkillUI.SetRecipeFavorite(id, not r.favorite)
+				root:CreateTitle(r.name)
+				root:CreateCheckbox(WORDS.favorite, function() return favorite end, function()
+					favorite = not favorite
+					C_TradeSkillUI.SetRecipeFavorite(id, favorite)
 					Stale()
 				end)
 				if Trackable(r) then
-					local on = C_TradeSkillUI.IsRecipeTracked(id, false)
-					root:CreateButton(on and WORDS.untrack or WORDS.track, function()
-						C_TradeSkillUI.SetRecipeTracked(id, not on, false)
+					root:CreateCheckbox(WORDS.track, function() return tracked end, function()
+						tracked = not tracked
+						C_TradeSkillUI.SetRecipeTracked(id, tracked, false)
 						Stale()
 					end)
 				end
-			end)
+			end, { row = self })
 			return
 		end
 		if IsModifiedClick() then

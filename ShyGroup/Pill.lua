@@ -51,22 +51,21 @@ function Pl.Init()
 		ns.Window.SetOpen(true, People.Unread() > 0 and ns.Window.REPLIES or ns.Window.RUN, true)
 	end
 	-- Minimap button
+	-- The button's menu. A left click opens and closes the window, so the menu offers to open it only while it is
+	-- shut, as its main row. Then the run, the game's own lists, and Settings as the foot's tool.
 	local function ButtonMenu(owner)
 		Shy.UI.ContextMenu(owner, function(root)
 			root:CreateTitle(B.Name(T.suffix))
-			if ns.char.open then
-				root:CreateButton("Close window", function() ns.Window.SetOpen(false) end)
-			else
-				root:CreateButton("Open window", Open)
-			end
+			if not ns.char.open then root:CreateButton("Open window", Open):SetPrimary() end
 			if Run.Get() then
 				root:CreateButton("Finish the run", function() Run.Stop() end)
 			end
-			root:CreateButton("Settings", function() T:OpenOptions() end)
 			if ns.Listing.Available() then
+				root:CreateSection("The game's own")
 				root:CreateButton("Who list", function() ns.Listing.OpenWho() end)
-				root:CreateButton("Default Group Finder", function() ns.Listing.OpenBlizzard() end)
+				root:CreateButton("Group Finder", function() ns.Listing.OpenBlizzard() end)
 			end
+			root:CreateButton("Settings", function() T:OpenOptions() end):SetTool("options")
 		end)
 	end
 
@@ -134,11 +133,12 @@ function Pl.Init()
 			open = function(replies)
 				ns.Window.SetOpen(true, (replies or not run) and ns.Window.REPLIES or ns.Window.RUN, true)
 			end,
+			-- (Its rows under the run's name, which the party piece writes as the header.)
 			menu = function(root)
-				root:CreateButton("Open ShyGroup", Open)
+				root:CreateButton("Open window", Open):SetPrimary()
 				if Run.Get() then root:CreateButton("Finish the run", function() Run.Stop() end) end
 				root:CreateDivider()
-				root:CreateButton("Hide your run", function() Show(false) end)
+				root:CreateButton("Hide it", function() Show(false) end)
 			end,
 		})
 	end

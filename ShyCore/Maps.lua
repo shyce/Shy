@@ -27,6 +27,8 @@
 --        has strayed from it (a journey: lay it again past a little)
 --   pen.link: a pen of the trail's own for the piece that leads to it from off it; pen.far: the furthest
 --        that piece runs, in pen units
+--   pen.arrow = { x, y, scale }: the trail starts on the minimap's player arrow, not on the `head` circle
+--        (see Maps.ARROW). Shy.Maps.ArrowReach(arrow, ux, uy) -> how far the arrow's outline is from its centre
 --   Shy.Maps.Link(pen, ax, ay, bx, by, color, from, to, depth)   -- one piece of a trail by itself, however long
 --   pen.mask: a mask texture every region the pen makes is masked by (the minimap's round rim)
 --   Shy.Maps.TrailColor() -> r, g, b                      -- the trail's color: the theme's accent, as it is now
@@ -773,6 +775,10 @@ local function Air(pen, piece, i, t, thick, color, fall, water, count)
 	if fell <= 0 and wet <= 0 then return thick, color end
 	local AIR = Maps.AIR
 	local base = color or Maps.LIGHT
+	-- A color marked `plain` keeps its tint over water and in a fall. Only the width changes.
+	if type(base) == "table" and base.plain then
+		return thick * (1 + (AIR.fall.thin - 1) * fell) * (1 + (AIR.water.thin - 1) * wet), color
+	end
 	local r, g, b
 	if type(base) == "function" then r, g, b = base() else r, g, b = base[1], base[2], base[3] end
 	local a, w = fell * AIR.fall.share, wet * AIR.water.share
@@ -1035,7 +1041,40 @@ end
 -- stretch itself goes out of sight. Never a line back to the nearest point of it: that reads as "go back".
 -- The link is one piece however long (Maps.Link), laid again once either end has moved `link` pixels, and let
 -- go once they are `back` pixels inside `head` again. It runs no further than pen.far.
-local WALK = { ahead = 16, cut = 2, step = 4, link = 3, back = 2 }
+--
+-- A pen with pen.arrow starts its trail on the minimap's player arrow instead of on a circle round the
+-- player. Start then runs every time it is called, with no `step` or `link` lag:
+--   on the trail    the first piece shown is bent: its start is moved to the arrow's outline, on the straight
+--                   line from the arrow's centre to that piece's end. The trail is still cut on the `head` circle.
+--   off the trail   the link starts on the arrow's outline. It takes over at `bent` of `head` off the trail,
+--                   so the bent piece never turns more than about 45 degrees from the trail.
+local WALK = { ahead = 16, cut = 2, step = 4, link = 3, back = 2, bent = 0.7 }
+
+-- The game's player arrow at the minimap's centre (Interface\Minimap\MinimapArrow, 32 texels square). The game
+-- draws it with its centre on the player and turns it to the player's facing. Its ink is a kite. In texels from
+-- the centre, the arrow pointing up: the tip at (0, tip), the widest points at (wing, -back) and (-wing, -back),
+-- the tail at (0, -tail). Taken as one minimap unit a texel, times the minimap's Icon Scale.
+--   tuck: how far inside the outline a line starts, so no ground shows between the line and the arrow
+--   clear: the shortest link drawn past the outline, and how much wider than the arrow the cut circle is
+-- pen.arrow = { x, y, scale }: the direction the arrow points in the pen's units (y up; nil while the facing
+-- isn't known: the arrow is then taken as a disc of its tip's reach), and the Icon Scale.
+Maps.ARROW = { tip = 9, wing = 7.5, back = 4.5, tail = 9, tuck = 1, clear = 1 }
+
+-- How far the arrow's outline is from its centre toward (ux, uy), a direction of length 1, less ARROW.tuck.
+function Maps.ArrowReach(arrow, ux, uy)
+	local A = Maps.ARROW
+	local scale = arrow.scale or 1
+	local fx, fy = arrow.x, arrow.y
+	if not fx then return math.max(0, A.tip * scale - A.tuck) end
+	local fwd, side = ux * fx + uy * fy, math.abs(ux * fy - uy * fx)
+	-- The kite's front edge (tip to wing) and back edge (wing to tail): the nearer one the ray crosses.
+	local front = (A.tip + A.back) * side + A.wing * fwd
+	local rear = (A.tail - A.back) * side - A.wing * fwd
+	local reach = math.huge
+	if front > 0 then reach = A.wing * A.tip / front end
+	if rear > 0 then reach = math.min(reach, A.wing * A.tail / rear) end
+	return math.max(0, reach * scale - A.tuck)
+end
 
 -- How far (x, y) is from stretch k of points px, py (ending at point k), how far along it its nearest point
 -- falls (unclamped), and that clamped to the stretch.
@@ -1100,10 +1139,13 @@ Whole = function(pen)
 		end
 	end
 	pen.cutTo, pen.headPiece, pen.headAt, pen.seek, pen.firstPiece, pen.lastPiece = nil, nil, nil, nil, nil, nil
+	pen.headBent = nil
 end
 
 -- The ribbon from `at` pen units along it on.
-local function From(pen, at)
+-- arrow, x, y: the pen's arrow and its centre. The first piece shown is bent to start on the arrow's outline
+-- (WALK, above).
+local function From(pen, at, arrow, x, y)
 	local first, last = pen.firstPiece, pen.lastPiece
 	local pool, span0, span1 = pen.lines, pen.span0, pen.span1
 	local k = pen.headPiece or first
@@ -1123,10 +1165,25 @@ local function From(pen, at)
 			KeepStart(set)
 			pen.headPiece, pen.headAt = k, nil
 		end
-		local t = span1[k] > span0[k] and math.max(0, (at - span0[k]) / (span1[k] - span0[k])) or 0
-		-- (Moved under WALK.step pixels: as it stands.)
-		if not pen.headAt or math.abs(pen.headAt - t) * (span1[k] - span0[k]) > pen.unit * WALK.step then
-			pen.headAt = t
+		local t = span1[k] > span0[k] and math.min(1, math.max(0, (at - span0[k]) / (span1[k] - span0[k]))) or 0
+		local dx, dy = 0, 0
+		if arrow then dx, dy = set.bx - x, set.by - y end
+		local long = math.sqrt(dx * dx + dy * dy)
+		if long > 0 then
+			-- Bent: the start's two corners on the arrow's outline, square to the line from the arrow's centre to the
+			-- piece's end. Placed at every call (Fit sets only a stroke that moved).
+			local ux, uy = dx / long, dy / long
+			local reach = math.min(Maps.ArrowReach(arrow, ux, uy), long)
+			local sx, sy = x + ux * reach, y + uy * reach
+			pen.headAt, pen.headBent = t, true
+			for i = 1, set.count do
+				local near = Span(pen, set[i])
+				Ends(set[i].corner, 1, sx, sy, -uy, ux, (near + (SpanEnd(pen, set, set[i]) - near) * t) / 2)
+				Fit(pen, set[i])
+			end
+		-- (Moved under WALK.step pixels: as it stands. A start that was bent is always cut square again.)
+		elseif pen.headBent or not pen.headAt or math.abs(pen.headAt - t) * (span1[k] - span0[k]) > pen.unit * WALK.step then
+			pen.headAt, pen.headBent = t, nil
 			local sx, sy = set.ax + (set.bx - set.ax) * t, set.ay + (set.by - set.ay) * t
 			for i = 1, set.count do
 				-- (As wide as the piece is there: it may narrow along itself.)
@@ -1158,19 +1215,22 @@ end
 -- over at its point `k`. As broad as a trail begins where they stand and as fine as the trail is where it
 -- takes over (all of it out of sight: as fine as it ends), so the two read as one line. No further than
 -- pen.far. path.toX, path.toY: where it leads, for whoever asks where the line goes.
+-- With pen.arrow it starts on the arrow's outline toward (tx, ty), and its ends are placed again at every call.
 local function Linked(pen, path, x, y, tx, ty, head, k)
 	local link = pen.link
 	path.toX, path.toY = tx, ty
 	local dx, dy = tx - x, ty - y
 	local long = math.sqrt(dx * dx + dy * dy)
 	local step = WALK.link * pen.unit
+	local arrow = pen.arrow
+	if arrow and long > 0 then head, step = Maps.ArrowReach(arrow, dx / long, dy / long), Maps.ARROW.clear end
 	if long <= head + step then
 		if link.laid then
 			link.laid = false
 			Maps.Begin(link, 1)
 			Maps.Finish(link)
 		end
-		return
+		return false
 	end
 	local whole, n = path.along[path.n], path.n
 	local to = (k >= n or whole <= 0) and 1 or path.along[k] / whole
@@ -1179,8 +1239,20 @@ local function Linked(pen, path, x, y, tx, ty, head, k)
 	local ax, ay = x + dx * head / long, y + dy * head / long
 	local bx, by = x + dx * run / long, y + dy * run / long
 	local laid = link.laid
-	if laid and laid.k == k and math.abs(laid.ax - ax) + math.abs(laid.ay - ay) < step and math.abs(laid.bx - bx) + math.abs(laid.by - by) < step then
-		return
+	if laid and laid.k == k then
+		if arrow then
+			-- The same piece with its ends moved: only its corners are set again, not its look.
+			if laid.ax ~= ax or laid.ay ~= ay or laid.bx ~= bx or laid.by ~= by then
+				laid.ax, laid.ay, laid.bx, laid.by = ax, ay, bx, by
+				local set, traced = link.lines[1], link.traced
+				if traced and traced.n == 1 then traced.ax[1], traced.ay[1], traced.bx[1], traced.by[1] = ax, ay, bx, by end
+				Lay(link, set, ax, ay, bx, by, set.count)
+				Settle(link)
+			end
+			return true
+		elseif math.abs(laid.ax - ax) + math.abs(laid.ay - ay) < step and math.abs(laid.bx - bx) + math.abs(laid.by - by) < step then
+			return true
+		end
 	end
 	laid = laid or link.was or {}
 	link.laid, link.was = laid, laid
@@ -1193,6 +1265,7 @@ local function Linked(pen, path, x, y, tx, ty, head, k)
 	local level = path.level
 	Maps.Link(link, ax, ay, bx, by, pen.wore, 0, to, ((level[k - 1] or 0) + (level[k] or 0)) / 2)
 	Maps.Finish(link)
+	return true
 end
 
 -- The trail begins clear of a circle `head` across round (x, y) (the player, in the pen's units, as its
@@ -1209,6 +1282,13 @@ function Maps.Start(pen, x, y, head, toward)
 		return nil
 	end
 	local px, py, along, n = path.x, path.y, path.along, path.n
+	-- An arrow pen: the cut circle holds the whole arrow, and the link takes over at WALK.bent of it.
+	local arrow, linkAt = pen.arrow, head
+	if arrow then
+		local A = Maps.ARROW
+		head = math.max(head, math.max(A.tip, A.tail) * (arrow.scale or 1) + A.clear)
+		linkAt = head * WALK.bent
+	end
 	-- The stretch walked on, as a way is walked (Shy.Way.Along): on from the one found last to the next once
 	-- past its end, or plainly on the next (a corner cut); never to a later stretch for being near it, nor
 	-- back. A way round a corner, or in at a door and along the wall, passes near the player again further
@@ -1226,12 +1306,14 @@ function Maps.Start(pen, x, y, head, toward)
 	local at = along[bestAt - 1] + (along[bestAt] - along[bestAt - 1]) * bestT
 	-- Off it: on from where they stand, to the end of the stretch they walk (where a line laid cut short runs
 	-- on to, on its last). path.walked: how far along it they are, whatever of it shows.
-	if link and off >= (link.laid and head - WALK.back * pen.unit or head) then
+	if link and off >= (link.laid and linkAt - WALK.back * pen.unit or linkAt) then
 		local tx, ty = px[bestAt], py[bestAt]
 		if bestAt == n and path.leadX then tx, ty = path.leadX, path.leadY end
-		From(pen, along[bestAt])
+		-- (An arrow pen with the stretch's end too near the arrow for a link: the trail's first piece from there is
+		-- bent to the arrow instead.)
+		local shown = Linked(pen, path, x, y, tx, ty, head, bestAt)
+		From(pen, along[bestAt], not shown and arrow or nil, x, y)
 		path.walked = at
-		Linked(pen, path, x, y, tx, ty, head, bestAt)
 		return off
 	end
 	if link then Unlink(pen) end
@@ -1258,7 +1340,7 @@ function Maps.Start(pen, x, y, head, toward)
 			t0 = 0
 		end
 	end
-	From(pen, at)
+	From(pen, at, arrow, x, y)
 	path.walked = at
 	if bestAt == 2 and bestT == 0 then return math.max(0, off - head) end
 	return off
@@ -1410,16 +1492,6 @@ end
 
 function Maps.ShownMap()
 	return Maps.Canvas():GetMapID()
-end
-
--- What is being worked out for the map, said beside its window's title (nil: nothing any more). True where what
--- draws the map has a title of ours to say it in (ShyMaps' window); false on the game's map, whose frame isn't
--- ours to write on: whoever asks shows it some other way.
-function Maps.Say(words)
-	local own = Shy.addons.Maps
-	if not (own and own.Say and own.WindowShown and own:WindowShown()) then return false end
-	own:Say(words)
-	return true
 end
 
 function Maps.Open(map)
@@ -1989,8 +2061,9 @@ end
 -- drawn at its own (never shrunk from the largest), so the game takes the one nearest a mark on screen by itself.
 --   Shy.Maps.Mark(parent, size) -> mark;   mark:Set(sign, color, lit)   sign: Maps.SIGNS, one of Shy.Hover.GLYPHS,
 --                                           nil for a plate its owner writes on (a number),
---                                           or another addon's own: { sheet, cell, cols, rows }, a cell of its
---                                           sheet (a BLP with its smaller sizes, as Mark.blp)
+--                                           or another addon's own: { sheet, cell, cols, rows, subject }, a cell of
+--                                           its sheet (a BLP with its smaller sizes, as Mark.blp)
+--                                           A sign with a painted picture (Shy.Art; a table's `subject`) wears that.
 local SHEET = Shy.MEDIA .. "Mark"
 local GLYPH_SHARE = 0.56     -- a hover glyph as the sign: this share of the mark's width
 local COLS, ROWS = 8, 4
@@ -2052,9 +2125,10 @@ function Maps.Mark(parent, size)
 	for _, region in ipairs({ bloom, plate, face, bezel }) do UI.Mipped(region, SHEET) end
 	-- ink: the sign's own color, where it isn't the bezel's (unlit) or graphite (lit).
 	function mark:Set(name, color, lit, ink)
-		-- A way of travelling wears the family's painted picture of it (Shy.Art), whole: no plate and no bezel
-		-- round it. Lit, its color is a light of its own shape under it.
-		if Maps.SIGNS[name] and Shy.Art.File(name) then
+		-- A sign with a painted picture (Shy.Art: a way of travelling, another addon's sign naming its `subject`)
+		-- wears it whole: no plate and no bezel round it. Lit, its color is a light of its own shape under it.
+		if type(name) == "table" then name = name.subject and Shy.Art.File(name.subject) and name.subject or name end
+		if type(name) == "string" and Shy.Art.File(name) then
 			pictured, glyphed = true, false
 			plate:Hide()
 			face:Hide()
@@ -2282,11 +2356,12 @@ end
 --   the whole skull lies within, each { how far up its middle is, its reach }, in sides (BodyReach);  shade, wide,
 --   drop: the faint shadow under it (a tight one is drawn in), its size and how far under the picture's middle it
 --   lies, in sides;  gone: Clear's share of `touch` at which a mark is gone
---   blood: the trail to it, whatever the theme: old blood, its gleam a fresher red (not paled toward white)
+--   blood: the trail to it, whatever the theme: old blood, its gleam a fresher red (not paled toward white).
+--   plain: it is not tinted over water or in a fall (mixed with the water's blue it turned grey).
 Maps.BODY = { bone = { 1.00, 0.97, 0.90 }, color = { 1.00, 0.20, 0.20 }, half = 0.45, stone = 24, sink = 0.06,
 	dome = { 0.09, 0.38 }, jaw = { -0.215, 0.335 },
 	shade = { 0.02, 0.02, 0.03, 0.4 }, wide = 1.45, drop = 0.06, gone = 0.4,
-	blood = { 0.46, 0.02, 0.03, gleam = { 0.72, 0.06, 0.05 } } }
+	blood = { 0.46, 0.02, 0.03, gleam = { 0.72, 0.06, 0.05 }, plain = true } }
 
 Maps.SPIRIT = Shy.Art.File("spirit")
 

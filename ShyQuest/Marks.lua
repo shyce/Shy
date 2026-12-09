@@ -6,8 +6,9 @@
 --   its kind's color                   color of its own: red swords to kill, an orchid pouch to loot, a
 --                                      green cog to gather or use, a gold speech bubble to talk, and an
 --                                      ice blue banner for a place to go to or where the data doesn't say;
---                                      a lime weary face for someone to escort; and a red skull where the
---                                      character's body lies while they are dead
+--                                      a lime weary face for someone to escort
+--   in a row, on the card, in a dial   the same painted picture as on a map (PAINT), alone: no glass, no
+--                                      ring. Your body is a skull of bone with an ember in each eye
 --   on a map                           a painted picture of its thing (PAINT), in its own colors with a dark
 --                                      edge, as large as the game's own pins (Shy.Maps.MARKER): no glass,
 --                                      no ring. Nothing glows until it is lit: lit, any mark glows in
@@ -315,8 +316,6 @@ local CELL = { badge = 0, lit = 1, kill = 2, loot = 3, ring = 4, pin = 5, gather
 	buy = 22, weapon = 23, aid = 24, flight = 25, home = 26, potion = 27, herb = 28, talk = 29, go = 30, bloom = 31, body = 32,
 	talent = 33, reset = 34, escort = 35, sail = 36, escortLate = 37, escortDone = 38, tram = 39, pet = 40,
 	zeppelin = 41, skill = 42, dungeon = 43, find = 44, shut = 45, open = 46, bank = 47, mail = 48 }
--- The quest's letters drawn to fill a circle alone (the arrow's dial): as tall as they are, not half the cell.
-local FILLING = { ["!"] = 49, ["?"] = 50 }
 local BLOOM_SCALE = 1.6      -- the bloom's picture is shown this many times the mark's size (the media builder's)
 local FLAT_SHARE = 1.25      -- a flat mark's emblem, of the mark's size (it was drawn to sit inside the ring)
 -- On a map a few kinds stand bare, as the quest list shows them. Your body is the family's skull (Shy.Maps.Body: the
@@ -392,7 +391,7 @@ do
 	PAINT.file, PAINT.lit = {}, {}
 	for _, name in ipairs({ "!", "?", "kill", "loot", "gather", "talk", "go", "escort", "escortLate", "escortDone", "find",
 		"sell", "buy", "potion", "herb", "bank", "mail", "train", "weapon", "aid", "talent", "reset", "skill", "pet",
-		"flight", "home", "sail", "tram", "zeppelin", "dungeon" }) do
+		"flight", "home", "sail", "tram", "zeppelin", "dungeon", "body" }) do
 		local file = Art.File(name)
 		PAINT.file[CELL[name]] = file
 		PAINT.lit[file] = Art.Glow(name)
@@ -457,36 +456,14 @@ local function CellCoords(cell)
 	return { col / COLS, (col + 1) / COLS, row / ROWS, (row + 1) / ROWS }
 end
 
-local function Now(color)
-	if type(color) == "function" then return { color() } end
-	return color
-end
-
--- A round mark as the textures of a frame that draws it itself (a nameplate's tag: Plates.lua), in the
--- form ShyPlates takes a tag: the glass (back), the lit face (face, when lit), what stands on it (the
--- picture) and the bezel (over). Its colors are read now: make it again when the theme changes. No
--- bloom: a nameplate has no room round its mark.
--- `flat` is the same mark for a square home (the compartment of a nameplate's housing, where a disc in
--- a box is a blob at that size): its picture alone, nothing under it and nothing round it, cut to the
--- drawing so it fills the square. It wears the mark's own color (a hand-in's gold); lit, the lighter
--- tint a lit bezel has (a lit white mark: of your color).
-local FLAT_TRIM = 2 / 32     -- the empty margin round the widest picture, as a share of its cell
-local function Trimmed(cell)
-	local coords = CellCoords(cell)
-	local wide, tall = (coords[2] - coords[1]) * FLAT_TRIM, (coords[4] - coords[3]) * FLAT_TRIM
-	return { coords[1] + wide, coords[2] - wide, coords[3] + tall, coords[4] - tall }
-end
-
-function ns.MarkTag(kind, lit, tone)
-	local color, glyph = Look(kind, tone)
-	lit = lit and true or false
-	local face, bezel, _, ink = Layers(kind, color, lit)
-	if kind == "turnin" then glyph, color = CELL["?"], MARK.gold end
-	return { texture = SHEET, coords = CellCoords(glyph), color = Now(ink),
-		back = { coords = CellCoords(CELL.badge), color = WHITE },
-		face = face and { coords = CellCoords(CELL.lit), color = Now(face) } or nil,
-		over = { coords = CellCoords(CELL.ring), color = Now(bezel) },
-		flat = { coords = Trimmed(glyph), color = Now(lit and bezel or color) } }
+-- A mark as the textures of a frame that draws it itself (a nameplate's tag: Plates.lua), in the form ShyPlates
+-- takes a tag: its painted picture alone, in its own colors, the same in a square home (`flat`: the compartment of
+-- a nameplate's housing).
+local WHOLE = { 0, 1, 0, 1 }
+function ns.MarkTag(kind, tone)
+	local _, glyph = Look(kind, tone)
+	local file = PAINT.file[kind == "turnin" and CELL["?"] or glyph]
+	return { texture = file, coords = WHOLE, color = WHITE, flat = { texture = file, coords = WHOLE, color = WHITE } }
 end
 
 -- The cell each of a mark's textures shows, so a mark laid again as it was asks nothing of the game.
@@ -500,20 +477,43 @@ local function Show(texture, cell)
 	texture:Show()
 end
 
--- A cell's SetTexCoord values, for files that draw the pictures themselves (Look.lua, Plates.lua).
--- filling: the picture fills a circle alone (FILLING).
-function ns.MarkPicture(name, filling)
-	return CellCoords(filling and FILLING[name] or CELL[name])
+-- A cell's SetTexCoord values, for files that draw the pictures themselves (Look.lua, Ground.lua).
+function ns.MarkPicture(name)
+	return CellCoords(CELL[name])
 end
 ns.MARK_SHEET = SHEET
 
--- A picture of this sheet as a sign ShyCore's marks wear (Shy.Maps.Mark, a trip's mark): the same table
--- for the same name.
+-- The painted picture of an emblem (a sign, or an objective's kind as ns.ToneSign names it) and its glow; nil for
+-- one with none.
+function ns.EmblemFile(name)
+	local file = PAINT.file[CELL[name]]
+	return file, file and PAINT.lit[file]
+end
+
+-- An emblem's painted picture alone on one texture (a dial once you're there, a log's line), in its own colors.
+local emblemOf = setmetatable({}, { __mode = "k" })
+function ns.SetEmblem(texture, name)
+	local file = ns.EmblemFile(name)
+	if emblemOf[texture] ~= file then
+		emblemOf[texture] = file
+		UI.Mipped(texture, file)
+		texture:SetTexCoord(0, 1, 0, 1)
+		UI.Tint(texture, WHITE)
+	end
+end
+
+-- The same as a hover's picture (Shy.Hover's art).
+function ns.EmblemArt(name)
+	return { (ns.EmblemFile(name)) }
+end
+
+-- A picture of this sheet as a sign ShyCore's marks wear (Shy.Maps.Mark, a trip's mark), naming its painted
+-- picture (subject) where it has one: the same table for the same name.
 local foreign = {}
 function ns.MarkSign(name)
 	local sign = foreign[name]
 	if not sign and CELL[name] then
-		sign = { sheet = SHEET, cell = CELL[name], cols = COLS, rows = ROWS }
+		sign = { sheet = SHEET, cell = CELL[name], cols = COLS, rows = ROWS, subject = Shy.Art.File(name) and name or nil }
 		foreign[name] = sign
 	end
 	return sign
@@ -567,34 +567,22 @@ function ns.StopColor(stop)
 	return sign and SIGN[sign] or nil
 end
 
--- A mark as an inline texture escape, for tooltip lines. One cell each: text can't layer pictures,
--- so an objective is its emblem alone. (Text takes the sheet's nearest size, unblended.)
-local TOP = 64               -- a cell's texels at the sheet's largest
-local INLINE = { pickup = { "!", MARK.gold }, turnin = { "?", MARK.gold } }
--- tone: for an objective, its kind (KIND), whose emblem and color it takes. Each is written once, again only
--- when its color changed: kind -> size -> tone -> { r, g, b, text }. (A few kinds, sizes and tones: it stays small.)
+-- A mark as an inline texture escape, for tooltip lines: its painted picture. (Text takes the file's nearest size,
+-- unblended.) tone: for an objective, its kind (KIND), whose picture it takes. Each is written once: file -> size -> text.
+local INLINE = { pickup = "!", turnin = "?" }
 local written = {}
 function ns.MarkText(kind, size, tone)
-	local look = INLINE[kind]
-	local color = look and look[2] or ns.ToneColor(tone)
-	local sizes = written[kind]
+	local file = ns.EmblemFile(INLINE[kind] or ns.ToneSign(tone))
+	local sizes = written[file]
 	if not sizes then
 		sizes = {}
-		written[kind] = sizes
+		written[file] = sizes
 	end
-	local tones = sizes[size]
-	if not tones then
-		tones = {}
-		sizes[size] = tones
+	local text = sizes[size]
+	if not text then
+		text = ("|T%s:%d:%d|t"):format(file, size, size)
+		sizes[size] = text
 	end
-	local kept = tones[tone or false]
-	if kept and kept[1] == color[1] and kept[2] == color[2] and kept[3] == color[3] then return kept[4] end
-	local cell = CELL[look and look[1] or ns.ToneSign(tone)]
-	local col, row = cell % COLS, math.floor(cell / COLS)
-	local text = ("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d:%d:%d:%d|t"):format(SHEET, size, size, COLS * TOP, ROWS * TOP,
-		col * TOP, (col + 1) * TOP, row * TOP, (row + 1) * TOP,
-		math.floor(color[1] * 255 + 0.5), math.floor(color[2] * 255 + 0.5), math.floor(color[3] * 255 + 0.5))
-	tones[tone or false] = { color[1], color[2], color[3], text }
 	return text
 end
 

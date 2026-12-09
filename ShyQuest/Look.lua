@@ -47,9 +47,7 @@ local CLEAR, WHITE = { 0, 0, 0, 0 }, { 1, 1, 1 }
 local GLYPH = Skin.GLYPH
 local CHECK = Shy.MEDIA .. "GlyphCheck"
 local MARKS = ns.MARK_SHEET
-local PLATE, PLATE_LIT, ASK = ns.MarkPicture("badge"), ns.MarkPicture("lit"), ns.MarkPicture("?")
-local EMBLEM = {}            -- an objective's emblem, by kind (Marks.lua, KIND)
-for kind in pairs(ns.KIND) do EMBLEM[ns.ToneSign(kind)] = ns.MarkPicture(ns.ToneSign(kind)) end
+local PLATE = ns.MarkPicture("badge")
 local CHECK_ATLAS = "ui-questtracker-tracker-check"
 
 -- Every section the tracker can hold (ObjectiveTrackerManager:Init).
@@ -289,47 +287,56 @@ end
 -- (One of each, filled again for each marker: a theme change paints every marker in the tracker. The kit reads
 -- them in the call and keeps none.)
 local AT, ART = { "CENTER", false, "CENTER", 0, 0 }, {}
-local function Art(texture, coords, color, blend)
+local function Art(texture, coords, color, blend, file)
 	ART.coords, ART.color, ART.blend = coords, color, blend
-	kit:Art(texture, MARKS, ART)
+	kit:Art(texture, file or MARKS, ART)
 end
-local function Center(region, on)
+local function Center(region, on, side)
 	AT[2] = on
-	kit:Place(region, MARK, MARK, AT)
+	side = side or MARK
+	kit:Place(region, side, side, AT)
 end
+-- A painted picture's square, so what is drawn of it is MARK across; and its glow's.
+local PICTURE = MARK / ns.PAINT.fill
+local GLOW = PICTURE / ns.PAINT.glowSize
 
 function PaintMarker(button)
 	local style = button.style
 	local ready = style == POIButtonUtil.Style.QuestComplete
 	local M = ns.MARK
-	-- Colors as Marks.lua: gold when ready to turn in, steel otherwise, hover under the mouse. The
-	-- super-tracked or leading quest is the focus color, or, while it is being worked on, the plate lit
-	-- in the color of what it asks for next (KIND).
+	-- Colors as Marks.lua: gold when ready to turn in, none otherwise, hover under the mouse. The super-tracked or
+	-- leading quest is the focus color, or, while it is being worked on, the color of what it asks for next (KIND).
 	local selected = button.selected or (lead ~= nil and button.questID == lead)   -- questID: POIButtonMixin:SetQuestID
 	local tone = style == POIButtonUtil.Style.QuestInProgress and (button.questID and ns.QuestKind(button.questID) or "go") or nil
 	local worked = tone ~= nil and selected
-	local plate = (ready or worked) and PLATE_LIT or PLATE
-	Art(button.NormalTexture, plate, worked and ns.ToneColor(tone) or selected and M.focus or ready and M.gold or M.steel)
+	local file, glow = ns.EmblemFile(ready and "?" or tone and ns.ToneSign(tone) or nil)
+	if file then
+		-- Its painted picture (Marks.lua), alone: no plate. Its glow lies under it in those colors (none while it is
+		-- steel), and in the hover color under the mouse.
+		local lit = worked and ns.ToneColor(tone) or selected and M.focus or ready and M.gold or nil
+		Art(button.NormalTexture, nil, lit or M.steel, nil, glow)
+		kit:Fade(button.NormalTexture, lit and 1 or 0)
+		Center(button.NormalTexture, button, GLOW)
+		Art(button.PushedTexture, nil, M.hover, nil, glow)
+		Center(button.PushedTexture, button, GLOW)
+		Art(button.HighlightTexture, nil, M.hover, "BLEND", glow)
+		Center(button.HighlightTexture, button, GLOW)
+		kit:Hide(button.Glow)
+		Art(button.Display.Icon, nil, WHITE, nil, file)
+		Center(button.Display.Icon, button.Display, PICTURE)
+		return
+	end
+	-- Another style (a lock, a direction): Blizzard's picture, untinted, on the marks' plate.
+	kit:Fade(button.NormalTexture, 1)
+	Art(button.NormalTexture, PLATE, selected and M.focus or M.steel)
 	Center(button.NormalTexture, button)
-	Art(button.PushedTexture, plate, M.hover)
+	Art(button.PushedTexture, PLATE, M.hover)
 	Center(button.PushedTexture, button)
-	Art(button.HighlightTexture, plate, M.hover, "BLEND")
+	Art(button.HighlightTexture, PLATE, M.hover, "BLEND")
 	Center(button.HighlightTexture, button)
 	kit:Hide(button.Glow)
-
-	local display = button.Display
-	local icon = display.Icon
-	if ready then
-		Art(icon, ASK, selected and WHITE or M.onGold)
-		Center(icon, display)
-	elseif tone then
-		-- The emblem of what the quest asks for next, in its color (Marks.lua, KIND).
-		Art(icon, EMBLEM[ns.ToneSign(tone)], worked and M.graphite or ns.ToneColor(tone))
-		Center(icon, display)
-	elseif kit:Has(icon) then
-		-- Another style (a lock, a direction): Blizzard's picture, untinted.
-		kit:Tint(icon, WHITE, true)
-	end
+	local icon = button.Display.Icon
+	if kit:Has(icon) then kit:Tint(icon, WHITE, true) end
 end
 
 -- Quest item and bars

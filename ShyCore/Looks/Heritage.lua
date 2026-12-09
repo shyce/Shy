@@ -241,7 +241,8 @@ UI.LookKind("heritage", {
 do
 local RED = "128-RedButton"
 local WHITE_EDGE = { 1, 1, 1 }   -- the game's own colors
-local HERITAGE_KEY = { EDGE = 32, RIM = 5 }
+-- GLOW: its highlight under the mouse, and at rest on the primary (the one button to press), whatever the shine.
+local HERITAGE_KEY = { EDGE = 32, RIM = 5, GLOW = { LIT = 0.6, PRIME = 0.3 } }
 local Cut = UI.AtlasCut
 local function HeritageMark(f, lit, down, primary)
 	local parts = f.heritageButton
@@ -316,7 +317,7 @@ local function HeritageMark(f, lit, down, primary)
 	-- Its highlight under the mouse, eased in and out as every hover is.
 	Theme.Tint(glow, game and WHITE_EDGE or accent, 1)
 	glow:Show()
-	UI.KeyFade(glow, (lit and not off) and 0.6 or 0)
+	UI.KeyFade(glow, off and 0 or lit and K.GLOW.LIT or (primary and not down) and K.GLOW.PRIME or 0)
 end
 UI.KEY_MAKES.heritage = { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true,
 	build = function(f)

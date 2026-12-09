@@ -1,6 +1,6 @@
 -- Shy.Settings: every setting of every addon in one list, the /shy window's Settings room. An addon column down
 -- its left, the list beside it. The window's one field, over its rail, looks through this list from any room: a
--- setting, an addon's command, a page of the window (a door) and a part to turn on (its own row of the Parts page).
+-- setting, an addon's command, a page of the window (a door) and a part to turn on (its own row of Home's list).
 --
 -- An addon tells its settings as a list, top down, in its own Options.lua:
 --
@@ -481,8 +481,8 @@ local function Model()
 			Add(group, e, nil)
 		end
 	end
-	-- The parts, found by their names: each is its own row of the Parts page, picked right here.
-	local parts, group = Shy.Parts, byKey["room parts"]
+	-- The parts, found by their names: each is its own row of Home's list, picked right here.
+	local parts, group = Shy.Parts, byKey["room home"]
 	if parts and group then
 		for _, item in ipairs(parts.Keys()) do
 			local key = item.key
@@ -675,8 +675,7 @@ end
 -- The list itself (UI.List), once the room has been opened.
 function Settings.List() return room.list end
 
--- Whoever draws rows now: the room, or a page of setup's holding one addon's rows (Settings.Rows). The rows read
--- their width, their parent, their measure and what is lit from it.
+-- What draws the rows: the room. The rows read their width, their parent, their measure and what is lit from it.
 local drawing = room
 
 local function Searching() return drawing.query ~= "" end
@@ -1789,101 +1788,8 @@ local Again = Shy.Clocked("settings: the list read again", function(self)
 	Fill()
 end)
 
--- One addon's settings, the room's own rows, stacked in a page of setup's (a part you turned on): the first `few`
--- that keep a value, then More for the rest, and Fewer back. Only what you pick and its notes: no buttons or ways out.
---   Shy.Settings.Group(suffix)                       that addon's settings as the list holds them; nil when untold
---   Shy.Settings.Rows(parent, width, suffix, few)    -> a frame with :Refresh(); as tall as what it shows
-local hosts = setmetatable({}, { __mode = "k" })   -- each page's rows -> its Lay
-function Settings.Group(suffix) return Model().byKey[suffix] end
-
-function Settings.Rows(parent, width, suffix, few)
-	local f = CreateFrame("Frame", nil, parent)
-	f:SetWidth(width)
-	local host = { listW = width, list = { view = f }, query = "", epoch = 0, parts = {}, ranges = {}, rows = {} }
-	host.measure = UI.Text(f, "", UI.TYPE.note)
-	host.measure:Hide()
-	local open = false
-	f.more = UI.Button(f, "More", S.BUTTON, function()
-		open = not open
-		f:Refresh()
-	end)
-	-- A row of this page lit under the mouse, as the room's are, its way back to the default in reach.
-	local function Lit(row, on)
-		if row.light then row.light:Set(on, false) end
-		host.lit = on and row or nil
-		if row.back then row.back:SetShown(on and Settings.Changed(row.m)) end
-		if on and row.why then UI.Tip(row, row.m.label ~= "" and row.m.label or nil, row.why) elseif not on then UI.TipHide(row) end
-	end
-	local function Lay()
-		local was = drawing
-		drawing = host
-		host.epoch = host.epoch + 1
-		local group = Model().byKey[suffix]
-		local shown, y, kept, caption, rest = {}, 0, 0, nil, 0
-		for _, m in ipairs(group and group.entries or {}) do
-			if m.kind == "section" then
-				caption = Settings.Shown(m) and m or nil
-			-- (Settings you pick, and the notes beside them: a button, a way to another window or to Edit Mode, or a
-			-- piece of an addon's own stays in the Settings room, out of setup's walk.)
-			elseif Settings.Shown(m) and (KEPT[m.kind] or m.kind == "note") then
-				if KEPT[m.kind] then kept = kept + 1 end
-				if not open and kept > few then
-					if KEPT[m.kind] then rest = rest + 1 end
-				else
-					for _, each in ipairs({ caption or false, m }) do
-						if each then
-							-- (Measured before it is made: a row is made at its height, as the room's are.)
-							local tall = Height(each)
-							local row = host.rows[each]
-							if not row then
-								row = Make[each.kind](each)
-								host.rows[each] = row
-								row:HookScript("OnEnter", function(self) Lit(self, true) end)
-								row:HookScript("OnLeave", function(self) Lit(self, false) end)
-							end
-							row:SetHeight(tall)
-							row:ClearAllPoints()
-							row:SetPoint("TOPLEFT", 0, -y)
-							if row.Tell then row:Tell() end
-							if row.Fresh then row:Fresh() end
-							row:Show()
-							shown[row] = true
-							y = y + tall
-						end
-					end
-					caption = nil
-				end
-			end
-		end
-		for _, row in pairs(host.rows) do
-			if not shown[row] then row:Hide() end
-		end
-		drawing = was
-		-- More while some are left out (how many), Fewer once they are all on show.
-		local folds = open or rest > 0
-		f.more:SetShown(folds)
-		if folds then
-			f.more:SetLabel(open and "Fewer" or ("More (" .. rest .. ")"))
-			f.more:ClearAllPoints()
-			f.more:SetPoint("TOPLEFT", S.PAD, -(y + S.NOTE))
-			y = y + S.NOTE + f.more:GetHeight()
-		end
-		local grew = abs(f:GetHeight() - max(1, y)) > 0.5
-		f:SetHeight(max(1, y))
-		if grew and f.changed then f.changed() end
-	end
-	function f:Refresh() Lay() end
-	hosts[f] = Lay
-	Lay()
-	return f
-end
-
 -- What shows the settings read again.
 local function Redraw()
-	-- (A page of setup's holding rows reads again with the room: a change made from its piece, a menu, setup.)
-	for page, lay in pairs(hosts) do
-		if page:IsVisible() then lay() end
-	end
 	if room.dirty or not (room.host and room.filled and room.host:IsVisible()) then return end
 	room.dirty = true
 	room.host:SetScript("OnUpdate", Again)

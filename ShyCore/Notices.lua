@@ -342,7 +342,8 @@ end
 
 local Toggle
 
--- A notice's right-click: its title, its owner's entries, then the way to dismiss it.
+-- A notice's right-click: its title, its owner's entries, then the way to dismiss it, apart and last. The menu
+-- hangs from what was clicked: the notice on the plate, or its heading or a row in the list.
 local function Menu(owner, id)
 	local def = notices[id]
 	if not def then return end
@@ -352,7 +353,7 @@ local function Menu(owner, id)
 		if def.dismiss == false then return end
 		if def.menu then root:CreateDivider() end
 		root:CreateButton(def.dismissText or "Dismiss", function() N.Dismiss(id) end)
-	end)
+	end, { row = owner })
 end
 
 -- One notice's button: a sign (in a ring for an alarm), a count; its stretch of the light and of the hatch.
@@ -1623,7 +1624,13 @@ local function Mouse(frame)
 		local def = speaking and voices[speaking]
 		if not def then return end
 		if button == "RightButton" and def.menu then
-			UI.ContextMenu(self, function(root) def.menu(root) end)
+			-- Headed by what the voice says. With no row of the voice's own there is no menu.
+			UI.ContextMenu(self, function(root)
+				local title = Value(def.title, def)
+				if type(title) == "string" and not issecretvalue(title) and title ~= "" then root:CreateTitle(title) end
+				def.menu(root)
+				if root:Count() == 0 then wipe(root.list) end
+			end)
 		elseif button == "LeftButton" and def.click then
 			def.click(self)
 		end
@@ -1951,10 +1958,13 @@ local BUGS = {
 	dismissText = "Mark them read",
 	menu = function(root)
 		local E = Shy.Errors
-		root:CreateButton("Open the errors", function() E.Open() end)
+		-- (Opening them is what a click does: the main row. Clearing is marked and asks twice.)
+		root:CreateButton("Open the errors", function() E.Open() end):SetPrimary()
 		if E.CopyAll then root:CreateButton("Copy the report", function() E.CopyAll() end) end
-		root:CreateButton("Clear the errors", function() E.Clear() end)
-		root:CreateCheckbox("Show the game's error window", function() return E.Popup() end, function() E.SetPopup(not E.Popup()) end)
+		local clear = root:CreateButton("Clear the errors", function() E.Clear() end)
+		clear:SetDanger()
+		clear:SetConfirm("Clear them?")
+		root:CreateCheckbox("Game's error window", function() return E.Popup() end, function() E.SetPopup(not E.Popup()) end)
 	end,
 	voice = { priority = 20, hold = 3, glyph = BUG, color = CRIMSON, click = function() Shy.Errors.Open() end },
 }

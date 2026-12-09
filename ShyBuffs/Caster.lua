@@ -368,7 +368,7 @@ local function Person(entry)
 	if tip and tip.PersonItems then return tip:PersonItems(person) end
 	return {
 		{ heading = person.name },
-		{ text = "Whisper", click = function() ChatFrameUtil.SendTell(person.name) end },
+		{ text = "Whisper", primary = true, click = function() ChatFrameUtil.SendTell(person.name) end },
 		{ text = "Thank", click = function() C_ChatInfo.PerformEmote("THANK", person.name) end },
 		{ text = "Wave", click = function() C_ChatInfo.PerformEmote("WAVE", person.name) end },
 	}
@@ -405,9 +405,10 @@ function C.Menu()
 			T:Print((hit.name or "that") .. " is yours, or no one knows who cast it.")
 			return
 		end
+		-- (Under the caster's rows the buff's own row stands in a section named for the buff.)
 		items = items or { { heading = hit.name } }
 		if never then
-			if #items > 1 then items[#items + 1] = { divider = true } end
+			if #items > 1 then items[#items + 1] = { heading = hit.name, section = true } end
 			items[#items + 1] = never
 		end
 	elseif #list == 0 then

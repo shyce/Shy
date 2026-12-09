@@ -153,7 +153,7 @@ end
 -- plan still to load: it says nothing until it has started.)
 local function Awake() return started and Shy.addons.Crates == T and not T.asleep end
 
-if Shy.Panel then Shy.Panel.Add({ id = "crates", order = 64, bar = "left", at = "mid", side = "mid", glyph = "trade",
+if Shy.Panel then Shy.Panel.Add({ id = "crates", group = "goods", priority = 45, order = 64, bar = "left", at = "mid", side = "mid", glyph = "trade",
 	label = "Waylaid Crates", desc = "The crates you hold and your Merchant's Favor. Click it to fill them.",
 	hint = "Fill your crates",
 	events = { "CURRENCY_DISPLAY_UPDATE" },

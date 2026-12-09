@@ -520,7 +520,7 @@ local function Items(who, heading)
 	local pings = Pings()
 	local items = Quick({ { heading = heading or who.name } }, who)
 	for _, item in ipairs({
-		{ text = "Whisper", click = function() ChatFrameUtil.SendTell(who.name) end },
+		{ text = "Whisper", primary = true, click = function() ChatFrameUtil.SendTell(who.name) end },
 		{ text = "More emotes", items = Emotes(who) },
 		{ divider = true },
 		{ text = "Invite to group", tip = "Sends an invite and tells them in /say, since invites can be slow to arrive.", click = function()
@@ -540,18 +540,19 @@ local function Items(who, heading)
 		{ text = "Mark", tip = "Puts a raid marker on them.", items = Marks() },
 	}) do items[#items + 1] = item end
 	if pings then items[#items + 1] = { text = "Ping", tip = "Pings them for your group.", items = pings } end
+	-- (Ignore hides them from you at once, so it is marked, last, and asked again.)
 	items[#items + 1] = { divider = true }
 	items[#items + 1] = { text = "Add friend", click = function() C_FriendList.AddFriend(who.name) end }
-	items[#items + 1] = { text = "Ignore", click = function() C_FriendList.AddIgnore(who.name) end }
 	items[#items + 1] = { text = "Copy their name", click = function() UI.ShowCopyBox("Their name", who.name) end }
+	items[#items + 1] = { text = "Ignore", danger = true, color = UI.colors.bad, confirm = "Ignore them?", click = function() C_FriendList.AddIgnore(who.name) end }
 	return items
 end
 
--- Secure rows can't be set up during combat lockdown: they are shown disabled, submenus included.
+-- Secure rows can't be set up during combat lockdown: they are greyed, submenus included, the hover saying why.
 local function Fought(items)
 	if not InCombatLockdown() then return items end
 	for _, item in ipairs(items) do
-		if item.secure then item.disabled, item.detail = true, "after combat" end
+		if item.secure then item.disabled, item.tip = true, "You can use it after the fight." end
 		if item.items then Fought(item.items) end
 	end
 	return items

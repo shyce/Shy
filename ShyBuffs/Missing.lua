@@ -256,7 +256,7 @@ local function Chat(items, list, nearby)
 	if #list == 0 or not (nearby or IsInGroup()) then return end
 	local locked = UI.ChatLocked()
 	local function Line(text, label, slash, asked, who)
-		items[#items + 1] = { text = label, sub = locked and "After the fight" or text, disabled = locked,
+		items[#items + 1] = { text = label, sub = text, disabled = locked, tip = locked and "You can send it after the fight." or nil,
 			secure = { type = "macro", macrotext = slash .. " " .. text },
 			after = function() A.Said(asked, who); Asked() end }
 	end
@@ -270,14 +270,15 @@ local function Chat(items, list, nearby)
 	if items[#items].divider then items[#items] = nil end
 end
 
--- The ask button's menu: what you lack of the buffs that matter, and the lines that ask for it.
+-- The ask button's menu: what you lack of the buffs that matter (the title's line, so a long list never cuts it),
+-- and the lines that ask for it.
 local function Ways()
 	local A = ns.Ask
 	local wanted = A.Major()
-	local items = { { heading = #wanted > 0 and ("Ask for %s"):format(A.Says(wanted)) or "Ask for buffs" } }
+	local items = { { heading = "Ask for buffs", sub = #wanted > 0 and A.Says(wanted) or nil } }
 	Chat(items, wanted, A.Nearby(wanted))
 	if items[2] and items[2].divider then table.remove(items, 2) end
-	if #items == 1 then items[2] = { text = A.ButtonTip(), disabled = true } end
+	if #items == 1 then items[2] = { text = A.ButtonTip(), info = true } end
 	return items
 end
 
@@ -313,6 +314,7 @@ local function Choices(icon)
 	for _, g in ipairs(waiting) do gone = gone and g.name ~= last.name end
 	local gold = UI.colors.alert
 	local nearby = false
+	-- (The best of those not asked yet is the main row: free[1], the list being best first.)
 	local function Giver(g)
 		nearby = nearby or g.near
 		local unit, name = g.unit, g.name
@@ -325,11 +327,12 @@ local function Choices(icon)
 			text = g.first, color = ColorOf(g.class), sub = not shared and g.also and ("also " .. g.also) or nil,
 			icon = g.class and { atlas = GetClassAtlas(g.class:lower()) } or nil,
 			detail = #says > 0 and table.concat(says, " · ") or nil, detailColor = g.when and gold or nil,
+			primary = g == free[1] or nil,
 			click = function() if A.Person(unit, buff, name) then Asked() end end,
 		}
 	end
 	if #waiting > 0 or gone then
-		items[#items + 1] = { heading = "Waiting on" }
+		items[#items + 1] = { heading = "Waiting on", section = true }
 		-- (Whom you asked walked off: still waited on, though there's nobody to click.)
 		if gone then
 			items[#items + 1] = { info = true, text = last.who or "", sub = "Not near you now", detail = Says(last.at),
@@ -337,25 +340,27 @@ local function Choices(icon)
 				icon = last.class and { atlas = GetClassAtlas(last.class:lower()) } or nil }
 		end
 		for _, g in ipairs(waiting) do Giver(g) end
-		if #free > 0 then items[#items + 1] = { heading = buff.item and "Can make it" or "Can cast it" } end
+		if #free > 0 then items[#items + 1] = { heading = buff.item and "Can make it" or "Can cast it", section = true } end
 	end
 	for _, g in ipairs(free) do Giver(g) end
 	if #givers == 0 then
-		items[#items + 1] = { text = last and "Nobody else near can cast it." or "Nobody near can cast it now.", disabled = true }
+		items[#items + 1] = { text = last and "Nobody else near can cast it." or "Nobody near can cast it now.", info = true }
 	end
 	-- (A note under the people, quiet: their whisper asks for more than this.)
 	if shared then items[#items + 1] = { info = true, text = "Whispers ask for " .. shared .. " too", color = UI.colors.dim } end
 	-- (Said aloud, it asks for this one alone: the ask button asks for them all.)
 	Chat(items, { buff }, nearby)
-	-- (A blessing: the one you'd like. Paladins with Shy bless you with it first.)
+	-- (A blessing: the one you'd like, a row whose value is the one picked and whose flyout picks another. Paladins
+	-- with Shy bless you with it first.)
 	if buff.blessing then
 		local B = ns.GroupBuffs
-		items[#items + 1] = { divider = true }
-		items[#items + 1] = { heading = "Blessing you'd like" }
 		local entry = Shy.Settings.Entry("Buffs", "wish")
+		local picks = {}
+		local wish = { text = "Blessing you'd like", items = picks }
 		local function Pick(value, text, sub, id)
-			items[#items + 1] = { text = text, sub = sub, icon = id and C_Spell.GetSpellTexture(id) or nil,
-				on = (ns.T.db.wish or "auto") == value,
+			local on = (ns.T.db.wish or "auto") == value
+			if on then wish.value = text end
+			picks[#picks + 1] = { text = text, sub = sub, icon = id and C_Spell.GetSpellTexture(id) or nil, on = on,
 				click = function() Shy.Settings.Set(entry, value) end }
 		end
 		Pick("auto", "As your build", B.BLESSINGS[B.Usual("player")[1]].say .. " first")
@@ -363,6 +368,8 @@ local function Choices(icon)
 			local b = B.BLESSINGS[kind]
 			Pick(kind, b.say, nil, b.spells[1])
 		end
+		items[#items + 1] = { divider = true }
+		items[#items + 1] = wish
 	end
 	return items
 end

@@ -310,27 +310,16 @@ function ns.UpdateBox()
 	end
 end
 
+-- The window's own rows: what it tracks (the choice in use as the row's value), and sharing your progress. Its
+-- style, when it shows and Settings are the piece's rows, written by the core.
 local function BoxMenu(root)
-	local db = T.db.box
 	if ns.Rep then
 		local track = root:CreateButton("Track")
 		track:SetIcon(UI.MenuGlyph("track"))
-		local data = ns.Rep.On() and ns.Rep.Watched()
-		track:SetSub(data and data.name or "Experience")
-		ns.Rep.Menu(track)
-		root:CreateDivider()
+		track:SetValue(ns.Rep.Tracked)
+		ns.Rep.Menu(track, true)
 	end
-	root:CreateRadio("Card: bar and stat tiles", function() return db.style == "card" end, function()
-		db.style = "card"
-		ns.Refresh()
-	end)
-	root:CreateRadio("Compact: one slim line", function() return db.style == "compact" end, function()
-		db.style = "compact"
-		ns.Refresh()
-	end)
-	root:CreateDivider()
-	root:CreateButton("Share my progress", ns.Share)
-	root:CreateButton("Settings", function() T:OpenOptions() end)
+	root:CreateButton("Share my progress", ns.Share):SetIcon(UI.MenuGlyph("share"))
 end
 
 function ns.SetupBox()

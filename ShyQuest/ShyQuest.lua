@@ -31,7 +31,7 @@ local T = Shy:NewAddon(ADDON, {
 	-- (A character set up before it was a switch had leveling help.)
 	before = { levelling = true },
 	defaults = {
-		floors = {},                   -- which floor you said a place is on, by world: north, west, level (World.lua, W.Learn)
+		floors = {},                   -- floors picked for places by an earlier version, still read: by world: north, west, level (World.lua, Said)
 		dev = false,                   -- gather quest data: the survey and givers' lists (/shy quest dev)
 		survey = { build = "", at = 0, answered = 0, missing = {}, done = false },   -- the quest survey's progress (Survey.lua)
 		offers = {},                   -- what each giver offered or didn't, and what was done then (Log.lua, L.Heard)
@@ -115,8 +115,9 @@ local T = Shy:NewAddon(ADDON, {
 	},
 })
 ns.T = T
+T.inside = ns   -- (Its parts, for the developer's own tools to read.)
 
-ns.MEDIA = "Interface\\AddOns\\ShyQuest\\Media\\"
+ns.MEDIA ="Interface\\AddOns\\ShyQuest\\Media\\"
 
 -- Levelling help: the guide, quests to pick up, zones to go to and the route's errands. Yours to turn on
 -- (T.db.levelling); then below the top level, or at it while this character keeps it on (ns.char.topHelp). Without it
@@ -149,15 +150,146 @@ function ns.Pickups()
 	return T.db.pickups and ns.Levelling()
 end
 
--- The card's right-click menu takes switches from the files that own them (Card.lua, "Errands"):
---   ns.CardSwitch(section, write, kept)   write(root) adds the entries; section: "route" (what leads on its
---                                   own when it's worth it), "errands" (what the route adds on its own),
---                                   "suggestions" (what the card speaks up about).
---                                   kept: an errand's switch that still acts without levelling
---                                   help (the quests you have, getting back to life).
+-- The words for what you can do with a quest, a place, an errand or a guide step. Every menu row, hover hint and
+-- button reads them from here, so one action has the same name on every surface.
+--   take, takeAnyway, untake   it goes first on your route (R.Go, R.Take, R.TakeStep), and off again
+--   now                        done where you stand: there is no place to be taken to
+--   heading                    said in place of `take` on the stop that leads already
+--   details                    the quest's page
+--   map, unmap                 lit on the map with no route to it, and let go
+--   goals, ungoals             a quest's objective lines in the quest window
+--   screen, unscreen           the quest in the quest window and the tracker (the game's quest watch)
+--   done, skip                 a step of your guide
+--   later                      an errand put off (ns.NotNow says until when)
+--   off                        an errand turned off for this character (R.Hush)
+--   top, up, down, clear       the order of what you picked, and all of it dropped
+--   options                    a hint for a click that opens a menu
+--   keep, unkeep               a hint for a click that keeps a hover open, and closes it
+ns.SAY = {
+	take = "Take me there", takeAnyway = "Take me there anyway", untake = "Stop taking me there",
+	now = "Do this now", heading = "You're headed here now",
+	details = "Quest details",
+	map = "Show on the map", unmap = "Hide from the map",
+	goals = "Show objectives", ungoals = "Hide objectives",
+	screen = "Show on screen", unscreen = "Hide from screen", onscreen = "On screen",
+	done = "Mark as done", skip = "Skip this step", skipQuest = "Skip this quest", unskip = "Don't skip it after all",
+	later = "Not now", off = "Turn this errand off",
+	top = "Move to top", up = "Move up", down = "Move down", clear = "Clear my route", clearSure = "Click again to clear it",
+	abandon = "Abandon quest", share = "Share quest", send = "Send this place to",
+	options = "Options", keep = "Keep this open", unkeep = "Close this", point = "Point the arrow here",
+}
+
+-- An errand's "Not now" row. `when` says at the row's right when it is offered again ("until next level").
+function ns.NotNow(root, when, click)
+	local entry = root:CreateButton(ns.SAY.later, click)
+	if when then entry:SetDetail(when) end
+	return entry
+end
+
+-- The Errands list (Card.lua, ErrandsRow) takes its switches from the files that own them:
+--   ns.CardSwitch(section, write, kept)   write(root) adds the checkboxes. section: "quests" (stops for the quests
+--                                   you have), "way" (stops worth making as you travel), "town" (stops in town),
+--                                   "advice" (what the quest window suggests without sending you anywhere).
+--                                   kept: the switch still acts without levelling help.
+-- A checkbox's label is the stop (one to three words). Its detail says when it is offered.
 ns.cardSwitches = {}
 function ns.CardSwitch(section, write, kept)
 	ns.cardSwitches[#ns.cardSwitches + 1] = { section = section, write = write, kept = kept == true }
+end
+
+-- A right-click menu on a frame of a HUD piece, opened from a row. The menu hangs from that row, and the row looks
+-- pressed while the menu is open (Shy.HUD.RowMenu).
+--   frame  what takes the click: the row itself, or a child of it (a mark, a line, a dial)
+--   menu   function(root): writes the menu's rows
+--   row    the whole row's frame, or a function returning it or nil (asked at each click). nil or false: no row,
+--          the menu opens at the mouse (Shy.HUD.Menu)
+-- With a row, the menu is opened by Shy.HUD.RowMenu at the click, which adds the row for that one open. The piece's
+-- own options (box.menuOpts) are never written here.
+-- A row function that finds no row (it returns nil) opens the piece's own menu at the mouse instead
+-- (Shy.HUD.Act.Menu): there is no row to write a row's menu for. Only a frame is ever passed as the row.
+-- (The checks before opening are Shy.HUD.Menu's own: not in Edit Mode, and only while the piece is in use.)
+function ns.HudMenu(box, frame, menu, row)
+	if not row then
+		Shy.HUD.Menu(box, frame, menu)
+		return
+	end
+	frame:EnableMouse(true)
+	frame:HookScript("OnMouseDown", function() box.wasDragged = false end)
+	frame:HookScript("OnMouseUp", function(_, button)
+		if button ~= "RightButton" or Shy.HUD.IsUnlocked() then return end
+		if box.activeFn and box.activeFn() ~= true then return end
+		local to = row
+		if type(to) == "function" then to = to() end
+		if type(to) == "table" then
+			Shy.HUD.RowMenu(box, to, menu)
+		else
+			Shy.HUD.Act.Menu(box, frame)
+		end
+	end)
+end
+
+-- ns.Long: the one rule for words that may be too long for their row, for every surface of ShyQuest.
+--   1. Say less. A step's verb is its mark (! for accept, ? for turn in), so its words are the quest's name. Where
+--      the row's title already is that name, the line is the verb alone. A parenthesised tail is a qualifier
+--      ("(Suspicious Barrel)"): it is written dim after the name, so it is the part that goes to the next line.
+--   2. Wrap, never cut. What is left wraps at a word break, as many lines as it takes, and the row grows. What is
+--      at the right (a distance, a count, XP) stays on the first line.
+--   3. No tooltip is the fix for cut words, and type is not shrunk to fit.
+--   4. Two places are two facts. A guide named for two places ("16-18 Loch Modan/Stormwind") is said by its level
+--      band and the one place the step is in, so the pair is never broken over two lines.
+--   5. A caption of facts joined by a middle dot breaks at a dot. Too long for one line, its first line ends at a
+--      dot and the next fact starts the second line (Card.lua: ZONE.Caption).
+-- A surface applies 2 itself, since its rows have their own heights (Card.lua: ZONE.wrap, ZONE.More).
+--   Long.Split(text) -> verb, name, tail   "Turn in A Dark Threat Looms (Suspicious Barrel)" ->
+--                                          "Turn in", "A Dark Threat Looms", "Suspicious Barrel". nil for a part
+--                                          the words do not have.
+--   Long.Name(text) -> name                a step's words as a title: the quest's name alone. Other words unchanged.
+--   Long.Step(line, named) -> words        a guide line's words for a row that shows its mark (ns.Bullet).
+--                                          named: the row's title, lowercase, so the line does not repeat it.
+--   Long.Guide(name, zone) -> words        a guide's name beside a step: "16-18 Loch Modan" for a step in Loch
+--                                          Modan, "16-18" for a step in neither place. zone: the step's zone by
+--                                          name, or nil. A guide named for one place is returned whole.
+ns.Long = { verbs = { "Turn in ", "Accept " } }
+function ns.Long.Guide(name, zone)
+	local band, places = name:match("^(%d+%-%d+)%s+(.+)$")
+	if not places then return name end
+	-- (A note in brackets after the places, "(Undead)", is not a place.)
+	places = places:gsub("%s*%b()%s*$", "")
+	if not places:find("/", 1, true) then return name end
+	zone = zone and zone:lower()
+	if zone then
+		for part in places:gmatch("[^/]+") do
+			local place = part:match("^%s*(.-)%s*$")
+			local low = place:lower()
+			-- (A guide says "Redridge" for Redridge Mountains, "Stormwind" for Stormwind City.)
+			if low ~= "" and (zone:find(low, 1, true) or low:find(zone, 1, true)) then return band .. " " .. place end
+		end
+	end
+	return band
+end
+function ns.Long.Split(text)
+	local verb
+	for _, each in ipairs(ns.Long.verbs) do
+		if text:sub(1, #each) == each then
+			verb, text = each:sub(1, -2), text:sub(#each + 1)
+			break
+		end
+	end
+	local name, tail = text:match("^(.-)%s*%(([^()]+)%)%s*$")
+	if not name or name == "" then return verb, text, nil end
+	return verb, name, tail
+end
+function ns.Long.Name(text)
+	local verb, name = ns.Long.Split(text)
+	return verb and name or text
+end
+function ns.Long.Step(line, named)
+	if line.done or line.manual or not (line.mark == "pickup" or line.mark == "turnin") then return line.text end
+	local verb, name, tail = ns.Long.Split(line.text)
+	if not verb then return line.text end
+	local dim = tail and (" " .. Shy.UI.Wrap(Shy.UI.colors.dim, "(" .. tail .. ")")) or ""
+	if named and name:lower() == named then return verb .. dim end
+	return name .. dim
 end
 
 local REBUILD_YARDS = 60     -- a log change this far from where the route was built chooses the stops again
@@ -1243,6 +1375,32 @@ function T:Go(map, x, y, title, shared)
 	return true
 end
 
+-- T:Lead(place) -> id      a stop another addon leads you to, ahead of the rest of your route (Plan.lua):
+--                          place = { map, x, y (shares of the map), title, owner (one stop for each), ink (a key of
+--                          Shy.Theme.SIGN: its row, rides, trail and arrow wear it), caption (its caption's words,
+--                          before "· 1 OF 2"), line (under its name) }. Dropped, the rest of the route is as it was
+-- T:LetGo(id)              that stop off your route, the rest untouched
+-- T:Led(owner) -> id, place   the owner's stop on your route (after a reload too), or nil
+-- Bus: SHY_ROUTE_LEFT (id, owner, why) as it leaves: "reached", "back" (Back to guide), "removed" (by hand), "replaced".
+function T:Lead(place)
+	local plan = ns.Plan
+	if not (plan and ns.char and place and place.owner and place.map and place.x and place.y) then return nil end
+	return plan.Lead({ map = place.map, x = place.x * MAP_SHARE, y = place.y * MAP_SHARE, title = place.title,
+		owner = place.owner, ink = place.ink, caption = place.caption, line = place.line })
+end
+
+function T:LetGo(id)
+	if not (ns.Plan and ns.char and id) then return false end
+	return ns.Plan.LetGo(id, "removed")
+end
+
+function T:Led(owner)
+	local stop = ns.Plan and ns.char and ns.Plan.Led(owner)
+	if not stop then return nil end
+	return stop.id, { map = stop.map, x = stop.x / MAP_SHARE, y = stop.y / MAP_SHARE, title = stop.title, owner = stop.owner,
+		ink = stop.ink, caption = stop.caption, line = stop.line }
+end
+
 -- A tour: one stop of your route that goes round several places of a map, a place at a time (Plan.lua). The card
 -- leads to each: near a place it is checked and the next one leads; its menu goes on or stops looking.
 -- T:Tour(map, places, title [, opts])   places: { x, y, ... } shares of the map, in the order gone to; opts.npc: the
@@ -1284,6 +1442,14 @@ end
 -- T:Nearest(kind)          the nearest town service of a kind the finder lists ("auction", "repair", "inn" ...):
 --                          { name, map, x, y, yards }; nil with none on this continent
 -- T:Find(text)             opens the finder on a search
+-- T:FindPlaces(text)       the finder's search with each result placed, for another addon's own list: your route's
+--                          stops, then places, quests, creatures, objects and items. { group (its heading's words), kind,
+--                          name, detail, map, x, y (shares of the map), yards } each
+function T:FindPlaces(text)
+	local find = ns.Find
+	return find and find.Places and find.Places(text) or {}
+end
+
 function T:ItemSources(item)
 	local find = ns.Find
 	return find and find.Sources and find.Sources(item) or nil

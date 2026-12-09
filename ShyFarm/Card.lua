@@ -294,7 +294,14 @@ function ns.CreateCard(parent, box)
 	card.head = UI.Head(card, { size = "window", icon = T.mark, title = "Farming", drag = box,
 		close = box and function() if Card.Close then Card.Close() end end or nil,
 		buttons = { { glyph = GLYPH.gear, tip = { "Farming menu", "Pause, what you farm and its price, past sessions." },
-			click = function(b) UI.ContextMenu(b, function(root) if Card.Menu then Card.Menu(root) end end) end } },
+			-- (The cog opens the piece's whole menu, the same as a right click on it.)
+			click = function(b)
+				if box and HUD.ButtonMenu then
+					HUD.ButtonMenu(box, b)
+				else
+					UI.ContextMenu(b, function(root) if Card.Menu then Card.Menu(root) end end)
+				end
+			end } },
 		-- (its body inside the size the screen's plan gives it: the rows give the room, UI.Body)
 		panel = { hud = true, facets = false }, body = true })
 	card.title = card.head.title

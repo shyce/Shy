@@ -25,8 +25,8 @@ Quests, the people who give them and where things are
     its logo.
 
 The world database of a Classic server: escorts and their paths, who a
-script summons, where creatures stand, loot, bosses, fishing levels
-(ShyQuest, ShyFarm, ShyMaps, ShyWay)
+script summons, where creatures stand, loot, bosses, fishing levels, the
+gates a key opens (ShyQuest, ShyFarm, ShyMaps, ShyWay)
     CMaNGOS classic-db, by the CMaNGOS team
     https://github.com/cmangos/classic-db
     GNU General Public License, version 3. The game content in it belongs

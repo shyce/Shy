@@ -120,6 +120,7 @@ local function Use(lead)
 		lines = { ("About %s sooner to %s"):format(Minutes(best.saved), what), uses },
 		caption = "TELEPORT  \194\183  THE SHORT WAY",
 		mark = "go",
+		deed = { picture = "portal", text = ("Cast it  \194\183  %s sooner"):format(Minutes(best.saved)) },
 		first = not Busy() or nil,
 		route = true,            -- (Part of the way: it leads while it's the quicker one.)
 		away = true,             -- (Whatever else goes first is done before it.)
@@ -133,7 +134,7 @@ local function Use(lead)
 			tip:AddLine("Quicker than walking, flying or your hearthstone.", 0.6, 0.6, 0.6, true)
 		end,
 		menu = function(root)
-			root:CreateButton("Not now", function()
+			ns.NotNow(root, "for this trip", function()
 				put = what
 				ns.Refresh()
 			end)

@@ -113,10 +113,19 @@ local function Hide()
 	K.Update()
 end
 
+-- The title's line says what comes next. Hiding it is the one thing to do here.
 local function Menu(owner)
 	UI.ContextMenu(owner, function(root)
-		root:CreateTitle("WoW Forever")
-		root:CreateButton(phase == "before" and "Hide until reservation opens" or "Hide until launch", Hide)
+		local now = GetServerTime()
+		local title = root:CreateTitle("WoW Forever")
+		if phase == "before" then
+			title:SetSub("Names open " .. Day(OPENS))
+		elseif phase == "open" then
+			title:SetSub("Names open now")
+		else
+			title:SetSub("Launch in " .. Clock(LAUNCH - now))
+		end
+		root:CreateButton(phase == "before" and "Hide until names open" or "Hide until launch", Hide):SetPrimary()
 	end)
 end
 

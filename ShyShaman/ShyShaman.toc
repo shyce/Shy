@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffShaman|r
 ## Notes: Every ability on a key near your hand, as you learn it |cff888888/shy shaman|r
 ## Author: Shyce Cream
-## Version: 5.7.1
-## X-Date: 2026-12-07
+## Version: 5.7.2
+## X-Date: 2026-12-08
 ## IconTexture: Interface\AddOns\ShyShaman\Media\ShyShamanMarkColor
 ## Dependencies: ShyCore
 ## OptionalDeps: ShyKeys

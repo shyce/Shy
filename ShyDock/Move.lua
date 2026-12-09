@@ -457,17 +457,20 @@ function M.SetLoose(piece, loose)
 	M.Touch()
 end
 
--- The stand-in's menu: take the vessel apart, and each piece of it, seated or loose.
+-- The stand-in's menu: take the vessel apart, then each piece of it, ticked while it is seated. The ticks stand under
+-- their own heading, and only after a row (a heading straight under the menu's title would join it).
 local function Menu(root)
 	if ns.Pieces then
 		root:CreateButton(ns.Pieces.Apart() and "Put together" or "Take apart", function() ns.Pieces.Toggle() end)
-		root:CreateDivider()
 	end
+	local headed = false
 	for _, piece in ipairs(pieces) do
 		local frame = _G[piece.name]
 		-- Tracked bars with a home of their own are no piece of the cooldown manager's.
 		if frame and ns.Layout.WasSeated(piece.key) and not (piece.key == "bars" and barsHome) and not Unused(piece.key) then
-			root:CreateCheckbox(piece.title .. " in the cooldown manager",
+			if not headed and ns.Pieces then root:CreateSection("In the cooldown manager") end
+			headed = true
+			root:CreateCheckbox(piece.title,
 				function() return not ns.char.loose[piece.key] end,
 				function() M.SetLoose(piece, not ns.char.loose[piece.key]) end)
 		end
@@ -791,11 +794,19 @@ function M.Start()
 	})
 	M.bars = bars
 	bars.ownSize = true
+	-- (Their place as dragged is let go, as the core's reset is: marked and asked twice. Greyed while they stand
+	-- where they belong.)
 	bars.menu = function(root)
-		root:CreateButton("Back to its place", function()
+		local back = root:CreateButton("Back to its place", function()
 			ns.char.barsAt = nil
 			M.Sync()
 		end)
+		back:SetDanger()
+		back:SetConfirm("Put it back?")
+		if not ns.char.barsAt then
+			back:SetEnabled(false)
+			back:SetTooltip("It's in its place.")
+		end
 	end
 	handle.ownSize = true   -- the wheel sizes the vessel (Take); its panel has the Size control
 	handle.panel = function(panel, Put, group, width)

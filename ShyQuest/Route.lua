@@ -4058,13 +4058,18 @@ end
 
 -- What a journey still being found waits on, as the head says it: the walk the ground is timing, by the stop at
 -- one end ("Timing the walk to Ironforge").
-function R.Doing(journey)
+-- best: with the quickest found so far ("Timing the walk from Thelsamar  ·  so far 21 min").
+function R.Doing(journey, best)
 	local doing = journey and journey.doing
 	local from, to = doing and doing.from, doing and doing.to
-	if from and from.by then return "Timing the walk from " .. Town(from) end
-	if to and to.by then return "Timing the walk to " .. Town(to) end
-	if doing then return "Timing the walk there" end
-	return "Finding the quickest way"
+	local said
+	if from and from.by then said = "Timing the walk from " .. Town(from)
+	elseif to and to.by then said = "Timing the walk to " .. Town(to)
+	elseif doing then said = "Timing the walk there"
+	else said = "Finding the quickest way" end
+	local seconds = best and journey and journey.seconds
+	if not seconds then return said end
+	return ("%s  \194\183  so far %d min"):format(said, math.max(1, math.floor(seconds / 60 + 0.5)))
 end
 
 -- What a stop is from one route to the next: its kind and its quest, the guide's step, or the zone.
@@ -4081,6 +4086,7 @@ R.journeysOpen = nil -- true while a journey of the route as last built was stil
 R.JOURNEY_SLACK = 100 -- yards farther from the stop than when its journey was worked out before it is again
 R.JUMP = 60          -- yards between two pulses that nobody runs: a hearthstone, a portal
 R.JOURNEY_PAUSES = 20  -- a journey asked again this often at most in a build, where it stopped on its own time
+R.FIND_MOST = 60     -- seconds a stop's journey may be worked out before it is given up for now
 
 -- Where a journey first boards a ride, on the continent it sets out on. Nil where it walks all the way.
 local function Boards(journey, world)
@@ -4126,11 +4132,12 @@ local function WithJourneys(route, s, over)
 		end
 		s.here = Shy.Way.Place(W.continent, W.north, W.west)
 		s.on, s.at = true, 0   -- still before the lead; s.last: the kind of the previous stop
-		-- (s.origin: the stop the way on starts from, its ident; nil: where the character stands)
+		-- (s.origin: the stop the way on starts from, its ident; nil: where the character stands. s.carried: that
+		-- stop carries the character off, the hearthstone: the way on starts where it lands.)
 		if over and #route > 0 and over() then return nil end
 	end
 	local guided, out, now = s.guided, s.out, s.now
-	local picks, here, on, last, origin = s.picks, s.here, s.on, s.last, s.origin
+	local picks, here, on, last, origin, carried = s.picks, s.here, s.on, s.last, s.origin, s.carried
 	while s.at < #route do
 		s.at = s.at + 1
 		local stop = route[s.at]
@@ -4141,7 +4148,7 @@ local function WithJourneys(route, s, over)
 		local leadingErrand = stop.kind == "errand" and #out == 0 and stop.north
 			and W.Between(W.north, W.west, stop.north, stop.west) > R.ERRAND_FLY
 		-- (stop.finding: its way is still being worked out. The arrow says so in the head.)
-		stop.finding, stop.doing = nil, nil
+		stop.finding, stop.doing, stop.noWay = nil, nil, nil
 		if on and stop.north and (stop.kind ~= "zone" or stop.chosen) and (stop.kind ~= "errand" or leadingErrand)
 			and not (stop.kind == "guide" and last == "guide") then
 			local from = debugprofilestop()
@@ -4187,21 +4194,42 @@ local function WithJourneys(route, s, over)
 				-- (One still being worked out is the quickest known so far, not yet the journey: never kept, never
 				-- shown as the way, and the route is built again once more is known, R.journeysOpen. The journey
 				-- last found to this stop stands meanwhile, or none: the stop itself, saying what is worked out.)
-				if state == "working" then
-					R.journeyKept[key], R.journeysOpen = nil, true
-					stop.finding, stop.doing = true, R.Doing(journey)
+				-- (Still not known R.FIND_MOST seconds on: given up for now. The stop is led to as it stands, the
+				-- straight line, and the journey is only taken if it comes to be known.)
+				R.finds[key] = state == "working" and (R.finds[key] or GetTime()) or nil
+				if state == "working" and GetTime() - R.finds[key] > R.FIND_MOST then
+					R.journeyKept[key] = nil
 					journey = journeys[key]
-					-- (Since when: the walk there is held back only a moment, W.Finding.)
-					R.finds[key] = R.finds[key] or GetTime()
-					stop.findingSince = R.finds[key]
+				elseif state == "working" then
+					R.journeyKept[key], R.journeysOpen = nil, true
+					-- A first finding says so in the head and holds the walk back a moment (W.Finding). Found again with
+					-- one already known (the paths changed, a flight point learned), that one stays the way: the head
+					-- and both maps keep it until the new one is known, so they never go blank together or apart.
+					if not journeys[key] then
+						stop.finding, stop.doing = true, R.Doing(journey)
+						-- (Since when: the walk there is held back only a moment, W.Finding.)
+						stop.findingSince = R.finds[key]
+					end
+					journey = journeys[key]
 				else
 					board = Boards(journey, here.world)
 					R.journeyKept[key] = { journey = journey, toN = stop.north, toW = stop.west, level = level, up = up,
-						fromN = fromN, fromW = fromW, away = away, origin = origin, board = board,
+						fromN = fromN, fromW = fromW, away = away, origin = origin, carried = carried, board = board,
 						boarding = board and W.Between(fromN, fromW, board.north, board.west) }
 				end
 			end
+			-- The lead's way while the hearthstone is still weighed against it, with no way shown yet (Hearth.lua):
+			-- held back, so a flight never leads a moment before the stone does. The head says what is worked out.
+			if #out == 0 and not journeys[key] and ns.Hearth and ns.Hearth.Weighing and ns.Hearth.Weighing(stop) then
+				journey, state, R.journeysOpen = nil, "working", true
+				stop.finding, stop.doing = true, "Weighing your hearthstone"
+				stop.findingSince = R.finds[key] or GetTime()
+			end
 			if state ~= "working" then R.finds[key] = nil end
+			-- (No path at all on this continent: the best guess at why, for the head and the card. NoPath.lua.)
+			if not journey and state ~= "working" and here.world == stop.continent then
+				stop.noWay = Shy.Way.NoWay(here.world, here.north, here.west, stop.north, stop.west)
+			end
 			Shy.Clock("route: journeys"):Lap(debugprofilestop() - from)
 			if journey then
 				-- (One still being worked out is no way followed yet: the last one known stays the lead.)
@@ -4210,7 +4238,10 @@ local function WithJourneys(route, s, over)
 					if journey[i].by ~= "walk" then
 						local ride = RideStop(journey[i])
 						-- (A ride on the way to a stop of your own route says whose way it is.)
-						if stop.kind == "way" or stop.picked then ride.heading = "YOUR ROUTE  \194\183  " .. (ride.heading or "FLY THERE") end
+						if stop.kind == "way" or stop.picked then
+							local whose = stop.owner and stop.way and stop.way.caption or "YOUR ROUTE"
+							ride.heading = whose .. "  \194\183  " .. (ride.heading or "FLY THERE")
+						end
 						-- (... and wears its trail's color: a place someone suggested.)
 						ride.color = stop.color
 						-- (Whose ride it is: R.RefitErrands keeps it with that stop.)
@@ -4223,11 +4254,11 @@ local function WithJourneys(route, s, over)
 		end
 		out[#out + 1] = stop
 		if stop.north then
-			here, origin = Shy.Way.Place(stop.continent, stop.north, stop.west), R.Ident(stop)
+			here, origin, carried = Shy.Way.Place(stop.continent, stop.north, stop.west), R.Ident(stop), nil
 		elseif stop.away and stop.lands then
 			-- (Carried off: the way on is from where it sets the character down, so no flight from here follows
 			-- the hearthstone to the same place.)
-			here, origin = Shy.Way.Place(stop.lands.continent, stop.lands.north, stop.lands.west), R.Ident(stop)
+			here, origin, carried = Shy.Way.Place(stop.lands.continent, stop.lands.north, stop.lands.west), R.Ident(stop), true
 		end
 		last = stop.kind
 		-- No more after the guide's step, or without a guide after the lead stop. (Your route's stops are
@@ -4236,7 +4267,7 @@ local function WithJourneys(route, s, over)
 		if stop.kind ~= "errand" and stop.kind ~= "way" and not (stop.picked and picks > 0) and ((stop.kind == "guide" and not stop.side) or not guided or (stop.kind == "zone" and not stop.chosen)) then
 			on = false
 		end
-		s.picks, s.here, s.on, s.last, s.origin = picks, here, on, last, origin
+		s.picks, s.here, s.on, s.last, s.origin, s.carried = picks, here, on, last, origin, carried
 		if over and s.at < #route and over() then return nil end
 	end
 	journeys = now
@@ -4275,6 +4306,8 @@ end)
 --         rows()        the same lines laid out, for the card when it leads: Card.lua's entries ({ text,
 --                       color, right, rightColor, icon }), in place of `lines` there
 --         map, x, y     position (none: nothing to walk to)
+--         deed          with no position, what to do where you stand, as the head says it while it leads:
+--                       { text, picture } (picture: a Shy.Art subject, shown before the text)
 --         thing, who    the NPC, for the map
 --         with          other NPCs to speak to at the same place: { npc, ... }, marked and targeted too
 --         mark          the NPC's sign (Marks.lua SIGN: "sell", "train"), also on their nameplate
@@ -4374,25 +4407,37 @@ end
 -- Errands that serve the quests you have, or getting back to life: kept without levelling help (ns.Levelling).
 local ALWAYS = { death = true, bank = true, mailbox = true }
 
-ns.CardSwitch("errands", function(root)
-	local any = false
+-- The errands you turned off from their own row's menu ("Turn this errand off"), each as a checkbox to tick back
+-- on. They are the last section of the Errands list (Card.lua, ns.ERRAND_SECTIONS: "off"). With none turned off,
+-- the section has no rows and the menu leaves its heading out.
+ns.CardSwitch("off", function(root)
 	local levelling = ns.Levelling()
 	for _, id in ipairs(errandIds) do
 		if R.Hushed(id) and errandNames[id] and (levelling or ALWAYS[id]) then
-			if not any then
-				root:CreateTitle("Turned off")
-				any = true
-			end
 			root:CreateCheckbox(errandNames[id], function() return not R.Hushed(id) end, function() R.Hush(id, not R.Hushed(id)) end)
 		end
 	end
-	if any then root:CreateDivider() end
 end, true)
 
 -- Whether a fight can change the route as last built. A fight only ever holds an errand back (a finder's
 -- `busy`) or takes it off (none in a fight); nothing else in a build asks about one.
 function R.FightMatters()
 	return errandsFound
+end
+
+-- Too high for you: the level of what ordinarily lives round a place (Shy.Way.Danger) where that is 10 levels over
+-- you or more, the gap at which the game shows them as skulls. An errand there is never suggested, nor on the way:
+-- its row stays, dim, and goes only when you take it. Not where you stand among the same or worse already. nil:
+-- it isn't, or nothing is known there.
+function R.Risky(continent, north, west)
+	if not north then return nil end
+	local level, danger = Shy.Way.Danger(continent, north, west)
+	if not danger then return nil end
+	if continent == W.continent and W.north then
+		local here = Shy.Way.Danger(continent, W.north, W.west)
+		if here and here >= level then return nil end
+	end
+	return level
 end
 
 -- The way soon
@@ -4436,7 +4481,8 @@ end
 
 -- Where the walk to what leads goes: where its journey is boarded (the flight master, the dock) when it is ridden
 -- to, else the stop itself. Then whether that is known: its journey is worked out (WithJourneys keeps it), or
--- it is a stop no journey is worked out for. nil: what leads has no place on this continent.
+-- it is a stop no journey is worked out for. nil: what leads has no place on this continent, or the hearthstone
+-- takes you toward it.
 local function WalkTarget(lead)
 	if not (lead and lead.north and lead.continent == W.continent) then return nil end
 	-- (As WithJourneys has it: a zone only once chosen, an errand only a good way off.)
@@ -4445,6 +4491,9 @@ local function WalkTarget(lead)
 	if not ridden then return lead.continent, lead.north, lead.west, true end
 	local kept = R.journeyKept[Key(lead)]
 	if not (kept and kept.toN == lead.north and kept.toW == lead.west) then return lead.continent, lead.north, lead.west, false end
+	-- (Its journey sets out where the hearthstone lands: nothing is walked from here toward it, so nothing is
+	-- on the way to it. Read as a walk from here, a far camp looked on the way.)
+	if kept.carried then return nil end
 	local journey = kept.journey
 	for i = 1, journey and journey.n or 0 do
 		local leg = journey[i]
@@ -4469,7 +4518,7 @@ local passed = {}
 --   adds now is within that and the guide's way soon (Least) does not come a good deal nearer
 --   (WAIT.nearer); `strong` as there. Without `worth` an errand only ever goes in passing, so one that
 --   matters has to say what it is worth: a trainer 400 yards off every way was never led to.
--- An errand you took is always on the way.
+-- An errand you took is always on the way. One where what lives is far over you never is (R.Risky).
 function R.Passing(id, map, x, y, lead, reach, worth, strong)
 	if not map or not W.Known() then return false end
 	local yards, known = W.WalkSure(map, x, y)
@@ -4477,6 +4526,7 @@ function R.Passing(id, map, x, y, lead, reach, worth, strong)
 	if R.errandLed == id then return true, yards end
 	local continent, north, west = W.ToWorld(map, x, y)
 	if not north or continent ~= W.continent then return false, yards end
+	if R.Risky(continent, north, west) then return false, yards end
 	local hold = ranFirst[id] and RULES.stay or 1
 	local toC, toN, toW, toKnown = WalkTarget(lead)
 	local placed = toN ~= nil and toC == continent
@@ -4585,9 +4635,13 @@ local function Errands(lead, route, E, over)
 			if stop.map then
 				Place(stop, stop.map, stop.x, stop.y, W.Known() and W.Walk(stop.map, stop.x, stop.y) or nil)
 			end
+			-- Too high for you there (R.Risky): a dim row that's never on the way, and its card line says why. It
+			-- goes only if you take it. (Getting back to life goes anywhere.)
+			stop.risky = not stop.urgent and R.Risky(stop.continent, stop.north, stop.west) or nil
+			if stop.risky and not (stop.yours or R.errandLed == id) then stop.first = nil end
 			local soon = stop.first == true
 			if held then soon = was[id] == true end
-			if stop.short then soon = false end
+			if stop.short or (stop.risky and not stop.yours) then soon = false end
 			if soon then now[id] = true end
 			stop.soon = soon or nil
 			-- (What you took leads until it is done or no longer offered. So does what is part of the way while it is
@@ -6011,8 +6065,25 @@ function R.Take(stop, taken)
 	if ns.ApplyPins then ns.ApplyPins(true) end
 end
 
--- A click on a quest's stop puts it on your route, on top (Plan.lua); a second click takes it off. The lead
--- stop, guide steps, flights and errands are never put there: a click only points the way or runs them.
+-- What R.Go would do with a quest's stop or a zone's, for the row and the hint that call it:
+--   "heading"  the route takes you there already. R.Go only points the arrow.
+--   "mine"     you put it on your route. R.Go takes it off.
+--   nil        R.Go puts it on your route.
+-- ns.GoWords gives the words for it (ns.SAY): the same on a menu row, a hover hint and a button.
+function R.Going(stop)
+	if not stop then return nil end
+	if stop.kind == "zone" then return stop.chosen and "mine" or nil end
+	local action = R.PickOf(stop)
+	local mine = stop.chosen == true or (action ~= nil and ns.Plan ~= nil and ns.Plan.Picked(action.id) ~= nil)
+	if mine then return "mine" end
+	return stop == R.Heading() and "heading" or nil
+end
+function ns.GoWords(stop)
+	return R.Going(stop) == "mine" and ns.SAY.untake or ns.SAY.take
+end
+
+-- A click on a quest's stop puts it on your route, on top (Plan.lua). A second click takes it off. The stop that
+-- leads, guide steps, flights and errands are never put there: a click only points the arrow or runs them.
 function R.Go(stop)
 	-- (Your own pick goes before the errand you took. A click on an errand only points the way: R.Take leads.)
 	if stop.kind == "guide" then

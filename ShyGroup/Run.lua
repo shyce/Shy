@@ -366,10 +366,52 @@ end
 -- A chat line holds this many characters; the rest is never sent.
 R.LIMIT = 255
 
--- Fills a template's {words} (R.WORDS), however long it comes out.
-function R.FillFull(template, extra)
+-- Which wording someone gets (a seed for R.Fill): the same until something is whispered to them, then the next.
+-- Each new person starts one on from the last, so two people asked in a row read differently. R.steady keeps
+-- every seed at 0 (the first wording).
+local seeds, started = {}, 0
+function R.Seed(name)
+	if R.steady or not name then return 0 end
+	if not seeds[name] then
+		seeds[name] = started
+		started = started + 1
+	end
+	return seeds[name]
+end
+
+function R.Turn(name)
+	if name then seeds[name] = R.Seed(name) + 1 end
+end
+
+-- Your chat post's seed: it moves on each time you post.
+R.POST = "\1post"
+
+-- A message's wordings are its lines: each says the same thing another way.
+function R.Wordings(text)
+	local list = {}
+	for line in (text or ""):gmatch("[^\n]+") do
+		local way = strtrim(line)
+		if way ~= "" then list[#list + 1] = way end
+	end
+	return list
+end
+
+-- The same, back into one message.
+function R.Worded(list)
+	return table.concat(list, "\n")
+end
+
+-- The wording a seed picks (0: the first).
+local function Choose(template, seed)
+	if not template:find("\n", 1, true) then return template end
+	local list = R.Wordings(template)
+	return list[seed % math.max(1, #list) + 1] or ""
+end
+
+-- Picks a template's wording and fills its {words} (R.WORDS), however long it comes out. seed: which wording (R.Seed).
+function R.FillFull(template, extra, seed)
 	local vars = R.Vars(extra)
-	local text = template:gsub("{(%w+)}", function(key)
+	local text = Choose(template, seed or 0):gsub("{(%w+)}", function(key)
 		return vars[key] ~= nil and tostring(vars[key]) or ""
 	end)
 	-- "Hi {name}!" with no name reads "Hi!".
@@ -378,8 +420,8 @@ function R.FillFull(template, extra)
 end
 
 -- The same, cut to what a chat line holds.
-function R.Fill(template, extra)
-	return R.FillFull(template, extra):sub(1, R.LIMIT)
+function R.Fill(template, extra, seed)
+	return R.FillFull(template, extra, seed):sub(1, R.LIMIT)
 end
 
 -- The legend: each word with what it says right now, or what it would.
@@ -403,25 +445,26 @@ end
 function R.AskText(candidate, role, missing)
 	local templates = T.db.templates
 	local vars = { name = R.FirstName(candidate and candidate.name) }
+	local seed = R.Seed(candidate and candidate.name)
 	if role then
 		vars.role = R.ARTICLE[role]
-		return R.Fill(templates.askRole, vars)
+		return R.Fill(templates.askRole, vars, seed)
 	end
 	local can = R.RolesFor(candidate, missing)
-	if #can == 0 then return R.Fill(templates.ask, vars) end
+	if #can == 0 then return R.Fill(templates.ask, vars, seed) end
 	if #can == 1 then
 		vars.role = R.ARTICLE[can[1]]
-		return R.Fill(templates.askRole, vars)
+		return R.Fill(templates.askRole, vars, seed)
 	end
 	local words = {}
 	for i, r in ipairs(can) do words[i] = R.ARTICLE[r] end
 	if #can == 2 then
 		vars.roles = R.Or(words)
-		return R.Fill(templates.askChoice, vars)
+		return R.Fill(templates.askChoice, vars, seed)
 	end
 	for i, r in ipairs(can) do words[i] = R.BARE[r] end
 	vars.choices = R.Or(words)
-	return R.Fill(templates.askFlexible, vars)
+	return R.Fill(templates.askFlexible, vars, seed)
 end
 
 -- "tank or heal": the roles you offer, else your seat, else "help".
@@ -436,8 +479,13 @@ function R.MyRoles()
 	return #words > 0 and R.Or(words) or "help"
 end
 
+-- Your chat post as it goes out next, and the whole of it however long.
 function R.PostText()
-	return R.Fill(T.db.templates.post)
+	return R.Fill(T.db.templates.post, nil, R.Seed(R.POST))
+end
+
+function R.PostFull()
+	return R.FillFull(T.db.templates.post, nil, R.Seed(R.POST))
 end
 
 -- Chat channels
@@ -496,6 +544,7 @@ function R.Post()
 	for _, channel in ipairs(channels) do
 		C_ChatInfo.SendChatMessage(text, "CHANNEL", nil, channel.id)
 	end
+	R.Turn(R.POST)
 	lastPost = GetTime()
 	ns.Changed()
 end

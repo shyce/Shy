@@ -183,6 +183,8 @@ local stays = {}
 local function Stay(widget, opts)
 	local cover = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
 	cover:RegisterForClicks("AnyUp", "AnyDown")
+	-- (It acts as the mouse button is let go: a press that turns into a drag never opens the window.)
+	cover:SetAttribute("useOnKeyDown", false)
 	if opts.drag then cover:RegisterForDrag("LeftButton") end
 	cover:Hide()
 	cover.set = {}
@@ -201,7 +203,7 @@ local function Stay(widget, opts)
 		cover:SetScript("OnDragStop", Tell("OnDragStop"))
 	end
 	cover:SetScript("PostClick", function(self, button, down)
-		if not down then Heard(widget, button, self) end
+		if not down and not UI.Pull.Dragged(widget) then Heard(widget, button, self) end
 	end)
 
 	local at = {}

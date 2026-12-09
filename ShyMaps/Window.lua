@@ -23,7 +23,6 @@ local C = UI.colors
 
 local Window = {}
 ns.Window = Window
-local said                   -- the line beside the title (Window.Say)
 
 local KEY = "ShyMapsWindowKey"
 _G["BINDING_NAME_CLICK " .. KEY .. ":LeftButton"] = "Map window"
@@ -194,12 +193,6 @@ local function Make()
 	end)
 	box:HookScript("OnSizeChanged", function() Say("sized") end)
 	Shy.HUD.SetScale(box, T.db.windowScale or 1)
-	-- What is being worked out for the map, in the header after the title's own word (Window.Say). (The title's
-	-- region runs the header's whole width: after its right end the line stood over whatever is docked beside.)
-	box.said = UI.Text(box.head, "", UI.TYPE.note, false, C.dim)
-	box.said:SetJustifyH("LEFT")
-	box.said:SetWordWrap(false)
-	Window.Say(said)
 	return box
 end
 
@@ -207,18 +200,6 @@ end
 if ns.Ahead then ns.Ahead(function() Make() end) end
 
 function Window.Shown() return box ~= nil and box:IsShown() end
-
--- A line beside the window's title: what is being worked out for the map ("Finding the way  1/3"). nil: none.
--- (Kept for a window not made yet.)
-function Window.Say(words)
-	said = words
-	if not (box and box.said) then return end
-	local head = box.head
-	box.said:ClearAllPoints()
-	box.said:SetPoint("LEFT", head.title, "LEFT", head.title:GetStringWidth() + 12, 0)
-	box.said:SetPoint("RIGHT", head, "RIGHT", -(head.right or 0) - 12, 0)
-	box.said:SetText(words or "")
-end
 
 -- The quests' toggle in the map's corner, while there is one (the coordinates stand beside it: Controls.lua).
 function Window.Toggle() return box and box.questToggle or nil end

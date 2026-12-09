@@ -31,6 +31,9 @@ local S = {
 	top = UI.HEAD.piece.line + 5,           -- the first row's top
 	foot = 7,                               -- under the last row
 	zone = 20, title = 17, line = 14,       -- a zone's line, a quest's name, one of its lines
+	-- Long words wrap, never cut (ns.Long): the height of one more line of a quest's name and of one of its
+	-- lines, and how far under its slot's top a wrapped one starts, so its first line stays where a single line is.
+	wrap = { title = 14, line = 13, titleTop = 2, lineTop = 1 },
 	gap = 4, zoneGap = 3,                   -- between two quests, and over a zone after the first
 	letter = 12, bar = 30, barTall = 3, check = 10, caret = 10,
 	tile = 22, seam = 4,                    -- an item's button; the seam kept from what stands under it
@@ -257,11 +260,13 @@ local function RowClick(row, button)
 	if ns.ShowQuest then ns.ShowQuest(row.id) else ns.OpenQuest(row.id) end
 end
 
+-- A quest's right-click menu: the same header and entries as the quest has on the card and beside the map.
 local function RowMenu(root, row)
 	if not (row.id and L.entries[row.id]) then return end
 	local title = L.entries[row.id].title
-	root:CreateSection(title)
-	ns.QuestActions(root, row.id, title)
+	local stop = ns.QuestStop(row.id)
+	ns.QuestHead(root, row.id, title, stop)
+	ns.QuestActions(root, row.id, title, stop)
 end
 
 local function Line(row, i)
@@ -308,7 +313,7 @@ local function NewRow()
 	row:SetScript("OnEnter", RowEnter)
 	row:SetScript("OnLeave", RowLeave)
 	row:SetScript("OnClick", RowClick)
-	Shy.HUD.Menu(box, row, function(root) RowMenu(root, row) end)
+	ns.HudMenu(box, row, function(root) RowMenu(root, row) end, row)
 	return row
 end
 
@@ -337,6 +342,8 @@ local function WriteZone(row, group, width)
 	row.caret:Show()
 	row.caret:SetRotation(group.open and 0 or math.pi / 2)
 	UI.Tint(row.caret, group.here and C.text or C.dim, 1)
+	row.title:SetWordWrap(false)   -- (a zone's name is one line; the row may have been a quest's)
+	row.title:SetMaxLines(1)
 	row.title:SetText(group.name)
 	UI.Ink(row.title, group.here and C.text or C.dim)
 	row.title:ClearAllPoints()
@@ -390,13 +397,22 @@ local function WriteLine(row, line, entry, y, width)
 		UI.BoxFit(line.fill, math.max(1, S.bar * share), S.barTall)
 		taken = taken + S.bar + 6
 	end
+	-- The words wrap at a word break and are never cut. The count and the bar stay level with the first line, and
+	-- the row is taller by S.wrap.line for each line more.
+	line:SetWidth(math.max(20, width - x - S.pad - taken))
+	line:SetWordWrap(true)
+	line:SetMaxLines(0)
 	line:SetText(entry.text)
 	UI.Ink(line, entry.color or (entry.done and C.dim or C.text))
-	line:SetWidth(math.max(20, width - x - S.pad - taken))
+	local more = math.max(1, line:GetNumLines()) - 1
 	line:ClearAllPoints()
-	line:SetPoint("LEFT", row, "TOPLEFT", x, -y - S.line / 2)
+	if more > 0 then
+		line:SetPoint("TOPLEFT", row, "TOPLEFT", x, -y - S.wrap.lineTop)
+	else
+		line:SetPoint("LEFT", row, "TOPLEFT", x, -y - S.line / 2)
+	end
 	line:Show()
-	return S.line
+	return S.line + more * S.wrap.line
 end
 
 -- A quest: its mark, its name and level, its lines.
@@ -409,12 +425,21 @@ local function WriteQuest(row, q, width)
 	local level = ns.LevelText(q.level)
 	row.title:SetText(q.title .. (level ~= "" and ("  " .. level) or ""))
 	UI.Ink(row.title, q.failed and C.dim or C.text)
-	row.title:ClearAllPoints()
-	row.title:SetPoint("LEFT", row, "TOPLEFT", S.gutter, -S.title / 2)
+	-- A long name wraps, never cut: the quest's lines start that much lower. (A zone's row and a popup's use the
+	-- same string on one line, and set that themselves.)
 	row.title:SetWidth(width - S.gutter - S.pad - (q.item and (S.tile + 4) or 0))
+	row.title:SetWordWrap(true)
+	row.title:SetMaxLines(0)
+	local more = math.max(1, row.title:GetNumLines()) - 1
+	row.title:ClearAllPoints()
+	if more > 0 then
+		row.title:SetPoint("TOPLEFT", row, "TOPLEFT", S.gutter, -S.wrap.titleTop)
+	else
+		row.title:SetPoint("LEFT", row, "TOPLEFT", S.gutter, -S.title / 2)
+	end
 	row.sub:Hide()
 	row.item = q.item
-	local y = S.title
+	local y = S.title + more * S.wrap.title
 	for i, entry in ipairs(q.lines) do y = y + WriteLine(row, Line(row, i), entry, y, width) end
 	row:SetHeight(y)
 	return y
@@ -427,6 +452,8 @@ local function WritePopup(row, popup, width)
 	row.mark:Show()
 	row.mark:Set(popup.offer and "pickup" or "turnin")
 	row.mark:SetAlpha(1)
+	row.title:SetWordWrap(false)   -- (one line here; the row may have been a quest's)
+	row.title:SetMaxLines(1)
 	row.title:SetText(popup.title)
 	UI.Ink(row.title, C.alert)
 	row.title:ClearAllPoints()
@@ -586,9 +613,18 @@ local function Lay()
 	else
 		list.more:Hide()
 	end
+	-- An empty log says so in one quiet line. With quests but none tracked, the header stands alone.
+	local empty = wanted and not shut and n == 0 and #L.order == 0
+	list.empty:SetShown(empty)
+	if empty then
+		list.empty:ClearAllPoints()
+		list.empty:SetPoint("LEFT", list, "TOPLEFT", S.gutter, -y - S.line / 2)
+		y = y + S.line
+	end
 	for i = n + 1, #rows do Blank(rows[i]) end
-	-- Sized by hand: as tall as you made it, the room to spare under the last quest.
-	if not shut and Tall() then y = math.max(y, most) end
+	-- Sized by hand: as tall as you made it, the room to spare under the last quest. With nothing listed no empty
+	-- room is held open.
+	if not shut and n > 0 and Tall() then y = math.max(y, most) end
 	if strip then
 		strip:SetShown(not shut)
 		if not shut then
@@ -600,7 +636,9 @@ local function Lay()
 			y = y + ns.XP.Height() - S.foot
 		end
 	end
-	local tall = shut and UI.FOLDED or (y + S.foot)
+	-- (Nothing under the header at all: it is the header alone, as folded.)
+	local bare = n == 0 and not empty and not (strip and not shut) and not list.more:IsShown()
+	local tall = (shut or bare) and UI.FOLDED or (y + S.foot)
 	box:SetHeight(tall)
 	-- Unsized, standing alone, what it holds is the size it is made at: the grip puts it on, or the one you kept.
 	if not (shut or given or sizing or Tall()) and Shy.HUD.Made then
@@ -696,6 +734,8 @@ local function Build()
 	O.fold:Stand(list.count, "RIGHT", "RIGHT")
 	list.more = UI.Text(list, "", UI.TYPE.small, false, C.dim)
 	list.more:Hide()
+	list.empty = UI.Text(list, "Your quest log is empty", UI.TYPE.small, false, C.dim)
+	list.empty:Hide()
 	-- Held by every corner and side, in ShyDock's column too.
 	if Shy.HUD.Grip then
 		Shy.HUD.Grip(box, {

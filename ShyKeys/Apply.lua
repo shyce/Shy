@@ -402,6 +402,7 @@ function Keys.Lay(addon, jobs, opts)
 	BarsOn(addon)
 	local result = Keys.Apply(addon, jobs, opts)
 	if result then result.hot = hot end
+	Shy:Fire("SHY_KEYS_MODE", Keys.Mode())   -- (laid out: what shows how your keys stand follows)
 	return result
 end
 
@@ -411,6 +412,7 @@ function Keys.Unlay(addon)
 	local result = Keys.Revert(addon)
 	result.hot = Hot.Back()
 	BarsBack(addon)
+	Shy:Fire("SHY_KEYS_MODE", Keys.Mode())   -- (put back: the same)
 	return result
 end
 

@@ -383,7 +383,7 @@ local function Errand(lead)
 			tip:AddLine(item, 1, 1, 1)
 		end,
 		menu = function(root)
-			root:CreateButton("Not now", function()
+			ns.NotNow(root, "until you carry one", function()
 				put = lack.reagent
 				ns.Refresh()
 			end)

@@ -3,8 +3,10 @@
 --
 --   Facts.Durability() -> low, all      your most worn piece and your gear as a whole, in percent. nil: nothing
 --                                       you wear can wear out
---   Facts.Worn() -> { { slot, percent } }   every piece that wears, the worst first: for a hover
---   Facts.BagRoom() -> free, total      slots in your ordinary bags
+--   Facts.Worn() -> { { slot, percent, cost } }   every equipped item that has durability, lowest first (for a
+--                                       tooltip). cost: its repair cost in copper, or nil when the game gives none
+--   Facts.BagRoom() -> free, total      free and total slots in general-purpose bags. Quivers, ammo pouches and
+--                                       soul shard bags are not counted
 --   Facts.TIGHT                         free slots at which your bags count as nearly full, for the whole family
 --   Facts.Mail() -> true while mail waits        Facts.MailFrom() -> the senders the game names, up to three
 --   Facts.Friends() -> how many friends are online in this game
@@ -15,9 +17,14 @@
 --   Facts.Fps() -> whole frames a second
 --   Facts.Latency() -> ms to the world (home while the world's is unknown), home, world
 --   Facts.Clock(ampm) -> the time as the game's clock shows it
+--   Facts.Pet() -> mood, damage, loyalty   the hunter's active pet: happiness (1 unhappy, 2 content, 3 happy), its
+--                                       damage at that happiness in percent of normal, and its loyalty trend
+--                                       (above 0 gaining, below 0 losing). nil without an active hunter pet
+--   Facts.Session() -> seconds, at, gold   seconds since login, the login time (as time() gives it) and the
+--                                       copper held at login. Kept across a reload, reset by a login
 --   Facts.Watch(owner, on)   the frame rate, the latency and the clock are sampled once a second while anyone
 --                            watches; nobody watching, nothing runs and each is read as it is asked
--- Bus: SHY_FACT (name, now, was) when one really changed: "durability", "bags", "mail", "friends", "guild",
+-- Bus: SHY_FACT (name, now, was) when one really changed: "durability", "bags", "mail", "friends", "guild", "pet",
 -- "fps", "latency", "clock". A fact nobody has asked for is never read. SHY_PULSE () once a second while watched:
 -- for what changes by the second and is no fact (where you stand on the map, a timer).
 
@@ -80,12 +87,23 @@ function Facts.Durability()
 	return Get("durability")
 end
 
+-- The repair cost of an equipped item, read from the item's tooltip data. Works away from a merchant too.
+local function Mend(slot)
+	local data = C_TooltipInfo.GetInventoryItem("player", slot)
+	if type(data) ~= "table" or issecretvalue(data) then return nil end
+	local cost = Plain(data.repairCost)
+	if type(cost) ~= "number" or cost <= 0 then return nil end
+	return cost
+end
+
 function Facts.Worn()
 	local list = {}
 	for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do
 		local cur, most = GetInventoryItemDurability(slot)
 		cur, most = Plain(cur), Plain(most)
-		if cur and most and most > 0 then list[#list + 1] = { slot = slot, percent = Percent(cur, most) } end
+		if cur and most and most > 0 then
+			list[#list + 1] = { slot = slot, percent = Percent(cur, most), cost = cur < most and Mend(slot) or nil }
+		end
 	end
 	table.sort(list, function(a, b)
 		if a.percent ~= b.percent then return a.percent < b.percent end
@@ -263,6 +281,43 @@ function Facts.GuildOnline()
 end
 
 ---------------------------------------------------------------------------
+-- A hunter's pet, and this session
+---------------------------------------------------------------------------
+
+READ.pet = function()
+	local _, hunters = HasPetUI()
+	if Plain(hunters) ~= true then return nil end
+	local mood, damage = C_PetInfo.GetPetHappiness()
+	mood, damage = Plain(mood), Plain(damage)
+	if type(mood) ~= "number" then return nil end
+	return mood, type(damage) == "number" and damage or nil
+end
+
+function Facts.Pet()
+	local mood, damage = Get("pet")
+	if not mood then return nil end
+	local _, _, loyalty = C_PetInfo.GetPetHappiness()
+	loyalty = Plain(loyalty)
+	return mood, damage, type(loyalty) == "number" and loyalty or nil
+end
+
+-- The login time and the gold held at login, saved per character so a reload does not reset them.
+local function Session(login)
+	ShyCoreCharDB = ShyCoreCharDB or {}
+	local kept = ShyCoreCharDB.session
+	if login or type(kept) ~= "table" or type(kept.at) ~= "number" or type(kept.gold) ~= "number" then
+		kept = { at = time(), gold = Shy.Money() }
+		ShyCoreCharDB.session = kept
+	end
+	return kept
+end
+
+function Facts.Session()
+	local kept = Session()
+	return math.max(0, time() - kept.at), kept.at, kept.gold
+end
+
+---------------------------------------------------------------------------
 -- The pulse: frame rate, latency, the clock
 ---------------------------------------------------------------------------
 
@@ -357,16 +412,22 @@ local EVENTS = {
 	FRIENDLIST_UPDATE = "friends", BN_FRIEND_INFO_CHANGED = "friends", BN_FRIEND_ACCOUNT_ONLINE = "friends",
 	BN_FRIEND_ACCOUNT_OFFLINE = "friends",
 	GUILD_ROSTER_UPDATE = "guild", PLAYER_GUILD_UPDATE = "guild",
+	UNIT_PET = "pet", UNIT_HAPPINESS = "pet", PET_UI_UPDATE = "pet",
 }
 local GATHERED = { friends = true, guild = true }
+local UNITS = { UNIT_PET = "player", UNIT_HAPPINESS = "pet" }   -- the unit each event is registered for
 
 local events = CreateFrame("Frame")
 for event in pairs(EVENTS) do events:RegisterEvent(event) end
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
-events:SetScript("OnEvent", Shy.Clocked("facts: the glance read", function(_, event)
+events:SetScript("OnEvent", Shy.Clocked("facts: the glance read", function(_, event, first)
 	local name = EVENTS[event]
 	if not name then
+		-- (PLAYER_ENTERING_WORLD: a login starts a new session. A reload or a loading screen keeps the current one.)
+		Session(first == true)
 		for each in pairs(READ) do Tell(each) end
+	elseif UNITS[event] and first ~= UNITS[event] then
+		-- (Someone else's pet.)
 	elseif GATHERED[name] then
 		Gather(name)
 	else

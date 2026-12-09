@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.7.2 (8 Dec 2026)
+
+### Changed
+- **ShyCore:** The hearthstone and meeting stone pins look like the game's own now. A pale pebble and a standing stone, each with a glowing rune
+- **ShyCore:** Pieces glide to their new spot when another one comes, goes or changes size. Nothing jumps
+
+### Fixed
+- **ShyWay:** A goal up on a ledge left you with no line for ages. The line to the foot of the climb shows in a few seconds now
+
 ## 5.7.0 (7 Dec 2026)
 
 ### Added

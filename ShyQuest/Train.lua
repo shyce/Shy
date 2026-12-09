@@ -465,7 +465,7 @@ local function Find(lead)
 			if not due.cost then tip:AddLine("Costs show after you visit a trainer.", 0.6, 0.6, 0.6, true) end
 		end,
 		menu = function(root)
-			root:CreateButton("Ask me next level", function()
+			ns.NotNow(root, "until next level", function()
 				Mine().skip = UnitLevel("player")
 				ns.Refresh()
 			end)
@@ -547,11 +547,11 @@ Shy:On("SHY_SPELLS", function()
 	if ns.char then ns.RefreshErrands() end
 end)
 
-ns.CardSwitch("errands", function(root)
-	root:CreateCheckbox("Class trainer when spells are ready", function() return T.db.train.on end, function()
+ns.CardSwitch("town", function(root)
+	root:CreateCheckbox("Class trainer", function() return T.db.train.on end, function()
 		T.db.train.on = not T.db.train.on
 		ns.Apply()
-	end)
+	end):SetDetail("when spells are ready")
 end)
 
 -- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.

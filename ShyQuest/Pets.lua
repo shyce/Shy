@@ -253,7 +253,7 @@ local function Skipped()
 end
 
 local function Skip(root)
-	root:CreateButton("Ask me next level", function()
+	ns.NotNow(root, "until next level", function()
 		Mine().skip = UnitLevel("player")
 		stale = true
 		ns.Refresh()
@@ -566,16 +566,16 @@ Shy:On("SHY_SPELLS", function() Seen(nil, "SHY_SPELLS") end)
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, Note)
 
-ns.CardSwitch("errands", function(root)
+ns.CardSwitch("town", function(root)
 	if not Class() then return end
-	root:CreateCheckbox("Your pet's trainer and quests", function() return T.db.pets.on end, function()
+	root:CreateCheckbox("Pet trainer and quests", function() return T.db.pets.on end, function()
 		T.db.pets.on = not T.db.pets.on
 		ns.Apply()
 	end)
-	root:CreateCheckbox("Pet quests come first", function() return T.db.pets.lead ~= false end, function()
+	root:CreateCheckbox("Pet quests first", function() return T.db.pets.lead ~= false end, function()
 		T.db.pets.lead = T.db.pets.lead == false
 		if T.db.pets.lead then Pets.Lead() end
-	end)
+	end):SetDetail("before your other quests")
 end)
 
 ns.OnApply(function() stale = true end)

@@ -16,12 +16,4 @@ ns.T = T
 
 ns.isShaman = select(2, UnitClass("player")) == "SHAMAN"
 
-function T:OnLogin()
-	if not ns.isShaman then return end
-	if ns.SetupKeys then ns.SetupKeys() end   -- (nothing to lay out without ShyKeys)
-end
-
-if ns.isShaman and Shy.Keys then
-	T:Command("keys", "lay out your keys and macros, for every level", function(rest) ns.Keys.Run(rest) end)
-	T:Command("keys force", "lay out every key, even ones you kept or moved", function() ns.Keys.Run("force") end)
-end
+-- (Your keys come with ShyKeys, whenever it's on: Keys.lua.)

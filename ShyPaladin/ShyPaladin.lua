@@ -31,7 +31,6 @@ function T:OnLogin()
 	if not ns.isPaladin then return end
 	ns.Twist.Start()
 	if ns.Seal then ns.Seal.Start() end   -- guarded: a newly added file isn't loaded until the client restarts
-	if ns.SetupKeys then ns.SetupKeys() end
 end
 
 if ns.isPaladin then
@@ -39,8 +38,4 @@ if ns.isPaladin then
 	-- For finding faults: how the seal and twist are tracked, to copy. Not listed.
 	T:Command("seal", nil, Report)
 	T:Command("twist", nil, Report)
-	if Shy.Keys then
-		T:Command("keys", "lay out your keys and macros, for every level", function(rest) ns.Keys.Run(rest) end)
-		T:Command("keys force", "lay out every key, even ones you kept or moved", function() ns.Keys.Run("force") end)
-	end
 end

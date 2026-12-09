@@ -20,16 +20,9 @@ function Keys.Mine()
 	return watched[1]
 end
 
--- What to say with no keys to lay out: your class's own addon came in before this one was switched on, and hands its
--- keys over after a reload; else this class has none yet.
+-- What to say with no keys to lay out: this class has none of ours. (A class's own addon hands its keys over
+-- whenever this one comes in, so there is nothing to wait for.)
 function Keys.NoneSaid()
-	local _, class = UnitClass("player")
-	for i = 1, C_AddOns.GetNumAddOns() do
-		local name = C_AddOns.GetAddOnInfo(i)
-		if name and C_AddOns.IsAddOnLoaded(name) and C_AddOns.GetAddOnMetadata(name, "X-Shy-Class") == class then
-			return "Your class's keys come in after a reload."
-		end
-	end
 	return "No keys for this class yet."
 end
 
@@ -182,12 +175,17 @@ end
 Keys.Turn = Turn
 
 function Keys.Watch(addon, jobs, opts)
-	watched[#watched + 1] = { addon = addon, jobs = jobs, opts = opts or {} }
-	Keys.gen = Keys.gen + 1   -- (whose keys are drawn has changed)
-	-- (Keys picked in setup that waited for these: laid out once you're in.)
-	if ShyKeysCharDB and ShyKeysCharDB.pending then
-		C_Timer.After(1, function() if Keys.Pending then Keys.Pending() end end)
+	-- (One entry an addon: told again, it keeps the one it has, with what it gives now.)
+	local entry
+	for _, one in ipairs(watched) do
+		if one.addon == addon then entry = one end
 	end
+	if entry then
+		entry.jobs, entry.opts, entry.keptFor, entry.keptOpts = jobs, opts or {}, nil, nil
+	else
+		watched[#watched + 1] = { addon = addon, jobs = jobs, opts = opts or {} }
+	end
+	Keys.gen = Keys.gen + 1   -- (whose keys are drawn has changed)
 	if watch then return end
 	watch = CreateFrame("Frame")
 	-- (The spellbook from ShyCore, said only when it really changed: what the keys show is worked out again, and

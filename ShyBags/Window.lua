@@ -29,7 +29,7 @@ local SPINE = 39                          -- slot grid's left edge, past the cha
 local FOOT, SEAM = 17, 13                 -- footer height, seam width
 local SEAT, SEAT_TOP, SEAT_STEP = 22, 36, 27
 local GRAB = 28                           -- of the title strip kept bare between the name and the search box
-local RAIL_BUTTON = 20                   -- the rail's buttons over the menu (sort again, the bag row's switch)
+local RAIL_BUTTON = 20                   -- the rail's buttons over the menu (sort, the bag row's switch)
 local RAIL_STEP = RAIL_BUTTON + 4        -- one more above the last
 local RAIL_GLYPH = 14                    -- a family glyph on the rail: as large drawn as the rail's own 11 units
 local BOX_W, BOX_H = SPINE + 10 * STEP - Tile.GAP + RIGHT, TOP + 5 * STEP + 24
@@ -495,24 +495,23 @@ function Window.Faces(list)
 	return rows
 end
 
--- A face's right-click: remove a character that is gone, with everything remembered of it. The row has
--- to be clicked twice. Never offered for the one being played.
+-- A face's right-click, hung from the seat: the character's bags first (the seat's click), then removing a
+-- character that is gone, with everything remembered of it. That row is marked, apart, and asks on its first
+-- click. Never offered for the one being played.
 local function SeatMenu(seat)
-	local guid, sure = seat.guid, false
-	UI.Menu(seat, function()
-		local c = Store.Char(guid)
-		if not c then return {} end
-		return {
-			{ heading = Store.Name(c) },
-			{
-				text = sure and "Sure? Remove" or "Remove character", color = sure and C.bad or nil, keep = not sure,
-				tip = "For a character you've deleted. Forgets its bags, bank, mail, auctions and gold.",
-				click = function()
-					if sure then Window.Forget(guid) else sure = true end
-				end,
-			},
-		}
-	end, { side = "cursor" })
+	local guid = seat.guid
+	local c = Store.Char(guid)
+	if not c then return end
+	UI.ContextMenu(seat, function(root)
+		local title = root:CreateTitle(Store.Name(c))
+		if c.bags and c.bags.at then title:SetSub("Bags seen " .. ns.Ago(c.bags.at)) end
+		root:CreateButton("Show their bags", function() Window.Look(guid) end):SetPrimary()
+		root:CreateDivider()
+		local remove = root:CreateButton("Remove character", function() Window.Forget(guid) end)
+		remove:SetDanger()
+		remove:SetConfirm("Remove it?")
+		remove:SetTooltip("For a character you've deleted. Forgets its bags, bank, mail, auctions and gold.")
+	end, { row = seat })
 end
 
 local function Seat(index)
@@ -723,13 +722,13 @@ local function BandOpen()
 	return P.band ~= nil and P.bandGet(P.mine) == true
 end
 
--- The rail's buttons, for your own bags: "sort again" lit while its order is in use, gold once the bags
--- have changed since; the bag row's switch lit while the row is open.
+-- The rail's buttons, for your own bags. The sort button is lit while a sort is in use, and gold once the bags
+-- have changed since they were sorted. The bag row's switch is lit while the row is open.
 local function Rail(mine)
 	local order = ns.Order
 	P.sortRail:SetShown(mine == true and order ~= nil)
 	if mine and order then
-		local _, _, inUse = order.Latest()
+		local inUse = order.Now() ~= nil
 		local changed = inUse and not P.live:Settled()
 		P.sortRail:Lit(inUse, changed and C.alert or nil)
 	end
@@ -1319,10 +1318,11 @@ local function BagSettings()
 	return out
 end
 
--- Rows for UI.Menu: every wing with a summary beside it. Clicking the open one closes it.
+-- Rows for UI.Menu, headed by the character shown: what you do to your bags (Clean up first, the main row), then
+-- every wing with a summary beside it (clicking the open one closes it), then search. Settings is a tool in the foot.
 function Window.Menu()
 	local c, _, isMe = Who()
-	local items = {}
+	local items = { { heading = Store.Name(c), context = "Bags" } }
 	local function Go(label, wing, glyph, fact, missing)
 		local on = DoorOpen(wing)
 		items[#items + 1] = {
@@ -1341,8 +1341,8 @@ function Window.Menu()
 		}
 	end
 	items[#items + 1] = {
-		text = "Clean up bags", disabled = not isMe,
-		detail = not isMe and "your own bags only" or nil,
+		text = "Clean up bags", disabled = not isMe, primary = isMe or nil,
+		tip = not isMe and "Only the bags of the character you play." or nil,
 		click = function()
 			PlaySound(SOUNDKIT.UI_BAG_SORTING_01)
 			C_Container.SortBags()
@@ -1350,9 +1350,10 @@ function Window.Menu()
 	}
 	local room = isMe and ns.Room or nil
 	if room then
+		-- (A tick: the menu stays open, and the bags behind it light as it is ticked.)
 		local first = room.List()[1]
 		items[#items + 1] = {
-			text = "Make room", on = room.On(),
+			text = "Make room", on = function() return room.On() end, keep = true,
 			detail = first and ("from " .. room.Coins(first.value)) or "nothing to spare",
 			tip = "Lights the cheapest items you could drop or sell, with their vendor price.",
 			click = function() room.Toggle() end,
@@ -1362,11 +1363,6 @@ function Window.Menu()
 	if isMe then
 		items[#items + 1] = { text = "Bag settings", icon = { { Skin.GLYPH.gear, C.dim } },
 			tip = "What each bag is kept for, and whether Clean up and Sell Junk leave it alone.", items = BagSettings() }
-	end
-	local order = isMe and ns.Order or nil
-	if order then
-		items[#items + 1] = { divider = true }
-		for _, row in ipairs(order.Rows(P.live)) do items[#items + 1] = row end
 	end
 	items[#items + 1] = { divider = true }
 	local bank, mail, auctions = BankFact(c), (MailFact(c)), (AuctionFact(c))
@@ -1386,13 +1382,9 @@ function Window.Menu()
 		text = "Search all characters", icon = { { "Interface\\Common\\UI-Searchbox-Icon", C.dim } },
 		click = function() Window.OpenSearch() end,
 	}
-	items[#items + 1] = { text = "Kept searches", detail = #T.db.searches > 0 and tostring(#T.db.searches) or nil,
+	items[#items + 1] = { text = "Kept searches", value = #T.db.searches > 0 and tostring(#T.db.searches) or nil,
 		tip = "Searches you use often, a click away. Type one, then keep it here.", items = Window.Kept() }
-	items[#items + 1] = { divider = true }
-	items[#items + 1] = {
-		text = "Settings", icon = { { Skin.GLYPH.gear, C.dim } },
-		click = function() T:OpenOptions() end,
-	}
+	items[#items + 1] = { text = "Settings", tool = true, glyph = "options", click = function() T:OpenOptions() end }
 	return items
 end
 
@@ -1461,14 +1453,15 @@ function Window.Kept()
 		if text == query then has = index end
 		rows[#rows + 1] = { text = text, on = text == query, click = function() Window.Find(text) end }
 	end
-	if #rows == 0 then rows[1] = { text = "None yet", disabled = true } end
+	if #rows == 0 then rows[1] = { text = "None yet", info = true } end
+	-- (The search typed now goes under the row's words, so a long one never cuts the label.)
 	if has then
 		rows[#rows + 1] = { divider = true }
-		rows[#rows + 1] = { text = ("Forget '%s'"):format(query), click = function() table.remove(kept, has) end }
+		rows[#rows + 1] = { text = "Forget this search", sub = query, click = function() table.remove(kept, has) end }
 	elseif query ~= "" then
 		rows[#rows + 1] = { divider = true }
-		rows[#rows + 1] = { text = ("Keep '%s'"):format(query), disabled = #kept >= KEPT_MOST,
-			detail = #kept >= KEPT_MOST and "forget one first" or nil,
+		rows[#rows + 1] = { text = "Keep this search", sub = query, disabled = #kept >= KEPT_MOST,
+			tip = #kept >= KEPT_MOST and ("You keep %d at most. Forget one first."):format(KEPT_MOST) or nil,
 			click = function() kept[#kept + 1] = query end }
 	end
 	return rows
@@ -1711,14 +1704,10 @@ function Part.Frame()
 	UI.Head(win, { size = "window", close = function() Takeover.Close() end, panel = { glazed = true } })
 
 	Shy.HUD.DragHandle(box, win)
-	-- The corner shapes the bags. Its square is small: the footer's last count ends there.
+	-- The corner shapes the bags. Its square is small: the footer's last count ends there. Its menu is the box's:
+	-- "Fit bags automatically" is a setting marked for the piece, so the core writes it there.
 	if Shy.HUD.Grip then
-		Shy.HUD.Grip(box, {
-			over = win, core = 8, shape = Reshape, tip = "Drag to make your bags wider or taller.",
-			menu = function(root)
-				root:CreateCheckbox("Fit bags automatically", Window.AutoShape, function() Window.SetAutoShape(not Window.AutoShape()) end)
-			end,
-		})
+		Shy.HUD.Grip(box, { over = win, core = 8, shape = Reshape, tip = "Drag to make your bags wider or taller." })
 	end
 end
 
@@ -1775,7 +1764,7 @@ function Part.Rail()
 	end)
 	P.menu:HookScript("OnEnter", function(self)
 		if UI.MenuOwner() == self then return end
-		UI.Tip(self, "Menu", "Clean up, sorting, the bank, the mailbox, your auctions, gold, professions, search and options.", { side = "TOP" })
+		UI.Tip(self, "Menu", "Clean up, the bank, the mailbox, your auctions, gold, professions, search and settings.", { side = "TOP" })
 	end)
 	P.menu:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	P.divide = Rule(win)
@@ -1817,7 +1806,7 @@ function Part.Rail()
 end
 
 function Part.Search()
-	-- The rail's buttons over the menu, each a glyph of ours on a plate like the menu's: "sort again" and the
+	-- The rail's buttons over the menu, each a glyph of ours on a plate like the menu's: the sort button and the
 	-- bag row's switch. The title strip stays a drag handle.
 	local function RailButton(glyph, bottom)
 		local b = CreateFrame("Button", nil, win)
@@ -1846,15 +1835,28 @@ function Part.Search()
 	end
 	P.RailButton = RailButton
 	P.sortRail = RailButton("RailSort", 7 + FOOT + 4 + 1 + 4)
-	P.sortRail:SetScript("OnClick", function(self)
+	-- A left click sorts by type. A right click lists every sort.
+	P.sortRail:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	P.sortRail:SetScript("OnClick", function(self, mouseButton)
 		UI.TipHide(self, true)
-		if ns.Order then ns.Order.Again() end
+		local order = ns.Order
+		if not order then return end
+		if mouseButton == "RightButton" then
+			order.Menu(self, { side = "right", join = true })
+		else
+			order.Set("type")
+		end
 	end)
 	P.sortRail:HookScript("OnEnter", function(self)
-		local _, words, inUse = ns.Order.Latest()
-		local changed = inUse and not P.live:Settled()
-		UI.Tip(self, words.name, changed and "Your bags changed since they were sorted." or "Nothing in your bags moves.",
-			{ side = "TOP", hints = { { "left", (inUse and not changed) and "Sort again" or "Sort" } } })
+		if UI.MenuOwner() == self then return end
+		local kind, _, name = ns.Order.Now()
+		local says = "Nothing in your bags moves."
+		if kind and not P.live:Settled() then
+			says = "Your bags changed since they were sorted."
+		elseif kind then
+			says = "Now: " .. name:lower() .. "."
+		end
+		UI.Tip(self, "Sort your bags", says, { side = "TOP", hints = { { "left", "Sort by type" }, { "right", "More sorts" } } })
 	end)
 	P.bandToggle = RailButton("RailBags", 7 + FOOT + 4 + 1 + 4 + RAIL_STEP)
 	P.bandToggle:SetScript("OnClick", function(self)
@@ -2279,7 +2281,7 @@ end
 
 local AUCTIONS_LISTED = 12   -- auctions a hover names before it counts the rest
 
-Shy.Panel.Add({ id = "auctions", order = 62, bar = "left", at = "right", side = "mid", glyph = "auction",
+Shy.Panel.Add({ id = "auctions", group = "goods", priority = 45, order = 62, bar = "left", at = "right", side = "mid", glyph = "auction",
 	label = "Auctions", desc = "How many of your auctions are up, and how many sold. Click it to see them.",
 	hint = "Your auctions",
 	events = { "OWNED_AUCTIONS_UPDATED" },

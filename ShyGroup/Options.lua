@@ -1,4 +1,4 @@
--- Settings: your messages and quick replies, the whispers you keep, the chat posts you read, what is on
+-- Settings: what you say (your phrasebook), the whispers you keep, the chat posts you read, what is on
 -- screen and the Group Finder.
 
 local ADDON, ns = ...
@@ -10,25 +10,32 @@ ns.RefreshOptions = Shy.Settings.Refresh
 -- A change made in the window, a menu or the chat channels shows here too.
 ns.OnChange(Shy.Settings.Refresh)
 
--- PICK: the message picker; WORDS, RESET: the buttons beside it; GAP: between two of them; LINE: the top
--- row; LINES: the box's lines; INSET: the box's own margin; WHEN: the line under the box.
-local M = { PICK = 220, WORDS = 84, RESET = 58, GAP = 8, LINE = 24, LINES = 2, INSET = 12, WHEN = 12, UNDER = 5 }
--- ROW: a reply's line; STEP: from one to the next; ACT: what it does next; X: the button that removes it;
--- ADD: the buttons under the list; MOST: how many replies there can be.
-local R = { ROW = 24, STEP = 26, ACT = 170, X = 24, GAP = 6, ADD = 110, MOST = 8 }
+-- The phrasebook: everything you say, in one place. Left, a list: the whispers you start, then your quick replies.
+-- Right, the one picked: each way of saying it in a box of its own, and for a reply what a click does once it is said.
+--   LIST: the list's width; GAP: to the pane; ROW: a list row; CAPTION: a caption over a group of them; MARK: a
+--   row's mark, its middle; TEXT: where a row's words start; TITLE, WHEN: the pane's two top lines; THEN: the line
+--   that says what a reply does; BOX: between two boxes; X: the button that takes a wording out; WAYS: the most
+--   wordings; LINES: a box's most lines; ADD, FOOT: the pane's last two lines; MOST: the most replies; PANE: the
+--   tallest the pane gets; SEGMENT: the width of "then".
+local BOOK = { LIST = 260, GAP = 18, ROW = 22, CAPTION = 22, MARK = 11, GLYPH = 12, TEXT = 24, TITLE = 20, WHEN = 30, THEN = 32,
+	BOX = 6, X = 18, WAYS = 4, LINES = 3, ADD = 30, FOOT = 26, MOST = 12, PANE = 360, SEGMENT = 250, WORDS = 84, BUTTON = 22 }
 
 local MESSAGES = {
 	{ value = "ask", text = "Asking someone along", when = "Whispered when no open role fits them." },
 	{ value = "askRole", text = "Asking for one role", when = "Whispered when one open role fits them, or you picked the role." },
 	{ value = "askChoice", text = "Offering two roles", when = "Whispered when two open roles fit them." },
 	{ value = "askFlexible", text = "Asking what they'd play", when = "Whispered when three open roles fit them, like a druid." },
-	{ value = "post", text = "Your chat post", when = "What Post sends to chat. You can write it on the Run tab too." },
 	{ value = "join", text = "Asking a group for a spot", when = "Whispered by Ask to join." },
+	{ value = "post", text = "Your chat post", when = "What Post sends to chat. You can write it on the Run tab too.", single = true },
 }
-local ACTS = {
-	{ value = "send", text = "Just send" },
-	{ value = "invite", text = "Send, then invite" },
-	{ value = "pass", text = "Send, then move on" },
+-- What a reply does once it is said, in the order the pane offers them.
+local ACTS = { "send", "invite", "pass", "clear" }
+local THEN = { "Nothing", "Invite", "Move on", "Clear" }
+local SAID = {
+	send = "Said in one click, in a conversation.",
+	invite = "Said, then they get a group invite.",
+	pass = "Said, then they're off your lists. The conversation stays.",
+	clear = "Said, then the conversation is cleared.",
 }
 
 -- What you were typing is kept before the line it was typed for changes.
@@ -37,151 +44,329 @@ local function Settle()
 	if typing then typing:ClearFocus() end
 end
 
--- Your messages: pick one, write it. Words drops a word in braces in. Reset shows while it isn't the default.
-local function MessageEditor(parent, width)
-	local f = CreateFrame("Frame", nil, parent)
-	local at = MESSAGES[1]
-	local box
-	local function Set(text)
-		T.db.templates[at.value] = text
-		ns.Changed()
-		f:Refresh()
-	end
-	local pick = UI.Dropdown(f, nil, MESSAGES, function() return at.value end, function(value)
-		for _, message in ipairs(MESSAGES) do
-			if message.value == value then at = message end
-		end
-		box.box:ClearFocus()
-		f:Refresh()
-	end, { width = M.PICK })
-	pick:SetPoint("TOPLEFT")
-	box = W.TextBox(f, width, { min = M.LINES, max = M.LINES }, function() return T.db.templates[at.value] end, Set)
-	box:SetPoint("TOPLEFT", 0, -(M.LINE + M.GAP))
-	local words = W.MenuButton(f, "Words", M.WORDS, function(root)
-		W.WordsWriter(box.box, at.value ~= "post", Set)(root)
-	end, "Each word in braces and what it says right now. Click one to put it in.")
-	words:SetHeight(M.LINE)
-	words:SetPoint("LEFT", pick, "RIGHT", M.GAP, 0)
-	local reset = UI.Button(f, "Reset", M.RESET, function()
-		box.box:ClearFocus()
-		Set(T.defaults.templates[at.value])
-	end)
-	reset:SetPoint("LEFT", words, "RIGHT", M.GAP, 0)
-	local when = UI.Text(f, "", UI.TYPE.note, false, C.dim)
-	when:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -M.UNDER)
-	when:SetJustifyH("LEFT")
-	when:SetWordWrap(false)
-
-	function f:Fit(wide)
-		self:SetSize(wide, M.LINE + M.GAP + box:GetHeight() + M.UNDER + M.WHEN)
-		box:SetWidth(wide)
-		box.content:SetWidth(wide - 14)
-		box.box:SetWidth(wide - 18)
-		when:SetWidth(wide)
-	end
-	function f:Refresh()
-		pick:Refresh()
-		box:Refresh()
-		when:SetText(at.when)
-		reset:SetShown(T.db.templates[at.value] ~= T.defaults.templates[at.value])
-	end
-	f.pick, f.box = pick, box
-	f:Fit(width)
-	return f
+-- The room the page keeps for it: the list's rows, or the pane at its tallest.
+local function BookHeight()
+	local list = BOOK.CAPTION * 2 + (#MESSAGES + #T.db.replies + 1) * BOOK.ROW + BOOK.ADD
+	return math.max(list, BOOK.PANE)
 end
 
-local function MessagesHeight()
-	return M.LINE + M.GAP + M.LINES * W.LineHeight() + M.INSET + M.UNDER + M.WHEN
-end
-
--- Your quick replies: a line each, what it does after it is sent, and a way to take it out.
-local function ReplyEditor(parent, width)
+local function Phrasebook(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
-	local rows = {}
 	local wide = width
-	local function Changed()
+	-- The one on the pane: a message (at.key) or a reply (at.reply, its place in the list).
+	local at = { key = MESSAGES[1].value }
+	-- Its wordings as the boxes hold them, one being typed (still empty) included.
+	local ways = {}
+
+	local function Message()
+		for _, message in ipairs(MESSAGES) do
+			if message.value == at.key then return message end
+		end
+	end
+	local function Reply() return at.reply and T.db.replies[at.reply] end
+	local function Stored()
+		local reply = Reply()
+		if reply then return reply.text end
+		return at.key and T.db.templates[at.key] or ""
+	end
+	local function Kept()
+		local kept = {}
+		for _, way in ipairs(ways) do
+			if strtrim(way) ~= "" then kept[#kept + 1] = strtrim(way) end
+		end
+		return ns.Run.Worded(kept)
+	end
+	local function Load()
+		wipe(ways)
+		for i, way in ipairs(ns.Run.Wordings(Stored())) do ways[i] = way end
+		if #ways == 0 then ways[1] = "" end
+	end
+	local function Save()
+		local reply = Reply()
+		if reply then
+			reply.text = Kept()
+			ns.RepliesEdited()
+		elseif at.key then
+			T.db.templates[at.key] = Kept()
+		end
 		ns.Changed()
+	end
+	local function Pick(key, reply)
+		Settle()
+		at.key, at.reply = key, reply
+		Load()
 		f:Refresh()
 	end
-	local add = UI.Button(f, "Add a reply", R.ADD, function()
-		if #T.db.replies >= R.MOST then return end
-		table.insert(T.db.replies, { text = "", act = "send" })
-		Changed()
-	end)
-	local restore = UI.Button(f, "Reset replies", R.ADD, function() end)
-	UI.Twice(restore, function()
-		Settle()
-		T.db.replies = Shy.CopyTable(T.defaults.replies)
-		Changed()
-	end)
-	W.Tip(restore, "Reset replies", "Puts the replies you started with back in place of yours.")
 
+	-- The list
+	local captions = { UI.Text(f, "You ask", UI.TYPE.note, true, C.dim), UI.Text(f, "Quick replies", UI.TYPE.note, true, C.dim) }
+	local rows = {}
 	local function Row(i)
-		local row = CreateFrame("Frame", nil, f)
-		row:SetPoint("TOPLEFT", 0, -(i - 1) * R.STEP)
-		row.text = UI.Input(row, nil, function() return T.db.replies[i] and T.db.replies[i].text or "" end, function(text)
-			if not T.db.replies[i] then return end
-			T.db.replies[i].text = text
-			Changed()
-		end, { width = 200, maxLetters = 200, placeholder = function() return "A line to send in one click" end })
-		row.text:SetPoint("LEFT")
-		row.act = UI.Dropdown(row, nil, ACTS, function() return T.db.replies[i] and T.db.replies[i].act or "send" end, function(act)
-			if not T.db.replies[i] then return end
-			T.db.replies[i].act = act
-			Changed()
-		end, { width = R.ACT, desc = "What happens after the line is sent." })
-		row.act:SetPoint("LEFT", row.text, "RIGHT", R.GAP, 0)
-		row.remove = UI.Button(row, "x", R.X, function() end)
-		row.remove:SetPoint("LEFT", row.act, "RIGHT", R.GAP, 0)
-		UI.Twice(row.remove, function()
-			Settle()
-			if not T.db.replies[i] then return end
-			table.remove(T.db.replies, i)
-			Changed()
+		local row = rows[i]
+		if row then return row end
+		row = CreateFrame("Button", nil, f)
+		row:SetSize(BOOK.LIST, BOOK.ROW)
+		row.light = UI.RowLight(row)
+		row.mark = row:CreateTexture(nil, "ARTWORK")
+		row.mark:SetPoint("CENTER", row, "LEFT", BOOK.MARK, 0)
+		row.text = UI.Text(row, "", UI.TYPE.note)
+		row.text:SetPoint("LEFT", BOOK.TEXT, 0)
+		row.text:SetPoint("RIGHT", -6, 0)
+		row.text:SetJustifyH("LEFT")
+		row.text:SetWordWrap(false)
+		row:SetScript("OnEnter", function(self) self.light:Set(true, self.held) end)
+		row:SetScript("OnLeave", function(self) self.light:Set(false, self.held) end)
+		row:SetScript("OnClick", function(self)
+			if self.add then
+				if #T.db.replies >= BOOK.MOST then return end
+				table.insert(T.db.replies, { text = "", act = "send" })
+				ns.RepliesEdited()
+				Pick(nil, #T.db.replies)
+				ns.Changed()
+				f.boxes[1].box:SetFocus()
+			else
+				Pick(self.key, self.reply)
+			end
 		end)
-		W.Tip(row.remove, "Remove", "Takes this reply out.")
-		function row:Fit(to)
-			local room = to - R.ACT - R.X - R.GAP * 2
-			self:SetSize(to, R.ROW)
-			self.text:SetWidth(room)
-		end
-		row:Fit(wide)
 		rows[i] = row
 		return row
+	end
+	local reset = W.Button(f, "Reset replies", 110, function() end)
+	reset:SetHeight(BOOK.BUTTON)
+	UI.Twice(reset, function()
+		Settle()
+		ns.RepliesReset()
+		Pick(nil, 1)
+		ns.Changed()
+	end)
+	W.Tip(reset, "Reset replies", "Puts the replies you started with back in place of yours.")
+
+	-- The pane
+	local pane = CreateFrame("Frame", nil, f)
+	pane:SetPoint("TOPLEFT", BOOK.LIST + BOOK.GAP, 0)
+	local seam = f:CreateTexture(nil, "ARTWORK")
+	UI.Paint(seam, C.border, UI.RULE.faint)
+	seam:SetWidth(1)
+	seam:SetPoint("TOPLEFT", BOOK.LIST + math.floor(BOOK.GAP / 2), 0)
+	seam:SetPoint("BOTTOM", f, "BOTTOM")
+	local title = UI.Text(pane, "", UI.TYPE.label, true)
+	title:SetPoint("TOPLEFT")
+	local when = UI.Text(pane, "", UI.TYPE.note, false, C.dim)
+	when:SetPoint("TOPLEFT", 0, -BOOK.TITLE)
+	when:SetJustifyH("LEFT")
+	when:SetJustifyV("TOP")
+	-- A reply: what a click does once it is said.
+	local thenLabel = UI.Text(pane, "Then", UI.TYPE.note, false, C.dim)
+	local act = UI.Segmented(pane, THEN, function()
+		local reply = Reply()
+		for i, value in ipairs(ACTS) do
+			if reply and reply.act == value then return i end
+		end
+		return 1
+	end, function(i)
+		local reply = Reply()
+		if not reply then return end
+		reply.act = ACTS[i]
+		ns.RepliesEdited()
+		ns.Changed()
+		-- (Its mark in the list and the line that says what it does follow.)
+		f:Refresh()
+	end, { width = BOOK.SEGMENT })
+
+	-- Its wordings, a box each, and the button that takes one out (while there is another).
+	local boxes, lay = {}, nil
+	local lastBox = 1
+	for i = 1, BOOK.WAYS do
+		local box = W.TextBox(pane, 200, { min = 1, max = BOOK.LINES }, function() return ways[i] or "" end, function(text)
+			ways[i] = text
+			Save()
+			-- (Its row in the list reads the new words, and the buttons under the boxes follow.)
+			f:Refresh()
+		end)
+		box.box:HookScript("OnEditFocusGained", function() lastBox = i end)
+		box:HookScript("OnSizeChanged", function() if lay then lay() end end)
+		box.out = UI.GlyphButton(pane, UI.CLOSE_GLYPH, BOOK.X, function()
+			Settle()
+			table.remove(ways, i)
+			Save()
+			f:Refresh()
+		end, { glyph = 8, tip = { "Take it out", "One way of saying it fewer." } })
+		box.out:SetPoint("TOPLEFT", box, "TOPRIGHT", 4, -2)
+		boxes[i] = box
+	end
+	local another = W.Button(pane, "Another way to say it", 170, function()
+		Settle()
+		ways[#ways + 1] = ""
+		f:Refresh()
+		boxes[#ways].box:SetFocus()
+	end)
+	another:SetHeight(BOOK.BUTTON)
+	W.Tip(another, "Another way to say it", "Each box says the same thing in other words. People get different ones, so two whispers in a row don't read alike.")
+	local words = W.MenuButton(pane, "Words", BOOK.WORDS, function(root)
+		local to = boxes[math.min(lastBox, #ways)]
+		local index = math.min(lastBox, #ways)
+		W.WordsWriter(to.box, at.key ~= "post", function(text)
+			ways[index] = text
+			Save()
+		end)(root)
+	end, "Each word in braces and what it says right now. Click one to put it in.")
+	words:SetHeight(BOOK.BUTTON)
+	local restore = W.Button(pane, "Reset", 58, function()
+		Settle()
+		T.db.templates[at.key] = T.defaults.templates[at.key]
+		Load()
+		ns.Changed()
+		f:Refresh()
+	end)
+	restore:SetHeight(BOOK.BUTTON)
+	local remove = W.Button(pane, "Remove reply", 104, function() end)
+	remove:SetHeight(BOOK.BUTTON)
+	UI.Twice(remove, function()
+		Settle()
+		if not Reply() then return end
+		table.remove(T.db.replies, at.reply)
+		ns.RepliesEdited()
+		if #T.db.replies == 0 then Pick(MESSAGES[1].value) else Pick(nil, math.min(at.reply, #T.db.replies)) end
+		ns.Changed()
+	end)
+
+	-- The pane top down: its boxes are as tall as their words, and what follows stands under them.
+	lay = function()
+		local room = math.max(120, wide - BOOK.LIST - BOOK.GAP)
+		local reply = Reply()
+		local y = BOOK.TITLE + BOOK.WHEN
+		thenLabel:SetShown(reply ~= nil)
+		act:SetShown(reply ~= nil)
+		if reply then
+			thenLabel:ClearAllPoints()
+			thenLabel:SetPoint("LEFT", pane, "TOPLEFT", 0, -y - 11)
+			act:ClearAllPoints()
+			act:SetPoint("TOPLEFT", 40, -y)
+			y = y + BOOK.THEN
+		end
+		for i, box in ipairs(boxes) do
+			local shown = i <= #ways
+			box:SetShown(shown)
+			box.out:SetShown(shown and #ways > 1)
+			if shown then
+				box:ClearAllPoints()
+				box:SetPoint("TOPLEFT", 0, -y)
+				y = y + box:GetHeight() + BOOK.BOX
+			end
+		end
+		local message = Message()
+		local more = #ways < BOOK.WAYS and not (message and message.single) and strtrim(ways[#ways] or "") ~= ""
+		-- Under the boxes: another way at the left, and at the right what undoes (a message back to how it ships,
+		-- a reply out of the list). Words stands on the title's line, over the boxes' right end.
+		local right = room - BOOK.X - 4
+		another:SetShown(more)
+		another:ClearAllPoints()
+		another:SetPoint("TOPLEFT", 0, -y - 2)
+		words:ClearAllPoints()
+		words:SetPoint("TOPRIGHT", pane, "TOPLEFT", right, 2)
+		restore:SetShown(reply == nil and at.key ~= nil and T.db.templates[at.key] ~= T.defaults.templates[at.key])
+		restore:ClearAllPoints()
+		restore:SetPoint("TOPRIGHT", pane, "TOPLEFT", right, -y - 2)
+		remove:SetShown(reply ~= nil)
+		remove:ClearAllPoints()
+		remove:SetPoint("TOPRIGHT", pane, "TOPLEFT", right, -y - 2)
+		pane:SetSize(room, y + BOOK.ADD)
 	end
 
 	function f:Fit(to)
 		wide = to
-		for _, row in ipairs(rows) do row:Fit(to) end
-		self:SetWidth(to)
-	end
-	function f:Refresh()
-		local count = #T.db.replies
-		for i = 1, math.max(count, #rows) do
-			local row = rows[i] or (i <= count and Row(i))
-			if row then
-				row:SetShown(i <= count)
-				if i <= count then
-					row.text:Refresh()
-					row.act:Refresh()
-				end
-			end
+		local room = math.max(120, to - BOOK.LIST - BOOK.GAP)
+		when:SetWidth(room)
+		for _, box in ipairs(boxes) do
+			local w = room - BOOK.X - 4
+			box:SetWidth(w)
+			box.content:SetWidth(w - 14)
+			box.box:SetWidth(w - 18)
 		end
-		local room = count < R.MOST
-		add:SetShown(room)
-		add:ClearAllPoints()
-		add:SetPoint("TOPLEFT", 0, -count * R.STEP)
-		restore:ClearAllPoints()
-		restore:SetPoint("TOPLEFT", room and (R.ADD + R.GAP) or 0, -count * R.STEP)
-		self:SetHeight(count * R.STEP + R.ROW)
+		self:SetSize(to, BookHeight())
+		lay()
 	end
-	f.rows = rows
-	f:SetSize(width, R.ROW)
-	return f
-end
 
-local function RepliesHeight()
-	return #T.db.replies * R.STEP + R.ROW
+	function f:Refresh()
+		-- (A reply taken out elsewhere, or the list reset: the pane keeps to one that is there.)
+		if at.reply and not T.db.replies[at.reply] then at.key, at.reply = MESSAGES[1].value, nil end
+		-- What is stored changed under the pane (written on the Run tab, reset): the boxes take it.
+		if Kept() ~= Stored() and not GetCurrentKeyBoardFocus() then Load() end
+		if #ways == 0 then Load() end
+
+		-- The list: its captions, a row a message, a row a reply (its first wording), and one to add another.
+		local y, used = 0, 0
+		local function Put(row)
+			row:ClearAllPoints()
+			row:SetPoint("TOPLEFT", 0, -y)
+			row:Show()
+			y = y + BOOK.ROW
+		end
+		local function Caption(i)
+			captions[i]:ClearAllPoints()
+			captions[i]:SetPoint("LEFT", f, "TOPLEFT", 8, -y - BOOK.CAPTION / 2)
+			y = y + BOOK.CAPTION
+		end
+		Caption(1)
+		for _, message in ipairs(MESSAGES) do
+			used = used + 1
+			local row = Row(used)
+			row.key, row.reply, row.add = message.value, nil, nil
+			row.held = at.key == message.value and not at.reply
+			row.mark:Hide()
+			row.text:SetText(message.text)
+			UI.Ink(row.text, C.text)
+			Put(row)
+		end
+		Caption(2)
+		for i, reply in ipairs(T.db.replies) do
+			used = used + 1
+			local row = Row(used)
+			row.key, row.reply, row.add = nil, i, nil
+			row.held = at.reply == i
+			row.mark:Show()
+			W.ActMark(row.mark, reply.act, BOOK.GLYPH)
+			UI.Tint(row.mark, C.dim)
+			local first = ns.Run.Wordings(reply.text)[1]
+			row.text:SetText(first or "New reply")
+			UI.Ink(row.text, first and C.text or C.dim)
+			Put(row)
+		end
+		local canAdd = #T.db.replies < BOOK.MOST
+		if canAdd then
+			used = used + 1
+			local row = Row(used)
+			row.key, row.reply, row.add, row.held = nil, nil, true, false
+			row.mark:Show()
+			if not UI.GlyphArt(row.mark, Shy.Skin.GLYPH.plus) then row.mark:SetSize(BOOK.GLYPH - 2, BOOK.GLYPH - 2) end
+			UI.Tint(row.mark, C.dim)
+			row.text:SetText("New reply")
+			UI.Ink(row.text, C.dim)
+			Put(row)
+		end
+		for i = 1, used do rows[i].light:Set(rows[i]:IsMouseOver(), rows[i].held) end
+		for i = used + 1, #rows do rows[i]:Hide() end
+		reset:SetShown(T.db.repliesMine ~= nil)
+		reset:ClearAllPoints()
+		reset:SetPoint("TOPLEFT", 6, -y - 6)
+
+		-- The pane
+		local message, reply = Message(), Reply()
+		title:SetText(reply and "Quick reply" or (message and message.text or ""))
+		when:SetText(reply and SAID[reply.act] or (message and message.when or ""))
+		act:Refresh()
+		for i, box in ipairs(boxes) do
+			if i <= #ways then box:Refresh() end
+		end
+		self:SetHeight(BookHeight())
+		lay()
+	end
+
+	f.rows, f.boxes, f.act, f.another, f.reset, f.remove, f.restore, f.words = rows, boxes, act, another, reset, remove, restore, words
+	f.Pick = Pick
+	Load()
+	f:Fit(width)
+	return f
 end
 
 -- The channels you are in: which you read posts from, and which your own post goes to.
@@ -250,13 +435,10 @@ T:Settings({
 		T:Apply()
 	end,
 
-	{ section = "Your messages" },
-	{ build = MessageEditor, height = MessagesHeight, words = "templates wording whisper ask post invite braces words" },
-	{ note = "Words in braces fill in as you send. Words lists each one and what it says right now." },
-
-	{ section = "Quick replies" },
-	{ build = ReplyEditor, height = RepliesHeight, words = "replies one click answer line invite pass" },
-	{ note = "In a conversation, one click sends a reply. It can also invite them or take them off your lists." },
+	{ section = "What you say" },
+	{ build = Phrasebook, height = BookHeight,
+		words = "messages templates wording whisper ask post invite braces words replies quick one click answer line pass clear varied" },
+	{ note = "Each box says the same thing another way. People get different ones, so two whispers in a row don't read alike. Words in braces fill in as you send." },
 
 	{ section = "Whispers" },
 	{ key = "collect", label = "Keep whispers", words = "replies tab save",

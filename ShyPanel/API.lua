@@ -1,4 +1,4 @@
--- What the rest of the family asks of the bars (ShyPanel.lua lists it).
+-- The public methods of Shy.addons.Panel, used by ShyXP and ShyDock. ShyPanel.lua's header documents each one.
 
 local ADDON, ns = ...
 local T = ns.T

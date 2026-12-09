@@ -133,8 +133,11 @@ local HOTVIEW = {
 	saveShade = 16,          -- the shade over it: the list carries on under the bar
 	rows = 6,                -- the rows shown before "Show N more" (the ones a hand relies on come first)
 	choose = 118,            -- a choice on setup's page of choices alone: tall enough for its sentence whole
+	caution = 18,            -- the warning's line under the choices, its sign, and the gap after each
+	cautionSign = 14, cautionGap = 6,
 	more = 22,               -- that line's height
 	order = { "shy", "own", "off" },
+	changes = "Changes your keys",   -- (the set-up's tag while your keys aren't set up: never Recommended then)
 	picks = {
 		shy = { title = "Set it up for me", name = "your new keys", brief = "set up", tag = "Recommended", act = "Set up my keys",
 			say = "Every ability gets its own key. What a key did before moves to Ctrl + that key." },
@@ -144,6 +147,9 @@ local HOTVIEW = {
 			say = "Your buttons and hotkeys, exactly as you had them." },
 	},
 }
+-- What setting your keys up changes, said in red wherever it is offered: setup's page and the choice in the /shy window.
+-- (The core's words: its Keys room says the same while this addon is off.)
+Keys.WARN = Shy.Hub.KEYS_WARN
 -- The jobs that can't stand on the keys as they are bound now: their keys do something else.
 local function Stuck(mine)
 	local out = {}
@@ -468,6 +474,18 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 		f.chosen:SetWidth(width)
 		f.chosen:SetJustifyH("LEFT")
 		f.chosen:SetWordWrap(true)
+		-- The warning, over that line while the choice looked at would change your keys.
+		f.caution = CreateFrame("Frame", nil, f)
+		f.caution:SetSize(width, HOTVIEW.caution)
+		f.caution:SetPoint("TOPLEFT", 0, -(HOTVIEW.choose + 16))
+		f.caution.sign = f.caution:CreateTexture(nil, "ARTWORK")
+		UI.Mipped(f.caution.sign, Shy.MEDIA .. "GlyphAlert")
+		f.caution.sign:SetSize(HOTVIEW.cautionSign, HOTVIEW.cautionSign)
+		f.caution.sign:SetPoint("LEFT")
+		Theme.Tint(f.caution.sign, C.bad)
+		f.caution.words = UI.Text(f.caution, Keys.WARN, UI.TYPE.label, true, C.bad)
+		f.caution.words:SetPoint("LEFT", f.caution.sign, "RIGHT", HOTVIEW.cautionGap, 0)
+		f.caution:Hide()
 	end
 	f.notes = UI.Text(f, "", UI.TYPE.note, false, C.dim)
 	f.notes:SetPoint("TOPLEFT", f.safe, "BOTTOMLEFT", 0, -6)
@@ -1160,6 +1178,15 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 			tiles.off.tag:SetText(changed and "Kept safe" or HOTVIEW.picks.off.tag)
 			Theme.Ink(tiles.off.tag, changed and C.good or C.dim)
 		end
+		-- (Recommended only once your keys are set up: before that, it says it changes them)
+		if tiles.shy then
+			local laid = state == "shy" or state == "own"
+			if tiles.shy.laid ~= laid then
+				tiles.shy.laid = laid
+				tiles.shy.tag:SetText(laid and HOTVIEW.picks.shy.tag or HOTVIEW.changes)
+				Theme.Ink(tiles.shy.tag, laid and C.good or C.bad)
+			end
+		end
 		for name, tile in pairs(tiles) do
 			local used = name == state
 			-- (painted again only when it changes: the lit card stays as it is while another is pointed at)
@@ -1176,6 +1203,15 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 		self.tally:SetText("")
 		-- (the choices alone: what the lit one means, and anything that stands in its way)
 		if part == "choose" then
+			-- (Set it up for me looked at, and not what you use yet: it changes your keys, said before the button is pressed)
+			local caution = shown == "shy" and state ~= "shy"
+			local down = HOTVIEW.choose + 16 + (caution and HOTVIEW.caution + HOTVIEW.cautionGap or 0)
+			if self.cautioned ~= caution then
+				self.cautioned = caution
+				self.caution:SetShown(caution)
+				self.chosen:ClearAllPoints()
+				self.chosen:SetPoint("TOPLEFT", 0, -down)
+			end
 			self.chosen:SetText(says.safe)
 			local warn = says.block or says.warn
 			self.warn:ClearAllPoints()
@@ -1183,7 +1219,7 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 			self.warn:SetText(warn or "")
 			for _, piece in ipairs({ self.notes, self.caption, self.paging, self.more }) do piece:Hide() end
 			for _, row in ipairs(self.rows) do row:Hide() end
-			self:SetSize(width, HOTVIEW.choose + 16 + math.ceil(self.chosen:GetStringHeight())
+			self:SetSize(width, down + math.ceil(self.chosen:GetStringHeight())
 				+ (warn and 8 + math.ceil(self.warn:GetStringHeight()) or 0))
 			return
 		end

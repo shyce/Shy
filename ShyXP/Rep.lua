@@ -23,7 +23,9 @@
 --   Rep.Splits()      each standing behind: { reaction, time, whole }
 --   Rep.Track(id)     id: watch that faction (and track it below the top), or follow that kind ("rank");
 --                     nil: back to XP; false: none
---   Rep.Menu(root)    the factions under their headers, for a context menu (UI.ContextMenu's writer)
+--   Rep.Menu(root, inside)   what the bar can track, for a menu: experience, your rank, the factions under their
+--                     headers. As a menu of its own it is headed "Track", with what is tracked as the value.
+--                     inside: written into a row's submenu, which has the row for a header
 
 local ADDON, ns = ...
 local T, S = ns.T, ns.Stats
@@ -408,21 +410,37 @@ local function Factions()
 	return groups
 end
 
-function Rep.Menu(root)
+-- What the bar tracks now, in a word or two.
+function Rep.Tracked()
+	return Rep.On() and Rep.Title() or "Experience"
+end
+
+function Rep.Menu(root, inside)
 	reading = true   -- opening folded headers tells of a change: not one of yours
 	local groups = Factions()
 	reading = false
 	local watched = Rep.Watched()
 	local swaps = Swaps()
+	if not inside then root:CreateTitle("Track"):SetValue(Rep.Tracked) end
 	if swaps then
 		root:CreateRadio("Experience", function() return not Rep.On() end, function() Rep.Track(nil) end)
+	end
+	-- A click on a track follows it. A click on the track already followed drops it: back to experience where one
+	-- bar swaps, else the track's own bar goes.
+	local function Pick(id, picked)
+		if not picked() then
+			Rep.Track(id)
+		elseif Swaps() then
+			Rep.Track(nil)
+		else
+			Rep.Track(false)
+		end
 	end
 	for _, kind in ipairs(Rep.order) do
 		local data = kind.Data()
 		if data then
-			local entry = root:CreateRadio(kind.title, function()
-				return (not Swaps() or Rep.On()) and Rep.Kind() == kind
-			end, function() Rep.Track(kind.id) end)
+			local function Picked() return (not Swaps() or Rep.On()) and Rep.Kind() == kind end
+			local entry = root:CreateRadio(kind.title, Picked, function() Pick(kind.id, Picked) end)
 			entry:SetDetail((kind.Standing(data.reaction)))
 		end
 	end
@@ -431,10 +449,11 @@ function Rep.Menu(root)
 			local sub = root:CreateButton(group.name)
 			for _, faction in ipairs(group.list) do
 				local id = faction.id
-				local entry = sub:CreateRadio(faction.name, function()
+				local function Picked()
 					local now = Rep.Watched()
-					return (not Swaps() or Rep.On()) and now ~= nil and now.factionID == id
-				end, function() Rep.Track(id) end)
+					return (not Swaps() or Rep.On()) and Rep.Kind() == nil and now ~= nil and now.factionID == id
+				end
+				local entry = sub:CreateRadio(faction.name, Picked, function() Pick(id, Picked) end)
 				entry:SetDetail((Rep.Standing(faction.reaction, true)))
 			end
 		end
@@ -449,8 +468,9 @@ function Rep.Menu(root)
 		local row = root:CreateButton(kind.open, kind.Open)
 		if attrs and row and row.SetSecure then row:SetSecure(attrs) end
 	end
+	-- (The name is the row's detail: a long faction name never cuts the words.)
 	if watched and not swaps then
-		root:CreateButton("Stop tracking " .. (Rep.Title() or watched.name), function() Rep.Track(false) end)
+		root:CreateButton("Stop tracking", function() Rep.Track(false) end):SetDetail(Rep.Title() or watched.name)
 	end
 end
 

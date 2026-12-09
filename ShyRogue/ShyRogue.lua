@@ -67,7 +67,6 @@ function T:OnLogin()
 	ns.SetupPoisons()
 	ns.SetupCombo()
 	ns.SetupThief()
-	if ns.SetupKeys then ns.SetupKeys() end
 	if ns.SetupSwing then ns.SetupSwing() end   -- guarded: a newly added file isn't loaded until the client restarts
 end
 
@@ -79,8 +78,4 @@ end
 if ns.isRogue then
 	-- For finding faults: pick pocket totals. Not listed.
 	T:Command("loot", nil, function() ns.PrintLoot() end)
-	if Shy.Keys then
-		T:Command("keys", "lay out your keys and macros, for every level", function(rest) ns.Keys.Run(rest) end)
-		T:Command("keys force", "lay out every key, even ones you kept or moved", function() ns.Keys.Run("force") end)
-	end
 end

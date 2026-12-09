@@ -145,8 +145,8 @@ local function Menu(root)
 		Shy.UI.TellMenu(root, ns.Killer(death) and "Tell who killed you" or "Tell where you died",
 			function() return ns.ShareText(death) end, function() return ns.Where(death) end, { tag = true })
 	end
-	root:CreateButton("Settings", function() T:OpenOptions() end)
-	root:CreateButton("Close", CloseLine)
+	-- (Settings is the piece's own tool, written by the core.)
+	root:CreateButton("Close", CloseLine):SetIcon(Shy.UI.MenuGlyph("hide"))
 end
 
 -- The line as a picture, for a drawing of the screen: a made-up death in a tray by itself, and nothing on it

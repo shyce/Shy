@@ -282,6 +282,9 @@ function Card.Typed(text)
 	P.SetOwn(item, copper)
 end
 
+-- Where the price an item goes by comes from, as its row in the price menu names it.
+local PRICED = { auction = "Auction price", vendor = "Vendor price", own = "Your price" }
+
 -- An item's prices as a menu: the one it goes by ticked, each with what it says.
 local function PriceMenu(root, item)
 	local using = P.Using(item)
@@ -324,7 +327,7 @@ local function WantMenu(root, s)
 	local want, mob = s.want, s.mob
 	local sub = root:CreateButton("Farm")
 	local target = S.Farmed(s)
-	sub:SetSub(target.kind == "any" and "Everything you loot" or (want and C_Item.GetItemNameByID(want.item)) or target.name or "")
+	sub:SetValue(target.kind == "any" and "Everything" or (want and C_Item.GetItemNameByID(want.item)) or target.name or "")
 	sub:SetIcon(UI.MenuGlyph("point"))
 	if mob then
 		-- (A creature: all it drops alike, or one of them counted on its own.)
@@ -359,7 +362,7 @@ local function WantMenu(root, s)
 	end
 	if want then
 		local goal = root:CreateButton("How many")
-		goal:SetSub(want.goal and (want.goal .. " in your bags") or "As many as you can")
+		goal:SetValue(want.goal and tostring(want.goal) or "No limit")
 		goal:SetIcon(UI.MenuGlyph("done"))
 		goal:CreateRadio("As many as you can", function() return want.goal == nil end, function() S.Want(want.item, nil) end)
 		for _, n in ipairs({ 5, 10, 20, 40, 60, 100 }) do
@@ -367,7 +370,8 @@ local function WantMenu(root, s)
 		end
 		local price = root:CreateButton("Its price")
 		local worth, from = P.Value(want.item)
-		price:SetSub(worth and (P.Text(worth) .. ", " .. P.FROM[from]) or "Not known")
+		price:SetValue(worth and P.Text(worth) or "Not known")
+		if worth then price:SetSub(PRICED[from]) end
 		price:SetIcon(UI.MenuGlyph("sum"))
 		PriceMenu(price, want.item)
 		root:CreateCheckbox("Favorite", function() return ns.Stats.IsFavorite(want.item) end,
@@ -378,14 +382,15 @@ local function WantMenu(root, s)
 	end
 end
 
--- Past sessions, newest first: where, how long, what it made and an hour.
+-- Past sessions, newest first: where, how long, what it made and an hour. The row's value is how many are kept.
+-- With none it is greyed and says so.
 local function HistoryMenu(root)
 	local history = S.History()
 	local sub = root:CreateButton("Past sessions")
-	sub:SetSub(#history == 0 and "None yet" or (#history .. " kept"))
+	sub:SetValue(#history == 0 and "None yet" or tostring(#history))
 	sub:SetIcon(UI.MenuGlyph("clock"))
 	if #history == 0 then
-		sub:CreateTitle("None yet")
+		sub:SetEnabled(false)
 		return
 	end
 	for _, kept in ipairs(history) do
@@ -400,7 +405,9 @@ local function HistoryMenu(root)
 			kind = kept.kind, map = kept.map, best = S.Best(kept.items or {}) })
 	end
 	sub:CreateDivider()
-	sub:CreateButton("Forget them", function() wipe(ns.char.history) end)
+	local forget = sub:CreateButton("Forget them", function() wipe(ns.char.history) end)
+	forget:SetDanger()
+	forget:SetConfirm("Forget them all?")
 end
 
 function Card.Menu(root)
@@ -417,14 +424,15 @@ function Card.Menu(root)
 		end
 	else
 		root:CreateTitle("Farming")
-		root:CreateButton("Start a session", function() S.Begin() end):SetIcon(UI.MenuGlyph("first"))
+		local start = root:CreateButton("Start a session", function() S.Begin() end)
+		start:SetIcon(UI.MenuGlyph("first"))
+		start:SetPrimary()
 		if Card.CanFind() then
 			root:CreateButton("Find something to farm", function() Card.Find() end):SetIcon(UI.MenuGlyph("route"))
 		end
 	end
+	-- (Its settings and Settings itself are the piece's rows, written by the core.)
 	HistoryMenu(root)
-	root:CreateDivider()
-	root:CreateButton("Settings", function() T:OpenOptions() end):SetIcon(UI.MenuGlyph("options"))
 end
 
 -- Hovers and clicks
@@ -466,19 +474,22 @@ function Card.RowClick(row, button)
 	local data = row.data
 	local item = data and data.item
 	if not item then
-		if button == "RightButton" and box then UI.ContextMenu(row, Card.Menu) end
+		if button == "RightButton" and box then HUD.RowMenu(box, row, Card.Menu) end
 		return
 	end
 	if button == "LeftButton" and IsModifiedClick("CHATLINK") then
 		local link = select(2, C_Item.GetItemInfo(item))
 		if link then ChatFrameUtil.InsertLink(link) end
 	elseif button == "RightButton" then
+		-- The item's menu hangs from its row: what a left click does first, then the price it is counted at.
 		UI.ContextMenu(row, function(root)
 			root:CreateTitle(data.name or "")
+			local keep = root:CreateButton("Keep count of this", function() S.Want(item) end)
+			keep:SetIcon(UI.MenuGlyph("point"))
+			keep:SetPrimary()
+			root:CreateSection("Its price")
 			PriceMenu(root, item)
-			root:CreateDivider()
-			root:CreateButton("Keep count of this", function() S.Want(item) end):SetIcon(UI.MenuGlyph("point"))
-		end)
+		end, { row = row })
 	else
 		S.Want(item, Session() and Session().want and Session().want.item == item and Session().want.goal or nil)
 	end
@@ -533,7 +544,10 @@ function Card.WantClick(frame, button)
 		-- (Anything you loot: a click finds something to farm, as its Find does.)
 		Card.Find()
 	else
-		UI.ContextMenu(frame, function(root) WantMenu(root, s) end)
+		UI.ContextMenu(frame, function(root)
+			root:CreateTitle("What you farm")
+			WantMenu(root, s)
+		end, { row = frame })
 	end
 end
 

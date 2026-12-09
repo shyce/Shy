@@ -89,7 +89,7 @@ local function Fire()
 		mark = "home",
 		first = true,
 		menu = function(root)
-			root:CreateButton("Not now", function()
+			ns.NotNow(root, "until the next campfire", function()
 				put = true
 				ns.Refresh()
 			end)
@@ -210,11 +210,11 @@ events:SetScript("OnEvent", Shy.Clocked("camp: your auras and casts looked at", 
 	end
 end))
 
-ns.CardSwitch("errands", function(root)
-	root:CreateCheckbox("Campfire and cooking aboard", function() return T.db.camp.on end, function()
+ns.CardSwitch("way", function(root)
+	root:CreateCheckbox("Campfires and cooking", function() return T.db.camp.on end, function()
 		T.db.camp.on = not T.db.camp.on
 		ns.Apply()
-	end)
+	end):SetDetail("by a fire, or aboard a ship")
 end)
 
 if R and R.AddErrand then

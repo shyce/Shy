@@ -12,8 +12,9 @@
 local ADDON, ns = ...
 local T = ns.T
 
--- Without ShyKeys there is nothing to lay keys out: this class's keys, macros and buttons are left as they are.
-if not Shy.Keys then return end
+-- Without ShyKeys there is nothing to lay keys out: this class's keys, macros and buttons are left as they are. The
+-- rest of this file runs once ShyKeys is here, as this addon loads or when Key layout is turned on later (T:With).
+local function Build()
 
 local K = {}
 
@@ -298,17 +299,13 @@ local OPTS = {
 K.OPTS = OPTS
 
 function K.Apply()
-	if not ns.isPaladin or not Shy.Keys then return nil, "class" end
+	if not ns.isPaladin then return nil, "class" end
 	return Shy.Keys.Apply(T, JOBS, OPTS)
 end
 
 function K.Run(typed)
 	if not ns.isPaladin then
 		T:Print("these keys are for paladins only.")
-		return
-	end
-	if not Shy.Keys then
-		T:Print("restart the game once. Your keys need a file it only loads at startup.")
 		return
 	end
 	Shy.Keys.Run(T, JOBS, OPTS, nil, typed)
@@ -320,5 +317,13 @@ end
 
 -- From login on, the bags' keys follow the bags.
 function ns.SetupKeys()
-	if Shy.Keys then Shy.Keys.Watch(T, JOBS, OPTS) end
+	Shy.Keys.Watch(T, JOBS, OPTS)
 end
+
+if ns.isPaladin then
+	T:Command("keys", "lay out your keys and macros, for every level", function(rest) K.Run(rest) end)
+	T:Command("keys force", "lay out every key, even ones you kept or moved", function() K.Run("force") end)
+end
+
+end
+T:With("ShyKeys", Build, function() if ns.isPaladin then ns.SetupKeys() end end)

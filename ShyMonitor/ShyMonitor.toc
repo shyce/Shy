@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffMonitor|r
 ## Notes: What every addon costs your game, and what's behind it |cff888888/shy monitor|r
 ## Author: Shyce Cream
-## Version: 5.7.1
-## X-Date: 2026-12-07
+## Version: 5.7.2
+## X-Date: 2026-12-08
 ## IconTexture: Interface\AddOns\ShyMonitor\Media\ShyMonitorMarkColor
 ## LoadOnDemand: 1
 ## Dependencies: ShyCore
@@ -14,9 +14,10 @@ ShyMonitor.lua
 Ring.lua
 Samples.lua
 Window.lua
+Page.lua
+Rooms.lua
 Memory.lua
 Copy.lua
 Addons.lua
 Addon.lua
 Clock.lua
-Trace.lua

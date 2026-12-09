@@ -970,7 +970,7 @@ local function BuildRoster(box)
 	end, { height = L.strip })
 	own.filter:SetPoint("LEFT")
 	own.sort = UI.MenuButton(strip, { height = L.strip, plate = true, menu = { align = "RIGHT" }, write = function(root)
-		root:CreateSection(WORDS.sortBy)
+		root:CreateTitle(WORDS.sortBy)
 		for _, sort in ipairs(SORTS) do
 			root:CreateRadio(sort.label, function() return Opt().sort == sort.key end, function()
 				Opt().sort = sort.key

@@ -418,11 +418,14 @@ local function FriendsOnline()
 end
 
 -- The gear, and a close after it on a window out of the chat's row: the rest of the header is the window's to be
--- taken by. Copying, channels and friends are rows of the gear's menu (W.ChatMenu). The close's click is the
--- game's own (Shut, below): the X only shows where it is.
+-- taken by. Copying, channels and friends are rows of the gear's menu (W.ChatMenu). The close button's click
+-- is handled by a secure button placed over it (Shut, below). That secure button can't be shown in combat, so
+-- in combat the X stays visible but disabled, and its tooltip explains why.
+-- tool.when: the tooltip is only shown while this returns true.
 local TOOLS = {
 	{ icon = Shy.Skin.GLYPH.gear, click = function(frame, button) W.ChatMenu(button, frame) end },
-	{ icon = UI.CLOSE_GLYPH, close = true },
+	{ icon = UI.CLOSE_GLYPH, close = true, tip = "Close", note = "You can close this once the fight is over.",
+		when = function() return SHUT.fight end },
 }
 local GEAR = 1   -- the one every window has
 
@@ -442,6 +445,7 @@ local function ToolButton(bar, tool, frame)
 	}
 	if tool.tip then
 		scripts.OnEnter = function(self)
+			if tool.when and not tool.when() then return end
 			local note = type(tool.note) == "function" and tool.note() or tool.note
 			UI.Tip(self, tool.tip, note, { side = bar.side == "RIGHT" and "RIGHT" or "LEFT" })
 		end
@@ -517,11 +521,11 @@ local function Layer(frame, bar)
 end
 
 -- Whether a window has a close on its header: out of the chat's row, and none of the windows it stands with the
--- chat itself. Not in a fight, where nothing of the game's kind can be laid over it. Leaves those windows in
--- `company`.
+-- chat itself. Combat is not checked here: in combat the X is shown disabled (PlaceToolbar) and its secure
+-- button is hidden (Shut). Leaves those windows in `company`.
 local company = {}
 local function Closes(frame)
-	if frame.isDocked or SHUT.fight then return false end
+	if frame.isDocked then return false end
 	local Sh = ns.Shells
 	if Sh and Sh.Company then
 		Sh.Company(frame, company)
@@ -548,6 +552,7 @@ local function PlaceToolbar(frame)
 	local lay = strip and IN_STRIP or BESIDE
 	local gap = strip and StripGap() or lay.gap
 	if strip then Layer(frame, bar) end
+	bar.buttons[#bar.buttons]:Able(not SHUT.fight)
 	if bar.side == side and bar.arrow == arrow and bar.count == count and bar.drop == drop and bar.gap == gap then return end
 	bar.side, bar.arrow, bar.count, bar.drop, bar.gap = side, arrow, count, drop, gap
 	local long = count * (lay.size + gap) - gap
@@ -1452,6 +1457,8 @@ function W.SizeRows(root, frame)
 	local size = root:CreateButton("Text size")
 	local _, current = frame:GetFont()
 	current = current and math.floor(current + 0.5)
+	-- (The size in use is the row's value.)
+	if current then size:SetValue(tostring(current)) end
 	for _, height in ipairs(CHAT_FONT_HEIGHTS) do
 		size:CreateRadio(tostring(height), function() return height == current end, function() SetTextSize(frame, height) end)
 	end
@@ -1472,17 +1479,18 @@ local function Gold(text)
 		math.floor(c[3] * 255 + 0.5), text)
 end
 
--- The docked tabs in their order, each a secure row that clicks its tab (the game's own switch): the
--- way to any tab once the row is full. The open one says so; one with new lines says so in gold.
+-- The docked tabs in their order, under a section, each a secure row that clicks its tab (the game's own switch):
+-- the way to any tab once the row is full. The open one says so; one with new lines says so in gold. True when
+-- there were any.
 local function TabRows(root)
 	local dock = GeneralDockManager
 	local list = type(dock) == "table" and (Look.RowFrames and Look.RowFrames() or dock.DOCKED_CHAT_FRAMES)
-	if type(list) ~= "table" then return end
+	if type(list) ~= "table" then return false end
 	local Wh = ns.Whispers
 	local docked = Wh and Wh.InChat and Wh.InChat() or 0
-	if #list + docked < 2 then return end
+	if #list + docked < 2 then return false end
 	local covering = Wh and Wh.Covering and Wh.Covering()
-	root:CreateTitle("Tabs")
+	root:CreateSection("Tabs")
 	for _, other in ipairs(list) do
 		local tab = _G[other:GetName() .. "Tab"]
 		local row = root:CreateButton(WindowName(tab))
@@ -1495,16 +1503,28 @@ local function TabRows(root)
 	end
 	if docked > 0 then Wh.MenuRows(root) end
 	root:CreateDivider()
+	return true
 end
 
 -- The rows every chat menu shares: this window's tools, then the game's own.
 -- (A conversation docked over the window's text: copying and clearing are the conversation's, and its words wear the
 -- window's size, so the window's size is set as ever.)
-local function ToolRows(root, frame)
+-- `ours`: a menu of ours. Copy chat is its main row, the text sizes follow, and Clear window comes last, marked, and
+-- asks first: what it clears can't be brought back. In the game's own menu the rows are plain (its rows have none of
+-- our builder's methods).
+local function ToolRows(root, frame, ours)
 	local Wh = ns.Whispers
 	local over = Wh and Wh.Over and Wh.Over(frame)
-	root:CreateButton("Copy chat", function() if over then Wh.CopyOpen() else W.CopyFrame(frame) end end)
-	root:CreateButton("Clear window", function() if over then Wh.ClearOpen() else W.Clear(frame) end end)
+	local copy = root:CreateButton("Copy chat", function() if over then Wh.CopyOpen() else W.CopyFrame(frame) end end)
+	if ours then
+		copy:SetPrimary()
+		W.SizeRows(root, frame)
+	end
+	local clear = root:CreateButton("Clear window", function() if over then Wh.ClearOpen() else W.Clear(frame) end end)
+	if ours then
+		clear:SetDanger()
+		clear:SetConfirm("Clear it?")
+	end
 end
 
 -- What the game keeps on the menu of its own tab and nowhere else: a window's name, a new window, its background and
@@ -1553,10 +1573,13 @@ function THEIRS.Button(key, text)
 	return b
 end
 
+THEIRS.FIGHT = "You can do this after the fight."
+
 function THEIRS.Add(root, label, key, text, frame)
 	local row = root:CreateButton(label)
 	if InCombatLockdown() then
 		row:SetEnabled(false)
+		row:SetTooltip(THEIRS.FIGHT)
 		return row
 	end
 	THEIRS.Button(key, text)
@@ -1578,6 +1601,7 @@ function W.TheirRows(root, frame)
 		local close = root:CreateButton("Close window")
 		if InCombatLockdown() then
 			close:SetEnabled(false)
+			close:SetTooltip(THEIRS.FIGHT)
 		else
 			close:SetSecure({ type = "macro", macrotext = SHUT.CLICK:format(frame:GetName()) })
 		end
@@ -1597,11 +1621,13 @@ function W.LockRow(root, frame)
 	end
 end
 
-local function MenuRows(root, frame)
-	ToolRows(root, frame)
-	W.SizeRows(root, frame)
-	root:CreateDivider()
-	root:CreateButton("Settings", function() ns.T:OpenOptions() end)
+-- `between(root)`: rows of a section of their own after the window's tools (the gear's tabs). It ends with its own
+-- divider and returns true when it wrote any.
+local function MenuRows(root, frame, between)
+	ToolRows(root, frame, true)
+	if not (between and between(root)) then root:CreateDivider() end
+	-- (Settings is a tool in the menu's foot, as in every piece's menu.)
+	root:CreateButton("Settings", function() ns.T:OpenOptions() end):SetTool("options")
 	root:CreateButton("Channels", function() ToggleChannelFrame() end)
 	root:CreateButton("Friends", function() ToggleFriendsFrame() end):SetDetail(FriendsOnline())
 	root:CreateDivider()
@@ -1636,30 +1662,32 @@ local function Extend(tab, root)
 	PersonRows(root, frame)
 	PlaceRows(root, frame)
 	ToolRows(root, frame)
+	-- (The game's own menu: its rows have none of our builder's methods.)
 	root:CreateButton("Settings", function() ns.T:OpenOptions() end)
 	W.LockRow(root, frame)
 end
 
 -- A tab's menu of ours, for a press nothing could hand to the game (the row, in a fight): where it stands, this
--- window's tools, then the game's own.
+-- window's tools, then the game's own. It hangs from the tab.
 function W.TabMenu(tab, frame)
 	UI.ContextMenu(tab, function(root)
 		root:CreateTitle(WindowName(tab))
 		if PersonRows(root, frame) then root:CreateDivider() end
 		if PlaceRows(root, frame) then root:CreateDivider() end
 		MenuRows(root, frame)
-	end)
+	end, { row = tab })
 end
 
--- The gear's menu: every tab, then the window's rows. Open already: it closes.
+-- The gear's menu: headed by its window's name, its tools, every tab, then the rest of the window's rows. Open
+-- already: it closes.
 function W.ChatMenu(owner, frame)
 	if UI.MenuOwner() == owner then
 		UI.CloseMenu()
 		return
 	end
 	UI.DropMenu(owner, function(root)
-		TabRows(root)
-		MenuRows(root, frame)
+		root:CreateTitle(WindowName(_G[frame:GetName() .. "Tab"]))
+		MenuRows(root, frame, TabRows)
 	end)
 end
 

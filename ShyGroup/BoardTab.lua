@@ -17,7 +17,8 @@ local LIST_TOP = 112
 -- A row: two lines (W.Line), each in two parts. At the left from X: the name and what we know of them over the
 -- dungeon and what they wrote. At the right, RIGHT wide: the seats over the place and the source, beside the
 -- buttons. TOP and FOOT: each line's middle from the row's top and foot. A wider window gives the left the room.
-local COL = { X = 12, RIGHT = 276, CLEAR = 12, TOP = -13, FOOT = 14, EDGE = 8, BUTTON = 96 }
+-- Their class stands at the row's left (ICON, ICON_X in). BUTTON: the room the words at its right keep.
+local COL = { ICON = 28, ICON_X = 10, X = 46, RIGHT = 276, CLEAR = 12, TOP = -13, FOOT = 14, EDGE = 8, BUTTON = 96 }
 local KINDS = { false, "lfm", "lfg" }
 local ROLES = { false, "tank", "healer", "dps" }
 -- Palette tables by reference, so they follow a theme change.
@@ -57,7 +58,7 @@ local SORTS = {
 -- Filters only a Group Finder listing can match; ticking one hides chat posts.
 local QUALITIES = {
 	{ key = "friendly", text = "New players welcome", has = function(post) return post.friendly == true end },
-	{ key = "known", text = "A guildmate or friend is in it", has = function(post) return (post.guild or post.friends) == true end },
+	{ key = "known", text = "Friend or guildmate inside", has = function(post) return (post.guild or post.friends) == true end },
 	{ key = "fresh", text = "No bosses down yet", has = function(post) return post.kind == "lfm" and post.downs == 0 end },
 }
 local SOURCES = {
@@ -111,11 +112,12 @@ local function OfKind(post, which)
 end
 
 -- Whether a post shows, and when it doesn't, which filter left it out: "level", "class" (a class you didn't pick),
--- "unclassed" (a class not known while you picked some) or "other". low, high: the levels in view.
-local function Matches(post, low, high, which)
+-- "unclassed" (a class not known while you picked some) or "other". low, high: the levels in view. anyKind: groups
+-- and players both, whichever is picked (for the counts on those filters).
+local function Matches(post, low, high, which, anyKind)
 	local b = B()
 	if not OfKind(post, which) then return false, "other" end
-	if b.kind and post.kind ~= b.kind then return false, "other" end
+	if not anyKind and b.kind and post.kind ~= b.kind then return false, "other" end
 	if b.role and not Board.HasRole(post, b.role) then return false, "other" end
 	if b.dungeon and not Board.About(post, b.dungeon) then return false, "other" end
 	if next(b.styles) and not (post.style and b.styles[post.style]) then return false, "other" end
@@ -174,6 +176,8 @@ end
 
 local function CreateRow(content)
 	local row = W.Row(content)
+	row.class = W.ClassIcon(row, COL.ICON)
+	row.class:SetPoint("LEFT", COL.ICON_X, 0)
 	-- The left: the name, their level and class, what the post is, how long ago; under it the dungeon, then their words.
 	row.name = W.Name(row, 13)
 	row.info = UI.Text(row, "", UI.TYPE.note, false, C.dim)
@@ -198,8 +202,9 @@ local function CreateRow(content)
 	row.state = W.Chip(row)
 	row.state:SetPoint("TOPRIGHT", -COL.EDGE, -5)
 
-	-- A group can be asked for a spot; a player asked into your run, or invited outright.
-	row.action = W.Button(row, "", COL.BUTTON, function(self)
+	-- A group can be asked for a spot; a player asked into your run, or invited outright. Quiet words, as on the
+	-- Run tab: a list of them reads as a column, not a wall of buttons.
+	row.action = W.Quiet(row, "Ask", function(self)
 		local post = row.item
 		if post.kind == "lfg" then
 			People.Ask(post, nil)
@@ -207,17 +212,17 @@ local function CreateRow(content)
 			People.AskToJoin(post)
 		end
 	end)
-	row.action:SetHeight(20)
-	row.action:SetPoint("TOPRIGHT", -COL.EDGE, -4)
+	row.action:SetGlyph("talk")
+	row.action:SetPoint("TOPRIGHT", -COL.EDGE, -3)
+	-- (What the whisper will say: only a hover can show it.)
 	W.Tip(row.action, function() return row.item.kind == "lfg" and "Ask them to join you" or "Ask for a spot" end, function()
 		local post = row.item
 		if post.kind == "lfg" then return "Whispers: " .. Run.AskText(post, nil) end
 		return "Whispers: " .. People.JoinText(post)
 	end)
-	row.invite = W.Button(row, "Invite", COL.BUTTON, function() People.Invite(row.item.name) end)
-	row.invite:SetHeight(20)
-	row.invite:SetPoint("BOTTOMRIGHT", -COL.EDGE, 4)
-	W.Tip(row.invite, function() return "Invite " .. row.item.name end, "Sends a group invite.")
+	row.invite = W.Quiet(row, "Invite", function() People.Invite(row.item.name) end)
+	row.invite:SetGlyph(Shy.Skin.GLYPH.invite)
+	row.invite:SetPoint("BOTTOMRIGHT", -COL.EDGE, 3)
 
 	row:SetScript("OnClick", function(self, button)
 		if button == "RightButton" then
@@ -241,7 +246,7 @@ local function Again(row) UpdateRow(row, row.item) end
 
 function UpdateRow(row, post)
 	local r, g, b = W.ClassColor(post.class)
-	row.edge:SetColorTexture(r, g, b, 1)
+	row.class:Set(post.class)
 	row.name:SetText(post.name)
 	row.name:SetTextColor(r, g, b)
 	local info = W.LevelClass(post.level, post.class)
@@ -273,7 +278,7 @@ function UpdateRow(row, post)
 	local asked = p and p.status ~= "found" and p.status ~= "passed"
 	local inGroup = p and p.status == "joined"
 	row.action:SetShown(not ignored and not asked and (group or Run.Get() ~= nil))
-	row.action.text:SetText(group and "Ask to join" or "Ask")
+	row.action:SetLabel(group and "Ask to join" or "Ask")
 	row.action:SetOn(true)
 	if asked and not ignored then
 		local text, color = People.StatusText(p)
@@ -291,9 +296,9 @@ function UpdateRow(row, post)
 	local left = width - COL.X - COL.RIGHT - COL.CLEAR
 	row.top:Lay(left, row.topFacts, nil, true)
 	row.foot:Lay(left, row.footFacts, row.text)
-	local button = row.state:IsShown() and W.Wide(row.state) or row.action:IsShown() and COL.BUTTON or 0
+	local button = row.state:IsShown() and W.Wide(row.state) or row.action:IsShown() and row.action.width or 0
 	row.right:Lay(COL.RIGHT - COL.EDGE - (button > 0 and (button + W.LINE.GAP) or 0), row.rightFacts)
-	row.under:Lay(COL.RIGHT - COL.EDGE - (row.invite:IsShown() and (COL.BUTTON + W.LINE.GAP) or 0), row.underFacts)
+	row.under:Lay(COL.RIGHT - COL.EDGE - (row.invite:IsShown() and (row.invite.width + W.LINE.GAP) or 0), row.underFacts)
 end
 
 function Bt.Create(page)
@@ -360,8 +365,9 @@ function Bt.Create(page)
 		local low, high = Range()
 		do
 			root:CreateTitle("Which " .. Noun(view) .. "?")
-			-- A row per dungeon: its range and size under the name, who's listed at the right.
-			local function Pick(text, key, d)
+			-- A row per dungeon: its range and size under the name, who's listed at the right. `lead` opens its line
+			-- (your run's: the name alone is the label, so it is never cut).
+			local function Pick(text, key, d, lead)
 				local entry = root:CreateRadio(text, function() return b.dungeon == key end, function()
 					b.dungeon = key
 					ns.Changed()
@@ -370,6 +376,7 @@ function Bt.Create(page)
 				local sub = D.RangeText(d)
 				if d.kind == "dungeon" then sub = sub .. "  \194\183  " .. d.size .. " players" end
 				if d.group then sub = sub .. "  \194\183  " .. d.group end
+				if lead then sub = sub ~= "" and (lead .. "  \194\183  " .. sub) or lead end
 				if sub ~= "" then entry:SetSub(sub) end
 				local c = counts[d.key]
 				if c then
@@ -380,7 +387,7 @@ function Bt.Create(page)
 				end
 			end
 			Pick("Any " .. Noun(view), false)
-			if mine and mine.kind == view then Pick("Your run: " .. mine.name, mine.key, mine) end
+			if mine and mine.kind == view then Pick(mine.name, mine.key, mine, "Your run") end
 			root:CreateDivider()
 			for _, d in ipairs(D.OfKind(view)) do
 				if d ~= mine and (counts[d.key] or (b.levels.on and Board.ForLevel(d, low, high))) then Pick(d.name, d.key, d) end
@@ -402,37 +409,42 @@ function Bt.Create(page)
 	sort:SetHeight(24)
 	sort:SetPoint("LEFT", which, "RIGHT", 8, 0)
 
+	-- Three groups: the listing's style (the game's own names, straight under the title: a section there would join
+	-- the title as one header), then what the group has and where posts come from under their sections. Clearing
+	-- them is last, greyed while nothing is picked.
 	local qualities = W.MenuButton(page, "", 150, function(root)
 		local b = B()
-		do
-			root:CreateTitle("Style")
-			for _, style in ipairs(Listing.STYLES) do
-				root:CreateCheckbox(style.text, function() return b.styles[style.value] == true end, function()
-					b.styles[style.value] = not b.styles[style.value] or nil
-					ns.Changed()
-				end)
-			end
-			root:CreateDivider()
-			for _, quality in ipairs(QUALITIES) do
-				root:CreateCheckbox(quality.text, function() return b.wanted[quality.key] == true end, function()
-					b.wanted[quality.key] = not b.wanted[quality.key] or nil
-					ns.Changed()
-				end)
-			end
-			root:CreateDivider()
-			for _, option in ipairs(SOURCES) do
-				root:CreateRadio(option.text, function() return b.source == option.value end, function()
-					b.source = option.value
-					ns.Changed()
-				end)
-			end
-			root:CreateDivider()
-			root:CreateButton("Clear filters", function()
-				wipe(b.styles)
-				wipe(b.wanted)
-				b.source = false
+		root:CreateTitle("Filters")
+		for _, style in ipairs(Listing.STYLES) do
+			root:CreateCheckbox(style.text, function() return b.styles[style.value] == true end, function()
+				b.styles[style.value] = not b.styles[style.value] or nil
 				ns.Changed()
 			end)
+		end
+		root:CreateSection("The group")
+		for _, quality in ipairs(QUALITIES) do
+			root:CreateCheckbox(quality.text, function() return b.wanted[quality.key] == true end, function()
+				b.wanted[quality.key] = not b.wanted[quality.key] or nil
+				ns.Changed()
+			end)
+		end
+		root:CreateSection("Posts")
+		for _, option in ipairs(SOURCES) do
+			root:CreateRadio(option.text, function() return b.source == option.value end, function()
+				b.source = option.value
+				ns.Changed()
+			end)
+		end
+		root:CreateDivider()
+		local clear = root:CreateButton("Clear filters", function()
+			wipe(b.styles)
+			wipe(b.wanted)
+			b.source = false
+			ns.Changed()
+		end)
+		if not (next(b.styles) or next(b.wanted) or b.source) then
+			clear:SetEnabled(false)
+			clear:SetTooltip("No filters are on.")
 		end
 	end, "Listing style, new players welcome, a guildmate or friend inside, a fresh run, or where posts come from. Only Group Finder listings carry these, so picking one hides chat posts.")
 	qualities:SetHeight(24)
@@ -552,12 +564,18 @@ function Bt.Create(page)
 		local view = ViewKind()
 		local all = Search.Everything()
 		local rows, groups = {}, 0
+		-- How many each of Everything, Groups and Players would show, with every other filter as it stands.
+		local would = { lfm = 0, lfg = 0 }
 		hidden.level, hidden.class, hidden.unclassed, hidden.other, hidden.foreign = 0, 0, 0, 0, 0
 		for _, post in ipairs(all) do
 			if not Board.Readable(post) then
 				hidden.foreign = hidden.foreign + 1
 			else
-				local ok, why = Matches(post, low, high, view)
+				local ok, why = Matches(post, low, high, view, true)
+				if ok then
+					would[post.kind] = (would[post.kind] or 0) + 1
+					if b.kind and post.kind ~= b.kind then ok, why = false, "other" end
+				end
 				if ok then
 					rows[#rows + 1] = post
 					if post.kind == "lfm" then groups = groups + 1 end
@@ -565,6 +583,10 @@ function Bt.Create(page)
 					hidden[why] = hidden[why] + 1
 				end
 			end
+		end
+		for i, kind in ipairs(KINDS) do
+			local n = kind and would[kind] or (would.lfm + would.lfg)
+			kinds:SetCount(i, n > 0 and n or nil)
 		end
 		local order = SORTS[b.order] and b.order or 1
 		local key = SORTS[order].key

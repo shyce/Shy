@@ -166,7 +166,7 @@ local function Told()
 		says = "Click to put them back or dismiss this.",
 		hold = 60,
 		rows = { { glyph = "left", tint = C.hot, text = "Put them back", click = Again } },
-		menu = function(root) root:CreateButton("Put them back", Again) end,
+		menu = function(root) root:CreateButton("Put them back", Again):SetPrimary() end,
 		gone = function() Book()[Me()] = nil end,
 	})
 end

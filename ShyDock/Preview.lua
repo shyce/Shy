@@ -1380,9 +1380,11 @@ function P.Gallery(parent, width, height, opts)
 				strip.heads[i] = head
 			end
 			local wide = say.span * step - GAL.GAP
-			-- (The first row's last caption gives the legend its room, where it runs to the row's end.)
-			if captioned and legend and row.i == 1 and i == row.hn and say.col + say.span >= columns then
-				wide = max(1, wide - legend:GetWidth() - GAL.LEGEND_GAP)
+			-- (The first row's captions end short of the legend at the row's right end, however few cards they head:
+			-- their rule never runs under its keys.)
+			if captioned and legend and row.i == 1 then
+				local keys = columns * step - GAL.GAP - legend:GetWidth() - GAL.LEGEND_GAP
+				wide = max(1, min(wide, keys - say.col * step))
 			end
 			head.words:SetWidth(0)
 			head.words:SetText(say.title:upper())
@@ -1922,10 +1924,12 @@ end
 -- WIDE: the section's widest; LIST: the layouts' cards, their search with them; ROW: the size's choices; ROW_GAP:
 -- between the rows; SIZE_W: their width; LABEL: a choice's name to the choice; BUTTON: the button's width; LINE:
 -- the line's room, two lines of words.
--- The Screen room's measures. ROW: the line over the cards, and its buttons; BUTTON: a button's width; BETWEEN: one
--- button to the next; UNDER: from the line to the cards; TALL: the cards' room until told; TAB_GAP: between the
--- room's tabs; RESET, RESET_W, RESET_GAP: the button that puts the console back, and from it to its words.
-local M = { ROW = 26, BUTTON = 96, BETWEEN = 8, UNDER = 12, TALL = 400, TAB_GAP = 4, RESET = 30, RESET_W = 180, RESET_GAP = 14 }
+-- The Screen room's measures. ROW: the line over the cards, and its buttons; BUTTON: a button's least width, and
+-- BUTTON_PAD its room past longer words; BETWEEN: one button to the next; UNDER: from the line to the cards; TALL: the
+-- cards' room until told; TAB_GAP: between the room's tabs; RESET, RESET_W, RESET_GAP: the button that puts the
+-- console back, and from it to its words.
+local M = { ROW = 26, BUTTON = 96, BUTTON_PAD = 24, BETWEEN = 8, UNDER = 12, TALL = 400, TAB_GAP = 4, RESET = 30, RESET_W = 180,
+	RESET_GAP = 14 }
 local sections = {}
 
 -- A live pick owes a reload (Layout.Owed). It's asked once, as the window closes, not at every pick: `fresh` is a
@@ -2173,21 +2177,42 @@ function P.Ask()
 	Shy.HubAsk(page, ask)
 end
 
--- What the line over the cards says now, if anything: its color, its words, and whether Set up stands on it
--- ("fresh"). Nothing to say: no line, and the cards stand right under the tabs. (A pick held is the bar's to say.)
+-- The console a button on the line tries on your own layout: the one your build's role has, else the console in use.
+local function Suited()
+	local offer = ns.Offer
+	return offer and offer.Suited and offer.Suited({}) or ns.Layout.Style()
+end
+
+-- What the line over the cards says now, if anything: its color, its words, what its button does ("fresh": the
+-- console set up again, every piece back in its place; "try": the console your build suits tried on, held as a card's
+-- pick is) and the button's words. Nothing to say: no line, and the cards stand right under the tabs. (A pick held is
+-- the bar's to say.)
 local function Told()
 	local L = ns.Layout
 	if InCombatLockdown() then return C.dim, "You're in combat. You can change the console after the fight." end
 	if L.Previewing() then return nil end
-	if not L.IsActive() then return C.dim, "You're on your own layout. Pick a console to try it. Yours stays safe until you keep the new one." end
+	if not L.IsActive() then
+		local words = "You're on your own layout. Pick a console to try it. Yours stays safe until you keep the new one."
+		if not L.CanSetUp() then return C.dim, words end
+		local name = P.STYLES[Suited()] or "Console"
+		-- (A layout of your own: Reset tries the console your build suits, held until you keep it.)
+		if L.Custom() == "own" then
+			return C.dim, ("You're on your own layout. Reset tries the %s layout. Yours stays safe until you keep it."):format(name), "try", "Reset"
+		end
+		return C.dim, words, "try", "Try " .. name
+	end
 	if L.IsStale() then
 		return C.alert, L.Custom() and "Your bars, frames or skins changed since the console was set up. Set up fits it again and drops your own changes, with a reload."
-			or "Your bars, frames or skins changed since the console was set up. Set up fits it again, with a reload.", "fresh"
+			or "Your bars, frames or skins changed since the console was set up. Set up fits it again, with a reload.", "fresh", "Set up"
 	end
-	if L.Grows() then return C.text, "Some of your bars are still hidden. Set up turns them all on, with a reload.", "fresh" end
+	if L.Grows() then return C.text, "Some of your bars are still hidden. Set up turns them all on, with a reload.", "fresh", "Set up" end
 	if owe.fresh and L.Owed() then
 		if owe.back then return C.dim, "Your layout is back as it was. You'll be asked to reload when you close this window." end
 		return C.good, "It's on now. You'll be asked to reload when you close this window."
+	end
+	-- (Pieces you moved or sized: one press puts every one back, as the console was laid out.)
+	if L.Custom() == "changed" then
+		return C.text, "You've moved some of your console's pieces. Reset puts them all back, with a reload.", "fresh", "Reset"
 	end
 	return nil
 end
@@ -2278,7 +2303,7 @@ function P.Section(parent, width, height)
 	local classic, games = P.GameCards()
 	local apply = UI.Button(notice, "Set up", M.BUTTON, function()
 		if InCombatLockdown() then return end
-		if f.does == "fresh" then P.Fresh() end
+		if f.does == "fresh" then P.Fresh() elseif f.does == "try" then P.Choose("style", Suited()) end
 	end)
 	apply:SetHeight(M.ROW)
 	apply:SetPoint("RIGHT")
@@ -2336,12 +2361,19 @@ function P.Section(parent, width, height)
 		gallery:Set(trying and trying.id or p.style, used, L.Custom())
 		gallery:Draw(p.size, p.grow, P.From())
 		gallery:SetAlpha(InCombatLockdown() and GAL.DIM or 1)
-		local color, text, does = Told()
+		local color, text, does, label = Told()
 		self.does = does
 		if text then
 			UI.Ink(status, color)
 			status:SetText(text)
 			apply:SetShown(does ~= nil)
+			-- (As wide as its words need, measured uncut: never cut.)
+			if label and apply.shyLabel ~= label then
+				apply.text:SetWidth(0)
+				apply.text:SetText(label)
+				apply:SetWidth(max(M.BUTTON, math.ceil(apply.text:GetStringWidth()) + M.BUTTON_PAD))
+				apply:SetLabel(label)
+			end
 			status:SetPoint("RIGHT", does and apply or notice, does and "LEFT" or "RIGHT", does and -GAL.GAP or 0, 0)
 		end
 		-- (The game's own layout tried: no ways.)

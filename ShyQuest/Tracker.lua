@@ -6,6 +6,8 @@
 --
 -- Watched (track = "zone"): quests for the current zone, the live guide steps and the chosen quest, in
 -- the card's order. With nothing here, the quests of the zone the route heads for next.
+-- Without the quest window (ns.Routed) there is no route to follow: every quest of the log, the zone you're in first,
+-- then the rest in the log's order, up to the game's limit.
 -- A manual track or untrack is remembered per quest (ns.char.watch) and wins.
 -- New and removed quests and a new top quest apply at once; a reorder below the top must hold SETTLE
 -- seconds; nothing changes in combat.
@@ -123,6 +125,37 @@ local function HereNames()
 	return names
 end
 
+-- Without the quest window no route is shown, so the log is walked instead: the quests of the zone you're in, then
+-- the rest in the log's order. Every quest the rule keeps is tracked, as many as the game allows. A quest you track
+-- by hand keeps its place inside that limit.
+local function FromLog(Add, zoned, tracked, near)
+	local hand = 0
+	for _, entry in ipairs(L.order) do
+		if says[entry.id] == true then hand = hand + 1 end
+	end
+	local list = {}
+	for pass = 1, 2 do
+		for _, entry in ipairs(L.order) do
+			local id = entry.id
+			-- (Zone mode leaves out the gray quests, unless you tracked one by hand.)
+			if near(entry) == (pass == 1) and not (zoned and says[id] ~= true and L.Ignored(id)) then
+				local mine = says[id] == true
+				if zoned then
+					-- (Room is kept for the quests you track by hand.)
+					if says[id] ~= false and (mine or #list < MOST - hand) then
+						auto[id] = true
+						list[#list + 1] = id
+					end
+				elseif tracked[id] then
+					list[#list + 1] = id
+				end
+				if mine then hand = hand - 1 end
+			end
+		end
+	end
+	for _, id in ipairs(list) do Add(id) end
+end
+
 -- The quests to watch, in order. nil when the player's position is unknown and nothing is here.
 local function Wanted(current, tracked)
 	local zoned = T.db.track == "zone"
@@ -132,10 +165,13 @@ local function Wanted(current, tracked)
 	if W.map then
 		for _, poi in ipairs(C_QuestLog.GetQuestsOnMap(W.map) or {}) do shown[poi.questID] = true end
 	end
+	local function Lively(id)
+		return progressed[id] ~= nil and GetTime() - progressed[id] < LIVELY
+	end
 
 	local function Here(stop, id)
 		if stop.kind == "guide" or stop.chosen or shown[id] then return true end
-		if progressed[id] and GetTime() - progressed[id] < LIVELY then return true end
+		if Lively(id) then return true end
 		if stop.dungeon then return names[Plain(D.DungeonName(stop.dungeon) or "")] == true end
 		if stop.map then return ZoneOf(stop.map) == here end
 		local entry = L.entries[id]
@@ -151,6 +187,17 @@ local function Wanted(current, tracked)
 	end
 
 	wipe(auto)
+	if not ns.Routed() then
+		FromLog(Add, zoned, tracked, function(entry)
+			local id = entry.id
+			return shown[id] or Lively(id) or (entry.header ~= nil and names[Plain(entry.header)] == true)
+		end)
+		-- Then, in the game's order: watches that aren't log quests (the log's own are all walked above).
+		for _, id in ipairs(current) do
+			if not L.Has(id) then Add(id) end
+		end
+		return list
+	end
 	for _, stop in ipairs(R.stops) do
 		for _, action in ipairs(stop.actions) do
 			local id = action.id

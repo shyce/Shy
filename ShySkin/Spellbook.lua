@@ -1220,25 +1220,29 @@ local function Settings(body)
 			Bake()
 		end
 	end
+	-- (Titled by what it changes. In a fight every tick is greyed, its hover saying why.)
 	local gear = UI.MenuButton(body, { height = CONTROL, tip = "What the book lists", menu = { align = "RIGHT" }, write = function(root)
-		root:CreateSection("Show in the book")
+		root:CreateTitle("Show in the book")
 		local fight = InCombatLockdown()
+		local function Hold(entry)
+			if not fight then return end
+			entry:SetEnabled(false)
+			entry:SetTooltip("You can change it after the fight.")
+		end
 		local passives = root:CreateCheckbox("Passive spells", function() return not C_CVar.GetCVarBool(CVAR.passives) end, Flip(CVAR.passives))
 		passives:SetIcon(UI.MenuGlyph("shows"))
-		passives:SetEnabled(not fight)
+		Hold(passives)
 		local flyouts = root:CreateCheckbox("Spells grouped in flyouts", function() return not C_CVar.GetCVarBool(CVAR.flyouts) end, Flip(CVAR.flyouts))
 		flyouts:SetIcon(UI.MenuGlyph("log"))
 		flyouts:SetSub("Turn off to list each one separately")
-		flyouts:SetEnabled(not fight)
-		if fight then passives:SetSub("After the fight") end
+		Hold(flyouts)
 		root:CreateSection("Show only")
 		local bars = root:CreateCheckbox("Missing from your bars", function() return missing == true end, function()
 			missing = not missing
 			Bake()
 		end)
 		bars:SetIcon(UI.MenuGlyph("point"))
-		bars:SetSub(fight and "After the fight" or "Spells not on your bars yet")
-		bars:SetEnabled(not fight)
+		Hold(bars)
 	end })
 	-- The cog and its caret, evenly spaced (no words).
 	gear:SetGlyph(Skin.GLYPH.gear)

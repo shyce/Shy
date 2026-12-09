@@ -159,8 +159,9 @@ function ns.PinMenu(root)
 		local map, x, y = PinPlace()
 		return map, x, y
 	end)
+	-- (Apart and marked. One click: a pin is put back with one click on the map.)
 	root:CreateDivider()
-	root:CreateButton("Remove pin", RemovePin)
+	root:CreateButton("Remove pin", RemovePin):SetDanger()
 end
 
 local function PinClick(self, button)

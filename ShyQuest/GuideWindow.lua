@@ -259,23 +259,36 @@ local function RowMenu(root, row)
 	if not view then return end
 	local live = LiveIndex()
 	local ahead = live ~= nil and index > live
-	root:CreateTitle("Step " .. view.number)
+	-- The header, as the card's rows have it: the guide's glyph in your color, the step and its zone. No distance: the
+	-- row shows it.
+	local title = root:CreateTitle("Step " .. view.number)
+	title:SetIcon(UI.MenuGlyph("guide", Shy.Theme.Accent))
+	local zone = view.map and ns.World.MapName(view.map) or nil
+	if zone then title:SetSub(zone) end
 	-- Each entry with its glyph on the rail (UI.MenuGlyph), as the card's rows have them.
 	local function Row(text, glyph, click)
-		root:CreateButton(text, click):SetIcon(UI.MenuGlyph(glyph))
+		local entry = root:CreateButton(text, click)
+		entry:SetIcon(UI.MenuGlyph(glyph))
+		return entry
 	end
-	-- Any step still to do is taken as on the card (Card.lua, ns.TakeHint): it goes after the steps you took
-	-- already, in gold, and "Back to guide" brings the guide's order back.
+	-- A step still to do can be taken, with the same row as in the quest window (Card.lua, ns.TakeHint): it is done
+	-- after the steps you took already, and "Back to guide" restores the guide's order. Taking it is the menu's main
+	-- action. With nothing to take, marking the step done is. The words are ns.SAY's.
+	local SAY = ns.SAY
 	local stop = StopFor(index, view, state)
 	local take = stop and ns.TakeHint(stop)
-	if take then Row(take, stop.taken and "back" or "route", function() ns.TakeStop(stop) end) end
+	local taking = take ~= nil and not stop.taken
+	if take then
+		local entry = Row(take, stop.taken and "back" or "route", function() ns.TakeStop(stop) end)
+		if taking then entry:SetPrimary() end
+	end
 	if stop and stop.taken and ns.TakenMenu then ns.TakenMenu(root, stop) end
 	if state == "skipped" and view.skipped ~= index then
 		-- Skipped along with the step that dropped its quest: undo that one.
 		Row(("Go back to step %d to undo the skip"):format(G.Number(view.skipped)), "back", function() G.BackTo(view.skipped) end)
 	elseif state == "skipped" then
 		Row(ahead and "Don't skip it after all" or "Go back to this step", "back", function() G.BackTo(index) end)
-		Row("This step is done", "done", function() G.MarkDone(index, true) end)
+		Row(SAY.done, "done", function() G.MarkDone(index, true) end)
 	elseif state == "done" then
 		if G.Returnable(index) then
 			Row(ahead and "Not done after all" or "Go back to this step", "back", function() G.BackTo(index) end)
@@ -287,8 +300,10 @@ local function RowMenu(root, row)
 		elseif index ~= live and G.Returnable(index) then
 			Row("Go back to this step", "back", function() G.BackTo(index) end)
 		end
-		Row("Skip this step", "skip", function() G.Skip(index) end)
-		Row("This step is done", "done", function() G.MarkDone(index, true) end)
+		-- (Done before skip, as in the quest window's menu for a step.)
+		local done = Row(SAY.done, "done", function() G.MarkDone(index, true) end)
+		if not taking then done:SetPrimary() end
+		Row(SAY.skip, "skip", function() G.Skip(index) end)
 	end
 	for _, link in ipairs(view.links or {}) do
 		Row("Copy the link: " .. link.text, "link", function() UI.ShowCopyBox("A link from your guide", link.url) end)
@@ -378,11 +393,11 @@ local function NewRow(slot)
 		self.light:Set(false, false)
 		Shy.Hover.Hide(self)
 	end)
-	-- A click opens its menu; the right button gives it with the card's own under it (card.manage).
+	-- A left click opens the step's menu. A right click opens the same menu with the Settings tool (card.manage).
 	row:SetScript("OnMouseUp", function(self, mouse)
-		if Clicked(mouse) then UI.ContextMenu(self, function(root) RowMenu(root, self) end) end
+		if Clicked(mouse) then UI.ContextMenu(self, function(root) RowMenu(root, self) end, { row = self }) end
 	end)
-	card.manage(row, function(root) RowMenu(root, row) end)
+	card.manage(row, function(root) RowMenu(root, row) end, row)
 	pool[slot] = row
 	return row
 end
@@ -602,7 +617,7 @@ local function AsideRow(i)
 	row:EnableMouse(true)
 	row:SetScript("OnEnter", function(self) self.light:Set(true, false) end)
 	row:SetScript("OnLeave", function(self) self.light:Set(false, false) end)
-	card.manage(row)
+	card.manage(row, nil, row)
 	asides.rows[i] = row
 	return row
 end
@@ -730,7 +745,7 @@ function GL.Menu(root)
 end
 
 function GL.Pick(owner)
-	UI.ContextMenu(owner, function(root) GL.Menu(root) end)
+	UI.ContextMenu(owner, function(root) GL.Menu(root) end, { row = owner })   -- (opens from the switch that was clicked)
 end
 
 -- Construction
@@ -757,7 +772,7 @@ local function CreateProgress()
 			"Only counts the steps for your character. The arrows beside the count go back or skip a step.", { side = "TOP" })
 	end)
 	progress:SetScript("OnLeave", function(self) UI.TipHide(self) end)
-	card.manage(progress)
+	card.manage(progress, nil, false)
 	progress:Hide()
 	card.progress = progress
 end

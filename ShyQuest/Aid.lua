@@ -377,7 +377,7 @@ local function Train(lead)
 			for _, each in ipairs(due or {}) do tip:AddLine(each.name, 1, 1, 1) end
 		end,
 		menu = function(root)
-			root:CreateButton("Ask me next level", function()
+			ns.NotNow(root, "until next level", function()
 				Mine().skip = now.level
 				ns.Refresh()
 			end)
@@ -438,7 +438,7 @@ local function Make()
 			tip:AddLine("Click to open the recipe in First Aid.", 0.6, 0.6, 0.6, true)
 		end,
 		menu = function(root)
-			root:CreateButton("Not now", function()
+			ns.NotNow(root, "until you have more cloth", function()
 				put = key
 				ns.Refresh()
 			end)

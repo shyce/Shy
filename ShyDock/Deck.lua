@@ -231,28 +231,21 @@ function D.Hide()
 	Shy.HUD.Update(base)
 end
 
-local function Menu(root)
-	root:CreateButton("Console settings", function() T:OpenOptions() end)
-end
-
 -- The header stands for the folding box's own (ShowHead): its header entries (toggle.menu) come first. Then every
--- other box the deck holds, by its own name, checked while it is on: the one switch for it here.
+-- other box the deck holds, by its own name, checked while it is on: the one switch for it here. The console's
+-- settings are the menu's Settings tool, as every piece's.
 local function HeadMenu(root)
 	local menu = D.fold and D.fold.toggle.menu
 	if menu then
 		menu(root)
 		root:CreateDivider()
 	end
-	local any = false
 	for _, box in ipairs(D.boxes or NONE) do
 		if box ~= D.fold then
 			local toggle = box.toggle
 			root:CreateCheckbox(toggle.label, function() return toggle.get() == true end, function() Flip(box) end)
-			any = true
 		end
 	end
-	if any then root:CreateDivider() end
-	Menu(root)
 end
 
 -- The mouse on the deck's panel.
@@ -284,7 +277,7 @@ function D.Start()
 		-- (Under its boxes from the start. A press on its header is a press on it: the base is only an anchor.)
 		layer = { order = D.ORDER, hit = Over },
 	})
-	Shy.HUD.Manage(base, base, Menu)
+	Shy.HUD.Manage(base, base)
 
 	column = CreateFrame("Frame", nil, base)
 	-- A piece in the screen's order, its boxes stand over the panel there (D.Hold). Else it is one strata under them.
@@ -293,7 +286,7 @@ function D.Start()
 	column:SetPoint("BOTTOMLEFT", base, "BOTTOMLEFT", 0, 0)
 	UI.Panel(column, { cap = true, title = HEADER, facets = false, hud = true })
 	-- (What it holds opens its menu on a right-click but never drags it: the deck moves by its header alone.)
-	Shy.HUD.Menu(base, column, Menu)
+	Shy.HUD.Menu(base, column)
 	Shy.HUD.Cover(base, column)   -- in layout mode the whole column is the handle
 
 	-- The header drags the deck, and a click across all of it is the fold's (ShowHead, UI.PieceHead) while a box

@@ -122,8 +122,8 @@ end
 
 -- Tags, in the form ShyPlates takes
 
--- The marks are the card's and the map's (ns.MarkTag): the glass, its bezel and its picture, the face lit
--- for the one chosen. In the compartment of a ShyPlates housing the picture stands alone (the tag's `flat`).
+-- The marks are the card's and the map's (ns.MarkTag): the painted picture alone, in a ShyPlates housing's
+-- compartment too (the tag's `flat`).
 
 -- Every nameplate is asked its tag again at each route built, and most have the tag they had: a tag is made once
 -- for what it shows and kept (the same list each time, never written to after), so a plate given the list it wears
@@ -141,31 +141,29 @@ local function Forget()
 	for _, of in pairs(kept) do wipe(of) end
 end
 
--- tone: the kind of what the creature is wanted for (Marks.lua, KIND): its emblem, in its color.
+-- tone: the kind of what the creature is wanted for (Marks.lua, KIND): its picture.
 local function Tag(count, tone)
 	count = count and math.min(count, 99) or false
 	local of = Slot(kept.goal, tone or false)
 	local tag = of[count]
 	if not tag then
-		tag = ns.MarkTag("goal", false, tone)
+		tag = ns.MarkTag("goal", tone)
 		tag.count, tag.objective = count or nil, true
 		of[count] = tag
 	end
 	return tag
 end
 
--- In the way of what you want: the objective's emblem in its color, ringed in steel (a plain mark's rim) and with
--- no count, since killing it counts for nothing. Alone in a housing's compartment, with no rim, the emblem is steel.
-local function Steel(layer)
-	return layer and { texture = layer.texture, coords = layer.coords, color = ns.MARK.steel } or nil
-end
+-- In the way of what you want: the objective's picture dulled to steel, with no count, since killing it counts for
+-- nothing.
 local function RoomTag(tone)
 	local key = tone or false
 	local tag = kept.room[key]
 	if not tag then
-		local whole = ns.MarkTag("goal", false, tone)
-		tag = { texture = whole.texture, coords = whole.coords, color = whole.color, back = whole.back,
-			over = Steel(whole.over), flat = Steel(whole.flat) }
+		local whole = ns.MarkTag("goal", tone)
+		local steel = ns.MARK.steel
+		tag = { texture = whole.texture, coords = whole.coords, color = steel,
+			flat = { texture = whole.flat.texture, coords = whole.flat.coords, color = steel } }
 		kept.room[key] = tag
 	end
 	return tag
@@ -178,14 +176,13 @@ local function Tone(id)
 	end
 end
 
--- The card's mark for a stop (a hand-in, a quest to pick up, a flight): lit when the stop is chosen.
+-- The card's mark for a stop (a hand-in, a quest to pick up, a flight).
 local function StopTag(stop)
-	local of, chosen = Slot(kept.stop, stop.kind), stop.chosen and true or false
-	local tag = of[chosen]
+	local tag = kept.stop[stop.kind]
 	if not tag then
-		tag = ns.MarkTag(stop.kind, chosen)
+		tag = ns.MarkTag(stop.kind)
 		tag.lead = true
-		of[chosen] = tag
+		kept.stop[stop.kind] = tag
 	end
 	return tag
 end
@@ -196,7 +193,7 @@ local function SignTag(sign, many)
 	local of = Slot(kept.sign, sign)
 	local tag = of[many]
 	if not tag then
-		tag = ns.MarkTag(sign, false)
+		tag = ns.MarkTag(sign)
 		tag.lead = not many
 		of[many] = tag
 	end
@@ -284,14 +281,10 @@ local function Picture(texture, file, coords, color)
 	texture:SetVertexColor(color[1], color[2], color[3])
 end
 
--- The layers under and over the picture, bottom to top: glass, lit face; bezel.
-local LAYERS = { "back", "face", "over" }
-
 local function Hide(mark)
 	if not mark or mark.tag == nil then return end   -- (none, or put away already)
 	mark.tag = nil
 	mark:Hide()
-	for _, key in ipairs(LAYERS) do mark[key]:Hide() end
 end
 
 local function Paint(unit)
@@ -308,10 +301,6 @@ local function Paint(unit)
 	end
 	if not mark then
 		mark = plate:CreateTexture(nil, "OVERLAY")
-		mark.back = plate:CreateTexture(nil, "ARTWORK")
-		mark.face = plate:CreateTexture(nil, "ARTWORK", nil, 1)
-		mark.over = plate:CreateTexture(nil, "OVERLAY", nil, 1)
-		for _, key in ipairs(LAYERS) do mark[key]:SetAllPoints(mark) end
 		marks[plate] = mark
 	end
 	Place(plate, mark, tag.lead and LEAD or 1, beside)
@@ -319,11 +308,6 @@ local function Paint(unit)
 	if mark.tag == tag then return end
 	mark.tag = tag
 	Picture(mark, tag.texture, tag.coords, tag.color)
-	for _, key in ipairs(LAYERS) do
-		local layer = tag[key]
-		mark[key]:SetShown(layer ~= nil)
-		if layer then Picture(mark[key], layer.texture or tag.texture, layer.coords, layer.color) end
-	end
 	mark:Show()
 end
 

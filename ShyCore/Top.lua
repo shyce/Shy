@@ -145,16 +145,18 @@ local function Showing(box)
 	return box:IsShown()
 end
 
--- Where the column begins under the screen's top edge.
+-- Where the column begins under the screen's top edge: under the bars stacked on that edge (HUD.Stacked), and under
+-- the game's widgets there, whichever reaches lower.
 local function Start()
+	local start = HUD.Stacked(HUD.ScreenEdge("top"), "BOTTOM") + EDGE
 	local widgets = UIWidgetTopCenterContainerFrame
 	if widgets:IsShown() and widgets:HasAnyWidgetsShowing() then
 		local bottom = widgets:GetBottom()
 		if bottom and not issecretvalue(bottom) then
-			return UIParent:GetHeight() - bottom * widgets:GetEffectiveScale() / UIParent:GetEffectiveScale() + EDGE
+			start = math.max(start, UIParent:GetHeight() - bottom * widgets:GetEffectiveScale() / UIParent:GetEffectiveScale() + EDGE)
 		end
 	end
-	return EDGE
+	return start
 end
 
 local function HeadOf(list)
@@ -1031,6 +1033,10 @@ end
 
 Shy:On("SHY_HUD_LAYOUT", function() Top.Apply() end)
 Shy:On("SHY_HUD_GROUPS", function() Top.Apply() end)
+-- (A bar docked to the screen's top, or gone from it: the column starts under what stacks there now.)
+Shy:On("SHY_HUD_STACK", function(host)
+	if host == HUD.ScreenEdge("top") then Soon() end
+end)
 -- (The drawer's border is the look's, and a tray's by itself: a change of look lays every tray again. So do its
 -- options and the font, which its words are measured in. A new accent or Background lays nothing: each tray's owner
 -- paints its own colors.)

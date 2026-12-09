@@ -344,9 +344,10 @@ function Share.Write(root, place, label)
 	local entry = root:CreateButton(label or "Share with")
 	entry:SetIcon(Shy.UI.MenuGlyph("share"))
 	local targets = Share.Targets()
+	-- (Greyed with no one to send to; its hover says why.)
 	if #targets == 0 then
 		entry:SetEnabled(false)
-		entry:SetDetail("nobody online")
+		entry:SetTooltip("You're not in a group and no friend is online.")
 		return entry
 	end
 	for _, target in ipairs(targets) do

@@ -173,7 +173,10 @@ end
 
 local function Drop(button)
 	local tail = button.tail
-	Shy.UI.DropMenu(tail, function(root) Shy.WriteMenu(root, Leave) end, {
+	Shy.UI.DropMenu(tail, function(root)
+		Shy.WriteMenuTitle(root)
+		Shy.WriteMenu(root, Leave)
+	end, {
 		at = button, from = tail, width = Shy.MENU_WIDTH, align = "RIGHT",
 		onShow = function() tail.open = true; TailLook(button) end,
 		onHide = function() tail.open = nil; TailLook(button) end,

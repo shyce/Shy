@@ -65,7 +65,7 @@
 --   Theme.MARK           steel (skin.metal, so a look's own metal), graphite, white, slate: marks and pins
 --   Theme.CLASSIFICATION elite, rare, rareelite, worldboss: a unit's rank
 --   Theme.REACTION       hostile, neutral, friendly, tapped: how a unit stands toward you
---   Theme.SIGN           spirit, breath, sky, dead: what a thing is known by wherever it shows
+--   Theme.SIGN           spirit, breath, sky, dead, trace: what a thing is known by wherever it shows
 --   Theme.SWIPE          a cooldown's dark sweep, as the game's own
 --   Theme.PLACES         a dungeon's or a raid's color and look, by instance map (Shy.Instances.Theme)
 --   Theme.COMBO, THREAT, HARM, SCHOOL, POWER, TRAVEL, TRAVEL_STOPS, NOTE (each below)
@@ -1042,6 +1042,7 @@ Theme.SIGN = {
 	breath = { 0.50, 0.82, 1.00 },   -- your breath under water
 	sky    = { 0.44, 0.80, 1.00 },   -- ice blue: somewhere to explore, an objective of no kind of its own
 	dead   = { 0.55, 0.55, 0.58 },   -- a dead unit's name and level
+	trace  = { 1.00, 0.18, 0.78 },   -- magenta: a developer's tool on the route (its wash, trail and arrow)
 }
 Theme.SWIPE = { 0, 0, 0, 0.64 }   -- a cooldown's dark sweep, as the game's own (CooldownFrameTemplate)
 
@@ -3293,6 +3294,8 @@ local function Refresh()
 	Sampled()   -- the ramp sampled on the palette just made
 	-- (A scope's palette follows the theme's opacity: made again in place.)
 	for _, scope in pairs(scopes) do Palette(scope.r, scope.g, scope.b, scope) end
+	-- (The info bars' tones are made from the palette: made again before what wears them is painted.)
+	if Shy.Panel and Shy.Panel.Retone then Shy.Panel.Retone() end
 	Repaint()
 	return true
 end

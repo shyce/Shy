@@ -553,17 +553,19 @@ local function Find()
 	local stop = {
 		caption = (mine.first == now.earned and "LEVEL %d  \194\183  YOUR FIRST TALENT" or "LEVEL %d  \194\183  TALENTS"):format(level),
 		mark = "talent",
+		-- Its rows in the quest window's menu: putting it off until the next point, and the build you play. The
+		-- build is here because this row is where you notice it is the wrong one.
 		menu = function(root)
-			root:CreateButton("Ask me at the next point", function()
+			ns.NotNow(root, "until your next point", function()
 				Mine().skip = now.earned
 				fresh = nil
 				ns.Refresh()
 			end)
+			Spec.Menu(root)
 		end,
 		click = Click,
 		over = Cover,
 		hint = "Open talents",
-		menuHint = "Not now, another build",
 	}
 	local talent = now.next
 	if now.strayed or not talent then
@@ -590,10 +592,9 @@ local function Find()
 	local later = stop.menu
 	stop.menu = function(root)
 		local name = talent.ranks > 1 and ("%s (rank %d)"):format(talent.name, talent.rank) or talent.name
-		root:CreateButton("Learn " .. name, function() Spec.Learn() end)
+		root:CreateButton("Learn " .. name, function() Spec.Learn() end):SetPrimary()
 		later(root)
 	end
-	stop.menuHint = "Learn it, not now, another build"
 	stop.lines = {
 		talent.ranks > 1 and ("%s, row %d  \194\183  rank %d of %d"):format(talent.tab, talent.row, talent.rank, talent.ranks)
 			or ("%s, row %d"):format(talent.tab, talent.row),
@@ -643,9 +644,8 @@ local function Reset(lead)
 		map = at.map, x = at.x, y = at.y, thing = at.npc, who = at.npc.name,
 		mark = "reset",
 		first = passing or nil,
-		menuHint = "Keep my talents",
 		menu = function(root)
-			root:CreateButton("Keep my talents: follow the build they fit", function() Spec.Choose(nil) end)
+			root:CreateButton("Keep my talents", function() Spec.Choose(nil) end):SetDetail("follow the build they fit")
 		end,
 		-- Hover content (CardHover.lua): what to do there, and why.
 		hover = function()
@@ -758,11 +758,11 @@ Shy:On("SHY_SPELLS", function() Seen(nil, "SHY_SPELLS") end)
 
 ns.OnApply(function() Dress() end)
 
-ns.CardSwitch("suggestions", function(root)
-	root:CreateCheckbox("Talent suggestions", function() return T.db.spec.on end, function()
+ns.CardSwitch("advice", function(root)
+	root:CreateCheckbox("Talents", function() return T.db.spec.on end, function()
 		T.db.spec.on = not T.db.spec.on
 		ns.Apply()
-	end)
+	end):SetDetail("which to take at each point")
 	Spec.Menu(root)
 end)
 

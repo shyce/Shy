@@ -1157,8 +1157,8 @@ local function Place(cluster)
 	SeatZoom()
 	-- The bottom's middle: the queue eye has the left corner, zoom the right. The game's coordinates stand there, on
 	-- the map and not under the panel, while you have them switched on in the game's options. They lie under
-	-- everything laid on the map (the trail, pins). Which floor you're on stands there where floors overlap, and
-	-- they stand down for it (Floor.lua's F.Coords).
+	-- everything laid on the map (the trail, pins). Which floor you're on stands there wherever ShyWay knows the
+	-- ground, and they stand down for it (Floor.lua's F.Coords).
 	local coords = container.PlayerCoords
 	Keep(coords)
 	coords:ClearAllPoints()

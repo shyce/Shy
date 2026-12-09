@@ -282,7 +282,7 @@ local function Choices(item, record, among)
 		if UsesAuctions() and Auctioneer() then Add("auction", "Buy it at the auction house", "Auction house", "auction") end
 		Add("later", "Come back later", "Come back later", "later")
 	end
-	Add("skip", "Skip this quest", "Skip quest", "skip")
+	Add("skip", ns.SAY.skipQuest, "Skip quest", "skip")
 	return list
 end
 
@@ -362,10 +362,11 @@ local function Asking(item, record)
 		tip = function(tip)
 			tip:AddLine(none and ("Nobody is selling %s right now."):format(name) or ("%s has no %s left."):format(who, name), 1, 1, 1, true)
 		end,
-		-- (A click on the row opens the choices where the pointer is.)
-		click = function() UI.ContextMenu(UIParent, Menu(choices)) end,
+		-- (A click on the row opens the choices from the row. With no row, a key pressed: where the pointer is.)
+		click = function(row)
+			if row then UI.ContextMenu(row, Menu(choices), { row = row }) else UI.ContextMenu(UIParent, Menu(choices)) end
+		end,
 		hint = "Choose",
-		menuHint = words,
 		menu = Menu(choices),
 	}
 end
@@ -393,7 +394,6 @@ local function Trip(item, record)
 		tip = function(tip)
 			tip:AddLine(name, 1, 1, 1)
 		end,
-		menuHint = "Later, or skip",
 		menu = Menu(choices),
 	}
 end
@@ -500,7 +500,7 @@ function Stock.StopMenu(root, stop)
 	end
 	if #quests > 0 then
 		for _, ware in ipairs(quests) do
-			root:CreateButton(#quests == 1 and "Skip this quest" or ("Skip " .. QuestTitle(ware.quest)), function()
+			root:CreateButton(#quests == 1 and ns.SAY.skipQuest or ("Skip " .. QuestTitle(ware.quest)), function()
 				Decline(ware.item, ware.quest, "skip")
 			end)
 		end

@@ -12,15 +12,15 @@
 -- what its mark shows (Marks.Stands).
 -- Stacks without a price follow the priced ones; empty slots come last, except by type backward, where they
 -- lead in the order the game fills them: what you pick up next lands in the top left, apart from the sort.
--- The layout is read when the window opens or an order is picked. After that slots stay where they are, so
--- nothing moves under the mouse; once the bags have changed, the menu row offers the same sort again.
+-- The layout is read when the window opens or a sort is picked. After that slots stay where they are, so
+-- nothing moves under the mouse. Picking a sort again, the one in use included, lays the bags out afresh.
 -- An item's age is when its count in your bags last went up:
 --   character.age = { [itemID] = { time, count } }   time 0: held before ages were kept
 --   Order.Key()                 names the layout (nil: bag order); changes when a fresh one is wanted
 --   Order.Places(bags, sizes)   every slot as { bag, slot }, in order
---   Order.Set(kind, reversed)   reversed nil keeps that order's saved direction
---   Order.Rows(grid)            the window menu's rows
---   Order.Latest()              the sort picked last: kind, its wording, whether it is in use; Order.Again() repeats it
+--   Order.Set(kind, reversed)   sorts once. reversed nil keeps that sort's saved direction
+--   Order.Now()                 the sort in use: kind, reversed, its name (nil: bag order)
+--   Order.Menu(owner, opts)     the sort button's menu; Order.Write(root) writes its rows
 
 local ADDON, ns = ...
 local T = ns.T
@@ -33,38 +33,32 @@ T.defaults.order = "bags"
 T.defaults.backward = false
 T.defaults.costly = false
 T.defaults.oldest = false
-T.defaults.latest = "type"   -- the sort picked last, for the rail's "sort again"
 
 local FIRST, LAST = Enum.BagIndex.Backpack, Enum.BagIndex.ReagentBag
 local HEARTHSTONE = 6948
 local POOR = Enum.ItemQuality.Poor
 local CLASS, USE, MISC = Enum.ItemClass, Enum.ItemConsumableSubclass, Enum.ItemMiscellaneousSubclass
 
--- flip: the setting that reverses it. rising: lowest first unless reversed. [false] / [true]: its wording
--- as it stands and reversed; tip: what its row says while it is in use (otherwise made from `by`).
+-- flip: the setting that holds its direction. rising: lowest first unless reversed. [false] / [true]: its name
+-- in each direction, and what its row's hover says.
 local KINDS = {
 	type = {
-		flip = "backward", by = "type, then name",
-		[false] = {
-			name = "By type", again = "Re-sort by type",
-			tip = "Sorted by type, then name. What you'd keep comes first, what can go comes last. Click again to sort from the last slot back, so new items land at the top left.",
-		},
-		[true] = {
-			name = "By type, reversed", again = "Re-sort by type",
-			tip = "Sorted by type, then name, from the last slot back, so new items land at the top left. Click again to sort from the first slot.",
-		},
+		flip = "backward",
+		[false] = { name = "By type", says = "What you'd keep comes first. What can go comes last." },
+		[true] = { name = "By type, empty first", says = "Sorted from the last slot back. New items land at the top left." },
 	},
 	worth = {
-		flip = "costly", rising = true, by = "vendor price",
-		[false] = { name = "Cheapest first", again = "Re-sort by cheapest" },
-		[true] = { name = "Most expensive first", again = "Re-sort by most expensive" },
+		flip = "costly", rising = true,
+		[false] = { name = "Cheapest first" },
+		[true] = { name = "Most expensive first" },
 	},
 	age = {
-		flip = "oldest", rising = false, by = "when you got each item",
-		[false] = { name = "Newest first", again = "Re-sort by newest" },
-		[true] = { name = "Oldest first", again = "Re-sort by oldest" },
+		flip = "oldest", rising = false,
+		[false] = { name = "Newest first" },
+		[true] = { name = "Oldest first" },
 	},
 }
+local AS_BAGS = "As your bags are"
 local LISTED = { "type", "worth", "age" }
 
 local serial = 0        -- bumped to force a fresh layout
@@ -185,24 +179,41 @@ end
 function Order.Set(kind, reversed)
 	kind = KINDS[kind] and kind or "bags"
 	T.db.order = kind
-	if KINDS[kind] then
-		T.db.latest = kind
-		if reversed ~= nil then T.db[KINDS[kind].flip] = reversed and true or false end
-	end
+	if KINDS[kind] and reversed ~= nil then T.db[KINDS[kind].flip] = reversed and true or false end
 	serial = serial + 1
 	if ns.Window then ns.Window.Refresh() end
 end
 
--- The sort used last (by type until one is picked): its kind, its wording as it stands, and whether it
--- is the order in use.
-function Order.Latest()
-	local kind = KINDS[T.db.latest] and T.db.latest or "type"
-	return kind, KINDS[kind][Reversed(kind)], Kind() == kind
+-- The sort in use: its kind, whether it is reversed, and its name. Nil in bag order.
+function Order.Now()
+	local kind = Kind()
+	if not kind then return nil end
+	local reversed = Reversed(kind)
+	return kind, reversed, KINDS[kind][reversed].name
 end
 
--- Sorts by the latest sort again: a fresh layout of the same order.
-function Order.Again()
-	Order.Set((Order.Latest()))
+-- The sort button's menu. Every sort is a row, one for each direction, and a click sorts once. The row a left
+-- click on the button runs is the main action. The sort in use says "now".
+local WAYS = { false, true }
+function Order.Write(root)
+	local now, way = Order.Now()
+	root:CreateTitle("Sort your bags"):SetSub("Nothing in your bags moves.")
+	for _, kind in ipairs(LISTED) do
+		for _, reversed in ipairs(WAYS) do
+			local words = KINDS[kind][reversed]
+			local row = root:CreateButton(words.name, function() Order.Set(kind, reversed) end)
+			if words.says then row:SetTooltip(words.says) end
+			if kind == "type" and reversed == Reversed(kind) then row:SetPrimary() end
+			if now == kind and way == reversed then row:SetDetail("now") end
+		end
+	end
+	root:CreateDivider()
+	local bags = root:CreateButton(AS_BAGS, function() Order.Set("bags") end)
+	if not now then bags:SetDetail("now") end
+end
+
+function Order.Menu(owner, opts)
+	return Shy.UI.ContextMenu(owner, Order.Write, opts)
 end
 
 -- Room.lua calls this once every price is loaded.
@@ -211,39 +222,6 @@ function Order.Priced()
 	partial = false
 	serial = serial + 1
 	if ns.Window then ns.Window.Refresh() end
-end
-
--- The menu: bag order and each sort. The sort in use flips its direction on a click, and its wording with
--- it; once the bags have changed it offers the same sort again instead.
-function Order.Rows(grid)
-	local now = Kind()
-	local rows = { {
-		text = "Bag order", on = now == nil, keep = true,
-		tip = "Shows your bags as they are, bag by bag.",
-		click = function() Order.Set("bags") end,
-	} }
-	for _, kind in ipairs(LISTED) do
-		local def = KINDS[kind]
-		local reversed = Reversed(kind)
-		local words, other = def[reversed], def[not reversed]
-		local on = now == kind
-		local again = on and grid ~= nil and not grid:Settled()
-		local tip
-		if again then
-			tip = "Your bags changed since they were sorted. Click to sort them again."
-		elseif on then
-			tip = words.tip or ("Sorted by " .. def.by .. ". Click again for " .. other.name:lower() .. ".")
-		else
-			tip = "Shows your bags sorted by " .. def.by .. ". Nothing in your bags moves."
-		end
-		rows[#rows + 1] = {
-			text = again and words.again or words.name, on = on, keep = true, tip = tip,
-			click = function()
-				if on and not again then Order.Set(kind, not reversed) else Order.Set(kind) end
-			end,
-		}
-	end
-	return rows
 end
 
 -- Ages
@@ -310,6 +288,7 @@ function T:Sort(order, reversed)
 end
 
 function Order.Init()
+	T.db.latest = nil   -- kept by an older version; nothing reads it
 	local c = Store.Me()
 	if c and not c.age then Track() end
 	-- The scan made at login is not compared: only what arrives while you play is new.
@@ -333,5 +312,5 @@ T:Command("sort", "show your bags by type, cheapest, expensive, newest or oldest
 	end
 	Order.Set(pick[1], pick[2])
 	local kind = Kind()
-	T:Print(kind and ("bags shown " .. KINDS[kind][Reversed(kind)].name:lower() .. ".") or "bags shown in bag order.")
+	T:Print(kind and ("bags shown " .. KINDS[kind][Reversed(kind)].name:lower() .. ".") or "bags shown as they are.")
 end)

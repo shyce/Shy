@@ -81,8 +81,9 @@ local function Name(button)
 end
 
 -- Beside the menu, toward the middle of the screen: on the left of a menu in the right half, hung from its
--- top in the upper half and stood on its foot in the lower.
-local function Where(button)
+-- top in the upper half and stood on its foot in the lower. over = true: the anchor for above the menu instead
+-- (below it when the menu is in the upper half), with the card's outer edge aligned to the menu's.
+local function Where(button, over)
 	local anchor = button:GetParent() or button
 	local _, pull = Shy.Drawer.Holding(button)
 	if pull then anchor = pull end
@@ -94,8 +95,27 @@ local function Where(button)
 		top = y * s > UIParent:GetHeight() / 2
 	end
 	local edge = top and "TOP" or "BOTTOM"
+	if over then
+		local side = left and "RIGHT" or "LEFT"
+		return { edge .. side, anchor, (top and "BOTTOM" or "TOP") .. side, 0, top and -GAP or GAP }
+	end
 	if left then return { edge .. "RIGHT", anchor, edge .. "LEFT", -GAP, 0 } end
 	return { edge .. "LEFT", anchor, edge .. "RIGHT", GAP, 0 }
+end
+
+-- True if the card, where it is anchored now, overlaps no HUD piece other than the micro menu's own. Also true
+-- if the card's rect can't be read.
+local function Clear(card, button)
+	local left, bottom, width, height = card:GetRect()
+	if not (left and bottom and width and height) or issecretvalue(left) or issecretvalue(bottom)
+		or issecretvalue(width) or issecretvalue(height) then return true end
+	local own, frame = nil, button
+	while frame and not own do
+		own = Shy.HUD.Adopted(frame)
+		frame = frame:GetParent()
+	end
+	local s = card:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	return Shy.HUD.Clear(left * s, bottom * s, (left + width) * s, (bottom + height) * s, own)
 end
 
 local function Deafen(tip)
@@ -245,8 +265,14 @@ local function Take(tip)
 	alert.tip, alert.button, alert.text = tip, button, info.text
 	Deafen(tip)
 	local name = Name(button)
-	Shy.Hover.Stay(CARD, { title = name, text = info.text, hints = { { "left", name and ("Open " .. name) or "Open" } } },
-		{ at = Where(button), onClose = Dismiss })
+	local content = { title = name, text = info.text, hints = { { "left", name and ("Open " .. name) or "Open" } } }
+	local card = Shy.Hover.Stay(CARD, content, { at = Where(button), onClose = Dismiss })
+	-- If the spot beside the menu overlaps another HUD piece (the damage meter), try above the menu. If that
+	-- overlaps too, go back to beside.
+	if not Clear(card, button) then
+		Shy.Hover.Stay(CARD, content, { at = Where(button, true), onClose = Dismiss })
+		if not Clear(card, button) then Shy.Hover.Stay(CARD, content, { at = Where(button), onClose = Dismiss }) end
+	end
 	Keys()
 	Lay()
 end

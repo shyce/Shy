@@ -638,9 +638,10 @@ if Shy.Way.SetGuess then
 	end)
 end
 
--- What you said of a place (W.Learn): kept for the account (ShyQuestDB.floors, by world: north, west and
--- the level, three numbers a place), by square, read on first use. A stop within SAID_NEAR yards of one
--- stands as you said, whatever the data or the floors say: the nearest.
+-- Floors picked for places and saved: ShyQuestDB.floors, for the account, by world. Three numbers a place:
+-- north, west and the level. Nothing here writes them. They are read once, on first use, into squares.
+-- A stop within SAID_NEAR yards of one is on the floor that was picked, whatever the data or the floors say. Of
+-- several, the nearest counts.
 local SAID_NEAR = 10
 local said
 local function Said(stop)
@@ -733,7 +734,7 @@ local function LevelOf(stop, any)
 		+ math.floor(stop.west) + LEVEL_HALF
 	local level = levels[key]
 	if level == nil then
-		-- (What you said of it first; then what is known to stand there.)
+		-- (A floor saved for it counts first, then what is known to stand there.)
 		level = KNOWN_WORDS[Mine(stop) or -1] or Known(stop)
 		if not level then
 			local far = not stop.yards or stop.yards > NEAR_LEVEL
@@ -786,7 +787,7 @@ end
 -- A level and a height are each told by the nearest thing known, and those may be two things on two floors
 -- (someone in a hall, and something on the mountain over it a few yards off on the map): a height whose
 -- floor is on another level than the stop is known to stand on is the stop's only where it was told nearer
--- than the level was, and then the level is that floor's. What you said of a stop (W.Learn) is its level,
+-- than the level was, and then the level is that floor's. A floor saved for the stop (Said) is its level,
 -- and a height counts only on that level.
 local preferred = setmetatable({}, { __mode = "k" })   -- stop -> { at, north, west, level, up }
 local PREFER_KEPT = 1
@@ -836,48 +837,6 @@ function W.LevelWords(stop)
 	local level, maybe = W.Level(stop)
 	if level == "under" then return maybe and "maybe underground" or "underground" end
 	if level == "above" then return "up a level" end
-end
-
--- Which floor a stop is led to, for whoever shows it and lets it be put right (the card's menu):
---   W.Floor(stop) -> look, how   look: 0 the ground, 1 under it, 2 a level up, nil for whichever is reached
---        the quickest; how: "said" (you said so), "known" (what stands there is known to), "guess" (the
---        floors there are on more than one level, or over each other, and nothing says which); nil, nil
---        where there is one floor and no question
---   W.Learn(stop, look)          from now on what is at that place (within SAID_NEAR yards) stands on that
---        level; nil: forget what you said there. Kept for the account, and the way is found again.
-function W.Floor(stop)
-	if not stop.north or not stop.continent then return nil end
-	local mine = Mine(stop)
-	if mine then return mine, "said" end
-	local level, up = W.Prefer(stop)
-	if Known(stop) then return level, "known" end
-	if level ~= nil or up ~= nil or LevelOf(stop, true) then return level, "guess" end
-	return nil
-end
-
-function W.Learn(stop, look)
-	local db = ns.T and ns.T.db
-	if not db or not stop.north or not stop.continent then return end
-	db.floors = db.floors or {}
-	local kept = {}
-	local list = db.floors[stop.continent] or kept
-	for at = 1, #list - 2, 3 do
-		if (list[at] - stop.north) ^ 2 + (list[at + 1] - stop.west) ^ 2 > SAID_NEAR * SAID_NEAR then
-			local n = #kept
-			kept[n + 1], kept[n + 2], kept[n + 3] = list[at], list[at + 1], list[at + 2]
-		end
-	end
-	if look then
-		local n = #kept
-		kept[n + 1], kept[n + 2], kept[n + 3] = math.floor(stop.north * 10 + 0.5) / 10, math.floor(stop.west * 10 + 0.5) / 10, look
-	end
-	db.floors[stop.continent] = #kept > 0 and kept or nil
-	-- (Everything worked out from the old answer is worked out again.)
-	said = nil
-	wipe(levels)
-	levelCount = 0
-	wipe(preferred)
-	if ns.Refresh then ns.Refresh() end
 end
 
 function W.MapName(map)

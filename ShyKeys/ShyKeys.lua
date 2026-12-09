@@ -2,8 +2,9 @@
 -- gives its jobs (ShyPaladin's Keys.lua, and one for every other class); this lays them out the same way for
 -- all of them. Keys.lua is the whole of it; this registers the addon and keeps its settings.
 --
--- Switched off, nothing of a layout happens: a class addon's own keys file does nothing without Shy.Keys, the
--- /shy window has no Keys room, and the keys and buttons you have are left exactly as they are.
+-- Switched off, nothing of a layout happens: a class addon's own keys file waits for this one (T:With), the /shy
+-- window has no Keys room, and the keys and buttons you have are left exactly as they are. Switched on in a session,
+-- your class's keys come over at once: no reload.
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyKeys\\Media\\"
@@ -33,6 +34,8 @@ local function Inherit(from, to)
 end
 
 function T:OnLoad()
+	-- (An older save's pick for after a reload: nothing reads it.)
+	if ShyKeysCharDB then ShyKeysCharDB.pending = nil end
 	if self.db.keysOwn then return end
 	self.db.keysOwn = true
 	Inherit(Shy.core.db, self.db)

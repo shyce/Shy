@@ -46,15 +46,22 @@ local function Skipped()
 end
 
 -- The nearest flight point the character lacks: the point, its flight master ({ npc, map, x, y })
--- and how far it is.
+-- and how far it is. One where what lives is too high for you (R.Risky) only when no other is left: a safe one
+-- farther off wins.
 local function Missing()
 	local known, skipped = Shy.Way.Flights(), Skipped()
-	local best, master, least
+	local best, master, least, risky
 	for _, point in ipairs(R.FlightPoints()) do
 		if point.continent == W.continent and not known[point.node] and not skipped[point.key] then
 			local yards = W.Between(W.north, W.west, point.north, point.west)
-			local at = (not least or yards < least) and R.FlightMaster(point)
-			if at then best, master, least = point, at, yards end
+			local nearer = not least or yards < least
+			if risky or nearer then
+				local high = R.Risky(point.continent, point.north, point.west) ~= nil
+				if (risky and not high) or (nearer and (high == risky or not best)) then
+					local at = R.FlightMaster(point)
+					if at then best, master, least, risky = point, at, yards, high end
+				end
+			end
 		end
 	end
 	return best, master, least
@@ -83,20 +90,21 @@ local function Find(lead)
 		route = true,            -- (The guide's own "get the flight path" steps count as done: this is them now.)
 		tip = function(tip) tip:AddLine(words.tip, 0.6, 0.6, 0.6, true) end,
 		menu = words ~= WORDS.unread and function(root)
+			-- (For good: nothing suggests this flight path again. The row says so.)
 			root:CreateButton("Not this one", function()
 				Skipped()[point.key] = true
 				ns.Refresh()
-			end)
+			end):SetDetail("won't be suggested again")
 		end or nil,
 	}
 end
 
-ns.CardSwitch("route", function(root)
+ns.CardSwitch("way", function(root)
 	if Shy.Way.missing then return end
-	root:CreateCheckbox("Flight paths along the way", function() return T.db.flights.on end, function()
+	root:CreateCheckbox("New flight paths", function() return T.db.flights.on end, function()
 		T.db.flights.on = not T.db.flights.on
 		ns.Apply()
-	end)
+	end):SetDetail("when one is near your way")
 end)
 
 R.AddErrand("flightpath", Find, "New flight paths", { bags = false })

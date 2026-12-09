@@ -7,15 +7,14 @@
 -- Never listed: active quest items, anything without a vendor price, consumables, green or better that is not
 -- outgrown bound gear, unbound gear, ShyGear upgrades, containers with loot, T:Keep items, and anything in a
 -- special bag (dropping it frees no ordinary slot).
--- The price label is the "top" channel of Marks.lua. It shows on every stack with a price while the bags are sorted
--- by price (Order.lua), otherwise on the cheapest one once the bags are nearly full. While making room it stays off
--- the items: the wing beside them lists what can go, and the one picked there is the slot left lit.
+-- No slot carries a price, in any sort order: the game's tooltip has the sell price. While making room, the wing
+-- beside the bags lists what can go with its price, and only the lit slots are shown.
 --   Room.Free()               free, total ordinary slots
 --   Room.List()               everything that can go, cheapest first
---   Room.Lit(bag, slot)       the entry while that slot shows its price
---   Room.Value(bag, slot)     the stack's price as the labels show it; nil without one
+--   Room.Lit(bag, slot)       the entry while making room lights that slot; nil otherwise
+--   Room.Value(bag, slot)     the stack's vendor price (0 for a quest leftover); nil without one
 --   Room.Unread()             items whose price the client has not loaded yet
---   Room.Coins(copper, tight) "1s 20c" in coin colors
+--   Room.Coins(copper)        "1s 20c" in coin colors
 --   Room.Told()               the wing's rows and text
 
 local ADDON, ns = ...
@@ -26,7 +25,6 @@ local C = UI.colors
 local Room = {}
 ns.Room = Room
 
-Room.LOW = Shy.Facts and Shy.Facts.TIGHT or 3   -- free slots at which the bags count as nearly full
 local FEW = 5               -- slots lit while making room
 local FIRST, LAST = Enum.BagIndex.Backpack, Enum.BagIndex.Bag_4
 local EVERY = Enum.BagIndex.ReagentBag   -- the last bag the window shows
@@ -45,7 +43,6 @@ local PLAIN = {
 local COINS = { { 10000, "g", "ffffd100" }, { 100, "s", "ffc7c7cf" }, { 1, "c", "ffeda55f" } }
 
 local list, at, seen       -- what can go; key -> entry; key -> value (false: none) of every filled slot
-local loose = {}           -- key -> label entry of a priced slot that is not on the list
 local stale = true
 local free, total          -- ordinary slots, as last counted
 local counted = false      -- the count is current
@@ -59,19 +56,15 @@ local unread = 0           -- items whose price the client had not loaded at the
 
 local function Key(bag, slot) return bag * 1000 + slot end
 
--- "1s 20c": the two largest coins. tight: at most six characters, else the larger coin alone.
-function Room.Coins(copper, tight)
-	local left, parts, plainText = math.floor(copper or 0), {}, {}
+-- "1s 20c": the two largest coins.
+function Room.Coins(copper)
+	local left, parts = math.floor(copper or 0), {}
 	for _, coin in ipairs(COINS) do
 		local n = math.floor(left / coin[1])
 		left = left - n * coin[1]
-		if n > 0 and #parts < 2 then
-			parts[#parts + 1] = "|c" .. coin[3] .. n .. coin[2] .. "|r"
-			plainText[#plainText + 1] = n .. coin[2]
-		end
+		if n > 0 and #parts < 2 then parts[#parts + 1] = "|c" .. coin[3] .. n .. coin[2] .. "|r" end
 	end
 	if #parts == 0 then return "|c" .. COINS[3][3] .. "0c|r" end
-	if tight and #table.concat(plainText, " ") > 6 then return parts[1] end
 	return table.concat(parts, " ")
 end
 
@@ -243,7 +236,6 @@ local function Read()
 	end
 	table.sort(found, Before)
 	list, at, seen, stale = found, Ranked(found), worth, false
-	loose = {}
 	sized, counted = true, true
 	Tell(open, slots)
 end
@@ -267,7 +259,7 @@ local function Partial()
 					was.gone = true
 					at[key] = nil
 				end
-				seen[key], loose[key] = nil, nil
+				seen[key] = nil
 				if laters[key] then
 					laters[key] = nil
 					unread = unread - 1
@@ -327,33 +319,25 @@ end
 function Room.On() return state ~= nil end
 
 function Room.Lit(bag, slot)
+	if not state then return nil end
 	Room.List()
-	local key = Key(bag, slot)
-	local entry = at[key]
-	if state then return entry and entry.rank <= Shown() and entry or nil end
-	if T.db.order == "worth" then
-		if entry then return entry end
-		-- Sorted by price, every stack with a price shows it.
-		local value = seen[key]
-		if not value then return nil end
-		local other = loose[key]
-		if not other then
-			other = { bag = bag, slot = slot, value = value, rank = math.huge }
-			loose[key] = other
-		end
-		return other
-	end
-	if entry and entry.rank == 1 and (Room.Free()) <= Room.LOW then return entry end
-	return nil
+	local entry = at[Key(bag, slot)]
+	return entry and entry.rank <= Shown() and entry or nil
 end
 
+-- The price as last read, with no reading of the bags: nil before the first read.
 -- 0 for a quest leftover, which no vendor buys but which can go.
-function Room.Value(bag, slot)
-	Room.List()
+local function Known(bag, slot)
+	if not at then return nil end
 	local key = Key(bag, slot)
 	local entry = at[key]
 	if entry then return entry.value end
 	return seen[key] or nil
+end
+
+function Room.Value(bag, slot)
+	Room.List()
+	return Known(bag, slot)
 end
 
 function Room.Unread()
@@ -367,24 +351,15 @@ local function Visible()
 	return ns.Takeover ~= nil and (ns.Takeover.Visible()) == true
 end
 
--- What each lit slot's mark says (bag * 1000 + slot -> its words), so only the slots whose marks changed
--- are drawn again; `told` is what holds for every slot (making room or not, the order), nil to draw all.
+-- The slots lit while making room (bag * 1000 + slot -> its value), so only the slots that changed are drawn
+-- again. `told` says whether room is being made; nil draws every slot.
 local marked = {}
 
 local function Marked()
 	Room.List()
-	local short = Short()
 	local now = {}
 	for _, entry in ipairs(list) do
-		if Room.Lit(entry.bag, entry.slot) then
-			now[Key(entry.bag, entry.slot)] = entry.value .. (entry.rank <= short and "!" or "")
-		end
-	end
-	-- Sorted by price, every stack with a price shows it.
-	if T.db.order == "worth" and not state then
-		for key, value in pairs(seen) do
-			if value and not now[key] then now[key] = value end
-		end
+		if Room.Lit(entry.bag, entry.slot) then now[Key(entry.bag, entry.slot)] = entry.value end
 	end
 	return now
 end
@@ -397,7 +372,7 @@ local function Follow()
 	local now = Marked()
 	-- A layout made before every price was loaded is made again once they are.
 	if ns.Order and unread == 0 then ns.Order.Priced() end
-	local head = (state and "room" or "") .. "|" .. tostring(T.db.order)
+	local head = state and "room" or ""
 	if head ~= told then
 		told, marked = head, now
 		ns.Marks.Refresh()
@@ -482,52 +457,6 @@ function Room.Told()
 	local how = vendor and "Pick one to sell." or "Pick one to drop."
 	return rows, why, how, vendor, lit
 end
-
--- The price label across the top of a slot
-
-local MARK_INK = { 1, 1, 1 }   -- the price, white on its dark band
-local function MakeLabel(tile)
-	local mark = { tile = tile }
-	mark.band = tile:CreateTexture(nil, "OVERLAY", nil, 2)
-	mark.band:SetHeight(11)
-	UI.Paint(mark.band, C.bg, 0.88)
-	mark.line = tile:CreateTexture(nil, "OVERLAY", nil, 3)
-	mark.line:SetPoint("TOPLEFT", mark.band, "BOTTOMLEFT", 0, 0)
-	mark.line:SetPoint("TOPRIGHT", mark.band, "BOTTOMRIGHT", 0, 0)
-	mark.line:SetHeight(1)
-	mark.text = UI.Words(tile, UI.TYPE.tiny, MARK_INK, { wrap = false })
-	mark.text:SetDrawLayer("OVERLAY", 4)
-	mark.text:SetPoint("CENTER", mark.band, "CENTER", 0, 0)
-	return mark
-end
-
-local function ShowLabel(mark, entry)
-	local on = entry ~= nil
-	mark.band:SetShown(on)
-	mark.line:SetShown(on)
-	mark.text:SetShown(on)
-	if not on then return end
-	-- Inside the frame, so the quality color stays visible.
-	if not mark.placed then
-		mark.placed = true
-		mark.band:ClearAllPoints()
-		mark.band:SetPoint("TOPLEFT", mark.tile, "TOPLEFT", 3, -3)
-		mark.band:SetPoint("TOPRIGHT", mark.tile, "TOPRIGHT", -3, -3)
-	end
-	mark.text:SetText(Room.Coins(entry.value, true))
-	UI.Paint(mark.line, entry.rank <= Short() and C.alert or Shy.Skin.colors.metal)
-end
-
-ns.Marks.Register({
-	id = "worth", channel = "top", title = "Cheapest to drop",
-	desc = "With your bags nearly full, the cheapest thing to drop shows its vendor price. Sorted by price, everything does.",
-	test = function(item)
-		if not item.live or state then return nil end
-		return Room.Lit(item.bag, item.slot)
-	end,
-	make = MakeLabel,
-	show = ShowLabel,
-})
 
 -- For other addons (documented in ShyBags.lua)
 

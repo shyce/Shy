@@ -45,11 +45,15 @@ local function Choices(name)
 		-- (Picking one is asking for them.)
 		if not Switched() then Shy.Settings.Change("Core", "alerts", true) end
 	end
+	-- (Titled by the spell. When is one row whose flyout holds the choices, the one picked at its right. What
+	-- tells you are ticks under their own heading.)
 	return function()
 		local rule, own = A.Rule(name)
-		local items = { { heading = "Tell me" } }
+		local whens, picked = {}, "Off"
 		for _, when in ipairs(A.WHEN) do
-			items[#items + 1] = { text = when.text, keep = true, on = rule ~= nil and rule.when == when.key,
+			local on = rule ~= nil and rule.when == when.key
+			if on then picked = when.text end
+			whens[#whens + 1] = { text = when.text, on = on,
 				click = function()
 					Change(function(new)
 						new.when = when.key
@@ -57,7 +61,8 @@ local function Choices(name)
 					end)
 				end }
 		end
-		items[#items + 1] = { heading = "With" }
+		local items = { { heading = name }, { text = "Tell me", value = picked, items = whens } }
+		items[#items + 1] = { heading = "With", section = true }
 		items[#items + 1] = { text = "A light on its icon", keep = true, on = rule ~= nil and rule.light == true,
 			click = function() Change(function(new) new.light = not new.light end) end }
 		local sounds = { { text = "None", on = not (rule and rule.sound), click = function() Change(function(new) new.sound = nil end) end } }
@@ -68,11 +73,12 @@ local function Choices(name)
 					A.Play(sound.key)
 				end }
 		end
-		items[#items + 1] = { text = "A sound", detail = Sound(rule and rule.sound), items = sounds }
+		items[#items + 1] = { text = "A sound", value = Sound(rule and rule.sound), items = sounds }
 		items[#items + 1] = { text = "Your screen's edge", keep = true, on = rule ~= nil and rule.edge == true,
 			click = function() Change(function(new) new.edge = not new.edge end) end }
 		items[#items + 1] = { divider = true }
-		items[#items + 1] = { text = "Try it", keep = true, disabled = rule == nil or not A.On(), click = function() A.Try(name) end }
+		local cant = (rule == nil and "Pick when it tells you first.") or (not A.On() and "Spell alerts are off.") or nil
+		items[#items + 1] = { text = "Try it", keep = true, disabled = cant ~= nil, tip = cant, click = function() A.Try(name) end }
 		if rule then items[#items + 1] = { text = "Off", click = function() A.Set(name, false) end } end
 		if own then items[#items + 1] = { text = "As it came", click = function() A.Set(name, nil) end } end
 		return items
@@ -152,7 +158,7 @@ function A.Section(parent, width, at)
 			A.Show(name, false)
 		end)
 		row:SetScript("OnClick", function(self)
-			UI.Menu(self, choices, { side = "cursor", width = 190,
+			UI.Menu(self, choices, { row = self, width = 190,
 				onHide = function(owner) owner.light:Set(owner:IsMouseOver(), false) end })
 			self.light:Set(true, UI.MenuOwner() == self)
 		end)

@@ -497,19 +497,18 @@ function Tips.Close(owner)
 	Shy.Hover.Hide(owner)
 end
 
--- Shows a stop's hover beside `owner` (a pin or a row): CardHover's layout when it has one,
--- else plain lines. hints: overrides the default click hints (the map's pins). mini: a minimap pin's,
--- which stands beside the minimap.
+-- Shows a stop's hover beside `owner` (a pin or a row): CardHover's layout when it has one, else plain lines.
+-- hints: the owner's mouse hints (a map pin passes its own). mini: a minimap pin's hover, shown beside the minimap.
+-- Without hints, the owner is a row of the quest window whose stop has no card form (a zone's row). A click on
+-- that row calls R.Go, and a right click opens its menu, so the hints say so in ns.SAY's words.
 function Tips.ShowStop(owner, stop, side, hints, mini)
 	if not hints then
-		if stop.kind == "guide" then
-			hints = { { "left", stop.manual and "Mark done" or "Point the way" } }
-		elseif stop.kind == "fly" then
+		if stop.kind == "errand" and stop.hint then
+			hints = { { "left", stop.hint } }
+		elseif stop.kind == "guide" or stop.kind == "fly" or stop.kind == "errand" then
 			hints = { { "left", "Point the way" } }
-		elseif stop.kind == "errand" then
-			hints = { { "left", stop.hint or "Point the way" } }
 		else
-			hints = { { "left", stop.chosen and "Remove from my route" or "Go here next" } }
+			hints = { { "left", ns.GoWords(stop) }, { "right", ns.SAY.options } }
 		end
 	end
 	-- CardHover.lua may not be loaded: a file new to the TOC needs a client restart. A party member's
@@ -552,5 +551,5 @@ function Tips.ShowStep(owner, view, state)
 	end
 	local lines = Tips.Lines()
 	Tips.Step(lines, view, state)
-	Tips.Open(owner, lines, { side = "LEFT", hints = { { "left", "Step options" } } })
+	Tips.Open(owner, lines, { side = "LEFT", hints = { { "left", ns.SAY.options } } })
 end

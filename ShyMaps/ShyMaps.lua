@@ -28,6 +28,7 @@
 --   :Dungeon(map, boss)   opens the dungeon journal (the map window's other side while it is open, else a window
 --                    of its own): on a dungeon by its instance map (and one of its bosses, by its place in the
 --                    order), on every dungeon with none
+--   :PickSpot(fn)    the next left click on the map shown as a spot: fn(map, x, y); a right click or Escape: fn(nil)
 --   :Drops(item)     where an item drops: { { map, name (the dungeon's), boss (its name, nil for the rest of the
 --                    dungeon), chance (in a hundred, or nil), source ("forever" | "seen" | "classic") } }, or nil
 -- Bus: SHY_MAPS (on): the view was taken into use or given up.
@@ -188,6 +189,63 @@ function T:ShowMap(map)
 	return true
 end
 
+-- T:PickSpot(fn)   the next left click on the map shown as a spot: fn(map, x, y) (shares of the map). A right click,
+-- Escape or the map shutting lets it go: fn(nil). One pick at a time: a new one lets the last go. False while the
+-- view isn't shown. The layer that takes the click is laid over the map only while picking. T:PickSpot(false)
+-- lets the pick under way go, as Escape does.
+local pick = {}
+local function PickDone(map, x, y)
+	local fn = pick.fn
+	pick.fn = nil
+	if pick.cover then
+		pick.cover:Hide()
+		if pick.cursor then ResetCursor() end
+		pick.cursor = nil
+	end
+	if fn then fn(map, x, y) end
+end
+
+function T:PickSpot(fn)
+	if fn == false then
+		if pick.fn then PickDone() end
+		return true
+	end
+	local View = ns.View
+	if not (fn and View and View.InUse() and View:IsShown()) then return false end
+	if pick.fn then PickDone() end
+	local cover = pick.cover
+	if not cover then
+		cover = CreateFrame("Frame", nil, View:GetCanvasContainer())
+		cover:SetAllPoints()
+		cover:EnableMouse(true)
+		cover:SetScript("OnMouseUp", function(_, button)
+			if button ~= "LeftButton" then return PickDone() end
+			local x, y = View:GetNormalizedCursorPosition()
+			PickDone(View.Map(), x, y)
+		end)
+		cover:SetScript("OnEnter", function() SetCursor("INSPECT_CURSOR") pick.cursor = true end)
+		cover:SetScript("OnLeave", function() ResetCursor() pick.cursor = nil end)
+		-- (Escape is taken while picking. Every other key goes on to the game.)
+		cover:SetScript("OnKeyDown", function(self, key)
+			local escape = key == "ESCAPE"
+			if not InCombatLockdown() then self:SetPropagateKeyboardInput(not escape) end
+			if escape then PickDone() end
+		end)
+		cover:SetScript("OnHide", function() if pick.fn then PickDone() end end)
+		pick.cover = cover
+	end
+	pick.fn = fn
+	cover:SetFrameLevel(View:GetCanvasContainer():GetFrameLevel() + 100)
+	cover:Show()
+	if not InCombatLockdown() then
+		cover:SetPropagateKeyboardInput(true)
+		cover:EnableKeyboard(true)
+	end
+	return true
+end
+
+function T:Picking() return pick.fn ~= nil end
+
 -- The map's window of its own closed, where it is open (whoever docks beside it closes it with their own x).
 function T:CloseWindow()
 	if ns.Window and ns.Window.Shown() then ns.Window.Set(false) end
@@ -196,11 +254,6 @@ end
 -- Whether the map stands in a window of its own now (Window.lua).
 function T:WindowShown()
 	return ns.Window ~= nil and ns.Window.Shown()
-end
-
--- A line beside the window's title: what is being worked out for the map (Shy.Maps.Say). nil: none.
-function T:Say(words)
-	if ns.Window then ns.Window.Say(words) end
 end
 
 -- Each layer's switch, as written in the settings and the map's menu. needs: the addon it shows nothing without.
@@ -225,10 +278,16 @@ ns.SWITCHES = {
 -- ShyQuest's town services the map draws as layers of its own (Places.lua leaves them out of the services).
 ns.OWN_SERVICES = { flight = true, spirit = true }
 
--- The menu's places in order: the town (ShyQuest's services where "town" stands), then the world's, then the map
--- itself and who is on it ("-" a divider).
-local MENU = { "flights", "town", "spirits", "rares", "dungeons", "travel", "places", "directions", "links", "-",
-	"zones", "routes", "friends", "guild", "notesOn", "coords" }
+-- The menu's layers in order. A group is a row whose flyout holds its switches, how many are on at its right: the
+-- town (ShyQuest's services where "town" stands), the world's places, who is on the map. The map's own layers
+-- stand in the menu itself.
+local MENU = {
+	{ "In town", { "flights", "town", "spirits" } },
+	{ "In the world", { "rares", "dungeons", "travel", "places", "directions", "links" } },
+	{ "People", { "friends", "guild" } },
+	"zones", "routes", "notesOn", "coords",
+}
+local FOG = { { "faded", "Faded" }, { "clear", "As explored" }, { "hidden", "Hidden" } }
 
 -- ShyQuest's town services, each a switch: the lesser shops in a submenu of their own.
 local function Town(root)
@@ -246,8 +305,9 @@ local function Town(root)
 	end
 end
 
--- The map's one menu while the view is in use, on the window's menu button: ShyQuest's rows where it is
--- loaded, every place in one list, the map's tools, how unexplored ground looks, and the rest of the settings.
+-- The map's one menu while the view is in use, on the window's menu button. Short enough to need no scrolling:
+-- ShyQuest's rows where it is loaded; the layers, those of a kind in a flyout of their own; the map's own layers;
+-- the map's tools; how unexplored ground looks, a row whose value is the one in use. Settings is a tool in the foot.
 function T:MapMenu(root)
 	if not self:IsOn() then return end
 	root:CreateTitle("Show on the map")
@@ -258,17 +318,32 @@ function T:MapMenu(root)
 	end
 	local switches = {}
 	for _, switch in ipairs(ns.SWITCHES) do switches[switch.key] = switch end
-	for _, key in ipairs(MENU) do
+	local function Offered(key)
+		if key == "town" then return quest ~= nil and quest.ServiceKinds ~= nil end
 		local switch = switches[key]
-		if key == "-" then
-			root:CreateDivider()
-		elseif key == "town" then
-			Town(root)
-		elseif switch and (not switch.needs or Shy.addons[switch.needs]) and not (switch.way and Shy.Way.missing) then
-			root:CreateCheckbox(switch.label, function() return T.db[switch.key] == true end, function()
-				T.db[switch.key] = not T.db[switch.key]
-				ns.Apply()
-			end)
+		return switch ~= nil and (not switch.needs or Shy.addons[switch.needs] ~= nil) and not (switch.way and Shy.Way.missing)
+	end
+	local function Switch(into, key)
+		if key == "town" then return Town(into) end
+		local switch = switches[key]
+		into:CreateCheckbox(switch.label, function() return T.db[switch.key] == true end, function()
+			T.db[switch.key] = not T.db[switch.key]
+			ns.Apply()
+		end)
+	end
+	for _, each in ipairs(MENU) do
+		if type(each) == "table" then
+			local any = false
+			for _, key in ipairs(each[2]) do any = any or Offered(key) end
+			if any then
+				local group = root:CreateButton(each[1])
+				for _, key in ipairs(each[2]) do
+					if Offered(key) then Switch(group, key) end
+				end
+				group:SetDetail(function(item) return ("%d of %d"):format(Shy.UI.MenuTicked(item)) end)
+			end
+		elseif Offered(each) then
+			Switch(root, each)
 		end
 	end
 	-- The map's own tools that keep off the bar (Controls.lua, T:BarButton's `menu`): notes, sharing, the overlay.
@@ -276,16 +351,23 @@ function T:MapMenu(root)
 	if #tools > 0 then root:CreateDivider() end
 	for _, write in ipairs(tools) do write(root) end
 	root:CreateDivider()
-	root:CreateTitle("Unexplored areas")
-	for _, item in ipairs({ { "faded", "Faded" }, { "clear", "As explored" }, { "hidden", "Hidden" } }) do
-		local entry = root:CreateRadio(item[2], function() return T.db.fog == item[1] end, function()
-			T.db.fog = item[1]
-			ns.Apply()
-		end)
-		entry:SetEnabled(T.db.style ~= "terrain")
+	-- (The terrain look has no unexplored ground: the row is greyed then, and its hover says why.)
+	local fog = root:CreateButton("Unexplored areas")
+	if T.db.style == "terrain" then
+		fog:SetEnabled(false)
+		fog:SetTooltip("The terrain look shows every area.")
+		for _, item in ipairs(FOG) do
+			if T.db.fog == item[1] then fog:SetValue(item[2]) end
+		end
+	else
+		for _, item in ipairs(FOG) do
+			fog:CreateRadio(item[2], function() return T.db.fog == item[1] end, function()
+				T.db.fog = item[1]
+				ns.Apply()
+			end)
+		end
 	end
-	root:CreateDivider()
-	root:CreateButton("All map settings", function() T:OpenOptions() end)
+	root:CreateButton("Settings", function() T:OpenOptions() end):SetTool("options")
 end
 
 -- Levels against the player's: the game's quest colors, a range read as the game reads a quest of its

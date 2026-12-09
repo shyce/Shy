@@ -708,6 +708,19 @@ local function Typing(box)
 	return not issecretvalue(text) and text ~= nil and text ~= ""
 end
 
+-- With chat style "im" the game keeps the idle edit box shown but invisible, just under the chat panel. The info
+-- bar docks there, so a click on the bar would focus the edit box and open chat. While the edit box is idle its
+-- mouse is disabled; it is enabled again while the box has focus or holds text.
+local hushed = setmetatable({}, { __mode = "k" })   -- edit box -> true while its mouse is disabled
+local function Hush(frame)
+	local box = frame.editBox
+	if InCombatLockdown() and box:IsProtected() then return end
+	local quiet = (on == true and editOn and not Typing(box)) and true or false
+	if quiet == (hushed[box] == true) then return end
+	hushed[box] = quiet or nil
+	box:EnableMouse(not quiet)
+end
+
 local glider = CreateFrame("Frame")
 glider:Hide()
 glider:SetScript("OnUpdate", Shy.Clocked("chat: the typing row", function(self, elapsed)
@@ -740,6 +753,7 @@ local function Want(frame)
 		foot.closeAt = GetTime() + HOLD
 	end
 	Speak(frame)   -- typed in or only holding text
+	Hush(frame)
 	glider:Show()
 end
 
@@ -763,6 +777,7 @@ local function Settle(frame)
 	foot.closeAt = nil
 	foot.to = (on and editOn and Typing(frame.editBox)) and 1 or 0
 	foot.at = foot.to
+	Hush(frame)
 end
 
 -- The open tab's stretch of the line, for a window out of the dock: a mark of the core's on its window's own line
@@ -868,6 +883,26 @@ hooksecurefunc("FCF_SetWindowAlpha", function(frame, alpha)
 	if on and sided[frame] ~= nil or WASH.washes[frame] then WASH.Lay(frame) end
 end)
 
+-- The chat HUD piece covers the first chat window and every window docked with it. Its housing must be the panel
+-- of whichever docked window is visible. When another tab is selected the first window's panel is hidden, and
+-- anything docked to the piece (the info bar under chat) would otherwise anchor to the bare chat frame, which is
+-- narrower than the panel and sits higher to leave room for the edit box.
+local function House()
+	local first, set = DEFAULT_CHAT_FRAME, nil
+	if on == true then
+		set = first:IsShown() and wings[first] or nil
+		if not set then
+			for frame, other in pairs(wings) do
+				if frame ~= first and frame.isDocked and frame:IsShown() then
+					set = other
+					break
+				end
+			end
+		end
+	end
+	Shy.HUD.SetHousing(first, set and kit:Outline(set) or nil)
+end
+
 local function Wing(frame)
 	local ground = UI.GroundAlpha()
 	local side = Side(frame)
@@ -897,7 +932,8 @@ local function Wing(frame)
 	TabMark(frame)
 	Band(frame, Foot(frame).drop or 0)
 	-- The layout editor fits its sheet to the panel rather than the message frame.
-	Shy.HUD.SetHousing(frame, set and kit:Outline(set) or nil)
+	if frame ~= DEFAULT_CHAT_FRAME then Shy.HUD.SetHousing(frame, set and kit:Outline(set) or nil) end
+	if frame == DEFAULT_CHAT_FRAME or frame.isDocked then House() end
 	Grab(frame, set)
 	WASH.Lay(frame)
 	-- (The chat as a place to dock is this panel.)
@@ -972,6 +1008,8 @@ local function Watch(frame)
 	-- checked each time: one hidden while the whole UI is hidden fires nothing.)
 	local function Follow()
 		for window, under in pairs(unders) do under:SetShown(on == true and window:IsShown()) end
+		-- (Another tab's window in sight: the piece's housing is its panel now.)
+		if frame == DEFAULT_CHAT_FRAME or frame.isDocked then House() end
 		if ns.Order then ns.Order.Stir() end
 	end
 	frame:HookScript("OnShow", Follow)
@@ -1557,6 +1595,8 @@ local function PaintFrame(frame, ground)
 	if frame:IsShown() then
 		Attire(frame)
 		Wing(frame)
+	elseif frame == DEFAULT_CHAT_FRAME then
+		House()
 	else
 		Shy.HUD.SetHousing(frame, nil)
 	end
@@ -1718,6 +1758,8 @@ local function Paint(was, wasEdit)
 	elseif was then
 		ChatFrameUtil.ForEachChatFrame(dress.Reset)
 	end
+	-- (With the look off the piece has no panel, and stands by its window again.)
+	House()
 	-- Each typing row as open as its box is now (closed with either restyle off).
 	ChatFrameUtil.ForEachChatFrame(Settle)
 	Lay()

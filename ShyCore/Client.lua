@@ -106,7 +106,7 @@ local function Notice()
 		says = table.concat(says, "\n\n") .. "\n\nClick copies the list. Right-click hides it until the game updates.",
 		click = function() D.Copy() end,
 		menu = function(root)
-			root:CreateButton("Copy the list", function() D.Copy() end)
+			root:CreateButton("Copy the list", function() D.Copy() end):SetPrimary()
 		end,
 		dismiss = function() core.db.dataSeen = game end,
 		dismissText = "Hide until the game updates",

@@ -227,22 +227,27 @@ local function PaintRow(row, data)
 	end
 end
 
--- How the numbers read (the chooser's menu): by your role (Shy.Role), as a tank's or as anyone else's.
-local function ViewMenu(root)
-	root:CreateTitle("Read the numbers as")
-	-- (which role that is now, and why: "Tank, from your Protection build")
-	local says = Shy.RoleSays()
-	-- (The family's one choice: the nameplates read you the same way.)
-	for _, choice in ipairs({
-		{ "auto", says and ("My role: " .. says) or "My role" },
-		{ "tank", "Tank: my lead over the next player" },
-		{ "dps", "Damage or healing: how close to the pull" },
-	}) do
-		root:CreateRadio(choice[2], function() return Shy.ThreatRolePick() == choice[1] end, function()
-			Shy.SetThreatRole(choice[1])
+-- How the numbers read: by your role (Shy.Role), as a tank's or as anyone else's. Each choice's hover says what
+-- its rows mean. (The family's one choice: the nameplates read you the same way.)
+M.READS = {
+	{ value = "auto", text = "My role" },
+	{ value = "tank", text = "Tank", tip = "Your row is your lead over the next player." },
+	{ value = "dps", text = "Damage or healing", tip = "Your row is how close you are to pulling." },
+}
+local function ReadRadios(root)
+	for _, choice in ipairs(M.READS) do
+		local radio = root:CreateRadio(choice.text, function() return Shy.ThreatRolePick() == choice.value end, function()
+			Shy.SetThreatRole(choice.value)
 			ns.Apply()
 		end)
+		-- (Which role yours is now, and why: "Tank, from your Protection build".)
+		radio:SetTooltip(choice.tip or Shy.RoleSays)
 	end
+end
+-- The chooser's menu: the choices under their own header.
+local function ViewMenu(root)
+	root:CreateTitle("Read the numbers as")
+	ReadRadios(root)
 end
 
 -- The rows' height and spacing as the damage meter has its own (Edit Mode's sliders), read when asked. Returns
@@ -278,8 +283,8 @@ function ns.CreateCard(parent, box)
 		write = ViewMenu, drag = box,
 		tip = "How the numbers read. A tank's row is its lead over the next player. Anyone else's is how close they are to pulling." })
 	card.view:SetLabel("Threat", C.text)
-	card.cog = UI.MenuButton(card, { height = CONTROL, drag = box, tip = "Threat meter menu",
-		write = function(root) if ns.Meter.Menu then ns.Meter.Menu(root) end end })
+	card.cog = UI.MenuButton(card, { height = CONTROL, drag = box,
+		write = function(root) if ns.Meter.CogMenu then ns.Meter.CogMenu(root) end end })
 	card.cog:SetGlyph(GLYPH.gear)
 	card.head = UI.PieceHead(card, { words = card.view.text, stand = false,
 		lay = function() if card.Lay then card:Lay() end end })
@@ -768,20 +773,26 @@ local function Plan()
 	HUD.Made(box, w, h)
 end
 
--- The meter's own menu: the cog's, and the first entries of the box's right-click menu.
+-- The meter's own row in its right-click menu: how the numbers read, the choice in use as its value. When it
+-- shows, its other settings and Settings are the piece's rows, written by the core.
 function M.Menu(root)
-	local db = T.db
-	ViewMenu(root)
+	local read = root:CreateButton("Read as")
+	read:SetValue(function()
+		local pick = Shy.ThreatRolePick()
+		for _, choice in ipairs(M.READS) do
+			if choice.value == pick then return choice.text end
+		end
+	end)
+	ReadRadios(read)
+end
+-- The cog's menu: the same rows as the right-click, under the meter's name.
+function M.CogMenu(root)
+	root:CreateTitle(box and box.title or "Threat meter")
+	M.Menu(root)
+	if not box then return end
 	root:CreateDivider()
-	root:CreateTitle("Show it")
-	for _, choice in ipairs(ns.WHEN) do
-		root:CreateRadio(choice.text, function() return db.when == choice.value end, function()
-			db.when = choice.value
-			ns.Apply()
-		end)
-	end
-	root:CreateDivider()
-	root:CreateButton("Settings", function() T:OpenOptions() end)
+	HUD.PieceRows(root, box)
+	HUD.ScreenTools(root)
 end
 
 function M.Start()

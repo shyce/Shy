@@ -309,14 +309,18 @@ local function Cell(i)
 		local kind, offer = self.kind, self.offer
 		if offer and offer.sample then return end
 		if button == "RightButton" then
+			-- Both menus hang from the cell clicked, under a header that names it: who asks, or the run.
 			if kind == "offer" then
 				UI.ContextMenu(self, function(root)
 					root:CreateTitle(offer.from)
-					root:CreateButton("Accept", function() offer.accept(offer) end)
-					root:CreateButton("Decline", function() offer.decline(offer) end)
-				end)
+					root:CreateButton("Accept", function() offer.accept(offer) end):SetPrimary()
+					root:CreateButton("Decline", function() offer.decline(offer) end):SetDanger()
+				end, { row = self })
 			elseif run and run.menu then
-				UI.ContextMenu(self, function(root) run.menu(root) end)
+				UI.ContextMenu(self, function(root)
+					root:CreateTitle(run.name or "Your run")
+					run.menu(root)
+				end, { row = self })
 			end
 		elseif kind == "offer" then
 			if offer.show then offer.show(offer) end

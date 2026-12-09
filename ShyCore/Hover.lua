@@ -117,7 +117,9 @@ Hover.pinning = false
 Hover.GLYPHS = { "kill", "loot", "talk", "go", "book", "bag", "up", "use", "fly", "home", "left", "right", "coin", "star", "clock", "note",
 	-- Places and the people in them (the finder's).
 	"inn", "repair", "mail", "bank", "auction", "stable", "profession", "trainers", "food", "reagents", "poisons", "ammo",
-	"trade", "spirit", "stone", "object", "zone", "dungeon", "gold", "key", "letter" }
+	"trade", "spirit", "stone", "object", "zone", "dungeon", "gold", "key", "letter",
+	-- What an info bar's plugins are about.
+	"pin", "gauge", "signal", "sound", "power", "hourglass", "muted" }
 local CELL = {}
 for index, name in ipairs(Hover.GLYPHS) do CELL[name] = index - 1 end
 local ACROSS = 8
@@ -138,7 +140,6 @@ local LIGHT = 12             -- height of the top light; its second row sits on 
 local GAP = 5                -- default distance from the owner when not docked
 local FADE = UI.MOTION.quick  -- fade-in seconds
 local GRACE = 0.08           -- seconds a hover outlives its owner, so the mouse can reach the next row or the hover
-local DRAG_START = 6         -- screen pixels a press must move to become a drag of the hover
 local WHITE = { 1, 1, 1 }
 
 -- One sheet, every smaller size in it drawn for that size: 48 texels a cell at the top (24 units, the sign in the
@@ -447,6 +448,15 @@ local Keep                   -- defined below
 local CardTick               -- defined below
 local AtCursor               -- defined below
 
+-- A press on a hover became a drag (UI.Pull): the hover is kept, and follows the mouse until it is let go.
+UI.Pull.On(function(f)
+	if not (f.shyHoverFrame and f.pressed and not f.dragging) then return end
+	f.dragging = true
+	if not f.kept then Keep(f) end
+	f.placed, f.under = true, nil
+	f:StartMoving()
+end)
+
 -- Height: content (f.tall) plus the part of the foot that has slid down (f.footNow of f.footTall).
 local function Stand(f)
 	local down = math.min(f.footNow or 0, f.footTall or 0)
@@ -520,15 +530,16 @@ local function Build()
 	f:EnableMouse(true)
 	f:SetMovable(true)
 	f:SetClampedToScreen(true)
+	f.shyHoverFrame = true
 	f:SetScript("OnMouseDown", function(self, button)
 		if button ~= "LeftButton" or not self.pins then return end
-		self.pressX, self.pressY = GetCursorPosition()
-		self.dragging = false
+		self.pressed, self.dragging = true, false
+		UI.Pull.Down(self)
 	end)
 	f:SetScript("OnMouseUp", function(self, button)
 		if button ~= "LeftButton" then return end
 		local dragged = self.dragging
-		self.pressX, self.dragging = nil, false
+		self.pressed, self.dragging = nil, false
 		if not dragged then
 			Keep(self)
 			return
@@ -547,15 +558,6 @@ local function Build()
 			self.rising = self.rising + elapsed
 			self:SetAlpha(math.min(1, self.rising / FADE))
 			if self.rising >= FADE then self.rising = nil end
-		end
-		if self.pressX and not self.dragging then
-			local x, y = GetCursorPosition()
-			if math.abs(x - self.pressX) + math.abs(y - self.pressY) > DRAG_START then
-				self.dragging = true
-				if not self.kept then Keep(self) end
-				self.placed, self.under = true, nil
-				self:StartMoving()
-			end
 		end
 		-- An owner hidden under the mouse fires no OnLeave, so close when it stops being visible. (One kept by its
 		-- owner's click, opts.pin, goes with its owner too: a map's pin, once the map is shut.)
@@ -600,6 +602,16 @@ local function Build()
 				self.wayClock = 0
 				self.card.word:SetText(Caps(way.says() or ""))
 				self.card.word:Show()
+			end
+		end
+		-- A live sample is drawn again by its owner a few times a second, only while it shows.
+		local card = self.card
+		local sample = card and card.sampleWith
+		if sample and sample.live then
+			card.sampleClock = card.sampleClock + elapsed
+			if card.sampleClock >= card.sampleEvery then
+				card.sampleClock = 0
+				sample.set(card.sampled)
 			end
 		end
 	end))
@@ -687,6 +699,11 @@ end
 --                                       -- turning on a stage under the head (one per card): see NewStage
 --       { picture = { file =, caption = } }   -- a square picture the card's width (PICTURE at the least), its
 --                                       -- caption under it (one per card): a tricky spot as the map art shows it
+--       { sample = { key =, tall =, wide =, set = function(frame) end, live = true } }   -- the thing itself, drawn
+--                                       -- by its owner's own code as it stands where it is used (one per card):
+--                                       -- set(frame) is given a frame the card's width and `tall` high, one per key
+--                                       -- (few keys: each is kept), on each fill. wide: what it asks of the card.
+--                                       -- live: set again a few times a second while the card shows
 --       { foot = { left =, bar = 0 to 1, right = } }
 --       { actions = { { text =, click = function() end, primary = true, tone = C.bad, close = true }, ... } }
 --                                       -- buttons side by side across the card (a kept hover's: one that isn't
@@ -715,6 +732,7 @@ local CARD = {
 	-- A story's page: the hover's own color, solid (a function, so it follows the theme as it changes).
 	ground = function() return C.tip[1], C.tip[2], C.tip[3], 1 end,
 	lane = 10,                     -- what scrolling words leave their thumb at the right
+	again = 0.2,                   -- seconds between drawing a live sample again (block.sample.live)
 }
 -- The theme's own colors (Lit leaves them as they are).
 CARD.palette = { [WHITE] = true }
@@ -841,7 +859,10 @@ local function MakeText(c, size, face)
 		made:SetShadowOffset(UI.WORLD_SHADOW, -UI.WORLD_SHADOW)
 		made:SetShadowColor(0, 0, 0, 1)
 	else
-		Theme.Wear(made)
+		-- Apply the text effect now, not next frame. A new font string is measured in the frame it is created; a
+		-- shadow added a frame later makes it wider than the width it was given, so it wraps after the card's height
+		-- was computed for one line.
+		Theme.LetterNow(Theme.Wear(made))
 	end
 	made:SetJustifyV("TOP")
 	return made
@@ -867,14 +888,15 @@ local function Flat(card, layer, color, alpha, x, y, wide, tall)
 	return t
 end
 
--- Unwrapped text width in a face, through a hidden ruler font string.
+-- Unwrapped text width in a face, measured with a hidden ruler font string. The ruler is created by MakeText, the
+-- same way as the visible text, so it has the same font and shadow and measures the same width.
 local function Measure(card, size, face, text)
 	if not text or text == "" then return 0 end
 	local key = (face or "") .. size
 	local ruler = card.rulers[key]
 	if not ruler then
-		ruler = card:CreateFontString(nil, "BACKGROUND")
-		ruler:SetFontObject(Face(size, face))
+		ruler = MakeText(card, size, face)
+		ruler:SetDrawLayer("BACKGROUND")
 		ruler:SetPoint("TOPLEFT")
 		ruler:SetAlpha(0)
 		card.rulers[key] = ruler
@@ -1169,6 +1191,8 @@ local function Natural(card, block)
 	local sides = CARD.side * 2
 	if block.picture then
 		return PICTURE + sides
+	elseif block.sample then
+		return (block.sample.wide or 0) + sides
 	elseif block.text or block.story then
 		return Measure(card, CARD.text, nil, block.text or block.story) + sides
 	elseif block.rows or block.band then
@@ -1373,9 +1397,30 @@ local function Blocks(card, blocks, y, wide)
 	card.base = nil
 	local last, split
 	local staged, pictured, storied = false, false, false
+	local was = card.sampled
+	card.sampled = nil
 	for _, block in ipairs(blocks) do
 		if block.more and not split then split = last and (y + (last.band and 0 or 7)) or y end
-		if block.model then
+		if block.sample then
+			-- The thing drawn by its owner's own code, as it stands where it is used: one per card, a frame per key.
+			if not card.sampled then
+				y = y + 6
+				local s = block.sample
+				card.samples = card.samples or {}
+				local frame = card.samples[s.key]
+				if not frame then
+					frame = CreateFrame("Frame", nil, card)
+					card.samples[s.key] = frame
+				end
+				frame:ClearAllPoints()
+				frame:SetPoint("TOPLEFT", card, "TOPLEFT", x, -y)
+				frame:SetSize(room, s.tall)
+				frame:Show()
+				s.set(frame)
+				card.sampled, card.sampleWith, card.sampleClock, card.sampleEvery = frame, s, 0, CARD.again
+				y = y + s.tall
+			end
+		elseif block.model then
 			-- The stage (NewStage): one per card, across the card's whole width under the head.
 			local stage = card.stage or NewStage(card)
 			card.stage = stage
@@ -1587,6 +1632,8 @@ local function Blocks(card, blocks, y, wide)
 		end
 		last = block
 	end
+	if was and was ~= card.sampled then was:Hide() end
+	if not card.sampled then card.sampleWith = nil end
 	if card.picture and not pictured then card.picture:Hide() end
 	if card.story and not storied then card.story:Hide() end
 	if card.stage and not staged then
@@ -2739,6 +2786,8 @@ end
 function Hover.Show(by, content, opts)
 	-- (None while a piece is in hand.)
 	if Shy.HUD and Shy.HUD.InHand and Shy.HUD.InHand() then return nil end
+	-- (None for a row while its own menu is open: the menu is what you read. The menu's rows keep theirs.)
+	if UI.MenuHolds and UI.MenuHolds(by) then return nil end
 	opts = opts or {}
 	-- A kept hover with the same key is already showing this.
 	if kept and kept:IsShown() and kept.key ~= nil and kept.key == opts.key then return kept end
@@ -2757,7 +2806,7 @@ function Hover.Show(by, content, opts)
 	-- A click keeps it up only where that was asked for, and while pinning is on (or its owner keeps it: opts.pin).
 	wing.pins = (opts.pin == true or (Hover.pinning and opts.keep == true)) and wing.keeps
 	wing.kept, wing.lingering, wing.away = false, false, 0
-	wing.placed, wing.pressX, wing.dragging = nil, nil, false
+	wing.placed, wing.pressed, wing.dragging = nil, nil, false
 	-- A hover that can't be kept takes no mouse: it may cover the next thing to click.
 	wing:EnableMouse(wing.keeps)
 	wing:SetWidth(width)

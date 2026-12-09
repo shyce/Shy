@@ -544,6 +544,16 @@ function Layer.Set(on)
 	end
 end
 
+-- The meter's own row in its right-click menu, over the rows every piece has. Clearing the data is a call the game
+-- documents for addons. What the meter shows and which fight are not rows: only a click on the header's own
+-- buttons may set them (see "The header's three dropdowns" above).
+function ns.METER.Rows(root)
+	local reset = root:CreateButton("Reset the data", function() C_DamageMeter.ResetAllCombatSessions() end)
+	reset:SetIcon(UI.MenuGlyph("reset"))
+	reset:SetDanger()
+	reset:SetConfirm("Clear every fight?")
+end
+
 local function HookWindow(m, window)
 	if hooked[window] then return end
 	hooked[window] = true
@@ -597,7 +607,7 @@ local function HookWindow(m, window)
 		if m.on then PaintEntries(m, m.kit, self) end
 	end)
 	-- The primary window fills the frame Edit Mode places, so it is that box's drag handle.
-	if box and window == DamageMeter:GetPrimarySessionWindow() then Shy.HUD.Manage(box, window) end
+	if box and window == DamageMeter:GetPrimarySessionWindow() then Shy.HUD.Manage(box, window, ns.METER.Rows) end
 end
 
 ns.Module({

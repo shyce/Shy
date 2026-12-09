@@ -89,20 +89,12 @@ local function WritePiece(root, p, Then, done)
 	if said then entry:SetDetail(said) end
 end
 
--- The screen's lock (Lock.lua) as a row: what a click does, the padlock and a word for how it is now.
-local function WriteLock(root, Then)
-	local locked = Shy.HUD.Locked()
-	local entry = root:CreateButton(locked and "Unlock the screen" or "Lock the screen", Then(function() Shy.HUD.SetLocked(not locked) end))
-	entry:SetIcon({ locked and Shy.Skin.GLYPH.locked or Shy.Skin.GLYPH.unlocked, UI.colors.dim })
-	entry:SetDetail(locked and "Locked" or "Unlocked")
-end
-
--- What the strip isn't showing, as rows under "Minimap": the tools that stay longest first. Returns the folded
--- buttons by the addon whose row carries their count, and whether the lock is among the rows.
+-- What the strip isn't showing, as rows under "Minimap": the tools that stay longest first. The screen's lock is
+-- not a row: it is a tool in the menu's foot (def.listed). Returns the folded buttons by their addon.
 local function WriteFolded(root, Then, done)
-	local byAddon, list, locked = {}, {}, false
+	local byAddon, list = {}, {}
 	for _, b in ipairs(buttons) do
-		if b.folded and not b.def.core and b:IsShown() then
+		if b.folded and not b.def.core and not b.def.listed and b:IsShown() then
 			list[#list + 1] = { rank = Rank(b), at = #list, button = b }
 			if b.def.addon then byAddon[b.def.addon] = b end
 		end
@@ -114,28 +106,28 @@ local function WriteFolded(root, Then, done)
 		if a.rank ~= b.rank then return a.rank > b.rank end
 		return a.at < b.at
 	end)
-	root:CreateDivider()
 	root:CreateSection("Minimap")
 	for _, row in ipairs(list) do
 		if row.piece then
 			WritePiece(root, row.piece, Then, done)
-		elseif row.button.def.listed then
-			WriteLock(root, Then)
-			locked = true
 		else
 			WriteButton(root, row.button, Then, done)
 		end
 	end
-	return byAddon, locked
+	return byAddon
 end
 
 -- The one menu's width: room for a row's words and what stands at its right, never squeezed to its button.
 Shy.MENU_WIDTH = 270
 
--- The one menu: where you change things first (settings, the theme, setup), then the minimap's own (the tools its
--- strip isn't showing, each with how it is now, then other addons' buttons), then what there is to read (your
--- addons, what's new), then the family's tools (the task manager with the errors new since it was last read, Edit
--- Mode, the lock while the strip shows it), then the addons.
+-- The one menu, short enough to need no scrolling:
+--   what you come for: Settings (the main row), the theme, setup until it is done
+--   "Minimap": the tools its strip isn't showing, each with how it is now; then other addons' buttons
+--   the family: its addons, what's new, the addons it stands in for, the task manager with its new errors
+--   "Open": each addon that has a window of its own
+--   apart, last and marked: the way back to the game's UI
+--   in the foot, as in every piece's menu: the screen's lock and Edit Mode
+-- An addon with settings and no window has no row: Settings lists every addon.
 -- Shy.WriteMenu(root, done) writes it into a menu writer's root (the game menu's Shy button opens it
 -- too); done(), if given, runs after an entry has done its work.
 function Shy.WriteMenu(root, done)
@@ -146,8 +138,9 @@ function Shy.WriteMenu(root, done)
 			done()
 		end
 	end
-	-- Settings first: what you come to this menu for most. The theme and setup under it.
-	root:CreateButton("Settings", Then(function() Shy.Hub.Open("settings") end)):SetIcon(UI.MenuGlyph("options"))
+	local settings = root:CreateButton("Settings", Then(function() Shy.Hub.Open("settings") end))
+	settings:SetIcon(UI.MenuGlyph("options"))
+	settings:SetPrimary()
 	if Shy.Setup then
 		root:CreateButton("Change theme", Then(function() Shy.Hub.Open("theme") end)):SetIcon({ Shy.Skin.GLYPH.star, UI.colors.dim })
 		-- (Until you're set up every row here opens the walk: this one says so. After, the window is the way.)
@@ -156,11 +149,11 @@ function Shy.WriteMenu(root, done)
 		end
 	end
 	-- The minimap's own: the tools its strip isn't showing, then other addons' buttons.
-	local byAddon, lockAbove = WriteFolded(root, Then, done)
+	local byAddon = WriteFolded(root, Then, done)
 	WriteGathered(root, Then)
 	root:CreateDivider()
 	-- The family at a glance: every addon, what each does, which are on.
-	root:CreateButton(Shy.Brand.FAMILY .. " addons", Then(function() Shy.Hub.Open("parts") end)):SetIcon({ Theme.MarkArt(Shy.core.mark, UI.MENU_ROW.icon) })
+	root:CreateButton(Shy.Brand.FAMILY .. " addons", Then(function() Shy.Hub.Open("home") end)):SetIcon({ Theme.MarkArt(Shy.core.mark, UI.MENU_ROW.icon) })
 	-- What's new again, told or not.
 	if Shy.News then
 		root:CreateButton("What's new", Then(function() Shy.News.Open(true) end)):SetIcon(UI.MenuGlyph("info"))
@@ -176,45 +169,47 @@ function Shy.WriteMenu(root, done)
 		end
 		if due > 0 then row:SetDetail(UI.Wrap(UI.colors.alert, due == 1 and "1 to look at" or (due .. " to look at"))) end
 	end
-	root:CreateDivider()
 	-- (ShyMonitor loads as it is first asked for.)
 	local fresh = Shy.Errors and Shy.Errors.Fresh() or 0
 	local monitor = root:CreateButton("Task manager", Then(function() Shy.Monitor() end))
 	monitor:SetIcon({ Theme.MarkArt("Interface\\AddOns\\ShyMonitor\\Media\\ShyMonitorMark", UI.MENU_ROW.icon) })
 	if fresh > 0 then monitor:SetDetail(Shy.UI.Wrap(Shy.UI.colors.alert, fresh == 1 and "1 error" or (fresh .. " errors"))) end
-	-- Edit Mode, dressed as Shy's layout editor, opens from a secure row.
-	local layout = root:CreateButton("Edit Mode")
-	layout:SetIcon({ Theme.MarkArt(Shy.MEDIA .. "LayoutMark", UI.MENU_ROW.icon) })
-	layout:SetSecure({ type = "macro", macrotext = SLASH_EDITMODE1 }, done)
-	-- The screen's lock, beside Edit Mode while the strip shows its button.
-	if not lockAbove then WriteLock(root, Then) end
 
-	-- The addons with something to open, under their categories, by name (as the /shy window lists them).
-	root:CreateDivider()
-	-- (One turned off with no reload has nothing to open: it is left out until it is on again.)
-	for _, group in ipairs(Shy.Listed(function(a) return (Shy.Settings.told[a.suffix] or a.OpenWindow) and not Shy.Asleep(a) end)) do
-		root:CreateTitle(group.title)
+	-- The addons with a window of their own, by name. None is listed twice: not one whose button is among the
+	-- minimap's rows above, nor the task manager. (One turned off with no reload has nothing to open: it is left
+	-- out until it is on again.)
+	local listedAbove = Shy.addons.Monitor
+	root:CreateSection("Open")
+	for _, group in ipairs(Shy.Listed(function(a) return a.OpenWindow ~= nil and a ~= listedAbove and not Shy.Asleep(a) and not byAddon[a] end)) do
 		for _, a in ipairs(group.addons) do
-			local entry = root:CreateButton(a.suffix, Then(function()
-				if a.OpenWindow then a:OpenWindow() else a:OpenOptions() end
-			end))
-			entry:SetIcon({ Theme.MarkArt(a.mark, UI.MENU_ROW.icon) })
-			local folded = byAddon[a]
-			if folded and (folded.unread or 0) > 0 then entry:SetDetail(Shy.UI.Wrap(Shy.UI.colors.alert, tostring(folded.unread) .. " new")) end
+			root:CreateButton(a.suffix, Then(function() a:OpenWindow() end)):SetIcon({ Theme.MarkArt(a.mark, UI.MENU_ROW.icon) })
 		end
 	end
-	-- Last: the way back to the game's own UI.
+	-- Last and apart: the way back to the game's own UI. Its window says what is put back and asks before it does.
 	if Shy.Leave then
 		root:CreateDivider()
-		root:CreateButton("Back to the game's UI", Then(function() Shy.Leave.Open() end)):SetIcon(UI.MenuGlyph("reset"))
+		local leave = root:CreateButton("Back to the game's UI", Then(function() Shy.Leave.Open() end))
+		leave:SetIcon(UI.MenuGlyph("reset", UI.colors.bad))
+		leave:SetDanger()
 	end
+	-- The screen's lock and Edit Mode, as tools in the foot.
+	Shy.HUD.ScreenTools(root, done)
 end
 
--- From the map's button it leads with what the strip's owner says (the zone's whole name while the strip cuts it).
+-- The one menu's title: the family's name and mark, wherever the menu is opened from. Returns the title.
+function Shy.WriteMenuTitle(root)
+	local title = root:CreateTitle(Shy.Brand.FAMILY)
+	title:SetIcon({ Theme.MarkArt(Shy.core.mark, UI.MENU_ROW.icon) })
+	return title
+end
+
+-- From the map's button the title's line is what the strip's owner says (the zone's whole name while the strip
+-- cuts it).
 local function OpenMenu(owner)
 	Shy.UI.ContextMenu(owner, function(root)
+		local title = Shy.WriteMenuTitle(root)
 		local said = owner and lead and lead()
-		if said then root:CreateTitle(said) end
+		if said then title:SetSub(said) end
 		Shy.WriteMenu(root)
 	end, { width = Shy.MENU_WIDTH })
 end
@@ -992,9 +987,10 @@ local function Press(frame, mouseButton)
 end
 
 -- Their rows, by name, under "Other addons": each with its own picture, clicked with either mouse button. More than
--- a handful are one row that opens the list, so the menu's own rows stay in reach.
+-- INLINE of them are one row that says how many and opens the list, so the menu stays short.
+-- A button with no picture to read gets the window glyph: every row of the group has a picture.
 -- then_(fn): Shy.WriteMenu's wrap for an entry's click.
-local INLINE = 8
+local INLINE = 2
 function WriteGathered(root, then_)
 	Gather()
 	local list = {}
@@ -1006,13 +1002,12 @@ function WriteGathered(root, then_)
 	end
 	if #list == 0 then return end
 	table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
-	root:CreateDivider()
 	if #list > INLINE then
 		root = root:CreateButton("Other addons")
 		root:SetIcon(UI.MenuGlyph("window"))
-		root:SetDetail(tostring(#list))
+		root:SetValue(tostring(#list))
 	else
-		root:CreateTitle("Other addons")
+		root:CreateSection("Other addons")
 	end
 	for _, row in ipairs(list) do
 		local entry = root:CreateButton(row.name, then_(function(_, _, mouseButton)
@@ -1021,7 +1016,7 @@ function WriteGathered(root, then_)
 		end))
 		entry:SetRightClick()
 		local ok, picture = pcall(Picture, row.frame)
-		if ok and picture then entry:SetIcon(picture) end
+		entry:SetIcon(ok and picture or UI.MenuGlyph("window"))
 	end
 end
 

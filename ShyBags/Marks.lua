@@ -1,6 +1,7 @@
 -- Item marks. Each mark has a channel; one mark shows per channel, the first registered (or `after`) winning.
 --   border quality (grey too: a dull frame); glow new; tr the quest's mark; bl junk or bind on equip;
---   tl upgrade (Gear.lua); top vendor price (Room.lua); tint unusable
+--   tl upgrade (Gear.lua); top how many came in (Fresh.lua); tint unusable
+-- No mark shows a price. The price of a slot shows only while the mouse is over it (Room.lua).
 -- A test takes an item and returns what to show, or nil. item = { id, quality, count, bound, quest, starter,
 --   bind, live, bag, slot (when live), guid, source, over, needed, ahead }
 -- The quest's mark is one mark in three states (each a shape of its own: whole, in outline, broken), by what

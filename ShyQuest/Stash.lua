@@ -1050,7 +1050,7 @@ local function Stop(place, lead, at, yards, rows, quests, put, road)
 			if done then tip:AddLine(done, 0.6, 0.6, 0.6, true) end
 		end,
 		menu = function(root)
-			root:CreateButton("Not now", function()
+			ns.NotNow(root, "for these items", function()
 				for _, row in ipairs(take) do off[row.item] = true end
 				for _, row in ipairs(put) do off[row.item] = true end
 				ns.Refresh()
@@ -1397,17 +1397,19 @@ end
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, Note)
 
-ns.CardSwitch("route", function(root)
-	root:CreateCheckbox("Fetch quest items from bank and mailbox", function() return T.db.stash.take end, function()
+-- Its switches in the Errands list: the label is the errand, the detail when it is offered. Both still act
+-- without levelling help (the last argument).
+ns.CardSwitch("quests", function(root)
+	root:CreateCheckbox("Stored quest items", function() return T.db.stash.take end, function()
 		T.db.stash.take = not T.db.stash.take
 		ns.Apply()
-	end)
+	end):SetDetail("from your bank and mailbox")
 end, true)
-ns.CardSwitch("errands", function(root)
-	root:CreateCheckbox("Put away what quests need later", function() return T.db.stash.away end, function()
+ns.CardSwitch("town", function(root)
+	root:CreateCheckbox("Store for later", function() return T.db.stash.away end, function()
 		T.db.stash.away = not T.db.stash.away
 		ns.Apply()
-	end)
+	end):SetDetail("what quests need later on")
 end, true)
 
 R.AddErrand("bank", Find, "Quest items in your bank")

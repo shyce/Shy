@@ -3693,7 +3693,7 @@ function Kit:Head(owner, opts)
 	set.headLeft = left
 	if opts.icon then
 		if opts.icon ~= true then self:Place(opts.icon, size.icon, size.icon, { "LEFT", to, "TOPLEFT", left, mid }) end
-		left = left + size.icon + 6
+		left = left + size.icon + size.after
 	end
 	if opts.text then
 		-- Color first, so the kit records Blizzard's: a font object brings its own. The ink the look's title ground

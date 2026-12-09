@@ -195,9 +195,12 @@ end
 local function Down(was, strata, ...)
 	for i = 1, select("#", ...) do
 		local child = select(i, ...)
-		local own = child:GetFrameStrata()
-		if not issecretvalue(own) and own == was and not stood[child] then child:SetFrameStrata(strata) end
-		Down(was, strata, child:GetChildren())
+		-- Skip aura buttons while auras are secret: method calls on them error then (Shy.Sealed).
+		if not (child:IsForbidden() or Shy.Sealed(child)) then
+			local own = child:GetFrameStrata()
+			if not issecretvalue(own) and own == was and not stood[child] then child:SetFrameStrata(strata) end
+			Down(was, strata, child:GetChildren())
+		end
 	end
 end
 

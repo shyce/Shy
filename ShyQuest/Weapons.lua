@@ -342,7 +342,7 @@ local function Find(lead)
 			for _, each in ipairs(due or {}) do tip:AddLine(each.name, 1, 1, 1) end
 		end,
 		menu = function(root)
-			root:CreateButton("Ask me next level", function()
+			ns.NotNow(root, "until next level", function()
 				Mine().skip = UnitLevel("player")
 				ns.Refresh()
 			end)
@@ -396,11 +396,11 @@ end)
 
 ns.OnApply(function() taught.version = taught.version + 1 end)
 
-ns.CardSwitch("errands", function(root)
-	root:CreateCheckbox("Weapon master for new weapons", function() return T.db.weapons.on end, function()
+ns.CardSwitch("town", function(root)
+	root:CreateCheckbox("Weapon master", function() return T.db.weapons.on end, function()
 		T.db.weapons.on = not T.db.weapons.on
 		ns.Apply()
-	end)
+	end):SetDetail("for new weapons")
 end)
 
 R.AddErrand("weapons", Find, "Weapon trainer", { bags = false })

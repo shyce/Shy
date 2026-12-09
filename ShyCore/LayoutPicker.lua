@@ -173,7 +173,7 @@ local function Row(i)
 	more.glyph:SetPoint("CENTER", 0, -1)
 	row.more = more
 	local function Open()
-		if row.item then UI.Menu(more, P.Menu(row.item), { align = "RIGHT" }) end
+		if row.item then UI.Menu(more, P.Menu(row.item), { align = "RIGHT", row = row }) end
 	end
 	more:SetScript("OnEnter", function(self)
 		self.over = true
@@ -778,10 +778,11 @@ end
 
 function P.Menu(item)
 	local own = item.kind ~= "preset"
-	local items = {}
+	local items = { { heading = item.name } }
 	if own then items[#items + 1] = { text = "Rename", click = function() P.Do("rename", item.key) end } end
 	items[#items + 1] = { text = "Copy code", click = function() P.Do("copy", item.key) end }
-	if own then items[#items + 1] = { text = "Delete", click = function() P.Do("delete", item.key) end } end
+	-- (Marked, not asked twice here: the window asks before it deletes.)
+	if own then items[#items + 1] = { text = "Delete", danger = true, color = C.bad, click = function() P.Do("delete", item.key) end } end
 	return items
 end
 

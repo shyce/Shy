@@ -1178,6 +1178,10 @@ UI.LookKind("native", {
 	lineAlpha = 0,   -- the flat line put away: our metal hairline stands on it
 	line = HeadLine,
 	band = Band,
+	-- (A window with a portrait folds to a plate that holds the portrait whole. One without folds to its header's row.)
+	folded = function(h)
+		if Framed(h) and not Bare(h) then return UNDER end
+	end,
 	edge = { "nativeTL", "nativeTR", "nativeBL", "nativeBR", "nativeTop", "nativeBottom", "nativeLeft", "nativeRight",
 		"nativeBg", "nativeTipBg", "nativeStreaks", "nativePortraitBg", "nativePortrait", "nativeTitle",
 		"nativeTipTop", "nativeRockTop", "nativeRock", "nativeVeilTop", "nativeVeil", "nativeHudTop", "nativeHud",
@@ -1230,6 +1234,9 @@ local ROWS = { { 0, SLICE.ROW / SLICE.FILE_H }, { SLICE.ROW / SLICE.FILE_H, (SLI
 	{ (SLICE.TALL - SLICE.ROW) / SLICE.FILE_H, SLICE.V } }
 local COLS = { SLICE.L, SLICE.M, SLICE.R }
 local EXIT = { up = "RedButton-Exit", down = "RedButton-exit-pressed", off = "RedButton-Exit-Disabled", lit = "RedButton-Highlight" }
+-- The game's highlight over a button: full under the mouse, and at REST on the primary, the one button to press, so it
+-- stands apart from a plain one beside it.
+local GLOW = { LIT = 1, REST = 0.45 }
 local EXPAND = { up = "RedButton-Expand", down = "RedButton-Expand-Pressed", off = "RedButton-Expand-Disabled" }
 local CONDENSE = { up = "RedButton-Condense", down = "RedButton-Condense-Pressed", off = "RedButton-Condense-disabled" }
 local HIDE = { up = "RedButton-MiniCondense", down = "RedButton-MiniCondense-pressed", off = "RedButton-MiniCondense-disabled" }
@@ -1332,7 +1339,7 @@ local function InsetMark(f, lit)
 		InsetWear(t, metal, grey, tone)
 	end
 end
-local function NativeMark(f, lit, down)
+local function NativeMark(f, lit, down, primary)
 	local parts = f.nativeButton
 	if parts.inset then return InsetMark(f, lit) end
 	local off = f.IsEnabled and not f:IsEnabled()
@@ -1383,11 +1390,16 @@ local function NativeMark(f, lit, down)
 		t:Show()
 	end
 	InsetWear(parts.glow, metal, grey)
-	parts.glow:SetShown(lit and not off)
+	local glow = off and 0 or lit and GLOW.LIT or (primary and not down) and GLOW.REST or 0
+	parts.glow:SetShown(glow > 0)
+	if parts.glow:GetAlpha() ~= glow and glow > 0 then parts.glow:SetAlpha(glow) end
 end
 UI.KEY_MAKES.native = { edge = { UI.KEY_EDGE, UI.KEY_SLICE }, own = true,
 	-- (Painted again at rest: a maximize turned to restore while nothing about the pointer changed.)
-	again = function(f) NativeMark(f, false, false) end,
+	again = function(f)
+		local s = f.shyButton
+		NativeMark(f, false, false, s ~= nil and s.fill == UI.colors.fill)
+	end,
 	build = function(f)
 		local slices = {}
 		for i = 1, 9 do slices[i] = f:CreateTexture(nil, "BACKGROUND", nil, 1) end

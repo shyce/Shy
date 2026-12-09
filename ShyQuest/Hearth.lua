@@ -175,14 +175,75 @@ local function Minutes(seconds)
 	if seconds < 60 then return "under a minute" end
 	return ("%d min"):format(math.floor(seconds / 60 + 0.5))
 end
+Hearth.Cooling, Hearth.Minutes, Hearth.STONE = Cooling, Minutes, STONE   -- (NoPath.lua: the stone as a way out)
 
 -- What the stone saves
 -- Seconds sooner a place is reached from home than from another place, the cast taken off. Then whether that
 -- is known: both journeys settled, and the one from home its own seconds (the least it can take, taken from a
 -- walk that is known, is a saving nobody has). And whether both are settled: asking again gives the same.
+-- The least a trip on this continent can take, worked out at once, with no ground asked: on your own feet (or
+-- mount) as the crow flies to any flight point or ride, between any two flight points by air as the crow flies,
+-- each other ride (a boat, the tram, a portal) by its time aboard, and on foot again from where it ends. Every
+-- real way is at least that long, so a stone that beats it wins before the slow walks are known.
+-- Kept by where from and to, until R.Forget.
+local least = {}
+local function Least(continent, north, west, toNorth, toWest)
+	if least.gen ~= R.forgotten then least = { gen = R.forgotten } end
+	local key = ("%d:%.0f:%.0f>%.0f:%.0f"):format(continent, north, west, toNorth, toWest)
+	if least[key] then return least[key] end
+	local foot, air = Shy.Way.Pace(), Shy.Way.Flight.Speed()
+	-- (The places: where from, where to, then the flight points and each other ride's ends on this continent.
+	-- flies[i]: a flight point.)
+	local n, w, flies, at, rides = { north, toNorth }, { west, toWest }, {}, {}, {}
+	local function Place(stop)
+		if not at[stop] then
+			n[#n + 1], w[#w + 1] = stop.north, stop.west
+			at[stop] = #n
+		end
+		return at[stop]
+	end
+	for _, stop in ipairs(Shy.Way.Stops()) do
+		if stop.by == "flight" and stop.world == continent then flies[Place(stop)] = true end
+	end
+	for _, ride in ipairs(Shy.Way.Rides()) do
+		if ride.by ~= "flight" and ride.from.world == continent and ride.to.world == continent then
+			rides[#rides + 1] = { Place(ride.from), Place(ride.to), ride.aboard or 0 }
+		end
+	end
+	-- (The shortest from the start over that small graph.)
+	local count, best, done = #n, {}, {}
+	for i = 1, count do best[i] = W.Between(north, west, n[i], w[i]) / foot end
+	for _ = 1, count do
+		local here
+		for i = 1, count do
+			if not done[i] and (not here or best[i] < best[here]) then here = i end
+		end
+		if not here or here == 2 then break end
+		done[here] = true
+		for i = 1, count do
+			if not done[i] then
+				local speed = flies[here] and flies[i] and math.max(air, foot) or foot
+				local by = best[here] + W.Between(n[here], w[here], n[i], w[i]) / speed
+				if by < best[i] then best[i] = by end
+			end
+		end
+		for _, ride in ipairs(rides) do
+			if ride[1] == here and best[here] + ride[3] < best[ride[2]] then best[ride[2]] = best[here] + ride[3] end
+		end
+	end
+	least[key] = best[2]
+	return best[2]
+end
+
+-- The stone's side first: its walk from home is short and found at once. While the way from here is still being
+-- worked out, the least it can take stands in for it: a stone that beats even that saves at least so much.
 local function Saving(home, north, west, toNorth, toWest)
-	local walked, settled = Travel(home.continent, north, west, toNorth, toWest)
 	local hearthed, landed, known = Travel(home.continent, home.north, home.west, toNorth, toWest)
+	local walked, settled = Travel(home.continent, north, west, toNorth, toWest)
+	if landed and known and not settled then
+		local floor = Least(home.continent, north, west, toNorth, toWest) - hearthed - CAST
+		if floor >= SAVES then return math.max(floor, walked - hearthed - CAST), true, false end
+	end
 	settled = settled and landed
 	return walked - hearthed - CAST, settled and known, settled
 end
@@ -192,6 +253,9 @@ end
 -- (Saving): while a journey of it is being worked out it is not, nor kept, and is asked again (leadOpen).
 local leadSaved = {}
 local leadOpen
+-- The stop whose saving is still open with nothing known of it yet (its key), and since when: meanwhile the route
+-- holds back that stop's way (Hearth.Weighing), so a flight never leads a moment before the stone does.
+local blind, blindKey, blindSince
 local function LeadSaving(home, lead)
 	local key = home.name .. ":" .. lead.north .. ":" .. lead.west
 	local away = W.Between(W.north, W.west, lead.north, lead.west)
@@ -204,6 +268,8 @@ local function LeadSaving(home, lead)
 	if kept and math.abs(away - kept.away) <= REDO then return moved, kept.known end
 	local saved, known, settled = Saving(home, W.north, W.west, lead.north, lead.west)
 	leadOpen = not settled or nil
+	blind = not known and not settled and not kept and key or nil
+	if blind and blindKey ~= key then blindKey, blindSince = key, GetTime() end
 	if settled then
 		leadSaved[key] = { saved = saved, away = away, known = known }
 	elseif kept then
@@ -434,6 +500,15 @@ end
 -- (For a class's teleport, which is offered only when it beats the stone: Teleport.lua.)
 Hearth.Plan, Hearth.Minutes = Plan, Minutes
 
+-- True while the stone is still being weighed against the way to `stop`, with nothing known of it yet, for up
+-- to R.FIND_MOST seconds (a way that can't be found doesn't hold the stop for good).
+function Hearth.Weighing(stop)
+	if not (blind and stop and stop.north) then return false end
+	local noted = Home()
+	if not noted or blind ~= noted.name .. ":" .. stop.north .. ":" .. stop.west then return false end
+	return GetTime() - blindSince <= R.FIND_MOST
+end
+
 -- Using it, as a route errand with nowhere to go (R.AddErrand), or nil.
 local function Use(lead)
 	local plan, saved, what, left = Plan(lead)
@@ -448,6 +523,8 @@ local function Use(lead)
 			waiting and "Finish up here while it's on cooldown" or nil },
 		caption = waiting and "HEARTHSTONE  \194\183  NEARLY READY" or "HEARTHSTONE  \194\183  THE SHORT WAY",
 		mark = "home",
+		deed = { picture = "home", text = waiting and "Finish up here first"
+			or ("Use your hearthstone  \194\183  %s sooner"):format(Minutes(saved)) },
 		first = not Busy() or nil,
 		route = true,            -- (The guide's own "hearth" steps count as done: this is the way now.)
 		away = true,             -- (Whatever else goes first is done before it: a bank, a trainer, a vendor here.)
@@ -458,7 +535,7 @@ local function Use(lead)
 				or "Your hearthstone is ready. Nothing ahead needs it more.", 0.6, 0.6, 0.6, true)
 		end,
 		menu = function(root)
-			root:CreateButton("Not now", function()
+			ns.NotNow(root, "for this trip", function()
 				put = what
 				ns.Refresh()
 			end)
@@ -544,10 +621,11 @@ local function Set(lead)
 				0.6, 0.6, 0.6, true)
 		end,
 		menu = function(root)
+			-- (For good: nothing suggests this inn again. The row says so.)
 			root:CreateButton("Not this inn", function()
 				Inns()[inn.npc.id] = true
 				ns.Refresh()
-			end)
+			end):SetDetail("won't be suggested again")
 		end,
 	}
 end
@@ -586,11 +664,11 @@ events:SetScript("OnEvent", function(_, event)
 	ns.Refresh()
 end)
 
-ns.CardSwitch("route", function(root)
-	root:CreateCheckbox("Hearth when it saves time", function() return T.db.hearth.on end, function()
+ns.CardSwitch("way", function(root)
+	root:CreateCheckbox("Hearthstone", function() return T.db.hearth.on end, function()
 		T.db.hearth.on = not T.db.hearth.on
 		ns.Apply()
-	end)
+	end):SetDetail("when it saves time")
 end)
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, Kept)

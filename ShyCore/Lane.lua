@@ -13,6 +13,8 @@
 --     length(total)    the lane's length changed
 --     wake()           something moves: step the lane until Step says it is still
 --     rest(lane)       everything is where it goes
+--     hand             a name: while a thing is carried the core is told (Shy.HUD.Hand), so no hover opens and no
+--                      handle lights under the mouse. Leave it out if the owner calls Shy.HUD.Hand itself
 --   A lane whose things don't stand one after another (two ends and a middle) gives its own places:
 --     lay(lane) -> length     sets every thing's .to but the carried one's, with room lane.wide wide left at lane.room
 --     find(lane, x, w) -> place   where a thing w wide, its left at x, would land: any value, nil for nowhere
@@ -39,12 +41,18 @@ local abs, max, min = math.abs, math.max, math.min
 local Lane = {}
 Lane.__index = Lane
 
-local SLIDE = 16    -- how fast a thing glides, when the owner doesn't say
+local SLIDE = UI.MOTION.slide    -- how fast a thing glides, when the owner doesn't say
 local NEAR = 0.5    -- nearer its place than this, a thing is there
 
 local function Wake(self)
 	local wake = self.o.wake
 	if wake then wake() end
+end
+
+-- Tells the core that a thing is carried, or let go, for a lane made with `hand`.
+local function Hand(self, on)
+	local who, HUD = self.o.hand, Shy.HUD
+	if who and HUD and HUD.Hand then HUD.Hand(who, on) end
 end
 
 local function Lower(self)
@@ -131,6 +139,7 @@ function Lane:Lift(thing, grab)
 	self.carried, self.grab, self.wide = thing, grab or 0, thing.w
 	self.room = Find(self, thing.x, thing.w)
 	if o.lift then o.lift(thing, true) end
+	Hand(self, true)
 	self:Lay()
 	Wake(self)
 	return true
@@ -161,6 +170,7 @@ function Lane:Drop()
 	if not thing then return nil end
 	local place, o = self.room, self.o
 	self.carried, self.room, self.wide = nil, nil, nil
+	Hand(self, false)
 	if o.land then
 		o.land(self, thing, place)
 	else
@@ -183,6 +193,7 @@ function Lane:Cancel(gone)
 	local thing = self.carried
 	if not thing then return end
 	self.carried, self.room, self.wide = nil, nil, nil
+	Hand(self, false)
 	self.homing = thing
 	if gone then Lower(self) end
 	self:Lay()

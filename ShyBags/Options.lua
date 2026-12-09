@@ -36,8 +36,9 @@ local list = {
 	apply = Apply,
 
 	{ section = "Window" },
-	{ label = "Fit bags automatically", words = "size shape columns wider taller",
-		get = function() return ns.Window.AutoShape() end, set = function(v) ns.Window.SetAutoShape(v) end, default = true,
+	{ label = "Fit bags automatically", words = "size shape columns wider taller", piece = "shybags",
+		-- (Its set glides the window to its new shape: the whole apply would throw it there.)
+		get = function() return ns.Window.AutoShape() end, set = function(v) ns.Window.SetAutoShape(v) end, apply = function() end, default = true,
 		desc = "The window sizes itself to your bags. Drag its bottom right corner to pick a shape yourself." },
 	{ key = "apart", label = "Special bags apart",
 		words = "herb quiver ammo soul enchanting reagent profession separate split own run",

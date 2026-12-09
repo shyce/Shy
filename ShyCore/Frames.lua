@@ -123,11 +123,13 @@ local Title = F.Title
 -- What the game puts on screen that its Edit Mode gives no handle: each a piece here, so nothing floats where it
 -- can't be moved. Only frames the game places by a point of their own, with a size to take hold of. Each shows
 -- only while it is in use, so its place is shown while the game hides it (ghost), once its group is asked for.
--- scale: it may be sized.
+-- scale: the player may scale it. ghost = false: no outline is shown for it in Edit Mode while it is hidden (the
+-- frame rate label has no size until it is shown).
 F.OTHERS = {
 	{ name = "PetCastingBarFrame", title = "Pet cast bar", scale = true, group = "cast" },
 	{ name = "TicketStatusFrame", title = "Ticket status", scale = true, group = "alerts" },
 	{ name = "UIWidgetBelowMinimapContainerFrame", title = "Under the minimap", scale = false, group = "trackers" },
+	{ name = "FramerateFrame", title = "Frame rate", scale = true, group = "trackers", ghost = false },
 }
 
 -- The game's alerts (loot you won, a recipe learned, a roll) rise from a point of its own with no size to take hold
@@ -178,7 +180,7 @@ end
 function F.AdoptAll()
 	for _, other in ipairs(F.OTHERS) do
 		local frame = rawget(_G, other.name)
-		if frame then Adopt(frame, "game." .. other.name, other.title, false, other.scale, true, other.group) end
+		if frame then Adopt(frame, "game." .. other.name, other.title, false, other.scale, other.ghost ~= false, other.group) end
 	end
 	for _, frame in ipairs(EditModeManagerFrame.registeredSystemFrames) do
 		local system = frame.system

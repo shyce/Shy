@@ -456,6 +456,7 @@ CardHover.Key = Key
 -- Shy.Hover content for a stop, or nil for a kind with no form here.
 --   way: with the way to it whatever it is (a map or minimap pin's hover, and any hover once pinned).
 --   Without it the stop the window is heading for has none: the window's own dial shows that.
+-- (It sets no mouse hints. Whoever shows it sets them for its own clicks: RowHints, a pin's Hints.)
 local function Whole(stop, lead, way)
 	local sections = {}
 	-- The window's dial is on the route's first stop, whatever kind it is.
@@ -522,7 +523,6 @@ local function Whole(stop, lead, way)
 		for _, section in ipairs(Story(open)) do sections[#sections + 1] = section end
 		sections[#sections + 1] = Where(stop, Said(content))
 		sections[#sections + 1] = Pays(handIns)
-		content.hints = { { "left", stop.manual and "Mark done" or "Point the way" }, { "right", "Done, skip" } }
 	elseif stop.kind == "errand" then
 		content.strip = stop.strip or (stop.taken and "On your way" or stop.soon and "Worth doing now" or "Errand")
 		content.note = stop.caption
@@ -538,9 +538,6 @@ local function Whole(stop, lead, way)
 			if #rows > 0 then sections[#sections + 1] = { title = "To do", rows = rows } end
 		end
 		sections[#sections + 1] = Where(stop, Said(content))
-		content.hints = { { "left", stop.hint or (stop.map and "Point the way" or "Open") } }
-		local take = ns.TakeHint(stop)
-		if take or stop.menu or R.CanHush(stop.errand) then content.hints[2] = { "right", stop.menuHint or take or "Not now, turn off" } end
 	elseif stop.kind == "way" then
 		-- A stop of your own route (Plan.lua): where it is.
 		content.strip, content.note = "Your route", stop.caption
@@ -548,7 +545,6 @@ local function Whole(stop, lead, way)
 		content.sub, content.subHot = stop.lines[1], true
 		content.seat = MarkSeat("way")
 		sections[#sections + 1] = Where(stop, Said(content))
-		content.hints = { { "left", "Show on the map" }, { "right", "Route" } }
 	elseif stop.kind == "fly" then
 		local title, lines = R.Describe(stop)
 		-- (A boat or a zeppelin says its own: stop.strip, stop.note.)
@@ -557,7 +553,6 @@ local function Whole(stop, lead, way)
 		content.seat = GlyphSeat("fly")
 		sections[1] = { title = "To do", rows = { { glyph = "fly", text = title }, { glyph = "note", quiet = true, text = stop.note or "Faster than walking" } } }
 		sections[2] = Where(stop, Said(content))
-		content.hints = { { "left", "Point the way" } }
 	elseif stop.kind == "turnin" or stop.kind == "pickup" or stop.kind == "goal" then
 		local title, _, where = R.Describe(stop)
 		content.strip = STRIPS[stop.kind]
@@ -570,10 +565,6 @@ local function Whole(stop, lead, way)
 		for _, section in ipairs(Story(stop.actions)) do sections[#sections + 1] = section end
 		sections[#sections + 1] = Where(stop, Said(content))
 		sections[#sections + 1] = Pays(handIns)
-		-- Compare by Key, not identity: a row may briefly hold the previous route's stop table.
-		local leads = lead ~= nil and Key(stop) == Key(lead)
-		content.hints = { { "left", leads and not stop.chosen and "Point the way" or stop.chosen and "Remove from my route" or "Go here next" },
-			{ "right", "More" } }
 	else
 		return nil
 	end
@@ -1041,7 +1032,8 @@ function CardHover.StepContent(view, state)
 	end
 	content.sections[1] = { title = state == "todo" and "To do" or "Tasks", rows = rows }
 	for _, section in ipairs(Story(view.actions)) do content.sections[#content.sections + 1] = section end
-	content.hints = { { "left", "Step options" } }
+	-- (A click on a step in the whole guide opens its menu.)
+	content.hints = { { "left", ns.SAY.options } }
 	return content
 end
 
@@ -1080,7 +1072,7 @@ local function ObjectiveStage(id, index, goal, color)
 	local kind = ns.QuestKind(id, index)
 	return { creature = creature, display = creature and D.Look("n", creature) or nil, file = object and D.Look("o", object) or nil,
 		icon = icon, color = color,
-		art = not icon and { ns.MARK_SHEET, coords = ns.MarkPicture(ns.ToneSign(kind)), color = color } or nil }, quarry, where
+		art = not icon and ns.EmblemArt(ns.ToneSign(kind)) or nil }, quarry, where
 end
 
 -- The letter of an objective of a quest of several on a hover's head seat.
@@ -1178,7 +1170,7 @@ end
 function CardHover.Creature(npc, color)
 	color = color or C.hot
 	return { creature = npc, display = D.Look("n", npc), color = color,
-		art = { ns.MARK_SHEET, coords = ns.MarkPicture(ns.ToneSign("kill")), color = color } }
+		art = ns.EmblemArt(ns.ToneSign("kill")) }
 end
 
 function CardHover.Objective(owner, stop, id, index, card)
@@ -1281,7 +1273,7 @@ function CardHover.Spawn(spawn)
 	-- Turning on its stage under the lists, at once.
 	body[#body + 1] = { model = { creature = creature, display = creature and D.Look("n", creature) or nil,
 		file = spawn.of == "o" and D.Look("o", thing.id) or nil, icon = icon, color = light,
-		art = not icon and { ns.MARK_SHEET, coords = ns.MarkPicture(ns.ToneSign(spawn.kind)), color = light } or nil } }
+		art = not icon and ns.EmblemArt(ns.ToneSign(spawn.kind)) or nil } }
 	return { card = true, title = thing.name, light = light, kind = far, key = #key > 0 and key or nil, body = body,
 		seat = one and LetterSeat(one) or MarkSeat("goal", nil, nil, spawn.kind) }, SLIM_WIDE
 end
@@ -1318,16 +1310,17 @@ local function Ordinal(i)
 	return i .. suffix
 end
 
--- What to do about a pin's stop, at the foot of its kept hover. Every button closes the hover once pressed.
---   yours (a place of your route, a quest you picked)   where it stands on your route, and taking it off (in
---                                                       the color of taking something away); a quest, skipping it
---   a quest's stop the route chose                      go here next (on top of your route: Plan.lua's stack),
---                                                       or skip it (R.Skip: set aside in zone mode, gone with a guide)
---   a quest set aside                                   include it again (R.Include)
---   a step of the guide                                 take me there (or back to my route), or skip the step
---   an errand                                           take me there (or back), or not now (R.Skip)
---   a ride                                              nothing: the route goes by it already
---   a pin standing for several                          nothing: closer in, each is a pin of its own
+-- The buttons at the foot of a pin's kept hover: what to do with the pin's stop. A press closes the hover.
+-- The words are ns.SAY's, the same as the menu rows that do the same thing.
+--   yours (a place of your route, a quest you picked)   a line saying where it is on your route, "Stop taking me
+--                                                       there", and for a quest "Skip this quest"
+--   a quest's stop the route chose                      "Take me there" (onto your route, on top: Plan.lua), and
+--                                                       "Skip this quest" (R.Skip: set aside, or dropped from a guide)
+--   a quest you skipped                                 "Don't skip it after all" (R.Include)
+--   a step of the guide                                 "Take me there" or its way back, and "Skip this step"
+--   an errand                                           "Take me there" or its way back, and "Not now" (R.Skip)
+--   a ride                                              none: the route uses it already
+--   a pin standing for several                          none: zoomed in, each is a pin of its own
 local function RouteBlocks(stop)
 	-- (A pin standing for several has no one place to go to: closer in, each is a pin of its own.)
 	if stop.members then return {} end
@@ -1335,8 +1328,9 @@ local function RouteBlocks(stop)
 	local function Act(text, click, primary, tone)
 		return { text = text, click = click, primary = primary or nil, tone = tone, close = true }
 	end
+	local SAY = ns.SAY
 	local function Skip() R.Skip(stop) end
-	-- (Taking it: the route leads there, as the menu's "Take me there" does. Card.lua, ns.TakeHint.)
+	-- (Taking it does what the menu's "Take me there" does, with the same words. Card.lua, ns.TakeHint.)
 	local take = ns.TakeHint and ns.TakeHint(stop)
 	local taking = take and Act(take, function() ns.TakeStop(stop) end, true)
 	-- Yours: where it stands on your route, and off it again.
@@ -1351,35 +1345,35 @@ local function RouteBlocks(stop)
 		local rows = { { glyph = "go", tint = C.hot, color = C.hot, text = ("%s on your route"):format(Ordinal(at)) } }
 		local along = plan.Along(entry)
 		if along then rows[#rows + 1] = { quiet = true, text = along } end
-		-- ("Remove": the line over it says where it stands on your route.)
-		local remove = Act("Remove", function() plan.Remove(plan.IndexOf(entry)) end, nil, C.bad)
-		-- (A quest you picked can be skipped as well: off your route, and set aside.)
+		-- (It comes off your route and can be put back, so the button is not in the warning color.)
+		local remove = Act(SAY.untake, function() plan.Remove(plan.IndexOf(entry)) end)
+		-- (A quest you picked can be skipped as well: it comes off your route and is set aside.)
 		if entry.quest then
 			local quest = entry.quest
-			return { { rows = rows }, { actions = { remove, Act("Skip", function() R.Skip({ actions = { { id = quest } } }) end) } } }
+			return { { rows = rows }, { actions = { remove, Act(SAY.skipQuest, function() R.Skip({ actions = { { id = quest } } }) end) } } }
 		end
 		return { { rows = rows }, { actions = { remove } } }
 	end
 	if kind == "guide" then
 		local view = stop.view
-		local skip = Act("Skip step", function() G.Skip(view.step.index, view.guide) end)
+		local skip = Act(SAY.skip, function() G.Skip(view.step.index, view.guide) end)
 		return { { actions = taking and { taking, skip } or { skip } } }
 	end
-	if kind == "errand" then return { { actions = taking and { taking, Act("Not now", Skip) } or { Act("Not now", Skip) } } } end
+	if kind == "errand" then return { { actions = taking and { taking, Act(SAY.later, Skip) } or { Act(SAY.later, Skip) } } } end
 	if kind == "fly" then return {} end
 	if not (kind == "pickup" or kind == "turnin" or kind == "goal") then return {} end
 	if ns.StopMood(stop) == "aside" then
-		return { { rows = { { glyph = "note", quiet = true, text = "You set this aside" } } },
-			{ actions = { Act("Include", function() R.Include(stop) end, true) } } }
+		return { { rows = { { glyph = "note", quiet = true, text = "You skipped this quest" } } },
+			{ actions = { Act(SAY.unskip, function() R.Include(stop) end, true) } } }
 	end
 	local function Go() R.Go(stop) end
-	if stop.chosen then return { { actions = { Act("Let the route choose", Go) } } } end
+	if stop.chosen then return { { actions = { Act(SAY.untake, Go) } } } end
 	local heading = R.Heading and R.Heading()
 	if heading and Key(heading) == Key(stop) then
-		return { { rows = { { glyph = "go", tint = C.hot, color = C.hot, text = "Where your route takes you now" } } },
-			{ actions = { Act("Skip", Skip) } } }
+		return { { rows = { { glyph = "go", tint = C.hot, color = C.hot, text = SAY.heading } } },
+			{ actions = { Act(SAY.skipQuest, Skip) } } }
 	end
-	return { { actions = { Act("Go here next", Go, true), Act("Skip", Skip) } } }
+	return { { actions = { Act(SAY.take, Go, true), Act(SAY.skipQuest, Skip) } } }
 end
 
 -- A map or minimap pin's kept hover (CardHover.KeepPin): its whole form as a card, a giver's quests said in full
@@ -1416,27 +1410,30 @@ local function OnKeep(frame, kept)
 		whole.hints, whole.pins = content.hints, content.pins
 		content = Lit(whole, frame.words)
 	end
-	-- Kept from a card row: the hint becomes what the next click does.
-	if content.pins and content.hints then content.hints[1] = { "left", "Unpin" } end
+	-- Kept open by a click on a row of the quest window: the hint is now what the next click does, closing it.
+	if content.pins and content.hints then content.hints[1] = { "left", ns.SAY.unkeep } end
 	if whole or content.pins then Shy.Hover.Refill(frame, content) end
 end
 
--- Mouse hints for a card row: a click opens a quest in your log beside the map (Card.lua, ns.OpensQuest), else pins
--- the hover; the menu has the rest.
-local function RowHints(stop)
-	if ns.OpensQuest and ns.OpensQuest(stop) then
-		return { { "left", "Open quest" }, { "right", stop.kind == "guide" and "Done, skip"
-			or stop.chosen and "Remove from my route" or "Go here next" } }
+-- The mouse hints for a row of the quest window. Each says what that click does, in ns.SAY's words:
+--   left   opens the quest's details for a quest in your log (Card.lua, ns.OpensQuest); runs an errand's own click
+--          where it has one (stop.hint names it); else keeps this hover open. While the core has keeping hovers
+--          switched off (Shy.Hover.pinning), the click falls through to R.Go, so the hint says what R.Go does.
+--   right  opens the row's menu, so it says "Options". It never names one row of the menu: the click does not do
+--          that row. A ride has no menu rows of its own, so it has no right hint.
+-- (The core takes these hints and does not draw them today: Shy.Hover's header. They are kept true for when it does.)
+function CardHover.RowHints(stop)
+	local SAY = ns.SAY
+	local menu = { "right", SAY.options }
+	if ns.OpensQuest and ns.OpensQuest(stop) then return { { "left", SAY.details }, menu } end
+	if stop.kind == "errand" and stop.click then return { { "left", stop.hint or "Open" }, menu } end
+	local left = SAY.keep
+	if not Shy.Hover.pinning then
+		local quest = stop.kind == "pickup" or stop.kind == "turnin" or stop.kind == "goal"
+		left = quest and ns.GoWords(stop) or SAY.point
 	end
-	if stop.kind == "guide" then return { { "left", "Pin step" }, { "right", ns.TakeHint(stop) or "Done, skip" } } end
-	if stop.kind == "errand" then
-		-- An errand with a click of its own keeps it (Card.lua). Its right-click: what its menu does first.
-		local right = stop.menuHint or ns.TakeHint(stop)
-		return { { "left", stop.click and (stop.hint or "Open") or "Pin" }, right and { "right", right } or nil }
-	end
-	if stop.kind == "fly" then return { { "left", "Pin" } } end
-	if stop.kind == "way" then return { { "left", "Pin" }, { "right", "Route" } } end
-	return { { "left", "Pin" }, { "right", stop.chosen and "Remove from my route" or "Go here next" } }
+	if stop.kind == "fly" then return { { "left", left } } end
+	return { { "left", left }, menu }
 end
 
 -- Show the hover for a card row. False when the stop has no form here (a zone); true with none shown
@@ -1455,8 +1452,8 @@ function CardHover.Show(row, stop, card)
 	-- From a filtered card (its box at the top), the words it was filtered by are lit here too.
 	local words = card and card.filter
 	Lit(content, words)
-	content.hints = RowHints(stop)
-	content.pins = not (stop.kind == "errand" and stop.click) and not (ns.OpensQuest and ns.OpensQuest(stop))   -- a row click pins it (OnKeep)
+	content.hints = CardHover.RowHints(stop)
+	content.pins =not (stop.kind == "errand" and stop.click) and not (ns.OpensQuest and ns.OpensQuest(stop))   -- a row click pins it (OnKeep)
 	shown = row
 	row.hoverCard = card
 	local frame = Shy.Hover.Show(row, content, { dock = card, key = Key(stop), onKeep = OnKeep, keep = true })

@@ -49,7 +49,7 @@ local function Blessings(buff, who, reopen)
 		local b = B.BLESSINGS[kind]
 		local known = B.Knows(b.spells[1])
 		list[#list + 1] = { text = B.Name(b.spells[1]), icon = Texture(b.spells[1]), on = set == kind, disabled = not known,
-			sub = not known and "Not learned yet" or nil,
+			tip = not known and "You haven't learned it yet." or nil,
 			click = function() B.Assign(buff, who, kind); reopen() end }
 	end
 	list[#list + 1] = { text = "None", on = set == "off", click = function() B.Assign(buff, who, "off"); reopen() end }
@@ -85,7 +85,7 @@ local function ClassRow(buff, class, reopen)
 	if buff.blessing then
 		local shown = set and B.BLESSINGS[set] and B.BLESSINGS[set].spells[1]
 		row.icon = Texture(shown)
-		row.detail = Says(buff, set)
+		row.value = Says(buff, set)
 		local theirs = n > 0 and Theirs(class)
 		row.sub = theirs or with
 		row.items = Blessings(buff, class, reopen)
@@ -124,8 +124,15 @@ local function Classes()
 	return sorted
 end
 
+-- The heading a buff's classes stand under.
+local function Heading(buff)
+	return buff.blessing and "Your blessings" or B.Name(buff.spells[1])
+end
+
+-- Titled by the one buff it was opened on, else "Your buffs" with a section for each. The choice in use is each
+-- class row's value.
 local function Items(owner, only, unit)
-	local items = {}
+	local items = { { heading = only and Heading(only) or "Your buffs" } }
 	local function reopen() A.Open(owner, only, unit, true) end
 	-- One person first, when opened on their frame.
 	local name = unit and unit ~= "player" and B.FullName(unit)
@@ -134,7 +141,7 @@ local function Items(owner, only, unit)
 		local set = B.Assigned(only, "@" .. name)
 		local _, class = UnitClass(unit)
 		items[#items + 1] = { text = ("Just for %s"):format(first or name), color = not issecretvalue(class) and ClassColor(class) or nil,
-			detail = set and Says(only, set) or "As their class",
+			value = set and Says(only, set) or "As their class",
 			items = (function()
 				local list = Blessings(only, "@" .. name, reopen)
 				list[1].text, list[1].sub = "As their class", nil
@@ -142,14 +149,15 @@ local function Items(owner, only, unit)
 			end)() }
 		items[#items + 1] = { divider = true }
 	end
+	local any = false
 	for _, buff in ipairs(B.LIST) do
 		if not buff.self and not buff.ask and not buff.item and B.Yours(buff) and (not only or only == buff) then
-			local id = buff.blessing and B.BLESSINGS.might.spells[1] or buff.spells[1]
-			items[#items + 1] = { heading = buff.blessing and "Your blessings" or B.Name(id) }
+			any = true
+			if not only then items[#items + 1] = { heading = Heading(buff), section = true } end
 			for _, class in ipairs(Classes()) do items[#items + 1] = ClassRow(buff, class, reopen) end
 		end
 	end
-	if #items == 0 then items[1] = { text = "You have no buffs to give yet", disabled = true } end
+	if not any then items[#items + 1] = { text = "You have no buffs to give yet", info = true } end
 	return items
 end
 

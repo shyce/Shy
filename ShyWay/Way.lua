@@ -21,7 +21,7 @@
 -- SHY_RIDE: each file says when.
 
 local Way = {
-	data = { nodes = {}, floors = {}, roads = {}, lifts = {}, falls = { speed = 7, safe = 14, spells = {} }, flightPaths = {}, flightWays = {} },
+	data = { nodes = {}, floors = {}, roads = {}, lifts = {}, doors = {}, falls = { speed = 7, safe = 14, spells = {} }, flightPaths = {}, flightWays = {} },
 }
 local none = Shy.Way   -- ShyCore's: "not known" for every answer
 Shy.Way = Way

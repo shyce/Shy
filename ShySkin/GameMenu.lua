@@ -54,7 +54,10 @@ end
 
 -- The menu drops from the tail, flush under it, its right edge on the tail's: the tab on its top edge under it.
 local function OpenList(tail)
-	UI.DropMenu(tail, function(root) Shy.WriteMenu(root, Leave) end, {
+	UI.DropMenu(tail, function(root)
+		if Shy.WriteMenuTitle then Shy.WriteMenuTitle(root) end
+		Shy.WriteMenu(root, Leave)
+	end, {
 		from = tail,
 		width = Shy.MENU_WIDTH,
 		align = "RIGHT",

@@ -138,16 +138,24 @@ end
 local function Menu(pin)
 	local note = pin.note
 	UI.ContextMenu(pin, function(root)
+		-- (Lead me there first: what a note is clicked for most. The color in use is its row's value. Removing
+		-- the note is marked, apart, and asks twice.)
 		root:CreateTitle(Short(Words(note)))
+		root:CreateButton("Lead me there", function() Lead(note) end):SetPrimary()
 		root:CreateButton("Edit note", function() Write(note, pin) end)
 		local inks = root:CreateButton("Color")
+		inks:SetValue(function()
+			local key = note.ink or Theme.NOTE[1].key
+			for _, ink in ipairs(Theme.NOTE) do
+				if ink.key == key then return ink.name end
+			end
+		end)
 		for _, ink in ipairs(Theme.NOTE) do
 			inks:CreateRadio(ink.name, function() return (note.ink or Theme.NOTE[1].key) == ink.key end, function()
 				note.ink = ink.key
 				Draw()
 			end)
 		end
-		root:CreateButton("Lead me there", function() Lead(note) end)
 		root:CreateButton("Draw for this note", function() Notes.Pen(true, note) end):SetSub("Deleted with the note")
 		root:CreateButton("Copy as a code", function() UI.CopyField(pin, Notes.Code({ note }), { cursor = true }) end)
 		local share = Shy.Way.Share
@@ -155,8 +163,13 @@ local function Menu(pin)
 		UI.TellMenu(root, "Link in chat", function() return Words(note) .. ":" end, function()
 			return note.map, note.x, note.y
 		end)
+		-- (What another addon adds for a place: Shy.PlaceLines writes its own divider.)
+		local lines = Shy.PlaceLines
+		if lines and lines.Any() then lines.Write(root, { map = note.map, x = note.x, y = note.y, title = Words(note) }) end
 		root:CreateDivider()
-		root:CreateButton("Remove note", function() Notes.Remove(note) end)
+		local remove = root:CreateButton("Remove note", function() Notes.Remove(note) end)
+		remove:SetDanger()
+		remove:SetConfirm("Remove it?")
 	end)
 end
 
@@ -630,11 +643,16 @@ local function BarMenu(root)
 		if ns.Nav and ns.Nav.Next then ns.Nav.Next(AddAt) end
 	end)
 	next:SetSub("Then click the map where you want it")
-	local here = root:CreateButton("Add a note where I am", AddHere)
-	if not Shy.Here() then here:SetEnabled(false) end
+	local here = root:CreateButton("Add one here", AddHere)
+	if not Shy.Here() then
+		here:SetEnabled(false)
+		here:SetTooltip("Where you are isn't on a map.")
+	end
 	local list = All()
 	if #list > 0 then
-		local all = root:CreateButton(("Your notes (%d)"):format(#list))
+		-- (How many is the row's value. The list scrolls.)
+		local all = root:CreateButton("Your notes")
+		all:SetValue(tostring(#list))
 		for i = #list, 1, -1 do
 			local note = list[i]
 			local row = all:CreateButton(Short(Words(note)), function() Show(note) end)
@@ -655,7 +673,7 @@ local function BarMenu(root)
 	end)
 	-- (They come as suggested routes: none without the router, none while those are off.)
 	if not Shy.Way.missing then
-		local keep = root:CreateCheckbox("Add my group's shared pins", function() return T.db.notesFromGroup == true end,
+		local keep = root:CreateCheckbox("Keep shared pins", function() return T.db.notesFromGroup == true end,
 			function()
 				T.db.notesFromGroup = not T.db.notesFromGroup
 				if ns.RefreshOptions then ns.RefreshOptions() end
@@ -665,7 +683,14 @@ local function BarMenu(root)
 	end
 	root:CreateDivider()
 	root:CreateCheckbox("Draw on the map", function() return Notes.Pen() end, function() Notes.Pen(not Notes.Pen()) end)
+	-- (The tool and the ink in use are their rows' values.)
 	local tools = root:CreateButton("Tool")
+	tools:SetValue(function()
+		local now = Tool()
+		for _, tool in ipairs(TOOLS) do
+			if tool.key == now then return tool.name end
+		end
+	end)
 	for _, tool in ipairs(TOOLS) do
 		if tool.key == "mark" then
 			local marks = tools:CreateButton(tool.name)
@@ -678,16 +703,28 @@ local function BarMenu(root)
 		end
 	end
 	local inks = root:CreateButton("Ink")
+	inks:SetValue(function()
+		local key = T.db.noteInk or Theme.NOTE[1].key
+		for _, ink in ipairs(Theme.NOTE) do
+			if ink.key == key then return ink.name end
+		end
+	end)
 	for _, ink in ipairs(Theme.NOTE) do
 		inks:CreateRadio(ink.name, function() return (T.db.noteInk or Theme.NOTE[1].key) == ink.key end, function()
 			T.db.noteInk = ink.key
 			if pen then pen.ink = ink.key end
 		end)
 	end
-	local back = root:CreateButton("Undo the last stroke", TakeBack)
-	back:SetEnabled(#Strokes() > 0)
-	local clear = root:CreateButton("Clear this map's drawing", ClearShown)
-	clear:SetEnabled(#Strokes() > 0)
+	-- (With nothing drawn on this map both are greyed, and the hover says why.)
+	local drawn = #Strokes() > 0
+	local back = root:CreateButton("Undo last stroke", TakeBack)
+	local clear = root:CreateButton("Clear the drawing", ClearShown)
+	clear:SetDanger()
+	clear:SetConfirm("Clear it?")
+	for _, row in ipairs({ back, clear }) do
+		row:SetEnabled(drawn)
+		if not drawn then row:SetTooltip("Nothing is drawn on this map.") end
+	end
 end
 
 if T.BarButton then

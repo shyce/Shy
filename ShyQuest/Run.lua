@@ -656,7 +656,7 @@ function Run.Pick(owner)
 			root:CreateDivider()
 			root:CreateButton("Bosses and loot", function() maps:Dungeon(Run.DoingMap()) end)
 		end
-	end)
+	end, { row = owner })   -- (the menu opens from the button that was clicked)
 end
 
 -- The dungeon's theme. In Dungeon mode what the card holds becomes the dungeon's: its colors (Theme.Scope: every part

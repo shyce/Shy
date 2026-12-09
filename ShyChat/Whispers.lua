@@ -190,7 +190,7 @@ local function News()
 end
 
 -- On ShyPanel's info bars: how many people whispered you that you haven't read. A click answers the newest of them.
-if Shy.Panel then Shy.Panel.Add({ id = "whispers", order = 25, bar = "left", at = "left", side = "left", glyph = "note", label = "Whispers",
+if Shy.Panel then Shy.Panel.Add({ id = "whispers", group = "people", priority = 75, order = 25, bar = "left", at = "left", side = "left", glyph = "note", label = "Whispers",
 	desc = "How many people whispered you, until you read them. Hover it to see who.",
 	say = function()
 		if Shy.addons.Chat ~= T or not (db and db.whispers) then return nil end

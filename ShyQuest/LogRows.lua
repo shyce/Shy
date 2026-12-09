@@ -34,9 +34,8 @@ ns.LogRows = Rows
 
 local MARK = 20                        -- the game's marker button, which stands 6 in and 4 down a row
 local MARK_X, MARK_Y = 6, -4
-local EMBLEM = 16                      -- an objective's emblem: its picture's cell (the emblem fills two thirds of it)
+local EMBLEM = 16                      -- an objective's painted picture: its square
 local EMBLEM_X = 6                     -- its middle, left of where the line's words begin
-local LIT = 0.45                       -- a lit emblem: this far from its color toward white
 local AFTER, LAST = 1000, 100000       -- a quest's turn: after the numbered places, and with no turn at all
 
 local marks = setmetatable({}, { __mode = "k" })     -- row -> our mark
@@ -279,7 +278,13 @@ local function Keep(id, objective, page, still, turn)
 	if not same then ns.KeepQuest(stop) end
 end
 
--- Our tracker's click (Objectives.lua): the quest lit and kept on the map, the map opened to it. A second click lets go.
+-- Whether a quest is the one shown on the map now (ns.ShowQuest did it, or a click in the quest log).
+function ns.QuestShown(id)
+	return Holding() and kept.id == id and not kept.objective
+end
+
+-- "Show on the map" (the quest's menu, and a click on its row in the simple tracker): the quest is lit on the map
+-- and stays lit, and the map opens where the quest is. Called again for the same quest, it stops showing it.
 function ns.ShowQuest(id)
 	if Holding() and kept.id == id and not kept.objective then return Keep(nil) end
 	local stop = StopOf(id)
@@ -360,6 +365,13 @@ end
 
 -- A quest's mark
 
+-- The words for what Head does with a quest: "Take me there", or the way back once you had it lead.
+-- (A quest with no stop of its own is one the guide's steps cover. Head turns the game's arrow to it, or away.)
+local function HeadWords(id, stop)
+	if not stop and Shy.Waypoint.QuestID() == id then return ns.SAY.untake end
+	return ns.GoWords(stop)
+end
+
 local function MarkEnter(self)
 	self:SetHovered(true)
 	Glow(self, true)
@@ -368,8 +380,8 @@ local function MarkEnter(self)
 	Tips.Quest(lines, self.id, true)
 	local held = Holding() and kept.id == self.id and not kept.objective
 	local stop = RouteStop(self.id)
-	Say(self, lines, { { "left", held and "Hide where to look" or "Show where to look" },
-		{ "right", stop and stop.chosen and "Remove from my route" or "Go here next" } })
+	-- (A right click on the mark acts at once: Head.)
+	Say(self, lines, { { "left", held and ns.SAY.unmap or ns.SAY.map }, { "right", HeadWords(self.id, stop) } })
 end
 
 local function MarkLeave(self)
@@ -453,14 +465,11 @@ local function IndexOf(id, text)
 	end
 end
 
--- The emblem in its kind's color, lighter under the mouse or while kept; a finished quest's line wears
--- the gold "?".
+-- The painted picture of its kind, in its own colors (the pane under it says it is lit); a finished quest's line
+-- wears the hand-in's.
 local function Ink(hit)
 	local held = Holding() and kept.id == hit.id and (kept.objective == nil or kept.objective == hit.index)
-	local color = hit.done and ns.MARK.gold or ns.ToneColor(hit.kind)
-	local by = (hit.over or held) and LIT or 0
-	hit.emblem:SetTexCoord(unpack(ns.MarkPicture(hit.done and "?" or ns.ToneSign(hit.kind))))
-	hit.emblem:SetVertexColor(color[1] + (1 - color[1]) * by, color[2] + (1 - color[2]) * by, color[3] + (1 - color[3]) * by)
+	ns.SetEmblem(hit.emblem, hit.done and "?" or ns.ToneSign(hit.kind))
 	-- A line that can be clicked is a button under the mouse: a pane in the accent with a bar at its left,
 	-- and while kept the bar stays, so the line reads as the one the map is showing.
 	local accent = Shy.Theme.Accent
@@ -484,7 +493,7 @@ local function LineEnter(self)
 	local lines = Tips.Lines()
 	if self.index then Tips.Goal(lines, self.id, self.index) else Tips.Quest(lines, self.id, true) end
 	local held = Holding() and kept.id == self.id and kept.objective == self.index
-	Say(self, lines, { { "left", held and "Hide where to look" or "Show where to look" }, { "right", "Quest options" } })
+	Say(self, lines, { { "left", held and ns.SAY.unmap or ns.SAY.map }, { "right", ns.SAY.options } })
 end
 
 local function LineLeave(self)
@@ -527,7 +536,6 @@ local function NewHit(line)
 	hit.bar:SetPoint("BOTTOMLEFT", hit.back, "BOTTOMLEFT")
 	hit.emblem = hit:CreateTexture(nil, "ARTWORK")
 	hit.emblem:SetSize(EMBLEM, EMBLEM)
-	Shy.UI.Mipped(hit.emblem, ns.MARK_SHEET)
 	hit:SetScript("OnEnter", Safe(LineEnter))
 	hit:SetScript("OnLeave", Safe(LineLeave))
 	hit:SetScript("OnClick", Safe(LineClick))
@@ -707,11 +715,14 @@ end
 function T:QuestMenu(root, id)
 	if not (On() and L.entries[id]) then return false end
 	local held = Holding() and kept.id == id and not kept.objective
-	root:CreateButton(held and "Hide where to look" or "Show where to look", Safe(function()
+	root:CreateButton(held and ns.SAY.unmap or ns.SAY.map, Safe(function()
 		if held then Keep(nil) else Keep(id) end
 	end))
 	local stop = RouteStop(id)
-	root:CreateButton(stop and stop.chosen and "Remove from my route" or "Go here next", Safe(function() Head(id) end))
+	-- (No row for the quest the route takes you to already: it could only point the arrow where it points.)
+	if R.Going(stop) ~= "heading" then
+		root:CreateButton(HeadWords(id, stop), Safe(function() Head(id) end))
+	end
 	return true
 end
 
@@ -770,8 +781,8 @@ end)
 --   the rest as the log has them. A quest's row: its mark as in the game's log (its place on the route, a hand-in,
 --   what it asks for next), its name in its difficulty's color, its level, and what is left of it with each count.
 --   The mouse on a row lights its ground on the map; a click keeps that light and turns the map to it; Shift-click
---   links it in chat; a right click: where to look, your route, and the quest's own actions (its page, tracking,
---   sharing, help, abandoning).
+--   links it in chat; a right click opens the quest's menu (ListMenu): being taken there, showing it on the map,
+--   help, sharing, how it shows on your screen, abandoning.
 --   T:QuestList([on]) -> shown     on true or false, or nil to switch it; the setting is kept
 --   T:QuestListFollow(open)        ShyMaps' window opened or closed: the list goes with it
 --   T:QuestListShown() -> bool
@@ -899,30 +910,41 @@ local function Counted(text)
 	return text or "", nil
 end
 
+-- A quest's right-click menu in the list beside the map: the same menu as the quest's row in the quest window.
+-- The header is the quest: its level, its zone and how far it is. Then being taken there (the main action), or a
+-- line saying you are headed there already. Then the quest's rows (ns.QuestActions, Card.lua). "Quest details" is
+-- left out: a click on the row opens them. "Show on the map" turns the map beside the list instead of opening one.
 local function ListMenu(row)
 	local id = row.id
 	local entry = id and L.entries[id]
 	if not entry then return end
 	UI.ContextMenu(row, function(root)
-		root:CreateTitle(entry.title)
-		local held = Holding() and kept.id == id and not kept.objective
-		root:CreateButton(held and "Hide where to look" or "Show where to look", Safe(function()
-			if held then
-				Keep(nil)
-			else
-				Keep(id, nil, nil, true)
-				Focus(id)
-			end
-		end))
+		local SAY = ns.SAY
 		local stop = RouteStop(id)
+		if ns.QuestHead then ns.QuestHead(root, id, entry.title, stop) else root:CreateTitle(entry.title) end
 		if not Plain() then
-			root:CreateButton(stop and stop.chosen and "Remove from my route" or "Go here next", Safe(function() Head(id) end))
+			local going = R.Going(stop)
+			if going == "heading" then
+				root:CreateInfo(SAY.heading):SetIcon(UI.MenuGlyph("route", Shy.Theme.Accent))
+			else
+				local words = HeadWords(id, stop)
+				local go = root:CreateButton(words, Safe(function() Head(id) end))
+				go:SetIcon(UI.MenuGlyph(words == SAY.untake and "back" or "route"))
+				if words ~= SAY.untake then go:SetPrimary() end
+			end
 		end
 		if ns.QuestActions then
-			root:CreateDivider()
-			ns.QuestActions(root, id, entry.title, stop, true)
+			local held = Holding() and kept.id == id and not kept.objective
+			ns.QuestActions(root, id, entry.title, stop, { page = true, show = { on = held, click = Safe(function()
+				if held then
+					Keep(nil)
+				else
+					Keep(id, nil, nil, true)
+					Focus(id)
+				end
+			end) } })
 		end
-	end)
+	end, { row = row })
 end
 
 local ListOpen   -- below (ListFill: above, with the zones' folds)
@@ -945,7 +967,8 @@ local function ListRow(parent)
 	row.name:SetJustifyH("LEFT")
 	row.level = UI.Text(row, "", LIST.small, false, C.dim)
 	row.level:SetJustifyH("RIGHT")
-	-- Your quests alone: whether your tracker shows it, a check at the row's right lit in your color, a click to switch.
+	-- With your quests alone listed: a tick at the row's right, lit in your color while the quest is on your screen.
+	-- A click switches it.
 	row.track = CreateFrame("Button", nil, row)
 	row.track:SetSize(LIST.mark, LIST.mark)
 	row.track:SetPoint("TOPRIGHT", row, "TOPRIGHT", -LIST.after + LIST.track, 1)
@@ -959,10 +982,11 @@ local function ListRow(parent)
 		if C_QuestLog.GetQuestWatchType(id) ~= nil then C_QuestLog.RemoveQuestWatch(id) else C_QuestLog.AddQuestWatch(id) end
 		ListFill()
 	end))
-	UI.Help(row.track, "Tracker", function()
+	-- (A bare tick has no words of its own, so its hover names it: the same thing as the menu's "Show on screen".)
+	UI.Help(row.track, ns.SAY.onscreen, function()
 		local id = row.id
-		if id and C_QuestLog.GetQuestWatchType(id) ~= nil then return "In your tracker. Click to take it out." end
-		return "Click to show it in your tracker."
+		if id and C_QuestLog.GetQuestWatchType(id) ~= nil then return "This quest is on your screen. Click to hide it." end
+		return "Click to show this quest on your screen."
 	end)
 	row.track:Hide()
 	row.lines, row.counts = {}, {}
@@ -1613,13 +1637,17 @@ local function PageFill()
 	for i = pageUsed.goals + 1, #pageGoals do pageGoals[i]:Hide() end
 	body:SetHeight(math.max(1, y + PAGE.gap))
 	area:Update()
-	-- Its foot: your route first; then tracking, sharing and abandoning.
+	-- Its foot. The wide button takes you there, with the same words as the menus (ns.SAY). On the quest the route
+	-- takes you to already, it only says so. Under it: whether the quest is on your screen (lit while it is),
+	-- sharing and abandoning. Those three are a third of the window each, so they are one or two words.
 	local stop = RouteStop(id)
-	list.go:SetLabel(stop and stop.chosen and "Remove from my route" or "Go here next")
-	list.go:SetPrimary(not (stop and stop.chosen))
-	list.go:SetTone(stop and stop.chosen and C.bad or nil)
+	local heading = R.Going(stop) == "heading"
+	local words = heading and ns.SAY.heading or HeadWords(id, stop)
+	list.go:SetLabel(words)
+	list.go:SetPrimary(not heading and words ~= ns.SAY.untake)
+	list.go:SetUsable(not heading)
 	if not entry then return end
-	list.track:SetLabel(C_QuestLog.GetQuestWatchType(id) ~= nil and "Untrack" or "Track")
+	list.track:SetOn(C_QuestLog.GetQuestWatchType(id) ~= nil)
 	local share = C_QuestLog.IsPushableQuest(id) and IsInGroup() and not InCombatLockdown()
 	list.share:SetUsable(share, not IsInGroup() and "Only with a group" or InCombatLockdown() and "After the fight" or "This quest can't be shared")
 end
@@ -1774,7 +1802,7 @@ local function ListMake()
 	list.pageScroll:HookScript("OnSizeChanged", Safe(function() if listPage then PageFill() end end))
 	list.pageTexts = pageTexts   -- (what the page says, for whoever reads the window)
 	list.pageGoals = pageGoals   -- (its objectives' lines that open, likewise)
-	list.go = UI.Button(body, "Go here next", 100, Safe(function()
+	list.go = UI.Button(body, ns.SAY.take, 100, Safe(function()
 		if listPage then Head(listPage) end
 	end))
 	list.go:SetHeight(PAGE.foot)
@@ -1785,7 +1813,7 @@ local function ListMake()
 		button:SetHeight(PAGE.foot)
 		return button
 	end
-	list.track = Third("Track", function()
+	list.track = Third(ns.SAY.onscreen, function()
 		local id = listPage
 		if not id then return end
 		if C_QuestLog.GetQuestWatchType(id) ~= nil then C_QuestLog.RemoveQuestWatch(id) else C_QuestLog.AddQuestWatch(id) end

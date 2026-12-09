@@ -11,7 +11,7 @@
 -- Every way in comes through Shy.Hub.Open, so each lands the same: a character that hasn't started sees the
 -- invitation, one not set up yet is in the walk at the room asked for, one set up is in the room itself.
 --
---   Shy.Hub.Open(room, here) the window: at a room ("home", "parts", "theme", "screen", "play", "keys", "game",
+--   Shy.Hub.Open(room, here) the window: at a room ("home", "theme", "screen", "play", "keys", "game",
 --                            "settings", "profiles", "tools"), at an addon's settings (the addon), or where it was.
 --                            here: the room itself whatever the character (no walk, no invitation)
 --   Shy.Hub.Find(words)      the window looking for some words, the field ready for more
@@ -130,11 +130,8 @@ W.LEAST, W.MOST_W = { W.WIDTH, W.HEIGHT }, { W.WIDTH - W.PAGE + W.MOST }
 -- The rooms, a subject each, in the rail's order: the same whoever opened the window, set up or not.
 --   says: what it is, for the search and Home's line; words: what else finds it
 local ROOMS = {
-	{ key = "home", label = "Home", glyph = "home", says = "What's on, and where to change it.", words = "start overview summary" },
-	-- (owned: another file fills it. Until that file is there the rail leaves it out.)
-	{ key = "parts", label = "Features", glyph = "shows", owned = true, ask = "Your features",
-		lead = "Turn each one on or off. It happens right away, and \"As it was\" marks the ones you changed.",
-		says = "Turn each feature on or off.", words = "addons modules parts enable disable turn on off" },
+	{ key = "home", label = "Home", glyph = "home", says = "How much is on. Turn each feature on or off.",
+		words = "start overview summary features addons modules parts enable disable turn on off recommended everything" },
 	{ key = "theme", label = "Theme", glyph = "star", ask = "Theme",
 		lead = "Pick a ready-made theme, or change the parts you want. You'll see it on your screen right away.",
 		says = "How everything looks.", words = "look color font style skin" },
@@ -144,10 +141,16 @@ local ROOMS = {
 	{ key = "play", label = "Play", glyph = "book", ask = "How you play",
 		lead = "Pick how you take and hand in quests, and how much of the UI you see while you play.",
 		says = "Your build, your quests, and how much UI you see.", words = "talents build quests immersion" },
-	-- (owned by an addon, by its suffix: without that addon, or with it turned off, the rail leaves it out.)
+	-- (owned: another file fills it, an addon by its suffix. Without that addon, or with it turned off, the rail leaves
+	-- it out. idle: unless the room has a page of its own while that addon is off: what it does in two lines, what it
+	-- changes in red, and the switch that turns it on as its row on Home does. Its sub on the rail is `sub` then.)
 	{ key = "keys", label = "Keys", glyph = "action", owned = "Keys", ask = "Keys",
 		lead = "Your class's abilities on your keys. Change any of them here. Nothing changes until you save.",
-		says = "Your abilities on your keys.", words = "keybinds hotkeys bindings" },
+		says = "Your abilities on your keys.", words = "keybinds hotkeys bindings",
+		idle = { lead = "Key layout is off. Turn it on to set up your keys here.", sub = "Off", button = "Turn on %s",
+			lines = { "Every ability gets its own key, laid out once for every level.",
+				"You see every change before it happens. One press puts yours back." },
+			warn = "This changes your key binds, macros and action bars." } },
 	{ key = "game", label = "Game", glyph = "log", ask = "Game settings",
 		lead = "Tick one and it changes right away. Untick it and you get back what you had. They're all in the game's own options too.",
 		says = "The game's own settings worth having.", words = "game options interface" },
@@ -161,13 +164,30 @@ local ROOMS = {
 }
 local ROOM = {}
 for _, room in ipairs(ROOMS) do ROOM[room.key] = room end
+-- What setting your keys up changes, said in red wherever it is offered (the addon's own pages say it too).
+Hub.KEYS_WARN = ROOM.keys.idle.warn
+-- A room with a page of its own while its addon is off (`idle`), and that addon is off: the addon's folder.
+local function Idle(room)
+	if not (room and room.idle) or Shy.addons[room.owned] then return nil end
+	return B.STEM .. room.owned
+end
+-- The word under such a room on the rail while its addon is off (nil: it isn't), for a guest's rail too.
+function Hub.IdleWord(key)
+	local room = ROOM[key]
+	return Idle(room) and room.idle.sub or nil
+end
 -- (Other words for a room, as they get typed after /shy.)
-local ALIAS = { profile = "profiles", options = "settings", help = "tools" }
+local ALIAS = { profile = "profiles", options = "settings", help = "tools", features = "home", parts = "home", setup = "home" }
 
 -- at: the room on show, by its key; pages: each room's page, by the same. kept: each room's pages
--- by the width it was built for (a page built is never let go: the game keeps every frame, and its sections
--- keep what they registered).
+-- by what it was made for (Mold: its width, and whether its addon was off). A page built is never let go: the game
+-- keeps every frame, and its sections keep what they registered.
 local win = { open = false, at = "home", pages = {}, kept = {}, parts = {}, pageH = W.PAGE_H, pageW = W.PAGE }
+-- What a room's page is made for: the window's width, and whether it is the page of an addon that is off.
+-- (win.pageW is a number: an idle page's mold is a string, so the two are never taken for each other.)
+local function Mold(key)
+	return Idle(ROOM[key]) and (win.pageW .. " idle") or win.pageW
+end
 -- Lent, and the guest's own page is the one on show. (ours: a room of ours stands over the guest's foot instead.)
 local function Theirs() return win.guest ~= nil and not win.ours end
 
@@ -194,6 +214,10 @@ end
 local sections, briefs, warmers, aheads = {}, {}, {}, {}
 local commands, listed = {}, {}
 local Build = {}
+-- (A room with an idle page says so on the rail before its addon ever loads: its words are asked from the start.)
+for _, room in ipairs(ROOMS) do
+	if room.idle then briefs[room.key] = {} end
+end
 
 function Shy.HubSection(room, build, order, tab)
 	sections[room] = sections[room] or {}
@@ -611,6 +635,24 @@ local function StandsChild(sum, top, deep, ...)
 	return sum
 end
 
+-- The heads that go on the rail: a section its owner put away (its head hidden) stays off it. A paged room hides
+-- every part but the one on show, so all of its heads stand.
+local function Heads(page)
+	local heads = page.heads
+	if not heads or page.paged then return heads end
+	local shown
+	for i, head in ipairs(heads) do
+		local seen = not head.frame or Seen(head.frame)
+		if not seen and not shown then
+			shown = {}
+			for j = 1, i - 1 do shown[j] = heads[j] end
+		elseif seen and shown then
+			shown[#shown + 1] = head
+		end
+	end
+	return shown or heads
+end
+
 -- whole: fitted again whatever moved (a room just shown); "walk": every piece asked again too (it grew by itself).
 -- Else only where its pieces have moved. A room shown again as it stood keeps what it held: the walk is what costs.
 local function Measure(whole)
@@ -639,10 +681,12 @@ local function Measure(whole)
 	-- A room's sections stand on the rail, to go to, only where the room is taller than the window shows:
 	-- with all of it in sight there is nowhere to go, and the lines under its row are only in the way.
 	-- (Less the 20 of air under the last piece: that the room scrolls by its air alone hides nothing.)
-	local lined = page.heads ~= nil and #page.heads > 1 and (page.paged or held - 20 > room + 1)
+	local heads = Heads(page)
+	page.railHeads = heads
+	local lined = heads ~= nil and #heads > 1 and (page.paged or held - 20 > room + 1)
 	if page.lined ~= lined then
 		page.lined = lined
-		box.rail:SetKids(win.at, lined and page.heads or nil)
+		box.rail:SetKids(win.at, lined and heads or nil)
 	end
 	if math.abs(tall - page:GetHeight()) > 1 then page:SetHeight(tall) end
 	if math.abs(tall - box.content:GetHeight()) > 0.5 then box.content:SetHeight(tall) end
@@ -665,6 +709,13 @@ local briefed, saying = {}, {}
 -- A room's words asked: whether they changed.
 local function Brief(key, list)
 	local n = 0
+	-- (Its addon off: the room says so, whatever that addon's own words would be.)
+	local idle = Idle(ROOM[key]) and ROOM[key].idle.sub
+	if idle then
+		if briefed[key] == idle then return false end
+		briefed[key] = idle
+		return true
+	end
 	for i, fn in ipairs(list) do
 		-- (Each on the clock.)
 		local from = debugprofilestop()
@@ -735,7 +786,8 @@ end
 -- with the tab: `width`, `origin`, `room` (the room's page), `strip` (the tabs) and `above` (how far up their top
 -- is, for what stands at their right end).
 -- A tab with one section has no caption (the tab says it). A `Fit(height)` a section gives that frame is told the
--- room under the tabs: what it holds scrolls there and the tabs stay. The tabs are the room's lines on the rail.
+-- room under the tabs: what it holds scrolls there and the tabs stay, and the window's own scroll stands still while
+-- that tab is open (one bar). The tabs are the room's lines on the rail.
 local function Tabbed(page, room, list, top)
 	local panes, by, labels = {}, {}, {}
 	for _, section in ipairs(list) do
@@ -785,6 +837,8 @@ local function Tabbed(page, room, list, top)
 			if pane.frame then pane.frame:SetShown(pane == open) end
 		end
 		self.open = open
+		-- (A tab fitted to the room scrolls by itself: the window's own scroll stands still, so there is one bar.)
+		self.scrollsItself = rawget(open.frame, "Fit") ~= nil or nil
 		if tabs.selected ~= open.at then
 			self.telling = true
 			tabs:Select(open.at)
@@ -799,6 +853,7 @@ local function Tabbed(page, room, list, top)
 		-- (A click, with the room on show: its line on the rail, the room at its top, measured again.)
 		if win.open and win.pages[win.at] == page then
 			win.box.rail:SetKid(page.part)
+			win.box.scroll:Rest(page.scrollsItself == true)
 			local at = win.box.scroll:GetVerticalScroll()
 			if issecretvalue(at) or at ~= 0 then win.box.scroll:SetVerticalScroll(0) end
 			UI.FadeIn(page.open.frame, W.FADE)
@@ -835,6 +890,56 @@ local function Turn()
 	win.turn, win.turnFrom = (win.turn or 0) + 1, debugprofilestop()
 end
 
+-- The page of a room whose addon is off (ROOMS' `idle`): the addon's mark at the left, what it does in two lines
+-- beside it, what it changes in red, and the button that turns it on. The button is the part's row on Home: in a walk
+-- it goes through the walk's plan, so Finish keeps it and closing puts it back.
+-- (MARK: the mark's size, GAP: from the mark to the words, LINES: between two lines, WARN: over the red line, BUTTON:
+-- over the button, its height, and the room its words keep each side.)
+local IDLE = { MARK = 32, GAP = 14, LINES = 4, WARN = 10, BUTTON = 16, HIGH = 26, SIDE = 18 }
+local function IdlePage(page, top, room)
+	local idle, folder = room.idle, Idle(room)
+	local f = CreateFrame("Frame", nil, page)
+	f:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -6)
+	f.mark = f:CreateTexture(nil, "ARTWORK")
+	f.mark:SetSize(IDLE.MARK, IDLE.MARK)
+	f.mark:SetPoint("TOPLEFT")
+	Theme.Icon(f.mark, "Interface\\AddOns\\" .. folder .. "\\Media\\" .. folder .. "Mark")
+	local x, wide = IDLE.MARK + IDLE.GAP, page.width - IDLE.MARK - IDLE.GAP
+	local last
+	f.lines = {}
+	for i, line in ipairs(idle.lines) do
+		local text = UI.Text(f, line, UI.TYPE.body, false, C.text)
+		text:SetJustifyH("LEFT")
+		text:SetWordWrap(true)
+		text:SetWidth(wide)
+		if last then text:SetPoint("TOPLEFT", last, "BOTTOMLEFT", 0, -IDLE.LINES) else text:SetPoint("TOPLEFT", x, 0) end
+		f.lines[i], last = text, text
+	end
+	f.warn = UI.Text(f, idle.warn, UI.TYPE.label, true, C.bad)
+	f.warn:SetJustifyH("LEFT")
+	f.warn:SetWordWrap(true)
+	f.warn:SetWidth(wide)
+	f.warn:SetPoint("TOPLEFT", last, "BOTTOMLEFT", 0, -IDLE.WARN)
+	local title = C_AddOns.GetAddOnMetadata(folder, "X-Shy-Feature") or room.label
+	f.on = UI.Button(f, idle.button:format(title), nil, function()
+		if Shy.Parts and Shy.Parts.Turn then Shy.Parts.Turn(folder, true) end
+	end)
+	f.on:SetPrimary(true)
+	f.on:SetPoint("TOPLEFT", f.warn, "BOTTOMLEFT", 0, -IDLE.BUTTON)
+	f:SetSize(page.width, IDLE.MARK)
+	-- (As tall as what it holds: from its top to the button's foot. The button as wide as its words in the font
+	-- worn now, never cut.)
+	local function Fit()
+		f.on:SetSize(math.ceil(f.on.text:GetUnboundedStringWidth()) + 2 * IDLE.SIDE, IDLE.HIGH)
+		local high = IDLE.HIGH + IDLE.BUTTON + IDLE.WARN + f.warn:GetStringHeight()
+		for _, text in ipairs(f.lines) do high = high + text:GetStringHeight() end
+		f:SetHeight(math.max(IDLE.MARK, high + IDLE.LINES * (#f.lines - 1)))
+	end
+	Fit()
+	page.idle = f
+	return f, Fit
+end
+
 -- One of ours: its heading, then what the core builds for it and every section registered for it, top down.
 -- Always made in a job's turns (Begin): job.page is the page from the first turn on.
 local function OurPage(room, ahead, job)
@@ -844,17 +949,25 @@ local function OurPage(room, ahead, job)
 	page:SetPoint("TOPLEFT", W.IN, 0)
 	page:SetSize(win.pageW, win.pageH)
 	page.width, page.refresh, page.paged = win.pageW, {}, room.paged or room.tabbed
+	page.mold = job.mold
 	page.origin = CreateFrame("Frame", nil, page)
 	page.origin:SetSize(win.pageW, 1)
 	page.origin:SetPoint("BOTTOMLEFT", page, "TOPLEFT", 0, room.ask and -UI.LEAD_H or 0)
+	local idle = Idle(room) ~= nil
 	if room.ask then
 		page.lead = UI.Lead(page, win.pageW)
 		page.lead:SetPoint("TOPLEFT")
-		page.lead:Set(room.ask, room.lead)
+		page.lead:Set(room.ask, idle and room.idle.lead or room.lead)
 	end
-	local top = page.origin
 	-- (Each part of a room on the clock as it is made, and as it reads its settings again at every showing.)
 	page.read = {}
+	-- (Its addon off: that page alone. What the addon registered waits for it to be on.)
+	if idle then
+		local _, fit = IdlePage(page, page.origin, room)
+		page.refresh[1], page.read[1] = fit, ("hub: %s, its page while off measured"):format(room.key)
+		return page
+	end
+	local top = page.origin
 	local from = debugprofilestop()
 	if Build[room.key] then
 		top = Build[room.key](page, top) or top
@@ -913,7 +1026,7 @@ local function Kept(key, job)
 	local page = job.page
 	page.whole = true
 	win.kept[key] = win.kept[key] or {}
-	win.kept[key][job.width] = page
+	win.kept[key][job.mold] = page
 	if not win.pages[key] then win.pages[key] = page end
 	if win.open and win.at == key and win.pages[key] == page and page:IsShown() then
 		Hub.Grew()   -- (on show as it came whole: measured again, its heads on the rail)
@@ -922,7 +1035,7 @@ local function Kept(key, job)
 	end
 end
 local function Begin(key, ahead)
-	local job = { width = win.pageW, ahead = ahead }
+	local job = { mold = Mold(key), ahead = ahead }
 	job.co = coroutine.create(function()
 		local page = OurPage(ROOM[key], ahead, job)
 		-- (Made as it shows: read once the window has placed it, as a room is read on show.)
@@ -954,11 +1067,11 @@ function Shy.HubAhead(key)
 	if not ROOM[key] then return end
 	Shy.HubWarm(function(deadline)
 		if win.guest or not win.box then return false end
-		local width = win.pageW
-		local kept = win.kept[key] and win.kept[key][width]
+		local mold = Mold(key)
+		local kept = win.kept[key] and win.kept[key][mold]
 		if kept and not building[key] then return true end
 		if not building[key] then Begin(key, true) end
-		return Finish(key, deadline) and not building[key] and win.kept[key] ~= nil and win.kept[key][width] ~= nil
+		return Finish(key, deadline) and not building[key] and win.kept[key] ~= nil and win.kept[key][mold] ~= nil
 	end, false, key)
 end
 
@@ -1019,17 +1132,18 @@ local function Show()
 	lap = Lap("hub: the rail told", lap)
 	local key = win.at
 	local job = building[key]
-	-- (Begun for another width: let go, and begun again for this one.)
-	if job and job.width ~= win.pageW then
+	local mold = Mold(key)
+	-- (Begun for another width, or with its addon on or off since: let go, and begun again for this one.)
+	if job and job.mold ~= mold then
 		if job.page then job.page:Hide() end
 		building[key], job = nil, nil
 	end
 	local page = win.pages[key]
-	-- (Laid out for another width, the window maximized or put back: the room as built for this width when
-	-- it last stood at it, else built for it now.)
-	if page and page.width ~= win.pageW then
+	-- (Laid out for another width, the window maximized or put back, or its addon turned on or off: the room as
+	-- built for this when it last stood so, else built for it now.)
+	if page and page.mold ~= mold then
 		page:Hide()
-		page = win.kept[key] and win.kept[key][win.pageW]
+		page = win.kept[key] and win.kept[key][mold]
 		if page then
 			page.lined = nil   -- (its heads go on the rail again as it is measured)
 			win.pages[key] = page
@@ -1114,6 +1228,7 @@ local function Glide(room, key)
 	if page and page.paged then
 		page:Part(key)
 		box.rail:SetKid(page.part)
+		box.scroll:Rest(page.scrollsItself == true)
 		box.scroll:SetVerticalScroll(0)
 		for _, fresh in ipairs(page.refresh or {}) do fresh() end
 		UI.FadeIn(page, W.FADE)
@@ -1149,11 +1264,12 @@ local function InView()
 		win.picked = nil
 	end
 	local key
-	for i, head in ipairs(page.heads) do
+	local heads = page.railHeads or page.heads   -- (as the room was last measured: Measure)
+	for i, head in ipairs(heads) do
 		local at = HeadAt(page, head)
-		if at and (at - now <= W.AIR * 3 or (far > 0 and now >= far - 1 and i == #page.heads)) then key = head.key end
+		if at and (at - now <= W.AIR * 3 or (far > 0 and now >= far - 1 and i == #heads)) then key = head.key end
 	end
-	box.rail:SetKid(key or (page.heads[1] and page.heads[1].key))
+	box.rail:SetKid(key or (heads[1] and heads[1].key))
 end
 
 local function Gliding(elapsed)
@@ -1192,7 +1308,7 @@ local function Lay(_, width, height)
 		-- (Shown whole only where it isn't up (back from a guest) or for another width: a height alone is the room
 		-- fitted, not read again.)
 		local page = win.pages[win.at]
-		if not page or page ~= win.shown or page.width ~= win.pageW then
+		if not page or page ~= win.shown or page.mold ~= Mold(win.at) then
 			Show()
 		else
 			Fit(not win.sizing)
@@ -1207,11 +1323,15 @@ Hub.IN = W.IN
 Hub.PAD = W.PAD   -- (what a bar at the window's foot stands its own words in by, to meet the room's)
 
 -- The rooms as the rail lists them. A room an addon brings (`owned`) is listed only once that addon has filled
--- it, so switching the addon off takes its room with it rather than leaving an empty one (Keys without ShyKeys).
+-- it, so switching the addon off takes its room with it rather than leaving an empty one. A room with an idle page
+-- (Keys) stays, and turns its addon on from there.
 -- The list is the same set up or setting up: the walk keeps these rows.
 -- (A room is there once filled, and an addon's only while that addon is on: asleep, Shy.addons leaves it out.)
 local function Filled(room)
 	if not room.owned then return true end
+	-- (One with a page while its addon is off is listed while that addon can be turned on: installed, on Home.)
+	local idle = Idle(room)
+	if idle then return Shy.Parts ~= nil and Shy.Parts.Has(idle) end
 	return sections[room.key] ~= nil and (room.owned == true or Shy.addons[room.owned] ~= nil)
 end
 function Hub.Rooms()
@@ -1233,8 +1353,9 @@ local function Rows()
 	keys = table.concat(keys, " ")
 	if keys == win.rooms then return false end
 	win.rooms = keys
+	-- (Laid out once, by SetItems.)
 	for _, room in ipairs(ROOMS) do
-		rail:SetKids(room.key, nil)
+		rail:SetKids(room.key, nil, true)
 		rail:SetDone(room.key, false)
 	end
 	rail:SetItems(rooms)
@@ -1311,7 +1432,8 @@ local function Create()
 	box.mode:Hide()
 	-- Lent: the foot the guest's walk stands on, a rule over it across the window.
 	local foot = CreateFrame("Frame", nil, box)
-	UI.PlaceFoot(foot, box, 2)   -- (inside the look's border: a border inside the window's edge stays in sight)
+	-- (Inside the look's frame, meeting it alike on the left, the right and the bottom: UI.BodyFlush.)
+	UI.PlaceFoot(foot, box)
 	foot:SetHeight(W.WALK)
 	-- It runs under the rail and the room alike, so it is a surface of its own: one opaque ground under the foot's
 	-- band, or the rail's darker ground and the rule beside it show through and cut the foot in two.
@@ -1405,8 +1527,13 @@ local function Create()
 		if win.soon and now >= win.soon then win.soon, due = nil, true end
 		if win.settled and now >= win.settled then win.settled, due, settled = nil, true, true end
 		if not due then return end
+		-- (What the measure cost comes off the share of a turn in the same frame: win.driver.)
+		local from = debugprofilestop()
 		Measure()
 		if settled then Shy.HubBriefStale() end
+		local frame = GetTime()
+		win.spent = (win.spentAt == frame and win.spent or 0) + debugprofilestop() - from
+		win.spentAt = frame
 	end)
 	function win.Beating()
 		if win.beating then return end
@@ -1433,7 +1560,8 @@ local function Create()
 		win.fresh = nil
 		if (warmers[1] or aheads[1]) and not win.glide and not fresh then
 			Turn()
-			local deadline = debugprofilestop() + W.WARM
+			-- (The window's share of a frame: less what a measure already took in this one.)
+			local deadline = debugprofilestop() + W.WARM - (win.spentAt == GetTime() and win.spent or 0)
 			-- What the room in sight lacks, first.
 			while warmers[1] and debugprofilestop() < deadline do
 				local job = warmers[1]
@@ -1826,13 +1954,9 @@ function Addon:OpenOptions()
 	Hub.Open(self)
 end
 
--- Home's sizes, and a tile's.
+-- The band's sizes, and a tile's.
 -- RING: the face's ring, its art's size (the dial's); FACE: the face inside it.
--- FIRST: the first caption under the band; BELOW: a caption's top to its tiles'; NEXT: the last row to the next caption.
-local HOME = { BANNER = 64, EDGE = 3, TILE = 64, GAP = 4, ACROSS = 3, ICON = 32, RING = 42, FACE = 28, FIRST = 40, BELOW = 24,
-	NEXT = 26,
-	-- Your setup: a line a room, three across, ROW tall.
-	ROW = 34, GLYPH = 16 }
+local HOME = { BANNER = 64, EDGE = 3, TILE = 64, ICON = 32, RING = 42, FACE = 28 }
 
 local function First() return (UnitName("player")) end
 
@@ -1881,6 +2005,8 @@ local function Again()
 	if not win.guest then rail:SetSubs(Briefs()) end
 	local page = win.pages and win.pages[win.at]
 	if not page then return end
+	-- (Its addon came or went: the other page, the addon's own or the one that turns it on.)
+	if page.mold ~= Mold(win.at) then return Show() end
 	for _, fresh in ipairs(page.refresh or {}) do fresh() end
 	page.lined = nil
 	Measure("walk")
@@ -1952,118 +2078,8 @@ function Hub.Band(parent, width)
 	return band
 end
 
--- Home: who you are playing, then every other room with what it holds now, a click from it. Under them, your
--- setup as a whole: shared as a code, walked through again, or put away for the game's own UI.
-function Build.home(page)
-	local S = Shy.Setup
-	local banner = Hub.Band(page, page.width)
-	banner:SetPoint("TOPLEFT")
-
-	local arrange = Shy.HUD.LayoutButton(banner, 130)
-	arrange:SetHeight(30)
-	arrange:SetPoint("RIGHT", -16, 0)
-	arrange:SetPrimary(true)
-	Help(arrange, "Edit Mode","Move the game's pieces and the addons' in one editor. Click a piece for its settings.")
-	banner:EndAt(arrange)
-
-	-- A line a room: its glyph, its name, what it holds now. Three across.
-	local caption = Hub.Caption(page, page.width, "Your setup")
-	caption:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -HOME.FIRST + 14)
-	-- Whether the addons' data was made for this game (Client.lua), where the caption's rule ends: quiet when it was.
-	local data = UI.Text(page, "", UI.TYPE.note, false, C.dim)
-	data:SetPoint("RIGHT", caption, "RIGHT")
-	Hub.dataLine = data
-	local wide = (page.width - (HOME.ACROSS - 1) * HOME.GAP * 2) / HOME.ACROSS
-	local rows = {}
-	Hub.rows = rows
-	local function Row(i)
-		local row = rows[i]
-		if row then return row end
-		row = CreateFrame("Button", nil, page)
-		row:SetSize(wide, HOME.ROW)
-		row:SetPoint("TOPLEFT", caption, "BOTTOMLEFT", ((i - 1) % HOME.ACROSS) * (wide + HOME.GAP * 2),
-			-(HOME.GAP + 4 + math.floor((i - 1) / HOME.ACROSS) * (HOME.ROW + HOME.GAP)))
-		row.light = UI.RowLight(row)
-		row.glyph = row:CreateTexture(nil, "ARTWORK")
-		row.glyph:SetPoint("LEFT", UI.ROW_INSET, 0)
-		row.name = UI.Text(row, "", UI.TYPE.body, true, C.text)
-		row.name:SetPoint("TOPLEFT", row.glyph, "TOPRIGHT", 8, 6)
-		row.said = UI.Text(row, "", UI.TYPE.note, false, C.dim)
-		row.said:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
-		row.said:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-		row.said:SetWordWrap(false)
-		row:SetScript("OnEnter", function(self) self.light:Set(true) end)
-		row:SetScript("OnLeave", function(self) self.light:Set(false) end)
-		row:SetScript("OnClick", function(self)
-			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-			Hub.Open(self.room.key, win.here)
-		end)
-		rows[i] = row
-		return row
-	end
-
-	-- The whole of it, under the rooms: as a code for a friend, the walk again, and everything of ours off.
-	local over = Hub.Caption(page, page.width, "Share or start over")
-	local share, again, leave
-	if Shy.Share and Shy.Share.Window then
-		share = UI.Button(page, "Share your setup", 170, function() Shy.Share.Window.Open() end)
-		share:SetHeight(26)
-		Help(share, "Share your setup", "Copy your setup as a code for a friend, or take a friend's code in.")
-	end
-	if S and S.Again then
-		again = UI.Button(page, "Walk through setup", 170, function() S.Again() end)
-		again:SetHeight(26)
-		Help(again, "Walk through setup", "Goes through every page again. Nothing changes until you press Save changes there.")
-	end
-	if Shy.Leave and Shy.Leave.Open then
-		leave = UI.Button(page, "Back to the game's UI", 170, function()
-			Hub.Close()
-			Shy.Leave.Open()
-		end)
-		leave:SetHeight(26)
-		Help(leave, "Back to the game's UI", "Shows what gets put back, then turns everything of ours off for this character.")
-	end
-
-	page.refresh[#page.refresh + 1] = function()
-		banner:Tell(false)
-		local said, n = Briefs(), 0
-		for _, room in ipairs(ROOMS) do
-			if room.key ~= "home" and Filled(room) then
-				n = n + 1
-				local row = Row(n)
-				row.room = room
-				UI.GlyphArt(row.glyph, room.glyph)
-				row.glyph:SetSize(HOME.GLYPH, HOME.GLYPH)
-				UI.Tint(row.glyph, C.dim)
-				row.name:SetText(room.label)
-				row.said:SetText(said[room.key] or room.says or "")
-				row:Show()
-			end
-		end
-		for i = n + 1, #rows do rows[i]:Hide() end
-		local tall = HOME.GAP + 4 + math.ceil(n / HOME.ACROSS) * (HOME.ROW + HOME.GAP)
-		over:ClearAllPoints()
-		over:SetPoint("TOPLEFT", caption, "BOTTOMLEFT", 0, -(tall + HOME.NEXT - 8))
-		over:SetShown(share ~= nil or again ~= nil or leave ~= nil)
-		local last = over
-		for _, button in ipairs({ share or false, again or false, leave or false }) do
-			if button then
-				button:ClearAllPoints()
-				if last == over then
-					button:SetPoint("TOPLEFT", over, "BOTTOMLEFT", 0, -10)
-				else
-					button:SetPoint("LEFT", last, "RIGHT", 10, 0)
-				end
-				last = button
-			end
-		end
-		local words, color
-		if Shy.DataCheck then words, color = Shy.DataCheck.Words() end
-		data:SetText(words or "")
-		UI.Ink(data, color or C.dim)
-		caption.rule:SetPoint("RIGHT", caption, "RIGHT", words and -(data:GetStringWidth() + 10) or 0, 0)
-	end
-end
+-- Home is one page, the same setting up and set up: who you are playing, how much of the family is on, and the list
+-- of it (Features.lua fills it). The rail beside it says what every other room holds.
 
 -- Screen: where everything stands. Its size and the console are other files' sections.
 
@@ -2293,7 +2309,8 @@ do
 	for _, room in ipairs(ROOMS) do
 		if room.key ~= "settings" and room.key ~= "game" then Door(room.key, room.label, room.says, room.words) end
 	end
-	Door("home", "Walk through setup", "Go through every page again, with nothing kept until you save.", "setup wizard start over again reset")
+	Door("home", "Start over", "Pick Recommended or Everything again. You try it first, and one press puts it back.",
+		"setup wizard walk through again reset preset recommended everything")
 	Door("home", "Back to the game's UI", "Turn everything of ours off for this character and put the game's own back.",
 		"uninstall remove disable leave default blizzard off")
 	Door("theme", "Ready-made themes", "Pick a whole look in one click.", "preset look style skin")
@@ -2430,6 +2447,54 @@ function Shy.Monitor(view, key)
 	local addon = MonitorLoaded()
 	if not addon then return false end
 	addon:Open(view, key)
+	return true
+end
+
+-- Plugins of the task manager: rooms another addon adds to its window, down a rail at its left. A plugin registers
+-- here, not with the monitor, so it doesn't matter which loads first. The monitor reads the list as it loads and
+-- hears later ones on the bus (SHY_MONITOR_PLUGIN). With none, the window is the plain task manager.
+--   Shy.MonitorPlugin(def)   def: { id, addon, rooms = { ... }, views = { ... } } (ShyMonitor's Rooms.lua reads it).
+--                            The same id again replaces the one before
+--   Shy.MonitorPlugins()     the list, in the order they came
+local monitorPlugins = {}
+function Shy.MonitorPlugin(def)
+	if type(def) ~= "table" or not def.id then return end
+	local at = #monitorPlugins + 1
+	for i, each in ipairs(monitorPlugins) do
+		if each.id == def.id then at = i end
+	end
+	monitorPlugins[at] = def
+	Shy:Fire("SHY_MONITOR_PLUGIN", def)
+end
+function Shy.MonitorPlugins() return monitorPlugins end
+
+-- Lines another addon adds to a place's right-click menu (a row of the quest card, a pin on the map). The menus that
+-- show a place call Write after their own rows. With nothing added it writes nothing and the menus stay as they are.
+--   Shy.PlaceLines.Add(id, fn)       fn(root, place) writes its rows. The same id again replaces it
+--   Shy.PlaceLines.Write(root, place) every addon's rows after a divider: true when any wrote one
+--   Shy.PlaceLines.Any()             whether anything is added
+-- place: { map, x, y (shares of the map), title, npc (a creature's id), quest }
+local placeLines = { list = {} }
+Shy.PlaceLines = placeLines
+function placeLines.Add(id, fn)
+	local list = placeLines.list
+	for _, each in ipairs(list) do
+		if each.id == id then
+			each.fn = fn
+			return
+		end
+	end
+	list[#list + 1] = { id = id, fn = fn }
+end
+function placeLines.Any() return #placeLines.list > 0 end
+function placeLines.Write(root, place)
+	local list = placeLines.list
+	if #list == 0 or not (root and place and place.map and place.x and place.y) then return false end
+	root:CreateDivider()
+	for _, each in ipairs(list) do
+		local ok, err = pcall(each.fn, root, place)
+		if not ok then geterrorhandler()(err) end
+	end
 	return true
 end
 -- /shy monitor: its window, opened or closed. With an addon's name, at that addon; "errors", the errors caught.

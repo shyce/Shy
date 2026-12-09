@@ -235,7 +235,12 @@ local function Step(_, elapsed)
 	if root and root:IsShown() then
 		local x, y = GetCursorPosition()
 		local s = UIParent:GetEffectiveScale()
-		root.lens:SetPoint("CENTER", root, "BOTTOMLEFT", x / s, y / s)
+		x, y = x / s, y / s
+		-- (Placed again only when the mouse moved.)
+		if x ~= root.lensX or y ~= root.lensY then
+			root.lensX, root.lensY = x, y
+			root.lens:SetPoint("CENTER", root, "BOTTOMLEFT", x, y)
+		end
 		if level ~= target then
 			level = Toward(level, target, elapsed)
 			root:SetAlpha(level)
@@ -247,7 +252,8 @@ local function Step(_, elapsed)
 		local now = frame:GetAlpha()
 		if issecretvalue(now) or abs(now - w.set) > 0.01 then
 			seen[frame] = nil   -- something else sets its alpha now: it is theirs
-		else
+		elseif w.level ~= w.target or w.target == 0 then
+			-- (Set only while it fades.)
 			w.level = Toward(w.level, w.target, elapsed)
 			if w.level == 0 and w.target == 0 then
 				frame:SetAlpha(w.base)

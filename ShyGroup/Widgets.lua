@@ -292,9 +292,10 @@ function W.Waiting()
 	return n
 end
 
--- Player-written chat text: Blizzard font objects, which cover every alphabet.
+-- Player-written chat text: the game's own text font objects, which cover every alphabet and wear the window's
+-- text face. One face for what people wrote, at two sizes (a whisper, a line in a row).
 function W.ChatText(parent, color, small)
-	local fs = UI.Words(parent, small and GameFontHighlightSmall or ChatFontNormal, color)
+	local fs = UI.Words(parent, small and GameFontHighlightSmall or GameFontHighlight, color)
 	fs:SetJustifyV("TOP")
 	return fs
 end
@@ -480,6 +481,54 @@ function W.Button(parent, text, width, onClick, primary, font)
 	return b
 end
 
+-- A quiet button, for a row's own action: a glyph and a word in your color, no plate until the mouse is on it
+-- (UI.Press, bare). A list of these reads as a column of words, where the one filled button stands out.
+--   b:SetLabel(text)   b:SetGlyph(name | file)   b:SetOn(on, why)   b.width: as wide as it says
+local QUIET = { H = 22, PAD = 8, GLYPH = 12, GAP = 5, OFF = 0.4 }
+function W.Quiet(parent, text, onClick)
+	local b = CreateFrame("Button", nil, parent)
+	b:SetHeight(QUIET.H)
+	b.glyph = b:CreateTexture(nil, "ARTWORK")
+	b.glyph:SetPoint("LEFT", QUIET.PAD, 0)
+	UI.Tint(b.glyph, C.face)
+	b.glyph:Hide()
+	b.text = UI.Text(b, "", UI.TYPE.label, true, C.face)
+	b.text:SetPoint("RIGHT", -QUIET.PAD, 0)
+	b:SetScript("OnEnter", function(self)
+		if self.dimmed and self.why then UI.Tip(self, self.text:GetText(), self.why, { side = "RIGHT" }) end
+	end)
+	b:SetScript("OnLeave", function(self)
+		if self.why then UI.TipHide(self) end
+	end)
+	b:SetScript("OnClick", function(self)
+		if self.dimmed then return end
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		onClick(self)
+	end)
+	UI.Press(b, { bare = true, sink = { b.text } })
+	local function Fit(self)
+		local glyph = self.glyph:IsShown() and (self.glyph:GetWidth() + QUIET.GAP) or 0
+		self.width = math.ceil(self.text:GetStringWidth() + glyph) + QUIET.PAD * 2
+		self:SetWidth(self.width)
+	end
+	function b:SetLabel(words)
+		self.text:SetText(words)
+		Fit(self)
+	end
+	function b:SetGlyph(name)
+		self.glyph:SetShown(name ~= nil)
+		if name and not UI.GlyphArt(self.glyph, name) then self.glyph:SetSize(QUIET.GLYPH, QUIET.GLYPH) end
+		Fit(self)
+	end
+	function b:SetOn(on, why)
+		self.dimmed = not on
+		self.why = (not on and why) or nil
+		self:SetAlpha(on and 1 or QUIET.OFF)
+	end
+	b:SetLabel(text)
+	return b
+end
+
 -- The core's menu button, plated as every button here: write(root) builds the
 -- menu, which opens at least as wide as the button.
 function W.MenuButton(parent, text, width, write, tip)
@@ -488,12 +537,13 @@ function W.MenuButton(parent, text, width, write, tip)
 	return b
 end
 
--- [-] value [+]. opts: min, max (the ends dim there), tip. The wheel steps it
--- too; Shift steps by five.
+-- [-] value [+]. opts: min, max (the ends dim there), tip, width, and say: function() -> words, color, said between
+-- the two in place of the value (a count out of the value: "1/3"). The wheel steps it too; Shift steps by five.
+W.STEPPER = { WIDTH = 64, HEIGHT = 20 }
 function W.Stepper(parent, get, change, opts)
 	opts = opts or {}
 	local f = CreateFrame("Frame", nil, parent)
-	f:SetSize(64, 20)
+	f:SetSize(opts.width or W.STEPPER.WIDTH, W.STEPPER.HEIGHT)
 	local function Step(delta)
 		change(IsShiftKeyDown() and delta * 5 or delta)
 	end
@@ -503,7 +553,7 @@ function W.Stepper(parent, get, change, opts)
 	local plus = W.Button(f, "+", 18, function() Step(1) end)
 	plus:SetHeight(18)
 	plus:SetPoint("RIGHT")
-	f.value = UI.Text(f, "", UI.TYPE.title, true)
+	f.value = UI.Text(f, "", opts.say and UI.TYPE.label or UI.TYPE.title, true)
 	f.value:SetPoint("CENTER")
 	f:EnableMouse(true)
 	f:EnableMouseWheel(true)
@@ -511,9 +561,17 @@ function W.Stepper(parent, get, change, opts)
 	if opts.tip then W.Tip(f, opts.tip[1], opts.tip[2]) end
 	function f:Refresh()
 		local v = get()
-		self.value:SetText(v)
+		if opts.say then
+			local words, color = opts.say()
+			self.value:SetText(words)
+			UI.Ink(self.value, color or C.text)
+		else
+			self.value:SetText(v)
+		end
 		minus:SetOn(opts.min == nil or v > opts.min)
-		plus:SetOn(opts.max == nil or v < opts.max)
+		local top = opts.max
+		if type(top) == "function" then top = top() end
+		plus:SetOn(top == nil or v < top)
 	end
 	return f
 end
@@ -630,7 +688,7 @@ function W.ChatInput(parent, width, onSend, placeholderText)
 	local box = CreateFrame("EditBox", nil, parent)
 	box:SetSize(width, 24)
 	box:SetAutoFocus(false)
-	box:SetFontObject(ChatFontNormal)
+	box:SetFontObject(GameFontHighlight)
 	box:SetTextInsets(8, 8, 0, 0)
 	box:SetMaxLetters(255)
 	UI.Skin(box)
@@ -693,23 +751,32 @@ function W.List(parent, width, height, rowHeight, create, update)
 	return scroll
 end
 
--- List row: hover border, a left edge for the class color (row.edge, set by
--- the caller) and an accent fill when selected.
-local ROW_SELECTED = W.Alpha(C.fill, 0.5)
+-- List row: no box. A hairline under it and the family's row light (UI.RowLight): a wash under the mouse, held
+-- while it is the picked one. A person's class is their icon and their name's color: no other color on a row.
+local ROW = { RULE = 1 }
+W.ROW = ROW
 
 function W.Row(parent)
 	local row = CreateFrame("Button", nil, parent)
-	UI.Skin(row, C.row, C.rowEdge)
-	row.edge = row:CreateTexture(nil, "ARTWORK")
-	row.edge:SetPoint("TOPLEFT")
-	row.edge:SetPoint("BOTTOMLEFT")
-	row.edge:SetWidth(3)
+	-- (The rule stands in the gap under the row, so the light never covers it.)
+	row.rule = row:CreateTexture(nil, "BACKGROUND")
+	UI.Paint(row.rule, C.border, UI.RULE.row)
+	row.rule:SetHeight(ROW.RULE)
+	row.rule:SetPoint("TOPLEFT", row, "BOTTOMLEFT")
+	row.rule:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT")
+	row.light = UI.RowLight(row)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	row:SetScript("OnEnter", function(self) UI.SetBorder(self, C.hot) end)
-	row:SetScript("OnLeave", function(self) UI.SetBorder(self, C.rowEdge) end)
+	row:SetScript("OnEnter", function(self)
+		self.over = true
+		self.light:Set(true, self.selected)
+	end)
+	row:SetScript("OnLeave", function(self)
+		self.over = false
+		self.light:Set(false, self.selected)
+	end)
 	function row:SetSelected(on)
-		self.selected = on
-		UI.SetFill(self, on and ROW_SELECTED or C.row)
+		self.selected = on and true or false
+		self.light:Set(self.over, self.selected)
 	end
 	return row
 end
@@ -811,13 +878,15 @@ end
 
 function W.PersonMenu(owner, name, info)
 	local p = ns.People.Get(name)
+	-- (The menu hangs from the person's row. Whisper is the main row. What drops them is marked, and a
+	-- conversation is cleared only on a second click.)
 	Shy.UI.ContextMenu(owner, function(root)
 		root:CreateTitle(name)
 		root:CreateButton("Whisper", function()
 			-- Registered first, so their reply is kept in Replies.
 			ns.People.Ensure(name, info)
 			ChatFrameUtil.SendTell(name)
-		end)
+		end):SetPrimary()
 		root:CreateButton("Invite", function() ns.People.Invite(name) end)
 		if p and #p.thread > 0 then
 			root:CreateButton("Open conversation", function() ns.Window.ShowThread(name) end)
@@ -827,15 +896,15 @@ function W.PersonMenu(owner, name, info)
 		end
 		root:CreateDivider()
 		root:CreateButton("Not interested", function() ns.People.Pass(name) end)
-		if ns.People.IsIgnored(name) then
-			root:CreateButton("Stop ignoring", function() ns.People.Unignore(name) end)
-		else
-			root:CreateButton("Ignore", function() ns.People.Ignore(name) end)
-		end
+		root:CreateCheckbox("Ignore", function() return ns.People.IsIgnored(name) end, function()
+			if ns.People.IsIgnored(name) then ns.People.Unignore(name) else ns.People.Ignore(name) end
+		end)
 		if p and #p.thread > 0 then
-			root:CreateButton("Clear conversation", function() ns.People.Forget(name) end)
+			local clear = root:CreateButton("Clear conversation", function() ns.People.Forget(name) end)
+			clear:SetDanger()
+			clear:SetConfirm("Clear it?")
 		end
-	end)
+	end, { row = owner })
 end
 
 -- Classes
@@ -852,7 +921,7 @@ end
 --   W.DropClashes(set, role) -> words for the picks a role took away, or nil (they're dropped from the set)
 local STRIP = { SIZE = Shy.Slot.SIZES.compact, GAP = 4, CROP = 0.018,
 	ART = "Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes",
-	BACK = 0.32, CANT = 0.16, LINE = 2, LINE_GAP = 3, LINE_IN = 2 }
+	BACK = 0.32, CANT = 0.16, LINE = 2, LINE_GAP = 3, LINE_IN = 2, NONE = 0.6 }
 W.STRIP = STRIP
 -- How each state wears the icon: its alpha, greyed, the slot dimmed, lit.
 local STRIP_LOOK = {
@@ -899,6 +968,35 @@ function W.DropClashes(set, role)
 	if #dropped == 1 then return dropped[1] .. " is off. " .. why .. "." end
 	return table.concat(dropped, ", ", 1, #dropped - 1) .. " and " .. dropped[#dropped] .. " are off. They can't "
 		.. (CANT_DO[role] or role) .. "."
+end
+
+-- What a reply does once it is said, as a mark: a glyph by name, or a file. W.ActMark(texture, act, size) draws it.
+W.ACT_MARK = { invite = Shy.Skin.GLYPH.invite, send = "talk", pass = "skip", clear = "abandon" }
+function W.ActMark(texture, act, size)
+	if not UI.GlyphArt(texture, W.ACT_MARK[act] or W.ACT_MARK.send) then texture:SetSize(size, size) end
+end
+
+-- Someone's class as a square icon in the family's slot. icon:Set(class): nil shows the empty slot.
+function W.ClassIcon(parent, size)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetSize(size, size)
+	f.icon = f:CreateTexture(nil, "ARTWORK")
+	f.icon:SetAllPoints()
+	f.icon:SetTexture(STRIP.ART)
+	f.slot = Shy.Slot.New(f, { to = f.icon, size = size, slim = true })
+	-- A class not known yet: the family's group mark, dim, in the slot.
+	f.none = f:CreateTexture(nil, "ARTWORK")
+	f.none:SetPoint("CENTER")
+	f.none:SetSize(size * STRIP.NONE, size * STRIP.NONE)
+	UI.Mipped(f.none, T.mark)
+	UI.Tint(f.none, C.dim)
+	function f:Set(class)
+		local at = class and CLASS_ICON_TCOORDS[class]
+		self.icon:SetShown(at ~= nil)
+		self.none:SetShown(at == nil)
+		if at then self.icon:SetTexCoord(at[1] + STRIP.CROP, at[2] - STRIP.CROP, at[3] + STRIP.CROP, at[4] - STRIP.CROP) end
+	end
+	return f
 end
 
 function W.ClassStrip(parent, opts)
@@ -953,6 +1051,236 @@ function W.ClassStrip(parent, opts)
 				b.line:SetShown(look[4])
 			end
 		end
+	end
+	return f
+end
+
+-- The lineup
+--
+-- The group as seats, one for each player you want, by role. A seat taken wears its player's class, their role at
+-- its corner and their name under it. An open seat wears the role it waits for. Over each role: how many you have out
+-- of how many you want, with - and + to want fewer or more.
+--   local lineup = W.Lineup(parent, { role = fn() -> role | false, pick = fn(role) })
+--       role: the role the list beside it shows (its open seats light); pick: an open seat was clicked
+--   lineup:Set(run, room) -> width   laid for `room` units across: big seats with names while they fit, else one
+--                                    line of small seats a role (a raid), two rows of them where one won't hold
+--   lineup.seats[i]: .role, .member (nil: open)   lineup.captions[role].stepper   W.LINEUP.HEIGHT
+-- SEATS: a big seat's top, down from the lineup's. UNDER: a name's top under its seat. WANT: the role's art as a
+-- share of an open seat, at OPEN alpha. PIP: the role at a taken seat's corner, PIP_OUT past it. A raid's lines are
+-- LINE apart, their seats SMALL at most and LEAST at least in one row, HALF in two, AFTER the caption.
+local LINEUP = { HEIGHT = 82, SIZE = 40, PITCH = 84, APART = 14, CAPTION = 90, ICON = 14, ICON_GAP = 4, SEATS = 26, UNDER = 4,
+	WANT = 0.6, OPEN = 0.45, OVER = 0.5, PIP = 14, PIP_OUT = 3, GUESS = 0.55,
+	LINE = 27, SMALL = 22, LEAST = 10, HALF = 12, TINY = 6, GAP = 3, AFTER = 10, LARGE_FROM = 30 }
+W.LINEUP = LINEUP
+
+-- A taken seat's menu: the roles its player's class can play.
+local function SeatMenu(b)
+	local m = b.member
+	UI.DropMenu(b, function(root)
+		root:CreateTitle(m.name)
+		for _, role in ipairs(D.ROLES) do
+			if not m.class or D.CanFill(m.class, role) then
+				root:CreateRadio(D.ROLE_NAME[role], function()
+					local run = ns.Run.Get()
+					return run ~= nil and run.roles[m.name] == role
+				end, function() ns.Run.SetRole(m.name, role) end)
+			end
+		end
+	end)
+end
+
+local function SeatTip(b)
+	local m = b.member
+	if not m then
+		UI.Tip(b, D.ROLE_NAME[b.role] .. " wanted", nil, { hints = { { "left", "Who can fill it" } } })
+		return
+	end
+	local who = W.LevelClass(m.level, m.class)
+	local guess = ns.Run.IsGuess(m.name) and "A guess. They haven't picked a role, so they count as damage." or nil
+	UI.Tip(b, m.name, guess, { color = { W.ClassColor(m.class) },
+		note = (who ~= "" and (who .. "  \194\183  ") or "") .. D.ROLE_NAME[b.role], hints = { { "left", "Change role" } } })
+end
+
+function W.Lineup(parent, opts)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetSize(LINEUP.CAPTION, LINEUP.HEIGHT)
+	f.seats, f.captions = {}, {}
+	-- Who sits where, and how many seats a role shows: kept between two lays.
+	local by, count = {}, {}
+	for _, role in ipairs(D.ROLES) do
+		by[role] = {}
+		local c = CreateFrame("Frame", nil, f)
+		c:SetSize(LINEUP.CAPTION, W.STEPPER.HEIGHT)
+		c.icon = W.RoleIcon(c, LINEUP.ICON)
+		c.icon:SetPoint("LEFT")
+		c.icon:SetRole(role)
+		c.stepper = W.Stepper(c, function() return ns.Run.Get().need[role] end, function(delta) ns.Run.AdjustNeed(role, delta) end, {
+			width = LINEUP.CAPTION - LINEUP.ICON - LINEUP.ICON_GAP,
+			min = 0, max = function() return ns.Run.Get().size end,
+			say = function()
+				local have, need = #by[role], ns.Run.Get().need[role]
+				return have .. "/" .. need, have >= need and C.good or C.alert
+			end,
+			tip = { D.ROLE_NAME[role], "How many you have out of how many you want. Use - and + to change how many you want." },
+		})
+		c.stepper:SetPoint("RIGHT")
+		f.captions[role] = c
+	end
+
+	local function Seat(i)
+		local b = f.seats[i]
+		if b then return b end
+		b = CreateFrame("Button", nil, f)
+		b.icon = b:CreateTexture(nil, "ARTWORK")
+		b.icon:SetAllPoints()
+		b.want = b:CreateTexture(nil, "ARTWORK", nil, 1)
+		b.want:SetPoint("CENTER")
+		b.slot = Shy.Slot.New(b, { to = b.icon, size = LINEUP.SIZE, slim = true })
+		-- Lit: the list shows who could take this seat.
+		b.light = b:CreateTexture(nil, "ARTWORK", nil, 5)
+		b.slot:Light(b.light)
+		Shy.Theme.Tint(b.light, Shy.Theme.Accent)
+		b.light:Hide()
+		b.pip = b:CreateTexture(nil, "OVERLAY")
+		b.pip:SetSize(LINEUP.PIP, LINEUP.PIP)
+		b.pip:SetPoint("BOTTOMRIGHT", LINEUP.PIP_OUT, -LINEUP.PIP_OUT)
+		-- Gold "?" on a guessed role.
+		b.guess = UI.Text(b, "?", UI.TYPE.note, true, C.alert)
+		b.guess:SetPoint("TOPRIGHT", LINEUP.PIP_OUT, LINEUP.PIP_OUT)
+		b.name = W.Name(b, UI.TYPE.note)
+		b.name:SetPoint("TOP", b, "BOTTOM", 0, -LINEUP.UNDER)
+		b.open = UI.Text(b, "", UI.TYPE.note, false, C.dim)
+		b.open:SetPoint("TOP", b, "BOTTOM", 0, -LINEUP.UNDER)
+		b:SetScript("OnClick", function(self)
+			if self.member then SeatMenu(self) else opts.pick(self.role) end
+		end)
+		-- Under the mouse a seat lights faintly: it can be clicked.
+		b:SetScript("OnEnter", function(self)
+			self.light:SetAlpha(self.lit and 1 or LINEUP.OVER)
+			self.light:Show()
+			SeatTip(self)
+		end)
+		b:SetScript("OnLeave", function(self)
+			self.light:SetAlpha(1)
+			self.light:SetShown(self.lit)
+			UI.TipHide(self)
+		end)
+		f.seats[i] = b
+		return b
+	end
+
+	-- A seat as it stands now. named: the big seats, with a name or the role's word under each.
+	local function Dress(b, role, member, size, named)
+		b.role, b.member = role, member
+		if b.sized ~= size then
+			b.sized = size
+			b:SetSize(size, size)
+			b.slot:Set({ to = b.icon, size = size, slim = true })
+			b.want:SetSize(size * LINEUP.WANT, size * LINEUP.WANT)
+		end
+		local at = member and member.class and CLASS_ICON_TCOORDS[member.class]
+		b.icon:SetShown(at ~= nil)
+		if at then
+			b.icon:SetTexture(STRIP.ART)
+			b.icon:SetTexCoord(at[1] + STRIP.CROP, at[2] - STRIP.CROP, at[3] + STRIP.CROP, at[4] - STRIP.CROP)
+		else
+			-- (Open, or a player whose class isn't told: the role's own art.)
+			b.want:SetAtlas((size >= LINEUP.LARGE_FROM and LARGE_ROLE_ATLAS or ROLE_ATLAS)[role], false)
+			b.want:SetAlpha(member and 1 or LINEUP.OPEN)
+		end
+		b.want:SetShown(not at)
+		b.slot:Empty(member == nil)
+		local lit = member == nil and opts.role() == role
+		b.lit = lit
+		b.light:SetAlpha(1)
+		b.light:SetShown(lit)
+		local guess = member ~= nil and ns.Run.IsGuess(member.name)
+		b.pip:SetShown(named and at ~= nil)
+		if named and at then
+			b.pip:SetAtlas(ROLE_ATLAS[role], false)
+			b.pip:SetAlpha(guess and LINEUP.GUESS or 1)
+		end
+		b.guess:SetShown(guess)
+		b.name:SetShown(named and member ~= nil)
+		b.open:SetShown(named and member == nil)
+		if named and member then
+			-- (A name wider than its seat's room says its first name: never cut.)
+			b.name:SetText(member.name)
+			if b.name:GetStringWidth() > LINEUP.PITCH - LINEUP.UNDER then b.name:SetText(ns.Run.FirstName(member.name)) end
+			b.name:SetTextColor(W.ClassColor(member.class))
+		elseif named then
+			b.open:SetText(D.ROLE_NAME[role])
+			UI.Ink(b.open, lit and C.hot or C.dim)
+		end
+		b:Show()
+	end
+
+	function f:Set(run, room)
+		for _, role in ipairs(D.ROLES) do wipe(by[role]) end
+		for _, m in ipairs(ns.Run.Members()) do
+			local seats = by[run.roles[m.name] or "dps"]
+			seats[#seats + 1] = m
+		end
+		local wide = (#D.ROLES - 1) * LINEUP.APART
+		for _, role in ipairs(D.ROLES) do
+			count[role] = math.max(#by[role], run.need[role])
+			wide = wide + math.max(LINEUP.CAPTION, count[role] * LINEUP.PITCH)
+		end
+		local used, width = 0, 0
+		if wide <= room then
+			-- Big seats in one row, each role's under its count.
+			local x = 0
+			for _, role in ipairs(D.ROLES) do
+				local n = count[role]
+				local group = math.max(LINEUP.CAPTION, n * LINEUP.PITCH)
+				local c = self.captions[role]
+				c:ClearAllPoints()
+				c:SetPoint("TOP", self, "TOPLEFT", x + group / 2, 0)
+				local from = x + (group - n * LINEUP.PITCH) / 2
+				for i = 1, n do
+					used = used + 1
+					local b = Seat(used)
+					Dress(b, role, by[role][i], LINEUP.SIZE, true)
+					b:ClearAllPoints()
+					b:SetPoint("TOP", self, "TOPLEFT", from + (i - 0.5) * LINEUP.PITCH, -LINEUP.SEATS)
+				end
+				x = x + group + LINEUP.APART
+			end
+			width = wide
+		else
+			-- A line a role: its count, then its seats as small as the room asks.
+			local from = LINEUP.CAPTION + LINEUP.AFTER
+			local across = math.max(1, room - from)
+			for r, role in ipairs(D.ROLES) do
+				local n = count[role]
+				local mid = -(r - 0.5) * LINEUP.LINE
+				local c = self.captions[role]
+				c:ClearAllPoints()
+				c:SetPoint("LEFT", self, "TOPLEFT", 0, mid)
+				local rows, per = 1, math.max(1, n)
+				local size = math.min(LINEUP.SMALL, math.floor((across + LINEUP.GAP) / per) - LINEUP.GAP)
+				if size < LINEUP.LEAST then
+					rows, per = 2, math.ceil(n / 2)
+					size = math.max(LINEUP.TINY, math.min(LINEUP.HALF, math.floor((across + LINEUP.GAP) / per) - LINEUP.GAP))
+				end
+				local step = size + LINEUP.GAP
+				for i = 1, n do
+					used = used + 1
+					local b = Seat(used)
+					Dress(b, role, by[role][i], size, false)
+					local row, col = math.floor((i - 1) / per), (i - 1) % per
+					local y = rows == 1 and mid or (mid + (row == 0 and step / 2 or -step / 2))
+					b:ClearAllPoints()
+					b:SetPoint("LEFT", self, "TOPLEFT", from + col * step, y)
+				end
+				if n > 0 then width = math.max(width, from + math.min(n, per) * step - LINEUP.GAP) end
+			end
+			width = math.max(width, LINEUP.CAPTION)
+		end
+		for i = used + 1, #self.seats do self.seats[i]:Hide() end
+		for _, role in ipairs(D.ROLES) do self.captions[role].stepper:Refresh() end
+		self:SetWidth(width)
+		return width
 	end
 	return f
 end
@@ -1084,26 +1412,34 @@ function W.DungeonLabel(d)
 	return d.name .. "  |cff888888" .. detail .. "|r"
 end
 
--- The run menu: what's at your level, then everything by kind, then a run of your own.
+-- The run menu: what's at your level first, then everything by kind under its own section (each list says how
+-- many it holds and scrolls), then a run of your own. A row is the place's name, with its levels or size at its
+-- right.
 function W.RunWriter(root)
+	local function Row(to, d)
+		local row = to:CreateButton(d.name, function() ns.Run.Start(d.key) end)
+		row:SetDetail(d.kind == "raid" and (d.size .. " players") or (d.min .. "-" .. d.max))
+	end
 	local level = UnitLevel("player")
 	for _, d in ipairs(D.ForLevel(level)) do
-		if d.kind ~= "zone" then root:CreateButton(W.DungeonLabel(d), function() ns.Run.Start(d.key) end) end
+		if d.kind ~= "zone" then Row(root, d) end
 	end
+	root:CreateSection("Everything")
 	local menus = {}
 	for _, kind in ipairs({ "dungeon", "raid", "zone" }) do
 		local all = D.OfKind(kind)
 		if #all > 0 then
-			local menu = root:CreateButton(kind == "dungeon" and "All dungeons" or D.KindName(kind))
+			local menu = root:CreateButton(kind == "dungeon" and "Dungeons" or D.KindName(kind))
+			menu:SetValue(tostring(#all))
 			menu:SetScrollMode(420)
 			menus[kind] = menu
 		end
 	end
 	for _, d in ipairs(D.list) do
 		local menu = menus[d.kind]
-		if menu then menu:CreateButton(W.DungeonLabel(d), function() ns.Run.Start(d.key) end) end
+		if menu then Row(menu, d) end
 	end
-	root:CreateButton("Custom...", function() ns.Run.Start("custom", "Group") end)
+	root:CreateButton("A run of your own", function() ns.Run.Start("custom", "Group") end)
 end
 
 function W.RunMenu(owner)

@@ -66,7 +66,7 @@ local P = { WIDE = 300, PAD = 12, TOP = 10, STEP = 2, ROW = 26, OVER = 18, GAP =
 	SETTINGS = "Settings", SHOWS = "When it shows", SHOWN = "Show", ON_SAVE = "You'll see this when you press Done.",
 	PRESET = "The game's presets can't be changed. Make a layout of your own first.",
 	SIZES = " sizes this one", NEW = "New layout", MORE = "More settings", RESET = "Reset", MENU = "Menu",
-	MATCH = "Match size", LET_GO = "Let go", SIZE = "Size", CENTER = "Center", BACK_TO = "Reset",
+	MATCH = "Match size", LET_GO = "Let go", SIZE = "Size", CENTER = "Center", BACK_TO = "Reset", NONE = {},
 	EDGE = { LEFT = "From left", RIGHT = "From right", TOP = "From top", BOTTOM = "From bottom", CENTER = "From middle" } }
 local Panel = { P = P }
 HUD.Panel = Panel
@@ -132,25 +132,57 @@ local function Ours(m, label)
 	return row
 end
 
+-- The settings told for each piece, by the piece's id, in the order told. The whole list is read once, and again
+-- only when the settings are told anew (Settings.Groups() is then another table). Each is { m, addon, slot }:
+-- slot 1 is the piece's "when it shows" choice, 2 its strength when away, nil a setting marked for it.
+local marks = { by = {} }
+local function MarkedFor(id)
+	local groups = Settings.Groups()
+	if marks.groups ~= groups then
+		local by = {}
+		marks.groups, marks.by = groups, by
+		local function Put(piece, m, addon, slot)
+			local list = by[piece]
+			if not list then
+				list = {}
+				by[piece] = list
+			end
+			list[#list + 1] = { m = m, addon = addon, slot = slot }
+		end
+		for _, each in ipairs(groups) do
+			for _, m in ipairs(each.entries or {}) do
+				local e = m.e
+				if e and KINDS[m.kind] then
+					local mark = e.piece
+					if type(mark) == "table" then
+						for _, piece in ipairs(mark) do Put(piece, m, each.addon) end
+					elseif mark then
+						Put(mark, m, each.addon)
+					elseif type(e.id) == "string" then
+						local kind, piece = e.id:match("^(%a+):(.+)$")
+						if kind == "shows" then Put(piece, m, each.addon, 1) elseif kind == "rest" then Put(piece, m, each.addon, 2) end
+					end
+				end
+			end
+		end
+	end
+	return marks.by[id]
+end
+
 -- Our rows for a piece, and the addon that told them (the first to). The two on when it shows come last (row.shows).
 local function OursRows(box)
 	local rows, shows, teller = {}, {}, nil
-	for _, each in ipairs(Settings.Groups()) do
-		for _, m in ipairs(each.entries or {}) do
-			local e = m.e
-			if e and KINDS[m.kind] and Settings.Shown(m) then
-				local mine = true
-				if Marked(e, box.id) then
-					rows[#rows + 1] = Ours(m)
-				elseif e.id == "shows:" .. box.id then
-					shows[1] = Ours(m, P.SHOWN)
-				elseif e.id == "rest:" .. box.id then
-					shows[2] = Ours(m)
-				else
-					mine = false
-				end
-				if mine then teller = teller or each.addon end
+	for _, at in ipairs(MarkedFor(box.id) or P.NONE) do
+		local m = at.m
+		if Settings.Shown(m) then
+			if at.slot == 1 then
+				shows[1] = Ours(m, P.SHOWN)
+			elseif at.slot == 2 then
+				shows[2] = Ours(m)
+			else
+				rows[#rows + 1] = Ours(m)
 			end
+			teller = teller or at.addon
 		end
 	end
 	for i = 1, 2 do
@@ -161,6 +193,7 @@ local function OursRows(box)
 	end
 	return rows, teller
 end
+Panel.Ours = OursRows
 
 -- The door to the rest in the Settings room: the piece's own addon if it tells any settings, or for a piece of the
 -- game's the addon that told a row for it.
@@ -612,6 +645,8 @@ function Panel.Reset(box, what)
 	if what ~= "place" then Act.ResetScale(box) end
 	if HUD.Undo then HUD.Undo.Note(box, "reset") end
 	Panel.Refresh()
+	-- (What a piece keeps of its own as it starts goes back too: an info bar's plugins.)
+	Shy:Fire("SHY_HUD_RESET", box, what)
 end
 
 -- Brought to the middle of the screen one way, off what it was stuck to.

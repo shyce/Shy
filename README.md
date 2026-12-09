@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.7.1" src="https://img.shields.io/badge/version-5.7.1-29b3ff"></a>
-  <img alt="released 7 Dec 2026" src="https://img.shields.io/badge/released-7_Dec_2026-4a5568">
-  <img alt="tests 61,906 passed" src="https://img.shields.io/badge/tests-61%2C906_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 5.7.2" src="https://img.shields.io/badge/version-5.7.2-29b3ff"></a>
+  <img alt="released 8 Dec 2026" src="https://img.shields.io/badge/released-8_Dec_2026-4a5568">
+  <img alt="tests 64,775 passed" src="https://img.shields.io/badge/tests-64%2C775_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,9 +94,14 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.7.1
+## What's new in 5.7.2
 
-Small fixes behind the scenes.
+### Changed
+- **ShyCore:** The hearthstone and meeting stone pins look like the game's own now. A pale pebble and a standing stone, each with a glowing rune
+- **ShyCore:** Pieces glide to their new spot when another one comes, goes or changes size. Nothing jumps
+
+### Fixed
+- **ShyWay:** A goal up on a ledge left you with no line for ages. The line to the foot of the climb shows in a few seconds now
 
 [Every release](CHANGELOG.md)
 

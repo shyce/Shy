@@ -29,6 +29,7 @@
 --   T:Print(msg)   T:ResetDB()   T:SendComm(msg, channel, target)   T:SendBNComm(msg, gameAccountID)
 --   T:Once(flag, fn)                            -- fn(settings) once per account, on T.db and every profile's copy;
 --                                               -- `flag` must be named in `keep`
+--   T:With(name, load, login)                   -- work that needs another part, done whenever it comes in (below)
 --   T:Settings(list)   T:Command(word, help, fn)   T:OpenOptions()   -- its settings and its words after /shy (Hub.lua)
 --   Shy:On(event, fn)   Shy:Off(event, fn)   Shy:Fire(event, ...)
 --   Shy:OnFor(event, key, fn)   Shy:OffFor(event, key, fn)   -- only when the event's first value is `key`
@@ -1628,6 +1629,50 @@ local function SafeCall(obj, method, ...)
 	if not ok then geterrorhandler()(err) end
 end
 
+-- Work that needs another part of the family (one in this addon's OptionalDeps), done whenever that part comes in:
+-- at once when it's here already, else as it loads, at login or when it's turned on later in the session.
+--   T:With(name, load, login)
+--     load()    once both are here (that part's files have all run and its OnLoad is done)
+--     login()   once both are here and both have logged in, right after the later of the two OnLogins
+-- Each runs once. Shy.Bring asks for no reload on this addon's account when `name` comes in.
+local joining = {}   -- the waits not done yet: each returns true once it's done
+local function Joined()
+	for i = #joining, 1, -1 do
+		if joining[i]() then table.remove(joining, i) end
+	end
+end
+Shy:On("SHY_ADDON_LOADED", Joined)
+
+function Addon:With(name, load, login)
+	self.takes = self.takes or {}
+	self.takes[name] = true
+	local loaded = false
+	local function Try()
+		local other = byName[name]
+		if not (other and other.adopted) then return false end
+		if not loaded then
+			loaded = true
+			if load then
+				local ok, err = pcall(load)
+				if not ok then geterrorhandler()(err) end
+			end
+		end
+		if not login then return true end
+		if not (self.loggedIn and other.loggedIn) then return false end
+		local ok, err = pcall(login)
+		if not ok then geterrorhandler()(err) end
+		return true
+	end
+	if not Try() then joining[#joining + 1] = Try end
+end
+
+-- An addon's OnLogin, then the work that waited for it (T:With).
+local function LogIn(a)
+	SafeCall(a, "OnLogin")
+	a.loggedIn = true
+	if #joining > 0 then Joined() end
+end
+
 -- Addon messages: one shared prefix, routed by suffix
 --
 -- The game answers every send (Enum.SendAddonMessageResult). It lets a prefix say a few messages at once and about
@@ -2334,6 +2379,7 @@ local function Adopt(a)
 		census.Start()
 	end
 	SafeCall(a, "OnLoad")
+	a.adopted = true
 	Shy:Fire("SHY_ADDON_LOADED", a)
 end
 
@@ -2533,7 +2579,7 @@ local function LateIn(load)
 	lateLogin, entering = {}, {}
 	local ok, result = pcall(load)
 	if not ok then geterrorhandler()(result) end
-	for i = had + 1, #Shy.order do SafeCall(Shy.order[i], "OnLogin") end
+	for i = had + 1, #Shy.order do LogIn(Shy.order[i]) end
 	local heard, frames = lateLogin, entering
 	lateLogin, entering = outerHeard, outerFrames
 	for _, fn in ipairs(heard) do
@@ -2781,12 +2827,13 @@ end
 -- have been as you logged in (its OnLogin, then what it asked to hear at login), and SHY_JOINED told. One asleep
 -- wakes. True when it's on; false when it waits for a reload (on in the list, it loads then): a character not set
 -- up yet loads the family with setup, and the game may refuse one this session.
--- An addon in already that looks for `name` as it loads (its TOC's OptionalDeps: a class's keys for ShyKeys): it took
--- up nothing of it then, and does only after a reload. Its name, or nil for none.
+-- An addon in already that looks for `name` as it loads (its TOC's OptionalDeps): it took up nothing of it then, and
+-- does only after a reload. One that takes it up whenever it comes (T:With) waits for none. Its name, or nil for none.
 local function WaitingFor(name)
 	for i = 1, C_AddOns.GetNumAddOns() do
 		local other = C_AddOns.GetAddOnInfo(i)
-		if other and other ~= name and C_AddOns.IsAddOnLoaded(other) then
+		local a = other and byName[other]
+		if other and other ~= name and C_AddOns.IsAddOnLoaded(other) and not (a and a.takes and a.takes[name]) then
 			for _, dep in ipairs({ C_AddOns.GetAddOnOptionalDependencies(other) }) do
 				if dep == name then return other end
 			end
@@ -2848,7 +2895,7 @@ events:SetScript("OnEvent", function(_, event, ...)
 			ok, err = pcall(Classed)
 			if not ok then geterrorhandler()(err) end
 		end
-		for _, a in ipairs(Shy.order) do SafeCall(a, "OnLogin") end
+		for _, a in ipairs(Shy.order) do LogIn(a) end
 		ok, err = pcall(Carried.Before)
 		if not ok then geterrorhandler()(err) end
 		local frames = entering

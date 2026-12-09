@@ -206,19 +206,18 @@ local function Find(lead)
 			if shy then tip:AddLine(at and "Sell at a shop, or click to drop the cheapest." or "Click to drop the cheapest.", 1, 1, 1, true) end
 			tip:AddLine("Quest items and rewards need a free slot.", 0.6, 0.6, 0.6, true)
 		end,
-		menuHint = shy and "Sort bags by worth" or nil,
 		menu = function(root)
-			if shy then root:CreateButton("Sort bags: least worth first", Sort) end
-			root:CreateButton("Ask me when they fill up", function()
+			if shy then root:CreateButton("Sort my bags", Sort):SetDetail("least worth first") end
+			if at then
+				root:CreateButton("Find another vendor", function()
+					D.NoteShop(at.npc.id, D.NO_SHOP, true)
+					ns.Refresh()
+				end):SetDetail(("%s won't buy"):format(at.npc.name))
+			end
+			ns.NotNow(root, "until they fill up again", function()
 				put = true
 				ns.Refresh()
 			end)
-			if at then
-				root:CreateButton(("%s won't buy. Find another"):format(at.npc.name), function()
-					D.NoteShop(at.npc.id, D.NO_SHOP, true)
-					ns.Refresh()
-				end)
-			end
 		end,
 	}
 end
@@ -485,17 +484,18 @@ end, true)
 ns.cardNotes = ns.cardNotes or {}
 table.insert(ns.cardNotes, Note)
 
-ns.CardSwitch("errands", function(root)
-	root:CreateCheckbox("Sell or drop when bags are nearly full", function() return T.db.bags.sell end, function()
+-- Its switches in the Errands list: the label is the errand, the detail when it is offered.
+ns.CardSwitch("town", function(root)
+	root:CreateCheckbox("Sell or drop", function() return T.db.bags.sell end, function()
 		T.db.bags.sell = not T.db.bags.sell
 		ns.Apply()
-	end)
+	end):SetDetail("when bags are nearly full")
 end)
-ns.CardSwitch("suggestions", function(root)
-	root:CreateCheckbox("What to drop when a quest needs room", function() return T.db.bags.room end, function()
+ns.CardSwitch("advice", function(root)
+	root:CreateCheckbox("What to drop", function() return T.db.bags.room end, function()
 		T.db.bags.room = not T.db.bags.room
 		ns.Apply()
-	end)
+	end):SetDetail("when a quest item needs room")
 end)
 
 -- Guarded: the loaded Route.lua may predate R.AddErrand until the client restarts.

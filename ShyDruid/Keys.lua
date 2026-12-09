@@ -16,8 +16,9 @@
 local ADDON, ns = ...
 local T = ns.T
 
--- Without ShyKeys there is nothing to lay keys out: this class's keys, macros and buttons are left as they are.
-if not Shy.Keys then return end
+-- Without ShyKeys there is nothing to lay keys out: this class's keys, macros and buttons are left as they are. The
+-- rest of this file runs once ShyKeys is here, as this addon loads or when Key layout is turned on later (T:With).
+local function Build()
 
 local K = {}
 
@@ -346,3 +347,11 @@ end
 function ns.SetupKeys()
 	Shy.Keys.Watch(T, JOBS, OPTS)
 end
+
+if ns.isDruid then
+	T:Command("keys", "lay out your keys and macros, for every level", function(rest) K.Run(rest) end)
+	T:Command("keys force", "lay out every key, even ones you kept or moved", function() K.Run("force") end)
+end
+
+end
+T:With("ShyKeys", Build, function() if ns.isDruid then ns.SetupKeys() end end)

@@ -503,29 +503,31 @@ local function PageName(book, page)
 	return PAGES[page] and (PAGES[page].short or PAGES[page][1]) or "Overview"
 end
 
--- The dungeon's crumb's menu: the dungeons at your level, and the way to every one.
+-- The dungeon's crumb's menu: the dungeons at your level, each with its levels at the row's right, and the way to
+-- every one.
 local function WriteDungeons(root)
 	local any = false
 	for _, one in ipairs(Listed()) do
 		if one.kind == "dungeon" and AtLevel(one) then
 			if not any then root:CreateTitle("At your level") end
 			any = true
-			root:CreateRadio(("%s  %s"):format(one.name, Shy.Instances.Levels(one)), function()
+			root:CreateRadio(one.name, function()
 				local wing = Wing()
 				return state.map == one.map and (one.wing == nil or (wing ~= nil and wing.index == one.wing))
 			end, function()
 				Journal.Open(one.map, nil, one.wing)
-			end)
+			end):SetDetail(Shy.Instances.Levels(one))
 		end
 	end
-	if any then root:CreateDivider() end
+	if any then root:CreateDivider() else root:CreateTitle("Dungeons") end
 	root:CreateButton("All dungeons", function() Journal.Open() end)
 end
 
--- The page's crumb's menu: every page of the dungeon open.
+-- The page's crumb's menu: every page of the dungeon open, headed by its name.
 local function WritePages(root)
 	local book = state.map and J.Book(state.map)
 	if not book then return end
+	root:CreateTitle(book.one.name)
 	local function Row(page, label)
 		root:CreateRadio(label, function() return state.page == page end, function() Journal.Page(page) end)
 	end

@@ -4,6 +4,12 @@
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyGroup\\Media\\"
 
+-- A message's wordings, a line each: every line says the same thing another way, short and friendly, as a person
+-- would type it. Each person gets one, and the next thing whispered to them is worded another way (Run.Fill).
+local function Says(...)
+	return table.concat({ ... }, "\n")
+end
+
 local T = Shy:NewAddon(ADDON, {
 	suffix = "Group",
 	category = "social",
@@ -15,24 +21,47 @@ local T = Shy:NewAddon(ADDON, {
 		mine = "autoInvite extraWords friendly playstyle postChannels replies skipChannels templates voice", range = { minimapAngle = { 0, 360 } } },
 	rest = { collect = false, autoInvite = false },   -- (off with no reload, with OnSleep)
 	defaults = {
-		-- {words} are filled in when sent (see Run.Fill)
+		-- {words} are filled in when sent
 		templates = {
-			ask = "Hi {name}! Want to come along to {dungeon}?{group}",
-			askRole = "Hi {name}! We're looking for {role} for {dungeon}, interested?{group}",
-			askChoice = "Hi {name}! We're putting together {dungeon} and could use {roles}, whichever you'd like. Interested?{group}",
-			askFlexible = "Hi {name}! We're putting together {dungeon}, want to come? What would you rather play, {choices}?{group}",
-			post = "LFM {dungeon}, need {need}{tally}",
-			join = "Hi {name}! Level {level} {class} here, any room in {dungeon}? I can {myroles}.",
+			ask = Says(
+				"Hi {name}! Want to come along to {dungeon}?{group}",
+				"Hey {name}! Up for {dungeon}?{group}",
+				"Hi {name}, we're running {dungeon}. Want to join?{group}"),
+			askRole = Says(
+				"Hi {name}! We're looking for {role} for {dungeon}, interested?{group}",
+				"Hey {name}! We need {role} for {dungeon}. Want in?{group}",
+				"Hi {name}, we've got room for {role} in {dungeon}. Want to come?{group}"),
+			askChoice = Says(
+				"Hi {name}! We're putting together {dungeon} and could use {roles}, whichever you'd like. Interested?{group}",
+				"Hey {name}! We need {roles} for {dungeon}, your pick. Want in?{group}",
+				"Hi {name}, we've got room for {roles} in {dungeon}. Want to come?{group}"),
+			askFlexible = Says(
+				"Hi {name}! We're putting together {dungeon}, want to come? What would you rather play, {choices}?{group}",
+				"Hey {name}! Up for {dungeon}? You could {choices}, your pick.{group}",
+				"Hi {name}, we're running {dungeon}. Want to join? Would you {choices}?{group}"),
+			post = "LFM {dungeon}, need {need}{tally}",   -- (one wording: it is written on the Run tab too)
+			join = Says(
+				"Hi {name}! Level {level} {class} here, any room in {dungeon}? I can {myroles}.",
+				"Hey {name}! Got a spot for a level {level} {class} in {dungeon}? I can {myroles}.",
+				"Hi {name}, still need people for {dungeon}? Level {level} {class}, I can {myroles}."),
 		},
-		-- One-click replies in a conversation; act: send | invite | pass
+		-- One-click replies in a conversation; act, what a click does once it is said: send | invite | pass | clear
 		-- Lines that need no context; the Replies tab adds the ones the run can tell.
 		replies = {
-			{ text = "Inviting you now!", act = "invite" },
-			{ text = "We're starting in a few minutes, still in?", act = "send" },
-			{ text = "Done this one before?", act = "send" },
-			{ text = "Sorry, we just filled up. Good luck!", act = "pass" },
-			{ text = "No worries, another time.", act = "pass" },
+			{ act = "invite", text = Says("Inviting you now!", "Invite's on its way!", "Sending you an invite now.") },
+			{ act = "send", text = Says("We're starting in a few minutes, still in?", "Nearly ready to go, still in?",
+				"About to head in, you still coming?") },
+			{ act = "send", text = Says("Are you on your way?", "You heading over?", "How far out are you?") },
+			{ act = "send", text = Says("Done this one before?", "Have you run this one before?", "Been through here before?") },
+			{ act = "send", text = Says("Give us a minute, nearly full.", "One sec, just filling the last spot.",
+				"Hang tight, one more to find.") },
+			{ act = "pass", text = Says("Sorry, we just filled up. Good luck!", "Just filled the last spot, sorry. Good luck!",
+				"We're full now, sorry. Hope you find a group!") },
+			{ act = "pass", text = Says("That role's covered now, sorry. Maybe next time!", "That role just got filled, sorry. Next time!",
+				"We're set for that role now, sorry. Catch you next time!") },
+			{ act = "clear", text = Says("No worries, another time.", "All good, maybe next time!", "No problem, catch you next time.") },
 		},
+		-- repliesMine: how many replies you keep, once you changed them (unset: the list above, as it ships)
 		collect = "run",        -- whispers that land in Replies: run (while you have a run) | always
 		autoInvite = false,     -- invite as soon as someone you asked says yes
 		expire = 5,             -- minutes a chat post stays listed
@@ -125,17 +154,102 @@ function T:Apply()
 	if ns.RefreshOptions then ns.RefreshOptions() end
 end
 
--- The wordings 1.1.0 shipped with, replaced by the new ones where never edited.
+-- The wordings earlier versions shipped with, replaced by the new ones where never edited.
 local SHIPPED = {
-	ask = "Hi! Want to join us for {dungeon}? We're {count}/{size}.",
-	askRole = "Hi! We need a {role} for {dungeon} - want to join? We're {count}/{size}.",
-	post = "LFM {dungeon} - need {need} ({count}/{size})",
-	join = "Hi! Level {level} {class} here - room for one more in {dungeon}?",
+	ask = { "Hi! Want to join us for {dungeon}? We're {count}/{size}.", "Hi {name}! Want to come along to {dungeon}?{group}",
+		"{Hi|Hey|Hello} {name}! {Want to come along to|Up for|Want to join us for} {dungeon}?{group}" },
+	askRole = { "Hi! We need a {role} for {dungeon} - want to join? We're {count}/{size}.",
+		"Hi {name}! We're looking for {role} for {dungeon}, interested?{group}",
+		"{Hi|Hey|Hello} {name}! {We're looking for|We need|We could use} {role} for {dungeon}, {interested|want in|up for it}?{group}" },
+	askChoice = { "Hi {name}! We're putting together {dungeon} and could use {roles}, whichever you'd like. Interested?{group}",
+		"{Hi|Hey|Hello} {name}! We're {putting together|getting a group for|gathering people for} {dungeon} and could use {roles}, whichever you'd like. {Interested|Want in}?{group}" },
+	askFlexible = { "Hi {name}! We're putting together {dungeon}, want to come? What would you rather play, {choices}?{group}",
+		"{Hi|Hey|Hello} {name}! We're {putting together|getting a group for|gathering people for} {dungeon}, want to come? What would you rather play, {choices}?{group}" },
+	post = { "LFM {dungeon} - need {need} ({count}/{size})" },
+	join = { "Hi! Level {level} {class} here - room for one more in {dungeon}?",
+		"Hi {name}! Level {level} {class} here, any room in {dungeon}? I can {myroles}.",
+		"{Hi|Hey|Hello} {name}! Level {level} {class} here, {any room in|got a spot left for|still room in} {dungeon}? I can {myroles}." },
 }
+-- A message saved while choices were written {a|b|c}: the same message as lines, each a way of saying it (the
+-- first of every choice, then the second of every choice, and so on; MOST lines). nil: it has no such choice.
+-- Words to fill ({name}) have no bar in them and are left alone.
+local CHOICES = { FIND = "{([^{}|]*|[^{}]*)}", MOST = 4 }
+local function Unchoose(text)
+	if not text:find(CHOICES.FIND) then return nil end
+	local most = 1
+	for group in text:gmatch(CHOICES.FIND) do
+		most = math.max(most, select(2, group:gsub("|", "")) + 1)
+	end
+	local lines = {}
+	for k = 1, math.min(most, CHOICES.MOST) do
+		local line = text:gsub(CHOICES.FIND, function(group)
+			local choices = {}
+			for choice in (group .. "|"):gmatch("([^|]*)|") do choices[#choices + 1] = choice end
+			return choices[(k - 1) % #choices + 1]
+		end)
+		lines[k] = strtrim((line:gsub("%s+", " ")))
+	end
+	return table.concat(lines, "\n")
+end
+-- A message's first way of saying it.
+local function First(text)
+	return strtrim(text:match("^[^\n]*") or "")
+end
+
+-- Your replies changed: the list is yours from here on, and as long as you left it.
+function ns.RepliesEdited()
+	T.db.repliesMine = #T.db.replies
+end
+
+-- The replies as they ship, in place of yours.
+function ns.RepliesReset()
+	T.db.replies = Shy.CopyTable(T.defaults.replies)
+	T.db.repliesMine = nil
+end
 
 function T:OnLoad()
-	for key, old in pairs(SHIPPED) do
-		if self.db.templates[key] == old then self.db.templates[key] = self.defaults.templates[key] end
+	local templates = self.db.templates
+	for key, olds in pairs(SHIPPED) do
+		for _, old in ipairs(olds) do
+			if templates[key] == old then templates[key] = self.defaults.templates[key] end
+		end
+	end
+	-- A message still written with choices becomes lines. One that began as a shipped message is the shipped one.
+	for key, shipped in pairs(self.defaults.templates) do
+		local lines = type(templates[key]) == "string" and Unchoose(templates[key])
+		if lines then
+			local same = First(lines) == First(shipped)
+			for _, old in ipairs(SHIPPED[key] or {}) do same = same or First(lines) == old end
+			templates[key] = same and shipped or lines
+		end
+	end
+	-- The saved list has the shipped one's later lines after it by now (defaults fill what a list lacks): yours ends
+	-- where you left it (repliesMine). A list never edited is the shipped one, whatever version saved it: each of its
+	-- lines begins as a shipped line does, or was written with choices (only shipped lines ever were). A list with
+	-- such a line was marked as yours by mistake, so it is looked at again.
+	local replies = self.db.replies
+	local mine = self.db.repliesMine
+	local chosen = {}
+	for _, reply in ipairs(replies) do
+		local lines = Unchoose(reply.text or "")
+		if lines then
+			reply.text, chosen[reply] = lines, true
+			mine = nil
+		end
+	end
+	if mine == nil then
+		local shipped = {}
+		for _, reply in ipairs(self.defaults.replies) do shipped[First(reply.text)] = true end
+		mine = false
+		for _, reply in ipairs(replies) do
+			if not (chosen[reply] or shipped[First(reply.text or "")]) then mine = #replies end
+		end
+	end
+	if mine then
+		for i = #replies, mine + 1, -1 do replies[i] = nil end
+		self.db.repliesMine = mine
+	else
+		ns.RepliesReset()
 	end
 	ShyGroupCharDB = ShyGroupCharDB or {}
 	-- kind: the Group Finder category in view (dungeon | raid | zone | custom). browse: the Browse tab's filters and

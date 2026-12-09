@@ -120,6 +120,14 @@
 --   Shy.HUD.Marks()                       -- the piece that wears them (nil: none), how many marks show, and the
 --                                         -- handles by point (each: .bar its mark, .dark its edge, .can)
 --
+-- A small piece, or one covered by its own buttons, also asks for a drag handle: three vertical strips just outside
+-- one end of it, shown while the mouse is on the piece or on them. A press on them drags the piece, a right click
+-- opens its menu (see "The drag handle" below).
+--   Shy.HUD.Create{ ..., grab = true }    -- the piece has one
+--   Shy.HUD.Grab(box, on)                 -- the same for a box of ours made earlier; false takes it away
+--   Shy.HUD.Grabbed()                     -- the piece the handle stands by now, the end it stands at ("LEFT",
+--                                         -- "RIGHT") and the handle's frame; nil while it is away
+--
 -- The art is drawn for the bottom right corner (Grip, GripLock): the numbers below are its.
 -- The other corners show the strokes mirrored; the padlock is never mirrored.
 
@@ -142,7 +150,6 @@ local BORDER, PAST = 3, 2
 local SMALL = 8                 -- the top right corner's square: short of the buttons a piece keeps there
 local MIN_SIDE = 6              -- a side shorter than this between its corners is left out
 local GLOW = 30
-local DRAG_START = 6            -- pixels a press travels before it is a drag (as HUD's own)
 local FADE, FLASH = 0.12, 0.4   -- seconds: the light coming up, and the gleam as a lock turns
 local REST = 0.3                -- share of the hover rest (Shy.Hover.Rest) on the corner before it says what it does
 local TELL = 0.9                -- seconds the padlock shows when a locked piece is pressed to drag it
@@ -191,7 +198,23 @@ function HOLD.Lit()
 	return r + (1 - r) * lift, g + (1 - g) * lift, b + (1 - b) * lift
 end
 
-local grips = {}                                    -- every grip (a piece's bottom right handle)
+-- The drag handle's numbers and state (its code is further down, under "The drag handle").
+-- WIDE: how wide the handle takes the mouse, in the piece's units. OFF: the least it stands off the piece's end,
+-- clear of the side that sizes the piece. STEP: screen pixels from one strip's middle to the next. TALL: the height
+-- the strips are laid for, as a multiple of the piece's height (a separator covers UI.DIVIDER.tall of that). MOST:
+-- the piece height past which the strips grow no taller. REST: the strips' alpha while the mouse is on the piece
+-- and not on the handle. PAD: once the handle is up, how far the mouse may stray from the piece and the handle
+-- before it goes (UIParent units). AGE: seconds a piece's rect is kept before it is read again. ASK: seconds before
+-- a piece is asked again after another frame under the mouse kept its handle away. DEPTH: how many parents the
+-- frame under the mouse is followed up to find the piece. CURSOR: the game's cursor while the mouse is on the
+-- handle. TONE: the strips' color at rest; HOT: under the mouse.
+-- asked: the pieces that have a handle. rects: box -> { left, bottom, width, height, s = its scale on the screen,
+-- side = the end its handle stands at ("LEFT", "RIGHT", false: no room, nil: not picked yet) }.
+local Grab = { WIDE = 16, OFF = 3, STEP = 4, TALL = 1.25, MOST = 40, REST = 0.7, PAD = 4, AGE = 1, ASK = 0.25, DEPTH = 8,
+	CURSOR = "UI_MOVE_CURSOR", TONE = UI.colors.text, HOT = Theme.AccentSolid,
+	asked = {}, rects = {}, n = 0, at = -1, show = 0, lit = 0, showTo = 0, litTo = 0, pointing = false }
+
+local grips = {}                                   -- every grip (a piece's bottom right handle)
 local byBox = setmetatable({}, { __mode = "k" })    -- box -> its grip
 local handles = setmetatable({}, { __mode = "k" })  -- box -> frames given to HUD.Manage
 local waiting = setmetatable({}, { __mode = "k" })  -- boxes looked at again when they show
@@ -529,6 +552,8 @@ local function Point(h, on)
 		arrow:Hide()
 		SetCursor(nil)
 		ResetCursor()
+		-- (The mouse went from this handle onto the drag handle, which set its cursor before this ran.)
+		if Grab.pointing then SetCursor(Grab.CURSOR) end
 	end
 end
 
@@ -870,6 +895,7 @@ local function BeginScale(h, x, y)
 	pin:ClearAllPoints()
 	pin:SetPoint("CENTER", UIParent, "BOTTOMLEFT", ax, ay)
 	HUD.Attach(box, pin, to, "CENTER", 0, 0)
+	HUD.Hush()
 	ShowSheet(h, true)
 	SayScale(drag.from / drag.base)
 	if not box.loose then Shy:Fire("SHY_HUD_MOVING", box) end
@@ -1011,6 +1037,7 @@ local function BeginShape(h, x, y)
 	local region = h.on or (h.opts.over and h.opts.over()) or h.box
 	local left, bottom, width, height = Act.Rect(region)
 	if left then drag.at = { left, bottom, width, height } end
+	HUD.Hush()
 	Shy:Fire("SHY_HUD_MOVING", h.box)
 	-- (A side asks one way: the other is nil.)
 	Ghost(drag.shape((drag.byLeft or drag.byRight) and 0 or nil, (drag.byTop or drag.byBottom) and 0 or nil, "start", h.point))
@@ -1059,16 +1086,19 @@ end
 -- holds ("TOPRIGHT"): a host at its home holds its home's, whichever handle. Third, true where it is held by its
 -- middle across (HUD.HeldBy with no side: HUD.lua): both its sides move, each half as far as it grows.
 function HUD.Hold(box, point, region)
-	-- (Held by `region` where given, the part the eye sees of a frame laid out round another: the frame is moved.)
-	local seen = region or box
-	local left, bottom, width, height = Act.Rect(seen)
-	local byLeft, byTop = point:find("LEFT", 1, true) ~= nil, point:find("TOP", 1, true) ~= nil
 	-- A host at its home (pieces dock to it: the map's panel) grows away from the corner its home holds it by,
 	-- whichever handle, as a docked window grows away from its host: it stays at home, what docks to it with it. (Docked
 	-- itself, it grows as a docked window does.)
 	local own = not box.docked and not Act.Docked(box) and not HUD.IsPlaced(box)
 	local by = own and box.heldBy or nil
-	local at = by or (box.host and own and HomePoint(box))
+	local home = not by and box.host and own and HomePoint(box) or nil
+	local at = by or home
+	-- (Held by `region` where given, the part the eye sees of a frame laid out round another: the frame is moved. Not a
+	-- host at its home: that is held by its home's corner itself. The game lays the frame out round its panel, so the
+	-- two can drift apart as it grows. Chasing the panel moved the frame off its home, and the drop kept that as a place.)
+	local seen = (not home and region) or box
+	local left, bottom, width, height = Act.Rect(seen)
+	local byLeft, byTop = point:find("LEFT", 1, true) ~= nil, point:find("TOP", 1, true) ~= nil
 	local mid = by ~= nil and not (by:find("LEFT", 1, true) or by:find("RIGHT", 1, true))
 	if at and (at:find("LEFT", 1, true) or at:find("RIGHT", 1, true)) then byLeft = at:find("RIGHT", 1, true) ~= nil end
 	if at and (at:find("TOP", 1, true) or at:find("BOTTOM", 1, true)) then byTop = at:find("BOTTOM", 1, true) ~= nil end
@@ -1136,8 +1166,8 @@ function HUD.Hold(box, point, region)
 			HUD.Apply(box)   -- still in its place, which its giver seats again at this size
 		elseif box.hang and not byLeft and not byTop then
 			HUD.Apply(box)   -- its top left corner never moved: back on its own anchor
-		elseif homeX and not HUD.IsPlaced(box) and Stayed(box, homeX, homeY) then
-			HUD.Apply(box)   -- its home's corner never moved: still at home, where it stands
+		elseif home or (homeX and not HUD.IsPlaced(box) and Stayed(box, homeX, homeY)) then
+			HUD.Apply(box)   -- a host at home, or its home's corner never moved: still at home
 		else
 			Act.Remember(box)
 		end
@@ -1434,7 +1464,8 @@ local Watch = Shy.Clocked("grip: a handle pressed", function()
 		return
 	end
 	local x, y = GetCursorPosition()
-	if abs(x - pressed.x) + abs(y - pressed.y) < DRAG_START then return end
+	-- (The family's one distance for a press to become a drag.)
+	if not UI.Pull.Far(pressed.x, pressed.y, x, y) then return end
 	local h, fromX, fromY = pressed.grip, pressed.x, pressed.y
 	pressed = nil
 	local mode = Mode(h)
@@ -1468,9 +1499,12 @@ end)
 driver:SetScript("OnEvent", function(_, event)
 	if event == "GLOBAL_MOUSE_UP" then
 		Release()   -- this client sometimes never delivers the mouse-up to the frame that was pressed
-	elseif drag and (drag.box.secure or (drag.box.loose and drag.box.foreign:IsProtected())) then
-		Release()   -- a fight begins: a secure box can't be sized in one, nor a protected window
+		return
 	end
+	-- A fight begins: a secure box can't be sized or moved in one, nor a protected window sized.
+	if drag and (drag.box.secure or (drag.box.loose and drag.box.foreign:IsProtected())) then Release() end
+	-- (Asked of the box itself: the lockdown begins only after this event.)
+	if Grab.box and Grab.box.secure then Grab.Away() end
 end)
 driver:RegisterEvent("PLAYER_REGEN_DISABLED")
 
@@ -1595,7 +1629,7 @@ function Follow(g)
 			g.topLevel, g.topCount = level, count
 			top = level
 			for _, child in ipairs({ box.foreign:GetChildren() }) do
-				if not child:IsForbidden() then top = max(top, child:GetFrameLevel()) end
+				if not (child:IsForbidden() or Shy.Sealed(child)) then top = max(top, child:GetFrameLevel()) end
 			end
 			g.top = top
 		end
@@ -1704,7 +1738,9 @@ local Yield = { DEPTH = 4, TOOL = 0.5, held = {} }
 function Yield.Control(frame, depth, w, h)
 	if depth > Yield.DEPTH then return false end
 	for _, child in ipairs({ frame:GetChildren() }) do
-		local shown = child:IsVisible()
+		-- Skip aura buttons while auras are secret: every method call on them errors then, and IsForbidden() still
+		-- returns false for them. Shy.Sealed detects that state.
+		local shown = not (child:IsForbidden() or Shy.Sealed(child)) and child:IsVisible()
 		if not issecretvalue(shown) and shown then
 			if child:IsObjectType("Button") and child:IsMouseOver() then
 				local cw, ch = child:GetWidth(), child:GetHeight()
@@ -2724,6 +2760,349 @@ end
 -- (For a test: the region the mark stands on, or nil, and the mark.)
 function HUD.LockMarked() return Mark.on, Mark.f end
 
+-- The drag handle. A piece made with `grab = true` (HUD.Create), or given to HUD.Grab, is small or covered by its
+-- own buttons, so little of it can be pressed to drag it. Three vertical strips, drawn as the look's separator is
+-- (UI.Divider), stand just outside one end of it while the mouse is on the piece or on the strips. They are one
+-- frame, shared: it stands by the piece under the mouse.
+--   - It comes up only out of Edit Mode (there the piece's outline drags it), while the screen's lock doesn't hold
+--     the piece, the piece can be moved (Grab.Can), and nothing else is in hand.
+--   - It stands at the piece's left end. If the screen ends there, or another piece or a game frame stands where the
+--     handle would (HUD.Clear), it stands at the right end. With no room at either end the piece has none.
+--   - A left press drags the piece as a press on a frame given to HUD.Manage does (Act.Press): the same threshold,
+--     snapping, docking and saving. A right click opens the piece's menu. It has no tooltip and no mouse wheel.
+--   - Under the mouse, and while its press drags the piece, the strips wear the accent and the cursor is the game's
+--     move cursor.
+function Grab.Build()
+	local f = CreateFrame("Frame", nil, UIParent)
+	Grab.frame = f
+	f:SetWidth(Grab.WIDE)
+	f:EnableMouse(true)
+	f:Hide()
+	-- Two sets of the same strips: at rest, and in the accent over them. Each set fades as one, on a frame that
+	-- takes no mouse.
+	f.art = CreateFrame("Frame", nil, f)
+	f.art:SetAllPoints()
+	f.art:SetAlpha(0)
+	f.glow = CreateFrame("Frame", nil, f)
+	f.glow:SetAllPoints()
+	f.glow:SetFrameLevel(f.art:GetFrameLevel() + 1)
+	f.glow:SetAlpha(0)
+	f.rest, f.hot = {}, {}
+	for i = 1, 3 do
+		f.rest[i] = UI.Divider(f.art, Grab.TONE)
+		f.hot[i] = UI.Divider(f.glow, Grab.HOT)
+		f.rest[i]:Dress()
+		f.hot[i]:Dress()
+	end
+	f:SetScript("OnEnter", Grab.Enter)
+	f:SetScript("OnLeave", Grab.Leave)
+	f:SetScript("OnMouseDown", Grab.Down)
+	f:SetScript("OnMouseUp", Grab.Up)
+	-- Its piece was hidden with the handle up: no OnLeave comes.
+	f:SetScript("OnHide", function()
+		if Grab.box then Grab.Away() end
+	end)
+	return f
+end
+
+-- Lit: the mouse is on the handle, or a press on it is dragging its piece.
+function Grab.Lit()
+	local box = Grab.box
+	return box ~= nil and (Grab.over == true or (Grab.held == true and HUD.IsDragging(box)))
+end
+
+-- The game's move cursor while the handle is lit.
+function Grab.Point(on)
+	if Grab.pointing == on then return end
+	Grab.pointing = on
+	if on then
+		SetCursor(Grab.CURSOR)
+	elseif not pointed then   -- (a sizing handle has set its own cursor since: that one stays)
+		SetCursor(nil)
+		ResetCursor()
+	end
+end
+
+Grab.Animate = Shy.Clocked("grip: the drag handle fading", function(f, elapsed)
+	local step = elapsed / FADE
+	local show, lit, showTo, litTo = Grab.show, Grab.lit, Grab.showTo, Grab.litTo
+	if show < showTo then show = math.min(showTo, show + step) elseif show > showTo then show = max(showTo, show - step) end
+	if lit < litTo then lit = math.min(litTo, lit + step) elseif lit > litTo then lit = max(litTo, lit - step) end
+	Grab.show, Grab.lit = show, lit
+	f.art:SetAlpha(show * (Grab.REST + (1 - Grab.REST) * lit))
+	f.glow:SetAlpha(show * lit)
+	if show ~= showTo or lit ~= litTo then return end
+	f:SetScript("OnUpdate", nil)
+	if show == 0 then Grab.Away() end
+end)
+
+-- Fades the strips to `showTo` (1 up, 0 away) and the accent to whether the handle is lit now.
+function Grab.Set(showTo)
+	local f = Grab.frame
+	if not (f and Grab.box) then return end
+	local lit = Grab.Lit()
+	Grab.Point(lit)
+	Grab.showTo, Grab.litTo = showTo, lit and 1 or 0
+	if Grab.show ~= Grab.showTo or Grab.lit ~= Grab.litTo then f:SetScript("OnUpdate", Grab.Animate) end
+end
+
+-- Hidden at once, standing by no piece.
+function Grab.Away()
+	local f = Grab.frame
+	Grab.box, Grab.side, Grab.over, Grab.held = nil, nil, nil, nil
+	Grab.show, Grab.lit, Grab.showTo, Grab.litTo = 0, 0, 0, 0
+	Grab.Point(false)
+	if not f then return end
+	f:SetScript("OnUpdate", nil)
+	f.art:SetAlpha(0)
+	f.glow:SetAlpha(0)
+	if f:IsShown() then f:Hide() end
+end
+
+-- Whether a piece can be dragged by a handle now, as HUD.Manage would let its own face drag it.
+function Grab.Can(box)
+	if box.retired or box.still or box.leader or box.carried or box.docked then return false end
+	return Act.Active(box) and not Act.Busy(box) and not Act.IsLocked(box)
+end
+
+-- How far the handle stands off the piece's end at `side`: past the reach of the side that sizes the piece there.
+function Grab.Off(box, side)
+	local g = byBox[box]
+	local edge = g and g.at and g.at[side]
+	return max(Grab.OFF, edge and Past(edge, g) + 1 or 0)
+end
+
+-- Whether a point (UIParent units) is on the piece or on the handle at `side`, `pad` allowed all round. `side`
+-- "ANY": the handle's place at either end counts.
+function Grab.On(box, r, x, y, side, pad)
+	local l, b, w, h = r[1], r[2], r[3], r[4]
+	if y < b - pad or y > b + h + pad then return false end
+	local left, right = l, l + w
+	if side ~= "RIGHT" then left = l - (Grab.Off(box, "LEFT") + Grab.WIDE) * r.s end
+	if side ~= "LEFT" then right = right + (Grab.Off(box, "RIGHT") + Grab.WIDE) * r.s end
+	return x >= left - pad and x <= right + pad
+end
+
+-- The end the handle stands at: the left, unless the screen ends there or a piece or game frame stands where the
+-- handle would. Then the right, by the same test. False: neither end has room.
+function Grab.Side(box, r)
+	local l, b, w, h = r[1], r[2], r[3], r[4]
+	local reach = (Grab.Off(box, "LEFT") + Grab.WIDE) * r.s
+	if l - reach >= 0 and HUD.Clear(l - reach, b, l, b + h, box) then return "LEFT" end
+	reach = (Grab.Off(box, "RIGHT") + Grab.WIDE) * r.s
+	if l + w + reach <= UIParent:GetWidth() and HUD.Clear(l + w, b, l + w + reach, b + h, box) then return "RIGHT" end
+	return false
+end
+
+-- Whether the mouse is on the world or on the piece itself. A window or another piece under the mouse keeps the
+-- mouse, and the handle doesn't come up over it. Asked again at most every ASK seconds for a piece refused.
+function Grab.Free(box)
+	local now = GetTime()
+	if Grab.kept == box and now - Grab.keptAt < Grab.ASK then return false end
+	local f, face = GetMouseFoci()[1], Act.Face(box)
+	if f == nil or f == WorldFrame then return true end
+	for _ = 1, Grab.DEPTH do
+		if f == box or f == face then return true end
+		-- (A sealed aura button errors on any call, and IsForbidden is false for it: Shy.Sealed tells.)
+		if f == UIParent or f:IsForbidden() or Shy.Sealed(f) then break end
+		f = f:GetParent()
+		if not f then break end
+	end
+	Grab.kept, Grab.keptAt = box, now
+	return false
+end
+
+-- Three strips about the handle's middle, STEP screen pixels apart. `tall`: the piece's height, in its own units.
+-- (A divider lays itself again only when its place, height or the pixel size changed.)
+function Grab.Lay(tall)
+	local f = Grab.frame
+	local per = UI.Per(f)
+	local px = per and per > 0 and 1 / per or 1
+	local high = math.min(tall, Grab.MOST) * Grab.TALL
+	for i = 1, 3 do
+		local x = Grab.WIDE / 2 + (i - 2) * Grab.STEP * px
+		f.rest[i]:Lay(x, high)
+		f.hot[i]:Lay(x, high)
+	end
+end
+
+-- The handle stood by `box`, at the end its rect `r` says, not yet seen (Grab.Come fades it in). It is a child of
+-- the box: it moves, scales, fades and hides with it.
+function Grab.Stand(box, r)
+	local f = Grab.frame or Grab.Build()
+	if Grab.box then Grab.Away() end
+	local face, side = Act.Face(box), r.side
+	local off = Grab.Off(box, side)
+	Grab.box, Grab.side = box, side
+	f:SetParent(box)
+	f:ClearAllPoints()
+	if side == "LEFT" then
+		f:SetPoint("TOPRIGHT", face, "TOPLEFT", -off, 0)
+		f:SetPoint("BOTTOMRIGHT", face, "BOTTOMLEFT", -off, 0)
+	else
+		f:SetPoint("TOPLEFT", face, "TOPRIGHT", off, 0)
+		f:SetPoint("BOTTOMLEFT", face, "BOTTOMRIGHT", off, 0)
+	end
+	f:SetFrameStrata(box:GetFrameStrata())
+	f:SetFrameLevel(box:GetFrameLevel() + RISE)
+	f:Show()
+	Grab.Lay(r[4] / r.s)
+end
+
+function Grab.Come(box, r)
+	if Grab.box ~= box then Grab.Stand(box, r) end
+	Grab.Set(1)
+end
+
+function Grab.Go()
+	if not Grab.box then return end
+	-- (A hidden frame runs no fade.)
+	if not Grab.frame:IsVisible() then return Grab.Away() end
+	Grab.Set(0)
+end
+
+-- Where each piece that has a handle stands: its face, in UIParent units, and its scale on the screen. Only pieces
+-- that show. Every side is picked again after a read: a neighbour may have come, gone or moved with no event.
+-- Read when a piece moved (Grab.Dirty) and every AGE seconds while the mouse moves.
+function Grab.Read()
+	local rects = Grab.rects
+	for box in pairs(Grab.asked) do
+		local l, b, w, h
+		if box:IsVisible() and (Shy.Alpha(box) or 0) > 0.05 then l, b, w, h = Act.Rect(Act.Face(box)) end
+		local r = rects[box]
+		if l and w > 0 and h > 0 then
+			if not r then
+				r = {}
+				rects[box] = r
+			end
+			r[1], r[2], r[3], r[4], r.side = l, b, w, h, nil
+			r.s = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		elseif r then
+			rects[box] = nil
+		end
+	end
+	Grab.at, Grab.dirty = GetTime(), false
+end
+
+function Grab.Dirty()
+	Grab.dirty = true
+end
+
+-- Which piece the mouse is on, and whether the handle stands by it. Runs on each frame the cursor moved
+-- (Shy.Hover.OnCursor) and when a piece moved. With no piece asking for a handle it does nothing.
+Grab.Look = function()
+	if Grab.n == 0 then return end
+	local up = Grab.box
+	-- Its piece is in hand: the handle stays as it is until the piece is let go.
+	if up and HUD.IsDragging(up) then return end
+	if HUD.IsUnlocked() or HUD.InHand() then return Grab.Go() end
+	if Grab.dirty or GetTime() - Grab.at > Grab.AGE then Grab.Read() end
+	local x, y = Shy.Hover.Cursor()
+	local s = UIParent:GetEffectiveScale()
+	x, y = x / s, y / s
+	-- The piece it stands by: it stays while the mouse is on the piece or the handle, or PAD off them.
+	local r = up and Grab.rects[up]
+	if r and Grab.Can(up) then
+		if r.side == nil then r.side = Grab.Side(up, r) end
+		if r.side ~= Grab.side then
+			-- (Its end has no room any more: gone at once. It may come up at the other end below.)
+			Grab.Away()
+			up = nil
+		elseif Grab.over or Grab.On(up, r, x, y, r.side, Grab.PAD) then
+			return Grab.Come(up, r)
+		end
+	end
+	-- Another piece: the mouse is on it, or where its handle would stand.
+	for box, at in pairs(Grab.rects) do
+		if box ~= up and at.side ~= false and Grab.On(box, at, x, y, at.side or "ANY", 0) and Grab.Can(box) then
+			if at.side == nil then at.side = Grab.Side(box, at) end
+			if at.side and Grab.On(box, at, x, y, at.side, 0) and Grab.Free(box) then return Grab.Come(box, at) end
+		end
+	end
+	Grab.Go()
+end
+
+function Grab.Enter()
+	local box = Grab.box
+	-- (Something else is in hand: the handle doesn't light as the mouse passes.)
+	if not box or (HUD.InHand() and not HUD.IsDragging(box)) then return end
+	Grab.over = true
+	Grab.Set(1)
+end
+
+-- The accent goes. Whether the strips stay is Grab.Look's to say as the mouse moves on.
+function Grab.Leave()
+	if not Grab.over then return end
+	Grab.over = nil
+	Grab.Set(Grab.showTo)
+end
+
+function Grab.Down(_, button)
+	local box = Grab.box
+	if button ~= "LeftButton" or not box then return end
+	Grab.held = Act.Press(box)
+end
+
+-- The menu opens from the piece, as a right click on the piece does: a menu closes when its owner hides, and the
+-- handle hides once the mouse has left it for the menu.
+function Grab.Up(_, button)
+	local box = Grab.box
+	if button == "LeftButton" then
+		Act.LetGo()
+		Grab.held = nil
+		Grab.Set(Grab.showTo)
+	elseif button == "RightButton" and box and not HUD.InHand() and not HUD.WasDragged(box) then
+		Act.Menu(box, box)
+	end
+end
+
+function HUD.Grab(box, on)
+	if box.foreign then return end   -- (a game frame's children are the game's to lay out: none for it)
+	on = on ~= false
+	box.grab = on or nil
+	if (Grab.asked[box] ~= nil) == on then return end
+	Grab.asked[box] = on or nil
+	Grab.n = Grab.n + (on and 1 or -1)
+	Grab.dirty = true
+	if on then return end
+	Grab.rects[box] = nil
+	if Grab.box == box then Grab.Away() end
+end
+
+function HUD.Grabbed()
+	if not Grab.box then return nil end
+	return Grab.box, Grab.side, Grab.frame
+end
+
+if Shy.Hover and Shy.Hover.OnCursor then Shy.Hover.OnCursor(Grab.Look) end
+-- The screen locked, or Edit Mode opened or closed: no handle is left up.
+Shy:On("SHY_HUD_LOCK", function()
+	Grab.Dirty()
+	Grab.Away()
+end)
+Shy:On("SHY_HUD_LAYOUT", function()
+	Grab.Dirty()
+	Grab.Away()
+end)
+-- A piece taken in hand, or sized by a handle: its own drag handle stays, any other piece's goes.
+Shy:On("SHY_HUD_MOVING", function()
+	local box = Grab.box
+	if not box then return end
+	if HUD.IsDragging(box) then Grab.Set(1) else Grab.Go() end
+end)
+-- A piece let go, placed or sized: the rects are read again, and a handle whose piece went from under the mouse
+-- goes with no wait for the mouse to move.
+Shy:On("SHY_HUD_MOVED", function()
+	Grab.Dirty()
+	if not Grab.box or HUD.IsDragging(Grab.box) then return end
+	Grab.held = nil
+	Grab.Set(Grab.showTo)
+	Grab.Look()
+end)
+for _, event in ipairs({ "SHY_HUD_RESIZED", "SHY_HUD_SCALED", "SHY_HUD_PLACES" }) do
+	Shy:On(event, Grab.Dirty)
+end
+
 -- Boxes of ours: the frame that wears the brackets, once it does. A look other than the forged one puts
 -- them away, but the housing is still there to be held.
 
@@ -2741,6 +3120,8 @@ local soon, Soon
 -- (One box looked at; made once, and nothing made for a box with no handles of its own.)
 local Scanned = { NONE = {} }
 function Scanned.One(box)
+	-- Made with `grab`: it has a drag handle.
+	if box.grab and not Grab.asked[box] then HUD.Grab(box, true) end
 	-- What the box was made with (`grip` in its definition): false for none, a table for how it is held.
 	local how = box.grip
 	if box.foreign or byBox[box] or how == false or (box.ownSize and not how) then return end
@@ -2838,6 +3219,9 @@ function HUD.GripReport()
 				Whole(h:GetLeft()), Whole(h:GetBottom()), Whole(h:GetWidth()), Whole(h:GetHeight()))
 		end
 	end
+	local stood, where = HUD.Grabbed()
+	lines[#lines + 1] = ("the drag handle: %d pieces have one; %s"):format(Grab.n,
+		stood and ("by %s at its %s end"):format(tostring(stood.id), where) or "away")
 	lines[#lines + 1] = ("cursor: %s; the game's put out of sight: %s; cursor size setting %s; arrow %s wide"):format(
 		arrow:IsShown() and ("drawn for " .. tostring(arrow.point)) or "the game's own", BLANK .. " " .. tostring(arrow.hid),
 		tostring(C_CVar.GetCVar("cursorSizePreferred")), Whole(arrow.tex:GetWidth()))
@@ -2861,6 +3245,14 @@ Shy:On("SHY_THEME", function()
 	end
 	-- (The border a look draws may be another thickness: the holds' marks are sized again.)
 	HOLD.Look()
+	-- The drag handle's strips take the new look's separator and colors.
+	local f = Grab.frame
+	if f then
+		for i = 1, 3 do
+			f.rest[i]:Dress()
+			f.hot[i]:Dress()
+		end
+	end
 end)
 
 -- (For finding faults: what the corner grips are doing. Not listed.)

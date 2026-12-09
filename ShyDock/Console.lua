@@ -446,7 +446,8 @@ function COLUMN.Rect(spare, key, l, b, r, t)
 end
 function C.Column(now, under, fit, into)
 	local half, H = now.screen / 2, now.height
-	local right, y = now.right or (half - C.CORNER), under or (H - C.CORNER - now.map.height)
+	-- (Under the bars stacked on the screen's top edge: now.topStack.)
+	local right, y = now.right or (half - C.CORNER), under or (H - C.CORNER - (now.topStack or 0) - now.map.height)
 	local spare
 	if into then
 		spare = into.spare or {}
@@ -704,31 +705,32 @@ local function Corners(want, g, size)
 	if low and where == "mid" then
 		g.low = { -low.width / 2, g.housing.bottom, low.width / 2, g.housing.bottom + low.height }
 	elseif low then
-		g.low = { half - C.CORNER - low.width, C.CORNER, half - C.CORNER, C.CORNER + low.height }
+		g.low = { half - C.CORNER - low.width, C.CORNER + g.lift, half - C.CORNER, C.CORNER + g.lift + low.height }
 	end
 	low = where == "low" and low or nil
 	local width = Clamp(wing - cl - cr, limits.chatWidth)
-	-- (ShyPanel's two bars: one under chat, one under the meter. Both stand up that much to give them room.)
-	local fa = want.facts or 0
+	-- (ShyPanel's bars under chat and under the meter: both stand up by the taller stack, want.facts. The corners
+	-- stand on the bars stacked on the screen's bottom edge too, g.lift.)
+	local fa, lift = want.facts or 0, g.lift
 	g.chat = {
 		width = width,
-		height = Clamp(line - C.CORNER - ct - cb - fa, limits.chatHeight),
+		height = Clamp(line - C.CORNER - lift - ct - cb - fa, limits.chatHeight),
 		right = -half + C.CORNER + cl + width,
-		bottom = C.CORNER + cb + fa,
+		bottom = C.CORNER + lift + cb + fa,
 	}
 	g.chat.art = Art(g.chat.right - width, g.chat.bottom, width, g.chat.height, want.chat)
 	-- The meter: the bottom right corner's (on the low map's roof), or on chat's roof at its width (role.meter).
 	local stacked = g.role and g.role.meter == "chat"
 	if want.meter then
 		local step = limits.meterHeight[3] or 1
-		local height = math.ceil((line - C.CORNER - mt - mb - (stacked and 2 or 1) * fa) / step - C.EPS) * step
+		local height = math.ceil((line - C.CORNER - lift - mt - mb - (stacked and 2 or 1) * fa) / step - C.EPS) * step
 		local across = stacked and g.chat.art[3] - g.chat.art[1] or (low and low.width or wing)
 		local meterWidth = Clamp(across - ml - mr, limits.meterWidth)
 		g.meter = {
 			width = meterWidth,
 			height = min(max(height, limits.meterHeight[1]), limits.meterHeight[2]),
 			left = stacked and g.chat.art[1] + ml or half - C.CORNER - mr - meterWidth,
-			bottom = (stacked and g.chat.art[4] + C.SEAM or low and g.low[4] + C.SEAM or C.CORNER) + mb + fa,
+			bottom = (stacked and g.chat.art[4] + C.SEAM or low and g.low[4] + C.SEAM or C.CORNER + lift) + mb + fa,
 		}
 		g.meter.art = Art(g.meter.left, g.meter.bottom, g.meter.width, g.meter.height, want.meter)
 		-- (The top of what stands in the bottom left corner, where chat isn't the last of it.)
@@ -930,7 +932,9 @@ function C.Build(want)
 	-- what there is.
 	local below = want.under or 0
 	local deck = g.button + 2 * C.RIM
-	local deckFoot = C.SHELF
+	-- (Bars stacked on the screen's bottom edge: the whole console stands on them, want.footStack higher.)
+	g.lift = want.footStack or 0
+	local deckFoot = C.SHELF + g.lift
 	g.xp = deckFoot + deck
 	g.floor = g.xp + below + C.SHELF
 	g.under = 0
@@ -961,7 +965,7 @@ function C.Build(want)
 		local function Foot() return g.floor - C.SEAM - below - deck end
 		-- (A layout that keeps its bars on the floor: as low as what lies under them lets them.)
 		g.floor = role.bars and height / 2 + role.bars * g.k - C.LIP - blockTall - C.RIM or 0
-		if Foot() < C.SHELF then g.floor = g.floor + C.SHELF - Foot() end
+		if Foot() < C.SHELF + g.lift then g.floor = g.floor + C.SHELF + g.lift - Foot() end
 		g.xp = g.floor - C.SEAM - below            -- the experience bar's foot (the second status bar stands on it)
 		deckFoot = Foot()
 	end
@@ -1004,7 +1008,7 @@ function C.Build(want)
 	-- (By role, the role's own height at Roomy, risen or lowered by the size picked as the classic layouts are.)
 	if role then
 		local base = C.SIZES[C.DEFAULT].rise
-		g.wingTop = C.CORNER + Stand(Round((role.chat + size.rise - base) * g.k))
+		g.wingTop = C.CORNER + g.lift + Stand(Round((role.chat + size.rise - base) * g.k))
 	end
 	-- The housing is always snug: wings that must stand taller than the bars and plates (the windows'
 	-- smallest heights, with their art) leave open world over the plates, never a blank housing under them.

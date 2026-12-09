@@ -702,18 +702,22 @@ local function Name(mark)
 end
 
 -- A mark's right click: lead me to it, or, led already, on to its next place or no further.
+-- What another addon adds for a place (Shy.PlaceLines) comes last.
 local function Menu(mark)
-	if not (mark.rare and ns.Hunt and ns.Hunt.Can()) then return Look(mark) end
+	local lines = Shy.PlaceLines and Shy.PlaceLines.Any() and Shy.PlaceLines or nil
+	local hunt = ns.Hunt and ns.Hunt.Can()
+	if not (mark.rare and (hunt or lines)) then return Look(mark) end
 	UI.TipHide(mark, true)
 	UI.DropMenu(mark, function(root)
 		root:CreateTitle(mark.rare.name)
-		local now = Chased(mark)
-		if not now then
-			root:CreateButton(Offer(mark), function() Begin(mark) end)
-			return
+		local now = hunt and Chased(mark)
+		if hunt and not now then
+			root:CreateButton(Offer(mark), function() Begin(mark) end):SetPrimary()
+		elseif now then
+			if now.at < #now.places then root:CreateButton("Next place", function() ns.Hunt.Next() end):SetPrimary() end
+			root:CreateButton("Stop looking", function() ns.Hunt.Stop() end)
 		end
-		if now.at < #now.places then root:CreateButton("Next place", function() ns.Hunt.Next() end) end
-		root:CreateButton("Stop looking", function() ns.Hunt.Stop() end)
+		if lines then lines.Write(root, { map = View.Map(), x = mark.x, y = mark.y, title = mark.rare.name, npc = mark.rare.id }) end
 	end)
 end
 

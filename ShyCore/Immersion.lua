@@ -220,6 +220,23 @@ function I.SetQuesting(style)
 	Tell("questing", style)
 end
 
+-- The way you quest as setup's Play page shows it: the one on your screen, with zones where no guide fits this
+-- character.
+function I.Fitting()
+	local quest = Quest()
+	if not quest then return nil end
+	local style = quest:QuestStyle()
+	return (style == "guide" and not quest:HasGuide()) and "zone" or style
+end
+
+-- A setup plan's way of questing, kept to the one on your screen: a pick on setup's Play page goes on at once, and
+-- so does the quest row's on Home. (Without ShyQuest here to say: as planned.)
+function I.Following(p)
+	local now = I.Fitting()
+	if now and p.questing ~= nil then p.questing = now end
+	return p.questing
+end
+
 function I.InstantTurnIn()
 	local quest = Quest()
 	if not quest then return nil end
@@ -622,7 +639,10 @@ local function Walk(frame, entry, depth)
 	if Home(frame, entry) then entry.homes[#entry.homes + 1] = frame end
 	if depth < DEEP and frame:GetNumChildren() > 0 then
 		local children = { frame:GetChildren() }
-		for i = 1, #children do Walk(children[i], entry, depth + 1) end
+		for i = 1, #children do
+			-- Skip aura buttons while auras are secret: method calls on them error then (Shy.Sealed).
+			if not (children[i]:IsForbidden() or Shy.Sealed(children[i])) then Walk(children[i], entry, depth + 1) end
+		end
 	end
 end
 local function Housing(frame, entry)
@@ -1125,14 +1145,15 @@ local QUESTING = {
 	{ value = "zone", glyph = "go", name = "Zone", say = "The quests where you are, in the order to do them." },
 	{ value = "guide", glyph = "book", name = "Guide", say = "A leveling guide picks your next step." },
 }
--- What happens at a quest giver is one choice: quests taken in a click, or read, and then how their
--- text comes. Instant turn-in and a kind of quest text are never picked together.
+-- What happens at a quest giver is one choice: quests read, and then how their text comes, or taken in a
+-- click. Instant turn-in and a kind of quest text are never picked together. Instant text leads: it is the
+-- one a first setup recommends (Plan). Instant turn-in comes last: it takes and hands in for you, yours to ask for.
 -- Each `say` fits two lines of a tile a quarter of the setup page wide: a third line runs out of its foot.
 local GIVERS = {
-	{ value = "turnIn", glyph = "use", name = "Instant turn-in", say = "Talk to take and hand in quests." },
 	{ value = "instant", glyph = "fly", name = "Instant text", say = "Quest text shows all at once." },
 	{ value = "normal", glyph = "note", name = "Normal text", say = "Quest text fades in as you read." },
 	{ value = "immersive", glyph = "talk", name = "Immersive", say = "Talking heads tell the story." },
+	{ value = "turnIn", glyph = "use", name = "Instant turn-in", say = "Talk to take and hand in quests." },
 }
 local TEXTS = {
 	{ value = "instant", glyph = "fly", name = "Instant", say = "Quest text shows all at once." },
@@ -1281,7 +1302,7 @@ function I.Section(parent, width, plan, at)
 
 	local get, set = {}, {}
 	if plan then
-		get.questing = function() return Pick().questing end
+		get.questing = function() return I.Following(Pick()) end
 		get.text = function() return Pick().text end
 		get.turnIn = function() return Pick().turnIn end
 		get.arrow = function() return Pick().arrow end
@@ -1302,6 +1323,13 @@ function I.Section(parent, width, plan, at)
 				Pick()[key] = v
 				Touch(key)
 			end
+		end
+		-- (How you quest goes on your screen as you pick it, as a theme does: the quest window is there to look at.
+		-- Closing without the foot's button puts back the way that stood: the step's Worn and PutBack.)
+		set.questing = function(v)
+			Pick().questing = v
+			Touch("questing")
+			I.SetQuesting(v)
 		end
 		set.game = function(def, v) Pick().game[def.key] = v end
 	else
@@ -1381,9 +1409,10 @@ function I.Section(parent, width, plan, at)
 			return tall
 		end }
 	end
-	-- In the setup window the tile the game has now is marked "in use".
+	-- In the setup window the tile the game has now is marked "in use". (No `now`: a pick that is on your screen
+	-- already, so nothing else is in use to mark.)
 	local function Painted(tiles, picked, now)
-		for _, tile in ipairs(tiles) do tile:Paint(picked == tile.value, plan ~= nil and now == tile.value) end
+		for _, tile in ipairs(tiles) do tile:Paint(picked == tile.value, plan ~= nil and now ~= nil and now == tile.value) end
 	end
 	if quest then
 		local questing, givers
@@ -1392,7 +1421,7 @@ function I.Section(parent, width, plan, at)
 			return SUB + TilesTall(QUESTING, TILE_H)
 		end, function()
 			local has = quest:HasGuide()
-			Painted(questing, get.questing(), I.Questing())
+			Painted(questing, get.questing())
 			for i, tile in ipairs(questing) do
 				if tile.value == "guide" then tile.say:SetText(has and QUESTING[i].say or NO_GUIDE) end
 			end
@@ -1503,6 +1532,9 @@ local function Plan(plan)
 	-- A character's first setup recommends the arrow; after that, as it has it. The fade is yours to switch on.
 	local first = not S.Done()
 	local p = { text = I.QuestText(), size = I.TextSize(), fade = I.Fade(), game = {}, touched = {} }
+	-- It recommends quest text all at once too, over the game's fade: you still read and answer every quest yourself.
+	-- (Immersive, or quests taken in a click, are yours already: they stand.)
+	if first and p.text == "normal" then p.text = "instant" end
 	-- Voices as the voice addon has them, while it is joined: they are its own switches, never turned on for you.
 	if I.ReadAloud() ~= nil then p.voice = I.ReadAloud() end
 	-- Greetings as the voice addon has them, never recommended: a greeting heard before stays quiet, and a page
@@ -1510,8 +1542,7 @@ local function Plan(plan)
 	if I.Greetings() ~= nil then p.greetings = I.Greetings() end
 	if quest then
 		-- As it stands: your quests unless leveling help was turned on; a guide only where one fits this character.
-		local style = quest:QuestStyle()
-		p.questing = (style == "guide" and not quest:HasGuide()) and "zone" or style
+		p.questing = I.Fitting()
 		p.turnIn = quest:InstantTurnIn()
 	end
 	if Arrow() then p.arrow = first or I.WaypointArrow() end
@@ -1524,6 +1555,7 @@ local WORD = { instant = "instant", normal = "normal", immersive = "immersive" }
 local function Lines(plan)
 	local p = plan.immersion
 	local head = {}
+	I.Following(p)
 	if p.questing then head[1] = p.questing == "quests" and "your quests listed" or (p.questing .. " questing") end
 	head[#head + 1] = p.turnIn and "instant turn-in" or (WORD[p.text] .. " quest text")
 	if p.size and abs(p.size - 1) >= 0.001 then head[#head + 1] = ("quest text at %d%%"):format(math.floor(p.size * 100 + 0.5)) end
@@ -1578,6 +1610,7 @@ local function Run(plan)
 		if p.greetings ~= nil then Settings.Change("Core", "greetings", p.greetings and true or false) end
 	end)
 	-- Joining a profile keeps its settings except what was changed here.
+	I.Following(p)
 	local answers = {}
 	for _, key in ipairs({ "questing", "turnIn", "text", "size", "fade" }) do
 		if act ~= "use" or p.touched[key] then answers[key] = p[key] end
@@ -1593,7 +1626,7 @@ S.Step({
 	brief = function(plan)
 		local p = plan.immersion
 		local text = p.turnIn and "instant turn-in" or (WORD[p.text] .. " text")
-		if p.questing then return STYLES[p.questing] .. ", " .. text end
+		if I.Following(p) then return STYLES[p.questing] .. ", " .. text end
 		return (text:gsub("^%l", string.upper))
 	end,
 	Plan = Plan,
@@ -1601,6 +1634,12 @@ S.Step({
 	Lines = Lines,
 	Run = Run,
 	Later = Apply,
+	-- (How you quest is picked on your screen: the way that stood as the window opened goes back when it closes
+	-- without the foot's button, and to the profile you leave when the walk ends on another.)
+	Worn = function() return I.Questing() end,
+	PutBack = function(kept)
+		if I.Questing() ~= kept then I.SetQuesting(kept) end
+	end,
 })
 
 -- The /shy window's Play room: the same choices first, each applied as it is made.

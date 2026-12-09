@@ -1,12 +1,12 @@
 -- Dying. While you are dead, getting back to life leads the route. It comes before a stop you
 -- singled out, the guide's step, a flight or a zone to go to (an "urgent" errand, Route.lua).
 --   dead, not released   a row to release, or to take a resurrection someone offers
---   a ghost              the way back to your body: the card's first row, the waypoint arrow, and
---                        the lit mark on both maps (a skull: Marks.lua's "body"; on the minimap it
---                        stands beside the game's own arrow and over its gravestone, Pins.lua's
---                        miniAt.Body; under your own arrow it gives way). The mark is all that shows
---                        the place. No ground is drawn round it, and none for quests meanwhile. Once
---                        the body is in reach the row says so, and nothing points any more.
+--   a ghost              the way back to your body: the card's first row, the waypoint arrow, the
+--                        skull on the world map (Marks.lua's "body") and a trail on the minimap.
+--                        The minimap shows the skull only once the body's place is on its face,
+--                        over the game's gravestone (Pins.lua's miniAt.Body, miniAt.SKULL). No
+--                        ground is drawn round the body, and none for quests meanwhile. Once the
+--                        body is in reach the row says so, and nothing points any more.
 -- Each time, a quote shows under the row (ns.LastWords). The row's menu has the switch for it, and
 -- tells a chat you choose who killed you and where your body is.
 -- Nothing is done for the player. Releasing and coming back are theirs to accept.
@@ -82,6 +82,11 @@ local function State()
 	if UnitIsDead("player") then return "dead" end
 end
 
+-- Whether a body is led to right now: a ghost, or a look.
+function Death.Leads()
+	return State() == "ghost"
+end
+
 -- This death's line: { words, whose }. Not the one the last death had.
 local function Words()
 	local all = ns.LastWords
@@ -133,10 +138,11 @@ local function Menu(root)
 		UI.TellMenu(root, named and "Tell who killed you" or "Tell where you died", function() return (Told()) end, Where,
 			{ tag = true })
 	end
-	root:CreateCheckbox("Quote with each death", function() return T.db.death.quotes end, function()
+	-- (A setting, so it is a checkbox: a line of comfort under the row each time you die.)
+	root:CreateCheckbox("Show a quote", function() return T.db.death.quotes end, function()
 		T.db.death.quotes = not T.db.death.quotes
 		ns.Refresh()
-	end)
+	end):SetDetail("each time you die")
 end
 
 local function Find()
@@ -145,7 +151,7 @@ local function Find()
 	if not trial and C_GameRules.IsHardcoreActive() then return nil end
 	-- (The trail to it in old blood, whatever the theme.)
 	local stop = { urgent = true, tone = "body", who = "Your body", caption = "YOU DIED", strip = "You died", menu = Menu,
-		menuHint = "Tell chat", lines = {}, color = Shy.Maps.BODY.blood }
+		lines = {}, color = Shy.Maps.BODY.blood }
 	if state == "dead" then
 		-- A name can be secret in a fight: ask before testing it.
 		local raiser = ResurrectGetOfferer()
@@ -217,7 +223,10 @@ function Death.Show()
 	trial = { map = W.map, x = math.max(0, math.min(UNITS - 1, W.x + 250)), y = W.y, till = GetTime() + SHOW }
 	said = nil
 	ns.Refresh()
-	C_Timer.After(SHOW + 0.5, function() ns.Refresh() end)
+	C_Timer.After(SHOW + 0.5, function()
+		if ns.BodyNews then ns.BodyNews() end
+		ns.Refresh()
+	end)
 	return ("shown for %d seconds: the card, the arrow and both maps lead to a body east of you."):format(SHOW)
 end
 
@@ -249,5 +258,7 @@ events:SetScript("OnEvent", function(_, event)
 	elseif event == "CORPSE_OUT_OF_RANGE" or event == "PLAYER_UNGHOST" then
 		inRange, inside = false, false
 	end
+	-- (The minimap drops the body's trail and skull now, not when the route is built again.)
+	if ns.BodyNews then ns.BodyNews() end
 	ns.Refresh()
 end)

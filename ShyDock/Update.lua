@@ -84,7 +84,7 @@ local function Told()
 		hold = 60,
 		rows = { { glyph = "left", tint = C.hot, text = "Put the old console back", click = Undo } },
 		menu = function(root)
-			root:CreateButton("Put the old console back", Undo)
+			root:CreateButton("Put the old console back", Undo):SetPrimary()
 		end,
 	})
 end

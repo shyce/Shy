@@ -61,6 +61,22 @@ local WASH = UI.HOVER.row                           -- the strip's light under t
 local heads = setmetatable({}, { __mode = "k" })
 local housed = setmetatable({}, { __mode = "k" })   -- a housing -> the head standing on it (UI.HeadTools asks)
 
+-- A font string's whole width: measured again only when its words or its font change. Kept here, not on the font
+-- string: a title may be the game's own words.
+local measured = setmetatable({}, { __mode = "k" })
+local function Said(fs)
+	local text, path, size, flags = fs:GetText(), fs:GetFont()
+	if issecretvalue(text) then return fs:GetUnboundedStringWidth() end
+	local m = measured[fs]
+	if m and m.text == text and m.path == path and m.size == size and m.flags == flags then return m.wide end
+	local wide = fs:GetUnboundedStringWidth()
+	if wide == nil or issecretvalue(wide) then return wide end
+	m = m or {}
+	measured[fs] = m
+	m.text, m.path, m.size, m.flags, m.wide = text, path, size, flags, wide
+	return wide
+end
+
 -- The tools last laid on a head (UI.HeadTools), laid again as it changes.
 local function Relay(self)
 	local laid = self.laid
@@ -173,7 +189,7 @@ end
 -- Where the whole title ends, its caret with it while one shows, in from the housing's left (nil: unmeasured).
 function Head:Ends()
 	if not self.shown then return self:Left() end
-	local said = self.title:GetUnboundedStringWidth()
+	local said = Said(self.title)
 	if said == nil or issecretvalue(said) then return nil end
 	local ends = self:Left() + self.lead + said
 	if self.caret and self.foldable then ends = ends + GAP + SIZE.glyph end
@@ -354,7 +370,7 @@ local function ToolWidth(b, cut)
 	if not b.text then return b:GetWidth(), TOOL.glyph, TOOL.inset end
 	local wide = 0
 	if not (cut and b.glyph) then
-		local said = b.text:GetUnboundedStringWidth()
+		local said = Said(b.text)
 		if not issecretvalue(said) and said and said > 0 then wide = math.ceil(said) end
 	end
 	local pad = (wide > 0 and UI.KeyMake(Shy.Theme.Look()).own) and TOOL.ends or TOOL.inset
@@ -382,6 +398,7 @@ do
 	local function Refit(b) ToolFit(b) end
 	-- (Another width for a tool's words: every header's row is laid again in the room it has.)
 	local function All()
+		wipe(measured)
 		Shy.EachSeen(worded, Refit)
 		for head in pairs(heads) do
 			if head.laid then Relay(head) end
@@ -694,6 +711,10 @@ local function FoldTall(box)
 		tall = math.max(tall, 2 * UI.HeadMid(plate, box.head.size))
 		tall = UI.Px(tall, UI.Per(box), 1)
 	end
+	-- (A look that hangs something under its bar keeps the plate tall enough to hold it: its kind's `folded`.)
+	local least = h and type(h.look) == "string" and UI.LookSays("folded", h.look)
+	if type(least) == "function" then least = least(h) end
+	if type(least) == "number" then tall = math.max(tall, least) end
 	return tall
 end
 
@@ -929,16 +950,17 @@ function UI.WindowFold(box)
 	head:SetScript("OnMouseDown", nil)
 	head:SetScript("OnMouseUp", nil)
 	HUD.Carry(box, head)
+	-- (UI.Pull tells a click from a drag: a press that went a drag's distance never folds, wherever it is let go.)
 	local pressed
-	head:HookScript("OnMouseDown", function(_, button)
-		pressed = button == "LeftButton" and { GetCursorPosition() } or nil
+	head:HookScript("OnMouseDown", function(self, button)
+		pressed = button == "LeftButton"
+		if pressed then UI.Pull.Down(self) end
 	end)
 	head:HookScript("OnMouseUp", function(self, button)
-		local from = pressed
-		pressed = nil
-		if button ~= "LeftButton" or not from or HUD.WasDragged(box) then return end
-		local x, y = GetCursorPosition()
-		if math.abs(x - from[1]) + math.abs(y - from[2]) >= HUD.DRAG_START then
+		local was = pressed
+		pressed = false
+		if button ~= "LeftButton" or not was or HUD.WasDragged(box) then return end
+		if UI.Pull.Dragged(self) then
 			if HUD.IsHeld(box) and HUD.OnLocked then HUD.OnLocked(box) end
 			return
 		end

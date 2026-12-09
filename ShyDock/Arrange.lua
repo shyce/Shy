@@ -37,27 +37,29 @@ local TOP_LEFT = ns.Parts.TOP_LEFT   -- how to play's own home, the corner both 
 -- ShyThreat's meter while it is on: its piece for the plan (Parts.lua), else nil.
 local ThreatPiece = ns.Parts.ThreatPiece
 
--- The column's top (an offset from the screen's top): the corner, or under the group's frames hanging from it.
+-- The column's top (an offset from the screen's top): the corner, or under the group's frames hanging from it. The
+-- corner starts under the bars stacked on the screen's top edge (now.topStack).
 local function ColumnTop(g, now)
 	-- A layout with your frames or your group in the corner (Console.ROLE): under your frames there, and under
 	-- your group while you are in one.
 	local role = g and now and g.role
+	local corner = TOP_LEFT.y - (now and now.topStack or 0)
 	if role and (role.frames == "corner" or role.group.corner) then
 		local plan = ns.Parts.Role(g, now, ns.Layout.Fighting(now))
-		local foot = now.height + TOP_LEFT.y + GAP
+		local foot = now.height + corner + GAP
 		if role.frames == "corner" then foot = math.min(plan.focus[2], plan.targettarget[2]) end
 		if role.group.corner and IsInGroup() then foot = math.min(foot, plan.group[2], plan.partyAt[2]) end
 		return foot - now.height - GAP
 	end
-	if not (now and now.raiding and not (g and g.role)) then return TOP_LEFT.y end
+	if not (now and now.raiding and not (g and g.role)) then return corner end
 	local frame = IsInRaid() and _G.CompactRaidFrameContainer or _G.PartyFrame
 	-- (ShyFrames' own raid stands in the game's place.)
 	local frames = Shy.addons.Frames
 	if IsInRaid() and frames and frames.RaidOn and frames:RaidOn() then frame = HUD.Find("shyframes-raid") end
-	if not frame then return TOP_LEFT.y end
+	if not frame then return corner end
 	local _, bottom = ns.Console.Rect(frame)
-	if not bottom then return TOP_LEFT.y end
-	return bottom - UIParent:GetHeight() - GAP
+	if not bottom then return corner end
+	return math.min(corner, bottom - UIParent:GetHeight() - GAP)
 end
 
 local function FarmAt(g, now)
@@ -69,7 +71,7 @@ local function HowAt(g, now)
 	if farm and farm:IsShown() and not Placed(farm) then
 		top = top - farm:GetHeight() * farm:GetScale() - GAP
 	elseif top == TOP_LEFT.y then
-		return nil   -- its own home, the corner
+		return nil   -- its own home, the corner (with nothing stacked on the screen's top edge)
 	end
 	return "TOPLEFT", "TOPLEFT", TOP_LEFT.x, top
 end
@@ -171,7 +173,7 @@ local HOMES = {
 		at = function(_, now)
 			if not (now and now.low and T:MapLow()) then return nil end
 			local C = ns.Console
-			return "TOPRIGHT", "TOPRIGHT", -(C.CORNER + now.map.width + C.SEAM), -C.CORNER
+			return "TOPRIGHT", "TOPRIGHT", -(C.CORNER + now.map.width + C.SEAM), -C.CORNER - (now.topStack or 0)
 		end },
 	{ id = FARM, at = FarmAt },   -- the top left's corner (ShyFarm's session)
 	{ id = HOW, at = HowAt },     -- how to play: under the session while it shows, else its own corner
@@ -183,6 +185,8 @@ local HOMES = {
 
 local original = setmetatable({}, { __mode = "k" })   -- box -> the home its own addon gave it
 local watched = setmetatable({}, { __mode = "k" })    -- deck boxes hooked for OnShow/OnHide/OnSizeChanged
+-- box -> its height in the deck as the last pass stacked it, false while it showed none (Deck). Only the deck's boxes.
+local summed = setmetatable({}, { __mode = "k" })
 local waiting, soon
 -- The last arranges, for finding faults (/shy dock arranges): what asked, whether the plan was made new and by what it
 -- read, what it made and how long it took. Its rows are kept and written over.
@@ -338,7 +342,7 @@ local rowsHeld = { menu = {}, pull = {}, bay = {}, rel = {}, kept = setmetatable
 function rowsHeld.Ask(now, column)
 	local ask = rowsHeld.ask
 	ask.screen, ask.height, ask.map, ask.column = now.screen, now.height, now.map, column
-	ask.drawer, ask.tucked, ask.right = now.drawer, now.tucked, now.right
+	ask.drawer, ask.tucked, ask.right, ask.topStack = now.drawer, now.tucked, now.right, now.topStack
 	return ask
 end
 rowsHeld.PANEL.__index = function(_, key) return rowsHeld.under[key] end
@@ -580,8 +584,8 @@ end
 
 -- Outside a layout of ours the game's layout, or yours, places the minimap and the side bars, and the game's own puts
 -- them on the screen's edges. Where they touch an edge they step in to stand the console's corner inset off it (its
--- top and its right), as they do beside the objectives in a layout of ours: the minimap's panel, and the side bars'
--- racks (Rack.lua) round them, so nothing is cut by the screen. One you placed yourself stays; in Edit Mode they go
+-- top, under the bars stacked there, and its right), as they do beside the objectives in a layout of ours: the
+-- minimap's panel, and the side bars' racks (Rack.lua) round them, so nothing is cut by the screen. One you placed yourself stays; in Edit Mode they go
 -- back to the game's anchors, to be moved as it has them, and step in again once it closes.
 -- near: a side bar this close to the edge is one of its stack; least: a step any smaller isn't taken
 local MARGIN = { bars = { "MultiBarRight", "MultiBarLeft" }, near = 60, least = 0.5 }
@@ -595,17 +599,40 @@ local function MarginsBack()
 	end
 	return moved
 end
--- `frame` moved by dx, dy from where it stands (UIParent units), by its top right corner. Never while a piece is in
--- hand: the map dragged or sized stands where the mouse has it for now, and a home given from there would pull it
--- back each frame against the mouse (the column shook, looking for its place). Let go, it steps in from where it is.
+-- How far the game's own anchors have `frame` from where it stands (UIParent units), and whether that can be told.
+-- Measured from there, not from where a step put it, so it steps back out as well as in: the bars on the screen's
+-- top taken away, the map comes back up.
+local function FromHome(frame)
+	local box = HUD.Adopted(frame)
+	if not box then return 0, 0, false end
+	local dx, dy = HUD.HomeShift(box, true)
+	if not dx then return 0, 0, false end
+	return dx, dy, true
+end
+-- `frame` stood dx, dy off where the game's own anchors have it (UIParent units), by its top right corner (where they
+-- can't be told: off where it stands). No step: back on its anchors. Never while it is in hand itself, or something
+-- is sized: it stands where the mouse has it for now, and a home given from there would pull it back each frame
+-- against the mouse (the column shook, looking for its place). Another piece carried (a bar tried on the screen's
+-- top) is no matter: the map makes room as the bar is tried.
 local function Step(frame, dx, dy)
-	if math.abs(dx) < MARGIN.least and math.abs(dy) < MARGIN.least then return end
-	if HUD.InHand() then return end
 	local box = HUD.Adopted(frame)
 	if not box or Placed(box) then return end
+	if HUD.IsDragging(box) or (HUD.InHand() and HUD.IsDragging(nil)) then return end
+	local hx, hy, known = FromHome(frame)
+	if math.abs(dx) < MARGIN.least and math.abs(dy) < MARGIN.least then
+		if known and marginGiven[box] then
+			marginGiven[box] = nil
+			if box.given then HUD.SetHome(box, nil) end
+		end
+		return
+	end
 	local _, _, right, top = ns.Console.Rect(frame)
 	if not right then return end
-	HUD.SetHome(box, { "TOPRIGHT", "TOPRIGHT", right + dx - UIParent:GetWidth(), top + dy - UIParent:GetHeight() })
+	local x, y = right + hx + dx - UIParent:GetWidth(), top + hy + dy - UIParent:GetHeight()
+	local was = box.given
+	if was and was[1] == "TOPRIGHT" and was[2] == "TOPRIGHT" and math.abs(was[3] - x) < MARGIN.least
+		and math.abs(was[4] - y) < MARGIN.least then return end
+	HUD.SetHome(box, { "TOPRIGHT", "TOPRIGHT", x, y })
 	marginGiven[box] = true
 end
 local function Margins()
@@ -621,7 +648,13 @@ local function Margins()
 		local _, _, right, top
 		if skin and skin.MinimapPanel then _, _, right, top = skin:MinimapPanel() end
 		if not right then _, _, right, top = ns.Console.Rect(cluster) end
-		if right then Step(cluster, math.min(0, sw - inset - right), math.min(0, sh - inset - top)) end
+		if right then
+			local hx, hy = FromHome(cluster)
+			right, top = right + hx, top + hy
+			-- (Under the bars stacked on the screen's top too, as the map stands in a layout of ours.)
+			local stack = HUD.Stacked(HUD.ScreenEdge("top"), "BOTTOM")
+			Step(cluster, math.min(0, sw - inset - right), math.min(0, sh - inset - stack - top))
+		end
 	end
 	-- The side bars at the right edge, together: as far in as the outermost needs, its rack's reach with it.
 	local reach = ns.Racked() and ns.Console.PAD or 0
@@ -629,6 +662,7 @@ local function Margins()
 	for _, name in ipairs(MARGIN.bars) do
 		local bar = _G[name]
 		local _, _, right = bar and ns.Console.Rect(bar)
+		if right then right = right + FromHome(bar) end
 		if right and right > sw - MARGIN.near then
 			near[#near + 1] = bar
 			edge = math.max(edge or right, right)
@@ -650,12 +684,15 @@ local function Restore()
 	if RacksBack() then ns.Rack.Touch() end
 end
 
+-- A watched box shown or hidden: A.Stirred says when the column is arranged again. Sized: the next frame, once for
+-- every size it took in this one. (A size given through the HUD is stacked at once: Resized.)
 local function Watch(box)
 	if watched[box] then return end
 	watched[box] = true
 	local id = tostring(box.id)
-	box:HookScript("OnShow", Log.Asks(id .. " shown"))
-	box:HookScript("OnHide", Log.Asks(id .. " hidden"))
+	local shown, hidden = id .. " shown", id .. " hidden"
+	box:HookScript("OnShow", function() A.Stirred(box, shown) end)
+	box:HookScript("OnHide", function() A.Stirred(box, hidden) end)
 	box:HookScript("OnSizeChanged", Log.Asks(id .. " sized"))
 end
 
@@ -680,17 +717,21 @@ end
 local function Head(now)
 	if not (now and now.low) then return nil end
 	local CORNER = ns.Console.CORNER
-	local right, top = UIParent:GetWidth() - CORNER, UIParent:GetHeight() - CORNER
+	-- (Under the bars stacked on the screen's top, as the corner's other pieces start: now.topStack.)
+	local right, top = UIParent:GetWidth() - CORNER, UIParent:GetHeight() - CORNER - (now.topStack or 0)
 	return right - now.map.width, top - now.map.height, right, top
 end
 
+-- The column hangs from this foot. Pieces stacked under the map (HUD.Stacked: ShyPanel's info bars docked there)
+-- stand between the map and the column, so the foot is lowered by their height.
 local function Panel(now)
 	local left, bottom, right = Head(now)
 	if left then return left, bottom, right end
 	local skin = Shy.addons.Skin
 	if skin and skin.MinimapPanel then left, bottom, right = skin:MinimapPanel(true) end
-	if left then return left, bottom, right end
-	return GameMap()
+	if not left then left, bottom, right = GameMap() end
+	if left and MinimapCluster then bottom = bottom - HUD.Stacked(HUD.Adopted(MinimapCluster), "BOTTOM") end
+	return left, bottom, right
 end
 
 -- The map where a layout stands it low (the plan's g.low: the bottom right corner, or the floor's middle). It turns
@@ -930,6 +971,7 @@ end
 -- right, under: where its top right corner hangs under the map's panel (Deck.Stand holds its header there).
 local edges = {}   -- (where one box in the deck ends and the next begins: Deck fills it again each time)
 local function Deck(x, y, right, under)
+	for box in pairs(summed) do summed[box] = nil end
 	local boxes = Boxes(DECK, lists.deck, true)
 	local base = ns.Deck.Show(Boxes(TABS, lists.tabs))
 	if not base then return y end
@@ -960,10 +1002,12 @@ local function Deck(x, y, right, under)
 		HUD.SetDocked(box, docked, Held)
 		HUD.SetCarried(box, docked)   -- docked, the deck's mover moves it; no mover of its own
 		ns.Deck.Hold(box, docked)     -- (and one with the deck in the screen's order)
+		summed[box] = false
 		if docked and box:IsShown() then
 			hang.deck[box] = y - floor
 			if y > top then edges[#edges + 1] = y - top end
-			y = y + box:GetHeight() * box:GetScale()
+			summed[box] = box:GetHeight() * box:GetScale()
+			y = y + summed[box]
 		end
 	end
 	y = y + ns.Deck.Stand(y - top, edges, right, under) * scale
@@ -1110,20 +1154,23 @@ function A.Hang(to, tl, tb)
 end
 
 local function Stack(again)
-	for _, fn in ipairs(also) do fn() end
 	if not (On() and T.db.deck) then ns.Deck.Hide() end
 	if not On() then
 		kept.g, kept.now = nil, nil
 		if InCombatLockdown() then
+			for _, fn in ipairs(also) do fn() end
 			waiting = true
 			return
 		end
 		waiting = nil
 		LowMap(nil)
 		Restore()
+		-- (The map steps in first: what lines up with its panel, the buffs, goes by where it stands now.)
 		Margins()
+		for _, fn in ipairs(also) do fn() end
 		return
 	end
+	for _, fn in ipairs(also) do fn() end
 	if MarginsBack() then ns.Rack.Touch() end
 	Taken(taken)
 	local g, now = kept.g, kept.now
@@ -1458,11 +1505,15 @@ end
 -- (A.owed: what asked first, until an arrange with nothing in hand. A.AfterDrop(fn): fn once, as you let go; true
 -- while it waits.)
 local drop = { fns = {} }
+-- (What waited is arranged as you let go, gliding: what moves for the drop moves as the drop's own pieces do.)
+function drop.Owed() A.Apply(A.owed) end
 local function Wait()
 	if not drop.driver then
 		drop.driver = Shy.Driver(CreateFrame("Frame"), "ShyDock arrange: waits for the drop", function()
 			if HUD.InHand() then return true end
-			if A.owed then A.Apply(A.owed) end
+			if A.owed then
+				if HUD.Glide then HUD.Glide(drop.Owed) else drop.Owed() end
+			end
 			local fns = drop.fns
 			for i = 1, #fns do
 				local fn = fns[i]
@@ -1500,6 +1551,8 @@ local function Resized(box)
 			-- (Sized by its own handle, the deck follows at each step: the box keeps its top. Sized as another piece
 			-- is carried or sized, it waits for the drop.)
 			local own = HUD.Sizing and select(3, HUD.Sizing()) == box
+			-- (Hidden in the deck, and still hidden: nothing it holds changed. Its showing arranges it, A.Stirred.)
+			if summed[box] == false and not box:IsShown() then return end
 			if not own and A.Dropped("deck box sized") then return end
 			if stacking or not box.docked then
 				A.Soon("deck box sized")
@@ -1510,6 +1563,21 @@ local function Resized(box)
 			return
 		end
 	end
+end
+
+-- A watched box shown or hidden (Watch). For a box in the deck, the column is arranged at once when this changes
+-- whether the box shows or how tall it is. So the box never stands over the deck's header for a frame. Nothing
+-- runs when the box stands as the last pass stacked it. Inside a pass, in a fight or with a piece in hand the
+-- arrange waits. Any other box, or the deck switched off: the next frame.
+function A.Stirred(box, why)
+	local was = summed[box]
+	if was == nil or not T.db.deck then return A.Soon(why) end
+	local now = box.docked and box:IsShown() and box:GetHeight() * box:GetScale() or false
+	if now == was or (now and was and math.abs(now - was) < 0.01) then return end
+	if stacking or InCombatLockdown() then return A.Soon(why) end
+	if A.Dropped(why) then return end
+	again = true
+	A.Apply(why)
 end
 
 -- At setup: every box goes back to its place and its size (a piece scaled by its corner as well as the game's
@@ -1676,6 +1744,15 @@ function A.Start()
 	end)
 	EventRegistry:RegisterCallback("EditMode.SavedLayouts", Log.Asks("Edit Mode saved"), A)
 	Shy:On("SHY_HUD_RESIZED", Resized)
+	-- (A stacked piece came to the map's foot, left it, showed or hid: the column under it is arranged again.)
+	Shy:On("SHY_HUD_STACK", function() A.Soon("stack under the map") end)
+	-- (A bar tried in a seat while you carry it, or let go of from there: the screen is arranged for it now, inside
+	-- the core's glide, so what moves for it glides there and back with the rest. The stacks count the bar tried,
+	-- so this is the arrange the drop would make. Out of a fight only: in one, it waits for the drop as ever.)
+	Shy:On("SHY_HUD_PREVIEW", function(box)
+		if stacking or InCombatLockdown() or not (box and box.stack) then return end
+		A.Apply("bar tried")
+	end)
 	hooksecurefunc(HUD, "Create", function(def)   -- boxes created after login
 		if not (type(def) == "table" and def.window) then A.Soon("piece made") end
 	end)

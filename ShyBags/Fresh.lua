@@ -82,9 +82,8 @@ local function Show(mark, came)
 	mark.band:SetWidth(mark.text:GetStringWidth() + 4)
 end
 
--- (After the vendor price, which has the slot's top while you make room.)
 Marks.Register({
-	id = "came", channel = "top", with = "new", after = "worth",
+	id = "came", channel = "top", with = "new",
 	test = function(item)
 		if not New(item) then return nil end
 		local came = Fresh.Came(item.id)

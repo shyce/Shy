@@ -437,8 +437,8 @@ Shy:On("SHY_SPELLS", function()
 end)
 ns.OnApply(function() stale = true end)
 
-ns.CardSwitch("route", function(root)
-	root:CreateCheckbox("Your class quests", function() return T.db.classQuests.on end, function()
+ns.CardSwitch("quests", function(root)
+	root:CreateCheckbox("Class quests", function() return T.db.classQuests.on end, function()
 		T.db.classQuests.on = not T.db.classQuests.on
 		ns.Apply()
 	end)

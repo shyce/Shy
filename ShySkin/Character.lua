@@ -1330,7 +1330,7 @@ do
 	if Shy.Panel then
 		local BAR = { ["spell damage"] = "damage", ["attack power"] = "power", ["mana per 5"] = "mana" }
 		local function Awake() return Shy.addons.Skin == ns.T and not ns.T.asleep end
-		Shy.Panel.Add({ id = "stats", order = 66, bar = "right", at = "mid", side = "mid",
+		Shy.Panel.Add({ id = "stats", group = "character", priority = 40, order = 66, bar = "right", at = "mid", side = "mid", mark = "power",
 			label = "Your numbers", desc = "The three numbers your build watches: hit, crit and damage for most.",
 			hint = "Character",
 			events = { "UNIT_STATS", "PLAYER_EQUIPMENT_CHANGED", "COMBAT_RATING_UPDATE", "UNIT_ATTACK_POWER",

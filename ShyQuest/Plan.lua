@@ -43,6 +43,15 @@
 --   Plan.TourEnd([why])                it leaves the route ("stopped" unless told: "found")
 -- Bus: SHY_ROUTE_TOUR (why, title, places, walks) as a tour starts ("start"), goes on ("next") or ends: "checked"
 -- (every place), "found", "stopped", "left" (its stop was taken off the route by hand).
+--
+-- A stop another addon leads you to holds its owner's name: one for each owner, always first. It wears the color
+-- of its `ink` (a key of Shy.Theme.SIGN) on its row, its rides, its trail and the arrow. It never merges with
+-- another stop, never moves the map's waypoint and never reorders the rest: dropped, the route is as it was.
+--   Plan.Lead(place) -> id             place: { map, x, y (0-9999), title, owner, ink, caption, line }. A second
+--                                      by the same owner replaces the first
+--   Plan.LetGo(id [, why])             that stop off the route; why is told on the bus ("back": Back to guide)
+--   Plan.Led(owner) -> stop            the owner's stop, if it has one
+-- Bus: SHY_ROUTE_LEFT (id, owner, why) as an owned stop leaves: "reached", "back", "removed" (by hand), "replaced".
 -- Kept per character (ns.char.plan).
 
 local ADDON, ns = ...
@@ -82,15 +91,32 @@ end
 
 local Order
 
+-- (The rest of the route is left as it was: only what draws it hears.)
+local function Told()
+	ns.Refresh()
+	for _, fn in ipairs(watchers) do fn() end
+end
+
 local function Changed()
 	if Plan.Auto() then
 		Order()
 	else
 		-- (In your own order nothing is taken in passing.)
-		for _, each in ipairs(Saved().stops) do each.along = nil end
+		for _, each in ipairs(Saved().stops) do if not each.owner then each.along = nil end end
 	end
-	ns.Refresh()
-	for _, fn in ipairs(watchers) do fn() end
+	Told()
+end
+
+-- How many owned stops lead the route: whatever else is put on it goes under them.
+local function Owned(stops)
+	local n = 0
+	while stops[n + 1] and stops[n + 1].owner do n = n + 1 end
+	return n
+end
+
+-- An owned stop that leaves says so, with why.
+local function Left(stop, why)
+	if stop and stop.owner then Shy:Fire("SHY_ROUTE_LEFT", stop.id, stop.owner, why) end
 end
 
 -- Where a stop is, in words: the place's own, else its map's name and where on it.
@@ -100,10 +126,10 @@ local function Where(place)
 	return ("%s %.1f, %.1f"):format(name, place.x / 100, place.y / 100)
 end
 
--- (A quest's stop moves with its work: it is no place of the route's.)
+-- (A quest's stop moves with its work: it is no place of the route's. An owned stop is its owner's.)
 function Plan.Has(map, x, y)
 	for i, stop in ipairs(Plan.List()) do
-		if not stop.quest and stop.map == map and math.abs(stop.x - x) <= SAME and math.abs(stop.y - y) <= SAME then return i end
+		if not stop.quest and not stop.owner and stop.map == map and math.abs(stop.x - x) <= SAME and math.abs(stop.y - y) <= SAME then return i end
 	end
 end
 
@@ -113,17 +139,20 @@ function Plan.Picked(quest)
 	end
 end
 
--- "Share with", in any menu of a place: it goes to someone as a route they can take (Shy.Way.Share).
--- place: { map, x, y (0-9999), title }, or a function giving one as the row is clicked. No row while
--- ShyWay is off.
+-- "Send this place to", in any menu of a place: a submenu of who it can go to (your group, friends online). They
+-- get it as a route they can take (Shy.Way.Share). The words say "place" so the row is not taken for sharing a
+-- quest with your group ("Share quest", Card.lua).
+-- place: { map, x, y (0-9999), title }, or a function that returns one when the row is clicked.
+-- No row while ShyWay is off, and none while there is nobody to send it to: a row that can do nothing is not shown.
 function ns.ShareMenu(root, place)
 	local share = Shy.Way.Share
 	if Shy.Way.missing or not (share and share.Write) then return nil end
+	if share.Targets and #share.Targets() == 0 then return nil end
 	return share.Write(root, function()
 		local at = type(place) == "function" and place() or place
 		if not (at and at.map and at.x and at.y) then return nil end
 		return { map = at.map, x = at.x / UNITS, y = at.y / UNITS, title = at.title }
-	end)
+	end, ns.SAY.send)
 end
 
 -- The game's own waypoint, set by this addon to point somewhere (Route.lua), is no stop of the route.
@@ -179,8 +208,45 @@ local function Put(place, at)
 		x = math.floor(place.x + 0.5), y = math.floor(place.y + 0.5), from = place.from or "find", mark = place.mark,
 		by = place.by, class = place.class, farm = place.farm, quest = place.quest, pickup = place.pickup, tour = place.tour }
 	plan.next = stop.id + 1
-	table.insert(stops, math.max(1, math.min(at or 1, #stops + 1)), stop)
+	table.insert(stops, math.max(Owned(stops) + 1, math.min(at or 1, #stops + 1)), stop)
 	return stop
+end
+
+function Plan.Led(owner)
+	for _, stop in ipairs(Plan.List()) do
+		if stop.owner == owner then return stop end
+	end
+end
+
+-- (Its id is its owner's, never one of the route's own numbers: the saved route is left exactly as it was.)
+function Plan.Lead(place)
+	if not (ns.char and place and place.owner and place.map and place.x and place.y) then return nil end
+	local stops = Plan.List()
+	local was = Plan.Led(place.owner)
+	if was then
+		table.remove(stops, Plan.IndexOf(was))
+		Gone(was)
+		Left(was, "replaced")
+	end
+	local stop = { id = "own:" .. tostring(place.owner), owner = place.owner, ink = place.ink, caption = place.caption,
+		line = place.line, title = place.title or "Waypoint", where = Where(place), map = place.map,
+		x = math.floor(place.x + 0.5), y = math.floor(place.y + 0.5), from = "own" }
+	table.insert(stops, 1, stop)
+	Told()
+	return stop.id
+end
+
+function Plan.LetGo(id, why)
+	for i, stop in ipairs(Plan.List()) do
+		if stop.id == id and stop.owner then
+			table.remove(Plan.List(), i)
+			Gone(stop)
+			Left(stop, why)
+			Told()
+			return true
+		end
+	end
+	return false
 end
 
 function Plan.Add(place, at)
@@ -262,6 +328,10 @@ function Plan.Remove(i)
 	table.remove(stops, i)
 	if stop.from == "map" then ClearMapWaypoint() end
 	Gone(stop)
+	if stop.owner then
+		Left(stop, "removed")
+		return Told()
+	end
 	Changed()
 end
 
@@ -287,9 +357,9 @@ end
 function Plan.Move(from, to)
 	local stops = Plan.List()
 	local stop = stops[from]
-	if not stop or from == to then return end
+	if not stop or from == to or stop.owner then return end
 	table.remove(stops, from)
-	table.insert(stops, math.max(1, math.min(to, #stops + 1)), stop)
+	table.insert(stops, math.max(Owned(stops) + 1, math.min(to, #stops + 1)), stop)
 	Saved().byHand = true
 	Changed()
 end
@@ -303,7 +373,10 @@ function Plan.Clear()
 	end
 	wipe(Plan.List())
 	if had then ClearMapWaypoint() end
-	for _, stop in ipairs(was) do Gone(stop) end
+	for _, stop in ipairs(was) do
+		Gone(stop)
+		Left(stop, "removed")
+	end
 	Changed()
 end
 
@@ -395,10 +468,15 @@ end
 -- and the card with it.
 function Order()
 	local stops = Plan.List()
-	for _, each in ipairs(stops) do each.along = nil end
-	if #stops < 2 then return end
+	-- (An owned stop leads and is never ordered: the rest are, under it.)
+	local owned = Owned(stops)
+	local left = {}
+	for i = owned + 1, #stops do
+		stops[i].along = nil
+		left[#left + 1] = stops[i]
+	end
+	if #left < 2 then return end
 	-- (The newest first: ids are given in the order stops are put on the route.)
-	local left = { unpack(stops) }
 	table.sort(left, function(a, b) return (a.id or 0) > (b.id or 0) end)
 	local at = {}
 	for _, each in ipairs(left) do at[each] = { Placed(each) } end
@@ -448,7 +526,7 @@ function Order()
 			end
 		end
 	end
-	for i, stop in ipairs(out) do stops[i] = stop end
+	for i, stop in ipairs(out) do stops[owned + i] = stop end
 end
 
 -- The route's stops for Route.lua. A stop the player stands at leaves the route first (and the game's
@@ -475,6 +553,7 @@ function Plan.Stops(live)
 			table.remove(stops, 1)
 			if lead.from == "map" then ClearMapWaypoint() end
 			Gone(lead)
+			Left(lead, "reached")
 			for _, fn in ipairs(watchers) do fn() end
 		end
 	end
@@ -537,6 +616,15 @@ function Plan.Place(each, i, count)
 		stop.caption = ("SHARED WITH YOU  \194\183  %d OF %d"):format(i, count)
 		stop.lines = { each.where, "From " .. each.by }
 	end
+	-- A stop another addon leads you to: its caption and line, in its owner's color.
+	if each.owner then
+		stop.color = each.ink and Shy.Theme.SIGN[each.ink] or nil
+		stop.caption = ("%s  \194\183  %d OF %d"):format(each.caption or "YOUR ROUTE", i, count)
+		stop.lines = { each.where, each.line }
+		stop.owner = each.owner
+		-- (What the arrow says under its name, in place of the zone: its caption as words.)
+		stop.say = each.caption and (each.caption:lower():gsub("^%l", string.upper)) or nil
+	end
 	-- A tour: which of its places this is, and what happens if nobody is there. (Its key is the place's: the maps
 	-- keep what they gathered for a stop by it, and this stop moves.)
 	local tour = each.tour
@@ -577,19 +665,32 @@ function Plan.Place(each, i, count)
 			end
 		end
 	end
-	-- (By the route's own place for it: a quest with no stop now is left out of the numbers.)
+	-- The stop's rows in its menu in the quest window (Card.lua, StopMenu), in ns.SAY's words. A place that is one of
+	-- several to look in (a tour) goes on to the next or stops looking. Any other comes off your route. Then moving
+	-- it to the top, and the planner, where the whole route is put in order.
+	-- (The stop is found again by its entry when clicked: a quest with no stop now is left out of the numbers.)
 	stop.menu = function(root)
+		local SAY, Glyph = ns.SAY, Shy.UI.MenuGlyph
 		if tour then
-			if tour.at * 2 < #tour.places then root:CreateButton("Next place", function() Plan.TourNext() end) end
-			root:CreateButton("Stop looking", function() Plan.TourEnd() end)
+			if tour.at * 2 < #tour.places then
+				local onward = root:CreateButton("Next place", function() Plan.TourNext() end)
+				onward:SetIcon(Glyph("route"))
+				onward:SetPrimary()
+			end
+			root:CreateButton("Stop looking", function() Plan.TourEnd() end):SetIcon(Glyph("back"))
 		else
-			root:CreateButton("Remove from my route", function() Plan.Remove(Plan.IndexOf(each)) end)
+			root:CreateButton(SAY.untake, function() Plan.Remove(Plan.IndexOf(each)) end):SetIcon(Glyph("back"))
 		end
-		if i > 1 then root:CreateButton("Go here first", function() Plan.Move(Plan.IndexOf(each), 1) end) end
-		if ns.Find then root:CreateButton("Plan my route", function() ns.Find.Toggle(true) end) end
-		root:CreateButton("Clear my route", function() Plan.Clear() end)
+		if i > 1 and not each.owner then root:CreateButton(SAY.top, function() Plan.Move(Plan.IndexOf(each), 1) end):SetIcon(Glyph("first")) end
+		if ns.Find then root:CreateButton("Plan my route", function() ns.Find.Toggle(true) end):SetIcon(Glyph("guide")) end
 	end
-	stop.menuHint = "Route"
+	-- Written last in that menu, after a divider: clearing the whole route. It is in the warning color and asks for a
+	-- second click, since nothing brings a cleared route back.
+	stop.menuEnd = function(root)
+		local clear = root:CreateButton(ns.SAY.clear, function() Plan.Clear() end)
+		clear:SetDanger()
+		clear:SetConfirm(ns.SAY.clearSure)
+	end
 	return stop
 end
 

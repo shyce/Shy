@@ -208,7 +208,7 @@ local function Find()
 		caption = "LEGACY  \194\183  FOR EVERY CHARACTER",
 		mark = "talent",
 		menu = function(root)
-			root:CreateButton("Ask me at the next point", function()
+			ns.NotNow(root, "until your next point", function()
 				Mine().skip = now.earned
 				ns.Refresh()
 			end)
@@ -216,7 +216,6 @@ local function Find()
 		click = Click,
 		over = Cover,
 		hint = "Open Legacy",
-		menuHint = "Not now",
 		-- Hover content (CardHover.lua): the order's next talents, the one to take lit, then why it.
 		hover = function()
 			local rows = {}
@@ -281,11 +280,11 @@ end
 events:SetScript("OnEvent", Changed)
 Shy:On("SHY_SPELLS", Changed)
 
-ns.CardSwitch("suggestions", function(root)
-	root:CreateCheckbox("Legacy suggestions", function() return T.db.legacy.on end, function()
+ns.CardSwitch("advice", function(root)
+	root:CreateCheckbox("Legacy talents", function() return T.db.legacy.on end, function()
 		T.db.legacy.on = not T.db.legacy.on
 		ns.Apply()
-	end)
+	end):SetDetail("which to take next")
 end)
 
 if R and R.AddErrand then R.AddErrand("legacy", Find, "Legacy talents", { bags = false }) end

@@ -316,6 +316,7 @@ login.Later = Shy.Clocked("ShyDock login: the rest served", function()
 end)
 function T:OnLogin()
 	started = true
+	Shy.HUD.EdgeLaid(ns.Layout.Laid)   -- (the console stands off the edges' bars already: the game's frames add only the rest)
 	if Shy.Loading() then
 		login.Serve("first")
 		Shy.AfterLoading(function() login.Serve("all") end)
@@ -397,6 +398,10 @@ local function UnderMoved()
 end
 Shy:On("SHY_XP_PLACE", UnderMoved)
 Shy:On("SHY_PANEL_PLACE", UnderMoved)
+-- (A bar docked to the screen's top or bottom edge, or gone from it: the console stands clear of the stack there.)
+Shy:On("SHY_HUD_STACK", function(host)
+	if host and host.edge then UnderMoved() end
+end)
 
 -- A wing's art changed size: the layout may no longer meet it.
 Shy:On("SHY_WINGS", function()

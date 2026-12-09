@@ -1319,8 +1319,13 @@ local function Find(lead)
 				tip:AddLine(("%d %s"):format(pick.qty, Name(pick.item.id)), 1, 1, 1)
 			end
 		end,
+		-- Its rows in the quest window's menu: another vendor, putting it off, and no longer asking for one thing.
 		menu = function(root)
-			root:CreateButton("Ask me when I run low", function()
+			root:CreateButton("Find another vendor", function()
+				T.db.stock[at.npc.id], T.db.shots[at.npc.id] = Without(at.npc.id, picks)
+				Restock()
+			end):SetDetail(("%s doesn't sell this"):format(at.npc.name))
+			ns.NotNow(root, "until you run low", function()
 				put = true
 				ns.Refresh()
 			end)
@@ -1329,12 +1334,8 @@ local function Find(lead)
 				root:CreateButton(("Stop asking for %s"):format(plan.word), function()
 					if plan.kind == "reagent" then Mine().off[plan.key] = true else T.db.supplies.carry[plan.key] = 0 end
 					ns.Apply()
-				end)
+				end):SetTooltip("Turn it back on under Errands, in this menu.")
 			end
-			root:CreateButton(("%s doesn't sell this. Find another"):format(at.npc.name), function()
-				T.db.stock[at.npc.id], T.db.shots[at.npc.id] = Without(at.npc.id, picks)
-				Restock()
-			end)
 		end,
 	}
 end
@@ -1374,15 +1375,15 @@ local function Check(lead)
 			end
 		end,
 		menu = function(root)
-			root:CreateButton("Out of stock or away: check again later", function()
+			root:CreateButton("Out of stock or away", function()
 				T.db.soldOut[at.npc.id] = time()
 				Restock()
-			end)
+			end):SetDetail("check again later")
 			for _, pick in ipairs(picks) do
 				root:CreateButton(("Stop asking for %s"):format(pick.plan.word), function()
 					T.db.supplies.carry[pick.plan.key] = 0
 					ns.Apply()
-				end):SetSub("Turn it back on under Errands")
+				end):SetTooltip("Turn it back on under Errands, in this menu.")
 			end
 		end,
 	}
@@ -1436,18 +1437,18 @@ local function Upgrade(lead)
 			tip:AddLine(faster, 0.8, 0.8, 0.8)
 		end,
 		menu = function(root)
-			root:CreateButton("Not now", function()
+			root:CreateButton("Find another vendor", function()
+				T.db.stock[at.npc.id], T.db.shots[at.npc.id] = Without(at.npc.id, picks)
+				Restock()
+			end):SetDetail(("%s doesn't sell this"):format(at.npc.name))
+			ns.NotNow(root, "until next level", function()
 				Mine().quiverLater = now.level
 				ns.Refresh()
-			end):SetSub("Asks again at your next level")
+			end)
 			root:CreateButton(("Stop suggesting a better %s"):format(plan.word), function()
 				T.db.supplies.quiver = false
 				ns.Apply()
-			end):SetSub("Turn it back on under Errands")
-			root:CreateButton(("%s doesn't sell this. Find another"):format(at.npc.name), function()
-				T.db.stock[at.npc.id], T.db.shots[at.npc.id] = Without(at.npc.id, picks)
-				Restock()
-			end)
+			end):SetTooltip("Turn it back on under Errands, in this menu.")
 		end,
 	}
 end
@@ -1747,12 +1748,12 @@ ns.OnApply(function()
 	stale = true
 end)
 
-ns.CardSwitch("errands", function(root)
-	root:CreateCheckbox("Restock when supplies run low", function() return T.db.supplies.on end, function()
+ns.CardSwitch("town", function(root)
+	root:CreateCheckbox("Restock supplies", function() return T.db.supplies.on end, function()
 		T.db.supplies.on = not T.db.supplies.on
 		ns.Apply()
-	end)
-	-- What a stop's "Stop asking for" put away, each to tick back on here.
+	end):SetDetail("when you run low")
+	-- Each thing a stop's "Stop asking for" turned off is listed here, to tick back on.
 	if not T.db.supplies.on or not ns.char then return end
 	local carry = T.db.supplies.carry
 	for _, key in ipairs(ORDER) do
@@ -1782,7 +1783,7 @@ ns.CardSwitch("errands", function(root)
 		end)
 	end
 	if T.db.supplies.quiver == false and UnitClassBase("player") == "HUNTER" then
-		root:CreateCheckbox("Suggest better quivers", function() return T.db.supplies.quiver ~= false end, function()
+		root:CreateCheckbox("Suggest a better quiver", function() return T.db.supplies.quiver ~= false end, function()
 			T.db.supplies.quiver = T.db.supplies.quiver == false
 			ns.Apply()
 		end)

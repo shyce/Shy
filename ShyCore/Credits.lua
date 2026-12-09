@@ -17,7 +17,7 @@ Credits.LEAD = Shy.Brand.FAMILY .. " is free software under the GNU GPL, version
 Credits.WORKS = {
 	{ name = "QuestieDB and Questie", by = "the Questie team", gives = "Quests, who gives them and where things are",
 		license = "GPL 3", link = "https://github.com/Questie/QuestieDB" },
-	{ name = "CMaNGOS classic-db", by = "the CMaNGOS team", gives = "Escorts, summons, loot, bosses and where creatures stand",
+	{ name = "CMaNGOS classic-db", by = "the CMaNGOS team", gives = "Escorts, summons, loot, bosses, where creatures stand and the gates a key opens",
 		license = "GPL 3", link = "https://github.com/cmangos/classic-db" },
 	{ name = "Data from ForeverDB.net", by = "ForeverDB.net", gives = "What drops in this game's dungeons and for its quests, and how long a kill takes, as its players recorded it",
 		license = "GPL 3 with credit", link = "https://foreverdb.net" },

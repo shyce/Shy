@@ -1026,15 +1026,16 @@ local function Menu(owner)
 	if not e then return end
 	local at = places[name]
 	local following = followed == name
+	-- (Whisper is the main row. Following is a tick, on while the arrow follows them.)
 	local items = {
 		{ heading = name },
-		{ text = "Whisper", click = function() Whisper(e) end },
+		{ text = "Whisper", primary = true, click = function() Whisper(e) end },
 	}
 	if not owner.unit then items[#items + 1] = { text = "Invite to group", click = function() Invite(e) end } end
 	items[#items + 1] = { divider = true }
 	ShareRows(items, name, e)
 	if online[name] and not owner.unit then
-		items[#items + 1] = { text = following and "Stop following" or "Follow with the arrow",
+		items[#items + 1] = { text = "Follow with the arrow", keep = true, on = function() return followed == name end,
 			tip = "The game's waypoint arrow points at them and moves with them, until you move the pin or they go quiet.",
 			disabled = not following and not (at and at.map), detail = (not following and not (at and at.map)) and "no position" or nil,
 			click = function() Friends.Follow(name) end }

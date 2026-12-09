@@ -26,6 +26,7 @@ Shy.Way = {
 	Without = Nothing,
 	With = Nothing,
 	Levels = Nothing,
+	Danger = Nothing,
 	Water = Nothing,
 	Up = Nothing,
 	Moves = function(...) return 0, nil, false, nil, 0, nil end,
@@ -77,6 +78,8 @@ Shy.Way = {
 	Trailed = Nothing,
 	Trailing = function(...) return false end,
 	Along = Nothing,
+	Lever = Nothing,
+	NoWay = Nothing,
 
 	-- Rides and flights
 	Riding = Nothing,

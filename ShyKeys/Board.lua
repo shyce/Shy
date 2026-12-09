@@ -41,6 +41,12 @@ end
 local C = UI.colors
 local Theme = Shy.Theme
 local CAPROW = 24               -- a button's height
+
+-- The words on the button that ends setup: a character set up before saves changes, a new one starts playing.
+function Keys.Saves()
+	local setup = Shy.Setup
+	return setup and setup.Done and setup.Done() and "Save changes" or "Start playing"
+end
 local GAP = 8
 
 -- Two hands on a keyboard: the plain keys on the left, the same keys with Shift on the right, each the board
@@ -344,7 +350,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 		if lean then return mine, laid end
 		-- Step 1's sentence: what the choice lit (or under the mouse) gives you, and when it is done.
 		local shown, state = self.hot.shown, self.hot:State()
-		local done = plan and "Finish" or "the button below"
+		local done = plan and Keys.Saves() or "the button below"
 		if not self.step1 then   -- (one part alone: no step 1 to say it)
 		elseif not mine then
 			self.status:SetText(Keys.NoneSaid())

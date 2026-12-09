@@ -96,7 +96,7 @@ local ROLE_ATLAS = { TANK = "groupfinder-icon-role-micro-tank", HEALER = "groupf
 local RANK_ART = { [2] = "Interface\\GroupFrame\\UI-Group-LeaderIcon", [1] = "Interface\\GroupFrame\\UI-Group-AssistantIcon" }
 local BNET_BADGE = "Interface\\FriendsFrame\\Battlenet-Battleneticon"
 local WORDS = {
-	search = "Search friends", message = "Share a message with your friends", copied = "Copied",
+	search = "Search friends", message = "Share a message with your friends", copied = "Copied", presence = "Your status",
 	favorites = "Favorites", friends = "Friends", online = "%s of %d online",
 	addFriend = "Add friend", none = "No one matches", noneSay = "Search reads names, characters, classes and places.",
 	nobody = "No friends yet", nobodySay = "Add one by BattleTag or character name.",
@@ -433,12 +433,18 @@ local function Invite(b)
 		for k = 1, C_BattleNet.GetFriendNumGameAccounts(index) do
 			local g = C_BattleNet.GetFriendGameAccountInfo(index, k)
 			if g then
-				local can = FriendsListUtil.GetGameAccountPartyInviteRestriction(g) == BattleNetFriendPartyInviteRestrictionType.None
+				local restriction = FriendsListUtil.GetGameAccountPartyInviteRestriction(g)
+				local can = restriction == BattleNetFriendPartyInviteRestrictionType.None
 				local entry = root:CreateButton(Plain(g.characterName) and g.characterName or (g.richPresence or ""), function()
 					local now = C_BattleNet.GetGameAccountInfoByID(g.gameAccountID)
 					if now and now.playerGuid then FriendsListUtil.InviteOrRequestToJoin(now.playerGuid, g.gameAccountID) end
 				end)
+				-- (One that can't be invited is greyed, and its hover is the game's reason.)
 				entry:SetEnabled(can)
+				if not can then
+					local why = FriendsListUtil.GetBattleNetFriendPartyInviteRestrictionText(restriction)
+					if why ~= "" then entry:SetTooltip(why) end
+				end
 			end
 		end
 	end)
@@ -562,14 +568,15 @@ local function DrawFriend(row, f)
 	row.invite:SetAlpha(can and 1 or 0.35)
 end
 
--- The filter menu: the game's statuses, then its tags.
+-- The filter menu: the game's statuses straight under its title (a section there would join the title as one
+-- header), then its tags under theirs.
 local function FilterMenu(owner)
 	UI.DropMenu(owner, function(root)
 		local function Toggle(key) return function()
 			S.filters[key] = (not S.filters[key]) or nil
 			Refresh()
 		end end
-		root:CreateSection(Global("SOCIAL_FILTER_DROPDOWN_STATUS"))
+		root:CreateTitle(Global("FILTER"))
 		for _, s in ipairs(STATUS) do
 			root:CreateCheckbox(Global(s.label), function() return S.filters[s.field] == true end, Toggle(s.field))
 		end
@@ -609,6 +616,7 @@ local function BuildFriends(page)
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		UI.DropMenu(self, function(root)
 			local mine = MyPresence()
+			root:CreateTitle(WORDS.presence)
 			for _, p in ipairs(PRESENCE) do
 				root:CreateRadio(Global(p.label), function() return mine == p.key end, function() SetPresence(p.key) end)
 			end
@@ -824,13 +832,16 @@ local function Decline(b)
 	local row = b:GetParent()
 	local index, id, name = row.index, row.id, row.who
 	UI.DropMenu(b, function(root)
-		root:CreateButton(DECLINE, function() BNDeclineFriendInvite(id) end)
+		-- (Headed by who asked. Declining is what the button is for: the main row. Blocking is marked. The game asks
+		-- before it blocks.)
+		if Plain(name) then root:CreateTitle(name) end
+		root:CreateButton(DECLINE, function() BNDeclineFriendInvite(id) end):SetPrimary()
 		root:CreateButton(REPORT_PLAYER, function()
 			ReportFrame:InitiateReport(ReportInfo:CreateReportInfoFromType(Enum.ReportType.Friend), name,
 				PlayerLocation:CreateFromBattleNetID(id), true)
 		end)
 		if FriendsListUtil.CanAddFriendRequestSenderToBattleNetBlockList(index) then
-			root:CreateButton(BLOCK_INVITES, function() StaticPopup_Show("CONFIRM_BLOCK_INVITES", name, nil, id) end)
+			root:CreateButton(BLOCK_INVITES, function() StaticPopup_Show("CONFIRM_BLOCK_INVITES", name, nil, id) end):SetDanger()
 		end
 	end)
 end

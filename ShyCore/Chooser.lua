@@ -1002,28 +1002,14 @@ function Chooser.Room(parent, width, room, opts)
 	local gallery = Chooser.Gallery(f, width, { perRow = opts.perRow or 4, height = room - body, keep = opts.keep })
 	gallery:SetPoint("TOPLEFT", 0, -body)
 	frames[1] = gallery
-	-- simple: the presets alone, with no tabs over them (f:Simple: the setup's guided walk), a little under the
-	-- room's top so a scrolled row is cut clear of the words over it.
-	local function Top() return f.simple and 8 or body end
 	function f:Refresh()
 		local shown = frames[open] or Made(open)
 		shown:Refresh()
-		self:SetSize(width, max(room, Top() + shown:GetHeight()))
+		self:SetSize(width, max(room, body + shown:GetHeight()))
 	end
 	function f:Fit(height)
 		room = height
-		gallery:Fit(height - Top())
-		self:Refresh()
-	end
-	function f:Simple(on)
-		on = on and true or false
-		if (self.simple or false) == on then return end
-		self.simple = on
-		tabs:SetShown(not on)
-		if on and open ~= 1 then tabs:Select(1) end
-		gallery:ClearAllPoints()
-		gallery:SetPoint("TOPLEFT", 0, -Top())
-		gallery:Fit(room - Top())
+		gallery:Fit(height - body)
 		self:Refresh()
 	end
 	f.tabs, f.gallery, f.parts = tabs, gallery, parts
@@ -1082,17 +1068,11 @@ end
 for _, event in ipairs(EVENTS) do Shy:On(event, Capture) end
 
 -- The page is the whole width: the screen behind the window shows every pick as it goes on.
--- The setup's page: the room, its presets alone in the guided walk and every part with the advanced pages on show.
+-- The setup's page: the room, its presets first and every part on the tabs beside them.
 local function ThemePage(parent, width, plan, room)
 	planned = plan
 	stood[plan] = stood[plan] or {}
-	local f = Chooser.Room(parent, width, room or 494, { perRow = 5, keep = stood[plan] })
-	local refresh = f.Refresh
-	function f:Refresh()
-		self:Simple(not S.Advanced())
-		refresh(self)
-	end
-	return f
+	return Chooser.Room(parent, width, room or 494, { perRow = 5, keep = stood[plan] })
 end
 
 -- The plan's lines on the last page: the preset (or your own), the look, the color, and any part apart from them.
@@ -1153,10 +1133,7 @@ S.Step({
 	id = "theme", order = 15, title = "Theme", glyph = "star", guided = true,
 	why = function(plan) return plan.theme.pick == "class" and "in your class color" or nil end,
 	ask = "Pick a theme",
-	lead = function()
-		return S.Advanced() and "Pick a ready-made theme, or change the parts you want. You'll see it on your screen right away."
-			or "Pick one and you'll see it on your screen right away."
-	end,
+	lead = "Pick a ready-made theme, or change the parts you want. You'll see it on your screen right away.",
 	brief = function(plan)
 		local t = plan.theme
 		local worn = Theme.PresetWorn({ look = t.look, accent = t.pick, bar = t.bar, slot = t.slot, ground = t.ground, health = t.health,

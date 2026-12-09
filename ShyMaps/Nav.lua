@@ -577,6 +577,7 @@ local function Fill(b, info, here, map)
 		end
 	elseif floors and #floors > 1 then
 		b.write = function(root)
+			root:CreateTitle("Floors")
 			for _, floor in ipairs(floors) do
 				root:CreateRadio(floor.name, function() return View.Map() == floor.mapID end, function() View.Show(floor.mapID) end)
 			end
@@ -584,6 +585,7 @@ local function Fill(b, info, here, map)
 	else
 		b.write = function(root)
 			local shown = View.Map()
+			root:CreateTitle("Go to")
 			for _, kid in ipairs(kids) do
 				root:CreateRadio(kid.name, function() return shown == kid.mapID end, function() Nav.Go(kid.mapID) end)
 			end
@@ -724,6 +726,7 @@ local function BuildRow()
 	row:EnableMouse(true)
 	more = UI.MenuButton(row, { font = UI.NameFont(CRUMB_FONT), height = CRUMB_TALL, inset = CRUMB_INSET, caretY = CRUMB_CARET,
 		write = function(root)
+			root:CreateTitle("Go to")
 			for _, info in ipairs(more.hidden or {}) do
 				root:CreateButton(info.name, function() Nav.Go(info.mapID) end)
 			end

@@ -280,7 +280,7 @@ end
 if not (Shy.Setup and Shy.Setup.Step) then return end
 
 Shy.Setup.Step({
-	id = "pieces", order = 16, title = "Add more", glyph = "shows", guided = true,
+	id = "pieces", order = 16, title = "Add more", glyph = "shows",
 	ask = "What else would you like?",
 	lead = "A few extras for what you turned on. Each shows on your screen right away. Come back for more or less any time.",
 	-- (Its page holds what is no part's: the rest stand under their part on Turn on. It plans, keeps and puts back

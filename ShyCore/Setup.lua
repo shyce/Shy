@@ -1,6 +1,6 @@
 -- Shy.Setup: character setup. The /shy window, lent to it, walks a few steps (profile, game settings, plus steps
--- other addons register), each picked as recommended from the start and shown together on its overview, then
--- S.Run applies them with at most one reload: for a character set up before, only the steps you changed (S.Moved).
+-- other addons register), each picked as recommended from the start, then S.Run applies them with at most one
+-- reload: for a character set up before, only the steps you changed (S.Moved).
 -- Offered at every login until the character is set up (once its intro has played). Until then every way into the
 -- /shy window is this walk (Shy.Hub.Open asks S.Enter): the window's own rail, its rooms never swapped, each of
 -- setup's pages standing in its subject's room. While it is open the screen stays up and every pick goes on it as
@@ -8,15 +8,11 @@
 -- live, and the walk is there to ask for again from Home (S.Again).
 --
 --   Shy.Setup.Step{ id, order, title,     registered by the addon that owns the step
---       glyph,                            its picture on the rail and its overview card (UI.GlyphArt's names)
+--       glyph,                            its picture on the rail (UI.GlyphArt's names)
 --       ask, lead,                        the question its page answers and a sentence under it, its heading
 --       brief,                            what it holds now in a few words ("Forged"), under its name on the
---                                         rail and on its overview card; a string or function(plan)
+--                                         rail; a string or function(plan)
 --                                         (each a string or a function of the plan; the window draws them)
---       told(plan),                       false: nothing was worked out for it yet (the talents of a character
---                                         with none), so the welcome leaves its pick out
---       why(plan),                        why it picked that, in a few words that read after it ("fits your
---                                         2560 x 1440 screen"); nil with nothing worth saying. The welcome says it
 --       changes(plan),                    how many things Finish changes here; a page whose tabs all count
 --                                         them shows their sum on the rail ("5 changes") instead of one brief
 --       Plan(plan),                       fill its part of a plan with the recommended choices
@@ -25,22 +21,14 @@
 --                                         with :Fit(room) is told the new room each time. None: no page, it
 --                                         only runs (a setting setup always puts back)
 --       Check(plan),                      true, or false and a sentence saying why
---       Lines(plan),                      summary: { { text =, sub = }, ... }; the first line's text stands on
---                                         its overview card
+--       Lines(plan),                      summary: { { text =, sub = }, ... }
 --       Run(plan),                        apply it: true when a reload is needed
 --       Follow(plan),                     the build picked changed (plan.talents.build): read the plan again
 --                                         (the screen: the layout that build's role has)
---       tabs = function(plan) end,        the tabs inside its own page ({ { key, name }, ... }): links on its welcome
---       OpenTab(section, key),            line, each opening the page at that tab (section: what its Build returned)
---       set = function(plan) end,         true while what it sets is in use (your keys, laid out): a line of its own on
---                                         the welcome, as one you changed there has, before Save and after it alike
 --       bare = true,                      no heading over its page (no question, no lead): it starts at the top
---       simple = true,                    only on the guided walk, never with every page on the rail (Your setup,
---                                         which the overview stands for there)
---       guided = true,                    one of the few pages a new player is walked through. The others, and
---                                         every page's further tabs, are the advanced ones: picked as recommended
---                                         and out of sight until asked for (S.Advanced). With no guided step
---                                         registered, every page is walked
+--       guided = true,                    one of the few pages that are a matter of taste: Next goes to these, and
+--                                         Back up them. Every other page is on the rail from the start, picked as
+--                                         recommended, a click on its room away
 --       last = true,                      run after the others
 --       inside = id,                      no page of its own: its Build is a strip over that step's
 --                                         heading, on its page (shown with it; Shown runs with it)
@@ -48,25 +36,19 @@
 --                                         step's page, after the step's own (a subject's steps together)
 --       tabTitle,                         its tab's name there, when its title alone would not say it
 --       walk = id,                        one of the pages of that step's own walk (see S.Walk): no row of its
---                                         own on the rail nor a card on the overview; it hangs under that step's
+--                                         own on the rail; it hangs under that step's
 --                                         row, and is walked after it, while the step's `walks(plan)` says so
 --       walks(plan),                      a step with a walk of its own: whether its pages are walked now
 --       Later(answers),                   answers kept by S.Wait, given back after the reload
 --       Shown(plan),                      its page came up: put the plan's picks on the screen
---       Wear(plan),                       for a step with no Shown whose picks go on live: put the plan's on (the
---                                         welcome's Undo)
---       Picture(parent, width, height),   its pick drawn small, as its page draws it, for its line on the welcome:
---                                         a frame with :Refresh(plan) (false: nothing to draw, its glyph instead)
 --       Restate(plan),                    what it planned read again, the world changed under it (a layout made
 --                                         by hand): see S.Restate
---       resets(plan), Reset(plan),        a quick way back on the welcome's line: resets names it ("Reset",
---                                         "Set up"; nil: none), Reset puts the recommended pick in the plan
---       now(plan),                        what stands now that finishing would replace ("the game's layout"), for
---                                         the welcome's line to say; nil: it stands as planned
+--       now(plan),                        what stands now that finishing would replace ("the game's layout"):
+--                                         Finish runs it though nothing was changed; nil: it stands as planned
 --       owes(plan),                       true while something on the screen waits for its Run, its picks as
 --                                         they were (a layout worn live): Finish runs it anyway
---       atOpen = true,                    its Shown runs as the overview comes up too (the size: the first
---                                         thing set, whatever page is opened next)
+--       atOpen = true,                    its Shown runs as the window opens too (the size: the first thing set,
+--                                         whatever page is opened next)
 --       Worn(),                           for a step whose picks go on as they are made: what stands now,
 --       PutBack(kept, moving) }           put back when the window closes without Finish (moving: Finish
 --                                         switched profile, so only the old profile's settings go back)
@@ -83,26 +65,23 @@
 --   Shy.Setup.Baseline(plan, fresh) / Rebase(id, plan)   each step's picks kept as you first see them / one again
 --   Shy.Setup.Was(id) / Moved(step, plan) / WhatMoved(step, plan)   what was kept; whether you changed it; in words
 --   Shy.Setup.Holding()        its window or the welcome is up: no reload panel shows meanwhile (Finish reloads)
---   Shy.Setup.Open(at) / Close() / IsOpen()   at: a step's id to open on, the overview unless told
+--   Shy.Setup.Open(at) / Close() / IsOpen()   at: a step's id to open on, Home unless told
 --   Shy.Setup.Start()          setup asked for by name (/shy setup, the minimap's Set up, a login): the welcome
 --                              for a character not set up yet; one set up gets the /shy window itself, at Home
---   Shy.Setup.Again()          the walk again for a character set up: every page, kept by Save changes
+--   Shy.Setup.Again()          the walk again for a character set up (a start picked on Home): it opens on its own
+--                              Home, kept by Save changes, undone by Put it back
 --   Shy.Setup.Enter(room)      the /shy window asked for by a character not set up: the walk, at that room
 --   Shy.Setup.PageOf(room)     a room's first page of setup's, by the room's key (nil: none)
---   Shy.Setup.Back()           to Home, Your setup; from inside the /shy window, or while it is open, the window
+--   Shy.Setup.Back()           to Home, the walk's first page, what you picked on the other pages kept
 --   Shy.Setup.Fresh()          this character counted as never set up again, and the welcome up (/shy setup fresh)
---   Shy.Setup.Greet() / Greeting()   the welcome a character not set up yet is offered first: what to play, your
---                              addons doing a job the UI does, then what was set up, with Start playing (one
---                              click) or Customize (the pages); whether it is up
+--   Shy.Setup.Greet() / Greeting()   the welcome a character not set up yet is offered first: your addons doing a
+--                              job the UI does while any is undecided, then setup's window at Home; whether it is up
 --   Shy.Setup.Invite() / Invited()   the invitation, in the welcome's place for a character that hasn't started
 --                              setup (Shy.Bare: only the core is loaded, the game as it ships): Set it up, or Not now
---   Shy.Setup.Back()           from a page opened from the welcome back to it, what was picked there kept
 --   Shy.Setup.Pending()        not set up yet and not put away this session: the welcome is coming, or up
 --   Shy.Setup.Follow(plan)     the build picked changed: the steps that go by it read the plan again
---   Shy.Setup.At()             the page on show ("overview" or a step's id); nil while it is closed
---   Shy.Setup.Advanced(on)     every page and tab on the rail (true) or the guided few (false), kept for the account;
---                              with no word, whether they are. Opt in: the window opens with the guided few until
---                              you ask for them all
+--   Shy.Setup.At()             the page on show (a step's id); nil while it is closed
+--   Shy.Setup.First()          the walk's first page: Home, how much of the family is on
 --   Shy.Setup.Relabel()        the open page's heading again (a step whose lead changed)
 --   Shy.Setup.Grew()           the open page measured again (a step's page that grew by itself): it scrolls that far
 --   Shy.Setup.Walk(id)         a step's walk taken up or left (its `walks` says which, now): its pages hang under
@@ -740,62 +719,69 @@ function TABS.Back(kept)
 	kept[TABS.GEN_KEY], kept[TABS.COMBAT_KEY] = nil, nil
 end
 
+-- Each row: what it does in one sentence said to you, the game's own place for it last in brackets.
+--   owner: an addon that switches the setting itself while it is loaded (a function: something switches it now,
+--   and `holder` says what); via: an addon's own setting the row switches instead; cover: a part, by its suffix,
+--   that stands in for what the row changes (S.Covered): while it is on, or picked on in the walk, the row is
+--   out of the list, the count and Finish.
 S.GAME = {
 	{ key = "cameraFollow", group = "Camera", title = "Camera never follows", on = true,
-		desc = "The camera stays where you put it instead of swinging behind your character. (Options > Controls > Camera Following Style)",
+		desc = "The camera stays where you put it instead of swinging behind you. (Options > Controls > Camera Following Style)",
 		want = { cameraSmoothStyle = "0" }, off = { cameraSmoothStyle = "4" } },
 	{ key = "headBob", group = "Camera", title = "No head bob", on = true,
-		desc = "The view doesn't bounce as you walk in first person. (Options > Controls > Head Bob)",
+		desc = "Your view doesn't bounce as you walk in first person. (Options > Controls > Head Bob)",
 		want = { cameraBobbing = "0" } },
 	{ key = "waterCamera", group = "Camera", title = "Camera free in water", on = true, round = 6,
-		desc = "The camera moves freely above and below the water instead of stopping at the surface. (Options > Controls > Water Collision, off)",
+		desc = "You can move the camera above and below the water's surface. (Options > Controls > Water Collision, off)",
 		want = { cameraWaterCollision = "0" }, off = { cameraWaterCollision = "1" } },
 	{ key = "zoomOut", group = "Camera", title = "Zoom out further", on = true, owner = "Tweaks",
-		desc = "You can zoom the camera out a bit past the end of its slider. (Options > Controls > Max Camera Distance)",
+		desc = "You can zoom the camera out past the end of its slider. (Options > Controls > Max Camera Distance)",
 		want = { cameraDistanceMaxZoomFactor = "2.6" } },
 	{ key = "dropTarget", group = "Controls", title = "Click ground to deselect", on = true,
 		desc = "Clicking empty ground clears your target. (Options > Controls > Sticky Targeting, off)",
 		want = { deselectOnClick = "1" } },
-	{ key = "oneBag", group = "Controls", title = "Combined bags", on = true,
+	-- (Your bags' own window is your bags while it is on: the game's never open. A gamepad keeps the game's.)
+	{ key = "oneBag", group = "Controls", title = "Combined bags", on = true, cover = "Bags",
 		desc = "Your bags open as one window. (Options > Controls > Use Combined Inventory Bags)",
 		want = { combinedBags = "1" } },
 	{ key = "autoLoot", group = "Loot", title = "Auto loot", on = true,
-		desc = "You loot everything at once. Hold the loot key to look first. (Options > Controls > Auto Loot)",
+		desc = "You take everything in one click. (Options > Controls > Auto Loot)",
 		want = { autoLootDefault = "1" } },
 	{ key = "lootAtMouse", group = "Loot", title = "Loot window at cursor",
-		desc = "The loot window opens under your cursor. (Options > Controls > Open Loot Window at Mouse)",
+		desc = "The loot window opens where your cursor is. (Options > Controls > Open Loot Window at Mouse)",
 		want = { lootUnderMouse = "1" } },
 	{ key = "tutorials", group = "Fewer interruptions", title = "No tutorial pop-ups", on = true,
-		desc = "Turns off the tutorial tips. (Options > Interface > Tutorials)",
+		desc = "You don't get the game's tutorial tips. (Options > Interface > Tutorials)",
 		want = { showTutorials = "0" } },
 	{ key = "toasts", group = "Fewer interruptions", title = "No item pop-ups", on = true,
-		desc = "No banner when you loot an item, add to a collection or learn a recipe. Chat still tells you. (Options > Interface, the three Toasts)",
+		desc = "Loot, collections and recipes show in chat instead of a banner. (Options > Interface, the three Toasts)",
 		want = { enableLootToasts = "0", enableCollectionToasts = "0", enableLearnedRecipeToasts = "0" } },
 	{ key = "errorSpeech", group = "Fewer interruptions", title = "No spoken error messages", on = true,
-		desc = "Your character won't say \"Not enough energy\" and the like. You still see the red text. (Options > Audio > Error Speech)",
+		desc = "Your character stops saying \"Not enough energy\", but the red text stays. (Options > Audio > Error Speech)",
 		want = { Sound_EnableErrorSpeech = "0" } },
 	{ key = "errorWindow", group = "Fewer interruptions", title = "No error pop-ups", on = true, round = 8,
-		desc = "Addon errors go to /shy errors instead of opening a window in the middle of the screen.",
+		desc = "Addon errors wait in /shy errors instead of popping up mid-screen.",
 		is = function() return not Shy.Errors.Popup() end,
 		take = function() Shy.Errors.SetPopup(false) return true end,
 		back = function() Shy.Errors.SetPopup(true) end },
 	{ key = "cooldownNumbers", group = "On screen", title = "Cooldown numbers", on = true, owner = "Tweaks",
-		desc = "Buttons on cooldown show the time left. (Options > Action Bars > Show Numbers for Cooldowns)",
+		desc = "Your buttons show the time left on a cooldown. (Options > Action Bars > Show Numbers for Cooldowns)",
 		want = { countdownForCooldowns = "1" } },
-	{ key = "statusText", group = "On screen", title = "Health and mana as numbers", on = true, owner = "Frames",
-		desc = "Unit frames show the number and percent on their bars. (Options > Interface > Status Text, Both)",
+	-- (Our unit frames stand in for the game's while they're on: the game's player, target, focus, pet and party.)
+	{ key = "statusText", group = "On screen", title = "Health and mana numbers", on = true, cover = "Frames",
+		desc = "Your health and mana bars show the number and percent. (Options > Interface > Status Text, Both)",
 		want = { statusTextDisplay = "BOTH", statusText = "1" }, off = { statusTextDisplay = "NONE", statusText = "0" } },
 	{ key = "chatClassColors", group = "On screen", title = "Class colors in chat", on = true, owner = "Chat",
-		desc = "Player names in chat show in their class color, in every channel.",
+		desc = "Names in chat show in their class color in every channel.",
 		want = { chatClassColorOverride = "0" }, off = { chatClassColorOverride = "1" } },
 	{ key = "soundInBackground", group = "Sound", title = "Sound in background", on = true,
 		desc = "You still hear whispers, queue pops and combat while you're tabbed out. (Options > Audio > Sound in Background)",
 		want = { Sound_EnableSoundWhenGameIsInBG = "1" } },
 	{ key = "musicLoop", group = "Sound", title = "Loop music", on = true,
-		desc = "Zone music restarts without a silence in between. (Options > Audio > Loop Music)",
+		desc = "Zone music plays on without a silence between songs. (Options > Audio > Loop Music)",
 		want = { Sound_ZoneMusicNoDelay = "1" } },
 	{ key = "lossOfControl", group = "On screen", title = "Loss of control alerts", on = true, round = 2,
-		desc = "A banner in the middle of the screen says when you're stunned, silenced or feared, and for how long. (Options > Combat)",
+		desc = "A banner tells you when you're stunned, silenced or feared, and for how long. (Options > Combat)",
 		want = { lossOfControl = "1" } },
 	{ key = "raidColors", group = "On screen", title = "Raid frame class colors", round = 2,
 		desc = "Raid frames show each player's health in their class color. (Options > Interface > Raid Frames)",
@@ -826,15 +812,15 @@ S.GAME = {
 		want = { nameplateShowSelf = "1" }, off = { nameplateShowSelf = "0" } },
 	{ key = "enemyPlates", group = "Nameplates", title = "Enemy nameplates", on = true, round = 2,
 		owner = Tweaks("npcNames"), holder = "The Restyle NPC names tweak sets this while it's on.",
-		desc = "Every enemy near you gets a nameplate with its health, casts and your debuffs. The Restyle NPC names tweak controls this while it's on. (Options > Nameplates)",
+		desc = "Every enemy near you gets a nameplate with its health, casts and your debuffs. (Options > Nameplates)",
 		want = { nameplateShowEnemies = "1" } },
 	{ key = "friendPlates", group = "Nameplates", title = "Friendly nameplates", on = true, round = 2,
 		owner = Tweaks("classNames"), holder = "The Restyle player names tweak sets this while it's on.",
-		desc = "Players on your side get a nameplate, so a group or a fight is easy to read. The Restyle player names tweak controls this while it's on. (Options > Nameplates)",
+		desc = "Players on your side get a nameplate too, so a group is easy to read. (Options > Nameplates)",
 		want = { nameplateShowFriendlyPlayers = "1" } },
 	{ key = "alwaysPlates", group = "Nameplates", title = "Nameplates out of combat", on = true, round = 2,
 		owner = Tweaks("npcNames"), holder = "The Restyle NPC names tweak sets this while it's on.",
-		desc = "Nameplates show all the time, not only once a fight starts. The Restyle NPC names tweak controls this while it's on. (Options > Nameplates)",
+		desc = "Nameplates show all the time, not only once a fight starts. (Options > Nameplates)",
 		want = { nameplateShowAll = "1" } },
 	{ key = "plateAggro", group = "Nameplates", title = "Threat colors on nameplates", on = true, round = 9,
 		-- ShyPlates colors the bars by threat itself while it draws the plates.
@@ -855,7 +841,7 @@ S.GAME = {
 		flags = { nameplateStackingTypes = Enum.NamePlateStackType.Enemy } },
 	{ key = "npcPlates", group = "Nameplates", title = "Friendly NPC nameplates", on = true, round = 11,
 		owner = Tweaks("npcNames"), holder = "The Restyle NPC names tweak sets this while it's on.",
-		desc = "Guards, vendors and quest givers get a nameplate with their name. The one for your next quest step gets a mark. The Restyle NPC names tweak controls this while it's on. (Options > Nameplates)",
+		desc = "Guards, vendors and quest givers get a nameplate with their name. (Options > Nameplates)",
 		want = { nameplateShowFriendlyNpcs = "1" } },
 	-- (The game has no switch for it: Nameplates' Guild names is this setting.)
 	{ key = "guildNames", group = "Nameplates", title = "Guild names", on = true, round = 13,
@@ -865,48 +851,48 @@ S.GAME = {
 		desc = "Pets, totems and other minions of your enemies get nameplates too. (Options > Nameplates)",
 		want = { nameplateShowEnemyMinions = "1" } },
 	{ key = "chatTabs", group = "Chat", title = "Short combat tab", on = true, round = 4,
-		desc = "Combat Log becomes Combat, so more tabs fit. The name changes after a reload. (Right-click a chat tab > Settings)",
+		desc = "Your Combat Log tab reads Combat after a reload, so more tabs fit. (Right-click a chat tab > Settings)",
 		is = TABS.Is, take = TABS.Take, back = TABS.Back,
 		reload = "The Combat tab's name changes after a reload." },
 	{ key = "lfgJoin", group = "Chat", title = "Join LookingForGroup", on = true, round = 15,
 		can = function() return Shy.addons.Group ~= nil end,
-		desc = "You're in the LookingForGroup channel, so Shy Group can post for you and show you what's posted. It gets no tab.",
+		desc = ("You join LookingForGroup with no tab, so %s can post and read there for you."):format(B.Plain("Group")),
 		is = LFG.Joined, take = LFG.Join, back = LFG.Leave },
-	{ key = "lfgTab", group = "Chat", title = "Own tab for LookingForGroup", on = false, round = 15,
-		desc = "You join the LookingForGroup channel and it gets its own chat tab. Unticked, you stay in the channel. The tab appears after a reload. (Right-click a chat tab > Settings)",
+	{ key = "lfgTab", group = "Chat", title = "LookingForGroup tab", on = false, round = 15,
+		desc = "You join LookingForGroup in a chat tab of its own after a reload. (Right-click a chat tab > Settings)",
 		is = LFG.Is, take = LFG.Take, back = LFG.Back,
 		reload = "The LookingForGroup tab changes after a reload.", fail = "needs a free chat window. Close one first." },
-	{ key = "tellsTab", group = "Chat", title = "Own tab for whispers", on = true, round = 4,
-		desc = "Whispers get their own chat tab, so they never scroll away. General still shows them too. The tab appears after a reload. (Right-click a chat tab > Settings)",
+	{ key = "tellsTab", group = "Chat", title = "Whispers tab", on = true, round = 4,
+		desc = "Your whispers get a chat tab of their own after a reload, so they never scroll away. (Right-click a chat tab > Settings)",
 		is = TellsIs, take = TellsTake, back = TellsBack,
 		reload = "The Whispers tab changes after a reload.", fail = "needs a free chat window. Close one first." },
-	-- (Shy Chat's own settings: its card offers them to an older setup, so these rows have no round.)
+	-- (Chat's own settings: its card offers them to an older setup, so these rows have no round.)
 	{ key = "whisperWindows", group = "Chat", title = "Whisper windows", on = true,
 		can = function() return Shy.addons.Chat ~= nil end,
 		via = function() return "Chat", "whispers", true, false end,
-		desc = "Each person you whisper gets a tab in a window of its own, like a messenger. General still shows them too." },
+		desc = "Each person you whisper gets a tab in a whisper window, like a messenger." },
 	{ key = "whispersInChat", group = "Chat", title = "Whispers as chat tabs", on = false,
 		can = function() return Shy.addons.Chat ~= nil end,
 		via = function() return "Chat", "whisperOpen", "chat", "shell" end,
 		desc = "A new whisper opens as a tab in your chat instead of in its own window." },
-	{ key = "guildTab", group = "Chat", title = "Own tab for guild chat", on = true, round = 10,
+	{ key = "guildTab", group = "Chat", title = "Guild chat tab", on = true, round = 10,
 		ask = function() return IsInGuild() end, askOn = "PLAYER_GUILD_UPDATE",
-		desc = "Guild and officer chat get their own chat tab, named Guild, so they never scroll away. Recommended while you're in a guild. General stays as it was. The tab appears after a reload. (Right-click a chat tab > Settings)",
+		desc = "Guild and officer chat get a tab of their own named Guild after a reload. (Right-click a chat tab > Settings)",
 		is = GuildIs, take = GuildTake, back = GuildBack,
 		reload = "The Guild tab changes after a reload.", fail = "needs a free chat window. Close one first." },
-	{ key = "partyTab", group = "Chat", title = "Own tab for party chat", on = true, round = 15,
-		desc = "Party, raid and instance chat get their own chat tab, named Party, with what's said near you, loot and rolls. General stays as it was. The tab appears after a reload. (Right-click a chat tab > Settings)",
+	{ key = "partyTab", group = "Chat", title = "Party chat tab", on = true, round = 15,
+		desc = "Your group's chat, loot and rolls get a tab of their own named Party after a reload. (Right-click a chat tab > Settings)",
 		is = PARTY.Is, take = PARTY.Take, back = PARTY.Back,
 		reload = "The Party tab changes after a reload.", fail = "needs a free chat window. Close one first." },
-	{ key = "defenseTab", group = "Chat", title = "Own tab for LocalDefense", on = false, round = 14,
-		desc = "LocalDefense calls out attacks on the zone's towns. It gets its own chat tab, named LD, so General stays readable. The tab appears after a reload. (Right-click a chat tab > Settings)",
+	{ key = "defenseTab", group = "Chat", title = "LocalDefense tab", on = false, round = 14,
+		desc = "Calls about attacks on the zone's towns get a tab of their own named LD after a reload. (Right-click a chat tab > Settings)",
 		is = DefenseIs, take = DefenseTake, back = DefenseBack,
 		reload = "The LocalDefense tab changes after a reload.", fail = "needs a free chat window. Close one first." },
 	{ key = "partyBubbles", group = "Chat", title = "Party chat bubbles", on = true, round = 5,
-		desc = "Party chat shows in bubbles over their heads, like /say does. (Options > Interface > Chat Bubbles > Party Chat)",
+		desc = "Party chat shows in bubbles over heads, as /say does. (Options > Interface > Chat Bubbles > Party Chat)",
 		want = { chatBubbles = "1", chatBubblesParty = "1" } },
 	{ key = "interactKey", group = "Controls", title = "Interact key", on = true, round = 12,
-		desc = "Your Interact key talks to, loots or gathers whatever is closest in front of you. Bind it in Key Bindings. (Options > Controls > Enable Interact Key)",
+		desc = "Once you bind it, your Interact key talks to, loots or gathers what's in front of you. (Options > Controls > Enable Interact Key)",
 		want = { softTargetInteract = tostring(Enum.SoftTargetEnableFlags.Any) },
 		off = { softTargetInteract = tostring(Enum.SoftTargetEnableFlags.Gamepad) } },
 	{ key = "cameraThrough", group = "Camera", title = "Camera past small things", on = true, round = 12,
@@ -916,10 +902,10 @@ S.GAME = {
 		desc = "Nameplates show for enemies further away, so you see a pull coming.",
 		want = { nameplateMaxDistance = "41" } },
 	{ key = "sharpen", group = "Graphics", title = "Sharper picture", on = true, round = 12,
-		desc = "The game sharpens the picture at full render scale, so edges and text look crisp.",
+		desc = "Edges and text look crisp at full render scale.",
 		want = { ResampleAlwaysSharpen = "1" } },
 	{ key = "grass", group = "Graphics", title = "Fuller grass", round = 12,
-		desc = "You get more grass, and it shows further out. It costs some frame rate. Herbs and quest items hide in it a bit more.",
+		desc = "You see thicker grass further out, for a little frame rate.",
 		want = { groundEffectDensity = "128", groundEffectDist = "320" } },
 	{ key = "weather", group = "Graphics", title = "Heavier weather", round = 12,
 		desc = "Rain and snow fall thicker when the zone has them.",
@@ -1030,17 +1016,19 @@ local function Owned(def)
 	return def.owner ~= nil and Shy.addons[def.owner] ~= nil
 end
 
-function S.Offered()
+-- (plan: the one asking, else the open walk's: S.Covered)
+function S.Offered(plan)
 	local offered = {}
 	for _, def in ipairs(S.GAME) do
-		if not Owned(def) and S.Can(def) then offered[#offered + 1] = def end
+		if not Owned(def) and not S.Covered(def, plan) and S.Can(def) then offered[#offered + 1] = def end
 	end
 	return offered
 end
 
--- A row of the list: offered, or held by something else (shown dimmed, saying what holds it).
-function S.Listed(def)
-	return S.Can(def) and (type(def.owner) == "function" or not Owned(def))
+-- A row of the list: offered, or held by something else (shown dimmed, saying what holds it). One a part stands in
+-- for is out of the list, the count and Finish (S.Covered).
+function S.Listed(def, plan)
+	return S.Can(def) and not S.Covered(def, plan) and (type(def.owner) == "function" or not Owned(def))
 end
 
 function S.Owned(def)
@@ -1069,7 +1057,7 @@ end
 local function Rows(plan)
 	local rows = {}
 	for _, def in ipairs(S.GAME) do
-		if S.Listed(def) and not (plan and def.start) then rows[#rows + 1] = def end
+		if S.Listed(def, plan) and not (plan and def.start) then rows[#rows + 1] = def end
 	end
 	return rows
 end
@@ -1424,7 +1412,7 @@ function S.Plan(plan)
 	return plan
 end
 
--- The build picked changed (the welcome, the Play as page): each step that goes by it reads the plan again.
+-- The build picked changed (the Play room's page): each step that goes by it reads the plan again.
 function S.Follow(plan)
 	for _, step in ipairs(steps) do
 		if step.Follow then
@@ -1931,7 +1919,7 @@ local function Changing(plan)
 	local on, off = {}, {}
 	local claimed, all = plan.claimed or NONE, plan.game.on
 	if all or next(claimed) ~= nil then
-		for _, def in ipairs(S.Offered()) do
+		for _, def in ipairs(S.Offered(plan)) do
 			-- (The Start page's own switch theirs live, Features.lua: here only what a layout claims, the meter.)
 			local mine = not def.start
 			local pick, is = claimed[def.key] or (mine and all and plan.game.pick[def.key]), S.Is(def)
@@ -2171,6 +2159,13 @@ local function GameRow(f, def, plan, enabled, changed)
 		if S.Is(def) and not took[def.key] and not dropped[def.key] then return C.good end
 	end })
 	row.text = row.name
+	-- (Held by something else now: the hover says what, under what it does.)
+	if def.holder then
+		row:SetScript("OnEnter", function(self)
+			UI.SetBorder(self, C.hot)
+			UI.Tip(self, def.title, Owned(def) and (def.desc .. "\n" .. def.holder) or def.desc, { side = "RIGHT" })
+		end)
+	end
 	return row
 end
 
@@ -2202,7 +2197,7 @@ function S.GameList(parent, width, plan)
 			plan.game.on = v
 			-- (At once, as each row is: off gives back what the rows changed, on puts the ticked ones on.)
 			for _, def in ipairs(S.GAME) do
-				if S.Listed(def) and not def.start then
+				if S.Listed(def, plan) and not def.start then
 					if not v then S.Undo(def.key) elseif plan.game.pick[def.key] then S.Try(def.key, true) end
 				end
 			end
@@ -2214,38 +2209,62 @@ function S.GameList(parent, width, plan)
 		top = Q_ROW + Q_BREAK + 4
 		enabled = function() return plan.game.on end
 	end
-	-- Where each row goes, laid out now; the rows themselves are made below.
-	local tallest, list, spots = top, Rows(plan), {}
+	-- Where each row goes; the rows themselves are made below, each once (by its key), and placed again when a part
+	-- that stands in for one came or went (S.Covered): its row leaves the list, and the rest close up.
+	-- (spots: the places; made: how many are placed; laid: which rows are covered, as bits; rowOf, caps: by key, by group)
+	local spots, made, laid, rowOf, caps = {}, 0, nil, {}, {}
 	local columns = COLUMNS[width >= WIDE and 3 or 2]
 	local col = (width - (#columns - 1) * GAP) / #columns
-	for column, names in ipairs(columns) do
-		local x, y = (column - 1) * (col + GAP), top
-		for _, name in ipairs(names) do
-			local any = false
-			for _, def in ipairs(list) do
-				if def.group == name then
-					if not any then
-						any = true
-						GameCaption(f, name, col):SetPoint("TOPLEFT", x, -y)
-						y = y + Q_CAPTION
-					end
-					spots[#spots + 1] = { def = def, x = x, y = y }
-					y = y + Q_SLIM + Q_SLIM_GAP
-				end
-			end
-			if any then y = y + Q_BREAK end
+	local function Lay()
+		local bits = 0
+		for _, def in ipairs(S.GAME) do
+			if def.cover then bits = bits * 2 + (S.Covered(def, plan) and 1 or 0) end
 		end
-		tallest = max(tallest, y - Q_BREAK - Q_SLIM_GAP)
+		if bits == laid then return false end
+		laid = bits
+		wipe(spots)
+		made = 0
+		for _, cap in pairs(caps) do cap:Hide() end
+		for _, row in pairs(rowOf) do row:Hide() end
+		local tallest, list = top, Rows(plan)
+		for column, names in ipairs(columns) do
+			local x, y = (column - 1) * (col + GAP), top
+			for _, name in ipairs(names) do
+				local any = false
+				for _, def in ipairs(list) do
+					if def.group == name then
+						if not any then
+							any = true
+							caps[name] = caps[name] or GameCaption(f, name, col)
+							caps[name]:ClearAllPoints()
+							caps[name]:SetPoint("TOPLEFT", x, -y)
+							caps[name]:Show()
+							y = y + Q_CAPTION
+						end
+						spots[#spots + 1] = { def = def, x = x, y = y }
+						y = y + Q_SLIM + Q_SLIM_GAP
+					end
+				end
+				if any then y = y + Q_BREAK end
+			end
+			tallest = max(tallest, y - Q_BREAK - Q_SLIM_GAP)
+		end
+		f:SetSize(width, tallest)
+		return true
 	end
-	f:SetSize(width, tallest)
-	local made = 0
+	Lay()
 	local function Make()
 		made = made + 1
 		local spot = spots[made]
-		local row = GameRow(f, spot.def, plan, enabled, Changed)
-		row:SetWidth(col)
+		local row = rowOf[spot.def.key]
+		if not row then
+			row = GameRow(f, spot.def, plan, enabled, Changed)
+			row:SetWidth(col)
+			rowOf[spot.def.key], rows[#rows + 1] = row, row
+		end
+		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", spot.x, -spot.y)
-		rows[#rows + 1] = row
+		row:Show()
 		row:Refresh()
 	end
 	-- Every row once the list is in sight. Made ahead out of sight (the /shy window's room), some at a time in
@@ -2265,6 +2284,7 @@ function S.GameList(parent, width, plan)
 		end)
 	end
 	function f:Refresh()
+		if Lay() then All() end
 		for _, row in ipairs(rows) do row:Refresh() end
 	end
 	return f
@@ -2525,39 +2545,35 @@ end
 -- order, whoever opened it. A page of setup's stands in its subject's room (ROOMS), under its own question, as the
 -- window's rooms do; a room with several pages hangs them under its row, a line each. A room setup has no page for
 -- (Settings, Tools) shows the window's own over the walk's foot. A page is a step; steps on one subject share a
--- page as its tabs (a step's `tab`: the screen's page holds the cooldown manager, the game's the tweaks). With
--- every page on show Home is the overview: your band, then every step's pick on a tile, the steps in groups
--- (GROUPS), each recommended from the start, so Finish there sets a character up in one click and a click on a
--- tile goes to its step. Next and Back walk the pages down the rail; Finish stands on every page, so a character
--- set up before can open one, change it and finish. The band's edge is gold and the header says so, once, on
--- every page: nothing is kept until Finish. A page coming up fades in; nothing moves.
+-- page as its tabs (a step's `tab`: the screen's page holds the cooldown manager, the game's the tweaks). Every page
+-- and tab is on show from the start: there is one walk. It opens on Home (Features.lua's page: how much of the
+-- family is on), which is all a new character has to answer, so the foot's filled button is the one that ends it:
+-- Start playing. Next beside it goes on to the few pages that are a matter of taste (a step's `guided`), and Back
+-- goes where you were. A character set up before is here to try a change: Save changes keeps it, Put it back
+-- undoes it, and the rail is the way round. The header says so, once, on every page: nothing is kept until the
+-- foot's button. A page coming up fades in; nothing moves.
 
 local HEAD_H = UI.LEAD_H   -- a page's heading, down to the page
 local TABS_H = 42          -- a page's tabs (the steps sharing it), down to its heading
--- The foot's buttons: in from the window's right edge and up from its foot, each one's width, between two, and
--- each side of the divider.
-local FEET = { EDGE = 14, UP = 11, NEXT = 110, BACK = 76, FINISH = 110, LATER = 86, HOME = 170, GAP = 8, DIVIDE = 12 }
+-- The foot's buttons: in from the foot's left and right ends alike (centred on its height: S.FootAt), each one's
+-- width, between two, and each side of the divider.
+local FEET = { EDGE = 14, NEXT = 110, BACK = 76, FINISH = 110, LATER = 86, HOME = 170, GAP = 8, DIVIDE = 12 }
 local STRIP_GAP = 22 -- under a strip standing over a page's heading (a step `inside` another)
 local FADE = UI.MOTION.fade   -- seconds a page comes up in
 -- The size is no page: it is a strip over the profile's page (its step is `inside` the profile's), so it is
 -- the first thing set and every preview after it is drawn at the size the screen will have.
--- The overview's groups, and the pages in the rail's order with them. Your setup, the recap, comes last.
+-- The pages in groups, in the rail's order within a room.
 local GROUPS = {
 	{ title = "Start", steps = { "features" } },
 	{ title = "You", steps = { "talents", "profile" } },
 	{ title = "Your screen", steps = { "theme", "pieces", "screen", "xp" } },
 	{ title = "How you play", steps = { "immersion", "keys", "dungeons" } },
-	{ title = "Your features", steps = { "parts.screen", "parts.fight", "parts.windows", "parts.leveling", "parts.helpers",
-		"parts.more" } },
 	{ title = "The game", steps = { "game" } },
-	{ title = "Your setup", steps = { "welcome" } },
 }
-local OVERVIEW = "overview"
--- The overview: the band, a line under it (DOWN), the first caption FIRST under the band, the others NEXT under
--- the tiles before them, tiles BELOW a caption; GLYPH a step's without one of its own.
-local CARD = { GLYPH = "note", DOWN = 7, FIRST = 40, NEXT = 26, BELOW = 24, AIR = 20 }
+-- GLYPH: a step's glyph without one of its own.
+local CARD = { GLYPH = "note" }
 -- A step's glyph (UI.GlyphArt's): its name, or a function of the plan, for one whose picture follows its pick (the
--- profile's); a step without one gets GLYPH. The rail, the overview's cards and the welcome all draw it so.
+-- profile's); a step without one gets GLYPH.
 function CARD.Glyph(step, plan)
 	local glyph = step and step.glyph
 	if type(glyph) == "function" then
@@ -2566,13 +2582,24 @@ function CARD.Glyph(step, plan)
 	end
 	return glyph or CARD.GLYPH
 end
--- at: the page on show (OVERVIEW or its step's id); tabs: each page's tab on show, by page; order: the pages in
+-- at: the page on show (its step's id); tabs: each page's tab on show, by page; order: the pages in
 -- the rail's order; done: the steps gone past, by id;
 -- wasDone: the character was set up before it opened; pageW, pageH: the page's width and height in the window
 -- now; back: opened from the /shy window, which Not now goes back to; fight: put away for a fight, open still;
 -- owed: a reload was asked for while setup was up.
-local win = { open = false, plan = {}, pages = {}, built = {}, at = OVERVIEW, tabs = {}, order = {}, done = {}, pageW = 700, pageH = 538,
+local win = { open = false, plan = {}, pages = {}, built = {}, tabs = {}, order = {}, done = {}, pageW = 700, pageH = 538,
 	keys = {} }   -- keys: the secure keys laid over what finishes (FinishKey)
+
+-- Whether a part stands in for what a game row changes (S.GAME's `cover`): as the plan has that part (nil: the open
+-- walk's), else whether it is on now.
+function S.Covered(def, plan)
+	if not def.cover then return false end
+	plan = plan or (win.open and win.plan)
+	local features = plan and plan.features
+	local on = features and features[B.STEM .. def.cover]
+	if on == nil then on = Shy.addons[def.cover] ~= nil end
+	return on == true
+end
 
 -- Whether anything picked since the window opened differs from what stands: a step you changed, or a change that
 -- waits on a reload. Set up and nothing of it: Finish is Done (closes, runs nothing, no reload).
@@ -2617,25 +2644,24 @@ end
 
 -- The room of the window each page stands in. The rail's rows are the window's rooms, the same set up or not: a
 -- page is found under its subject's row. A step's own `room`, else by its id, else its host's; one nobody places
--- stands with the parts. RAIL: the rooms in the rail's order, the order the walk goes in. It ends on Home, your setup.
+-- stands at Home. RAIL: the rooms in the rail's order, the order the walk goes in. It begins on Home.
 --   ROOMS.Of(id)      a page's room         ROOMS.Has(room)   whether setup has a page for it at all
 local ROOMS = {
-	PLACES = { features = "parts", pieces = "parts", theme = "theme", screen = "screen", talents = "play", immersion = "play",
-		dungeons = "play", keys = "keys", game = "game", profile = "profiles", welcome = "home" },
-	RAIL = { "parts", "theme", "screen", "play", "keys", "game", "settings", "profiles", "tools", "home" },
+	PLACES = { features = "home", pieces = "home", theme = "theme", screen = "screen", talents = "play", immersion = "play",
+		dungeons = "play", keys = "keys", game = "game", profile = "profiles" },
+	RAIL = { "home", "theme", "screen", "play", "keys", "game", "settings", "profiles", "tools" },
 	RAILED = {},
 }
 for _, room in ipairs(ROOMS.RAIL) do ROOMS.RAILED[room] = true end
 function ROOMS.Of(id)
-	if id == OVERVIEW then return "home" end
 	local step = Step(id)
 	if not step then return nil end
 	if step.room and ROOMS.RAILED[step.room] then return step.room end
 	if ROOMS.PLACES[id] then return ROOMS.PLACES[id] end
 	-- (Its subject's, with or without that page: the XP bar's stands in Screen whether the console is on or not.)
 	local of = step.walk or step.inside or step.tab
-	if of and of ~= id then return ROOMS.PLACES[of] or (Step(of) and ROOMS.Of(of)) or "parts" end
-	return "parts"
+	if of and of ~= id then return ROOMS.PLACES[of] or (Step(of) and ROOMS.Of(of)) or "home" end
+	return "home"
 end
 
 -- A page's steps, in the order of its tabs: its own, then those standing on it.
@@ -2683,15 +2709,6 @@ local function Said(value, plan)
 	return value
 end
 
--- Guided and advanced. A new player is walked through the few pages that are a matter of taste (a step's
--- `guided`); the rest are picked as recommended and stay out of sight, with every page's further tabs, until
--- asked for: the foot's switch, a tile of the overview, a page opened by name. win.advanced says they are on show.
-local function Guided()
-	for _, step in ipairs(steps) do
-		if step.guided and step.Build then return true end
-	end
-	return false
-end
 -- Nothing of it to set: its `offered` says so (Start with no parts), or its addon is switched off for this
 -- character (turned off on the first page, here until the reload).
 local function Unoffered(step)
@@ -2701,15 +2718,9 @@ local function Unoffered(step)
 		and C_AddOns.GetAddOnEnableState(owner, UnitGUID("player")) == Enum.AddOnEnableState.None
 end
 S.Unoffered = Unoffered
-local function Listed(step)
-	if Unoffered(step) then return false end
-	-- (Your setup is on the guided walk: with every page on the rail, the overview is that.)
-	if step.simple then return not win.advanced and Guided() end
-	return win.advanced or step.guided or not Guided()   -- (no guided step at all: every page is walked)
-end
--- The guided few: the short walk, a question a page, ending on Home's Your setup. Advanced brings every page and
--- tab, and the overview as Home's page. The rail is the same either way.
-local function Focused() return not win.advanced and Guided() end
+-- (Every page there is something to set on is on the rail. The few that are a matter of taste, a step's `guided`,
+-- are the ones Next goes to: Onward.)
+local function Listed(step) return not Unoffered(step) end
 
 -- A cinematic or movie on screen (a new character's intro): setup waits for it.
 local function Watching()
@@ -2779,21 +2790,12 @@ local function PutBack(moving)
 	end
 end
 
-local Go, RailRows, guest, Walked, Branches, FinishKey   -- (the rail's rows and branches, what the /shy window asks of setup, and the key that finishes: made below; a walk and the overview ask for them before)
+local Go, RailRows, guest, Walked, Branches, FinishKey   -- (the rail's rows and branches, what the /shy window asks of setup, and the key that finishes: made below; a walk asks for them before)
 
--- What a step holds now, in a few words (its `brief`), and in a sentence (what stands under its first line, else the line).
+-- What a step holds now, in a few words (its `brief`).
 local function Brief(step)
 	local ok, said = pcall(Said, step.brief, win.plan)
 	return ok and said or nil
-end
-local function Line(step)
-	if not step.Lines then return nil end
-	local ok, lines = pcall(step.Lines, win.plan)
-	local line = ok and lines and lines[1]
-	if not line then return nil end
-	-- (What stands under the line says more than the line, which the few words over it already say.)
-	local said = line.sub ~= nil and line.sub ~= "" and not line.bad and line.sub or line.text
-	return (said:gsub("^%l", string.upper)), line.bad
 end
 
 -- What a page holds now. A page with tabs that each count what they change: how many changes Finish makes
@@ -2810,7 +2812,8 @@ local function PageBrief(step)
 	return Changes(n)
 end
 
--- What every room holds now, for the rail: the page on show speaks for its room, else the room's first.
+-- What every room holds now, for the rail: the page on show speaks for its room, else the room's first. A room with
+-- no page here whose addon is off says so, as it does on the window's own rail (Keys: "Off").
 local function Briefs()
 	local out = {}
 	for room, ids in pairs(win.byRoom or {}) do
@@ -2821,131 +2824,22 @@ local function Briefs()
 		local step = Step(id)
 		if step then out[room] = PageBrief(step) end
 	end
+	local hub = Shy.Hub
+	for _, room in ipairs(hub.Rooms()) do
+		if out[room.key] == nil then out[room.key] = hub.IdleWord(room.key) end
+	end
 	return out
 end
 
 -- Where a step shows: its page's key and its tab there.
 local function Place(id)
 	local step = Step(id)
-	if not step then return id == OVERVIEW and OVERVIEW or nil end
+	if not step then return nil end
 	if step.inside then return Place(step.inside) end
 	local host = Host(step) or step
 	for i, part in ipairs(Parts(host)) do
 		if part == step then return host.id, i end
 	end
-end
-
--- A tile of the overview, as the /shy window's Home has them: a step's glyph, its name, what it holds now (in
--- gold when it can't go ahead as it is). At its right end, how the pick stands: a check while it is the one
--- recommended (a first setup), "changed" once any pick on its page is another than you first saw. The sentence that says
--- more is its hover. A click goes to the step's page (a step inside another's or a tab of it: to that page, at
--- its tab).
-local function Card(parent, width, step)
-	local b = Shy.Hub.Tile(parent, width)
-	b.glyph = b:CreateTexture(nil, "ARTWORK")
-	b.glyph:SetPoint("CENTER", b.icon, "CENTER")
-	if not UI.GlyphArt(b.glyph, CARD.Glyph(step, win.plan)) then b.glyph:SetSize(16, 16) end
-	UI.Tint(b.glyph, C.dim)
-	b.name:SetText(step.title)
-	UI.Ink(b.name, C.head)
-	b.value = b.line
-	b.check = b:CreateTexture(nil, "OVERLAY")
-	UI.Mipped(b.check, MEDIA .. "GlyphCheck")
-	b.check:SetSize(12, 12)
-	b.check:SetPoint("TOPRIGHT", -8, -7)
-	UI.Tint(b.check, C.good)
-	b.tag = UI.Text(b, "changed", UI.TYPE.small, true, C.alert)
-	b.tag:SetPoint("TOPRIGHT", -8, -6)
-	b.step = step
-	function b:Refresh()
-		local brief = Brief(step)
-		local line, bad = Line(step)
-		self.value:SetText(brief or step.title)
-		UI.Ink(self.value, bad and C.alert or C.text)
-		self.says = line
-		-- (Changed: any pick on its page, its tabs and the strips over it too.)
-		local changed = false
-		for _, list in ipairs({ Parts(step), Insides(step) }) do
-			for _, part in ipairs(list) do
-				if S.Was(part.id) and S.Moved(part, win.plan) then changed = true end
-			end
-		end
-		self.tag:SetShown(changed)
-		self.check:SetShown(not changed and not win.wasDone)
-	end
-	b:SetScript("OnClick", function()
-		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		Go(Place(step.id))
-	end)
-	b:SetScript("OnEnter", function(self)
-		UI.SetBorder(self, C.hot)
-		UI.Tint(self.glyph, Theme.light)
-		if self.says and self.says ~= "" then UI.Tip(self, step.title, self.says) end
-	end)
-	b:SetScript("OnLeave", function(self)
-		UI.SetBorder(self, C.border)
-		UI.Tint(self.glyph, C.dim)
-		UI.TipHide(self)
-	end)
-	return b
-end
-
--- The overview: the band that names the character, the line saying nothing is kept until Finish, then a group a
--- caption and its tiles, as many across as Home has (one inside another's page or a tab of it after its host).
-local function Overview(parent)
-	local Hub, H = Shy.Hub, Shy.Hub.HOME
-	local width = win.pageW
-	local f = CreateFrame("Frame", nil, parent)
-	f.width = width
-	f:SetSize(width, win.pageH)
-	f.band = Hub.Band(f, width)
-	f.band:SetPoint("TOPLEFT")
-	f.state = UI.Text(f, "", UI.TYPE.note, false, C.text)
-	f.state:SetPoint("TOPLEFT", f.band, "BOTTOMLEFT", H.EDGE + 16, -CARD.DOWN)
-	f.state:SetWidth(width - 2 * (H.EDGE + 16))
-	f.state:SetWordWrap(false)
-
-	f.cards = {}
-	local each = (width - (H.ACROSS - 1) * H.GAP * 2) / H.ACROSS
-	local y = H.BANNER + CARD.FIRST
-	for _, group in ipairs(Groups()) do
-		local caption = Hub.Caption(f, width, group.title)
-		caption:SetPoint("TOPLEFT", 0, -y)
-		y = y + CARD.BELOW
-		local list = {}
-		for _, host in ipairs(group.steps) do
-			list[#list + 1] = host
-			for _, inner in ipairs(Insides(host)) do
-				if inner.brief then list[#list + 1] = inner end
-			end
-			for i, part in ipairs(Parts(host)) do
-				if i > 1 then list[#list + 1] = part end
-			end
-		end
-		for i, step in ipairs(list) do
-			local card = Card(f, each, step)
-			local column, row = (i - 1) % H.ACROSS, math.floor((i - 1) / H.ACROSS)
-			card:SetPoint("TOPLEFT", column * (each + H.GAP * 2), -(y + row * (H.TILE + H.GAP)))
-			f.cards[#f.cards + 1] = card
-		end
-		y = y + math.ceil(#list / H.ACROSS) * (H.TILE + H.GAP) - H.GAP + CARD.NEXT
-	end
-	f.tall = y - CARD.NEXT + CARD.AIR
-	function f:Relabel()
-		self.band:Tell(true)
-		local kept = UI.Wrap(C.alert, ("Nothing is saved until you press %s."):format(S.Done() and "Save changes" or "Finish"))
-		if win.wasDone then
-			self.state:SetText("This is how " .. First() .. " is set up. Click anything to change it. " .. kept)
-		else
-			self.state:SetText("It's all picked for you already. Click anything to change it. " .. kept)
-		end
-	end
-	function f:Fit() end
-	function f:Refresh()
-		for _, card in ipairs(self.cards) do card:Refresh() end
-		self:SetHeight(max(win.pageH, self.tall))
-	end
-	return f
 end
 
 -- A page: its step under a heading (the step's question, its sentence under), with the steps inside it as
@@ -2965,9 +2859,7 @@ local function StepPage(parent, host)
 		f.strips[#f.strips + 1] = strip
 		f.top = f.top + strip:GetHeight() + STRIP_GAP
 	end
-	-- Its tabs (the steps sharing it) stand over its heading while the advanced pages are on show; without them
-	-- the heading stands where they would (f:Depth lays both ways).
-	f.base = f.top
+	-- Its tabs (the steps sharing it) stand over its heading.
 	-- (A step that is `bare` has no heading over its page: what it holds starts at the top.)
 	f.head = f.parts[1].bare and 0 or HEAD_H
 	if #f.parts > 1 then
@@ -2977,28 +2869,18 @@ local function StepPage(parent, host)
 			if win.tabs[host.id] ~= i and win.shown == host.id then Go(host.id, i) end
 		end, width, 15)
 		f.tabs:SetPoint("TOPLEFT", 0, -f.top)
-		if win.advanced then f.top = f.top + TABS_H end
+		f.top = f.top + TABS_H
 	end
 	f.lead = UI.Lead(f, width)
+	f.lead:SetPoint("TOPLEFT", 0, -f.top)
+	f.lead:SetShown(f.head > 0)
 	for i, part in ipairs(f.parts) do
-		f.sections[i] = part.Build(f, width, win.plan, Room() - f.top)
+		local section = part.Build(f, width, win.plan, Room() - f.top)
+		section:ClearAllPoints()
+		section:SetPoint("TOPLEFT", 0, -f.top - f.head)
+		if section.Fit then section:Fit(Room() - f.top) end
+		f.sections[i] = section
 	end
-	function f:Depth(advanced)
-		local deep = self.tabs ~= nil and advanced == true
-		if self.tabs then self.tabs:SetShown(deep) end
-		local top = self.base + (deep and TABS_H or 0)
-		if self.laid == top then return end
-		self.top, self.laid = top, top
-		self.lead:ClearAllPoints()
-		self.lead:SetPoint("TOPLEFT", 0, -top)
-		self.lead:SetShown(self.head > 0)
-		for _, section in ipairs(self.sections) do
-			section:ClearAllPoints()
-			section:SetPoint("TOPLEFT", 0, -top - self.head)
-			if section.Fit then section:Fit(Room() - top) end
-		end
-	end
-	f:Depth(win.advanced)
 	-- The tab on show: its section alone, its name lit.
 	function f:Open(i)
 		self.open = math.min(max(i or 1, 1), #self.parts)
@@ -3115,14 +2997,14 @@ function Trail.Quietly(fn, ...)
 	if not ok then geterrorhandler()(err) end
 end
 
--- There again, as it stood. False for a page no longer walked (Advanced switched off since).
+-- There again, as it stood. False for a page no longer there (its part switched off since).
 function Trail.Retrace(to)
 	if to.spot then
 		Trail.Quietly(Shy.Hub.Stand, to.spot)
 		return true
 	end
 	if not Index(to.at) then return false end
-	Trail.Quietly(Go, to.at, win.advanced and to.tab or 1)
+	Trail.Quietly(Go, to.at, to.tab or 1)
 	Shy.Hub.Scroll(to.scroll)
 	return true
 end
@@ -3146,6 +3028,17 @@ function Trail.FromWindow()
 	return win.back == true and S.Done()
 end
 
+-- The page Next goes on to (`back`: the one before): the nearest down the rail that is a matter of taste, a step's
+-- `guided`, or a page of a walk within one. A character set up has none: the rail is its way round.
+function Trail.Onward(back)
+	if win.wasDone then return nil end
+	local at = Index(win.at) or 1
+	for i = at + (back and -1 or 1), back and 1 or #win.order, back and -1 or 1 do
+		local step = Step(win.order[i])
+		if step and (step.guided or step.walk) then return win.order[i] end
+	end
+end
+
 -- Whether Back has anywhere to go. (idle: nothing picked anew, as the foot's word last said.)
 function Trail.Behind()
 	if win.aside or (win.trail and #win.trail > 0) then return true end
@@ -3153,7 +3046,7 @@ function Trail.Behind()
 		local finish = win.box and win.box.finish
 		return finish ~= nil and finish.idle == true
 	end
-	return (Index(win.at) or 1) > 1
+	return Trail.Onward(true) ~= nil
 end
 
 function Trail.Back()
@@ -3167,23 +3060,29 @@ function Trail.Back()
 	if Trail.FromWindow() then
 		if not S.Dirty(win.plan) then return S.Close(true) end
 	else
-		local at = Index(win.at) or 1
-		if at > 1 then return Trail.Quietly(Go, win.order[at - 1], 1) end
+		local before = Trail.Onward(true)
+		if before then return Trail.Quietly(Go, before, 1) end
 	end
 	S.Feet()   -- (nowhere to go after all: the button says so)
 end
 
--- The foot's word, as the picks stand now: Finish before you are set up; set up, Save changes while anything is
--- picked anew and Done while nothing is (it closes, runs nothing, no reload). Told again as you pick (SHY_SETTING,
--- a part coming or going), not only as a page comes up, and asked afresh when it is pressed.
+-- The foot's words, as the picks stand now. The button that ends it: Start playing before you are set up; set up,
+-- Save changes while anything is picked anew and Done while nothing is (it closes, runs nothing, no reload). The
+-- way out beside it: Not now before you are set up; set up, Put it back while there is something to put back.
+-- Told again as you pick (SHY_SETTING, a part coming or going), not only as a page comes up, and asked afresh when
+-- it is pressed.
 function S.FootWord()
 	local box = win.box
 	local finish = box and box.finish
 	if not finish then return end
 	local setUp = S.Done()
 	finish.idle = setUp and not S.Dirty(win.plan)
-	finish.text:SetText(not setUp and "Finish" or finish.idle and "Done" or "Save changes")
+	finish.text:SetText(not setUp and "Start playing" or finish.idle and "Done" or "Save changes")
 	finish:SetWidth(math.max(FEET.FINISH, math.ceil(finish.text:GetStringWidth()) + 24))
+	local later = box.later
+	later.text:SetText(setUp and "Put it back" or "Not now")
+	later:SetWidth(math.max(FEET.LATER, math.ceil(later.text:GetStringWidth()) + 24))
+	later:SetShown(not finish.idle)
 	-- (The window's one line on when a change is kept names the same button, or says there's nothing to save.)
 	Shy.Hub.Keeps(finish.idle and "Nothing has changed."
 		or ("Nothing is kept until you press %s. Closing puts it back."):format(finish.text:GetText()), not finish.idle)
@@ -3191,24 +3090,37 @@ function S.FootWord()
 	if win.shown and box.back:IsShown() ~= Trail.Behind() then S.Feet() end
 end
 
+-- A button on the foot: `x` in from the side `point` names (LEFT or RIGHT), centred on the foot's height. Both on
+-- whole pixels, so the margins left and right are the same count and the gaps over and under differ by a pixel at most.
+function S.FootAt(b, point, x)
+	local foot = b:GetParent()
+	local per = UI.Per(foot)
+	local up = (foot:GetHeight() - b:GetHeight()) / 2
+	if per then
+		up = math.floor((UI.Pixels(foot:GetHeight(), per) - UI.Pixels(b:GetHeight(), per)) / 2) / per
+		x = UI.Px(x, per)
+	end
+	b:ClearAllPoints()
+	b:SetPoint("BOTTOM" .. point, foot, "BOTTOM" .. point, point == "LEFT" and x or -x, up)
+end
+
 -- The foot's walk laid out: Back and Next at the window's right end, Next last so it never moves under the mouse;
--- Finish before them past a divider: it ends the walk, they go on with it. On the last page there is nothing to go
--- on to, and Finish takes Next's place. Back is there while there is somewhere to go back to (Trail.Behind).
+-- the button that ends it before them past a divider: it ends the walk, they go on with it. With nowhere to go on
+-- to (the last page of taste, or a character set up), it takes Next's place. Back is there while there is
+-- somewhere to go back to (Trail.Behind).
 function S.Feet()
 	local box = win.box
 	if not (box and box.back and win.open) then return end
-	local last = (Index(win.at) or 1) == #win.order
+	local last = Trail.Onward() == nil
 	local behind = Trail.Behind()
 	box.back:SetShown(behind)
 	local walk = FEET.EDGE + FEET.NEXT + (behind and FEET.GAP + FEET.BACK or 0)
-	box.back:ClearAllPoints()
-	box.back:SetPoint("BOTTOMRIGHT", box.foot, "BOTTOMRIGHT", -(FEET.EDGE + (last and FEET.FINISH or FEET.NEXT) + FEET.GAP), FEET.UP)
+	S.FootAt(box.back, "RIGHT", FEET.EDGE + (last and box.finish:GetWidth() or FEET.NEXT) + FEET.GAP)
 	box.divider:ClearAllPoints()
-	box.divider:SetPoint("BOTTOMRIGHT", box.foot, "BOTTOMRIGHT", -(walk + FEET.DIVIDE), FEET.UP + 1)
-	box.finish:ClearAllPoints()
-	box.finish:SetPoint("BOTTOMRIGHT", box.foot, "BOTTOMRIGHT", -(last and FEET.EDGE or walk + 2 * FEET.DIVIDE + 1), FEET.UP)
-	box.next:ClearAllPoints()
-	box.next:SetPoint("BOTTOMRIGHT", box.foot, "BOTTOMRIGHT", -FEET.EDGE, FEET.UP)
+	box.divider:SetPoint("RIGHT", box.foot, "RIGHT", -(walk + FEET.DIVIDE), 0)
+	S.FootAt(box.finish, "RIGHT", last and FEET.EDGE or walk + 2 * FEET.DIVIDE + 1)
+	S.FootAt(box.next, "RIGHT", FEET.EDGE)
+	S.FootAt(box.later, "LEFT", FEET.EDGE)
 end
 for _, bus in ipairs({ "SHY_SETTING", "SHY_JOINED", "SHY_SLEPT" }) do
 	Shy:On(bus, function()
@@ -3220,8 +3132,9 @@ local function Show()
 	local box = win.box
 	local at = Index(win.at) or 1
 	local key = win.order[at]
+	local host = key and Step(key)
+	if not host then return end
 	win.at = key
-	local host = key ~= OVERVIEW and Step(key) or nil
 	local lap = debugprofilestop()
 	-- (A room of the window's own stood over the foot: this page is the one on show again.)
 	Shy.Hub.Theirs()
@@ -3236,7 +3149,6 @@ local function Show()
 		local done = true
 		for _, id in ipairs(ids) do
 			local step = Step(id)
-			done = done and id ~= OVERVIEW
 			for _, part in ipairs(step and Parts(step) or {}) do done = done and win.done[part.id] == true end
 		end
 		box.rail:SetDone(each, done)
@@ -3253,7 +3165,7 @@ local function Show()
 		if f then win.pages[key] = f end
 	end
 	if not f then
-		f = host and StepPage(box.content, host) or Overview(box.content)
+		f = StepPage(box.content, host)
 		f:SetPoint("TOPLEFT", Shy.Hub.IN, 0)
 		win.pages[key] = f
 		win.built[key] = win.built[key] or {}
@@ -3266,32 +3178,20 @@ local function Show()
 		for _, other in pairs(widths) do other:SetShown(other == f) end
 	end
 	lap = Lap("setup: the page shown, the others put away", lap)
-	local parts = host and f.parts or {}
+	local parts = f.parts
 	local tab = math.min(max(win.tabs[key] or 1, 1), max(#parts, 1))
-	if not win.advanced then tab = 1 end
 	win.tabs[key] = tab
 	win.shown = key
-	if host then
-		f:Depth(win.advanced)
-		f:Open(tab)
-		-- (Asked for from a link of the welcome's: a tab inside the step's own page, its OpenTab.)
-		local inner, part = win.inner, f.parts[f.open]
-		if inner and part and inner.id == part.id and part.OpenTab then
-			local ok, err = pcall(part.OpenTab, f.sections[f.open], inner.key)
-			if not ok then geterrorhandler()(err) end
-		end
-		win.inner = nil
-	end
+	f:Open(tab)
 	-- A step whose picks go on the screen puts its plan on as its page comes up (Shown), so the screen
-	-- already is what the page shows. The overview shows every pick: one that goes on as the window opens
-	-- (`atOpen`: the size, so everything after is drawn at it) is put on there.
-	-- (fresh: the first page since the window opened, the overview or not: the guided walk has none.)
-	if host or key == OVERVIEW then
-		local each = host and Insides(host) or {}
+	-- already is what the page shows. One that goes on as the window opens (`atOpen`: the size, so everything
+	-- after is drawn at it) is put on with the first page since it opened (fresh).
+	do
+		local each = Insides(host)
 		each[#each + 1] = parts[tab]
 		local among = {}
 		for _, step in ipairs(each) do among[step] = true end
-		for _, step in ipairs((not host or win.fresh) and steps or {}) do
+		for _, step in ipairs(win.fresh and steps or {}) do
 			if step.atOpen and not among[step] then each[#each + 1] = step end
 		end
 		win.fresh = nil
@@ -3322,12 +3222,11 @@ local function Show()
 	if fresh and (issecretvalue(scrolled) or scrolled ~= 0) then box.scroll:SetVerticalScroll(0) end
 	Tall(f)
 	lap = Lap("setup: the page scrolled to its top and measured", lap)
-	-- The foot (S.Feet lays it out). The one to press stands filled: Finish on the overview and the last page,
-	-- Next between them. Finish is dimmed while a step can't go ahead; its hover says why. What Finish is for
-	-- stands in the window's header, on every page.
-	local last, over = at == #win.order, key == OVERVIEW
+	-- The foot (S.Feet lays it out). The one to press stands filled, on every page: the button that ends it. Next
+	-- beside it is plain: going on is there for whoever wants to. The filled one is dimmed while a step can't go
+	-- ahead; its hover says why. What it is for stands in the window's header, on every page.
+	local last = Trail.Onward() == nil
 	box.next:SetShown(not last)
-	box.next:SetPrimary(not over)
 	box.divider:SetShown(not last)
 	local finish = box.finish
 	local ok, why = S.Check(win.plan)
@@ -3335,35 +3234,21 @@ local function Show()
 	finish.why = why
 	finish:SetAlpha(ok and 1 or 0.4)
 	S.FootWord()   -- (and the header's line names the foot's own button)
-	finish:SetPrimary(over or last)
-	box.deep.text:SetText(win.advanced and "Simple" or "Advanced")
 	S.Feet()
 	if not InCombatLockdown() then finish.key:SetAttribute("type", nil) end
 	finish.key.armed = nil
 end
 
--- The step on show, or nil on the overview.
+-- The step on show, or nil with no page up.
 local function Showing()
-	local f = win.at ~= OVERVIEW and win.pages[win.at]
+	local f = win.pages[win.at]
 	return f and f.parts and f.parts[win.tabs[win.at] or 1] or nil
 end
 
 -- The page on show is gone past: checked off from here on, its tabs with it (Next goes page to page).
 local function Leave()
-	local f = win.at ~= OVERVIEW and win.pages[win.at]
+	local f = win.pages[win.at]
 	for _, step in ipairs(f and f.parts or {}) do win.done[step.id] = true end
-end
-
--- The advanced pages and tabs on show, or the guided few: the rail told again. keep: the account's choice from
--- now on (the switch), not just what this walk needed.
-local function Deepen(on, keep)
-	win.advanced = on and true or false
-	if keep then Book().advanced = on and true or nil end
-	guest.items = RailRows()
-	if win.box and win.open then
-		Shy.Hub.Retell(guest)
-		Branches()
-	end
 end
 
 -- To a page, by its key, at a tab of it (the one it had open unless told; "last": its last).
@@ -3378,10 +3263,6 @@ function Go(key, tab)
 		return
 	end
 	Trail.Remember()
-	-- (One the short walk leaves out: asked for, so they are all on show.)
-	if not win.advanced and (not Index(key) or (type(tab) == "number" and tab > 1) or tab == "last") then
-		Deepen(true)
-	end
 	Leave()
 	win.at = key
 	if win.from ~= key then win.from = nil end
@@ -3392,13 +3273,14 @@ function Go(key, tab)
 	Show()
 end
 
--- Next walks the pages in the rail's order, one press a page: a page comes up at its first tab, and its other tabs
--- are there for whoever wants them (each is picked as recommended already). Back goes where you were (Trail.Back).
+-- Next walks the pages of taste in the rail's order, one press a page (Trail.Onward): a page comes up at its first
+-- tab, and its other tabs are there for whoever wants them (each is picked as recommended already). Back goes where
+-- you were (Trail.Back).
 -- (From a room of the window's own, standing over the foot: Next first goes back to the page you left.)
 local function Forward()
 	if win.aside then return Go(win.at) end
-	local at = Index(win.at) or 1
-	if at < #win.order then Go(win.order[at + 1], 1) end
+	local to = Trail.Onward()
+	if to then Go(to, 1) end
 end
 
 local function Backward() Trail.Back() end
@@ -3409,7 +3291,7 @@ function S.Walk(id)
 	local host = Step(id)
 	if not (win.open and host) then return end
 	local first = Walked(host)[1]
-	-- (Opened by Your setup's Change and answered with nothing to walk, No: back there, the answer kept.)
+	-- (Asked for by name and answered with nothing to walk, No: back to Home, the answer kept.)
 	if win.from == id and not first then return S.Back() end
 	guest.items = RailRows()
 	Shy.Hub.Retell(guest)
@@ -3418,15 +3300,6 @@ function S.Walk(id)
 end
 function S.Show(id)
 	if win.open then Go(Place(id)) end
-end
-
-function S.Advanced(on)
-	if on == nil then return win.advanced == true end
-	Deepen(on, true)
-	if not win.open then return end
-	-- (Home stays Home: the overview with every page on show, Your setup on the short walk.)
-	if not Index(win.at) then win.at = Index("welcome") and "welcome" or OVERVIEW end
-	Show()
 end
 
 -- The page's heading again: the step's question and its sentence.
@@ -3442,11 +3315,11 @@ function S.Current()
 	return win.open and win.plan or nil
 end
 
--- The step on show, by its id ("overview" there); nil while the window is closed.
+-- The step on show, by its id (the walk's first page while none is built yet); nil while the window is closed.
 function S.At()
 	if not win.open then return nil end
 	local step = Showing()
-	return step and step.id or OVERVIEW
+	return step and step.id or S.First()
 end
 
 -- The window flows taller: the page and every page built take the height. Wider (maximized), the page on show
@@ -3491,10 +3364,10 @@ local function Out(back)
 	Shy.Hub.Return(not (back and S.Done()), spot)
 end
 
--- Whether a room has a page of setup's at all, every page counted (the short walk leaves some out until asked).
+-- Whether a room has a page of setup's at all.
 function ROOMS.Has(room)
 	for _, step in ipairs(steps) do
-		if step.Build and not step.inside and not step.walk and not step.simple and not Host(step) and not Unoffered(step)
+		if step.Build and not step.inside and not step.walk and not Host(step) and not Unoffered(step)
 			and ROOMS.Of(step.id) == room then
 			return true
 		end
@@ -3512,11 +3385,6 @@ function guest.Go(room)
 		return true
 	end
 	local ids = win.byRoom and win.byRoom[room]
-	-- (One the short walk leaves out: asked for, so they are all on show.)
-	if not ids and not win.advanced and ROOMS.Has(room) then
-		Deepen(true)
-		ids = win.byRoom[room]
-	end
 	if not ids then
 		Trail.Remember()   -- (the window's own room comes up over the foot: the place left is behind it)
 		return false
@@ -3642,32 +3510,25 @@ end
 -- The foot's buttons on the window's foot, once; and what keeps the walk up while it is open.
 local function Build(box)
 	local foot = box.foot
+	-- The way out that keeps nothing (S.FootWord words it: Not now, or Put it back for a character set up).
 	local later = UI.Button(foot, "Not now", FEET.LATER, function() S.Close(win.back) end)
-	later:SetPoint("BOTTOMLEFT", FEET.EDGE, FEET.UP)
+	S.FootAt(later, "LEFT", FEET.EDGE)
 	later:HookScript("OnEnter", function(self)
-		UI.Tip(self, "Not now", (win.back and S.Done()) and "Puts back what you picked here. Your pages stay open."
+		UI.Tip(self, self.text:GetText(), S.Done() and (win.back and "Puts back what you picked here. Your pages stay open."
+				or "Puts back what you picked here and closes this.")
 			or "Puts back what you picked and closes this until you next log in. Type /shy to open it again.", { side = "TOP" })
 	end)
 	later:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	box.later = later
-	-- The switch between the guided few and every page and tab (S.Advanced).
-	box.deep = UI.Button(foot, "Advanced", FEET.LATER, function() S.Advanced(not win.advanced) end)
-	box.deep:SetPoint("LEFT", later, "RIGHT", FEET.GAP, 0)
-	box.deep:HookScript("OnEnter", function(self)
-		if win.advanced then
-			UI.Tip(self, "Simple", "Show just the main pages again. Your other choices stay as they are.", { side = "TOP" })
-		else
-			UI.Tip(self, "Advanced", "Show every page and option, like your profile, keys, dungeons and game settings.", { side = "TOP" })
-		end
-	end)
-	box.deep:HookScript("OnLeave", function(self) UI.TipHide(self) end)
-	-- (What Finish is for is the window's one line in its header, Shy.Hub.Keeps: S.FootWord says it.)
+	-- (What the filled button is for is the window's one line in its header, Shy.Hub.Keeps: S.FootWord says it.)
 	box.kept = box.keeps
 
-	local finish = UI.Button(foot, "Finish", FEET.FINISH, function() end)
-	finish:SetPoint("BOTTOMRIGHT", -FEET.EDGE, FEET.UP)
+	-- The button that ends it, filled on every page (S.FootWord words it: Start playing, Save changes or Done).
+	local finish = UI.Button(foot, "Start playing", FEET.FINISH, function() end)
+	S.FootAt(finish, "RIGHT", FEET.EDGE)
+	finish:SetPrimary(true)
 	finish:HookScript("OnEnter", function(self)
-		UI.Tip(self, "Finish", self.dimmed and self.why or "Saves everything you picked, with one reload if it needs one. You can change any of it later in /shy.", { side = "TOP" })
+		UI.Tip(self, self.text:GetText(), self.dimmed and self.why or "Saves everything you picked, with one reload if it needs one. You can change any of it later in /shy.", { side = "TOP" })
 	end)
 	finish:HookScript("OnLeave", function(self) UI.TipHide(self) end)
 	FinishKey(finish, "ShySetupFinish")
@@ -3676,14 +3537,14 @@ local function Build(box)
 	-- Next at the window's right end and Back before it, the way through the pages, and the divider between
 	-- them and Finish (Show places Back, the divider and Finish).
 	box.next = UI.Button(foot, "Next", FEET.NEXT, function() Forward() end)
-	box.next:SetPoint("BOTTOMRIGHT", -FEET.EDGE, FEET.UP)
+	S.FootAt(box.next, "RIGHT", FEET.EDGE)
 	box.back = UI.Button(foot, "Back", FEET.BACK, function() Backward() end)
-	box.back:SetPoint("BOTTOMRIGHT", -(FEET.EDGE + FEET.NEXT + FEET.GAP), FEET.UP)
+	S.FootAt(box.back, "RIGHT", FEET.EDGE + FEET.NEXT + FEET.GAP)
 	box.divider = foot:CreateTexture(nil, "ARTWORK")
 	UI.Paint(box.divider, C.border, UI.RULE.line)
 	box.divider:SetSize(1, 22)
 
-	-- What each step holds now, under its name and on the overview's tiles, kept up as picks change.
+	-- What each step holds now, under its room's name, kept up as picks change.
 	-- On a frame of setup's own, so the /shy window rests once setup has gone (S.Enter wakes it).
 	local since = 0
 	win.briefs = Shy.Driver(CreateFrame("Frame", nil, box), "setup: the rail's words", function(elapsed)
@@ -3692,8 +3553,6 @@ local function Build(box)
 		if since < 0.25 then return true end
 		since = 0
 		box.rail:SetSubs(Briefs())
-		local f = win.at == OVERVIEW and win.pages[OVERVIEW]
-		if f then f:Refresh() end
 		return true
 	end)
 
@@ -3731,25 +3590,16 @@ Shy.Queue.Hold(function() return S.Pending() or win.open end)
 
 -- The greeting
 --
--- A character not set up yet is welcomed in a small window of its own, in up to three steps, named in its header.
--- Play as asks the one thing nothing else can work out: what you want to play (skipped when your talents say it).
--- Your addons, only while any is due, lists your other addons doing a job your UI does, each with its button:
--- kept or turned off before anything else. Your setup tells what was set up, a line a pick with a picture of it
--- and why, and offers two ways on: Start playing (everything as told, one click) or Customize (the pages, one
--- at a time). Every line can be changed: its step again, or its page alone, then back here (S.Back). A line
--- changed says what it was, with Undo.
+-- Before setup's window, a character with other addons doing a job your UI does is shown them in a small window
+-- of its own (Your addons), each with its button: kept or turned off before anything else. Next goes on to setup's
+-- window. With none undecided it goes straight there.
 --   S.Greet()      show it          S.Greeting()   whether it is up
--- TOP, MARK: the hero's start and its fox; IN: the card's padding; CAP: its caption; ROW: a told line, its
--- picture WELL_W x WELL_H; LINE: an addon's line, VIEW of them before the list scrolls; BAND: the foot; DECIDE,
--- START, CHANGE, UNDO: buttons; SENT, DOOR: the send-off's width and doors.
-local GREET = { W = 720, PAD = 16, TOP = 34, MARK = 44, GAP = 8, IN = 10, CAP = 30, ROW = 56, WELL_W = 112, WELL_H = 42,
-	LINE = 34, VIEW = 10, BAND = 40, DECIDE = 110, START = 130, CHANGE = 76, UNDO = 56, SLIDE = 0.12, SHIFT = 12, HOLD = 0.25,
-	SENT = 640, DOOR = 118, DOT = 14,
-	BAR = 14, LEAST = 60, SHORTEST = 320, MORE_ROW = 26, MORE_ACROSS = 3, MORE_GAP = 12, NATIVE = 6, GROUP = 24, CODE = 22 }
--- (NATIVE: where the words start in the game's own look, under the portrait: the body starts there. CODE: the line
--- under Your setup that copies it as a code.)
--- (MORE_ROW: a line of "More you can set", MORE_ACROSS of them to a row; MORE_GAP: between its card and the first.
--- GROUP: the band a group's caption stands in over its lines: Start, You, Your screen...)
+-- TOP, MARK: the invitation's start and its fox; IN: the list's padding; CAP: its caption; LINE: an addon's line,
+-- VIEW of them before the list scrolls; BAND: the foot; START: the invitation's button; SENT, DOOR: the
+-- send-off's width and doors.
+local GREET = { W = 720, PAD = 16, TOP = 34, MARK = 44, GAP = 8, IN = 10, CAP = 30, LINE = 34, VIEW = 10, BAND = 40,
+	START = 130, SENT = 640, DOOR = 118, BAR = 14, LEAST = 60, SHORTEST = 320, NATIVE = 6 }
+-- (NATIVE: where the words start in the game's own look, under the portrait: the body starts there.)
 -- (BAR: the page's scroll bar, in the right padding; LEAST: the page's view at its shortest; SHORTEST: the window's.)
 local greet
 local invite   -- the invitation, for a character the family isn't loaded for yet (Shy.Bare)
@@ -3795,22 +3645,6 @@ local function Glyph(parent, name, size, color)
 	return t
 end
 
--- A small mark drawn in a well (your addons' switches), and all of them put away.
-local function Mark(well, x, y, w, h, color, alpha)
-	local n = #well.marks + 1
-	local t = well.marks[n] or well:CreateTexture(nil, "ARTWORK")
-	well.marks[n] = t
-	t:ClearAllPoints()
-	t:SetPoint("TOPLEFT", x, -y)
-	t:SetSize(w, h)
-	UI.Paint(t, color, alpha or 1)
-	t:Show()
-end
-local function Wipe(well)
-	for _, t in ipairs(well.marks or {}) do t:Hide() end
-	if well.marks then wipe(well.marks) end
-end
-
 -- A small window of setup's (the welcome, the send-off): one of the family's (UI.Window), dragged by its header and kept
 -- where you leave it. It is up while `up` says so (box:Put). `flow`: it is as wide as you drag it, its inside laid out
 -- again for that width and height (box:Flow), never narrower than it is made. Its height is planned (HUD.Made) as
@@ -3845,7 +3679,7 @@ local function Greeting()
 	if greet then return greet end
 	local f
 	local function Later()
-		-- (Asked over setup's window, a line's Pick: put away, setup's window is where you were.)
+		-- (Up over setup's window: put away, setup's window is where you were.)
 		if win.open then
 			f:Hide()
 			return
@@ -3863,62 +3697,13 @@ local function Greeting()
 			if spot then Shy.Hub.Stand(spot) else Shy.Hub.Open() end
 		end
 	end
-	f = SmallWindow("shysetup.greeting", GREET.W, Later, true)   -- (the family's name: the headline is under it)
+	f = SmallWindow("shysetup.greeting", GREET.W, Later, true)
 	_G.ShySetupGreeting = f
-	local head = f.head
 	UI.Esc(f, Later)
 	local body = f.shyBody or UI.Body(f)
 	local inner = GREET.W - 2 * GREET.PAD
-	local y = GREET.TOP
 
-	-- The steps, in the header (UI.Stepper): those done a way back to them.
-	f.stepper = UI.Stepper(head)
-	f.stepper:SetPoint("RIGHT", head.close, "LEFT", -14, 0)
-	function f:Steps()
-		local names, faces = {}, {}
-		local function Add(name, face)
-			names[#names + 1], faces[#faces + 1] = name, face
-		end
-		if self.asks then Add("Play as", "ask") end
-		if self:Due() then Add("Addons", "addons") end
-		Add("Your setup", "told")
-		local at = #faces
-		for i, face in ipairs(faces) do
-			if face == self.face then at = i end
-		end
-		self.stepper:Set(#names > 1 and names or nil, at, function(i) self:Face(faces[i], false, true) end)
-	end
-
-	-- A soft light in the accent falling from the header, behind the hero (the welcome's one flourish).
-	f.light = body:CreateTexture(nil, "BACKGROUND", nil, 3)
-	f.light:SetTexture(Shy.MEDIA .. "TalkStageGlow")
-	f.light:SetTexCoord(0, 1, 1, 0)
-	f.light:SetPoint("TOP", body, "TOP", 0, -26)
-	f.light:SetSize(GREET.W - 120, 170)
-	UI.Tint(f.light, C.hot, 0.2)
-
-	-- The hero, over Play as and Your setup: the fox, your name, a line, the question.
-	f.mark = B.CreateEmblem(body, core.mark, GREET.MARK)
-	f.mark:SetPoint("CENTER", body, "TOP", 0, -(y + GREET.MARK / 2))
-	y = y + GREET.MARK + 8
-	-- (A player's name: UI.NameFont covers every alphabet.)
-	f.name = UI.Words(body, UI.NameFont(UI.TYPE.display), C.hot, { wrap = false })
-	f.name:SetPoint("TOP", body, "TOP", 0, -y)
-	f.name:SetWidth(inner)
-	f.name:SetJustifyH("CENTER")
-	y = y + 34
-	f.line = B.CreateLine(body, 140, 2, 16, true)
-	f.line:SetPoint("TOP", body, "TOP", 0, -y)
-	y = y + 12
-	f.words = UI.Text(body, "", UI.TYPE.label, true, C.text)
-	f.words:SetPoint("TOP", body, "TOP", 0, -y)
-	f.wordsAt = y
-	f.words:SetWidth(inner)
-	f.words:SetJustifyH("CENTER")
-	y = y + 28
-	f.under, f.heroUnder = y, y
-
-	-- The plain heading, over Your addons: its name at the left, a line, a sentence.
+	-- The heading: its name at the left, a line, a sentence.
 	local top = GREET.TOP + 2
 	f.title = UI.Text(body, "Your addons", UI.TYPE.page, true, C.hot)
 	f.title:SetPoint("TOPLEFT", GREET.PAD, -top)
@@ -3928,91 +3713,16 @@ local function Greeting()
 	f.lead:SetPoint("TOPLEFT", GREET.PAD, -(top + 40))
 	f.plain = top + 66
 
-	-- The foot: the way out at its left, the step's own buttons at its right, the one that goes on last.
+	-- The foot: Not now at its left, Next at its right with the count beside it.
 	f.band = Band(body)
 	f.later = UI.Button(f.band, "Not now", FEET.LATER, Later)
 	f.later:SetPoint("LEFT", GREET.PAD, 0)
-	f.back = UI.Text(f.band, "", UI.TYPE.note, false, C.dim)
-	f.back:SetPoint("LEFT", f.later, "RIGHT", GREET.GAP + 4, 0)
 
 	-- The page between the heading and the foot: it scrolls when the window is shorter than it (dragged so, or a small
 	-- screen). Its bar stands in the right padding.
 	f.view = UI.ScrollArea(body, inner + GREET.BAR, 100)
-	f.view:SetPoint("TOPLEFT", GREET.PAD, -f.under)
+	f.view:SetPoint("TOPLEFT", GREET.PAD, -f.plain)
 	local page = f.view.content
-
-	-- Play as: the class's builds (Shy.Build.Tiles, made as it first comes up). A pick moves on.
-	f.ask = CreateFrame("Frame", nil, page)
-	f.ask:SetPoint("TOPLEFT")
-	f.ask:SetSize(inner, 1)
-	f.note = UI.Text(f.ask, "It guides your talents, keys and gear advice. You can pick later, or change it any time.", UI.TYPE.note, false, C.dim)
-	f.note:SetWidth(inner)
-	f.note:SetJustifyH("CENTER")
-	-- Not sure yet: on without a pick, and nothing is chosen for you. With one picked, it is the way on.
-	f.skip = UI.Button(f.band, "Skip for now", GREET.DECIDE, function() f:On() end)
-	f.skip:SetPoint("RIGHT", -GREET.PAD, 0)
-	f.hint = CreateFrame("Frame", nil, f.band)
-	f.hint:SetSize(1, 20)
-	f.hint:SetPoint("RIGHT", f.skip, "LEFT", -12, 0)
-	f.hint.text = UI.Text(f.hint, "Pick one, or skip it", UI.TYPE.body, true, C.alert)
-	f.hint.text:SetPoint("RIGHT")
-	f.hint.dot = f.hint:CreateTexture(nil, "ARTWORK")
-	UI.Mipped(f.hint.dot, Shy.Skin.GLYPH.dot)
-	f.hint.dot:SetSize(8, 8)
-	f.hint.dot:SetPoint("RIGHT", f.hint.text, "LEFT", -6, 0)
-	UI.Tint(f.hint.dot, C.alert)
-
-	-- Your setup: what was set up, a line a pick in a card. Its two ways on are the foot's.
-	f.told = CreateFrame("Frame", nil, page)
-	f.told:SetPoint("TOPLEFT")
-	f.told:SetSize(inner, 1)
-	f.card = CreateFrame("Frame", nil, f.told)
-	f.card:SetPoint("TOPLEFT")
-	f.card:SetWidth(inner)
-	UI.Skin(f.card, C.row, C.border)   -- (no caption over its lines: they speak for themselves)
-	-- More you can set: the pages the walk leaves out, a line each (what it holds, and the way to it).
-	f.more = CreateFrame("Frame", nil, f.told)
-	f.more:SetWidth(inner)
-	UI.Skin(f.more, C.row, C.border)
-	f.moreCap = UI.Text(f.more, "Advanced", UI.TYPE.note, false, C.dim)
-	f.moreCap:SetPoint("LEFT", f.more, "TOPLEFT", GREET.IN, -GREET.CAP / 2)
-	f.moreRule = f.more:CreateTexture(nil, "BORDER")
-	f.moreRule:SetPoint("TOPLEFT", 1, -GREET.CAP)
-	f.moreRule:SetPoint("TOPRIGHT", -1, -GREET.CAP)
-	f.moreRule:SetHeight(1)
-	UI.Paint(f.moreRule, C.border, UI.RULE.line)
-	f.minis = {}
-	f.saved = UI.Text(f.told, "Nothing is saved until you press Start playing. It reloads your UI once.", UI.TYPE.note, false, C.dim)
-	f.saved:SetWidth(inner)
-	f.saved:SetJustifyH("CENTER")
-	f.rows = {}
-
-	-- Start playing is Finish (FinishKey): the press sets the character up, the release reloads.
-	f.quick = UI.Button(f.band, "Start playing", GREET.START, function() end)
-	f.quick:SetPrimary(true)
-	f.quick:SetPoint("RIGHT", -GREET.PAD, 0)
-	FinishKey(f.quick)
-	f.quick.after = function(done)
-		if done then f:Hide() end
-	end
-	-- The walk: the pages, one at a time. (Gone through once this session, win.walked: after it the welcome shows
-	-- your setup, a line a pick, whoever asks for it again.)
-	function f:Walk()
-		self:Hide()
-		win.greeted = true
-		S.Open()
-		-- (What to play was asked here: on to the page after it.)
-		local at = win.order[1] == OVERVIEW and 2 or 1
-		if win.order[at] == "talents" and win.order[at + 1] then at = at + 1 end
-		Go(win.order[at], 1)
-	end
-	f.walk = UI.Button(f.band, "Customize", GREET.DECIDE, function() f:Walk() end)
-	f.walk:SetPoint("RIGHT", f.quick, "LEFT", -GREET.GAP, 0)
-	-- A character set up already, nothing changed here: Done puts it away. Nothing runs, nothing reloads.
-	f.done = UI.Button(f.band, "Done", GREET.DECIDE, Later)
-	f.done:SetPrimary(true)
-	f.done:SetPoint("RIGHT", -GREET.PAD, 0)
-	f.done:Hide()
 
 	-- Your addons, while any is due: your other addons doing a job your UI does. A line each with its own button,
 	-- as their window has them (Shy.Others); nobody starts playing with them undecided. What is switched goes with
@@ -4061,9 +3771,8 @@ local function Greeting()
 	end)
 	f.next:SetPrimary(true)
 	f.next:SetPoint("RIGHT", -GREET.PAD, 0)
-	f.prev = UI.Button(f.band, "Back", FEET.BACK, function() f:Face("ask", false, true) end)
-	f.prev:SetPoint("RIGHT", f.next, "LEFT", -GREET.GAP, 0)
 	f.tally = UI.Text(f.band, "", UI.TYPE.note, false, C.dim)
+	f.tally:SetPoint("RIGHT", f.next, "LEFT", -12, 0)
 	-- Those to ask about, listed once a showing of the game: a line stays where it is while you switch it. More
 	-- than VIEW scroll.
 	function f:Due()
@@ -4110,653 +3819,37 @@ local function Greeting()
 		self.allOff:SetShown(off < n)
 		self.tally:SetText(("%d off, %d kept"):format(off, kept) .. (open > 0 and ". The rest stay on." or ""))
 	end
-	-- After what you play: your other addons until they were looked at, then what was set up.
-	-- A character that came in by the invitation then goes step by step: a page a question, each pick on your
-	-- screen as you make it (the walk, once a session). Any other sees its setup, a line a pick.
-	-- Your addons first while any is undecided (a face of its own, here); then setup's window, on Your setup, its
-	-- first page (the welcome step: setup is one window, whatever way in).
-	function f:On(quiet)
-		if not self.sorted and self:Due() then return self:Face("addons", quiet) end
+	-- Your addons first while any is undecided; then setup's window, on its first page (or the page it stood on,
+	-- asked for over it).
+	function f:On()
+		if not self.sorted and self:Due() then return self:Face() end
 		self:Hide()
 		win.greeted = true
-		-- (Asked over setup's window, from a line of Your setup: back to that page. Else the walk's first.)
 		S.Open(win.open and win.at or S.First(), nil, true)
 	end
 
-	-- A told line: a picture of the pick, its step's name over what it holds and why, and Change. A line changed
-	-- since you first saw it says so, with what it was and Undo.
-	-- (Its page, in the same window, in its room on the rail: Home is the way back here. What to play and your
-	-- addons are asked in the welcome's own small window, over setup's: answered, it goes, setup's still there.)
-	local function Change(id)
-		if (id == "talents" and Shy.Build and Shy.Build.Tiles) or id == "addons" then
-			f:Put(true)
-			f:Raise()
-			f:Face(id == "addons" and "addons" or "ask")
-			return
-		end
-		f:Hide()
-		win.greeted = true
-		S.Open(id, true)
-	end
-	-- A line of More you can set: the page's glyph, its name, what it holds now, and Change.
-	-- (Advanced: a page's mark and name, the whole of it the way there. What it holds is its page's to say.)
-	local function Mini(n)
-		local m = CreateFrame("Button", nil, f.more)
-		m:SetHeight(GREET.MORE_ROW)
-		m.glyph = m:CreateTexture(nil, "ARTWORK")
-		m.glyph:SetPoint("LEFT", GREET.IN, 0)
-		m.name = UI.Text(m, "", UI.TYPE.body, true, C.text)
-		m.name:SetPoint("LEFT", m.glyph, "RIGHT", 8, 0)
-		m.name:SetPoint("RIGHT", -4, 0)
-		m.name:SetJustifyH("LEFT")
-		m.name:SetWordWrap(false)
-		m:SetScript("OnClick", function()
-			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-			Change(m.id)
-		end)
-		m:SetScript("OnEnter", function() UI.Ink(m.name, C.hot) end)
-		m:SetScript("OnLeave", function() UI.Ink(m.name, C.text) end)
-		f.minis[n] = m
-		return m
-	end
-	local function Undo(id)
-		local base = S.Was(id)
-		if not base then return end
-		win.plan[id] = base.copy and Shy.CopyTable(base.copy) or nil
-		local step = Step(id)
-		if id == "talents" then S.Follow(win.plan) end
-		local wear = step and (step.Shown or step.Wear)
-		if wear then
-			local ok, err = pcall(wear, win.plan)
-			if not ok then geterrorhandler()(err) end
-		end
-		f:Face("told", true)
-	end
-	local function Row(n)
-		local row = CreateFrame("Button", nil, f.card)
-		row:SetSize(f.width - 2 * GREET.PAD - 2, GREET.ROW)
-		UI.Skin(row, C.row, C.row)
-		row.fill = row:CreateTexture(nil, "BACKGROUND", nil, 1)
-		row.fill:SetAllPoints()
-		UI.Paint(row.fill, C.hot, UI.HOVER.row)
-		row.fill:Hide()
-		row.rule = row:CreateTexture(nil, "BORDER")
-		row.rule:SetPoint("BOTTOMLEFT", GREET.IN, 0)
-		row.rule:SetPoint("BOTTOMRIGHT", -GREET.IN, 0)
-		row.rule:SetHeight(1)
-		UI.Paint(row.rule, C.border, UI.RULE.row)
-		row.well = CreateFrame("Frame", nil, row)
-		row.well:SetSize(GREET.WELL_W, GREET.WELL_H)
-		row.well:SetPoint("LEFT", 6, 0)
-		row.well:SetClipsChildren(true)
-		UI.Skin(row.well, C.bg, C.border)
-		row.pics = {}
-		-- (what you play: its tab's icon in a slot, as square as the game draws it)
-		row.spec = CreateFrame("Frame", nil, row.well)
-		row.spec:SetSize(GREET.WELL_H - 8, GREET.WELL_H - 8)
-		row.spec:SetPoint("CENTER")
-		row.icon = row.spec:CreateTexture(nil, "ARTWORK")
-		row.icon:SetAllPoints()
-		row.slot = Shy.Slot.New(row.spec, { icon = row.icon, hover = false })
-		row.glyph = row.well:CreateTexture(nil, "ARTWORK")
-		row.glyph:SetPoint("CENTER")
-		row.big = UI.Text(row.well, "", UI.TYPE.title, true, C.hot)
-		row.big:SetPoint("CENTER")
-		row.flat = CreateFrame("Frame", nil, row.well)
-		row.flat:SetAllPoints()
-		row.flat.marks = {}
-		local x = 6 + GREET.WELL_W + 12
-		row.name = UI.Text(row, "", UI.TYPE.note, false, C.dim)
-		row.name:SetPoint("TOPLEFT", x, -10)
-		row.what = UI.Text(row, "", UI.TYPE.card, true, C.head)
-		row.what:SetPoint("TOPLEFT", x, -26)
-		row.what:SetWordWrap(false)
-		row.wash = row:CreateTexture(nil, "BACKGROUND", nil, 2)
-		row.wash:SetPoint("TOPLEFT", 1, -1)
-		row.wash:SetPoint("BOTTOMLEFT", 1, 1)
-		row.wash:SetWidth(f.width / 2)
-		row.wash:SetColorTexture(1, 1, 1, 1)
-		row.wash:SetGradient("HORIZONTAL", CreateColor(C.hot[1], C.hot[2], C.hot[3], 0.16), CreateColor(C.hot[1], C.hot[2], C.hot[3], 0))
-		row.wash:Hide()
-		row.tag = CreateFrame("Frame", nil, row)
-		row.tag:SetHeight(16)
-		UI.Skin(row.tag, C.hot, C.hot)
-		row.tag.text = UI.Text(row.tag, "Changed", UI.TYPE.small, true, C.bg)
-		row.tag.text:SetPoint("CENTER")
-		row.tag:SetWidth(math.ceil(row.tag.text:GetStringWidth()) + 12)
-		row.tag:SetPoint("LEFT", row.what, "RIGHT", 8, 0)
-		row.why = UI.Text(row, "", UI.TYPE.body, false, C.dim)
-		row.why:SetWordWrap(false)
-		row.change = UI.Button(row, "Change", GREET.CHANGE, function() Change(row.id) end)
-		row.change:SetPoint("RIGHT", -GREET.IN, 0)
-		-- (Buttons as Change is, sized to their words: a word alone beside a button read as stray text.)
-		row.undo = UI.Button(row, "Undo", GREET.UNDO, function() Undo(row.id) end)
-		row.undo:SetPoint("RIGHT", row.change, "LEFT", -GREET.GAP, 0)
-		-- (a line made yours, or never set up: one click back to what is recommended)
-		row.reset = UI.Button(row, "Reset", GREET.UNDO, function()
-			local step = Step(row.id)
-			if not (step and step.Reset) then return end
-			local ok, err = pcall(step.Reset, win.plan)
-			if not ok then geterrorhandler()(err) end
-			local wear = step.Shown or step.Wear
-			if ok and wear then pcall(wear, win.plan) end
-			f:Face("told", true)
-		end)
-		row.reset:SetPoint("RIGHT", row.change, "LEFT", -GREET.GAP, 0)
-		-- (Why it was picked so, under the mouse: the line itself keeps to what it is and what changed.)
-		row:SetScript("OnEnter", function(self)
-			self.fill:Show()
-			if self.because then UI.Tip(self, self.name:GetText(), self.because, { side = "RIGHT" }) end
-		end)
-		row:SetScript("OnLeave", function(self)
-			self.fill:Hide()
-			UI.TipHide(self)
-		end)
-		row:SetScript("OnClick", function(self)
-			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-			Change(self.id)
-		end)
-		f.rows[n] = row
-		return row
-	end
-
-	-- A line's picture: the step's own where it draws one (the theme's card, the screen's layout, as their pages
-	-- have them), the tree's icon for what you play, the size as a number, your addons as a row of switches; else
-	-- its step's glyph.
-	-- The well's box: round a picture of its own (the theme's card, the screen's layout, your addons' switches). A
-	-- glyph, an icon or a number stands bare in its place: an empty box round a small mark reads unfinished.
-	local function Boxed(row, on)
-		local well = row.well
-		if well.shyBg then well.shyBg:SetShown(on) end
-		for _, edge in ipairs(well.shyEdges or {}) do edge:SetShown(on) end
-	end
-	local function Picture(row, id, step, bare)
-		Boxed(row, false)
-		row.spec:Hide()
-		row.glyph:Hide()
-		row.big:Hide()
-		row.flat:Hide()
-		if row.portrait then row.portrait:Hide() end
-		Wipe(row.flat)
-		for _, pic in pairs(row.pics) do pic:Hide() end
-		if step and step.Picture then
-			local pic = row.pics[id]
-			if not pic then
-				local ok, made = pcall(step.Picture, row.well, GREET.WELL_W - 2, GREET.WELL_H - 2)
-				if ok and made then
-					pic = made
-					row.pics[id] = pic
-				elseif not ok then
-					geterrorhandler()(made)
-				end
-			end
-			if pic then
-				local ok, err = pcall(pic.Refresh, pic, win.plan)
-				if ok and err ~= false then
-					pic:Show()
-					Boxed(row, true)
-					return
-				end
-				if not ok then geterrorhandler()(err) end
-			end
-		end
-		if id == "talents" and not bare then
-			local Build = Shy.Build
-			local icon = Build and Build.Icon and Build.Icon(Build.Planned(win.plan))
-			if icon then
-				row.icon:SetTexture(icon)
-				row.slot:Empty(false)
-				row.spec:Show()
-				return
-			end
-		elseif id == "scale" then
-			row.big:SetText(Brief(step) or "")
-			row.big:ClearAllPoints()
-			row.big:SetPoint("CENTER", 10, 0)
-			row.big:Show()
-			UI.GlyphArt(row.glyph, "window")
-			row.glyph:SetSize(16, 16)
-			UI.Tint(row.glyph, C.hot)
-			row.glyph:ClearAllPoints()
-			row.glyph:SetPoint("RIGHT", row.big, "LEFT", -6, 0)
-			row.glyph:Show()
-			return
-		elseif id == "profile" then
-			-- Whose settings these are: your own (this character's face), Global (the world's), or one you share.
-			local _, name = Target(win.plan)
-			if name == P.Character() then
-				if not row.portrait then
-					row.portrait = row.well:CreateTexture(nil, "ARTWORK")
-					row.portrait:SetSize(GREET.WELL_H - 10, GREET.WELL_H - 10)
-					row.portrait:SetPoint("CENTER")
-				end
-				SetPortraitTexture(row.portrait, "player")
-				row.portrait:Show()
-				return
-			end
-			UI.GlyphArt(row.glyph, CARD.Glyph(Step("profile"), win.plan))
-			row.glyph:SetSize(24, 24)
-			row.glyph:ClearAllPoints()
-			row.glyph:SetPoint("CENTER")
-			UI.Tint(row.glyph, C.hot)
-			row.glyph:Show()
-			return
-		elseif id == "addons" then
-			-- (a switch an addon, off ones first: the row of them centred)
-			local O, off, on = Shy.Others, {}, {}
-			for _, entry in ipairs(f.list) do
-				local list = O.On(entry) and on or off
-				list[#list + 1] = entry
-			end
-			local n = math.min(#off + #on, 7)
-			local x = math.floor((GREET.WELL_W - (n * 9 - 1)) / 2)
-			row.flat:Show()
-			Boxed(row, true)
-			for i = 1, n do
-				local lit = i > #off
-				Mark(row.flat, x, 18, 8, 8, lit and C.hot or C.dim, 1)
-				if not lit then Mark(row.flat, x + 1, 19, 6, 6, C.bg, 1) end
-				x = x + 9
-			end
-			return
-		end
-		UI.GlyphArt(row.glyph, step and CARD.Glyph(step, win.plan) or "options")
-		row.glyph:SetSize(24, 24)
-		row.glyph:ClearAllPoints()
-		row.glyph:SetPoint("CENTER")
-		UI.Tint(row.glyph, C.hot)
-		row.glyph:Show()
-	end
-
-	-- The lines it tells: what to play, then every page of the walk in its order (what you turned on, and the pages
-	-- that brought), then the profile.
-	local function Told()
-		local ids = { "talents" }
-		for _, step in ipairs(steps) do
-			if step.guided and step.Build and not step.walk and not step.simple and not Unoffered(step) then ids[#ids + 1] = step.id end
-		end
-		ids[#ids + 1] = "profile"
-		return ids
-	end
-
-	-- Who it is set up for, then a line a pick (Told), then your addons. Returns how tall the card stands.
-	function f:Tell()
-		S.Baseline(win.plan)
-		local n = 0
-		-- (Each line under its group's caption, as the rail groups its pages: Start, You, Your screen...)
-		local y, c, last = 1, 0, nil
-		self.caps = self.caps or {}
-		local function GroupOf(id)
-			if id == "addons" then return "Your addons" end
-			local step = Step(id)
-			local host = step and Host(step) or step
-			local key = host and host.id or id
-			for _, def in ipairs(GROUPS) do
-				for _, each in ipairs(def.steps) do
-					if each == key then return def.title end
-				end
-			end
-			return "More"
-		end
-		-- bare: nothing picked for it yet (what to play, skipped): its glyph, and Pick in Change's place.
-		local function Line(id, step, what, why, bare)
-			n = n + 1
-			local group = GroupOf(id)
-			if group ~= last then
-				last, c = group, c + 1
-				local cap = self.caps[c]
-				if not cap then
-					cap = UI.Text(self.card, "", UI.TYPE.note, true, C.dim)
-					self.caps[c] = cap
-				end
-				cap:SetText(group:upper())
-				cap:ClearAllPoints()
-				cap:SetPoint("BOTTOMLEFT", self.card, "TOPLEFT", GREET.IN + 6, -(y + GREET.GROUP - 6))
-				cap:Show()
-				y = y + GREET.GROUP
-			end
-			local row = self.rows[n] or Row(n)
-			row.id = id
-			row:ClearAllPoints()
-			row:SetPoint("TOPLEFT", 1, -y)
-			y = y + GREET.ROW
-			Picture(row, id, step, bare)
-			row.change:SetLabel(bare and "Pick" or "Change")
-			row.name:SetText(step and step.title or "Addons")
-			row.what:SetText(what)
-			-- (Changed since you first saw it here: said, with what changed.)
-			local changed = step ~= nil and S.Was(id) ~= nil and S.Moved(step, win.plan)
-			-- (Not changed by you, but finishing replaces what you have: said too, in an outlined chip.)
-			local known, now = pcall(Said, step and step.now, win.plan)
-			now = not changed and known and now or nil
-			if changed or now then self.dirty = true end
-			row.tag.text:SetText(changed and "Changed" or "Will change")
-			UI.Ink(row.tag.text, changed and C.bg or C.hot)
-			UI.Skin(row.tag, changed and C.hot or C.bg, C.hot)
-			row.tag:SetWidth(math.ceil(row.tag.text:GetStringWidth()) + 12)
-			row.tag:SetShown(changed or now ~= nil)
-			row.undo:SetShown(changed)
-			local fine, resets = pcall(Said, step and step.Reset and step.resets, win.plan)
-			resets = not changed and fine and resets or nil
-			row.reset:SetLabel(resets or "Reset")
-			row.reset:SetWidth(math.max(GREET.UNDO, math.ceil(row.reset.text:GetStringWidth()) + 20))
-			row.reset:SetShown(resets ~= nil)
-			-- (What stands left of Change: Undo or the reset, and the gap before it.)
-			local beside = changed and row.undo:GetWidth() + GREET.GAP or resets and row.reset:GetWidth() + GREET.GAP or 0
-			row.why:ClearAllPoints()
-			row.why:SetPoint("BOTTOMLEFT", row.what, "BOTTOMRIGHT", row.tag:IsShown() and row.tag:GetWidth() + 16 or 8, 1)
-			row.why:SetPoint("RIGHT", row.change, "LEFT", -(beside + GREET.GAP), 0)
-			row.why:SetText(changed and (S.WhatMoved(step, win.plan) or "") or now and ("replaces " .. now) or "")
-			row.because = not (changed or now) and why or nil
-			-- Its page's tabs after its name, a link each straight to that tab: what lies past the first one, on show.
-			-- Setup's own tabs (the screen's: Cooldowns, XP bar), or those inside the step's page (the theme's: its
-			-- `tabs`, opened by its OpenTab).
-			row.tabs = row.tabs or {}
-			for _, link in ipairs(row.tabs) do
-				link:Hide()
-				if link.dot then link.dot:Hide() end
-			end
-			local links, parts = {}, step and Parts(step) or {}
-			if #parts > 1 then
-				for _, part in ipairs(parts) do links[#links + 1] = { id = part.id, name = part.tabTitle or part.title } end
-			elseif step and step.tabs and step.OpenTab then
-				local ok, list = pcall(Said, step.tabs, win.plan)
-				for _, tab in ipairs(ok and list or {}) do links[#links + 1] = { id = step.id, key = tab.key, name = tab.name } end
-			end
-			-- (A tab named as the line itself is said already: "Screen", then Screen again.)
-			if links[1] and step and links[1].name == step.title then table.remove(links, 1) end
-			-- (They stop short of Change and Undo: those that don't fit are "+N more", which opens the page.)
-			if row.more then row.more:Hide() end
-			if #links > 0 then
-				local after = row.name
-				local x = 6 + GREET.WELL_W + 12 + math.ceil(row.name:GetStringWidth())   -- (the name's left, as Row has it)
-				local edge = row:GetWidth() - GREET.IN - row.change:GetWidth() - GREET.GAP - beside
-				for i, def in ipairs(links) do
-					-- (The first a little way after the name; the rest apart, a quiet dot between each two.)
-					local gap = i == 1 and 10 or GREET.DOT
-					local link = row.tabs[i]
-					if not link then
-						link = Link(row, "", function() end)
-						link:SetScript("OnClick", function(self)
-							PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-							win.inner = self.key and { id = self.id, key = self.key } or nil
-							Change(self.id)
-						end)
-						row.tabs[i] = link
-					end
-					link.id, link.key = def.id, def.key
-					link.text:SetText(def.name)
-					local w = math.ceil(link.text:GetStringWidth()) + 8
-					-- (Room kept for "+N more" while any are left after this one.)
-					local left = #links - i
-					if x + gap + w > edge - (left > 0 and 64 or 0) then
-						if not row.more then
-							row.more = Link(row, "", function() end)
-							row.more:SetScript("OnClick", function(self)
-								PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-								Change(self.id)
-							end)
-						end
-						row.more.id = def.id
-						row.more.text:SetText(("+%d more"):format(left + 1))
-						row.more:SetSize(math.ceil(row.more.text:GetStringWidth()) + 8, 16)
-						row.more:ClearAllPoints()
-						row.more:SetPoint("LEFT", after, "RIGHT", gap, 0)
-						row.more:Show()
-						break
-					end
-					link:SetSize(w, 16)
-					link:ClearAllPoints()
-					link:SetPoint("LEFT", after, "RIGHT", gap, 0)
-					link:Show()
-					if not link.dot then
-						link.dot = UI.Text(row, "·", UI.TYPE.note, false, C.dim)
-					end
-					link.dot:ClearAllPoints()
-					link.dot:SetPoint("CENTER", link, "LEFT", -GREET.DOT / 2, 0)
-					link.dot:SetShown(i > 1)
-					after, x = link, x + gap + w
-				end
-			end
-			UI.SetBorder(row, changed and C.hot or C.row)
-			row.wash:SetShown(changed)
-			row:Show()
-		end
-		for _, id in ipairs(Told()) do
-			local step = Step(id)
-			local ok, brief = pcall(Said, step and step.brief, win.plan)
-			local known, told = pcall(Said, step and step.told, win.plan)
-			if step and ok and brief and not (known and told == false) then
-				local fine, why = pcall(Said, step.why, win.plan)
-				Line(id, step, brief, fine and why ~= "" and why or nil)
-			elseif step and id == "talents" and Shy.Build and Shy.Build.Tiles and #Shy.Build.Builds() >= 2 then
-				-- What to play, skipped: yours to pick when you like.
-				Line(id, step, "Not picked yet", "guides your talents, keys and gear advice", true)
-			end
-		end
-		-- Then every other page that is set up (its `set`: your keys, once laid out) or that you changed: nothing you
-		-- have or picked goes unsaid, before Save and after it alike.
-		local told = {}
-		for _, id in ipairs(Told()) do told[id] = true end
-		for _, step in ipairs(steps) do
-			if not told[step.id] and step.Build and not step.walk and step.id ~= "welcome"
-				and not Unoffered(step) then
-				local fine, set = pcall(Said, step.set, win.plan)
-				if (fine and set) or (S.Was(step.id) and S.Moved(step, win.plan)) then
-					Line(step.id, step, Brief(step) or step.tabTitle or step.title, nil)
-				end
-			end
-		end
-		-- Then your other addons as you left them, and the way back to them.
-		if self:Due() then
-			local O, on, off = Shy.Others, 0, 0
-			for _, entry in ipairs(self.list) do
-				if O.On(entry) then on = on + 1 else off = off + 1 end
-			end
-			Line("addons", nil, off == 0 and ("%d kept"):format(on)
-				or on == 0 and ("%d turned off"):format(off) or ("%d turned off, %d kept"):format(off, on), "when you finish")
-		end
-		for i = n + 1, #self.rows do self.rows[i]:Hide() end
-		for i = c + 1, #self.caps do self.caps[i]:Hide() end
-		if self.list and Shy.Others.Pending() then self.dirty = true end
-		if win.owed then self.dirty = true end   -- (a change made here waits on a reload: Save changes does it)
-		for _, step in ipairs(steps) do
-			if type(step.owes) == "function" then
-				local ok, owes = pcall(step.owes, win.plan)
-				if ok and owes then self.dirty = true end
-			end
-		end
-		local card = y + 1
-		self.card:SetHeight(card)
-		-- More you can set: every other page (the advanced ones the walk leaves out), not told above.
-		local said = {}
-		for i = 1, n do said[self.rows[i].id] = true end
-		local k, across = 0, GREET.MORE_ACROSS
-		local column = math.floor((self.width - 2 * GREET.PAD - 2) / across)
-		for _, step in ipairs(steps) do
-			-- (A tab of a page told above is a link on its line already.)
-			local host = Host(step)
-			if step.Build and step.title and not step.walk and not step.inside and not said[step.id] and step.id ~= "welcome"
-				and not Unoffered(step)
-				and not (host and host ~= step and said[host.id]) then
-				k = k + 1
-				local m = self.minis[k] or Mini(k)
-				m.id = step.id
-				m:ClearAllPoints()
-				m:SetPoint("TOPLEFT", 1 + ((k - 1) % across) * column, -(GREET.CAP + 1 + math.floor((k - 1) / across) * GREET.MORE_ROW))
-				m:SetWidth(column)
-				UI.GlyphArt(m.glyph, CARD.Glyph(step, win.plan))
-				m.glyph:SetSize(16, 16)
-				UI.Tint(m.glyph, C.hot)
-				m.name:SetText(step.tabTitle or step.title)
-				m:Show()
-			end
-		end
-		for i = k + 1, #self.minis do self.minis[i]:Hide() end
-		local more = k > 0 and (GREET.CAP + 2 + math.ceil(k / across) * GREET.MORE_ROW) or 0
-		self.more:SetShown(k > 0)
-		self.more:SetHeight(math.max(1, more))
-		self.more:ClearAllPoints()
-		self.more:SetPoint("TOPLEFT", self.card, "BOTTOMLEFT", 0, -GREET.MORE_GAP)
-		local foot = k > 0 and self.more or self.card
-		-- Under it all, quiet: the setup as it stands, as a code for a friend.
-		local share = Shy.Share and Shy.Share.Window
-		if share and not self.code then
-			self.code = Link(self.told, "Copy this as a code", function() Shy.Share.Window.Open("copy") end)
-		end
-		local code = share and GREET.CODE or 0
-		if self.code then
-			self.code:SetShown(share ~= nil)
-			self.code:ClearAllPoints()
-			self.code:SetPoint("TOPRIGHT", foot, "BOTTOMRIGHT", -GREET.IN, -6)
-		end
-		self.saved:ClearAllPoints()
-		self.saved:SetPoint("TOP", foot, "BOTTOM", 0, -(10 + code))
-		return card + (k > 0 and (GREET.MORE_GAP + more) or 0) + 10 + 14 + code
-	end
-
-	-- A step coming up slides in a little, from the right going on, from the left going back.
-	local slide = CreateFrame("Frame", nil, f)
-	slide:Hide()
-	slide:SetScript("OnUpdate", function(self, elapsed)
-		self.t = self.t + elapsed
-		local k = math.min(self.t / GREET.SLIDE, 1)
-		local x = self.from * (1 - k) * (2 - k)
-		self.frame:ClearAllPoints()
-		self.frame:SetPoint("TOPLEFT", x, 0)
-		if k >= 1 then self:Hide() end
-	end)
-	local function Slide(frame, y, back)
-		slide.frame, slide.y, slide.t, slide.from = frame, y, 0, back and -GREET.SHIFT or GREET.SHIFT
-		slide:Show()
-	end
-
-	-- One step up, the window as tall as it stands, the foot under it. quiet: no fade (the window itself comes up).
-	-- back: going back a step (it slides in from the left).
-	function f:Face(face, quiet, back)
-		local Build = Shy.Build
-		if face == "ask" and not self.builds then
-			self.builds = Build.Tiles(self.ask, inner, win.plan, { asked = true, picked = function(build)
-				self.hint:Show()
-				self.skip:SetLabel("Next")
-				self.hint.text:SetText(build.name .. " it is")
-				UI.Ink(self.hint.text, C.good)
-				UI.Mipped(self.hint.dot, S.GLYPH.check)
-				self.hint.dot:SetSize(11, 11)
-				UI.Tint(self.hint.dot, C.good)
-				local mine = {}
-				self.going = mine
-				C_Timer.After(GREET.HOLD, function()
-					if self.going == mine and self:IsShown() and self.face == "ask" then self:On() end
-				end)
-			end })
-			self.builds:SetPoint("TOPLEFT")
-		end
-		self.face = face
-		local ask, theirs, told = face == "ask", face == "addons", face == "told"
-		-- (In a look with a title bar it says who it welcomes and the portrait holds the fox: the words alone.)
-		local native = UI.LookSays("titleBar") == true
-		for _, hero in ipairs({ self.mark, self.name, self.line, self.words, self.light }) do
-			hero:SetShown(not theirs and (hero == self.words or not native))
-		end
-		self.words:ClearAllPoints()
-		self.words:SetPoint("TOP", self.shyBody or self, "TOP", 0, -(native and GREET.NATIVE or self.wordsAt))
-		self.under = native and (GREET.NATIVE + 28) or self.heroUnder
-		for _, plain in ipairs({ self.title, self.rule, self.lead }) do plain:SetShown(theirs) end
-		self.ask:SetShown(ask)
-		self.theirs:SetShown(theirs)
-		self.told:SetShown(told)
-		self.hint:SetShown(ask)
-		self.skip:SetShown(ask)
-		self.walk:SetShown(told)
-		self.next:SetShown(theirs)
-		self.prev:SetShown(theirs and self.asks)
-		self.tally:SetShown(theirs)
-		self.tally:ClearAllPoints()
-		self.tally:SetPoint("RIGHT", (theirs and self.asks) and self.prev or self.next, "LEFT", -12, 0)
-		self.back:SetShown(not theirs)
-		-- Beside Not now: how to come back, or why Start playing can't go ahead yet.
-		local stuck = told and self.quick.dimmed and self.quick.why
-		self.back:SetText(stuck or "Type /shy to open this again.")
-		UI.Ink(self.back, stuck and C.alert or C.dim)
-		local tall, at = 0, self.under
-		if ask then
-			self.words:SetText("What do you want to play?")
-			self.builds:Refresh()
-			local picked = false
-			for _, tile in ipairs(self.builds.tiles) do picked = picked or tile.on == true end
-			self.going = nil
-			-- (One picked: Next goes on. None: skipping is fine, and nothing is picked for you.)
-			self.skip:SetLabel(picked and "Next" or "Skip for now")
-			self.hint:SetShown(not picked)
-			self.hint.text:SetText("Pick one, or skip it")
-			UI.Ink(self.hint.text, C.alert)
-			UI.Mipped(self.hint.dot, Shy.Skin.GLYPH.dot)
-			self.hint.dot:SetSize(8, 8)
-			UI.Tint(self.hint.dot, C.alert)
-			self.hint:SetWidth(self.hint.text:GetStringWidth() + 14)
-			self.note:ClearAllPoints()
-			self.note:SetPoint("TOP", self.builds, "BOTTOM", 0, -12)
-			tall = self.builds:GetHeight() + 12 + 14
-		elseif theirs then
-			at = self.plain
-			self:Theirs()
-			self.safe:ClearAllPoints()
-			self.safe:SetPoint("TOP", self.table, "BOTTOM", 0, -8)
-			tall = self.table:GetHeight() + 8 + 18
-		else
-			self.words:SetText(self.setUp and "Here's your setup. Change any line, then save." or "Here's your setup. Start playing, or customize it first.")
-			self.dirty = false
-			tall = self:Tell()
-		end
-		-- Set up already and nothing changed: Done, no reload. Else Start playing, or Save changes.
-		local idle = told and self.setUp and not self.dirty
-		self.quick:SetShown(told and not idle)
-		self.done:SetShown(idle)
-		-- (Nothing changed: nothing to say. Done stands for it.)
-		if told and self.setUp then self.saved:SetText(idle and "" or "Nothing changes until you press Save changes.") end
-		self.saved:SetShown(not (told and idle))
-		self:Steps()
-		-- The page in its view, the window planned as tall as it all stands (a size you dragged it to wins).
-		self.at, self.tall = at, tall
-		self.view:ClearAllPoints()
-		self.view:SetPoint("TOPLEFT", GREET.PAD, -at)
+	-- Its one face, your addons: the window planned as tall as the list stands (a size you dragged it to wins).
+	function f:Face()
+		self.face = "addons"
+		self:Theirs()
+		self.safe:ClearAllPoints()
+		self.safe:SetPoint("TOP", self.table, "BOTTOM", 0, -8)
+		local tall = self.table:GetHeight() + 8 + 18
 		self.view.content:SetHeight(max(1, tall))
-		local need = at + tall + 18 + GREET.BAND
+		local need = self.plain + tall + 18 + GREET.BAND
 		if Shy.HUD.Made then Shy.HUD.Made(self, GREET.W, need) else UI.BodyFit(self, self.width, need) end
 		self:Fit()
-		if not quiet then
-			local frame = ask and self.ask or theirs and self.theirs or self.told
-			UI.FadeIn(frame, FADE)
-			Slide(frame, at, back)
-		end
 	end
 
-	-- (Your addons switched in their own window meanwhile: their line says what stands now.)
-	Shy:On("SHY_OTHERS", function()
-		if f:IsShown() and f.face == "told" then f:Face("told", true) end
-	end)
-	-- (A change made here owes a reload now: Save changes, which does it, in Done's stead.)
-	Shy:On("SHY_RELOAD", function()
-		if f:IsShown() and f.face == "told" then f:Face("told", true) end
-	end)
-	-- Put away, whatever put it away: its key with it, unless a reload is on its way through it.
-	f:HookScript("OnHide", function()
-		local key = f.quick.key
-		if key.armed == nil and not InCombatLockdown() then key:Hide() end
-	end)
 	-- A fight puts it away (nothing can be set up in one); the offer brings it back after.
 	local watch = CreateFrame("Frame")
 	watch:RegisterEvent("PLAYER_REGEN_DISABLED")
-	watch:SetScript("OnEvent", function()
-		if not InCombatLockdown() then f.quick.key:Hide() end
-		f:Hide()
-	end)
+	watch:SetScript("OnEvent", function() f:Hide() end)
 	-- The page's view: from under the heading down to a gap over the foot, as wide as the page and its bar.
 	function f:Fit()
 		local w, h = UI.BodySize(self)
 		if not (w and h) or issecretvalue(w) or issecretvalue(h) then return end
-		self.view:SetSize(w - 2 * GREET.PAD + GREET.BAR, max(GREET.LEAST, h - (self.at or self.under) - 18 - GREET.BAND))
+		self.view:SetSize(w - 2 * GREET.PAD + GREET.BAR, max(GREET.LEAST, h - self.plain - 18 - GREET.BAND))
 	end
 	-- Sized by its grip (a drag, a kept size put on): what is as wide as the window follows, the page laid again for
 	-- that width, and its view fitted to the height.
@@ -4765,15 +3858,9 @@ local function Greeting()
 		if width ~= self.width then
 			self.width = width
 			local wide = width - 2 * GREET.PAD
-			self.light:SetWidth(width - 120)
 			self.view.content:SetWidth(wide)
-			for _, region in ipairs({ self.name, self.words, self.note, self.saved, self.card, self.more, self.table, self.ask,
-				self.told, self.theirs, self.safe }) do region:SetWidth(wide) end
-			for _, row in ipairs(self.rows) do
-				row:SetWidth(wide - 2)
-				if row.wash then row.wash:SetWidth(width / 2) end
-			end
-			if self:IsShown() and self.face then return self:Face(self.face, true) end
+			for _, region in ipairs({ self.table, self.theirs, self.safe }) do region:SetWidth(wide) end
+			if self:IsShown() and self.face then return self:Face() end
 		end
 		self:Fit()
 	end
@@ -4782,17 +3869,16 @@ local function Greeting()
 end
 
 -- The welcome up: the invitation, Your addons in the welcome's own window, or setup's window as the welcome brought it
--- up (win.greeting), on the page it opened on (the walk's first, or Your setup) or Your setup (with every page on the
--- rail, the overview stands for both).
+-- up (win.greeting), on the page it opened on (the walk's first: Home).
 function S.Greeting()
 	return (greet ~= nil and greet:IsShown()) or (invite ~= nil and invite:IsShown())
-		or (win.open and win.greeting == true and (win.at == "welcome" or win.at == S.First() or win.at == OVERVIEW)
+		or (win.open and win.greeting == true and win.at == S.First()
 			and win.box ~= nil and win.box:IsShown())   -- (put away in a fight: not up)
 end
 
 -- A step's plan read again, the world changed under it (your layout saved in Edit Mode): its Restate, then the
--- welcome and the window told again. What you picked here stands (the step keeps it); its line starts afresh, so
--- what it says now isn't called a change.
+-- window told again. What you picked here stands (the step keeps it); its picks start afresh, so what it says now
+-- isn't called a change.
 function S.Restate(id)
 	if not win.planned then return end
 	local step = Step(id)
@@ -4806,41 +3892,30 @@ function S.Restate(id)
 	-- plan put on saves the layouts that brought this: round and round.)
 	if changed == false then return end
 	S.Rebase(id, win.plan)
-	if greet then
-		if greet:IsShown() and greet.face == "told" then greet:Face("told", true) end
-	end
 	if win.open and not win.aside then Show() end
-end
-
--- The walk's first page: Parts, while the family has parts to turn on, or whichever page the walk comes to first, down
--- the rail. A character set up already opens on Home, Your setup, to go to any page from there.
-function S.First()
-	if Book().advanced == true then return OVERVIEW end   -- (every page on show: the overview first)
-	if S.Done() then return "welcome" end
-	for _, room in ipairs(ROOMS.RAIL) do
-		for _, group in ipairs(Groups()) do
-			for _, step in ipairs(group.steps) do
-				if step.guided and not step.simple and not Unoffered(step) and ROOMS.Of(step.id) == room then return step.id end
-			end
-		end
-	end
-	return "welcome"
-end
-
--- Back to Home, Your setup: what you picked on the other pages stands, and it says what changed.
-function S.Back()
-	if not win.open then return end
-	Trail.Return(Index("welcome") and "welcome" or OVERVIEW)
 end
 
 -- A room's first page of setup's, by the room's key (nil: it has none, the window shows its own there).
 function S.PageOf(room)
-	if room == "home" then return "welcome" end
 	for _, group in ipairs(Groups()) do
 		for _, step in ipairs(group.steps) do
-			if not step.simple and not Unoffered(step) and ROOMS.Of(step.id) == room then return step.id end
+			if not Unoffered(step) and ROOMS.Of(step.id) == room then return step.id end
 		end
 	end
+end
+
+-- The walk's first page: Home, how much of the family is on. (Else whichever page comes first down the rail.)
+function S.First()
+	for _, room in ipairs(ROOMS.RAIL) do
+		local id = S.PageOf(room)
+		if id then return id end
+	end
+end
+
+-- Back to Home: what you picked on the other pages stands.
+function S.Back()
+	if not win.open then return end
+	Trail.Return(S.First())
 end
 
 -- The send-off
@@ -5027,22 +4102,21 @@ function S.SendOff()
 	end)
 end
 
--- The one way in: the welcome, for every character, set up or not (one set up sees its setup as it stands, a line
--- to change each). Asked from inside the /shy window (its Home), the window steps aside for it, and comes back
--- where it was once the welcome is put away; Customize opens in it. (The window open already is brought up as
--- it is.)
+-- Setup asked for by name: the welcome for a character not set up, the /shy window at Home for one set up. (The
+-- window open already is brought up as it is.)
 function S.Start()
 	if win.open then
 		S.Open()
 		return
 	end
-	-- Set up already: the window itself, at Home, where everything changes as you pick. The walk is there to ask
-	-- for (S.Again).
+	-- Set up already: the window itself, at Home, where everything changes as you pick. A start picked there is
+	-- tried in the walk (S.Again).
 	if S.Done() and not (Shy.Bare and Shy.Bare()) then return Shy.Hub.Open("home") end
 	S.Greet()
 end
 
--- The walk again, for a character set up already (Home's button): every page, nothing kept until Save changes.
+-- The walk again, for a character set up already (a start picked on Home): it opens on its own Home, and nothing
+-- is kept until Save changes.
 function S.Again()
 	if win.open then
 		S.Open()
@@ -5120,6 +4194,8 @@ function S.Invite()
 				S.Greet()
 				return
 			end
+			-- (The game held a part back until a reload. What's on by default comes in after it: S.Greet.)
+			Mine().owed = true
 			win.away = true
 			Shy.Reload("Reload to load your UI. Setup starts right after.")
 		end)
@@ -5160,74 +4236,34 @@ function S.Greet()
 		return
 	end
 	local f = Greeting()
+	-- Set it up needed a reload first: what's on by default comes in now, before the plan reads what is on.
+	local mine = Mine()
+	if mine.owed then
+		mine.owed = nil
+		if S.Defaults and not S.Done() then
+			S.Defaults()
+			win.planned = nil
+		end
+	end
 	-- Planned once a session: what you picked here, and on a page opened from here, stands until you finish or
 	-- put it away.
 	if not win.planned then
 		S.Plan(win.plan)
 		win.planned, win.owed = true, nil
-		wipe(was)   -- (kept as Your setup first comes up: what to play, asked before it, isn't a change)
+		wipe(was)   -- (kept afresh as the plan is made: nothing in it is a change yet)
 	end
-	local back = S.Done()
-	f.setUp = back
-	f.name:SetText((back and "Welcome back, " or "Welcome, ") .. Full())
-	UI.WindowTitle(f, UI.LookSays("titleBar") and f.name:GetText() or "Setup")
-	f.quick:SetLabel(back and "Save changes" or "Start playing")
-	f.saved:SetText(back and "Nothing changes until you press Save changes." or "Nothing is saved until you press Start playing. It reloads your UI once.")
-	-- What to play is never asked first: following a talent build is something to opt into. Its line on your setup
-	-- (Pick) asks it when you want it.
-	local Build = Shy.Build
-	f.asks = false
-	local known = f.asks and (Build.Spent() > 0 or (win.plan.talents ~= nil and win.plan.talents.picked == true))
-	-- Dimmed while setup can't go ahead as it is picked, and saying why.
-	local ok, why = S.Check(win.plan)
-	f.quick.dimmed, f.quick.why = not ok, why
-	f.quick:SetAlpha(ok and 1 or 0.4)
-	f.quick.key.armed = nil
-	if not InCombatLockdown() then f.quick.key:SetAttribute("type", nil) end
+	-- (In a look with a title bar it says who it welcomes.)
+	UI.WindowTitle(f, UI.LookSays("titleBar") and ((S.Done() and "Welcome back, " or "Welcome, ") .. Full()) or "Setup")
 	Shy.ReloadAway()   -- (Finish reloads; put away without it, the panel comes back)
 	-- Your addons undecided: that face first, in the welcome's own small window. Else straight to the window.
-	if f.asks and not known then
+	if not f.sorted and f:Due() then
 		f:Put(true)
-		f:Face("ask", true)
-		UI.FadeIn(f, FADE)
-	elseif not f.sorted and f:Due() then
-		f:Put(true)
-		f:Face("addons", true)
+		f:Face()
 		UI.FadeIn(f, FADE)
 	else
-		f:On(true)
+		f:On()
 	end
 end
-
--- Your setup: the walk's last page, the recap. The welcome's told card (a line a page you went through, each with
--- Change, then the advanced pages) laid on it: one window, whatever way in. A character set up already opens here, to
--- hop to any page. Finish starts playing.
-S.Step({
-	id = "welcome", order = 99, title = "Your setup", glyph = "home", guided = true, simple = true,
-	ask = "Your setup",
-	lead = "Here's everything you picked. Change any of it, or press Finish to start playing.",
-	Build = function(parent, width)
-		local f = Greeting()
-		local page = CreateFrame("Frame", nil, parent)
-		page:SetSize(width, 10)
-		local told = f.told
-		told:SetParent(page)
-		told:ClearAllPoints()
-		told:SetPoint("TOPLEFT")
-		f.saved:Hide()   -- (the window's foot says when it is saved)
-		function page:Refresh()
-			f.setUp = S.Done()
-			f:Flow(width + 2 * GREET.PAD, 0)
-			local tall = f:Tell()
-			told:SetHeight(tall)
-			told:Show()
-			f.saved:Hide()
-			self:SetHeight(tall)
-		end
-		page:Refresh()
-		return page
-	end,
-})
 
 -- For a step whose page draws what setup will leave (ShyDock's screen): does the open window's plan
 -- switch this game setting on.
@@ -5241,7 +4277,6 @@ function S.Picked(key)
 	return false
 end
 
--- The rail's rows: the overview, then every page.
 -- A step's walk while it is walked: its pages, in order (none while its `walks` says not).
 function Walked(host)
 	local out = {}
@@ -5283,11 +4318,6 @@ end
 -- window's own rooms and never change: nothing is told to it here.
 function RailRows()
 	win.order, win.byRoom = {}, {}
-	-- (Every page on show: the overview first, every pick on a tile. The short walk ends on Your setup instead.)
-	if not Focused() then
-		win.order[1] = OVERVIEW
-		win.byRoom.home = { OVERVIEW }
-	end
 	local by = {}
 	for _, group in ipairs(Groups()) do
 		for _, step in ipairs(group.steps) do
@@ -5310,14 +4340,13 @@ function RailRows()
 end
 
 -- win.plan is refilled in place, never replaced: the pages hold a reference to it. `at`: the step to open
--- on (its id), the overview unless told. Opened from the /shy window by a character set up, Not now goes back to
--- its rooms. asked: Your setup's Change opened the page: answered with nothing more to walk, it goes back there.
+-- on (its id), Home unless told. Opened from the /shy window by a character set up, Put it back goes back to
+-- its rooms. asked: the page was asked for by name: answered with nothing more to walk, it goes back to Home.
 function S.Open(at, asked, greeting)
 	if Shy.Bare and Shy.Bare() then return S.Invite() end
 	win.greeting = greeting or nil   -- (the welcome brought it up, rather than a page asked for: S.Greeting)
 	win.from = asked and at or nil
-	-- (No page named, the guided walk: it opens on Your setup, its first page.)
-	if at == nil and not win.open and not (Book().advanced == true) then at = S.First() end
+	if at == nil and not win.open then at = S.First() end
 	if greet then greet:Hide() end
 	-- (this session the window is the way: closed by the game, it is what comes back.)
 	win.walked = true
@@ -5332,7 +4361,7 @@ function S.Open(at, asked, greeting)
 			S.Baseline(win.plan, true)
 		end
 		S.Baseline(win.plan)
-		win.at, win.fresh = OVERVIEW, true
+		win.at, win.fresh = nil, true
 		win.fight = nil
 		wipe(win.tabs)
 		wipe(win.done)
@@ -5342,16 +4371,11 @@ function S.Open(at, asked, greeting)
 			wipe(took)
 			wipe(dropped)
 		end
-		win.advanced = Book().advanced == true   -- (opt in: only once you've asked for it)
 		guest.items, guest.name, guest.words = RailRows(), nil, "Setup"
 	end
 	local key, tab = Place(at)
-	if key and not win.advanced and (not Index(key) or (tab or 1) > 1) then
-		win.advanced = true
-		guest.items = RailRows()
-	end
 	if key and Index(key) then
-		-- (Asked for over the open window, a link of the welcome's: the page left is behind it.)
+		-- (Asked for over the open window: the page left is behind it.)
 		if win.open and (key ~= win.at or (tab or 1) ~= (win.tabs[key] or 1)) then Trail.Remember() end
 		win.at = key
 		win.tabs[key] = tab
@@ -5606,7 +4630,7 @@ do
 	Shy.HubBrief("game", function()
 		local on, of = 0, 0
 		for _, def in ipairs(S.GAME) do
-			if S.Recommended(def) and not Owned(def) and S.Can(def) then
+			if S.Recommended(def) and not Owned(def) and not S.Covered(def) and S.Can(def) then
 				of = of + 1
 				if S.Is(def) then on = on + 1 end
 			end
@@ -5619,8 +4643,8 @@ do
 	end)
 end
 
--- A part of the family brought online (Shy.Bring: setup's Add more, the welcome's Turn on): its steps planned into
--- the open plan, the walk's rail told again, the welcome's lines too.
+-- A part of the family brought online (Shy.Bring: Home's starts and rows): its steps planned into the open plan,
+-- the walk's rail told again.
 Shy:On("SHY_JOINED", function()
 	local plan = win.plan
 	local by = plan and S.planned[plan]
@@ -5642,7 +4666,6 @@ Shy:On("SHY_JOINED", function()
 		Shy.Hub.Retell(guest)
 		Branches()
 	end
-	if greet and greet:IsShown() and greet.face == "told" then greet:Face("told", true) end
 end)
 -- A part switched off with no reload: its pages leave the rail and the walk.
 Shy:On("SHY_SLEPT", function()

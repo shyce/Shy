@@ -10,7 +10,7 @@ local W = ns.W
 local Win = {}
 ns.Window = Win
 
-Win.WIDTH, Win.HEIGHT = 820, 698   -- (the least it flows to: every page whole over its foot)
+Win.WIDTH, Win.HEIGHT = 820, 600  -- (the least it flows to: every page whole over its foot)
 Win.HEADER = UI.HEAD.main.line + UI.LINE   -- the header, down to its line's foot
 Win.FOOT = 38   -- the foot band, under every page
 Win.PAD = 16    -- what stands on the foot keeps this far from its sides
@@ -103,7 +103,7 @@ function Build()
 	-- The foot: a band across the window's bottom under a rule, in the look's own colors (the game's frame in its own
 	-- look). What a page puts there is its own, and goes with it (Win.OnFoot).
 	local foot = UI.FootBand(CreateFrame("Frame", nil, body))
-	UI.PlaceFoot(foot, box, 2)   -- (inside the look's border: a border inside the window's edge stays in sight)
+	UI.PlaceFoot(foot, box)   -- (inside the look's frame, meeting it alike on three sides: UI.BodyFlush)
 	foot:SetHeight(Win.FOOT)
 	Win.foot = foot
 	for i, create in ipairs({ ns.Recruit.Create, ns.Replies.Create, ns.BoardTab.Create }) do

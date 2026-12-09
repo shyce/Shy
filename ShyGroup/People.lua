@@ -80,6 +80,8 @@ end
 
 function Pp.Send(name, text)
 	C_ChatInfo.SendChatMessage(text:sub(1, 255), "WHISPER", nil, name)
+	-- (What you say to them next is worded another way.)
+	ns.Run.Turn(name)
 end
 
 function Pp.Ask(candidate, role)
@@ -94,7 +96,7 @@ end
 function Pp.JoinText(post)
 	local d = post.keys[1] and D.byKey[post.keys[1]]
 	return ns.Run.Fill(T.db.templates.join, { dungeon = d and d.name or "your group", name = ns.Run.FirstName(post.name),
-		myroles = ns.Run.MyRoles() })
+		myroles = ns.Run.MyRoles() }, ns.Run.Seed(post.name))
 end
 
 -- The seat they'll take when they join. In the group already, it is set in the game too.
@@ -127,22 +129,31 @@ function Pp.Replies()
 	return T.db.replies
 end
 
-function Pp.FullText()
+-- A reply as it goes out to someone now: its wording picked for them, its {words} filled.
+function Pp.Say(name, reply)
+	return ns.Run.Fill(reply.text, { name = ns.Run.FirstName(name) }, ns.Run.Seed(name))
+end
+
+-- name: as it reads for them; without one, in its first wording.
+function Pp.FullText(name)
 	for _, reply in ipairs(T.db.replies) do
-		if reply.act == "pass" and reply.text ~= "" then return reply.text end
+		if reply.act == "pass" and reply.text ~= "" then return Pp.Say(name, reply) end
 	end
 	return "Sorry, we just filled up. Good luck!"
 end
 
--- Sends a canned reply and does what it carries: an invite, or marking them not interested.
+-- Sends a canned reply and does what it carries: an invite, marking them not interested, or clearing the
+-- conversation.
 function Pp.Reply(name, reply)
 	if not reply or reply.text == "" then return end
-	Pp.Send(name, reply.text)
+	Pp.Send(name, Pp.Say(name, reply))
 	if reply.role then Pp.SetRole(name, reply.role) end
 	if reply.act == "invite" then
 		Pp.Invite(name)
 	elseif reply.act == "pass" then
 		Pp.Pass(name)
+	elseif reply.act == "clear" then
+		Pp.Forget(name)
 	end
 end
 

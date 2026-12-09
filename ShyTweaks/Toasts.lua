@@ -142,9 +142,13 @@ function Post(kind)
 		menu = function(root)
 			-- (Loot stays in the loot record after its notice is gone: the way to it.)
 			if kind == "loot" and ns.Loot and ns.Loot.On() and ns.LootWindow then
-				root:CreateButton("Open the loot record", ns.LootWindow.Open)
+				root:CreateButton("Open loot record", ns.LootWindow.Open):SetPrimary()
 			end
-			if Others(kind) then root:CreateButton("Clear every alert", ClearAll) end
+			if Others(kind) then
+				local clear = root:CreateButton("Clear every alert", ClearAll)
+				clear:SetDanger()
+				clear:SetConfirm("Clear them all?")
+			end
 		end,
 	})
 end

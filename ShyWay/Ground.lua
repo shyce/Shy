@@ -81,13 +81,17 @@
 --                                                              -- followed (T.Saw); nil while not known there
 --   Shy.Way.Levels(world, north, west)                    -- the levels there are at a place
 --        -> ground, under, above          true for each there is a floor on (nil: nothing is known there)
+--   Shy.Way.Danger(world, north, west)                     -- the level of what ordinarily lives round a place and
+--                                                              -- attacks your side (0: nothing; nil: not known), and
+--                                                              -- "weighed", "heavy" or "shunned" where that is 10, 15
+--                                                              -- or 20 levels over you or more (false: less) (Roads)
 --   Shy.Way.Water(world, north, west)                      -- true where every floor at a place is swum, false
 --                                                              -- where one is walked (a pier, a bridge); nil unknown
 --   Shy.Way.Report()                                       -- what is kept and what it cost, as text
 --
 -- Bus: SHY_TERRAIN (why, world), when something that was being worked out is known, or what ways there are
 -- changes: why "found" (ways worked out; world: theirs, where all were of one), "ground" (a world's ground came
--- in), "moves" (a fall slowed, water walked on, dead or alive), "roads" (kept to or not, a level gained),
+-- in), "moves" (a fall slowed, water walked on, dead or alive, a door's key gained or lost), "roads" (kept to or not, a level gained),
 -- "flights" (a flight point learned). world nil: any.
 --
 -- world: the game's own number for it (what C_Map.GetWorldPosFromMapPos gives first: 0 the Eastern
@@ -100,7 +104,8 @@
 -- tunnel or round a fence as someone walking does.
 --
 -- nil means "not known", never "no way". A boat and a door that opens are not ground, so a caller falls
--- back on what it reckoned before (the straight line) rather than tell a player they can't get there.
+-- back on what it reckoned before (the straight line) rather than tell a player they can't get there. A door
+-- that only a key opens is a wall, but for whoever can open it (Doors, below).
 
 local Shy = Shy
 local T = Shy.Way
@@ -668,7 +673,17 @@ local function Hops(kind, toKind)
 	return Walks(kind, toKind)
 end
 local function Joined(data, key, toKey)
-	local kind, toKind = Kind(data, key), Kind(data, toKey)
+	local toKind = Kind(data, toKey)
+	if Tier.Reaches(data, Kind(data, key), toKind) then return true end
+	-- (A ride out of the node itself: a door's lever in a tunnel too small to be a body. Joined as where it leads.)
+	local rides = data.liftOut and data.liftOut[key]
+	for index = 1, rides and #rides or 0 do
+		if Tier.Reaches(data, Kind(data, rides[index]), toKind) then return true end
+	end
+	return false
+end
+-- The same by kinds (Kind): whether walking and riding lifts gets from ground of one kind to ground of another.
+function Tier.Reaches(data, kind, toKind)
 	if Walks(kind, toKind) then return true end
 	local ends = data.liftKinds
 	if not ends then return false end
@@ -730,27 +745,38 @@ local liftsKnown = 0           -- how many lifts have been learned: a world's ar
 -- A world's lifts as links: data.liftsAt[key] = { key, ticks, key, ticks, ... }; and the kinds of tier
 -- each joins (data.liftKinds, for Joined: the ground alone no longer says two places aren't). A lift's
 -- foot is on the tier of the lowest floor there, its head on the highest's.
+-- A door a key opens is joined the same way, for whoever can open it (Doors, below): its two sides at their
+-- heights. One with a lever is joined for anyone from the lever's side, that way only: you pull it and walk
+-- through. (data.liftsFor counts the doors opened too: a key gained or lost works them out again.)
 local function Lifts(world, data)
 	local learned = T.Saved().lifts
 	local shipped = T.data.lifts[world]
-	local version = liftsKnown + (learned and #learned or 0) + (shipped and #shipped or 0) * 1000
+	local version = liftsKnown + (learned and #learned or 0) + (shipped and #shipped or 0) * 1000 + (Tier.doorsSerial or 0) * 1000000
 	if data.liftsFor == version then return end
 	data.liftsFor = version
-	local at, any, kinds = {}, false, {}
+	-- (out[key]: the keys a node's rides lead to. A pocket of ground with one is no dead end: Joined, Pocket.Places.)
+	local at, any, kinds, out = {}, false, {}, {}
 	local ground = Tier.GroundOf(world, data)
-	local function Join(footNorth, footWest, headNorth, headWest, seconds)
+	local function Join(footNorth, footWest, headNorth, headWest, seconds, footUp, headUp, oneWay)
 		local footRow, footCol = Stand(data, footNorth, footWest)
 		local headRow, headCol = Stand(data, headNorth, headWest)
 		if not footRow or not headRow then return end
-		local foot = Tier.At(data, ground, footRow, footCol, footNorth, footWest, "low")
-		local head = Tier.At(data, ground, headRow, headCol, headNorth, headWest, "high")
+		local foot = Tier.At(data, ground, footRow, footCol, footNorth, footWest, footUp or "low")
+		local head = Tier.At(data, ground, headRow, headCol, headNorth, headWest, headUp or "high")
 		if foot == head then return end
 		kinds[#kinds + 1], kinds[#kinds + 2] = Kind(data, foot), Kind(data, head)
 		local ticks = max(1, floor(seconds / TICK + 0.5))
 		at[foot], at[head] = at[foot] or {}, at[head] or {}
 		local down, up = at[foot], at[head]
-		down[#down + 1], down[#down + 2] = head, ticks
+		-- (A node's list: the nodes that lead to it. One way, the foot leads to the head only.)
+		if not oneWay then down[#down + 1], down[#down + 2] = head, ticks end
 		up[#up + 1], up[#up + 2] = foot, ticks
+		out[foot] = out[foot] or {}
+		out[foot][#out[foot] + 1] = head
+		if not oneWay then
+			out[head] = out[head] or {}
+			out[head][#out[head] + 1] = foot
+		end
 		any = true
 	end
 	if shipped then
@@ -760,7 +786,88 @@ local function Lifts(world, data)
 	for _, lift in ipairs(learned or {}) do
 		if lift[1] == world and Tier.LiftAt(world, lift[2], lift[3]) then Join(lift[2], lift[3], lift[4], lift[5], lift[6]) end
 	end
-	data.liftsAt, data.liftKinds, data.liftReach = any and at or nil, any and kinds or nil, {}
+	local doors = T.data.doors and T.data.doors[world]
+	for index = 1, doors and #doors - Tier.DOOR + 1 or 0, Tier.DOOR do
+		if Tier.Opens(doors[index + 7], doors[index + 8]) then
+			Join(doors[index], doors[index + 1], doors[index + 3], doors[index + 4], doors[index + 6], doors[index + 2], doors[index + 5])
+		elseif doors[index + 9] > 0 then
+			-- (From the lever's side to the other: the lever's own side first.)
+			local from = doors[index + 9] == 1 and index or index + 3
+			local to = doors[index + 9] == 1 and index + 3 or index
+			Join(doors[from], doors[from + 1], doors[to], doors[to + 1], doors[index + 6] + Tier.LEVER, doors[from + 2], doors[to + 2], true)
+		end
+	end
+	data.liftsAt, data.liftKinds, data.liftReach, data.liftOut = any and at or nil, any and kinds or nil, {}, any and out or nil
+end
+
+-- Doors ------------------------------------------------------------------------------------------
+-- A door the server sets down closed across a way, that a key opens (the gates between Loch Modan and the
+-- Searing Gorge), is a wall in the ground. Whoever holds its key, or picks a lock that hard, is joined
+-- through it as by a lift (Lifts, above). Data\Doors.lua: T.data.doors[world] = { north, west, height of one
+-- side, the same of the other, seconds through, the key, the Lockpicking it takes (0: none), the side a lever
+-- opens it from for anyone (1, 2; 0: none), the lever's north and west, ... }; T.data.picking: the skill line
+-- that picks a lock. SHY_TERRAIN "moves" when the doors you can open change.
+Tier.DOOR = 12                 -- numbers a door
+Tier.LEVER = 5                 -- seconds to step to a door's lever and pull it
+Tier.doorsSerial = 0           -- counts the changes to the doors you can open
+Tier.doorsHeld = nil           -- which doors you could open when last looked (Tier.Doorways)
+
+-- Whether you hold a key: in the bags, or on the keyring.
+function Tier.HasKey(item)
+	if C_Item.GetItemCount(item) > 0 then return true end
+	local ring = Enum.BagIndex.Keyring
+	for slot = 1, C_Container.GetContainerNumSlots(ring) do
+		if C_Container.GetContainerItemID(ring, slot) == item then return true end
+	end
+	return false
+end
+
+-- Your Lockpicking, with what adds to it (0: none).
+function Tier.Picking()
+	local line = T.data.picking
+	local info = line and C_SkillInfo.GetSkillLineInfoByID(line)
+	if not info then return 0 end
+	return (info.rank or 0) + (info.modifier or 0)
+end
+
+-- Whether you can open a door of this key and lock, as last looked (Tier.Doorways).
+function Tier.Opens(key, pick)
+	local held = Tier.doorsHeld
+	return held ~= nil and (held[key] == true or (pick > 0 and held.picking >= pick))
+end
+
+-- Looks again at the keys the doors take, and at your Lockpicking where `skills` (it changes only with the skill
+-- lines: a loot reads the keys alone). True if the doors you can open changed: the searches are worked out
+-- again (Lifts), and SHY_TERRAIN "moves" said.
+function Tier.Doorways(skills)
+	local all = T.data.doors
+	if not all or next(all) == nil then return false end
+	local held = Tier.doorsHeld or { picking = 0 }
+	local was = Tier.doorsHeld and Tier.DoorsSaid(held) or nil
+	if skills then held.picking = Tier.Picking() end
+	for _, doors in pairs(all) do
+		for index = 1, #doors - Tier.DOOR + 1, Tier.DOOR do
+			local key = doors[index + 7]
+			held[key] = Tier.HasKey(key)
+		end
+	end
+	Tier.doorsHeld = held
+	local now = Tier.DoorsSaid(held)
+	if now == (was or 0) then return false end
+	Tier.doorsSerial = Tier.doorsSerial + 1
+	return true
+end
+
+-- The doors you can open, as one number: a bit a door.
+function Tier.DoorsSaid(held)
+	local said, bit = 0, 1
+	for _, doors in pairs(T.data.doors) do
+		for index = 1, #doors - Tier.DOOR + 1, Tier.DOOR do
+			if held[doors[index + 7]] == true or (doors[index + 8] > 0 and held.picking >= doors[index + 8]) then said = said + bit end
+			bit = bit * 2
+		end
+	end
+	return said
 end
 
 -- True if a lift's model stands at a place. T.data.liftRooms lists them by world: north low, north high,
@@ -1145,9 +1252,39 @@ local function Known(search, node)
 	if have and have % 2 == 1 then return floor(have / KEPT) end
 end
 
+-- The same, once it is sure to be the quickest; else nil. The guess is never over, but it can run ahead of the
+-- links between two nodes whose places lie close, so a node done with while the search was steered at another
+-- place may still have a quicker way through what is left to look at. It is sure once nothing left could lead
+-- there quicker: the search done, or the node taken off the heap while steered at it, or, steered at it, the
+-- least of what is left no less than its ticks. (Sure once, sure for good: what is kept only grows quicker where
+-- a way into a cut-off spot comes in, Pocket.Enter, which forgets them. Tier.SURE_MOST kept a search: past that
+-- they are forgotten, and one asked again is made sure again.)
+Tier.SURE_MOST = 512
+function Tier.Proven(search, node)
+	local sure = search.sure
+	if not sure[node] then
+		if sure.n >= Tier.SURE_MOST then
+			wipe(sure)
+			sure.n = 0
+		end
+		sure[node], sure.n = true, sure.n + 1
+	end
+end
+local function Sure(search, node)
+	local ticks = Known(search, node)
+	if not ticks or search.done or search.sure[node] then return ticks end
+	if search.ranked == node then
+		local least = search.heap[1]
+		if not least or least >= ticks * SPAN then
+			Tier.Proven(search, node)
+			return ticks
+		end
+	end
+end
+
 -- Whether a search has more to do for the tier it is steered toward. (Not steered anywhere: nothing, until it is.)
 local function Wanted(search)
-	return search.toKey ~= nil and not search.done and not search.far and not Known(search, search.toKey)
+	return search.toKey ~= nil and not search.done and not search.far and not Sure(search, search.toKey)
 end
 
 -- Looks at up to `nodes` tiers more. (A tier is looked at by its key: a node's tier 0 by its number.)
@@ -1181,6 +1318,12 @@ local function Step(search, nodes, till)
 	local limit = search.limit and (search.limit + 1) * SPAN
 	local hn = heap.n
 	local looked = 0
+	-- (The place steered at, done with already: sure once the least left is no less than its ticks. Sure.)
+	local sureAt
+	if target and search.ranked == target then
+		local have = CostAt(search, target)
+		if have and have % 2 == 1 then sureAt = (have - have % KEPT) / KEPT * SPAN end
+	end
 	-- (Given `till`, the stopwatch's time it may go on to: it is looked at after anything of the ground is read on
 	-- the way, a tile unpacked, and the slice ends past it. Unpacking is the long part of a step.)
 	local read = till and stats.reads
@@ -1191,6 +1334,10 @@ local function Step(search, nodes, till)
 		end
 		if hn == 0 then
 			search.done = true
+			break
+		end
+		if sureAt and heap[1] >= sureAt then
+			Tier.Proven(search, target)
 			break
 		end
 		if limit and heap[1] >= limit then
@@ -1469,7 +1616,11 @@ local function Step(search, nodes, till)
 					hn = heap.n
 				end
 			end
-			if node == target then break end
+			-- (Taken off the heap while steered at it: nothing left leads there quicker.)
+			if node == target then
+				if search.ranked == target then Tier.Proven(search, target) end
+				break
+			end
 			if search.spent + looked >= reach then
 				search.far = true
 				-- (With the reach it was too far for: a walk led along from there has more.)
@@ -1526,7 +1677,7 @@ function Tier.Spent(search, key)
 end
 local function Steer(search, key)
 	if search.toKey == key then return end
-	search.toKey = key
+	search.toKey, search.steeredAt = key, GetTime()
 	search.spent = 0
 	-- The reach is the asking's, not the search's: the way someone is led along (search.leading, set for that one
 	-- asking) is worked out however long, and anything else asked of the same search stays within MOST nodes a
@@ -1680,7 +1831,7 @@ local function Begin(data, key, goals, lead, level, world, on, up, free)
 		if wait.n == 0 then wait.first = nil end
 	end
 	local chunks, heap, via, steered = Tier.Lend()
-	local search = { data = data, key = key, chunks = chunks, heap = heap, goalAt = {}, looked = 0, spent = 0, farFrom = {}, asked = GetTime(),
+	local search = { data = data, key = key, chunks = chunks, heap = heap, goalAt = {}, sure = { n = 0 }, looked = 0, spent = 0, farFrom = {}, asked = GetTime(),
 		toRow = -1, toCol = -1, lifts = data.liftsAt, via = via, fall = fallDeep, glide = glideDeep, steered = steered, water = waterOn, level = level,
 		noted = Tier.mayFall == true }
 	-- (Kept to the roads: Tier.Toll.)
@@ -1863,8 +2014,9 @@ end
 
 local one = {}
 -- level: the level a single goal is to be reached on, where it has floors on more than one. up: the height
--- it stands at, where that is known (the top of a tower, of the floors over each other there).
-local function SearchFor(world, a, b, lead, level, up)
+-- it stands at, where that is known (the top of a tower, of the floors over each other there). kept: only a
+-- search already made, none begun.
+local function SearchFor(world, a, b, lead, level, up, kept)
 	local data = T.data.nodes[world]
 	if not data then return nil end
 	-- A lift learned since, or a fall slowed deeper or less deep (a spell learned, a reagent bought or used
@@ -1934,7 +2086,9 @@ local function SearchFor(world, a, b, lead, level, up)
 		key = key .. "^" .. up
 	end
 	one[1], one[2] = a, b
-	local search = searches[key] or Begin(data, key, one, lead, split and level or nil, world, on, up)
+	local search = searches[key]
+	if not search and kept then return nil end
+	search = search or Begin(data, key, one, lead, split and level or nil, world, on, up)
 	-- (The place itself, for the way's last yards up close: NearWay.)
 	if search then search.world, search.north, search.west, search.up = world, a, b, up end
 	return search
@@ -1942,12 +2096,14 @@ end
 
 -- The node and the tier asked from: the same place is asked from many times a frame. (The tier: of the
 -- floor stood on there, Tier.At.)
-local fromData, fromNorth, fromWest, fromRow, fromCol, fromKey, fromStood
+local fromData, fromNorth, fromWest, fromRow, fromCol, fromKey, fromStood, fromOn
 local function From(data, north, west, world)
 	local ground = world and Tier.GroundOf(world, data)
 	local stood_ = ground and Tier.stood[ground]
-	if fromData ~= data or fromNorth ~= north or fromWest ~= west or fromStood ~= stood_ then
-		fromData, fromNorth, fromWest, fromStood = data, north, west, stood_
+	-- (And the floor you're taken to be on: picked or seen standing still, the same spot starts on another tier.)
+	local on = Tier.rider.floor
+	if fromData ~= data or fromNorth ~= north or fromWest ~= west or fromStood ~= stood_ or fromOn ~= on then
+		fromData, fromNorth, fromWest, fromStood, fromOn = data, north, west, stood_, on
 		fromRow, fromCol = Stand(data, north, west)
 		fromKey = fromRow and Tier.At(data, ground, fromRow, fromCol, north, west)
 	end
@@ -2000,8 +2156,11 @@ local function Answer(search, north, west, wait, key)
 		if best then return unpack(best, 1, 5) end
 	end
 	search.asked = GetTime()
-	local ticks = Known(search, node)
-	if not ticks then
+	-- (Asked by someone who waits to be told: its work, and its floors', has the whole share. Tier.Wanted.)
+	if Tier.wanting then search.wanted = search.asked end
+	local ticks = Sure(search, node)
+	-- (Known but not yet sure to be the quickest: steered at, and gone on with until it is. Sure.)
+	if not ticks and not Known(search, node) then
 		if search.joinedNode ~= node then
 			-- (A drop off a cliff joins what the ground alone doesn't: with a fall to slow, nothing is ruled out.)
 			search.joinedNode, search.joined = node, (search.fall > 0 or search.glide > 0) and (data.falls or data.drops) ~= nil
@@ -2014,9 +2173,10 @@ local function Answer(search, north, west, wait, key)
 			end
 		end
 		-- Nothing leads there from here; or everything that does has been looked at. A place the nodes don't
-		-- stand for is gone into floor by floor (once), and someone standing in one is led out (Pocket).
+		-- stand for is gone into floor by floor (once), and someone standing in one is led out (Pocket). A
+		-- sealed place has no way in to look for: its floors lead nowhere the heart reaches (Tier.SealedOf).
 		if not search.joined or search.done then
-			local entered = Pocket.Enter(search, wait)
+			local entered = not Tier.SealedOf(search) and Pocket.Enter(search, wait)
 			if entered == "working" then return nil, entered end
 			if entered then return Answer(search, north, west, wait, key) end
 			local seconds, state, more, at, out = Pocket.Out(search, north, west, row, col, wait, node)
@@ -2024,6 +2184,8 @@ local function Answer(search, north, west, wait, key)
 			-- (No way out either: they aren't on that floor. From the one they're likely on, Tier.Reseat.)
 			return Tier.Stranded(search, north, west, wait, key)
 		end
+	end
+	if not ticks then
 		Steer(search, node)
 		if wait then
 			-- (On the spot, as far as this asking reaches: not a led way's whole reach.)
@@ -2042,14 +2204,16 @@ local function Answer(search, north, west, wait, key)
 				if took > stats.stepMark then stats.stepMark = took end
 			end
 		end
-		ticks = Known(search, node)
+		ticks = Sure(search, node)
+		-- (Too far for this asking: the search's own end, or, where a way led along steered it here, past the
+		-- reach of anything else asked. The led way goes on; whoever asked plainly isn't held to its reach.)
+		local far = search.far or (not search.leading and (search.reach or MOST) > MOST and search.spent >= MOST)
+		-- (Known, and nothing more is looked at for this asking: the way it has, a real one, if not sure the quickest.)
+		if not ticks and far then ticks = Known(search, node) end
 		if not ticks then
-			-- (Too far for this asking: the search's own end, or, where a way led along steered it here, past the
-			-- reach of anything else asked. The led way goes on; whoever asked plainly isn't held to its reach.)
-			local far = search.far or (not search.leading and (search.reach or MOST) > MOST and search.spent >= MOST)
 			-- (Not reached at all: into a pocket by its ways in. Too far, or not reached, from a pocket: by its way out.)
 			if search.done then
-				local entered = Pocket.Enter(search, wait)
+				local entered = not Tier.SealedOf(search) and Pocket.Enter(search, wait)
 				if entered == "working" then return nil, entered end
 				if entered then return Answer(search, north, west, wait, key) end
 			end
@@ -2066,10 +2230,11 @@ local function Answer(search, north, west, wait, key)
 			pending[search] = true
 			driver:Show()
 			-- Asked from a step further on than it is known from, as someone walking does: by way of the
-			-- tier beside this one that it is known from, which is within a step of the quickest. (No
-			-- SHY_TERRAIN for the little that is left to work out: the next asking has it.)
+			-- tier beside this one that it is known from, once that is sure to be the quickest: nothing left to
+			-- look at leads there quicker (as Sure, of a way the search hasn't kept). (No SHY_TERRAIN for the
+			-- little that is left to work out: the next asking has it.)
 			local least, by
-			if node < Tier.SPAN then
+			if node < Tier.SPAN and not Known(search, node) then
 				local tile, at = Record(data, row, col)
 				for way = 1, 8 do
 					local link = byte(tile, at + 2 + way)
@@ -2079,10 +2244,12 @@ local function Answer(search, north, west, wait, key)
 				end
 			end
 			local out = Tier.into
-			for index = 1, Tier.Outs(data, node, out), 2 do
+			for index = 1, Known(search, node) and 0 or Tier.Outs(data, node, out), 2 do
 				local known = Known(search, out[index])
 				if known and (not least or known + out[index + 1] < least) then least, by = known + out[index + 1], out[index] end
 			end
+			local heap = search.heap
+			if least and not (search.ranked == node and (heap.n == 0 or heap[1] >= least * SPAN)) then least = nil end
 			if least then
 				if search.roads then least = least - Known(search, by) + Tier.Real(search, by) end
 				return least * TICK, GoalFrom(search, by), search, by
@@ -2194,6 +2361,12 @@ function Tier.Told(search)
 	Tier.newsFrom[search.world or search.data] = true
 	Tier.settled = true
 end
+-- A way that its asker only reads now came to be known, or was given up on (Trail.lua): news with the next,
+-- as for a search done.
+function Tier.Settled(world)
+	news = true
+	Tier.newsFrom[world] = true
+end
 Tier.newsFrom = {}
 -- The way led along now: of the searches with more to do and the searches up close still going, the one asked
 -- for as a way led along most lately (Tier.Sooner). Only it is served past the spare share; nil for none.
@@ -2208,6 +2381,20 @@ function Tier.Focus()
 	end
 	return focus
 end
+-- Whether someone waits to be told of a search (Shy.Way.Ask's `done`; a journey's walk is asked so): it has the
+-- frame's whole share, as the way led along has, for as long as they wait (Tier.WAIT). Marked as it is asked.
+Tier.held = {}
+function Tier.Wanted(search, now)
+	return search.wanted ~= nil and now - search.wanted <= Tier.WAIT
+end
+-- Whether the way led along has nothing known yet where it is steered: no line shows. It has the frame alone
+-- then, for ALONE seconds at the most from when it was steered there; the rest wait. (The rest took a quarter
+-- of each frame while a trail waited on its first line.)
+Tier.ALONE = 5
+function Tier.Alone(focus, now)
+	return focus ~= nil and focus.toKey ~= nil and focus.steeredAt ~= nil and now - focus.steeredAt <= Tier.ALONE
+		and not Known(focus, focus.toKey)
+end
 -- What is left, for up to `ms` milliseconds for the way led along now (Tier.Focus) and `spare` for the rest (ms
 -- where not told). Returns the share it kept to, and the milliseconds its own work took (what it tells after
 -- is the listeners').
@@ -2215,6 +2402,8 @@ function T.Work(ms, spare)
 	spare = spare and spare < ms and spare or ms
 	local began = debugprofilestop()
 	local now, n, queue, Sooner = GetTime(), 0, Tier.queue, Tier.Sooner
+	-- (Set only while an ask is made: one that failed may have left it.)
+	Tier.wanting = nil
 	-- (A tile's bends that a way waits on: one read first, Tier.ReadBends.)
 	if next(Tier.bendsWanted) ~= nil then Tier.ReadBends(0) end
 	-- The ways asked for since: each begun, as far as it is known at once (the way led along first).
@@ -2249,7 +2438,52 @@ function T.Work(ms, spare)
 	end
 	if n > 1 then table.sort(queue, Sooner) end
 	local focus = Tier.Focus()
-	local share = focus and ms or spare
+	-- (What someone waits to be told of has the whole share too, served with the way led along: Tier.Wanted.)
+	local wanted = false
+	for index = 1, n do
+		if Tier.Wanted(queue[index], now) then wanted = true end
+	end
+	-- (And its floors: the way in to a place the nodes don't stand for, the way up close. Below.)
+	for job in pairs(closePending) do
+		if Tier.Wanted(job.search, now) then wanted = true end
+	end
+	for job in pairs(Pocket.pending) do
+		local search = searches[job.key]
+		if search and Tier.Wanted(search, now) then wanted = true end
+	end
+	-- (The way led along with no line yet: the frame is its alone. Tier.Alone.)
+	local alone = Tier.Alone(focus, now)
+	if alone then spare, wanted = 0, false end
+	local share = (focus or wanted) and ms or spare
+	-- (Where the rest have a share of their own, they are served first in each round and the way led along last. One
+	-- slice of the way led along can run past the rest's share, which would leave them nothing while it lasts.)
+	if focus and spare < ms then
+		for index = 1, n - 1 do
+			if queue[index] == focus then
+				table.remove(queue, index)
+				queue[n] = focus
+				break
+			end
+		end
+	end
+	-- (So too what someone waits on: after the rest, before the way led along.)
+	if wanted and spare < ms then
+		local last = queue[n] == focus and n - 1 or n
+		local held, at = Tier.held, 0
+		for index = 1, last do
+			local search = queue[index]
+			if Tier.Wanted(search, now) and search ~= focus then
+				held[#held + 1] = search
+			else
+				at = at + 1
+				queue[at] = search
+			end
+		end
+		for index = 1, #held do
+			queue[at + index] = held[index]
+			held[index] = nil
+		end
+	end
 	-- (A short share is served a few nodes at a time: a slice may not run far past it.)
 	local slice = spare < Tier.SHORT and T.SLICE / 4 or T.SLICE
 	local left, at = n, began
@@ -2259,9 +2493,10 @@ function T.Work(ms, spare)
 		local served = false
 		for index = 1, n do
 			local search = queue[index]
-			if search and (search == focus or at - began < spare) then
+			local whole = search and (search == focus or (wanted and Tier.Wanted(search, now)))
+			if search and (whole or at - began < spare) then
 				served = true
-				Step(search, search == focus and T.SLICE or slice, began + (search == focus and ms or spare))
+				Step(search, whole and T.SLICE or slice, began + (whole and ms or spare))
 				-- (The one read of the clock a slice: it ends this one, begins the next, and says if the frame's time is out.)
 				local clock = debugprofilestop()
 				local took = clock - at
@@ -2293,7 +2528,8 @@ function T.Work(ms, spare)
 		local job = focus and focus.job
 		if job and closePending[job] then Tier.CloseWork(job, ms - (debugprofilestop() - began)) end
 		for job in pairs(closePending) do
-			Tier.CloseWork(job, (job.search == focus and ms or spare) - (debugprofilestop() - began))
+			local whole = job.search == focus or (not alone and Tier.Wanted(job.search, now))
+			Tier.CloseWork(job, (whole and ms or spare) - (debugprofilestop() - began))
 		end
 		local now = debugprofilestop()
 		laps.close:Lap(now - mark)
@@ -2302,7 +2538,7 @@ function T.Work(ms, spare)
 	-- Ways into and out of pockets (each changes seconds: SHY_TERRAIN when one is done).
 	if next(Pocket.pending) ~= nil then
 		local gone = debugprofilestop() - began
-		if Pocket.Work(ms - gone, spare - gone, focus) then
+		if Pocket.Work(ms - gone, spare - gone, focus, not alone and now or nil) then
 			news = true
 			Tier.settled = true
 		end
@@ -2435,7 +2671,10 @@ do
 				-- (Not reached this frame: still waiting, asked at the next. Settled again so it is.)
 				Tier.settled = true
 			elseif Tier.waiting[done] == entry then
+				-- (Someone still waits on what is asked again: Tier.Wanted.)
+				Tier.wanting = true
 				local ok, a, b, c, d = pcall(Tier.Asks, entry)
+				Tier.wanting = nil
 				if not ok then
 					Tier.waiting[done] = nil
 					geterrorhandler()(a)
@@ -2459,7 +2698,7 @@ end
 function T.Pending()
 	local out = {}
 	for _, search in pairs(searches) do
-		if not search.done and not search.far and search.toKey and not Known(search, search.toKey) then
+		if not search.done and not search.far and search.toKey and not Sure(search, search.toKey) then
 			out[#out + 1] = { key = search.key, looked = search.looked, asked = search.asked, lead = search.lead == true, pending = pending[search] == true,
 				north = search.north, west = search.west }
 		end
@@ -2526,7 +2765,10 @@ function T.Ask(world, north, west, a, b, level, up, done, from)
 	end
 	stats.asked = stats.asked + 1
 	stats.by.seconds = stats.by.seconds + 1
+	local wanting = Tier.wanting
+	if done then Tier.wanting = true end
 	local _, seconds, goal, least = Tier.Guarded(search, north, west, nil, from and Tier.Start(world, north, west, from) or nil)
+	Tier.wanting = wanting
 	if seconds then return seconds, goal end
 	if done and goal == "working" then
 		Tier.Wait(done, false, world, north, west, a, b, level, up, from)
@@ -3051,6 +3293,65 @@ function Tier.LivesTile(roads, lives, index)
 		open[index] = tile
 	end
 	return tile
+end
+
+-- The danger at a place (T.Danger): the average level of what lives round it and attacks your side, over the
+-- nodes within AROUND yards where anything does. A camp is judged by the land round it, not by the one spot it
+-- stands on, where nothing may live. The levels data leaves out guards, rares, bosses and roamers already.
+-- Kept by node in the side's levels (lives.around), at most KEPT places in all: they are towns and the people in them.
+Tier.Around = { AROUND = 300, KEPT = 512, count = 0 }
+function Tier.Around.Forget()
+	for _, roads in pairs(T.data.roads or {}) do
+		for _, lives in pairs(roads.levels or {}) do lives.around = nil end
+	end
+	Tier.Around.count = 0
+end
+function Tier.Around.Level(roads, lives, north, west)
+	local A = Tier.Around
+	local row, col = NodeAt(roads, north, west)
+	local key = row * STRIDE + col
+	local kept = lives.around
+	local level = kept and kept[key]
+	if level then return level end
+	local reach = ceil(A.AROUND / SIZE)
+	local sum, count = 0, 0
+	for dr = -reach, reach do
+		local r = row + dr
+		for dc = -reach, reach do
+			local c = col + dc
+			if dr * dr + dc * dc <= reach * reach and r >= 0 and c >= 0 then
+				local tileRow, tileCol = floor(r / NODES), floor(c / NODES)
+				if tileRow < roads.rows and tileCol < roads.cols then
+					local tile = Tier.LivesTile(roads, lives, tileRow * roads.cols + tileCol + 1)
+					local here = tile and byte(tile, (r % NODES) * NODES + c % NODES + 1) or 0
+					if here > 0 then sum, count = sum + here, count + 1 end
+				end
+			end
+		end
+	end
+	level = count > 0 and floor(sum / count + 0.5) or 0
+	if A.count >= A.KEPT then A.Forget() end
+	kept = lives.around or {}
+	lives.around = kept
+	kept[key], A.count = level, A.count + 1
+	return level
+end
+if Shy.Memory then
+	Shy.Memory.Cache("Terrain: danger at places", Tier.Around.Forget, function() return Tier.Around.count end)
+end
+
+-- Shy.Way.Danger(world, north, west) -> level, danger: the level of what ordinarily lives round a place and
+-- attacks your side (0: nothing does; nil: nothing is known of that world's ground yet); and how far that is
+-- over you, by the levels the ways go round: "weighed" (WEIGH_ABOVE over you or more: the game shows them as
+-- skulls), "heavy" (HEAVY_ABOVE: they would kill you), "shunned" (SHUN_ABOVE); false under that.
+function T.Danger(world, north, west)
+	local roads = world and T.data.roads[world]
+	local lives = roads and roads.levels and roads.levels[UnitFactionGroup("player") or ""]
+	if not (lives and north and west) then return nil end
+	local level = Tier.Around.Level(roads, lives, north, west)
+	local over = level - (UnitLevel("player") or 1)
+	if level == 0 or over < Tier.WEIGH_ABOVE then return level, false end
+	return level, over >= Tier.SHUN_ABOVE and "shunned" or over >= Tier.HEAVY_ABOVE and "heavy" or "weighed"
 end
 
 -- A tile's danger, a byte a node (Tier.CALM, WEIGHED, HEAVY, SHUNNED): how far over the character what attacks
@@ -5481,7 +5782,9 @@ function Pocket.Places(data, row, col)
 		if north then
 			local cellRow, cellCol = CellAt(data, north, west)
 			found[count * 4 + 1], found[count * 4 + 2] = which * FSTRIDE + cellRow * CSTRIDE + cellCol, key
-			found[count * 4 + 3], found[count * 4 + 4] = floor(what / REACHED) % 2 == 1, floor(what / LEAVES) % 2 == 1
+			-- (A ride out of it leads on too: a door's lever side, out of a tunnel shut at both ends.)
+			found[count * 4 + 3] = floor(what / REACHED) % 2 == 1
+			found[count * 4 + 4] = floor(what / LEAVES) % 2 == 1 or (data.liftOut ~= nil and data.liftOut[key] ~= nil)
 			count = count + 1
 		end
 	end
@@ -5632,6 +5935,9 @@ function Pocket.Enter(search, wait)
 	end
 	stats.ins = stats.ins + 1
 	search.done, search.joinedNode, search.goalNode = false, nil, nil
+	-- (Quicker ways in: what was sure may not be. Sure.)
+	wipe(search.sure)
+	search.sure.n = 0
 	return true
 end
 
@@ -5642,6 +5948,10 @@ end
 function Pocket.Exit(data, ground, world, north, west, row, col, wait)
 	local starts = Pocket.places
 	local count = Pocket.Floors(data, ground, north, west, starts)
+	if count == 0 then return nil end
+	-- (From the floor you stand on, as a way over nodes starts: never from the mountain's top over the tunnel
+	-- you're in. Its way down ran through the tunnel's wall.)
+	count = Standing(ground, starts, count, north, west)
 	if count == 0 then return nil end
 	local key = world * SPAN + row * STRIDE + col
 	local job = Pocket.exit
@@ -5697,6 +6007,7 @@ function Pocket.Exit(data, ground, world, north, west, row, col, wait)
 		out.seconds = floor(job.near[id] / CKEPT) / 64
 		out.north, out.west = Tier.Place(data, node)
 		out.key = node
+		out.ride = data.liftOut ~= nil and data.liftOut[node] ~= nil
 		job.outs[id] = out
 		stats.outs = stats.outs + 1
 	end
@@ -5708,12 +6019,22 @@ end
 -- way out is known.
 function Pocket.Out(search, north, west, row, col, wait, key)
 	local data = search.data
-	if select(3, What(data, key or row * STRIDE + col)) then return nil end
+	-- (Not from a way out itself: one that leads to the heart, or a ride out of the pocket. Asked from it, the way
+	-- out found was itself, and was asked from again without end: the game stalled on a stack overflow.)
+	local from = key or row * STRIDE + col
+	if select(3, What(data, from)) or (data.liftOut and data.liftOut[from]) then return nil end
 	local ground = search.world and GroundOf(search.world, data)
 	if not ground then return nil end
 	local out = Pocket.Exit(data, ground, search.world, north, west, row, col, wait)
 	if out == "working" then return nil, "working" end
-	if not out then return nil end
+	if not out or out.key == key then return nil end
+	-- (Out by a ride from the pocket itself, a gate's lever in the tunnel: the pocket is joined to where it leads,
+	-- and the tunnel's own links lead there. Asked again from where you stand: the way by the far gate is found
+	-- too, not only by the nearest. Once: then it is joined.)
+	if out.ride and not search.done and not search.joined and search.joinedNode == key then
+		search.joined = true
+		return Answer(search, north, west, wait)
+	end
 	local seconds, goal, more, node = Answer(search, out.north, out.west, wait, out.key)
 	if seconds then return seconds + out.seconds, goal, more, node, out end
 	if goal == "far" then return nil, goal, more + out.seconds end
@@ -5774,11 +6095,13 @@ end
 -- What is left of the searches for ways in and out, for up to `ms` milliseconds for the way led along now's
 -- (focus: its ways in, and the way out of where you stand) and `spare` for the rest (T.Work). True when one
 -- is done that was waited for.
-function Pocket.Work(ms, spare, focus)
+function Pocket.Work(ms, spare, focus, now)
 	local began, any = debugprofilestop(), false
 	spare = spare or ms
 	for job in pairs(Pocket.pending) do
-		local mine = focus ~= nil and (job.outs ~= nil or searches[job.key] == focus)
+		-- (The way led along's, or one someone waits to be told of: Tier.Wanted.)
+		local search = searches[job.key]
+		local mine = focus ~= nil and (job.outs ~= nil or search == focus) or (now and search and Tier.Wanted(search, now))
 		local left = (mine and ms or spare) - (debugprofilestop() - began)
 		if left > 0 then
 			if job.outs then
@@ -6016,12 +6339,129 @@ function Tier.Reseat(world, data, north, west)
 end
 
 -- A way asked from someone on a floor that leads nowhere: as from the floor they're likely on (Tier.Reseat).
--- Not again from that one (key: it was a floor already).
+-- Not again from that one (key: it was a floor already). Not where you stand on a floor that is surely yours:
+-- you picked it, or a creature by you stands on it. Then you're shut in, and there is no way: moved up onto the
+-- mountain over the tunnel, the line ran through its wall. (Not "walked": a first look at a spot of one floor is
+-- that too, a scrap of a Stormwind shop no way leaves. Nor "kept": back to life in the pass, that was the mountain.)
+Tier.SURE = { seen = true }
 function Tier.Stranded(search, north, west, wait, key)
 	if key or not search.world then return nil end
+	local rider = Tier.rider
+	if rider.floor and rider.world == search.world and rider.north
+		and (north - rider.north) ^ 2 + (west - rider.west) ^ 2 <= Tier.LED * Tier.LED
+		and (Tier.pick ~= nil or Tier.SURE[rider.how]) then
+		return nil
+	end
 	local onto = Tier.Reseat(search.world, search.data, north, west)
 	if not onto then return nil end
 	return Answer(search, north, west, wait, onto)
+end
+
+-- The gate lever your way out goes by: a gate shut to you that its lever opens, where the walk from you is the
+-- walk to the gate and on from its far side, and you are on the lever's side of it. { north, west (the lever's),
+-- yards (to it), pull (near enough to pull it), wrong (you stand by another gate's lever, one your way doesn't go
+-- through) }, a table used again; nil where no way goes by a lever, or none is known yet. The way goes through by
+-- it (Lifts); you open it by pulling it.
+Tier.LEVER_NEAR = 30           -- yards from a lever within which you're told to pull it
+Tier.LEVER_LOOK = 600          -- yards from a lever within which a way is looked at for it
+Tier.LEVER_SLACK = 20          -- seconds the walk to the gate may take over a straight walk to it
+Tier.lever, Tier.leverFeet = {}, {}
+function T.Lever(world, north, west, toNorth, toWest)
+	local doors = T.data.doors and T.data.doors[world]
+	local total, on, wrong
+	for index = 1, doors and #doors - Tier.DOOR + 1 or 0, Tier.DOOR do
+		local side = doors[index + 9]
+		if side > 0 and not Tier.Opens(doors[index + 7], doors[index + 8]) then
+			local ln, lw = doors[index + 10], doors[index + 11]
+			local yards = sqrt((ln - north) ^ 2 + (lw - west) ^ 2)
+			-- (On the lever's side: the walk to that side of the gate is about a straight one. Through the gate, its
+			-- lever is behind you, and the gate shut that way.)
+			local near = side == 1 and index or index + 3
+			local inside = false
+			if yards <= Tier.LEVER_LOOK then
+				local to = T.Ask(world, north, west, doors[near], doors[near + 1])
+				inside = to ~= nil and to <= yards / WALK * 1.5 + Tier.LEVER_SLACK
+			end
+			if inside then
+				if not total then
+					-- (A place nobody walks up to, a ledge: to its foot, as the route goes. Kept by place.)
+					local key = world .. ":" .. toNorth .. ":" .. toWest
+					local foot = Tier.leverFeet[key]
+					if foot == nil then
+						local sealed, footNorth, footWest = T.Sealed(world, north, west, toNorth, toWest)
+						if sealed ~= nil then
+							foot = sealed and footNorth and { footNorth, footWest } or false
+							Tier.leverFeet[key] = foot
+						end
+					end
+					if foot then toNorth, toWest = foot[1], foot[2] end
+					total = T.Ask(world, north, west, toNorth, toWest)
+					if not total then return nil end
+				end
+				-- (On the way: from its far side it is the rest of the walk, and the walk to it is about straight.)
+				local far = side == 1 and index + 3 or index
+				local beyond = T.Ask(world, doors[far], doors[far + 1], toNorth, toWest, nil, nil, nil, doors[far + 2])
+				if beyond and beyond < total and total - beyond <= yards / WALK + doors[index + 6] + Tier.LEVER + Tier.LEVER_SLACK then
+					if not on or yards < on.yards then on = { north = ln, west = lw, yards = yards } end
+				elseif yards <= Tier.LEVER_NEAR then
+					wrong = true
+				end
+			end
+		end
+	end
+	if not on then return nil end
+	local out = Tier.lever
+	out.north, out.west, out.yards, out.pull, out.wrong = on.north, on.west, on.yards, on.yards <= Tier.LEVER_NEAR, wrong == true
+	return out
+end
+
+-- No path found: the best guess at why, for the guide to say, from where you stand (north, west) to a place.
+-- { shut = true } where you stand surely on a floor nothing leads out of on foot (a ledge you fell to, a room
+-- whose door locks behind you). door: the locked door you can't open nearest you when shut, else nearest the
+-- place, within Tier.DOOR_NEAR yards: { key, pick, lever (a lever opens it from one side) }. nil while it is
+-- still looked into, and where no ground is known.
+Tier.DOOR_NEAR = 300
+function T.NoWay(world, north, west, toNorth, toWest)
+	local data = T.data.nodes[world]
+	if not data or not T.Has(world) then return nil end
+	local shut = Tier.Shut(world, data, north, west)
+	if shut == "working" then return nil end
+	local why = { shut = shut or nil }
+	local doors = T.data.doors and T.data.doors[world]
+	local nearN, nearW = north, west
+	if not shut then nearN, nearW = toNorth, toWest end
+	local least = Tier.DOOR_NEAR * Tier.DOOR_NEAR
+	for index = 1, doors and #doors - Tier.DOOR + 1 or 0, Tier.DOOR do
+		if not Tier.Opens(doors[index + 7], doors[index + 8]) then
+			for _, at in ipairs({ index, index + 3 }) do
+				local far = (doors[at] - nearN) ^ 2 + (doors[at + 1] - nearW) ^ 2
+				if far < least then
+					least = far
+					why.door = { key = doors[index + 7], pick = doors[index + 8], lever = doors[index + 9] > 0 }
+				end
+			end
+		end
+	end
+	return why
+end
+
+-- Whether you stand surely on a floor of a pocket nothing leads out of on foot: true, false, or "working".
+-- Surely: picked, or a creature by you stands on it (Tier.SURE), where you were last seen.
+function Tier.Shut(world, data, north, west)
+	local rider = Tier.rider
+	if not rider.floor or rider.world ~= world or not rider.north
+		or (north - rider.north) ^ 2 + (west - rider.west) ^ 2 > Tier.LED * Tier.LED
+		or not (Tier.pick ~= nil or Tier.SURE[rider.how]) then
+		return false
+	end
+	local ground = GroundOf(world, data)
+	local row, col = Stand(data, north, west)
+	if not ground or not row then return false end
+	local key = Tier.At(data, ground, row, col, north, west)
+	if select(3, What(data, key)) or (data.liftOut and data.liftOut[key]) then return false end
+	local out = Pocket.Exit(data, ground, world, north, west, row, col)
+	if out == "working" then return "working" end
+	return out == nil
 end
 
 -- The level a floor is on (T.GROUND, T.UNDER, T.ABOVE).
@@ -6129,8 +6569,9 @@ end
 --   "seen"    a creature near them stands on it (T.Sighted; rider.by: its name)
 --   "game"    the game's indoors or out picked it from the floors there (Tier.Heard)
 --   "guess"   nothing above: what most things round them stand at, or the quickest
+--   "kept"    the floor they were on as they died or left, back at the same spot (Tier.Unkeep)
 -- Walking on keeps it. Walking through a wall of it (no step leads on) puts it in doubt again.
--- Over a guess the game's word wins once it holds Tier.DOUBT looks in a row; over anything surer it
+-- Over a guess or a kept floor the game's word wins once it holds Tier.DOUBT looks in a row; over anything surer it
 -- doesn't: some caves the game calls out of doors. A creature's word wins over all but yours (T.Pick).
 Tier.DOUBT = 4                 -- looks (seconds) the game's word has to hold to put a guess right
 Tier.SIGHT_NEAR = 45           -- yards: a creature's word counts this near where it was seen
@@ -6169,7 +6610,8 @@ function Tier.SettleFloor(world, north, west, data, ground)
 			return
 		end
 	end
-	if rider.how ~= "guess" or not rider.floor or Tier.Inside() then
+	-- (A guess, or a floor kept from before you died or left: the game's word, heard a while, puts it right.)
+	if (rider.how ~= "guess" and rider.how ~= "kept") or not rider.floor or Tier.Inside() then
 		rider.doubt = 0
 		return
 	end
@@ -6248,6 +6690,22 @@ function Tier.Follow(world, north, west, now, up)
 			end
 		elseif count == 1 then
 			first = seen[1]
+		end
+		-- (Back where you died or left: the floor you were on then. Let go at the first look, used or not.)
+		if not up then
+			local kept, keptHow = Tier.Unkeep(data, ground, world, north, west, seen, count)
+			if kept and not first then
+				-- (Where the game's word names one floor, that one: what was kept may have been wrong.)
+				local named, heard = Tier.Heard(data, ground, seen, count)
+				if heard and named == 1 and seen[1] ~= kept then
+					first, how = seen[1], "game"
+				else
+					first, how = kept, keptHow
+				end
+			end
+		end
+		if first or up then
+			-- (Known above.)
 		elseif Tier.landed then
 			-- Nearest the flight master's height (Tier.LandedAt). The topmost if none is known.
 			local at = type(Tier.landed) == "number" and Tier.landed
@@ -6416,6 +6874,48 @@ function T.Sighted(world, north, west, look, up, name)
 	Tier.Again()
 end
 
+-- The floor you were on, kept as you die and as you log out or reload (ShyWayDB.floors, by character: { world,
+-- north, west, look, up, how, pick }). Nothing moves you meanwhile, or not far: you come back where you died, or
+-- where you left. So the first look back within KEPT_NEAR yards of it takes that level again, nearest its height,
+-- and what you picked. Used once, near there or not. (A reload in a tunnel stays in the tunnel.)
+Tier.KEPT_NEAR = 40            -- yards: a body is taken back within some 40 of where it fell
+local function Kept()
+	local saved = T.Saved()
+	if type(saved.floors) ~= "table" then saved.floors = {} end
+	return saved.floors, UnitGUID("player") or "?"
+end
+function Tier.Keep()
+	local data = rider.world and T.data.nodes[rider.world]
+	if not (rider.floor and rider.ground and rider.many and data) then return end
+	local floors, who = Kept()
+	floors[who] = { world = rider.world, north = rider.north, west = rider.west, look = Tier.LookOf(rider.ground, rider.floor),
+		up = FloorHeight(data, rider.ground, rider.floor), how = rider.how, pick = Tier.pick }
+end
+-- The floor kept for this spot among ids[1 .. count], and how it was known; nil where none is. Let go either way.
+function Tier.Unkeep(data, ground, world, north, west, ids, count)
+	local floors, who = Kept()
+	local kept = floors[who]
+	-- (Not while dead: a creature pointed at looks before you're back.)
+	if not kept or UnitIsDeadOrGhost("player") then return nil end
+	floors[who] = nil
+	if kept.world ~= world or (kept.north - north) ^ 2 + (kept.west - west) ^ 2 > Tier.KEPT_NEAR * Tier.KEPT_NEAR then return nil end
+	local best, least
+	for index = 1, count do
+		local id = ids[index]
+		if Tier.LookOf(ground, id) == kept.look then
+			local high = FloorHeight(data, ground, id)
+			local off = (high and kept.up) and math.abs(high - kept.up) or 0
+			if not least or off < least then best, least = id, off end
+		end
+	end
+	if best and kept.pick ~= nil then Tier.pick = kept.pick end
+	return best, kept.how == "guess" and "guess" or "kept"
+end
+local keeping = CreateFrame("Frame")
+keeping:RegisterEvent("PLAYER_DEAD")
+keeping:RegisterEvent("PLAYER_LOGOUT")
+keeping:SetScript("OnEvent", function() Tier.Keep() end)
+
 -- Looked at again where you were last seen (a second ago at the most): what you said, or a creature, shows at once.
 function Tier.Again()
 	if rider.world and rider.north then T.Saw(rider.world, rider.north, rider.west, GetTime()) end
@@ -6506,6 +7006,7 @@ moves:SetScript("OnEvent", function(_, event, spell, base)
 		C_Timer.After(0, function()
 			movesSoon = nil
 			Moves()
+			if Tier.Doorways() then Tier.News("moves") end
 		end)
 		return
 	end
@@ -6514,9 +7015,16 @@ moves:SetScript("OnEvent", function(_, event, spell, base)
 		return
 	end
 	Moves()
+	if (event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_LEVEL_UP") and Tier.Doorways(true) then Tier.News("moves") end
 end)
 -- A fall or water spell learned (the spellbook, said by ShyCore only when it really changed).
 Shy:On("SHY_SPELLS", function() Moves() end)
+-- A key comes with a loot or a mail (above); Lockpicking with practice.
+Tier.picks = CreateFrame("Frame")
+Tier.picks:RegisterEvent("SKILL_LINES_CHANGED")
+Tier.picks:SetScript("OnEvent", function()
+	if Tier.Doorways(true) then Tier.News("moves") end
+end)
 
 -- Shy.Way.Moves() -> the yards a drop may be now (0: none) and the spell that slows the fall; whether
 -- water is walked on and by which spell; the yards a steered glide may come down and its spell.
@@ -6588,6 +7096,7 @@ Tier.Look = Shy.Clocked("ground: which floor you stand on", function()
 	local now = GetTime()
 	Tier.lookedAt = now
 	if UnitOnTaxi("player") or UnitIsDeadOrGhost("player") then
+		if not UnitOnTaxi("player") and rider.floor then Tier.Keep() end
 		rider.floor = nil
 		Tier.flying = UnitOnTaxi("player") or nil
 		return
@@ -6598,6 +7107,10 @@ Tier.Look = Shy.Clocked("ground: which floor you stand on", function()
 	local world, north, west = Shy.Here(true)
 	if landed then Tier.landed = world and Tier.LandedAt(world, north, west) or true end
 	if world then T.Saw(world, north, west, now) end
+	if Shy.Moving and not Shy.Moving() then
+		Tier.stillLooks = Tier.stillLooks + 1
+		Tier.Watch()
+	end
 end)
 Tier.LOOK = 1                  -- seconds between looks while you move
 -- (A look just taken, as you stopped or the ground came in: the ticker's waits its second.)
@@ -6606,9 +7119,14 @@ function Tier.Looking()
 end
 -- The ticker on while there is something to look at, off while there isn't.
 -- (On a flight there is no floor to stand on: it rests from take-off to landing, SHY_FLIGHT.)
+-- (Standing still on a floor that is a guess where floors stand over each other, a few looks more: the game's
+-- word puts it right only once it holds Tier.DOUBT looks. Back to life in a tunnel, nobody walked.)
+Tier.stillLooks = 0
 function Tier.Watch()
 	local moving = not Shy.Moving or Shy.Moving()
-	local want = moving and not T.asleep and next(T.data.floors) ~= nil and not UnitOnTaxi("player")
+	if moving then Tier.stillLooks = 0 end
+	local doubting = rider.many and (rider.how == "guess" or rider.how == "kept") and Tier.stillLooks <= Tier.DOUBT
+	local want = (moving or doubting) and not T.asleep and next(T.data.floors) ~= nil and not UnitOnTaxi("player")
 	if want and not Tier.looking then
 		Tier.looking = C_Timer.NewTicker(Tier.LOOK, Tier.Looking)
 	elseif not want and Tier.looking then
@@ -6621,10 +7139,21 @@ Shy:On("SHY_MOVING", function(moving)
 	if not moving then Tier.Look() end
 	Tier.Watch()
 end)
--- (ShyWay turned off or on, a world's ground come in.)
+-- (ShyWay turned off or on, a world's ground come in. The floor you're on in doubt, or no more.)
 Shy:On("SHY_TERRAIN", function(why)
 	if why == "ground" then Tier.Look() end
-	if why == "ground" or why == "way" then Tier.Watch() end
+	if why == "ground" or why == "way" or why == "floor" then Tier.Watch() end
+end)
+-- (Back to life, or the game's indoors changed: where you stand, looked at again. A moment on: the game's
+-- indoors is the new one by then.)
+Tier.woke = CreateFrame("Frame")
+for _, event in ipairs({ "PLAYER_ALIVE", "PLAYER_UNGHOST", "ZONE_CHANGED_INDOORS" }) do Tier.woke:RegisterEvent(event) end
+Tier.woke:SetScript("OnEvent", function()
+	C_Timer.After(1, function()
+		Tier.stillLooks = 0
+		Tier.Look()
+		Tier.Watch()
+	end)
 end)
 -- (Taken off: in the air, and nothing more to look at. Landed: where you stand, and on as you move.)
 Shy:On("SHY_FLIGHT", function()
@@ -6936,54 +7465,114 @@ end
 -- the place. Its rim is where that ground can be left: each step off it that can't be taken back. Where you
 -- come down is where you most likely go up. So the lowest of those steps, near whoever asks, is taken for
 -- the foot of the way up, and they are led there (Trail.lua).
---   Tier.Foot(world, north, west, toNorth, toWest, level, up) -> north, west of the foot; nil, "working"
---     while the search from the place has more to do (a little a call); nil where the place is on too
+--   Tier.Foot(world, north, west, toNorth, toWest, level, up, idle) -> north, west of the foot; nil, "working"
+--     while the search from the place has more to do (a little a call; none with idle, which only reads what
+--     the ground's own turns have done); nil where the place is on too
 --     much ground to be a ledge (Rim.MOST), or nothing leaves it.
+--   Tier.Sealed(world, toNorth, toWest, level, up, kept, idle) -> true where nobody can walk to the place: every
+--     floor it is on is ground its land's heart doesn't reach, and no lift leads there. false where someone can;
+--     nil while that isn't known yet (its search still taking in its floors, or no room for one). kept: only
+--     from a search already made (nil where there is none). idle: its floors not taken in here.
+function Tier.Sealed(world, toNorth, toWest, level, up, kept, idle)
+	Tier.refused = false
+	local search = SearchFor(world, toNorth, toWest, nil, level, up, kept)
+	if not search then return nil end
+	if search.nowhere or search.wall then return false end
+	if search.plant and (idle or not Tier.Run(search.plant)) then return nil end
+	return Tier.SealedOf(search)
+end
+-- The same of a search whose goals are in. Once its search is done the answer stands (search.sealed): what
+-- leads there is all known.
+function Tier.SealedOf(search)
+	if search.sealed ~= nil then return search.sealed end
+	if search.nowhere or search.wall or search.plant then return false end
+	local data, any = search.data, false
+	-- (Its search done: sealed where none of what leads there is ground anyone can walk to. A ledge's kind is
+	-- shared by every such ledge of its body, so a lift onto one would open them all below. A way in found
+	-- floor by floor leads from such ground: not sealed.)
+	if search.done and not search.far and search.looked < Tier.Rim.MOST then
+		for key, have in Tier.Costs(search) do
+			if have % 2 == 1 then
+				local body, reached = What(data, key)
+				if body == 0 or reached then
+					search.sealed = false
+					return false
+				end
+				any = true
+			end
+		end
+		search.sealed = any
+		return any
+	end
+	for goal in pairs(search.goalAt) do
+		local body, reached = What(data, goal)
+		-- (A pocket too small to be a body, or ground the heart reaches: not sealed.)
+		if body == 0 or reached or Tier.Reaches(data, body * 4 + 3, Kind(data, goal)) then return false end
+		any = true
+	end
+	return any
+end
 Tier.Rim = {
 	MOST = 12000,              -- nodes a place may be walked to from and still be a ledge (the widest known, a mountain's
 	                           -- whole top: some 3,600)
 	STEP = 768,                -- nodes of its search looked at a call
-	KEPT = 64,                 -- steps off it kept for a place: the lowest
-	CLIMB = 4,                 -- seconds a yard of height counts for in choosing one: a low step before a near one
+	CLIMB = 4 / TICK,          -- ticks a yard of height counts for in choosing a step: a low step before a near one
 }
--- The steps off what a done search reached, the lowest first: { north, west, drop, on }, `on` the seconds
--- from the step to the place. Those onto ground anyone can walk to (REACHED) where there are any: a step
--- onto another ledge leads nowhere. Onto dry land where there is any. false for none.
+-- The steps off what a done search reached, by the key each leads onto: { key, north, west, up, drop, on, row,
+-- col }, `on` the ticks from the step to the place, `drop` the yards it goes down (the least of both where many
+-- lead onto one). In three lists: onto ground anyone can walk to (REACHED), onto other ground nobody can (another
+-- ledge: it leads nowhere), into water.
+-- Every tier's links out count, not only a tier 0's to the tiers 0 round it: a knob may be a tier of its own,
+-- left only by a link to the ground under it.
+Tier.rimOuts = {}
 function Tier.RimOf(search)
-	local Rim, data = Tier.Rim, search.data
-	local open, shut, wet = {}, {}, {}
+	local rim = { open = {}, shut = {}, wet = {} }
+	local data, outs, climb = search.data, Tier.rimOuts, Tier.Rim.CLIMB
+	local function Off(beside, up, on)
+		if CostAt(search, beside) ~= nil then return end
+		local north, west, swum, _, low, _, what = Tier.Place(data, beside)
+		if not north then return end
+		local list = swum and rim.wet or (floor(what / REACHED) % 2 == 1 and rim.open or rim.shut)
+		local drop = max(0, (up or 0) - (low or 0))
+		local step = list[beside]
+		if step and step.on + step.drop * climb <= on + drop * climb then return end
+		if not step then
+			local base = beside % Tier.SPAN
+			step = { key = beside, north = north, west = west, up = low, row = floor(base / STRIDE), col = base % STRIDE }
+			list[beside] = step
+		end
+		step.on, step.drop = on, drop
+	end
 	for node, have in Tier.Costs(search) do
-		if have % 2 == 1 and node < Tier.SPAN then
-			local row, col = floor(node / STRIDE), node % STRIDE
-			local tile, at = Record(data, row, col)
-			if tile then
-				local _, _, _, _, up = Place(data, row, col, tile, at)
-				for way = 1, 8 do
-					local beside = node + ROW[way] * STRIDE + COL[way]
-					if byte(tile, at + 2 + way) > 0 and CostAt(search, beside) == nil then
-						local north, west, swum, _, low, _, what = Tier.Place(data, beside)
-						if north then
-							local list = swum and wet or (floor(what / REACHED) % 2 == 1 and open or shut)
-							list[#list + 1] = { north = north, west = west, drop = max(0, (up or 0) - (low or 0)),
-								on = floor(have / KEPT) * TICK }
-						end
-					end
+		if have % 2 == 1 then
+			local on = floor(have / KEPT)
+			local _, _, _, _, up = Tier.Place(data, node)
+			if node < Tier.SPAN then
+				local row, col = floor(node / STRIDE), node % STRIDE
+				local tile, at = Record(data, row, col)
+				for way = 1, tile and 8 or 0 do
+					if byte(tile, at + 2 + way) > 0 then Off(node + ROW[way] * STRIDE + COL[way], up, on) end
 				end
 			end
+			for index = 1, Tier.Outs(data, node, outs), 2 do Off(outs[index], up, on) end
 		end
 	end
-	local steps = #open > 0 and open or #shut > 0 and shut or wet
-	if #steps == 0 then return false end
-	table.sort(steps, function(a, b)
-		if a.drop ~= b.drop then return a.drop < b.drop end
-		if a.north ~= b.north then return a.north < b.north end
-		return a.west < b.west
-	end)
-	for index = #steps, Rim.KEPT + 1, -1 do steps[index] = nil end
-	return steps
+	return rim
 end
 
-function Tier.Foot(world, north, west, toNorth, toWest, level, up)
+-- The best of a list of steps for someone at node (row, col): the least ticks to the place by it, the walk to
+-- the step reckoned as the search's own guess does. nil for none.
+function Tier.RimBest(list, row, col)
+	local best, least
+	local climb = Tier.Rim.CLIMB
+	for key, step in pairs(list) do
+		local ticks = step.on + step.drop * climb + Guess(step.row, step.col, row, col)
+		if not least or ticks < least or (ticks == least and key < best.key) then best, least = step, ticks end
+	end
+	return best
+end
+
+function Tier.Foot(world, north, west, toNorth, toWest, level, up, idle)
 	Tier.refused = false
 	local search = SearchFor(world, toNorth, toWest, nil, level, up)
 	-- (Refused room, or the place still being read: no answer yet.)
@@ -6992,10 +7581,10 @@ function Tier.Foot(world, north, west, toNorth, toWest, level, up)
 	if search.plant and not Tier.Run(search.plant) then return nil, "working" end
 	if search.nowhere then return nil end
 	local Rim = Tier.Rim
+	local row, col, node = From(search.data, north, west, world)
+	if not node or search.looked >= Rim.MOST then return nil end
 	if not search.done then
-		if search.looked >= Rim.MOST then return nil end
-		local _, _, node = From(search.data, north, west, world)
-		if not node then return nil end
+		if idle then return nil, (not search.far) and "working" or nil end
 		Steer(search, node)
 		if search.far then return nil end
 		-- (As far as the frame's share for asks reaches, PLANT_LEAST at the least: ground read for the first time is slow.)
@@ -7006,16 +7595,25 @@ function Tier.Foot(world, north, west, toNorth, toWest, level, up)
 		spent = spent + debugprofilestop() - began
 		if not search.done then return nil, (not search.far and search.looked < Rim.MOST) and "working" or nil end
 	end
-	if search.rim == nil then search.rim = Tier.RimOf(search) end
-	local steps = search.rim
-	if not steps then return nil end
-	local pace = T.Pace and T.Pace() or WALK
-	local best, least
-	for _, step in ipairs(steps) do
-		local seconds = sqrt((step.north - north) ^ 2 + (step.west - west) ^ 2) / pace + step.on + step.drop * Rim.CLIMB
-		if not least or seconds < least then best, least = step, seconds end
+	local rim = search.rim
+	if not rim then
+		rim = Tier.RimOf(search)
+		search.rim = rim
 	end
+	local best = Tier.RimBest(rim.open, row, col) or Tier.RimBest(rim.shut, row, col) or Tier.RimBest(rim.wet, row, col)
+	if not best then return nil end
 	return best.north, best.west
+end
+
+-- Shy.Way.Sealed(world, north, west, toNorth, toWest, level, up) -> nil where someone can walk to the place, or
+-- that isn't known yet; else true, then the foot of the way up nearest north, west (Tier.Foot: nil, "working"
+-- while it is looked for; nil where there is none). The place as T.Ask takes it, on the same search. Begins no
+-- search: known once a walk there has been asked (T.Ask). idle: no step of that search either, only what it has.
+function T.Sealed(world, north, west, toNorth, toWest, level, up, idle)
+	if level == T.NOWHERE then return nil end
+	level = Tier.Asked(world, toNorth, toWest, level, up)
+	if not Tier.Sealed(world, toNorth, toWest, level, up, true, idle) then return nil end
+	return true, Tier.Foot(world, north, west, toNorth, toWest, level, up, idle)
 end
 
 -- What finding ways over the ground has cost, as numbers: the counters, with what is kept now worked out

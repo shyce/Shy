@@ -476,6 +476,35 @@ function F.Search(text, quick, found, count)
 	return list, waits
 end
 
+-- The finder's search for another addon, each result placed: your route's stops first, then places, quests,
+-- creatures, objects and items, as F.Search finds them. { group, kind, name, detail, map, x, y (shares of the map),
+-- yards } each; one with no place on any map is left out. Asked, it searches once; unasked it costs nothing.
+local GROUP = { stops = "Your stops", places = "Places", quests = "Quests", npcs = "Creatures", objects = "Objects",
+	items = "Items" }
+function F.Places(text)
+	local out = {}
+	local typed = strtrim(text or ""):lower()
+	if #typed < 2 then return out end
+	for _, stop in ipairs(ns.Plan and ns.char and ns.Plan.List() or {}) do
+		if (stop.title or ""):lower():find(typed, 1, true) and stop.map and stop.x then
+			out[#out + 1] = { group = GROUP.stops, kind = "stops", name = stop.title, detail = stop.where, map = stop.map,
+				x = stop.x / 10000, y = stop.y / 10000, yards = W.Distance(stop.map, stop.x, stop.y) }
+		end
+	end
+	for _, result in ipairs((F.Search(text, true))) do
+		if result.kind and result.ids then
+			Finish(result)
+			local at = result.nearest
+			if at and at.map and at.x then
+				out[#out + 1] = { group = GROUP[result.kind] or result.kind, kind = result.kind, name = result.name,
+					detail = result.detail, map = at.map, x = at.x / 10000, y = at.y / 10000, yards = result.yards,
+					id = result.ids[1] }
+			end
+		end
+	end
+	return out
+end
+
 -- Where an item comes from, nearest first (no place known last): { kind = "npc" | "object" | "vendor", id, name,
 -- chance, level, map, x, y (shares of the map), yards } each; nil for an item the data doesn't know.
 local SOURCE_KIND = { n = "npc", o = "object", v = "vendor" }
@@ -687,33 +716,35 @@ local function Add(result, at)
 	ns.Plan.Add(place, at)
 end
 
--- A result's menu: go there next (on top of your route), or put it before one of its stops.
+-- A result's menu, in the words of every other ShyQuest menu (ns.SAY): being taken there is the main action (it
+-- goes on top of your route), then adding it before one of your route's stops, showing it on the map, and sending
+-- the place to someone.
 local function Route(owner, result)
 	Shy.UI.DropMenu(owner, function(root)
+		local SAY = ns.SAY
 		root:CreateTitle(result.name)
-		root:CreateButton("Go here next", function() Add(result) end)
+		local take = root:CreateButton(SAY.take, function() Add(result) end)
+		take:SetIcon(UI.MenuGlyph("route"))
+		take:SetPrimary()
 		local stops = ns.Plan.List()
 		if #stops > 0 then
-			local before = root:CreateButton("Add before")
+			local before = root:CreateButton("Add before a stop")
+			before:SetIcon(UI.MenuGlyph("first"))
 			for i, stop in ipairs(stops) do
 				before:CreateButton(("%d. %s"):format(i, stop.title), function() Add(result, i) end)
 			end
 		end
-		root:CreateButton("Show on the map", function() Show(result) end)
+		root:CreateButton(SAY.map, function() Show(result) end):SetIcon(UI.MenuGlyph("point"))
 		if ns.ShareMenu then ns.ShareMenu(root, function() return Place(result) end) end
 		-- (An item can be farmed: ShyFarm's rows.)
 		local farm = Shy.addons.Farm
 		if result.kind == "items" and farm and farm.FarmMenu then farm:FarmMenu(root, result.ids[1]) end
-	end)
+	end, { row = owner })   -- (owner: the whole result row, so the menu opens from it)
 end
 
--- (A place can go to someone as a route of theirs only while ShyWay is on: ns.ShareMenu. Asked each time: it may
--- be turned off or on with no reload.)
-local HINTS = {
-	with = { { "left", "More about it" }, { "right", "Go here next, or share it" } },
-	without = { { "left", "More about it" }, { "right", "Go here next" } },
-}
-local function Hints() return Shy.Way.missing and HINTS.without or HINTS.with end
+-- A result row's mouse hints: a click opens what it is in the window beside this one, a right click opens its menu.
+local HINTS = { { "left", "More about it" }, { "right", ns.SAY.options } }
+local function Hints() return HINTS end
 
 -- A click on a row: what it is, in the window beside this one (Detail.lua), with the ways on from there: onto your
 -- route, onto the map, and for a chain of quests, your guide stepping aside for it.
@@ -841,7 +872,7 @@ local function FavTip(row)
 	local farm, entry = Shy.addons.Farm, row.entry
 	if not (farm and entry) then return end
 	UI.Tip(row, entry.name, nil, { sections = { { title = "Your farming", rows = farm:StatRows(entry.item) } },
-		hints = { { "left", entry.goal and ("Farm " .. entry.goal .. " again") or "Farm it again" }, { "right", "More" } },
+		hints = { { "left", entry.goal and ("Farm " .. entry.goal .. " again") or "Farm it again" }, { "right", ns.SAY.options } },
 		at = UI.Beside(box, row) })
 end
 
@@ -850,18 +881,18 @@ local function FavMenu(row)
 	if not (farm and entry) then return end
 	Shy.UI.DropMenu(row, function(root)
 		root:CreateTitle(entry.name)
-		root:CreateButton(entry.goal and ("Farm " .. entry.goal .. " again") or "Farm it again", function() FarmIt(entry, entry.goal) end)
+		root:CreateButton(entry.goal and ("Farm " .. entry.goal .. " again") or "Farm it again", function() FarmIt(entry, entry.goal) end):SetPrimary()
 		local count = root:CreateButton("Farm this many")
 		for _, n in ipairs({ 5, 10, 20, 40 }) do count:CreateButton(tostring(n), function() FarmIt(entry, n) end) end
-		root:CreateButton("Show on the map", function()
+		root:CreateButton(ns.SAY.map, function()
 			Show({ kind = "items", name = entry.name, ids = entry.ids, points = entry.points, exact = entry.exact })
-		end)
+		end):SetIcon(UI.MenuGlyph("point"))
 		root:CreateDivider()
-		root:CreateButton("No longer a favorite", function()
+		root:CreateButton("Remove from favorites", function()
 			local now = Shy.addons.Farm
 			if now then now:Favorite(entry.item, false) end
 		end)
-	end)
+	end, { row = row })
 end
 
 local function FavRow(i)
@@ -1001,7 +1032,7 @@ local function Row(i)
 	row.add:SetScript("OnClick", function(self) Add(self:GetParent().result) end)
 	row.add:SetScript("OnEnter", function(self)
 		UI.Tint(self.glyph, C.text)
-		UI.Tip(self, "Go here next", nil, { side = "CURSOR" })
+		UI.Tip(self, ns.SAY.take, nil, { side = "CURSOR" })
 	end)
 	row.add:SetScript("OnLeave", function(self)
 		UI.Tint(self.glyph, C.hot)
@@ -1544,22 +1575,31 @@ local function StopTip(row)
 	Tips.Double(lines, stop.title, Minutes(leg and leg.seconds), C.text, C.hot)
 	Tips.Line(lines, stop.where, C.dim)
 	for _, ride in ipairs(leg and leg.rides or {}) do Tips.Line(lines, ride, C.text) end
-	Tips.Open(row, lines, { hints = { { "left", "See it on the map, or drag to reorder" }, { "right", Shy.Way.missing and "Remove, go here first" or "Remove, go here first or share it" } } })
+	Tips.Open(row, lines, { hints = { { "left", ns.SAY.map .. ", or drag to reorder" }, { "right", ns.SAY.options } } })
 end
 
--- A stop's menu.
+-- The menu of one stop of your route, in the route planner: moving it in the order (the same words as the taken
+-- guide steps' menu, ns.SAY), taking it off, sending the place to someone. Clearing the whole route is last, in the
+-- warning color, and asks for a second click: nothing brings a cleared route back.
 local function StopMenu(row)
 	local i = row.index
 	Shy.UI.DropMenu(row, function(root)
+		local SAY = ns.SAY
 		root:CreateTitle(row.stop.title)
-		if i > 1 then root:CreateButton("Go here first", function() ns.Plan.Move(i, 1) end) end
-		if i > 1 then root:CreateButton("Earlier", function() ns.Plan.Move(i, i - 1) end) end
-		if i < #ns.Plan.List() then root:CreateButton("Later", function() ns.Plan.Move(i, i + 1) end) end
-		root:CreateButton("Remove", function() ns.Plan.Remove(i) end)
+		if i > 1 then
+			root:CreateButton(SAY.top, function() ns.Plan.Move(i, 1) end):SetIcon(UI.MenuGlyph("first"))
+			root:CreateButton(SAY.up, function() ns.Plan.Move(i, i - 1) end):SetIcon(UI.MenuGlyph("route"))
+		end
+		if i < #ns.Plan.List() then
+			root:CreateButton(SAY.down, function() ns.Plan.Move(i, i + 1) end):SetIcon(UI.MenuGlyph("later"))
+		end
+		root:CreateButton(SAY.untake, function() ns.Plan.Remove(i) end):SetIcon(UI.MenuGlyph("back"))
 		if ns.ShareMenu then ns.ShareMenu(root, row.stop) end
 		root:CreateDivider()
-		root:CreateButton("Clear my route", function() ns.Plan.Clear() end)
-	end)
+		local clear = root:CreateButton(SAY.clear, function() ns.Plan.Clear() end)
+		clear:SetDanger()
+		clear:SetConfirm(SAY.clearSure)
+	end, { row = row })
 end
 
 -- A stop of the route: its number on the route's mark, its name, where it is and the rides to it, the
@@ -1973,7 +2013,7 @@ FarmTip = function(row)
 			farm:ItemLines(f.id, function(left, right) Tips.Double(lines, left, right, C.dim, C.alert, true) end)
 		end
 	end
-	Tips.Open(row, lines, { hints = { { "left", picker and picker.pick and "Pick this" or "Farm it" }, { "right", "More" } } })
+	Tips.Open(row, lines, { hints = { { "left", picker and picker.pick and "Pick this" or "Farm it" }, { "right", ns.SAY.options } } })
 end
 
 FarmMenu = function(row, result)
@@ -1982,9 +2022,9 @@ FarmMenu = function(row, result)
 	Shy.UI.DropMenu(row, function(root)
 		root:CreateTitle(result.name)
 		if picker and picker.pick then
-			root:CreateButton("Pick this", function() Pick(result) end)
+			root:CreateButton("Pick this", function() Pick(result) end):SetPrimary()
 		elseif f.kind == "creature" then
-			root:CreateButton("Farm it", function() Pick(result) end)
+			root:CreateButton("Farm it", function() Pick(result) end):SetPrimary()
 			local best = farm and farm.KillWorth and select(2, farm:KillWorth(f.id, 8))
 			if best and #best > 0 then
 				local one = root:CreateButton("Just one of its drops")
@@ -1993,7 +2033,7 @@ FarmMenu = function(row, result)
 				end
 			end
 		else
-			root:CreateButton("Farm it", function() Pick(result) end)
+			root:CreateButton("Farm it", function() Pick(result) end):SetPrimary()
 			local count = root:CreateButton("Farm this many")
 			for _, n in ipairs({ 5, 10, 20, 40 }) do count:CreateButton(tostring(n), function() Pick(result, nil, n) end) end
 			if farm and farm.Favorite then
@@ -2004,9 +2044,9 @@ FarmMenu = function(row, result)
 			end
 		end
 		root:CreateDivider()
-		root:CreateButton("Show on the map", function() Show(result) end)
-		root:CreateButton("Go here next", function() Add(result) end)
-	end)
+		root:CreateButton(ns.SAY.take, function() Add(result) end):SetIcon(UI.MenuGlyph("route"))
+		root:CreateButton(ns.SAY.map, function() Show(result) end):SetIcon(UI.MenuGlyph("point"))
+	end, { row = row })
 end
 
 -- The quests' words are searched in turns (Seek.Start, Seek.Go), a little a frame. The rows of the last answer stay

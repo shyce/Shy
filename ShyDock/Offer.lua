@@ -952,6 +952,7 @@ local function Suited(plan)
 	if style == "healer" and not ns.Console.Fits(style, UIParent:GetWidth(), UIParent:GetHeight()) then style = "healerside" end
 	return style and ns.Console.STYLES[style] and style or nil
 end
+O.Suited = Suited   -- (the Screen room's "Try" on your own layout: the layout your build's role has)
 
 S.Step({
 	id = "screen", order = 20, title = "Screen", glyph = "window", guided = true,

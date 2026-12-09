@@ -346,14 +346,13 @@ function P.AnyLoose()
 	return next(ns.char.loose) ~= nil
 end
 
--- A piece's menu (its mover's right-click, and Move.lua's stand-in).
+-- A piece's menu (its mover's right-click, and Move.lua's stand-in): one tick, on while the piece stands on its
+-- own, out of the cooldown manager (placed, or still waiting to be).
 function P.Menu(root, piece)
 	local key = piece.key
-	if ns.char.loose[key] then
-		root:CreateButton("Put back in the cooldown manager", function() P.SetLoose(key, false) end)
-	else
-		root:CreateButton("Take out of the cooldown manager", function() P.SetLoose(key, true) end)
-	end
+	local own = root:CreateCheckbox("On its own", function() return ns.char.loose[key] and true or false end,
+		function() P.SetLoose(key, not ns.char.loose[key]) end)
+	own:SetTooltip("Ticked, it stands where you put it. Unticked, it is back in the cooldown manager.")
 end
 
 -- The vessel's controls on the editor's panel (built once, laid out each time): the bars' side as two

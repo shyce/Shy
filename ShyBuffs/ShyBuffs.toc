@@ -2,7 +2,7 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffBuffs|r
 ## Notes: Your buffs by the minimap, debuffs right under them |cff888888/shy buffs|r
 ## Author: Shyce Cream
-## Version: 5.7.2
+## Version: 5.7.3
 ## X-Date: 2026-12-08
 ## IconTexture: Interface\AddOns\ShyBuffs\Media\ShyBuffsMarkColor
 ## Dependencies: ShyCore

@@ -160,7 +160,9 @@ local function Build()
 	ghost.line:SetPoint("BOTTOMRIGHT")
 	ghost.line:SetHeight(K.LINE)
 	-- The carried thing's own words, in its own font: it has faded out over the place.
+	-- A font from the start: clearing text on a font string that never had one is an error.
 	ghost.name = ghost:CreateFontString(nil, "OVERLAY")
+	ghost.name:SetFontObject(UI.NameFont(UI.TYPE.small))
 	ghost.name:SetPoint("CENTER")
 	-- Its top and sides, a line each.
 	local px = UI.LINE

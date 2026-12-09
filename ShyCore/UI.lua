@@ -12602,7 +12602,12 @@ function UI.FadeIn(frame, seconds)
 		frame.shyFade = fade
 	end
 	-- (Begun again while it fades: to where it was going.)
-	if not FADE_IN.going[frame] then fade.to = frame:GetAlpha() end
+	if not FADE_IN.going[frame] then
+		-- A secret alpha (a range fade on it or a parent) can't be stepped: it just shows.
+		local to = frame:GetAlpha()
+		if issecretvalue(to) then return end
+		fade.to = to
+	end
 	fade.spent, fade.span = 0, math.max(seconds or 0, 0.01)
 	FADE_IN.going[frame] = fade
 	frame:SetAlpha(0)

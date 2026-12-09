@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.7.3 (8 Dec 2026)
+
+### Fixed
+- **ShyCore:** Carrying a piece to a new spot could throw an error over its name label. The label has a font from the start now
+- **ShyCore:** Pieces that fade in could throw an error when the game hid their opacity from us. They just appear now
+
 ## 5.7.2 (8 Dec 2026)
 
 ### Changed

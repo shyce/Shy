@@ -516,6 +516,8 @@ local function Build()
 		top = { order = 34, sample = Sample, passing = true, wrap = true,
 			empty = function() return (box.rows or 0) == 0 end },
 		-- On a deck: the deck's width, and the deck is its housing.
+		-- Never docked by hand, and nothing docks to it: it lives in the deck (at the top of the quests) or Shy.Top.
+		nodock = true, seat = false,
 		fit = function(_, width, own) tray:Fix(not own and width or nil) end,
 		docked = function() Lay() end,
 	})

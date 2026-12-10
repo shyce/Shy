@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.7.6 (10 Dec 2026)
+
+### Fixed
+- **Docking:** Docking was causing too many automatic layout shifts and breaking things
+- **Guides:** Game updates and docking
+- **Minimap:** Minimap docking iteration
+
+## 5.7.5 (9 Dec 2026)
+
+### Fixed
+- **Flight Masters:** Flights were fading HUD and collapsing minimap. Flight locations were not showing up in search
+
 ## 5.7.4 (9 Dec 2026)
 
 ### Fixed

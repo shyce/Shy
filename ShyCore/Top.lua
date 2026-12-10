@@ -104,7 +104,7 @@ end
 local S = { lead = {}, wrap = {}, plan = {}, applied = {}, inside = {}, now = {}, takes = {} }
 
 local function Gather(box)
-	if not box.foreign and Of(box) and not theirs[box] and not (box.awayFn ~= nil and box.awayFn() == true) then
+	if not box.foreign and Of(box) and not theirs[box] and not box.docked and not (box.awayFn ~= nil and box.awayFn() == true) then
 		local list = S.filling
 		list[#list + 1] = box
 		Watch(box)
@@ -308,10 +308,14 @@ Glide = Shy.Clocked("top: pieces gliding", function()
 	local now, any = GetTime(), false
 	local quiet = InCombatLockdown()
 	for box, g in pairs(gliding) do
-		local y, u = Along(g, now)
-		if quiet then y, u = g.to, 1 end
-		Home(box, y)
-		if u >= 1 then gliding[box] = nil else any = true end
+		if theirs[box] or box.docked then
+			gliding[box] = nil
+		else
+			local y, u = Along(g, now)
+			if quiet then y, u = g.to, 1 end
+			Home(box, y)
+			if u >= 1 then gliding[box] = nil else any = true end
+		end
 	end
 	if not any then glider:SetScript("OnUpdate", nil) end
 end)
@@ -429,6 +433,7 @@ end
 local function Given(box, point)
 	if giving or box.foreign or not Of(box) then return end
 	theirs[box] = not (Same(point, box.madePoint) or Same(point, gave[box])) or nil
+	if theirs[box] then gliding[box] = nil end
 	Soon()
 end
 
@@ -507,7 +512,7 @@ local width = 0
 function Widen()
 	local most = 0
 	for box, want in pairs(wants) do
-		if Of(box) and not theirs[box] and Showing(box) and (box == column.head or not HUD.IsPlaced(box))
+		if Of(box) and not theirs[box] and not box.docked and Showing(box) and (box == column.head or not HUD.IsPlaced(box))
 			and not (box.awayFn ~= nil and box.awayFn() == true) then
 			most = math.max(most, want + (Indent(box)))
 		end

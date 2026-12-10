@@ -911,12 +911,14 @@ function O.Wear(plan)
 	local gryphed = pick.gryphons ~= nil and ns.SetGryphons(pick.gryphons)
 	if not switched and not gryphed and Standing(pick) or not L.CanSetUp() then
 		Racks()
+		Shy:Fire("SHY_CONSOLE")
 		return
 	end
 	SetMenu(pick.drawer and true or false, pick.bags)
 	L.Wear(pick.size, pick.style, { grow = Grow(pick), step = Bars(pick), settle = switched }, function()
 		ns.T:Apply()
 		Racks()
+		Shy:Fire("SHY_CONSOLE")
 	end)
 end
 

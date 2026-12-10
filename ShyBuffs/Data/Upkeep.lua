@@ -279,7 +279,6 @@ ns.Upkeep = {
 			{ 19263 },   -- Deterrence
 			{ 6197 },   -- Eagle Eye
 			{ 1221404 },   -- Enchanted Flare
-			{ 13812, 14314, 14315 },   -- Explosive Trap
 			{ 1002 },   -- Eyes of the Beast
 			{ 5384 },   -- Feign Death
 			{ 415320 },   -- Flanking Strike

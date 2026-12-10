@@ -26,9 +26,13 @@ local ON_THE_ROAD = 3        -- quests tracked when the route's next zone is unk
 
 -- Hover details
 
+local function Active()
+	return Shy.addons.Quest == T
+end
+
 -- In a group Blizzard has already opened its tooltip with party progress: add to it. Solo, use Tips.Open.
 local function OnHeaderEnter(_, block, id, grouped)
-	if not T.db.tips or not L.entries[id] then return end
+	if not Active() or not T.db.tips or not L.entries[id] then return end
 	if grouped then
 		GameTooltip:AddLine(" ")
 		Tips.Quest(GameTooltip, id, false, true)
@@ -43,6 +47,7 @@ end
 
 -- EventRegistry announces only the enter; the leave is the section's own method.
 local function OnHeaderLeave(_, block)
+	if not Active() then return end
 	Tips.Close(block)
 end
 
@@ -63,6 +68,7 @@ local function NextQuest()
 end
 
 local function Mark()
+	if not Active() then return end
 	if ns.Look and ns.Look.SetLead then ns.Look.SetLead(NextQuest()) end
 end
 
@@ -480,15 +486,20 @@ local function SetupParking()
 	attic:SetAllPoints(UIParent)   -- the tracker measures its parent for its height
 	attic:Hide()
 	hooksecurefunc(ObjectiveTrackerFrame, "SetParent", function()
-		if parked and not parking then ParkSoon() end
+		if not (Active() and parked and not parking) then return end
+		if InCombatLockdown() and ObjectiveTrackerFrame:IsProtected() then
+			ParkSoon()
+		else
+			Park()
+		end
 	end)
 	for _, name in ipairs(OTHERS) do
 		local section = _G[name]
-		if section then hooksecurefunc(section, "Update", ParkSoon) end
+		if section then hooksecurefunc(section, "Update", function() if Active() then ParkSoon() end end) end
 	end
 	-- A quest waiting for a click is added and taken away through the quest section.
-	hooksecurefunc(QuestObjectiveTracker, "AddAutoQuestPopUp", function() ns.Refresh() end)
-	hooksecurefunc(QuestObjectiveTracker, "RemoveAutoQuestPopUp", function() ns.Refresh() end)
+	hooksecurefunc(QuestObjectiveTracker, "AddAutoQuestPopUp", function() if Active() then ns.Refresh() end end)
+	hooksecurefunc(QuestObjectiveTracker, "RemoveAutoQuestPopUp", function() if Active() then ns.Refresh() end end)
 	Park()
 end
 

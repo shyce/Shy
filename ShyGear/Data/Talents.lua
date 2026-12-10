@@ -19,7 +19,6 @@ ns.TALENTS = {
 	[129592] = { 16909, "Vengeance", { "crit", false, { 20, 40, 60, 80, 100 } } },
 	[129610] = { 1223242, "Natural Instinct", { "crit", false, { 10, 20 } }, { "healOf", { "int" }, { 12, 25 } } },
 	[129618] = { 17003, "Heart of the Wild", { "stat", { "int" }, { 2, 4, 6, 8, 10 } } },
-	[129646] = { 19168, "Lightning Reflexes", { "stat", { "agi" }, { 3, 6, 9, 12, 15 } } },
 	[129666] = { 19485, "Mortal Shots", { "crit", false, { 6, 12, 18, 24, 30 } } },
 	[129672] = { 1223984, "Careful Aim", { "apOf", { "int" }, { 20, 40, 60, 80, 100 } } },
 	[130026] = { 20257, "Divine Intellect", { "stat", { "int" }, { 2, 4, 6, 8, 10 } } },

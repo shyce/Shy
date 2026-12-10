@@ -456,8 +456,9 @@ end
 
 local carried   -- the map's piece (ShyCore's), once the header drags it
 
--- SHY_MINIMAP_PLACED is told only when the map stands otherwise than when it was last told: the map's, the cluster's
--- and its piece's rects, and the map's scale. (A drag asks every frame, mostly where it was.)
+-- SHY_MINIMAP_PLACED is told only when the map or its panel stands otherwise than when it was last told: the map's,
+-- the cluster's, its piece's and its panel's rects, the map's scale, and whether it is placed, folded or turned.
+-- (A drag asks every frame, mostly where it was.)
 local told = {}   -- the numbers last told, in that order
 local function Note(i, v)
 	if issecretvalue(v) then   -- (can't be compared: told)
@@ -481,7 +482,12 @@ local function Placed()
 	local changed = NoteRect(1, Minimap)
 	changed = NoteRect(5, MinimapCluster) or changed
 	changed = NoteRect(9, carried) or changed
-	changed = Note(13, Minimap:GetEffectiveScale()) or changed
+	changed = NoteRect(13, sunk and whole or under) or changed
+	changed = Note(17, Minimap:GetEffectiveScale()) or changed
+	changed = Note(18, placed) or changed
+	changed = Note(19, shut) or changed
+	changed = Note(20, sunk) or changed
+	changed = Note(21, under ~= nil and under:IsShown() or false) or changed
 	if changed then Shy:Fire("SHY_MINIMAP_PLACED") end
 end
 
@@ -1372,9 +1378,11 @@ local function Carry()
 end
 
 -- The game's own key hides and shows the map too: the fold follows it. (Hidden with the screen, the map is still
--- shown in its own right: IsShown.)
+-- shown in its own right: IsShown.) The away board hides it too, for a while: that is no fold of yours.
 local function Followed()
 	if own or not placed or editing then return end
+	local board = Shy.Immersion and Shy.Immersion.board
+	if board and board.HasMap and board.HasMap() then return end
 	local away = not Minimap:IsShown()
 	if away == shut then return end
 	ns.T.db.mapShut = away
@@ -1738,6 +1746,11 @@ ns.Module({
 		-- then, so the map is the same width at every login.
 		Shy:On("SHY_LOGIN", Again)
 		Shy:On("SHY_WINGS", Again)
+		local function StandNow()
+			if placed and not InCombatLockdown() then Stand() else Again() end
+		end
+		Shy:On("SHY_HUD_PLACES", StandNow)
+		Shy:On("SHY_CONSOLE", StandNow)
 		Minimap:HookScript("OnEnter", function() Wake() end)
 		-- The picture drawn again at the map's size: after each resize, as it shows, and once the world is in.
 		Minimap:HookScript("OnSizeChanged", Resized)

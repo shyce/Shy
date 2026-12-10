@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffHots|r
 ## Notes: Shows on health bars the healing your HoTs have left |cff888888/shy hots|r
 ## Author: Shyce Cream
-## Version: 5.7.4
-## X-Date: 2026-12-09
+## Version: 5.7.6
+## X-Date: 2026-12-10
 ## IconTexture: Interface\AddOns\ShyHots\Media\ShyHotsMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1

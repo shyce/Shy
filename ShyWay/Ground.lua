@@ -1940,7 +1940,8 @@ end
 -- of its own, it pauses once its turn is out (Tier.Pause) and goes on at the next ask or in the frames' share
 -- (T.Work). A task: fn(task) does it, after(task) once it is done, failed(task) after an error. A planter keeps a
 -- job of its own for Pocket.Joined, which a paused one holds on to. Those done with are kept for the next.
-Tier.planters, Tier.turns, Tier.taskList = {}, {}, {}   -- turns: [task] = true while it goes on in turns
+Tier.planters, Tier.turns, Tier.taskList, Tier.closeList = {}, {}, {}, {}   -- turns: [task] = true while it goes on in turns
+function Tier.ByOrder(a, b) return a._seq < b._seq end
 Tier.PLANT_LEAST = 0.5               -- ms a task gets when asked, the frame's share spent or not
 function Tier.Planter()
 	local job = {}
@@ -1987,7 +1988,11 @@ function Tier.Run(task, now, till)
 	if not till then spent = spent + took end
 	stats.ms = stats.ms + took
 	if ok and not done then
-		Tier.turns[task] = true
+		if not Tier.turns[task] then
+			Tier.turnSeq = (Tier.turnSeq or 0) + 1
+			task._seq = Tier.turnSeq
+			Tier.turns[task] = true
+		end
 		driver:Show()
 		return false
 	end
@@ -2417,6 +2422,7 @@ function T.Work(ms, spare)
 		listed = listed + 1
 		tasks[listed] = task
 	end
+	if listed > 1 then table.sort(tasks, Tier.ByOrder) end
 	for index = 1, listed do
 		if debugprofilestop() - began < ms then Tier.Run(tasks[index], nil, began + ms) end
 		tasks[index] = nil
@@ -2525,11 +2531,21 @@ function T.Work(ms, spare)
 	-- again at the next frame. Each SHY_TERRAIN has every listener work its route out anew.)
 	local closing = next(closePending) ~= nil
 	if closing then
-		local job = focus and focus.job
-		if job and closePending[job] then Tier.CloseWork(job, ms - (debugprofilestop() - began)) end
+		local focusJob = focus and focus.job
+		if focusJob and closePending[focusJob] then Tier.CloseWork(focusJob, ms - (debugprofilestop() - began)) end
+		local jobs, count = Tier.closeList, 0
 		for job in pairs(closePending) do
-			local whole = job.search == focus or (not alone and Tier.Wanted(job.search, now))
-			Tier.CloseWork(job, (whole and ms or spare) - (debugprofilestop() - began))
+			count = count + 1
+			jobs[count] = job
+		end
+		if count > 1 then table.sort(jobs, Tier.ByOrder) end
+		for index = 1, count do
+			local job = jobs[index]
+			jobs[index] = nil
+			if closePending[job] then
+				local whole = job.search == focus or (not alone and Tier.Wanted(job.search, now))
+				Tier.CloseWork(job, (whole and ms or spare) - (debugprofilestop() - began))
+			end
 		end
 		local now = debugprofilestop()
 		laps.close:Lap(now - mark)
@@ -2642,7 +2658,8 @@ function Tier.Wait(done, way, world, north, west, a, b, level, up, from, reach, 
 	local entry = Tier.waiting[done]
 	if not entry then
 		if next(Tier.waiting) == nil then Tier.oldest = GetTime() end
-		entry = { since = GetTime() }
+		Tier.waitSeq = (Tier.waitSeq or 0) + 1
+		entry = { since = GetTime(), done = done, _seq = Tier.waitSeq }
 		Tier.waiting[done] = entry
 	end
 	entry.way, entry.world, entry.north, entry.west, entry.a, entry.b = way, world, north, west, a, b
@@ -2664,9 +2681,11 @@ do
 		if Tier.settling then return end
 		Tier.settling, Tier.settled = true, nil
 		local now = GetTime()
-		for done, entry in pairs(Tier.waiting) do told[#told + 1], told[#told + 2] = done, entry end
-		for index = 1, #told - 1, 2 do
-			local done, entry = told[index], told[index + 1]
+		for _, entry in pairs(Tier.waiting) do told[#told + 1] = entry end
+		if #told > 1 then table.sort(told, Tier.ByOrder) end
+		for index = 1, #told do
+			local entry = told[index]
+			local done = entry.done
 			if stop and index > 1 and debugprofilestop() > stop then
 				-- (Not reached this frame: still waiting, asked at the next. Settled again so it is.)
 				Tier.settled = true
@@ -2684,7 +2703,7 @@ do
 					if not fine then geterrorhandler()(err) end
 				end
 			end
-			told[index], told[index + 1] = nil, nil
+			told[index] = nil
 		end
 		Tier.oldest = now
 		for _, entry in pairs(Tier.waiting) do
@@ -5167,7 +5186,11 @@ local function NearWay(search, node, north, west, reach, level)
 				if job.fresh then Pocket.GaveUp(search, goals[1], startCell, startUp) end
 				return nil, nil, true
 			end
-			closePending[job] = true
+			if not closePending[job] then
+				Tier.closeSeq = (Tier.closeSeq or 0) + 1
+				job._seq = Tier.closeSeq
+				closePending[job] = true
+			end
 			driver:Show()
 			return nil, true
 		end
@@ -5905,7 +5928,11 @@ function Pocket.Enter(search, wait)
 			end
 		end
 		if not job.finished then
-			Pocket.pending[job] = true
+			if not Pocket.pending[job] then
+				Pocket.seq = (Pocket.seq or 0) + 1
+				job._seq = Pocket.seq
+				Pocket.pending[job] = true
+			end
 			driver:Show()
 			return "working"
 		end
@@ -5995,7 +6022,11 @@ function Pocket.Exit(data, ground, world, north, west, row, col, wait)
 		id = job.found
 		if not id then
 			if job.done then return nil end
-			Pocket.pending[job] = true
+			if not Pocket.pending[job] then
+				Pocket.seq = (Pocket.seq or 0) + 1
+				job._seq = Pocket.seq
+				Pocket.pending[job] = true
+			end
 			driver:Show()
 			return "working"
 		end
@@ -6095,27 +6126,38 @@ end
 -- What is left of the searches for ways in and out, for up to `ms` milliseconds for the way led along now's
 -- (focus: its ways in, and the way out of where you stand) and `spare` for the rest (T.Work). True when one
 -- is done that was waited for.
+Pocket.list = {}
 function Pocket.Work(ms, spare, focus, now)
 	local began, any = debugprofilestop(), false
 	spare = spare or ms
+	local list, count = Pocket.list, 0
 	for job in pairs(Pocket.pending) do
-		-- (The way led along's, or one someone waits to be told of: Tier.Wanted.)
-		local search = searches[job.key]
-		local mine = focus ~= nil and (job.outs ~= nil or search == focus) or (now and search and Tier.Wanted(search, now))
-		local left = (mine and ms or spare) - (debugprofilestop() - began)
-		if left > 0 then
-			if job.outs then
-				CloseStep(job, left)
-				if job.found or job.done then Pocket.pending[job] = nil end
-			else
-				Pocket.Run(job, left)
-				if job.finished then
-					-- (Kept for its goals, but none from its node's level only: Enter looks again from all floors.)
-					if #job.ways > 0 or job.any then Pocket.Done(job) end
-					Pocket.pending[job] = nil
+		count = count + 1
+		list[count] = job
+	end
+	if count > 1 then table.sort(list, Tier.ByOrder) end
+	for index = 1, count do
+		local job = list[index]
+		list[index] = nil
+		if Pocket.pending[job] then
+			-- (The way led along's, or one someone waits to be told of: Tier.Wanted.)
+			local search = searches[job.key]
+			local mine = focus ~= nil and (job.outs ~= nil or search == focus) or (now and search and Tier.Wanted(search, now))
+			local left = (mine and ms or spare) - (debugprofilestop() - began)
+			if left > 0 then
+				if job.outs then
+					CloseStep(job, left)
+					if job.found or job.done then Pocket.pending[job] = nil end
+				else
+					Pocket.Run(job, left)
+					if job.finished then
+						-- (Kept for its goals, but none from its node's level only: Enter looks again from all floors.)
+						if #job.ways > 0 or job.any then Pocket.Done(job) end
+						Pocket.pending[job] = nil
+					end
 				end
+				if not Pocket.pending[job] then any = true end
 			end
-			if not Pocket.pending[job] then any = true end
 		end
 	end
 	return any
@@ -7477,9 +7519,9 @@ function Tier.Sealed(world, toNorth, toWest, level, up, kept, idle)
 	Tier.refused = false
 	local search = SearchFor(world, toNorth, toWest, nil, level, up, kept)
 	if not search then return nil end
-	if search.nowhere or search.wall then return false end
+	if search.nowhere or search.wall then return false, true end
 	if search.plant and (idle or not Tier.Run(search.plant)) then return nil end
-	return Tier.SealedOf(search)
+	return Tier.SealedOf(search), search.sealed ~= nil
 end
 -- The same of a search whose goals are in. Once its search is done the answer stands (search.sealed): what
 -- leads there is all known.
@@ -7507,7 +7549,11 @@ function Tier.SealedOf(search)
 	for goal in pairs(search.goalAt) do
 		local body, reached = What(data, goal)
 		-- (A pocket too small to be a body, or ground the heart reaches: not sealed.)
-		if body == 0 or reached or Tier.Reaches(data, body * 4 + 3, Kind(data, goal)) then return false end
+		if body == 0 or reached then
+			search.sealed = false
+			return false
+		end
+		if Tier.Reaches(data, body * 4 + 3, Kind(data, goal)) then return false end
 		any = true
 	end
 	return any
@@ -7610,9 +7656,10 @@ end
 -- while it is looked for; nil where there is none). The place as T.Ask takes it, on the same search. Begins no
 -- search: known once a walk there has been asked (T.Ask). idle: no step of that search either, only what it has.
 function T.Sealed(world, north, west, toNorth, toWest, level, up, idle)
-	if level == T.NOWHERE then return nil end
+	if level == T.NOWHERE then return nil, true end
 	level = Tier.Asked(world, toNorth, toWest, level, up)
-	if not Tier.Sealed(world, toNorth, toWest, level, up, true, idle) then return nil end
+	local sealed, sure = Tier.Sealed(world, toNorth, toWest, level, up, true, idle)
+	if not sealed then return nil, sure end
 	return true, Tier.Foot(world, north, west, toNorth, toWest, level, up, idle)
 end
 

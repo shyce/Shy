@@ -174,6 +174,7 @@ end
 function D.Head(open)
 	return HEADER + ((open == false) and SHUT or RULE)
 end
+function D.Over() return stood.over end
 
 -- For a docked box that keeps controls in the header (ShyQuest's pager): the deck's panel, whose header they
 -- stand in through UI.OnHead as in their own. nil while the deck is down.

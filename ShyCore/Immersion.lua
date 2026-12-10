@@ -901,6 +901,11 @@ local function Update(self, dt)
 		since = 0
 		if Busy() then last, active = now, now end
 		if IsPlayerMoving() then active = now end
+		-- A flight is travel, not being away: no away board, and the minimap stays lit to watch.
+		if UnitOnTaxi("player") then
+			active = now
+			pieces.minimap.lit = now + NEWS
+		end
 		if quiet then
 			Gather()
 			Lifts()

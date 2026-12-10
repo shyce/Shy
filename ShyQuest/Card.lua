@@ -3396,6 +3396,10 @@ function ns.CreateCard(parent, onResize)
 			y = y + ns.XP.Height() - 6
 		end
 
+		-- The least the card can be as it stands now: everything outside the body (its lead, the errands, the XP strip)
+		-- and the body's least (BODY_LEAST, or all of it while shorter). The grip stops there as you drag.
+		self.least = (y + 6) - view + (tall > 0 and math.min(tall, BODY_LEAST) or 0)
+
 		-- Sized by hand: the window is as tall as it was made. Spare room is under its last line.
 		if self.sized and self.sized() then
 			local room = self.room and self.room()
@@ -4183,10 +4187,15 @@ function ns.CardWidth() return card and card:GetWidth() or WIDTH end
 
 -- (laid: the card has just laid itself out, at a new width: only what follows a fill.)
 local function Fill(laid)
+	-- Folded away it is its header alone: nothing to size, so no handles to size it by. Folding is said before it is
+	-- laid, so the grip doesn't put its open size back on it; opening after, so its handles fit the size it opens to.
+	local folded = box and ns.char.questsShut == true and not card.docked
+	if folded then Shy.HUD.Folded(box, true) end
 	if not laid then card:Fill(R.stops) end
 	ns.CARD_HEAD = card:DockHead()
 	-- Folded away it is its header alone: nothing to size, so no handles to size it by.
 	if box then Shy.HUD.Folded(box, ns.char.questsShut == true and not card.docked) end
+	if box and not folded then Shy.HUD.Folded(box, false) end
 	-- GuideButtons.lua's strip is placed by hand: it goes where the card now has room for it.
 	local buttons = ns.GuideButtons
 	if buttons and buttons.Stand then buttons.Stand() end
@@ -4340,7 +4349,7 @@ end
 function ns.SetupCard()
 	-- The card is sized as every flowing piece is: Shy.HUD's grip sizes the box as you drag, holds what lies opposite
 	-- the handle still and keeps the size with its place ("Reset size" gives it up). The card lays itself out at the
-	-- box's size (Flowed). Until you size it, it is as tall as its quests need, down to what its place leaves it
+	-- box's size (Flowed). Until you size it, it is as tall as its quests need, up to its share of the screen
 	-- (card.room), and that is the size it is made at (Laid). Sized, it is as tall as you made it: what it can't hold
 	-- scrolls. In ShyDock's deck it is sized the same: the deck is as wide as it.
 	local SIZE = { least = 230, most = 520, short = 120, past = 5, share = 0.5, room = 240 }
@@ -4349,6 +4358,7 @@ function ns.SetupCard()
 	local flown            -- the size the grip last gave the box (w, h: its own units)
 	local sizing = false   -- a handle of its own is dragged: the grip has its size
 	local worn = false     -- the height it may reach, as it was last laid out for
+	local wornSized        -- whether that height was yours (Most) or its share of the screen
 	local function Kept()
 		local hud = Shy.core and Shy.core.db and Shy.core.db.hud
 		return hud and hud[box.id]
@@ -4371,20 +4381,14 @@ function ns.SetupCard()
 		local screen = UIParent:GetHeight() * UIParent:GetEffectiveScale() / (scale > 0 and scale or 1)
 		return math.max(SIZE.room, math.floor(screen * SIZE.share + 0.5))
 	end
-	-- The size it should have, put on: laid out again only when it changed. Unsized, it is as tall as its place leaves it
-	-- (card.room): moved down or up, under a map you size, it is laid again where that cuts it or gives it more.
-	local roomWas
+	-- The size it should have, put on: laid out again only when it changed.
 	local function Wear()
 		if not card then return end
 		local wide, most = Wide(), Most()
+		local room, sized = most or Share(), most ~= nil
 		local fit = math.abs(card:GetWidth() - wide) >= 0.5
-		local room = not most and card.room and card.room() or nil
-		local tall = card:GetHeight()
-		local moved = room ~= nil and roomWas ~= nil and math.abs(room - roomWas) >= 1
-			and (tall > room - 1 or tall >= roomWas - 1)
-		roomWas = room
-		if not fit and not moved and most == worn then return end
-		worn = most
+		if not fit and room == worn and sized == wornSized then return end
+		worn, wornSized = room, sized
 		if fit then card:Fit(wide) end
 		Fill(fit)
 	end
@@ -4399,12 +4403,12 @@ function ns.SetupCard()
 	-- The card laid out (card:Fill): unsized, standing alone, that is the size it is made at. The grip puts it on,
 	-- or the size you kept. Never while you drag: the grip has its size then.
 	local function Laid(w, h)
+		if card and not box.folded then least[2] = card.least or math.min(SIZE.short, h) end
 		if sizing then return end
 		if not card or card.docked or box.folded or not Shy.HUD.Made then
 			Shy.HUD.Resize(box, w, h)
 			return
 		end
-		if not Most() then least[2] = math.min(SIZE.short, h) end
 		Shy.HUD.Made(box, WIDTH, h)
 	end
 
@@ -4494,7 +4498,10 @@ function ns.SetupCard()
 		placer:RegisterEvent(event)
 	end
 	Shy.Entered(placer)
-	placer:SetScript("OnEvent", RehomeSoon)
+	placer:SetScript("OnEvent", function(_, event)
+		if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then Wear() end
+		RehomeSoon()
+	end)
 	hooksecurefunc("MultiActionBar_Update", RehomeSoon)   -- a bar turned on or off
 	-- A side bar shown or hidden by anything else, or moved by you.
 	local sideBars = {}
@@ -4514,11 +4521,6 @@ function ns.SetupCard()
 	Shy:On("SHY_MINIMAP_PLACED", function()
 		if Shy.HUD.InHand() or not InCombatLockdown() then Rehome() else RehomeSoon() end
 	end)
-	Shy:On("SHY_MINIMAP_PLACED", Wear)   -- (docked under it, the room under the map changed with it)
-	-- (Carried by the map in your hand: the room under it as it goes. Something docked under it, or taken away: the
-	-- room it leaves.)
-	Shy:On("SHY_HUD_CARRIED", function(carried) if carried == box then Wear() end end)
-	Shy:On("SHY_HUD_MOVED", Wear)
 	-- The card keeps watch while the HUD is faded: the next step stays readable.
 	local immersion = Shy.Immersion
 	if immersion and immersion.Watch then immersion.Watch("quest", box) end
@@ -4559,21 +4561,11 @@ function ns.SetupCard()
 	Shy.HUD.Manage(box, card.titlebar, HeadMenu)
 	if ns.GuideList then ns.GuideList.Create(card) end
 	-- The height the card may reach. The height you made it (Most), wherever it stands: in ShyDock's deck what is
-	-- under it moves down. Until you size it, what its place leaves it: ShyDock's column says how much; standing
-	-- alone, down to a little above the screen's foot, and no more than its share of the screen.
+	-- under it moves down. Until you size it, up to its share of the screen.
 	-- Once you size it, it is as tall as you made it, however little it holds.
 	card.sized = function() return Most() ~= nil end
 	card.room = function()
-		local most = Most()
-		if most then return most end
-		local dock = Shy.addons.Dock
-		local room = card.docked and dock and dock.DeckRoom and dock:DeckRoom(box)
-		if room then return room end
-		-- (What hangs under it, the menu, keeps its room on the screen.)
-		local top = box:GetTop()
-		local below = Shy.HUD.Below and Shy.HUD.Below(box) / (box:GetEffectiveScale() / UIParent:GetEffectiveScale()) or 0
-		room = top and math.max(SIZE.room, top - 60 - below) or nil
-		return room and math.min(room, Share()) or Share()
+		return Most() or Share()
 	end
 	-- In a fight the guide's buttons can't follow the body as it scrolls: while they are up then, it holds still.
 	card.held = function()

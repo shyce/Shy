@@ -2358,7 +2358,7 @@ function P.Section(parent, width, height)
 		for id, game in pairs(games) do
 			if not active and game.preset and L.OnPreset(game.preset) then used = id end
 		end
-		gallery:Set(trying and trying.id or p.style, used, L.Custom())
+		gallery:Set(trying and trying.id or p.style, used, not L.Previewing() and L.Custom() or nil)
 		gallery:Draw(p.size, p.grow, P.From())
 		gallery:SetAlpha(InCombatLockdown() and GAL.DIM or 1)
 		local color, text, does, label = Told()

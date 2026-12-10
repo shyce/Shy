@@ -1208,7 +1208,9 @@ local function Flow(g, width, height, kept)
 	local box = g.box
 	local tall, across, minW, minH, maxW, maxH, cw, ch
 	if kept then
-		tall, across, minW, minH, maxW, maxH, cw, ch = kept.tall, kept.across, kept.minW, kept.minH, kept.maxW, kept.maxH, kept.cw, kept.ch
+		tall, across, maxW, maxH, cw, ch = kept.tall, kept.across, kept.maxW, kept.maxH, kept.cw, kept.ch
+		local least = g.opts.min
+		minW, minH = least and least[1] + cw or kept.minW, least and least[2] + ch or kept.minH
 	else
 		tall, across = HUD.DockTall(box), HUD.DockWide(box)
 		minW, minH, maxW, maxH = Bounds(g)
@@ -1245,6 +1247,19 @@ local function Flow(g, width, height, kept)
 		end
 		told[1], told[2] = bw, bh
 		g.opts.flow(box, bw, bh)
+		-- (Laying out at a new width may wrap lines and raise opts.min: the box never stands shorter than its content's least.)
+		local least = g.opts.min
+		if least then
+			local floorW = not across and least[1] + cw or width
+			local floorH = not tall and least[2] + ch or height
+			if width < floorW - 0.01 or height < floorH - 0.01 then
+				width, height = max(width, floorW), max(height, floorH)
+				HUD.Resize(box, width, height)
+				bw, bh = width - cw, height - ch
+				told[1], told[2] = bw, bh
+				g.opts.flow(box, bw, bh)
+			end
+		end
 	end
 	return true, width, height
 end
@@ -2490,7 +2505,10 @@ function HUD.Made(box, width, height)
 	local g = byBox[box]
 	-- (A game frame that flows is told its size by its grip alone: the grip takes it now, whatever it had.)
 	if g and (g.made or (box.foreign and g.opts and g.opts.flow)) then
-		if g.made and abs(g.made[1] - width) < 0.5 and abs(g.made[2] - height) < 0.5 then return end
+		if g.made and abs(g.made[1] - width) < 0.5 and abs(g.made[2] - height) < 0.5 then
+			Wear(g)
+			return
+		end
 		g.made = { width, height }
 		Wear(g)
 		return

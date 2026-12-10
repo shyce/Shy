@@ -982,7 +982,7 @@ local function Boxes(ids, into, free)
 	for _, id in ipairs(ids) do
 		local box = HUD.Find(id)
 		if box and box.toggle and not box.secure and not (box.toggle.wanted and not box.toggle.wanted())
-			and not (free and HUD.DockedByHand(box)) then
+			and not (free and not box.nodock and HUD.DockedByHand(box)) then
 			n = n + 1
 			list[n] = box
 			Watch(box)
@@ -1056,6 +1056,27 @@ local function Deck(x, y, right, under)
 	if towing or not Home(base, nil, "BOTTOMLEFT", "BOTTOM", x, y) then
 		free = y
 		right, under = nil, nil
+		if not towing then
+			-- base is a 1px anchor at the deck's foot while its column and header rise above it. When content
+			-- height changes while placed or docked by hand, keep the header pinned instead of growing upward
+			-- over the minimap or off the top of the screen.
+			local rise = 0
+			for _, box in ipairs(boxes) do
+				if box:IsShown() then rise = rise + box:GetHeight() * box:GetScale() end
+			end
+			local oldOver = ns.Deck.Over and ns.Deck.Over()
+			local newOver = rise / scale + ns.Deck.Head(rise > 0)
+			if HUD.DockedByHand(base) then
+				ns.Deck.Stand(rise)
+				HUD.Apply(base)
+			elseif oldOver and math.abs(newOver - oldOver) > 0.5 and HUD.IsPlaced(base) then
+				local kept = HUD.Act.Keep(base)
+				if kept and kept.y then
+					kept.y = math.max(0, kept.y - (newOver - oldOver) * scale)
+					HUD.Apply(base)
+				end
+			end
+		end
 		x, y = base:GetLeft() * scale - UIParent:GetWidth() / 2, base:GetBottom() * scale
 	end
 	local floor = y
@@ -1065,9 +1086,9 @@ local function Deck(x, y, right, under)
 	ns.Deck.Only(boxes)
 	for _, box in ipairs(boxes) do
 		-- (A box in the deck has no place of its own: one kept from before, when a box could be taken out, is let go.)
-		if HUD.IsPlaced(box) then HUD.Forget(box) end
+		if HUD.IsPlaced(box) or (box.nodock and HUD.DockedByHand(box)) then HUD.Forget(box) end
 		local docked
-		if towing then
+		if towing or HUD.DockedByHand(base) then
 			docked = true
 			HUD.Attach(box, base, "BOTTOMLEFT", "BOTTOMLEFT", 0, (y - floor) / box:GetScale())
 		else
@@ -1291,11 +1312,12 @@ local function Stack(again)
 				if own then width = math.max(width or 0, own * box:GetScale()) end
 			end
 			width = width or ns.Console.DECK
-			ns.Deck.Fit(width)
 			local scale = base:GetScale()
+			ns.Deck.Fit(width / scale)
 			-- (Its header's height depends on whether a box shows in it: the closed deck is the header alone.)
 			local tall, open = base:GetHeight() * scale, false
 			for _, box in ipairs(Boxes(DECK, lists.stacked, true)) do
+				if not box.docked then HUD.SetDocked(box, true, Held) end
 				fitted[box] = fitted[box] or box:GetWidth()
 				HUD.Fit(box, width / box:GetScale())
 				if box:IsShown() then
@@ -1657,14 +1679,13 @@ function A.Stirred(box, why)
 end
 
 -- At setup: every box goes back to its place and its size (a piece scaled by its corner as well as the game's
--- frames, back to the console's sizes). Windows keep theirs. The map keeps the size you gave it: the console
--- gives it none, and is laid out round the map as it stands.
+-- frames, back to the console's sizes), and screen metadata resets to the layout's defaults. Windows keep theirs.
 function A.TakeIn()
 	if not T.db.arrange then return end
-	local map = MinimapCluster and HUD.Adopted(MinimapCluster)
 	HUD.Each(function(box)
-		if not box.window then HUD.Forget(box, box ~= map) end
+		if not box.window then HUD.Forget(box, true) end
 	end)
+	if ns.Layout and ns.Layout.Meta then ns.Layout.Meta.Reset() end
 end
 
 -- Apply next frame, once: a box being filled resizes several times in a frame.
@@ -1778,7 +1799,8 @@ function A.Start()
 	-- The map's panel folded, opened or moved, or the menu's drawer pinned or tucked: the column follows in the same
 	-- frame. (In a fight: at its end. With the map in your hand: once you let go of it.)
 	local function Now(why)
-		if stacking or A.Dropped(why) then return end
+		if stacking then return A.Soon(why) end
+		if A.Dropped(why) then return end
 		if not InCombatLockdown() then A.Apply(why) else A.Soon(why) end
 	end
 	-- (Said as the map's panel is placed again, and at every step of a drag or a sizing: the column follows only once

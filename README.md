@@ -1,9 +1,8 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.7.4" src="https://img.shields.io/badge/version-5.7.4-29b3ff"></a>
-  <img alt="released 9 Dec 2026" src="https://img.shields.io/badge/released-9_Dec_2026-4a5568">
-  <img alt="tests 64,871 passed" src="https://img.shields.io/badge/tests-64%2C871_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 5.7.6" src="https://img.shields.io/badge/version-5.7.6-29b3ff"></a>
+  <img alt="released 10 Dec 2026" src="https://img.shields.io/badge/released-10_Dec_2026-4a5568">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,14 +93,12 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.7.4
+## What's new in 5.7.6
 
 ### Fixed
-- **ShyDock:** Loot rolls and the loot window covered your action bars. Every layout gives them a spot beside your character now
-- **ShyGroup:** The class filter in the group finder skipped Druids. They get a button too. Searches for other classes leave them out
-- **ShyQuest:** Crossing another quest's ground on the way to your step stopped the arrow dead. It keeps pointing where you're headed
-- **ShySkin:** Some looks made the loot window and roll cards too see-through to read. They stay solid enough at any Background setting
-- **ShySkin:** Hovering an empty button on your bottom bars in a fight flooded you with blocked-action warnings. The bars stay quiet now
+- **Docking:** Docking was causing too many automatic layout shifts and breaking things
+- **Guides:** Game updates and docking
+- **Minimap:** Minimap docking iteration
 
 [Every release](CHANGELOG.md)
 

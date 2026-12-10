@@ -244,6 +244,13 @@ local function Sign(result)
 	end
 end
 
+-- A zone's levels as the game gives them: ", levels 30-45". None where it gives none (a city).
+local function ZoneLevels(map)
+	local low, high = C_Map.GetMapLevels(map)
+	if type(low) ~= "number" or type(high) ~= "number" or high <= 0 then return "" end
+	return low == high and (", level " .. low) or (", levels " .. low .. "-" .. high)
+end
+
 -- A result is { kind, name, ids, detail, points, exact, mark }; points and detail are filled in when it is
 -- first listed. A result that stands for one place of many (split) comes with its points. What a search found of a
 -- quest (why) is said after its detail, again only once it differs.
@@ -278,8 +285,9 @@ function Made(result)
 		local words = { result.word or WORD[kind] }
 		if kind == "npcs" then
 			if thing.title and not result.word then words[#words + 1] = thing.title end
+			-- (A town service says its zone instead, below: its own level tells you nothing.)
 			local level = D.LevelText(thing)
-			if level and not result.split then words[#words + 1] = level end
+			if level and not result.split and not result.town then words[#words + 1] = level end
 		end
 		result.points = result.points or ThingPoints(kind, result.ids)
 		result.exact = result.split or #result.points <= 4
@@ -293,7 +301,13 @@ function Made(result)
 		if best then nearest, yards = best, best.yards end
 	end
 	result.nearest, result.yards = nearest, yards
-	if nearest and not yards then result.detail = result.detail .. ", " .. (W.MapName(nearest.map) or "far away") end
+	-- A town service names its zone and the zone's levels, so the nearest one in a zone above you is plain.
+	local zone = result.town and nearest and W.MapName(nearest.map)
+	if zone then
+		result.detail = result.detail .. ", " .. zone .. ZoneLevels(nearest.map)
+	elseif nearest and not yards then
+		result.detail = result.detail .. ", " .. (W.MapName(nearest.map) or "far away")
+	end
 	-- (A quest found by its words: what was found of it, lit, after the rest. Said by Finish.)
 	result.base, result.told = result.detail, nil
 end
@@ -554,11 +568,12 @@ function F.Town(kind, title, word, profession)
 			local points = Points(thing.places, {})
 			if #points > SPREAD then
 				for _, point in ipairs(points) do
-					local result = Finish({ kind = kindOf, name = thing.name, ids = { id }, word = word, points = { point }, split = true, sign = sign })
+					local result = Finish({ kind = kindOf, name = thing.name, ids = { id }, word = word, points = { point }, split = true,
+						sign = sign, town = true })
 					if result.nearest then list[#list + 1] = result end
 				end
 			else
-				local result = Finish({ kind = kindOf, name = thing.name, ids = { id }, word = word, sign = sign })
+				local result = Finish({ kind = kindOf, name = thing.name, ids = { id }, word = word, sign = sign, town = true })
 				if result.nearest then list[#list + 1] = result end
 			end
 		end

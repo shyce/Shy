@@ -691,7 +691,7 @@ end
 -- again once it tells anything at all (link.told: ways found may open one). A search refused room answers
 -- "working", never "no way". STARTS and ENDS places are kept at the most: someone walking asks from a new place
 -- at every look.
-local linked = { starts = {}, ends = {}, feet = {}, nStarts = 0, nEnds = 0, nFeet = 0, STARTS = 96, ENDS = 384, told = 0 }
+local linked = { starts = {}, ends = {}, feet = {}, nStarts = 0, nEnds = 0, nFeet = 0, footed = 0, STARTS = 96, ENDS = 384, told = 0 }
 -- (Shared by every graph of the same walks: whatever rides are left out or known.)
 local function Linked(g)
 	local m, walks = g and g.m, g and g.walks
@@ -700,7 +700,7 @@ local function Linked(g)
 		wipe(linked.starts)
 		wipe(linked.ends)
 		wipe(linked.feet)
-		linked.nFeet = 0
+		linked.nFeet, linked.footed = 0, 0
 	end
 	if linked.nStarts > linked.STARTS then
 		linked.nStarts = 0
@@ -711,7 +711,7 @@ local function Linked(g)
 		wipe(linked.ends)
 	end
 	if linked.nFeet > linked.ENDS then
-		linked.nFeet = 0
+		linked.nFeet, linked.footed = 0, 0
 		wipe(linked.feet)
 	end
 	return linked
@@ -851,7 +851,8 @@ end
 -- waiting on a walk on the ground. (No walk was left on the ground for it, so no news would come.) Kept by where it
 -- goes, whoever asked: one done may wait on many journeys asked over many frames. Each is told: none is let go
 -- untold. Past MOST, or WAIT seconds on, one is told as it is and let go: its asker asks again if it still cares.
-local owed = { list = {}, told = {}, n = 0, MOST = 32, WAIT = 30 }
+local owed = { list = {}, told = {}, queue = {}, n = 0, seq = 0, MOST = 32, WAIT = 30 }
+local function OwedOrder(a, b) return a.order < b.order end
 local function Owe(done, from, goals, opts)
 	if not done then return end
 	-- (Going on by itself: still paused, it stays.)
@@ -863,7 +864,8 @@ local function Owe(done, from, goals, opts)
 	local key = from.world .. ":" .. from.north .. ":" .. from.west
 	for _, goal in ipairs(goals) do key = key .. ">" .. goal.world .. ":" .. goal.north .. ":" .. goal.west .. ":" .. tostring(goal.level) end
 	local list = owed.list
-	if not list[key] then
+	local order = list[key] and list[key].order
+	if not order then
 		if owed.n >= owed.MOST then
 			local oldest
 			for each, entry in pairs(list) do
@@ -874,28 +876,41 @@ local function Owe(done, from, goals, opts)
 		else
 			owed.n = owed.n + 1
 		end
+		owed.seq = owed.seq + 1
+		order = owed.seq
 	end
-	list[key] = { from = from, goals = goals, since = GetTime(), opts = { by = opts.by, lead = opts.lead, done = done } }
+	list[key] = { key = key, order = order, from = from, goals = goals, since = GetTime(), opts = { by = opts.by, lead = opts.lead, done = done } }
 	if T.Tier then T.Tier.GoOn(owed.Work) end
 end
 -- On with each, for up to `ms`: one at the least. True while any is still paused.
 owed.Work = Shy.Clocked("journey: asked again", function(ms)
-	local began, now, told, list = debugprofilestop(), GetTime(), owed.told, owed.list
+	local began, now, told, list, queue = debugprofilestop(), GetTime(), owed.told, owed.list, owed.queue
+	local count = 0
+	for _, entry in pairs(list) do
+		count = count + 1
+		queue[count] = entry
+	end
+	if count > 1 then table.sort(queue, OwedOrder) end
 	local served = false
-	for key, entry in pairs(list) do
-		local done = entry.opts.done
-		if now - entry.since > owed.WAIT then
-			list[key], owed.n, told[done] = nil, owed.n - 1, true
-		elseif not served or debugprofilestop() - began < ms then
-			served = true
-			owed.going, entry.paused = entry, false
-			local ok, err = pcall(T.Journey, entry.from, entry.goals, entry.opts)
-			owed.going = nil
-			if not ok then
+	for index = 1, count do
+		local entry = queue[index]
+		queue[index] = nil
+		local key = entry.key
+		if list[key] == entry then
+			local done = entry.opts.done
+			if now - entry.since > owed.WAIT then
 				list[key], owed.n, told[done] = nil, owed.n - 1, true
-				geterrorhandler()(err)
-			elseif not entry.paused then
-				list[key], owed.n, told[done] = nil, owed.n - 1, true
+			elseif not served or debugprofilestop() - began < ms then
+				served = true
+				owed.going, entry.paused = entry, false
+				local ok, err = pcall(T.Journey, entry.from, entry.goals, entry.opts)
+				owed.going = nil
+				if not ok then
+					list[key], owed.n, told[done] = nil, owed.n - 1, true
+					geterrorhandler()(err)
+				elseif not entry.paused then
+					list[key], owed.n, told[done] = nil, owed.n - 1, true
+				end
 			end
 		end
 	end
@@ -1170,8 +1185,12 @@ local function Solve(from, goals, opts)
 	local direct, directTo = {}, {}   -- links out of the start straight to a goal, and which goal each leads to
 	local straightTo = {}             -- [goal] = the link straight there from the start, where it is on the same world
 	for index, goal in ipairs(goals) do
-		local goalKey = goal.world .. ":" .. goal.north .. ":" .. goal.west .. ":" .. tostring(goal.level) .. ":" .. tostring(goal.up)
-			.. ":" .. tostring(goal.name)
+		local goalKey = goal._gk
+		if not goalKey or goal._gn ~= goal.north or goal._gw ~= goal.west or goal._gl ~= goal.level or goal._gu ~= goal.up then
+			goalKey = goal.world .. ":" .. goal.north .. ":" .. goal.west .. ":" .. tostring(goal.level) .. ":" .. tostring(goal.up)
+				.. ":" .. tostring(goal.name)
+			goal._gk, goal._gn, goal._gw, goal._gl, goal._gu = goalKey, goal.north, goal.west, goal.level, goal.up
+		end
 		if goal.world == from.world then
 			local link = starts.direct[goalKey]
 			if not link then
@@ -1219,7 +1238,7 @@ local function Solve(from, goals, opts)
 			end
 			firsts[#firsts + 1] = Fresh(link)
 		end
-		for index, into in pairs(ends) do
+		for index, into in ipairs(ends) do
 			stop = T.Has(goals[index].world) and Nearest(into.list, goals[index])
 			if stop then
 				local link = into[stop.index]
@@ -1352,7 +1371,7 @@ local function Solve(from, goals, opts)
 							end
 						end
 					end
-					for index, into in pairs(ends) do
+					for index, into in ipairs(ends) do
 						-- (Walked here with no ride yet: on to a goal only where the walk straight there is a last resort.)
 						local straight = straightTo[index]
 						if not walked or not straight or Last(straight) then
@@ -1622,24 +1641,32 @@ end
 -- What it said is kept by the goal (linked.feet) until the ground has news. (The foot is the one nearest the
 -- start it was first looked for from: a ledge's feet are near each other.)
 local function Footed(from, goals, look)
+	if not look and linked.footed == 0 then return goals end
 	local feet = linked.feet
 	local out, back, found
 	for index, place in ipairs(goals) do
-		local key = place.world .. ":" .. place.north .. ":" .. place.west .. ":" .. tostring(place.level) .. ":" .. tostring(place.up)
+		local key = place._fk
+		if not key or place._fn ~= place.north or place._fw ~= place.west or place._fl ~= place.level or place._fu ~= place.up then
+			key = place.world .. ":" .. place.north .. ":" .. place.west .. ":" .. tostring(place.level) .. ":" .. tostring(place.up)
+			place._fk, place._fn, place._fw, place._fl, place._fu = key, place.north, place.west, place.level, place.up
+		end
 		local known = feet[key]
-		if look and (not known or known.told ~= linked.told) and T.Has(place.world) then
+		if look and (not known or (not known.sure and known.told ~= linked.told)) and T.Has(place.world) then
 			local near = place.world == from.world and from or place
 			local sealed, north, west = T.Sealed(place.world, near.north, near.west, place.north, place.west, place.level, place.up,
 				look == "idle")
-			known = nil
 			if not sealed then
-				known = { told = linked.told, foot = false }
+				if not known or known.foot then known = { foot = false } end
+				known.told, known.sure = linked.told, north == true
 			elseif north then
-				known = { told = linked.told, foot = T.Place(place.world, north, west, { name = place.name }) }
+				known = { told = linked.told, sure = true, foot = T.Place(place.world, north, west, { name = place.name }) }
 				known.foot.sealed, found = place, true
+				linked.footed = linked.footed + 1
+			else
+				known = nil
 			end
 			-- (Sealed, its foot not found yet: nothing kept, looked for again.)
-			if known then
+			if known and feet[key] ~= known then
 				if not feet[key] then linked.nFeet = linked.nFeet + 1 end
 				feet[key] = known
 			end

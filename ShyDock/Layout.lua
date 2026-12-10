@@ -2431,7 +2431,64 @@ function L.Key()
 	local info = Layouts()
 	return L.KeyAt(info and info.activeLayout)
 end
--- Remembers where your pieces stand in the layout `key`, as you leave it.
+-- Screen metadata beyond HUD places: ShyPanel's placement setting and folded panel states. Kept per layout in
+-- ns.char.kept[key].meta and held in `before.meta` while a layout is previewed, so switching to a new layout starts
+-- clean with that layout's defaults and going back restores the previous screen whole.
+L.Meta = {}
+function L.Meta.Capture()
+	local panel = Shy.addons.Panel
+	local quests = Shy.HUD.Find("shyquest")
+	local skin = Shy.addons.Skin
+	local questsOpen
+	if quests and quests.toggle and quests.toggle.get then questsOpen = quests.toggle.get() == true end
+	local mapShut
+	if skin and skin.db and skin.db.mapShut ~= nil then mapShut = skin.db.mapShut == true end
+	return {
+		panelPlace = panel and panel.db and panel.db.place or nil,
+		questsOpen = questsOpen,
+		mapShut = mapShut,
+	}
+end
+function L.Meta.Reset()
+	local panel = Shy.addons.Panel
+	if panel and panel.db and panel.db.place ~= "auto" then
+		panel.db.place = "auto"
+		if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+	end
+end
+function L.Meta.Unfold()
+	local quests = Shy.HUD.Find("shyquest")
+	if quests and quests.toggle and quests.toggle.get and quests.toggle.set and quests.toggle.get() == false then
+		quests.toggle.set(true)
+	end
+	local skin = Shy.addons.Skin
+	if skin and skin.db and skin.db.mapShut == true then
+		skin.db.mapShut = false
+		if skin.Apply then skin:Apply() end
+	end
+end
+function L.Meta.Restore(meta, opts)
+	if type(meta) ~= "table" then return end
+	local panel = Shy.addons.Panel
+	if meta.panelPlace ~= nil and panel and panel.db and panel.db.place ~= meta.panelPlace then
+		panel.db.place = meta.panelPlace
+		if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+	end
+	if opts and opts.fold then
+		local quests = Shy.HUD.Find("shyquest")
+		if meta.questsOpen ~= nil and quests and quests.toggle and quests.toggle.get and quests.toggle.set
+			and (quests.toggle.get() == true) ~= meta.questsOpen then
+			quests.toggle.set(meta.questsOpen)
+		end
+		local skin = Shy.addons.Skin
+		if meta.mapShut ~= nil and skin and skin.db and (skin.db.mapShut == true) ~= meta.mapShut then
+			skin.db.mapShut = meta.mapShut
+			if skin.Apply then skin:Apply() end
+		end
+	end
+end
+
+-- Remembers where your pieces stand and this screen's metadata in the layout `key`, as you leave it.
 function L.KeepPlaces(key)
 	if not (key and T.db.arrange) then return end
 	if type(ns.char.kept) ~= "table" then ns.char.kept = {} end
@@ -2440,26 +2497,26 @@ function L.KeepPlaces(key)
 	Shy.HUD.Each(function(box)
 		if box.id and not box.window and places[box.id] == nil then places[box.id] = {} end
 	end)
-	ns.char.kept[key] = places
+	ns.char.kept[key] = { places = places, meta = L.Meta.Capture() }
 end
--- Puts your pieces back where you had them in the layout `key`, if you have been there. A piece made since you left
--- it (a bar of yours made in another layout) stays where it stands now: the layout never knew it. The map keeps the
--- size it has now: its size is yours through any layout (Arrange.TakeIn). Returns whether it did.
+-- Puts your pieces and screen metadata back where you had them in the layout `key`, if you have been there. A piece
+-- made since you left it (a bar of yours made in another layout) stays where it stands now: the layout never knew it.
+-- Returns whether it did.
 function L.Recall(key)
-	local kept = key and T.db.arrange and type(ns.char.kept) == "table" and ns.char.kept[key]
-	if type(kept) ~= "table" then return false end
-	kept = Shy.CopyTable(kept)
+	local entry = key and T.db.arrange and type(ns.char.kept) == "table" and ns.char.kept[key]
+	if type(entry) ~= "table" then return false end
+	-- Legacy kept entries (saved before screen metadata existed) may hold stale/misplaced preview state:
+	-- drop them so the layout starts clean instead of showing a false Custom state.
+	if type(entry.meta) ~= "table" then
+		ns.char.kept[key] = nil
+		return false
+	end
+	local kept = Shy.CopyTable(entry.places)
 	local places = Shy.HUD.Places()
 	for id, saved in pairs(places) do
 		if kept[id] == nil then kept[id] = saved end
 	end
-	local map = MinimapCluster and Shy.HUD.Adopted(MinimapCluster)
-	if map and map.id then
-		local now = places[map.id] or {}
-		local was = kept[map.id] or {}
-		was.scale, was.w, was.h = now.scale, now.w, now.h
-		kept[map.id] = next(was) and was or nil
-	end
+	L.Meta.Restore(entry.meta)
 	Shy.HUD.PutPlaces(kept)
 	return true
 end
@@ -2669,6 +2726,11 @@ function L.Settle(live)
 			local now = Value(entry, setting)
 			if now ~= nil then ns.char.written[Key(entry.system, entry.systemIndex)][setting] = now end
 		end
+	end
+	if live then
+		Shy:Fire("SHY_CONSOLE")
+		if ns.Arrange then ns.Arrange.Apply("layout settled") end
+		if Shy.HUD and Shy.HUD.Follow then Shy.HUD.Follow() end
 	end
 end
 
@@ -3185,6 +3247,7 @@ local function Hold()
 	-- of ours was, since a layout takes them in: Arrange.TakeIn.)
 	before = { info = C_EditMode.GetLayouts(), toggles = { GetActionBarToggles() }, chat = chat, char = Shy.CopyTable(ns.char),
 		display = C_CVar.GetCVar(DISPLAY_CVAR), viewer = C_CVar.GetCVar(VIEWER_CVAR), places = Shy.HUD.Places(),
+		meta = L.Meta.Capture(), key = L.Key(),
 		db = { menuDrawer = T.db.menuDrawer, arrange = T.db.arrange, swing = T.db.swing, swingTaken = T.db.swingTaken or false,
 			gryphons = ns.Gryphons() },
 		moved = {} }
@@ -3315,6 +3378,7 @@ function L.Unpreview(places)
 	for k, v in pairs(was.char) do ns.char[k] = v end
 	for key, v in pairs(outlive) do ns.char[key] = v end
 	for k, v in pairs(was.db) do T.db[k] = v end
+	L.Meta.Restore(was.meta, { fold = true })
 	-- Every piece of ours back where it stood, its size too; but one you moved or sized since stays as you left it.
 	if places ~= false then
 		local stood = was.places
@@ -3328,6 +3392,7 @@ function L.Unpreview(places)
 	ShowBars()
 	T:Apply()
 	Shy:Fire("SHY_TRYING", false)
+	Shy:Fire("SHY_CONSOLE")
 end
 
 -- size: a key of Console.SIZES; style: a key of Console.STYLES; nil keeps the one in use.
@@ -3388,6 +3453,23 @@ function L.SetUp(size, style, opts)
 	if Console.SIZES[size] then ns.char.size = size end
 	if Console.STYLES[style] then ns.char.style = style end
 	if opts.grow ~= nil then ns.char.grow = opts.grow and true or false end
+	local coming = "console:" .. L.Style()
+	-- Only save `leaving` into ns.char.kept when leaving your real starting layout (not intermediate previewed layouts).
+	local saveLeaving = leaving and leaving ~= coming and (not before or leaving == before.key)
+	-- Already on ShyUI (core.db.hud is ShyUI's table): save leaving, take pieces in, and recall/resize the minimap
+	-- BEFORE Now() measures it so the layout is written for the final minimap size on the very first click (no jump).
+	-- Preset previews (opts.live) always show the clean preset unless returning to the layout you started from (before.key).
+	if not opts.fit and again then
+		if saveLeaving then L.KeepPlaces(leaving) end
+		ns.Arrange.TakeIn()
+		local recalled
+		if leaving and leaving == coming then
+			if type(ns.char.kept) == "table" then ns.char.kept[coming] = nil end
+		elseif not opts.live then
+			recalled = L.Recall(coming)
+		end
+		if not recalled then Shy:Fire("SHY_HUD_PLACES") end
+	end
 	-- The bars: a step given, the one the abilities call for while growing, or every bar when "every bar" is picked.
 	local step = L.StepOf(opts.step) and opts.step or (ns.char.grow and L.GrowStep()) or (opts.grow == false and #L.STEPS) or nil
 	ns.char.loose = {}   -- pieces taken out or moved in Edit Mode are seated again
@@ -3430,9 +3512,9 @@ function L.SetUp(size, style, opts)
 	Shy.HUD.EdgeLaid(L.Laid)   -- (laid round the edges' stacks as they are now)
 	ns.char.settle = true
 	ns.char.shape, ns.char.skipped, ns.char.undo, ns.char.updated = L.SHAPE, nil, nil, nil
-	-- (opts.fit: the same layout fitted again round what changed size. What you moved stays where you put it. Else
-	-- the layout takes your pieces in, and a layout you had before finds them where you left them: Move.)
-	if not opts.fit then L.Move(leaving, "console:" .. now.style, true) end
+	-- Coming from another Edit Mode layout: save leaving while its HUD table is still active; TakeIn and Recall run
+	-- after Activate below once Editor.Follow has switched core.db.hud to ShyUI's table.
+	if not opts.fit and not again and saveLeaving then L.KeepPlaces(leaving) end
 	-- The menu's drawer goes back to its default (tucked) for the layout being written; not while setup's picks
 	-- go on live (or are kept), where it stays as the player left it (pinned out stays out).
 	if Shy.Drawer and not (opts.live or opts.keep) then
@@ -3453,10 +3535,26 @@ function L.SetUp(size, style, opts)
 		if opts.live then Activate(index, Add) else Add() end
 	end
 	Forget()
+	if not opts.fit and not again then
+		ns.Arrange.TakeIn()
+		local recalled
+		if leaving and leaving == coming then
+			if type(ns.char.kept) == "table" then ns.char.kept[coming] = nil end
+		elseif not opts.live then
+			recalled = L.Recall(coming)
+		end
+		if not recalled then Shy:Fire("SHY_HUD_PLACES") end
+	end
 	C_Timer.After(0, TellRole)   -- another layout by role over the one in use switches no layout
 	if opts.live then
+		-- Unfold collapsed panels during live preview so the player sees the full layout.
+		if not opts.fit then L.Meta.Unfold() end
 		-- Measured before it moved, as a setup's reload would; taken as it stands once it has.
 		ShowBars()
+		Shy:Fire("SHY_CONSOLE")
+		ns.Arrange.Apply("layout preview")
+		if ns.Cockpit and ns.Cockpit.Measure then ns.Cockpit.Measure() end
+		if Shy.HUD.Follow then Shy.HUD.Follow() end
 		C_Timer.After(L.WAIT.settle, function() L.Settle(true) end)
 		return true
 	end

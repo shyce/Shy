@@ -12,6 +12,7 @@
 --   Shy.Immersion.board.Set(depth, now, since, came)  how far up the board is (0 to 1, hidden at 0), the
 --                                                     time away as words, what came in ({ word, text } ...)
 --   Shy.Immersion.board.Drop()                        gone at once (a fight)
+--   Shy.Immersion.board.HasMap()                      the minimap is hidden by the board, not by you
 --   Shy.Immersion.board.frame / .chat / .whispers     the board, its chat and its whispers, once built
 --   Shy.Immersion.board.vitals                        the header's line on how things stand
 --   Shy.Immersion.board.story                         the story's column: heads (the figures), entries (the roll), rows
@@ -32,7 +33,8 @@
 --
 -- The minimap's map and its blips are drawn by the game and take no alpha from above: with the HUD and the
 -- cluster at nothing they still showed through the veil. So the minimap is hidden halfway up, the way the
--- game's own toggle hides it, and shown again as the board falls, only if it was hidden here.
+-- game's own toggle hides it, and shown again as the board falls, only if it was hidden here. A skin that folds
+-- its map when the game's toggle hides it asks HasMap first, so the board never folds it.
 
 local Shy = Shy
 local UI, Theme, B, I, S = Shy.UI, Shy.Theme, Shy.Brand, Shy.Immersion, Shy.Setup
@@ -956,9 +958,23 @@ local function Tell()
 end
 
 -- The minimap gone while the board is most of the way up, and back as it falls (see the header).
+local mapRetry
 local function Map(gone)
 	local map = rawget(_G, "Minimap")
-	if type(map) ~= "table" or (map.IsProtected and map:IsProtected() and InCombatLockdown()) then return end
+	if type(map) ~= "table" then return end
+	if map.IsProtected and map:IsProtected() and InCombatLockdown() then
+		if not gone and mapHidden then
+			if not mapRetry then
+				mapRetry = CreateFrame("Frame")
+				mapRetry:SetScript("OnEvent", function(self)
+					self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+					if not up then Map(false) end
+				end)
+			end
+			mapRetry:RegisterEvent("PLAYER_REGEN_ENABLED")
+		end
+		return
+	end
 	if gone and not mapHidden and Shown(map) then
 		mapHidden = true
 		map:Hide()
@@ -1039,6 +1055,10 @@ function Board.Set(depth, now, since, came)
 		at = now
 		Refresh(since, came)
 	end
+end
+
+function Board.HasMap()
+	return mapHidden
 end
 
 function Board.Drop()

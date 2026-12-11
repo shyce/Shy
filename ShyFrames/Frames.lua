@@ -28,20 +28,33 @@ end
 F.SELF = "partyself"
 UNITS[#UNITS + 1] = { key = F.SELF, unit = "player", kind = "party", index = 0 }
 
--- The game's own tooltip for the unit (and whatever is added to every unit's tooltip), under its own clock. The
--- frame under the mouse is kept (F.hovered): should it come to hold someone else there, its tooltip is asked again
--- (Plate:Update), as the game's own frames do, though only when that happens.
-local OnEnter = Shy.Clocked("frames: a unit's tooltip", function(self)
+-- Which bar of the hovered frame the mouse stands over (Plate:SyncHover), under its own clock. Unit frames show no
+-- floating unit tooltip: the frame and its hovered bar already say who it is and what their numbers are.
+local function SyncHover()
+	local button = F.hovered
+	if not button then
+		if F.hoveredPlate then
+			F.hoveredPlate:SetHoveredBar(nil)
+			F.hoveredPlate = nil
+		end
+		return
+	end
+	local plate = button.shyPlate
+	if not plate and button.shyFrame then plate = button.shyFrame.plate end
+	if F.hoveredPlate and F.hoveredPlate ~= plate then F.hoveredPlate:SetHoveredBar(nil) end
+	F.hoveredPlate = plate
+	if plate and plate.SyncHover then plate:SyncHover() end
+end
+F.SyncHover = SyncHover
+
+local OnEnter = Shy.Clocked("frames: bar hover", function(self)
 	F.hovered = self
-	local unit = self:GetAttribute("unit")
-	if not unit then return end   -- (a raid's cell nobody holds)
-	GameTooltip_SetDefaultAnchor(GameTooltip, self)
-	GameTooltip:SetUnit(unit)
+	SyncHover()
 end)
 
 local function OnLeave()
 	F.hovered = nil
-	GameTooltip:Hide()
+	SyncHover()
 end
 F.OnEnter, F.OnLeave = OnEnter, OnLeave   -- the raid's cells answer the mouse the same way (Raid.lua)
 
@@ -73,6 +86,7 @@ local function Make(def)
 
 	local frame = setmetatable({ key = def.key, unit = def.unit, kind = def.kind, index = def.index, button = button,
 		watched = false }, WAITS)
+	button.shyFrame = frame
 	-- A party member's pet is a bar at the end of its owner's cell, over it.
 	if not L.Of(def.kind).bars then
 		frame.raise = Plate.LEVELS.texts + 2
@@ -392,6 +406,11 @@ function F.Start()
 	holding = #turns > 0
 	F.started = true
 	driver = Shy.Driver(runner, "frames: built in turn", Turn)
+	if Shy.Hover and Shy.Hover.OnCursor then
+		Shy.Hover.OnCursor(Shy.Clocked("frames: bar under the mouse", function()
+			if F.hovered then SyncHover() end
+		end))
+	end
 end
 
 -- A fight begins: nothing may wait for its turn any longer.

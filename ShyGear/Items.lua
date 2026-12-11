@@ -43,6 +43,13 @@ local STAT = {
 	ITEM_MOD_BLOCK_RATING_SHORT = "block",
 }
 
+local EXTRA_STAT_NAMES = {
+	hitPct = "Hit", critPct = "Critical Strike", hastePct = "Haste", expertisePct = "Expertise",
+	dodgePct = "Dodge", parryPct = "Parry", blockPct = "Block",
+	school_holy = "Holy Damage", school_fire = "Fire Damage", school_nature = "Nature Damage",
+	school_frost = "Frost Damage", school_arcane = "Arcane Damage", school_shadow = "Shadow Damage",
+}
+
 -- The game's key for each stat, to name it (the first of two keys for one stat).
 ns.STAT_KEY = {}
 for key, to in pairs(STAT) do
@@ -64,6 +71,7 @@ local SCHOOL = { HOLY = 1, FIRE = 2, NATURE = 3, FROST = 4, SHADOW = 5, ARCANE =
 -- A GetItemStats key as the game words it, capitalized. Never the key itself: one the game has no
 -- word for is spelled out from the key ("ITEM_MOD_SOME_THING_SHORT" -> "Some thing").
 function ns.StatName(key)
+	if EXTRA_STAT_NAMES[key] then return EXTRA_STAT_NAMES[key] end
 	local name = _G[key]
 	if type(name) ~= "string" then
 		local school = SCHOOL[key:match("^ITEM_MOD_(%u+)_RESISTANCE_SHORT$") or ""]
@@ -75,7 +83,7 @@ function ns.StatName(key)
 	return (name:gsub("^%l", string.upper))
 end
 
--- Tooltip line formats: "%c%s Agility", "%s Armor", "(%s damage per second)".
+-- Tooltip line formats: "%c%s Agility", "%s Armor", "(%s damage per second)", plus equip and school-damage lines.
 local LINES = {
 	{ "str", "ITEM_MOD_STRENGTH" },
 	{ "agi", "ITEM_MOD_AGILITY" },
@@ -83,7 +91,40 @@ local LINES = {
 	{ "int", "ITEM_MOD_INTELLECT" },
 	{ "spi", "ITEM_MOD_SPIRIT" },
 	{ "armor", "ARMOR_TEMPLATE" },
+	{ "armor", "TOOLTIP_ITEM_STAT_ARMOR_INCREASE" },
 	{ "dps", "DPS_TEMPLATE" },
+	{ "ap", "TOOLTIP_ITEM_STAT_ATTACK_POWER_INCREASE" },
+	{ "ap", "ITEM_MOD_ATTACK_POWER" },
+	{ "rap", "TOOLTIP_ITEM_STAT_RANGED_ATTACK_POWER_INCREASE" },
+	{ "power", "TOOLTIP_ITEM_STAT_SPELL_POWER_INCREASE" },
+	{ "power", "ITEM_MOD_SPELL_POWER" },
+	{ "spell", "TOOLTIP_ITEM_STAT_SPELL_DAMAGE_INCREASE" },
+	{ "spell", "ITEM_MOD_SPELL_DAMAGE_DONE" },
+	{ "heal", "TOOLTIP_ITEM_STAT_SPELL_HEALING_INCREASE" },
+	{ "heal", "ITEM_MOD_SPELL_HEALING_DONE" },
+	{ "mp5", "TOOLTIP_ITEM_STAT_MANA_REGEN_INCREASE" },
+	{ "mp5", "ITEM_MOD_MANA_REGENERATION" },
+	{ "hp5", "TOOLTIP_ITEM_STAT_HEALTH_REGEN_INCREASE" },
+	{ "defense", "TOOLTIP_ITEM_STAT_DEFENSE_INCREASE" },
+	{ "defense", "ITEM_MOD_DEFENSE_SKILL_RATING" },
+	{ "crit", "ITEM_MOD_CRIT_RATING" },
+	{ "hit", "ITEM_MOD_HIT_RATING" },
+	{ "hitPct", "TOOLTIP_ITEM_STAT_HIT_PERCENT_INCREASE" },
+	{ "critPct", "TOOLTIP_ITEM_STAT_CRIT_PERCENT_INCREASE" },
+	{ "hastePct", "TOOLTIP_ITEM_STAT_HASTE_PCT_INCREASE" },
+	{ "expertisePct", "TOOLTIP_ITEM_STAT_EXPERTISE_PCT_INCREASE" },
+	{ "dodgePct", "TOOLTIP_ITEM_STAT_DODGE_PCT_INCREASE" },
+	{ "parryPct", "TOOLTIP_ITEM_STAT_PARRY_PCT_INCREASE" },
+	{ "blockPct", "TOOLTIP_ITEM_STAT_BLOCK_CHANCE_INCREASE" },
+	{ "school_holy", "TOOLTIP_ITEM_STAT_HOLY_DAMAGE_INCREASE" },
+	{ "school_fire", "TOOLTIP_ITEM_STAT_FIRE_DAMAGE_INCREASE" },
+	{ "school_nature", "TOOLTIP_ITEM_STAT_NATURE_DAMAGE_INCREASE" },
+	{ "school_frost", "TOOLTIP_ITEM_STAT_FROST_DAMAGE_INCREASE" },
+	{ "school_arcane", "TOOLTIP_ITEM_STAT_ARCANE_DAMAGE_INCREASE" },
+	{ "school_shadow", "TOOLTIP_ITEM_STAT_SHADOW_DAMAGE_INCREASE" },
+}
+local DUAL_LINES = {
+	{ "heal", "spell", "TOOLTIP_ITEM_STAT_SPELL_HEALING_INCREASE_DAMAGE_INCREASE" },
 }
 
 -- Two slots means either one; Model.lua drops a one-hander's off-hand slot without dual wield.
@@ -122,25 +163,38 @@ function ns.ArmorName(weight)
 	return (C_Item.GetItemSubClassInfo(Enum.ItemClass.Armor, ARMOR[weight]))
 end
 
-local cache = {}
-local patterns, levelPattern, durabilityPattern, effects
+local cache, keyCache = {}, {}
+local patterns, dualPatterns, levelPattern, durabilityPattern, effects
 
--- Turns a line format into a pattern capturing its sign and number.
-local CAPTURE = { c = "([%+%-])", s = "([%d%.,]+)", d = "(%d+)" }
+-- Turns a line format into a pattern capturing its sign and number (positional "%1$d" and float "%1$.1f%%" included).
+local CAPTURE = { c = "([%+%-])", s = "([%d%.,]+)", d = "(%d+)", f = "([%d%.,]+)" }
 local function Pattern(format)
-	local p = format:gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0")
-	p = p:gsub("%%([csd])", CAPTURE)
+	local p = format:gsub("%%%%", "\1"):gsub("%%%d+%$", "%%"):gsub("%%%.%d+f", "%%f")
+	p = p:gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0")
+	p = p:gsub("%%([csdf])", CAPTURE):gsub("\1", "%%%%")
 	return "^" .. p .. "$"
 end
 
 local function Patterns()
-	patterns = {}
+	patterns, dualPatterns = {}, {}
 	for _, line in ipairs(LINES) do
-		patterns[#patterns + 1] = { key = line[1], pattern = Pattern(_G[line[2]]) }
+		local fmt = _G[line[2]]
+		if type(fmt) == "string" and fmt ~= "" then
+			patterns[#patterns + 1] = { key = line[1], pattern = Pattern(fmt) }
+		end
+	end
+	for _, line in ipairs(DUAL_LINES) do
+		local fmt = _G[line[3]]
+		if type(fmt) == "string" and fmt ~= "" then
+			dualPatterns[#dualPatterns + 1] = { key1 = line[1], key2 = line[2], pattern = Pattern(fmt) }
+		end
 	end
 	levelPattern = Pattern(ITEM_MIN_LEVEL)
 	durabilityPattern = Pattern(DURABILITY_TEMPLATE)
-	effects = { ITEM_SPELL_TRIGGER_ONEQUIP, ITEM_SPELL_TRIGGER_ONUSE, ITEM_SPELL_TRIGGER_ONPROC }
+	effects = {}
+	for _, word in ipairs({ ITEM_SPELL_TRIGGER_ONEQUIP, ITEM_SPELL_TRIGGER_ONUSE, ITEM_SPELL_TRIGGER_ONPROC }) do
+		if type(word) == "string" and word ~= "" then effects[#effects + 1] = word end
+	end
 end
 
 -- Parses a localized number; called with (sign, digits) or (digits).
@@ -167,8 +221,7 @@ local function StartsWith(text, word)
 end
 
 -- Returns false when the tooltip can't be read.
-local function ReadTooltip(item)
-	local data = C_TooltipInfo.GetHyperlink(item.link)
+local function ReadTooltipData(item, data)
 	if not data or not data.lines then return false end
 	if not patterns then Patterns() end
 	local shown = {}
@@ -177,13 +230,28 @@ local function ReadTooltip(item)
 		local text, right = line.leftText, line.rightText
 		if issecretvalue(text) or issecretvalue(right) then return false end
 		if type(text) == "string" then
+			local matched = false
 			for _, p in ipairs(patterns) do
 				local a, b = text:match(p.pattern)
 				local n = a and Amount(a, b)
-				if n then shown[p.key] = (shown[p.key] or 0) + n end
+				if n then
+					shown[p.key] = (shown[p.key] or 0) + n
+					matched = true
+				end
 			end
-			for _, word in ipairs(effects) do
-				if StartsWith(text, word) then item.extra = true end
+			for _, p in ipairs(dualPatterns) do
+				local a, b = text:match(p.pattern)
+				local n1, n2 = a and Amount(a), b and Amount(b)
+				if n1 and n2 then
+					shown[p.key1] = (shown[p.key1] or 0) + n1
+					shown[p.key2] = (shown[p.key2] or 0) + n2
+					matched = true
+				end
+			end
+			if not matched then
+				for _, word in ipairs(effects) do
+					if StartsWith(text, word) then item.extra = true end
+				end
 			end
 			if Red(line.leftColor) and not text:match(durabilityPattern) then
 				local level = tonumber(text:match(levelPattern))
@@ -207,11 +275,29 @@ local function ReadTooltip(item)
 	return true
 end
 
+local function ReadTooltip(item)
+	return ReadTooltipData(item, C_TooltipInfo.GetHyperlink(item.link))
+end
+
+local function FillStats(item, link)
+	local stats = link and C_Item.GetItemStats and C_Item.GetItemStats(link)
+	if not stats then return end
+	for key, n in pairs(stats) do
+		local to = STAT[key]
+		if to then
+			item.stats[to] = (item.stats[to] or 0) + n
+		elseif not COVERED[key] then
+			item.unread = item.unread or {}
+			item.unread[#item.unread + 1] = key
+		end
+	end
+end
+
 function ns.Read(link)
 	if type(link) ~= "string" or issecretvalue(link) then return end
 	local item = cache[link]
 	if item then return item end
-	local name, _, quality, _, _, _, kind, _, equipLoc, _, sell, classID, subclassID = C_Item.GetItemInfo(link)
+	local name, _, quality, ilvl, reqLevel, _, kind, _, equipLoc, icon, sell, classID, subclassID = C_Item.GetItemInfo(link)
 	if not name then
 		-- Not loaded yet: GET_ITEM_INFO_RECEIVED follows for it, and only then are verdicts asked again.
 		local id = C_Item.GetItemInfoInstant(link)
@@ -220,24 +306,14 @@ function ns.Read(link)
 	end
 	item = {
 		link = link, id = C_Item.GetItemInfoInstant(link), name = name, quality = quality,
+		ilvl = ilvl, reqLevel = reqLevel, icon = icon, subclassID = subclassID,
 		sell = sell or 0, equipLoc = equipLoc, slots = SLOTS[equipLoc], classID = classID, stats = {},
 	}
 	if classID == Enum.ItemClass.Armor and equipLoc ~= "INVTYPE_CLOAK" and WEIGHT[subclassID] then
 		item.weight, item.kind = WEIGHT[subclassID], kind
 	end
 	if item.slots then
-		local stats = C_Item.GetItemStats(link)
-		if stats then
-			for key, n in pairs(stats) do
-				local to = STAT[key]
-				if to then
-					item.stats[to] = (item.stats[to] or 0) + n
-				elseif not COVERED[key] then
-					item.unread = item.unread or {}
-					item.unread[#item.unread + 1] = key
-				end
-			end
-		end
+		FillStats(item, link)
 		-- No tooltip yet: don't cache, and ask again soon.
 		if not ReadTooltip(item) then
 			ns.Later(link)
@@ -248,6 +324,62 @@ function ns.Read(link)
 	return item
 end
 
+-- Reads an Auction House itemKey ({ itemID, itemLevel, itemSuffix }), including random-suffix gear via C_TooltipInfo.GetItemKey.
+function ns.ReadKey(key)
+	if type(key) ~= "table" or not key.itemID or issecretvalue(key.itemID) then return end
+	local id = key.itemID
+	local ilvl = (not issecretvalue(key.itemLevel) and key.itemLevel) or 0
+	local suffix = (not issecretvalue(key.itemSuffix) and key.itemSuffix) or 0
+	if C_AuctionHouse and C_AuctionHouse.GetItemKeySampleLink then
+		local sample = C_AuctionHouse.GetItemKeySampleLink(key)
+		if type(sample) == "string" and not issecretvalue(sample) and sample ~= "" then
+			return ns.Read(sample)
+		end
+	end
+	local tag = ("%d:%d:%d"):format(id, ilvl, suffix)
+	local cached = keyCache[tag]
+	if cached then return cached end
+	local name, baseLink, quality, baseIlvl, reqLevel, _, kind, _, equipLoc, icon, sell, classID, subclassID = C_Item.GetItemInfo(id)
+	if not name then
+		ns.awaited[id] = true
+		if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+		return
+	end
+	if suffix == 0 and ilvl == 0 and baseLink and not (C_TooltipInfo and C_TooltipInfo.GetItemKey) then
+		return ns.Read(baseLink)
+	end
+	local keyInfo = C_AuctionHouse and C_AuctionHouse.GetItemKeyInfo and C_AuctionHouse.GetItemKeyInfo(key)
+	if keyInfo and keyInfo.itemName and not issecretvalue(keyInfo.itemName) then
+		name = keyInfo.itemName
+		quality = keyInfo.quality or quality
+		icon = keyInfo.iconFileID or icon
+	end
+	local req = (C_AuctionHouse and C_AuctionHouse.GetItemKeyRequiredLevel and C_AuctionHouse.GetItemKeyRequiredLevel(key)) or reqLevel
+	local item = {
+		link = baseLink or ("item:" .. id), key = key, id = id, name = name, quality = quality,
+		ilvl = ilvl > 0 and ilvl or baseIlvl, reqLevel = req, icon = icon, subclassID = subclassID,
+		sell = sell or 0, equipLoc = equipLoc, slots = SLOTS[equipLoc], classID = classID, stats = {},
+	}
+	if classID == Enum.ItemClass.Armor and equipLoc ~= "INVTYPE_CLOAK" and WEIGHT[subclassID] then
+		item.weight, item.kind = WEIGHT[subclassID], kind
+	end
+	if item.slots then
+		if suffix == 0 and baseLink then FillStats(item, baseLink) end
+		local data
+		if C_TooltipInfo and C_TooltipInfo.GetItemKey then
+			data = C_TooltipInfo.GetItemKey(id, ilvl, suffix, req)
+		elseif suffix == 0 and baseLink and C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+			data = C_TooltipInfo.GetHyperlink(baseLink)
+		end
+		if not ReadTooltipData(item, data) then
+			ns.Later(key)
+			return
+		end
+	end
+	keyCache[tag] = item
+	return item
+end
+
 function ns.Worn(slot)
 	local link = GetInventoryItemLink("player", slot)
 	return link and ns.Read(link)
@@ -255,4 +387,5 @@ end
 
 function ns.Forget()
 	wipe(cache)
+	wipe(keyCache)
 end

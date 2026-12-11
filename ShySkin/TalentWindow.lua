@@ -865,12 +865,92 @@ local function Build()
 	foot.label:SetPoint("LEFT", 4, 0)
 	foot.label:SetText("Points left")
 	foot.plate = CreateFrame("Frame", nil, foot)
-	foot.plate:SetSize(28, 22)
+	foot.plate:SetSize(28, 24)
 	foot.plate:SetPoint("LEFT", foot.label, "RIGHT", 7, 0)
 	UI.Skin(foot.plate, C.bg, C.border)
 	foot.left = Text(foot.plate, UI.TitleFont(UI.TYPE.lead))
 	foot.left:SetPoint("CENTER", 0, 0)
-	foot.apply = UI.Button(foot, "Apply changes", 150, function()
+	if UI.MenuButton then
+		foot.sep = foot:CreateTexture(nil, "ARTWORK")
+		foot.sep:SetSize(1, 14)
+		foot.sep:SetPoint("LEFT", foot.plate, "RIGHT", 12, 0)
+		UI.Paint(foot.sep, C.border, UI.RULE and UI.RULE.line or 0.6)
+		foot.buildLabel = Text(foot, UI.TitleFont(UI.TYPE.label))
+		foot.buildLabel:SetPoint("LEFT", foot.sep, "RIGHT", 12, 0)
+		foot.buildLabel:SetText("Guide")
+		foot.build = UI.MenuButton(foot, {
+			plate = true, height = 24, inset = 11,
+			font = UI.NameFont(UI.TYPE.note),
+			tip = "Choose which talent guide and gear build to follow",
+			write = function(root)
+				local Build = Shy.Build
+				if not Build then return end
+				local builds = Build.Builds and Build.Builds() or {}
+				local current = Build.Followed and Build.Followed()
+				local className = UnitClass and select(1, UnitClass("player")) or nil
+				local title = root:CreateTitle(className and (className .. " talent guides") or "Talent guides")
+				if current and Build.Icon then
+					local icon = Build.Icon(current)
+					if icon then title:SetIcon(icon) end
+				end
+				local spent = Build.Spent and Build.Spent() or 0
+				if plan and plan.strayed and current then
+					title:SetSub(("Spent points don't fit %s — reset at a class trainer"):format(current.name))
+				else
+					title:SetSub(spent > 0 and ("%d talent points spent  ·  updates live"):format(spent) or "Numbers your next talent picks live")
+				end
+				if #builds > 0 then
+					root:CreateSection("Follow talent guide")
+					for _, one in ipairs(builds) do
+						local b = one.build
+						local isCurrent = current == b
+						local entry = root:CreateRadio(b.name,
+							function() return current == b end,
+							function()
+								if Build.Choose then
+									Build.Choose(b.id)
+									if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+								else
+									Build.Pick(b.id)
+								end
+							end)
+						local bIcon = Build.Icon and Build.Icon(b)
+						if bIcon then entry:SetIcon(bIcon) end
+						local detail = isCurrent and "following" or (one.reset and "needs trainer reset" or one.tag)
+						if detail then entry:SetDetail(detail) end
+						local tip = b.note and ((b.why or "") .. " " .. b.note) or b.why
+						if one.reset and not isCurrent then
+							tip = (tip and (tip .. "\n\n") or "") .. "Your spent talents belong to another tree. Visit a class trainer to reset them."
+						end
+						if tip then entry:SetTooltip(tip) end
+					end
+				end
+				if current and Shy.Lineup and Shy.Lineup.Has and Shy.Lineup.Has(current.id) and Build.Lineup then
+					root:CreateDivider()
+					local sameLineup = Shy.Lineup.Current and Shy.Lineup.Current() == current.id
+					local cd = root:CreateButton("Lay out cooldown bars for " .. current.name, function()
+						if Build.Lineup(current.id) then Shy.Reload(Build.RELOAD) end
+					end)
+					cd:SetDetail(sameLineup and "active" or "reloads UI")
+					cd:SetTooltip("Arranges the game's Cooldown Manager for " .. current.name .. " (main abilities first, buffs you keep up as bars). Needs a UI reload so the game loads the new cooldown layout.")
+				end
+				local auction = Shy.addons.Auction
+				if auction and auction.IsOpen and auction:IsOpen() and auction.FindGear and Shy.addons.Gear then
+					root:CreateDivider()
+					local go = root:CreateButton("Find gear at Auction House", function()
+						local followed = Build.Followed and Build.Followed()
+						auction:FindGear("all", followed and followed.id or nil)
+					end)
+					go:SetPrimary()
+				end
+			end,
+		})
+		foot.build:SetPoint("LEFT", foot.buildLabel, "RIGHT", 7, 0)
+		foot.stray = Text(foot, UI.TextFont(UI.TYPE.small))
+		foot.stray:SetPoint("LEFT", foot.build, "RIGHT", 8, 0)
+		foot.stray:Hide()
+	end
+	foot.apply = UI.Button(foot, "Apply changes", 146, function()
 		if not data then return end
 		if not data.active then
 			C_SpecializationInfo.SetActiveSpecGroup(data.group)
@@ -895,17 +975,16 @@ local function Build()
 		end
 		Soon()
 	end)
-	foot.apply:SetHeight(22)
-	-- (Undo and Apply as one pair, its middle the foot's.)
-	foot.apply:SetPoint("CENTER", foot, "CENTER", (M.undo + M.footGap) / 2, 0)
+	foot.apply:SetHeight(24)
+	foot.apply:SetPoint("RIGHT", foot, "RIGHT", -4, 0)
 	foot.undo = UI.Button(foot, "Undo", M.undo, function()
 		if data and data.staged then C_Traits.RollbackConfig(data.config) end
 		Soon()
 	end)
-	foot.undo:SetHeight(22)
+	foot.undo:SetHeight(24)
 	foot.undo:SetPoint("RIGHT", foot.apply, "LEFT", -M.footGap, 0)
 	foot.reset = UI.Button(foot, RESET or "Reset", 70, function() end)
-	foot.reset:SetHeight(22)
+	foot.reset:SetHeight(24)
 	foot.reset:SetPoint("RIGHT", foot, "RIGHT", -4, 0)
 	UI.Twice(foot.reset, function()
 		if data and data.currency then C_Traits.ResetTreeByCurrency(data.config, data.tree, data.currency) end
@@ -1148,8 +1227,38 @@ local function Foot()
 	UI.Ink(foot.label, C.dim)
 	foot.label:SetShown(data.active)
 	foot.plate:SetShown(data.active)
+	if foot.build then
+		local Build = Shy.Build
+		local builds = Build and Build.Builds and Build.Builds() or {}
+		local showBuild = data.active and #builds > 0
+		foot.sep:SetShown(showBuild)
+		foot.buildLabel:SetShown(showBuild)
+		foot.build:SetShown(showBuild)
+		if showBuild then
+			UI.Ink(foot.buildLabel, C.dim)
+			local followed = Build.Followed and Build.Followed()
+			foot.build:SetIcon(followed and Build.Icon and Build.Icon(followed) or nil)
+			local footW = foot:GetWidth()
+			if issecretvalue(footW) or not footW or footW <= 0 then footW = 660 end
+			local rightUsed = 146 + M.footGap + M.undo + (data.canRefund and (70 + M.footGap) or 0) + 16
+			local leftUsed = 4 + math.ceil(foot.label:GetStringWidth()) + 7 + foot.plate:GetWidth() + 25 + math.ceil(foot.buildLabel:GetStringWidth()) + 7
+			local maxBuildW = math.max(96, math.min(180, math.floor(footW - leftUsed - rightUsed)))
+			local strayed = plan and plan.strayed and followed ~= nil
+			foot.build:SetLabel(followed and followed.name or "Build", strayed and C.alert or C.text, maxBuildW)
+			local roomLeft = footW - (leftUsed + foot.build:GetWidth()) - rightUsed
+			foot.stray:SetShown(strayed and roomLeft >= 115)
+			if foot.stray:IsShown() then
+				foot.stray:SetText("trainer reset needed")
+				UI.Ink(foot.stray, C.alert)
+			end
+		else
+			foot.stray:Hide()
+		end
+	end
 	local apply = foot.apply
+	apply:ClearAllPoints()
 	if not data.active then
+		apply:SetPoint("RIGHT", foot, "RIGHT", -4, 0)
 		apply:SetLabel("Activate")
 		apply:SetTone(nil)
 		local fight = InCombatLockdown()
@@ -1157,6 +1266,11 @@ local function Foot()
 		foot.undo:Hide()
 		foot.reset:Hide()
 		return
+	end
+	if data.canRefund then
+		apply:SetPoint("RIGHT", foot.reset, "LEFT", -M.footGap, 0)
+	else
+		apply:SetPoint("RIGHT", foot, "RIGHT", -4, 0)
 	end
 	local can, add, why = C_ClassTalents.CanChangeTalents()
 	local waiting = data.staged and not committing

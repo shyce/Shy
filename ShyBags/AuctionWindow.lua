@@ -190,6 +190,13 @@ local function Row(i)
 		self.hot:Hide()
 		GameTooltip:Hide()
 	end)
+	row:SetScript("OnClick", function(self)
+		local at = Shy.addons.Auction
+		if self.id and at and at.IsOpen and at:IsOpen() and at.Find then
+			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+			at:Find(self.id)
+		end
+	end)
 	P.rows[i] = row
 	return row
 end

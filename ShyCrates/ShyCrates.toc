@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffCrates|r
 ## Notes: Fill Waylaid Crates in one click, with each bundle's price |cff888888/shy crates|r
 ## Author: Shyce Cream
-## Version: 5.7.7
-## X-Date: 2026-12-10
+## Version: 5.7.8
+## X-Date: 2026-12-11
 ## IconTexture: Interface\AddOns\ShyCrates\Media\ShyCratesMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1

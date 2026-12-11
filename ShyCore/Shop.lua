@@ -408,35 +408,88 @@ function Shop.Chip(parent, label, onClick)
 	return b
 end
 
--- A search box: the glass at its left, a hint while it is empty, Escape clears it. onText(text) as it changes,
--- trimmed.
+-- A search box: the lens at its left, a hint while it is empty, a cross to clear it, and a line of your color
+-- along its foot while it has the keys. onText(text) as it changes, trimmed.
 function Shop.Search(parent, hint, onText)
+	local tall = UI.HEAD.window.control
 	local box = CreateFrame("EditBox", nil, parent)
-	box:SetSize(150, UI.HEAD.window.control)
+	box:SetSize(150, tall)
 	box:SetAutoFocus(false)
 	box:SetFontObject(UI.TextFont(UI.TYPE.note))
-	box:SetTextInsets(19, 4, 0, 0)
+	box:SetTextInsets(22, 20, 0, 0)
 	box:SetMaxLetters(40)
 	UI.Skin(box, C.bg, C.border)
+	if UI.Field then UI.Field(box) end
 	box.glass = box:CreateTexture(nil, "OVERLAY")
-	box.glass:SetSize(10, 10)
-	box.glass:SetPoint("LEFT", 5, 0)
-	box.glass:SetAtlas("common-search-magnifyingglass")
-	box.glass:SetDesaturated(true)
+	box.glass:SetSize(11, 11)
+	box.glass:SetPoint("LEFT", 6, 0)
+	if Shy.Skin and Shy.Skin.GLYPH and Shy.Skin.GLYPH.lens then
+		UI.Mipped(box.glass, Shy.Skin.GLYPH.lens)
+	else
+		box.glass:SetAtlas("common-search-magnifyingglass")
+		box.glass:SetDesaturated(true)
+	end
 	UI.Tint(box.glass, C.dim)
 	box.hint = Shop.Text(box, UI.TextFont(UI.TYPE.note), C.dim)
-	box.hint:SetPoint("LEFT", 19, 0)
+	box.hint:SetPoint("LEFT", 22, 0)
 	box.hint:SetText(hint)
+
+	local clear = CreateFrame("Button", nil, box)
+	clear:SetSize(tall, tall)
+	clear:SetPoint("RIGHT")
+	clear.glyph = clear:CreateTexture(nil, "OVERLAY")
+	if UI.CLOSE_GLYPH then UI.Mipped(clear.glyph, UI.CLOSE_GLYPH) end
+	clear.glyph:SetSize(8, 8)
+	clear.glyph:SetPoint("CENTER")
+	UI.Tint(clear.glyph, C.dim)
+	clear:SetScript("OnEnter", function(self) UI.Tint(self.glyph, C.head) end)
+	clear:SetScript("OnLeave", function(self) UI.Tint(self.glyph, C.dim) end)
+	clear:SetScript("OnClick", function()
+		box:SetText("")
+		box:SetFocus()
+	end)
+	clear:Hide()
+	box.clear = clear
+
+	local line = box:CreateTexture(nil, "OVERLAY")
+	line:SetHeight(1)
+	line:SetPoint("BOTTOMLEFT", 1, 1)
+	line:SetColorTexture(1, 1, 1, 1)
+	Theme.Tint(line, Theme.Accent)
+	line:SetAlpha(0)
+	box.line = line
+	local share, goal = 0, 0
+	local Grow = Shy.Clocked("shop: search focus line", function(self, elapsed)
+		local step = (elapsed or 0.016) / 0.18
+		share = goal > share and math.min(goal, share + step) or math.max(goal, share - step)
+		local eased = 1 - (1 - share) ^ 3
+		local w = self:GetWidth()
+		if issecretvalue(w) or not w or w <= 2 then w = 150 end
+		line:SetWidth(math.max(1, eased * (w - 2)))
+		line:SetAlpha(eased)
+		if share == goal then self:SetScript("OnUpdate", nil) end
+	end)
+	local function Lit(on)
+		goal = on and 1 or 0
+		UI.Tint(box.glass, on and C.head or C.dim)
+		UI.SetBorder(box, on and C.hot or C.border)
+		box:SetScript("OnUpdate", Grow)
+	end
+
 	box:SetScript("OnEscapePressed", function(self)
-		self:SetText("")
-		self:ClearFocus()
+		if self:GetText() ~= "" then
+			self:SetText("")
+		else
+			self:ClearFocus()
+		end
 	end)
 	box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-	box:SetScript("OnEditFocusGained", function(self) UI.SetBorder(self, C.hot) end)
-	box:SetScript("OnEditFocusLost", function(self) UI.SetBorder(self, C.border) end)
+	box:SetScript("OnEditFocusGained", function() Lit(true) end)
+	box:SetScript("OnEditFocusLost", function() Lit(false) end)
 	box:SetScript("OnTextChanged", function(self)
 		local text = strtrim(self:GetText() or "")
 		self.hint:SetShown(text == "")
+		clear:SetShown(text ~= "")
 		onText(text)
 	end)
 	return box
@@ -498,7 +551,7 @@ function Shop.Kicker(parent)
 		self.aside:SetText(aside or "")
 		if color and color.GetRGB then self.aside:SetTextColor(color:GetRGB()) else UI.Ink(self.aside, color or C.dim) end
 		local e = C.border
-		self.rule:SetGradient("HORIZONTAL", CreateColor(e[1], e[2], e[3], 1), CreateColor(e[1], e[2], e[3], 0))
+		Shy.Gradient(self.rule, "HORIZONTAL", e[1], e[2], e[3], 1, e[1], e[2], e[3], 0)
 	end
 	return k
 end

@@ -518,7 +518,7 @@ end
 
 -- An item's going price day by day on your market (each day's middle), oldest first, or nil. Read again only when its
 -- days or the day change: a list draws one a row. Read it, don't change it.
-local histories = setmetatable({}, { __mode = "k" })   -- entry -> { d, today, prices }
+local histories = setmetatable({}, { __mode = "k" })   -- entry -> { d, u, q, today, prices, trend }
 function B.History(item)
 	local market = Market()
 	local entry = market and market.items[item]
@@ -531,6 +531,310 @@ function B.History(item)
 		histories[entry] = h
 	end
 	return h.prices
+end
+
+local function NearPrice(a, b)
+	if not (a and b) then return false end
+	if a == b then return true end
+	return math.abs(a - b) <= math.max(1, math.max(a, b) * 0.012)
+end
+
+-- Zero-allocation reader of every past day's middle plus balanced intra-day turning points on the newest day.
+local function ReadTrend(d, today, out)
+	wipe(out)
+	if not d or d == "" then return 0 end
+	local i, n = 1, 0
+	while true do
+		local day, count, p
+		day, i = Digits(d, i)
+		if not day or byte(d, i) ~= COLON then return nil end
+		count, i = Digits(d, i + 1)
+		if not count or byte(d, i) ~= COLON then return nil end
+		local seen = sighted
+		wipe(seen)
+		repeat
+			p, i = Digits(d, i + 1)
+			if not p then return nil end
+			seen[#seen + 1] = p
+		until byte(d, i) ~= SLASH
+		local b = byte(d, i)
+		local isLast = (b == nil)
+		if day > today - K.DAYS then
+			local sn = #seen
+			if isLast then
+				if n == 0 then
+					-- Single-day history: keep distinct consecutive intra-day sightings (or 2 flat endpoints).
+					for j = 1, sn do
+						if n == 0 or seen[j] ~= out[n] then
+							n = n + 1
+							out[n] = seen[j]
+						end
+					end
+					if n == 1 and sn >= 2 then
+						n = 2
+						out[2] = seen[sn]
+					end
+				elseif n == 1 and sn >= 2 then
+					-- Two-day history: include today's opening/extremum only when distinct so today doesn't squash day 1.
+					local firstP, lastP = seen[1], seen[sn]
+					local minP, maxP, minJ, maxJ = firstP, firstP, 1, 1
+					for j = 2, sn do
+						local v = seen[j]
+						if v < minP then minP, minJ = v, j end
+						if v > maxP then maxP, maxJ = v, j end
+					end
+					if not NearPrice(firstP, lastP) then
+						n = n + 1
+						out[n] = firstP
+					end
+					local extP = (math.abs(maxP - lastP) >= math.abs(minP - lastP)) and maxP or minP
+					local extJ = (extP == maxP) and maxJ or minJ
+					if extJ > 1 and extJ < sn and not NearPrice(extP, firstP) and not NearPrice(extP, lastP) then
+						n = n + 1
+						out[n] = extP
+					end
+					n = n + 1
+					out[n] = lastP
+				else
+					-- 3+ days: daily middle, plus latest intra-day move only if meaningfully different.
+					local midP = sn > 1 and Middle(seen) or seen[1]
+					n = n + 1
+					out[n] = midP
+					if sn > 1 and not NearPrice(seen[sn], midP) then
+						n = n + 1
+						out[n] = seen[sn]
+					end
+				end
+			else
+				n = n + 1
+				out[n] = sn > 1 and Middle(seen) or seen[1]
+			end
+		end
+		if isLast then return n end
+		if b ~= COMMA then return nil end
+		i = i + 1
+	end
+end
+
+-- Balanced trend points for row sparklines: every past day's going price, deduplicated intra-day turns on the newest
+-- day, and the live lowest buyout when active and distinct. Zero per-frame table allocations.
+local trendView = {}
+function B.Trend(item, liveUnit)
+	local market = Market()
+	local entry = market and market.items[item]
+	if not (entry and entry.d) then return nil end
+	local today = Today()
+	local h = histories[entry]
+	if not (h and h.d == entry.d and h.today == today) then
+		local _, prices = Prices(entry.d, today, scratch.days, {}, scratch.counts)
+		h = { d = entry.d, today = today, prices = #prices > 0 and prices or nil }
+		histories[entry] = h
+	end
+	local base = h.baseTrend
+	if not base then
+		base = {}
+		if not ReadTrend(entry.d, today, base) then
+			wipe(base)
+			local days, prices, _, kept = Days(entry.d, today)
+			local dn = #days
+			for idx = 1, dn - 1 do base[#base + 1] = prices[idx] end
+			if dn >= 1 then
+				local seen = kept[dn] or { prices[dn] }
+				if dn == 1 then
+					for j = 1, #seen do
+						if #base == 0 or seen[j] ~= base[#base] then base[#base + 1] = seen[j] end
+					end
+					if #base == 1 and #seen >= 2 then base[2] = seen[#seen] end
+				else
+					base[#base + 1] = prices[dn]
+					if #seen > 1 and not NearPrice(seen[#seen], prices[dn]) then
+						base[#base + 1] = seen[#seen]
+					end
+				end
+			end
+		end
+		h.baseTrend = base
+	end
+	local u = liveUnit or ((entry.q or 0) > 0 and entry.u or nil)
+	local bn = #base
+	if u and u > 0 and bn >= 1 and not NearPrice(base[bn], u) then
+		wipe(trendView)
+		for idx = 1, bn do trendView[idx] = base[idx] end
+		trendView[bn + 1] = u
+		return trendView
+	end
+	return bn >= 2 and base or nil
+end
+
+local fmtDate = date or (os and os.date)
+local function DayLabel(day, today, compact)
+	local ago = today - day
+	if ago <= 0 then return "Today" end
+	if ago == 1 then return compact and "Yest" or "Yesterday" end
+	if fmtDate then
+		local ok, text = pcall(fmtDate, "%b %d", day * K.DAY + 43200)
+		if ok and type(text) == "string" then
+			return (text:gsub(" 0", " "))
+		end
+	end
+	return compact and (ago .. "d") or (ago .. " days ago")
+end
+
+-- Pooled dated price series for the picked item's inspector chart: cached across redraws so tab switches and refreshes
+-- allocate zero tables when the picked item's data has not changed.
+local seriesCache = { points = {}, pool = {}, result = {}, dedupP = {}, dedupJ = {}, cum = {} }
+local function SeriesPoint(idx)
+	local pt = seriesCache.pool[idx]
+	if not pt then
+		pt = {}
+		seriesCache.pool[idx] = pt
+	end
+	return pt
+end
+
+function B.Series(item, liveUnit)
+	local market = Market()
+	local entry = market and market.items[item]
+	if not (entry and entry.d) then return nil end
+	local today = Today()
+	local priceInfo = B.Price(item)
+	local mkt = priceInfo and priceInfo.market or nil
+	local now = liveUnit or ((entry.q or 0) > 0 and entry.u or nil)
+	if seriesCache.entry == entry and seriesCache.d == entry.d and seriesCache.today == today
+		and seriesCache.now == now and seriesCache.mkt == mkt then
+		return seriesCache.result
+	end
+
+	local days, prices, counts, kept = Days(entry.d, today)
+	local n = #days
+	if n == 0 then return nil end
+
+	local points = seriesCache.points
+	wipe(points)
+	local used, totalScans = 0, 0
+	for i = 1, n - 1 do
+		local day, c = days[i], counts[i] or 1
+		totalScans = totalScans + c
+		used = used + 1
+		local pt = SeriesPoint(used)
+		pt.rawX, pt.price, pt.scans, pt.day, pt.kind = day, prices[i], c, day, "day"
+		pt.short, pt.when = DayLabel(day, today, true), DayLabel(day, today, false)
+		points[used] = pt
+	end
+
+	local lastDay, lastCount, lastSeen = days[n], counts[n] or 1, kept[n] or { prices[n] }
+	totalScans = totalScans + lastCount
+	local m = #lastSeen
+	if m > 1 then
+		local dp, dj = seriesCache.dedupP, seriesCache.dedupJ
+		wipe(dp)
+		wipe(dj)
+		if n == 1 then
+			-- Single-day chart: keep every price change today, or 2 endpoints if steady across multiple scans.
+			for j = 1, m do
+				local v = lastSeen[j]
+				if #dp == 0 or v ~= dp[#dp] then
+					dp[#dp + 1], dj[#dj + 1] = v, j
+				else
+					dj[#dj] = j
+				end
+			end
+			if #dp == 1 then
+				dp[1], dj[1] = lastSeen[1], 1
+				dp[2], dj[2] = lastSeen[m], m
+			end
+		else
+			-- Multi-day chart: collapse redundant/near-identical intra-day scans to at most 3 key turning points
+			-- (today's open, today's peak/trough if distinct, and today's latest) so dots never clump.
+			local firstP, lastP = lastSeen[1], lastSeen[m]
+			local minP, maxP, minJ, maxJ = firstP, firstP, 1, 1
+			for j = 2, m do
+				local v = lastSeen[j]
+				if v < minP then minP, minJ = v, j end
+				if v > maxP then maxP, maxJ = v, j end
+			end
+			if not NearPrice(firstP, lastP) then
+				dp[#dp + 1], dj[#dj + 1] = firstP, 1
+			end
+			local extP = (math.abs(maxP - lastP) >= math.abs(minP - lastP)) and maxP or minP
+			local extJ = (extP == maxP) and maxJ or minJ
+			if extJ > 1 and extJ < m and not NearPrice(extP, firstP) and not NearPrice(extP, lastP) then
+				dp[#dp + 1], dj[#dj + 1] = extP, extJ
+			end
+			dp[#dp + 1], dj[#dj + 1] = lastP, m
+		end
+
+		local kc = #dp
+		local dayWord = DayLabel(lastDay, today, false)
+		local dayShort = DayLabel(lastDay, today, true)
+		if kc == 1 then
+			used = used + 1
+			local pt = SeriesPoint(used)
+			pt.rawX, pt.price, pt.scans, pt.day, pt.kind = lastDay, prices[n], lastCount, lastDay, "day"
+			pt.short, pt.when = dayShort, dayWord
+			points[used] = pt
+		else
+			local span = n == 1 and 1 or 0.55
+			for k = 1, kc do
+				local frac = (k - kc) / (kc - 1)
+				local isLast = k == kc
+				local origJ = dj[k]
+				used = used + 1
+				local pt = SeriesPoint(used)
+				pt.rawX = lastDay + frac * span
+				pt.price, pt.scans, pt.day = dp[k], isLast and lastCount or 1, lastDay
+				pt.kind = isLast and "day" or "sighting"
+				pt.short = n == 1 and (k == 1 and "Earlier" or (isLast and "Latest" or ("#" .. origJ)))
+					or (isLast and dayShort or nil)
+				pt.when = n == 1 and ("%s · sighting %d of %d"):format(dayWord, origJ, m)
+					or (isLast and dayWord or ("%s · earlier (%d/%d)"):format(dayWord, origJ, m))
+				points[used] = pt
+			end
+		end
+	else
+		used = used + 1
+		local pt = SeriesPoint(used)
+		pt.rawX, pt.price, pt.scans, pt.day, pt.kind = lastDay, prices[n], lastCount, lastDay, "day"
+		pt.short, pt.when = DayLabel(lastDay, today, true), DayLabel(lastDay, today, false)
+		points[used] = pt
+	end
+
+	if now and now > 0 and used >= 1 and not NearPrice(points[used].price, now) then
+		local prevX = points[used].rawX
+		used = used + 1
+		local pt = SeriesPoint(used)
+		pt.rawX, pt.price, pt.scans, pt.day, pt.kind = prevX + 0.45, now, entry.n or 1, today, "now"
+		pt.short, pt.when = "Now", "Lowest live listing"
+		points[used] = pt
+	end
+
+	-- Sub-linear gap compression: consecutive daily scans space evenly, multi-day gaps read wider without ever
+	-- squashing intra-day or recent observations into a cramped corner.
+	local cum = seriesCache.cum
+	cum[1] = 0
+	for idx = 2, used do
+		local dt = math.max(0.25, points[idx].rawX - points[idx - 1].rawX)
+		cum[idx] = cum[idx - 1] + math.min(1.9, math.max(0.68, dt ^ 0.42))
+	end
+	local totalStep = cum[used] or 0
+
+	local low, high = math.huge, 0
+	local lowWhen, highWhen, lowIdx, highIdx = nil, nil, 1, 1
+	for idx = 1, used do
+		local pt = points[idx]
+		pt.t = (used > 1 and totalStep > 1e-6) and (cum[idx] / totalStep) or 0.5
+		if pt.price < low then low, lowWhen, lowIdx = pt.price, pt.when, idx end
+		if pt.price >= high then high, highWhen, highIdx = pt.price, pt.when, idx end
+	end
+
+	local res = seriesCache.result
+	res.stamp = (res.stamp or 0) + 1
+	res.points, res.days, res.scans = points, n, totalScans
+	res.low, res.high, res.lowWhen, res.highWhen = low, high, lowWhen, highWhen
+	res.lowIdx, res.highIdx = lowIdx, highIdx
+	res.market, res.now = mkt or prices[n], now
+	seriesCache.entry, seriesCache.d, seriesCache.today, seriesCache.now, seriesCache.mkt = entry, entry.d, today, now, mkt
+	return res
 end
 
 -- What is listed under its market now on your market, the best first: { { item, unit, market, quantity, off } }

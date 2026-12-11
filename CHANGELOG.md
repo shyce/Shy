@@ -1,5 +1,27 @@
 # Changelog
 
+## 5.7.8 (11 Dec 2026)
+
+### Added
+- **ShyAuction:** Check your active listings for undercuts right from Auctions. One button pulls down the next undercut one
+- **ShyAuction:** An Upgrades tab finds auction gear weighed for your talent build
+- **ShyAuction:** Filters on Buy and three new settings
+- **ShyAuction:** Three new auction settings. Pick your undercut, how long you post and what counts as a deal
+- **ShyAuction:** Buy has filters under the search. Pick usable gear, a lowest quality or a level range
+- **ShyBags:** Clicking a listing in your bags' auctions panel opens it on Buy at the auction house
+- **ShySkin:** The talent window has a Guide menu at the bottom so you can switch builds right there
+
+### Changed
+- **ShyAuction:** Sell looks up the next item's prices while you read this one. Its card is ready when you get there
+- **ShyAuction:** Space skips an item a vendor pays more for. The Skip button says Space when it will
+- **ShyCore:** Search boxes show a clear button once you start typing. Press Escape once to empty the box before leaving it
+- **ShyGear:** Gear scores count equip lines like Fire damage or attack power. Trying talents in the talent window updates them right away
+
+### Fixed
+- **Nameplates:** Hover text for details on nameplates was not showing
+- **ShyAuction:** Building the Sell tab could hitch for a frame. It makes the length buttons one at a time now
+- **Unit Frames:** Fix percentage and hover text
+
 ## 5.7.7 (10 Dec 2026)
 
 ### Fixed

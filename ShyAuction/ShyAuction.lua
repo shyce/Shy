@@ -12,10 +12,12 @@
 --   T:Scan()                scans the whole auction house now, if it is open and the server allows it: true, or false and why
 --   T:Scanning()            how a scan stands: nil, or { state ("asked" | "reading"), done, of }
 --   T:Cut()                 the share of a sale the auction house keeps on your market (0.05 a faction's, 0.15 a goblin's)
---   T:Show(page)            at the auction house, its window on that page ("buy" | "sell" | "auctions" | "farm"):
+--   T:Show(page)            at the auction house, its window on that page ("buy" | "gear" | "sell" | "auctions" | "farm"):
 --                           true, or false while the auction house isn't open or the window isn't ours
 --   T:Find(item)            at the auction house, its window on Buy with that item (an item ID) picked and the
 --                           auction house asked what is listed of it: true, or false as T:Show
+--   T:FindGear([slot, id])  at the auction house, its window on Upgrades for that slot ("head", INVSLOT_HEAD, "all")
+--                           and talent build id (nil: active talents): true, or false without ShyGear or the window
 --   T:IsOpen()              true while you stand at the auction house
 --   T:AddPage(def)          a page of another addon's in the window, as Window.lua's own (key, label, order, Build, Draw,
 --                           Count, Foot): at load, before the auction house first opens. T:Redraw([key]) lays it again
@@ -44,19 +46,24 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = "Interface\\AddOns\\ShyAuction\\Media\\ShyAuctionSmall",
 	savedVariables = "ShyAuctionDB",
 	-- What a code of your setup carries. `mine` stays yours.
-	share = { settings = "window autoScan spacePosts floor tooltip", mine = "page trace" },
+	share = { settings = "window autoScan spacePosts floor undercut duration deals tooltip", mine = "page trace filter favorites" },
 	defaults = {
 		window = true,        -- our window in the game's auction house's place
 		page = "buy",         -- the page it opens on (the last one open)
+		filter = { usable = false, quality = 0, min = 0, max = 0 },   -- what Buy's searches are narrowed to (quality: the least)
+		favorites = {},       -- [itemID] = true: items starred on Buy for quick price checks
 		autoScan = false,     -- scan the whole auction house as it opens, whenever the server allows (else only when you press Scan)
 		spacePosts = true,    -- Space posts while the Sell page is up
 		floor = 70,           -- Sell undercuts no lower than this share of the market, in percent (under it: the market)
+		undercut = 0,         -- how far under the cheapest Sell prices, in percent (0: a coin)
+		duration = 3,         -- what Sell posts for: the game's first, second or third length
+		deals = 10,           -- how far under the market Buy's deals are, in percent at the least
 		tooltip = true,       -- an item's price on its tooltip
 		markets = {},         -- [market key] = { at (last whole scan), asked, items = { [item] = { u, q, n, at, p, d = "day:price:seen,..." } } }
 		share = {},           -- [market key] = your own prices, packed for the companion app to send in
 		trace = {},           -- the auction house's last messages and what we asked of it, for when something goes wrong
 	},
-	keep = { markets = true, share = true },
+	keep = { markets = true, share = true, favorites = true },
 })
 ns.T = T
 
@@ -237,6 +244,11 @@ function T:Find(item)
 	return true
 end
 
+function T:FindGear(slot, buildID)
+	if not (ns.Scan.IsOpen() and ns.Window.IsUp() and ns.GearPage and Shy.addons.Gear) then return false end
+	return ns.GearPage.Open(slot, buildID)
+end
+
 function T:IsOpen()
 	return ns.Scan.IsOpen() == true
 end
@@ -281,6 +293,13 @@ end
 T:Command("scan", "scan the whole auction house (it has to be open)", function()
 	local ok, why = ns.Scan.Full()
 	if not ok then T:Print(why) end
+end)
+
+T:Command("gear", "find gear upgrades for your talent build (with the auction house open)", function(rest)
+	local slot = strtrim(rest or ""):lower()
+	if not T:FindGear(slot ~= "" and slot or nil) then
+		T:Print(not Shy.addons.Gear and "turn on ShyGear first." or "open the auction house first.")
+	end
 end)
 
 T:Command("price", "what an item sells for here: shift-click it or give its ID", function(rest)

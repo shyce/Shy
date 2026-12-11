@@ -49,10 +49,46 @@ function U.VeryShort(v)
 	return format("%.0f", v)
 end
 
+-- 12345 -> "12,345", -12345 -> "-12,345".
+function U.Commas(v)
+	local whole = floor((v < 0 and -v or v) + 0.5)
+	if v <= -0.5 and whole > 0 then return "-" .. BreakUpLargeNumbers(whole) end
+	return BreakUpLargeNumbers(whole)
+end
+
+-- 12345 -> "12345", -12345 -> "-12345".
+function U.Plain(v)
+	return format("%d", floor(v + 0.5))
+end
+
+-- A number written in the resting style (`style`: "short", "veryshort", "exact" or "plain").
+function U.FormatNumber(v, style)
+	if style == "exact" then return U.Commas(v) end
+	if style == "plain" then return U.Plain(v) end
+	if style == "veryshort" then return U.VeryShort(v) end
+	return U.Short(v)
+end
+
+-- Every digit shown (exact hover modes): commas unless `style` asks for plain digits.
+function U.FormatExact(v, style)
+	if style == "plain" then return U.Plain(v) end
+	return U.Commas(v)
+end
+
 -- Percent to one decimal; 0 of anything is 0.
 function U.Percent(value, max)
-	if value == 0 then return 0 end
+	if value == 0 or max <= 0 then return 0 end
 	return U.Round1(value / max * 100)
+end
+
+-- Percent as a string with "%", by `decimals`: 0 ("78%"), "low" ("78%", "4.2%" below 10%) or 1 ("78.1%").
+function U.FormatPercent(value, max, decimals)
+	if value <= 0 or max <= 0 then return "0%" end
+	local raw = value / max * 100
+	if decimals == 0 or (decimals == "low" and raw >= 10) then
+		return format("%d%%", floor(raw + 0.5))
+	end
+	return U.Num(U.Round1(raw)) .. "%"
 end
 
 -- "rrggbb", each channel floored, not rounded.
@@ -186,6 +222,47 @@ local function FromLab(L, a, b)
 end
 
 local tones = {}   -- a color, to a thousandth a part, as one number -> { fill r, g, b, missing r, g, b }
+local textTones = {}   -- the same color lifted to read crisply as digits over a bar
+
+local TEXT_L, TEXT_C = 0.86, 0.12
+
+-- A color as digits over a bar: light enough to read on any fill while keeping its hue.
+function U.TextTone(r, g, b)
+	local key = (math.floor(r * 1000 + 0.5) * 1001 + math.floor(g * 1000 + 0.5)) * 1001 + math.floor(b * 1000 + 0.5)
+	local tone = textTones[key]
+	if not tone then
+		local L, a, bb = ToLab(r, g, b)
+		local chroma = math.sqrt(a * a + bb * bb)
+		local light = chroma < 0.02 and (L > 0.9 and 0.93 or 0.80) or TEXT_L
+		local keep = chroma > TEXT_C and TEXT_C / chroma or 1
+		local tr, tg, tb = FromLab(light, a * keep, bb * keep)
+		tone = { tr, tg, tb, U.Hex(tr, tg, tb) }
+		textTones[key] = tone
+	end
+	return tone[1], tone[2], tone[3], tone[4]
+end
+
+-- A unit's readable text ink by class (players) or standing. Plain values only; secret classes fall back to nil.
+function U.UnitInk(unit)
+	local isPlayer = UnitIsPlayer(unit)
+	if Secret(isPlayer) then return nil end
+	local r, g, b
+	if isPlayer then
+		local _, class = UnitClass(unit)
+		if Secret(class) or not class then return nil end
+		r, g, b = U.ClassRGB(class)
+	else
+		r, g, b = U.HostileColor(unit)
+	end
+	return U.TextTone(r, g, b)
+end
+
+-- A power type's readable text ink.
+function U.PowerInk(kind)
+	if Secret(kind) then kind = nil end
+	local r, g, b = Shy.Theme.Power(kind)
+	return U.TextTone(r, g, b)
+end
 
 -- A color as a bar wears it: the fill, then the missing part.
 function U.Tone(r, g, b)

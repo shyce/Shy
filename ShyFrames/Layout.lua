@@ -58,9 +58,10 @@ end
 -- gap of whole screen pixels, `L.GAP` units rounded, the same on every side).
 local PAD = { top = 3, side = 3, bottom = 3 }
 L.GAP = 1
--- The most of a look's frame the bars keep clear of. A thicker frame's inner work lies under them, so every look
--- leaves the bars the same room.
-L.EDGE = 3
+-- The most of a look's frame the bars keep clear of: the rim's own two units. A thicker `border` (a mini look's words
+-- keep clear of its garland, its leather or its vines) is room for words, not rim: the bars start a pixel inside the
+-- rim in every look, the ends as the top and the foot do (Forged's 2 + the gap).
+L.EDGE = 2
 
 L.LAYOUTS = {
 	-- Your frame (and your target's: L.LAYOUTS.target). Its width is its art's (L.GAME_CUT).
@@ -76,10 +77,10 @@ L.LAYOUTS = {
 		},
 		texts = {
 			name = { on = "health", font = "name", size = 18 },
-			health = { on = "health", font = "value", size = 12 },
-			class = { on = "power", font = "value", size = 11 },
-			power = { on = "power", font = "value", size = 11 },
-			druid = { on = "power", font = "value", size = 10 },
+			health = { on = "health", font = "value", size = 9 },
+			class = { on = "power", font = "value", size = 9 },
+			power = { on = "power", font = "value", size = 8 },
+			druid = { on = "power", font = "value", size = 8 },
 		},
 		-- Marks on the frame's edges: location, order within it, size.
 		marks = {
@@ -108,7 +109,7 @@ L.LAYOUTS = {
 		},
 		texts = {
 			name = { on = "health", font = "name", size = 17 },
-			health = { on = "health", font = "value", size = 12 },
+			health = { on = "health", font = "value", size = 10 },
 		},
 		-- Buffs and debuffs stand on the top edge, so marks keep to the bottom one.
 		marks = {
@@ -142,7 +143,7 @@ L.LAYOUTS = {
 		},
 		texts = {
 			name = { on = "health", font = "name", size = 14 },
-			health = { on = "health", font = "value", size = 10 },
+			health = { on = "health", font = "value", size = 9 },
 		},
 		marks = {
 			{ id = "raidTarget", location = "edge_bottom", position = 3, size = 1 },
@@ -175,7 +176,7 @@ L.LAYOUTS = {
 		},
 		texts = {
 			name = { on = "health", font = "name", size = 13 },
-			health = { on = "health", font = "value", size = 10 },
+			health = { on = "health", font = "value", size = 9 },
 		},
 		marks = {
 			{ id = "raidTarget", location = "edge_bottom", position = 3, size = 0.8, stand = -7 },
@@ -199,7 +200,7 @@ L.LAYOUTS = {
 		},
 		texts = {
 			name = { on = "health", font = "name", size = 11 },
-			health = { on = "health", font = "value", size = 9 },
+			health = { on = "health", font = "value", size = 8 },
 		},
 		marks = {},
 	},
@@ -216,8 +217,8 @@ L.LAYOUTS = {
 		},
 		texts = {
 			name = { on = "health", font = "name", size = 15 },
-			health = { on = "health", font = "value", size = 11 },
-			power = { on = "power", font = "value", size = 10 },
+			health = { on = "health", font = "value", size = 8 },
+			power = { on = "power", font = "value", size = 7 },
 		},
 		marks = {},
 	},
@@ -516,7 +517,7 @@ function L.RaidCell(width, height)
 	if cell.width == width and cell.height == height then return end
 	cell.width, cell.height = width, height
 	local name = height >= R.tall and 13 or height >= R.low and 12 or 11
-	cell.texts.name.size, cell.texts.health.size = name, name >= 13 and 10 or 9
+	cell.texts.name.size, cell.texts.health.size = name, name >= 13 and 9 or 8
 	cell.nameLimit = math.max(3, math.min(12, math.floor((width - R.words) / R.letter)))
 	local bar = height - cell.pad.top - cell.pad.bottom
 	cell.lift = math.floor(math.max(0, math.min(9, (bar - name) / 2 - 3)))

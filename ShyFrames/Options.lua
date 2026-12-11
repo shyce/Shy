@@ -12,6 +12,49 @@ local T = ns.T
 
 ns.RefreshOptions = Shy.Settings.Refresh
 
+-- Refreshes only the bar words and hover state across every built frame and raid cell.
+local function RefreshNumbers()
+	if ns.Frames and ns.Frames.list then
+		for _, frame in ipairs(ns.Frames.list) do
+			local plate = ns.Frames.Built(frame)
+			if plate and plate.RefreshTexts then plate:RefreshTexts() end
+		end
+		if ns.Frames.SyncHover then ns.Frames.SyncHover() end
+	end
+	if ns.Raid and ns.Raid.cells then
+		for _, cell in ipairs(ns.Raid.cells) do
+			local plate = rawget(cell, "plate")
+			if plate and plate.RefreshTexts then plate:RefreshTexts() end
+		end
+	end
+end
+
+-- Re-anchors bar words after a change of alignment, and re-letters after a change of number size or outline.
+local function Rehang()
+	ns.Plate.Reboost()
+	if ns.Frames and ns.Frames.list then
+		for _, frame in ipairs(ns.Frames.list) do
+			local plate = ns.Frames.Built(frame)
+			if plate and plate:ArrangeSeen() and plate.RefreshTexts then plate:RefreshTexts() end
+		end
+		if ns.Frames.SyncHover then ns.Frames.SyncHover() end
+	end
+	if ns.Raid then ns.Raid.Redraw() end
+end
+
+local SINGLE_PIECES = { "shyframes-player", "shyframes-target", "shyframes-targettarget", "shyframes-pet", "shyframes-focus" }
+
+local HOVER_ITEMS = {
+	{ value = "exact", text = "Exact current and max" },
+	{ value = "exactcur", text = "Exact current" },
+	{ value = "exactall", text = "Exact and percent" },
+	{ value = "exactmiss", text = "Exact missing" },
+	{ value = "both", text = "Compact current and max" },
+	{ value = "curpct", text = "Compact and percent" },
+	{ value = "percent", text = "Percent" },
+	{ value = "off", text = "No change" },
+}
+
 local function Percent(v) return math.floor(v * 100 + 0.5) .. "%" end
 local function Partied() return T.db.units.party end
 -- Whether the addon that counts what is still to come is there and switched on.
@@ -79,16 +122,6 @@ local rows = {
 	{ key = "height", label = "Frame height", words = "tall taller stock default size portrait",
 		items = { { value = "compact", text = "Compact" }, { value = "game", text = "Like the game's" } },
 		desc = "How tall your frame and your target's are. The console makes room either way." },
-	-- (Not the party's: a group member's frame says what Health numbers asks, further down.)
-	{ key = "healthText", piece = { "shyframes-player", "shyframes-target", "shyframes-targettarget", "shyframes-pet", "shyframes-focus" }, label = "Health text", words = "health numbers percent current max missing deficit",
-		items = {
-			{ value = "smart", text = "Smart" }, { value = "percent", text = "Percent" }, { value = "current", text = "Current" },
-			{ value = "both", text = "Current and max" }, { value = "missing", text = "Missing" },
-			{ value = "full", text = "Everything" }, { value = "none", text = "None" },
-		},
-		desc = "Smart shows your own health, what a friend is missing and an enemy's percent." },
-	{ key = "hurtOnly", label = "Health when hurt", words = "health text numbers full hide",
-		desc = "Health numbers stay hidden until you or your target take damage." },
 	-- (Whether the marks are tracked is the other addon's switch. These two say where they show.)
 	{ key = "doom", label = "DoT marks", needs = "Dots", words = "dots damage over time kill dead",
 		shown = function() return Counting("Dots") end,
@@ -99,6 +132,120 @@ local rows = {
 		apply = function() if ns.Mend then ns.Mend() end end,
 		desc = "Your HoT marks show on a friend's health bar on these frames too. You turn tracking them on or off under Hots." },
 	Shy.Settings.Layout("Move and size your frames."),
+
+	{ section = "Bar numbers" },
+	{ key = "healthText", piece = SINGLE_PIECES, label = "Health text", words = "health numbers percent current max missing deficit",
+		apply = RefreshNumbers,
+		items = {
+			{ value = "percent", text = "Percent" }, { value = "current", text = "Current" },
+			{ value = "both", text = "Current and max" }, { value = "curpct", text = "Current and percent" },
+			{ value = "bothpct", text = "Current, max and percent" }, { value = "missing", text = "Missing" },
+			{ value = "smart", text = "Smart" }, { value = "full", text = "Everything" }, { value = "none", text = "None" },
+		},
+		desc = "What health bars say at rest. Smart shows your health, a friend's missing and an enemy's percent." },
+	{ key = "hurtOnly", label = "Health when hurt", sub = true, words = "health text numbers full hide",
+		enabled = function() return T.db.healthText ~= "none" end, apply = RefreshNumbers,
+		desc = "Health numbers stay hidden at full health until someone takes damage or you point at the bar." },
+	{ key = "healthHover", label = "Health on hover", words = "mouseover hover exact health numbers current max",
+		items = HOVER_ITEMS, apply = RefreshNumbers,
+		desc = "What pointing at a health bar reveals, even when numbers are hidden at rest." },
+	{ key = "powerText", piece = SINGLE_PIECES, label = "Resource text", words = "mana rage energy focus power numbers percent current max",
+		apply = RefreshNumbers,
+		items = {
+			{ value = "percent", text = "Percent" }, { value = "current", text = "Current" },
+			{ value = "both", text = "Current and max" }, { value = "curpct", text = "Current and percent" },
+			{ value = "bothpct", text = "Current, max and percent" }, { value = "missing", text = "Missing" },
+			{ value = "smart", text = "Smart" }, { value = "none", text = "None" },
+		},
+		desc = "What mana, rage, energy and focus bars say at rest. Smart uses percent for mana and points for the rest." },
+	{ key = "powerIdle", label = "Hide resting resource", sub = true, words = "mana rage energy full empty hide rest",
+		enabled = function() return T.db.powerText ~= "none" end, apply = RefreshNumbers,
+		desc = "Hides full mana or energy and empty rage until it moves or you point at the bar." },
+	{ key = "powerHover", label = "Resource on hover", words = "mouseover hover exact mana rage energy focus power",
+		items = HOVER_ITEMS, apply = RefreshNumbers,
+		desc = "What pointing at a mana, rage, energy or focus bar reveals." },
+	{ key = "druidText", piece = "shyframes-player", label = "Druid mana text", words = "druid bear cat shapeshift mana form",
+		shown = function() return UnitClassBase("player") == "DRUID" end, apply = RefreshNumbers,
+		items = {
+			{ value = "percent", text = "Percent" }, { value = "current", text = "Current" },
+			{ value = "both", text = "Current and max" }, { value = "plain", text = "Exact" }, { value = "none", text = "None" },
+		},
+		desc = "How your mana reads while shapeshifted. Pointing at your mana bar still reveals the hover format." },
+	{ key = "hoverScope", label = "Hover reveals", words = "mouseover hover bar both whole frame",
+		enabled = function() return T.db.healthHover ~= "off" or T.db.powerHover ~= "off" or T.db.cell.hover ~= "off" end,
+		apply = RefreshNumbers,
+		items = {
+			{ value = "bar", text = "Hovered bar" },
+			{ value = "frame", text = "Both bars" },
+		},
+		desc = "Hovered bar reveals only the bar under your cursor. Both bars reveals the whole frame at once." },
+	{ key = "numberStyle", label = "Number format", words = "abbreviate short compact exact commas k m",
+		apply = RefreshNumbers,
+		items = {
+			{ value = "short", text = "Compact (32.0k)" },
+			{ value = "veryshort", text = "Minimal (32k)" },
+			{ value = "exact", text = "Commas (32,000)" },
+			{ value = "plain", text = "Plain (32000)" },
+		},
+		desc = "How resting numbers are written. Exact hover choices always show every digit." },
+	{ key = "decimals", label = "Percent decimals", words = "precision decimal tenths execute whole round",
+		apply = RefreshNumbers,
+		items = {
+			{ value = 0, text = "Whole (78%)" },
+			{ value = "low", text = "Under 10% (4.2%)" },
+			{ value = 1, text = "One decimal (78.1%)" },
+		},
+		desc = "Under 10% keeps percentages whole until a fight comes down to the last few percent." },
+	{ key = "separator", label = "Number divider", words = "slash bar parentheses brackets compact separator",
+		apply = RefreshNumbers,
+		items = {
+			{ value = "slash", text = "Slash and bar" },
+			{ value = "parens", text = "Parentheses" },
+			{ value = "compact", text = "Tight" },
+		},
+		desc = "How current, max and percent are joined when a bar shows more than one number." },
+	{ key = "barAlign", piece = SINGLE_PIECES, label = "Number position", words = "align left center right split mirror portrait",
+		apply = Rehang,
+		items = {
+			{ value = "right", text = "Right" },
+			{ value = "center", text = "Center" },
+			{ value = "left", text = "Left" },
+			{ value = "outer", text = "Away from portrait" },
+			{ value = "inner", text = "Near portrait" },
+			{ value = "split", text = "Split ends" },
+		},
+		desc = "Where numbers stand on your bars. Split ends puts percent at one end and values at the other." },
+	{ key = "numberSize", piece = SINGLE_PIECES, label = "Number size", min = -2, max = 4, step = 1, settle = true, widest = 0,
+		words = "font size bigger smaller text digits",
+		format = function(v) return v == 0 and "Normal" or (v > 0 and "+" .. v or tostring(v)) end,
+		apply = Rehang,
+		desc = "How big the numbers on health and resource bars are." },
+	{ key = "numberOutline", label = "Number outline", words = "outline shadow thick bold crisp text",
+		apply = Rehang,
+		items = {
+			{ value = "outline", text = "Crisp outline" },
+			{ value = "shadow", text = "Soft shadow" },
+			{ value = "thick", text = "Bold outline" },
+		},
+		desc = "How bar numbers are outlined so they stay readable over bright fills." },
+	{ key = "healthInk", label = "Health number color", words = "color tint white gradient class low",
+		apply = RefreshNumbers,
+		items = {
+			{ value = "warm", text = "Warm when low" },
+			{ value = "clean", text = "Crisp white" },
+			{ value = "gradient", text = "By health left" },
+			{ value = "class", text = "Class or standing" },
+		},
+		desc = "How health numbers are colored as life drops." },
+	{ key = "powerInk", label = "Resource number color", words = "color tint mana rage energy white steps",
+		apply = RefreshNumbers,
+		items = {
+			{ value = "match", text = "Crisp white" },
+			{ value = "power", text = "Resource type" },
+			{ value = "gradient", text = "By resource left" },
+			{ value = "steps", text = "Classic steps" },
+		},
+		desc = "How mana, rage, energy and focus numbers are colored." },
 
 	{ section = "Frames" },
 	{ key = "units.player", label = "Player", desc = "Your own health and power." },
@@ -210,9 +357,12 @@ end
 for _, row in ipairs({
 	-- (A party member's frame, the healing grid's cells and the raid's say health one way: one choice for them all.)
 	{ section = "Grid and raid cells" },
-	{ key = "cell.text", piece = { "shyframes-party", "shyframes-raid" }, label = "Health numbers", words = "health text missing deficit percent raid grid cell", apply = Redrawn,
-		items = { { value = "missing", text = "What's missing" }, { value = "percent", text = "Percent" }, { value = "none", text = "None" } },
+	{ key = "cell.text", piece = { "shyframes-party", "shyframes-raid" }, label = "Health numbers", words = "health text missing deficit percent current raid grid cell", apply = RefreshNumbers,
+		items = { { value = "missing", text = "What's missing" }, { value = "percent", text = "Percent" }, { value = "current", text = "Current" }, { value = "none", text = "None" } },
 		desc = "What a party or raid member's frame says about health. Dead, ghost and offline always show." },
+	{ key = "cell.hover", piece = { "shyframes-party", "shyframes-raid" }, label = "Cell hover", words = "mouseover hover exact party raid grid cell health", apply = RefreshNumbers,
+		items = { { value = "exact", text = "Exact" }, { value = "both", text = "Compact" }, { value = "percent", text = "Percent" }, { value = "off", text = "No change" } },
+		desc = "What pointing at a party or raid member's health bar reveals." },
 	{ key = "cell.power", piece = "shyframes-raid", label = "Power bars", words = "mana rage energy healer raid grid cell", apply = Redrawn,
 		items = { { value = "auto", text = "Healers only" }, { value = "all", text = "Everyone" }, { value = "none", text = "No one" } },
 		desc = "Whose mana, rage or energy shows as a thin line under their health in the grid and your raid." },

@@ -3060,6 +3060,7 @@ end
 --     opts.width: the row spread evenly over it (else each as wide as its words), opts.height (24)
 --   s:Select(i)   s:SetLabel(i, text)   s:SetCount(i, n | nil): a dim number after the words   s.buttons
 --   s:SetOffered(i, on): a choice with nothing in it leaves the row, and the rest close up   s:Offered(): how many stand
+--   s:Add(label): one more choice at the end
 do
 	local GAP = 4
 	local function Fit(s)
@@ -3088,7 +3089,8 @@ do
 		s.opts = opts or {}
 		s:SetHeight(s.opts.height or 24)
 		s.buttons = {}
-		for i, label in ipairs(labels) do
+		local function Make(label)
+			local i = #s.buttons + 1
 			local b = UI.Button(s, label, 10, function()
 				s:Select(i)
 				onSelect(i)
@@ -3098,6 +3100,14 @@ do
 			b.count:SetPoint("LEFT", b.text, "RIGHT", 4, 0)
 			b.count:Hide()
 			s.buttons[i] = b
+			return b
+		end
+		for _, label in ipairs(labels) do Make(label) end
+		-- One more choice at the end, the pick kept (a row made a button at a time, over a page's steps).
+		function s:Add(label)
+			Make(label)
+			Fit(self)
+			if self.selected then self:Select(self.selected) end
 		end
 		function s:Select(i)
 			self.selected = i

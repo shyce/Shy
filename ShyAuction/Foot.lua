@@ -14,7 +14,7 @@ local F = {}
 ns.Foot = F
 
 -- market: what stands at the left; button: the one at the right end (and its height); a page's own foot keeps to these.
-local L = { market = 200, button = 124, buttonHeight = 26, bar = 18, pad = 12 }
+local L = { market = 200, button = 132, buttonHeight = 26, bar = 18, pad = 12 }
 F.L = L
 local foot, ticker
 local Ticking   -- (below: the footer's hide stops it)
@@ -75,7 +75,7 @@ function F.Build(body, tall)
 	foot.right:SetPoint("TOPRIGHT", foot.bar, "BOTTOMRIGHT", 0, -3)
 	foot.right:SetJustifyH("RIGHT")
 
-	foot.button = UI.Button(foot, "Scan", L.button, function()
+	foot.button = UI.Button(foot, "Scan Prices", L.button, function()
 		if ns.Scan.State() then ns.Scan.Stop() return end
 		local ok, why = ns.Scan.Full()
 		if not ok then T:Print(why) end
@@ -148,7 +148,7 @@ function F.Draw()
 		Say(foot.words, "This game can't scan the whole auction house")
 		Say(foot.left, ("%s items priced"):format(Count(ns.Book.Count())))
 		Say(foot.right, "from your searches and other players")
-		button:SetLabel("Scan")
+		button:SetLabel("Scan Prices")
 		button:SetUsable(false, "This game can't scan the whole auction house.")
 		button:SetPrimary(false)
 		Ticking(nil)
@@ -166,7 +166,7 @@ function F.Draw()
 			Say(foot.left, ("|cffe1eeff%s|r items so far"):format(Count(state.found)))
 			Say(foot.right, ("|cffe1eeff%s|r cheaper than before"):format(Count(state.cheaper)))
 		end
-		button:SetLabel("Stop")
+		button:SetLabel("Stop Scan")
 		button:SetUsable(true)
 		button:SetPrimary(false)
 		Ticking(state.state == "reading" and 0.2 or 1)
@@ -175,7 +175,7 @@ function F.Draw()
 		Say(foot.words, "The auction house didn't answer the scan  |cffc8c8c8try again|r")
 		Say(foot.left, ("%s items priced"):format(Count(ns.Book.Count())))
 		Say(foot.right, "")
-		button:SetLabel("Scan")
+		button:SetLabel("Scan Prices")
 		button:SetUsable(ns.Scan.IsOpen(), "Open the auction house first.")
 		button:SetPrimary(true)
 		Ticking(nil)
@@ -184,7 +184,7 @@ function F.Draw()
 		Say(foot.words, ("Next scan in %d:%02d  |cffc8c8c8the server allows one each 15 min|r"):format(math.floor(wait / 60), wait % 60))
 		Say(foot.left, ("%s items priced"):format(Count(ns.Book.Count())))
 		Say(foot.right, at and ("Scanned %s"):format(UI.Ago(at)) or "")
-		button:SetLabel(last and time() - last.at < 60 and "Scanned" or "Scan")
+		button:SetLabel(last and time() - last.at < 60 and "Prices Fresh" or "Scan Prices")
 		button:SetUsable(false, ("The server allows the next scan in %d min."):format(math.ceil(wait / 60)))
 		button:SetPrimary(false)
 		Ticking(1)
@@ -193,7 +193,7 @@ function F.Draw()
 		Say(foot.words, at and ("Prices %s  |cffc8c8c8scan for fresh ones|r"):format(UI.Ago(at)) or "No prices yet  |cffc8c8c8scan to get some|r")
 		Say(foot.left, ("%s items priced"):format(Count(ns.Book.Count())))
 		Say(foot.right, "")
-		button:SetLabel("Scan")
+		button:SetLabel("Scan Prices")
 		button:SetUsable(ns.Scan.IsOpen(), "Open the auction house first.")
 		button:SetPrimary(true)
 		Ticking(nil)

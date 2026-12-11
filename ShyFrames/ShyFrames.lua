@@ -11,8 +11,8 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = MEDIA .. "ShyFramesSmall",
 	savedVariables = "ShyFramesDB",
 	-- What a code of your setup carries. `mine` stays yours: where the game's layout had your frames.
-	share = { settings = "border cell control doom fade fill glow grid healthText height hideBlizzard hurtOnly mend mood nameSize "
-		.. "partyShape partyYou portrait press raid rest units", places = "size", mine = "gameAt" },
+	share = { settings = "barAlign border cell control decimals doom druidText fade fill glow grid healthHover healthInk healthText height hideBlizzard hoverScope hurtOnly mend mood nameSize "
+		.. "numberOutline numberSize numberStyle partyShape partyYou portrait powerHover powerIdle powerInk powerText press raid rest separator units", places = "size", mine = "gameAt" },
 	-- Off with no reload: none of ours, the game's own frames back (each frame's switch off; they hide and show out of
 	-- a fight, as switching one does).
 	rest = { ["units.player"] = false, ["units.target"] = false, ["units.targettarget"] = false, ["units.pet"] = false,
@@ -39,10 +39,11 @@ local T = Shy:NewAddon(ADDON, {
 		-- cells in the order they stand ("group", "role" or "class"), each group a column or a row ("auto": as the
 		-- game's layout has its own), how many stand in a line by role or class, and the raid's pets under it.
 		raid = { on = "game", order = "group", shape = "auto", line = 5, pets = false },
-		-- A group member's cell, the party's and the raid's: what its health says ("missing", "percent" or "none"),
-		-- who has a power line ("auto": all of a party, a raid's healers; "all" or "none"), and its health bar's
-		-- color ("class", or "dark": dark while full, what is missing in the class's color).
-		cell = { text = "missing", power = "auto", fill = "class" },
+		-- A group member's cell, the party's and the raid's: what its health says ("missing", "percent", "current" or "none"),
+		-- what hovering its bar reveals ("exact", "both", "percent" or "off"), who has a power line ("auto": all of a
+		-- party, a raid's healers; "all" or "none"), and its health bar's color ("class", or "dark": dark while full,
+		-- what is missing in the class's color).
+		cell = { text = "missing", hover = "exact", power = "auto", fill = "class" },
 		-- Each kind's picture: "none", "class", "face" (2D) or "head" (3D); the style, "ours" (set into the frame) or
 		-- "blizzard" (round in a ring, like the game's); the ring: "look" (the look's own), "accent" or "class" (Portrait.lua).
 		-- In the round, your level and your target's in a small circle of their own on the picture (`level`).
@@ -51,17 +52,30 @@ local T = Shy:NewAddon(ADDON, {
 		mood = true,           -- a hunter's pet wears its mood on its frame (Mood.lua)
 		rest = true,           -- the game's zzz on your frame while you rest (Rest.lua)
 		glow = true,           -- your frame lit gold while you rest, red while you attack; your pet's too (Glow.lua)
-		hurtOnly = true,       -- your health's numbers show only once you're hurt (Plate:HurtOnly)
+		hurtOnly = false,      -- health numbers stay hidden until someone takes damage or you hover the bar (Plate:HurtOnly)
 		height = "game",       -- your frame and your target's: "game" (as tall as the game's) or "compact" (L.HEIGHTS)
-		-- The health's words: "smart" (what you'd read: your own health, what a friend is missing, an enemy's
-		-- percent), "percent", "current", "both" (current and most), "missing", "full" (all of it) or "none".
-		healthText = "smart",
+		-- Bar numbers at rest and on hover: percentages by default, exact current and max when you point at either bar.
+		healthText = "percent",
+		healthHover = "exact",
+		powerText = "percent",
+		powerIdle = false,     -- hide full mana or energy and empty rage until it moves or you hover the bar
+		powerHover = "exact",
+		druidText = "percent", -- a shapeshifted druid's mana readout: "percent", "current", "both", "plain" or "none"
+		hoverScope = "bar",    -- "bar" (only the bar under your cursor) or "frame" (every bar on the hovered frame)
+		numberStyle = "short", -- resting numbers: "short" (32.0k), "veryshort" (32k), "exact" (32,000) or "plain" (32000)
+		decimals = 0,          -- percentages: 0 (78%), "low" (4.2% below 10%) or 1 (78.1%)
+		separator = "slash",   -- multi-part numbers: "slash" (25k / 32k | 78%), "parens" (25k / 32k (78%)), "compact" (25k/32k · 78%)
+		barAlign = "outer",    -- "outer" (away from portrait), "right", "center", "left", "inner" or "split"
+		numberSize = 0,        -- points added to bar number sizes (-2 to 4)
+		numberOutline = "outline", -- "outline", "shadow" or "thick"
+		healthInk = "warm",    -- "warm" (warm below 35%), "clean", "gradient" or "class"
+		powerInk = "match",    -- "match" (crisp white), "power" (resource color), "gradient" or "steps"
 		control = true,        -- crowd control takes a portrait over while it lasts
 		press = true,          -- a click bound to a spell casts as the button goes down (Clicks.lua)
 		-- Click casting, by class: [class][mod .. button] = "target", "menu", a spell's name or its ID.
 		clicks = {},
 	},
-	keep = { clicks = true },   -- what you bound is no setting: a reset keeps it
+	keep = { clicks = true, portraitsMoved = true, numbersMoved = true, alignMoved = true },   -- what you bound is no setting: a reset keeps it
 })
 ns.T = T
 
@@ -199,6 +213,21 @@ function ns.NewPortraits(db)
 	end
 end
 
+-- Bars left on the old smart words move once to percentages with exact hover, and bar alignment moves once to mirror
+-- away from portraits (right on you, left on your target). Any pick of your own stays.
+function ns.NewNumbers(db)
+	if not db.alignMoved then
+		db.alignMoved = true
+		if db.barAlign == nil or db.barAlign == "right" then db.barAlign = "outer" end
+	end
+	if db.numbersMoved then return end
+	db.numbersMoved = true
+	if db.healthText == "smart" then
+		db.healthText = "percent"
+		db.hurtOnly = false
+	end
+end
+
 -- The Everything start: the raid's frames ours too. (Picked before this was in, it is kept for OnLogin.)
 function T:Everything()
 	if ns.Raid and Shy.Settings.Entry("Frames", "raid.on") then Shy.Settings.Change("Frames", "raid.on", "ours") end
@@ -206,6 +235,7 @@ end
 
 function T:OnLogin()
 	ns.NewPortraits(self.db)
+	ns.NewNumbers(self.db)
 	-- (Picked on setup's Start page before this was in: the raid's frames ours.)
 	local raid, everything = Shy.Pended("raid"), Shy.Pended("everything.ShyFrames")
 	if ns.Raid and (raid or everything) then self.db.raid.on = "ours" end

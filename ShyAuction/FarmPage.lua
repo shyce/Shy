@@ -34,7 +34,7 @@ local WORDS = {
 	market = "Sells for %s each", forIt = "Where to farm %s",
 }
 
-local page, views, context, scroll, rows, missing, lead, finder
+local page, views, context, listWell, scroll, rows, missing, lead, finder
 local view = "best"
 local want                 -- the item For an item shows, when a favorite was clicked
 
@@ -283,24 +283,27 @@ Steps[#Steps + 1] = function()
 	context = Shop.Text(page, UI.TextFont(UI.TYPE.small), C.dim)
 	context:SetPoint("RIGHT", page, "TOPRIGHT", -12, -16)
 	context:SetJustifyH("RIGHT")
+	listWell = ns.Parts.Well(page)
+	listWell:SetPoint("TOPLEFT", 10, -34)
+	listWell:SetPoint("BOTTOMRIGHT", -10, 6)
 	-- For an item: the item, its market here, above its farms.
-	lead = Shop.Kicker(page)
-	lead:SetPoint("TOPLEFT", 12, -36)
-	lead:SetPoint("RIGHT", -12, 0)
+	lead = Shop.Kicker(listWell)
+	lead:SetPoint("TOPLEFT", 10, -8)
+	lead:SetPoint("RIGHT", -10, 0)
 end
 
 Steps[#Steps + 1] = function()
-	scroll = UI.ScrollArea(page, 600, 300, { quiet = true, smooth = true })
-	scroll:SetPoint("TOPLEFT", 12, -34)
-	scroll:SetPoint("BOTTOMRIGHT", -12, 6)
+	scroll = UI.ScrollArea(listWell, 600, 300, { quiet = true, smooth = true })
+	scroll:SetPoint("TOPLEFT", 8, -8)
+	scroll:SetPoint("BOTTOMRIGHT", -8, 6)
 end
 
 Steps[#Steps + 1] = function()
-	missing = Shop.Text(page, UI.TextFont(UI.TYPE.body), C.dim)
+	missing = Shop.Text(listWell, UI.TextFont(UI.TYPE.body), C.dim)
 	missing:SetPoint("CENTER")
 	-- For an item, with none picked: the finder's farm side as a picker (ShyQuest). A creature picked stands for
 	-- what brings most of its worth.
-	finder = UI.Button(page, WORDS.find, 170, function()
+	finder = UI.Button(listWell, WORDS.find, 170, function()
 		local quest = Shy.addons.Quest
 		if not (quest and quest.FindFarm) then return end
 		quest:FindFarm({ list = "favorites", pick = function(kind, id)
@@ -373,23 +376,25 @@ local function Draw(frame, width, height)
 		entries = list and #list or 0
 		Say((state == "missing" and WORDS.quest) or (entries == 0 and (state == "working" and WORDS.working or WORDS.none)) or nil)
 	end
-	local top = 34
+	local top = 8
 	if item then
 		local name = ns.Parts.Name(item)
 		local price = ns.Book.Price(item)
 		lead:Say(WORDS.forIt:format(name or ""), price and price.market and WORDS.market:format(UI.Money(price.market, true, 10, lead.aside)) or nil)
 		lead:Show()
-		top = 58
+		top = 32
 	end
-	scroll:SetPoint("TOPLEFT", 12, -top)
+	scroll:SetPoint("TOPLEFT", 8, -top)
 	scroll:SetShown(entries > 0)
-	scroll.content:SetWidth(width - 24 - 14)
+	local viewH = height - 40 - top - 6
+	scroll.content:SetWidth(width - 36 - ((entries * L.row) > (viewH + 1) and 7 or 0))
 	scroll.content:SetHeight(math.max(1, entries * L.row))
 	local best = list and list[1] and (item and list[1].items or list[1].net)
 	for i = 1, math.max(entries, #rows) do
 		local row = rows[i]
 		if i <= entries then
 			row = Row(i)
+			row:Zebra(i % 2 == 0)
 			row:ClearAllPoints()
 			row:SetPoint("TOPLEFT", 0, -(i - 1) * L.row)
 			row:SetPoint("RIGHT")

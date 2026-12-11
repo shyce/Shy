@@ -50,27 +50,39 @@ local SOLID = "Interface\\Buttons\\WHITE8X8"
 -- A name in the plates' own face; in a look that letters our words its way (UI.LookLetters: the game's), in its face
 -- at the game's smaller size, as its frames letter theirs.
 local GAME_NAME = 0.78   -- the game's name size to ours
--- How many points larger names are drawn than their layout says: the Name size setting (a number), else the
--- theme's (Theme.NameBoost: some faces read small). Worked out as either changes (P.Reboost), not for each name.
-local boost
+-- How many points larger names and numbers are drawn than their layout says: Name size (or Theme.NameBoost),
+-- Number size, and Number outline. Worked out when any changes (P.Reboost), not for each string.
+local OUTLINE_FLAGS = { outline = "OUTLINE", shadow = "", thick = "THICKOUTLINE" }
+local boost, numBoost, numFlags
 function P.Reboost()
-	local own = ns.T.db.nameSize
-	local was = boost
+	local db = ns.T.db
+	local own = db.nameSize
+	local was, wasNum, wasFlags = boost, numBoost, numFlags
 	if type(own) == "number" then
 		boost = own
 	else
 		boost = Shy.Theme.NameBoost and Shy.Theme.NameBoost() or 0
 	end
-	return boost ~= was
+	numBoost = type(db.numberSize) == "number" and db.numberSize or 0
+	numFlags = OUTLINE_FLAGS[db.numberOutline] or "OUTLINE"
+	return boost ~= was or numBoost ~= wasNum or numFlags ~= wasFlags
 end
 function P.NameBoost()
 	if boost == nil then P.Reboost() end
 	return boost
 end
+function P.NumberBoost()
+	if numBoost == nil then P.Reboost() end
+	return numBoost
+end
+function P.NumberFlags()
+	if numFlags == nil then P.Reboost() end
+	return numFlags
+end
 
 -- `band`: a name in its band over the bars, at the game's small size. The plates' face is a titling face that
--- reads only large, so there it is the family's name face.
-local function Font(kind, size, exact)
+-- reads only large, so there it is the family's name face. `cap`: the largest size a tight cell's numbers take.
+local function Font(kind, size, exact, cap)
 	if kind == "name" or kind == "band" then
 		size = size + P.NameBoost()
 		local letters = UI.LookLetters()
@@ -81,11 +93,13 @@ local function Font(kind, size, exact)
 		if kind == "band" then return UI.NameFont(size, "OUTLINE") end
 		return UI.NameFont(size, "OUTLINE", { roman = L.NAME_FONT, russian = Shy.FONT_ROUNDED }, "plate")
 	end
-	return UI.NameFont(size, "OUTLINE")
+	local numSize = math.max(6, size + P.NumberBoost())
+	if cap and numSize > cap then numSize = cap end
+	return UI.NameFont(numSize, P.NumberFlags())
 end
 
-local function NewText(parent, def)
-	local fs = UI.Words(parent, Font(def.font, def.size), nil, { world = true, justify = "CENTER" })
+local function NewText(parent, def, cap)
+	local fs = UI.Words(parent, Font(def.font, def.size, nil, cap), nil, { world = true, justify = "CENTER" })
 	fs:SetNonSpaceWrap(false)
 	return fs
 end
@@ -207,6 +221,7 @@ local playerClass
 
 function P.Create(owner, kind)
 	local self = setmetatable({ owner = owner, kind = kind, memory = {}, present = {}, marks = {} }, Plate)
+	owner.shyPlate = self
 	local layout = L.Of(kind)
 	self.layout, self.width = layout, (L.Size(kind))
 	playerClass = playerClass or UnitClassBase("player")
@@ -570,10 +585,10 @@ end
 
 -- Layout
 
--- The bars' room in from the housing's edges: where the look's own frame ends on each side (L.EDGE at most: a thicker
--- frame's inner work lies under the bars), and inside it the same gap of whole screen pixels all round (L.GAP), so the
--- gap reads the same at the top, the foot and the ends. The layout's own room where the screen's pixels can't be read.
--- Kept while the look, the scale and the layout stand.
+-- The bars' room in from the housing's edges: where the look's own frame ends on each side (L.EDGE at most: the rim's
+-- own width, so a mini look's wider border for words never leaves a gap), and inside it the same gap of whole screen
+-- pixels all round (L.GAP), so the gap reads the same at the top, the foot and the ends. The layout's own room where
+-- the screen's pixels can't be read. Kept while the look, the scale and the layout stand.
 local PIXEL_PAD = {}
 local BAR_IDS = { "health", "power" }   -- the bars the game's art has windows for
 function Plate:Pad(layout)
@@ -709,16 +724,27 @@ function Plate:Arrange()
 	-- are made again in another look's letters too.
 	local letters = UI.LookLetters()
 	local lettered = letters and letters.file or false
-	local boost = P.NameBoost()
+	local boost, nBoost, nFlags = P.NameBoost(), P.NumberBoost(), P.NumberFlags()
+	local numCap = layout.cell and (layout.texts.name.size + 1) or nil
 	-- (A raid's cells made another size letter themselves again: their layout's `stamp`.)
-	if layout ~= self.layout or lettered ~= self.lettered or boost ~= self.boost or layout.stamp ~= self.stamp then
+	if layout ~= self.layout or lettered ~= self.lettered or boost ~= self.boost or nBoost ~= self.numBoost
+		or nFlags ~= self.numFlags or layout.stamp ~= self.stamp then
 		if layout ~= self.layout then self.rects = nil end   -- (another make's bars: worked out afresh)
 		self.layout, self.lettered, self.boost, self.stamp = layout, lettered, boost, layout.stamp
+		self.numBoost, self.numFlags = nBoost, nFlags
 		for id, def in pairs(layout.texts) do
 			if id == "health" then
-				for _, seg in ipairs(self.healthSegs) do seg:SetFontObject(Font(def.font, def.size)) end
+				local font = Font(def.font, def.size, nil, numCap)
+				for _, seg in ipairs(self.healthSegs) do seg:SetFontObject(font) end
+				if self.healthSplit then self.healthSplit:SetFontObject(font) end
+			elseif id == "power" and self.powerSegs then
+				local font = Font(def.font, def.size, nil, numCap)
+				for _, seg in ipairs(self.powerSegs) do seg:SetFontObject(font) end
+				if self.powerSplit then self.powerSplit:SetFontObject(font) end
 			elseif texts[id] then
-				texts[id]:SetFontObject(Font(def.font, def.size))
+				local font = Font(def.font, def.size, nil, id ~= "name" and numCap or nil)
+				texts[id]:SetFontObject(font)
+				if id == "power" and self.powerSplit then self.powerSplit:SetFontObject(font) end
 			end
 		end
 		if texts.name then texts.name.shyBand = nil end
@@ -803,6 +829,107 @@ end
 function Plate:Fitted()
 end
 
+-- Resolves T.db.barAlign ("right", "center", "left", "outer", "inner", "split") into the primary side and whether a
+-- secondary split string stands at the opposite end. Group cells with names on the bar stay right-aligned.
+local function ResolveAlign(layout, mirrored)
+	if layout.short then return "right", false end
+	local pick = ns.T.db.barAlign or "right"
+	if pick == "split" then return mirrored and "left" or "right", true end
+	if pick == "outer" then return mirrored and "left" or "right", false end
+	if pick == "inner" then return mirrored and "right" or "left", false end
+	if pick == "left" or pick == "center" then return pick, false end
+	return "right", false
+end
+
+local function Justify(fs, way)
+	if fs.shyJustify == way then return end
+	fs.shyJustify = way
+	fs:SetJustifyH(way)
+end
+
+local function AnchorSegs(segs, bar, side, leftInset, rightInset, lift)
+	local was = segs.way
+	if was and was ~= side then
+		for i = 1, #segs do Hung(segs[i], side) end
+	end
+	segs.way = side
+	if side == "left" then
+		Justify(segs[1], "LEFT")
+		Pin(segs[1], "LEFT", bar, "LEFT", leftInset, lift)
+		for i = 2, #segs do
+			Justify(segs[i], "LEFT")
+			Pin(segs[i], "LEFT", segs[i - 1], "RIGHT", 0, 0)
+		end
+	elseif side == "center" then
+		Justify(segs[1], "CENTER")
+		Pin(segs[1], "CENTER", bar, "CENTER", (leftInset - rightInset) / 2, lift)
+		for i = 2, #segs do
+			Justify(segs[i], "RIGHT")
+			Pin(segs[i], "RIGHT", segs[i - 1], "LEFT", 0, 0)
+		end
+	else
+		if was and was ~= "right" then Justify(segs[1], "RIGHT") end
+		Pin(segs[1], "RIGHT", bar, "RIGHT", -rightInset, lift)
+		for i = 2, #segs do
+			if was and was ~= "right" then Justify(segs[i], "RIGHT") end
+			Pin(segs[i], "RIGHT", segs[i - 1], "LEFT", 0, 0)
+		end
+	end
+end
+
+local function AnchorSingle(fs, bar, side, leftInset, rightInset, lift)
+	local was = fs.shyWay
+	if was and was ~= side then Hung(fs, side) else fs.shyWay = side end
+	if side == "left" then
+		Justify(fs, "LEFT")
+		Pin(fs, "LEFT", bar, "LEFT", leftInset, lift)
+	elseif side == "center" then
+		Justify(fs, "CENTER")
+		Pin(fs, "CENTER", bar, "CENTER", (leftInset - rightInset) / 2, lift)
+	else
+		if was and was ~= "right" then Justify(fs, "RIGHT") end
+		Pin(fs, "RIGHT", bar, "RIGHT", -rightInset, lift)
+	end
+end
+
+-- Extra segments on the power bar, built only if a secret multi-part power mode ever asks for them.
+function Plate:EnsurePowerSegs()
+	if self.powerSegs then return self.powerSegs end
+	local def = self.layout.texts.power
+	if not (def and self.texts.power and self.bars.power) then return nil end
+	local segs = { self.texts.power }
+	local numCap = self.layout.cell and (self.layout.texts.name.size + 1) or nil
+	for i = 2, Texts.SEGMENTS do segs[i] = NewText(self.overlay, def, numCap) end
+	self.powerSegs = segs
+	local clear = self.hungPower or 0
+	local mirrored = L.Mirrored(self.kind)
+	local leftInset = L.TEXT_INSET + (mirrored and 0 or clear)
+	local rightInset = L.TEXT_INSET + (mirrored and clear or 0)
+	segs.way = self.texts.power.shyWay
+	AnchorSegs(segs, self.bars.power, self.powerSide or "right", leftInset, rightInset, 0)
+	return segs
+end
+
+function Plate:EnsureSplit(which, mirrored)
+	local isHealth = which == "health"
+	local field = isHealth and "healthSplit" or "powerSplit"
+	local fs = self[field]
+	if not fs then
+		local def = self.layout.texts[which]
+		if not def then return nil end
+		fs = NewText(isHealth and self.said or self.overlay, def)
+		self[field] = fs
+	end
+	local bar = self.bars[which]
+	local clear = isHealth and (self.hungClear or 0) or (self.hungPower or 0)
+	local side = (isHealth and self.healthSide or self.powerSide) == "left" and "right" or "left"
+	local leftInset = L.TEXT_INSET + (mirrored and 0 or clear)
+	local rightInset = L.TEXT_INSET + (mirrored and clear or 0)
+	AnchorSingle(fs, bar, side, leftInset, rightInset, isHealth and (self.hungLift or 0) or 0)
+	fs:Show()
+	return fs
+end
+
 -- The words hung from the bars, so they go where the bars go: what is missing at the health's end, the name from
 -- its start to that, power's on its own bar. Each keeps clear of a ring lying over a bar's end (its rect's `clear`,
 -- at the end the ring is), and stands `lift` over the health bar's middle.
@@ -811,11 +938,21 @@ function Plate:HangWords(mirrored)
 	local segs = self.healthSegs
 	local healthClear, powerClear = rects.health.clear, rects.power and rects.power.clear or 0
 	local lift = layout.lift or 0
+	local frameMirrored = L.Mirrored(self.kind)
 	self.clearL = mirrored and 0 or healthClear
 	self.hungLift, self.hungClear, self.hungPower = lift, healthClear, powerClear
-	-- The name is anchored to the health text, so it truncates where they meet.
-	Pin(segs[1], "RIGHT", bars.health, "RIGHT", -L.TEXT_INSET - (mirrored and healthClear or 0), lift)
-	for i = 2, #segs do Pin(segs[i], "RIGHT", segs[i - 1], "LEFT", 0, 0) end
+	local side, split = ResolveAlign(layout, frameMirrored)
+	self.healthSide, self.powerSide, self.splitOn = side, side, split
+
+	local hLeft = L.TEXT_INSET + (mirrored and 0 or healthClear)
+	local hRight = L.TEXT_INSET + (mirrored and healthClear or 0)
+	AnchorSegs(segs, bars.health, side, hLeft, hRight, lift)
+	if split then
+		self:EnsureSplit("health", mirrored)
+	elseif self.healthSplit then
+		self.healthSplit:SetText("")
+		self.healthSplit:Hide()
+	end
 	self:ArrangeName()
 
 	-- (A word the shape worn has no place for stays out of sight: the other shape's.)
@@ -826,19 +963,46 @@ function Plate:HangWords(mirrored)
 			text:SetAlpha(seen and 1 or 0)
 		end
 	end
-	if texts.power then
-		Pin(texts.power, "RIGHT", bars.power, "RIGHT", -L.TEXT_INSET - (mirrored and powerClear or 0), 0)
+	local pLeft = L.TEXT_INSET + (mirrored and 0 or powerClear)
+	local pRight = L.TEXT_INSET + (mirrored and powerClear or 0)
+	if texts.power and bars.power then
+		if self.powerSegs then
+			AnchorSegs(self.powerSegs, bars.power, side, pLeft, pRight, 0)
+		else
+			AnchorSingle(texts.power, bars.power, side, pLeft, pRight, 0)
+		end
+		if split and not layout.powerLine then
+			self:EnsureSplit("power", mirrored)
+		elseif self.powerSplit then
+			self.powerSplit:SetText("")
+			self.powerSplit:Hide()
+		end
 	end
-	if texts.class then
+	if texts.class and bars.power then
 		-- (Cut to the game's art: no line the game's frame doesn't have.)
-		texts.class:SetAlpha((rects.band or not layout.texts.class) and 0 or 1)
-		Pin(texts.class, "LEFT", bars.power, "LEFT", L.TEXT_INSET + (mirrored and 0 or powerClear), 0)
-		Pin(texts.class, "RIGHT", texts.power, "LEFT", -L.TEXT_SPACING, 0)
+		local classShown = not rects.band and layout.texts.class ~= nil
+		texts.class:SetAlpha(classShown and 1 or 0)
+		if classShown then
+			Hung(texts.class, side == "left" and "right" or "left")
+			if side == "left" then
+				Pin(texts.class, "LEFT", texts.power, "RIGHT", L.TEXT_SPACING, 0)
+				Pin(texts.class, "RIGHT", bars.power, "RIGHT", -pRight, 0)
+			else
+				Pin(texts.class, "LEFT", bars.power, "LEFT", pLeft, 0)
+				Pin(texts.class, "RIGHT", texts.power, "LEFT", -L.TEXT_SPACING, 0)
+			end
+		end
 	end
-	if texts.druid then
-		-- On the power row: the druid mana bar is too thin for text.
+	if texts.druid and bars.power then
+		-- On the power row: the druid mana bar is too thin for text. Keeps clear of the power readout in any alignment.
 		texts.druid:SetShown(rects.druid ~= nil)
-		Pin(texts.druid, "CENTER", bars.power, "CENTER", 0, 0)
+		local druidSide = "center"
+		if side == "center" then
+			druidSide = "left"
+		elseif side == "left" and not split then
+			druidSide = "right"
+		end
+		AnchorSingle(texts.druid, bars.power, druidSide, pLeft, pRight, 0)
 	end
 end
 
@@ -1248,6 +1412,7 @@ end
 
 -- Its frame went: nothing is listened for until it is back (it is drawn anew then).
 function Plate:Sleep()
+	if self.hoveredBar then self:SetHoveredBar(nil) end
 	if not self.awake then return end
 	self.awake = nil
 	self.aurasHeard = nil
@@ -1394,9 +1559,9 @@ function Plate:Update(newUnit)
 			local me = UnitIsUnit(unit, "player")
 			self.me = not Secret(me) and me == true
 		end
-		-- The mouse on it: its tooltip is the new one's.
+		-- The mouse on it: keep its hovered bar current for the new unit.
 		local frames = ns.Frames
-		if frames and frames.hovered == self.owner and frames.hovered:IsMouseOver() then frames.OnEnter(self.owner) end
+		if frames and frames.hovered == self.owner and frames.hovered:IsMouseOver() then frames.SyncHover() end
 	end
 	self:UpdateForm()
 	-- A pet's bar takes the end of its owner's health bar, or has given it back.
@@ -1432,7 +1597,7 @@ function Plate:UpdateName()
 		elseif tapped and not issecretvalue(tapped) then
 			local c = L.GAME_BAND.tapped
 			band:SetVertexColor(c[1], c[2], c[3])
-		elseif unit and UnitExists(unit) then
+		elseif UnitSelectionColor and unit and UnitExists(unit) then
 			local r, g, b = UnitSelectionColor(unit)
 			if not issecretvalue(r) then band:SetVertexColor(r, g, b) end
 		end
@@ -1466,15 +1631,167 @@ function Plate:UpdatePvP()
 	self:At(t, "TOP", (x - def.at[1]) * k, -(G.top * G.scale - def.at[2]) * k)
 end
 
--- What a frame says of health, for a unit and for an example alike: Health text on a frame, and in a group
--- member's cell what T.db.cell.text asks (what is missing, a percent, or only who is dead or gone).
-function Plate:Says()
-	local short, mode = self.layout.short == true, ns.T.db.healthText
-	if short then
-		local text = ns.T.db.cell.text
-		if text ~= "missing" then short, mode = false, text end
+-- Hover state per bar (health, power, druid, or "frame" when hoverScope == "frame").
+local HEALTH_OPTS, POWER_OPTS = {}, {}
+
+local function MouseOverRegion(region)
+	if not region then return false end
+	local shown = region:IsShown()
+	if Secret(shown) or not shown then return false end
+	local over = region:IsMouseOver()
+	return not Secret(over) and over == true
+end
+
+function Plate:HealthHovered()
+	local bar = self.hoveredBar
+	return bar == "health" or bar == "frame"
+end
+
+function Plate:PowerHovered()
+	local bar = self.hoveredBar
+	return bar == "power" or bar == "frame"
+end
+
+function Plate:DruidHovered()
+	local bar = self.hoveredBar
+	return bar == "druid" or bar == "frame"
+end
+
+function Plate:SyncHover()
+	local rects, bars = self.rects, self.bars
+	local bar = nil
+	if rects then
+		if ns.T.db.hoverScope == "frame" then
+			if MouseOverRegion(self.owner) or (rects.health and MouseOverRegion(bars.health))
+				or (rects.power and MouseOverRegion(bars.power)) or (rects.druid and MouseOverRegion(bars.druid)) then
+				bar = "frame"
+			end
+		else
+			if rects.druid and MouseOverRegion(bars.druid) then
+				bar = "druid"
+			elseif rects.power and MouseOverRegion(bars.power) then
+				bar = "power"
+			elseif rects.health and MouseOverRegion(bars.health) then
+				bar = "health"
+			end
+		end
 	end
-	return short, mode
+	self:SetHoveredBar(bar)
+end
+
+function Plate:SetHoveredBar(bar)
+	local was = self.hoveredBar
+	if bar == was then return end
+	self.hoveredBar = bar
+	local unit, s = self.unit, self.sample
+	if (s and not (unit and UnitExists(unit))) or self.layout.short or was == "frame" or bar == "frame" then
+		self:RefreshTexts()
+		return
+	end
+	if not (unit and UnitExists(unit)) then return end
+	if was == "health" or bar == "health" then
+		self:WriteHealthWords()
+		self:HurtOnly()
+	end
+	if was == "power" or bar == "power" or was == "druid" or bar == "druid" then
+		self:WritePowerWords()
+	end
+end
+
+-- What a frame says of health, for a unit and for an example alike: Health text on a frame (or healthHover while
+-- pointed at), and in a group member's cell what T.db.cell.text / cell.hover asks.
+function Plate:Says()
+	local db = ns.T.db
+	local short, mode = self.layout.short == true, db.healthText
+	if short then
+		if self:HealthHovered() and db.cell.hover and db.cell.hover ~= "off" then
+			return false, db.cell.hover
+		end
+		local text = db.cell.text
+		if text ~= "missing" then short, mode = false, text end
+		return short, mode
+	end
+	if self:HealthHovered() and db.healthHover and db.healthHover ~= "off" then
+		mode = db.healthHover
+	end
+	return false, mode
+end
+
+function Plate:WriteHealthWords()
+	local unit = self.unit
+	local db = ns.T.db
+	local powerPreview = self.layout.short == true and self.hoveredBar == "power" and db.powerHover ~= "off"
+	if powerPreview ~= (self.powerInHealth == true) then
+		self.powerInHealth = powerPreview
+		if self.healthSegs.told then self.healthSegs.told.hp = nil end
+		self.healthSegs[1].shyPower = nil
+	end
+	if powerPreview then
+		local opts = POWER_OPTS
+		opts.mode, opts.hovered, opts.idle = db.powerHover, true, false
+		opts.inkMode, opts.side, opts.splitFs, opts.restingMode, opts.segsFn = "power", "right", nil, nil, nil
+		Texts.WritePower(self.healthSegs, unit, opts)
+		return
+	end
+	local short, mode = self:Says()
+	local opts = HEALTH_OPTS
+	opts.side = self.healthSide or "right"
+	opts.splitFs = self.splitOn and self.healthSplit or nil
+	opts.restingMode = db.healthText
+	Texts.WriteHealth(self.healthSegs, unit, short, mode, self.layout.cell, opts)
+end
+
+function Plate:WritePowerWords()
+	local unit = self.unit
+	local db = ns.T.db
+	if self.rects and self.rects.power and not self.layout.powerLine and self.texts.power then
+		local hovered = self:PowerHovered() and db.powerHover ~= "off"
+		local opts = POWER_OPTS
+		opts.mode = hovered and db.powerHover or db.powerText
+		opts.hovered = hovered
+		opts.idle = db.powerIdle
+		opts.inkMode = db.powerInk
+		opts.side = self.powerSide or "right"
+		opts.splitFs = self.splitOn and self.powerSplit or nil
+		opts.restingMode = db.powerText
+		opts.segsFn = self.powerSegsFn
+		if not opts.segsFn then
+			opts.segsFn = function() return self:EnsurePowerSegs() end
+			self.powerSegsFn = opts.segsFn
+		end
+		Texts.WritePower(self.powerSegs or self.texts.power, unit, opts)
+	end
+	if self.rects and self.rects.druid and self.texts.druid then
+		Texts.WriteDruid(self.texts.druid, self:DruidHovered())
+	end
+end
+
+function Plate:RefreshTexts()
+	local unit, s = self.unit, self.sample
+	if s and not (unit and UnitExists(unit)) then
+		local db = ns.T.db
+		if self.layout.short and self.hoveredBar == "power" and db.powerHover ~= "off" then
+			Texts.WriteSamplePower(self.healthSegs, s, db.powerHover)
+			if self.saidHidden ~= false then
+				self.said:SetAlpha(1)
+				self.saidHidden = false
+			end
+		else
+			local short, mode = self:Says()
+			Texts.WriteSampleHealth(self.healthSegs, s, short, mode, self.layout.cell)
+			local hovered = self:HealthHovered() and (self.layout.short and db.cell.hover ~= "off" or db.healthHover ~= "off")
+			local hidden = db.hurtOnly == true and not hovered and not self.layout.short and s.hp >= s.max
+			if self.saidHidden ~= hidden then
+				self.said:SetAlpha(hidden and 0 or 1)
+				self.saidHidden = hidden
+			end
+		end
+		return
+	end
+	if not (unit and UnitExists(unit)) then return end
+	self:WriteHealthWords()
+	self:HurtOnly()
+	self:WritePowerWords()
 end
 
 -- (Healing to come and a shield go with it: what of them is wasted is measured against the health itself.)
@@ -1488,8 +1805,7 @@ function Plate:UpdateHealth()
 	self:UpdateTone()
 	self:Flash(hp, max)
 	Texts.InkName(self.texts.name, unit, self.gameFramed)
-	local short, mode = self:Says()
-	Texts.WriteHealth(self.healthSegs, unit, short, mode, self.layout.cell)
+	self:WriteHealthWords()
 	self:HurtOnly()
 	self:UpdateHeals()
 	self:UpdateShield()
@@ -1505,19 +1821,17 @@ function Plate:UpdatePower()
 			if Secret(token) or not token then token = "MANA" end
 			self:FillWith(bar, PowerFill(L.Atlas(self.gameFill), token))
 			Hue(bar, 1, 1, 1)
-			if not self.layout.powerLine then Texts.WritePower(self.texts.power, unit) end
 		elseif self.layout.powerLine then
 			local kind = UnitPowerType(unit)
 			if Secret(kind) then kind = nil end
 			Hue(bar, Theme.Power(kind))
-		else
-			Texts.WritePower(self.texts.power, unit)
 		end
 	end
 	if self.rects.druid then
 		Tell(self.bars.druid, UnitPower("player", Enum.PowerType.Mana), UnitPowerMax("player", Enum.PowerType.Mana))
-		Texts.WriteDruid(self.texts.druid)
 	end
+	self:WritePowerWords()
+	if self.layout.short and self.hoveredBar == "power" then self:WriteHealthWords() end
 end
 
 -- A druid changed form: lay out again if the mana bar came or went.
@@ -1532,11 +1846,13 @@ function Plate:UpdateClass()
 end
 
 -- Your health's numbers only once you're hurt (T.db.hurtOnly): the words' alpha from how full the health is,
--- set unread, since it may be secret. Dead and offline say so at any health. A party cell says only what is
--- missing already.
+-- set unread, since it may be secret. Hovering the bar reveals them even at full health; dead and offline always show.
 function Plate:HurtOnly()
 	local unit, said = self.unit, self.said
-	local hide = ns.T.db.hurtOnly and not self.layout.short and unit ~= nil
+	local db = ns.T.db
+	local hovered = (self:HealthHovered() and db.healthHover ~= "off")
+		or (self.layout.short and self.hoveredBar == "power" and db.powerHover ~= "off")
+	local hide = db.hurtOnly and not hovered and not self.layout.short and unit ~= nil
 	if hide then
 		local dead, offline = UI.UnitDead(unit, true), Units.Offline(unit)
 		hide = not (Secret(dead) or dead or Secret(offline) or offline)
@@ -2438,8 +2754,13 @@ function Plate:Sample(s)
 	self.tank = cell and s.role == "TANK" or nil
 	local short, mode = self:Says()
 	Texts.WriteSample(self.texts.name, self.healthSegs, s, self.layout.nameLimit, short, mode, cell)
-	-- (Health when hurt, as Plate:HurtOnly has it for a unit.)
-	local hidden = ns.T.db.hurtOnly == true and not self.layout.short and s.hp >= s.max
+	if self.layout.short and self.hoveredBar == "power" and ns.T.db.powerHover ~= "off" then
+		Texts.WriteSamplePower(self.healthSegs, s, ns.T.db.powerHover)
+	end
+	-- (Health when hurt, as Plate:HurtOnly has it for a unit; hovering reveals it.)
+	local hovered = (self:HealthHovered() and (self.layout.short and ns.T.db.cell.hover ~= "off" or ns.T.db.healthHover ~= "off"))
+		or (self.layout.short and self.hoveredBar == "power" and ns.T.db.powerHover ~= "off")
+	local hidden = ns.T.db.hurtOnly == true and not hovered and not self.layout.short and s.hp >= s.max
 	if self.saidHidden ~= hidden then
 		self.said:SetAlpha(hidden and 0 or 1)
 		self.saidHidden = hidden

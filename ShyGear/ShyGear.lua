@@ -138,7 +138,7 @@ local function Retry()
 	local given = blind
 	blind = nil
 	for link, tries in pairs(round) do
-		ns.Judge(link)
+		if type(link) == "table" and ns.JudgeKey then ns.JudgeKey(link) else ns.Judge(link) end
 		if not waiting[link] then
 			given = true
 		elseif tries >= TRIES then
@@ -152,7 +152,7 @@ local function Retry()
 end
 
 function ns.Later(link)
-	if type(link) == "string" then
+	if type(link) == "string" or (type(link) == "table" and link.itemID) then
 		waiting[link] = waiting[link] or 1
 	else
 		blind = true
@@ -162,8 +162,13 @@ function ns.Later(link)
 	C_Timer.After(RETRY, Retry)
 end
 
-function T:Judge(link) return ns.Judge(link) end
-function T:Words(verdict) return ns.Words(verdict) end
+function T:Judge(link, target) return ns.Judge(link, target) end
+function T:JudgeKey(key, target) return ns.JudgeKey(key, target) end
+function T:TargetInfo(target) return ns.TargetInfo(target) end
+function T:SlotSummary(target) return ns.SlotSummary(target) end
+function T:SlotFilters(slot, target) return ns.SlotFilters(slot, target) end
+function T:ForName(target) return ns.ForName(target) end
+function T:Words(verdict, loss) return ns.Words(verdict, loss) end
 function T:Parts(verdict) return ns.Parts(verdict) end
 function T:Trade(link, worn) return ns.Trade(link, worn) end
 function T:Counted(key) return ns.Counted(key) end
@@ -213,6 +218,10 @@ function T:OnLogin()
 		ns.Refresh()
 	end)
 	Shy:On("SHY_BUILD", ns.Refresh)   -- the talent build you play changed
+	Shy:On("SHY_TALENTS", function()  -- talents staged or changed in our talent window
+		if ns.ForgetTalents then ns.ForgetTalents() end
+		ns.Refresh()
+	end)
 	ns.SetupTooltip()
 	ns.SetupRewards()
 	ns.SetupBags()

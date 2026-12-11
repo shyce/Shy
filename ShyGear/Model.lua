@@ -54,47 +54,53 @@ ns.BUILDS = {
 	},
 	PALADIN = {
 		-- Ret's seals, judgements and Holy Strike gain 0.29 to 0.43 of your spell damage a hit, so it counts for ret.
-		ret     = { hand = "melee", armored = true, damage = 1, spell = 0.4, heal = 0.1, tough = 0.3, mana = 0.15, regen = 0.1 },
-		holy    = { heal = 1, damage = 0.2, spell = 0.05, tough = 0.3, mana = 0.7, regen = 0.35 },
-		prot    = { hand = "melee", armored = true, shield = true, tough = 1, damage = 0.5, spell = 0.2, heal = 0.05, mana = 0.3, regen = 0.1 },
-		holypvp = { heal = 1, damage = 0.25, spell = 0.15, tough = 0.9, mana = 0.5, regen = 0.15 },
+		ret     = { hand = "melee", armored = true, damage = 1, spell = 0.4, heal = 0.1, tough = 0.3, mana = 0.15, regen = 0.1, schools = { holy = 1 } },
+		holy    = { heal = 1, damage = 0.2, spell = 0.05, tough = 0.3, mana = 0.7, regen = 0.35, schools = { holy = 1 } },
+		prot    = { hand = "melee", armored = true, shield = true, tough = 1, damage = 0.5, spell = 0.2, heal = 0.05, mana = 0.3, regen = 0.1, schools = { holy = 1 } },
+		holypvp = { heal = 1, damage = 0.25, spell = 0.15, tough = 0.9, mana = 0.5, regen = 0.15, schools = { holy = 1 } },
 	},
 	SHAMAN = {
-		enh   = { hand = "melee", armored = true, damage = 1, spell = 0.15, heal = 0.1, tough = 0.3, mana = 0.25, regen = 0.15 },
-		ele   = { spell = 1, damage = 0.05, heal = 0.1, tough = 0.4, mana = 0.55, regen = 0.4 },
-		resto = { heal = 1, spell = 0.25, damage = 0.1, tough = 0.3, mana = 0.6, regen = 0.4 },
-		tank  = { hand = "melee", armored = true, shield = true, tough = 1, damage = 0.55, spell = 0.1, heal = 0.05, mana = 0.2, regen = 0.1 },
-		pvp   = { hand = "melee", armored = true, damage = 1, spell = 0.2, heal = 0.1, tough = 0.7, mana = 0.2, regen = 0.05 },
+		enh   = { hand = "melee", armored = true, damage = 1, spell = 0.15, heal = 0.1, tough = 0.3, mana = 0.25, regen = 0.15, schools = { nature = 0.5, fire = 0.3, frost = 0.2 } },
+		ele   = { spell = 1, damage = 0.05, heal = 0.1, tough = 0.4, mana = 0.55, regen = 0.4, schools = { nature = 0.85, fire = 0.15 } },
+		resto = { heal = 1, spell = 0.25, damage = 0.1, tough = 0.3, mana = 0.6, regen = 0.4, schools = { nature = 1 } },
+		tank  = { hand = "melee", armored = true, shield = true, tough = 1, damage = 0.55, spell = 0.1, heal = 0.05, mana = 0.2, regen = 0.1, schools = { nature = 0.6, fire = 0.2, frost = 0.2 } },
+		pvp   = { hand = "melee", armored = true, damage = 1, spell = 0.2, heal = 0.1, tough = 0.7, mana = 0.2, regen = 0.05, schools = { nature = 0.5, frost = 0.3, fire = 0.2 } },
 	},
 	DRUID = {
 		cat      = { hand = "melee", cat = true, damage = 1, heal = 0.1, tough = 0.3, mana = 0.1, regen = 0.1 },
 		bear     = { hand = "melee", cat = true, armor = 2.8, tough = 1, damage = 0.45, heal = 0.05, mana = 0.05, regen = 0.05 },
-		balance  = { spell = 1, heal = 0.15, tough = 0.35, mana = 0.5, regen = 0.4 },
-		resto    = { heal = 1, spell = 0.2, damage = 0.1, tough = 0.25, mana = 0.6, regen = 0.5 },
+		balance  = { spell = 1, heal = 0.15, tough = 0.35, mana = 0.5, regen = 0.4, schools = { arcane = 0.6, nature = 0.4 } },
+		resto    = { heal = 1, spell = 0.2, damage = 0.1, tough = 0.25, mana = 0.6, regen = 0.5, schools = { nature = 0.6, arcane = 0.4 } },
 		feralpvp = { hand = "melee", cat = true, damage = 1, heal = 0.1, tough = 0.7, mana = 0.15, regen = 0.05 },
 	},
 	MAGE = {
-		frost    = { spell = 1, tough = 0.3, mana = 0.4, regen = 0.35, wand = 0.15 },
-		fire     = { spell = 1, tough = 0.3, mana = 0.4, regen = 0.35, wand = 0.15 },
-		arcane   = { spell = 1, tough = 0.3, mana = 0.8, regen = 0.45, wand = 0.1 },
-		frostaoe = { spell = 1, tough = 0.4, mana = 0.55, regen = 0.4, wand = 0.05 },
-		frostpvp = { spell = 1, tough = 0.8, mana = 0.4, regen = 0.15, wand = 0.05 },
+		frost    = { spell = 1, tough = 0.3, mana = 0.4, regen = 0.35, wand = 0.15, schools = { frost = 1 } },
+		fire     = { spell = 1, tough = 0.3, mana = 0.4, regen = 0.35, wand = 0.15, schools = { fire = 1 } },
+		arcane   = { spell = 1, tough = 0.3, mana = 0.8, regen = 0.45, wand = 0.1, schools = { arcane = 1 } },
+		frostaoe = { spell = 1, tough = 0.4, mana = 0.55, regen = 0.4, wand = 0.05, schools = { frost = 1 } },
+		frostpvp = { spell = 1, tough = 0.8, mana = 0.4, regen = 0.15, wand = 0.05, schools = { frost = 1 } },
 	},
 	WARLOCK = {
-		aff     = { spell = 1, tough = 0.45, mana = 0.3, regen = 0.45, wand = 0.25 },
-		drain   = { spell = 1, tough = 0.8, mana = 0.35, regen = 0.45, wand = 0.2 },
-		demo    = { spell = 1, tough = 0.5, mana = 0.3, regen = 0.45, wand = 0.25 },
-		destro  = { spell = 1, tough = 0.4, mana = 0.45, regen = 0.4, wand = 0.15 },
-		demopvp = { spell = 1, tough = 0.9, mana = 0.3, regen = 0.2, wand = 0.05 },
+		aff     = { spell = 1, tough = 0.45, mana = 0.3, regen = 0.45, wand = 0.25, schools = { shadow = 1 } },
+		drain   = { spell = 1, tough = 0.8, mana = 0.35, regen = 0.45, wand = 0.2, schools = { shadow = 1 } },
+		demo    = { spell = 1, tough = 0.5, mana = 0.3, regen = 0.45, wand = 0.25, schools = { shadow = 0.85, fire = 0.15 } },
+		destro  = { spell = 1, tough = 0.4, mana = 0.45, regen = 0.4, wand = 0.15, schools = { fire = 0.65, shadow = 0.35 } },
+		demopvp = { spell = 1, tough = 0.9, mana = 0.3, regen = 0.2, wand = 0.05, schools = { shadow = 0.85, fire = 0.15 } },
 	},
 	PRIEST = {
-		shadow  = { spell = 1, heal = 0.05, tough = 0.35, mana = 0.45, regen = 0.6, wand = 0.4 },
-		wand    = { wand = 1, spell = 0.5, heal = 0.1, tough = 0.4, mana = 0.4, regen = 0.5 },
-		disc    = { heal = 1, spell = 0.25, tough = 0.3, mana = 0.6, regen = 0.45, wand = 0.3 },
-		holy    = { heal = 1, spell = 0.2, tough = 0.25, mana = 0.65, regen = 0.5, wand = 0.3 },
-		discpvp = { heal = 1, spell = 0.3, tough = 0.9, mana = 0.5, regen = 0.2, wand = 0.1 },
+		shadow  = { spell = 1, heal = 0.05, tough = 0.35, mana = 0.45, regen = 0.6, wand = 0.4, schools = { shadow = 1 } },
+		wand    = { wand = 1, spell = 0.5, heal = 0.1, tough = 0.4, mana = 0.4, regen = 0.5, schools = { shadow = 0.5, holy = 0.5 } },
+		disc    = { heal = 1, spell = 0.25, tough = 0.3, mana = 0.6, regen = 0.45, wand = 0.3, schools = { holy = 1 } },
+		holy    = { heal = 1, spell = 0.2, tough = 0.25, mana = 0.65, regen = 0.5, wand = 0.3, schools = { holy = 1 } },
+		discpvp = { heal = 1, spell = 0.3, tough = 0.9, mana = 0.5, regen = 0.2, wand = 0.1, schools = { holy = 0.7, shadow = 0.3 } },
 	},
 }
+
+local CLASS_SCHOOLS = {
+	PALADIN = { holy = 1 }, SHAMAN = { nature = 0.8, fire = 0.2 }, DRUID = { arcane = 0.5, nature = 0.5 },
+	MAGE = { frost = 0.5, fire = 0.5 }, WARLOCK = { shadow = 0.8, fire = 0.2 }, PRIEST = { shadow = 0.8, holy = 0.2 },
+}
+local EMPTY = {}
 
 -- Multiplier on survival for the player's lean setting.
 local LEAN = { damage = 0.5, balanced = 1, tough = 2 }
@@ -149,7 +155,8 @@ local RATINGS = {
 }
 
 local me
-local verdicts = {}
+local snapshots = {}
+local verdicts, targetVerdicts = {}, {}
 local talents   -- what your talents add, read from the tree when they change (ns.ForgetTalents)
 local NO_TALENTS = { stat = {}, apOf = {}, spellOf = {}, healOf = {}, armor = 0, crit = 0, tap = 0, blast = false, names = {} }
 
@@ -225,19 +232,31 @@ function ns.ForgetTalents()
 end
 
 -- What gear is weighed for: the weights, and the build's name when it is a build.
-local function Profile(class)
+-- `target` (optional): a build id ("arms", "frost"), "followed" (Shy.Build.Followed), or a role ("tank", "healer").
+local function Profile(class, target)
+	if target then
+		if target == "followed" and Shy.Build and Shy.Build.Followed then
+			local followed = Shy.Build.Followed()
+			target = followed and followed.id or nil
+		end
+		if target and ns.BUILDS[class] and ns.BUILDS[class][target] then
+			local found = Shy.Build and Shy.Build.Find and Shy.Build.Find(target)
+			return ns.BUILDS[class][target], "build", found and found.name or target, target
+		end
+		if target and R[target] then return R[target], target, nil, target end
+	end
 	local focus = ns.Focus()
 	if focus == "build" then
 		local build = ns.Build()
 		local own = build and ns.BUILDS[class] and ns.BUILDS[class][build.id]
-		if own then return own, focus, build.name end
+		if own then return own, focus, build.name, build.id end
 		focus = ns.Focuses()[1]
 	end
-	return R[focus], focus, nil
+	return R[focus], focus, nil, focus
 end
 
 -- Snapshot of the character; nil while any stat is secret (SecretWhenUnitStatsRestricted).
-local function Build()
+local function Build(target)
 	local class = ns.Class()
 	local level, health = UnitLevel("player"), UnitHealthMax("player")
 	local _, armor = UnitArmor("player")
@@ -274,7 +293,7 @@ local function Build()
 		return
 	end
 
-	local profile, focus, buildName = Profile(class)
+	local profile, focus, buildName, buildID = Profile(class, target)
 	local weigh = {}
 	for _, axis in ipairs(AXES) do weigh[axis] = profile[axis] end
 	if weigh.tough then weigh.tough = weigh.tough * LEAN[T.db.lean] end
@@ -294,7 +313,9 @@ local function Build()
 
 	-- Talents: a stat worth more of itself, or of another. Attack power from intellect is the client's
 	-- where it says so, else the talent's.
-	local tal = Talents() or NO_TALENTS
+	-- Active talents apply in full to the build you currently play; an off-spec preview uses that build's own weights.
+	local played = ns.Build()
+	local tal = (not target or (played and played.id == buildID)) and (Talents() or NO_TALENTS) or NO_TALENTS
 	local times = {}
 	for _, stat in ipairs({ "str", "agi", "sta", "int", "spi" }) do times[stat] = 1 + (tal.stat[stat] or 0) / 100 end
 	local apPerInt = Slope(GetAttackPowerForStat, LE_UNIT_STAT_INTELLECT, int) or 0
@@ -305,8 +326,9 @@ local function Build()
 	local stab = (profile.hand == "ranged" and STAB.ranged) or (not profile.hand and Dps(ranged) == 0 and STAB.caster)
 	if stab then weigh.damage = math.max(weigh.damage or 0, stab) end
 	return {
-		at = GetTime(), class = class, level = level, focus = focus, buildName = buildName,
-		weigh = weigh, hand = profile.hand, shield = profile.shield, armorTimes = profile.armor or 1, own = own,
+		at = GetTime(), class = class, level = level, focus = focus, buildName = buildName, buildID = buildID,
+		weigh = weigh, hand = profile.hand, shield = profile.shield, armored = profile.armored,
+		schools = profile.schools or CLASS_SCHOOLS[class], armorTimes = profile.armor or 1, own = own,
 		health = health, armor = armor, mana = mana, spirit = spi,
 		ap = ap + apUp + apDown, rap = rap + rapUp + rapDown,
 		apPerStr = apPerStr, apPerAgi = profile.cat and math.max(apPerAgi, FORM_AP_PER_AGILITY) or apPerAgi,
@@ -332,10 +354,22 @@ local function Build()
 	}
 end
 
-local function Me()
+local function Me(target)
 	if me and GetTime() - me.at > STALE then ns.Stale() end
-	if not me then me = Build() end
-	return me
+	if not target then
+		if not me then me = Build() end
+		return me
+	end
+	local snap = snapshots[target]
+	if snap and GetTime() - snap.at > STALE then
+		snap = nil
+		snapshots[target] = nil
+	end
+	if not snap then
+		snap = Build(target)
+		snapshots[target] = snap
+	end
+	return snap
 end
 
 -- Percent more that lands: misses (or dodges) at `now`, under `cap`, after `delta` more.
@@ -382,28 +416,32 @@ local function Axes(d)
 		+ (S("ap") + S("feral") + S("str") * me.apPerStr + S("agi") * me.apPerAgi + S("int") * me.apOfInt
 			+ From(tal.apOf, "int")) / magic
 	a.damage = base > 0 and gain / base * 100 or 0
-	a.damage = a.damage + Crits(me.crit, S("agi") * me.critPerAgi + S("crit") * rate.crit, critMelee)
-		+ Lands(me.hit, S("hit") * rate.hit, me.dualWielding and MISS_DUAL or MISS)
-		+ Lands(me.expertise, S("expertise") * rate.expertise, DODGED)
-		+ S("haste") * rate.haste / (1 + me.haste / 100) * HASTED
+	a.damage = a.damage + Crits(me.crit, S("agi") * me.critPerAgi + S("crit") * rate.crit + S("critPct"), critMelee)
+		+ Lands(me.hit, S("hit") * rate.hit + S("hitPct"), me.dualWielding and MISS_DUAL or MISS)
+		+ Lands(me.expertise, S("expertise") * rate.expertise + S("expertisePct"), DODGED)
+		+ (S("haste") * rate.haste + S("hastePct")) / (1 + me.haste / 100) * HASTED
 
 	-- Ranged: the same for the ranged weapon; nothing without one.
 	if me.rangedDps > 0 or S("rangedDps") > 0 then
 		base = me.rangedDps + me.rap / magic
 		gain = S("rangedDps") + (S("rap") + S("ap") + S("str") * me.rapPerStr + S("agi") * me.rapPerAgi) / magic
-		a.shoot = gain / base * 100 + Crits(me.rangedCrit, S("agi") * me.critPerAgi + S("crit") * rate.critRanged, critRanged)
-			+ Lands(me.rangedHit, S("hit") * rate.hitRanged, MISS)
-			+ S("haste") * rate.hasteRanged / (1 + me.rangedHaste / 100) * HASTED
+		a.shoot = gain / base * 100 + Crits(me.rangedCrit, S("agi") * me.critPerAgi + S("crit") * rate.critRanged + S("critPct"), critRanged)
+			+ Lands(me.rangedHit, S("hit") * rate.hitRanged + S("hitPct"), MISS)
+			+ (S("haste") * rate.hasteRanged + S("hastePct")) / (1 + me.rangedHaste / 100) * HASTED
 	else
 		a.shoot = 0
 	end
 
 	-- Spells: power against a spell's base amount, crit, hit and haste. Healing never misses.
-	local spellCrit = S("int") * me.spellCritPerInt + (S("crit") + S("spellCrit")) * rate.spellCrit
-	local quicker = S("haste") * rate.spellHaste / (1 + me.spellHaste / 100)
-	local power = S("power") + S("spell") + S("heal") * HEAL_AS_SPELL + From(tal.spellOf) + (tal.blast and S("int") * BLAST or 0)
+	local spellCrit = S("int") * me.spellCritPerInt + (S("crit") + S("spellCrit")) * rate.spellCrit + S("critPct")
+	local quicker = (S("haste") * rate.spellHaste + S("hastePct")) / (1 + me.spellHaste / 100)
+	local schoolPower = 0
+	for school, share in pairs(me.schools or EMPTY) do
+		schoolPower = schoolPower + S("school_" .. school) * share
+	end
+	local power = S("power") + S("spell") + schoolPower + S("heal") * HEAL_AS_SPELL + From(tal.spellOf) + (tal.blast and S("int") * BLAST or 0)
 	a.spell = power / (me.level * 100 / SPELL_SHARE + me.power) * 100
-		+ Crits(me.spellCrit, spellCrit, critSpell) + Lands(me.spellHit, (S("hit") + S("spellHit")) * rate.spellHit, MISS_SPELL) + quicker
+		+ Crits(me.spellCrit, spellCrit, critSpell) + Lands(me.spellHit, (S("hit") + S("spellHit")) * rate.spellHit + S("hitPct"), MISS_SPELL) + quicker
 	a.heal = (S("power") + S("heal") + From(tal.healOf)) / (me.level * 100 / HEAL_SHARE + me.healing) * 100
 		+ Crits(me.spellCrit, spellCrit, CRIT_SPELL) + quicker
 
@@ -415,9 +453,9 @@ local function Axes(d)
 	if d.shieldOff then blockThen = 0 elseif d.shieldOn and me.canBlock then blockThen = BLOCK_BASE end
 	local blocks = blockThen > 0 and 1 or 0
 	local avoid = me.dodge + me.parry + blockNow * BLOCKED
-	local avoidThen = avoid + S("agi") * me.dodgePerAgi + S("dodge") * rate.dodge + defense * (2 + parry)
-		+ parry * S("parry") * rate.parry
-		+ (blockThen - blockNow + blocks * (S("block") * rate.block + defense)) * BLOCKED
+	local avoidThen = avoid + S("agi") * me.dodgePerAgi + S("dodge") * rate.dodge + S("dodgePct") + defense * (2 + parry)
+		+ parry * (S("parry") * rate.parry + S("parryPct"))
+		+ (blockThen - blockNow + blocks * (S("block") * rate.block + S("blockPct") + defense)) * BLOCKED
 	local before = Tough(me.health, me.armor, avoid)
 	local after = Tough(me.health + S("sta") * me.hpPerSta + S("health"),
 		me.armor + S("armor") * me.armorTimes * (1 + tal.armor / 100) + S("agi") * ARMOR_PER_AGILITY, avoidThen)
@@ -453,6 +491,7 @@ end
 local function Places(item)
 	local loc = item.equipLoc
 	if loc == "INVTYPE_2HWEAPON" then
+		if me.shield then return {} end
 		return { { slot = INVSLOT_MAINHAND, off = { INVSLOT_MAINHAND, INVSLOT_OFFHAND } } }
 	end
 	local places = {}
@@ -511,51 +550,82 @@ local function Sided(axes)
 	return gains, loses
 end
 
-function ns.Judge(link)
-	local item = ns.Read(link)
+local function WithSnap(snap, fn, ...)
+	local prev = me
+	me = snap
+	local a, b, c = fn(...)
+	me = prev
+	return a, b, c
+end
+
+local function JudgeItem(item, cacheKey, target)
 	if not item or not item.slots then return end
-	if not Me() then return ns.Later(link) end
-	local known = verdicts[link]
+	local snap = Me(target)
+	if not snap then return ns.Later(cacheKey) end
+	local store = verdicts
+	if target then
+		store = targetVerdicts[target]
+		if not store then
+			store = {}
+			targetVerdicts[target] = store
+		end
+	end
+	local known = cacheKey and store[cacheKey]
 	if known then return known end
 
-	local v
-	if not item.usable then
-		v = { kind = "cant", why = item.why }
-	else
-		for _, place in ipairs(Places(item)) do
-			local d, over = Change(item, place)
-			if not d then return ns.Later(link) end
-			local axes = Axes(d)
-			local score = Score(axes)
-			if not v or score > v.score then v = { score = score, axes = axes, d = d, over = over, slot = place.slot } end
-		end
-		if not v then return end   -- no slot it can go in
-		local over = v.over
-		v.light = item.weight ~= nil and me.own ~= nil and item.weight < me.own or nil
-		v.heavier = item.weight ~= nil and item.weight == me.own and over ~= nil and over.weight ~= nil
-			and over.weight < item.weight or nil
-		-- Lighter armor in place of heavier must clear more than a margin.
-		local down = v.light and over ~= nil and over.weight ~= nil and over.weight > item.weight
-		-- MARGIN applies to trades only: a pure gain or anything in an empty slot is an upgrade, a pure loss is
-		-- worse. Your own armor over lighter is an upgrade whenever it gains something and costs nothing overall.
-		local gains, loses = Sided(v.axes)
-		if v.score >= (down and DOWN or MARGIN) or (not down and v.score > 0 and (not loses or not over))
-			or (v.heavier and gains and v.score >= 0) then
-			v.kind = "upgrade"
-			if item.later and item.later > me.level then
-				v.kind, v.later, v.soon = "later", item.later, item.later - me.level <= SOON
-			end
-		elseif v.score <= -MARGIN or (v.score < 0 and not gains) then
-			v.kind = "worse"
+	local v = WithSnap(snap, function()
+		local best
+		if not item.usable then
+			best = { kind = "cant", why = item.why }
 		else
-			v.kind = "same"
+			for _, place in ipairs(Places(item)) do
+				local d, over = Change(item, place)
+				if not d then return false end
+				local axes = Axes(d)
+				local score = Score(axes)
+				if not best or score > best.score then best = { score = score, axes = axes, d = d, over = over, slot = place.slot } end
+			end
+			if not best then return nil end   -- no slot it can go in
+			local over = best.over
+			best.light = item.weight ~= nil and me.own ~= nil and item.weight < me.own or nil
+			best.heavier = item.weight ~= nil and item.weight == me.own and over ~= nil and over.weight ~= nil
+				and over.weight < item.weight or nil
+			-- Lighter armor in place of heavier must clear more than a margin.
+			local down = best.light and over ~= nil and over.weight ~= nil and over.weight > item.weight
+			-- MARGIN applies to trades only: a pure gain or anything in an empty slot is an upgrade, a pure loss is
+			-- worse. Your own armor over lighter is an upgrade whenever it gains something and costs nothing overall.
+			local gains, loses = Sided(best.axes)
+			if best.score >= (down and DOWN or MARGIN) or (not down and best.score > 0 and (not loses or not over))
+				or (best.heavier and gains and best.score >= 0) then
+				best.kind = "upgrade"
+				if item.later and item.later > me.level then
+					best.kind, best.later, best.soon = "later", item.later, item.later - me.level <= SOON
+				end
+			elseif best.score <= -MARGIN or (best.score < 0 and not gains) then
+				best.kind = "worse"
+			else
+				best.kind = "same"
+			end
+			best.extra = item.extra or (over and over.extra) or nil
+			best.keep = best.score * (best.light and best.score > 0 and STOPGAP or 1)
 		end
-		v.extra = item.extra or (over and over.extra) or nil
-		v.keep = v.score * (v.light and v.score > 0 and STOPGAP or 1)
-	end
-	v.item = item
-	verdicts[link] = v
+		best.item, best.snap = item, snap
+		return best
+	end)
+	if v == false then return ns.Later(cacheKey) end
+	if v and cacheKey then store[cacheKey] = v end
 	return v
+end
+
+function ns.Judge(link, target)
+	return JudgeItem(ns.Read(link), link, target)
+end
+
+function ns.JudgeKey(key, target)
+	if type(key) ~= "table" or not key.itemID or issecretvalue(key.itemID) then return end
+	local tag = ("key:%d:%d:%d"):format(key.itemID, (not issecretvalue(key.itemLevel) and key.itemLevel) or 0,
+		(not issecretvalue(key.itemSuffix) and key.itemSuffix) or 0)
+	return JudgeItem(ns.ReadKey(key), tag, target)
 end
 
 local function AxisName(axis)
@@ -584,18 +654,21 @@ end
 
 -- "+4.2% damage, -1% survival", largest weighted change first. loss: a color what it takes away is written in.
 function ns.Words(v, loss)
-	if not v or not v.axes or not me then return "" end
-	local parts = Ranked(v.axes)
-	local words = {}
-	-- Up to three; the first is always shown, however small.
-	for i = 1, math.min(3, #parts) do
-		if i > 1 and parts[i].weight < 0.25 then break end
-		words[i] = Percent(parts[i].n) .. " " .. AxisName(parts[i].axis)
-		if loss and parts[i].n < 0 then
-			words[i] = ("|cff%02x%02x%02x%s|r"):format(math.floor(loss[1] * 255 + 0.5), math.floor(loss[2] * 255 + 0.5), math.floor(loss[3] * 255 + 0.5), words[i])
+	local snap = (v and v.snap) or Me()
+	if not v or not v.axes or not snap then return "" end
+	return WithSnap(snap, function()
+		local parts = Ranked(v.axes)
+		local words = {}
+		-- Up to three; the first is always shown, however small.
+		for i = 1, math.min(3, #parts) do
+			if i > 1 and parts[i].weight < 0.25 then break end
+			words[i] = Percent(parts[i].n) .. " " .. AxisName(parts[i].axis)
+			if loss and parts[i].n < 0 then
+				words[i] = ("|cff%02x%02x%02x%s|r"):format(math.floor(loss[1] * 255 + 0.5), math.floor(loss[2] * 255 + 0.5), math.floor(loss[3] * 255 + 0.5), words[i])
+			end
 		end
-	end
-	return table.concat(words, ", ")
+		return table.concat(words, ", ")
+	end)
 end
 
 -- What each stat changed is worth to you, most first:
@@ -609,7 +682,7 @@ local function Parts(d)
 			local top = Ranked(one)[1]
 			local stat = ns.STAT_KEY[SAME_AS[key] or key]
 			list[#list + 1] = {
-				key = key, n = n, name = stat and ns.StatName(stat) or key, worth = Score(one),
+				key = key, n = n, name = ns.StatName(stat or key), worth = Score(one),
 				says = not top and "no use to you" or top.weight < 0.05 and "very little"
 					or (Percent(top.n) .. " " .. AxisName(top.axis)),
 			}
@@ -623,8 +696,9 @@ local function Parts(d)
 end
 
 function ns.Parts(v)
-	if not v or not v.d or not me then return nil end
-	return Parts(v.d)
+	local snap = (v and v.snap) or Me()
+	if not v or not v.d or not snap then return nil end
+	return WithSnap(snap, Parts, v.d)
 end
 
 -- What each stat is worth putting `link` on in place of the worn items `worn` (links), or nil.
@@ -665,9 +739,150 @@ function ns.Stopgap(v)
 end
 
 -- The talent build gear is weighed for, as the player knows it ("Arms"), or nil.
-function ns.ForName()
-	local m = Me()
+function ns.ForName(target)
+	local m = Me(target)
 	return m and m.buildName or nil
+end
+
+-- Summary of what a build/focus gears for, for other addons (ShyAuction's Upgrades finder).
+function ns.TargetInfo(target)
+	local m = Me(target)
+	if not m then
+		local class = ns.Class()
+		local profile, focus, buildName, buildID = Profile(class, target)
+		return { class = class, level = UnitLevel("player") or 1, focus = focus, id = buildID,
+			name = buildName or ns.FOCUS_NAME[focus], hand = profile.hand, shield = profile.shield,
+			armored = profile.armored, lean = T.db.lean }
+	end
+	return { class = m.class, level = m.level, focus = m.focus, id = m.buildID,
+		name = m.buildName or ns.FOCUS_NAME[m.focus], hand = m.hand, shield = m.shield,
+		armored = m.armored, own = m.own, armorName = m.own and ns.ArmorName(m.own) or nil,
+		dual = m.dual, canBlock = m.canBlock, lean = T.db.lean }
+end
+
+-- Paperdoll slots in natural gearing order, and the Auction House filters that fill each for the target build.
+local GEAR_SLOTS = {
+	{ key = "main", slot = INVSLOT_MAINHAND, global = "MAINHANDSLOT", fallback = "Main Hand" },
+	{ key = "off", slot = INVSLOT_OFFHAND, global = "SECONDARYHANDSLOT", fallback = "Off Hand" },
+	{ key = "ranged", slot = INVSLOT_RANGED, global = "RANGEDSLOT", fallback = "Ranged" },
+	{ key = "head", slot = INVSLOT_HEAD, global = "HEADSLOT", fallback = "Head", inv = "IndexHeadType" },
+	{ key = "neck", slot = INVSLOT_NECK, global = "NECKSLOT", fallback = "Neck", inv = "IndexNeckType", generic = true },
+	{ key = "shoulder", slot = INVSLOT_SHOULDER, global = "SHOULDERSLOT", fallback = "Shoulders", inv = "IndexShoulderType" },
+	{ key = "back", slot = INVSLOT_BACK, global = "BACKSLOT", fallback = "Back", inv = "IndexCloakType", cloth = true },
+	{ key = "chest", slot = INVSLOT_CHEST, global = "CHESTSLOT", fallback = "Chest", inv = "IndexChestType", robe = true },
+	{ key = "wrist", slot = INVSLOT_WRIST, global = "WRISTSLOT", fallback = "Wrist", inv = "IndexWristType" },
+	{ key = "hands", slot = INVSLOT_HAND, global = "HANDSSLOT", fallback = "Hands", inv = "IndexHandType" },
+	{ key = "waist", slot = INVSLOT_WAIST, global = "WAISTSLOT", fallback = "Waist", inv = "IndexWaistType" },
+	{ key = "legs", slot = INVSLOT_LEGS, global = "LEGSSLOT", fallback = "Legs", inv = "IndexLegsType" },
+	{ key = "feet", slot = INVSLOT_FEET, global = "FEETSLOT", fallback = "Feet", inv = "IndexFeetType" },
+	{ key = "finger", slot = INVSLOT_FINGER1, slot2 = INVSLOT_FINGER2, global = "FINGER0SLOT", fallback = "Finger", inv = "IndexFingerType", generic = true },
+	{ key = "trinket", slot = INVSLOT_TRINKET1, slot2 = INVSLOT_TRINKET2, global = "TRINKET0SLOT", fallback = "Trinket", inv = "IndexTrinketType", generic = true },
+}
+
+function ns.SlotSummary(target)
+	local info = ns.TargetInfo(target)
+	local level = info.level or 1
+	local main = ns.Worn(INVSLOT_MAINHAND)
+	local twoHand = main and main.equipLoc == "INVTYPE_2HWEAPON" and not info.shield
+	local out = {}
+	for _, def in ipairs(GEAR_SLOTS) do
+		local skip = def.key == "off" and twoHand and not info.shield and not info.dual and info.hand ~= nil
+		if not skip then
+			local w1 = ns.Worn(def.slot)
+			local w2 = def.slot2 and ns.Worn(def.slot2) or nil
+			-- For two-slot rings/trinkets, report the weaker worn piece (or nil if either is empty).
+			local worn = w1
+			local empty = w1 == nil or (def.slot2 ~= nil and w2 == nil)
+			if w1 and w2 and (w2.ilvl or 0) < (w1.ilvl or 0) then worn = w2 end
+			local emptyTex = GetInventorySlotInfo and select(2, GetInventorySlotInfo(def.global)) or nil
+			local itemLevel = worn and (worn.ilvl or worn.reqLevel) or 0
+			local lag = empty and (level + 20) or math.max(0, level - itemLevel)
+			out[#out + 1] = {
+				key = def.key, slot = def.slot, name = _G[def.global] or def.fallback,
+				worn = worn, empty = empty, emptyIcon = emptyTex, ilvl = itemLevel, lag = lag,
+			}
+		end
+	end
+	return out
+end
+
+function ns.SlotFilters(slotKey, target)
+	local IC, AS, WS, IT = Enum.ItemClass, Enum.ItemArmorSubclass, Enum.ItemWeaponSubclass, Enum.InventoryType
+	if not (IC and AS) then return {} end
+	local info = ns.TargetInfo(target)
+	if not slotKey or slotKey == "all" then
+		return { { classID = IC.Weapon }, { classID = IC.Armor } }
+	elseif slotKey == "weapons" then
+		local list = { { classID = IC.Weapon } }
+		if info.shield and AS.Shield then list[#list + 1] = { classID = IC.Armor, subClassID = AS.Shield } end
+		return list
+	elseif slotKey == "armor" then
+		return { { classID = IC.Armor } }
+	elseif slotKey == "main" then
+		if info.shield and WS then
+			local list = {}
+			for _, sub in ipairs({ WS.Axe1H, WS.Mace1H, WS.Sword1H, WS.Dagger, WS.Unarmed }) do
+				if sub then list[#list + 1] = { classID = IC.Weapon, subClassID = sub } end
+			end
+			if #list > 0 then return list end
+		end
+		return { { classID = IC.Weapon } }
+	elseif slotKey == "off" then
+		local list = {}
+		if (info.shield or info.canBlock) and AS.Shield then
+			list[#list + 1] = { classID = IC.Armor, subClassID = AS.Shield }
+		end
+		if not info.shield and IT and IT.IndexHoldableType then
+			list[#list + 1] = { classID = IC.Armor, subClassID = AS.Generic, inventoryType = IT.IndexHoldableType }
+		end
+		if info.dual and not info.shield and WS then
+			for _, sub in ipairs({ WS.Axe1H, WS.Mace1H, WS.Sword1H, WS.Dagger, WS.Unarmed }) do
+				if sub then list[#list + 1] = { classID = IC.Weapon, subClassID = sub } end
+			end
+		end
+		return #list > 0 and list or { { classID = IC.Armor } }
+	elseif slotKey == "ranged" then
+		local list = {}
+		local class = info.class
+		if WS then
+			if class == "MAGE" or class == "PRIEST" or class == "WARLOCK" then
+				if WS.Wand then list[#list + 1] = { classID = IC.Weapon, subClassID = WS.Wand } end
+			elseif class == "HUNTER" or class == "WARRIOR" or class == "ROGUE" then
+				for _, sub in ipairs({ WS.Bows, WS.Crossbow, WS.Guns, WS.Thrown }) do
+					if sub then list[#list + 1] = { classID = IC.Weapon, subClassID = sub } end
+				end
+			end
+		end
+		if class == "PALADIN" and AS.Libram then list[#list + 1] = { classID = IC.Armor, subClassID = AS.Libram }
+		elseif class == "SHAMAN" and AS.Totem then list[#list + 1] = { classID = IC.Armor, subClassID = AS.Totem }
+		elseif class == "DRUID" and AS.Idol then list[#list + 1] = { classID = IC.Armor, subClassID = AS.Idol } end
+		return #list > 0 and list or { { classID = IC.Weapon } }
+	end
+	for _, def in ipairs(GEAR_SLOTS) do
+		if def.key == slotKey and def.inv and IT and IT[def.inv] then
+			local inv = IT[def.inv]
+			if def.generic then
+				return { { classID = IC.Armor, subClassID = AS.Generic, inventoryType = inv } }
+			elseif def.cloth then
+				return { { classID = IC.Armor, subClassID = AS.Cloth, inventoryType = inv } }
+			end
+			-- Body armor: the character's heaviest trained armor (and one step lighter while leveling), or all up to trained for casters.
+			local subs = { AS.Cloth, AS.Leather, AS.Mail, AS.Plate }
+			local list = {}
+			local top = info.own or 4
+			local low = (info.armored and info.own and info.own > 1 and (info.level or 60) >= 40) and info.own or 1
+			for w = low, top do
+				if subs[w] then
+					list[#list + 1] = { classID = IC.Armor, subClassID = subs[w], inventoryType = inv }
+					if def.robe and IT.IndexRobeType then
+						list[#list + 1] = { classID = IC.Armor, subClassID = subs[w], inventoryType = IT.IndexRobeType }
+					end
+				end
+			end
+			return #list > 0 and list or { { classID = IC.Armor, inventoryType = inv } }
+		end
+	end
+	return { { classID = IC.Armor }, { classID = IC.Weapon } }
 end
 
 -- What one point of each stat gives, a line each.
@@ -699,7 +914,9 @@ end
 
 function ns.Stale()
 	me = nil
+	wipe(snapshots)
 	wipe(verdicts)
+	wipe(targetVerdicts)
 end
 
 -- Every input to a verdict as text, for /shy gear report.

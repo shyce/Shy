@@ -1820,6 +1820,15 @@ end
 function ns.Home(stop)
 	local ground = ns.Ground
 	if ns.Carried() or not (ground and ground.Standing()) then return false end
+	-- Only the stop whose work is found here: another quest's ground never takes the trail from a goal.
+	if not (stop and stop.north) then return false end
+	local found = stop.among ~= nil
+	if not found then
+		for _, each in ipairs(R.stops) do
+			if each.among and not each.urgent and each.north == stop.north and each.west == stop.west then found = true break end
+		end
+	end
+	if not found then return false end
 	return ns.OnItsLevel(stop)
 end
 -- Whether you're on the level a stop's work is on: your floor isn't a guess, and the way there stays on it.

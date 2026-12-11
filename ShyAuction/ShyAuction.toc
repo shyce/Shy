@@ -2,8 +2,8 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffAuction|r
 ## Notes: Buy, sell and see what anything is worth |cff888888/shy auction|r
 ## Author: Shyce Cream
-## Version: 5.7.7
-## X-Date: 2026-12-10
+## Version: 5.7.8
+## X-Date: 2026-12-11
 ## IconTexture: Interface\AddOns\ShyAuction\Media\ShyAuctionMarkColor
 ## Dependencies: ShyCore
 ## LoadOnDemand: 1
@@ -26,6 +26,7 @@ Window.lua
 Foot.lua
 Purchase.lua
 Buy.lua
+GearPage.lua
 Sell.lua
 Auctions.lua
 FarmPage.lua

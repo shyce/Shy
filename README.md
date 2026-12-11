@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.7.7" src="https://img.shields.io/badge/version-5.7.7-29b3ff"></a>
-  <img alt="released 10 Dec 2026" src="https://img.shields.io/badge/released-10_Dec_2026-4a5568">
-  <img alt="tests 64,909 passed" src="https://img.shields.io/badge/tests-64%2C909_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 5.7.8" src="https://img.shields.io/badge/version-5.7.8-29b3ff"></a>
+  <img alt="released 11 Dec 2026" src="https://img.shields.io/badge/released-11_Dec_2026-4a5568">
+  <img alt="tests 65,029 passed" src="https://img.shields.io/badge/tests-65%2C029_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,11 +94,27 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.7.7
+## What's new in 5.7.8
+
+### Added
+- **ShyAuction:** Check your active listings for undercuts right from Auctions. One button pulls down the next undercut one
+- **ShyAuction:** An Upgrades tab finds auction gear weighed for your talent build
+- **ShyAuction:** Filters on Buy and three new settings
+- **ShyAuction:** Three new auction settings. Pick your undercut, how long you post and what counts as a deal
+- **ShyAuction:** Buy has filters under the search. Pick usable gear, a lowest quality or a level range
+- **ShyBags:** Clicking a listing in your bags' auctions panel opens it on Buy at the auction house
+- **ShySkin:** The talent window has a Guide menu at the bottom so you can switch builds right there
+
+### Changed
+- **ShyAuction:** Sell looks up the next item's prices while you read this one. Its card is ready when you get there
+- **ShyAuction:** Space skips an item a vendor pays more for. The Skip button says Space when it will
+- **ShyCore:** Search boxes show a clear button once you start typing. Press Escape once to empty the box before leaving it
+- **ShyGear:** Gear scores count equip lines like Fire damage or attack power. Trying talents in the talent window updates them right away
 
 ### Fixed
-- **Guides:** Guide window was showing poor UX for past quests. Implements spatial hysteresis on entering vs staying in a camp's ground
-- **Hearthstone weight:** Outdated estimated were being weighted
+- **Nameplates:** Hover text for details on nameplates was not showing
+- **ShyAuction:** Building the Sell tab could hitch for a frame. It makes the length buttons one at a time now
+- **Unit Frames:** Fix percentage and hover text
 
 [Every release](CHANGELOG.md)
 

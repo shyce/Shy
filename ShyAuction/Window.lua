@@ -23,15 +23,15 @@ local W = {}
 ns.Window = W
 
 local L = {
-	w = 760, h = 540,        -- made at
-	least = { 640, 440 },    -- dragged down to at the least
+	w = 860, h = 540,        -- made at
+	least = { 680, 440 },    -- dragged down to at the least
 	foot = 60,               -- the scan bar's band
 	pad = 10,                -- from the window's edge to what is in it
 }
 W.L = L
 
 local pages, byKey = {}, {}
-local box, tabs, kit
+local box, tabs, kit, wallet
 local current
 local listed = {}        -- the pages with a tab now, in their order
 local quiet = false      -- (a tab picked for you: the page you last picked is kept)
@@ -167,6 +167,15 @@ local function Ahead()
 	return Unmade() ~= nil
 end
 
+local function DrawWallet()
+	if not wallet then return end
+	local copper = (Shy.Money and Shy.Money()) or (GetMoney and GetMoney()) or 0
+	if issecretvalue(copper) or type(copper) ~= "number" then
+		wallet:SetText("")
+		return
+	end
+	wallet:SetText(UI.Money(copper, true, 12, wallet))
+end
 -- The tab of a page shown, picked: its page drawn (Select calls back to Show).
 local function Pick(i)
 	quiet = true
@@ -210,6 +219,7 @@ function W.Draw()
 		if not own then Safely(ns.Foot.Draw, width) end
 	end
 	if ahead and Unmade() then ahead:Wake() end
+	DrawWallet()
 end
 
 W.Stale = Shop.Later(function() W.Draw() end)
@@ -270,6 +280,15 @@ local function Build()
 	})
 	box:SetParent(AuctionHouseFrame)
 	tabs = box.head.tabs
+	wallet = Shop.Text(box.head, UI.NameFont(UI.TYPE.note), UI.colors.text)
+	wallet:SetJustifyH("RIGHT")
+	if box.head.close then
+		wallet:SetPoint("RIGHT", box.head.close, "LEFT", -10, 0)
+	else
+		wallet:SetPoint("RIGHT", -34, 0)
+	end
+	wallet.shyHeadPiece = true
+	DrawWallet()
 	ahead = Shy.Driver(CreateFrame("Frame", nil, box), "auction: the pages made ahead", Ahead)
 	-- Its pages and foot stand on its body: clear of its look's work round the edge (UI.Body).
 	for _, def in ipairs(pages) do Frame(def) end
@@ -328,9 +347,12 @@ end)
 function W.Start()
 	if C_AddOns.IsAddOnLoaded("Blizzard_AuctionHouseUI") then Hook() end
 	Shy:On("SHY_AUCTION", function() W.Stale() end)
-	-- (A part turned off or on: its page's tab goes or comes.)
+	-- (A part turned off or on, or gear/talents changed: tabs and marks follow.)
 	Shy:On("SHY_SLEPT", function() W.Stale() end)
 	Shy:On("SHY_JOINED", function() W.Stale() end)
+	Shy:On("SHY_GEAR", function() W.Stale() end)
+	Shy:On("SHY_BUILD", function() W.Stale() end)
+	Shy:On("SHY_MONEY", DrawWallet)
 end
 
 -- Shop.Try's module: off for the session after an error, the game's window back.

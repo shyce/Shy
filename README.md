@@ -1,8 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.7.6" src="https://img.shields.io/badge/version-5.7.6-29b3ff"></a>
+  <a href="CHANGELOG.md"><img alt="version 5.7.7" src="https://img.shields.io/badge/version-5.7.7-29b3ff"></a>
   <img alt="released 10 Dec 2026" src="https://img.shields.io/badge/released-10_Dec_2026-4a5568">
+  <img alt="tests 64,909 passed" src="https://img.shields.io/badge/tests-64%2C909_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -93,12 +94,11 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.7.6
+## What's new in 5.7.7
 
 ### Fixed
-- **Docking:** Docking was causing too many automatic layout shifts and breaking things
-- **Guides:** Game updates and docking
-- **Minimap:** Minimap docking iteration
+- **Guides:** Guide window was showing poor UX for past quests. Implements spatial hysteresis on entering vs staying in a camp's ground
+- **Hearthstone weight:** Outdated estimated were being weighted
 
 [Every release](CHANGELOG.md)
 

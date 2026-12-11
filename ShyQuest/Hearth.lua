@@ -61,15 +61,29 @@ end
 local legs = { gen = -1, n = 0 }
 local LEGS_MOST = 600
 local LOOSE = 5
-local function Travel(continent, north, west, toNorth, toWest)
+local WEIGH_MOST = 5         -- seconds at most the route is held back waiting on the stone
+local leadDue = false
+local function LeadReady()
+	if leadDue then return end
+	leadDue = true
+	C_Timer.After(0, function()
+		leadDue = false
+		ns.RefreshErrands()
+	end)
+end
+-- urgent: for the stop that leads now (LeadSaving). Its walks get the ground's whole frame share and wake us as soon
+-- as they finish, never sleeping LOOSE seconds between hops.
+local function Travel(continent, north, west, toNorth, toWest, urgent)
 	if legs.gen ~= R.forgotten or legs.n > LEGS_MOST then legs = { gen = R.forgotten, n = 0, loose = {}, rough = {} } end
 	local key = ("%d:%.0f:%.0f>%.0f:%.0f"):format(continent, north, west, toNorth, toWest)
 	local seconds = legs[key]
 	if seconds then return seconds, true, not legs.rough[key] end
 	local loose, now = legs.loose[key], GetTime()
-	if loose and not loose.paused and now - loose.at < LOOSE then return loose.seconds, false, false end
+	if loose and not loose.paused and (urgent and loose.at == now or not urgent and now - loose.at < LOOSE) then
+		return loose.seconds, false, false
+	end
 	local final, settled, paused
-	seconds, final, settled, paused = R.Travel(continent, north, west, toNorth, toWest)
+	seconds, final, settled, paused = R.Travel(continent, north, west, toNorth, toWest, urgent and LeadReady or nil)
 	if final or settled then
 		legs[key], legs.loose[key], legs.rough[key] = seconds, nil, not final or nil
 		if not loose then legs.n = legs.n + 1 end
@@ -237,12 +251,18 @@ end
 
 -- The stone's side first: its walk from home is short and found at once. While the way from here is still being
 -- worked out, the least it can take stands in for it: a stone that beats even that saves at least so much.
+-- The other way round: while the way from home is still being worked out, even the least it can take may already
+-- prove the stone can't save enough, so the route isn't held back for it.
 local function Saving(home, north, west, toNorth, toWest)
-	local hearthed, landed, known = Travel(home.continent, home.north, home.west, toNorth, toWest)
-	local walked, settled = Travel(home.continent, north, west, toNorth, toWest)
+	local hearthed, landed, known = Travel(home.continent, home.north, home.west, toNorth, toWest, true)
+	local walked, settled = Travel(home.continent, north, west, toNorth, toWest, true)
 	if landed and known and not settled then
 		local floor = Least(home.continent, north, west, toNorth, toWest) - hearthed - CAST
 		if floor >= SAVES then return math.max(floor, walked - hearthed - CAST), true, false end
+	elseif settled and not landed then
+		if walked - CAST < SAVES then return walked - CAST, true, false end
+		local ceiling = walked - Least(home.continent, home.north, home.west, toNorth, toWest) - CAST
+		if ceiling < SAVES then return ceiling, true, false end
 	end
 	settled = settled and landed
 	return walked - hearthed - CAST, settled and known, settled
@@ -424,12 +444,13 @@ do
 		end
 	end
 	Shy:On("SHY_TERRAIN", function(why)
-		if why ~= "found" or waiting then return end
+		if why ~= "found" then return end
+		-- (What the stone saves on the way to what leads: asked again right away, not LOOSE seconds on.)
 		if leadOpen then
-			waiting = true
-			C_Timer.After(LOOSE, Again)
-			return
+			leadOpen = nil
+			LeadReady()
 		end
+		if waiting then return end
 		for _, best in pairs(way.best or {}) do
 			if best.done and best.loose and not best.redo then
 				waiting = true
@@ -501,12 +522,12 @@ end
 Hearth.Plan, Hearth.Minutes = Plan, Minutes
 
 -- True while the stone is still being weighed against the way to `stop`, with nothing known of it yet, for up
--- to R.FIND_MOST seconds (a way that can't be found doesn't hold the stop for good).
+-- to WEIGH_MOST seconds (a slow search doesn't hold the stop for long).
 function Hearth.Weighing(stop)
 	if not (blind and stop and stop.north) then return false end
 	local noted = Home()
 	if not noted or blind ~= noted.name .. ":" .. stop.north .. ":" .. stop.west then return false end
-	return GetTime() - blindSince <= R.FIND_MOST
+	return GetTime() - blindSince <= WEIGH_MOST
 end
 
 -- Using it, as a route errand with nowhere to go (R.AddErrand), or nil.

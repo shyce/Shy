@@ -23,7 +23,7 @@ local C = UI.colors
 -- words' drop into it, as the card's. GO, GO_TALL: the button on a row of what is set aside.
 local K = {
 	WIDTH = 270, PAD = 10, GUTTER = 46, RAIL = 23, MARK = 22,
-	ROW = 30, NODE = 12, HEAD = 16, STRIP = 14, PERCENT = 28, SLICE = 1.5, FADE = UI.MOTION.slow, CUT = 44,
+	ROW = 30, PAST = 32, NODE = 12, HEAD = 16, STRIP = 14, PERCENT = 28, SLICE = 1.5, FADE = UI.MOTION.slow, CUT = 44,
 	HEADING = 14, LIP = 3, GO = 76, GO_TALL = 22,
 }
 K.BAR = K.WIDTH - K.PAD * 2 - K.PERCENT - 4
@@ -40,13 +40,15 @@ local GLASS = "|TInterface\\Common\\UI-Searchbox-Icon:12:12:0:-1|t "
 local GL = {}
 ns.GuideList = GL
 
-local card, list, progress
+local card, list, progress, pastHead
 local pool = {}            -- rows by slot
 local items = {}           -- the steps listed, by their index in the guide
 local count = 0
 local listTop = 0          -- where the list stands in the body
 local query                -- the filter as parsed, or nil
-local wanted               -- a step to bring into sight once laid (the whole guide opened: yours)
+local wanted               -- a step to bring into sight once laid (0: back to the body's top)
+local pastOpen = false     -- whether earlier (done / skipped) steps are unfolded in whole-guide mode
+local pastDone, pastSkipped, pastTotal, showPast = 0, 0, 0, false
 local states = { guide = nil, of = {}, key = nil, at = 1 }   -- how each step stands, swept
 local views = { stamp = -1, guide = nil, of = {} }           -- each step as shown, while the guide stands as it did
 local words = { guide = nil, index = nil, at = 1, made = false, ranges = {}, cut = {} }   -- the guide's words
@@ -533,14 +535,16 @@ function GL.Progress(owner, y)
 end
 
 -- Chooses the steps to list. covered: index -> true for those the card has rows for already. filter: what was typed
--- (nil: nothing). full: the whole guide, the steps behind you too. Returns how many.
+-- (nil: nothing). full: the whole guide, with earlier (done / skipped) steps behind a fold until opened. Returns how many.
 function GL.Choose(owner, covered, filter, full)
 	local guide = G.current
-	count = 0
+	count, pastDone, pastSkipped, pastTotal, showPast = 0, 0, 0, 0, false
 	if not (guide and owner.list) then
 		query = nil
+		if pastHead then pastHead:Hide() end
 		return 0
 	end
+	if not full or states.guide ~= guide then pastOpen = false end
 	Judge()
 	Index()
 	local live = LiveIndex() or (full and 0 or #guide.raw + 1)
@@ -548,47 +552,88 @@ function GL.Choose(owner, covered, filter, full)
 	if query and not query.terms[1] then query = nil end
 	local counted = G.Counted(guide)
 	local of = states.of
+	-- Bringing a specific step into sight (GL.Bring) unfolds earlier steps if it sits behind the fold.
+	if full and not query and not pastOpen and wanted and wanted > 0 then
+		local state = of[wanted] or "todo"
+		if wanted < live or state == "done" or state == "skipped" or covered[wanted] then
+			pastOpen = true
+		end
+	end
+	-- Unfolded, the whole guide lists every step (those with a row too) so numbering runs unbroken.
+	local skipCovered = not (full and pastOpen and not query) and covered or nil
 	for index = 1, #guide.raw do
-		if counted[index] and not covered[index] then
+		if counted[index] then
 			local state = of[index] or "todo"
-			local keep
-			if query then
-				keep = found[index] and state ~= "skip"
-			elseif full then
-				keep = state ~= "skip"
-			else
-				keep = index >= live and state == "todo"
+			local isPast = full and not query and state ~= "skip" and (index < live or state == "done" or state == "skipped")
+			if isPast then
+				pastTotal = pastTotal + 1
+				if state == "skipped" then pastSkipped = pastSkipped + 1 elseif state == "done" then pastDone = pastDone + 1 end
 			end
-			if keep then
-				count = count + 1
-				items[count] = index
+			if not (skipCovered and skipCovered[index]) then
+				local keep
+				if query then
+					keep = found[index] and state ~= "skip"
+				elseif full then
+					keep = state ~= "skip" and (pastOpen or not isPast)
+				else
+					keep = index >= live and state == "todo"
+				end
+				if keep then
+					count = count + 1
+					items[count] = index
+				end
 			end
 		end
 	end
+	showPast = full and not query and pastTotal > 0
 	for i = #items, count + 1, -1 do items[i] = nil end
 	if count == 0 then list:Hide() end
-	return count
+	if not showPast and pastHead then pastHead:Hide() end
+	return count + (showPast and 1 or 0)
 end
 
 -- Nothing listed (not following a guide).
 function GL.Clear()
-	count, query = 0, nil
+	count, query, pastDone, pastSkipped, pastTotal, showPast = 0, nil, 0, 0, 0, false
 	if list then list:Hide() end
+	if pastHead then pastHead:Hide() end
 end
 
--- Places the list at y in the body, as tall as its steps; returns its height.
+-- Places the earlier-steps fold (if any) and the list at y in the body; returns their height.
 function GL.Layout(owner, y)
+	local tall = 0
+	if showPast and pastHead then
+		local sub
+		if pastDone > 0 and pastSkipped > 0 then
+			sub = ("%d done  \194\183  %d skipped"):format(pastDone, pastSkipped)
+		elseif pastSkipped > 0 then
+			sub = ("%d skipped"):format(pastSkipped)
+		elseif pastDone > 0 then
+			sub = ("%d done"):format(pastDone)
+		else
+			sub = ("%d earlier"):format(pastTotal)
+		end
+		pastHead:Set("Earlier steps", sub)
+		pastHead.fold:Set(pastOpen and "open" or "shut")
+		pastHead:ClearAllPoints()
+		pastHead:SetPoint("TOPLEFT", 0, -y)
+		pastHead:SetPoint("TOPRIGHT", 0, -y)
+		pastHead:Show()
+		tall = K.PAST
+	elseif pastHead then
+		pastHead:Hide()
+	end
 	if count == 0 then
 		list:Hide()
-		return 0
+		return tall
 	end
-	listTop = y
+	listTop = y + tall
 	list:ClearAllPoints()
-	list:SetPoint("TOPLEFT", 0, -y)
-	list:SetPoint("TOPRIGHT", 0, -y)
+	list:SetPoint("TOPLEFT", 0, -listTop)
+	list:SetPoint("TOPRIGHT", 0, -listTop)
 	list:SetHeight(count * K.ROW)
 	list:Show()
-	return count * K.ROW
+	return tall + count * K.ROW
 end
 
 -- What is set aside for now (Choice.lua), under the steps: a row a quest with why it waits, and a button that
@@ -696,17 +741,31 @@ function GL.Kept(anchor)
 	return listTop + (count - 1) * K.ROW
 end
 
--- Where the body goes to bring the step asked for into sight (GL.Bring), with a few steps before it above. nil: none
--- asked for, or it isn't listed.
-function GL.Wanted()
-	local index = wanted
-	wanted = nil
+-- Where the body goes to bring a step into sight, with a few steps before it above. 0: body's top. nil: not listed.
+local function Where(index)
 	if not index then return nil end
+	if index == 0 then return 0 end
 	for i = 1, count do
 		if items[i] == index then return listTop + math.max(0, i - 4) * K.ROW end
 	end
 	return nil
 end
+
+-- Where the body goes to bring the step asked for into sight (GL.Bring), with a few steps before it above. nil: none
+-- asked for, or it isn't listed.
+function GL.Wanted()
+	local index = wanted
+	wanted = nil
+	return Where(index)
+end
+
+-- Where the body goes to bring the guide's live step into sight. nil: none, or it isn't listed.
+function GL.Live()
+	return Where(LiveIndex())
+end
+
+-- Whether earlier (done / skipped) steps are currently unfolded.
+function GL.PastOpen() return pastOpen end
 
 -- Asks for a step to be brought into sight when the card is next laid.
 function GL.Bring(index) wanted = index end
@@ -719,6 +778,7 @@ end
 function GL.Hide(owner)
 	list:Hide()
 	progress:Hide()
+	if pastHead then pastHead:Hide() end
 end
 
 -- How many steps are listed.
@@ -781,6 +841,21 @@ end
 function GL.Create(owner)
 	card = owner
 	CreateProgress()
+	-- Collapsed fold row for earlier (done / skipped) steps in whole-guide mode.
+	pastHead = UI.GroupHead(card.body.content, { height = K.PAST, rail = K.RAIL, gutter = K.GUTTER, right = K.PAD, foldSize = K.MARK,
+		tip = function()
+			return "Earlier steps", "Steps behind you in this guide. Open to look back or undo a skip.",
+				{ side = "LEFT", hints = { { "left", pastOpen and "Fold" or "Show them" } } }
+		end,
+		click = function(_, mouse)
+			if not Clicked(mouse) then return end
+			pastOpen = not pastOpen
+			if not pastOpen then wanted = 0 end
+			if card and card.Refill then card:Refill() end
+		end })
+	card.manage(pastHead, nil, false)
+	pastHead:Hide()
+	card.pastHead = pastHead
 	-- (In the card's body, which scrolls: the steps stand under its route.)
 	list = CreateFrame("Frame", nil, card.body.content)
 	list:Hide()
@@ -791,6 +866,7 @@ end
 function ns.ToggleGuideWindow(open)
 	if open == nil then open = not ns.char.guideFull end
 	ns.char.guideFull = open and true or false
-	if open then wanted = LiveIndex() end
+	pastOpen = false
+	wanted = 0
 	if ns.ApplyCard then ns.ApplyCard() end
 end

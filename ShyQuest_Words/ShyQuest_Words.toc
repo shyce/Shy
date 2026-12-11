@@ -2,7 +2,7 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffQuest|r Words
 ## Notes: Every quest's words, ready for the quest finder. Needs ShyUI; loads the first time you search.
 ## Author: Shyce Cream
-## Version: 5.7.6
+## Version: 5.7.7
 ## X-Date: 2026-12-10
 ## IconTexture: Interface\AddOns\ShyQuest\Media\ShyQuestMarkColor
 ## LoadOnDemand: 1

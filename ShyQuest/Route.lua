@@ -518,7 +518,7 @@ end)
 local AREA = { link = 300,   -- yards: spawns this near one another are one area
 	cellsPerLink = 1.5,      -- (cells this many to a link: any two spawns in one are within a link, Areas)
 	radius = 40,             -- yards: a spawn's ground reaches this far round it (Ground.lua's RADIUS)
-	better = 0.85,           -- another camp wins once it saves (1 - this) of the way to the kept one
+	better = 0.85,           -- another camp wins once its total cost is under this share of the kept one's
 	heart = 120,             -- yards: the spawns this near one count toward how thick the work is round it
 	camp = 150,              -- yards: a camp is worked this far round its heart, and hearts stand this far apart
 	respawn = 300,           -- seconds before a spawn killed or picked stands again
@@ -1017,13 +1017,19 @@ local function Stand(lists, key, solid, inner, asks, groups, brief)
 				end
 			end
 			for area = 1, set.areas do
-				if best[area] and best[area].on then
+				-- Spatial hysteresis on entering vs staying in a camp's ground:
+				-- stay on the kept area out to full radius, but only pull a
+				-- traveller heading elsewhere into a new area once well inside
+				-- it (0.75 * radius) so crossing a camp's 40 yd edge never
+				-- ping-pongs between two camps.
+				local mine = kept ~= nil and kept.ground == ground and kept.area == area
+				local onArea = best[area] and (mine and best[area].on or far[area] <= reach * 0.5625)
+				if onArea then
 					if not on[index] then
 						on[index] = true
 						on[#on + 1] = index
 					end
 					local cost = Over(ask, base, stride, Supply(set, camps, north, west, area)) + (extra[index] or 0)
-					local mine = kept ~= nil and kept.ground == ground and kept.area == area
 					if not here or (mine and not here.mine) or (mine == here.mine and cost < here.cost) then
 						here = AREA.here
 						here.at, here.cost, here.mine, here.yards = (mine and kept) or at[area] or best[area], cost, mine, math.sqrt(far[area])
@@ -1085,7 +1091,17 @@ local function Stand(lists, key, solid, inner, asks, groups, brief)
 		end
 	end
 	local pick = near
-	if here and same.cost >= here.cost * AREA.leave * (here.mine and AREA.better or 1) then
+	local stayHere = here and same.cost >= here.cost * AREA.leave * (here.mine and AREA.better or 1)
+	if stayHere and kept and not here.mine then
+		local alikeKept = kept.list == here.at.list or (groups ~= nil and groups[kept.list] ~= nil and groups[kept.list] == groups[here.at.list])
+		if alikeKept and here.at.cost >= kept.cost * AREA.better then
+			-- Already travelling to a better camp of the same task (`kept`): compare the actual
+			-- camp cost (`here.at.cost`, not `here.cost` which omits walk yards)
+			-- so a stray spawn of a weaker camp cannot hijack the arrow back.
+			stayHere = false
+		end
+	end
+	if stayHere then
 		-- The work is done here: the stop says so, at the heart of the camp of the ground stood on.
 		-- (Leaving it for a camp elsewhere asks a little more of that camp than coming back does.)
 		local at = here.at
@@ -1093,8 +1109,9 @@ local function Stand(lists, key, solid, inner, asks, groups, brief)
 		pick.list, pick.ground, pick.set, pick.area, pick.camp, pick.solid = at.list, at.ground, at.set, at.area, at.camp, true
 		pick.map, pick.x, pick.y, pick.yards, pick.on, pick.among, pick.cost = at.map, at.x, at.y, here.yards, true, true, here.cost
 		pick.entryNorth, pick.entryWest = here.entryNorth, here.entryWest
-	elseif kept and near.cost >= kept.cost - (1 - AREA.better) * kept.yards then
-		-- (Another wins once it saves a share of the way to the kept one: halfway, between two alike.)
+	elseif kept and near.cost >= kept.cost * AREA.better then
+		-- (Another wins once it beats the kept one's total cost by AREA.better,
+		-- preventing camp-edge flips when kept.yards is small.)
 		pick = kept
 	end
 	-- Someone or somewhere nearer than the ground is where to go (kept, as a camp is).
@@ -2942,13 +2959,17 @@ local function NearerPlace(view, yards, only)
 			return spot
 		end
 	end
-	local ease = aimedNear[view.step.index] and AIM.keep or 1
+	local wasNear = aimedNear[view.step.index] == true
+	local ease = wasNear and AIM.keep or 1
 	-- The guide's own spot is weighed as the ground it is (Price): a spot by one spawn, where ten
 	-- kills are a long wait for it to stand again, loses to a camp down the road.
 	local own = yards
 	if yards and spot.solid and view.north and view.continent == W.continent then own = spot.Price(view.north, view.west, yards) end
-	if spot.found or moved or (spot.yards <= AIM.reach * ease and (not own or spot.cost < own * AREA.better * ease)) then return spot end
-	-- Left at the guide's spot: the area is still watched for the player stepping onto it (R.Wandered).
+	local better = spot.yards <= AIM.reach * ease and (not own or spot.cost < own * AREA.better * ease)
+	if (spot.found and (wasNear or not own or spot.cost <= own)) or moved or better then return spot end
+	-- Left at the guide's spot: clear stood["aim"..index] so the rejected camp
+	-- isn't treated as `kept`/`mine` on the next rebuild (prevents ping-pong).
+	stood["aim" .. view.step.index] = nil
 	return nil, spot
 end
 
@@ -3986,8 +4007,9 @@ R.FlightPoints, R.FlightMaster = Points, Master
 -- known at all, stays as it is reckoned), so asking again gives the same.
 -- Last, whether it stopped on its own time (ShyWay's `paused`): nothing goes on with it but asking again, so the
 -- errands are fitted again on the next beat (R.Paused). A caller that keeps an answer keeps none that paused.
-function R.Travel(continent, north, west, toNorth, toWest)
-	local journey, state, paused = Shy.Way.Journey(Shy.Way.Place(continent, north, west), Shy.Way.Place(continent, toNorth, toWest))
+function R.Travel(continent, north, west, toNorth, toWest, done)
+	local journey, state, paused = Shy.Way.Journey(Shy.Way.Place(continent, north, west), Shy.Way.Place(continent, toNorth, toWest),
+		done and { done = done } or nil)
 	paused = state == "working" and paused == true
 	if paused then R.Paused() end
 	if journey then return journey.seconds, state == nil, state ~= "working", paused end

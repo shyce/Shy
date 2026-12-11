@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.7.7 (10 Dec 2026)
+
+### Fixed
+- **Guides:** Guide window was showing poor UX for past quests. Implements spatial hysteresis on entering vs staying in a camp's ground
+- **Hearthstone weight:** Outdated estimated were being weighted
+
 ## 5.7.6 (10 Dec 2026)
 
 ### Fixed

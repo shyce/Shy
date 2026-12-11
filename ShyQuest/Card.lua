@@ -2976,8 +2976,7 @@ function ns.CreateCard(parent, onResize)
 			for _, place in ipairs(ahead) do
 				for _, view in ipairs(place.views) do covered[view.step.index] = true end
 			end
-			-- (The whole guide lists every step, those with a row too: its numbers run on unbroken.)
-			listCount = lister.Choose(self, self.full and {} or covered, self.filter, self.full)
+			listCount = lister.Choose(self, covered, self.filter, self.full)
 		elseif lister then
 			lister.Clear()
 		end
@@ -3343,7 +3342,8 @@ function ns.CreateCard(parent, onResize)
 		local view = Body(self, bodyTop, tall, (strip and ns.XP.Height() + 4 or 6) + trayTall)
 		y = bodyTop + view
 		-- The lead changed (a step done, a summon, a hearth) while you were down the body: back to its top, coming in
-		-- with a short fade. Anything less keeps the step you were looking at where it stood.
+		-- with a short fade. With earlier steps unfolded, keep the live step in sight instead of jumping to step 1.
+		-- Anything less keeps the step you were looking at where it stood.
 		local key = stop and (stop.kind .. ":" .. tostring(stop.view and stop.view.step.index or stop.errand
 			or (stop.actions and stop.actions[1] and stop.actions[1].id) or stop.title)) or ""
 		local area = self.body
@@ -3352,9 +3352,13 @@ function ns.CreateCard(parent, onResize)
 			local wants = lister.Wanted()
 			if wants then
 				to = wants
-			elseif self.leadKey ~= nil and self.leadKey ~= key and now > 0.5 then
-				to = 0
-				lister.Fade()
+			elseif self.leadKey ~= nil and self.leadKey ~= key then
+				if self.full and lister.PastOpen and lister.PastOpen() and (not stop or stop.kind == "guide") then
+					to = (lister.Live and lister.Live()) or 0
+				elseif now > 0.5 then
+					to = 0
+					lister.Fade()
+				end
 			elseif anchor then
 				to = lister.Kept(anchor)
 			end

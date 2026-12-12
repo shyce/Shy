@@ -22,7 +22,7 @@ local SAY = {
 	spells = "The Classic spellbook, and your build marked.", mail = "Take all, and a To field that knows names.",
 	merchant = "Repair and sell junk on top, upgrades marked.", questwindow = "Quests and gossip, with suggested rewards.",
 	flights = "Each flight's time, cost and route.", guild = "Its chat, who's online and a roster to search.",
-	social = "Where your friends are, and friend requests.", minimap = "Square, with the zone on a strip.",
+	minimap = "Square, with the zone on a strip.",
 }
 
 local function Never() return false end
@@ -322,7 +322,7 @@ local list = {
 		T:Apply()
 	end,
 	{ section = "Windows and bars" },
-	{ id = "look", label = "Windows and bars", default = 3, words = "skin theme look restyle redesign blizzard default art",
+	{ id = "look", label = "Windows and bars", default = 3, preset = { all = 3, default = 2, game = 1 }, words = "skin theme look restyle redesign blizzard default art",
 		items = { { value = 1, text = CHOICES[1] }, { value = 2, text = CHOICES[2] }, { value = 3, text = CHOICES[3] } },
 		get = function() return T:LookChoice() end, set = function(v) T:SetLookChoice(v) end, apply = function() end,
 		desc = "Our look puts your theme's frame on the game's own windows and bars. Redesigned swaps in the windows we made new." },
@@ -331,9 +331,9 @@ local list = {
 		height = function() return ns.LookTableHeight() end, words = "" },
 	-- (Out of sight, the switches the choice and the table set: the game's look as a whole, and the minimap as setup's
 	-- Start page sets it.)
-	{ key = "on", label = "Our look", shown = Never, set = function(v) T:SetRestyled(v) end,
+	{ key = "on", label = "Our look", shown = Never, preset = { all = true, default = true, game = false }, set = function(v) T:SetRestyled(v) end,
 		desc = "The game's own windows and bars wear your theme." },
-	{ id = "minimapLook", label = "Square minimap", default = "game", shown = Never,
+	{ id = "minimapLook", label = "Square minimap", default = "game", preset = { all = "square", default = "square", game = "game" }, shown = Never,
 		items = { { value = "game", text = "As the game has it" }, { value = "square", text = "Restyled, square" } },
 		get = function()
 			-- (The switch as the game stands: restyled, the restyle's own; else the one on its own.)
@@ -358,6 +358,7 @@ list[4].words = "pieces our look redesigned theme frame made new " .. table.conc
 for _, m in ipairs(ns.modules) do
 	if m.id ~= "framed" then
 		list[#list + 1] = { key = "modules." .. m.id, label = m.title, desc = m.desc, words = m.words, shown = Never,
+			preset = { all = true, default = Kind(m) ~= "new", game = false },
 			get = function() return m:Restyled() end, set = function(v) m:SetRestyled(v) end }
 		if Kind(m) == "new" then
 			list[#list + 1] = { id = "themed." .. m.id, label = m.title .. " frame", default = true, shown = Never,
@@ -381,6 +382,7 @@ for _, m in ipairs(ordered) do
 		-- (The minimap's square is its Redesigned in the table; a hidden row still holds it.)
 		if m.id == "minimap" and o.key == "square" then
 			local row = Option(m, o)
+			row.preset = { all = true, default = true }
 			row.shown = Never
 			list[#list + 1] = row
 		else

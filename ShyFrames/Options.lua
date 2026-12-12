@@ -394,6 +394,7 @@ if Raid then
 	for _, size in ipairs(Raid.SIZES) do sizes[#sizes + 1] = { value = size, text = tostring(size) } end
 	Add({ section = "Raid" })
 	Add({ key = "raid.on", label = "Raid frames", words = "raid group cells 40 forty healer grid",
+		preset = { all = "ours", default = "game" },
 		items = { { value = "game", text = "The game's" }, { value = "ours", text = "Ours" } },
 		desc = "Ours stand where the game's raid frames stood and wear your theme. The game's hide while ours are on." })
 	Add({ label = "Arrangements", button = "Pick", shown = Ours, words = "preset ready made healer tank damage compact layout",

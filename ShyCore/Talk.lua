@@ -147,9 +147,9 @@ local SLICE = UI.KEY_SLICE   -- the edge and the face of a keyed piece's art (Ta
 local TILE_H, ICON = 36, 36
 local TILE_ROW = TILE_H + 18 -- offered rewards' rows
 local TILE_GAP, PICK_GAP = 250, 300    -- rewards two across: offered, and to choose from
-local PICK_H, PICK_ROW = 44, 52        -- a reward to choose: its height (the slot 4 inside), and its rows
+local PICK_H, PICK_ROW = 46, 54        -- a reward to choose: its height (the slot 5 inside), and its rows
 local PICK_IN = (PICK_H - ICON) / 2
-local AFTER_PICK, AFTER_TILE = 16, 12  -- from the last row's slot to what comes next
+local AFTER_PICK, AFTER_TILE = 18, 15  -- from the last row's slot to what comes next
 local GAINS_H = 28           -- the money and experience line, to the buttons
 local BUTTON_H = 24
 local WIDTH = TEXT_X + TEXT_W
@@ -197,29 +197,43 @@ local OPTIONS = {
 		[132051] = "battle",                     -- battlemaster
 		[132055] = "petition",
 		[132056] = "tabard", [132054] = "heal",
+		[132061] = "stable",                     -- stable master
+		[1130508] = "transmog",                  -- transmogrifier
+		[1673939] = "workorder",                 -- crafting orders
 	},
 	-- Painted Shy.Art subjects for gossip options and window portrait badges (never the flat search/hover glyphs).
 	glyph = { talk = "talk", vendor = "vendor", auction = "auction", train = "train", unlearn = "reset", fly = "flight",
-		inn = "inn", bank = "bank", battle = "battle", petition = "note", tabard = "trade", heal = "spirit" },
+		inn = "inn", bank = "bank", battle = "battle", petition = "note", tabard = "trade", heal = "spirit",
+		stable = "stable", mail = "mail", transmog = "repair", queue = "dungeon", portal = "portal",
+		workorder = "profession", xp = "skill" },
 	signAlias = { fly = "flight", coin = "vendor", book = "trainer", bag = "bank", kill = "battle" },
 	service = {
-		fly      = { glyph = "flight",  label = "Flight paths",  tone = "hot" },
-		vendor   = { glyph = "vendor",  label = "Vendor",        tone = "alert" },
-		auction  = { glyph = "auction", label = "Auctions",      tone = "alert" },
-		train    = { glyph = "trainer", label = "Training",      tone = "hot" },
-		unlearn  = { glyph = "reset",   label = "Talents",       tone = "hot" },
-		inn      = { glyph = "inn",     label = "Inn",           tone = "good" },
-		bank     = { glyph = "bank",    label = "Bank",          tone = "alert" },
-		battle   = { glyph = "battle",  label = "Battlegrounds", tone = "bad" },
-		petition = { glyph = "note",    label = "Charter",       tone = "alert" },
-		tabard   = { glyph = "trade",   label = "Guild tabard",  tone = "alert" },
-		heal     = { glyph = "spirit",  label = "Spirit Healer", tone = "hot" },
+		fly       = { glyph = "flight",     label = "Flight paths",    tone = "hot" },
+		vendor    = { glyph = "vendor",     label = "Vendor",          tone = "alert" },
+		auction   = { glyph = "auction",    label = "Auctions",        tone = "alert" },
+		train     = { glyph = "trainer",    label = "Training",        tone = "hot" },
+		unlearn   = { glyph = "reset",      label = "Talents",         tone = "hot" },
+		inn       = { glyph = "inn",        label = "Inn",             tone = "good" },
+		bank      = { glyph = "bank",       label = "Bank",            tone = "alert" },
+		battle    = { glyph = "battle",     label = "Battlegrounds",   tone = "bad" },
+		petition  = { glyph = "note",       label = "Charter",         tone = "alert" },
+		tabard    = { glyph = "trade",      label = "Guild tabard",    tone = "alert" },
+		heal      = { glyph = "spirit",     label = "Spirit Healer",   tone = "hot" },
+		stable    = { glyph = "stable",     label = "Stable",          tone = "good" },
+		mail      = { glyph = "mail",       label = "Mailbox",         tone = "alert" },
+		transmog  = { glyph = "repair",     label = "Transmogrify",    tone = "hot" },
+		queue     = { glyph = "dungeon",    label = "Instance queue",  tone = "hot" },
+		portal    = { glyph = "portal",     label = "Portal",          tone = "hot" },
+		workorder = { glyph = "profession", label = "Crafting orders", tone = "alert" },
+		xp        = { glyph = "skill",      label = "Experience",      tone = "alert" },
 	},
 	-- Text fallback when a server sends a generic gossip icon on a standard service line.
 	serviceByWords = {
 		{ "where i can fly", "fly" }, { "flight master", "fly" },
 		{ "browse your goods", "vendor" }, { "see your wares", "vendor" }, { "trade with you", "vendor" },
-		{ "make this inn", "inn" },
+		{ "make this inn", "inn" }, { "stable my pet", "stable" }, { "guild bank", "bank" },
+		{ "transmogrif", "transmog" }, { "experience gain", "xp" }, { "crafting order", "workorder" },
+		{ "teleport", "portal" }, { "queue for", "queue" },
 	},
 	-- Where a guard can point you (a page of directions): each place by its words (lowercased, the first match
 	-- wins) and its mark: a painted Shy.Art subject ("art:<subject>"), a game trade icon ("Icons\\...", worn round),
@@ -533,10 +547,73 @@ end
 -- ink (the dim ink, and fainter, on a faint row); "over" (its row under the mouse) the hot edge and the
 -- head ink; "lit" (chosen, or Space's, which always stands lit) a face in the accent (Look), the hot edge
 -- and light along its top.
+-- Crisp pixel-snapped 1px outer perimeter + keycap base shadow and inner bevel, so small 18px caps never lose
+-- their bottom border to sub-pixel filtering against bright fills or light parchment.
+local function FrameKeycap(f)
+	local function Bar(layer, sub)
+		local t = f:CreateTexture(nil, layer, nil, sub)
+		t:SetColorTexture(1, 1, 1, 1)
+		t:SetSnapToPixelGrid(true)
+		t:SetTexelSnappingBias(0)
+		return t
+	end
+	f.drop = f:CreateTexture(nil, "BACKGROUND", nil, -3)
+	f.drop:SetColorTexture(1, 1, 1, 1)
+	f.drop:SetGradient("VERTICAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0.34))
+	f.drop:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 1, 0)
+	f.drop:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT", -1, 0)
+	f.drop:SetHeight(2)
+
+	f.bevelTop = Bar("ARTWORK", 1)
+	f.bevelTop:SetPoint("TOPLEFT", 1, -1)
+	f.bevelTop:SetPoint("TOPRIGHT", -1, -1)
+	f.bevelTop:SetHeight(1)
+
+	f.bevelBot = Bar("ARTWORK", 1)
+	f.bevelBot:SetPoint("BOTTOMLEFT", 1, 1)
+	f.bevelBot:SetPoint("BOTTOMRIGHT", -1, 1)
+	f.bevelBot:SetHeight(1)
+
+	f.rimBars = {
+		Bar("OVERLAY", 2),
+		Bar("OVERLAY", 2),
+		Bar("OVERLAY", 2),
+		Bar("OVERLAY", 2),
+	}
+	f.rimBars[1]:SetPoint("TOPLEFT", 0, 0)
+	f.rimBars[1]:SetPoint("TOPRIGHT", 0, 0)
+	f.rimBars[1]:SetHeight(1)
+	f.rimBars[2]:SetPoint("BOTTOMLEFT", 0, 0)
+	f.rimBars[2]:SetPoint("BOTTOMRIGHT", 0, 0)
+	f.rimBars[2]:SetHeight(1)
+	f.rimBars[3]:SetPoint("TOPLEFT", 0, -1)
+	f.rimBars[3]:SetPoint("BOTTOMLEFT", 0, 1)
+	f.rimBars[3]:SetWidth(1)
+	f.rimBars[4]:SetPoint("TOPRIGHT", 0, -1)
+	f.rimBars[4]:SetPoint("BOTTOMRIGHT", 0, 1)
+	f.rimBars[4]:SetWidth(1)
+
+	f.light:ClearAllPoints()
+	f.light:SetPoint("TOPLEFT", 2, -1)
+	f.light:SetPoint("TOPRIGHT", -2, -1)
+	f.light:SetHeight(6)
+end
+
+local function PaintKeycapRim(f, lit, over)
+	local rimA = lit and 0.72 or (over and 0.62 or 0.52)
+	for i = 1, 4 do f.rimBars[i]:SetVertexColor(0.06, 0.04, 0.03, rimA) end
+	f.bevelTop:SetVertexColor(1, 1, 1, lit and 0.36 or (over and 0.18 or 0.10))
+	f.bevelBot:SetVertexColor(0, 0, 0, lit and 0.26 or 0.20)
+end
+
 local function Key(parent, word, wide)
 	local k = CreateFrame("Frame", nil, parent)
 	k:SetSize(wide or KEY.w, KEY.h)
-	Keyed(k)
+	Keyed(k, UI.KEY_WELL)
+	k.fill:ClearAllPoints()
+	k.fill:SetPoint("TOPLEFT", 1, -1)
+	k.fill:SetPoint("BOTTOMRIGHT", -1, 1)
+	FrameKeycap(k)
 	k.text = Shadowed(k:CreateFontString(nil, "OVERLAY"))
 	UI.TitleFace(k.text, KEY.font)
 	UI.Ink(k.text, C.text)
@@ -560,7 +637,8 @@ local function Key(parent, word, wide)
 		self.face = (lit and Theme.Accent) or (over and C.bgHot) or C.bg
 		UI.Tint(self.fill, self.face, (lit and 1) or 0.94)
 		UI.Tint(self.edge, (lit or over) and C.hot or Theme.skin.metal)
-		self.light:SetAlpha(lit and 0.9 or 0)
+		PaintKeycapRim(self, lit, over)
+		self.light:SetAlpha(lit and 0.7 or 0)
 		-- Its word in the ink and shadow its face asks for, where it stands (UI.FaceInk).
 		UI.FaceInk(self.text, self, self.face, ((lit or over) and C.head) or (self.faint and C.dim) or C.text)
 	end
@@ -582,10 +660,11 @@ local function Key(parent, word, wide)
 	return k
 end
 
--- The game's tooltip over the quiet screen, beside the slot: solid while it is read, the screen left as it is.
+-- The game's tooltip over the quiet screen: outside the quest window in window mode (so neither the tooltip nor its
+-- equipped comparison covers the quest text or reward choices), or beside the slot on the stage.
 local function TipOn(self)
 	if not self.tip then return end
-	GameTooltip:SetOwner(self.cell or self, "ANCHOR_RIGHT")
+	if W.TipAt then W.TipAt(self, self.compare) else GameTooltip:SetOwner(self.cell or self, "ANCHOR_RIGHT") end
 	self.tip(GameTooltip)
 	GameTooltip:Show()
 	I.Solid(GameTooltip)
@@ -630,6 +709,14 @@ local function State(frame, now)
 	end
 	if frame.key then frame.key:Look((on and "lit") or (frame.over and "over") or "idle") end
 	if frame.cap then frame.cap:Look("lit") end
+	if frame.mark and frame.markGlow then
+		local onPaper = s.make == "window" and W.lightPaper == true
+		local lit = (on or frame.over) and frame.markGlowFile ~= nil and frame.mark:IsShown()
+		frame.markGlow:SetShown(lit)
+		if lit then
+			UI.Tint(frame.markGlow, onPaper and W.PAPER_HOVER or C.hot, onPaper and 0.65 or 0.75)
+		end
+	end
 	if frame.glyph then
 		local onPaper = s.make == "window" and W.lightPaper == true
 		if frame.pictured then
@@ -649,22 +736,89 @@ local function State(frame, now)
 		end
 	end
 	if frame.plate then
-		local show = s.make == "window" and W.lightPaper == true
-		frame.plate:SetShown(show)
-		frame.plateEdge:SetShown(show)
-		if show then
-			frame.plate:SetColorTexture(on and 0.15 or 0.10, on and 0.10 or 0.07, on and 0.07 or 0.05, on and 0.90 or 0.82)
-			if on then
-				UI.Paint(frame.plateEdge, Theme.Accent, 0.95)
-			elseif over then
-				UI.Paint(frame.plateEdge, C.hot, 0.85)
+		local inWin = s.make == "window"
+		local onPaper = inWin and W.lightPaper == true
+		frame.plate:SetShown(inWin)
+		frame.plateEdge:SetShown(inWin)
+		if frame.plateDrop then frame.plateDrop:SetShown(onPaper) end
+		if frame.plateSheen then frame.plateSheen:SetShown(inWin) end
+		if frame.plateBevelTop then frame.plateBevelTop:SetShown(inWin) end
+		if frame.plateBevelBot then frame.plateBevelBot:SetShown(inWin) end
+		if frame.plateLight then frame.plateLight:SetShown(inWin and on) end
+		if frame.plateRim then
+			for i = 1, 4 do frame.plateRim[i]:SetShown(inWin) end
+		end
+		if frame.chosen then
+			local showChosen = inWin and frame.pick == true and on
+			frame.chosen:SetShown(showChosen)
+			if showChosen then UI.Tint(frame.chosen, Theme.light) end
+		end
+		if inWin then
+			if onPaper then
+				frame.plate:SetColorTexture(
+					on and 0.14 or (over and 0.13 or 0.11),
+					on and 0.10 or (over and 0.09 or 0.08),
+					on and 0.07 or (over and 0.065 or 0.06),
+					on and 0.95 or (over and 0.92 or 0.89))
 			else
-				frame.plateEdge:SetColorTexture(0.38, 0.28, 0.16, 0.55)
+				frame.plate:SetColorTexture(
+					on and 0.08 or (over and 0.07 or 0.04),
+					on and 0.08 or (over and 0.07 or 0.04),
+					on and 0.11 or (over and 0.09 or 0.06),
+					on and 0.72 or (over and 0.62 or 0.50))
 			end
+			local tone = frame.tone
+			local ar, ag, ab = Theme.Accent()
+			if frame.plateSheen then
+				if on then
+					Shy.Gradient(frame.plateSheen, "HORIZONTAL", ar, ag, ab, 0.28, ar, ag, ab, 0.04)
+				elseif over then
+					Shy.Gradient(frame.plateSheen, "HORIZONTAL", C.hot[1], C.hot[2], C.hot[3], 0.16, C.hot[1], C.hot[2], C.hot[3], 0.02)
+				elseif tone then
+					Shy.Gradient(frame.plateSheen, "HORIZONTAL", tone[1], tone[2], tone[3], 0.12, tone[1], tone[2], tone[3], 0)
+				else
+					Shy.Gradient(frame.plateSheen, "HORIZONTAL", 1, 0.95, 0.86, 0.03, 1, 0.95, 0.86, 0)
+				end
+			end
+			if frame.plateBevelTop then
+				frame.plateBevelTop:SetColorTexture(1, 0.96, 0.88, on and 0.26 or (over and 0.15 or 0.08))
+				frame.plateBevelBot:SetColorTexture(0, 0, 0, on and 0.42 or 0.32)
+			end
+			if on then
+				UI.Paint(frame.plateEdge, Theme.Accent, 0.96)
+			elseif over then
+				UI.Paint(frame.plateEdge, C.hot, 0.88)
+			elseif tone then
+				frame.plateEdge:SetColorTexture(tone[1], tone[2], tone[3], 0.68)
+			elseif onPaper then
+				frame.plateEdge:SetColorTexture(0.44, 0.33, 0.21, 0.50)
+			else
+				frame.plateEdge:SetColorTexture(0.32, 0.34, 0.40, 0.45)
+			end
+			if frame.plateRim then
+				local rr, rg, rb, ra
+				if on then
+					rr, rg, rb, ra = ar * 0.72 + C.hot[1] * 0.28, ag * 0.72 + C.hot[2] * 0.28, ab * 0.72 + C.hot[3] * 0.28, 0.96
+				elseif over then
+					rr, rg, rb, ra = C.hot[1], C.hot[2], C.hot[3], 0.84
+				else
+					local br, bg, bb = onPaper and 0.44 or 0.30, onPaper and 0.33 or 0.32, onPaper and 0.21 or 0.38
+					if tone then
+						rr, rg, rb = br * 0.62 + tone[1] * 0.38, bg * 0.62 + tone[2] * 0.38, bb * 0.62 + tone[3] * 0.38
+						ra = onPaper and 0.78 or 0.64
+					else
+						rr, rg, rb, ra = br, bg, bb, onPaper and 0.68 or 0.52
+					end
+				end
+				for i = 1, 4 do frame.plateRim[i]:SetColorTexture(rr, rg, rb, ra) end
+			end
+			if frame.Indent then frame:Indent() end
 		end
 	end
-	if frame.rimOn then
+	if frame.rimOver then
 		frame.rimOver:SetShown(over)
+	end
+	if frame.rimOn then
 		frame.rimOn:SetShown(on)
 	end
 end
@@ -736,7 +890,14 @@ local function NewButton(parent, index)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(110, BUTTON_H)
 	Keyed(b)
+	b.fill:ClearAllPoints()
+	b.fill:SetPoint("TOPLEFT", 1, -1)
+	b.fill:SetPoint("BOTTOMRIGHT", -1, 1)
+	FrameKeycap(b)
 	b.glow = Sliced(b, "TalkFace", "ARTWORK", Theme.Accent, 1)
+	b.glow:ClearAllPoints()
+	b.glow:SetPoint("TOPLEFT", 1, -1)
+	b.glow:SetPoint("BOTTOMRIGHT", -1, 1)
 	b.glow:SetAlpha(0)
 	b.text = Shadowed(b:CreateFontString(nil, "OVERLAY"))
 	UI.TitleFace(b.text, UI.TYPE.label)
@@ -816,7 +977,8 @@ local function Buttons(first, second)
 			b.face = b.primary and Theme.Accent or C.bg
 			UI.Tint(b.fill, b.face, b.primary and 1 or 0.94)
 			UI.Tint(b.edge, b.primary and C.hot or Theme.skin.metal)
-			b.light:SetAlpha(b.primary and 0.9 or 0)
+			PaintKeycapRim(b, b.primary, false)
+			b.light:SetAlpha(b.primary and 0.7 or 0)
 			if s.make == "window" then
 				-- In the window's foot, laid there by W.Foot; they come in with the answers.
 				b.ax = nil
@@ -834,8 +996,9 @@ local function Buttons(first, second)
 	return any
 end
 
--- A caption in small capitals on the stage; in the window, a native quest section heading on the parchment.
-local function Caption(text, native)
+-- A caption in small capitals on the stage; in the window, a native quest section heading on the parchment (with an
+-- optional concise right-hand tag and rule so section prompts never need verbose full-length paragraphs).
+local function Caption(text, native, tag, tagLit)
 	s.caps = s.caps + 1
 	local fs = ui.caps[s.caps]
 	if not fs then
@@ -843,13 +1006,63 @@ local function Caption(text, native)
 		fs:SetJustifyH("LEFT")
 		ui.caps[s.caps] = fs
 	end
+	ui.capTags = ui.capTags or {}
+	ui.capRules = ui.capRules or {}
+	local right = ui.capTags[s.caps]
+	local rule = ui.capRules[s.caps]
 	if s.make == "window" then
+		if native == false then
+			-- Sub-section divider inside Rewards ("ALSO GRANTED").
+			fs:SetFontObject(UI.TitleFont(UI.TYPE.small))
+			W.Ink(fs, W.dimInk)
+			fs:SetText(text)
+			if right then right:Hide() end
+			if not rule then
+				rule = W.Snap(ui.body:CreateTexture(nil, "ARTWORK"))
+				rule:SetHeight(1)
+				ui.capRules[s.caps] = rule
+			end
+			rule:ClearAllPoints()
+			rule:SetPoint("LEFT", fs, "RIGHT", 8, 0)
+			rule:SetPoint("RIGHT", ui.body, "TOPRIGHT", 0, -(ui.y + 7))
+			if W.lightPaper then
+				rule:SetColorTexture(0.20, 0.13, 0.06, 0.16)
+			else
+				UI.Paint(rule, C.border, UI.RULE.line)
+			end
+			rule:Show()
+			Arriving(rule)
+			Stand(fs, 0, ui.y)
+			ui.y = ui.y + 18
+			return
+		end
 		fs:SetFontObject(UI.NameFont(UI.TYPE.heading))
 		W.Ink(fs, W.titleInk or W.textInk)
 		fs:SetText(native or text)
 		Stand(fs, 0, ui.y)
+		if tag and tag ~= "" then
+			if not right then
+				right = Shadowed(ui.body:CreateFontString(nil, "OVERLAY"))
+				right:SetJustifyH("RIGHT")
+				right:SetWordWrap(false)
+				ui.capTags[s.caps] = right
+			end
+			UI.TitleFace(right, UI.TYPE.small)
+			W.Ink(right, tagLit and (W.lightPaper and W.PAPER_HOT or C.alert) or W.dimInk)
+			right:SetText(tag)
+			right.ax = nil
+			right:ClearAllPoints()
+			right:SetPoint("BOTTOMRIGHT", ui.body, "TOPRIGHT", 0, -(ui.y + 16))
+			right:Show()
+			Arriving(right)
+		elseif right then
+			right:Hide()
+		end
+		if rule then rule:Hide() end
 		ui.y = ui.y + 24
 	else
+		if right then right:Hide() end
+		if rule then rule:Hide() end
 		fs:SetFontObject(UI.TextFont(UI.TYPE.small))
 		UI.Ink(fs, C.dim)
 		fs:SetText(text)
@@ -1010,9 +1223,12 @@ local function Row(def)
 		row.cap:Fit()
 		row.cap:SetPoint("RIGHT", -2, 0)
 		row.cap:Look("lit")
-		row.mark = Shadowed(row:CreateFontString(nil, "OVERLAY"))
-		UI.TitleFace(row.mark, UI.TYPE.lead)
-		row.mark:SetPoint("CENTER", row, "LEFT", KEY.mark, -1)
+		row.markGlow = row:CreateTexture(nil, "ARTWORK", nil, 2)
+		row.markGlow:Hide()
+		row.mark = row:CreateTexture(nil, "OVERLAY")
+		row.mark:SetSize(17, 17)
+		row.mark:SetPoint("CENTER", row, "LEFT", KEY.mark, 0)
+		row.markGlow:SetPoint("CENTER", row.mark, "CENTER", 0, 0)
 		row.glyphGlow = row:CreateTexture(nil, "ARTWORK", nil, 2)
 		row.glyphGlow:Hide()
 		row.glyph = row:CreateTexture(nil, "OVERLAY")
@@ -1026,17 +1242,52 @@ local function Row(def)
 		row.label:SetJustifyH("LEFT")
 		row.label:SetWordWrap(true)
 		row.label:SetMaxLines(2)
-		-- Why a line is asked for (an addon's words), at the row's right end.
+		-- Why a line is asked for (an addon's words), at the row's right end, in a subtle recessed well chip when noted.
+		row.whyBg = row:CreateTexture(nil, "BACKGROUND", nil, 2)
+		row.whyBg:SetColorTexture(0, 0, 0, 0.12)
+		row.whyBg:Hide()
+		row.whyTop = row:CreateTexture(nil, "BORDER", nil, 1)
+		row.whyTop:SetSnapToPixelGrid(true)
+		row.whyTop:SetTexelSnappingBias(0)
+		row.whyTop:SetPoint("TOPLEFT", row.whyBg, "TOPLEFT", 0, 0)
+		row.whyTop:SetPoint("TOPRIGHT", row.whyBg, "TOPRIGHT", 0, 0)
+		row.whyTop:SetHeight(1)
+		row.whyTop:Hide()
+		row.whyBot = row:CreateTexture(nil, "BORDER", nil, 1)
+		row.whyBot:SetSnapToPixelGrid(true)
+		row.whyBot:SetTexelSnappingBias(0)
+		row.whyBot:SetPoint("BOTTOMLEFT", row.whyBg, "BOTTOMLEFT", 0, 0)
+		row.whyBot:SetPoint("BOTTOMRIGHT", row.whyBg, "BOTTOMRIGHT", 0, 0)
+		row.whyBot:SetHeight(1)
+		row.whyBot:Hide()
 		row.why = Shadowed(row:CreateFontString(nil, "OVERLAY"))
 		row.why:SetFontObject(UI.TextFont(UI.TYPE.body))
 		row.why:SetJustifyH("RIGHT")
-		-- A quest an addon wouldn't have you take (Talk.Note): a skip glyph before its words.
-		row.offGlyph = row:CreateTexture(nil, "OVERLAY")
-		row.offGlyph:SetSize(12, 12)
-		row.offGlyph:SetPoint("RIGHT", row.why, "LEFT", -4, 0)
+		-- A quest an addon wouldn't have you take (Talk.Note): a skip glyph with a crisp drop shadow before its words.
 		local skip = UI.MenuGlyph("skip")[1]
+		row.offShadow = row:CreateTexture(nil, "ARTWORK", nil, 2)
+		row.offShadow:SetSize(11, 11)
+		UI.Mipped(row.offShadow, skip[1])
+		row.offShadow:SetTexCoord(unpack(skip.coords))
+		row.offShadow:Hide()
+		row.offGlyph = row:CreateTexture(nil, "OVERLAY")
+		row.offGlyph:SetSize(11, 11)
+		row.offGlyph:SetPoint("RIGHT", row.why, "LEFT", -5, 0)
+		row.offShadow:SetPoint("CENTER", row.offGlyph, "CENTER", 1, -1)
 		UI.Mipped(row.offGlyph, skip[1])
 		row.offGlyph:SetTexCoord(unpack(skip.coords))
+		-- Subtle warm highlight strip across the primary lead row (connecting key 1 to Space).
+		row.leadBand = Wash(row, "BACKGROUND", 0, INK.white, 0.08)
+		row.leadBand:SetPoint("TOPLEFT", -4, 1)
+		row.leadBand:SetPoint("BOTTOMRIGHT", 2, -1)
+		row.leadBand:Hide()
+		row.leadLip = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+		row.leadLip:SetSnapToPixelGrid(true)
+		row.leadLip:SetTexelSnappingBias(0)
+		row.leadLip:SetPoint("BOTTOMLEFT", row.leadBand, "BOTTOMLEFT", 0, 0)
+		row.leadLip:SetPoint("BOTTOMRIGHT", row.leadBand, "BOTTOMRIGHT", 0, 0)
+		row.leadLip:SetHeight(1)
+		row.leadLip:Hide()
 		-- The hairline under the row, from past its key, fading to the right.
 		row.rule = Wash(row, "BACKGROUND", 1, INK.white, 0.10)
 		row.rule:SetPoint("BOTTOMLEFT", KEY.w + 8, 0)
@@ -1075,7 +1326,7 @@ local function Row(def)
 			self.key:ClearAllPoints()
 			if tile then self.key:SetPoint("RIGHT", -t.inset, 0) else self.key:SetPoint("LEFT", 0, 0) end
 			self.mark:ClearAllPoints()
-			self.mark:SetPoint("CENTER", self, "LEFT", at, -1)
+			self.mark:SetPoint("CENTER", self, "LEFT", at, 0)
 			self.glyph:ClearAllPoints()
 			self.glyph:SetPoint("CENTER", self, "LEFT", at, 0)
 			self.place:ClearAllPoints()
@@ -1109,11 +1360,15 @@ local function Row(def)
 			end)
 			self.act()
 		end)
-		-- A trainer's spell: the game's tooltip, as its own window shows.
+		-- A trainer's spell or custom gossip/quest row tooltip: outside the window or beside the row.
 		row:HookScript("OnEnter", function(self)
-			if not self.spell then return end
-			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetSpellByID(self.spell)
+			if not (self.spell or self.tip) then return end
+			if W.TipAt then W.TipAt(self, false) else GameTooltip:SetOwner(self, "ANCHOR_RIGHT") end
+			if self.tip then
+				self.tip(GameTooltip)
+			else
+				GameTooltip:SetSpellByID(self.spell)
+			end
 			GameTooltip:Show()
 			I.Solid(GameTooltip)
 			self.peeking = true
@@ -1167,11 +1422,34 @@ local function Row(def)
 	row.key:Set(tostring(i))
 	local talk = def.mark == "talk"
 	row.mark:SetShown(not talk)
-	row.mark:SetText(def.mark == "-" and "?" or def.mark)
-	-- A faint row (gray, passed by, in progress) is a tad quieter, its gold and its words (Theme.Quiet), never faded out.
-	local markColor = ((def.mark == "-" or def.note) and (s.make == "window" and W.dimInk or C.dim))
-		or (def.faint and C.quietAlert) or C.alert
-	if s.make == "window" then W.Ink(row.mark, markColor) else UI.Ink(row.mark, markColor) end
+	if not talk then
+		local subject = (def.mark == "?" or def.mark == "-") and "?" or "!"
+		Shy.Art.Set(row.mark, subject, 17)
+		local glowFile = Shy.Art.Glow(subject)
+		row.markGlowFile = glowFile
+		if glowFile then
+			UI.Mipped(row.markGlow, glowFile)
+			row.markGlow:SetTexCoord(0, 1, 0, 1)
+			local side = row.mark:GetWidth() / Shy.Art.glow
+			row.markGlow:SetSize(side, side)
+		end
+		if def.mark == "-" or def.faint then
+			row.mark:SetDesaturated(true)
+			row.mark:SetVertexColor(0.82, 0.82, 0.86, 0.85)
+		elseif def.note then
+			row.mark:SetDesaturated(false)
+			row.mark:SetVertexColor(0.86, 0.76, 0.66, 0.72)
+		elseif def.markTint then
+			row.mark:SetDesaturated(false)
+			row.mark:SetVertexColor(def.markTint[1], def.markTint[2], def.markTint[3], 1)
+		else
+			row.mark:SetDesaturated(false)
+			row.mark:SetVertexColor(1, 1, 1, 1)
+		end
+	else
+		row.markGlowFile = nil
+		row.markGlow:Hide()
+	end
 	-- A known place wears its painted Shy.Art picture (or trade icon); any other line the painted picture of what it opens.
 	local marked = tile and def.place
 	row.place:SetShown(marked and true or false)
@@ -1224,21 +1502,62 @@ local function Row(def)
 	Say(row.label, def.text)
 	row.lead = def.lead == true
 	row.cap:SetShown(row.lead and not (s.revealing or s.page < #s.pages))
+	local showLead = row.lead and not tile
+	row.leadBand:SetShown(showLead)
+	row.leadLip:SetShown(showLead)
+	if showLead then
+		washes[row.leadBand].color = lightPaper and { 1.0, 0.93, 0.75 } or Theme.Accent
+		washes[row.leadBand].alpha = lightPaper and 0.24 or 0.08
+		PaintWash(row.leadBand, washes[row.leadBand])
+		if lightPaper then
+			row.leadLip:SetColorTexture(0.24, 0.15, 0.06, 0.20)
+		else
+			row.leadLip:SetColorTexture(1, 1, 1, 0.08)
+		end
+	end
 	local why = def.why or def.note
 	row.why:SetText(why or "")
 	row.why:SetShown(why ~= nil)
 	if s.make == "window" then
-		W.Ink(row.why, def.note and C.bad or W.dimInk)
+		W.Ink(row.why, W.dimInk)
 	else
 		UI.Ink(row.why, def.note and C.bad or C.dim, def.note and 0.85 or 1)
 	end
-	row.offGlyph:SetShown(def.note ~= nil)
-	if def.note then UI.Tint(row.offGlyph, C.bad, 0.85) end
+	local hasNote = def.note ~= nil
+	row.offGlyph:SetShown(hasNote)
+	row.offShadow:SetShown(hasNote)
+	if hasNote then
+		if lightPaper then
+			row.offGlyph:SetVertexColor(0.50, 0.26, 0.14, 0.92)
+			row.offShadow:SetVertexColor(0.08, 0.04, 0.01, 0.32)
+		else
+			row.offGlyph:SetVertexColor(0.80, 0.46, 0.40, 0.88)
+			row.offShadow:SetVertexColor(0, 0, 0, 0.60)
+		end
+	end
 	row.why:ClearAllPoints()
-	if row.lead then row.why:SetPoint("RIGHT", row.cap, "LEFT", -10, 0) else row.why:SetPoint("RIGHT", -6, 0) end
+	if row.lead then row.why:SetPoint("RIGHT", row.cap, "LEFT", -10, 0) else row.why:SetPoint("RIGHT", -8, 0) end
 	local whyWide = why and row.why:GetStringWidth() or 0
 	if issecretvalue(whyWide) then whyWide = 80 end
-	if def.note then whyWide = whyWide + 16 end
+	if hasNote then whyWide = whyWide + 16 end
+	row.whyBg:SetShown(hasNote and not tile)
+	row.whyTop:SetShown(hasNote and not tile)
+	row.whyBot:SetShown(hasNote and not tile)
+	if hasNote and not tile then
+		row.whyBg:ClearAllPoints()
+		row.whyBg:SetPoint("RIGHT", row.why, "RIGHT", 6, 0)
+		row.whyBg:SetPoint("LEFT", row.offGlyph, "LEFT", -6, 0)
+		row.whyBg:SetHeight(18)
+		if lightPaper then
+			row.whyBg:SetColorTexture(0.16, 0.09, 0.04, 0.11)
+			row.whyTop:SetColorTexture(0.12, 0.06, 0.02, 0.18)
+			row.whyBot:SetColorTexture(1.0, 0.95, 0.86, 0.24)
+		else
+			row.whyBg:SetColorTexture(0, 0, 0, 0.28)
+			row.whyTop:SetColorTexture(0, 0, 0, 0.45)
+			row.whyBot:SetColorTexture(1, 1, 1, 0.07)
+		end
+	end
 	-- (On a tile that leads, its key stands before Space's cap.)
 	if tile then
 		row.key:ClearAllPoints()
@@ -1247,7 +1566,7 @@ local function Row(def)
 	row.label:SetWidth(wide - row.from - 4 - row.keyRoom - (row.lead and (row.cap:GetWidth() + 12) or 0) - (why and (whyWide + 12) or 0))
 	row.rule:SetShown(not tile)
 	row.kind = def.mark
-	row.act, row.spell, row.off, row.quest = def.act, def.spell, def.act == nil, def.mark ~= "talk"
+	row.act, row.spell, row.tip, row.off, row.quest = def.act, def.spell, def.tip, def.act == nil, def.mark ~= "talk"
 	row.on = false
 	State(row, true)
 	local tall = row.label:GetStringHeight()
@@ -1273,16 +1592,23 @@ end
 -- What ShyGear says of an item, if it is loaded: a word and its color.
 local function Verdict(link)
 	local gear = Shy.addons.Gear
-	if not (link and gear and gear.Judge and gear.MarkFor) then return end
+	if not (link and gear and gear.Judge and gear.MarkFor) then return nil, nil, nil, nil end
 	local ok, verdict = pcall(gear.Judge, gear, link)
-	if not ok or not verdict then return end
+	if not ok or not verdict then return nil, nil, nil, nil end
 	local kind = gear:MarkFor(verdict)
 	if kind == "upgrade" then
 		local words = gear.Words and gear:Words(verdict) or ""
-		return "Upgrade" .. (words ~= "" and (": " .. words) or ""), C.good, kind
+		if s.make == "window" then
+			return words ~= "" and ("Upgrade \194\183 " .. words) or "Upgrade", C.good, kind, verdict
+		end
+		return "Upgrade" .. (words ~= "" and (": " .. words) or ""), C.good, kind, verdict
 	elseif kind == "later" then
-		return "Upgrade later", C.alert, kind
+		if s.make == "window" and type(verdict.level) == "number" and not issecretvalue(verdict.level) and verdict.level > 0 then
+			return ("Equip at level %d"):format(verdict.level), C.alert, kind, verdict
+		end
+		return "Upgrade later", C.alert, kind, verdict
 	end
+	return nil, nil, nil, verdict
 end
 
 local function Choose(n)
@@ -1307,38 +1633,191 @@ end
 
 -- An item in the family's slot with its name beside, and ShyGear's word under the name: a reward, or
 -- something to bring. Picks (a reward to choose) carry a key, and show what is chosen and what is under
--- the mouse (State).
+-- the mouse (State). Special Forever/Retail rewards (learned spells/abilities/recipes, bonus skill points,
+-- cosmetic/decor/relic items, warband bonuses) wear their own outlines and badges.
 local function NewTile(pool, index, pick)
 	local tile = CreateFrame("Button", nil, ui.body)
+	tile.pick = pick == true
 	tile:SetSize(pick and PICK_GAP - 10 or TILE_GAP - 10, pick and PICK_H or TILE_H)
+	tile:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	tile.cell = CreateFrame("Frame", nil, tile)
 	tile.cell:SetSize(ICON, ICON)
 	tile.cell:SetPoint("TOPLEFT", 0, pick and -PICK_IN or 0)
 	tile.icon = tile.cell:CreateTexture(nil, "ARTWORK")
 	tile.icon:SetAllPoints()
+	tile.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 	tile.slot = Shy.Slot.New(tile.cell, { icon = tile.icon })
 	tile.count = tile.cell:CreateFontString(nil, "OVERLAY")
 	tile.slot:Count(tile.count)
-	-- On light parchment, a warm dark nameplate behind the item's words so quality colors and upgrade notes read whole.
-	tile.plate = tile:CreateTexture(nil, "BACKGROUND", nil, 1)
-	tile.plate:SetPoint("TOPLEFT", tile.cell, "TOPRIGHT", 3, -1)
-	tile.plate:SetPoint("BOTTOMLEFT", tile.cell, "BOTTOMRIGHT", 3, 1)
+
+	-- Special reward outlines & badges on the icon cell (Blizzard Forever / Retail parity + Shy polish).
+	tile.spellBorder = tile.cell:CreateTexture(nil, "OVERLAY", nil, 3)
+	tile.spellBorder:SetTexture("Interface\\Spellbook\\Spellbook-Parts")
+	tile.spellBorder:SetTexCoord(0.00390625, 0.27734375, 0.44140625, 0.69531250)
+	tile.spellBorder:SetSize(64, 60)
+	tile.spellBorder:SetPoint("CENTER", tile.icon, "CENTER", 2, 0)
+	tile.spellBorder:Hide()
+
+	tile.overlay = tile.cell:CreateTexture(nil, "OVERLAY", nil, 2)
+	tile.overlay:SetAllPoints(tile.icon)
+	tile.overlay:Hide()
+	tile.overlay2 = tile.cell:CreateTexture(nil, "OVERLAY", nil, 3)
+	tile.overlay2:SetAllPoints(tile.icon)
+	tile.overlay2:Hide()
+
+	tile.skillBg = tile.cell:CreateTexture(nil, "OVERLAY", nil, 4)
+	tile.skillBg:SetTexture("Interface\\QuestFrame\\SkillUp-BG")
+	tile.skillBg:SetSize(28, 28)
+	tile.skillBg:SetPoint("BOTTOMRIGHT", tile.icon, "BOTTOMRIGHT", 9, -5)
+	tile.skillBg:Hide()
+	tile.skillGlow = tile.cell:CreateTexture(nil, "OVERLAY", nil, 5)
+	tile.skillGlow:SetTexture("Interface\\QuestFrame\\SkillUp-Glow")
+	tile.skillGlow:SetBlendMode("ADD")
+	tile.skillGlow:SetAlpha(0.32)
+	tile.skillGlow:SetSize(54, 54)
+	tile.skillGlow:SetPoint("CENTER", tile.skillBg, "CENTER")
+	tile.skillGlow:Hide()
+	tile.skillVal = Shadowed(tile.cell:CreateFontString(nil, "OVERLAY"))
+	if tile.skillVal.SetDrawLayer then tile.skillVal:SetDrawLayer("OVERLAY", 7) end
+	UI.TitleFace(tile.skillVal, UI.TYPE.label)
+	UI.Ink(tile.skillVal, C.head)
+	tile.skillVal:SetPoint("CENTER", tile.skillBg, "CENTER", 4, 0)
+	tile.skillVal:Hide()
+
+	-- Forged, pixel-snapped reward plaque paired at the exact same height as the 45x45 heroic icon crest
+	-- across a crisp 6px parchment seam (full 4-sided border, top specular bevel, inner quality/selection sheen).
+	local function SnapTex(layer, sub)
+		local t = tile:CreateTexture(nil, layer, nil, sub)
+		t:SetSnapToPixelGrid(true)
+		t:SetTexelSnappingBias(0)
+		t:Hide()
+		return t
+	end
+	tile.plate = SnapTex("BACKGROUND", 1)
+	tile.plate:SetPoint("TOPLEFT", tile.cell, "TOPRIGHT", W.SEAM, 0)
+	tile.plate:SetPoint("BOTTOMLEFT", tile.cell, "BOTTOMRIGHT", W.SEAM, 0)
 	tile.plate:SetPoint("RIGHT", tile, "RIGHT", 0, 0)
-	tile.plate:SetColorTexture(0.10, 0.07, 0.05, 0.82)
-	tile.plate:Hide()
-	tile.plateEdge = tile:CreateTexture(nil, "BORDER", nil, 1)
-	tile.plateEdge:SetPoint("TOPLEFT", tile.plate, "TOPLEFT")
-	tile.plateEdge:SetPoint("BOTTOMLEFT", tile.plate, "BOTTOMLEFT")
+
+	tile.plateDrop = tile:CreateTexture(nil, "BACKGROUND", nil, 0)
+	tile.plateDrop:SetColorTexture(1, 1, 1, 1)
+	Shy.Gradient(tile.plateDrop, "VERTICAL", 0, 0, 0, 0, 0, 0, 0, 0.28)
+	tile.plateDrop:SetPoint("TOPLEFT", tile.plate, "BOTTOMLEFT", 1, 0)
+	tile.plateDrop:SetPoint("TOPRIGHT", tile.plate, "BOTTOMRIGHT", -1, 0)
+	tile.plateDrop:SetHeight(2)
+	tile.plateDrop:Hide()
+
+	tile.plateSheen = tile:CreateTexture(nil, "BACKGROUND", nil, 2)
+	tile.plateSheen:SetColorTexture(1, 1, 1, 1)
+	tile.plateSheen:SetPoint("TOPLEFT", tile.plate, "TOPLEFT", 1, -1)
+	tile.plateSheen:SetPoint("BOTTOMRIGHT", tile.plate, "BOTTOMRIGHT", -1, 1)
+	tile.plateSheen:Hide()
+
+	tile.plateBevelTop = SnapTex("BORDER", 1)
+	tile.plateBevelTop:SetPoint("TOPLEFT", tile.plate, "TOPLEFT", 1, -1)
+	tile.plateBevelTop:SetPoint("TOPRIGHT", tile.plate, "TOPRIGHT", -1, -1)
+	tile.plateBevelTop:SetHeight(1)
+
+	tile.plateBevelBot = SnapTex("BORDER", 1)
+	tile.plateBevelBot:SetPoint("BOTTOMLEFT", tile.plate, "BOTTOMLEFT", 1, 1)
+	tile.plateBevelBot:SetPoint("BOTTOMRIGHT", tile.plate, "BOTTOMRIGHT", -1, 1)
+	tile.plateBevelBot:SetHeight(1)
+
+	tile.plateEdge = SnapTex("BORDER", 2)
+	tile.plateEdge:SetPoint("TOPLEFT", tile.plate, "TOPLEFT", 0, -1)
+	tile.plateEdge:SetPoint("BOTTOMLEFT", tile.plate, "BOTTOMLEFT", 0, 1)
 	tile.plateEdge:SetWidth(2)
-	tile.plateEdge:SetColorTexture(0.38, 0.28, 0.16, 0.55)
-	tile.plateEdge:Hide()
+
+	tile.plateRim = { SnapTex("OVERLAY", 1), SnapTex("OVERLAY", 1), SnapTex("OVERLAY", 1), SnapTex("OVERLAY", 1) }
+	tile.plateRim[1]:SetPoint("TOPLEFT", tile.plate, "TOPLEFT", 0, 0)
+	tile.plateRim[1]:SetPoint("TOPRIGHT", tile.plate, "TOPRIGHT", 0, 0)
+	tile.plateRim[1]:SetHeight(1)
+	tile.plateRim[2]:SetPoint("BOTTOMLEFT", tile.plate, "BOTTOMLEFT", 0, 0)
+	tile.plateRim[2]:SetPoint("BOTTOMRIGHT", tile.plate, "BOTTOMRIGHT", 0, 0)
+	tile.plateRim[2]:SetHeight(1)
+	tile.plateRim[3]:SetPoint("TOPLEFT", tile.plate, "TOPLEFT", 0, -1)
+	tile.plateRim[3]:SetPoint("BOTTOMLEFT", tile.plate, "BOTTOMLEFT", 0, 1)
+	tile.plateRim[3]:SetWidth(1)
+	tile.plateRim[4]:SetPoint("TOPRIGHT", tile.plate, "TOPRIGHT", 0, -1)
+	tile.plateRim[4]:SetPoint("BOTTOMRIGHT", tile.plate, "BOTTOMRIGHT", 0, 1)
+	tile.plateRim[4]:SetWidth(1)
+
+	tile.rimOver = Rim(tile, C.hot, 1)
 	if pick then
+		tile.plateLight = Light(tile, "HoverLight", "OVERLAY", 2, Theme.light)
+		tile.plateLight:SetPoint("BOTTOMLEFT", tile.plate, "BOTTOMLEFT", 4, -5)
+		tile.plateLight:SetPoint("BOTTOMRIGHT", tile.plate, "BOTTOMRIGHT", -16, -5)
+		tile.plateLight:SetHeight(9)
+		tile.plateLight:SetAlpha(0.85)
+		tile.plateLight:Hide()
+		tile.chosen = tile:CreateTexture(nil, "OVERLAY", nil, 3)
+		tile.chosen:SetSize(13, 13)
+		Shy.Hover.Glyph(tile.chosen, "check")
+		tile.chosen:SetPoint("RIGHT", tile.plate, "RIGHT", -10, 0)
+		tile.chosen:Hide()
 		Washes(tile, 0)
-		tile.rimOver = Rim(tile, C.hot, 1)
 		tile.rimOn = Rim(tile, Theme.Accent, 2)
 		tile.key = OwnKey(tile)
-		tile.key:SetPoint("LEFT", tile.cell, "RIGHT", 10, 0)
+		tile.key:SetPoint("LEFT", tile.cell, "RIGHT", 9, 0)
+	else
+		Washes(tile, 0)
 	end
+
+	-- Keeps the window's 45x45 equal-height slot + 6px seam pairing and the stage's 36x36 layout independent.
+	function tile:SyncMake(inWin)
+		if self.winMode == inWin then return end
+		self.winMode = inWin
+		local side = inWin and W.SLOT or ICON
+		self:SetHeight(inWin and W.SLOT or (self.pick and PICK_H or TILE_H))
+		self.cell:SetSize(side, side)
+		self.cell:ClearAllPoints()
+		self.cell:SetPoint("TOPLEFT", 0, (not inWin and self.pick) and -PICK_IN or 0)
+		self.spellBorder:SetSize(inWin and 78 or 64, inWin and 73 or 60)
+		self.skillBg:SetSize(inWin and 30 or 28, inWin and 30 or 28)
+		self.skillBg:ClearAllPoints()
+		self.skillBg:SetPoint("BOTTOMRIGHT", self.icon, "BOTTOMRIGHT", inWin and 7 or 9, inWin and -4 or -5)
+		if self.key then
+			self.key:ClearAllPoints()
+			if inWin then
+				self.key:SetPoint("LEFT", self.plate, "LEFT", 10, 0)
+			else
+				self.key:SetPoint("LEFT", self.cell, "RIGHT", 9, 0)
+			end
+		end
+	end
+
+	-- Keeps the window's 45x45 equal-height slot + 6px seam pairing and the stage's 36x36 layout independent.
+	function tile:SyncMake(inWin)
+		if self.winMode == inWin then return end
+		self.winMode = inWin
+		local side = inWin and W.SLOT or ICON
+		self:SetHeight(inWin and W.SLOT or (self.pick and PICK_H or TILE_H))
+		self.cell:SetSize(side, side)
+		self.cell:ClearAllPoints()
+		self.cell:SetPoint("TOPLEFT", 0, (not inWin and self.pick) and -PICK_IN or 0)
+		self.spellBorder:SetSize(inWin and 78 or 64, inWin and 73 or 60)
+		self.skillBg:SetSize(inWin and 30 or 28, inWin and 30 or 28)
+		self.skillBg:ClearAllPoints()
+		self.skillBg:SetPoint("BOTTOMRIGHT", self.icon, "BOTTOMRIGHT", inWin and 7 or 9, inWin and -4 or -5)
+		if self.key then
+			self.key:ClearAllPoints()
+			if inWin then
+				self.key:SetPoint("LEFT", self.plate, "LEFT", 10, 0)
+			else
+				self.key:SetPoint("LEFT", self.cell, "RIGHT", 9, 0)
+			end
+		end
+	end
+
+	tile.meta = Shadowed(tile:CreateFontString(nil, "OVERLAY"))
+	tile.meta:SetFontObject(UI.TextFont(UI.TYPE.note))
+	tile.meta:SetJustifyH("RIGHT")
+	tile.meta:SetWordWrap(false)
+	tile.meta:Hide()
+
+	tile.contextIcon = tile:CreateTexture(nil, "OVERLAY", nil, 3)
+	tile.contextIcon:SetSize(15, 19)
+	tile.contextIcon:Hide()
+
 	tile.name = Shadowed(tile:CreateFontString(nil, "OVERLAY"))
 	tile.name:SetFontObject(UI.TextFont(UI.TYPE.title))
 	tile.name:SetJustifyH("LEFT")
@@ -1347,21 +1826,77 @@ local function NewTile(pool, index, pick)
 	tile.say:SetFontObject(UI.TextFont(UI.TYPE.note))
 	tile.say:SetJustifyH("LEFT")
 	tile.say:SetWordWrap(false)
-	-- The words stand past the key while it is shown, else beside the slot.
+
+	-- The words stand past the key while it is shown, else inside the plaque's left margin; centered vertically when 1-line,
+	-- or symmetrically spaced with generous top/bottom air when 2-line, leaving room for right-side price/check.
 	function tile:Indent()
-		local from = ICON + 10 + ((self.key and self.key:IsShown()) and (KEY.w + 7) or 0)
-		for _, fs in ipairs({ self.name, self.say }) do
-			fs:ClearAllPoints()
-			fs:SetPoint("LEFT", self.cell, "LEFT", from, fs == self.name and 4 or -11)
-			fs:SetPoint("RIGHT", -4, 0)
+		local inWin = s.make == "window"
+		local hasKey = self.key and self.key:IsShown()
+		local from
+		if inWin then
+			local seam = self.plateSeam or W.SEAM
+			from = W.SLOT + seam + (hasKey and (10 + KEY.w + 9) or 11)
+		else
+			from = ICON + (hasKey and (9 + KEY.w + 8) or 10)
 		end
+		local sayText = self.say:GetText()
+		local hasSay = issecretvalue(sayText) or (sayText ~= nil and sayText ~= "")
+		local nameY, sayY
+		if inWin then
+			nameY = hasSay and 7.5 or 0
+			sayY = -8.5
+		else
+			nameY = hasSay and 4 or 0
+			sayY = -11
+		end
+		local rightRoom = inWin and 11 or 4
+		local checkShown = self.chosen and self.chosen:IsShown()
+		if checkShown then rightRoom = rightRoom + 19 end
+		if self.meta and self.meta:IsShown() then
+			self.meta:ClearAllPoints()
+			if checkShown then
+				self.meta:SetPoint("RIGHT", self.chosen, "LEFT", -7, 0)
+			else
+				self.meta:SetPoint("RIGHT", self, "RIGHT", -10, 0)
+			end
+			local mw = self.meta:GetStringWidth()
+			if issecretvalue(mw) or not mw then mw = 54 end
+			rightRoom = rightRoom + math.ceil(mw) + 10
+		end
+		if self.contextIcon and self.contextIcon:IsShown() then
+			self.contextIcon:ClearAllPoints()
+			if self.meta and self.meta:IsShown() then
+				self.contextIcon:SetPoint("RIGHT", self.meta, "LEFT", -6, 0)
+			elseif checkShown then
+				self.contextIcon:SetPoint("RIGHT", self.chosen, "LEFT", -6, 0)
+			else
+				self.contextIcon:SetPoint("RIGHT", self, "RIGHT", -10, 0)
+			end
+			rightRoom = rightRoom + 20
+		end
+		self.name:ClearAllPoints()
+		self.name:SetPoint("LEFT", self.cell, "LEFT", from, nameY)
+		self.name:SetPoint("RIGHT", -rightRoom, nameY)
+		self.say:ClearAllPoints()
+		self.say:SetPoint("LEFT", self.cell, "LEFT", from, sayY)
+		self.say:SetPoint("RIGHT", -rightRoom, sayY)
 	end
 	tile:Indent()
 	tile:EnableMouse(true)
-	if pick then
-		Watched(tile)
-		Pressed(tile, function() Choose(index) end)
-	end
+	Watched(tile)
+	tile:SetScript("OnClick", function(self)
+		if IsModifiedClick() then
+			if self.link and type(HandleModifiedItemClick) == "function" then
+				HandleModifiedItemClick(self.link)
+				return
+			elseif self.spellID and IsModifiedClick("CHATLINK") and C_Spell and C_Spell.GetSpellLink
+				and ChatFrameUtil and ChatFrameUtil.InsertLink then
+				local link = C_Spell.GetSpellLink(self.spellID)
+				if link then ChatFrameUtil.InsertLink(link) return end
+			end
+		end
+		if pick and not (self.off or Busy()) then Choose(index) end
+	end)
 	tile:HookScript("OnEnter", TipOn)
 	tile:HookScript("OnLeave", TipOff)
 	tile:HookScript("OnHide", TipOff)
@@ -1372,19 +1907,25 @@ end
 -- The room a tile's words want: past the slot (and key), the longer of its name and word, and the room after.
 -- A name the game withholds can't be measured: it wants all there is.
 local function Wants(tile)
+	if s.make == "window" and tile.def and tile.def.special then return math.huge end
 	local most = 0
 	for _, fs in ipairs({ tile.name, tile.say }) do
 		local wide = fs:GetUnboundedStringWidth()
 		if issecretvalue(wide) then return math.huge end
 		most = max(most, wide or 0)
 	end
-	return ICON + 10 + ((tile.key and tile.key:IsShown()) and (KEY.w + 7) or 0) + math.ceil(most) + 4
+	local hasKey = tile.key and tile.key:IsShown()
+	if s.make == "window" then
+		return W.SLOT + W.SEAM + (hasKey and (10 + KEY.w + 9) or 11) + math.ceil(most) + 12
+	end
+	return ICON + (hasKey and (9 + KEY.w + 8) or 10) + math.ceil(most) + 4
 end
 
 -- { icon, name, count, quality, link, tip = function(tooltip) }. pick: a choice to make. Two across while
 -- every name reads whole there (at the stage's measure, else half the column); otherwise one to a row across
 -- the whole column, as is a reward alone.
 local function Tiles(list, pick)
+	local inWin = s.make == "window"
 	local half = math.floor(ui.w / 2)
 	local pool, tall = ui.chips, TILE_ROW
 	if pick then pool, tall = ui.tiles, PICK_ROW end
@@ -1393,56 +1934,157 @@ local function Tiles(list, pick)
 		local index = pick and s.tiles + 1 or s.chips + 1
 		if pick then s.tiles = index else s.chips = index end
 		local tile = pool[index] or NewTile(pool, index, pick)
+		tile:SyncMake(inWin)
 		drawn[n] = tile
+		tile.def = def
+		tile.link, tile.spellID, tile.compare = def.link, def.spellID, def.compare == true
 		tile.name:SetFontObject(UI.TextFont(14 - W.Smaller()))
 		tile.icon:SetTexture(def.icon)
+		local unusable = def.usable == false
+		UI.Tint(tile.icon, unusable and W.CANT_ICON or INK.white, 1)
 		local count = def.count
-		tile.count:SetText((count and not issecretvalue(count) and count > 1) and tostring(count) or "")
-		local color = QualityColor(def.quality)
-		tile.slot:Quality(def.quality)
-		Say(tile.name, def.name)
-		UI.Ink(tile.name, color and { color.r, color.g, color.b } or C.text)
-		local words, ink, mark = Verdict(def.link)
-		if def.link and s.saying then s.saying[#s.saying + 1] = words or "" end
-		-- The suggested reward says why it is, where ShyGear's word doesn't already (asked about too: nokey).
-		if pick and s.suggested and (n == s.choice or def.nokey) and not words then words = s.why or "Suggested" end
-		-- What sells for more than what you'd take says so, for the coin you'd pass up.
-		if pick and s.other and n == s.other.index and n ~= s.choice and not words then words = s.other.words end
-		tile.say:SetText(words or "")
-		local onPlate = s.make == "window" and W.lightPaper == true
-		if s.make == "window" and not onPlate then
-			W.Ink(tile.name, color and { color.r, color.g, color.b } or W.textInk)
-			W.Ink(tile.say, ink or W.dimInk)
+		if type(count) == "string" then
+			tile.count:SetText(count)
 		else
-			UI.Ink(tile.name, color and { color.r, color.g, color.b } or C.text)
-			UI.Ink(tile.say, ink or C.dim)
+			tile.count:SetText((count and not issecretvalue(count) and count > 1) and tostring(count) or "")
 		end
-		tile.plate:SetShown(onPlate)
-		tile.plateEdge:SetShown(onPlate)
-		if onPlate and not pick then
-			tile.plate:SetColorTexture(0.10, 0.07, 0.05, 0.82)
-			tile.plateEdge:SetColorTexture(0.38, 0.28, 0.16, 0.55)
+		local color = QualityColor(def.quality)
+		local qColor = color and { color.r, color.g, color.b } or nil
+
+		-- Special icon outlines: spellbook filigree (learned spells/abilities/recipes/auras/unlocks),
+		-- gilt frame (titles, bonus skill points, companions), item overlays (cosmetic/decor/relic/conduit), or standard slot.
+		local isSpell = def.special == "spell" or def.special == "aura"
+		tile.spellBorder:SetShown(isSpell)
+		if isSpell then
+			if def.special == "aura" then
+				tile.spellBorder:SetVertexColor(0.76, 0.90, 1.0, 1)
+			else
+				tile.spellBorder:SetVertexColor(1, 1, 1, 1)
+			end
 		end
-		if pick and tile.lightWash ~= onPlate then
+		if inWin then
+			local seam = isSpell and (W.SEAM + 8) or W.SEAM
+			if tile.plateSeam ~= seam then
+				tile.plateSeam = seam
+				tile.plate:ClearAllPoints()
+				tile.plate:SetPoint("TOPLEFT", tile.cell, "TOPRIGHT", seam, 0)
+				tile.plate:SetPoint("BOTTOMLEFT", tile.cell, "BOTTOMRIGHT", seam, 0)
+				tile.plate:SetPoint("RIGHT", tile, "RIGHT", 0, 0)
+			end
+		end
+		if inWin then
+			local seam = isSpell and (W.SEAM + 8) or W.SEAM
+			if tile.plateSeam ~= seam then
+				tile.plateSeam = seam
+				tile.plate:ClearAllPoints()
+				tile.plate:SetPoint("TOPLEFT", tile.cell, "TOPRIGHT", seam, 0)
+				tile.plate:SetPoint("BOTTOMLEFT", tile.cell, "BOTTOMRIGHT", seam, 0)
+				tile.plate:SetPoint("RIGHT", tile, "RIGHT", 0, 0)
+			end
+		end
+		local useGilt = def.special == "gilt" or def.special == "skill"
+		tile.slot:Set({ icon = tile.icon, size = inWin and W.SLOT or ICON, style = useGilt and "gilt" or nil })
+		tile.slot:Bare(isSpell)
+		if unusable then
+			tile.slot:Mark(0.86, 0.24, 0.24)
+		else
+			tile.slot:Mark(nil)
+		end
+		tile.slot:Quality(not isSpell and def.quality or nil)
+
+		local ov = def.overlay
+		if ov and ov.atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(ov.atlas) then
+			tile.overlay:SetAtlas(ov.atlas)
+			local tc = ov.tintQuality and qColor or nil
+			tile.overlay:SetVertexColor(tc and tc[1] or 1, tc and tc[2] or 1, tc and tc[3] or 1, 1)
+			tile.overlay:Show()
+		elseif ov and ov.texture then
+			tile.overlay:SetTexture(ov.texture)
+			local tc = ov.tintQuality and qColor or nil
+			tile.overlay:SetVertexColor(tc and tc[1] or 1, tc and tc[2] or 1, tc and tc[3] or 1, 1)
+			tile.overlay:Show()
+		else
+			tile.overlay:Hide()
+		end
+		if ov and ov.atlas2 and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(ov.atlas2) then
+			tile.overlay2:SetAtlas(ov.atlas2)
+			tile.overlay2:Show()
+		else
+			tile.overlay2:Hide()
+		end
+
+		local hasSkill = def.special == "skill" and def.skillPoints and def.skillPoints > 0
+		tile.skillBg:SetShown(hasSkill)
+		tile.skillGlow:SetShown(hasSkill)
+		tile.skillVal:SetShown(hasSkill)
+		if hasSkill then tile.skillVal:SetText(tostring(def.skillPoints)) end
+
+		if def.contextIcon and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(def.contextIcon) then
+			tile.contextIcon:SetAtlas(def.contextIcon)
+			tile.contextIcon:Show()
+		else
+			tile.contextIcon:Hide()
+		end
+
+		tile.tone = (unusable and C.bad) or def.tone or (ov and ov.tone) or qColor or nil
+
+		local titleInk = def.titleInk or qColor or C.text
+		Say(tile.name, def.name)
+		UI.Ink(tile.name, titleInk)
+
+		local words, ink, mark, verdict = Verdict(def.link)
+		if def.link and s.saying then s.saying[#s.saying + 1] = words or "" end
+		if not words and (unusable or (verdict and verdict.kind == "cant")) then
+			words = inWin and (def.equipKind and ("Can't equip \194\183 " .. def.equipKind) or "Can't equip") or nil
+			ink = words and C.bad or nil
+		end
+		if not words and def.sub then
+			words, ink = def.sub, def.subInk
+		end
+		if not words and ov and ov.tag then
+			words, ink = ov.tag, ov.tone
+		end
+		-- The suggested reward says why it is, where ShyGear's word doesn't already (asked about too: nokey).
+		if pick and s.suggested and (n == s.choice or def.nokey) and not words then
+			words = s.why or "Suggested"
+			if inWin and s.whyKind == "sell" then ink = C.alert end
+		end
+		-- What sells for more than what you'd take says so, for the coin you'd pass up (on stage; window shows prices at right).
+		if pick and not inWin and s.other and n == s.other.index and n ~= s.choice and not words then
+			words = s.other.words
+		end
+		tile.primarySay, tile.primaryInk = words, ink
+		tile.say:SetText(words or "")
+		tile.meta:Hide()
+
+		local onPlate = inWin and W.lightPaper == true
+		UI.Ink(tile.name, titleInk)
+		UI.Ink(tile.say, ink or (inWin and W.PLAQUE_DIM or C.dim))
+		if tile.lightWash ~= onPlate then
 			tile.lightWash = onPlate
-			washes[tile.hoverWash].color = onPlate and W.PAPER_HOVER or Theme.Accent
-			washes[tile.hoverWash].alpha = onPlate and 0.16 or 0.09
+			washes[tile.hoverWash].color = inWin and INK.white or Theme.Accent
+			washes[tile.hoverWash].alpha = inWin and 0 or 0.09
 			PaintWash(tile.hoverWash, washes[tile.hoverWash])
-			washes[tile.glowWash].color = onPlate and W.PAPER_HOVER or Theme.Accent
-			washes[tile.glowWash].alpha = onPlate and 0.26 or 0.22
+			washes[tile.glowWash].color = inWin and INK.white or Theme.Accent
+			washes[tile.glowWash].alpha = inWin and 0 or 0.22
 			PaintWash(tile.glowWash, washes[tile.glowWash])
-			tile.glowFoot:SetShown(not onPlate)
+			tile.glowFoot:SetShown(not inWin)
 		end
 		local gear = Shy.addons.Gear
 		if mark and gear and gear.Mark and not tile.gear then tile.gear = gear:Mark(tile.cell, tile.icon) end
 		if tile.gear then tile.gear:Set(mark) end
+		local sellMark = pick and s.sellsIndex == n and (s.sellsWorth or 0) > 0 and "sell" or nil
+		if sellMark and not tile.sellPin then tile.sellPin = Shy.Slot.Pin(tile.cell, tile.icon, "BOTTOMLEFT") end
+		if tile.sellPin then tile.sellPin:Set(sellMark) end
 		tile.tip = def.tip
 		if pick then
 			tile.key:SetShown(n <= 9 and not def.nokey)
 			tile.key:Set(tostring(n))
-			tile:Indent()
 			tile.on = n == s.choice
+		else
+			tile.on = false
 		end
+		tile:Indent()
 	end
 	local wants = 0
 	for _, tile in ipairs(drawn) do wants = max(wants, Wants(tile)) end
@@ -1453,71 +2095,174 @@ local function Tiles(list, pick)
 		elseif wants <= half - 10 then across, gap = 2, half end
 	end
 	for n, tile in ipairs(drawn) do
+		local def = tile.def
 		tile:SetWidth(across == 2 and gap - 10 or gap)
-		if pick then State(tile, not s.arrived) end
+		if inWin then
+			-- Enrich 1-across cards with armor/weapon type and right-aligned vendor value so full-width plaques feel balanced and scannable.
+			local sayWords, sayInk = tile.primarySay, tile.primaryInk
+			if def.equipKind then
+				if not sayWords then
+					sayWords, sayInk = def.equipKind, W.PLAQUE_SUB
+				elseif pick and s.whyKind == "sell" and n == s.choice and sayWords == s.why then
+					sayWords = def.equipKind .. " \194\183 " .. sayWords
+				end
+			end
+			tile.say:SetText(sayWords or "")
+			UI.Ink(tile.say, sayInk or W.PLAQUE_DIM)
+			local showPrice = across == 1 and pick and def.worth and def.worth > 0
+			if showPrice then
+				tile.meta:SetText(UI.Money(def.worth))
+				UI.Ink(tile.meta, (s.sellsIndex == n) and C.head or W.PLAQUE_DIM)
+				tile.meta:Show()
+			else
+				tile.meta:Hide()
+			end
+		end
+		State(tile, not s.arrived)
+		tile:Indent()
 		Stand(tile, ((n - 1) % across) * gap, ui.y + math.floor((n - 1) / across) * tall, true)
 	end
 	-- What comes next stands under the last row's slot, however many rows there are.
 	local rows = math.ceil(#list / across)
 	if rows == 0 then return end
-	local foot = ui.y + (rows - 1) * tall + (pick and PICK_IN or 0) + ICON
-	ui.y = foot + (pick and AFTER_PICK or AFTER_TILE)
+	local foot = ui.y + (rows - 1) * tall + (inWin and W.SLOT or ((pick and PICK_IN or 0) + ICON))
+	local after = pick and AFTER_PICK or AFTER_TILE
+	if inWin then
+		local overhang = false
+		for i = (rows - 1) * across + 1, #drawn do
+			local t = drawn[i]
+			if t and ((t.spellBorder and t.spellBorder:IsShown()) or (t.skillBg and t.skillBg:IsShown())) then
+				overhang = true
+				break
+			end
+		end
+		after = overhang and 19 or 15
+	end
+	ui.y = foot + after
 end
 
--- Money and experience on one line; experience at the left when there is no money.
-local function Gains(money, xp)
-	local coins, gain = money and money > 0, xp and xp > 0
-	ui.money:SetText(coins and UI.Money(money) or "")
-	ui.xp:SetText(gain and ("%d XP"):format(xp) or "")
-	ui.money:SetShown(coins)
-	ui.xp:SetShown(gain)
-	if not (coins or gain) then return end
-	if s.make == "window" then
-		W.Ink(ui.money, W.textInk)
-		W.Ink(ui.xp, W.dimInk)
-	else
+-- Money, experience, and honor on one line: recessed framed reward chips in the window, plain text on the stage.
+local function Gains(money, xp, honor)
+	local coins = money and not issecretvalue(money) and money > 0
+	local gain = xp and not issecretvalue(xp) and xp > 0
+	local pvp = honor and not issecretvalue(honor) and honor > 0
+	if s.make ~= "window" then
+		if ui.gainPills then for _, p in ipairs(ui.gainPills) do p:Hide() end end
+		for _, fs in ipairs({ ui.money, ui.xp }) do
+			if fs:GetParent() ~= ui.body then fs:SetParent(ui.body) end
+		end
+		ui.money:SetText(coins and UI.Money(money) or "")
+		ui.xp:SetText(gain and ("%d XP"):format(xp) or "")
+		ui.money:SetShown(coins)
+		ui.xp:SetShown(gain)
+		if not (coins or gain) then return end
 		UI.Ink(ui.money, C.text)
 		UI.Ink(ui.xp, C.dim)
-	end
-	if coins then
-		Stand(ui.money, 0, ui.y)
-		if gain then
-			ui.xp.ax = nil
-			ui.xp:ClearAllPoints()
-			ui.xp:SetPoint("LEFT", ui.money, "RIGHT", 20, 0)
-			Arriving(ui.xp)
+		if coins then
+			Stand(ui.money, 0, ui.y)
+			if gain then
+				ui.xp.ax = nil
+				ui.xp:ClearAllPoints()
+				ui.xp:SetPoint("LEFT", ui.money, "RIGHT", 20, 0)
+				Arriving(ui.xp)
+			end
+		else
+			Stand(ui.xp, 0, ui.y)
 		end
-	else
-		Stand(ui.xp, 0, ui.y)
+		ui.y = ui.y + GAINS_H
+		return
 	end
+	ui.money:SetText(coins and UI.Money(money) or "")
+	ui.xp:SetText(gain and (W.Commas(xp) .. " XP") or "")
+	ui.money:SetShown(coins)
+	ui.xp:SetShown(gain)
+	if not (coins or gain or pvp) then
+		if ui.gainPills then for _, p in ipairs(ui.gainPills) do p:Hide() end end
+		return
+	end
+	W.LayGains(coins, gain, pvp and honor or nil)
 	ui.y = ui.y + GAINS_H
 end
 
 -- The pages
 
--- An item of the quest's, as the game's own quest window shows it: with what you wear beside it.
-local function QuestTip(kind, index)
+-- An item of the quest's, as the game's own quest window shows it: with what you wear beside it, plus any warband bonus note.
+local function QuestTip(kind, index, contextNote)
 	return function(tip)
 		tip:SetQuestItem(kind, index)
 		GameTooltip_ShowCompareItem(tip)
+		if contextNote and GameTooltip_AddBlankLineToTooltip and GameTooltip_AddColoredLine then
+			GameTooltip_AddBlankLineToTooltip(tip)
+			GameTooltip_AddColoredLine(tip, contextNote, QUEST_REWARD_CONTEXT_FONT_COLOR or HIGHLIGHT_FONT_COLOR)
+		end
 	end
 end
 
 local function SpellChips(list)
 	local quest = GetQuestID()
+	local enum = Enum and Enum.QuestCompleteSpellType
+	local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
 	for _, spell in ipairs(C_QuestInfoSystem.GetQuestRewardSpells(quest) or {}) do
-		local info = C_QuestInfoSystem.GetQuestRewardSpellInfo(quest, spell)
-		if info and info.texture and not C_SpellBook.IsSpellInSpellBook(spell, Enum.SpellBookSpellBank.Player, true) then
-			list[#list + 1] = { icon = info.texture, name = info.name, tip = function(tip) tip:SetSpellByID(spell) end }
+		if spell and not issecretvalue(spell) and spell > 0 then
+			local info = C_QuestInfoSystem.GetQuestRewardSpellInfo(quest, spell)
+			local known = bank and C_SpellBook and C_SpellBook.IsSpellInSpellBook and C_SpellBook.IsSpellInSpellBook(spell, bank, true)
+			local boostSkip = info and Yes(info.isBoostSpell) and type(IsCharacterNewlyBoosted) == "function" and not IsCharacterNewlyBoosted()
+			local followerSkip = info and info.garrFollowerID and not issecretvalue(info.garrFollowerID)
+				and C_Garrison and C_Garrison.IsFollowerCollected and C_Garrison.IsFollowerCollected(info.garrFollowerID)
+			if info and info.texture and not known and not boostSkip and not followerSkip then
+				local special, sub, tone = W.ClassifySpell(info, enum)
+				local name, icon = info.name, info.texture
+				if info.garrFollowerID and not issecretvalue(info.garrFollowerID) and C_Garrison and C_Garrison.GetFollowerInfo then
+					local fi = C_Garrison.GetFollowerInfo(info.garrFollowerID)
+					if fi and fi.name then name = fi.name end
+				end
+				list[#list + 1] = {
+					icon = icon, name = name, spellID = spell,
+					special = special, sub = sub, subInk = tone, tone = tone,
+					tip = function(tip) tip:SetSpellByID(spell) end,
+				}
+			end
 		end
 	end
 end
 
 local function ItemChips(kind, count, list)
 	for i = 1, count do
-		local name, texture, number, quality = GetQuestItemInfo(kind, i)
-		list[#list + 1] = { icon = texture, name = name, count = number, quality = quality, link = GetQuestItemLink(kind, i),
-			tip = QuestTip(kind, i) }
+		local lootType = type(GetQuestItemInfoLootType) == "function" and GetQuestItemInfoLootType(kind, i) or 0
+		if not issecretvalue(lootType) and lootType == 1 and C_QuestOffer and C_QuestOffer.GetQuestRewardCurrencyInfo then
+			local ci = C_QuestOffer.GetQuestRewardCurrencyInfo(kind, i)
+			if ci and ci.currencyID then
+				local name, texture, amount, quality = ci.name, ci.texture, ci.totalRewardAmount, ci.quality
+				if CurrencyContainerUtil and CurrencyContainerUtil.GetCurrencyContainerInfo then
+					name, texture, amount, quality = CurrencyContainerUtil.GetCurrencyContainerInfo(ci.currencyID, amount, name, texture, quality)
+				end
+				local ctxIcon, ctxNote = W.RewardContext(ci.questRewardContextFlags, ci)
+				list[#list + 1] = {
+					icon = texture, name = name, count = amount, quality = quality,
+					sub = s.make == "window" and "Currency" or nil, contextIcon = ctxIcon,
+					tip = function(tip)
+						if tip.SetQuestCurrency then tip:SetQuestCurrency(kind, i)
+						elseif tip.SetCurrencyByID then tip:SetCurrencyByID(ci.currencyID) end
+						if ctxNote and GameTooltip_AddBlankLineToTooltip and GameTooltip_AddColoredLine then
+							GameTooltip_AddBlankLineToTooltip(tip)
+							GameTooltip_AddColoredLine(tip, ctxNote, QUEST_REWARD_CONTEXT_FONT_COLOR or HIGHLIGHT_FONT_COLOR)
+						end
+					end,
+				}
+			end
+		else
+			local name, texture, number, quality, isUsable, _, contextFlags = GetQuestItemInfo(kind, i)
+			local link = GetQuestItemLink(kind, i)
+			local usable = issecretvalue(isUsable) or isUsable ~= false
+			local ctxIcon, ctxNote = W.RewardContext(contextFlags, nil)
+			local worth = W.ItemWorth(link, number)
+			list[#list + 1] = {
+				icon = texture, name = name, count = number, quality = quality, link = link,
+				usable = usable, compare = true, worth = worth,
+				equipKind = W.EquipKind(link), overlay = W.ItemOverlay(link), contextIcon = ctxIcon,
+				tip = QuestTip(kind, i, ctxNote),
+			}
+		end
 	end
 	return list
 end
@@ -1530,6 +2275,12 @@ local function Rewards(picking)
 	local function Suggest(choices)
 		local gear = Shy.addons.Gear
 		local pick
+		local bestSell, bestWorth = nil, 0
+		for i = 1, choices do
+			local _, _, count = GetQuestItemInfo("choice", i)
+			local w = W.ItemWorth(GetQuestItemLink("choice", i), count)
+			if w and w > bestWorth then bestSell, bestWorth = i, w end
+		end
 		if gear and gear.PickReward then
 			local list = {}
 			for i = 1, choices do
@@ -1539,58 +2290,75 @@ local function Rewards(picking)
 			local ok, got = pcall(gear.PickReward, gear, list)
 			pick = ok and type(got) == "table" and got or nil
 		end
-		local index, why = pick and pick.index, nil
+		local index, why, whyKind = pick and pick.index, nil, pick and pick.kind or nil
+		if pick and pick.sells then bestSell, bestWorth = pick.sells, pick.worth or bestWorth end
 		if index then
-			why = pick.kind == "sell" and "Sells for the most" or nil
+			if pick.kind == "sell" then
+				why = s.make == "window" and "Best sell value" or "Sells for the most"
+			end
 		else
 			-- Without a pick, the first reward ShyGear calls an upgrade (now, else later).
 			local later
 			for i = 1, choices do
 				local _, _, kind = Verdict(GetQuestItemLink("choice", i))
-				if kind == "upgrade" then index = i break end
+				if kind == "upgrade" then index, whyKind = i, "upgrade" break end
 				later = later or (kind == "later" and i) or nil
 			end
-			index = index or later or 1
+			if not index and later then index, whyKind = later, "later" end
+			index = index or 1
 		end
 		local other
 		if pick and pick.sells and pick.sells ~= index and pick.worth then
 			other = { index = pick.sells, words = "Or sell it for " .. UI.Money(pick.worth) }
 		end
-		return index, why, other
+		return index, why, other, whyKind, bestSell, bestWorth
 	end
 	local choices, fixed = GetNumQuestChoices(), GetNumQuestRewards()
 	local money, xp = GetRewardMoney(), GetRewardXP()
+	local honor = type(GetRewardHonor) == "function" and GetRewardHonor() or 0
+	if issecretvalue(honor) then honor = 0 end
 	s.saying = {}   -- ShyGear's word on each item drawn (Tiles), to tell when a new verdict changes one
 	s.choices = picking and choices > 1 and choices or 0
+	s.sellsIndex, s.sellsWorth, s.whyKind = nil, nil, nil
 	local list = {}
 	if choices == 1 then ItemChips("choice", 1, list) end
+	W.SkillChip(list)
 	ItemChips("reward", fixed, list)
+	W.CurrencyChips(list)
+	W.ReputationChips(list)
+	W.WarModeChip(list)
 	SpellChips(list)
+	W.TitleChip(list)
+	W.SessionBonusChip(list)
 	if s.make == "window" then
 		local hasChoice = s.choices > 0 or choices > 1
-		local hasAny = hasChoice or #list > 0 or (money and money > 0) or (xp and xp > 0)
-		if hasAny then Caption("REWARDS", QUEST_REWARDS or "Rewards") end
+		local hasAny = hasChoice or #list > 0 or (money and not issecretvalue(money) and money > 0)
+			or (xp and not issecretvalue(xp) and xp > 0) or (honor and honor > 0)
+		if hasAny then
+			local tag = s.choices > 0 and "CHOOSE ONE" or (choices > 1 and "CHOICE OF ONE") or nil
+			Caption("REWARDS", QUEST_REWARDS or "Rewards", tag, s.choices > 0)
+		end
 		if s.choices > 0 then
-			local index, why, other = Suggest(choices)
-			s.other = other
+			local index, why, other, whyKind, bestSell, bestWorth = Suggest(choices)
+			s.other, s.whyKind, s.sellsIndex, s.sellsWorth = other, whyKind, bestSell, bestWorth
 			if s.choice == 0 or s.suggested then
 				s.choice, s.why = index, why
 				s.suggested = true
 			end
-			Para(REWARD_CHOOSE or "Choose your reward:")
 			Tiles(ItemChips("choice", choices, {}), true)
 		elseif choices > 1 then
-			Para(REWARD_CHOICES or "You will be able to choose one of these rewards:")
+			local _, _, _, _, bestSell, bestWorth = Suggest(choices)
+			s.sellsIndex, s.sellsWorth = bestSell, bestWorth
 			Tiles(ItemChips("choice", choices, {}))
 		end
 		if #list > 0 then
-			Para(hasChoice and (REWARD_ITEMS or "You will also receive:") or (REWARD_ITEMS_ONLY or "You will receive:"))
+			if hasChoice then Caption("ALSO GRANTED", false) end
 			Tiles(list)
 		end
 	else
 		if s.choices > 0 then
-			local index, why, other = Suggest(choices)
-			s.other = other
+			local index, why, other, whyKind, bestSell, bestWorth = Suggest(choices)
+			s.other, s.whyKind, s.sellsIndex, s.sellsWorth = other, whyKind, bestSell, bestWorth
 			if s.choice == 0 or s.suggested then
 				s.choice, s.why = index, why
 				s.suggested = true
@@ -1606,7 +2374,7 @@ local function Rewards(picking)
 			Tiles(list)
 		end
 	end
-	Gains(money, xp)
+	Gains(money, xp, honor)
 end
 
 local function Close()
@@ -1631,6 +2399,13 @@ local Ask = { wants = {}, notes = {}, facts = {}, passes = {}, OVER = 1 }
 -- { text, tone } (tone: "good", "bad", "alert", "hot" or nil for the quiet ink), or nil. The window shows them as pills
 -- under the quest's title, in the order the addons registered, as many as fit.
 function Talk.Facts(id, fn)
+	if fn == nil then
+		if Ask.facts[id] then
+			Ask.facts[id] = nil
+			for i, k in ipairs(Ask.facts) do if k == id then table.remove(Ask.facts, i) break end end
+		end
+		return
+	end
 	if not Ask.facts[id] then Ask.facts[#Ask.facts + 1] = id end
 	Ask.facts[id] = fn
 end
@@ -1803,14 +2578,22 @@ function Answer.gossip()
 	for _, quest in ipairs(C_GossipInfo.GetAvailableQuests()) do
 		local id = quest.questID
 		local note = Ask.Noted(id)
-		local pass = Ask.Passed(id, note)
-		defs[#defs + 1] = { mark = "!", text = quest.title, faint = Yes(quest.isTrivial) or pass, note = note, pass = pass,
+		local ignored = Yes(quest.isIgnored)
+		local pass = ignored or Ask.Passed(id, note)
+		local qTag, qTint = W.QuestRowMeta(id, quest)
+		defs[#defs + 1] = { mark = "!", text = quest.title,
+			faint = Yes(quest.isTrivial) or pass, note = note or (ignored and "Ignored" or nil),
+			why = (not note and not ignored) and qTag or nil, markTint = qTint, pass = pass,
 			act = not issecretvalue(id) and function() Mine(C_GossipInfo.SelectAvailableQuest, id) end or nil }
 	end
 	local afterAvail = #defs > 0
 	for n, quest in ipairs(C_GossipInfo.GetActiveQuests()) do
 		local id = quest.questID
+		local ignored = Yes(quest.isIgnored)
+		local qTag, qTint = W.QuestRowMeta(id, quest)
 		defs[#defs + 1] = { mark = Yes(quest.isComplete) and "?" or "-", text = quest.title,
+			faint = Yes(quest.isTrivial) or ignored, note = ignored and "Ignored" or nil,
+			why = (not ignored) and qTag or nil, markTint = qTint, pass = ignored,
 			gap = (afterAvail and n == 1) and 10 or nil,
 			act = not issecretvalue(id) and function() Mine(C_GossipInfo.SelectActiveQuest, id) end or nil }
 	end
@@ -1838,12 +2621,15 @@ function Answer.gossip()
 			end
 		end
 		if not s.service and optKind and OPTIONS.service[optKind] then s.service = optKind end
-		local mine = asked ~= nil and not issecretvalue(index) and index == asked.index
-		defs[#defs + 1] = { mark = "talk", text = option.name, spell = not issecretvalue(spell) and spell or nil,
-			icon = cleanIcon, optKind = optKind, asked = mine, why = mine and why or nil,
+		local label, blocked, faintOpt, statusNote, statusWhy, optTip = W.GossipOptionMeta(option)
+		local mine = not blocked and asked ~= nil and not issecretvalue(index) and index == asked.index
+		defs[#defs + 1] = { mark = "talk", text = label, spell = not issecretvalue(spell) and spell or nil,
+			icon = cleanIcon, optKind = optKind, asked = mine,
+			faint = faintOpt, pass = blocked, note = statusNote,
+			why = (mine and why) or statusWhy or nil, tip = optTip,
 			gap = (afterQuests and n == 1) and 10 or nil,
 			tile = places and (n - 1) % 2 or nil, place = places and places[n] or nil, last = places and n == #options or nil,
-			act = not issecretvalue(index) and function() Mine(C_GossipInfo.SelectOptionByIndex, index) end or nil }
+			act = (not blocked and not issecretvalue(index)) and function() Mine(C_GossipInfo.SelectOptionByIndex, index) end or nil }
 	end
 	Lead(defs)
 	return Buttons(nil, GOODBYE)
@@ -1854,15 +2640,20 @@ function Answer.greeting()
 	local defs = {}
 	for i = 1, GetNumActiveQuests() do
 		local title, done = GetActiveTitle(i)
+		local qID = type(GetActiveQuestID) == "function" and GetActiveQuestID(i) or nil
+		local qTag, qTint = W.QuestRowMeta(qID, nil)
 		defs[#defs + 1] = { mark = Yes(done) and "?" or "-", text = title, faint = Yes(IsActiveQuestTrivial(i)),
+			why = qTag, markTint = qTint,
 			act = function() Mine(SelectActiveQuest, i) end }
 	end
 	local afterActive = #defs > 0
 	for i = 1, GetNumAvailableQuests() do
-		local trivial, _, _, _, id = GetAvailableQuestInfo(i)
+		local trivial, frequency, isRepeatable, isLegendary, id = GetAvailableQuestInfo(i)
 		local note = Ask.Noted(id)
 		local pass = Ask.Passed(id, note)
-		defs[#defs + 1] = { mark = "!", text = GetAvailableTitle(i), faint = Yes(trivial) or pass, note = note, pass = pass,
+		local qTag, qTint = W.QuestRowMeta(id, { frequency = frequency, isRepeatable = isRepeatable, isLegendary = isLegendary })
+		defs[#defs + 1] = { mark = "!", text = GetAvailableTitle(i), faint = Yes(trivial) or pass, note = note,
+			why = (not note) and qTag or nil, markTint = qTint, pass = pass,
 			gap = (afterActive and i == 1) and 10 or nil,
 			act = function() Mine(SelectAvailableQuest, i) end }
 	end
@@ -1872,21 +2663,29 @@ end
 
 function Answer.detail()
 	QuestTitle(true)
+	W.ShowPortraitCallout("detail")
 	local goal = GetObjectiveText()
 	local hasGoal = issecretvalue(goal) or (goal and goal ~= "")
+	local waypoint = W.WaypointText()
+	local timer = W.QuestTimerText()
 	local group = GetSuggestedGroupSize()
 	local hasGroup = group and not issecretvalue(group) and group > 0
+	local cSpell, cName, cIcon, cDone = W.CriteriaSpell()
 	local hasList = false
 	for _, entry in ipairs(C_QuestLog.GetQuestObjectives(GetQuestID()) or {}) do
 		if issecretvalue(entry.text) or (entry.text and entry.text ~= "") then hasList = true break end
 	end
-	if s.make == "window" and (hasGoal or hasGroup or hasList) then
+	local hasObj = hasGoal or waypoint ~= nil or timer ~= nil or hasGroup or hasList or cSpell ~= nil
+	if s.make == "window" and hasObj then
 		Caption("OBJECTIVES", QUEST_OBJECTIVES or "Quest Objectives")
 	end
+	if waypoint then Para(waypoint, C.alert, 13) end
 	if hasGoal then Para(goal) end
+	if timer then Para(timer, C.alert, 13) end
 	if hasGroup then Para(("Suggested group: %d"):format(group), C.alert, 13) end
 	Goals()
-	if s.make ~= "window" or (hasGoal or hasGroup or hasList) then ui.y = ui.y + 8 end
+	if cSpell then W.ShowCriteriaSpell(cSpell, cName, cIcon, cDone) end
+	if s.make ~= "window" or hasObj then ui.y = ui.y + 8 end
 	Rewards(false)
 	Seal()
 	local auto = QuestGetAutoAccept()
@@ -1905,21 +2704,46 @@ end
 
 function Answer.progress()
 	QuestTitle()
+	local waypoint = W.WaypointText()
+	local timer = W.QuestTimerText()
+	local cSpell, cName, cIcon, cDone = W.CriteriaSpell()
 	if s.make == "window" then
-		for _, entry in ipairs(C_QuestLog.GetQuestObjectives(GetQuestID()) or {}) do
-			if issecretvalue(entry.text) or (entry.text and entry.text ~= "") then
-				Caption("OBJECTIVES", QUEST_OBJECTIVES or "Quest Objectives")
-				break
+		local anyObj = cSpell ~= nil or waypoint ~= nil or timer ~= nil
+		if not anyObj then
+			for _, entry in ipairs(C_QuestLog.GetQuestObjectives(GetQuestID()) or {}) do
+				if issecretvalue(entry.text) or (entry.text and entry.text ~= "") then anyObj = true break end
 			end
 		end
+		if anyObj then Caption("OBJECTIVES", QUEST_OBJECTIVES or "Quest Objectives") end
 	end
+	if waypoint then Para(waypoint, C.alert, 13) end
+	if timer then Para(timer, C.alert, 13) end
 	Goals()
+	if cSpell then W.ShowCriteriaSpell(cSpell, cName, cIcon, cDone) end
 	local list = {}
 	if not C_QuestOffer.GetHideRequiredItems() then
 		for i = 1, GetNumQuestItems() do
 			if IsQuestItemHidden(i) == 0 then
-				local name, texture, number = GetQuestItemInfo("required", i)
-				list[#list + 1] = { icon = texture, name = name, count = number, tip = QuestTip("required", i) }
+				local name, texture, number, quality = GetQuestItemInfo("required", i)
+				local link = GetQuestItemLink("required", i)
+				list[#list + 1] = { icon = texture, name = name, count = number, quality = quality, link = link,
+					compare = true, tip = QuestTip("required", i) }
+			end
+		end
+		local reqCur = type(GetNumQuestCurrencies) == "function" and GetNumQuestCurrencies() or 0
+		if not issecretvalue(reqCur) and reqCur > 0 and C_QuestOffer and C_QuestOffer.GetQuestRequiredCurrencyInfo then
+			for i = 1, reqCur do
+				local ci = C_QuestOffer.GetQuestRequiredCurrencyInfo(i)
+				if ci and ci.currencyID then
+					list[#list + 1] = {
+						icon = ci.texture, name = ci.name, count = ci.requiredAmount, quality = ci.quality,
+						sub = s.make == "window" and "Currency" or nil,
+						tip = function(tip)
+							if tip.SetQuestCurrency then tip:SetQuestCurrency("required", i)
+							elseif tip.SetCurrencyByID then tip:SetCurrencyByID(ci.currencyID) end
+						end,
+					}
+				end
 			end
 		end
 	end
@@ -1929,11 +2753,12 @@ function Answer.progress()
 		Tiles(list)
 	end
 	local cost = GetQuestMoneyToGet()
-	if cost > 0 then Para("Costs " .. UI.Money(cost), cost > GetMoney() and C.bad or C.alert, 13) end
+	local short = cost > 0 and cost > GetMoney()
+	if cost > 0 then Para("Costs " .. UI.Money(cost), short and C.bad or C.alert, 13) end
 	Seal()
-	local ready = IsQuestCompletable()
+	local ready = IsQuestCompletable() and not short
 	return Buttons({ text = "Continue", space = true, off = not ready, say = "Hands over what the quest asks for.",
-		wait = "Bring everything the quest asks for first.", act = function()
+		wait = short and "Not enough gold." or "Bring everything the quest asks for first.", act = function()
 		PlaySound(SOUNDKIT.IG_QUEST_LIST_OPEN)
 		Mine(CompleteQuest)
 	end }, GOODBYE)
@@ -1941,16 +2766,18 @@ end
 
 function Answer.reward()
 	QuestTitle()
+	W.ShowPortraitCallout("reward")
 	Rewards(true)
 	local cost = GetQuestMoneyToGet()
-	if cost > 0 then Para("Costs " .. UI.Money(cost), cost > GetMoney() and C.bad or C.alert, 13) end
+	local short = cost > 0 and cost > GetMoney()
+	if cost > 0 then Para("Costs " .. UI.Money(cost), short and C.bad or C.alert, 13) end
 	Seal()
 	local choices = GetNumQuestChoices()
 	local pick = choices == 1 and 1 or s.choice
 	-- A cost is paid with a click, never with Space.
-	return Buttons({ text = "Complete", space = cost == 0, off = choices > 1 and s.choice == 0, explain = cost > 0,
+	return Buttons({ text = "Complete", space = cost == 0, off = (choices > 1 and s.choice == 0) or short, explain = cost > 0,
 		say = cost > 0 and "Pays the cost and hands the quest in." or "Hands the quest in.",
-		wait = "Choose a reward first.", act = function()
+		wait = short and "Not enough gold." or "Choose a reward first.", act = function()
 		Mine(GetQuestReward, pick)
 	end }, GOODBYE)
 end
@@ -2039,6 +2866,7 @@ local function ShowPage(n)
 	local text = s.pages[n]
 	Say(ui.text, text)
 	s.voiceText = nil
+	W.HideWordMark()
 	Settle("hush")
 	if Readable(text) and s.make ~= "window" then
 		s.length, s.progress, s.revealing, s.breath = strlenutf8(text), 0, true, 0
@@ -2192,12 +3020,22 @@ local function Face()
 			shown = ok and (issecretvalue(set) or set ~= false)
 		end
 	end
+	if not shown then
+		local pDisplay = W.QuestPortrait(s.kind)
+		if pDisplay == -1 then
+			local ok, set = pcall(ui.model.SetUnit, ui.model, "player")
+			shown = ok and (issecretvalue(set) or set ~= false)
+		elseif pDisplay and pDisplay > 0 and ui.model.SetDisplayInfo then
+			local ok = pcall(ui.model.SetDisplayInfo, ui.model, pDisplay)
+			shown = ok == true
+		end
+	end
 	if shown then
 		Frame()
 	else
 		ui.model:ClearModel()
 	end
-	ui.face = shown and unit or nil
+	ui.face = shown and (unit or "portrait") or nil
 	ui.emblem:SetShown(not shown)
 	if W.emblem then W.emblem:SetShown(not shown) end
 end
@@ -2210,7 +3048,8 @@ end
 
 -- Hides what the last page used.
 local function Clear()
-	for _, pool in ipairs({ ui.rows, ui.tiles, ui.chips, ui.lines, ui.caps, ui.goals }) do
+	for _, pool in ipairs({ ui.rows, ui.tiles, ui.chips, ui.lines, ui.caps, ui.goals,
+		ui.capTags or {}, ui.capRules or {}, ui.gainPills or {} }) do
 		for _, region in ipairs(pool) do region:Hide() end
 	end
 	ui.money:Hide()
@@ -2303,6 +3142,10 @@ end
 
 local function Name(unit)
 	local name = unit and UnitName(unit)
+	if not name or (not issecretvalue(name) and name == "") then
+		local _, _, pName = W.QuestPortrait(s.kind)
+		if pName then name = pName end
+	end
 	Say(ui.name, name)
 	local wide = ui.name:GetStringWidth()
 	if issecretvalue(wide) or not wide then wide = 120 end
@@ -2397,6 +3240,7 @@ local function Shut(soft, quiet)
 	if s.talkAt then Shy.Voice.Hush(s.talkAt, s.said) end
 	s.talkAt = nil
 	s.revealing = false
+	W.HideWordMark()
 	ui.reader:SetScript("OnUpdate", nil)
 	ui.keys:Hide()
 	I.Quiet("talk", false)
@@ -2942,7 +3786,7 @@ function Build()
 	speech.foot = ui.foot
 	answer.title, answer.level, answer.buttons, answer.rows, answer.tiles, answer.chips = ui.title, ui.level, ui.buttons, ui.rows, ui.tiles, ui.chips
 	answer.off = ui.off
-	answer.goals, answer.money, answer.xp, answer.caps = ui.goals, ui.money, ui.xp, ui.caps
+	answer.goals, answer.money, answer.xp, answer.caps, answer.lines = ui.goals, ui.money, ui.xp, ui.caps, ui.lines
 	answer.Sign = function() return ui.sign end
 end
 
@@ -2955,11 +3799,646 @@ end
 -- where you are, and service/quest pills matching Flights, Vendor and Trainer). The foot holds the cohesive audio player
 -- deck and progress bar at its left end, and the quest buttons at its right.
 
+W.SLOT = Shy.Slot.SIZES.button
+W.SEAM = 6
+W.CANT_ICON = { 0.92, 0.28, 0.28 }
 W.TONE = { good = C.good, bad = C.bad, alert = C.alert, hot = C.hot }
 W.RULE_INK = { 0.20, 0.13, 0.06 }
 W.PAPER_HOVER = { 0.62, 0.38, 0.08 }
 W.PAPER_GLYPH = { 0.28, 0.18, 0.09 }
 W.PAPER_HOT = { 0.56, 0.22, 0.05 }
+W.PLAQUE_DIM = { 0.68, 0.64, 0.58 }
+W.PLAQUE_SUB = { 0.74, 0.70, 0.64 }
+W.ARCANE_INK = { 0.54, 0.80, 1.0 }
+W.LEGENDARY_MARK = { 1.0, 0.58, 0.14 }
+W.REPEAT_MARK = { 0.38, 0.78, 1.0 }
+
+-- Anchors GameTooltip outside W.win (level with the hovered row/card, growing downward) so tooltips and equipped
+-- comparisons never cover the quest window; falls back to beside the slot on the stage.
+function W.TipAt(piece, compare)
+	if s.make == "window" and W.win then
+		local at = UI.Beside(W.win, piece, { tip = GameTooltip, room = compare and 540 or 280 })
+		GameTooltip:SetOwner(piece, "ANCHOR_NONE")
+		GameTooltip:ClearAllPoints()
+		GameTooltip:SetPoint(at[1], at[2], at[3], at[4], at[5])
+		return
+	end
+	GameTooltip:SetOwner(piece.cell or piece, "ANCHOR_RIGHT")
+end
+
+function W.Commas(n)
+	local sep = (type(LARGE_NUMBER_SEPARATORS) == "string" and LARGE_NUMBER_SEPARATORS ~= "") and LARGE_NUMBER_SEPARATORS or ","
+	local str = tostring(math.floor(tonumber(n) or 0))
+	return (str:reverse():gsub("(%d%d%d)", "%1" .. sep):reverse():gsub("^%" .. sep, ""))
+end
+
+function W.ItemWorth(link, count)
+	if not link or issecretvalue(link) then return nil end
+	local each = (Shy.Price and Shy.Price.Vendor and Shy.Price.Vendor(link))
+		or (C_Item and C_Item.GetItemInfo and select(11, C_Item.GetItemInfo(link)))
+	if type(each) ~= "number" or issecretvalue(each) or each <= 0 then return nil end
+	local qty = (type(count) == "number" and not issecretvalue(count) and count > 0) and count or 1
+	return each * qty
+end
+
+-- Concise localized slot / armor / weapon subtitle ("Mail · Chest", "Two-Handed Swords", "Shield") from instant item info.
+function W.EquipKind(link)
+	if not (link and not issecretvalue(link) and C_Item and C_Item.GetItemInfoInstant) then return nil end
+	local ok, _, _, subType, equipLoc, _, classID, subClassID = pcall(C_Item.GetItemInfoInstant, link)
+	if not ok or type(equipLoc) ~= "string" or issecretvalue(equipLoc) or equipLoc == "" or equipLoc == "INVTYPE_NON_EQUIP" then
+		return nil
+	end
+	local slotName = rawget(_G, equipLoc)
+	if type(slotName) ~= "string" or issecretvalue(slotName) or slotName == "" then slotName = nil end
+	local sub = (type(subType) == "string" and not issecretvalue(subType) and subType ~= "") and subType or nil
+	local armorClass = Enum and Enum.ItemClass and Enum.ItemClass.Armor or 4
+	local weaponClass = Enum and Enum.ItemClass and Enum.ItemClass.Weapon or 2
+	if classID == weaponClass then
+		return sub or slotName
+	elseif classID == armorClass then
+		if subClassID == 6 then return sub or slotName end
+		if sub and slotName and subClassID and subClassID >= 1 and subClassID <= 4 and equipLoc ~= "INVTYPE_CLOAK" then
+			return sub .. " \194\183 " .. slotName
+		end
+		return slotName or sub
+	end
+	return slotName
+end
+
+-- Special item frame overlays mirroring Blizzard's SetItemButtonOverlay (Cosmetic, Decor, Azerite, Corrupted, Conduit, Curio/Relic).
+function W.ItemOverlay(link)
+	if not link or issecretvalue(link) then return nil end
+	local function Check(tbl, fnName)
+		local fn = tbl and tbl[fnName]
+		if type(fn) ~= "function" then return false end
+		local ok, yes = pcall(fn, link)
+		return ok and not issecretvalue(yes) and yes == true
+	end
+	if Check(C_Item, "IsCosmeticItem") then
+		return { atlas = "CosmeticIconFrame", tag = "Cosmetic", tone = { 1.0, 0.52, 0.96 } }
+	elseif Check(C_Item, "IsDecorItem") then
+		return { atlas = "housing-item-wood-frame_64", tag = "Decor", tone = C.alert }
+	elseif Check(rawget(_G, "C_AzeriteEmpoweredItem"), "IsAzeriteEmpoweredItemByID") then
+		return { atlas = "AzeriteIconFrame", tone = C.alert }
+	elseif Check(C_Item, "IsCorruptedItem") then
+		return { atlas = "Nzoth-inventory-icon", tone = { 0.60, 0.40, 1.0 } }
+	elseif Check(rawget(_G, "C_Soulbinds"), "IsItemConduitByItemInfo") then
+		return { atlas = "ConduitIconFrame", atlas2 = "ConduitIconFrame-Corners", tintQuality = true }
+	elseif Check(C_Item, "IsCurioItem") or Check(C_Item, "IsRelicItem") then
+		return { atlas = "delves-curios-icon-border", tintQuality = true }
+	elseif Check(rawget(_G, "C_ItemSocketInfo"), "IsArtifactRelicItem") then
+		return { texture = "Interface\\Artifacts\\RelicIconFrame", tintQuality = true }
+	end
+	return nil
+end
+
+-- Warband / Account completion bonus icon and tooltip text (QuestInfoRewardItemMixin).
+function W.RewardContext(flags, currencyInfo)
+	local enum = Enum and Enum.QuestRewardContextFlags
+	if not (flags and not issecretvalue(flags) and enum and FlagsUtil and FlagsUtil.IsSet) then return nil, nil end
+	local first = enum.FirstCompletionBonus and FlagsUtil.IsSet(flags, enum.FirstCompletionBonus)
+	local rep = not first and enum.RepeatCompletionBonus and FlagsUtil.IsSet(flags, enum.RepeatCompletionBonus)
+	if not (first or rep) then return nil, nil end
+	local note
+	if currencyInfo then
+		local whole = currencyInfo.bonusRewardAmount == currencyInfo.totalRewardAmount
+		local isRep = C_CurrencyInfo and C_CurrencyInfo.GetFactionGrantedByCurrency
+			and C_CurrencyInfo.GetFactionGrantedByCurrency(currencyInfo.currencyID) ~= nil
+		if first then
+			local fmt = not whole and (isRep and ACCOUNT_FIRST_TIME_QUEST_BONUS_REP_TOOLTIP or ACCOUNT_FIRST_TIME_QUEST_BONUS_CURRENCY_TOOLTIP)
+			note = fmt and fmt:format(currencyInfo.baseRewardAmount or 0, currencyInfo.bonusRewardAmount or 0)
+				or ACCOUNT_FIRST_TIME_QUEST_BONUS_TOOLTIP
+		else
+			local fmt = not whole and (isRep and ACCOUNT_PREVIOUSLY_COMPLETED_QUEST_REP_BONUS_TOOLTIP or ACCOUNT_PREVIOUSLY_COMPLETED_QUEST_CURRENCY_BONUS_TOOLTIP)
+			note = fmt and fmt:format(currencyInfo.baseRewardAmount or 0, currencyInfo.bonusRewardAmount or 0)
+				or ACCOUNT_PREVIOUSLY_COMPLETED_QUEST_BONUS_TOOLTIP
+		end
+	else
+		note = first and ACCOUNT_FIRST_TIME_QUEST_BONUS_TOOLTIP or ACCOUNT_PREVIOUSLY_COMPLETED_QUEST_BONUS_TOOLTIP
+	end
+	return "warbands-icon", note
+end
+
+-- Classifies QuestRewardSpellInfo into its special outline and concise subtitle (QuestInfo.lua GetRewardSpellBucketType).
+function W.ClassifySpell(info, enum)
+	local t = not issecretvalue(info.type) and info.type or nil
+	if info.garrFollowerID and not issecretvalue(info.garrFollowerID) then
+		return "gilt", "Companion", C.alert
+	elseif enum and (t == enum.Follower or t == enum.Companion) then
+		return "gilt", t == enum.Follower and "Follower" or "Companion", C.alert
+	elseif (enum and t == enum.Tradeskill) or Yes(info.isTradeskill) or Yes(info.isTradeskillSpell) then
+		return "spell", "New recipe", C.alert
+	elseif (enum and t == enum.Ability) or Yes(info.isBoostSpell) then
+		return "spell", "New ability", C.alert
+	elseif (enum and t == enum.Spell) or Yes(info.isSpellLearned) then
+		return "spell", "New spell", C.alert
+	elseif Yes(info.genericUnlock) or (enum and (t == enum.Unlock or t == enum.QuestlineUnlock
+		or t == enum.QuestlineReward or t == enum.QuestlineUnlockPart)) then
+		return "spell", "Unlocks", C.hot
+	elseif enum and t == enum.PossibleReward then
+		return "gilt", "Bonus reward", C.alert
+	end
+	return "aura", "Cast on you", W.ARCANE_INK
+end
+
+function W.SkillChip(list)
+	if type(GetRewardSkillPoints) ~= "function" then return end
+	local skillName, skillIcon, skillPoints = GetRewardSkillPoints()
+	if not (skillPoints and not issecretvalue(skillPoints) and skillPoints > 0 and skillIcon) then return end
+	local cleanName = (type(skillName) == "string" and not issecretvalue(skillName) and skillName ~= "") and skillName or nil
+	local title = cleanName and (BONUS_SKILLPOINTS or "%s Skill"):format(cleanName) or "Skill"
+	local tipText = cleanName and (BONUS_SKILLPOINTS_TOOLTIP or "+%d %s Skill Points"):format(skillPoints, cleanName) or nil
+	list[#list + 1] = {
+		icon = skillIcon, name = title, special = "skill", skillPoints = skillPoints,
+		sub = ("+%d skill %s"):format(skillPoints, skillPoints == 1 and "point" or "points"),
+		subInk = C.alert, tone = C.alert,
+		tip = tipText and function(tip) tip:SetText(tipText, 1, 1, 1) end or nil,
+	}
+end
+
+function W.CurrencyChips(list)
+	if not (C_QuestInfoSystem and C_QuestInfoSystem.GetQuestRewardCurrencies) then return end
+	local quest = GetQuestID()
+	for i, ci in ipairs(C_QuestInfoSystem.GetQuestRewardCurrencies(quest) or {}) do
+		if ci and ci.currencyID then
+			local name, texture, amount, quality = ci.name, ci.texture, ci.totalRewardAmount, ci.quality
+			if CurrencyContainerUtil and CurrencyContainerUtil.GetCurrencyContainerInfo then
+				name, texture, amount, quality = CurrencyContainerUtil.GetCurrencyContainerInfo(ci.currencyID, amount, name, texture, quality)
+			end
+			local ctxIcon, ctxNote = W.RewardContext(ci.questRewardContextFlags, ci)
+			local idx, curID = i, ci.currencyID
+			list[#list + 1] = {
+				icon = texture, name = name, count = amount, quality = quality,
+				sub = s.make == "window" and "Currency" or nil, contextIcon = ctxIcon,
+				tip = function(tip)
+					if tip.SetQuestCurrency then tip:SetQuestCurrency("reward", idx)
+					elseif tip.SetCurrencyByID then tip:SetCurrencyByID(curID) end
+					if ctxNote and GameTooltip_AddBlankLineToTooltip and GameTooltip_AddColoredLine then
+						GameTooltip_AddBlankLineToTooltip(tip)
+						GameTooltip_AddColoredLine(tip, ctxNote, QUEST_REWARD_CONTEXT_FONT_COLOR or HIGHLIGHT_FONT_COLOR)
+					end
+				end,
+			}
+		end
+	end
+end
+
+function W.ReputationChips(list)
+	if not (C_QuestOffer and C_QuestOffer.GetQuestOfferMajorFactionReputationRewards
+		and C_MajorFactions and C_MajorFactions.GetMajorFactionData) then
+		return
+	end
+	for _, rep in ipairs(C_QuestOffer.GetQuestOfferMajorFactionReputationRewards() or {}) do
+		if rep and rep.factionID and not issecretvalue(rep.factionID) then
+			local data = C_MajorFactions.GetMajorFactionData(rep.factionID)
+			if data and data.name then
+				local icon = data.textureKit and ("Interface\\Icons\\UI_MajorFaction_" .. data.textureKit) or "Interface\\Icons\\INV_Misc_Note_02"
+				local amt = rep.rewardAmount or 0
+				local fName, fID = data.name, data.factionID
+				list[#list + 1] = {
+					icon = icon, name = (QUEST_REPUTATION_REWARD_TITLE or "%s Reputation"):format(fName),
+					special = "gilt", sub = ("+%s Reputation"):format(W.Commas(amt)), subInk = C.alert, tone = C.alert,
+					tip = function(tip)
+						if GameTooltip_SetTitle then GameTooltip_SetTitle(tip, (QUEST_REPUTATION_REWARD_TITLE or "%s Reputation"):format(fName), HIGHLIGHT_FONT_COLOR, false) end
+						if C_Reputation and C_Reputation.IsAccountWideReputation and C_Reputation.IsAccountWideReputation(fID)
+							and REPUTATION_TOOLTIP_ACCOUNT_WIDE_LABEL and GameTooltip_AddColoredLine then
+							GameTooltip_AddColoredLine(tip, REPUTATION_TOOLTIP_ACCOUNT_WIDE_LABEL, ACCOUNT_WIDE_FONT_COLOR or HIGHLIGHT_FONT_COLOR)
+						end
+						if QUEST_REPUTATION_REWARD_TOOLTIP and GameTooltip_AddNormalLine then
+							GameTooltip_AddNormalLine(tip, QUEST_REPUTATION_REWARD_TOOLTIP:format(amt, fName))
+						end
+					end,
+				}
+			end
+		end
+	end
+end
+
+function W.TitleChip(list)
+	if type(GetRewardTitle) ~= "function" then return end
+	local title = GetRewardTitle()
+	if type(title) ~= "string" or issecretvalue(title) or title == "" then return end
+	list[#list + 1] = {
+		icon = "Interface\\Icons\\INV_Misc_Note_02", name = title,
+		special = "gilt", titleInk = C.alert, sub = "Title granted", subInk = W.PLAQUE_SUB, tone = C.alert,
+	}
+end
+
+function W.WarModeChip(list)
+	local id = GetQuestID()
+	if not (id and not issecretvalue(id) and id > 0 and C_QuestLog and C_QuestLog.QuestCanHaveWarModeBonus
+		and C_PvP and C_PvP.IsWarModeDesired and C_PvP.GetWarModeRewardBonus) then
+		return
+	end
+	if not (Yes(C_QuestLog.QuestCanHaveWarModeBonus(id)) and Yes(C_PvP.IsWarModeDesired())) then return end
+	local bonus = C_PvP.GetWarModeRewardBonus()
+	if not (bonus and not issecretvalue(bonus) and bonus > 0) then return end
+	local label = WAR_MODE_BONUS or "War Mode Bonus"
+	local pct = (PLUS_PERCENT_FORMAT or "+%d%%"):format(bonus)
+	list[#list + 1] = {
+		icon = "Interface\\Icons\\UI_WARMODE", name = label, count = pct,
+		titleInk = C.good, sub = ("%s reward bonus"):format(pct), subInk = C.good, tone = C.good,
+		tip = function(tip)
+			if GameTooltip_SetTitle then GameTooltip_SetTitle(tip, label, NORMAL_FONT_COLOR) end
+			if WAR_MODE_BONUS_QUEST and GameTooltip_AddColoredLine then
+				GameTooltip_AddColoredLine(tip, WAR_MODE_BONUS_QUEST, HIGHLIGHT_FONT_COLOR)
+			end
+		end,
+	}
+end
+
+function W.SessionBonusChip(list)
+	local id = GetQuestID()
+	if not (id and not issecretvalue(id) and id > 0 and C_QuestLog and C_QuestLog.QuestHasQuestSessionBonus
+		and Yes(C_QuestLog.QuestHasQuestSessionBonus(id))) then
+		return
+	end
+	local itemID = 171305
+	local name, link, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(itemID)
+	icon = icon or (C_Item.GetItemInfoInstant and select(5, C_Item.GetItemInfoInstant(itemID))) or "Interface\\Icons\\INV_Misc_Bag_10"
+	list[#list + 1] = {
+		icon = icon, name = name or "Party Sync Cache", quality = quality or 3, link = link,
+		special = "gilt", sub = "Party Sync bonus chance", subInk = C.alert, tone = C.alert,
+		tip = function(tip) if tip.SetItemByID then tip:SetItemByID(itemID) end end,
+	}
+end
+
+-- Remote / side communicator portrait transmitted on detail or turn-in quests (GetQuestPortraitGiver / GetQuestPortraitTurnIn).
+function W.QuestPortrait(kind)
+	local fn = (kind == "detail" and GetQuestPortraitGiver) or (kind == "reward" and GetQuestPortraitTurnIn) or nil
+	if type(fn) ~= "function" then return nil, nil, nil end
+	local portrait, text, name = fn()
+	if not portrait or issecretvalue(portrait) or portrait == 0 then return nil, nil, nil end
+	local cleanText = (type(text) == "string" and not issecretvalue(text) and text ~= "") and text or nil
+	local cleanName = (type(name) == "string" and not issecretvalue(name) and name ~= "") and name or nil
+	return portrait, cleanText, cleanName
+end
+
+function W.ShowPortraitCallout(kind)
+	local _, pText, pName = W.QuestPortrait(kind)
+	if not pText then return end
+	local speaker = Talk.Speaker(kind)
+	local curName = speaker and UnitName(speaker)
+	local prefix = (pName and (issecretvalue(curName) or pName ~= curName)) and (pName .. ": ") or ""
+	Para(prefix .. pText, s.make == "window" and W.dimInk or C.dim, 13)
+end
+
+function W.WaypointText()
+	local id = GetQuestID()
+	if not (id and not issecretvalue(id) and id > 0 and C_QuestLog and C_QuestLog.GetNextWaypointText) then return nil end
+	local wp = C_QuestLog.GetNextWaypointText(id)
+	if type(wp) ~= "string" or issecretvalue(wp) or wp == "" then return nil end
+	return (WAYPOINT_OBJECTIVE_FORMAT_OPTIONAL or "Optional: %s"):format(wp)
+end
+
+function W.QuestTimerText()
+	if type(GetQuestLogTimeLeft) ~= "function" then return nil end
+	local left = GetQuestLogTimeLeft()
+	if not (left and not issecretvalue(left) and left > 0) then return nil end
+	local fmt = type(SecondsToTime) == "function" and SecondsToTime(left) or W.Time(left)
+	return (TIME_REMAINING or "Time Remaining:") .. " " .. fmt
+end
+
+-- Special quest classifications for gossip/greeting rows (Legendary, Campaign, Calling, Important, Meta, Daily, Weekly, Repeatable).
+function W.QuestClassification(questID, info)
+	local cls = (questID and not issecretvalue(questID) and questID > 0
+		and C_QuestInfoSystem and C_QuestInfoSystem.GetQuestClassification)
+		and C_QuestInfoSystem.GetQuestClassification(questID) or nil
+	local enum = Enum and Enum.QuestClassification
+	local freqEnum = Enum and Enum.QuestFrequency
+	local freq = info and not issecretvalue(info.frequency) and info.frequency or nil
+	local isLegend = (info and Yes(info.isLegendary)) or (enum and cls == enum.Legendary)
+	local isCamp = enum and cls == enum.Campaign
+	local isCall = enum and cls == enum.Calling
+	local isImp = (info and Yes(info.isImportant)) or (enum and cls == enum.Important)
+	local isMeta = (info and Yes(info.isMeta)) or (enum and cls == enum.Meta)
+	local isDaily = not isMeta and freqEnum and freq == freqEnum.Daily
+	local isWeekly = not isMeta and freqEnum and freq == freqEnum.Weekly
+	local isRep = not isMeta and ((info and Yes(info.isRepeatable)) or (enum and cls == enum.Recurring)
+		or (freqEnum and freq == freqEnum.ResetByScheduler))
+	if isLegend then return "Legendary", "hot", W.LEGENDARY_MARK
+	elseif isCamp then return "Campaign", "alert", nil
+	elseif isCall then return "Calling", "alert", W.REPEAT_MARK
+	elseif isImp then return "Important", "hot", nil
+	elseif isMeta then return "Meta", "alert", W.REPEAT_MARK
+	elseif isDaily then return "Daily", nil, W.REPEAT_MARK
+	elseif isWeekly then return "Weekly", nil, W.REPEAT_MARK
+	elseif isRep then return "Repeatable", nil, W.REPEAT_MARK end
+	return nil, nil, nil
+end
+
+function W.QuestRowMeta(questID, info)
+	local tag, _, tint = W.QuestClassification(questID, info)
+	return tag, tint
+end
+
+-- Formats custom GossipOptionUIInfo states: Quest/Movie prepends, Locked/Unavailable/AlreadyComplete statuses,
+-- failureDescription notes/tooltips, and attached item/currency option rewards.
+function W.GossipOptionMeta(option)
+	local label = option.name
+	local flags = option.flags
+	local recFlags = Enum and Enum.GossipOptionRecFlags
+	if Readable(label) and flags and not issecretvalue(flags) and recFlags and FlagsUtil and FlagsUtil.IsSet then
+		local prepends = {}
+		if recFlags.QuestLabelPrepend and FlagsUtil.IsSet(flags, recFlags.QuestLabelPrepend) then
+			prepends[#prepends + 1] = QUEST_PREPEND or "(Quest)"
+		end
+		if recFlags.PlayMovieLabelPrepend and FlagsUtil.IsSet(flags, recFlags.PlayMovieLabelPrepend) then
+			prepends[#prepends + 1] = PLAY_MOVIE_PREPEND or "(Play Movie)"
+		end
+		if #prepends > 0 then
+			local pre = table.concat(prepends, " ")
+			label = GOSSIP_OPTION_PREPEND and GOSSIP_OPTION_PREPEND:format(pre, label) or (pre .. " " .. label)
+		end
+	end
+	local status = not issecretvalue(option.status) and option.status or nil
+	local stEnum = Enum and Enum.GossipOptionStatus
+	local locked = stEnum and status == stEnum.Locked
+	local unavail = stEnum and status == stEnum.Unavailable
+	local complete = stEnum and status == stEnum.AlreadyComplete
+	local blocked = locked or unavail
+	local fail = (type(option.failureDescription) == "string" and not issecretvalue(option.failureDescription)
+		and option.failureDescription ~= "") and option.failureDescription or nil
+	local note, why, tipFn = nil, nil, nil
+	if blocked then
+		note = (fail and #fail <= 34) and fail or (locked and (LOCKED or "Locked") or "Unavailable")
+		if fail then
+			local head = Readable(label) and label or (locked and "Locked" or "Unavailable")
+			tipFn = function(tip)
+				tip:SetText(head, 1, 1, 1)
+				tip:AddLine(fail, C.bad[1], C.bad[2], C.bad[3], true)
+			end
+		end
+	elseif complete then
+		why = COMPLETE or "Completed"
+	end
+	local rewards = type(option.rewards) == "table" and option.rewards or nil
+	if rewards and #rewards > 0 then
+		local r0 = rewards[1]
+		if r0 and r0.id and not issecretvalue(r0.id) then
+			local rType = not issecretvalue(r0.rewardType) and r0.rewardType or 0
+			local qty = (not issecretvalue(r0.quantity) and (r0.quantity or 1)) or 1
+			local curType = Enum and Enum.GossipOptionRewardType and Enum.GossipOptionRewardType.Currency or 1
+			local rName
+			if rType == curType and C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
+				local ci = C_CurrencyInfo.GetCurrencyInfo(r0.id)
+				rName = ci and ci.name
+				if not tipFn then tipFn = function(tip) if tip.SetCurrencyByID then tip:SetCurrencyByID(r0.id) end end end
+			elseif C_Item and C_Item.GetItemInfo then
+				rName = C_Item.GetItemInfo(r0.id)
+				if not tipFn then tipFn = function(tip) if tip.SetItemByID then tip:SetItemByID(r0.id) end end end
+			end
+			if not why and rName and not issecretvalue(rName) and rName ~= "" then
+				why = qty > 1 and ("%d\195\151 %s"):format(qty, rName) or rName
+			end
+		end
+	end
+	return label, blocked, blocked or complete, note, why, tipFn
+end
+
+-- NPC Friendship Reputation fact pill + rich tooltip for both Gossip and Quest pages (FriendshipStatusBar.lua).
+function W.FriendshipFact()
+	if not (C_GossipInfo and C_GossipInfo.GetFriendshipReputation) then return nil end
+	local rep = C_GossipInfo.GetFriendshipReputation(0)
+	if not (rep and rep.friendshipFactionID and not issecretvalue(rep.friendshipFactionID) and rep.friendshipFactionID > 0) then
+		return nil
+	end
+	local fID = rep.friendshipFactionID
+	local reaction = (type(rep.reaction) == "string" and not issecretvalue(rep.reaction) and rep.reaction ~= "") and rep.reaction or rep.name
+	if not reaction or issecretvalue(reaction) or reaction == "" then return nil end
+	local ranks = C_GossipInfo.GetFriendshipReputationRanks and C_GossipInfo.GetFriendshipReputationRanks(fID) or nil
+	local label = reaction
+	if ranks and not issecretvalue(ranks.maxLevel) and (ranks.maxLevel or 0) > 0 and not issecretvalue(ranks.currentLevel) then
+		label = ("%s (%d/%d)"):format(reaction, ranks.currentLevel, ranks.maxLevel)
+	end
+	local icon = (rep.texture and not issecretvalue(rep.texture) and rep.texture > 0) and rep.texture or "Interface\\Common\\friendship-heart"
+	return {
+		text = label, tone = "good", icon = icon,
+		tip = function(tip)
+			local cur = C_GossipInfo.GetFriendshipReputation(fID) or rep
+			local rk = C_GossipInfo.GetFriendshipReputationRanks and C_GossipInfo.GetFriendshipReputationRanks(fID) or ranks
+			local title = cur.name or reaction
+			if rk and (rk.maxLevel or 0) > 0 then
+				title = ("%s (%d / %d)"):format(title, rk.currentLevel or 0, rk.maxLevel)
+			end
+			tip:SetText(title, 1, 1, 1)
+			if cur.text and cur.text ~= "" then
+				tip:AddLine(" ")
+				tip:AddLine(cur.text, NORMAL_FONT_COLOR and NORMAL_FONT_COLOR.r or 1, NORMAL_FONT_COLOR and NORMAL_FONT_COLOR.g or 0.82, NORMAL_FONT_COLOR and NORMAL_FONT_COLOR.b or 0, true)
+			end
+			if cur.nextThreshold and cur.reactionThreshold then
+				local have = (cur.standing or 0) - cur.reactionThreshold
+				local span = cur.nextThreshold - cur.reactionThreshold
+				tip:AddLine(("%s (%d / %d)"):format(cur.reaction or reaction, have, span), 1, 1, 1, true)
+			elseif cur.reaction then
+				tip:AddLine(cur.reaction, 1, 1, 1, true)
+			end
+		end,
+	}
+end
+
+function W.QuestFacts(id)
+	local out = {}
+	local clsLabel, clsTone = W.QuestClassification(id, nil)
+	if clsLabel then out[#out + 1] = { text = clsLabel, tone = clsTone } end
+	if C_QuestLog and C_QuestLog.GetQuestTagInfo then
+		local tag = C_QuestLog.GetQuestTagInfo(id)
+		if tag and type(tag.tagName) == "string" and not issecretvalue(tag.tagName) and tag.tagName ~= "" and tag.tagName ~= clsLabel then
+			local tEnum = Enum and Enum.QuestTag
+			local tID = not issecretvalue(tag.tagID) and tag.tagID or nil
+			local tone = (tEnum and (tID == tEnum.Raid or tID == tEnum.Raid10 or tID == tEnum.Raid25 or tID == tEnum.Heroic)) and "bad"
+				or ((tEnum and (tID == tEnum.Dungeon or tID == tEnum.Group or tID == tEnum.PvP)) or Yes(tag.isElite)) and "alert" or nil
+			out[#out + 1] = { text = tag.tagName, tone = tone }
+		end
+	end
+	if type(QuestFlagsPVP) == "function" and Yes(QuestFlagsPVP()) then
+		local hasPvP = false
+		for _, f in ipairs(out) do if f.text == (PVP or "PvP") then hasPvP = true break end end
+		if not hasPvP then out[#out + 1] = { text = PVP or "PvP", tone = "bad" } end
+	end
+	return out
+end
+
+function W.InstallHyperlinks(frame)
+	if not (frame and frame.SetHyperlinksEnabled) or frame.shyLinksInstalled then return end
+	frame.shyLinksInstalled = true
+	frame:SetHyperlinksEnabled(true)
+	frame:SetScript("OnHyperlinkEnter", function(self, link)
+		if type(link) ~= "string" or issecretvalue(link) then return end
+		local linkType, linkData = strsplit(":", link, 2)
+		local title, body
+		if linkType == "questReplay" then
+			title, body = QUEST_SESSION_REPLAY_TOOLTIP_TITLE_ENABLED, QUEST_SESSION_REPLAY_TOOLTIP_BODY_ENABLED
+		elseif linkType == "questDisabled" then
+			title, body = QUEST_SESSION_ON_HOLD_TOOLTIP_TITLE, QUEST_SESSION_ON_HOLD_TOOLTIP_TEXT
+		elseif linkType == "item" or linkType == "spell" or linkType == "currency" or linkType == "quest" or linkType == "enchant" then
+			W.TipAt(self, false)
+			GameTooltip:SetHyperlink(link)
+			GameTooltip:Show()
+			I.Solid(GameTooltip)
+			return
+		elseif tonumber(linkData) and QuestUtil and QuestUtil.GetQuestTypeDetails then
+			local qID = tonumber(linkData)
+			local _, tagText = QuestUtil.GetQuestTypeDetails(qID)
+			title = tagText
+		end
+		if title then
+			W.TipAt(self, false)
+			GameTooltip:SetText(title, 1, 1, 1)
+			if body then GameTooltip:AddLine(body, nil, nil, nil, true) end
+			GameTooltip:Show()
+			I.Solid(GameTooltip)
+		end
+	end)
+	frame:SetScript("OnHyperlinkLeave", function() GameTooltip:Hide() end)
+end
+
+function W.CriteriaSpell()
+	if type(GetCriteriaSpell) ~= "function" then return nil end
+	local spellID, spellName, spellTexture, finished = GetCriteriaSpell()
+	if not (spellID and not issecretvalue(spellID) and spellID > 0 and spellTexture) then return nil end
+	return spellID, spellName, spellTexture, finished
+end
+
+function W.ShowCriteriaSpell(spellID, spellName, spellTexture, finished)
+	local done = Yes(finished)
+	if ui.y > 0 then ui.y = ui.y + 6 end
+	Tiles({ {
+		icon = spellTexture, name = spellName, spellID = spellID,
+		special = "spell", sub = done and "Learned" or (LEARN_SPELL_OBJECTIVE and LEARN_SPELL_OBJECTIVE:gsub(":%s*$", "") or "Learn spell"),
+		subInk = done and C.good or C.alert, tone = done and C.good or C.alert,
+		tip = function(tip) tip:SetSpellByID(spellID) end,
+	} })
+end
+
+-- Forged pill tokens for Money, XP, and Honor in window mode, sharing the reward plaques' specular bevel and shadow.
+function W.GainPill(index)
+	ui.gainPills = ui.gainPills or {}
+	local pill = ui.gainPills[index]
+	if pill then return pill end
+	pill = CreateFrame("Frame", nil, ui.body)
+	pill:SetHeight(26)
+	pill.drop = pill:CreateTexture(nil, "BACKGROUND", nil, 0)
+	pill.drop:SetColorTexture(1, 1, 1, 1)
+	Shy.Gradient(pill.drop, "VERTICAL", 0, 0, 0, 0, 0, 0, 0, 0.24)
+	pill.drop:SetPoint("TOPLEFT", pill, "BOTTOMLEFT", 1, 0)
+	pill.drop:SetPoint("TOPRIGHT", pill, "BOTTOMRIGHT", -1, 0)
+	pill.drop:SetHeight(2)
+	pill.fill = W.Snap(pill:CreateTexture(nil, "BACKGROUND", nil, 1))
+	pill.fill:SetAllPoints()
+	pill.sheen = pill:CreateTexture(nil, "BACKGROUND", nil, 2)
+	pill.sheen:SetColorTexture(1, 1, 1, 1)
+	pill.sheen:SetPoint("TOPLEFT", 1, -1)
+	pill.sheen:SetPoint("BOTTOMRIGHT", -1, 1)
+	pill.bevelTop = W.Snap(pill:CreateTexture(nil, "BORDER", nil, 0))
+	pill.bevelTop:SetPoint("TOPLEFT", 1, -1)
+	pill.bevelTop:SetPoint("TOPRIGHT", -1, -1)
+	pill.bevelTop:SetHeight(1)
+	pill.top = W.Snap(pill:CreateTexture(nil, "BORDER", nil, 1))
+	pill.top:SetPoint("TOPLEFT", 0, 0)
+	pill.top:SetPoint("TOPRIGHT", 0, 0)
+	pill.top:SetHeight(1)
+	pill.bot = W.Snap(pill:CreateTexture(nil, "BORDER", nil, 1))
+	pill.bot:SetPoint("BOTTOMLEFT", 0, 0)
+	pill.bot:SetPoint("BOTTOMRIGHT", 0, 0)
+	pill.bot:SetHeight(1)
+	pill.left = W.Snap(pill:CreateTexture(nil, "BORDER", nil, 1))
+	pill.left:SetPoint("TOPLEFT", 0, -1)
+	pill.left:SetPoint("BOTTOMLEFT", 0, 1)
+	pill.left:SetWidth(1)
+	pill.right = W.Snap(pill:CreateTexture(nil, "BORDER", nil, 1))
+	pill.right:SetPoint("TOPRIGHT", 0, -1)
+	pill.right:SetPoint("BOTTOMRIGHT", 0, 1)
+	pill.right:SetWidth(1)
+	pill.accent = W.Snap(pill:CreateTexture(nil, "BORDER", nil, 2))
+	pill.accent:SetPoint("TOPLEFT", 0, -1)
+	pill.accent:SetPoint("BOTTOMLEFT", 0, 1)
+	pill.accent:SetWidth(2)
+	pill.icon = pill:CreateTexture(nil, "ARTWORK")
+	pill.icon:SetSize(15, 15)
+	pill.icon:SetPoint("LEFT", 8, 0)
+	pill.icon:Hide()
+	pill.text = Shadowed(pill:CreateFontString(nil, "OVERLAY"))
+	pill.text:SetFontObject(UI.TextFont(UI.TYPE.label))
+	pill.text:Hide()
+	pill:SetScript("OnEnter", TipOn)
+	pill:SetScript("OnLeave", TipOff)
+	pill:SetScript("OnHide", TipOff)
+	ui.gainPills[index] = pill
+	return pill
+end
+
+function W.LayGains(coins, gain, honor)
+	ui.gainPills = ui.gainPills or {}
+	local onPaper = W.lightPaper == true
+	local x, count = 0, 0
+	local function Add(fs, text, accentColor, iconFile, tipFn)
+		count = count + 1
+		local pill = W.GainPill(count)
+		local padLeft = iconFile and 27 or 10
+		local label = fs or pill.text
+		if fs then
+			pill.text:Hide()
+			if fs:GetParent() ~= pill then fs:SetParent(pill) end
+			fs.ax = nil
+			fs:ClearAllPoints()
+			fs:SetPoint("LEFT", pill, "LEFT", padLeft, 0)
+			UI.Ink(fs, C.head)
+			Arriving(fs)
+		else
+			pill.text:SetText(text or "")
+			pill.text:ClearAllPoints()
+			pill.text:SetPoint("LEFT", pill, "LEFT", padLeft, 0)
+			UI.Ink(pill.text, C.head)
+			pill.text:Show()
+		end
+		if iconFile then
+			pill.icon:SetTexture(iconFile)
+			pill.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			pill.icon:Show()
+		else
+			pill.icon:Hide()
+		end
+		pill.drop:SetShown(onPaper)
+		pill.bevelTop:SetColorTexture(1, 0.96, 0.88, 0.10)
+		Shy.Gradient(pill.sheen, "HORIZONTAL", accentColor[1], accentColor[2], accentColor[3], 0.12, accentColor[1], accentColor[2], accentColor[3], 0)
+		if onPaper then
+			pill.fill:SetColorTexture(0.11, 0.08, 0.06, 0.90)
+			for _, bar in ipairs({ pill.top, pill.bot, pill.left, pill.right }) do
+				bar:SetColorTexture(0.44, 0.33, 0.21, 0.68)
+			end
+		else
+			pill.fill:SetColorTexture(0.05, 0.05, 0.07, 0.54)
+			for _, bar in ipairs({ pill.top, pill.bot, pill.left, pill.right }) do
+				bar:SetColorTexture(0.30, 0.32, 0.38, 0.52)
+			end
+		end
+		pill.accent:SetColorTexture(accentColor[1], accentColor[2], accentColor[3], 0.88)
+		local tw = label:GetStringWidth()
+		if issecretvalue(tw) or not tw or tw <= 0 then tw = 56 end
+		local wide = math.ceil(padLeft + tw + 11)
+		pill:SetWidth(wide)
+		pill.tip = tipFn
+		pill:EnableMouse(tipFn ~= nil)
+		Stand(pill, x, ui.y, tipFn ~= nil)
+		x = x + wide + 8
+	end
+	if coins then
+		Add(ui.money, nil, C.alert, nil, nil)
+	end
+	if gain then
+		Add(ui.xp, nil, { 0.68, 0.44, 0.98 }, "Interface\\Icons\\XP_Icon", nil)
+	end
+	if honor then
+		local faction = type(UnitFactionGroup) == "function" and UnitFactionGroup("player")
+		local icon = (not issecretvalue(faction) and faction == "Horde")
+			and "Interface\\Icons\\PVPCurrency-Honor-Horde" or "Interface\\Icons\\PVPCurrency-Honor-Alliance"
+		local honorCur = Constants and Constants.CurrencyConsts and Constants.CurrencyConsts.HONOR_CURRENCY_ID
+		Add(nil, W.Commas(honor) .. " " .. (HONOR or "Honor"), C.bad, icon,
+			honorCur and function(tip) if tip.SetCurrencyByID then tip:SetCurrencyByID(honorCur) end end or nil)
+	end
+	for i = count + 1, #ui.gainPills do ui.gainPills[i]:Hide() end
+end
 
 function W.Ink(fs, ink)
 	UI.FaceInk(fs, W.page or W.ground or ui.box, W.paperFace or C.bg, ink or W.textInk or C.text)
@@ -2991,6 +4470,90 @@ function W.Snap(region)
 	region:SetSnapToPixelGrid(true)
 	region:SetTexelSnappingBias(0)
 	return region
+end
+
+function W.HideWordMark()
+	if not ui.wordMarks then return end
+	for _, m in ipairs(ui.wordMarks) do
+		m.wash:Hide()
+		m.line:Hide()
+		m.shade:Hide()
+	end
+end
+
+function W.ShowWordMark(ink, from, to)
+	if W.wordSpanMute or not (ui.reader and ui.text and ui.text.CalculateScreenAreaFromCharacterSpan
+		and type(ink) == "string" and from and to and from <= to) then
+		W.HideWordMark()
+		return
+	end
+	local ok, areas = pcall(ui.text.CalculateScreenAreaFromCharacterSpan, ui.text, from, to + 1)
+	if not ok then
+		W.wordSpanMute = true
+		W.HideWordMark()
+		geterrorhandler()(areas)
+		return
+	end
+	if type(areas) ~= "table" or issecretvalue(areas) or #areas == 0 then
+		W.HideWordMark()
+		return
+	end
+	local r = (tonumber(ink:sub(5, 6), 16) or 255) / 255
+	local g = (tonumber(ink:sub(7, 8), 16) or 209) / 255
+	local b = (tonumber(ink:sub(9, 10), 16) or 0) / 255
+	local light = s.make == "window" and W.lightPaper == true
+	local per = UI.Per(ui.reader)
+	local barH = UI.Px(1.6, per, 1)
+	local shadeH = UI.Px(1, per, 1)
+	ui.wordMarks = ui.wordMarks or {}
+	ui.reader.wordMarks = ui.wordMarks
+	local shown = 0
+	for i = 1, min(#areas, 2) do
+		local a = areas[i]
+		if type(a) == "table" and not issecretvalue(a.left) and not issecretvalue(a.bottom)
+			and not issecretvalue(a.width) and not issecretvalue(a.height)
+			and type(a.left) == "number" and type(a.bottom) == "number"
+			and type(a.width) == "number" and type(a.height) == "number"
+			and a.width > 1 and a.height > 0 then
+			shown = shown + 1
+			local m = ui.wordMarks[shown]
+			if not m then
+				m = {
+					wash = W.Snap(ui.reader:CreateTexture(nil, "BACKGROUND")),
+					shade = W.Snap(ui.reader:CreateTexture(nil, "OVERLAY", nil, 1)),
+					line = W.Snap(ui.reader:CreateTexture(nil, "OVERLAY", nil, 2)),
+				}
+				ui.wordMarks[shown] = m
+			end
+			m.wash:SetColorTexture(r, g, b, light and 0.10 or 0.14)
+			m.wash:ClearAllPoints()
+			m.wash:SetPoint("BOTTOMLEFT", ui.text, "BOTTOMLEFT", a.left - 2, a.bottom)
+			m.wash:SetPoint("TOPRIGHT", ui.text, "BOTTOMLEFT", a.left + a.width + 2, a.bottom + a.height)
+			m.wash:Show()
+
+			m.line:SetColorTexture(r, g, b, light and 0.85 or 0.90)
+			m.line:ClearAllPoints()
+			m.line:SetPoint("BOTTOMLEFT", ui.text, "BOTTOMLEFT", a.left, a.bottom - barH * 0.5)
+			m.line:SetPoint("TOPRIGHT", ui.text, "BOTTOMLEFT", a.left + a.width, a.bottom + barH * 0.5)
+			m.line:Show()
+
+			if light then
+				m.shade:SetColorTexture(0.14, 0.08, 0.03, 0.24)
+			else
+				m.shade:SetColorTexture(0, 0, 0, 0.55)
+			end
+			m.shade:ClearAllPoints()
+			m.shade:SetPoint("BOTTOMLEFT", ui.text, "BOTTOMLEFT", a.left + shadeH * 0.5, a.bottom - barH * 0.5 - shadeH)
+			m.shade:SetPoint("TOPRIGHT", ui.text, "BOTTOMLEFT", a.left + a.width + shadeH * 0.5, a.bottom - barH * 0.5)
+			m.shade:Show()
+		end
+	end
+	for i = shown + 1, #ui.wordMarks do
+		local m = ui.wordMarks[i]
+		m.wash:Hide()
+		m.line:Hide()
+		m.shade:Hide()
+	end
 end
 
 function W.VoiceMenu(owner)
@@ -3307,16 +4870,35 @@ function W.Shelled:Pills(facts, y, from)
 				pill.edge:SetPoint("TOPLEFT")
 				pill.edge:SetPoint("BOTTOMLEFT")
 				pill.edge:SetWidth(2)
+				pill.icon = pill:CreateTexture(nil, "ARTWORK")
+				pill.icon:SetSize(12, 12)
+				pill.icon:SetPoint("LEFT", 6, 0)
+				pill.icon:Hide()
 				pill.text = Shadowed(pill:CreateFontString(nil, "OVERLAY"))
 				pill.text:SetFontObject(UI.TextFont(UI.TYPE.note))
 				pill.text:SetPoint("LEFT", 8, 0)
 				pill.text:SetWordWrap(false)
+				pill:SetScript("OnEnter", TipOn)
+				pill:SetScript("OnLeave", TipOff)
+				pill:SetScript("OnHide", TipOff)
 				self.pills[shown + 1] = pill
 			end
+			local hasIcon = fact.icon ~= nil
+			pill.text:ClearAllPoints()
+			pill.text:SetPoint("LEFT", hasIcon and 21 or 8, 0)
 			pill.text:SetText(fact.text)
-			local wide = math.ceil(pill.text:GetStringWidth() + 16)
+			local wide = math.ceil(pill.text:GetStringWidth() + (hasIcon and 29 or 16))
 			if x + wide > room then break end
 			shown = shown + 1
+			if hasIcon then
+				pill.icon:SetTexture(fact.icon)
+				pill.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+				pill.icon:Show()
+			else
+				pill.icon:Hide()
+			end
+			pill.tip = fact.tip
+			pill:EnableMouse(fact.tip ~= nil)
 			local tone = W.TONE[fact.tone]
 			UI.Paint(pill.fill, tone or C.text, tone and 0.16 or 0.07)
 			UI.Paint(pill.edge, tone or C.dim, 0.9)
@@ -3953,6 +5535,11 @@ function W.Make(make)
 	if ui.model:IsVisible() and ui.face then Frame() end
 	ui.text:SetFontObject(UI.TextFont(math.floor(W.Words() * I.TextSize() + 0.5)))
 	ui.text:SetSpacing(window and 3 or 2)
+	if not window then
+		for _, fs in ipairs({ ui.money, ui.xp }) do
+			if fs:GetParent() ~= ui.body then fs:SetParent(ui.body) end
+		end
+	end
 	if window then
 		W.Width()
 	else
@@ -4019,20 +5606,32 @@ end
 
 -- The band: a quest's title, an addon's word on it and the pills; on a list, the speaker and what waits there.
 function W.Band()
-	local quest = ui.title:IsShown()
+	W.InstallHyperlinks(ui.reader)
+	W.InstallHyperlinks(ui.body)
+	local quest = s.kind ~= "gossip" and s.kind ~= "greeting"
 	W.role:SetShown(not quest)
 	W.sub:SetShown(not quest)
+	local friend = W.FriendshipFact()
 	if quest then
 		local list = {}
+		local seen = {}
+		local function PushFact(fact)
+			if type(fact) == "table" and type(fact.text) == "string" and fact.text ~= "" and not seen[fact.text] then
+				seen[fact.text] = true
+				list[#list + 1] = fact
+			end
+		end
 		local id = GetQuestID()
 		if id and not issecretvalue(id) and id > 0 then
 			for _, key in ipairs(Ask.facts) do
 				local ok, facts = pcall(Ask.facts[key], id, s.kind)
 				if ok and type(facts) == "table" then
-					for _, fact in ipairs(facts) do list[#list + 1] = fact end
+					for _, fact in ipairs(facts) do PushFact(fact) end
 				end
 			end
+			for _, fact in ipairs(W.QuestFacts(id)) do PushFact(fact) end
 		end
+		if friend then PushFact(friend) end
 		local off = ui.off:IsShown()
 		local pills = W.shell:Pills(list, off and -54 or -45)
 		local titleY = off and -10 or (pills > 0 and -15 or -29)
@@ -4063,6 +5662,7 @@ function W.Band()
 			if going > 0 then pills[#pills + 1] = { text = ("%d in progress"):format(going) } end
 			local svc = s.kind == "gossip" and s.service and OPTIONS.service[s.service]
 			if svc then pills[#pills + 1] = { text = svc.label, tone = svc.tone } end
+			if friend then pills[#pills + 1] = friend end
 			if role ~= "" and place ~= "" then pills[#pills + 1] = { text = place } end
 		end
 		local shown = W.shell:Pills(pills, -44)
@@ -4482,6 +6082,7 @@ function W.BookShow(at, withSound)
 		local text = s.pages[entry.speech]
 		Say(ui.text, text)
 		s.voiceText = nil
+		W.HideWordMark()
 		s.revealing = false
 		ui.text:SetAlphaGradient(Readable(text) and max(PACE.whole, strlenutf8(text) + PACE.spread) or PACE.whole, PACE.spread)
 		ui.reader:SetScript("OnUpdate", nil)
@@ -4503,6 +6104,7 @@ function W.BookShow(at, withSound)
 			W.divider:Hide()
 		end
 	else
+		W.HideWordMark()
 		ui.reader:Hide()
 		W.divider:Hide()
 	end
@@ -4556,7 +6158,7 @@ function W.Fit(answerNeed)
 	Mark(s.kind)
 	W.Surface()
 	W.BookBuild(s.rawWords, answerNeed)
-	W.BookShow(1, false)
+	W.BookShow(s.shownGen == s.gen and W.bookAt or 1, false)
 	W.Band()
 	W.Foot()
 end
@@ -4701,8 +6303,14 @@ function Decide()
 		Shut(true)
 		return
 	end
-	-- The game kept its window shut (it answered the page itself, or another window is in the way).
-	if not Window(kind):IsShown() then return end
+	-- The game kept its window shut (it answered the page itself, or opened a CustomGossipFrameManager UI instead).
+	if not Window(kind):IsShown() then
+		local customMgr = kind == "gossip" and rawget(_G, "CustomGossipFrameManager")
+		if s.open and customMgr and customMgr.customFrame and customMgr.customFrame:IsShown() then
+			Shut()
+		end
+		return
+	end
 	-- Answered by someone else as it came (or picked for you): wait for what comes of it, but not for ever.
 	if s.heardAt and s.heardAt >= s.pageAt then
 		local left = PACE.wait - (GetTime() - s.pageAt)
@@ -4824,10 +6432,13 @@ events:SetScript("OnEvent", function(_, event, arg)
 		if s.want then C_Timer.After(0, Apply) end
 		return
 	end
-	if event == "QUEST_ITEM_UPDATE" or event == "QUEST_LOG_UPDATE" then
-		-- Names and pictures that weren't loaded yet; a quest's state in a list.
+	if event == "QUEST_ITEM_UPDATE" or event == "QUEST_LOG_UPDATE" or event == "LEARNED_SPELL_IN_SKILL_LINE"
+		or event == "GOSSIP_OPTIONS_REFRESHED" then
+		-- Names and pictures that weren't loaded yet; a quest's state in a list; a spell learned or gossip options refreshed live.
 		if s.open and s.shownGen == s.gen then
-			if event == "QUEST_ITEM_UPDATE" or s.kind == "gossip" or s.kind == "greeting" then
+			if event == "GOSSIP_OPTIONS_REFRESHED" then
+				if s.kind == "gossip" then Talk.Refresh() end
+			elseif event ~= "QUEST_LOG_UPDATE" or s.kind == "gossip" or s.kind == "greeting" then
 				Talk.Refresh()
 			end
 			ui.Missing()
@@ -4854,9 +6465,10 @@ events:SetScript("OnEvent", function(_, event, arg)
 	-- A closed page waits a moment: the next one often follows (a quest picked from a list).
 	Soon(s.kind and 0 or linger)
 end)
-for _, event in ipairs({ "PLAYER_LOGIN", "GOSSIP_SHOW", "GOSSIP_CLOSED", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS",
-	"QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ITEM_UPDATE", "QUEST_LOG_UPDATE", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-	"UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+for _, event in ipairs({ "PLAYER_LOGIN", "GOSSIP_SHOW", "GOSSIP_CLOSED", "GOSSIP_OPTIONS_REFRESHED",
+	"QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS",
+	"QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ITEM_UPDATE", "QUEST_LOG_UPDATE", "LEARNED_SPELL_IN_SKILL_LINE",
+	"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
 	events:RegisterEvent(event)
 end
 
@@ -5023,6 +6635,7 @@ function ui.Voice()
 			s.voiceText = nil
 			Say(ui.text, s.pages[s.page])
 		end
+		W.HideWordMark()
 		if s.voicing then
 			s.voicing = nil
 			Hush()
@@ -5030,8 +6643,11 @@ function ui.Voice()
 		return
 	end
 	local ink = Shy.Voice.LitInk(s.make == "window" and W.paperFace or nil)
-	local at, text = Shy.Voice.Read(s.pages, s.pageAt, s.page, ink)
-	if not at then return end
+	local at, text, wordFrom, wordTo = Shy.Voice.Read(s.pages, s.pageAt, s.page, ink)
+	if not at then
+		W.HideWordMark()
+		return
+	end
 	s.voicing = true
 	if s.revealing then Finish() end
 	if at > s.page and at > (s.voiced or 1) then
@@ -5047,14 +6663,25 @@ function ui.Voice()
 			ShowPage(at)
 		end
 		if s.revealing then Finish() end
-		at, text = Shy.Voice.Read(s.pages, s.pageAt, s.page, ink)
+		at, text, wordFrom, wordTo = Shy.Voice.Read(s.pages, s.pageAt, s.page, ink)
 	end
-	if text and text ~= s.voiceText then
-		s.voiceText = text
-		ui.text:SetText(text)
-	elseif not text and s.voiceText then
-		s.voiceText = nil
-		Say(ui.text, s.pages[s.page])
+	if text then
+		local curW = ui.text:GetWidth()
+		if text ~= s.voiceText then
+			s.voiceText = text
+			ui.text:SetText(text)
+			W.wordWidth = curW
+			W.ShowWordMark(ink, wordFrom, wordTo)
+		elseif W.wordWidth ~= curW then
+			W.wordWidth = curW
+			W.ShowWordMark(ink, wordFrom, wordTo)
+		end
+	else
+		if s.voiceText then
+			s.voiceText = nil
+			Say(ui.text, s.pages[s.page])
+		end
+		W.HideWordMark()
 	end
 	Settle("hush")
 	ui.sealLight:SetAlpha(PACE.lightLow + PACE.lightSpeak * (0.5 - 0.5 * math.cos(2 * math.pi * GetTime() / PACE.breath)))

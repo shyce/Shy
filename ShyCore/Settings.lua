@@ -25,6 +25,7 @@
 --   key        where it is kept: a name in T.db, or a path ("card.shown"). The list reads, writes and resets it,
 --              and its default is the one in the addon's defaults
 --   get, set   for one read or written its own way. With no key, `default` says what a reset puts back
+--   preset     { all = ..., default = ..., game = ... } when a Home start preset changes what the default is
 --   id         its name when it has no key, for Shy.Settings.Entry
 --   label     one to four words                desc    one sentence: what changes on your screen. It may be a
 --              function, for a sentence that says how things stand now; so may a button's word
@@ -85,13 +86,13 @@ local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, ma
 -- with no sentence; SAYS: a sentence's line; TAIL: under an addon's last row. PAD: a row's own margin.
 -- FEW: a choice of this many at most stands side by side, where every word fits; SEG, SEG_LETTER: a side's
 -- width, and what each letter of its longest word adds. CONTROL: the widest a choice side by side is; GROOVE: a slider's
--- groove (its value stands before it, as wide as it needs); ROOM: between a row's words and its control; BACK: what
--- a row's way back takes of its label's line. EASE: how fast the column's mark glides, per second. LETTER: about how wide a letter of a sentence is, to cut one to its line. READ: ms a
+-- groove (its value stands before it, as wide as it needs); ROOM: between a row's words and its control; BACK: the
+-- scroll bar's own track, all of its room the list keeps clear (a row's way back stands between its control and it). EASE: how fast the column's mark glides, per second. LETTER: about how wide a letter of a sentence is, to cut one to its line. READ: ms a
 -- frame spent reading words into the search. SURE: a sentence this many times shorter or longer than its line,
 -- by its letters, is one line or two without being measured. STEP: ms a frame a piece of your own of many parts
 -- is made in.
 local S = { TOP = 40, NAV = 164, GAP = 20, BAR = 14, LINE = 22, CAP = 24, HEAD = 50, SECTION = 30, ROW = 28, SAYS = 13,
-	TAIL = 18, PAD = 14, CONTROL = 220, GROOVE = 168, ROOM = 18, BACK = 6, FIELD = 28, COUNT = 96, EASE = 14, MARK = 2, LETTER = 5.6, READ = 1, SURE = 1.3,
+	TAIL = 18, PAD = 14, CONTROL = 220, GROOVE = 168, ROOM = 18, BACK = 4, FIELD = 28, COUNT = 96, EASE = 14, MARK = 2, LETTER = 5.6, READ = 1, SURE = 1.3,
 	SWITCH = 36, SWATCH = 38, PICK = 180, BUTTON = 96, NOTE = 8, SUB = 16, FEW = 3, SEG = 22, SEG_LETTER = 8, STEP = 2 }
 local KEPT = { toggle = true, slider = true, choice = true, color = true, text = true }
 local WIDE = { toggle = S.SWITCH, color = S.SWATCH, text = S.PICK, action = S.BUTTON, door = S.BUTTON }
@@ -187,6 +188,8 @@ end
 
 function Settings.Default(m)
 	local e = m.e
+	local preset = e.preset and Shy.Setup and Shy.Setup.Preset and Shy.Setup.Preset()
+	if preset and e.preset[preset] ~= nil then return e.preset[preset] end
 	local default = e.default
 	if type(default) == "function" then default = default() end
 	if default == nil and m.path then default = Read(m.group.addon.defaults or {}, m.path) end
@@ -880,7 +883,7 @@ local function Tell(row)
 	end
 	-- (A label is cut where the control begins. One that fits keeps no width of its own: a box pinned to its
 	-- measured width snaps to the pixel where the row stands, and may lose its last letter to "...".)
-	local line = wide - (row.back and S.BACK or 0)
+	local line = wide
 	row.label:SetWidth(0)
 	row.label:SetText(label)
 	local need = row.label:GetUnboundedStringWidth() or 0
@@ -940,7 +943,7 @@ local function Fresh(row)
 	row.off, row.why = not on, why
 	local v1, v2, v3 = Holds(m)
 	local changed = row.dot ~= nil and Settings.Changed(m) or false
-	local back = row.back ~= nil and drawing.lit == row and changed or false
+	local back = row.back ~= nil and on and changed or false
 	if row.shows and v1 ~= ALWAYS and row.v1 == v1 and row.v2 == v2 and row.v3 == v3 and row.on == on
 		and row.changed == changed and row.lit == back and row.inked == room.inked then return end
 	row.shows, row.v1, row.v2, row.v3, row.on, row.changed, row.lit, row.inked = true, v1, v2, v3, on, changed, back, room.inked
@@ -956,7 +959,7 @@ local function Base(m)
 	row:SetSize(drawing.listW, m.h)
 	row:Hide()
 	row.m = m
-	row.light = UI.RowLight(row)
+	row.light = UI.RowLight(row, { right = S.BAR - S.BACK })
 	row.label = UI.Text(row, "", UI.TYPE.label)
 	row.label:SetPoint("TOPLEFT", S.PAD + (m.e.sub and S.SUB or 0), -6)
 	row.label:SetWordWrap(false)
@@ -975,7 +978,8 @@ local function Says(row)
 	row.where:SetWordWrap(false)
 end
 
--- A kept setting's own marks: a dot while it isn't as it shipped, and under the mouse a way back.
+-- A kept setting's own marks: a dot while it isn't as it shipped, and a way back at the row's right, past its
+-- control, while it can be put back.
 local function Marks(row)
 	local m = row.m
 	row.dot = row:CreateTexture(nil, "ARTWORK")
@@ -986,7 +990,7 @@ local function Marks(row)
 	row.dot:Hide()
 	local back = CreateFrame("Button", nil, row)
 	back:SetSize(16, 16)
-	back:SetPoint("LEFT", row.where, "RIGHT", 4, 1)
+	back:SetPoint("CENTER", row, "RIGHT", (S.BAR - S.BACK - S.PAD) / 2, 0)
 	back.glyph = back:CreateTexture(nil, "ARTWORK")
 	back.glyph:SetPoint("CENTER")
 	UI.GlyphArt(back.glyph, "reset")
@@ -1379,19 +1383,17 @@ local function Draw(item, may)
 	return row, made
 end
 
--- The row under the mouse: lit, its way back to the default in reach, its sentence whole where it was cut.
+-- The row under the mouse: lit, its sentence whole where it was cut.
 local function Over(item)
 	local was = room.lit
 	if was then
 		if was.light then was.light:Set(false, false) end
-		if was.back then was.back:Hide() end
 		UI.TipHide(was)
 	end
 	local row = item and item.e and item.row or nil
 	room.lit = row
 	if not row then return end
 	if row.light then row.light:Set(true, false) end
-	if row.back then row.back:SetShown(Settings.Changed(row.m)) end
 	local m = row.m
 	if row.why then
 		-- Out of use: why, before anything else.
@@ -1697,7 +1699,8 @@ local function Fill(fresh, cut)
 end
 
 local function Lay(wide, tall)
-	local listW = wide - S.NAV - S.GAP - S.BAR
+	local left = S.NAV + S.GAP / 2 + 2
+	local listW = wide - left - S.BAR
 	local under = tall - S.TOP
 	if room.wide == wide and room.tall == tall then return end
 	local widened = room.listW ~= listW
@@ -1757,8 +1760,8 @@ local function Create()
 	rule:SetPoint("BOTTOM", host, "BOTTOM", 0, 0)
 
 	room.listW = 400
-	room.list = UI.List(host, 400, 300, { draw = Draw, over = Over, onPlace = Spy })
-	room.list.scroll:SetPoint("TOPLEFT", S.NAV + S.GAP, -S.TOP)
+	room.list = UI.List(host, 400, 300, { draw = Draw, over = Over, onPlace = Spy, bar = S.BACK })
+	room.list.scroll:SetPoint("TOPLEFT", S.NAV + S.GAP / 2 + 2, -S.TOP)
 	room.empty = UI.Text(host, "", UI.TYPE.label, false, C.dim)
 	room.empty:SetPoint("TOP", room.list.scroll, "TOP", 0, -60)
 	room.empty:Hide()
@@ -1854,6 +1857,8 @@ end)
 function Settings.Open()
 	Hub.Open("settings")
 end
+
+Shy:On("SHY_SETUP_SAVED", Redraw)
 
 -- The room at an addon's settings: where they stand in the whole list, nothing looked for.
 function Settings.Show(addon)

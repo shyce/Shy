@@ -44,8 +44,9 @@ local function Soon()
 	return soon
 end
 
-local function Label(parent, size)
-	return UI.Words(parent, UI.NameFont(size, "OUTLINE"), INK, { world = true, justify = "CENTER" })
+-- A time or a count on an icon, in the number face; words (a name) in the names' face.
+local function Label(parent, size, words)
+	return UI.Words(parent, (words and UI.NameFont or UI.NumberFont)(size, "OUTLINE"), INK, { world = true, justify = "CENTER" })
 end
 
 -- A number on an icon `size` across: inside its frame's inner face, a pixel clear of it, at the size the widest it
@@ -57,6 +58,33 @@ local function Number(parent, to, point, size, widest, most)
 	local fs = Label(parent, text)
 	Slot.SeatNumber(fs, to, point, face + (per and 1 / per or 1), text)
 	return fs
+end
+
+-- A time over an icon's foot on a frame's row: fitted to the icon's whole width, not inside its frame (on a small icon
+-- the face leaves room for too small a time to read). Seconds fit the icon; minutes may reach a hair into the gap
+-- either side, never to the next icon. As large as T.db.frameText at most. Each is kept to be fitted again when that
+-- changes (K.Numbers).
+local inTimes = setmetatable({}, { __mode = "k" })   -- font string -> { cell, size, gap }
+function K.InTime(fs, cell, size, gap)
+	local per = Shy.Per(UIParent)
+	local px = per and 1 / per or 1
+	local most = ns.T.db.frameText or 10
+	local text = math.min(Slot.NumberSize(size, "90s", most, per), Slot.NumberSize(size + gap - px, Slot.WIDEST.time, most, per))
+	fs:SetFontObject(UI.NumberFont(text, "OUTLINE"))
+	UI.Ink(fs, INK)   -- (a font object brings its own color)
+	Slot.SeatNumber(fs, cell, "BOTTOM", px, text, nil, Slot.Face(size) * 0.5 + px)
+	local was = inTimes[fs]
+	if was then
+		was[1], was[2], was[3] = cell, size, gap
+	else
+		inTimes[fs] = { cell, size, gap }
+	end
+end
+
+-- The number size changed: every time on a frame's row fitted again. Ours alone, made on the game's buttons: out of a
+-- fight (the caller waits for it).
+function K.Numbers()
+	for fs, at in pairs(inTimes) do K.InTime(fs, at[1], at[2], at[3]) end
 end
 
 -- How far up a time beside an icon stands, so its figures' middle is level with the icon's.
@@ -376,6 +404,7 @@ function K.Maker(spec)
 					Slot.Ring(cooldown, { color = { Theme.Accent() } })
 				end
 			else
+				cooldown:SetDrawEdge(true)
 				cooldown:SetReverse(true)                -- the shade grows as time runs out
 				Slot.Swipe(cooldown)
 			end
@@ -404,10 +433,18 @@ function K.Maker(spec)
 			fade:SetHeight(size * 0.52)
 			fade:SetColorTexture(1, 1, 1)
 			fade:SetGradient("VERTICAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0))
-			local time = Number(over, icon, "BOTTOM", size, Slot.WIDEST.time, math.max(9, math.floor(size * 0.36 + 0.5)))
+			local time = Number(over, icon, "BOTTOM", size, Slot.WIDEST.time, math.max(10, math.floor(size * 0.42 + 0.5)))
 			button:SetDurationText(time, Timed(time))
 		elseif spec.time == "in" then
-			local time = Number(over, cell, "BOTTOM", size, Slot.WIDEST.time, math.max(9, math.floor(size * 0.42 + 0.5)))
+			-- The same fade under it as "foot": a time over a bright icon must still read.
+			local fade = over:CreateTexture(nil, "BACKGROUND")
+			fade:SetPoint("BOTTOMLEFT", cell, "BOTTOMLEFT")
+			fade:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT")
+			fade:SetHeight(size * 0.44)
+			fade:SetColorTexture(1, 1, 1)
+			fade:SetGradient("VERTICAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0))
+			local time = Label(over, 10)
+			K.InTime(time, cell, size, spec.gap or 2)
 			button:SetDurationText(time, Timed(time))   -- "19m", not the game's "19 m"
 		end
 		local count = Number(over, cell, "TOPRIGHT", size, Slot.WIDEST.stack, Slot.CountSize(size))
@@ -558,7 +595,7 @@ function K.BarMaker(spec)
 			button:SetDurationText(time, Timed(time))
 		end
 		-- The name takes the bar up to the time.
-		local name = Label(over, 11)
+		local name = Label(over, 11, true)
 		name:SetJustifyH("LEFT")
 		name:SetWordWrap(false)
 		name:SetPoint("LEFT", bar, "LEFT", 4, 0)
@@ -629,9 +666,9 @@ local function Foot(e, size)
 	e.shade:SetHeight(size * 0.52)
 	local face = Slot.Face(size)
 	local per = Shy.Per(UIParent)
-	local text = Slot.NumberSize(size - 2 * face, Slot.WIDEST.time, math.max(9, math.floor(size * 0.36 + 0.5)), per)
+	local text = Slot.NumberSize(size - 2 * face, Slot.WIDEST.time, math.max(10, math.floor(size * 0.42 + 0.5)), per)
 	if e.time then
-		e.time:SetFontObject(UI.NameFont(text, "OUTLINE"))
+		e.time:SetFontObject(UI.NumberFont(text, "OUTLINE"))
 		UI.Ink(e.time, INK)   -- (a font object brings its own color)
 	else
 		e.time = Label(e.over, text)
@@ -773,7 +810,7 @@ function K.Entry(parent, inset)
 	over:SetFrameLevel(e:GetFrameLevel() + 4)
 	e.over = over
 	e.count = cell:CreateFontString(nil, "OVERLAY")
-	e.label = Label(over, 11)
+	e.label = Label(over, 11, true)
 	e.label:SetJustifyH("LEFT")
 	e.label:SetWordWrap(false)
 	e.note = Label(over, 12)

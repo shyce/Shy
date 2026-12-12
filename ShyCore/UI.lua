@@ -5282,6 +5282,16 @@ function UI.NameFont(size, flags, files, look)
 	return families[id]
 end
 
+-- Small numbers on icons (a time, a count, a key): the number face (Shy.FONT_NUMBER, Latin only) for Latin, the
+-- rounded face for Cyrillic and the rest, the game's own for Korean and Chinese, as UI.NameFont.
+--   fs:SetFontObject(UI.NumberFont(10, "OUTLINE"))
+do
+	local NUMBER_FILES = { roman = Shy.FONT_NUMBER, russian = Shy.FONT_ROUNDED }
+	function UI.NumberFont(size, flags)
+		return UI.NameFont(size, flags, NUMBER_FILES, "number")
+	end
+end
+
 -- Running text (chat lines): two weights of the text font, the heavier one under size 16, with the
 -- Korean and Chinese fonts of Blizzard's chat (NumberFont_Shadow_Med).
 --   fs:SetFontObject(UI.TextFont(12))

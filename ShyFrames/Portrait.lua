@@ -774,7 +774,7 @@ local function Fit(box, owner)
 	parts.fade:SetHeight((ringed and 2 * box.r or side) * FADE)
 	local across = ringed and 2 * box.r or side
 	local size = Slot.NumberSize(across, Slot.WIDEST.time, math.max(9, math.floor(side * TIME + 0.5)))
-	parts.time:SetFontObject(UI.NameFont(size, "OUTLINE"))
+	parts.time:SetFontObject(UI.NumberFont(size, "OUTLINE"))
 	-- With the level's circle on the ring's foot, the time stands in the picture's middle, clear of it, and needs no shade.
 	-- In the round without it, the foot narrows: the figures stand where the circle is as wide as the widest time.
 	local leveled = ringed and box.leveled == true
@@ -826,7 +826,7 @@ local function MakeButton(button, plate)
 	ring:SetVertexColor(unpack(UI.colors.alert))
 	ring:Hide()
 	parts.ring = ring
-	local time = UI.Words(over, UI.NameFont(UI.TYPE.note, "OUTLINE"), UI.colors.text, { world = true, justify = "CENTER" })
+	local time = UI.Words(over, UI.NumberFont(UI.TYPE.note, "OUTLINE"), UI.colors.text, { world = true, justify = "CENTER" })
 	time:SetWordWrap(false)
 	parts.time = time   -- (seated by Fit)
 	button:SetIcon(icon)

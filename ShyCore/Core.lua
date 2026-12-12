@@ -55,6 +55,9 @@ Shy.FONT = Shy.MEDIA .. "LilitaOne.ttf"             -- display font (Latin only)
 Shy.FONT_ROUNDED = Shy.MEDIA .. "NunitoExtraBold.ttf" -- player-made text (names) and numbers
 Shy.FONT_TEXT = Shy.MEDIA .. "NunitoSansText.ttf"   -- running text (chat); Shy.UI.TextFont picks the cut
 Shy.FONT_TEXT_LARGE = Shy.MEDIA .. "NunitoSansTextLarge.ttf" -- lighter cut for sizes 16 and up
+-- Small numbers on icons (an aura's time and stacks, a slot's count, a button's key): condensed and square-cut, so
+-- they stand a few points larger in the same room and stay sharp at sizes the rounded face blurs. Latin only.
+Shy.FONT_NUMBER = Shy.MEDIA .. "BarlowCondensed-Bold.ttf"
 Shy.ICON = Shy.MEDIA .. "ShyCore"
 Shy.SMALL_ICON = Shy.MEDIA .. "ShyRound"
 Shy.COMM_PREFIX = "Shy"

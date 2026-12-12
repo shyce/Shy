@@ -539,7 +539,7 @@ local function AmmoCount(kit)
 	local face = Slot.Face(wide) + 1 / (Shy.Per(ammo) or 1)
 	local size = Slot.NumberSize(wide - 2 * Slot.Face(wide), ("9"):rep(digits), Slot.CountSize(wide))
 	local side, x, y = Slot.NumberSeat("BOTTOMRIGHT", face, size)
-	kit:Font(ammo.Count, Shy.FONT_ROUNDED, size, "OUTLINE")
+	kit:Font(ammo.Count, Shy.FONT_NUMBER, size, "OUTLINE")
 	kit:Place(ammo.Count, nil, nil, { side, ammo, "BOTTOMRIGHT", x, y })
 end
 

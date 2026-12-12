@@ -22,7 +22,7 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = "Interface\\AddOns\\ShyPlates\\Media\\ShyPlatesSmall",
 	savedVariables = "ShyPlatesDB",
 	-- What a code of your setup carries. `mine` stays yours.
-	share = { settings = "always auraMost auraSize auras bar border calm castTarget castTime casts classColors combo control controlMost "
+	share = { settings = "always auraMost auraSize auraText auras bar border calm castTarget castTime casts classColors combo control controlMost "
 		.. "dim doom execute font friendNames friendPlayers health level nameSize never npc on ownPet pet pets player room scale stack "
 		.. "steal stealMost stops target threat threatText threatWarn titles wallFoes walls width",
 		mine = "revealed" },
@@ -64,6 +64,7 @@ local T = Shy:NewAddon(ADDON, {
 		control = true,         -- crowd control from anyone, larger
 		steal = true,           -- its buffs you could take off it
 		auraSize = 1,
+		auraText = 12,
 		auraMost = 5,           -- how many of your debuffs a plate shows at most
 		controlMost = 1,        -- how many crowd control effects
 		stealMost = 2,          -- how many buffs you can remove

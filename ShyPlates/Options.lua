@@ -283,6 +283,9 @@ Add({ key = "stealMost", label = "Most buffs", sub = true, min = 1, max = 4, ste
 Add({ key = "auraSize", label = "Icon size", min = 0.8, max = 1.4, step = 0.05, format = Percent, settle = true, apply = Relay,
 	enabled = With(function() return T.db.auras or T.db.control or T.db.steal end, "All three kinds of icon are off."),
 	desc = "How big the icons over the name are." })
+Add({ key = "auraText", label = "Number size", sub = true, min = 8, max = 14, step = 1, settle = true, apply = Relay,
+	words = "font text time timer stacks count", enabled = With(function() return T.db.auras or T.db.control or T.db.steal end, "All three kinds of icon are off."),
+	desc = "How big the time left and the stacks on those icons are, at most: they never spill past the icon. Test plates shows them." })
 Add({ note = "Changes you make in a fight kick in after it. You can pick debuffs, but the game won't let anyone pick an enemy's buffs." })
 
 Add({ section = "Threat" })

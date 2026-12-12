@@ -209,6 +209,9 @@ local list = {
 			{ value = "large", text = "Large, one row" },
 		},
 		desc = "How big the icons over your target are. Large ones stand in a single row." },
+	{ key = "frameText", label = "Number size", sub = true, min = 8, max = 14, step = 1, settle = true, enabled = Framed,
+		words = "font text time timer seconds", apply = function() ns.WhenFree("numbers", ns.Kit.Numbers) end,
+		desc = "How big the time left on the icons over your frames is, at most: it never spills onto the next icon. The test party shows it." },
 	{ key = "rows.focus.lead", label = "Focus debuffs", sub = true, enabled = Framed, words = "focus sheep polymorph crowd control dots",
 		items = {
 			{ value = "off", text = "None" },

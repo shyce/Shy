@@ -180,9 +180,11 @@ T:Settings({
 
 	{ section = "Housing and drawers" },
 	{ key = "housing", label = "Bar housing", words = "gryphons frame action bars steel pet bar",
+		default = function() return L.IsActive() end,
 		desc = "A frame sits behind your action bars and follows them when you move them." },
 	-- (Your layout is laid again round them: the side bars and windows keep clear.)
 	{ key = "gryphons", label = "Gryphons", words = "griffins end caps art game",
+		default = function() return not L.IsActive() end,
 		enabled = function()
 			if L.IsActive() then return true end
 			return false, "They always show on the game's own bars."
@@ -227,6 +229,7 @@ T:Settings({
 		apply = function() L.CooldownsInCombat() end,
 		desc = "Your cooldowns show only in a fight, and tracked buffs stay up. You'll be asked to reload." },
 	{ key = "swing", label = "Swing timer", enabled = Plate, words = "weapon speed auto attack next swing", apply = Switched("shydock-swing"),
+		preset = { all = true },
 		desc = "A bar for each weapon takes your cast bar's spot while you swing. With this off, you get the game's swing timer if it's on." },
 	{ note = "The swing bar turns gold with a next-swing ability queued, and red when your target is out of reach." },
 	-- (A layout by role keeps the bars by your frames: there it is the pings' alone, if there are any.)

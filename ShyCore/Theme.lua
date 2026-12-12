@@ -1044,7 +1044,7 @@ Theme.SIGN = {
 	dead   = { 0.55, 0.55, 0.58 },   -- a dead unit's name and level
 	trace  = { 1.00, 0.18, 0.78 },   -- magenta: a developer's tool on the route (its wash, trail and arrow)
 }
-Theme.SWIPE = { 0, 0, 0, 0.64 }   -- a cooldown's dark sweep, as the game's own (CooldownFrameTemplate)
+Theme.SWIPE = { 0, 0, 0, 0.80 }   -- a cooldown's dark sweep, darker than the game's own so the boundary reads at a glance
 
 -- A dungeon's or a raid's own color and look, by instance map (Shy.Instances.Theme).
 Theme.PLACES = {

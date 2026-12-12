@@ -1470,13 +1470,14 @@ function V.Opened(words, kind)
 end
 
 -- The lit word's ink, as an escape: the accent kept a color (Theme.Vivid) where it reads on `face` (defaulting to
--- the dark stage's panel) as a label does, so it stands apart from the surrounding words by its color. An accent
--- with too little color left for that (a priest's white, a silver) takes gold on a dark ground, or a rich warm
--- bronze/crimson on light parchment.
-local LIT = { least = 0.3, warmOnLight = { 0.58, 0.20, 0.06 } }
+-- the dark stage's panel), standing apart from the surrounding words by its color. Pale accents take gold on a dark
+-- ground; on light paper (where dark body ink already sits near black/brown), pale or yellow/tan/amber accents take
+-- rubric crimson instead of darkening into muddy olive or brown.
+local LIT = { least = 0.3, lightLeast = 0.34, rubric = { 0.72, 0.11, 0.11 } }
 function V.LitInk(face)
 	local Theme, C = Shy.Theme, Shy.UI.colors
-	local r, g, b = Theme.Accent()
+	local ar, ag, ab = Theme.Accent()
+	local r, g, b = ar, ag, ab
 	local fr, fg, fb
 	if type(face) == "function" then
 		fr, fg, fb = face()
@@ -1487,14 +1488,20 @@ function V.LitInk(face)
 		local p = C.panel
 		fr, fg, fb = p[1], p[2], p[3]
 	end
+	local darkLc = Theme.Lc(0, 0, 0, fr, fg, fb)
+	if darkLc > -Theme.Lc(1, 1, 1, fr, fg, fb) then
+		local lc = math.min(Theme.LC_LARGE, darkLc * 0.72)
+		local pale = Theme.Chroma(ar, ag, ab) < 0.12
+		if not pale then r, g, b = Theme.Vivid(r, g, b, fr, fg, fb, lc) end
+		local muddy = r >= g * 0.85 and g >= r * 0.28 and b < g * 0.65
+		if pale or Theme.Chroma(r, g, b) < LIT.lightLeast or muddy then
+			local w = LIT.rubric
+			r, g, b = Theme.Vivid(w[1], w[2], w[3], fr, fg, fb, lc)
+		end
+		return "|cff" .. Theme.Hex({ r, g, b })
+	end
 	r, g, b = Theme.Vivid(r, g, b, fr, fg, fb, Theme.LC_LABEL)
 	if Theme.Chroma(r, g, b) < LIT.least then
-		local lum = 0.299 * fr + 0.587 * fg + 0.114 * fb
-		if lum > 0.45 then
-			local w = LIT.warmOnLight
-			local wr, wg, wb = Theme.Vivid(w[1], w[2], w[3], fr, fg, fb, Theme.LC_LABEL)
-			return "|cff" .. Theme.Hex({ wr, wg, wb })
-		end
 		return "|cff" .. Theme.Hex(C.alert)
 	end
 	return "|cff" .. Theme.Hex({ r, g, b })
@@ -1534,32 +1541,94 @@ local function WordKey(text)
 	return k ~= "" and k or nil
 end
 
+local function TrimLitSpan(outText, from, to)
+	if not (type(outText) == "string" and from and to and from <= to and to <= #outText) then return nil, nil end
+	local hi = to
+	while hi >= from do
+		local b = outText:byte(hi)
+		if b and ((b >= 33 and b <= 47) or (b >= 58 and b <= 63) or b == 93) then
+			hi = hi - 1
+		elseif hi - 2 >= from and outText:byte(hi - 2) == 226 and outText:byte(hi - 1) == 128 then
+			hi = hi - 3
+		else
+			break
+		end
+	end
+	if hi < from then hi = to end
+	local lo = from
+	while lo <= hi do
+		local b = outText:byte(lo)
+		if b == 34 or b == 39 or b == 40 or b == 91 then
+			lo = lo + 1
+		elseif lo + 2 <= hi and outText:byte(lo) == 226 and outText:byte(lo + 1) == 128 then
+			lo = lo + 3
+		else
+			break
+		end
+	end
+	if lo > hi then lo = from end
+	return lo, hi
+end
+
+local function SpanInOut(outText, spans, shown, color)
+	local list = spans and spans[shown]
+	local pw = list and list[1]
+	if not (pw and type(outText) == "string" and type(color) == "string") then return nil, nil end
+	local from = pw.first + #color
+	if from > #outText or outText:sub(pw.first, from - 1) ~= color then return nil, nil end
+	local reset = outText:find("|r", from, true)
+	if not reset or reset <= from then return nil, nil end
+	return TrimLitSpan(outText, from, reset - 1)
+end
+
 local function ReadDirect(pages, shown, color)
 	local line = direct.line
 	if not (direct.speaking and line and type(pages) == "table" and #pages > 0) then return nil end
-	local transcript = (type(line.packText) == "string" and line.packText ~= "" and line.packText)
+	local packText = type(line.packText) == "string" and line.packText ~= "" and line.packText or nil
+	if packText then
+		local vo = DirectModules()
+		local utils = vo and rawget(vo, "Utils")
+		if type(utils) == "table" and type(utils.FillPlayerTokens) == "function" then
+			local ok, filled = pcall(utils.FillPlayerTokens, utils, packText)
+			if ok and type(filled) == "string" and filled ~= "" then packText = filled end
+		end
+	end
+	local transcript = packText
 		or (type(line.text) == "string" and line.text ~= "" and line.text)
 		or table.concat(pages, "\n\n")
 	local other = Installed()
 	local marks = other and type(other.WordMarks) == "function" and other:WordMarks() or nil
 	local splitFn = (other and type(other.SplitCaption) == "function")
 		and function(t) return other:SplitCaption(t) end or SplitSimpleWords
+	local capSplitFn = (other and type(other.CaptionWords) == "function")
+		and function(t) return other:CaptionWords(t) end or splitFn
 
 	if directFound.line ~= line or directFound.pages ~= pages then
-		local capWords = splitFn(transcript)
+		local capWords = capSplitFn(transcript)
 		if not capWords or #capWords == 0 then return nil end
 		local timings = ParseTimings(line.timings)
 		local totalWeight = 0
-		if timings and #timings > 0 then
+		local validTimings = timings and #timings == #capWords
+		if validTimings then
 			local len = math.max(0.1, tonumber(line.length) or timings[#timings] + 0.5)
-			for i, w in ipairs(capWords) do
-				local t0 = timings[math.min(i, #timings)] or 0
-				local t1 = timings[i + 1] or len
-				w.start, w.finish = t0, math.max(t0 + 0.01, t1)
+			for i = 1, #capWords do
+				local t0 = timings[i]
+				if type(t0) ~= "number" or t0 < (timings[i - 1] or 0) or t0 > len then
+					validTimings = false
+					break
+				end
 			end
-			totalWeight = len
-			directFound.timed = true
-		else
+			if validTimings then
+				for i, w in ipairs(capWords) do
+					local t0 = timings[i]
+					local t1 = timings[i + 1] or len
+					w.start, w.finish = t0, math.max(t0 + 0.01, t1)
+				end
+				totalWeight = len
+				directFound.timed = true
+			end
+		end
+		if not validTimings then
 			for _, w in ipairs(capWords) do
 				if not (w.start and w.finish) then
 					local weight = math.max(1, #(w.text or ""))
@@ -1569,7 +1638,7 @@ local function ReadDirect(pages, shown, color)
 					totalWeight = math.max(totalWeight, w.finish)
 				end
 			end
-			totalWeight = math.max(1, totalWeight)
+			totalWeight = totalWeight > 0 and totalWeight or 1
 			directFound.timed = false
 		end
 		local paragraphs = {}
@@ -1625,10 +1694,26 @@ local function ReadDirect(pages, shown, color)
 	end
 	if marks and marks.Pick and marks.Spans and marks.Want then
 		local lit = marks.Pick(map, activeIdx)
-		local at = lit and map[lit] and map[lit].p or nil
-		if not at then return nil end
-		local spans = marks.Spans(map, paragraphs, lit)
-		return at, marks.Want(paragraphs[shown], shown, span, nil, nil, spans, color)
+		local cutP, cutByte
+		if marks.Cut and other and type(other.GetCaptionOptions) == "function" then
+			local okOpt, _, tw, twBy = pcall(other.GetCaptionOptions, other)
+			if okOpt and tw then
+				directFound.cap = directFound.cap or {}
+				local cap = directFound.cap
+				cap.typewriter, cap.typewriterBy = true, twBy
+				cap.progress = math.max(0, math.min(1, direct.elapsed / len))
+				cap.speaking, cap.activeWord = true, activeIdx
+				cap.totalWeight, cap.words = totalWeight, capWords
+				local okCut, cp, cb = pcall(marks.Cut, cap, map, span, paragraphs)
+				if okCut then cutP, cutByte = cp, cb end
+			end
+		end
+		local at = (lit and map[lit] and map[lit].p) or cutP
+		if not at or (cutP and shown > cutP) then return at, nil end
+		local spans = lit and marks.Spans(map, paragraphs, lit) or nil
+		local out = marks.Want(paragraphs[shown], shown, span, cutP, cutByte, spans, color)
+		local from, to = SpanInOut(out, spans, shown, color)
+		return at, out, from, to
 	end
 	local lit = activeIdx
 	while lit > 0 and not map[lit] do lit = lit - 1 end
@@ -1638,7 +1723,9 @@ local function ReadDirect(pages, shown, color)
 	local pw = paragraphs[shown].words[hit.w]
 	if not pw then return hit.p, nil end
 	local pText = paragraphs[shown].text
-	return hit.p, pText:sub(1, pw.first - 1) .. color .. pText:sub(pw.first, pw.last) .. "|r" .. pText:sub(pw.last + 1)
+	local out = pText:sub(1, pw.first - 1) .. color .. pText:sub(pw.first, pw.last) .. "|r" .. pText:sub(pw.last + 1)
+	local from, to = TrimLitSpan(out, pw.first + #color, pw.last + #color)
+	return hit.p, out, from, to
 end
 
 function V.Read(pages, since, shown, color)
@@ -1667,7 +1754,9 @@ function V.Read(pages, since, shown, color)
 	if not at or not paragraphs[shown] or (cutP and shown > cutP) then return at, nil end
 	local spans
 	if caption.highlight and word then spans = marks.Spans(map, paragraphs, word) end
-	return at, marks.Want(paragraphs[shown], shown, span, cutP, cutByte, spans, color)
+	local out = marks.Want(paragraphs[shown], shown, span, cutP, cutByte, spans, color)
+	local from, to = SpanInOut(out, spans, shown, color)
+	return at, out, from, to
 end
 
 -- The stand: where the voice addon's own windows go, a piece of layout mode.
@@ -1874,7 +1963,11 @@ local function Hook()
 			"REPORT_SETTINGS_CHANGED", "VOICE_PACKS_LOADED" }) do
 			other:RegisterCallback(ev, function()
 				if ev == "VOICE_PACKS_LOADED" and UsingDirect() then
+					local wasSpeaking = IsActivelySpeaking(other)
 					SilenceSpoken(true)
+					if directPage.kind and not direct.speaking then
+						DirectSyncOpen(wasSpeaking or direct.line == nil)
+					end
 				end
 				Tell()
 			end)

@@ -12,7 +12,7 @@ Shy.Pieces = Pieces
 
 -- The pieces, in the order they are offered, each under its group. A switch: its addon and setting. A choice: one of
 -- a few ways (`ask`: the question they answer, said over them where the choice stands alone), each a tile (glyph,
--- title, what you get; `brief`: its name in a list of what is added), read and set
+-- title, what you get; `brief`: its name in a list of what is added; `shown`: offered only while true), read and set
 -- through settings of its addon's (`get`, `set`).
 Pieces.LIST = {
 	-- (Your quests are the Start page's Quests row. The minimap, square or not, and every piece of the game's own in our
@@ -160,18 +160,20 @@ function Pieces.Panel(parent, width, plan, list, captions, across)
 				end
 				-- One of a few ways: a tile each, in as many rows as their names need (Setup's TileRows).
 				local mine = {}
-				for i, choice in ipairs(piece.choices) do
-					local tile = Shy.Setup.Tile(f, width, nil, choice.title, function()
-						plan.pieces[piece.id] = choice.value
-						Put(piece, choice.value)
-						f:Refresh()
-						if f.changed then f.changed() end
-					end)
-					Shy.Hover.Glyph(tile.glyph, choice.glyph)
-					tile.say:SetText(choice.say)
-					tile.piece, tile.value = piece, choice.value
-					mine[i] = tile
-					f.tiles[#f.tiles + 1] = tile
+				for _, choice in ipairs(piece.choices) do
+					if not choice.shown or choice.shown() then
+						local tile = Shy.Setup.Tile(f, width, nil, choice.title, function()
+							plan.pieces[piece.id] = choice.value
+							Put(piece, choice.value)
+							f:Refresh()
+							if f.changed then f.changed() end
+						end)
+						Shy.Hover.Glyph(tile.glyph, choice.glyph)
+						tile.say:SetText(choice.say)
+						tile.piece, tile.value = piece, choice.value
+						mine[#mine + 1] = tile
+						f.tiles[#f.tiles + 1] = tile
+					end
 				end
 				y = y + Shy.Setup.TileRows(mine, width, y, PAGE.GAP) + PAGE.GAP
 			else

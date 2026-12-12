@@ -43,6 +43,7 @@ T:Settings({
 
 	{ section = "Quest window" },
 	{ key = "card.shown", label = "Guided quest window", words = "card tracker show the quest window",
+		preset = { all = true, default = false },
 		desc = "Your steps in one window, in the order you'll do them. It takes the place of the game's quest tracker." },
 	{ key = "card.rows", piece = "shyquest", label = "Steps listed", sub = true, min = 1, max = 6, step = 1, settle = true, enabled = Carded,
 		desc = "How many steps it lists. Quests you track and your guide's steps always show." },
@@ -52,6 +53,7 @@ T:Settings({
 
 	{ section = "Steps" },
 	{ key = "levelling", label = "Leveling help", words = "guide zone route advanced steps pickups errands",
+		preset = { all = true, default = false },
 		desc = "Your next steps in the order you'll do them, quests to pick up, and a guide to follow. Off, it's your quests as the game lists them." },
 	{ key = "pickups", shown = Helped, label = "Available quests", enabled = function() return T.db.levelling end,
 		desc = "Quest givers with a quest for you become steps and get a pin." },

@@ -21,34 +21,50 @@ local L = ns.Layout
 local UI, Skin = Shy.UI, Shy.Skin
 
 local Auras = {}
-local SWIPE = 0.55   -- lighter than the family's swipe (Theme.SWIPE): a plate's icon is small, and must read through it
+local SWIPE = 0.78   -- dark enough to set the elapsed part cleanly apart from the icon
 -- Rows are made ahead while one was wanted in the last `lately` seconds. A group added on the spot only while the
 -- frame has left what the dearest group lately took (`group`, ms; it forgets slowly: `forget` a group).
 local AHEAD = { lately = 120, group = 0, forget = 0.9 }
 ns.Auras = Auras
 
--- What every button of one size shares, worked out once a size: its icon's crop, its numbers' font and seats.
--- (The game copies the time's options: one table for all.)
+-- What every button of one size shares, worked out once a size and number size (db.auraText): its icon's crop, its
+-- numbers' font and seats. (The game copies the time's options: one table for all.)
 local kits = {}
 local WORDS = { world = true, justify = "CENTER" }
 local TIME = {}
+-- The number face at the usual size, made now: a row first made in a fight then pays for no font of its own.
+UI.NumberFont(L.AURA_TIME, "OUTLINE")
 local function Kit(scale)
-	local kit = kits[scale]
+	local most = ns.T.db.auraText or L.AURA_TIME
+	local key = scale * 100 + most
+	local kit = kits[key]
 	if kit then return kit end
 	local w, h = L.AURA_W * scale, L.AURA_H * scale
 	local trim, Slot = UI.ICON_TRIM, Shy.Slot
 	-- A square icon cropped to the button's aspect, inside the icon's own border.
 	local crop = (1 - h / w) / 2 * (trim[2] - trim[1])
-	-- The time at the foot and the count at the top right, inside the edge's inner face and a unit clear of it, at the
-	-- size the widest of each fits there (a plate draws about a pixel a unit).
-	local size = Slot.NumberSize(w - 2 * L.AURA_FACE, Slot.WIDEST.time, L.AURA_TIME, 1)
+	-- The time at the foot and the count at the top right, at the size the widest of each fits across the whole icon
+	-- (a plate draws about a pixel a unit): inside the edge's face it came out too small to read.
+	local size = Slot.NumberSize(w, Slot.WIDEST.time, most, 1)
 	local timeSide, timeX, timeY = Slot.NumberSeat("BOTTOM", L.AURA_FACE + 1, size)
 	local countSide, countX, countY = Slot.NumberSeat("TOPRIGHT", L.AURA_FACE + 1, size)
-	kit = { w = w, h = h, coords = { trim[1], trim[2], trim[3] + crop, trim[4] - crop }, font = UI.NameFont(size, "OUTLINE"),
+	kit = { w = w, h = h, coords = { trim[1], trim[2], trim[3] + crop, trim[4] - crop }, font = UI.NumberFont(size, "OUTLINE"),
 		time = { timeSide, timeX, timeY }, count = { countSide, countX, countY } }
-	kits[scale] = kit
+	kits[key] = kit
 	TIME.textFormatter = TIME.textFormatter or UI.AuraTime()   -- "28s", not the game's wider "28 s"
 	return kit
+end
+
+-- A button's time and count in its kit's font, at its seats: as it is made, and again when the number size changes.
+function Auras.Numbers(p, kit)
+	p.time:SetFontObject(kit.font)
+	p.count:SetFontObject(kit.font)
+	local at = kit.time
+	p.time:ClearAllPoints()
+	p.time:SetPoint(at[1], p.over, "BOTTOM", at[2], at[3])
+	at = kit.count
+	p.count:ClearAllPoints()
+	p.count:SetPoint(at[1], p.over, "TOPRIGHT", at[2], at[3])
 end
 
 -- rim: the border's color table (kept by reference so it follows the theme).
@@ -62,7 +78,7 @@ local function Pieces(frame, kit, rim)
 	local cooldown = CreateFrame("Cooldown", nil, frame, "CooldownFrameTemplate")
 	cooldown:SetAllPoints(icon)
 	cooldown:SetReverse(true)             -- the shade grows as time runs out
-	cooldown:SetDrawEdge(false)
+	cooldown:SetDrawEdge(true)
 	cooldown:SetDrawBling(false)
 	cooldown:SetHideCountdownNumbers(true)   -- the time is our own text
 	cooldown:SetSwipeColor(0, 0, 0, SWIPE)
@@ -87,10 +103,9 @@ end
 -- (said first, before anything can hook one). EnableMouse goes last: if the game refuses it, the button is already
 -- complete.
 local function Maker(plate, scale, rim)
-	local kit = Kit(scale)
 	return function(button)
 		Shy.Scriptless(button)
-		local p = Pieces(button, kit, rim)
+		local p = Pieces(button, Kit(scale), rim)
 		Shy.Scriptless(p.cooldown)
 		Shy.Scriptless(p.over)
 		p.button = button
@@ -197,7 +212,7 @@ Auras.Restricted = Restricted
 local function Begin(plate)
 	if lists.serial == 0 then Auras.Lists() end
 	plate.auraPieces = {}
-	plate.auraSetting = { lists = lists.serial, made = {} }
+	plate.auraSetting = { lists = lists.serial, made = {}, text = ns.T.db.auraText }
 	local c = CreateFrame("AuraContainer", nil, plate.root, "CustomAuraContainerTemplate")
 	c:SetPoint("BOTTOM", plate.name, "TOP", 0, L.AURA_RISE)
 	-- The container sizes to its contents, so a single BOTTOM anchor centers the row.
@@ -442,6 +457,12 @@ function Auras.Arrange(plate)
 		c:SetScale(db.auraSize)
 		have.scale = db.auraSize
 	end
+	-- The number size: every button made so far takes its kit's new font (the game's ones to come take it as made).
+	-- (Crowd control's are told by their rim: no more on each button.)
+	if have.text ~= db.auraText then
+		have.text = db.auraText
+		for _, p in ipairs(plate.auraPieces) do Auras.Numbers(p, Kit(p.rim == RIMS.control and L.CONTROL or 1)) end
+	end
 end
 
 -- A sample's row (Test.lua): pictures of our own where the game's row stands, since the game draws only real auras.
@@ -467,6 +488,11 @@ local function Sample(plate)
 				cell.kind = aura.kind
 				cell.pieces = Pieces(cell, Kit(scale), RIMS[aura.kind])
 				row.cells[n] = cell
+			end
+			local kit = Kit(scale)
+			if cell.kit ~= kit then
+				Auras.Numbers(cell.pieces, kit)
+				cell.kit = kit
 			end
 			cell.pieces.icon:SetTexture(aura.icon)
 			cell.pieces.time:SetText(aura.time or "")

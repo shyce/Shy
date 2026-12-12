@@ -13,7 +13,7 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = MEDIA .. "ShyBuffsSmall",
 	savedVariables = "ShyBuffsDB",
 	-- What a code of your setup carries. `mine` stays yours: who you ask for buffs, and how.
-	share = { settings = "debuffs frames give look missing offer remind rows shelf size", places = "fit",
+	share = { settings = "debuffs frames frameText give look missing offer remind rows shelf size", places = "fit",
 		mine = "askAgain askBlessings askFare askNear askNext askNowThen askRank askStones askThanks askVoice never wish",
 		range = { ["rows.target.most"] = { 1, 40 }, fit = { 1, 40 }, size = { 20, 44 } },
 		items = { remind = { "all", "group", "off" }, ["rows.target.lead"] = { "mine", "only", "all" }, ["rows.focus.lead"] = { "mine", "only", "all", "off" },
@@ -42,6 +42,7 @@ local T = Shy:NewAddon(ADDON, {
 		offer = true,          -- what you could cast on the friend you target, in a row under that one
 		wish = "auto",         -- the blessing you'd like: "auto" (as your build has it), or "kings", "might", "wisdom"
 		size = 32,             -- an icon beside the minimap
+		frameText = 10,        -- the time on the icons over your frames, at most
 		fit = {},              -- the windows as you sized them: icons a line and lines, the buffs' and the debuffs'
 		-- What your class keeps up, each by its key (Remind.lua): "all" everywhere, "group" in dungeons and raids, "off".
 		remind = {

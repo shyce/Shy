@@ -191,6 +191,19 @@ local function PlaceTiles(parent, width, get, set)
 	return f
 end
 
+-- Home offers the same tiles under this part's row while it is on, as the info bars are.
+if Shy.Pieces and Shy.Pieces.Add then
+	local function Tile(value)
+		local words = PLACE[value]
+		return { value = value, title = words.brief, say = words.say, glyph = words.glyph,
+			shown = value == "quest" and function() return Shy.addons.Quest ~= nil end or nil }
+	end
+	Shy.Pieces.Add({ id = "XP.place", group = "Your bars", addon = "XP", key = "place", kind = "choice",
+		title = HEAD, ask = "Where do you want your XP bar?",
+		choices = { Tile("quest"), Tile("under"), Tile("box") },
+		get = function() return ns.Place() end, set = Pick })
+end
+
 if not (Shy.Setup and Shy.Setup.Step) then return end
 
 Shy.Setup.Step({

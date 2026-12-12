@@ -1440,6 +1440,12 @@ function S.Done()
 	return mine.done ~= nil or mine.settled == true
 end
 
+-- The start preset this character chose ("game", "default", "all"), or nil before setup.
+function S.Preset()
+	local mine = Mine()
+	return mine.start
+end
+
 -- Said once when setup is over (after its reload, if it had one), with the send-off: in its turn (Shy.Queue),
 -- before anything else that comes up by itself.
 local function Tell()

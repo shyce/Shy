@@ -18,7 +18,6 @@ local FRAMES = {
 	{ id = "questwindow", frame = "QuestFrame" },
 	{ id = "questwindow", frame = "GossipFrame" },
 	{ id = "guild", frame = "CommunitiesFrame", addon = "Blizzard_Communities" },
-	{ id = "social", frame = "FriendsFrame" },
 }
 
 local GAME_TITLE = 21   -- the game's title bar, while the game's own look isn't loaded to say (UI.NATIVE.BAR.H)

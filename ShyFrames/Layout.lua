@@ -29,7 +29,7 @@ L.BLADE, L.BLADE_WELL, L.BLADE_GLOW = MEDIA .. "Blade", MEDIA .. "BladeWell", ME
 -- Icons on a plate's top edge: `size` square and `gap` apart, in `lines` rows at most (a raid boss's every
 -- debuff), with nothing round them: `foot` between them and the frame's line, `pad` over them, the first `ends` in
 -- from the plate's end. A party member's cell has one row of `cell`. Nothing ever stands past that room.
-L.RISER = { size = 20, lines = 2, cell = 20, gap = 2, ends = 8 }
+L.RISER = { size = 24, lines = 2, cell = 24, gap = 2, ends = 8 }
 L.RISER.foot = L.RISER.gap
 L.RISER.pad = L.RISER.gap
 

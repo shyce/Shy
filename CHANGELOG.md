@@ -1,5 +1,25 @@
 # Changelog
 
+## 5.7.10 (12 Dec 2026)
+
+### Added
+- **ShyCore:** Quest and gossip windows show campaign, dungeon and reputation tags, learned spells and recipes, and side-docked reward tooltips
+- **ShyXP:** Pick where your XP bar sits right from Home
+
+### Changed
+- **ShyBuffs:** Buff and debuff icons on unit frames are larger with a darker timer backdrop and a Number size slider
+- **ShyCore:** The spoken word in quest and gossip text wears an underline and tint so you can follow along on any paper
+- **ShyCore:** Cooldown sweeps on icons are darker so you can tell what's on cooldown at a glance
+- **ShyCore:** Counts, key labels and timers on your icons use a sharper condensed number font so small digits stay readable
+- **ShyCore:** Changed settings keep their reset button in sight at the end of the row
+- **ShyMaps:** Terrain maps stay sharp as you zoom without shimmering
+- **ShyPlates:** Nameplate icons are larger with a darker timer sweep and a Number size slider
+- **ShySkin:** Your friends and social window keeps the game's own layout and data, styled in your theme
+
+### Fixed
+- **Quest Window:** Small adjustments
+- **ShyCore:** Settings marked your Home preset choices as changed. Resetting them goes back to your preset now
+
 ## 5.7.9 (12 Dec 2026)
 
 ### Added

@@ -9,6 +9,8 @@
 --                                       call made it (a few are made a frame, the rest the frames after)
 --       opts.over(item)                 the row under the mouse changed (nil: none)
 --       opts.onPlace(offset)            the rows in sight were placed: how far down the list stands
+--       opts.bar                        room kept clear for the scroll bar (LIST.BAR); less lets a row's own
+--                                       mark stand past its right edge
 --   list:SetItems(items, fresh)   items[i] = { h = its height, x = from the left (0), ... }, top down. The tables are
 --                                 the caller's; the list writes item.y. fresh: rows coming into sight fade in
 --                                 item.blank: room with no row (a gap between groups)
@@ -166,7 +168,7 @@ function UI.List(parent, width, height, opts)
 		range = function() return max(0, list.tall - list.height) end })
 	view = CreateFrame("Frame", nil, parent)
 	view:SetPoint("TOPLEFT", scroll, "TOPLEFT")
-	view:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -LIST.BAR, 0)
+	view:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -(opts.bar or LIST.BAR), 0)
 	view:SetClipsChildren(true)
 	view:SetFrameLevel(scroll:GetFrameLevel() + 2)
 	list.scroll, list.view = scroll, view

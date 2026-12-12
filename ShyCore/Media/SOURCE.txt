@@ -1,5 +1,12 @@
 Where the files in this folder came from.
 
+BarlowCondensed-Bold.ttf
+    The number face, for small numbers on icons (an aura's time and stacks,
+    a slot's count, a button's key): Barlow Condensed Bold, Latin only
+    (github.com/google/fonts, ofl/barlowcondensed). SIL Open Font License:
+    OFL-BarlowCondensed.txt beside it. In Lua it is Shy.FONT_NUMBER, and
+    Shy.UI.NumberFont gives it as a family.
+
 Hatch.blp, HatchTall.blp
     The fill of every bar that shows an amount (Shy.Skin.HATCH, and
     Shy.Skin.HATCH_TALL for the tall plaque): a rounded bar's light crossed

@@ -2666,7 +2666,8 @@ local function Place(f, to, opts, width)
 	-- opts.at: explicit anchor. Nothing is measured, since the target may be a restricted region.
 	local at = opts.at
 	if at then
-		f.side = nil
+		local p = type(at[1]) == "string" and at[1] or ""
+		f.side = p:find("RIGHT", 1, true) and "LEFT" or p:find("LEFT", 1, true) and "RIGHT" or nil
 		local box = f.plateBox
 		if box then
 			-- The plate goes at the point; the frame (the dropping card) hangs from the plate's top. The plate itself
@@ -2930,11 +2931,12 @@ local function Picture(f, content, opts)
 end
 
 -- The side with room; "RIGHT" when the frame can't be measured (restricted or secret).
-local function Roomy(of, need)
+local function Roomy(of, need, prefer)
 	local ok, left, right = pcall(function() return of:GetLeft(), of:GetRight() end)
-	if not ok or issecretvalue(left) or issecretvalue(right) or not left or not right then return "RIGHT" end
+	if not ok or issecretvalue(left) or issecretvalue(right) or not left or not right then return prefer or "RIGHT" end
 	local unit = of:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	local roomLeft, roomRight = left * unit, (UIParent:GetWidth() or 0) - right * unit
+	if prefer == "LEFT" and (roomLeft >= need or roomLeft >= roomRight) then return "LEFT" end
 	return (roomRight >= need or roomRight >= roomLeft) and "RIGHT" or "LEFT"
 end
 
@@ -2963,7 +2965,7 @@ function Hover.Beside(index, content, opts)
 	if first and first ~= f and first:IsShown() and first.of == of then
 		to, f.side = first, first.side
 	else
-		f.side = Roomy(of, (width + 2) * (opts.count or 1) * scale)
+		f.side = Roomy(of, (width + 2) * (opts.count or 1) * scale, of.side)
 	end
 	if f.side == "LEFT" then
 		f:SetPoint("TOPRIGHT", to, "TOPLEFT", -2, 0)

@@ -53,6 +53,7 @@ local list = {
 
 	{ section = "Bag bar" },
 	{ key = "bagRow", label = "Bag slots", words = "column key ring keyring quiver carried",
+		preset = { all = true },
 		apply = function() ns.Window.Refresh() end,
 		desc = "Each bag you carry and your key ring get a slot beside your items. The bag button on the window's rail shows and hides them too." },
 	-- (Setup's Screen page picks this one too, through the list.)

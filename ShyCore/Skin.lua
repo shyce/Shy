@@ -917,18 +917,18 @@ local function NumberEm(widest, file, flags)
 end
 
 function Slot.NumberSize(room, widest, most, per, file, flags)
-	file, flags = file or Shy.FONT_ROUNDED, flags or "OUTLINE"
+	file, flags = file or Shy.FONT_NUMBER, flags or "OUTLINE"
 	per = per or Shy.Per(UIParent) or 1
 	local fit = math.floor((room - 2 / per) / NumberEm(widest, file, flags))
 	return math.max(NUMBER.LEAST, math.min(most, fit))
 end
 
 function Slot.NumberWidth(widest, size, file, flags)
-	return NumberEm(widest, file or Shy.FONT_ROUNDED, flags or "OUTLINE") * size
+	return NumberEm(widest, file or Shy.FONT_NUMBER, flags or "OUTLINE") * size
 end
 
 function Slot.NumberSeat(point, inset, size, file, up)
-	local face = Shy.Faces and Shy.Faces[((file or Shy.FONT_ROUNDED):lower():match("[^\\/]+$"))]
+	local face = Shy.Faces and Shy.Faces[((file or Shy.FONT_NUMBER):lower():match("[^\\/]+$"))]
 	local fig = face and face.fig or 716
 	local under = face and ((face.up - face.down) / 2 - fig / 2) * size / 1000 or 0
 	local half = fig * size / 2000
@@ -1414,7 +1414,10 @@ end
 local WHOLE, ORIGIN = nil, nil
 local function Shade(cooldown, f)
 	local file = f.ring and SQUARE.ring or f.square
-	if not file and not f.ours then return end   -- still the default swipe
+	if not file and not f.ours then
+		cooldown:SetSwipeColor(f[1], f[2], f[3], f[4])
+		return
+	end
 	f.ours = file ~= nil
 	ORIGIN = ORIGIN or CreateVector2D(0, 0)
 	WHOLE = WHOLE or CreateVector2D(1, 1)
@@ -1906,7 +1909,7 @@ local function PlaceCount(slot)
 	if slot.countFor ~= size or slot.countFitted ~= digits or slot.countSlim ~= slot.slim then
 		slot.countFor, slot.countFitted, slot.countSlim = size, digits, slot.slim
 		slot.countSize = Slot.NumberSize(size - 2 * Slot.Face(size, slot.slim), ("9"):rep(digits), Slot.CountSize(size))
-		count:SetFont(Shy.FONT_ROUNDED, slot.countSize, "OUTLINE")
+		count:SetFont(Shy.FONT_NUMBER, slot.countSize, "OUTLINE")
 	end
 	local per = Shy.Per(slot.to) or Shy.Per(UIParent)
 	local face = Slot.Face(size, slot.slim) + (per and 1 / per or 1)
@@ -2602,7 +2605,7 @@ function Kit:KeyLabel(owner, text, size)
 	local set = Own(self, owner, "keylabel", function()
 		local s = {}
 		local label = Add(s, "label", WordsOn(owner):CreateFontString(nil, "OVERLAY"))
-		label:SetFontObject(UI.NameFont(size or UI.TYPE.body, "OUTLINE"))
+		label:SetFontObject(UI.NumberFont(size or UI.TYPE.body, "OUTLINE"))
 		label.shySize = size or 12
 		return s
 	end, true)   -- (shown or hidden below)
@@ -2621,7 +2624,7 @@ function Kit:KeyLabel(owner, text, size)
 	size = size or 12
 	if label.shySize ~= size then
 		label.shySize = size
-		label:SetFontObject(UI.NameFont(size, "OUTLINE"))
+		label:SetFontObject(UI.NumberFont(size, "OUTLINE"))
 	end
 	label:SetText(text)
 	label:SetShown(true)

@@ -65,7 +65,7 @@ end
 
 -- The card's errands at this NPC (Route.lua's stops: the trainer with spells due, a vendor to sell or buy
 -- at, the flight master, a talent reset): the gossip line that does what the card sent you for, asked of
--- ShyCore's quest dialog (Shy.Talk.Want), which picks it as the page comes, or shows why it leads.
+-- ShyCore's quest dialog (Shy.Talk.Want), which shows why it leads.
 local ERRAND_LINE = { train = "train", pettrainer = "train", weapons = "train", aid = "train", reset = "unlearn",
 	sell = "vendor", supplies = "vendor", potions = "vendor", flightpath = "fly", bank = "bank" }
 

@@ -7,6 +7,8 @@
 --   P.Name(item, key)          the item's name, quality, icon (the game's, asked for when it hasn't them yet), and
 --                              whether the game knew them (row.known after row:Item)
 --   P.Gear(item, key, target)  ShyGear's verdict, mark ("upgrade" | "later") and addon, or nil
+--   P.GearLink(link, target)   ShyGear's verdict on one listing's own link (random-suffix rolls differ)
+--   P.JudgeRungs(ladder, target)  each listing's verdict and words; true when the listings differ
 --   P.Well(parent, opts)       a sunken dark content well with a crisp border, breaking up busy theme grounds
 --   P.Owned(item)              how many you already hold across bags and bank ("14 in bags", "6 in bags · 20 in bank")
 --   P.Divider(parent)          a vertical seam divider in the look's own make (UI.Divider)
@@ -57,6 +59,36 @@ function P.Gear(item, key, target)
 	end
 	local mark = verdict and gear.MarkFor and gear:MarkFor(verdict) or nil
 	return verdict, mark, gear
+end
+
+-- ShyGear's verdict on one listing, read from its own link. A random-suffix group ("of the Boar") holds rolls with
+-- different stats; the group's key tells only one of them.
+function P.GearLink(link, target)
+	local gear = Shy.addons.Gear
+	if not (gear and gear.Judge) or type(link) ~= "string" or issecretvalue(link) then return nil end
+	local ok, v = pcall(gear.Judge, gear, link, target)
+	return ok and v or nil
+end
+
+-- Judges each listing with a link (rung.verdict, rung.words). Returns true when the listings differ in what they do
+-- for you, so the card can say which one it means.
+function P.JudgeRungs(ladder, target)
+	local gear = Shy.addons.Gear
+	local firstWords, firstScore, varies
+	for _, rung in ipairs(ladder) do
+		local v = rung.link and P.GearLink(rung.link, target) or nil
+		rung.verdict = v
+		rung.words = v and gear and gear.Words and gear:Words(v) or nil
+		if v then
+			local score = v.score or 0
+			if firstScore == nil then
+				firstWords, firstScore = rung.words, score
+			elseif rung.words ~= firstWords or math.abs(score - firstScore) > 0.05 then
+				varies = true
+			end
+		end
+	end
+	return varies or false
 end
 
 -- How many of an item you already hold in your bags and bank, so a card can say so before you buy more.
@@ -995,8 +1027,10 @@ local Placed = Shy.Clocked("auction: a row's tooltip placed", function(self)
 	if not self.id then return nil end
 	return UI.GameTipAt(self, self.icon)
 end)
-local function ShowItemTip(tip, id, key)
-	if key and tip.SetItemKey and ((key.itemSuffix and key.itemSuffix ~= 0) or (key.itemLevel and key.itemLevel > 0)) then
+local function ShowItemTip(tip, id, key, link)
+	if type(link) == "string" and not issecretvalue(link) then
+		tip:SetHyperlink(link)
+	elseif key and tip.SetItemKey and ((key.itemSuffix and key.itemSuffix ~= 0) or (key.itemLevel and key.itemLevel > 0)) then
 		local req = C_AuctionHouse and C_AuctionHouse.GetItemKeyRequiredLevel and C_AuctionHouse.GetItemKeyRequiredLevel(key) or nil
 		tip:SetItemKey(key.itemID, key.itemLevel or 0, key.itemSuffix or 0, req)
 	else

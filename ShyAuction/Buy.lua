@@ -350,7 +350,7 @@ local function Pick(item, key)
 end
 
 local ladder, rungs = {}, {}
-local function Rung(quantity, unit, mine, buyout, auction)
+local function Rung(quantity, unit, mine, buyout, auction, link)
 	local i = #ladder + 1
 	local rung = rungs[i]
 	if not rung then
@@ -358,6 +358,7 @@ local function Rung(quantity, unit, mine, buyout, auction)
 		rungs[i] = rung
 	end
 	rung.quantity, rung.unit, rung.mine, rung.buyout, rung.auction = quantity, unit, mine, buyout, auction
+	rung.link = (type(link) == "string" and not issecretvalue(link)) and link or nil
 	ladder[i] = rung
 end
 local function Ladder()
@@ -378,7 +379,7 @@ local function Ladder()
 	for i = 1, math.min(n, L.ladder) do
 		local r = C_AuctionHouse.GetItemSearchResultInfo(state.key, i)
 		if r and r.buyoutAmount and not issecretvalue(r.buyoutAmount) and (r.quantity or 0) > 0 then
-			Rung(r.quantity, r.buyoutAmount, r.containsOwnerItem, r.buyoutAmount, r.auctionID)
+			Rung(r.quantity, r.buyoutAmount, r.containsOwnerItem, r.buyoutAmount, r.auctionID, r.itemLink)
 		end
 	end
 	return ladder
@@ -846,7 +847,17 @@ local function DrawCard(width, cardH)
 	UI.Tint(card.star.glyph, saved and C.hot or C.dim)
 	card.star.glyph:SetAlpha(saved and 1 or 0.45)
 
+	-- Each listing is judged by its own link: a random-suffix group holds rolls with different stats. The verdict speaks
+	-- for the cheapest one, the one Buy takes.
+	state.ladder = Ladder()
+	local varies = not state.commodity and P.JudgeRungs(state.ladder) or false
 	local verdict, mark, gear = P.Gear(item, state.key)
+	local cheapest = not state.commodity and CheapestNonMine() or nil
+	if cheapest and cheapest.verdict and gear then
+		verdict = cheapest.verdict
+		mark = gear.MarkFor and gear:MarkFor(verdict) or mark
+	end
+	card.pickLink = cheapest and cheapest.link or nil
 	if mark and not card.pin and Shy.Slot and Shy.Slot.Pin then
 		card.pin = Shy.Slot.Pin(card, card.icon, "TOPLEFT")
 	end
@@ -898,7 +909,6 @@ local function DrawCard(width, cardH)
 		card.verdict:Hide()
 	end
 
-	state.ladder = Ladder()
 	local liveUnit
 	if state.commodity then
 		liveUnit = state.ladder[1] and state.ladder[1].unit or nil
@@ -960,7 +970,18 @@ local function DrawCard(width, cardH)
 			r.rung = rung
 			P.Zebra(r, i % 2 == 0)
 			r.bar:SetWidth(math.max(4, (width - 4) * rung.quantity / most))
-			r.count:SetText(rung.quantity .. " ×" .. (rung.mine and "  |cff96beffyours|r" or ""))
+			local tag, ink = rung.mine and "  |cff96beffyours|r" or "", C.text
+			if varies and not rung.mine then
+				-- Rolls differ: say what this one does for you.
+				local rv = rung.verdict
+				local words = rung.words ~= "" and rung.words or (rv and "no use to you" or nil)
+				if words then
+					tag = "  " .. words
+					ink = rv and (rv.kind == "upgrade" or rv.kind == "later") and C.good or C.dim
+				end
+			end
+			r.count:SetText(rung.quantity .. " ×" .. tag)
+			UI.Ink(r.count, ink)
 			r.money:SetText(UI.Money(rung.unit, true, 11, r.money))
 			r.buy:SetShown(not state.commodity and not rung.mine)
 		end
@@ -1198,7 +1219,7 @@ local function Build(frame)
 	card.tipZone:SetScript("OnEnter", function()
 		if not state.pick then return end
 		local tip = UI.GameTipAt(card.tipZone, card.icon)
-		if tip then P.ShowItemTip(tip, state.pick, state.key) end
+		if tip then P.ShowItemTip(tip, state.pick, state.key, card.pickLink) end
 	end)
 	card.tipZone:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
@@ -1262,6 +1283,8 @@ local function Build(frame)
 		r.buy = Shop.Button(r, "accent", function(b) Buy(b:GetParent().rung) end)
 		r.buy:Say("Buy")
 		r.buy:SetPoint("RIGHT", 0, 0)
+		r.count:SetPoint("RIGHT", r.money, "LEFT", -6, 0)
+		r.count:SetWordWrap(false)
 		card.rungs[i] = r
 	end
 	card.stepper = Shop.Stepper(card, { height = 24, max = "Max", onChange = function(n)

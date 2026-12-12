@@ -848,6 +848,24 @@ Desk.__index = Desk
 Shop.MOVE = { fade = UI.MOTION.fade, cascade = 0.2, stagger = 0.025, most = 0.3, rise = 8, glide = 0.24 }
 local MOVE = Shop.MOVE
 
+local gossiping, continuedAt, backedAt
+local gossipWatch = CreateFrame("Frame")
+gossipWatch:RegisterEvent("GOSSIP_SHOW")
+gossipWatch:RegisterEvent("GOSSIP_CLOSED")
+gossipWatch:SetScript("OnEvent", function(_, event, continuing)
+	if event == "GOSSIP_SHOW" then
+		gossiping = true
+		continuedAt = nil
+	elseif event == "GOSSIP_CLOSED" then
+		if gossiping and continuing then continuedAt = GetTime() end
+		gossiping = false
+	end
+end)
+
+function Shop.Backed()
+	return backedAt ~= nil and (GetTime() - backedAt) < 1
+end
+
 local function Ease(k)
 	k = math.max(0, math.min(1, k))
 	return 1 - (1 - k) ^ 3
@@ -862,7 +880,23 @@ function Shop.Desk(def)
 		id = def.id, title = def.title, width = def.width or WIN.w, height = def.height or WIN.h, portrait = def.portrait,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return def.on() == true end,
-		head = { size = "window", title = " " },
+		head = {
+			size = "window",
+			title = " ",
+			buttons = {
+				{
+					glyph = Shy.MEDIA .. "GlyphPageBack",
+					hidden = true,
+					tip = { "Back", "Return to the previous dialog." },
+					click = function()
+						backedAt = GetTime()
+						if C_PlayerInteractionManager and C_PlayerInteractionManager.ReopenInteraction then
+							C_PlayerInteractionManager.ReopenInteraction()
+						end
+					end,
+				},
+			},
+		},
 		grip = { flow = function() if def.flow then def.flow() end end, min = { least[1], least[2] } },
 		-- Closed by its ×: they are left, as the game's window leaves them.
 		onClose = function()
@@ -871,6 +905,7 @@ function Shop.Desk(def)
 	})
 	box:SetParent(frame)
 	desk.box = box
+	desk.back = box.head and box.head.buttons and box.head.buttons[1] or nil
 	desk.driver = CreateFrame("Frame", nil, box)
 	desk.shell = Shy.Talk.Shell(box)
 	desk.shell:Sign(nil, nil, def.glyph)
@@ -948,6 +983,13 @@ end
 function Desk:Begin(unit)
 	local box = self.box
 	if self.motion then self:Rest() end
+	local canBack = continuedAt ~= nil and (GetTime() - continuedAt) < 1
+		and C_PlayerInteractionManager ~= nil and C_PlayerInteractionManager.ReopenInteraction ~= nil
+	continuedAt = nil
+	if self.back then
+		self.back:SetShown(canBack)
+		if box.head and box.head.Place then box.head:Place() end
+	end
 	local left, top, wide, tall = Shy.Talk.Yield()
 	local m = { t = 0, fresh = left == nil }
 	self.motion = m

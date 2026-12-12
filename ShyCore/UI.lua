@@ -7568,8 +7568,9 @@ end
 --     that paper (GetMaterialTextColors), the theme's text on the card.
 --   page.on: the paper laid, or nil
 UI.PAPER_TONE = {   -- each paper's tone as words see it (measured off the game's art)
-	Parchment = { 0.80, 0.70, 0.52 }, Stone = { 0.20, 0.19, 0.21 }, Marble = { 0.76, 0.77, 0.77 },
-	Silver = { 0.27, 0.29, 0.31 }, Bronze = { 0.82, 0.55, 0.18 }, Valentine = { 0.91, 0.88, 0.80 },
+	Parchment = { 0.80, 0.70, 0.52 }, ParchmentLarge = { 0.80, 0.70, 0.52 }, Stone = { 0.20, 0.19, 0.21 },
+	Marble = { 0.76, 0.77, 0.77 }, Silver = { 0.27, 0.29, 0.31 }, Bronze = { 0.82, 0.55, 0.18 },
+	Valentine = { 0.91, 0.88, 0.80 }, Progenitor = { 0.22, 0.21, 0.19 },
 }
 UI.PAPER_PIECES = {   -- a material's four pieces as one picture, and the height their art reaches
 	files = { { "TopLeft", 0, 0, 256, 256 }, { "TopRight", 256, 0, 64, 256 }, { "BotLeft", 0, 256, 256, 128 }, { "BotRight", 256, 256, 64, 128 } },
@@ -7581,12 +7582,18 @@ local function PaperCard()
 end
 
 local function PaperLay(page, paper)
+	local function PaperSnap(region)
+		region:SetSnapToPixelGrid(true)
+		region:SetTexelSnappingBias(0)
+	end
 	local wide, tall = page:GetWidth(), page:GetHeight()
 	if issecretvalue(wide) or issecretvalue(tall) then wide, tall = 1, 1 end
+	local per = UI.Per(page)
 	page.on = paper
 	page.paper:Hide()
 	for _, piece in ipairs(page.pieces) do piece:Hide() end
-	for _, f in ipairs(page.feather) do f:SetShown(paper ~= nil) end
+	local fitted = paper ~= nil and paper.fit == true
+	for _, f in ipairs(page.feather) do f:SetShown(paper ~= nil and not fitted) end
 	for _, edge in ipairs(page.line) do edge:SetShown(paper == nil) end
 	if not paper then
 		UI.Paint(page.card, C.bg, 0.55)
@@ -7594,7 +7601,63 @@ local function PaperLay(page, paper)
 		return PaperCard, C.text
 	end
 	page.card:Hide()
-	local tone = UI.PAPER_TONE[paper.material] or UI.PAPER_TONE.Parchment
+	local textInk, titleInk = GetMaterialTextColors(paper.material)
+	local tone = UI.PAPER_TONE[paper.material]
+	if not tone then
+		local lum = textInk and (0.2126 * textInk[1] + 0.7152 * textInk[2] + 0.0722 * textInk[3]) or 0
+		tone = lum > 0.5 and UI.PAPER_TONE.Stone or UI.PAPER_TONE.Parchment
+	end
+	if paper.atlas and fitted then
+		local info = C_Texture.GetAtlasInfo(paper.atlas)
+		local crop, file = paper.crop, info and (info.file or info.filename)
+		if crop and info and wide > 4 and tall > 4 then
+			-- Three horizontal strips (top cap, middle, bottom cap) snapped to whole pixels, so top and bottom burnt
+			-- corners keep their 1:1 aspect ratio whether the quest page is short or tall, with zero seam between them.
+			local l0, r0 = info.leftTexCoord or 0, info.rightTexCoord or 1
+			local t0, b0 = info.topTexCoord or 0, info.bottomTexCoord or 1
+			local u0, u1 = l0 + (r0 - l0) * crop[1], l0 + (r0 - l0) * crop[2]
+			local vt0, vt1 = t0 + (b0 - t0) * crop[3], t0 + (b0 - t0) * crop[4]
+			local sw = max(1, (info.width or wide) * (crop[2] - crop[1]))
+			local sh = max(1, (info.height or tall) * (crop[4] - crop[3]))
+			local cap = UI.Px(min(84, tall / 3), per, 1)
+			local vf = min(0.33, (cap / wide) * (sw / sh))
+			local vm0, vm1 = vt0 + (vt1 - vt0) * vf, vt1 - (vt1 - vt0) * vf
+			local top, mid, bot = page.pieces[1], page.pieces[2], page.pieces[3]
+			for _, p in ipairs({ top, mid, bot }) do
+				if file then p:SetTexture(file) else p:SetAtlas(paper.atlas) end
+				p:ClearAllPoints()
+				PaperSnap(p)
+				p:Show()
+			end
+			top:SetPoint("TOPLEFT", page, "TOPLEFT")
+			top:SetPoint("TOPRIGHT", page, "TOPRIGHT")
+			top:SetHeight(cap)
+			top:SetTexCoord(u0, u1, vt0, vm0)
+			bot:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT")
+			bot:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT")
+			bot:SetHeight(cap)
+			bot:SetTexCoord(u0, u1, vm1, vt1)
+			mid:SetPoint("TOPLEFT", top, "BOTTOMLEFT")
+			mid:SetPoint("BOTTOMRIGHT", bot, "TOPRIGHT")
+			mid:SetTexCoord(u0, u1, vm0, vm1)
+		else
+			page.paper:ClearAllPoints()
+			page.paper:SetAllPoints(page)
+			if crop and file then
+				local l0, r0 = info.leftTexCoord or 0, info.rightTexCoord or 1
+				local t0, b0 = info.topTexCoord or 0, info.bottomTexCoord or 1
+				page.paper:SetTexture(file)
+				page.paper:SetTexCoord(l0 + (r0 - l0) * crop[1], l0 + (r0 - l0) * crop[2],
+					t0 + (b0 - t0) * crop[3], t0 + (b0 - t0) * crop[4])
+			else
+				page.paper:SetTexCoord(0, 1, 0, 1)
+				page.paper:SetAtlas(paper.atlas)
+			end
+			PaperSnap(page.paper)
+			page.paper:Show()
+		end
+		return tone, textInk, titleInk
+	end
 	local files, spread = paper.files, paper.spread
 	if paper.pieces then
 		files, spread = {}, UI.PAPER_PIECES.spread
@@ -7610,12 +7673,14 @@ local function PaperLay(page, paper)
 		w, h = spread[1], spread[2]
 	end
 	local k = max(wide / w, tall / h)
-	local left = (wide - w * k) / 2
+	local left = UI.Px((wide - w * k) / 2, per)
 	if paper.atlas then
+		page.paper:SetTexCoord(0, 1, 0, 1)
 		page.paper:SetAtlas(paper.atlas)
 		page.paper:ClearAllPoints()
 		page.paper:SetPoint("TOPLEFT", page, "TOPLEFT", left, 0)
-		page.paper:SetSize(w * k, h * k)
+		page.paper:SetSize(UI.Px(w * k, per, 1), UI.Px(h * k, per, 1))
+		PaperSnap(page.paper)
 		page.paper:Show()
 	else
 		for i, def in ipairs(files) do
@@ -7624,19 +7689,22 @@ local function PaperLay(page, paper)
 				piece = page:CreateTexture(nil, "BACKGROUND", nil, -6)
 				page.pieces[i] = piece
 			end
+			local x0, y0 = UI.Px(left + def[2] * k, per), UI.Px(def[3] * k, per)
+			local x1, y1 = UI.Px(left + (def[2] + def[4]) * k, per), UI.Px((def[3] + def[5]) * k, per)
 			piece:SetTexture(def[1])
 			piece:ClearAllPoints()
-			piece:SetPoint("TOPLEFT", page, "TOPLEFT", left + def[2] * k, -def[3] * k)
-			piece:SetSize(def[4] * k, def[5] * k)
+			piece:SetPoint("TOPLEFT", page, "TOPLEFT", x0, -y0)
+			piece:SetSize(max(1, x1 - x0), max(1, y1 - y0))
+			PaperSnap(piece)
 			piece:Show()
 		end
 	end
 	-- The feather: the paper's own tone darkened, from the page's edge in.
-	local r, g, b = tone[1] * 0.35, tone[2] * 0.35, tone[3] * 0.35
+	local r, g, b = tone[1] * 0.45, tone[2] * 0.45, tone[3] * 0.45
 	for _, f in ipairs(page.feather) do
-		Shy.Gradient(f, f.way, r, g, b, 0.85 * f.from, r, g, b, 0.85 * f.to)
+		Shy.Gradient(f, f.way, r, g, b, 0.55 * f.from, r, g, b, 0.55 * f.to)
 	end
-	return tone, GetMaterialTextColors(paper.material)
+	return tone, textInk, titleInk
 end
 
 function UI.PaperPage(parent, opts)

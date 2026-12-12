@@ -293,7 +293,7 @@ end
 local function Build()
 	desk = Shop.Desk({
 		id = "shyskin.flights", title = WORDS.title,
-		portrait = "Interface\\Icons\\" .. (UnitFactionGroup("player") == "Horde" and "Ability_Mount_Wyvern_01" or "Ability_Mount_Gryphon_01"), glyph = "fly",
+		portrait = "Interface\\Icons\\" .. (UnitFactionGroup("player") == "Horde" and "Ability_Mount_Wyvern_01" or "Ability_Mount_Gryphon_01"), glyph = "flight",
 		width = L.w, height = L.h, least = L.least,
 		frame = function() return TaxiFrame end,
 		on = function() return M ~= nil and M.on == true end,
@@ -361,7 +361,7 @@ local function Build()
 	own.gold = Text(shell.foot, UI.NameFont(UI.TYPE.body), C.head)
 	own.gold:SetPoint("LEFT", WIN.button, 0)
 	own.fly = UI.Button(shell.foot, "", 96, Fly)
-	own.fly:SetHeight(L.key)
+	own.fly:SetHeight(WIN and WIN.key or L.key)
 	own.fly:SetFrameLevel(shell.foot:GetFrameLevel() + 2)
 	own.fly.dims = true
 	own.fly:Hide()

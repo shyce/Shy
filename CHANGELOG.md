@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.7.9 (12 Dec 2026)
+
+### Added
+- **ShySkin:** Trainer and vendor windows get a Back button when you came from a dialog. Skip-gossip leaves you there
+
+### Changed
+- **ShyCore:** Quest and gossip text are easier to read on every paper. The voice lights each word as it's said, in an ink that suits the page
+- **ShyGear:** Fury warriors who can dual wield are no longer shown two-handers. They get one-handers for each hand
+
+### Fixed
+- **ShyAuction:** Upgrades and Buy showed stats from a different listing of the same item. They show the one you pick now
+
 ## 5.7.8 (11 Dec 2026)
 
 ### Added

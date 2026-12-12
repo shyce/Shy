@@ -10,12 +10,11 @@
 -- ready to hand in, else one offered; never an option, which opens another window, nor an offer an addon
 -- would have you pass by) and its cap stands at that row's right end; with no quest to lead, or an answer
 -- that can't be given yet (a hand-in short of its items, a quest with a cost to pay), it says Goodbye. A reward to choose always has one suggested
--- (ShyGear's pick, else the first) lit as chosen with a word saying why; Complete with the suggestion
--- standing asks first (the one reward alone, Take it or Choose another; Backspace goes back, a number goes
--- back with that reward chosen), while a reward you chose yourself is handed in at once. An option's row
+-- (ShyGear's pick, else the first) lit as chosen with a word saying why; Complete hands the quest in with
+-- whichever reward is chosen. An option's row
 -- carries the glyph of what it opens. Shift+Space (or a click on its cap, which stands beside Read on
 -- while there is reading left) skips: all the words at once, the answers in, and the page's answer given
--- as Space gives it, the dialog still seen; a reward to choose it skips to the question, never past it.
+-- as Space gives it, the dialog still seen.
 --
 --   Shy.Talk.Page()          while it stands in for the game's windows: the page the game is on, "gossip",
 --                            "greeting", "detail", "progress" or "reward" (nil otherwise)
@@ -27,13 +26,10 @@
 --                            in order, each { index, id, kind, name } (kind: what it opens, by the game's
 --                            icon: "train", "unlearn", "vendor", "auction", "fly", "inn", "bank", "battle",
 --                            "petition", "tabard", "heal" or "talk"), and answers one of the lines and a
---                            few words why, or nil. The line is picked for you a frame after the page
---                            comes, dialog or not, unless Shift is held, someone answered the page first,
---                            or a quest comes first (one ready to hand in or newly offered: the dialog
---                            leads that, and the line is picked when you talk again). Shown instead, its
---                            row carries the words, and leads where no quest does. A talk you came to for
---                            a quest (a quest's page was up in it) is left alone: the line is neither
---                            picked nor led, and Space ends the talk.
+--                            few words why, or nil. The dialog shows the page with that line's words why,
+--                            and Space leads it when no quest comes first (one ready to hand in or newly
+--                            offered). A talk you came to for a quest (a quest's page was up in it) is
+--                            left alone: the line isn't led, and Space ends the talk.
 --   Shy.Talk.Note(id, fn)    a word on a quest offered you that your addon wouldn't have you take (ShyQuest:
 --                            "Not in your guide"). fn(questID) is asked as a list or a quest's page is drawn and
 --                            answers the words or nil. The quest's row is quiet (its mark and title dimmed,
@@ -125,16 +121,18 @@ local TEXT_W = 640
 --   rule   the hairline, this far under that row's middle
 --   body   the answers, this far under it
 local SPEECH = { top = 22, least = 47, clear = 13, rule = 16, body = 24 }
--- The window (quest text in a window: see "The window"): its made and least size, the band under its header (the
--- speaker's face and what the page is about), the foot holding its buttons, the room round the words, the face's
+-- The window (quest text in a window: see "The window"): its width and shop-yield measures, the band under its header
+-- (the speaker's face and what the page is about), the foot holding its buttons, the room round the words, the face's
 -- square and the model's zoom on it, the ring with the page's mark, a pill's height and gap.
-local WIN = { w = 470, h = 600, least = { 380, 420 }, band = 82, face = 58, foot = 38, pad = 14, top = 16, bar = 14,
-	zoom = 0.9, ring = 22, pill = 18, pillGap = 6, button = 12, between = 8,
-	-- The page the words stand on: the words this far in from its sides; it reaches this far over them and under the
-	-- controls' row; the answers stand this far under it; its feathered edge.
-	inset = 14, over = 10, under = 8, after = 14, feather = 22,
+local WIN = { w = 470, h = 600, least = { 380, 420 }, band = 82, face = 58, foot = 44, pad = 14,
+	top = 18, bottom = 10, minContent = 160,
+	zoom = 1, ring = 22, pill = 18, pillGap = 6, button = 12, between = 8,
+	-- The parchment content area: generous native margins left and right, and air under the speech.
+	inset = 20, after = 14, feather = 18,
+	parchment = { atlas = "spellbook-Page-Right-C60", crop = { 0, 791 / 810, 62 / 682, 672 / 682 }, fit = true,
+		material = "Parchment" },
 	-- The foot's buttons: their height and words, the quiet one's room round its words, the voice's key.
-	key = 22, word = UI.TYPE.body, quiet = 10, voice = 22,
+	key = 26, word = UI.TYPE.label, quiet = 12, voice = 26,
 	-- The quest's words (the speech and its paragraphs among the answers), before the quest text size setting scales them.
 	text = UI.TYPE.label }
 local TEXT_Y = NAME_Y + PLAQUE_H / 2 + SPEECH.top
@@ -200,24 +198,45 @@ local OPTIONS = {
 		[132055] = "petition",
 		[132056] = "tabard", [132054] = "heal",
 	},
-	glyph = { talk = "talk", vendor = "coin", auction = "coin", train = "book", unlearn = "book", fly = "fly",
-		inn = "home", bank = "bag", battle = "kill", petition = "note", tabard = "star", heal = "star" },
+	-- Painted Shy.Art subjects for gossip options and window portrait badges (never the flat search/hover glyphs).
+	glyph = { talk = "talk", vendor = "vendor", auction = "auction", train = "train", unlearn = "reset", fly = "flight",
+		inn = "inn", bank = "bank", battle = "battle", petition = "note", tabard = "trade", heal = "spirit" },
+	signAlias = { fly = "flight", coin = "vendor", book = "trainer", bag = "bank", kill = "battle" },
+	service = {
+		fly      = { glyph = "flight",  label = "Flight paths",  tone = "hot" },
+		vendor   = { glyph = "vendor",  label = "Vendor",        tone = "alert" },
+		auction  = { glyph = "auction", label = "Auctions",      tone = "alert" },
+		train    = { glyph = "trainer", label = "Training",      tone = "hot" },
+		unlearn  = { glyph = "reset",   label = "Talents",       tone = "hot" },
+		inn      = { glyph = "inn",     label = "Inn",           tone = "good" },
+		bank     = { glyph = "bank",    label = "Bank",          tone = "alert" },
+		battle   = { glyph = "battle",  label = "Battlegrounds", tone = "bad" },
+		petition = { glyph = "note",    label = "Charter",       tone = "alert" },
+		tabard   = { glyph = "trade",   label = "Guild tabard",  tone = "alert" },
+		heal     = { glyph = "spirit",  label = "Spirit Healer", tone = "hot" },
+	},
+	-- Text fallback when a server sends a generic gossip icon on a standard service line.
+	serviceByWords = {
+		{ "where i can fly", "fly" }, { "flight master", "fly" },
+		{ "browse your goods", "vendor" }, { "see your wares", "vendor" }, { "trade with you", "vendor" },
+		{ "make this inn", "inn" },
+	},
 	-- Where a guard can point you (a page of directions): each place by its words (lowercased, the first match
-	-- wins) and its mark: the minimap's own tracking mark (a name), or the game's icon for it (an "Icons\\" path,
-	-- worn round as the tracking marks are). A trade (a trainer's list) wears its own icon; a class's name is a trainer.
+	-- wins) and its mark: a painted Shy.Art subject ("art:<subject>"), a game trade icon ("Icons\\...", worn round),
+	-- or a minimap tracking mark for any place without painted art.
 	place = {
-		{ "alchemy", "Icons\\Trade_Alchemy" }, { "blacksmith", "Icons\\Trade_BlackSmithing" },
-		{ "cooking", "Icons\\INV_Misc_Food_15" }, { "enchant", "Icons\\Trade_Engraving" },
-		{ "engineer", "Icons\\Trade_Engineering" }, { "first aid", "Icons\\Spell_Holy_SealOfSacrifice" },
-		{ "fishing", "Icons\\Trade_Fishing" }, { "herbalis", "Icons\\Trade_Herbalism" },
+		{ "alchemy", "art:potion" }, { "blacksmith", "Icons\\Trade_BlackSmithing" },
+		{ "cooking", "art:food" }, { "enchant", "Icons\\Trade_Engraving" },
+		{ "engineer", "Icons\\Trade_Engineering" }, { "first aid", "art:aid" },
+		{ "fishing", "Icons\\Trade_Fishing" }, { "herbalis", "art:herb" },
 		{ "leatherwork", "Icons\\Trade_LeatherWorking" }, { "mining", "Icons\\Trade_Mining" },
 		{ "skinning", "Icons\\INV_Misc_Pelt_Wolf_01" }, { "tailor", "Icons\\Trade_Tailoring" },
-		{ "guild", "Icons\\INV_Shirt_GuildTabard_01" }, { "tram", "Icons\\Ability_Mount_MechaStrider" },
-		{ "auction", "Auctioneer" }, { "bank", "Banker" }, { "%f[%a]inn", "Innkeeper" }, { "mail", "Mailbox" },
-		{ "stable", "StableMaster" }, { "gryphon", "FlightMaster" }, { "wind rider", "FlightMaster" },
-		{ "hippogryph", "FlightMaster" }, { "bat handler", "FlightMaster" }, { "flight", "FlightMaster" },
-		{ "battlemaster", "BattleMaster" }, { "barber", "Barbershop" }, { "profession", "Profession" },
-		{ "weapon", "Class" }, { "class", "Class" }, { "trainer", "Class" },
+		{ "guild", "art:trade" }, { "tram", "art:tram" },
+		{ "auction", "art:auction" }, { "bank", "art:bank" }, { "%f[%a]inn", "art:inn" }, { "mail", "art:mail" },
+		{ "stable", "art:stable" }, { "gryphon", "art:flight" }, { "wind rider", "art:flight" },
+		{ "hippogryph", "art:flight" }, { "bat handler", "art:flight" }, { "flight", "art:flight" },
+		{ "battlemaster", "art:battle" }, { "barber", "Barbershop" }, { "profession", "art:profession" },
+		{ "weapon", "art:weapon" }, { "class", "art:trainer" }, { "trainer", "art:trainer" },
 	},
 	tracking = "Interface\\Minimap\\Tracking\\",
 	icons = "Interface\\",
@@ -227,19 +246,21 @@ local OPTIONS = {
 	tile = { h = 40, gap = 8, icon = 22, inset = 8, least = 3 },
 }
 
--- The tracking mark for a place a guard can point you to, by the option's words; nil for one not known.
+-- The mark for a place a guard can point you to, by the option's words; nil for one not known.
 function OPTIONS.Place(name)
 	if issecretvalue(name) or type(name) ~= "string" then return nil end
 	local words = name:lower()
 	for _, place in ipairs(OPTIONS.place) do
 		if words:find(place[1]) then
-			return (place[2]:find("^Icons\\") and OPTIONS.icons or OPTIONS.tracking) .. place[2]
+			local target = place[2]
+			if target:find("^art:") then return target end
+			return (target:find("^Icons\\") and OPTIONS.icons or OPTIONS.tracking) .. target
 		end
 	end
 	local classes = rawget(_G, "LOCALIZED_CLASS_NAMES_MALE")
 	if type(classes) == "table" then
 		for _, class in pairs(classes) do
-			if words == class:lower() then return OPTIONS.tracking .. "Class" end
+			if words == class:lower() then return "art:trainer" end
 		end
 	end
 end
@@ -267,9 +288,6 @@ local s = {
 	pageAt = 0,        -- when the last page (or close) came
 	heardAt = nil,     -- when someone else last answered the game
 	mine = false,      -- one of our own calls is running
-	gossips = 0,       -- counts gossip pages, dialog or not
-	gossipAt = 0,      -- when the last came
-	picked = nil,      -- the gossip page a line asked for was looked for on
 	questAt = nil,     -- when a quest's page last came (Ask.Quested)
 	overAt = nil,      -- when the game's windows were last all shut after a talk
 	open = false,      -- the dialog is up
@@ -284,7 +302,6 @@ local s = {
 	suggested = false, -- the choice standing is the suggestion, not the player's
 	why = nil,         -- the word on the suggested reward
 	other = nil,       -- the reward that sells for more than the suggestion: { index, words }
-	confirming = false,   -- the reward page asks about the suggestion
 	rows = 0, tiles = 0, chips = 0, lines = 0, caps = 0, goals = 0,
 	directions = false,   -- the gossip page is a guard's directions: its places stand as tiles
 	voiced = nil,      -- the furthest page the voice turned to on this page's talk
@@ -353,6 +370,11 @@ local function Pages(text)
 	if text == nil then return out end
 	if issecretvalue(text) then
 		out[1] = text
+		return out
+	end
+	if s.make == "window" then
+		local clean = text:gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if clean ~= "" then out[1] = clean end
 		return out
 	end
 	local page = ""
@@ -608,7 +630,39 @@ local function State(frame, now)
 	end
 	if frame.key then frame.key:Look((on and "lit") or (frame.over and "over") or "idle") end
 	if frame.cap then frame.cap:Look("lit") end
-	if frame.glyph then UI.Tint(frame.glyph, (on or frame.over) and C.hot or C.dim) end
+	if frame.glyph then
+		local onPaper = s.make == "window" and W.lightPaper == true
+		if frame.pictured then
+			UI.Tint(frame.glyph, INK.white, 1)
+			if frame.glyphGlow then
+				local lit = (on or frame.over) and frame.glyphGlowFile ~= nil and frame.glyph:IsShown()
+				frame.glyphGlow:SetShown(lit)
+				if lit then
+					UI.Tint(frame.glyphGlow, onPaper and W.PAPER_HOVER or C.hot, onPaper and 0.65 or 0.75)
+				end
+			end
+		else
+			if frame.glyphGlow then frame.glyphGlow:Hide() end
+			local idle = onPaper and W.PAPER_GLYPH or C.dim
+			local hot = onPaper and W.PAPER_HOT or C.hot
+			UI.Tint(frame.glyph, (on or frame.over) and hot or idle)
+		end
+	end
+	if frame.plate then
+		local show = s.make == "window" and W.lightPaper == true
+		frame.plate:SetShown(show)
+		frame.plateEdge:SetShown(show)
+		if show then
+			frame.plate:SetColorTexture(on and 0.15 or 0.10, on and 0.10 or 0.07, on and 0.07 or 0.05, on and 0.90 or 0.82)
+			if on then
+				UI.Paint(frame.plateEdge, Theme.Accent, 0.95)
+			elseif over then
+				UI.Paint(frame.plateEdge, C.hot, 0.85)
+			else
+				frame.plateEdge:SetColorTexture(0.38, 0.28, 0.16, 0.55)
+			end
+		end
+	end
 	if frame.rimOn then
 		frame.rimOver:SetShown(over)
 		frame.rimOn:SetShown(on)
@@ -641,15 +695,18 @@ local function Washes(frame, pad)
 		return f
 	end
 	local glow = Layer()
-	Wash(glow, "BACKGROUND", 0, Theme.Accent, 0.22):SetAllPoints()
+	local glowWash = Wash(glow, "BACKGROUND", 0, Theme.Accent, 0.22)
+	glowWash:SetAllPoints()
 	local foot = Light(glow, "HoverLight", "BORDER", 0, Theme.light)
 	foot:SetPoint("BOTTOMLEFT", 2, -6)
 	foot:SetPoint("BOTTOMRIGHT", -40, -6)
 	foot:SetHeight(9)
 	foot:SetAlpha(0.9)
 	local hover = Layer()
-	Wash(hover, "BACKGROUND", 0, Theme.Accent, 0.09):SetAllPoints()
+	local hoverWash = Wash(hover, "BACKGROUND", 0, Theme.Accent, 0.09)
+	hoverWash:SetAllPoints()
 	frame.glow, frame.hover = glow, hover
+	frame.glowWash, frame.glowFoot, frame.hoverWash = glowWash, foot, hoverWash
 end
 
 -- A key in a row or a pick: a click on it is the row's. (No hover of its own: a number on a row says what it does.)
@@ -777,20 +834,28 @@ local function Buttons(first, second)
 	return any
 end
 
--- A caption in small capitals.
-local function Caption(text)
+-- A caption in small capitals on the stage; in the window, a native quest section heading on the parchment.
+local function Caption(text, native)
 	s.caps = s.caps + 1
 	local fs = ui.caps[s.caps]
 	if not fs then
 		fs = Shadowed(ui.body:CreateFontString(nil, "OVERLAY"))
-		fs:SetFontObject(UI.TextFont(UI.TYPE.small))
-		UI.Ink(fs, C.dim)
 		fs:SetJustifyH("LEFT")
 		ui.caps[s.caps] = fs
 	end
-	fs:SetText(text)
-	Stand(fs, 0, ui.y)
-	ui.y = ui.y + 16
+	if s.make == "window" then
+		fs:SetFontObject(UI.NameFont(UI.TYPE.heading))
+		W.Ink(fs, W.titleInk or W.textInk)
+		fs:SetText(native or text)
+		Stand(fs, 0, ui.y)
+		ui.y = ui.y + 24
+	else
+		fs:SetFontObject(UI.TextFont(UI.TYPE.small))
+		UI.Ink(fs, C.dim)
+		fs:SetText(text)
+		Stand(fs, 0, ui.y)
+		ui.y = ui.y + 16
+	end
 end
 
 -- The game's words among the answers.
@@ -803,9 +868,13 @@ local function Para(text, color, size)
 		fs:SetWordWrap(true)
 		ui.lines[s.lines] = fs
 	end
-	fs:SetFontObject(UI.TextFont(math.floor((size and size - W.Smaller() or W.Words()) * I.TextSize() + 0.5)))   -- the quest text size picked
-	fs:SetSpacing(2)
-	UI.Ink(fs, color or C.text)
+	fs:SetFontObject(UI.TextFont(math.floor((size and size - W.Smaller() or W.Words()) * I.TextSize() + 0.5)))
+	fs:SetSpacing(s.make == "window" and 3 or 2)
+	if s.make == "window" then
+		W.Ink(fs, color or W.textInk)
+	else
+		UI.Ink(fs, color or C.text)
+	end
 	fs:SetWidth(ui.w)
 	Say(fs, text)
 	Stand(fs, 0, ui.y)
@@ -819,6 +888,7 @@ end
 -- The seal is the game's picture, drawn as it is; where the quest has neither, nothing stands.
 local SIGN = { h = 78, art = 160, inset = 6 }
 local function Seal()
+	if QuestTextContrast and QuestTextContrast.IsEnabled and QuestTextContrast.IsEnabled() then return end
 	local id = GetQuestID()
 	if not id or issecretvalue(id) then return end
 	local theme = C_QuestLog.GetQuestDetailsTheme(id)
@@ -845,6 +915,7 @@ local function Seal()
 	end
 	sign:SetWidth(ui.w)
 	sign.text:SetText(hasWords and words or "")
+	if s.make == "window" then W.Ink(sign.text, W.titleInk or W.textInk) else UI.Ink(sign.text, C.head) end
 	sign.art:SetShown(hasArt)
 	if hasArt then sign.art:SetAtlas(atlas, true) end
 	ui.y = ui.y + 4
@@ -852,8 +923,8 @@ local function Seal()
 	ui.y = ui.y + SIGN.h
 end
 
--- An objective: its words, and how far along at the right.
-local function Goal(text, have, need)
+-- An objective: its words, and how far along at the right (stripping any inline x/y count so it is never said twice).
+local function Goal(text, have, need, done)
 	s.goals = s.goals + 1
 	local goal = ui.goals[s.goals]
 	if not goal then
@@ -869,8 +940,23 @@ local function Goal(text, have, need)
 		goal.count = Shadowed(goal:CreateFontString(nil, "OVERLAY"))
 		goal.count:SetFontObject(UI.TextFont(UI.TYPE.title))
 		UI.Ink(goal.count, C.dim)
-		goal.count:SetPoint("TOPLEFT", goal.text, "TOPRIGHT", 16, 0)
+		goal.count:SetPoint("TOPLEFT", goal.text, "TOPRIGHT", 12, 0)
 		ui.goals[s.goals] = goal
+	end
+	local hasCount = issecretvalue(have) or issecretvalue(need) or (need and need > 0)
+	if hasCount and Readable(text) then
+		local stripped = text:gsub("^%s*%d+%s*/%s*%d+%s+", ""):gsub("%s*:?%s*%d+%s*/%s*%d+%s*$", "")
+		if stripped ~= "" then text = stripped end
+	end
+	goal.text:SetFontObject(UI.TextFont(s.make == "window" and WIN.text or UI.TYPE.title))
+	goal.count:SetFontObject(UI.TextFont(s.make == "window" and WIN.text or UI.TYPE.title))
+	local complete = Yes(done) or (not issecretvalue(have) and not issecretvalue(need) and need and need > 0 and (have or 0) >= need)
+	if s.make == "window" then
+		W.Ink(goal.text, W.textInk)
+		W.Ink(goal.count, complete and C.good or W.dimInk)
+	else
+		UI.Ink(goal.text, C.text)
+		UI.Ink(goal.count, complete and C.good or C.dim)
 	end
 	Say(goal.text, text)
 	-- The words hug their count; one too long for the column (its count kept at the right) wraps to a second line.
@@ -897,12 +983,15 @@ end
 -- What the game lists for a quest, when it does (a quest already yours).
 local function Goals()
 	local list = C_QuestLog.GetQuestObjectives(GetQuestID())
-	if not list then return end
+	if not list then return false end
+	local any = false
 	for _, goal in ipairs(list) do
 		if issecretvalue(goal.text) or (goal.text and goal.text ~= "") then
-			Goal(goal.text, goal.numFulfilled, goal.numRequired)
+			any = true
+			Goal(goal.text, goal.numFulfilled, goal.numRequired, goal.finished)
 		end
 	end
+	return any
 end
 
 -- A row: a key, a mark, the words, and on the lead row Space's cap at its right end. mark: "!" offered,
@@ -924,9 +1013,12 @@ local function Row(def)
 		row.mark = Shadowed(row:CreateFontString(nil, "OVERLAY"))
 		UI.TitleFace(row.mark, UI.TYPE.lead)
 		row.mark:SetPoint("CENTER", row, "LEFT", KEY.mark, -1)
+		row.glyphGlow = row:CreateTexture(nil, "ARTWORK", nil, 2)
+		row.glyphGlow:Hide()
 		row.glyph = row:CreateTexture(nil, "OVERLAY")
-		row.glyph:SetSize(15, 15)
+		row.glyph:SetSize(16, 16)
 		row.glyph:SetPoint("CENTER", row, "LEFT", KEY.mark, 0)
+		row.glyphGlow:SetPoint("CENTER", row.glyph, "CENTER", 0, 0)
 		row.label = Shadowed(row:CreateFontString(nil, "OVERLAY"))
 		row.label:SetFontObject(UI.TextFont(UI.TYPE.card))
 		row.label:SetPoint("LEFT", KEY.mark + 13, -0.6)
@@ -972,9 +1064,7 @@ local function Row(def)
 		row.round:SetTexture(OPTIONS.round, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 		row.round:SetAllPoints(row.place)
 		row.rounded = false
-		-- Its pieces stood as a row (its key, its mark, the words) or as a tile (the place's mark, the words, its key at
-		-- the right end, so a tile past the ninth has no gap where a key would be); `at` is where the mark's middle
-		-- stands, `from` where the words begin, `keyRoom` what the key takes at the right.
+		-- Its pieces stood as a row (its key, its mark, the words) or a directions tile (two across).
 		function row:Lay(tile)
 			if self.tiled == tile then return end
 			self.tiled = tile
@@ -1037,7 +1127,41 @@ local function Row(def)
 	local tile = def.tile ~= nil
 	local alone = tile and def.last and def.tile == 0
 	local wide = (tile and not alone) and math.floor((ui.w - OPTIONS.tile.gap) / 2) or ui.w
+	local lightPaper = s.make == "window" and W.lightPaper == true
+	if not tile and def.gap and i > 1 then
+		ui.rows[i - 1].groupEnd = true
+		ui.rows[i - 1].rule:Hide()
+		ui.y = ui.y + def.gap
+	end
+	row.groupEnd = false
 	row:Lay(tile)
+	if tile then
+		if lightPaper then
+			row.card:SetColorTexture(0.16, 0.10, 0.05, 0.11)
+			row.lip:SetColorTexture(1, 0.95, 0.85, 0.22)
+			row.groove:SetColorTexture(0.14, 0.08, 0.03, 0.28)
+		else
+			row.card:SetColorTexture(1, 1, 1, 0.045)
+			row.lip:SetColorTexture(1, 1, 1, UI.GROOVE.lip)
+			row.groove:SetColorTexture(0, 0, 0, 0.55)
+		end
+	elseif row.lightRule ~= lightPaper then
+		row.lightRule = lightPaper
+		washes[row.rule].color = lightPaper and W.RULE_INK or INK.white
+		washes[row.rule].alpha = lightPaper and 0.18 or 0.10
+		PaintWash(row.rule, washes[row.rule])
+	end
+	if row.lightWash ~= lightPaper then
+		row.lightWash = lightPaper
+		washes[row.hoverWash].color = lightPaper and W.PAPER_HOVER or Theme.Accent
+		washes[row.hoverWash].alpha = lightPaper and 0.18 or 0.09
+		PaintWash(row.hoverWash, washes[row.hoverWash])
+		washes[row.glowWash].color = lightPaper and W.PAPER_HOVER or Theme.Accent
+		washes[row.glowWash].alpha = lightPaper and 0.30 or 0.22
+		PaintWash(row.glowWash, washes[row.glowWash])
+		row.glowFoot:SetShown(not lightPaper)
+	end
+	local optKind = def.optKind or OPTIONS.kind[def.icon]
 	row.label:SetFontObject(UI.TextFont((tile and 14 or 15) - W.Smaller()))
 	row.key:SetShown(i <= 9)
 	row.key:Set(tostring(i))
@@ -1045,14 +1169,23 @@ local function Row(def)
 	row.mark:SetShown(not talk)
 	row.mark:SetText(def.mark == "-" and "?" or def.mark)
 	-- A faint row (gray, passed by, in progress) is a tad quieter, its gold and its words (Theme.Quiet), never faded out.
-	UI.Ink(row.mark, ((def.mark == "-" or def.note) and C.dim) or (def.faint and C.quietAlert) or C.alert)
-	-- A known place wears its tracking mark; any other line the glyph of what it opens (a place not known: the way).
+	local markColor = ((def.mark == "-" or def.note) and (s.make == "window" and W.dimInk or C.dim))
+		or (def.faint and C.quietAlert) or C.alert
+	if s.make == "window" then W.Ink(row.mark, markColor) else UI.Ink(row.mark, markColor) end
+	-- A known place wears its painted Shy.Art picture (or trade icon); any other line the painted picture of what it opens.
 	local marked = tile and def.place
 	row.place:SetShown(marked and true or false)
 	if marked then
-		row.place:SetTexture(def.place)
-		local icon = def.place:find(OPTIONS.icons .. "Icons\\", 1, true) == 1
-		row.place:SetTexCoord(icon and 0.08 or 0, icon and 0.92 or 1, icon and 0.08 or 0, icon and 0.92 or 1)
+		local artSubject = marked:match("^art:(.+)$")
+		local icon = false
+		if artSubject and Shy.Art.Set(row.place, artSubject, OPTIONS.tile.icon) then
+			UI.Tint(row.place, INK.white, 1)
+		else
+			row.place:SetTexture(marked)
+			UI.Tint(row.place, INK.white, 1)
+			icon = marked:find(OPTIONS.icons .. "Icons\\", 1, true) == 1
+			row.place:SetTexCoord(icon and 0.08 or 0, icon and 0.92 or 1, icon and 0.08 or 0, icon and 0.92 or 1)
+		end
 		if icon ~= row.rounded then
 			if icon then row.place:AddMaskTexture(row.round) else row.place:RemoveMaskTexture(row.round) end
 			row.rounded = icon
@@ -1060,10 +1193,33 @@ local function Row(def)
 	end
 	row.glyph:SetShown(talk and not marked)
 	if talk and not marked then
-		Shy.Hover.Glyph(row.glyph, tile and "go" or OPTIONS.glyph[OPTIONS.kind[def.icon]] or "talk", 15)
+		local subject = tile and "go" or OPTIONS.glyph[optKind] or "talk"
+		subject = OPTIONS.signAlias[subject] or subject
+		if Shy.Art.Set(row.glyph, subject, 17) then
+			row.pictured = true
+			UI.Tint(row.glyph, INK.white, 1)
+			local glowFile = Shy.Art.Glow(subject)
+			row.glyphGlowFile = glowFile
+			if glowFile then
+				UI.Mipped(row.glyphGlow, glowFile)
+				row.glyphGlow:SetTexCoord(0, 1, 0, 1)
+				local side = row.glyph:GetWidth() / Shy.Art.glow
+				row.glyphGlow:SetSize(side, side)
+			end
+		else
+			row.pictured, row.glyphGlowFile = false, nil
+			row.glyphGlow:Hide()
+			Shy.Hover.Glyph(row.glyph, subject, 15)
+		end
+	else
+		row.glyphGlow:Hide()
 	end
 	local faint = def.faint or def.mark == "-"
-	UI.Ink(row.label, faint and C.quiet or C.text)
+	if s.make == "window" then
+		W.Ink(row.label, faint and W.quietInk or W.textInk)
+	else
+		UI.Ink(row.label, faint and C.quiet or C.text)
+	end
 	row.key:Faint(faint)
 	Say(row.label, def.text)
 	row.lead = def.lead == true
@@ -1071,7 +1227,11 @@ local function Row(def)
 	local why = def.why or def.note
 	row.why:SetText(why or "")
 	row.why:SetShown(why ~= nil)
-	UI.Ink(row.why, def.note and C.bad or C.dim, def.note and 0.85 or 1)
+	if s.make == "window" then
+		W.Ink(row.why, def.note and C.bad or W.dimInk)
+	else
+		UI.Ink(row.why, def.note and C.bad or C.dim, def.note and 0.85 or 1)
+	end
 	row.offGlyph:SetShown(def.note ~= nil)
 	if def.note then UI.Tint(row.offGlyph, C.bad, 0.85) end
 	row.why:ClearAllPoints()
@@ -1159,6 +1319,19 @@ local function NewTile(pool, index, pick)
 	tile.slot = Shy.Slot.New(tile.cell, { icon = tile.icon })
 	tile.count = tile.cell:CreateFontString(nil, "OVERLAY")
 	tile.slot:Count(tile.count)
+	-- On light parchment, a warm dark nameplate behind the item's words so quality colors and upgrade notes read whole.
+	tile.plate = tile:CreateTexture(nil, "BACKGROUND", nil, 1)
+	tile.plate:SetPoint("TOPLEFT", tile.cell, "TOPRIGHT", 3, -1)
+	tile.plate:SetPoint("BOTTOMLEFT", tile.cell, "BOTTOMRIGHT", 3, 1)
+	tile.plate:SetPoint("RIGHT", tile, "RIGHT", 0, 0)
+	tile.plate:SetColorTexture(0.10, 0.07, 0.05, 0.82)
+	tile.plate:Hide()
+	tile.plateEdge = tile:CreateTexture(nil, "BORDER", nil, 1)
+	tile.plateEdge:SetPoint("TOPLEFT", tile.plate, "TOPLEFT")
+	tile.plateEdge:SetPoint("BOTTOMLEFT", tile.plate, "BOTTOMLEFT")
+	tile.plateEdge:SetWidth(2)
+	tile.plateEdge:SetColorTexture(0.38, 0.28, 0.16, 0.55)
+	tile.plateEdge:Hide()
 	if pick then
 		Washes(tile, 0)
 		tile.rimOver = Rim(tile, C.hot, 1)
@@ -1236,7 +1409,30 @@ local function Tiles(list, pick)
 		-- What sells for more than what you'd take says so, for the coin you'd pass up.
 		if pick and s.other and n == s.other.index and n ~= s.choice and not words then words = s.other.words end
 		tile.say:SetText(words or "")
-		UI.Ink(tile.say, ink or C.dim)
+		local onPlate = s.make == "window" and W.lightPaper == true
+		if s.make == "window" and not onPlate then
+			W.Ink(tile.name, color and { color.r, color.g, color.b } or W.textInk)
+			W.Ink(tile.say, ink or W.dimInk)
+		else
+			UI.Ink(tile.name, color and { color.r, color.g, color.b } or C.text)
+			UI.Ink(tile.say, ink or C.dim)
+		end
+		tile.plate:SetShown(onPlate)
+		tile.plateEdge:SetShown(onPlate)
+		if onPlate and not pick then
+			tile.plate:SetColorTexture(0.10, 0.07, 0.05, 0.82)
+			tile.plateEdge:SetColorTexture(0.38, 0.28, 0.16, 0.55)
+		end
+		if pick and tile.lightWash ~= onPlate then
+			tile.lightWash = onPlate
+			washes[tile.hoverWash].color = onPlate and W.PAPER_HOVER or Theme.Accent
+			washes[tile.hoverWash].alpha = onPlate and 0.16 or 0.09
+			PaintWash(tile.hoverWash, washes[tile.hoverWash])
+			washes[tile.glowWash].color = onPlate and W.PAPER_HOVER or Theme.Accent
+			washes[tile.glowWash].alpha = onPlate and 0.26 or 0.22
+			PaintWash(tile.glowWash, washes[tile.glowWash])
+			tile.glowFoot:SetShown(not onPlate)
+		end
 		local gear = Shy.addons.Gear
 		if mark and gear and gear.Mark and not tile.gear then tile.gear = gear:Mark(tile.cell, tile.icon) end
 		if tile.gear then tile.gear:Set(mark) end
@@ -1276,6 +1472,13 @@ local function Gains(money, xp)
 	ui.money:SetShown(coins)
 	ui.xp:SetShown(gain)
 	if not (coins or gain) then return end
+	if s.make == "window" then
+		W.Ink(ui.money, W.textInk)
+		W.Ink(ui.xp, W.dimInk)
+	else
+		UI.Ink(ui.money, C.text)
+		UI.Ink(ui.xp, C.dim)
+	end
 	if coins then
 		Stand(ui.money, 0, ui.y)
 		if gain then
@@ -1356,30 +1559,54 @@ local function Rewards(picking)
 		return index, why, other
 	end
 	local choices, fixed = GetNumQuestChoices(), GetNumQuestRewards()
+	local money, xp = GetRewardMoney(), GetRewardXP()
 	s.saying = {}   -- ShyGear's word on each item drawn (Tiles), to tell when a new verdict changes one
 	s.choices = picking and choices > 1 and choices or 0
-	if s.choices > 0 then
-		local index, why, other = Suggest(choices)
-		s.other = other
-		if s.choice == 0 or s.suggested then
-			s.choice, s.why = index, why
-			s.suggested = true
-		end
-		Caption("CHOOSE A REWARD")
-		Tiles(ItemChips("choice", choices, {}), true)
-	elseif choices > 1 then
-		Caption("CHOICE OF")
-		Tiles(ItemChips("choice", choices, {}))
-	end
 	local list = {}
 	if choices == 1 then ItemChips("choice", 1, list) end
 	ItemChips("reward", fixed, list)
 	SpellChips(list)
-	if #list > 0 then
-		Caption(s.choices > 0 and "YOU ALSO GET" or "REWARDS")
-		Tiles(list)
+	if s.make == "window" then
+		local hasChoice = s.choices > 0 or choices > 1
+		local hasAny = hasChoice or #list > 0 or (money and money > 0) or (xp and xp > 0)
+		if hasAny then Caption("REWARDS", QUEST_REWARDS or "Rewards") end
+		if s.choices > 0 then
+			local index, why, other = Suggest(choices)
+			s.other = other
+			if s.choice == 0 or s.suggested then
+				s.choice, s.why = index, why
+				s.suggested = true
+			end
+			Para(REWARD_CHOOSE or "Choose your reward:")
+			Tiles(ItemChips("choice", choices, {}), true)
+		elseif choices > 1 then
+			Para(REWARD_CHOICES or "You will be able to choose one of these rewards:")
+			Tiles(ItemChips("choice", choices, {}))
+		end
+		if #list > 0 then
+			Para(hasChoice and (REWARD_ITEMS or "You will also receive:") or (REWARD_ITEMS_ONLY or "You will receive:"))
+			Tiles(list)
+		end
+	else
+		if s.choices > 0 then
+			local index, why, other = Suggest(choices)
+			s.other = other
+			if s.choice == 0 or s.suggested then
+				s.choice, s.why = index, why
+				s.suggested = true
+			end
+			Caption("CHOOSE A REWARD")
+			Tiles(ItemChips("choice", choices, {}), true)
+		elseif choices > 1 then
+			Caption("CHOICE OF")
+			Tiles(ItemChips("choice", choices, {}))
+		end
+		if #list > 0 then
+			Caption(s.choices > 0 and "YOU ALSO GET" or "REWARDS")
+			Tiles(list)
+		end
 	end
-	Gains(GetRewardMoney(), GetRewardXP())
+	Gains(money, xp)
 end
 
 local function Close()
@@ -1488,20 +1715,8 @@ function Ask.Line()
 	end
 end
 
--- A quest on the page comes before a line asked for: one ready to hand in, or a new one offered that Space
--- wouldn't pass by.
-function Ask.QuestFirst()
-	for _, quest in ipairs(C_GossipInfo.GetActiveQuests()) do
-		if Yes(quest.isComplete) then return true end
-	end
-	for _, quest in ipairs(C_GossipInfo.GetAvailableQuests()) do
-		if not Yes(quest.isTrivial) and not Ask.Passed(quest.questID, Ask.Noted(quest.questID)) then return true end
-	end
-	return false
-end
-
 -- This talk was about a quest: a quest's page came since the game's windows were last all shut. What you
--- came for is done; a line asked for waits for the next talk.
+-- came for is done; a line asked for isn't led until the next talk.
 function Ask.Quested()
 	return s.questAt ~= nil and (s.overAt == nil or s.overAt < s.questAt)
 end
@@ -1509,21 +1724,6 @@ end
 -- A window closed: once none is left a moment later, the talk is over.
 function Ask.Over()
 	if not AnyShown() then s.overAt = GetTime() end
-end
-
--- The line asked for is picked for you a frame after its page comes, whether or not the dialog stands in
--- for the game's window: never with Shift held, nor when anyone answered the page first (another addon,
--- the game picking a lone line itself), nor while a quest comes first or came earlier in this talk (the
--- dialog leads that, and the line is picked when you talk again). Looked for once a page. The pick is
--- heard like anyone's: the dialog waits for what comes of it.
-function Ask.Pick()
-	if s.picked == s.gossips then return end
-	s.picked = s.gossips
-	if not GossipFrame:IsShown() or IsShiftKeyDown() then return end
-	if s.heardAt and s.heardAt >= s.gossipAt then return end
-	if Ask.QuestFirst() or Ask.Quested() then return end
-	local line = Ask.Line()
-	if line then C_GossipInfo.SelectOptionByIndex(line.index) end
 end
 
 local Answer = {}
@@ -1549,15 +1749,6 @@ local function Lead(defs)
 	end
 	for _, def in ipairs(defs) do Row(def) end
 	if #defs > 0 then ui.y = ui.y + 8 end   -- air between the rows and the buttons
-end
-
--- The reward page asking about the suggestion, or back to the choice; the answers come in again.
-local function Confirm(on)
-	s.confirming = on
-	PlaySound(SOUNDKIT.IG_QUEST_LIST_SELECT)
-	s.arrived = false
-	Talk.Refresh()
-	Arrive()
 end
 
 local function NoTitle()
@@ -1588,10 +1779,14 @@ local function QuestTitle(offered)
 	local level = C_QuestLog.GetQuestDifficultyLevel(GetQuestID())
 	if issecretvalue(level) then
 		ui.level:SetText(("%s"):format(level))
+		UI.Ink(ui.level, C.alert)
 	elseif level and level > 0 then
 		ui.level:SetText(("%d"):format(level))
+		local diff = type(GetQuestDifficultyColor) == "function" and GetQuestDifficultyColor(level) or nil
+		UI.Ink(ui.level, diff and { diff.r, diff.g, diff.b } or C.alert)
 	else
 		ui.level:SetText("")
+		UI.Ink(ui.level, C.alert)
 	end
 	ui.level:Show()
 	if s.make == "window" then
@@ -1612,11 +1807,14 @@ function Answer.gossip()
 		defs[#defs + 1] = { mark = "!", text = quest.title, faint = Yes(quest.isTrivial) or pass, note = note, pass = pass,
 			act = not issecretvalue(id) and function() Mine(C_GossipInfo.SelectAvailableQuest, id) end or nil }
 	end
-	for _, quest in ipairs(C_GossipInfo.GetActiveQuests()) do
+	local afterAvail = #defs > 0
+	for n, quest in ipairs(C_GossipInfo.GetActiveQuests()) do
 		local id = quest.questID
 		defs[#defs + 1] = { mark = Yes(quest.isComplete) and "?" or "-", text = quest.title,
+			gap = (afterAvail and n == 1) and 10 or nil,
 			act = not issecretvalue(id) and function() Mine(C_GossipInfo.SelectActiveQuest, id) end or nil }
 	end
+	local afterQuests = #defs > 0
 	local options = C_GossipInfo.GetOptions()
 	local sortable = true
 	for _, option in ipairs(options) do
@@ -1627,12 +1825,23 @@ function Answer.gossip()
 	-- A guard's directions (a list of places and nothing else): the places as tiles, two across.
 	local places = #defs == 0 and OPTIONS.Directions(options) or nil
 	s.directions = places ~= nil
+	s.service = nil
 	for n, option in ipairs(options) do
 		local index, spell = option.orderIndex, option.spellID
 		local icon = option.overrideIconID or option.icon
+		local cleanIcon = not issecretvalue(icon) and icon or nil
+		local optKind = cleanIcon and OPTIONS.kind[cleanIcon] or nil
+		if (not optKind or optKind == "talk") and not issecretvalue(option.name) and type(option.name) == "string" then
+			local low = option.name:lower()
+			for _, pair in ipairs(OPTIONS.serviceByWords) do
+				if low:find(pair[1], 1, true) then optKind = pair[2] break end
+			end
+		end
+		if not s.service and optKind and OPTIONS.service[optKind] then s.service = optKind end
 		local mine = asked ~= nil and not issecretvalue(index) and index == asked.index
 		defs[#defs + 1] = { mark = "talk", text = option.name, spell = not issecretvalue(spell) and spell or nil,
-			icon = not issecretvalue(icon) and icon or nil, asked = mine, why = mine and why or nil,
+			icon = cleanIcon, optKind = optKind, asked = mine, why = mine and why or nil,
+			gap = (afterQuests and n == 1) and 10 or nil,
 			tile = places and (n - 1) % 2 or nil, place = places and places[n] or nil, last = places and n == #options or nil,
 			act = not issecretvalue(index) and function() Mine(C_GossipInfo.SelectOptionByIndex, index) end or nil }
 	end
@@ -1648,11 +1857,13 @@ function Answer.greeting()
 		defs[#defs + 1] = { mark = Yes(done) and "?" or "-", text = title, faint = Yes(IsActiveQuestTrivial(i)),
 			act = function() Mine(SelectActiveQuest, i) end }
 	end
+	local afterActive = #defs > 0
 	for i = 1, GetNumAvailableQuests() do
 		local trivial, _, _, _, id = GetAvailableQuestInfo(i)
 		local note = Ask.Noted(id)
 		local pass = Ask.Passed(id, note)
 		defs[#defs + 1] = { mark = "!", text = GetAvailableTitle(i), faint = Yes(trivial) or pass, note = note, pass = pass,
+			gap = (afterActive and i == 1) and 10 or nil,
 			act = function() Mine(SelectAvailableQuest, i) end }
 	end
 	Lead(defs)
@@ -1662,11 +1873,20 @@ end
 function Answer.detail()
 	QuestTitle(true)
 	local goal = GetObjectiveText()
-	if issecretvalue(goal) or (goal and goal ~= "") then Para(goal) end
+	local hasGoal = issecretvalue(goal) or (goal and goal ~= "")
 	local group = GetSuggestedGroupSize()
-	if group and not issecretvalue(group) and group > 0 then Para(("Suggested group: %d"):format(group), C.alert, 13) end
+	local hasGroup = group and not issecretvalue(group) and group > 0
+	local hasList = false
+	for _, entry in ipairs(C_QuestLog.GetQuestObjectives(GetQuestID()) or {}) do
+		if issecretvalue(entry.text) or (entry.text and entry.text ~= "") then hasList = true break end
+	end
+	if s.make == "window" and (hasGoal or hasGroup or hasList) then
+		Caption("OBJECTIVES", QUEST_OBJECTIVES or "Quest Objectives")
+	end
+	if hasGoal then Para(goal) end
+	if hasGroup then Para(("Suggested group: %d"):format(group), C.alert, 13) end
 	Goals()
-	ui.y = ui.y + 8
+	if s.make ~= "window" or (hasGoal or hasGroup or hasList) then ui.y = ui.y + 8 end
 	Rewards(false)
 	Seal()
 	local auto = QuestGetAutoAccept()
@@ -1685,6 +1905,14 @@ end
 
 function Answer.progress()
 	QuestTitle()
+	if s.make == "window" then
+		for _, entry in ipairs(C_QuestLog.GetQuestObjectives(GetQuestID()) or {}) do
+			if issecretvalue(entry.text) or (entry.text and entry.text ~= "") then
+				Caption("OBJECTIVES", QUEST_OBJECTIVES or "Quest Objectives")
+				break
+			end
+		end
+	end
 	Goals()
 	local list = {}
 	if not C_QuestOffer.GetHideRequiredItems() then
@@ -1696,8 +1924,8 @@ function Answer.progress()
 		end
 	end
 	if #list > 0 then
-		ui.y = ui.y + 8
-		Caption("BRING")
+		if ui.y > 0 then ui.y = ui.y + 8 end
+		Caption("BRING", TURN_IN_ITEMS or "Required items:")
 		Tiles(list)
 	end
 	local cost = GetQuestMoneyToGet()
@@ -1711,25 +1939,7 @@ function Answer.progress()
 	end }, GOODBYE)
 end
 
--- The suggested reward alone, asked about before it is taken.
-function Answer.asking()
-	QuestTitle()
-	Caption("TAKE THIS ONE?")
-	local n = s.choice
-	local name, texture, number, quality = GetQuestItemInfo("choice", n)
-	Tiles({ { icon = texture, name = name, count = number, quality = quality, link = GetQuestItemLink("choice", n),
-		tip = QuestTip("choice", n), nokey = true } }, true)
-	local tile = ui.tiles[1]
-	tile.on = true
-	State(tile, true)
-	s.choices = 0   -- nothing to pick here: a click on it does nothing, and a number goes back (Pick)
-	return Buttons({ text = "Take it", space = true, say = "Hands the quest in for this reward.", act = function()
-		Mine(GetQuestReward, n)
-	end }, { text = "Choose another", say = "Back to the rewards. Backspace works too.", act = function() Confirm(false) end })
-end
-
 function Answer.reward()
-	if s.confirming then return Answer.asking() end
 	QuestTitle()
 	Rewards(true)
 	local cost = GetQuestMoneyToGet()
@@ -1737,13 +1947,11 @@ function Answer.reward()
 	Seal()
 	local choices = GetNumQuestChoices()
 	local pick = choices == 1 and 1 or s.choice
-	local asks = choices > 1 and s.suggested
 	-- A cost is paid with a click, never with Space.
-	return Buttons({ text = "Complete", space = cost == 0, off = choices > 1 and s.choice == 0, explain = asks or cost > 0,
-		say = (asks and "Confirms your reward, then hands the quest in.")
-			or (cost > 0 and "Pays the cost and hands the quest in.") or "Hands the quest in.",
+	return Buttons({ text = "Complete", space = cost == 0, off = choices > 1 and s.choice == 0, explain = cost > 0,
+		say = cost > 0 and "Pays the cost and hands the quest in." or "Hands the quest in.",
 		wait = "Choose a reward first.", act = function()
-		if asks then Confirm(true) else Mine(GetQuestReward, pick) end
+		Mine(GetQuestReward, pick)
 	end }, GOODBYE)
 end
 
@@ -1832,14 +2040,14 @@ local function ShowPage(n)
 	Say(ui.text, text)
 	s.voiceText = nil
 	Settle("hush")
-	if Readable(text) and not (s.make == "window" and I.QuestText() == "instant") then
+	if Readable(text) and s.make ~= "window" then
 		s.length, s.progress, s.revealing, s.breath = strlenutf8(text), 0, true, 0
 		ui.text:SetAlphaGradient(0, PACE.spread)
 		ui.reader:SetScript("OnUpdate", Reveal)
 	else
-		-- Withheld words can't be counted: shown whole.
+		-- Withheld words, or the window: shown whole at once.
 		s.revealing = false
-		ui.text:SetAlphaGradient(PACE.whole, PACE.spread)
+		ui.text:SetAlphaGradient(Readable(text) and max(PACE.whole, strlenutf8(text) + PACE.spread) or PACE.whole, PACE.spread)
 		ui.reader:SetScript("OnUpdate", nil)
 		Arrive()
 	end
@@ -1868,7 +2076,11 @@ local function Advance(byKey)
 	end
 	-- Answers still coming in are all in at once, and the key does what it does as well.
 	Settle("cascade")
-	if s.page < #s.pages then
+	if s.make == "window" and W.book and W.bookAt < #W.book then
+		W.BookShow(W.bookAt + 1, true)
+		return true
+	end
+	if s.make ~= "window" and s.page < #s.pages then
 		ShowPage(s.page + 1)
 		return true
 	end
@@ -1885,19 +2097,23 @@ end
 -- choose is asked about as ever.
 local function Skip()
 	Settle("enter")
-	if #s.pages > 0 and s.page < #s.pages then ShowPage(#s.pages) end
+	if s.make == "window" and W.book and W.bookAt < #W.book then
+		W.BookShow(#W.book, false)
+	elseif #s.pages > 0 and s.page < #s.pages then
+		ShowPage(#s.pages)
+	end
 	if s.revealing then Finish() end
 	Arrive(true)
 	Settle("cascade")
 	return Advance(true)
 end
 
--- Backspace, a right-click on the words or the wheel: the page before, or this one again from the start;
--- while the reward page asks, back to the choice.
+-- Backspace, a right-click on the words or the wheel: the page before, or this one again from the start.
 local function Back()
 	Settle("enter")
-	if s.confirming then
-		Confirm(false)
+	if s.make == "window" and W.book then
+		if W.bookAt <= 1 then return false end
+		W.BookShow(W.bookAt - 1, true)
 		return true
 	end
 	if #s.pages == 0 or not Readable(s.pages[s.page]) then return false end
@@ -1906,14 +2122,6 @@ local function Back()
 end
 
 local function Pick(n)
-	-- While the reward page asks, a number is that reward chosen by you: back to the choice with it lit.
-	if s.confirming then
-		local count = GetNumQuestChoices()
-		if issecretvalue(count) or n > count then return false end
-		s.choice, s.suggested, s.why = n, false, nil
-		Confirm(false)
-		return true
-	end
 	if s.choices > 0 then
 		if n > s.choices then return false end
 		Choose(n)
@@ -1966,6 +2174,7 @@ end
 -- The camera on the model once it has one: head and shoulders, turned a little toward the words.
 local function Frame()
 	if s.make == "window" then return W.Camera(ui.model) end
+	W.Refocus(ui.model)
 	ui.model:SetPortraitZoom(ZOOM)
 	ui.model:SetRotation(TURN)
 	ui.model:SetLight(true, W.Light())
@@ -2008,7 +2217,7 @@ local function Clear()
 	ui.xp:Hide()
 	if ui.sign then ui.sign:Hide() end
 	s.rows, s.tiles, s.chips, s.lines, s.caps, s.goals, s.choices = 0, 0, 0, 0, 0, 0, 0
-	s.lead, ui.space = nil, nil
+	s.lead, s.service, ui.space = nil, nil, nil
 	ui.y = 0
 	wipe(ui.arrivals)
 end
@@ -2041,11 +2250,22 @@ local function Mark(kind)
 		end
 		if offered then mark = "!" elseif ready then mark = "?" elseif going then mark, color = "?", C.dim end
 	end
+	local glyph = (kind == "gossip" and s.service and OPTIONS.service[s.service] and OPTIONS.service[s.service].glyph) or "talk"
+	glyph = OPTIONS.signAlias[glyph] or glyph
 	ui.mark:SetShown(mark ~= nil)
 	ui.glyph:SetShown(mark == nil)
+	if mark == nil and ui.glyphName ~= glyph then
+		ui.glyphName = glyph
+		if Shy.Art.Set(ui.glyph, glyph, 16) then
+			UI.Tint(ui.glyph, INK.white, 1)
+		else
+			Shy.Hover.Glyph(ui.glyph, glyph)
+			UI.Tint(ui.glyph, C.hot)
+		end
+	end
 	ui.mark:SetText(mark or "")
 	UI.Ink(ui.mark, color)
-	if W.mark then W.Mark(mark, color) end
+	if W.mark then W.Mark(mark, color, glyph) end
 end
 
 -- The words' height follows the longest page, so nothing jumps between pages; the answers hang under.
@@ -2099,23 +2319,29 @@ local function Render()
 	Build()
 	W.Make(s.make)
 	W.Page()
+	if s.make == "window" then W.PreparePaper() end
 	local kind = s.kind
 	Name(Talk.Speaker(kind))
 	local words = Words(kind)
+	s.rawWords = words
 	s.pages = Pages(words)
 	-- The page's words are up: its line may be said, though the talk left this page a moment ago.
 	s.said = Readable(words) and words or nil
-	Shy.Voice.Opened(s.said)
+	Shy.Voice.Opened(s.said, kind)
 	ui.textTall = 0
 	for _, page in ipairs(s.pages) do ui.textTall = max(ui.textTall, Measure(page)) end
 	s.choice, s.busy, s.arrived = 0, nil, false
-	s.suggested, s.why, s.other, s.confirming = false, nil, nil, false
+	s.suggested, s.why, s.other = false, nil, nil
 	s.voiced, s.voicing = 1, nil
 	Settle("cascade")
 	local need = Fill()
-	ShowPage(1)
-	if #s.pages == 0 then Arrive() end
-	Fit(need)
+	if s.make == "window" then
+		Fit(need)
+	else
+		ShowPage(1)
+		if #s.pages == 0 then Arrive() end
+		Fit(need)
+	end
 	s.shownGen = s.gen
 	if ui.box:IsVisible() then Face() end
 	-- The voice: none of this page's yet, its key down until one begins; or none to come.
@@ -2345,16 +2571,22 @@ local function BuildSeal(box)
 	ui.model:SetKeepModelOnHide(true)
 	ui.model:SetScript("OnShow", Face)
 	ui.model:SetScript("OnModelLoaded", Frame)
+	ui.model:HookScript("OnSizeChanged", function() W.QueueRefocus() end)
+	W.TrackModel(ui.model)
 	local rim = CreateFrame("Frame", nil, seal)
 	ui.rim = rim
 	rim:SetPoint("BOTTOMLEFT", seal, "LEFT", 0, -2)
 	rim:SetPoint("TOPRIGHT")
 	rim:SetFrameLevel(seal:GetFrameLevel() + 2)
-	-- A notice, a book or anything else with no head: a note, quietly, standing over the line.
+	-- A notice, a book or anything else with no head: a painted note, standing over the line.
 	ui.emblem = rim:CreateTexture(nil, "ARTWORK", nil, 0)
-	Shy.Hover.Glyph(ui.emblem, "note")
-	UI.Tint(ui.emblem, C.head, 0.55)
-	ui.emblem:SetSize(64, 64)
+	if Shy.Art.Set(ui.emblem, "note", 54) then
+		UI.Tint(ui.emblem, INK.white, 0.9)
+	else
+		Shy.Hover.Glyph(ui.emblem, "note")
+		UI.Tint(ui.emblem, C.head, 0.55)
+		ui.emblem:SetSize(64, 64)
+	end
 	ui.emblem:SetPoint("CENTER", seal, "CENTER", 0, 50)
 	ui.emblem:Hide()
 	-- The head is where the dialog is held to move it.
@@ -2402,10 +2634,14 @@ local function BuildPlaque(box)
 	UI.Ink(ui.mark, C.alert)
 	Theme.Centre(ui.mark, ring)   -- by its ink: the "!" stands left of its own box
 	ui.glyph = plaque:CreateTexture(nil, "OVERLAY")
-	ui.glyph:SetSize(15, 15)
+	if Shy.Art.Set(ui.glyph, "talk", 16) then
+		UI.Tint(ui.glyph, INK.white, 1)
+	else
+		ui.glyph:SetSize(15, 15)
+		Shy.Hover.Glyph(ui.glyph, "talk")
+		UI.Tint(ui.glyph, C.hot)
+	end
 	ui.glyph:SetPoint("CENTER", ring, "CENTER", 0, 0)
-	Shy.Hover.Glyph(ui.glyph, "talk")
-	UI.Tint(ui.glyph, C.hot)
 	ui.glyph:Hide()
 	plaque.art = { tip = tip, gloss = gloss, strip = ui.strip }
 	return plaque
@@ -2499,14 +2735,16 @@ local function BuildSpeech(box)
 	ui.skip:HookScript("OnHide", function() ui.skipText:Hide() end)
 	ui.skip:Hide()
 	-- The voice's key, at the foot's right end while a line of this talk is said or stopped (ui.Voice): a
-	-- click stops it, or plays it again from its start.
+	-- click stops it, or plays it again; right-click opens the voice menu.
 	ui.voice = Key(reader, "Stop voice")
 	ui.voice:Fit()
 	ui.voice:EnableMouse(true)
 	ui.voice:SetPoint("RIGHT", foot, "RIGHT", 0, 0)
 	ui.voice:Look("idle")
 	ui.voice:SetScript("OnMouseUp", function(self, button)
-		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.Toggle(s.pageAt) end
+		if not self:IsMouseOver() then return end
+		if button == "LeftButton" then Shy.Voice.Toggle(s.pageAt, s.kind)
+		elseif button == "RightButton" then W.VoiceMenu(self) end
 	end)
 	ui.voice:Hide()
 	-- Beside it while the line speaks: a key that ends it, as the voice addon's own Skip does.
@@ -2519,6 +2757,75 @@ local function BuildSpeech(box)
 		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.Skip(s.pageAt) end
 	end)
 	ui.voiceSkip:Hide()
+	-- Replay: restarts the current line from its beginning.
+	ui.voiceReplay = Key(reader, "Replay")
+	ui.voiceReplay:Fit()
+	ui.voiceReplay:EnableMouse(true)
+	ui.voiceReplay:Look("idle")
+	ui.voiceReplay:SetScript("OnMouseUp", function(self, button)
+		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.Replay(s.kind, s.pageAt) end
+	end)
+	UI.Help(ui.voiceReplay, "Replay voice", "Plays this page's line again from the start.")
+	ui.voiceReplay:Hide()
+	-- Stop all: shown while additional lines wait in the queue.
+	ui.voiceStopAll = Key(reader, "Stop all")
+	ui.voiceStopAll:Fit()
+	ui.voiceStopAll:EnableMouse(true)
+	ui.voiceStopAll:Look("idle")
+	ui.voiceStopAll:SetScript("OnMouseUp", function(self, button)
+		if button == "LeftButton" and self:IsMouseOver() then Shy.Voice.StopAll() end
+	end)
+	UI.Help(ui.voiceStopAll, "Stop all", function() return W.QueueTip() end)
+	ui.voiceStopAll:Hide()
+	-- Report: shown when the current line has a Report action.
+	ui.voiceReport = Key(reader, "Report")
+	ui.voiceReport:Fit()
+	ui.voiceReport:EnableMouse(true)
+	ui.voiceReport:Look("idle")
+	ui.voiceReport:SetScript("OnMouseUp", function(self, button)
+		if not self:IsMouseOver() then return end
+		if button == "LeftButton" then Shy.Voice.Report(s.pageAt, s.kind)
+		elseif button == "RightButton" and Shy.Voice.HasLogMenu() then Shy.Voice.ShowLogMenu(self) end
+	end)
+	UI.Help(ui.voiceReport, "Report voice", "Report an issue with this voice line.")
+	ui.voiceReport:Hide()
+	-- Quick toggles when the voice addon is installed: voices on/off, and built-in vs standalone.
+	ui.voiceOn = Key(reader, "Voices on")
+	ui.voiceOn:Fit()
+	ui.voiceOn:EnableMouse(true)
+	ui.voiceOn:Look("idle")
+	ui.voiceOn:SetScript("OnMouseUp", function(self, button)
+		if not self:IsMouseOver() then return end
+		if button == "LeftButton" then
+			Shy.Voice.SetPartsOn(not Shy.Voice.PartsOn())
+			if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+		elseif button == "RightButton" then
+			W.VoiceMenu(self)
+		end
+	end)
+	UI.Help(ui.voiceOn, function() return Shy.Voice.PartsOn() and "Voices on" or "Voices off" end,
+		"Click to turn quest and gossip voices on or off. Right-click for voice options.")
+	ui.voiceOn:Hide()
+	ui.voiceMode = Key(reader, "Built-in")
+	ui.voiceMode:Fit()
+	ui.voiceMode:EnableMouse(true)
+	ui.voiceMode:Look("idle")
+	ui.voiceMode:SetScript("OnMouseUp", function(self, button)
+		if not self:IsMouseOver() then return end
+		if button == "LeftButton" then
+			Shy.Voice.SetJoined(not Shy.Voice.Joined())
+			if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+		elseif button == "RightButton" then
+			W.VoiceMenu(self)
+		end
+	end)
+	UI.Help(ui.voiceMode, function() return Shy.Voice.Joined() and "Built-in voice" or "Standalone voice" end,
+		function()
+			local name = Shy.Voice.Name()
+			return Shy.Voice.Joined() and ("Click to run " .. name .. " on its own.")
+				or ("Click to build " .. name .. " into this window.")
+		end)
+	ui.voiceMode:Hide()
 	-- In its place on a quest page no voice pack has (ui.Missing): a quiet word saying so, and where the page's
 	-- text can be sent to be voiced, a key that opens the voice addon's own box for it.
 	ui.contribute = Key(reader, "Contribute")
@@ -2627,7 +2934,9 @@ function Build()
 	speech.name, speech.words, speech.model, speech.emblem, speech.pips = ui.name, ui.text, ui.model, ui.emblem, ui.pips
 	speech.hint, speech.hintText, speech.back, speech.next, speech.reader = ui.hint, ui.hintText, ui.back, ui.next, ui.reader
 	speech.skip, speech.skipText = ui.skip, ui.skipText
-	speech.voice, speech.voiceSkip, speech.contribute, speech.missing = ui.voice, ui.voiceSkip, ui.contribute, ui.missing
+	speech.voice, speech.voiceSkip, speech.voiceReplay = ui.voice, ui.voiceSkip, ui.voiceReplay
+	speech.voiceStopAll, speech.voiceReport, speech.voiceOn, speech.voiceMode = ui.voiceStopAll, ui.voiceReport, ui.voiceOn, ui.voiceMode
+	speech.contribute, speech.missing = ui.contribute, ui.missing
 	speech.sealLight, speech.seal, speech.plaque, speech.mark, speech.gleam = ui.sealLight, ui.seal, ui.plaque, ui.mark, ui.gleam
 	speech.rim, speech.ring = ui.rim, ui.ring
 	speech.foot = ui.foot
@@ -2638,16 +2947,125 @@ function Build()
 end
 
 -- The window
--- Quest text that isn't immersive, while ShySkin's quest windows are on (Talk.Window): the same talk in a window of the
--- family's that flows (dragged by a corner or a side it is laid again at that size, never scaled). Under its header,
--- which names the speaker, a band: their face in a slot with the page's mark at its corner, and what the page is about
--- (the quest's title and level, an addon's word on it and the pills of Talk.Facts; on a list, who the speaker is or
--- where you are, and what waits there). The words and the answers scroll between the band and the foot. The foot is a
--- hover's foot (a floor with a groove along its top): the voice's keys at its left end, the buttons at its right, the
--- page's answer last and Space's cap before the button Space gives. Everything the stage does is done here too: the
--- words read out a page at a time and lit as the voice says them, the keys, the suggested reward. Instant quest text shows each page whole.
+-- Quest text that isn't immersive, while ShySkin's quest windows are on (Talk.Window): every quest and NPC interaction
+-- shares the same fixed 470x600 window and full-bleed pixel-snapped parchment surface (no scrollbar, scaled as one piece
+-- by its HUD grip rather than reflowed, paging cleanly inside the parchment when content exceeds one page). Under its
+-- header, which names the speaker, a band: their face in a slot with the page's mark at its corner, and what the page is
+-- about (the quest's title and level, an addon's word on it and the pills of Talk.Facts; on a list, who the speaker is or
+-- where you are, and service/quest pills matching Flights, Vendor and Trainer). The foot holds the cohesive audio player
+-- deck and progress bar at its left end, and the quest buttons at its right.
 
 W.TONE = { good = C.good, bad = C.bad, alert = C.alert, hot = C.hot }
+W.RULE_INK = { 0.20, 0.13, 0.06 }
+W.PAPER_HOVER = { 0.62, 0.38, 0.08 }
+W.PAPER_GLYPH = { 0.28, 0.18, 0.09 }
+W.PAPER_HOT = { 0.56, 0.22, 0.05 }
+
+function W.Ink(fs, ink)
+	UI.FaceInk(fs, W.page or W.ground or ui.box, W.paperFace or C.bg, ink or W.textInk or C.text)
+end
+
+function W.Time(sec)
+	sec = max(0, math.floor((tonumber(sec) or 0) + 0.5))
+	return ("%d:%02d"):format(math.floor(sec / 60), sec % 60)
+end
+
+function W.QueueTip()
+	local n = Shy.Voice.Waiting()
+	local head = n > 0 and ("Stops the voice and clears %d queued %s."):format(n, n == 1 and "line" or "lines")
+		or "Stops the voice and clears the queue."
+	local list = Shy.Voice.Queue()
+	if #list == 0 then return head end
+	local lines = { head, "" }
+	for i = 1, min(#list, 5) do
+		local item = list[i]
+		local who = item.speaker and (item.speaker .. ": ") or ""
+		local dur = (item.length and item.length > 0) and (" (" .. W.Time(item.length) .. ")") or ""
+		lines[#lines + 1] = ("%d. %s%s%s"):format(i, who, item.title, dur)
+	end
+	if #list > 5 then lines[#lines + 1] = ("+%d more"):format(#list - 5) end
+	return table.concat(lines, "\n")
+end
+
+function W.Snap(region)
+	region:SetSnapToPixelGrid(true)
+	region:SetTexelSnappingBias(0)
+	return region
+end
+
+function W.VoiceMenu(owner)
+	if not Shy.Voice.Here() then return end
+	if owner and owner.SetOpen then owner:SetOpen(true) end
+	UI.ContextMenu(W.player or owner, function(root)
+		local name = Shy.Voice.Name()
+		local joined = Shy.Voice.Joined() == true
+		root:CreateTitle(joined and "Quest Voice" or name)
+		if joined then
+			local pState = Shy.Voice.PlayerState(s.kind, s.pageAt)
+			if pState == "speaking" then
+				root:CreateButton("Stop voice", function() Shy.Voice.FullStop(s.pageAt) end)
+				root:CreateButton("Replay from start", function() Shy.Voice.Replay(s.kind, s.pageAt) end)
+			elseif pState then
+				root:CreateButton("Play voice", function() Shy.Voice.Play(s.kind, s.pageAt) end)
+			end
+			local waiting = Shy.Voice.Waiting()
+			if waiting > 0 then
+				root:CreateButton(("Clear queue (%d waiting)"):format(waiting), function() Shy.Voice.StopAll() end)
+			end
+			root:CreateDivider()
+		end
+		root:CreateCheckbox("Quest and gossip voices",
+			function() return Shy.Voice.PartsOn() == true end,
+			function()
+				Shy.Voice.SetPartsOn(not Shy.Voice.PartsOn())
+				if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+			end)
+		if Shy.Voice.Autoplay() ~= nil then
+			root:CreateCheckbox("Read automatically",
+				function() return Shy.Voice.Autoplay() == true end,
+				function() Shy.Voice.SetAutoplay(not Shy.Voice.Autoplay()) end)
+		end
+		if Shy.Voice.GreetingsAny() ~= nil then
+			root:CreateCheckbox("Read greetings every time",
+				function() return Shy.Voice.GreetingsAny() == true end,
+				function()
+					Shy.Voice.SetGreetingsAny(not Shy.Voice.GreetingsAny())
+					if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+				end)
+		end
+		if Shy.Voice.KeepInBackground() ~= nil then
+			root:CreateCheckbox("Keep talking in background",
+				function() return Shy.Voice.KeepInBackground() == true end,
+				function() Shy.Voice.SetKeepInBackground(not Shy.Voice.KeepInBackground()) end)
+		end
+		root:CreateDivider()
+		local id = (s.kind == "detail" or s.kind == "progress" or s.kind == "reward") and GetQuestID() or nil
+		if id and not issecretvalue(id) and id > 0 and Shy.Voice.CanCompendium(id) then
+			root:CreateButton("Open in Compendium", function() Shy.Voice.OpenCompendium(id) end)
+		end
+		if Shy.Voice.CanReport(s.pageAt, s.kind) then
+			root:CreateButton("Report voice issue", function() Shy.Voice.Report(s.pageAt, s.kind) end)
+		end
+		if Shy.Voice.HasLogMenu() then
+			root:CreateButton("Voice log...", function() Shy.Voice.ShowLogMenu(owner) end)
+		end
+		if joined then
+			root:CreateButton(("Switch to %s player"):format(name), function()
+				Shy.Voice.SetJoined(false)
+				if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+			end)
+		else
+			root:CreateButton("Use built-in voice player", function()
+				Shy.Voice.SetJoined(true)
+				if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+			end)
+		end
+		root:CreateButton(("%s settings..."):format(name), function() Shy.Voice.OpenSettings() end)
+	end, {
+		side = "above",
+		onHide = function() if owner and owner.SetOpen then owner:SetOpen(false) end end,
+	})
+end
 
 -- The window's words stand a size under the stage's: a window is read closer, and narrow it must hold its lines.
 function W.Smaller()
@@ -2694,11 +3112,51 @@ function W.Light()
 	return ui.headLight
 end
 
--- The camera on a model in a window's face: head and shoulders, straight on.
+-- The camera on a model in a window's face: refocused to the square slot's aspect ratio first so heads are never cut
+-- off at the top, then framed straight on at portrait zoom 1.
+W.models = setmetatable({}, { __mode = "k" })
+
+function W.Refocus(model)
+	model.shyFocusW, model.shyFocusH = nil, nil
+	if Shy.Head then
+		Shy.Head.Refocus(model)
+	elseif model.RefreshCamera then
+		model:RefreshCamera()
+	end
+end
+
 function W.Camera(model)
+	W.Refocus(model)
+	if model.SetModelScale then model:SetModelScale(1) end
+	if model.SetPosition then model:SetPosition(0, 0, 0) end
 	model:SetPortraitZoom(WIN.zoom)
 	model:SetRotation(0)
 	model:SetLight(true, W.Light())
+end
+
+function W.QueueRefocus()
+	if W.refocusQueued then return end
+	W.refocusQueued = true
+	C_Timer.After(0, function()
+		W.refocusQueued = false
+		for model in pairs(W.models) do
+			if model:IsVisible() then
+				if model == ui.model and s.make ~= "window" then
+					Frame()
+				else
+					W.Camera(model)
+				end
+			end
+		end
+	end)
+end
+
+function W.TrackModel(model)
+	W.models[model] = true
+	if not W.scaleListening then
+		W.scaleListening = true
+		Shy:On("SHY_HUD_SCALED", W.QueueRefocus)
+	end
 end
 
 function W.Shell(win)
@@ -2714,6 +3172,9 @@ function W.Shell(win)
 	band:SetHeight(WIN.band)
 	band:SetFrameLevel(win:GetFrameLevel() + 2)
 	shell.band = band
+	band.fill = band:CreateTexture(nil, "BACKGROUND", nil, 0)
+	band.fill:SetAllPoints()
+	UI.Paint(band.fill, UI.GroundColor)
 	Wash(band, "BACKGROUND", 1, Theme.Accent, 0.12):SetAllPoints()
 	UI.Groove(band, "BOTTOM")
 
@@ -2732,9 +3193,13 @@ function W.Shell(win)
 	shell.rim = rim
 	shell.slot = Shy.Slot.New(rim, { well = false, hover = false })
 	shell.emblem = rim:CreateTexture(nil, "ARTWORK")
-	Shy.Hover.Glyph(shell.emblem, "note")
-	UI.Tint(shell.emblem, C.head, 0.55)
-	shell.emblem:SetSize(30, 30)
+	if Shy.Art.Set(shell.emblem, "note", 30) then
+		UI.Tint(shell.emblem, INK.white, 0.88)
+	else
+		Shy.Hover.Glyph(shell.emblem, "note")
+		UI.Tint(shell.emblem, C.head, 0.55)
+		shell.emblem:SetSize(30, 30)
+	end
 	shell.emblem:SetPoint("CENTER")
 	shell.emblem:Hide()
 	-- The page's mark sits on the slot's corner, over its frame: a frame of its own a level up, since the slot's
@@ -2746,6 +3211,7 @@ function W.Shell(win)
 	local shade = Art(badge, "TalkRingShade", "ARTWORK", 1, INK.black, 0.8)
 	shade:SetSize(WIN.ring * 1.48, WIN.ring * 1.48)
 	shade:SetPoint("CENTER", face, "BOTTOMRIGHT", -2, 2)
+	shell.shade = shade
 	local ring = Art(badge, "TalkRing", "ARTWORK", 2, Theme.skin.metal)
 	ring:SetSize(WIN.ring, WIN.ring)
 	ring:SetPoint("CENTER", shade, "CENTER")
@@ -2754,10 +3220,15 @@ function W.Shell(win)
 	UI.TitleFace(shell.mark, UI.TYPE.card)
 	Theme.Centre(shell.mark, ring)   -- by its ink: the "!" stands left of its own box
 	shell.glyph = badge:CreateTexture(nil, "OVERLAY")
-	shell.glyph:SetSize(12, 12)
-	shell.glyph:SetPoint("CENTER", ring, "CENTER")
-	Shy.Hover.Glyph(shell.glyph, "talk")
-	UI.Tint(shell.glyph, C.hot)
+	if Shy.Art.Set(shell.glyph, "talk", 20) then
+		shell.glyphPictured = true
+		UI.Tint(shell.glyph, INK.white, 1)
+	else
+		shell.glyph:SetSize(12, 12)
+		Shy.Hover.Glyph(shell.glyph, "talk")
+		UI.Tint(shell.glyph, C.hot)
+	end
+	shell.glyph:SetPoint("CENTER", shade, "CENTER")
 	shell.glyph:Hide()
 
 	-- The band's words, past the face: on a list, who the speaker is (or where you are) and what waits there.
@@ -2795,16 +3266,28 @@ function W.Shell(win)
 	return shell
 end
 
--- The page's mark: a letter ("!", "?") in a color, or a glyph (the talk's own unless named).
+-- The page's mark: a letter ("!", "?") in a color inside its ring, or a painted Shy.Art sign worn whole at the corner.
 function W.Shelled:Sign(mark, color, glyph)
 	self.mark:SetShown(mark ~= nil)
 	self.glyph:SetShown(mark == nil)
 	self.mark:SetText(mark or "")
 	if mark then UI.Ink(self.mark, color) end
-	if glyph and glyph ~= self.glyphName then
-		self.glyphName = glyph
-		Shy.Hover.Glyph(self.glyph, glyph)
+	local subject = glyph and (OPTIONS.signAlias[glyph] or glyph) or nil
+	if subject and subject ~= self.glyphName then
+		self.glyphName = subject
+		if Shy.Art.Set(self.glyph, subject, 20) then
+			self.glyphPictured = true
+			UI.Tint(self.glyph, INK.white, 1)
+		else
+			self.glyphPictured = false
+			self.glyph:SetSize(12, 12)
+			Shy.Hover.Glyph(self.glyph, subject)
+			UI.Tint(self.glyph, C.hot)
+		end
 	end
+	local hideRing = mark == nil and self.glyphPictured == true
+	self.ring:SetShown(not hideRing)
+	if self.shade then self.shade:SetAlpha(hideRing and 0.55 or 0.8) end
 end
 
 -- Facts as pills along the band from its words' start, as many as fit its width; the rest are left out.
@@ -2873,6 +3356,8 @@ function W.Shelled:Head(unit)
 		model:SetKeepModelOnHide(true)
 		model:SetScript("OnShow", function() self:Head(self.unit) end)
 		model:SetScript("OnModelLoaded", W.Camera)
+		model:HookScript("OnSizeChanged", W.QueueRefocus)
+		W.TrackModel(model)
 		self.model = model
 	end
 	self.unit = unit
@@ -2929,7 +3414,7 @@ function W.Build()
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return s.make == "window" and (s.open or s.leaving ~= nil) end,
 		head = { size = "window", title = " " },
-		grip = { flow = function() W.Flow() end, min = { WIN.least[1], WIN.least[2] } },
+		hang = true,
 		-- Closed (its ×, Esc): the talk ends, as the game's window ends it.
 		onClose = function()
 			if not s.open then return end
@@ -2947,83 +3432,456 @@ function W.Build()
 	W.rim, W.slot, W.emblem, W.badge, W.ring, W.mark, W.glyph = shell.rim, shell.slot, shell.emblem, shell.badge, shell.ring, shell.mark, shell.glyph
 	W.left, W.role, W.sub, W.pills = shell.left, shell.role, shell.sub, shell.pills
 
-	-- The voice's key at the foot's left end (W.VoiceKeys).
-	local voice = CreateFrame("Button", nil, foot)
-	voice:SetSize(WIN.voice, WIN.voice)
-	voice:SetPoint("LEFT", foot, "LEFT", WIN.button - 4, 0)
-	voice.glyph = voice:CreateTexture(nil, "ARTWORK")
-	UI.Mipped(voice.glyph, Shy.Skin.GLYPH.voice)
-	voice.glyph:SetSize(12, 12)
-	voice.glyph:SetPoint("CENTER")
-	voice:SetScript("OnClick", function()
-		if W.state then Shy.Voice.Toggle(s.pageAt) elseif s.contribute then Shy.Voice.Contribute() end
-	end)
-	voice:HookScript("OnEnter", function(self) self.over = true W.VoiceInk() end)
-	voice:HookScript("OnLeave", function(self) self.over = false W.VoiceInk() end)
-	UI.Help(voice, function()
-		if W.state == "speaking" then return "Stop voice" end
-		if W.state then return "Play voice" end
-		return "No voice yet"
+	-- Pixel-snapped 2px live playback progress bar along the top seam of the footer (accent when speaking, amber when paused).
+	local progressTrack = W.Snap(foot:CreateTexture(nil, "OVERLAY", nil, 2))
+	progressTrack:SetPoint("TOPLEFT", foot, "TOPLEFT", 0, 0)
+	progressTrack:SetPoint("TOPRIGHT", foot, "TOPRIGHT", 0, 0)
+	progressTrack:SetHeight(2)
+	progressTrack:SetColorTexture(0, 0, 0, 0.45)
+	progressTrack:Hide()
+	W.progressTrack = progressTrack
+
+	local progress = W.Snap(foot:CreateTexture(nil, "OVERLAY", nil, 3))
+	progress:SetPoint("TOPLEFT", foot, "TOPLEFT", 0, 0)
+	progress:SetHeight(2)
+	UI.Paint(progress, Theme.Accent, 0.95)
+	progress:Hide()
+	W.progress = progress
+
+	-- Cohesive 26px Audio Player Deck (UI.Keyed capsule matching Accept's exact height, bevel, gloss, and 12px margin).
+	local player = CreateFrame("Frame", nil, foot)
+	player:SetSize(160, WIN.key)
+	player:SetPoint("LEFT", foot, "LEFT", WIN.button, 0)
+	player:SetFrameLevel(foot:GetFrameLevel() + 2)
+	Keyed(player)
+	UI.Tint(player.fill, C.bg, 0.96)
+	UI.Tint(player.edge, Theme.skin.metal)
+	player.light:SetAlpha(0)
+	player:Hide()
+	W.player = player
+	W.playerDividers = {}
+
+	local function DeckCell(wide, title, desc, fn)
+		local b = CreateFrame("Button", nil, player)
+		b:SetSize(wide, WIN.key)
+		b:SetFrameLevel(player:GetFrameLevel() + 2)
+		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		b.tone = W.Snap(b:CreateTexture(nil, "BACKGROUND", nil, 2))
+		b.tone:SetPoint("TOPLEFT", 0, -2)
+		b.tone:SetPoint("BOTTOMRIGHT", 0, 2)
+		b.tone:SetColorTexture(1, 1, 1, 0)
+		b.hoverFill = W.Snap(b:CreateTexture(nil, "BACKGROUND", nil, 3))
+		b.hoverFill:SetPoint("TOPLEFT", 0, -2)
+		b.hoverFill:SetPoint("BOTTOMRIGHT", 0, 2)
+		b.hoverFill:SetColorTexture(1, 1, 1, 0)
+		b.content = CreateFrame("Frame", nil, b)
+		b.content:SetAllPoints()
+		b.glyphs = {}
+		b.restColor = C.text
+		function b:RefreshLook()
+			local active = not self.dimmed and (self.hovered or self.isOpen)
+			local press = not self.dimmed and self.pressed
+			self.hoverFill:SetColorTexture(1, 1, 1, press and 0.14 or (active and 0.08 or 0))
+			local ink = (active or press) and C.head or self.restColor
+			for _, g in ipairs(self.glyphs) do
+				UI.Tint(g, ink)
+			end
+			if self.text then
+				UI.Ink(self.text, (active or press) and C.head or self.restColor)
+			end
+			self.content:ClearAllPoints()
+			if press then
+				self.content:SetPoint("TOPLEFT", self, "TOPLEFT", 0, -1)
+				self.content:SetPoint("BOTTOMRIGHT", self, "BOTTOMRIGHT", 0, -1)
+			else
+				self.content:SetAllPoints()
+			end
+		end
+		function b:SetEnabledCell(on)
+			local dim = not on
+			if self.dimmed == dim then return end
+			self.dimmed = dim
+			if dim then self.hovered, self.pressed = false, false end
+			self.content:SetAlpha(dim and 0.28 or 1)
+			self:RefreshLook()
+		end
+		function b:SetRest(color)
+			if self.restColor == color then return end
+			self.restColor = color or C.text
+			self:RefreshLook()
+		end
+		function b:SetOpen(open)
+			open = open == true
+			if self.isOpen == open then return end
+			self.isOpen = open
+			self:RefreshLook()
+		end
+		function b:SetTone(color, alpha)
+			if color and (alpha or 0) > 0 then
+				UI.Paint(self.tone, color, alpha)
+			else
+				self.tone:SetColorTexture(1, 1, 1, 0)
+			end
+		end
+		b:SetScript("OnEnter", function(self)
+			if self.dimmed then return end
+			self.hovered = true
+			self:RefreshLook()
+		end)
+		b:SetScript("OnLeave", function(self)
+			self.hovered, self.pressed = false, false
+			self:RefreshLook()
+		end)
+		b:SetScript("OnMouseDown", function(self)
+			if self.dimmed then return end
+			self.pressed = true
+			self:RefreshLook()
+		end)
+		b:SetScript("OnMouseUp", function(self)
+			if not self.pressed then return end
+			self.pressed = false
+			self:RefreshLook()
+		end)
+		b:SetScript("OnHide", function(self)
+			if self.hovered or self.pressed then
+				self.hovered, self.pressed = false, false
+				self:RefreshLook()
+			end
+		end)
+		b:SetScript("OnClick", function(self, button)
+			if self.dimmed then return end
+			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+			fn(self, button)
+		end)
+		if title then UI.Help(b, title, desc) end
+		return b
+	end
+
+	-- Cell 1: Lead Play / Stop cell (30x26 in transport mode: Play ▶ when ready, Stop ■ while speaking; WoW PlaySoundFile cannot seek mid-file).
+	local voice
+	voice = DeckCell(30, function()
+		if voice.mode == "swap" then return "Use built-in voice player" end
+		if voice.mode == "unmute" then return "Voices are muted" end
+		local _, elapsed, length = Shy.Voice.Progress(s.pageAt)
+		local total = length or Shy.Voice.Length(s.kind, s.pageAt)
+		if W.state == "speaking" then
+			local suffix = (total and total > 0) and ("  (" .. W.Time(elapsed or 0) .. " / " .. W.Time(total) .. ")") or ""
+			return "Stop" .. suffix
+		end
+		if W.state then
+			local suffix = (total and total > 0) and ("  (" .. W.Time(total) .. ")") or ""
+			return "Play" .. suffix
+		end
+		if W.canContribute then return "Contribute voice" end
+		return "No voice recording"
 	end, function()
-		if not W.state and s.contribute then return "Click to send this page's text so it can be voiced." end
+		if voice.mode == "swap" then
+			return ("Switches from %s's floating frame back to the quest window's built-in audio player and word highlighting."):format(Shy.Voice.Name())
+		end
+		if voice.mode == "unmute" then return "Click to turn quest and gossip voices back on. Right-click for options." end
+		if W.state == "speaking" then return "Stops playback and resets to 0:00. Right-click for voice options." end
+		if W.state then return "Plays this page's voice recording from the start. Right-click for voice options." end
+		if W.canContribute then return "Click to send this page's text so it can be voiced." end
+		return "Click or right-click for voice options."
+	end, function(self, button)
+		if button == "RightButton" then W.VoiceMenu(self) return end
+		if self.mode == "swap" then
+			Shy.Voice.SetJoined(true)
+			if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+		elseif self.mode == "unmute" then
+			Shy.Voice.SetPartsOn(true)
+			if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+		elseif W.state == "speaking" then
+			Shy.Voice.FullStop(s.pageAt)
+		elseif W.state then
+			Shy.Voice.Play(s.kind, s.pageAt)
+		elseif W.canContribute then
+			Shy.Voice.Contribute(true)
+		else
+			W.VoiceMenu(self)
+		end
 	end)
-	voice:Hide()
+	voice.glyph = voice.content:CreateTexture(nil, "OVERLAY")
+	UI.Mipped(voice.glyph, Shy.Skin.GLYPH.chevron)
+	UI.GlyphFit(voice.glyph, 10)
+	voice.stopBox = W.Snap(voice.content:CreateTexture(nil, "OVERLAY"))
+	voice.stopBox:SetTexture("Interface\\Buttons\\WHITE8x8")
+	voice.stopBox:SetSize(8, 8)
+	voice.stopBox:SetPoint("CENTER", voice.content, "CENTER", 0, 0)
+	voice.stopBox:Hide()
+	voice.text = Shadowed(voice.content:CreateFontString(nil, "OVERLAY"))
+	UI.TitleFace(voice.text, UI.TYPE.body)
+	voice.text:SetPoint("LEFT", voice.content, "LEFT", 25, 0)
+	voice.text:SetWordWrap(false)
+	voice.text:Hide()
+	voice.glyphs = { voice.glyph, voice.stopBox }
+	function voice:SetAction(mode, label)
+		if self.mode == mode and self.label == label then return end
+		self.mode, self.label = mode, label
+		local pill = label ~= nil and label ~= ""
+		self.text:SetText(label or "")
+		self.text:SetShown(pill)
+		self.stopBox:SetShown(mode == "stop")
+		if mode == "stop" then
+			self.glyph:Hide()
+		else
+			if mode == "plus" then
+				UI.Mipped(self.glyph, Shy.Skin.GLYPH.plus)
+				self.glyph:SetTexCoord(0, 1, 0, 1)
+				UI.GlyphFit(self.glyph, 11)
+			elseif mode == "mute" or mode == "unmute" then
+				UI.Mipped(self.glyph, Shy.Skin.GLYPH.voice)
+				self.glyph:SetTexCoord(0, 1, 0, 1)
+				UI.GlyphFit(self.glyph, 12)
+			else
+				UI.Mipped(self.glyph, Shy.Skin.GLYPH.chevron)
+				self.glyph:SetTexCoord(0, 1, 0, 1)
+				UI.GlyphFit(self.glyph, 10)
+			end
+			self.glyph:ClearAllPoints()
+			if pill then
+				self.glyph:SetPoint("LEFT", self.content, "LEFT", 10, 0)
+			else
+				self.glyph:SetPoint("CENTER", self.content, "CENTER", 1, 0)
+			end
+			self.glyph:Show()
+		end
+		if pill then
+			local wide = self.text:GetUnboundedStringWidth()
+			if issecretvalue(wide) or not wide or wide <= 0 then wide = 42 end
+			self:SetWidth(max(76, math.ceil(wide + 36)))
+		else
+			self:SetWidth(30)
+		end
+		self:RefreshLook()
+	end
+	voice:RefreshLook()
 	W.voice = voice
-	-- Its skip, beside it while the line speaks: the line ends, and what waits after it plays.
-	local skip = CreateFrame("Button", nil, foot)
-	skip:SetSize(WIN.voice, WIN.voice)
-	skip:SetPoint("LEFT", voice, "RIGHT", 2, 0)
-	skip.glyph = skip:CreateTexture(nil, "ARTWORK")
-	local glyph = UI.MenuGlyph("skip")[1]
-	UI.Mipped(skip.glyph, glyph[1])
-	skip.glyph:SetTexCoord(unpack(glyph.coords))
-	skip.glyph:SetSize(12, 12)
-	skip.glyph:SetPoint("CENTER")
-	skip:SetScript("OnClick", function() Shy.Voice.Skip(s.pageAt) end)
-	skip:HookScript("OnEnter", function(self) self.over = true W.VoiceInk() end)
-	skip:HookScript("OnLeave", function(self) self.over = false W.VoiceInk() end)
-	UI.Help(skip, "Skip voice", "Ends this line. Anything waiting after it plays.")
-	skip:Hide()
+	W.stop = voice
+	W.stopAll = voice
+
+	-- Cell 3: Replay from 0:00 (28x26, crisp 13px reset arrow).
+	local resetGlyph = UI.MenuGlyph("reset")[1]
+	local replay = DeckCell(28, "Replay from start", "Restarts this page's voice recording from 0:00.", function(self, button)
+		if button == "RightButton" then W.VoiceMenu(self) return end
+		Shy.Voice.Replay(s.kind, s.pageAt)
+	end)
+	replay.icon = replay.content:CreateTexture(nil, "OVERLAY")
+	UI.Mipped(replay.icon, resetGlyph[1])
+	replay.icon:SetTexCoord(unpack(resetGlyph.coords))
+	UI.GlyphFit(replay.icon, 13)
+	replay.icon:SetPoint("CENTER", replay.content, "CENTER", 0, 0)
+	replay.glyphs = { replay.icon }
+	replay:RefreshLook()
+	W.replay = replay
+
+	-- Cell 4: Skip forward (28x26, crisp 11px skip glyph + queue count badge when lines wait).
+	local skip = DeckCell(28, "Skip line", function()
+		local list = Shy.Voice.Queue()
+		if #list > 0 then
+			local first = list[1]
+			local who = first.speaker and (first.speaker .. ": ") or ""
+			return "Skips this line and plays next: " .. who .. first.title
+		end
+		return "Skips past the current voice line."
+	end, function(self, button)
+		if button == "RightButton" then W.VoiceMenu(self) return end
+		Shy.Voice.Skip(s.pageAt)
+	end)
+	skip.icon = skip.content:CreateTexture(nil, "OVERLAY")
+	UI.Mipped(skip.icon, Shy.Skin.GLYPH.pageSkip)
+	UI.GlyphFit(skip.icon, 11)
+	skip.icon:SetPoint("CENTER", skip.content, "CENTER", 0, 0)
+	skip.badge = Shadowed(skip.content:CreateFontString(nil, "OVERLAY"))
+	UI.TitleFace(skip.badge, 9)
+	UI.Ink(skip.badge, C.alert)
+	skip.badge:SetPoint("BOTTOMRIGHT", skip.content, "BOTTOMRIGHT", -2, 2)
+	skip.badge:Hide()
+	skip.glyphs = { skip.icon }
+	skip:RefreshLook()
 	W.skip = skip
 
-	-- The words and the answers, scrolling between the band and the foot.
-	local area = UI.ScrollArea(win, WIN.w, WIN.h, { smooth = true, shades = C.hud })
-	area:ClearAllPoints()
-	area:SetPoint("TOPLEFT", band, "BOTTOMLEFT", WIN.pad - 2, -2)
-	area:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", -6, 2)
-	area:SetFrameLevel(win:GetFrameLevel() + 3)
-	W.area, W.sheet = area, area.content
+	-- Cell 4: Tabular Time Readout ("0:08 / 0:34", measured once so digits never jitter capsule width).
+	local timeCell = DeckCell(68, "Playback time", "Click to play or stop. Right-click for voice options.", function(self, button)
+		if button == "RightButton" then W.VoiceMenu(self) return end
+		if W.state == "speaking" then
+			Shy.Voice.FullStop(s.pageAt)
+		elseif W.state then
+			Shy.Voice.Play(s.kind, s.pageAt)
+		end
+	end)
+	timeCell.readout = Shadowed(timeCell.content:CreateFontString(nil, "OVERLAY"))
+	timeCell.readout:SetFontObject(UI.TextFont(UI.TYPE.note))
+	UI.Ink(timeCell.readout, C.dim)
+	timeCell.readout:SetWordWrap(false)
+	timeCell.readout:SetText("0:00 / 0:00")
+	local fullRef = timeCell.readout:GetUnboundedStringWidth()
+	if issecretvalue(fullRef) or not fullRef or fullRef <= 0 then fullRef = 54 end
+	W.timeFullW = math.ceil(fullRef + 16)
+	timeCell.readout:SetText("0:00")
+	local shortRef = timeCell.readout:GetUnboundedStringWidth()
+	if issecretvalue(shortRef) or not shortRef or shortRef <= 0 then shortRef = 24 end
+	W.timeShortW = math.ceil(shortRef + 14)
+	timeCell:SetWidth(W.timeFullW)
+	Centre(timeCell.readout, timeCell.content)
+	timeCell:Hide()
+	W.timeCell = timeCell
 
-	-- The page under the words (W.Surface): a card a shade off the ground, or the quest's own paper laid to cover it.
-	local page = UI.PaperPage(W.sheet, { feather = WIN.feather })
-	page:SetFrameLevel(W.sheet:GetFrameLevel() + 1)
+	-- Cell 6: Voice Options Gear (28x26, opens popup menu right above the player deck; right-click quick-swaps player).
+	local voiceMode = DeckCell(28, "Voice options", function()
+		local name = Shy.Voice.Name()
+		return ("Configure playback, background audio, autoplay, Compendium, or switch between the built-in player and %s."):format(name)
+	end, function(self, button)
+		if button == "RightButton" then
+			Shy.Voice.SetJoined(not Shy.Voice.Joined())
+			if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+			return
+		end
+		W.VoiceMenu(self)
+	end)
+	voiceMode.icon = voiceMode.content:CreateTexture(nil, "OVERLAY")
+	UI.Mipped(voiceMode.icon, Shy.Skin.GLYPH.gear)
+	UI.GlyphFit(voiceMode.icon, 12)
+	voiceMode.icon:SetPoint("CENTER", voiceMode.content, "CENTER", 0, 0)
+	voiceMode.glyphs = { voiceMode.icon }
+	voiceMode:RefreshLook()
+	W.voiceMode = voiceMode
+
+	-- Hidden compatibility handles on win.* (actions live cleanly in the transport deck and gear menu).
+	local function HiddenHandle()
+		local h = CreateFrame("Button", nil, foot)
+		h:Hide()
+		return h
+	end
+	W.compendium, W.report, W.contribute, W.voiceOn = HiddenHandle(), HiddenHandle(), HiddenHandle(), HiddenHandle()
+
+	-- Full-bleed paper surface across the entire content ground (no scrollbar, no dark framing margins).
+	local page = UI.PaperPage(ground, { feather = WIN.feather })
+	page:SetAllPoints(ground)
+	page:SetFrameLevel(ground:GetFrameLevel() + 1)
 	W.page = page
-	win.page, win.ground = page, ground
+
+	local sheet = CreateFrame("Frame", nil, ground)
+	sheet:SetAllPoints(ground)
+	sheet:SetClipsChildren(true)
+	sheet:SetFrameLevel(page:GetFrameLevel() + 2)
+	sheet:EnableMouseWheel(true)
+	sheet:SetScript("OnMouseWheel", function(_, delta)
+		if delta < 0 then Advance(false) else Back() end
+	end)
+	W.sheet = sheet
+
+	local divider = sheet:CreateTexture(nil, "ARTWORK")
+	divider:SetHeight(1)
+	divider:Hide()
+	W.divider = divider
+
+	-- Book-style paging bar at the bottom of the parchment (shown only when content spans 2+ pages).
+	local pager = CreateFrame("Frame", nil, sheet)
+	pager:SetSize(168, 24)
+	pager:SetPoint("BOTTOM", sheet, "BOTTOM", 0, 8)
+	pager:SetFrameLevel(sheet:GetFrameLevel() + 6)
+	pager.label = Shadowed(pager:CreateFontString(nil, "OVERLAY"))
+	UI.TitleFace(pager.label, UI.TYPE.body)
+	pager.label:SetPoint("CENTER", pager, "CENTER", 0, 0)
+	local function PagerArrow(isNext)
+		local b = CreateFrame("Button", nil, pager)
+		b:SetSize(26, 24)
+		b:SetPoint(isNext and "RIGHT" or "LEFT", pager, isNext and "RIGHT" or "LEFT", 0, 0)
+		b.hoverFill = W.Snap(b:CreateTexture(nil, "BACKGROUND"))
+		b.hoverFill:SetPoint("TOPLEFT", 2, -2)
+		b.hoverFill:SetPoint("BOTTOMRIGHT", -2, 2)
+		b.hoverFill:SetColorTexture(0, 0, 0, 0)
+		b.icon = b:CreateTexture(nil, "OVERLAY")
+		UI.Mipped(b.icon, Shy.Skin.GLYPH.chevron)
+		UI.GlyphFit(b.icon, 10)
+		if not isNext then b.icon:SetTexCoord(1, 0, 0, 1) end
+		b.icon:SetPoint("CENTER", 0, 0)
+		b:SetScript("OnEnter", function(self)
+			if self.dimmed then return end
+			self.hoverFill:SetColorTexture(W.lightPaper and 0.16 or 1, W.lightPaper and 0.10 or 1, W.lightPaper and 0.04 or 1, 0.10)
+		end)
+		b:SetScript("OnLeave", function(self)
+			self.hoverFill:SetColorTexture(0, 0, 0, 0)
+			self.icon:SetPoint("CENTER", 0, 0)
+		end)
+		b:SetScript("OnMouseDown", function(self)
+			if not self.dimmed then self.icon:SetPoint("CENTER", 0, -1) end
+		end)
+		b:SetScript("OnMouseUp", function(self)
+			self.icon:SetPoint("CENTER", 0, 0)
+		end)
+		b:SetScript("OnClick", function(self)
+			if self.dimmed then return end
+			if isNext then Advance(false) else Back() end
+		end)
+		return b
+	end
+	pager.prev = PagerArrow(false)
+	pager.next = PagerArrow(true)
+	pager:Hide()
+	W.pager = pager
+
+	W.playerCells = { W.voice, W.replay, W.skip, W.timeCell, W.voiceMode }
+	W.voiceButtons = W.playerCells
+
+	Shy:On("SHY_BODY", function(box)
+		if box == win and s.make == "window" then
+			W.Width()
+			if s.open and s.kind then Talk.Refresh() end
+		end
+	end)
+	Shy:On("SHY_THEME", function()
+		if s.make == "window" and W.win then
+			if W.player then
+				UI.Tint(W.player.fill, C.bg, 0.96)
+				UI.Tint(W.player.edge, W.state == "speaking" and C.hot or Theme.skin.metal)
+				UI.Tint(W.player.light, Theme.light)
+			end
+			if W.voice then
+				if W.state == "speaking" then
+					W.voice:SetTone(Theme.Accent, 0.22)
+				elseif W.state == "paused" then
+					W.voice:SetTone(C.alert, 0.14)
+				end
+				for _, cell in ipairs(W.playerCells) do cell:RefreshLook() end
+			end
+			if W.progress then
+				UI.Paint(W.progress, W.state == "paused" and C.alert or Theme.Accent, W.state == "paused" and 0.90 or 0.95)
+			end
+			if s.open and s.kind then
+				W.PreparePaper()
+				Talk.Refresh()
+			end
+		end
+	end)
 
 	-- Its pieces by name, for whoever looks at it.
-	win.band, win.foot, win.face, win.area = band, foot, face, area
+	win.page, win.ground, win.sheet, win.divider, win.pager = page, ground, sheet, divider, pager
+	win.band, win.foot, win.face, win.progress = band, foot, face, progress
 	win.role, win.sub, win.mark, win.pills, win.emblem = W.role, W.sub, W.mark, W.pills, W.emblem
-	win.voice, win.skip = W.voice, W.skip
+	win.player, win.voice, win.stop, win.replay, win.skip = W.player, W.voice, W.stop, W.replay, W.skip
+	win.stopAll, win.timeCell, win.time = W.stopAll, W.timeCell, W.timeCell.readout
+	win.compendium, win.report, win.contribute = W.compendium, W.report, W.contribute
+	win.voiceOn, win.voiceMode = W.voiceOn, W.voiceMode
 end
 
--- The column the words and the answers stand in, at the window's width now.
+-- The column the words and the answers stand in, across the window's body.
 function W.Width()
 	if s.make ~= "window" or not W.win then return end
-	-- (The band and the foot stand inside the look's frame, however thick: UI.BodyAcross.)
+	-- (The band, ground and foot stand inside the look's frame, however thick: UI.BodyAcross.)
 	local wide = UI.BodyAcross(W.win)
 	if issecretvalue(wide) or not wide or wide <= 0 then wide = WIN.w end
-	local area = math.floor(wide - (WIN.pad - 2) - 6)   -- the area's inset from the band, and from the foot's right
-	local sheet = area - WIN.bar
-	local column = sheet - 2 * WIN.inset
+	local column = max(120, math.floor(wide - 2 * WIN.inset))
 	ui.w = column
-	W.sheet:SetWidth(sheet)
+	W.sheet:SetWidth(wide)
 	ui.text:SetWidth(column)
-	ui.reader:SetWidth(column + 30)
+	ui.reader:SetWidth(column + 24)
 	ui.foot:SetWidth(column)
 	ui.rule:SetWidth(column)
 	ui.body:SetWidth(column)
 	local words = max(80, wide - W.left - WIN.pad)
-	ui.title:SetWidth(words - 40)   -- the level stands after it
+	ui.title:SetWidth(words - 36)   -- room for the level at the band's right end
 	W.role:SetWidth(words)
 	W.sub:SetWidth(words)
 end
@@ -3050,8 +3908,8 @@ function W.Make(make)
 	ui.text:SetPoint("TOPLEFT", sheet, "TOPLEFT", x, -y)
 	ui.reader:ClearAllPoints()
 	ui.reader:SetPoint("TOPLEFT", sheet, "TOPLEFT", x - 12, -(y - 6))
-	-- The wheel scrolls the window; pages turn by a click, the chevrons, Space and Backspace.
-	ui.reader:EnableMouseWheel(not window)
+	-- Both stage and window allow wheel page-turning across multi-page talks.
+	ui.reader:EnableMouseWheel(true)
 	-- The buttons and the voice's keys stand in the foot.
 	local foot = window and W.foot or ui.body
 	for _, b in ipairs(ui.buttons) do
@@ -3075,7 +3933,13 @@ function W.Make(make)
 	end
 	-- The quest's title heads the band.
 	for _, region in ipairs({ ui.title, ui.level, ui.offGlyph, ui.off }) do region:SetParent(window and W.band or ui.body) end
-	-- The speaker's face.
+	ui.level:ClearAllPoints()
+	if window then
+		ui.level:SetPoint("TOPRIGHT", W.band, "TOPRIGHT", -WIN.pad, -15)
+	else
+		ui.level:SetPoint("BOTTOMLEFT", ui.title, "BOTTOMRIGHT", 10, 1)
+	end
+	-- The speaker's face: refocused whenever it moves between the tall stage and the square window slot.
 	ui.model:SetParent(window and W.face or ui.under)
 	ui.model:ClearAllPoints()
 	if window then
@@ -3085,7 +3949,10 @@ function W.Make(make)
 		ui.model:SetAllPoints()
 	end
 	ui.model:SetFrameLevel(ui.model:GetParent():GetFrameLevel() + 1)
+	ui.model.shyFocusW, ui.model.shyFocusH = nil, nil
+	if ui.model:IsVisible() and ui.face then Frame() end
 	ui.text:SetFontObject(UI.TextFont(math.floor(W.Words() * I.TextSize() + 0.5)))
+	ui.text:SetSpacing(window and 3 or 2)
 	if window then
 		W.Width()
 	else
@@ -3093,10 +3960,13 @@ function W.Make(make)
 			b.fill:SetAlpha(1)
 			b.edge:SetAlpha(1)
 		end
-		if W.voice then
-			W.voice:Hide()
-			W.skip:Hide()
-		end
+		if W.player then W.player:Hide() end
+		if W.pager then W.pager:Hide() end
+		if W.progress then W.progress:Hide() end
+		if W.progressTrack then W.progressTrack:Hide() end
+		ui.reader:Show()
+		ui.body:Show()
+		ui.foot:Show()
 		-- On the stage the words stand on its wash: inked for the panel's color it is made of.
 		UI.FaceInk(ui.text, ui.box, C.panel, C.text)
 		UI.FaceInk(ui.hintText, ui.box, C.panel, C.dim)
@@ -3111,12 +3981,11 @@ function W.Make(make)
 	end
 end
 
--- A new page: the window's column at its width, the scroll at the top.
+-- A new page: the window's column at its width.
 function W.Page()
 	if s.make ~= "window" or not W.win then return end
 	W.keys = nil
 	W.Width()
-	W.area:SetVerticalScroll(0)
 end
 
 
@@ -3125,8 +3994,8 @@ function W.Name(name)
 	Say(W.win.head.title, name)
 end
 
-function W.Mark(mark, color)
-	W.shell:Sign(mark, color, "talk")
+function W.Mark(mark, color, glyph)
+	W.shell:Sign(mark, color, glyph or "talk")
 end
 
 -- Who the speaker is beyond their name: the line under it on their tooltip ("Innkeeper", "Trade Supplies"), else "".
@@ -3154,8 +4023,6 @@ function W.Band()
 	W.role:SetShown(not quest)
 	W.sub:SetShown(not quest)
 	if quest then
-		ui.title:ClearAllPoints()
-		ui.title:SetPoint("TOPLEFT", W.band, "TOPLEFT", W.left, -12)
 		local list = {}
 		local id = GetQuestID()
 		if id and not issecretvalue(id) and id > 0 then
@@ -3166,21 +4033,40 @@ function W.Band()
 				end
 			end
 		end
-		W.shell:Pills(list, ui.off:IsShown() and -60 or -40)
+		local off = ui.off:IsShown()
+		local pills = W.shell:Pills(list, off and -54 or -45)
+		local titleY = off and -10 or (pills > 0 and -15 or -29)
+		ui.title:ClearAllPoints()
+		ui.title:SetPoint("TOPLEFT", W.band, "TOPLEFT", W.left, titleY)
+		ui.level:ClearAllPoints()
+		ui.level:SetPoint("TOPRIGHT", W.band, "TOPRIGHT", -WIN.pad, titleY - 1)
 	else
-		W.shell:Pills(nil)
-		-- Who they are, else where you are; under it what waits on the list, else where you are. A guard's page of
-		-- directions says so, over where you are.
+		-- Who they are, else where you are; under it pills matching Flights / Vendor / Trainer at y = -44 (with W.sub kept updated).
 		local role = W.Role()
 		local place = GetMinimapZoneText() or ""
+		local pills = {}
 		if s.kind == "gossip" and s.directions then
 			W.role:SetText("Directions")
 			W.sub:SetText(place)
+			if place ~= "" then pills[#pills + 1] = { text = place } end
 		else
 			W.role:SetText(role ~= "" and role or place)
 			local waiting = W.Waiting()
 			W.sub:SetText(waiting ~= "" and waiting or (role ~= "" and place or ""))
+			local ready, offered, going = 0, 0, 0
+			for i = 1, s.rows do
+				local k = ui.rows[i].kind
+				if k == "?" then ready = ready + 1 elseif k == "!" then offered = offered + 1 elseif k == "-" then going = going + 1 end
+			end
+			if ready > 0 then pills[#pills + 1] = { text = ("%d to hand in"):format(ready), tone = "good" } end
+			if offered > 0 then pills[#pills + 1] = { text = ("%d offered"):format(offered), tone = "alert" } end
+			if going > 0 then pills[#pills + 1] = { text = ("%d in progress"):format(going) } end
+			local svc = s.kind == "gossip" and s.service and OPTIONS.service[s.service]
+			if svc then pills[#pills + 1] = { text = svc.label, tone = svc.tone } end
+			if role ~= "" and place ~= "" then pills[#pills + 1] = { text = place } end
 		end
+		local shown = W.shell:Pills(pills, -44)
+		W.sub:SetShown(shown == 0)
 	end
 end
 
@@ -3194,6 +4080,67 @@ function W.Width0(region)
 	return wide
 end
 
+function W.LayoutPlayer(compact)
+	if not (W.player and W.player:IsShown()) then return 0 end
+	if W.timeCell and W.hasDuration then
+		local wantW = compact and W.timeShortW or W.timeFullW
+		if W.timeCell:GetWidth() ~= wantW then
+			W.timeCell:SetWidth(wantW)
+			W.UpdateTimeText(compact)
+		end
+	end
+	local x, count, divs = 2, 0, 0
+	for _, cell in ipairs(W.playerCells) do
+		if cell:IsShown() then
+			if count > 0 then
+				divs = divs + 1
+				local div = W.playerDividers[divs]
+				if not div then
+					div = W.Snap(W.player:CreateTexture(nil, "BORDER", nil, 2))
+					div:SetSize(1, 14)
+					div:SetColorTexture(1, 1, 1, 0.09)
+					W.playerDividers[divs] = div
+				end
+				div:ClearAllPoints()
+				div:SetPoint("LEFT", W.player, "LEFT", x, 0)
+				div:Show()
+				x = x + 1
+			end
+			cell:ClearAllPoints()
+			cell:SetPoint("LEFT", W.player, "LEFT", x, 0)
+			x = x + cell:GetWidth()
+			count = count + 1
+		end
+	end
+	for i = divs + 1, #W.playerDividers do W.playerDividers[i]:Hide() end
+	local totalW = max(32, x + 2)
+	W.player:SetWidth(totalW)
+	return totalW
+end
+
+function W.UpdateTimeText(compact)
+	if not (W.timeCell and W.hasDuration) then return end
+	local elapsed, total, pState = W.timeElapsed or 0, W.timeTotal or 0, W.state
+	local cur = W.Time(elapsed)
+	if compact then
+		W.timeCell.readout:SetText((pState == "speaking" or pState == "paused") and cur or W.Time(total))
+		UI.Ink(W.timeCell.readout, pState == "paused" and C.alert or (pState == "speaking" and C.head or C.dim))
+	else
+		local tot = W.Time(total)
+		if pState == "speaking" then
+			UI.Ink(W.timeCell.readout, C.dim)
+			W.timeCell.readout:SetText("|cff" .. Theme.Hex(C.head) .. cur .. "|r / " .. tot)
+		elseif pState == "paused" then
+			UI.Ink(W.timeCell.readout, C.dim)
+			W.timeCell.readout:SetText("|cff" .. Theme.Hex(C.alert) .. cur .. "|r / " .. tot)
+		else
+			UI.Ink(W.timeCell.readout, C.dim)
+			W.timeCell.readout:SetText("0:00 / " .. tot)
+		end
+	end
+	Centre(W.timeCell.readout, W.timeCell.content)
+end
+
 function W.Foot()
 	if not W.win then return end
 	local gap = WIN.between
@@ -3202,8 +4149,7 @@ function W.Foot()
 	for _, b in ipairs(ui.buttons) do
 		if b:IsShown() then buttons[#buttons + 1] = b end
 	end
-	local need = W.voice:IsShown() and (WIN.voice + gap) or 0
-	if W.skip:IsShown() then need = need + WIN.voice + 2 end
+	local buttonsFull, buttonsLeast = 0, 0
 	for i, b in ipairs(buttons) do
 		local quiet = i > 1
 		b.fill:SetAlpha(quiet and 0 or 1)
@@ -3212,8 +4158,19 @@ function W.Foot()
 		local wide = W.Width0(b.text)
 		b.full = quiet and math.ceil(wide + 2 * WIN.quiet) or max(96, math.ceil(wide + 34))
 		b.least = quiet and b.full or math.ceil(wide + 22)
-		need = need + b.full + (i > 1 and gap or 0)
+		buttonsFull = buttonsFull + b.full + (i > 1 and gap or 0)
+		buttonsLeast = buttonsLeast + b.least + (i > 1 and gap or 0)
 	end
+	local playerW = 0
+	if W.player and W.player:IsShown() then
+		W.compactTime = false
+		playerW = W.LayoutPlayer(false)
+		if playerW + gap + buttonsLeast > room and W.hasDuration then
+			W.compactTime = true
+			playerW = W.LayoutPlayer(true)
+		end
+	end
+	local need = (playerW > 0 and (playerW + gap) or 0) + buttonsFull
 	local least = need > room
 	local right = -WIN.button
 	for _, b in ipairs(buttons) do
@@ -3225,100 +4182,481 @@ function W.Foot()
 	end
 end
 
--- The voice's key: lit while a line plays (a click stops it), plain once stopped (a click plays it again), faint on a
--- page no voice pack has (a click sends its text to be voiced, where that can be done).
-function W.VoiceInk()
-	local key = W.voice
-	UI.Tint(W.skip.glyph, W.skip.over and C.hot or C.text)
-	if key.over then
-		UI.Tint(key.glyph, C.hot)
-	elseif W.state == "speaking" then
-		UI.Tint(key.glyph, C.hot)
-	elseif W.state then
-		UI.Tint(key.glyph, C.text)
+function W.VoiceKeys(pState, missing, canContribute, waiting)
+	W.state, W.canContribute = pState, canContribute
+	if pState == "speaking" or pState == "paused" then W.playedGen = s.gen end
+	local here = Shy.Voice.Here() == true
+	local partsOn = here and Shy.Voice.PartsOn() == true
+	local joined = here and Shy.Voice.Joined() == true
+	local contribute = pState == nil and missing and canContribute == true
+	local queued = waiting or 0
+
+	if not here then
+		W.player:Hide()
+		W.hasDuration = false
+	elseif not joined then
+		-- External player owns playback: cohesive 2-cell deck [ ▶ Built-in Voice | ⚙ ].
+		W.hasDuration = false
+		W.voice:SetAction("swap", "Built-in Voice")
+		W.voice:SetEnabledCell(true)
+		W.voice:SetRest(C.text)
+		W.voice:SetTone(nil, 0)
+		W.voice:Show()
+		W.replay:Hide()
+		W.skip:Hide()
+		W.timeCell:Hide()
+		W.voiceMode:SetEnabledCell(true)
+		W.voiceMode:SetRest(C.dim)
+		W.voiceMode:Show()
+		UI.Tint(W.player.edge, Theme.skin.metal)
+		W.player.light:SetAlpha(0)
+		W.player:Show()
+	elseif not partsOn then
+		-- Muted: cohesive 2-cell deck [ 🔇 Voices Off | ⚙ ].
+		W.hasDuration = false
+		W.voice:SetAction("unmute", "Voices Off")
+		W.voice:SetEnabledCell(true)
+		W.voice:SetRest(C.dim)
+		W.voice:SetTone(nil, 0)
+		W.voice:Show()
+		W.replay:Hide()
+		W.skip:Hide()
+		W.timeCell:Hide()
+		W.voiceMode:SetEnabledCell(true)
+		W.voiceMode:SetRest(C.text)
+		W.voiceMode:Show()
+		UI.Tint(W.player.edge, Theme.skin.metal)
+		W.player.light:SetAlpha(0)
+		W.player:Show()
+	elseif pState ~= nil then
+		-- Cohesive audio player transport deck: [ ▶/■ | ↻ | ⏭ | 0:08 / 0:34 | ⚙ ].
+		-- (WoW's PlaySoundFile C++ API cannot pause/seek mid-file, so the lead button toggles honestly between Play ▶ and Stop ■.)
+		if pState == "speaking" then
+			W.voice:SetAction("stop", nil)
+			W.voice:SetRest(C.head)
+			W.voice:SetTone(Theme.Accent, 0.22)
+			UI.Tint(W.player.edge, C.hot)
+			W.player.light:SetAlpha(0.35)
+		else
+			W.voice:SetAction("play", nil)
+			W.voice:SetRest(C.head)
+			W.voice:SetTone(nil, 0)
+			UI.Tint(W.player.edge, Theme.skin.metal)
+			W.player.light:SetAlpha(0)
+		end
+		W.voice:SetEnabledCell(true)
+		W.voice:Show()
+
+		W.replay:SetEnabledCell(true)
+		W.replay:SetRest(C.text)
+		W.replay:Show()
+
+		local canSkip = pState == "speaking" or queued > 0
+		W.skip:SetEnabledCell(canSkip)
+		W.skip:SetRest(C.text)
+		if queued > 0 then
+			W.skip.badge:SetText(tostring(queued))
+			W.skip.badge:Show()
+		else
+			W.skip.badge:Hide()
+		end
+		W.skip:Show()
+
+		local _, elapsed, progLen = Shy.Voice.Progress(s.pageAt)
+		local total = (progLen and progLen > 0 and progLen) or Shy.Voice.Length(s.kind, s.pageAt)
+		W.hasDuration = total ~= nil and total > 0
+		if W.hasDuration then
+			W.timeElapsed = pState == "speaking" and (elapsed or 0) or 0
+			W.timeTotal = total
+			W.timeCell:SetEnabledCell(true)
+			W.timeCell:Show()
+			W.UpdateTimeText(W.compactTime)
+		else
+			W.timeCell:Hide()
+		end
+
+		W.voiceMode:SetEnabledCell(true)
+		W.voiceMode:SetRest(C.text)
+		W.voiceMode:Show()
+		W.player:Show()
+	elseif contribute or missing then
+		W.hasDuration = false
+		if contribute then
+			W.voice:SetAction("plus", "Contribute")
+			W.voice:SetEnabledCell(true)
+			W.voice:SetRest(C.text)
+		else
+			W.voice:SetAction("mute", "No voice")
+			W.voice:SetEnabledCell(false)
+			W.voice:SetRest(C.dim)
+		end
+		W.voice:SetTone(nil, 0)
+		W.voice:Show()
+		W.replay:Hide()
+		W.skip:Hide()
+		W.timeCell:Hide()
+		W.voiceMode:SetEnabledCell(true)
+		W.voiceMode:SetRest(C.text)
+		W.voiceMode:Show()
+		UI.Tint(W.player.edge, Theme.skin.metal)
+		W.player.light:SetAlpha(0)
+		W.player:Show()
 	else
-		UI.Tint(key.glyph, C.dim, 0.6)
+		-- Unvoiced gossip page: compact single [ ⚙ ] capsule so options remain accessible without noise.
+		W.hasDuration = false
+		W.voice:Hide()
+		W.replay:Hide()
+		W.skip:Hide()
+		W.timeCell:Hide()
+		W.voiceMode:SetEnabledCell(true)
+		W.voiceMode:SetRest(C.dim)
+		W.voiceMode:Show()
+		UI.Tint(W.player.edge, Theme.skin.metal)
+		W.player.light:SetAlpha(0)
+		W.player:Show()
+	end
+
+	local share = Shy.Voice.Progress(s.pageAt)
+	if W.progress then
+		if joined and partsOn and pState == "speaking" and share and share > 0 then
+			local across = UI.BodyAcross(W.win)
+			if issecretvalue(across) or not across or across <= 0 then across = WIN.w end
+			UI.Paint(W.progress, Theme.Accent, 0.95)
+			W.progress:SetWidth(max(4, across * max(share, 0.02)))
+			if W.progressTrack then W.progressTrack:Show() end
+			W.progress:Show()
+		else
+			if W.progressTrack then W.progressTrack:Hide() end
+			W.progress:Hide()
+		end
+	end
+
+	for _, piece in ipairs({ ui.voice, ui.voiceSkip, ui.voiceReplay, ui.voiceStopAll, ui.voiceReport,
+		ui.voiceOn, ui.voiceMode, ui.contribute, ui.missing }) do piece:Hide() end
+end
+
+function W.Turns()
+	return false
+end
+
+function W.GroundTall()
+	local _, bodyTall = UI.BodySize(W.win)
+	local _, _, flushBottom = UI.BodyFlush(W.win)
+	if issecretvalue(bodyTall) or not bodyTall or bodyTall <= 0 then bodyTall = WIN.h end
+	return max(260, bodyTall - (UI.HEAD.window.line + UI.LINE) - WIN.band - WIN.foot - flushBottom)
+end
+
+-- Splits a long text into natural paragraph pages (or sentence pages for an oversized paragraph) that each fit `room`.
+function W.SplitSpeech(raw, room)
+	local out = {}
+	if raw == nil then return out end
+	if issecretvalue(raw) then
+		out[1] = raw
+		return out
+	end
+	local clean = raw:gsub("\r", ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if clean == "" then return out end
+	if Measure(clean) <= room then
+		out[1] = clean
+		return out
+	end
+	local cur = ""
+	local function Push(piece, joint)
+		piece = piece:gsub("^%s+", ""):gsub("%s+$", "")
+		if piece == "" then return end
+		local cand = cur == "" and piece or (cur .. joint .. piece)
+		if cur ~= "" and Measure(cand) > room then
+			out[#out + 1] = cur
+			cur = piece
+		else
+			cur = cand
+		end
+	end
+	for para in (clean .. "\n"):gmatch("(.-)\n") do
+		if para:find("%S") then
+			if Measure(para) <= room then
+				Push(para, "\n\n")
+			else
+				for i, sent in ipairs(Sentences(para)) do
+					Push(sent, i == 1 and "\n\n" or " ")
+				end
+			end
+		end
+	end
+	if cur ~= "" then out[#out + 1] = cur end
+	return out
+end
+
+function W.BookBuild(rawWords, answerNeed)
+	local groundTall = W.GroundTall()
+	local singleRoom = groundTall - WIN.top - WIN.bottom
+	local pagedRoom = groundTall - WIN.top - 38
+	W.answerNeed = answerNeed
+
+	local fullPages = Pages(rawWords)
+	local fullTall = fullPages[1] and Measure(fullPages[1]) or 0
+	local divNeed = (fullTall > 0 and answerNeed > 0) and 20 or 0
+
+	-- Everything fits on a single page (~92% of quests and interactions): zero paging controls needed.
+	if fullTall + divNeed + answerNeed <= singleRoom or issecretvalue(rawWords) then
+		s.pages = fullPages
+		W.book = { { speech = (#s.pages > 0 and 1 or nil), answers = answerNeed > 0, rowFrom = 1, rowTo = s.rows } }
+		return
+	end
+
+	-- Content exceeds one page: split cleanly into book pages inside the fixed 470x600 parchment window.
+	s.pages = W.SplitSpeech(rawWords, pagedRoom)
+	local book = {}
+	if s.rows > 0 then
+		for i = 1, max(0, #s.pages - 1) do
+			book[#book + 1] = { speech = i, answers = false }
+		end
+		local lastIdx = #s.pages > 0 and #s.pages or nil
+		local lastH = lastIdx and Measure(s.pages[lastIdx]) or 0
+		local r = 1
+		if lastIdx then
+			local rem = pagedRoom - lastH - 20
+			local firstEnd = 0
+			local y0 = ui.rows[1] and ui.rows[1].ay or 0
+			for i = 1, s.rows do
+				local row = ui.rows[i]
+				if (row.ay - y0) + row:GetHeight() <= rem then
+					firstEnd = i
+				else
+					break
+				end
+			end
+			if firstEnd >= 1 then
+				book[#book + 1] = { speech = lastIdx, answers = true, rowFrom = 1, rowTo = firstEnd }
+				r = firstEnd + 1
+			else
+				book[#book + 1] = { speech = lastIdx, answers = false }
+			end
+		end
+		while r <= s.rows do
+			local y0 = ui.rows[r].ay
+			local rEnd = r
+			for i = r, s.rows do
+				local row = ui.rows[i]
+				if (row.ay - y0) + row:GetHeight() <= pagedRoom then
+					rEnd = i
+				else
+					break
+				end
+			end
+			book[#book + 1] = { speech = nil, answers = true, rowFrom = r, rowTo = rEnd }
+			r = rEnd + 1
+		end
+	else
+		for i = 1, max(0, #s.pages - 1) do
+			book[#book + 1] = { speech = i, answers = false }
+		end
+		if #s.pages > 0 then
+			local lastIdx = #s.pages
+			local lastH = Measure(s.pages[lastIdx])
+			if answerNeed <= 0 or (lastH + 20 + answerNeed <= pagedRoom) then
+				book[#book + 1] = { speech = lastIdx, answers = answerNeed > 0 }
+			else
+				book[#book + 1] = { speech = lastIdx, answers = false }
+				book[#book + 1] = { speech = nil, answers = true }
+			end
+		else
+			book[#book + 1] = { speech = nil, answers = true }
+		end
+	end
+	if #book == 0 then book[1] = { speech = nil, answers = false } end
+	W.book = book
+end
+
+function W.BookShow(at, withSound)
+	local book = W.book or { { speech = (#s.pages > 0 and 1 or nil), answers = true } }
+	at = max(1, min(#book, at or 1))
+	W.bookAt = at
+	local entry = book[at]
+	local top, x = WIN.top, WIN.inset
+	local below = top
+
+	ui.foot:Hide()
+	if entry.speech and s.pages[entry.speech] then
+		s.page = entry.speech
+		local text = s.pages[entry.speech]
+		Say(ui.text, text)
+		s.voiceText = nil
+		s.revealing = false
+		ui.text:SetAlphaGradient(Readable(text) and max(PACE.whole, strlenutf8(text) + PACE.spread) or PACE.whole, PACE.spread)
+		ui.reader:SetScript("OnUpdate", nil)
+		local wordsTall = max(WIN.text, Measure(text))
+		ui.reader:SetHeight(wordsTall + 12)
+		ui.reader:Show()
+		if entry.answers and (W.answerNeed or 0) > 0 then
+			W.divider:ClearAllPoints()
+			W.divider:SetPoint("TOPLEFT", W.sheet, "TOPLEFT", x, -(top + wordsTall + 9))
+			W.divider:SetPoint("TOPRIGHT", W.sheet, "TOPRIGHT", -x, -(top + wordsTall + 9))
+			if W.lightPaper then
+				W.divider:SetColorTexture(0.20, 0.13, 0.06, 0.16)
+			else
+				UI.Paint(W.divider, C.border, UI.RULE.line)
+			end
+			W.divider:Show()
+			below = top + wordsTall + 20
+		else
+			W.divider:Hide()
+		end
+	else
+		ui.reader:Hide()
+		W.divider:Hide()
+	end
+
+	if entry.answers and (W.answerNeed or 0) > 0 then
+		local shiftY = 0
+		if s.rows > 0 and entry.rowFrom then
+			shiftY = ui.rows[entry.rowFrom] and ui.rows[entry.rowFrom].ay or 0
+			for i = 1, s.rows do
+				local onPage = i >= entry.rowFrom and i <= entry.rowTo
+				ui.rows[i]:SetShown(onPage)
+				if onPage and not ui.rows[i].tiled then
+					ui.rows[i].rule:SetShown(i < entry.rowTo and not ui.rows[i].groupEnd)
+				end
+			end
+		end
+		ui.body:ClearAllPoints()
+		ui.body:SetPoint("TOPLEFT", W.sheet, "TOPLEFT", x, -(below - shiftY))
+		ui.body:Show()
+	else
+		ui.body:Hide()
+	end
+
+	Arrive()
+	Pips()
+	Hint()
+
+	if W.pager then
+		local many = #book > 1
+		W.pager:SetShown(many)
+		if many then
+			W.pager.label:SetText(("Page %d of %d"):format(at, #book))
+			W.Ink(W.pager.label, W.textInk)
+			local arrowInk = W.lightPaper and W.textInk or C.head
+			for _, side in ipairs({ { W.pager.prev, at > 1 }, { W.pager.next, at < #book } }) do
+				local btn, can = side[1], side[2]
+				btn.dimmed = not can
+				UI.Tint(btn.icon, arrowInk, can and 0.85 or 0.25)
+			end
+		end
+	end
+
+	if withSound then
+		PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN or SOUNDKIT.IG_QUEST_LIST_SELECT)
 	end
 end
 
-function W.VoiceKeys(state, missing)
-	W.state = state
-	W.voice:SetShown(state ~= nil or missing)
-	W.skip:SetShown(state == "speaking")
-	W.VoiceInk()
-	for _, piece in ipairs({ ui.voice, ui.voiceSkip, ui.contribute, ui.missing }) do piece:Hide() end
-end
-
--- Whether the window's controls' row (the pips, the chevrons, Read on) stands under the words: only where there are
--- pages to turn. A single page reads on with Space alone, and its page is as tall as its words.
-function W.Turns()
-	return #s.pages > 1
-end
-
--- The window's Fit: the words, the controls' row, the rule and the answers down the sheet, the sheet as tall as they
--- are; the band and the foot. The words take their own height, a line at the least.
+-- The window's Fit: every quest and interaction shares the exact same fixed 470x600 window and parchment surface (like
+-- Blizzard's native QuestFrame and GossipFrame), paging cleanly inside the parchment when content exceeds one page.
 function W.Fit(answerNeed)
-	local top, x = WIN.top, WIN.inset
-	local _, line = ui.text:GetFont()
-	local words = max(line or WIN.text, ui.textTall)
-	local turns = W.Turns()
-	local foot = top + words + (turns and (KEY.h / 2 + SPEECH.clear) or 0)
-	ui.foot:ClearAllPoints()
-	ui.foot:SetPoint("TOPLEFT", W.sheet, "TOPLEFT", x, -foot)
-	ui.reader:SetHeight(foot - top + 20)
-	-- The page: from over the words to under them, or under the controls' row where it stands; the sheet's width.
-	local pageTop, pageFoot = top - WIN.over, foot + (turns and KEY.h / 2 or 0) + WIN.under
-	W.page:ClearAllPoints()
-	W.page:SetPoint("TOPLEFT", W.sheet, "TOPLEFT", 0, -pageTop)
-	W.page:SetSize(W.sheet:GetWidth(), pageFoot - pageTop)
-	W.Surface()
-	local below = pageFoot + WIN.after
-	ui.body:ClearAllPoints()
-	ui.body:SetPoint("TOPLEFT", W.sheet, "TOPLEFT", x, -below)
 	Mark(s.kind)
-	W.sheet:SetHeight(below + answerNeed + WIN.pad)
-	W.area:Update()
+	W.Surface()
+	W.BookBuild(s.rawWords, answerNeed)
+	W.BookShow(1, false)
 	W.Band()
 	W.Foot()
 end
 
 -- A quest's own paper, where it has one and the quest text contrast setting doesn't ask for plain pages: a material
 -- (stone, marble, silver, bronze; GetQuestBackgroundMaterial, as the game's window lays it), the quest's theme (a
--- letter's paper: C_QuestLog.GetQuestDetailsTheme), or on a gossip page the speaker's own make (its texture kit).
--- Returns { atlas = file, material } or { material, pieces = true }: material names the ink the words take. nil: our page.
+-- letter's paper: C_QuestLog.GetQuestDetailsTheme), on a gossip page the speaker's own make (its texture kit), or for
+-- standard parchment the high-resolution @2x spellbook page sliced isotropically across the ground.
 W.MATERIAL = UI.PAPER_TONE
+W.SEAL_ATLAS = {
+	[40519] = "QuestBG-Alliance", [43926] = "QuestBG-Horde", [46727] = "QuestBG-Alliance",
+	[47221] = "QuestBG-TheHandofFate", [47835] = "QuestBG-TheHandofFate",
+	[49929] = "QuestBG-Alliance", [49930] = "QuestBG-Horde", [50476] = "QuestBG-Horde",
+	[50668] = "QuestBG-Horde", [51795] = "QuestBG-Alliance", [51796] = "QuestBG-Horde",
+	[52058] = "QuestBG-Alliance", [53370] = "QuestBG-Alliance", [53372] = "QuestBG-Horde",
+}
 
 function W.Paper()
-	if QuestTextContrast.IsEnabled() then return nil end
+	local qtc = rawget(_G, "QuestTextContrast")
+	local contrast = qtc and qtc.IsEnabled and qtc.IsEnabled()
+	local light = qtc and qtc.UseLightText and qtc.UseLightText()
+	local defaultMaterial = light and "Stone" or "Parchment"
+	local defaultAtlas = qtc and qtc.GetDefaultBackgroundAtlas and qtc.GetDefaultBackgroundAtlas()
+	local function BestPaper(atlas, material)
+		if not contrast and material == "Parchment" and (atlas == nil or atlas == defaultAtlas)
+			and C_Texture.GetAtlasInfo(WIN.parchment.atlas) then
+			return WIN.parchment
+		end
+		if type(atlas) ~= "string" or issecretvalue(atlas) or atlas == "" or not C_Texture.GetAtlasInfo(atlas) then return nil end
+		return { atlas = atlas, material = material }
+	end
 	if s.kind == "gossip" then
-		local kit = GossipFrame.textureKit
-		if not kit or issecretvalue(kit) then return nil end
-		local atlas = QuestTextContrast.GetTextureKitBackgroundAtlas(kit)
-		if atlas == QuestTextContrast.GetDefaultBackgroundAtlas() then return nil end
-		return { atlas = atlas, material = "Parchment" }
+		local kit = not contrast and (s.gossipKit or GossipFrame.textureKit)
+		local atlas = (kit and not issecretvalue(kit) and qtc and qtc.GetTextureKitBackgroundAtlas)
+			and qtc.GetTextureKitBackgroundAtlas(kit) or defaultAtlas
+		return BestPaper(atlas, defaultMaterial)
 	end
-	local material = GetQuestBackgroundMaterial()
-	if material and not issecretvalue(material) and W.MATERIAL[material] and material ~= "Parchment" then
-		return { material = material, pieces = true }
+	if not contrast then
+		local rawMat = GetQuestBackgroundMaterial()
+		local activeMat = (type(rawMat) == "string" and not issecretvalue(rawMat) and rawMat ~= "" and rawMat) or defaultMaterial
+		if s.kind ~= "greeting" then
+			local id = GetQuestID()
+			if id and not issecretvalue(id) and id > 0 then
+				local theme = C_QuestLog.GetQuestDetailsTheme(id)
+				local atlas = (type(theme) == "table" and theme.background) or W.SEAL_ATLAS[id]
+				if type(atlas) == "string" and not issecretvalue(atlas) and atlas ~= "" and C_Texture.GetAtlasInfo(atlas) then
+					return { atlas = atlas, material = activeMat }
+				end
+			end
+		end
+		if activeMat ~= "Parchment" then
+			if activeMat == "ParchmentLarge" and C_Texture.GetAtlasInfo("Book-bg") then
+				return { atlas = "Book-bg", material = "ParchmentLarge" }
+			end
+			return { material = activeMat, pieces = true }
+		end
 	end
-	if s.kind == "greeting" then return nil end
-	local id = GetQuestID()
-	if not id or issecretvalue(id) or id <= 0 then return nil end
-	local theme = C_QuestLog.GetQuestDetailsTheme(id)
-	local atlas = type(theme) == "table" and theme.background
-	if type(atlas) ~= "string" or issecretvalue(atlas) or atlas == "" or not C_Texture.GetAtlasInfo(atlas) then return nil end
-	return { atlas = atlas, material = "Parchment" }
+	return BestPaper(defaultAtlas, defaultMaterial)
 end
 
--- The page under the words, at the size the window gives it. Our own page: a card a shade off the ground, its edge a
--- hairline. A quest's paper: laid to cover the page (scaled by whichever side asks more, cropped at the other, its top
--- kept), its edges feathered into the page so a crop never shows a cut, whatever size the window flows to. The words
--- are inked for what they stand on (UI.FaceInk): the theme's text on our page, readable on any theme, and the game's
--- ink for that paper on a paper, drawn toward a readable one where it falls short.
+-- Resolves the current page's paper tone and readable inks ahead of Fill(), so headings, paragraphs, goals, rows and
+-- reward plaques are inked cleanly on their first pass.
+function W.PreparePaper()
+	local paper = W.Paper()
+	W.paper = paper
+	local material = paper and paper.material
+	local textInk, titleInk
+	if material and type(GetMaterialTextColors) == "function" then
+		textInk, titleInk = GetMaterialTextColors(material)
+	end
+	local face = material and W.MATERIAL[material]
+	if not face then
+		if paper and textInk then
+			local inkLum = 0.2126 * textInk[1] + 0.7152 * textInk[2] + 0.0722 * textInk[3]
+			face = inkLum > 0.5 and W.MATERIAL.Stone or W.MATERIAL.Parchment
+		else
+			face = C.bg
+		end
+	end
+	W.paperFace = face
+	W.textInk = textInk or C.text
+	W.titleInk = titleInk or W.textInk
+	local lum = 0.2126 * face[1] + 0.7152 * face[2] + 0.0722 * face[3]
+	W.lightPaper = paper ~= nil and lum > 0.45
+	if W.lightPaper then
+		W.dimInk = { W.textInk[1] * 0.65 + face[1] * 0.35, W.textInk[2] * 0.65 + face[2] * 0.35, W.textInk[3] * 0.65 + face[3] * 0.35 }
+		W.quietInk = { W.textInk[1] * 0.48 + face[1] * 0.52, W.textInk[2] * 0.48 + face[2] * 0.52, W.textInk[3] * 0.48 + face[3] * 0.52 }
+	else
+		W.dimInk = C.dim
+		W.quietInk = C.quiet
+	end
+end
+
+-- Lays the paper across the fixed full-bleed ground, and inks the speech for it.
 function W.Surface()
 	local page = W.page
-	local paper = W.Paper()
+	local paper = W.paper
+	page:Show()
 	local face, ink = page:Lay(paper)
+	W.paperFace = face
 	UI.FaceInk(ui.text, page, face, ink)
 	UI.FaceInk(ui.hintText, page, face, paper and ink or C.dim)
 	UI.FaceInk(ui.skipText, page, face, paper and ink or C.dim)
@@ -3332,16 +4670,6 @@ function W.Open()
 	ui.reader:SetAlpha(0)
 	Tween("enter", PACE.enter / 2, function(k) ui.reader:SetAlpha(Ease(k)) end)
 	PlaySound(SOUNDKIT.IG_QUEST_LIST_OPEN)
-end
-
--- Dragged to another size: the column at the new width, the pages measured again in it and the page laid again.
-function W.Flow()
-	W.Width()
-	if not (s.open and s.kind and s.make == "window" and s.shownGen == s.gen) then return end
-	ui.textTall = 0
-	for _, page in ipairs(s.pages) do ui.textTall = max(ui.textTall, Measure(page)) end
-	if s.voiceText then ui.text:SetText(s.voiceText) else Say(ui.text, s.pages[s.page]) end
-	Talk.Refresh()
 end
 
 -- Deciding what shows
@@ -3375,8 +4703,6 @@ function Decide()
 	end
 	-- The game kept its window shut (it answered the page itself, or another window is in the way).
 	if not Window(kind):IsShown() then return end
-	-- A line asked for is picked before the page is shown.
-	if kind == "gossip" then Ask.Pick() end
 	-- Answered by someone else as it came (or picked for you): wait for what comes of it, but not for ever.
 	if s.heardAt and s.heardAt >= s.pageAt then
 		local left = PACE.wait - (GetTime() - s.pageAt)
@@ -3483,11 +4809,13 @@ events:SetScript("OnEvent", function(_, event, arg)
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		if ui.keys and s.open then ui.keys:Show() end
 		return
+	elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
+		W.QueueRefocus()
+		return
 	end
 	if event == "GOSSIP_SHOW" then
-		-- A line asked for is picked a frame on, dialog or not: anyone acting on the event itself goes first.
-		s.gossips, s.gossipAt = s.gossips + 1, GetTime()
-		C_Timer.After(0, Ask.Pick)
+		-- Capture any custom gossip textureKit straight from the event arg even while GossipFrame sits in the attic.
+		s.gossipKit = (type(arg) == "string" and not issecretvalue(arg) and arg ~= "") and arg or nil
 	end
 	-- A quest's page makes this talk one about a quest; the windows all shut a moment after a close end it.
 	if QUEST[event] and event ~= "QUEST_GREETING" then s.questAt = GetTime() end
@@ -3498,8 +4826,11 @@ events:SetScript("OnEvent", function(_, event, arg)
 	end
 	if event == "QUEST_ITEM_UPDATE" or event == "QUEST_LOG_UPDATE" then
 		-- Names and pictures that weren't loaded yet; a quest's state in a list.
-		if s.open and s.shownGen == s.gen and (event == "QUEST_ITEM_UPDATE" or s.kind == "gossip" or s.kind == "greeting") then
-			Talk.Refresh()
+		if s.open and s.shownGen == s.gen then
+			if event == "QUEST_ITEM_UPDATE" or s.kind == "gossip" or s.kind == "greeting" then
+				Talk.Refresh()
+			end
+			ui.Missing()
 		end
 		return
 	end
@@ -3524,7 +4855,8 @@ events:SetScript("OnEvent", function(_, event, arg)
 	Soon(s.kind and 0 or linger)
 end)
 for _, event in ipairs({ "PLAYER_LOGIN", "GOSSIP_SHOW", "GOSSIP_CLOSED", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS",
-	"QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ITEM_UPDATE", "QUEST_LOG_UPDATE", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do
+	"QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ITEM_UPDATE", "QUEST_LOG_UPDATE", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+	"UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
 	events:RegisterEvent(event)
 end
 
@@ -3532,7 +4864,7 @@ end
 -- show say so, and the suggestion follows while it still stands. Drawn again only when ShyGear's word on
 -- one of them changed from what the tiles say.
 Shy:On("SHY_GEAR", function()
-	if not (s.on and s.open and s.shownGen == s.gen and (s.kind == "detail" or s.kind == "reward")) or s.confirming then return end
+	if not (s.on and s.open and s.shownGen == s.gen and (s.kind == "detail" or s.kind == "reward")) then return end
 	local now = {}
 	for _, kind in ipairs({ "choice", "reward" }) do
 		local count = kind == "choice" and GetNumQuestChoices() or GetNumQuestRewards()
@@ -3611,11 +4943,24 @@ end
 -- reads as it is. Asked twenty times a second while a line plays, and as a page opens.
 function ui.Voice()
 	local state = Shy.Voice.State(s.pageAt)
+	local waiting = Shy.Voice.Waiting()
+	local canReport = state ~= nil and Shy.Voice.CanReport(s.pageAt, s.kind)
 	ui.voice:SetShown(state ~= nil)
 	ui.voiceSkip:SetShown(state == "speaking")
+	ui.voiceReplay:SetShown(state == "speaking" or state == "paused")
+	ui.voiceStopAll:SetShown(state ~= nil and waiting > 0)
+	ui.voiceReport:SetShown(state ~= nil and canReport)
 	if state then
 		ui.voice:Set(state == "paused" and "Play voice" or "Stop voice")
 		ui.voice:Fit()
+	end
+	local anchor = ui.voice
+	for _, key in ipairs({ ui.voiceSkip, ui.voiceReplay, ui.voiceStopAll, ui.voiceReport }) do
+		if key:IsShown() then
+			key:ClearAllPoints()
+			key:SetPoint("RIGHT", anchor, "LEFT", -8, 0)
+			anchor = key
+		end
 	end
 	-- No line of this page's at all: where it stands, a word saying so and the key to send its text.
 	local missing = state == nil and s.missing == true
@@ -3632,10 +4977,42 @@ function ui.Voice()
 	else
 		ui.missing:SetPoint("RIGHT", ui.foot, "RIGHT", 0, 0)
 	end
-	-- In the window the voice is one key in the foot, laid again only when it changes.
-	local keys = tostring(state) .. tostring(missing) .. tostring(s.contribute)
-	if s.make == "window" then
-		W.VoiceKeys(state, missing)
+	local here = Shy.Voice.Here() == true
+	local partsOn = here and Shy.Voice.PartsOn() == true
+	local joined = here and Shy.Voice.Joined() == true
+	if s.make ~= "window" then
+		ui.voiceOn:SetShown(here)
+		ui.voiceMode:SetShown(here)
+		if here then
+			ui.voiceOn:Set(partsOn and "Voices on" or "Voices off")
+			ui.voiceOn:Fit()
+			ui.voiceOn:Look(partsOn and "lit" or "idle")
+			ui.voiceMode:Set(joined and "Built-in" or "Standalone")
+			ui.voiceMode:Fit()
+			ui.voiceMode:Look(joined and "lit" or "idle")
+			local leftOf = (ui.voiceReport:IsShown() and ui.voiceReport)
+				or (ui.voiceStopAll:IsShown() and ui.voiceStopAll)
+				or (ui.voiceReplay:IsShown() and ui.voiceReplay)
+				or (ui.voiceSkip:IsShown() and ui.voiceSkip)
+				or (ui.voice:IsShown() and ui.voice)
+				or (ui.missing:IsShown() and ui.missing)
+				or (ui.contribute:IsShown() and ui.contribute)
+			ui.voiceMode:ClearAllPoints()
+			ui.voiceOn:ClearAllPoints()
+			if leftOf then
+				ui.voiceMode:SetPoint("RIGHT", leftOf, "LEFT", -8, 0)
+			else
+				ui.voiceMode:SetPoint("RIGHT", ui.foot, "RIGHT", 0, 0)
+			end
+			ui.voiceOn:SetPoint("RIGHT", ui.voiceMode, "LEFT", -8, 0)
+		end
+	else
+		local pState = Shy.Voice.PlayerState(s.kind, s.pageAt)
+		local winMissing = pState == nil and s.winMissing == true
+		local winContribute = winMissing and s.winContribute == true
+		W.VoiceKeys(pState, winMissing, winContribute, waiting)
+		local keys = tostring(pState ~= nil) .. tostring(W.voice and W.voice.mode) .. tostring(W.hasDuration)
+			.. tostring(winMissing) .. tostring(winContribute) .. tostring(here) .. tostring(partsOn) .. tostring(joined)
 		if W.keys ~= keys then
 			W.keys = keys
 			W.Foot()
@@ -3652,14 +5029,23 @@ function ui.Voice()
 		end
 		return
 	end
-	local ink = Shy.Voice.Ink()
+	local ink = Shy.Voice.LitInk(s.make == "window" and W.paperFace or nil)
 	local at, text = Shy.Voice.Read(s.pages, s.pageAt, s.page, ink)
 	if not at then return end
 	s.voicing = true
 	if s.revealing then Finish() end
 	if at > s.page and at > (s.voiced or 1) then
 		s.voiced = at
-		ShowPage(at)
+		if s.make == "window" and W.book then
+			for idx, entry in ipairs(W.book) do
+				if entry.speech == at then
+					W.BookShow(idx, false)
+					break
+				end
+			end
+		else
+			ShowPage(at)
+		end
 		if s.revealing then Finish() end
 		at, text = Shy.Voice.Read(s.pages, s.pageAt, s.page, ink)
 	end
@@ -3683,14 +5069,10 @@ end)
 -- trainer's) has none, and saying so at every one would only be noise.
 function ui.Missing()
 	local kind = s.kind
-	s.missing = kind ~= nil and kind ~= "gossip" and Shy.Voice.Missing(kind) == true
+	local checkMissing = kind ~= nil and kind ~= "gossip"
+	s.missing = checkMissing and Shy.Voice.Missing(kind) == true
 	s.contribute = s.missing and Shy.Voice.CanContribute()
+	s.winMissing = checkMissing and Shy.Voice.MissingAny(kind) == true
+	s.winContribute = s.winMissing and Shy.Voice.CanContribute(true)
 	ui.Voice()
-	local gen = s.gen
-	C_Timer.After(0.6, function()
-		if not (s.open and s.shownGen == gen) then return end
-		s.missing = Shy.Voice.Missing(kind) == true
-		s.contribute = s.missing and Shy.Voice.CanContribute()
-		ui.Voice()
-	end)
 end

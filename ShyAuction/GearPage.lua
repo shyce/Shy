@@ -314,6 +314,7 @@ local function Ladder()
 				rungs[i] = rung
 			end
 			rung.quantity, rung.unit, rung.mine, rung.buyout, rung.auction = r.quantity, r.buyoutAmount, r.containsOwnerItem, r.buyoutAmount, r.auctionID
+			rung.link = (type(r.itemLink) == "string" and not issecretvalue(r.itemLink)) and r.itemLink or nil
 			ladder[#ladder + 1] = rung
 		end
 	end
@@ -618,8 +619,14 @@ local function DrawSlots(viewH)
 		elseif s.worn then
 			local lagNote = (s.lag or 0) >= 9 and ("ilvl %d · behind"):format(s.ilvl or 0)
 				or (s.ilvl and s.ilvl > 0 and ("ilvl %d · %s"):format(s.ilvl, s.worn.name or "") or (s.worn.name or ""))
-			r.sub:SetText(lagNote)
-			UI.Ink(r.sub, (s.lag or 0) >= 9 and C.alert or C.dim)
+			-- Something was searched and nothing beats what's worn: say so, so a quiet slot reads as done.
+			if next(state.pool) and not (best and best > 0) and (s.lag or 0) < 9 then
+				r.sub:SetText("Best found · " .. (s.worn.name or ""))
+				UI.Ink(r.sub, C.good)
+			else
+				r.sub:SetText(lagNote)
+				UI.Ink(r.sub, (s.lag or 0) >= 9 and C.alert or C.dim)
+			end
 		end
 		r:Zebra(used % 2 == 0)
 		r:Pick(state.slot == s.key)
@@ -646,7 +653,17 @@ local function DrawCard(width, cardH)
 	local qColor = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality or 1]
 	if qColor then card.name:SetTextColor(qColor.r, qColor.g, qColor.b) else UI.Ink(card.name, C.text) end
 
+	-- Each listing is judged by its own link: a random-suffix group holds rolls with different stats, and the card
+	-- speaks for the listing you picked.
+	state.ladder = Ladder()
+	local varies = P.JudgeRungs(state.ladder, state.target)
+	local chosen, chosenIdx = PickedRung()
 	local verdict, mark = P.Gear(item, state.key, state.target)
+	if chosen and chosen.verdict then
+		verdict = chosen.verdict
+		mark = gear.MarkFor and gear:MarkFor(verdict) or mark
+	end
+	card.pickLink = chosen and chosen.link or nil
 	card.pin:Set(mark)
 
 	local price = ns.Book.Price(item)
@@ -737,13 +754,12 @@ local function DrawCard(width, cardH)
 	end
 
 	-- Cheapest live listings & selectable rungs.
-	state.ladder = Ladder()
-	local chosen, chosenIdx = PickedRung()
 	local open = ns.Scan.IsOpen()
 	card.kick2:ClearAllPoints()
 	card.kick2:SetPoint("TOPLEFT", 0, -y)
 	card.kick2:SetPoint("RIGHT")
-	card.kick2:Say("Listings", not open and "visit an auctioneer to buy" or (#state.ladder == 0 and "checking..." or "click a listing"))
+	card.kick2:Say("Listings", not open and "visit an auctioneer to buy" or (#state.ladder == 0 and "checking..."
+		or (varies and "stats differ, pick one" or "click a listing")))
 	y = y + 20
 
 	local dockH = 52 + (hasAlt and 26 or 0)
@@ -773,8 +789,15 @@ local function DrawCard(width, cardH)
 			r.bar:SetWidth(math.max(4, (width - 4) * rung.quantity / most))
 			local vs, vsColor = P.Versus(rung.unit, market)
 			local tag = rung.mine and "|cff96beffyours|r" or (vs ~= "" and vs or "")
+			local ink = rung.mine and C.dim or (vsColor ~= C.dim and vsColor or C.text)
+			if varies and not rung.mine then
+				-- Rolls differ: say what this one does for you instead of its price against the market.
+				local rv = rung.verdict
+				tag = rung.words ~= "" and rung.words or (rv and "no use to you" or "")
+				ink = rv and (rv.kind == "upgrade" or rv.kind == "later") and C.good or C.dim
+			end
 			r.count:SetText(rung.quantity .. " ×" .. (tag ~= "" and ("  " .. tag) or ""))
-			UI.Ink(r.count, rung.mine and C.dim or (vsColor ~= C.dim and vsColor or C.text))
+			UI.Ink(r.count, ink)
 			r.money:SetText(UI.Money(rung.unit, true, 11, r.money))
 		end
 	end
@@ -957,7 +980,7 @@ Steps[#Steps + 1] = function()
 	card.tipZone:SetScript("OnEnter", function()
 		if not state.pick then return end
 		local tip = UI.GameTipAt(card.tipZone, card.icon)
-		if tip then P.ShowItemTip(tip, state.pick, state.key) end
+		if tip then P.ShowItemTip(tip, state.pick, state.key, card.pickLink) end
 	end)
 	card.tipZone:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
@@ -1046,13 +1069,19 @@ Steps[#Steps + 1] = function()
 		r.count:SetWordWrap(false)
 		r:SetScript("OnEnter", function(self)
 			self.hot:Show()
-			if UI.Tip and P.Truncated(self.count) then
+			local link = self.rung and self.rung.link
+			if link then
+				-- This listing's own roll, stats and all.
+				local tip = UI.GameTipAt(self, self)
+				if tip then P.ShowItemTip(tip, state.pick, state.key, link) end
+			elseif UI.Tip and P.Truncated(self.count) then
 				UI.Tip(self, self.count:GetText(), self.money:GetText(), { side = "LEFT" })
 			end
 		end)
 		r:SetScript("OnLeave", function(self)
 			self.hot:Hide()
-			if UI.TipHide then UI.TipHide(self) else GameTooltip:Hide() end
+			if UI.TipHide then UI.TipHide(self) end
+			GameTooltip:Hide()
 		end)
 		r:SetScript("OnClick", function(self)
 			if self.rung and not self.rung.mine then
@@ -1112,7 +1141,10 @@ end
 
 local function Draw(_, width, height)
 	local bodyH = height - L.top - 6
-	local rows = Evaluate()
+	-- Evaluate hands back the shared state.rows, which a nested redraw wipes and refills
+	-- while this one is still laying out. Work from a copy so the row callback never sees holes.
+	local rows = {}
+	for i, entry in ipairs(Evaluate()) do rows[i] = entry end
 
 	-- Top dropdown labels.
 	local buildName, role, buildIcon = ActiveBuild()
@@ -1179,6 +1211,13 @@ local function Draw(_, width, height)
 			emptyText:SetText("Visit an auctioneer to search live gear upgrades for " .. buildName .. ".")
 		elseif state.budget ~= "any" then
 			emptyText:SetText("No upgrades under that price cap. Try raising your budget or scanning another slot.")
+		elseif state.slot ~= "all" and next(state.pool) then
+			local wornName
+			for _, sr in ipairs(slotRows) do
+				if sr:IsShown() and sr.slotKey == state.slot then wornName = sr.name:GetText() break end
+			end
+			emptyText:SetText(("Your %s is the best we found for %s. Nothing listed beats it right now.\nOther slots on the left may still have upgrades.")
+				:format(wornName or "gear", buildName))
 		else
 			emptyText:SetText("No upgrades found in this view yet. Click a slot on the left or click Find upgrades.")
 		end
@@ -1189,6 +1228,10 @@ local function Draw(_, width, height)
 	scroll.content:SetWidth(midInnerW - ((#rows * L.row) > (midViewH + 1) and 7 or 0))
 	list:Lay(#rows, function(row, i)
 		local r = rows[i]
+		if not r then
+			row:Hide()
+			return
+		end
 		local v = r.verdict
 		row.gearTarget = state.target
 		row:Item(r.item, nil, r.key)

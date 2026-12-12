@@ -904,7 +904,7 @@ end
 
 local function Build()
 	desk = Shop.Desk({
-		id = "shyskin.merchant", title = WORDS.title, portrait = "Interface\\Icons\\INV_Misc_Coin_01", glyph = "coin",
+		id = "shyskin.merchant", title = WORDS.title, portrait = "Interface\\Icons\\INV_Misc_Coin_01", glyph = "vendor",
 		frame = function() return MerchantFrame end,
 		on = function() return M ~= nil and M.on == true end,
 		try = function(fn) Shop.Try(M, fn) end,

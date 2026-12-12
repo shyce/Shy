@@ -19,6 +19,7 @@ local T = ns.T
 --   hand     where its weapon damage comes from: "melee" or "ranged" (nil: spells)
 --   armored  wants the heaviest armor it can wear (casters take their stats from any)
 --   shield   keeps a shield in the off hand: a weapon is never weighed for it
+--   twin     fights with a weapon in each hand once it can dual wield: a two-hander is never weighed for it
 --   cat      a point of agility is attack power in cat form, whatever form it is weighed in
 --   armor    multiplier on armor from items (bear form)
 ns.ROLES = {
@@ -35,7 +36,7 @@ ns.BUILDS = {
 	WARRIOR = {
 		protsolo = { hand = "melee", armored = true, shield = true, tough = 1, damage = 0.9, shoot = 0.05, regen = 0.06 },
 		arms     = { hand = "melee", armored = true, damage = 1, shoot = 0.05, tough = 0.3, regen = 0.08 },
-		fury     = { hand = "melee", armored = true, damage = 1, shoot = 0.05, tough = 0.3, regen = 0.07 },
+		fury     = { hand = "melee", armored = true, twin = true, damage = 1, shoot = 0.05, tough = 0.3, regen = 0.07 },
 		prot     = { hand = "melee", armored = true, shield = true, tough = 1, damage = 0.45, shoot = 0.05, regen = 0.03 },
 		armspvp  = { hand = "melee", armored = true, damage = 1, shoot = 0.05, tough = 0.75, regen = 0.02 },
 	},
@@ -327,7 +328,7 @@ local function Build(target)
 	if stab then weigh.damage = math.max(weigh.damage or 0, stab) end
 	return {
 		at = GetTime(), class = class, level = level, focus = focus, buildName = buildName, buildID = buildID,
-		weigh = weigh, hand = profile.hand, shield = profile.shield, armored = profile.armored,
+		weigh = weigh, hand = profile.hand, shield = profile.shield, twin = profile.twin, armored = profile.armored,
 		schools = profile.schools or CLASS_SCHOOLS[class], armorTimes = profile.armor or 1, own = own,
 		health = health, armor = armor, mana = mana, spirit = spi,
 		ap = ap + apUp + apDown, rap = rap + rapUp + rapDown,
@@ -491,7 +492,8 @@ end
 local function Places(item)
 	local loc = item.equipLoc
 	if loc == "INVTYPE_2HWEAPON" then
-		if me.shield then return {} end
+		-- A shield build keeps its shield; a dual-wield build keeps a one-hander in each hand.
+		if me.shield or (me.twin and me.dual) then return {} end
 		return { { slot = INVSLOT_MAINHAND, off = { INVSLOT_MAINHAND, INVSLOT_OFFHAND } } }
 	end
 	local places = {}
@@ -751,11 +753,11 @@ function ns.TargetInfo(target)
 		local class = ns.Class()
 		local profile, focus, buildName, buildID = Profile(class, target)
 		return { class = class, level = UnitLevel("player") or 1, focus = focus, id = buildID,
-			name = buildName or ns.FOCUS_NAME[focus], hand = profile.hand, shield = profile.shield,
+			name = buildName or ns.FOCUS_NAME[focus], hand = profile.hand, shield = profile.shield, twin = profile.twin,
 			armored = profile.armored, lean = T.db.lean }
 	end
 	return { class = m.class, level = m.level, focus = m.focus, id = m.buildID,
-		name = m.buildName or ns.FOCUS_NAME[m.focus], hand = m.hand, shield = m.shield,
+		name = m.buildName or ns.FOCUS_NAME[m.focus], hand = m.hand, shield = m.shield, twin = m.twin,
 		armored = m.armored, own = m.own, armorName = m.own and ns.ArmorName(m.own) or nil,
 		dual = m.dual, canBlock = m.canBlock, lean = T.db.lean }
 end
@@ -819,7 +821,7 @@ function ns.SlotFilters(slotKey, target)
 	elseif slotKey == "armor" then
 		return { { classID = IC.Armor } }
 	elseif slotKey == "main" then
-		if info.shield and WS then
+		if (info.shield or (info.twin and info.dual)) and WS then
 			local list = {}
 			for _, sub in ipairs({ WS.Axe1H, WS.Mace1H, WS.Sword1H, WS.Dagger, WS.Unarmed }) do
 				if sub then list[#list + 1] = { classID = IC.Weapon, subClassID = sub } end

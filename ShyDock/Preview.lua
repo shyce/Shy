@@ -968,9 +968,10 @@ P.DOT = "  \194\183  "
 -- widest one grows before a row takes another, PER_ROW the fewest to a row, WORDS the room under a picture for its
 -- name and its line (NAME_AT, IN: where they start), EDGE the card's hairline round the picture. CAPTION: a
 -- category's caption, CAPTION_UNDER under it, STRIP between two rows of cards. SEARCH, UNDER: the search's row.
-local GAL = { SEARCH = 26, SEARCH_MOST = 240, SEARCH_LEAST = 150, UNDER = 12, BAR = 14, GAP = 12, CARD_WIDE = 190, PER_ROW = 4, EDGE = 1, WORDS = 44,
-	NAME_AT = 8, IN = 10, CAPTION = 14, CAPTION_UNDER = 8, STRIP = 18, DIM = 0.4, CLEAR = 64, BADGE = 50, BADGE_IN = 6,
-	RING = 38, GLYPH = 20, SWATCH = 8, WORD = 5, EACH = 12, LEGEND = 12, LEGEND_GAP = 18 }
+-- (The search's row, the gaps and the captions are ShyCore's gallery measures, which the theme's presets share.)
+local GAL = setmetatable({ BAR = 14, CARD_WIDE = 190, PER_ROW = 4, EDGE = 1, WORDS = 44, NAME_AT = 8, IN = 10, DIM = 0.4,
+	BADGE = 50, BADGE_IN = 6, RING = 38, GLYPH = 20, SWATCH = 8, WORD = 5, EACH = 12, LEGEND = 12, LEGEND_GAP = 18 },
+	{ __index = UI.GALLERY })
 function P.Legend(parent)
 	local f = CreateFrame("Frame", nil, parent)
 	local x = 0
@@ -1280,46 +1281,8 @@ function P.Gallery(parent, width, height, opts)
 	-- The categories poured into rows `n` cards across, into `out` (its tables used again): each row
 	-- { n = cards, ids = , cols = , hn = captions, heads = { { title, col, span } } }. all: every card, else the
 	-- ones listed. Returns how many rows.
-	local function Flow(n, out, all)
-		local count, col, row = 0, n, nil
-		for _, group in ipairs(groups) do
-			local ids = all and group.all or group.now
-			local k = all and #ids or group.n
-			if k > 0 then
-				-- Whole in what is left of the row, else from the next row's start. One with more cards than a row
-				-- holds goes on under itself, its caption said once.
-				if k > n - col then col = n end
-				local i = 1
-				while i <= k do
-					if col >= n then
-						count = count + 1
-						row = out[count]
-						if not row then
-							row = { ids = {}, cols = {}, heads = {}, x = 0 }
-							out[count] = row
-						end
-						row.i, row.n, row.hn, col = count, 0, 0, 0
-					end
-					local take = min(k - i + 1, n - col)
-					if i == 1 then
-						row.hn = row.hn + 1
-						local head = row.heads[row.hn]
-						if not head then
-							head = {}
-							row.heads[row.hn] = head
-						end
-						head.title, head.col, head.span = group.title, col, take
-					end
-					for j = 0, take - 1 do
-						row.n = row.n + 1
-						row.ids[row.n], row.cols[row.n] = ids[i + j], col + j
-					end
-					i, col = i + take, col + take
-				end
-			end
-		end
-		return count
-	end
+	-- (The rows, as the theme's presets have them: ShyCore's gallery pieces.)
+	local function Flow(n, out, all) return UI.GalleryFlow(groups, n, out, all) end
 
 	-- How many cards across, as the theme's cards go: four, more once each would be wider than CARD_WIDE. True
 	-- when that changed.
@@ -1371,30 +1334,13 @@ function P.Gallery(parent, width, height, opts)
 		end
 		local step = cardW + GAL.GAP
 		strip:SetSize(across, row.h)
-		for i = 1, row.hn do
-			local say = row.heads[i]
-			local head = strip.heads[i]
-			if not head then
-				head = Shy.Hub.Caption(strip, 1, say.title)
-				head.words:SetWordWrap(false)
-				strip.heads[i] = head
-			end
-			local wide = say.span * step - GAL.GAP
-			-- (The first row's captions end short of the legend at the row's right end, however few cards they head:
-			-- their rule never runs under its keys.)
-			if captioned and legend and row.i == 1 then
-				local keys = columns * step - GAL.GAP - legend:GetWidth() - GAL.LEGEND_GAP
-				wide = max(1, min(wide, keys - say.col * step))
-			end
-			head.words:SetWidth(0)
-			head.words:SetText(say.title:upper())
-			if (head.words:GetStringWidth() or 0) > wide then head.words:SetWidth(wide) end
-			head:SetWidth(wide)
-			head:ClearAllPoints()
-			head:SetPoint("TOPLEFT", say.col * step, 0)
-			head:Show()
+		-- (The first row's captions end short of the legend at the row's right end, however few cards they head:
+		-- their rule never runs under its keys.)
+		local short = captioned and legend and row.i == 1 and function(say, wide)
+			local keys = columns * step - GAL.GAP - legend:GetWidth() - GAL.LEGEND_GAP
+			return min(wide, keys - say.col * step)
 		end
-		for i = row.hn + 1, #strip.heads do strip.heads[i]:Hide() end
+		UI.GalleryCaptions(strip, row, step, short or nil)
 		if captioned and legend and row.i == 1 then
 			legend:SetParent(strip)
 			legend:ClearAllPoints()
@@ -1427,8 +1373,8 @@ function P.Gallery(parent, width, height, opts)
 	-- (Standing in a page that scrolls: the wheel is the page's.)
 	if natural then list.scroll:EnableMouseWheel(false) end
 
-	f.none = UI.Text(f, opts.none or "No console has all of that.", UI.TYPE.note, false, DIM)
-	f.none:SetPoint("TOP", list.scroll, "TOP", -GAL.BAR / 2, -28)
+	local Say = UI.GalleryNone(f, opts.none or "No console has all of that.", list.scroll)
+	f.none:SetPoint("TOP", list.scroll, "TOP", -GAL.BAR / 2, -UI.GALLERY.NONE)
 	-- (How many are found, after the search, while something is typed.)
 	f.count = UI.Text(f, "", UI.TYPE.note, false, DIM)
 	f.count:Hide()
@@ -1501,14 +1447,7 @@ function P.Gallery(parent, width, height, opts)
 		end
 		f.count:SetText(found and (n .. " of " .. layouts) or "")
 		f.count:SetShown(headed and found ~= nil)
-		f.none:SetShown(count == 0)
-		-- (The way back from nothing found: made the first time it is.)
-		if count == 0 and not f.clear then
-			f.clear = UI.Button(f, "Clear", GAL.CLEAR, function() f.search:SetText("") end)
-			f.clear:SetHeight(20)
-			f.clear:SetPoint("TOP", f.none, "BOTTOM", 0, -8)
-		end
-		if f.clear then f.clear:SetShown(count == 0) end
+		Say(count)
 		list:SetItems(listed)
 	end
 
@@ -1926,9 +1865,9 @@ end
 -- the line's room, two lines of words.
 -- The Screen room's measures. ROW: the line over the cards, and its buttons; BUTTON: a button's least width, and
 -- BUTTON_PAD its room past longer words; BETWEEN: one button to the next; UNDER: from the line to the cards; TALL: the
--- cards' room until told; TAB_GAP: between the room's tabs; RESET, RESET_W, RESET_GAP: the button that puts the
+-- cards' room until told; RESET, RESET_W, RESET_GAP: the button that puts the
 -- console back, and from it to its words.
-local M = { ROW = 26, BUTTON = 96, BUTTON_PAD = 24, BETWEEN = 8, UNDER = 12, TALL = 400, TAB_GAP = 4, RESET = 30, RESET_W = 180,
+local M = { ROW = 26, BUTTON = 96, BUTTON_PAD = 24, BETWEEN = 8, UNDER = 12, TALL = 400, RESET = 30, RESET_W = 180,
 	RESET_GAP = 14 }
 local sections = {}
 
@@ -2284,15 +2223,7 @@ function P.Section(parent, width, height)
 	local tall = height or M.TALL
 	f:SetSize(width, tall)
 	-- (Beside the tabs: what they leave of the width, where that is a search's.)
-	local beside
-	if parent.strip then
-		local used = 0
-		for _, t in ipairs(parent.strip.tabs) do
-			if t:IsShown() then used = used + t:GetWidth() + M.TAB_GAP end
-		end
-		local left = width - used - GAL.GAP
-		beside = left >= GAL.SEARCH_LEAST and min(GAL.SEARCH_MOST, left) or nil
-	end
+	local beside = parent.strip and UI.GallerySearchBeside(parent.strip, width) or nil
 
 	-- The line, its buttons at its right. Only while there is something to say.
 	local notice = CreateFrame("Frame", nil, f)
@@ -2319,14 +2250,7 @@ function P.Section(parent, width, height)
 			P.Choose("style", picked)
 		end })
 	gallery:SetPoint("TOPLEFT")
-	if beside then
-		local search = gallery.search
-		search:SetParent(f)
-		search:ClearAllPoints()
-		search:SetWidth(beside)
-		search:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, parent.above or 0)
-		search:SetFrameLevel(parent.strip:GetFrameLevel() + 10)
-	end
+	if beside then UI.GallerySearchOnTabs(gallery, f, parent.strip, width, parent.above) end
 	f.gallery, f.notice, f.apply, f.status = gallery, notice, apply, status
 
 	local ways = P.WaysBar(f, width, function() return Picks().style end, function(style) P.Choose("style", style) end)

@@ -42,7 +42,7 @@ local HEAD = { 0.42, 0.5, 0.55, 9, 0.4 }
 -- MOTE_TIME[1] to MOTE_TIME[2] seconds, from a place MOTE_CLEAR clear of the edge.
 local M = {
 	PLATE = 30 / 96, MOST = 88, SHARE = 0.57, LUSH_AT = 60, LEAST = 18, TRIM = 36,
-	SPEC = 0.5, TOP_AT = 20 / 32, FOOT_AT = { 22 / 32, 24 / 32 },
+	SPEC = 0.5, TOP_AT = 15 / 32, FOOT_AT = { 17 / 32, 24 / 32 },
 	OUT = 12, IN = 8, VINE = 256,
 	LINE = 256, LINE_UP = 7, LINE_DOWN = 5, WREATH = { 30, 12 }, WREATH_LEAST = 120, LINE_GEM = { 16, 10 }, LINE_AT = { 8, 6 },
 	FACE = 256, LIGHT_BAND = 128, LIGHT_TILE = 256,
@@ -213,6 +213,11 @@ local function Drift(t, rise, time)
 	UI.LookDrift(t, 0, rise, time)
 end
 
+-- A region of the garland onto the frame over the piece (UI.Meet keeps it off while the piece is joined).
+local function Home(t, over)
+	if UI.Meet then UI.Meet.Home(t, over) else t:SetParent(over) end
+end
+
 -- ------------------------------------------------------------------ built, dressed, fitted
 local function Build(h, kit)
 	local owner = kit.owner
@@ -251,7 +256,7 @@ local function Build(h, kit)
 			Tex("groveGemLight" .. c, "OVERLAY", 2, true):SetBlendMode("ADD")
 		end
 		if over then
-			for i = from, #h.groveRaised do h.groveRaised[i]:SetParent(over) end
+			for i = from, #h.groveRaised do Home(h.groveRaised[i], over) end
 		end
 		h.groveCornered = true
 	end)
@@ -287,7 +292,7 @@ local function Over(h)
 	local over = UI.LookOver(h, M.OVER)
 	if not over then return end
 	h.groveOver = over
-	for _, t in ipairs(h.groveRaised) do t:SetParent(over) end
+	for _, t in ipairs(h.groveRaised) do Home(t, over) end
 end
 
 -- Whether a piece wears the mini border round its sides: a mini, unless it is one shape with a piece that is none

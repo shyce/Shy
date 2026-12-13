@@ -35,6 +35,20 @@
 -- shadow serves a font string's every word, and under a badge's ink it would muddy the word.
 --   local marks = UI.Marks(fontString)
 --   marks:Set(text, ranges)   text: plain. ranges: from, to byte pairs, a word each (none: the text alone)
+--
+-- A gallery: cards in categories, a search at the top right. Screens and the theme's presets are laid out by these,
+-- so the two never drift apart. A category is never cut in two: it stands whole in a row, beside another where both
+-- fit, its caption and a hairline over its cards; only one with more cards than a row holds goes on in the next.
+--   UI.GALLERY                      its measures: the search's height and width, the gaps, a caption's
+--   UI.GalleryFlow(groups, n, out, all) -> rows   groups[i] = { title = , all = every id, now = the ids listed,
+--                                   n = how many }, poured into rows of `n` cards, into `out` (its tables used
+--                                   again): row = { n = cards, ids = , cols = , hn = captions,
+--                                   heads = { { title, col, span } } }. all: every card, else the ones listed
+--   UI.GalleryRowTall(row, tall, next) -> a row's height: its captions, its cards `tall`, the gap to the next
+--   UI.GalleryCaptions(strip, row, step, room)   a row's captions laid on its frame (strip.heads); step: a card and
+--                                   its gap. room(head, wide) -> how wide a caption may run (optional)
+--   UI.GalleryNone(f, words, under) -> say(count)   what it says when nothing is found, and a Clear under it that
+--                                   empties f.search: say(count) shows them while count is 0
 local Shy = Shy
 local UI, Theme = Shy.UI, Shy.Theme
 local C = UI.colors
@@ -242,6 +256,10 @@ function UI.SearchBox(parent, width, opts)
 	f.edit = edit
 	local hint = UI.Text(f, opts.placeholder or "", nil, false, C.dim)
 	hint:SetPoint("LEFT", SEARCH.IN, 0)
+	hint:SetPoint("RIGHT", -SEARCH.IN, 0)
+	hint:SetJustifyH("LEFT")
+	hint:SetWordWrap(false)
+	f.hint = hint
 
 	local cross = CreateFrame("Button", nil, f)
 	cross:SetSize(opts.height or SEARCH.H, opts.height or SEARCH.H)
@@ -442,4 +460,145 @@ function UI.Marks(fs)
 		Shadow(false)
 	end
 	return marks
+end
+
+-- Galleries
+
+UI.GALLERY = { SEARCH = 26, SEARCH_MOST = 240, SEARCH_LEAST = 150, UNDER = 12, GAP = 12, CAPTION = 14, CAPTION_UNDER = 8,
+	STRIP = 18, CLEAR = 64, CLEAR_H = 20, NONE = 28, TAB_GAP = 4, SEARCH_FEWEST = 90, SEARCH_PAD = 12 }
+local GALLERY = UI.GALLERY
+
+function UI.GalleryFlow(groups, n, out, all)
+	local count, col, row = 0, n, nil
+	for _, group in ipairs(groups) do
+		local ids = all and group.all or group.now
+		local k = all and #ids or group.n
+		if k > 0 then
+			-- Whole in what is left of the row, else from the next row's start. One with more cards than a row
+			-- holds goes on under itself, its caption said once.
+			if k > n - col then col = n end
+			local i = 1
+			while i <= k do
+				if col >= n then
+					count = count + 1
+					row = out[count]
+					if not row then
+						row = { ids = {}, cols = {}, heads = {}, x = 0 }
+						out[count] = row
+					end
+					row.i, row.n, row.hn, col = count, 0, 0, 0
+				end
+				local take = math.min(k - i + 1, n - col)
+				if i == 1 then
+					row.hn = row.hn + 1
+					local head = row.heads[row.hn]
+					if not head then
+						head = {}
+						row.heads[row.hn] = head
+					end
+					head.title, head.col, head.span = group.title, col, take
+				end
+				for j = 0, take - 1 do
+					row.n = row.n + 1
+					row.ids[row.n], row.cols[row.n] = ids[i + j], col + j
+				end
+				i, col = i + take, col + take
+			end
+		end
+	end
+	return count
+end
+
+-- (A row a category goes on in stands close under it: no caption, a card's gap over it.)
+function UI.GalleryRowTall(row, tall, next)
+	local gap = next and (next.hn > 0 and GALLERY.STRIP or GALLERY.GAP) or 0
+	return (row.hn > 0 and GALLERY.CAPTION + GALLERY.CAPTION_UNDER or 0) + tall + gap
+end
+
+-- How far under a row's top its cards stand.
+function UI.GalleryCardsAt(row)
+	return row.hn > 0 and GALLERY.CAPTION + GALLERY.CAPTION_UNDER or 0
+end
+
+function UI.GalleryCaptions(strip, row, step, room)
+	strip.heads = strip.heads or {}
+	for i = 1, row.hn do
+		local say = row.heads[i]
+		local head = strip.heads[i]
+		if not head then
+			head = Shy.Hub.Caption(strip, 1, say.title)
+			head.words:SetWordWrap(false)
+			strip.heads[i] = head
+		end
+		local wide = say.span * step - GALLERY.GAP
+		if room then wide = math.max(1, room(say, wide)) end
+		head.words:SetWidth(0)
+		head.words:SetText(say.title:upper())
+		if (head.words:GetStringWidth() or 0) > wide then head.words:SetWidth(wide) end
+		head:SetWidth(wide)
+		head:ClearAllPoints()
+		head:SetPoint("TOPLEFT", say.col * step, 0)
+		head:Show()
+	end
+	for i = row.hn + 1, #strip.heads do strip.heads[i]:Hide() end
+end
+
+function UI.GalleryNone(f, words, under)
+	f.none = UI.Text(f, words, UI.TYPE.note, false, C.dim)
+	f.none:SetPoint("TOP", under, "TOP", 0, -GALLERY.NONE)
+	f.none:Hide()
+	return function(count)
+		f.none:SetShown(count == 0)
+		-- (The way back from nothing found: made the first time it is.)
+		if count == 0 and not f.clear then
+			f.clear = UI.Button(f, "Clear", GALLERY.CLEAR, function() f.search:SetText("") end)
+			f.clear:SetHeight(GALLERY.CLEAR_H)
+			f.clear:SetPoint("TOP", f.none, "BOTTOM", 0, -8)
+		end
+		if f.clear then f.clear:SetShown(count == 0) end
+	end
+end
+
+-- How wide a search the tabs leave room for at their right end, or nil when too little.
+function UI.GallerySearchBeside(tabs, width)
+	local left = width - tabs:GetWidth() - GALLERY.GAP
+	return left >= GALLERY.SEARCH_LEAST and math.min(GALLERY.SEARCH_MOST, left) or nil
+end
+
+-- A gallery's search on its tabs' row, at the right end: its top at theirs, the room left under it above their line.
+-- `width`: the row's. `top`: how far up the tabs' top is from `host`'s. The search and `count` show while the gallery
+-- does. As the font changes the tabs are measured again and the search takes what they leave, never over them.
+local onTabs = setmetatable({}, { __mode = "k" })
+-- Sized from the font: as tall as its words need, never taller than the tabs. Whole units wide, so its sides show.
+local function Beside(search)
+	local at = onTabs[search]
+	at.tabs:Measure()
+	local left = at.width - at.tabs:GetWidth() - GALLERY.GAP
+	search:SetWidth(math.floor(math.max(GALLERY.SEARCH_FEWEST, math.min(GALLERY.SEARCH_MOST, left))))
+	local tall = (search.hint:GetStringHeight() or 0) + GALLERY.SEARCH_PAD
+	search:SetHeight(math.floor(math.min(at.tabs:GetHeight() - 2, math.max(GALLERY.SEARCH, tall)) + 0.5))
+end
+function UI.GallerySearchOnTabs(gallery, host, tabs, width, top, count)
+	local search = gallery.search
+	if not next(onTabs) then
+		Shy:On("SHY_FONT", function()
+			for s in pairs(onTabs) do Beside(s) end
+		end)
+	end
+	onTabs[search] = { tabs = tabs, width = width }
+	search:SetParent(host)
+	search:ClearAllPoints()
+	search:SetPoint("TOPRIGHT", host, "TOPRIGHT", 0, top or 0)
+	search:SetFrameLevel(tabs:GetFrameLevel() + 10)
+	Beside(search)
+	if count then count:SetParent(host) end
+	gallery:HookScript("OnShow", function()
+		Beside(search)
+		search:Show()
+		if count then count:SetShown((count:GetText() or "") ~= "") end
+	end)
+	gallery:HookScript("OnHide", function()
+		search:Hide()
+		if count then count:Hide() end
+	end)
 end

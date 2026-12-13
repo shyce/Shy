@@ -109,7 +109,7 @@ end)
 local W = { EDGE = 2, RAIL = 220, PAD = 28, IN = 24, PAGE = 700, SCROLL = 14, RIGHT = 6, TOP = 16, FOOT = 14, PAGE_H = 580,
 	FADE = UI.MOTION.fade, SOON = 0.05, SETTLED = 0.5, GLIDE = 0.28, AIR = 10, MOST = 1600,
 	WALK = 46, UNDER = 12, STEP = 10, STICK = 12, MODE = 6, FIND = 26, FIND_IN = 10, FIND_UNDER = 8, KEEPS = 16,
-	TABS = 30, TABS_UNDER = 18, TABS_TEXT = 15, WARM = 3, START = 0.5, REST = 0.5 }
+	TABS = 30, TABS_UNDER = 18, TABS_TEXT = UI.ROOM_TABS, WARM = 3, START = 0.5, REST = 0.5 }
 -- FIND: the field over the rail, FIND_IN from the rail's sides, FIND_UNDER over its first row. KEEPS: the header's
 -- line, that far left of its buttons. WARM: ms a frame of work done ahead (Shy.HubWarm), and of a room shown as it
 -- fills. START: ms into a turn a section made ahead may still begin. REST: seconds the window stands with its room

@@ -11606,9 +11606,12 @@ function UI.GameMenu(dropdown, opts)
 	gameMenus[dropdown] = opts or {}
 	if hooked then return end
 	-- The game's opens first (the same click): it is closed at once and ours opened from the same button.
+	-- With a gamepad the game's stays: the gamepad drives it, and closing it from here taints the gamepad's
+	-- focus, after which the game blocks its action bar's interact button.
 	hooksecurefunc(dropdown, "OpenMenu", function(self)
 		local o = gameMenus[self]
 		if not o or (o.when and not o.when()) then return end
+		if InputUtil and InputUtil.IsGamepadUIEnabled() then return end
 		local description = UI.GameDescription(self)
 		if not description then return end
 		Menu.GetManager():CloseMenus()
@@ -12282,6 +12285,7 @@ local function StripLight(tab, panel, tall)
 	return glow, mark
 end
 
+UI.ROOM_TABS = 14   -- the words' size on a room's tabs (the /shy window's, the theme's)
 function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 	opts = opts or {}
 	local tall = opts.tall or 30
@@ -12407,6 +12411,11 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			if font then t.text:SetFont(font, px, flags) end
 			t:SetWidth(t.text:GetStringWidth() + sides)
 		end
+		Line()
+	end
+	-- Each tab as wide as its words again: the UI's font changed under them.
+	function f:Measure()
+		for _, t in ipairs(self.tabs) do t:SetWidth(t.text:GetStringWidth() + sides) end
 		Line()
 	end
 	f:SetScript("OnMouseWheel", function(self, delta) self:ScrollBy(-delta * TAB.WHEEL) end)

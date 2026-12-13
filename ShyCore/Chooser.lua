@@ -475,40 +475,77 @@ end
 -- at a time after (CARD_TURN ms a frame, while it shows), and any that scrolls into sight first is made as it does.
 -- Every card is the same size, so where each stands is known before it is made. f.cards[i] makes the one asked for.
 local CARD_TURN = 3
+-- The presets' kinds, in order, each by the looks it holds. Your own card and the house's lead.
+local GROUPS = {
+	{ title = "Yours", house = true },
+	{ title = "The game's own", looks = { native = true, heritage = true } },
+	{ title = "Metal and leather", looks = { forged = true, riveted = true, stitched = true } },
+	{ title = "Scrap and fire", looks = { salvage = true, charred = true } },
+	{ title = "Glass and light", looks = { eclipse = true, clear = true, steel = true, terminal = true } },
+	{ title = "Comic books", looks = { comic = true } },
+	{ title = "Gardens", looks = { grove = true } },
+	{ title = "Space", looks = { galaxy = true } },
+	{ title = "Holidays", looks = { yule = true, valentine = true, newyear = true } },
+	{ title = "More" },
+}
+local function GroupOf(preset)
+	if not preset or preset.house then return 1 end
+	for i, group in ipairs(GROUPS) do
+		if group.looks and group.looks[preset.look] then return i end
+	end
+	return #GROUPS
+end
+
+local GAL = UI.GALLERY
 function Chooser.Gallery(parent, width, opts)
 	opts = opts or {}
 	local usable = width - (opts.height and 14 or 0)
 	local perRow = max(opts.perRow or 3, floor((usable + CARD_GAP) / (CARD_WIDE + CARD_GAP)))
 	local each = floor((usable - (perRow - 1) * CARD_GAP) / perRow)
+	local step = each + CARD_GAP
 	local f = CreateFrame("Frame", nil, parent)
+	-- The search at the top right, the cards under it. (opts.head = false: no row of its own, f.search and f.found
+	-- the host's to place, as on its tabs' row.)
+	local top = opts.head == false and 0 or GAL.SEARCH + GAL.UNDER
 	local area, holder
-	local tall, view, pitch = 0, opts.height, 1
+	local tall, view = 0, opts.height and max(1, opts.height - top)
 	local InSight
 	if opts.height then
 		-- (How far it scrolls, from its own cards: known at once, so a place kept can be put back as it is made.)
-		area = UI.ScrollArea(f, width, opts.height, { range = function() return max(0, tall - view) end,
+		area = UI.ScrollArea(f, width, view, { range = function() return max(0, tall - view) end,
 			onScroll = function() if InSight then InSight() end end })
-		area:SetPoint("TOPLEFT")
+		area:SetPoint("TOPLEFT", 0, -top)
 		holder = area.content
 	else
-		holder = f
+		holder = CreateFrame("Frame", nil, f)
+		holder:SetPoint("TOPLEFT", 0, -top)
 	end
 	-- (A preset of a look that isn't there can't be put on, so it isn't offered.) By place: false is your own.
 	local offered = { false }
 	for _, preset in ipairs(Theme.PRESETS) do
 		if UI.LOOK_NAMES[preset.look] then offered[#offered + 1] = preset end
 	end
-	local made, painted = {}, nil   -- painted: the preset the made cards are lit for
-	local function Place(i, card)
-		local column, row = (i - 1) % perRow, floor((i - 1) / perRow)
-		card:SetPoint("TOPLEFT", column * (each + CARD_GAP), -row * pitch)
+	local groups = {}
+	for _, group in ipairs(GROUPS) do groups[#groups + 1] = { title = group.title, all = {}, now = {}, n = 0 } end
+	for i, preset in ipairs(offered) do
+		local group = groups[GroupOf(preset)]
+		group.all[#group.all + 1] = i
 	end
+	local made, painted = {}, nil   -- painted: the preset the made cards are lit for
+	local rows, where, strips, count = {}, {}, {}, 0   -- where[i]: { row, col } of a card listed
 	made[1] = OwnCard(holder, each)
 	local high = made[1]:GetHeight()
-	pitch = high + CARD_GAP
-	Place(1, made[1])
-	local rows = math.ceil(#offered / perRow)
-	tall = rows * high + (rows - 1) * CARD_GAP
+	-- A card in its place: its row's top, under the row's captions.
+	local function Place(i, card)
+		local at = where[i]
+		card:ClearAllPoints()
+		if not at then
+			card:Hide()
+			return
+		end
+		card:SetPoint("TOPLEFT", at.col * step, -(at.row.y + UI.GalleryCardsAt(at.row)))
+		card:Show()
+	end
 	local function Make(i)
 		local card = made[i]
 		if card or not offered[i] then return card end
@@ -518,19 +555,111 @@ function Chooser.Gallery(parent, width, opts)
 		if painted ~= nil then card:Paint(card.key == painted) end
 		return card
 	end
-	-- The cards on the rows in sight, if only a sliver of one: the first and the last.
-	local function Sight()
-		local top = area and area:At() or 0
-		local from = max(0, floor(top / pitch))
-		local to = math.min(rows - 1, floor((top + (area and view or tall)) / pitch))
-		return from * perRow + 1, math.min(#offered, (to + 1) * perRow)
+	-- What it is found by: built as something is first typed.
+	local index
+	local function Index()
+		if index then return index end
+		index = Shy.Search.New()
+		for _, group in ipairs(groups) do
+			for _, i in ipairs(group.all) do
+				local preset = offered[i]
+				if preset then
+					index:Add(i, { { preset.name or "", 8 }, { UI.LOOK_NAMES[preset.look] or "", 4 }, { PresetColorWords(preset), 4 },
+						{ group.title, 4 }, { preset.desc or "", 2 } })
+				else
+					index:Add(i, { { "Your own", 8 }, { "mix custom", 2 }, { group.title, 4 } })
+				end
+			end
+		end
+		return index
 	end
+	-- Everything, or what the words typed find: cards are moved, shown and hidden, never made again.
+	local found
+	local Say = UI.GalleryNone(f, "No preset has all of that.", holder)
+	f.found = UI.Text(f, "", UI.TYPE.note, false, C.dim)
+	local function List()
+		local n = 0
+		for _, group in ipairs(groups) do
+			group.n = 0
+			for _, i in ipairs(group.all) do
+				if not found or found[i] then
+					group.n = group.n + 1
+					group.now[group.n] = i
+					n = n + 1
+				end
+			end
+		end
+		count = UI.GalleryFlow(groups, perRow, rows)
+		wipe(where)
+		local y = 0
+		for r = 1, count do
+			local row = rows[r]
+			row.y = y
+			row.h = UI.GalleryRowTall(row, high, r < count and rows[r + 1] or nil)
+			y = y + row.h
+			for j = 1, row.n do
+				local at = where[row.ids[j]] or {}
+				at.row, at.col = row, row.cols[j]
+				where[row.ids[j]] = at
+			end
+			local strip = strips[r]
+			if not strip then
+				strip = CreateFrame("Frame", nil, holder)
+				strips[r] = strip
+			end
+			strip:SetSize(perRow * step - CARD_GAP, GAL.CAPTION)
+			strip:ClearAllPoints()
+			strip:SetPoint("TOPLEFT", 0, -y + row.h)
+			UI.GalleryCaptions(strip, row, step)
+			strip:Show()
+		end
+		for r = count + 1, #strips do strips[r]:Hide() end
+		tall = y
+		for i, card in pairs(made) do Place(i, card) end
+		f.found:SetText(found and (n .. " of " .. #offered) or "")
+		f.found:SetShown(found ~= nil)
+		Say(count)
+		if area then
+			holder:SetHeight(max(1, tall))
+			area:Update()
+		else
+			holder:SetSize(width, max(1, tall))
+			f:SetSize(width, top + max(tall, count == 0 and GAL.NONE + 40 or 0))
+		end
+		if InSight then InSight() end
+	end
+	-- The cards on the rows in sight, if only a sliver of one.
+	local function Sight()
+		local from = area and area:At() or 0
+		local to = from + (area and view or tall)
+		local first, last
+		for r = 1, count do
+			local row = rows[r]
+			if row.y + row.h > from and row.y < to then
+				first = first or r
+				last = r
+			end
+		end
+		return first, last
+	end
+	local function MakeRows(first, last, stop)
+		for r = first or 1, last or 0 do
+			local row = rows[r]
+			for j = 1, row.n do
+				if not made[row.ids[j]] then
+					Make(row.ids[j])
+					if stop and debugprofilestop() > stop then return false end
+				end
+			end
+		end
+		return true
+	end
+	List()
 	-- (Made ahead, out of sight: as it first shows, if the /shy window's turns haven't made them yet.)
 	local driver
 	function InSight()
 		if Shy.WhenSeen(f, f, InSight) then return end
-		local first, last = Sight()
-		for i = first, last do Make(i) end
+		MakeRows(Sight())
 		if driver then driver:Wake() end
 	end
 	InSight()
@@ -544,29 +673,39 @@ function Chooser.Gallery(parent, width, opts)
 			return true
 		end
 		local first, last = Sight()
-		last = math.min(#offered, last + perRow)
-		local stop = debugprofilestop() + CARD_TURN
-		for i = first, last do
-			if not made[i] then
-				Make(i)
-				if debugprofilestop() > stop then return i < last end
-			end
-		end
-		return false
+		if not first then return false end
+		return not MakeRows(first, math.min(count, last + 1), debugprofilestop() + CARD_TURN)
 	end)
 	-- Those in sight made in the /shy window's turns while it is open: the room comes up with them.
 	if Shy.HubWarm then
 		Shy.HubWarm(function(deadline)
 			local first, last = Sight()
-			for i = first, last do
-				if not made[i] then
-					Make(i)
-					if debugprofilestop() > deadline then return i >= last end
-				end
-			end
-			return true
+			return MakeRows(first, last, deadline)
 		end, false, "theme")
 	end
+	-- The search, at the top right; how many it finds beside it.
+	local typed = ""
+	f.search = UI.SearchBox(f, math.min(GAL.SEARCH_MOST, width), { height = GAL.SEARCH, placeholder = "Search presets",
+		onChange = function(text)
+			local now = strtrim(text):lower()
+			if now == typed then return end
+			typed = now
+			found = nil
+			if now ~= "" then
+				local ids, n = Index():Find(now)
+				found = {}
+				for i = 1, n do found[ids[i]] = true end
+			end
+			List()
+			if area then
+				area:SetVerticalScroll(0)
+				area:Update()
+				InSight()
+			end
+		end })
+	f.search:SetPoint("TOPRIGHT")
+	f.found:SetPoint("RIGHT", f.search, "LEFT", -8, 0)
+	f.found:Hide()
 	-- (Read from outside, a card asked for is there: made then if it wasn't yet. f.count is how many: the game's
 	-- Lua counts no table by its __len, so walk it by number.)
 	f.count = #offered
@@ -576,36 +715,46 @@ function Chooser.Gallery(parent, width, opts)
 	f.area = area
 	if area then
 		f.handlesScroll = true
-		holder:SetHeight(tall)
-		area:Update()
 		f:SetSize(width, opts.height)
-	else
-		f:SetSize(width, tall)
+	end
+	-- Where a card stands in the list (nil: not listed), and the row it heads.
+	function f:At(i)
+		local at = where[i]
+		return at and at.row.y + UI.GalleryCardsAt(at.row) or nil
+	end
+	-- How many cards stand on the rows in sight (more: and on that many rows under them).
+	function f:InSight(more)
+		local first, last = Sight()
+		local n = 0
+		for r = first or 1, first and math.min(count, last + (more or 0)) or 0 do n = n + rows[r].n end
+		return n
 	end
 	function f:Fit(height)
 		if not area then return end
-		view = height
-		area:SetHeight(height)
+		view = max(1, height - top)
+		area:SetHeight(view)
 		self:SetHeight(height)
 		area:Update()
 		InSight()
 	end
+	function f:Type(text) self.search:SetText(text) end
 	-- Where it stands is kept by the card at its top (opts.keep, a table its room hands every gallery it makes): the
 	-- window makes the room again for another width when a look's border changes its own, and you are still where
 	-- you were in the list.
 	local keep = area and opts.keep
 	if keep then
 		local function Stand()
-			if not keep.card then return end
-			local at = floor((keep.card - 1) / perRow) * pitch + keep.off
-			area:SetVerticalScroll(math.min(at, area:Range()))
+			local at = keep.card and where[keep.card]
+			if not at then return end
+			area:SetVerticalScroll(math.min(at.row.y + keep.off, area:Range()))
 			area:Update()
 			InSight()
 		end
 		f:HookScript("OnHide", function()
-			local at = area:At()
-			local row = floor(at / pitch)
-			keep.card, keep.off = row * perRow + 1, at - row * pitch
+			local first = Sight()
+			local row = first and rows[first]
+			if not row then return end
+			keep.card, keep.off = row.ids[1], area:At() - row.y
 		end)
 		f:HookScript("OnShow", Stand)
 		Stand()
@@ -997,11 +1146,15 @@ function Chooser.Room(parent, width, room, opts)
 			if frames[j] then frames[j]:SetShown(j == i) end
 		end
 		if f.Refresh then f:Refresh() end
-	end, width, 15)
+	end, width, UI.ROOM_TABS)
 	tabs:SetPoint("TOPLEFT")
-	local gallery = Chooser.Gallery(f, width, { perRow = opts.perRow or 4, height = room - body, keep = opts.keep })
+	-- The search on the tabs' row, in what they leave of it, as Screens has it; with too little there, over the cards.
+	local beside = UI.GallerySearchBeside(tabs, width)
+	local gallery = Chooser.Gallery(f, width, { perRow = opts.perRow or 4, height = room - body, keep = opts.keep,
+		head = beside == nil })
 	gallery:SetPoint("TOPLEFT", 0, -body)
 	frames[1] = gallery
+	if beside then UI.GallerySearchOnTabs(gallery, f, tabs, width, 0, gallery.found) end
 	function f:Refresh()
 		local shown = frames[open] or Made(open)
 		shown:Refresh()

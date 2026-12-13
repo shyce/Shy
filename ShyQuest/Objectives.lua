@@ -1,6 +1,6 @@
 -- Our tracker: the quests you track, by zone, in the quest window's look. It stands in for the game's tracker
 -- while it is on (look.on) and the quest window is off. The game's tracker is parked under it (Tracker.lua) and
--- comes back for what this doesn't show: a scenario, a tracked recipe, a gamepad.
+-- comes back for what this doesn't show: a scenario, a tracked recipe.
 --
 --   a zone       its name, how many of your quests are there and their levels. A click folds it. The zone
 --                you're in comes first, the rest in your log's order.

@@ -1,5 +1,43 @@
 # Changelog
 
+## 5.7.14 (13 Dec 2026)
+
+### Added
+- **ShyCore:** Valentine's and New Year looks
+- **ShyCore:** Presets come in groups with a search at the top right, like Screens. Type rainbow and you get the rainbows
+- **ShyCore:** Fireworks go off inside your windows now. Rockets climb, burst, hang and drift down while your words sit on top
+- **ShyCore:** A New Year look brings fireworks, champagne or a party to your windows. Nobody has to sweep up the confetti
+- **ShyCore:** A Valentine's look dresses your windows in roses, glass hearts or lace. Petals drift down behind them
+
+### Changed
+- **ShyCore:** The presets search grows with your font. It stays as tall as the tabs at most
+- **ShyCore:** Winter Veil, Deck the Halls, Sweetheart, Countdown and Bubbly borders slim down. They leave more room between pieces
+- **ShyCore:** The fireworks show goes off more often, with one more firework in big windows
+- **ShyCore:** Fireworks wears a gold deco frame now. A thin gold rule with small stars, and a sunburst on each corner in your color
+- **ShyCore:** The Fireworks border stands real fireworks on its wire. Rockets, fountains, cakes and candles, with firecrackers hanging off the bottom
+- **ShyCore:** Presets sit in groups by style, like Metal and leather or Space. The search shares the tabs' row
+- **ShyCore:** Fireworks look like the real thing now. Thin trails burst and fall, with a gold willow on each corner
+- **ShyCore:** The Valentine's and New Year looks take on your color now. The backdrops lean your way, and the fireworks start in your color
+- **ShyCore:** Big hearts and mirror balls sit half on your window's corner now. Grove's gems tuck in a little too
+
+### Fixed
+- **ShyCore:** In a wide font the presets search covered the last tab. Tabs read a touch smaller and the search makes room
+- **ShyCore:** With a gamepad on, dropdowns keep the game's own menu
+- **ShyCore:** The Fireworks preset still talked about a gold willow. It says sunbursts at the corners, like you see
+- **ShyCore:** In looks with a color sweep, the sides of search boxes could vanish. They show all the way round now
+- **ShyCore:** With a gamepad on, dropdowns keep the game's own menu, and closing windows no longer blocks the interact button
+- **ShyCore:** The fireworks show kept going after you picked another look. It stops the moment you switch
+- **ShyCore:** The presets search sat tight on the line under the tabs. It gets the same breathing room as on Screens
+- **ShyCore:** Going from Aurora to Dusk or Rainbow Road could leave the title bar white. Every color gets drawn fresh when you switch presets
+- **ShyCore:** Countdown and the other holiday looks dropped their side garlands after you tried another look. They come back with the corners now
+- **ShyCore:** Holiday and Grove borders sometimes lost a few sides on your chat. The whole frame shows up every time now
+- **ShyCore:** Heartstrings crowded your words with dangling hearts and a busy backdrop. The hearts sit on a slim ribbon now, over a faint damask
+- **ShyQuest:** On a gamepad the game's quest tracker stays hidden behind ours, as it does with mouse and keys
+- **ShyQuest:** On a gamepad the game's quest tracker stays hidden
+
+### Removed
+- **ShyCore:** Love Letters is gone. Its lace never looked like more than a doily, so the Valentine's look keeps roses and hearts
+
 ## 5.7.13 (12 Dec 2026)
 
 ### Fixed

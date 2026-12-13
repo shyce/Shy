@@ -2066,9 +2066,15 @@ local function Slices(region, n)
 	if #list < n then
 		local frame = region:GetParent()
 		local layer, sublevel = region:GetDrawLayer()
+		-- (A thin edge drawn off the pixel grid keeps that in its slices: snapped, a box's sides could vanish.)
+		local loose = not region:IsSnappingToPixelGrid()
 		for i = #list + 1, n do
 			local t = frame:CreateTexture(nil, layer, nil, sublevel)
 			t:SetColorTexture(1, 1, 1, 1)
+			if loose then
+				t:SetSnapToPixelGrid(false)
+				t:SetTexelSnappingBias(0)
+			end
 			list[i] = t
 		end
 	end
@@ -3618,6 +3624,16 @@ Theme.PRESETS = {
 		look = "yule", accent = "crimson", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { style = "canes", lights = "accent", glow = true, snow = true } },
 	{ key = "deckthehalls", name = "Deck the Halls", desc = "All of it, each in its place: snow and fat lights on top, baubles down the sides, candy canes along the foot.",
 		look = "yule", accent = "crimson", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { style = "trimmings", lights = "classic", bauble = "mixed", glow = true, snow = true } },
+	{ key = "sweetheart", name = "Sweetheart", desc = "Red roses round every piece, thorns and all, a glass heart in each top corner. Petals drift past.",
+		look = "valentine", accent = "crimson", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { style = "roses", heart = "glass", glow = true, petals = true } },
+	{ key = "heartstrings", name = "Heartstrings", desc = "Little glass hearts on a satin ribbon, a big one on every corner.",
+		look = "valentine", accent = "rose", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { style = "hearts", heart = "mixed", glow = true, petals = false } },
+	{ key = "fireworks", name = "Fireworks", desc = "Fireworks in your color going off behind your words, gold sunbursts at the corners. Confetti in the air.",
+		look = "newyear", accent = "sapphire", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { style = "fireworks", lights = "accent", glow = true, confetti = true } },
+	{ key = "bubbly", name = "Bubbly", desc = "Gold tinsel and curled ribbon, two glasses raised in each top corner, bubbles rising behind.",
+		look = "newyear", accent = "gold", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { style = "champagne", glow = true, confetti = true } },
+	{ key = "countdown", name = "Countdown", desc = "Crepe paper swags, streamers and balloons, a mirror ball in each top corner.",
+		look = "newyear", accent = "amethyst", bar = "auto", slot = "auto", health = "class", text = "shadow", textStrength = 1, options = { style = "party", ball = "mixed", glow = true, confetti = true } },
 	-- The starter: what's ours in the game's own frame, metal and font, so it looks like part of the game (Theme.Starter).
 	{ key = "heritage", name = "Heritage", desc = "The game's own bronze frame, just as the login screen shows it.",
 		look = "heritage", accent = "gold", bar = "auto", slot = "band", health = "game", font = "friz", options = { color = "game" } },
@@ -3756,7 +3772,20 @@ function Theme.NameBoost()
 end
 
 -- Worn as one change: everything on screen is dressed once.
+-- Everything in the ramp written whole again, as it is on a reload: nothing skipped as already there. (Another look
+-- worn in between may have put its own art on a region and left the colors it had on our list.)
+local Afresh = {}   -- (also the empty list of a region with no slices)
+function Afresh.All()
+	for region, w in pairs(worn) do
+		region.shyK0, region.shyK1 = nil, nil
+		if w.ramped then w.cut = nil end
+		for _, t in ipairs(sliced[region] or Afresh) do
+			t.shyK0, t.shyK1, t.shyX0, t.shyX1, t.shyOn, t.shyAlpha = nil, nil, nil, nil, nil, nil
+		end
+	end
+end
 local function Wear(preset)
+	Afresh.All()
 	for k, value in pairs(PresetOptions(preset)) do KeepOption(preset.look, k, value) end
 	Theme.SetLook(preset.look)
 	if preset.gradient then Theme.SetGradientPick(preset.gradient) else Theme.SetPick(preset.accent) end

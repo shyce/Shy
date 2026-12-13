@@ -45,6 +45,7 @@
 --   UI.Meet.Edge() -> on            whether corners on the screen's edge wear their accents
 --   UI.Meet.SetEdge(on)             switches that, at once (the Settings row's own: core.db.edgeArt)
 --   UI.Meet.Again()                 look again at once, though nothing moved (a setting changed)
+--   UI.Meet.Home(region, to)        a look moves its region onto `to`: kept there, or where it goes back to
 --
 -- A corner's or a side's regions are not hidden. Left off, they go onto a frame of the housing's that is never
 -- shown; lifted, onto one that stands over the piece beside them; and back onto the one they stood on, so a look
@@ -191,6 +192,16 @@ local function Put(region, to)
 	elseif home then
 		homes[region] = nil
 		region:SetParent(home)
+	end
+end
+
+-- A look moving one of its regions onto another frame of its own (its garland raised over the piece): while the
+-- region is left off or lifted, that frame is where it goes back to; else it goes there now.
+function Meet.Home(region, to)
+	if homes[region] then
+		homes[region] = to
+	elseif region:GetParent() ~= to then
+		region:SetParent(to)
 	end
 end
 

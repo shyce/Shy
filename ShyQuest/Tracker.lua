@@ -395,8 +395,9 @@ end
 -- called: it keeps running unseen (it still tracks a quest you accept), and comes back as it was.
 -- Edit Mode and the game's frame manager put it back under UIParent when they lay the screen out,
 -- so its SetParent is post-hooked to park it again.
--- It stays on screen on a gamepad (the game's gamepad mode starts from it), and while another of
--- its sections has something to show (a scenario, a tracked recipe).
+-- It stays parked on a gamepad too: ours stands in there as well (the gamepad's quest shortcut then has
+-- nothing of the game's to show). It comes back while another of its sections has something to show (a
+-- scenario, a tracked recipe).
 
 local OTHERS = {
 	"ScenarioObjectiveTracker", "UIWidgetObjectiveTracker", "AdventureObjectiveTracker", "AchievementObjectiveTracker",
@@ -407,10 +408,6 @@ local attic                  -- the hidden frame the tracker is parked under
 local parked = false
 local parking = false        -- our own SetParent is running
 local checking = false       -- a check is due next frame
-
-local function OnGamepad()
-	return C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Gamepad
-end
 
 -- Another section has something to show.
 local function Busy()
@@ -426,7 +423,7 @@ local function Park()
 	local tracker = ObjectiveTrackerFrame
 	-- (The quest window, or our tracker, stands in for it: Objectives.lua.)
 	local ours = ns.OurTracker ~= nil and ns.OurTracker.Wanted()
-	local want = (T.db.card.shown or ours) and not OnGamepad() and not Busy()
+	local want = (T.db.card.shown or ours) and not Busy()
 	if want == parked and (not parked or tracker:GetParent() == attic) then return end
 	-- Protected only while something secure is parented to it; then it waits for the fight to end.
 	if InCombatLockdown() and tracker:IsProtected() then return end

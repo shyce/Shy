@@ -1,0 +1,27 @@
+## Interface: 16001
+## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffScanner|r
+## Notes: Rare creatures and elusive quest mobs nearby |cff888888/shy scanner|r
+## Author: Shyce Cream
+## Version: 5.7.11
+## X-Date: 2026-12-12
+## IconTexture: Interface\AddOns\ShyScanner\Media\ShyScannerMarkColor
+## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Default: 1
+## X-Shy-Feature: Rare scanner
+## X-Shy-Group: leveling
+## OptionalDeps: ShyQuest, ShyMaps, ShyPlates, ShyFarm, ShyGear, ShyWay
+## Group: ShyCore
+## SavedVariables: ShyScannerDB
+## SavedVariablesPerCharacter: ShyScannerCharDB
+
+ShyScanner.lua
+Data\Creatures.lua
+Data.lua
+Grid.lua
+Detect.lua
+Arm.lua
+Head.lua
+Plates.lua
+Options.lua

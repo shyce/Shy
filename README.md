@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.7.10" src="https://img.shields.io/badge/version-5.7.10-29b3ff"></a>
+  <a href="CHANGELOG.md"><img alt="version 5.7.11" src="https://img.shields.io/badge/version-5.7.11-29b3ff"></a>
   <img alt="released 12 Dec 2026" src="https://img.shields.io/badge/released-12_Dec_2026-4a5568">
-  <img alt="tests 64,990 passed" src="https://img.shields.io/badge/tests-64%2C990_passed-4ade80">
+  <img alt="tests 65,042 passed" src="https://img.shields.io/badge/tests-65%2C042_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,25 +94,24 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.7.10
+## What's new in 5.7.11
 
 ### Added
-- **ShyCore:** Quest and gossip windows show campaign, dungeon and reputation tags, learned spells and recipes, and side-docked reward tooltips
-- **ShyXP:** Pick where your XP bar sits right from Home
+- **ShyMaps:** Rare pins show when a creature was last spotted and let you mute or unmute its alerts
+- **ShyQuest:** Scattered quest mobs watch for themselves while you level instead of dragging you across the zone, and mark their quests
+- **ShyScanner:** Alerts you when rare creatures or elusive quest spawns appear nearby, with a 3D target button and nameplate marks
 
 ### Changed
-- **ShyBuffs:** Buff and debuff icons on unit frames are larger with a darker timer backdrop and a Number size slider
-- **ShyCore:** The spoken word in quest and gossip text wears an underline and tint so you can follow along on any paper
-- **ShyCore:** Cooldown sweeps on icons are darker so you can tell what's on cooldown at a glance
-- **ShyCore:** Counts, key labels and timers on your icons use a sharper condensed number font so small digits stay readable
-- **ShyCore:** Changed settings keep their reset button in sight at the end of the row
-- **ShyMaps:** Terrain maps stay sharp as you zoom without shimmering
-- **ShyPlates:** Nameplate icons are larger with a darker timer sweep and a Number size slider
-- **ShySkin:** Your friends and social window keeps the game's own layout and data, styled in your theme
+- **ShyCore:** Moving your quest, vendor, trainer or flight window lines up the rest by their top-left corner
+- **ShyMaps:** Rare creature markers wear a chiseled silver dragon crest
+- **ShyPlates:** Nameplate buff and debuff icons are square with the same frame, swipe and number sizing as unit frames
 
 ### Fixed
-- **Quest Window:** Small adjustments
-- **ShyCore:** Settings marked your Home preset choices as changed. Resetting them goes back to your preset now
+- **Range Indicator:** New font did not support old range indicator icon
+- **ShyBuffs:** Buff and portrait cooldown child frames could cause taint in combat, and frame timer numbers default to 11 now
+- **ShyBuffs:** New buffs slid across their timers and replayed their flash after combat. They fade in place now
+- **ShyChat:** Recalling a slash command or clicking out of chat left Up mid-list. Pressing Up starts at your latest line now
+- **ShyQuest:** The quest log could stop scrolling to the bottom after quests changed. It updates its scroll range now
 
 [Every release](CHANGELOG.md)
 

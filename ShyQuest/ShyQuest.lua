@@ -1668,6 +1668,10 @@ function T:Rares(map)
 	return ns.Data and ns.Data.Rares and map and ns.Data.Rares(map) or {}
 end
 
+function T:UnitTag(unit)
+	return ns.UnitTag and unit and ns.UnitTag(unit) or nil
+end
+
 -- Town services, for the world map: ShyMaps draws them with its own places and lists their switches in its menu.
 -- T:ServiceKinds() -> { { kind, label, vendor } } in the menu's order; vendor: one of the lesser shops
 -- T:ServiceOn(kind), T:SetServiceOn(kind, on)

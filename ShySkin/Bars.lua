@@ -107,7 +107,8 @@ local function PaintKey(m, kit, button)
 	local caption = m.opt.hotkeys and Shy.Skin.KeyCaption(Binding(button)) or nil
 	keys[button] = caption
 	local text = caption
-	if not caption and m.opt.hotkeys and far[button] ~= nil then text = RANGE_INDICATOR end
+	-- RANGE_INDICATOR (U+25CF) is missing from BarlowCondensed-Bold; U+2022 (•) is present.
+	if not caption and m.opt.hotkeys and far[button] ~= nil then text = "\226\128\162" end
 	local label = kit:KeyLabel(button, text, Sized(WORDS.key, button))
 	labels[button] = label
 	KeyInk(label, button)

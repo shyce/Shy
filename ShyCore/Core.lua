@@ -2988,7 +2988,7 @@ Shy.core = Shy:NewAddon(CORE, {
 		-- moments: the layout that comes up by itself in a raid, a party and so on, by moment (Moments.lua).
 		moments = {} },
 	keep = { profiles = true, uses = true, live = true, seen = true, held = true, pendingBy = true, lookTerminal = true, slotSquare = true,
-		oneBackground = true },
+		oneBackground = true, npcTopLeftSync = true },
 	-- (The look, the places and when things show go their own way into a code: Share.lua. How you are read in a
 	-- fight is yours, and so is what you placed for one of the game's layouts.)
 	share = { look = "theme strength bar slotStyle slotGround wellArt health healthHSL", places = "hud minimapAngle",

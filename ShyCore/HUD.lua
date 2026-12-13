@@ -310,6 +310,7 @@
 --   Shy.HUD.Corner(window, w, h) -> l, b, r, t   -- a window's own spot at the bottom right, clear of every piece
 --   Shy.HUD.Clear(l, b, r, t, except)            -- true if a rect overlaps no visible piece (ignoring `except`)
 --   Shy.HUD.Forget(box)   Shy.HUD.Fit(box, width)   Shy.HUD.SetDocked(box, on)   Shy.HUD.SetStill(box, on)
+--   Shy.HUD.LinkTopLeft(flag, ids, heights)      -- conversational views that share one top-left slot, synced both ways
 --   Shy.HUD.SetDocked(box, true, hold)   -- held in a deck that moves itself as one of its handles sizes it:
 --                                       -- hold(box, dx, dy, done), the UIParent units the side the handle doesn't
 --                                       -- move has drifted (the deck seats it by its foot); done once let go
@@ -6842,11 +6843,165 @@ end
 function HUD.Forget(box, size)
 	local saved = Saved(box)
 	if not saved then return end
-	saved.x, saved.y, saved.top, saved.dock, saved.dockTo, saved.along, saved.order, saved.off = nil, nil, nil, nil, nil, nil, nil, nil
+	saved.x, saved.y, saved.top, saved.foot, saved.snug, saved.dock, saved.dockTo, saved.along, saved.order, saved.off =
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 	Edge.Drop(saved)
 	if size then saved.scale, saved.w, saved.h = nil, nil, nil end
 	HUD.Apply(box)
+	if Edge.links and Edge.links.byId[box.id] then Edge.SyncGroup(box) end
 end
+
+-- Windows that are pages of one conversation share one top-left slot: dropping or resetting any member syncs the rest,
+-- and existing saves reconcile once per account (`flag`, via core:Once).
+Edge.links = { groups = {}, byId = {}, busy = false }
+
+function Edge.WriteLinked(hud, id, uiLeft, uiTop, defaultH)
+	if uiLeft == nil then
+		local saved = hud[id]
+		if not saved then return end
+		saved.x, saved.y, saved.top, saved.foot, saved.off = nil, nil, nil, nil, nil
+		saved.dock, saved.dockTo, saved.along, saved.snug, saved.order = nil, nil, nil, nil, nil
+		Edge.Drop(saved)
+		local target = hud == core.db.hud and HUD.Find(id) or nil
+		if target then
+			Tidy(target)
+		elseif next(saved) == nil then
+			hud[id] = nil
+		end
+		return
+	end
+	local target = hud == core.db.hud and HUD.Find(id) or nil
+	local saved = hud[id] or {}
+	hud[id] = saved
+	local s2 = target and Scaled(target) or saved.scale or 1
+	if issecretvalue(s2) or type(s2) ~= "number" or s2 <= 0 then s2 = 1 end
+	local th = target and target:GetHeight() or nil
+	if issecretvalue(th) or type(th) ~= "number" or th <= 0 then th = saved.h or defaultH or 600 end
+	saved.x = uiLeft / s2
+	saved.top = uiTop / s2
+	saved.y = saved.top - th
+	saved.foot = nil
+	saved.dock = (not target or target.dock ~= nil) and false or nil
+	saved.dockTo, saved.along, saved.snug, saved.order, saved.off = nil, nil, nil, nil, nil
+	Edge.Drop(saved)
+end
+
+function Edge.SyncGroup(box)
+	local links = Edge.links
+	if links.busy or not (box and box.id) then return end
+	local group = links.byId[box.id]
+	if not group or DockSide(box) then return end
+	local fromSaved = Saved(box)
+	local uiLeft, uiTop
+	if fromSaved and type(fromSaved.x) == "number" then
+		local left, top = box:GetLeft(), box:GetTop()
+		local s1 = Scaled(box)
+		if issecretvalue(s1) or type(s1) ~= "number" or s1 <= 0 then s1 = fromSaved.scale or 1 end
+		if not left or issecretvalue(left) or type(left) ~= "number" then left = fromSaved.x end
+		if not top or issecretvalue(top) or type(top) ~= "number" then
+			local h = box:GetHeight()
+			if issecretvalue(h) or type(h) ~= "number" or h <= 0 then h = fromSaved.h or group.heights[box.id] or 600 end
+			top = fromSaved.top or (type(fromSaved.y) == "number" and (fromSaved.y + h) or nil)
+		end
+		if not (left and top) then return end
+		uiLeft, uiTop = left * s1, top * s1
+	end
+	links.busy = true
+	local db = core.db
+	local activeHud = db and db.hud
+	if type(activeHud) == "table" then
+		for _, id in ipairs(group.ids) do
+			if id ~= box.id then Edge.WriteLinked(activeHud, id, uiLeft, uiTop, group.heights[id]) end
+		end
+	end
+	if db and type(db.layouts) == "table" then
+		for _, layoutHud in pairs(db.layouts) do
+			if type(layoutHud) == "table" and layoutHud ~= activeHud then
+				for _, id in ipairs(group.ids) do
+					if id ~= box.id then Edge.WriteLinked(layoutHud, id, uiLeft, uiTop, group.heights[id]) end
+				end
+			end
+		end
+	end
+	for _, id in ipairs(group.ids) do
+		if id ~= box.id then
+			local target = HUD.Find(id)
+			if target then
+				if not Busy(target) then HUD.Apply(target) end
+				if target.mover then Look(target) end
+				Told.Moved(target)
+			end
+		end
+	end
+	links.busy = false
+end
+
+function Edge.MigrateHud(hud, group)
+	if type(hud) ~= "table" then return false end
+	local srcId, src
+	for _, id in ipairs(group.ids) do
+		local entry = hud[id]
+		if type(entry) == "table" and type(entry.x) == "number" and not entry.dockTo and (entry.dock == nil or entry.dock == false) then
+			srcId, src = id, entry
+			break
+		end
+	end
+	if not src then return false end
+	local s1 = (type(src.scale) == "number" and src.scale > 0) and src.scale or 1
+	local h1 = (type(src.h) == "number" and src.h > 0) and src.h or group.heights[srcId] or 600
+	local srcTop = type(src.top) == "number" and src.top or (type(src.y) == "number" and (src.y + h1) or nil)
+	if not srcTop then return false end
+	local uiLeft, uiTop = src.x * s1, srcTop * s1
+	for _, id in ipairs(group.ids) do
+		Edge.WriteLinked(hud, id, uiLeft, uiTop, group.heights[id])
+	end
+	return true
+end
+
+function Edge.MigrateGroup(group)
+	if not (group.flag and core.db) then return end
+	local links = Edge.links
+	links.busy = true
+	core:Once(group.flag, function(db)
+		local activeHud = type(db.hud) == "table" and db.hud or nil
+		if activeHud then Edge.MigrateHud(activeHud, group) end
+		if type(db.layouts) == "table" then
+			for _, layoutHud in pairs(db.layouts) do
+				if type(layoutHud) == "table" and layoutHud ~= activeHud then
+					Edge.MigrateHud(layoutHud, group)
+				end
+			end
+		end
+	end)
+	for _, id in ipairs(group.ids) do
+		local target = HUD.Find(id)
+		if target and not Busy(target) then HUD.Apply(target) end
+	end
+	links.busy = false
+end
+
+function HUD.LinkTopLeft(flag, ids, heights)
+	if type(ids) ~= "table" or #ids < 2 then return end
+	if flag and core.keep then core.keep[flag] = true end
+	local group = { flag = flag, ids = ids, heights = heights or {} }
+	local links = Edge.links
+	links.groups[#links.groups + 1] = group
+	for _, id in ipairs(ids) do links.byId[id] = group end
+	if core.adopted then Edge.MigrateGroup(group) end
+end
+
+Shy:On("SHY_ADDON_LOADED", function(addon)
+	if addon ~= core then return end
+	for _, group in ipairs(Edge.links.groups) do Edge.MigrateGroup(group) end
+end)
+Shy:On("SHY_HUD_MOVED", Edge.SyncGroup)
+Shy:On("SHY_HUD_RESET", function(box, what)
+	if what ~= "size" then Edge.SyncGroup(box) end
+end)
+
+HUD.LinkTopLeft("npcTopLeftSync",
+	{ "shytalk.window", "shyskin.merchant", "shyskin.trainer", "shyskin.flights" },
+	{ ["shytalk.window"] = 600, ["shyskin.merchant"] = 600, ["shyskin.trainer"] = 560, ["shyskin.flights"] = 560 })
 
 -- A `dock` window docked on `side` ("LEFT", "RIGHT"; true: the side it stood on last, else its made one), or
 -- free where it stands now (false).

@@ -2039,6 +2039,7 @@ end
 
 local function Side(step)
 	return Tag(step, "completewith") ~= nil or Tag(step, "sticky") ~= nil
+		or (ns.elusiveActive == true and ns.ElusiveGuideStep(step))
 end
 
 local function Main()
@@ -3045,6 +3046,10 @@ end
 -- The live steps as last read (reads.live): what the reading read, the steps it found, and where you stood. While
 -- all of it reads the same, and you stand on the very spot, they stand as they are: nearly every distance the
 -- guide weighs is from where you stand.
+function G.InvalidateLive()
+	reads.live = nil
+end
+
 function reads.Stands()
 	local read = reads.live
 	local state = ns.char and ns.char.guide

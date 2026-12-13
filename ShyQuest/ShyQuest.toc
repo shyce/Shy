@@ -2,7 +2,7 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffQuest|r
 ## Notes: Your next quest step, the way there, and leveling guides |cff888888/shy quest|r
 ## Author: Shyce Cream
-## Version: 5.7.10
+## Version: 5.7.11
 ## X-Date: 2026-12-12
 ## IconTexture: Interface\AddOns\ShyQuest\Media\ShyQuestMarkColor
 ## Dependencies: ShyCore
@@ -11,7 +11,7 @@
 ## X-Shy-Feature: Quests
 ## X-Shy-Group: leveling
 ## X-Shy-With: ShyWay
-## OptionalDeps: ShyWay, ShyXP
+## OptionalDeps: ShyWay, ShyXP, ShyScanner
 ## Group: ShyCore
 ## SavedVariables: ShyQuestDB
 ## SavedVariablesPerCharacter: ShyQuestCharDB
@@ -117,3 +117,4 @@ LogRows.lua
 Offer.lua
 Survey.lua
 News.lua
+Scanner.lua

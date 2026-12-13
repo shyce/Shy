@@ -21,7 +21,6 @@ local L = ns.Layout
 local UI, Skin = Shy.UI, Shy.Skin
 
 local Auras = {}
-local SWIPE = 0.78   -- dark enough to set the elapsed part cleanly apart from the icon
 -- Rows are made ahead while one was wanted in the last `lately` seconds. A group added on the spot only while the
 -- frame has left what the dearest group lately took (`group`, ms; it forgets slowly: `forget` a group).
 local AHEAD = { lately = 120, group = 0, forget = 0.9 }
@@ -34,6 +33,7 @@ local WORDS = { world = true, justify = "CENTER" }
 local TIME = {}
 -- The number face at the usual size, made now: a row first made in a fight then pays for no font of its own.
 UI.NumberFont(L.AURA_TIME, "OUTLINE")
+UI.NumberFont(Shy.Slot.NumberSize(L.AURA_W - 2 * Shy.Slot.Face(L.AURA_W), Shy.Slot.WIDEST.stack, Shy.Slot.CountSize(L.AURA_W), Shy.Per(UIParent)), "OUTLINE")
 local function Kit(scale)
 	local most = ns.T.db.auraText or L.AURA_TIME
 	local key = scale * 100 + most
@@ -43,12 +43,15 @@ local function Kit(scale)
 	local trim, Slot = UI.ICON_TRIM, Shy.Slot
 	-- A square icon cropped to the button's aspect, inside the icon's own border.
 	local crop = (1 - h / w) / 2 * (trim[2] - trim[1])
-	-- The time at the foot and the count at the top right, at the size the widest of each fits across the whole icon
-	-- (a plate draws about a pixel a unit): inside the edge's face it came out too small to read.
-	local size = Slot.NumberSize(w, Slot.WIDEST.time, most, 1)
-	local timeSide, timeX, timeY = Slot.NumberSeat("BOTTOM", L.AURA_FACE + 1, size)
-	local countSide, countX, countY = Slot.NumberSeat("TOPRIGHT", L.AURA_FACE + 1, size)
-	kit = { w = w, h = h, coords = { trim[1], trim[2], trim[3] + crop, trim[4] - crop }, font = UI.NumberFont(size, "OUTLINE"),
+	local per = Shy.Per(UIParent)
+	local px = per and 1 / per or 1
+	-- Match ShyBuffs' in-icon time and count sizing so nameplate and unit-frame auras read identically.
+	local size = math.min(Slot.NumberSize(w, "90s", most, per), Slot.NumberSize(w + L.AURA_GAP - px, Slot.WIDEST.time, most, per))
+	local countSize = Slot.NumberSize(w - 2 * Slot.Face(w), Slot.WIDEST.stack, Slot.CountSize(w), per)
+	local timeSide, timeX, timeY = Slot.NumberSeat("BOTTOM", px, size, nil, Slot.Face(w) * 0.5 + px)
+	local countSide, countX, countY = Slot.NumberSeat("TOPRIGHT", Slot.Face(w) + px, countSize)
+	kit = { w = w, h = h, coords = { trim[1], trim[2], trim[3] + crop, trim[4] - crop },
+		font = UI.NumberFont(size, "OUTLINE"), countFont = UI.NumberFont(countSize, "OUTLINE"),
 		time = { timeSide, timeX, timeY }, count = { countSide, countX, countY } }
 	kits[key] = kit
 	TIME.textFormatter = TIME.textFormatter or UI.AuraTime()   -- "28s", not the game's wider "28 s"
@@ -58,21 +61,20 @@ end
 -- A button's time and count in its kit's font, at its seats: as it is made, and again when the number size changes.
 function Auras.Numbers(p, kit)
 	p.time:SetFontObject(kit.font)
-	p.count:SetFontObject(kit.font)
+	p.count:SetFontObject(kit.countFont)
 	local at = kit.time
 	p.time:ClearAllPoints()
-	p.time:SetPoint(at[1], p.over, "BOTTOM", at[2], at[3])
+	p.time:SetPoint(at[1], p.icon, "BOTTOM", at[2], at[3])
 	at = kit.count
 	p.count:ClearAllPoints()
-	p.count:SetPoint(at[1], p.over, "TOPRIGHT", at[2], at[3])
+	p.count:SetPoint(at[1], p.icon, "TOPRIGHT", at[2], at[3])
 end
 
 -- rim: the border's color table (kept by reference so it follows the theme).
 local function Pieces(frame, kit, rim)
 	frame:SetSize(kit.w, kit.h)
 	local icon = frame:CreateTexture(nil, "ARTWORK")
-	icon:SetPoint("TOPLEFT", 1, -1)
-	icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	icon:SetAllPoints()
 	local c = kit.coords
 	icon:SetTexCoord(c[1], c[2], c[3], c[4])
 	local cooldown = CreateFrame("Cooldown", nil, frame, "CooldownFrameTemplate")
@@ -81,21 +83,22 @@ local function Pieces(frame, kit, rim)
 	cooldown:SetDrawEdge(true)
 	cooldown:SetDrawBling(false)
 	cooldown:SetHideCountdownNumbers(true)   -- the time is our own text
-	cooldown:SetSwipeColor(0, 0, 0, SWIPE)
+	local swipe = Shy.Theme.SWIPE
+	cooldown:SetSwipeColor(swipe[1], swipe[2], swipe[3], swipe[4])
 	local over = CreateFrame("Frame", nil, frame)
 	over:SetAllPoints()
 	over:SetFrameLevel(cooldown:GetFrameLevel() + 1)
 	local edge = over:CreateTexture(nil, "BORDER")
 	edge:SetAllPoints()
-	edge:SetTexture(L.EDGE)
-	edge:SetTextureSliceMargins(L.EDGE_SLICE, L.EDGE_SLICE, L.EDGE_SLICE, L.EDGE_SLICE)
+	edge:SetTexture(Skin.FRAME)
+	edge:SetTextureSliceMargins(Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE, Skin.FRAME_SLICE)
 	edge:SetVertexColor(rim[1], rim[2], rim[3])
 	local time = UI.Words(over, kit.font, nil, WORDS)
 	local at = kit.time
-	time:SetPoint(at[1], over, "BOTTOM", at[2], at[3])
-	local count = UI.Words(over, kit.font, nil, WORDS)
+	time:SetPoint(at[1], icon, "BOTTOM", at[2], at[3])
+	local count = UI.Words(over, kit.countFont, nil, WORDS)
 	at = kit.count
-	count:SetPoint(at[1], over, "TOPRIGHT", at[2], at[3])
+	count:SetPoint(at[1], icon, "TOPRIGHT", at[2], at[3])
 	return { icon = icon, cooldown = cooldown, over = over, edge = edge, time = time, count = count, rim = rim }
 end
 

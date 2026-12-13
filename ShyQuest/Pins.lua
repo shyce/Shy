@@ -2515,7 +2515,7 @@ local function NoteFor(stop, drawn, names)
 	end
 	local listed = {}
 	for i = 1, math.min(PIN.names, #names) do listed[i] = names[i] end
-	local text = table.concat(listed, ", ")
+	local text = #listed > 0 and table.concat(listed, ", ") or who
 	if #names > PIN.names then text = ("%s and %d more"):format(text, #names - PIN.names) end
 	return "Where to look: " .. UI.Wrap(C.hot, text)
 end
@@ -3749,12 +3749,36 @@ local function Asking(mini)
 	if not mini then return over.log end
 end
 
+-- A kept pickup or guide step whose every task/pickup is already accepted or finished: drop it automatically.
+local function StaleKeep(stop)
+	if not stop or stop.kind == "found" then return false end
+	if stop.view and stop.view.lines then
+		local any = false
+		for _, line in ipairs(stop.view.lines) do
+			if not line.done then return false end
+			any = true
+		end
+		if any then return true end
+	end
+	if stop.kind == "pickup" and stop.actions and stop.actions[1] then
+		for _, action in ipairs(stop.actions) do
+			if action.kind ~= "pickup" or (not L.Has(action.id) and not L.Done(action.id)) then
+				return false
+			end
+		end
+		return true
+	end
+	return false
+end
+
 -- The ground on the world map, for the layout LayMap left: the clicked pin's quests (with the note),
 -- or a search result; over that the hovered pin's (no note); with neither, the leading stop's.
 -- Nothing is drawn for the other quests (look.rest is kept for Ground.Map, which no longer reads it).
 local function LightMap()
 	if not layer or not layer:IsVisible() or not look.width then return end
 	local rest, width, height = look.rest, look.width, look.height
+	if found and StaleKeep(found) then found = nil end
+	if look.map and StaleKeep(look.map) then look.map, picked = nil, nil end
 	local kept = look.map or found
 	if kept then
 		Note(NoteFor(kept, Shade(kept, false, rest, width, height, true)))
@@ -4609,10 +4633,13 @@ function ns.LightQuest(stop)
 	LightMap()
 end
 
+local keptFromLog
 function ns.KeepQuest(stop)
 	if stop then
+		keptFromLog = stop
 		found, picked = stop, nil
-	elseif found and found.log then
+	elseif found and (found.log or found == keptFromLog) then
+		keptFromLog = nil
 		found = nil
 	else
 		return

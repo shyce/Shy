@@ -405,7 +405,7 @@ local function Plate()
 	plate.level = UI.Words(plate.words, UI.TextFont(UI.TYPE.note, "OUTLINE"), nil, { world = true, justify = "CENTER" })
 	plate.level:SetJustifyH("LEFT")
 	plate.rows = {}
-	for i = 1, 2 do
+	for i = 1, 3 do
 		local row = CreateFrame("Frame", nil, plate.words)
 		row:SetHeight(16)
 		row.glyph = row:CreateTexture(nil, "OVERLAY")
@@ -476,6 +476,28 @@ local function LayWords(wide)
 	return y
 end
 
+local function Scanner()
+	local s = Shy.addons.Scanner
+	return s and not s.asleep and s.Rares and s or nil
+end
+
+local function SeenWords(rare)
+	local scanner = rare and rare.id and Scanner()
+	if not scanner then return nil, nil end
+	if scanner.Muted and scanner:Muted(rare.id) then
+		return "muted", "Alerts muted"
+	end
+	local seen = scanner.Seen and scanner:Seen(rare.id)
+	local wall = seen and seen.wall
+	if not wall then return nil, nil end
+	local now = time and time() or 0
+	local ago = math.max(0, now - wall)
+	if ago < 60 then return "signal", "Spotted just now" end
+	if ago < 3600 then return "signal", ("Spotted %dm ago"):format(math.floor(ago / 60)) end
+	if ago < 86400 then return "signal", ("Spotted %dh ago"):format(math.floor(ago / 3600)) end
+	return nil, nil
+end
+
 -- again: the same rare, its words said anew (who you are led to changed): its model stays as it stands.
 local function LayPlate(mark, aim, again)
 	local rare = mark.rare
@@ -497,6 +519,8 @@ local function LayPlate(mark, aim, again)
 	Words(plate.rows[1], "go", leading or mark.path and "Walks the path lit on the map"
 		or places > 1 and ("Turns up in %d places"):format(places) or nil)
 	Words(plate.rows[2], "clock", nil)
+	local seenGlyph, seenText = SeenWords(rare)
+	Words(plate.rows[3], seenGlyph or "signal", seenText)
 	-- (No button where nothing can lead; led to its last place, there is no next.)
 	local can = ns.Hunt ~= nil and ns.Hunt.Can()
 	plate.go:SetShown(can and (not now or now.at < #now.places))
@@ -697,7 +721,12 @@ local function Name(mark)
 	if held or not rare then return end
 	Charge(mark, 1)
 	local hints = { { "left", "Look at it" } }
-	if ns.Hunt and ns.Hunt.Can() then hints[2] = { "right", "Take me there" } end
+	local scanner = Scanner()
+	if ns.Hunt and ns.Hunt.Can() then
+		hints[2] = { "right", "Take me there" }
+	elseif scanner and scanner.Muted then
+		hints[2] = { "right", scanner:Muted(rare.id) and "Unmute alerts" or "Mute alerts" }
+	end
 	UI.Tip(mark, rare.name, rare.level and (rare.level:gsub("^level", "Level")) or "Rare", { side = "TOP", hints = hints })
 end
 
@@ -706,7 +735,8 @@ end
 local function Menu(mark)
 	local lines = Shy.PlaceLines and Shy.PlaceLines.Any() and Shy.PlaceLines or nil
 	local hunt = ns.Hunt and ns.Hunt.Can()
-	if not (mark.rare and (hunt or lines)) then return Look(mark) end
+	local scanner = Scanner()
+	if not (mark.rare and (hunt or scanner or lines)) then return Look(mark) end
 	UI.TipHide(mark, true)
 	UI.DropMenu(mark, function(root)
 		root:CreateTitle(mark.rare.name)
@@ -716,6 +746,13 @@ local function Menu(mark)
 		elseif now then
 			if now.at < #now.places then root:CreateButton("Next place", function() ns.Hunt.Next() end):SetPrimary() end
 			root:CreateButton("Stop looking", function() ns.Hunt.Stop() end)
+		end
+		if scanner and scanner.Muted and scanner.SetMuted and mark.rare.id then
+			local id = mark.rare.id
+			local muted = scanner:Muted(id)
+			root:CreateButton(muted and "Unmute alerts" or "Mute alerts", function()
+				scanner:SetMuted(id, not muted)
+			end)
 		end
 		if lines then lines.Write(root, { map = View.Map(), x = mark.x, y = mark.y, title = mark.rare.name, npc = mark.rare.id }) end
 	end)
@@ -823,7 +860,70 @@ function Stand()
 end
 
 local laidAt                -- your level as the marks were laid (their colors go by it)
-local laidWith              -- whether ShyQuest was there to tell them
+local laidWith              -- which addon supplied the zone's rares ("quest" | "scanner" | false)
+
+local RANKS = { [1] = "elite", [2] = "rare elite", [3] = "boss", [4] = "rare" }
+
+local function RaresProvider()
+	local quest = Shy.addons.Quest
+	if quest and not quest.asleep and quest.Rares then return "quest", quest end
+	local scanner = Scanner()
+	if scanner then return "scanner", scanner end
+	return false, nil
+end
+
+local function HostileRare(c)
+	if not c or not c.side then return true end
+	local faction = UnitFactionGroup and UnitFactionGroup("player")
+	if issecretvalue(faction) or type(faction) ~= "string" then return true end
+	local letter = faction == "Alliance" and "A" or faction == "Horde" and "H" or nil
+	return not letter or not c.side:find(letter, 1, true)
+end
+
+local function ScaleCoords(src)
+	if not src or #src < 2 then return nil end
+	local out = {}
+	for i = 1, #src - 1, 2 do
+		out[i] = math.floor(src[i] * 9999 + 0.5)
+		out[i + 1] = math.floor(src[i + 1] * 9999 + 0.5)
+	end
+	return out
+end
+
+local function AdaptScannerRares(scanner, map)
+	local raw = scanner:Rares(map)
+	if not raw or #raw == 0 then return {} end
+	local out = {}
+	for _, c in ipairs(raw) do
+		if HostileRare(c) then
+			local pts = ScaleCoords(c.places and c.places[map])
+			local walk = ScaleCoords(c.paths and c.paths[map])
+			local path = walk and #walk >= 4 and { walk } or nil
+			if (pts and #pts >= 2) or path then
+				local hi = c.maxLevel or 0
+				local lo = (c.minLevel and c.minLevel > 0) and c.minLevel or hi
+				local lvl
+				if hi > 0 then
+					local span = lo == hi and tostring(hi) or (lo .. "-" .. hi)
+					local rank = RANKS[c.rank] or "rare"
+					lvl = "Level " .. span .. " " .. rank
+				end
+				out[#out + 1] = {
+					id = c.id,
+					name = c.name,
+					level = lvl,
+					low = lo,
+					high = hi,
+					rank = c.rank,
+					points = pts or {},
+					path = path,
+					display = c.display,
+				}
+			end
+		end
+	end
+	return out
+end
 
 local laying = 0            -- the laying under way: one begun again ends the last
 
@@ -864,7 +964,7 @@ local function LaySome()
 	laying = laying + 1
 	local mine, at = laying, 0
 	local map = View.Map()
-	local quest = Shy.addons.Quest
+	local source, provider = RaresProvider()
 	local info = map and Shy.MapInfo(map)
 	local list, now
 	local function Done()
@@ -875,10 +975,10 @@ local function LaySome()
 		end
 		Stand()
 		if sheet then LayLines() end
-		laidAt, laidWith = UnitLevel("player"), quest ~= nil
+		laidAt, laidWith = UnitLevel("player"), source
 		return nil
 	end
-	if not (View.IsOpen() and T.db.rares and quest and quest.Rares and info and info.mapType == Enum.UIMapType.Zone) then
+	if not (View.IsOpen() and T.db.rares and provider and info and info.mapType == Enum.UIMapType.Zone) then
 		return Done()
 	end
 	local function Next()
@@ -893,7 +993,8 @@ local function LaySome()
 	end
 	return function()
 		if mine ~= laying then return nil end
-		list, now = quest:Rares(map), ns.Hunt and ns.Hunt.Now()
+		list = source == "quest" and provider:Rares(map) or AdaptScannerRares(provider, map)
+		now = ns.Hunt and ns.Hunt.Now()
 		if not list then return Done end
 		return Next
 	end
@@ -1015,7 +1116,7 @@ local layer = ns.Layer({
 	id = "rares",
 	later = true,
 	keep = true,
-	Kept = function() return laidAt == UnitLevel("player") and laidWith == (Shy.addons.Quest ~= nil) end,
+	Kept = function() return laidAt == UnitLevel("player") and laidWith == (RaresProvider()) end,
 	Use = function(on)
 		if on and not sheet then Build() end
 		if not on then Lay() end
@@ -1046,12 +1147,21 @@ ns.OnApply(function()
 	if View.Again(layer) then Lay() end
 end)
 
--- (ShyQuest turned off or on while the map is open: its rares go or come.)
+-- (ShyQuest or ShyScanner turned off or on while the map is open: its rares go or come.)
 local function Joined()
-	if laidWith ~= (Shy.addons.Quest ~= nil) and View.Again(layer) then Lay() end
+	if laidWith ~= (RaresProvider()) and View.Again(layer) then Lay() end
 end
 Shy:On("SHY_SLEPT", Joined)
 Shy:On("SHY_JOINED", Joined)
+Shy:On("SHY_SCANNER_STATE", Joined)
+
+local function RefreshHeld(id)
+	if held and held.rare and held.rare.id == id and plate and plate.rect and View.Again(layer) then
+		LayPlate(held, { side = plate.side, rect = plate.rect }, true)
+	end
+end
+Shy:On("SHY_SCANNER_SEEN", function(sighting) if sighting then RefreshHeld(sighting.id) end end)
+Shy:On("SHY_SCANNER_MUTED", function(id) RefreshHeld(id) end)
 
 -- Who you are led to changed: the marks say so. With one looked at, its words now and the marks once it is let go.
 if ns.Hunt then

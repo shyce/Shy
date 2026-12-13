@@ -68,7 +68,7 @@ local inTimes = setmetatable({}, { __mode = "k" })   -- font string -> { cell, s
 function K.InTime(fs, cell, size, gap)
 	local per = Shy.Per(UIParent)
 	local px = per and 1 / per or 1
-	local most = ns.T.db.frameText or 10
+	local most = ns.T.db.frameText or 11
 	local text = math.min(Slot.NumberSize(size, "90s", most, per), Slot.NumberSize(size + gap - px, Slot.WIDEST.time, most, per))
 	fs:SetFontObject(UI.NumberFont(text, "OUTLINE"))
 	UI.Ink(fs, INK)   -- (a font object brings its own color)
@@ -157,7 +157,7 @@ end)
 
 local SOLID = "Interface\\Buttons\\WHITE8X8"
 K.DRAIN = 4                          -- what a drain takes under an icon: its gap and its hair
-local ARRIVE_X, ARRIVE_TIME = 10, 0.3   -- how far one arriving slides in, and how long it takes
+local ARRIVE_TIME = 0.3   -- how long one arriving takes to fade in
 local SWEEP_W, SWEEP_TIME, SWEEP_DELAY = 22, 0.5, 0.12   -- the light across one arriving
 local GOLDEN = {}   -- the time's binding, gold when nearly out (made on first use: the theme is ready then)
 
@@ -185,6 +185,7 @@ end
 -- whatever it is: on a frame's row, what is yours among everyone's.
 local function Drain(button, cell, debuff, foot)
 	local bar = CreateFrame("StatusBar", nil, button)
+	Shy.Scriptless(bar)
 	if cell then
 		bar:SetPoint("BOTTOMLEFT", cell, "BOTTOMRIGHT", K.PILL_PAD + 1, 0)
 		bar:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -(K.PILL_PAD + 1), K.PILL_PAD)
@@ -220,6 +221,7 @@ K.PILL_PAD = 2   -- round the icon inside a pill
 -- On a frame of its own under the icon: the game draws no texture made on its button itself.
 local function Pill(button, debuff, steel)
 	local plate = CreateFrame("Frame", nil, button)
+	Shy.Scriptless(plate)
 	plate:SetAllPoints()
 	plate:SetFrameLevel(button:GetFrameLevel())
 	local fill = plate:CreateTexture(nil, "BACKGROUND")
@@ -243,35 +245,21 @@ local function Pill(button, debuff, steel)
 	return plate
 end
 
--- Every arrival made, so they can be hushed (below): { from, back, fade, sheen, shelf }.
+-- Every arrival made, so they can be hushed (below): { fade, sheen }.
 local arrivals = {}
-local shelfFrom = {}  -- row -> the side its arrivals come from: 1 from the right, -1 from the left (K.ArriveFrom)
 
--- One that comes in slides from the minimap's side as it shows, and a light crosses its icon. The game plays
--- both when the aura is first shown; they must belong to a child of the button, and may move the button.
--- `shelf`: the shelf's row it stands in, which it comes in from the start of.
-local function Arrive(button, cell, shelf)
-	local x = ARRIVE_X * (shelf and shelfFrom[shelf] or 1)
+-- One that comes in fades up as it shows, and a light crosses its icon. The game plays both when the aura is
+-- first shown, before it lays the row out: never translate the button itself, or its words fly from the old
+-- slot to the new one while the container moves it.
+local function Arrive(button, cell)
 	local motion = CreateFrame("Frame", nil, button)
-	local slide = motion:CreateAnimationGroup()
-	local from = slide:CreateAnimation("Translation")
-	from:SetTarget(button)
-	from:SetOffset(x, 0)
-	from:SetDuration(0)
-	from:SetOrder(1)
-	local back = slide:CreateAnimation("Translation")
-	back:SetTarget(button)
-	back:SetOffset(-x, 0)
-	back:SetDuration(ARRIVE_TIME)
-	back:SetSmoothing("OUT")
-	back:SetOrder(2)
-	local fade = slide:CreateAnimation("Alpha")
+	local appear = motion:CreateAnimationGroup()
+	local fade = appear:CreateAnimation("Alpha")
 	fade:SetTarget(button)
 	fade:SetFromAlpha(0)
 	fade:SetToAlpha(1)
 	fade:SetDuration(ARRIVE_TIME)
-	fade:SetOrder(2)
-	button:AddAuraShownAnimation(slide)
+	button:AddAuraShownAnimation(appear)
 	local clip = CreateFrame("Frame", nil, button)
 	clip:SetAllPoints(cell)
 	clip:SetClipsChildren(true)
@@ -289,22 +277,18 @@ local function Arrive(button, cell, shelf)
 	cross:SetStartDelay(SWEEP_DELAY)
 	cross:SetSmoothing("OUT")
 	button:AddAuraShownAnimation(sweep)
-	arrivals[#arrivals + 1] = { from = from, back = back, fade = fade, sheen = sheen, shelf = shelf }
+	arrivals[#arrivals + 1] = { fade = fade, sheen = sheen }
 end
 
 -- The game shows every icon again when it rebuilds a container: on UNIT_FLAGS and UNIT_FACTION of yours (it
 -- watches those for any group filtered by spell, as the shelf's never-ending buffs are), and when a group's
--- filters change. It hides each icon and shows it again, which plays its arrival as though the aura had just come:
--- every buff slid in again on leaving a fight or looting. Around those rebuilds the arrivals are hushed (they play
--- with nothing moving and no light) and given back a moment later, so only an aura that comes slides in.
--- They are our own animations, told only while auras can be read.
+-- filters change. It hides each icon and shows it again, which plays its arrival as though the aura had just come.
+-- Around those rebuilds the arrivals are hushed (they play at full alpha with no light) and given back a moment
+-- later, so only an aura that comes lights up. They are our own animations, told only while auras can be read.
 local HUSH = 0.6
 local hushed, hushes = false, 0
 local function Voice(on)
 	for _, a in ipairs(arrivals) do
-		local x = on and ARRIVE_X * (a.shelf and shelfFrom[a.shelf] or 1) or 0
-		pcall(a.from.SetOffset, a.from, x, 0)
-		pcall(a.back.SetOffset, a.back, -x, 0)
 		pcall(a.fade.SetFromAlpha, a.fade, on and 0 or 1)
 		pcall(a.sheen.SetAlpha, a.sheen, on and 0.8 or 0)
 	end
@@ -333,21 +317,15 @@ function K.Hush()
 end
 function K.Hushed() return hushed end
 
--- A shelf row's arrivals come from the right (1) or the left (-1): the side its pull is on.
-function K.ArriveFrom(row, sign)
-	if sign == (shelfFrom[row] or 1) then return end
-	shelfFrom[row] = sign
-	ns.WhenFree("arrive-from", function()
-		if not hushed then Voice(true) end
-	end)
-end
+function K.ArriveFrom() end
 
--- The rebuilds the game makes on its own. At a fight's end the flags may change while auras are still kept from
--- us: the end of the fight hushes too, before the container's next frame redraws.
+-- The rebuilds the game makes on its own. At a fight's end the flags and regen clear while auras are still kept
+-- from us, so we hush again as restrictions lift before the container's next frame redraws.
 local rebuilds = CreateFrame("Frame")
 rebuilds:RegisterUnitEvent("UNIT_FLAGS", "player")
 rebuilds:RegisterUnitEvent("UNIT_FACTION", "player")
 rebuilds:RegisterEvent("PLAYER_REGEN_ENABLED")
+rebuilds:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
 rebuilds:SetScript("OnEvent", function() K.Hush() end)
 
 -- A button is the game's: it runs no script of ours and its own tooltip takes no lines (see K.Tip).
@@ -377,6 +355,7 @@ function K.Maker(spec)
 		local cell = button
 		if spec.pill then
 			cell = CreateFrame("Frame", nil, button)
+			Shy.Scriptless(cell)
 			cell:SetSize(size, size)
 			cell:SetPoint("LEFT", button, "LEFT", pad, 0)
 			cell:SetFrameLevel(button:GetFrameLevel() + 1)
@@ -389,6 +368,7 @@ function K.Maker(spec)
 		local cooldown
 		if not spec.plain then
 			cooldown = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
+			Shy.Scriptless(cooldown)
 			cooldown:SetAllPoints(icon)
 			cooldown:SetDrawBling(false)
 			cooldown:SetDrawEdge(false)
@@ -410,6 +390,7 @@ function K.Maker(spec)
 			end
 		end
 		local over = CreateFrame("Frame", nil, button)
+		Shy.Scriptless(over)
 		over:SetAllPoints()
 		over:SetFrameLevel((cooldown or cell):GetFrameLevel() + 1)
 
@@ -549,6 +530,7 @@ function K.BarMaker(spec)
 		button:SetSize(spec.width, height)
 		-- The icon, in a slot of its own at the left end.
 		local cell = CreateFrame("Frame", nil, button)
+		Shy.Scriptless(cell)
 		cell:SetSize(height, height)
 		cell:SetPoint("LEFT", button, "LEFT", 0, 0)
 		local icon = cell:CreateTexture(nil, "ARTWORK")
@@ -558,6 +540,7 @@ function K.BarMaker(spec)
 		button:SetIcon(icon)
 		-- The bar, from the icon to the right end.
 		local bar = CreateFrame("StatusBar", nil, button)
+		Shy.Scriptless(bar)
 		bar:SetPoint("TOPLEFT", cell, "TOPRIGHT", K.SEAM, 0)
 		bar:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 0)
 		Skin.HatchBar(bar)
@@ -586,6 +569,7 @@ function K.BarMaker(spec)
 			bar:SetValue(1)
 		end
 		local over = CreateFrame("Frame", nil, button)
+		Shy.Scriptless(over)
 		over:SetAllPoints()
 		over:SetFrameLevel(bar:GetFrameLevel() + 1)
 		local time

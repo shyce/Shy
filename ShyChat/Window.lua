@@ -154,11 +154,13 @@ local function RecallButton()
 	recall:Hide()
 	-- The binding click ran the command. Close the box the way a sent line does, without touching
 	-- its channel (that attribute has to stay the game's).
-	recall:SetScript("PostClick", function()
+	recall:SetScript("PostClick", function(self)
 		local box = armedBox
+		local text = armedText or self:GetAttribute("macrotext")
 		if box then placed[box] = nil end
 		Unbind()
 		if box then
+			RememberTyped(box, text)
 			box:SetText("")
 			if not own[box] then box:Hide() end
 		end
@@ -268,6 +270,7 @@ local function HookCommands(editBox)
 		end
 	end)
 	editBox:HookScript("OnEditFocusLost", function(self)
+		browsing[self] = nil
 		if handing or self ~= armedBox then return end
 		Unbind()
 	end)

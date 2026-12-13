@@ -2960,17 +2960,18 @@ function Hover.Beside(index, content, opts)
 	f.of = of
 	f:SetScale(scale)
 	f:ClearAllPoints()
-	-- The second goes past the first; the first on the side with room for all of them.
+	-- Each card's housing extends PLATE.house past its frame, so keep 2 * PLATE.house + 2 between frame edges.
+	local gap = 2 * PLATE.house + 2
 	local first, to = beside[1], of
 	if first and first ~= f and first:IsShown() and first.of == of then
 		to, f.side = first, first.side
 	else
-		f.side = Roomy(of, (width + 2) * (opts.count or 1) * scale, of.side)
+		f.side = Roomy(of, (width + gap) * (opts.count or 1) * scale, of.side)
 	end
 	if f.side == "LEFT" then
-		f:SetPoint("TOPRIGHT", to, "TOPLEFT", -2, 0)
+		f:SetPoint("TOPRIGHT", to, "TOPLEFT", -gap, 0)
 	else
-		f:SetPoint("TOPLEFT", to, "TOPRIGHT", 2, 0)
+		f:SetPoint("TOPLEFT", to, "TOPRIGHT", gap, 0)
 	end
 	f.rising = of.rising   -- fades in with its host
 	f:SetAlpha(of.rising and of:GetAlpha() or 1)

@@ -897,6 +897,7 @@ function Shop.Desk(def)
 				},
 			},
 		},
+		hang = true,
 		grip = { flow = function() if def.flow then def.flow() end end, min = { least[1], least[2] } },
 		-- Closed by its ×: they are left, as the game's window leaves them.
 		onClose = function()

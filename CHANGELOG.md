@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.7.11 (12 Dec 2026)
+
+### Added
+- **ShyMaps:** Rare pins show when a creature was last spotted and let you mute or unmute its alerts
+- **ShyQuest:** Scattered quest mobs watch for themselves while you level instead of dragging you across the zone, and mark their quests
+- **ShyScanner:** Alerts you when rare creatures or elusive quest spawns appear nearby, with a 3D target button and nameplate marks
+
+### Changed
+- **ShyCore:** Moving your quest, vendor, trainer or flight window lines up the rest by their top-left corner
+- **ShyMaps:** Rare creature markers wear a chiseled silver dragon crest
+- **ShyPlates:** Nameplate buff and debuff icons are square with the same frame, swipe and number sizing as unit frames
+
+### Fixed
+- **Range Indicator:** New font did not support old range indicator icon
+- **ShyBuffs:** Buff and portrait cooldown child frames could cause taint in combat, and frame timer numbers default to 11 now
+- **ShyBuffs:** New buffs slid across their timers and replayed their flash after combat. They fade in place now
+- **ShyChat:** Recalling a slash command or clicking out of chat left Up mid-list. Pressing Up starts at your latest line now
+- **ShyQuest:** The quest log could stop scrolling to the bottom after quests changed. It updates its scroll range now
+
 ## 5.7.10 (12 Dec 2026)
 
 ### Added

@@ -188,8 +188,16 @@ local function Group()
 	end
 end
 
+local function NearbyMarkLines()
+	local sc = Shy.addons and Shy.addons.Scanner
+	if sc and not sc.asleep and sc.MarkMacroLines then
+		return sc:MarkMacroLines(130)
+	end
+	return nil
+end
+
 local function Signature()
-	local parts = { tostring(Setting("marks") and not IsInGroup()), tostring(Setting("marks")) }
+	local parts = { tostring(Setting("marks") and not IsInGroup()), tostring(Setting("marks")), NearbyMarkLines() or "" }
 	for _, use in ipairs(uses) do parts[#parts + 1] = use.kind .. tostring(use.id) end
 	for _, target in ipairs(targets) do parts[#parts + 1] = target.kind .. target.name .. "@" .. (groups[target.name] or "") end
 	return table.concat(parts, "|")
@@ -576,13 +584,17 @@ local function Apply()
 			line:SetShown(target ~= nil and line.group == nil)
 			if target then
 				local marker = markers[target.name]
-				local text ="/cleartarget\n/targetexact " .. target.name
-				-- "!" keeps a marker that is already set instead of toggling it off.
-				if marking then text = text .. "\n/tm !" .. marker end
+				local extraMarks = marking and NearbyMarkLines() or nil
+				local text = "/cleartarget\n/targetexact " .. target.name
+				-- "!" keeps a marker that is already set instead of toggling it off; [@target,exists,nodead] suppresses
+				-- "You can't do that right now." when no matching creature is within range.
+				if marking then text = text .. "\n/tm [@target,exists,nodead] !" .. marker end
+				if extraMarks and (#text + 1 + #extraMarks) <= 245 then text = extraMarks .. "\n" .. text end
 				line:SetAttribute("macrotext", text)
 				-- A right click marks it whoever you are with (the mark is for them to see) and pings it (Ping).
 				local shout = "/cleartarget\n/targetexact " .. target.name
-				if Setting("marks") then shout = shout .. "\n/tm !" .. marker end
+				if Setting("marks") then shout = shout .. "\n/tm [@target,exists,nodead] !" .. marker end
+				if extraMarks and (#shout + 1 + #extraMarks) <= 245 then shout = extraMarks .. "\n" .. shout end
 				line:SetAttribute("macrotext2", shout)
 				line.mark:SetTexture(RAID_ICON .. marker)
 				line.mark:SetDesaturated(not marking)
@@ -757,6 +769,9 @@ Shy:On("SHY_LOGIN", function()
 		return not still
 	end)
 	for _, event in ipairs(settle.EVENTS) do Shy:On(event, Settle) end
+	Shy:On("SHY_SCANNER_MARKS", function()
+		if box and not InCombatLockdown() then Apply() else dirty = true end
+	end)
 end)
 
 ns.GuideButtons = {

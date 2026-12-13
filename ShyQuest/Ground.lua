@@ -310,7 +310,7 @@ end
 --   What it returns is its own, filled again at its next call: keep what you need of it before then (Prepare).
 -- (Its helpers read and fill OF, so a call makes nothing of its own. Each what it makes is kept by what it is of.)
 local OF = { lists = {}, names = {}, whats = {}, seen = {}, named = {}, asked = {}, NONE = {}, more = {}, called = {},
-	kills = setmetatable({}, { __mode = "k" }), starts = setmetatable({}, { __mode = "k" }) }
+	groundNames = {}, kills = setmetatable({}, { __mode = "k" }), starts = setmetatable({}, { __mode = "k" }) }
 -- what: one { how, name } for all of `more`, or one for each of them by index.
 function OF.Take(more, called, what)
 	local lists, whats, seen = OF.lists, OF.whats, OF.seen
@@ -341,13 +341,44 @@ function OF.Quest(id, objective)
 	OF.asked[key] = true
 	OF.Take(R.Ground(id, objective))
 end
+-- Whether a quest starts only from an item that the player hasn't looted or accepted yet.
+function OF.AwaitsStarterItem(id)
+	if not id or L.Has(id) or L.Done(id) then return false end
+	local quest = D.Quest(id)
+	if not (quest and quest.starts and quest.starts[1]) then return false end
+	local hasItem = false
+	for _, token in ipairs(quest.starts) do
+		if token.kind ~= "i" then return false end
+		hasItem = true
+		if (C_Item.GetItemCount(token.id) or 0) > 0 then return false end
+	end
+	return hasItem
+end
+-- Take R.GroundOf's lists while also recording each source's name so "Where to look:" is never blank.
+function OF.TakeGroundOf(token)
+	local lists, called, from = R.GroundOf(token)
+	if (not called or not called[1]) and from then
+		local buf, n = OF.groundNames, 0
+		for i = 1, #lists do
+			local w = from[i]
+			if w and w.name and w.name ~= "" then
+				n = n + 1
+				buf[n] = w.name
+			end
+		end
+		for i = n + 1, #buf do buf[i] = nil end
+		called = buf
+	end
+	OF.Take(lists, called, from)
+end
 -- A quest started by an object with spread-out spawns: it is at one of them, so all are shown, live
 -- or not. An NPC or a fixed object has its pin only. One started by an item: wherever the item is
--- had (who drops it, what holds it, who sells it), as an objective's item is.
+-- had (who drops it, what holds it, who sells it), only while the quest isn't started and the item isn't carried.
 function OF.Starter(id)
+	if not id or L.Has(id) or L.Done(id) then return end
 	local quest = D.Quest(id)
 	for _, token in ipairs(quest and quest.starts or OF.NONE) do
-		if token.kind == "i" then OF.Take(R.GroundOf(token)) end
+		if token.kind == "i" and (C_Item.GetItemCount(token.id) or 0) == 0 then OF.TakeGroundOf(token) end
 		local object = token.kind == "o" and D.Object(token.id)
 		local ground = object and D.Ground(object)
 		local map, left, right, top, bottom, apart
@@ -381,22 +412,37 @@ function OF.View(view, live)
 			if line.command == "complete" then
 				OF.Quest(line.id, line.objective or tonumber((line.spec or ""):match("^%s*%-?%d+%s*,%s*(%d+)")) or 1)
 			elseif line.command == "accept" then
-				if not live then OF.Quest(line.id) end
+				if not live and not OF.AwaitsStarterItem(line.id) then OF.Quest(line.id) end
 				OF.Starter(line.id)
 			elseif line.command == "collect" then
 				-- (Lit unasked or hovered alike: a step that gathers an item before an objective that needs
 				-- it lit only the objective's ground under the mouse, the forge without the diggers.)
-				OF.Take(R.GroundOf({ kind = "i", id = line.id }))
+				OF.TakeGroundOf({ kind = "i", id = line.id })
 			elseif not live and line.command == "turnin" then
 				OF.Quest(line.id)
 			end
 		end
 	end
-	for _, target in ipairs(view.targets or OF.NONE) do
-		local npc = target.kind == "mob" and target.npc and D.Npc(target.npc)
-		if npc then
-			OF.kills[npc] = OF.kills[npc] or { how = "kill", name = npc.name, id = npc.id }
-			OF.One(D.Ground(npc), npc.name, OF.kills[npc])
+	local vt = view.targets
+	if vt and vt[1] then
+		local anyOpen = false
+		for _, line in ipairs(view.lines) do
+			if not line.done and (not live or line.can) then anyOpen = true break end
+		end
+		if anyOpen then
+			for _, target in ipairs(vt) do
+				local parentDone = false
+				if target.of then
+					for _, line in ipairs(view.lines) do
+						if line.number == target.of and line.done then parentDone = true break end
+					end
+				end
+				local npc = not parentDone and target.kind == "mob" and target.npc and D.Npc(target.npc)
+				if npc then
+					OF.kills[npc] = OF.kills[npc] or { how = "kill", name = npc.name, id = npc.id }
+					OF.One(D.Ground(npc), npc.name, OF.kills[npc])
+				end
+			end
 		end
 	end
 end
@@ -415,7 +461,10 @@ function OF.Member(each, live)
 		-- spawn in its objective's shade: the camp is where they are told apart. An objective's mark, or
 		-- one pointed at, lights its own alone.)
 		local several = each.among and action.kind == "goal" and ns.Objectives(action.id) ~= nil and not OF.Alone(each)
-		if not live or action.kind == "goal" then OF.Quest(action.id, not several and each.objective or nil) end
+		local skipObjectives = action.kind == "pickup" and (OF.AwaitsStarterItem(action.id) or L.Has(action.id) or L.Done(action.id))
+		if (not live or action.kind == "goal") and not skipObjectives then
+			OF.Quest(action.id, not several and each.objective or nil)
+		end
 		if action.kind == "pickup" then OF.Starter(action.id) end
 	end
 end

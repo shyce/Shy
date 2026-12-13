@@ -118,6 +118,13 @@ eyes:SetScript("OnEvent", Shy.Clocked("ShyMaps: a rare looked for", function(_, 
 	if not ok then geterrorhandler()(err) end
 end))
 
+Shy:On("SHY_SCANNER_SEEN", function(sighting)
+	if sought and sighting and sighting.id == sought and not sighting.remote and not sighting.dead then
+		local quest = Quest()
+		if quest then quest:TourEnd("found") end
+	end
+end)
+
 -- The route says how a tour goes: the end of one is said here, in the words for a creature.
 Shy:On("SHY_ROUTE_TOUR", function(why, name, places, walks)
 	if why == "found" then

@@ -2529,7 +2529,7 @@ local function Build(b, over)
 				Add(giver.kind .. giver.thing.id, action, function()
 					return Place({ who = giver.thing.name, thing = giver.thing }, giver.map, giver.x, giver.y, giver.yards, giver.dungeon)
 				end)
-			elseif not giver and not gray and (own or R.Worth(quest)) then
+			elseif not giver and not gray and not (ns.elusiveActive and ns.ElusivePickup(quest)) and (own or R.Worth(quest)) then
 				-- Starts from an item: go to its nearest source. (Held to the same level as a giver's quest.)
 				local source = NearestSource(quest)
 				if source and source.yards then
@@ -3015,6 +3015,7 @@ local function GuideStops(offered, taken)
 	end
 	for _, entry in ipairs(entries) do
 		local view = G.Describe(entry.guide or G.current, entry.step, entry.parts, nil, entry.ghosts)
+		if not (ns.elusiveActive and not offered and entry.side and not entry.taken and ns.ElusiveDeferStop(view)) then
 		local stop = { kind = "guide", view = view, who = view.who, side = entry.side, manual = entry.manual, first = entry.first,
 			needed = entry.needed, catch = entry.catch, offered = offered or nil, taken = entry.taken, actions = {} }
 		for _, action in ipairs(view.actions) do
@@ -3058,6 +3059,7 @@ local function GuideStops(offered, taken)
 		end
 		stop.high = TooHigh(stop)
 		stops[#stops + 1] = stop
+		end
 	end
 	if not offered then aimedNear = near end
 	if not offered and not kept then aim = nil end

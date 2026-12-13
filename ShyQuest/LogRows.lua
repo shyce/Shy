@@ -1361,6 +1361,7 @@ function ListFill()
 		listRows[i].id = nil
 	end
 	area.content:SetHeight(math.max(1, y))
+	area:UpdateScrollChildRect()
 	area:Update()
 	list.count:SetText(("%d of %d"):format(L.held or #L.order, L.most or 25))
 	list.none:SetShown(#order == 0)
@@ -1925,9 +1926,15 @@ ns.OnRoute(Safe(function(rebuilt)
 	-- (A quest whose page is up and has left the log, or one not yet in it the route no longer goes to: back to the
 	-- list. One just taken is its log's page now.)
 	if listPage and not L.entries[listPage] and list then
-		listAhead = listAhead and RouteStop(listPage) or nil
-		if not listAhead then ListView(nil) end
-	elseif listAhead and listPage and L.entries[listPage] then
+		local nextStop = listAhead and RouteStop(listPage) or nil
+		if not nextStop then
+			AheadGo()
+			ListView(nil)
+		elseif nextStop ~= listAhead then
+			listAhead = nextStop
+			if ns.KeepQuest then ns.KeepQuest(nextStop) end
+		end
+	elseif listAhead then
 		AheadGo()
 	end
 	if listPage then PageFill() else ListFill() end

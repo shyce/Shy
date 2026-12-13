@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.7.12" src="https://img.shields.io/badge/version-5.7.12-29b3ff"></a>
+  <a href="CHANGELOG.md"><img alt="version 5.7.13" src="https://img.shields.io/badge/version-5.7.13-29b3ff"></a>
   <img alt="released 12 Dec 2026" src="https://img.shields.io/badge/released-12_Dec_2026-4a5568">
-  <img alt="tests 65,048 passed" src="https://img.shields.io/badge/tests-65%2C048_passed-4ade80">
+  <img alt="tests 65,047 passed" src="https://img.shields.io/badge/tests-65%2C047_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,13 +94,10 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.7.12
-
-### Changed
-- **ShyCore:** Quest rewards sit in two columns when picking an item, and tall reward lists scroll cleanly inside the window
+## What's new in 5.7.13
 
 ### Fixed
-- **Quests:** Truncation and line issues with padding fixed
+- **Quest Objectives:** Quest objectives didn't have proper spacing between horizontal ruler
 
 [Every release](CHANGELOG.md)
 

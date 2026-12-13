@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.7.13 (12 Dec 2026)
+
+### Fixed
+- **Quest Objectives:** Quest objectives didn't have proper spacing between horizontal ruler
+
 ## 5.7.12 (12 Dec 2026)
 
 ### Changed

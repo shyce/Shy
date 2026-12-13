@@ -1771,37 +1771,15 @@ local function NewTile(pool, index, pick)
 		self.cell:SetSize(side, side)
 		self.cell:ClearAllPoints()
 		self.cell:SetPoint("TOPLEFT", 0, (not inWin and self.pick) and -PICK_IN or 0)
-		self.spellBorder:SetSize(inWin and 78 or 64, inWin and 73 or 60)
+		self.spellBorder:SetSize(inWin and 68 or 64, inWin and 64 or 60)
 		self.skillBg:SetSize(inWin and 30 or 28, inWin and 30 or 28)
 		self.skillBg:ClearAllPoints()
 		self.skillBg:SetPoint("BOTTOMRIGHT", self.icon, "BOTTOMRIGHT", inWin and 7 or 9, inWin and -4 or -5)
 		if self.key then
 			self.key:ClearAllPoints()
 			if inWin then
-				self.key:SetPoint("LEFT", self.plate, "LEFT", 10, 0)
-			else
-				self.key:SetPoint("LEFT", self.cell, "RIGHT", 9, 0)
-			end
-		end
-	end
-
-	-- Keeps the window's 45x45 equal-height slot + 6px seam pairing and the stage's 36x36 layout independent.
-	function tile:SyncMake(inWin)
-		if self.winMode == inWin then return end
-		self.winMode = inWin
-		local side = inWin and W.SLOT or ICON
-		self:SetHeight(inWin and W.SLOT or (self.pick and PICK_H or TILE_H))
-		self.cell:SetSize(side, side)
-		self.cell:ClearAllPoints()
-		self.cell:SetPoint("TOPLEFT", 0, (not inWin and self.pick) and -PICK_IN or 0)
-		self.spellBorder:SetSize(inWin and 78 or 64, inWin and 73 or 60)
-		self.skillBg:SetSize(inWin and 30 or 28, inWin and 30 or 28)
-		self.skillBg:ClearAllPoints()
-		self.skillBg:SetPoint("BOTTOMRIGHT", self.icon, "BOTTOMRIGHT", inWin and 7 or 9, inWin and -4 or -5)
-		if self.key then
-			self.key:ClearAllPoints()
-			if inWin then
-				self.key:SetPoint("LEFT", self.plate, "LEFT", 10, 0)
+				self.key:SetFrameLevel(self:GetFrameLevel() + 6)
+				self.key:SetPoint("CENTER", self.plate, "TOPLEFT", 0, 0)
 			else
 				self.key:SetPoint("LEFT", self.cell, "RIGHT", 9, 0)
 			end
@@ -1835,7 +1813,7 @@ local function NewTile(pool, index, pick)
 		local from
 		if inWin then
 			local seam = self.plateSeam or W.SEAM
-			from = W.SLOT + seam + (hasKey and (10 + KEY.w + 9) or 11)
+			from = W.SLOT + seam + 11
 		else
 			from = ICON + (hasKey and (9 + KEY.w + 8) or 10)
 		end
@@ -1851,7 +1829,7 @@ local function NewTile(pool, index, pick)
 		end
 		local rightRoom = inWin and 11 or 4
 		local checkShown = self.chosen and self.chosen:IsShown()
-		if checkShown then rightRoom = rightRoom + 19 end
+		if checkShown and not inWin then rightRoom = rightRoom + 19 end
 		if self.meta and self.meta:IsShown() then
 			self.meta:ClearAllPoints()
 			if checkShown then
@@ -1916,7 +1894,7 @@ local function Wants(tile)
 	end
 	local hasKey = tile.key and tile.key:IsShown()
 	if s.make == "window" then
-		return W.SLOT + W.SEAM + (hasKey and (10 + KEY.w + 9) or 11) + math.ceil(most) + 30
+		return W.SLOT + W.SEAM + 11 + math.ceil(most) + 30
 	end
 	return ICON + (hasKey and (9 + KEY.w + 8) or 10) + math.ceil(most) + 4
 end
@@ -2090,7 +2068,7 @@ local function Tiles(list, pick, isChoice)
 	for _, tile in ipairs(drawn) do wants = max(wants, Wants(tile)) end
 	local across, gap = 1, ui.w
 	if #drawn > 1 then
-		if inWin and isChoice then
+		if inWin then
 			across, gap = 2, math.floor((ui.w - 8) / 2) + 8
 		else
 			local snug = min(pick and PICK_GAP or TILE_GAP, half)
@@ -2098,8 +2076,8 @@ local function Tiles(list, pick, isChoice)
 			elseif wants <= half - 10 then across, gap = 2, half end
 		end
 	end
-	if inWin and isChoice then tall = W.SLOT + 6 end
-	local colW = (inWin and isChoice and across == 2) and (gap - 8) or (across == 2 and gap - 10 or gap)
+	if inWin then tall = W.SLOT + 6 end
+	local colW = (inWin and across == 2) and (gap - 8) or (across == 2 and gap - 10 or gap)
 	for n, tile in ipairs(drawn) do
 		local def = tile.def
 		tile:SetWidth(colW)
@@ -2115,7 +2093,7 @@ local function Tiles(list, pick, isChoice)
 			end
 			tile.say:SetText(sayWords or "")
 			UI.Ink(tile.say, sayInk or W.PLAQUE_DIM)
-			local showPrice = pick and def.worth and def.worth > 0
+			local showPrice = false
 			if showPrice then
 				tile.meta:SetText(UI.Money(def.worth))
 				UI.Ink(tile.meta, (s.sellsIndex == n) and C.head or W.PLAQUE_DIM)
@@ -2300,7 +2278,7 @@ local function Rewards(picking)
 		if pick and pick.sells then bestSell, bestWorth = pick.sells, pick.worth or bestWorth end
 		if index then
 			if pick.kind == "sell" then
-				why = s.make == "window" and "Best sell value" or "Sells for the most"
+				why = s.make == "window" and "Best value" or "Sells for the most"
 			end
 		else
 			-- Without a pick, the first reward ShyGear calls an upgrade (now, else later).
@@ -6253,7 +6231,7 @@ function W.BookShow(at, withSound)
 				UI.Paint(W.divider, C.border, UI.RULE.line)
 			end
 			W.divider:Show()
-			below = top + wordsTall + 10
+			below = top + wordsTall + ((s.kind == "gossip" or s.kind == "greeting") and 10 or 24)
 		else
 			W.divider:Hide()
 		end

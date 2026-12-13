@@ -2,6 +2,9 @@
 -- What each release changed, newest first: its version, its date and its groups (Added, Changed, Fixed),
 -- each line the addon it is about and what you'll notice. Read by What's new.
 Shy.CHANGES = {
+	{ version = "5.7.13", date = "2026-12-12", groups = {
+		{ title = "Fixed", { "Quest Objectives", "Quest objectives didn't have proper spacing between horizontal ruler" } },
+	} },
 	{ version = "5.7.12", date = "2026-12-12", groups = {
 		{ title = "Changed", { "ShyCore", "Quest rewards sit in two columns when picking an item, and tall reward lists scroll cleanly inside the window" } },
 		{ title = "Fixed", { "Quests", "Truncation and line issues with padding fixed" } },
@@ -44,10 +47,5 @@ Shy.CHANGES = {
 	{ version = "5.7.2", date = "2026-12-08", groups = {
 		{ title = "Changed", { "ShyCore", "The hearthstone and meeting stone pins look like the game's own now. A pale pebble and a standing stone, each with a glowing rune" }, { "ShyCore", "Pieces glide to their new spot when another one comes, goes or changes size. Nothing jumps" } },
 		{ title = "Fixed", { "ShyWay", "A goal up on a ledge left you with no line for ages. The line to the foot of the climb shows in a few seconds now" } },
-	} },
-	{ version = "5.7.0", date = "2026-12-07", groups = {
-		{ title = "Added", { "ShyChat", "Drag a chat window onto another to join them as tabs. Pull a tab away to set it free again" }, { "ShyPanel", "Drag a plugin from one bar to the other, or off the bars to remove it. A narrow bar shows +3 and a click lists what didn't fit" } },
-		{ title = "Changed", { "ShyDock", "The deck keeps one header, and the other boxes switch from its menu. Pieces now dock to the action bars' housing as one panel" }, { "ShyGroup", "The Group Finder board has more filters and lays rows out so nothing gets cut. Runs show what role they still need as marks" }, { "ShyMaps", "The map is sharper up close, and dungeon rooms and ground tiles are redrawn. Pins, quest words and speed tests came along" }, { "ShyQuest", "The quest card's title never gets cut. When the card is narrow, its small buttons step aside into the header menu" }, { "ShySkin", "The profession window handles enchants properly. Pick the item to enchant from your bags and recipe names are shorter" } },
-		{ title = "Fixed", { "ShyBuffs", "Buffs someone else can give you showed no gold edge or list tab on the pill. They do now" }, { "ShyChat", "A chat window lying over another let the lower one's words show through. Its background is solid now, and a tab you drag carries its name" } },
 	} },
 }

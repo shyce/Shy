@@ -138,7 +138,7 @@ local WIN = { w = 470, h = 600, least = { 380, 420 }, band = 82, face = 58, foot
 local TEXT_Y = NAME_Y + PLAQUE_H / 2 + SPEECH.top
 local PIP = 12               -- pips, that far apart
 local PIPS = 8
-local ROW_H = 30             -- a row; the buttons stand 8 under the last
+local ROW_H = 36             -- a row; the buttons stand 8 under the last
 -- A key: its cap (Space's is as wide as its word and pad), its font, and where a row's mark stands past
 -- it (the words 13 past the mark).
 -- Space's cap beside the buttons stands at their height, its word at hintFont with hintPad of room.
@@ -1916,7 +1916,7 @@ local function Wants(tile)
 	end
 	local hasKey = tile.key and tile.key:IsShown()
 	if s.make == "window" then
-		return W.SLOT + W.SEAM + (hasKey and (10 + KEY.w + 9) or 11) + math.ceil(most) + 12
+		return W.SLOT + W.SEAM + (hasKey and (10 + KEY.w + 9) or 11) + math.ceil(most) + 30
 	end
 	return ICON + (hasKey and (9 + KEY.w + 8) or 10) + math.ceil(most) + 4
 end
@@ -1924,7 +1924,7 @@ end
 -- { icon, name, count, quality, link, tip = function(tooltip) }. pick: a choice to make. Two across while
 -- every name reads whole there (at the stage's measure, else half the column); otherwise one to a row across
 -- the whole column, as is a reward alone.
-local function Tiles(list, pick)
+local function Tiles(list, pick, isChoice)
 	local inWin = s.make == "window"
 	local half = math.floor(ui.w / 2)
 	local pool, tall = ui.chips, TILE_ROW
@@ -2090,13 +2090,19 @@ local function Tiles(list, pick)
 	for _, tile in ipairs(drawn) do wants = max(wants, Wants(tile)) end
 	local across, gap = 1, ui.w
 	if #drawn > 1 then
-		local snug = min(pick and PICK_GAP or TILE_GAP, half)
-		if wants <= snug - 10 then across, gap = 2, snug
-		elseif wants <= half - 10 then across, gap = 2, half end
+		if inWin and isChoice then
+			across, gap = 2, math.floor((ui.w - 8) / 2) + 8
+		else
+			local snug = min(pick and PICK_GAP or TILE_GAP, half)
+			if wants <= snug - 10 then across, gap = 2, snug
+			elseif wants <= half - 10 then across, gap = 2, half end
+		end
 	end
+	if inWin and isChoice then tall = W.SLOT + 6 end
+	local colW = (inWin and isChoice and across == 2) and (gap - 8) or (across == 2 and gap - 10 or gap)
 	for n, tile in ipairs(drawn) do
 		local def = tile.def
-		tile:SetWidth(across == 2 and gap - 10 or gap)
+		tile:SetWidth(colW)
 		if inWin then
 			-- Enrich 1-across cards with armor/weapon type and right-aligned vendor value so full-width plaques feel balanced and scannable.
 			local sayWords, sayInk = tile.primarySay, tile.primaryInk
@@ -2109,7 +2115,7 @@ local function Tiles(list, pick)
 			end
 			tile.say:SetText(sayWords or "")
 			UI.Ink(tile.say, sayInk or W.PLAQUE_DIM)
-			local showPrice = across == 1 and pick and def.worth and def.worth > 0
+			local showPrice = pick and def.worth and def.worth > 0
 			if showPrice then
 				tile.meta:SetText(UI.Money(def.worth))
 				UI.Ink(tile.meta, (s.sellsIndex == n) and C.head or W.PLAQUE_DIM)
@@ -2136,7 +2142,7 @@ local function Tiles(list, pick)
 				break
 			end
 		end
-		after = overhang and 19 or 15
+		after = overhang and 14 or 10
 	end
 	ui.y = foot + after
 end
@@ -2345,11 +2351,11 @@ local function Rewards(picking)
 				s.choice, s.why = index, why
 				s.suggested = true
 			end
-			Tiles(ItemChips("choice", choices, {}), true)
+			Tiles(ItemChips("choice", choices, {}), true, true)
 		elseif choices > 1 then
 			local _, _, _, _, bestSell, bestWorth = Suggest(choices)
 			s.sellsIndex, s.sellsWorth = bestSell, bestWorth
-			Tiles(ItemChips("choice", choices, {}))
+			Tiles(ItemChips("choice", choices, {}), nil, true)
 		end
 		if #list > 0 then
 			if hasChoice then Caption("ALSO GRANTED", false) end
@@ -3050,7 +3056,7 @@ end
 local function Clear()
 	for _, pool in ipairs({ ui.rows, ui.tiles, ui.chips, ui.lines, ui.caps, ui.goals,
 		ui.capTags or {}, ui.capRules or {}, ui.gainPills or {} }) do
-		for _, region in ipairs(pool) do region:Hide() end
+		for _, region in pairs(pool) do region:Hide() end
 	end
 	ui.money:Hide()
 	ui.xp:Hide()
@@ -5348,10 +5354,151 @@ function W.Build()
 	sheet:SetClipsChildren(true)
 	sheet:SetFrameLevel(page:GetFrameLevel() + 2)
 	sheet:EnableMouseWheel(true)
-	sheet:SetScript("OnMouseWheel", function(_, delta)
-		if delta < 0 then Advance(false) else Back() end
-	end)
 	W.sheet = sheet
+
+	local bodyScroll = CreateFrame("ScrollFrame", nil, sheet)
+	bodyScroll:SetClipsChildren(true)
+	bodyScroll:SetFrameLevel(sheet:GetFrameLevel() + 2)
+	bodyScroll:EnableMouseWheel(true)
+	bodyScroll:Hide()
+	W.bodyScroll = bodyScroll
+
+	local scrollTrack = sheet:CreateTexture(nil, "ARTWORK")
+	scrollTrack:SetWidth(3)
+	scrollTrack:SetPoint("TOPRIGHT", bodyScroll, "TOPRIGHT", 10, 0)
+	scrollTrack:SetPoint("BOTTOMRIGHT", bodyScroll, "BOTTOMRIGHT", 10, 0)
+	scrollTrack:Hide()
+	local scrollThumb = sheet:CreateTexture(nil, "OVERLAY")
+	scrollThumb:SetWidth(3)
+	scrollThumb:Hide()
+	W.scrollTrack, W.scrollThumb = scrollTrack, scrollThumb
+
+	local function ScrollFade(isBottom)
+		local f = CreateFrame("Frame", nil, sheet)
+		f:SetFrameLevel(sheet:GetFrameLevel() + 5)
+		f:SetHeight(18)
+		if isBottom then
+			f:SetPoint("BOTTOMLEFT", bodyScroll, "BOTTOMLEFT", 0, 0)
+			f:SetPoint("BOTTOMRIGHT", bodyScroll, "BOTTOMRIGHT", 0, 0)
+		else
+			f:SetPoint("TOPLEFT", bodyScroll, "TOPLEFT", 0, 0)
+			f:SetPoint("TOPRIGHT", bodyScroll, "TOPRIGHT", 0, 0)
+		end
+		f.tex = f:CreateTexture(nil, "OVERLAY")
+		f.tex:SetAllPoints()
+		f.tex:SetColorTexture(1, 1, 1, 1)
+		f.line = W.Snap(f:CreateTexture(nil, "OVERLAY"))
+		f.line:SetHeight(1)
+		if isBottom then
+			f.line:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, 0)
+			f.line:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+		else
+			f.line:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+			f.line:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
+		end
+		f:Hide()
+		return f
+	end
+	local scrollFadeBottom = ScrollFade(true)
+	local scrollFadeTop = ScrollFade(false)
+	W.scrollFadeBottom, W.scrollFadeTop = scrollFadeBottom, scrollFadeTop
+
+	function W.UpdateScrollBar()
+		local maxScroll = W.bodyScrollMax or 0
+		if not (W.bodyScrollCanScroll and maxScroll > 1 and W.bodyScroll:IsShown()) then
+			scrollTrack:Hide()
+			scrollThumb:Hide()
+			scrollFadeBottom:Hide()
+			scrollFadeTop:Hide()
+			return
+		end
+		local viewH = max(1, W.bodyScrollViewH or 1)
+		local contentH = max(viewH, W.bodyScrollContentH or viewH)
+		local thumbH = min(viewH, max(24, math.floor(viewH * (viewH / contentH) + 0.5)))
+		local cur = max(0, min(maxScroll, W.bodyScrollAt or 0))
+		local offset = math.floor((cur / maxScroll) * (viewH - thumbH) + 0.5)
+		if W.lightPaper then
+			scrollTrack:SetColorTexture(0.20, 0.13, 0.06, 0.14)
+			scrollThumb:SetColorTexture(0.28, 0.18, 0.09, 0.45)
+		else
+			UI.Paint(scrollTrack, C.border, 0.35)
+			UI.Paint(scrollThumb, C.hot, 0.75)
+		end
+		scrollThumb:SetHeight(thumbH)
+		scrollThumb:ClearAllPoints()
+		scrollThumb:SetPoint("TOPRIGHT", scrollTrack, "TOPRIGHT", 0, -offset)
+		scrollTrack:Show()
+		scrollThumb:Show()
+
+		local sr, sg, sb = W.lightPaper and 0.12 or 0, W.lightPaper and 0.07 or 0, W.lightPaper and 0.02 or 0
+		local botStrength = min(1, max(0, (maxScroll - cur) / 18))
+		if botStrength > 0.02 then
+			scrollFadeBottom.tex:SetGradient("VERTICAL", CreateColor(sr, sg, sb, 0.24 * botStrength), CreateColor(sr, sg, sb, 0))
+			if W.lightPaper then
+				scrollFadeBottom.line:SetColorTexture(0.20, 0.13, 0.06, 0.22 * botStrength)
+			else
+				UI.Paint(scrollFadeBottom.line, C.border, UI.RULE.line * botStrength)
+			end
+			scrollFadeBottom:Show()
+		else
+			scrollFadeBottom:Hide()
+		end
+		local topStrength = min(1, max(0, cur / 18))
+		if topStrength > 0.02 then
+			scrollFadeTop.tex:SetGradient("VERTICAL", CreateColor(sr, sg, sb, 0), CreateColor(sr, sg, sb, 0.24 * topStrength))
+			if W.lightPaper then
+				scrollFadeTop.line:SetColorTexture(0.20, 0.13, 0.06, 0.22 * topStrength)
+			else
+				UI.Paint(scrollFadeTop.line, C.border, UI.RULE.line * topStrength)
+			end
+			scrollFadeTop:Show()
+		else
+			scrollFadeTop:Hide()
+		end
+
+		local sr, sg, sb = W.lightPaper and 0.12 or 0, W.lightPaper and 0.07 or 0, W.lightPaper and 0.02 or 0
+		local botStrength = min(1, max(0, (maxScroll - cur) / 18))
+		if botStrength > 0.02 then
+			scrollFadeBottom.tex:SetGradient("VERTICAL", CreateColor(sr, sg, sb, 0.24 * botStrength), CreateColor(sr, sg, sb, 0))
+			if W.lightPaper then
+				scrollFadeBottom.line:SetColorTexture(0.20, 0.13, 0.06, 0.22 * botStrength)
+			else
+				UI.Paint(scrollFadeBottom.line, C.border, UI.RULE.line * botStrength)
+			end
+			scrollFadeBottom:Show()
+		else
+			scrollFadeBottom:Hide()
+		end
+		local topStrength = min(1, max(0, cur / 18))
+		if topStrength > 0.02 then
+			scrollFadeTop.tex:SetGradient("VERTICAL", CreateColor(sr, sg, sb, 0), CreateColor(sr, sg, sb, 0.24 * topStrength))
+			if W.lightPaper then
+				scrollFadeTop.line:SetColorTexture(0.20, 0.13, 0.06, 0.22 * topStrength)
+			else
+				UI.Paint(scrollFadeTop.line, C.border, UI.RULE.line * topStrength)
+			end
+			scrollFadeTop:Show()
+		else
+			scrollFadeTop:Hide()
+		end
+	end
+
+	function W.OnWheel(delta)
+		if W.bodyScrollCanScroll and (W.bodyScrollMax or 0) > 1 then
+			local cur = W.bodyScrollAt or 0
+			local step = 36
+			local nxt = delta < 0 and min(W.bodyScrollMax, cur + step) or max(0, cur - step)
+			if nxt ~= cur then
+				W.bodyScrollAt = nxt
+				bodyScroll:SetVerticalScroll(nxt)
+				W.UpdateScrollBar()
+			end
+			return
+		end
+		if delta < 0 then Advance(false) else Back() end
+	end
+	sheet:SetScript("OnMouseWheel", function(_, delta) W.OnWheel(delta) end)
+	bodyScroll:SetScript("OnMouseWheel", function(_, delta) W.OnWheel(delta) end)
 
 	local divider = sheet:CreateTexture(nil, "ARTWORK")
 	divider:SetHeight(1)
@@ -5440,6 +5587,8 @@ function W.Build()
 
 	-- Its pieces by name, for whoever looks at it.
 	win.page, win.ground, win.sheet, win.divider, win.pager = page, ground, sheet, divider, pager
+	win.bodyScroll = bodyScroll
+	win.scrollFadeBottom, win.scrollFadeTop = scrollFadeBottom, scrollFadeTop
 	win.band, win.foot, win.face, win.progress = band, foot, face, progress
 	win.role, win.sub, win.mark, win.pills, win.emblem = W.role, W.sub, W.mark, W.pills, W.emblem
 	win.player, win.voice, win.stop, win.replay, win.skip = W.player, W.voice, W.stop, W.replay, W.skip
@@ -5481,9 +5630,14 @@ function W.Make(make)
 	local sheet = window and W.sheet or ui.box
 	ui.reader:SetParent(sheet)
 	ui.rule:SetParent(sheet)
-	ui.body:SetParent(sheet)
+	ui.body:SetParent(window and W.bodyScroll or ui.box)
 	ui.reader:SetFrameLevel(sheet:GetFrameLevel() + 2)
-	ui.body:SetFrameLevel(sheet:GetFrameLevel() + 2)
+	ui.body:SetFrameLevel(window and (W.bodyScroll:GetFrameLevel() + 1) or (sheet:GetFrameLevel() + 2))
+	if window then
+		ui.body:ClearAllPoints()
+		ui.body:SetPoint("TOPLEFT", W.bodyScroll, "TOPLEFT", 0, 0)
+		W.bodyScroll:SetScrollChild(ui.body)
+	end
 	local x, y = window and WIN.inset or TEXT_X, window and WIN.top or TEXT_Y
 	ui.rule:SetShown(not window)   -- (in the window the page's edge parts the words from the answers)
 	ui.text:ClearAllPoints()
@@ -6099,7 +6253,7 @@ function W.BookShow(at, withSound)
 				UI.Paint(W.divider, C.border, UI.RULE.line)
 			end
 			W.divider:Show()
-			below = top + wordsTall + 20
+			below = top + wordsTall + 10
 		else
 			W.divider:Hide()
 		end
@@ -6109,6 +6263,9 @@ function W.BookShow(at, withSound)
 		W.divider:Hide()
 	end
 
+	local many = #book > 1
+	local bottomReserve = many and 38 or WIN.bottom
+	local groundTall = W.GroundTall()
 	if entry.answers and (W.answerNeed or 0) > 0 then
 		local shiftY = 0
 		if s.rows > 0 and entry.rowFrom then
@@ -6121,19 +6278,42 @@ function W.BookShow(at, withSound)
 				end
 			end
 		end
+		local viewH = max(1, groundTall - below - bottomReserve)
+		local contentH = max(1, W.answerNeed or 1)
+		ui.body:SetHeight(contentH)
 		ui.body:ClearAllPoints()
-		ui.body:SetPoint("TOPLEFT", W.sheet, "TOPLEFT", x, -(below - shiftY))
+		ui.body:SetPoint("TOPLEFT", W.bodyScroll, "TOPLEFT", 0, 0)
+		W.bodyScroll:SetScrollChild(ui.body)
+		W.bodyScroll:ClearAllPoints()
+		W.bodyScroll:SetPoint("TOPLEFT", W.sheet, "TOPLEFT", x, -below)
+		W.bodyScroll:SetPoint("BOTTOMRIGHT", W.sheet, "BOTTOMRIGHT", -x, bottomReserve)
+		if s.rows > 0 and entry.rowFrom then
+			W.bodyScrollCanScroll = false
+			W.bodyScrollViewH, W.bodyScrollContentH, W.bodyScrollMax = viewH, contentH, 0
+			W.bodyScrollAt = shiftY
+			W.bodyScroll:SetVerticalScroll(shiftY)
+		else
+			W.bodyScrollCanScroll = contentH > viewH + 1
+			W.bodyScrollViewH, W.bodyScrollContentH = viewH, contentH
+			W.bodyScrollMax = max(0, contentH - viewH)
+			W.bodyScrollAt = 0
+			W.bodyScroll:SetVerticalScroll(0)
+		end
+		W.bodyScroll:Show()
 		ui.body:Show()
 	else
+		W.bodyScrollCanScroll = false
+		W.bodyScrollMax = 0
+		W.bodyScroll:Hide()
 		ui.body:Hide()
 	end
+	if W.UpdateScrollBar then W.UpdateScrollBar() end
 
 	Arrive()
 	Pips()
 	Hint()
 
 	if W.pager then
-		local many = #book > 1
 		W.pager:SetShown(many)
 		if many then
 			W.pager.label:SetText(("Page %d of %d"):format(at, #book))

@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.7.12 (12 Dec 2026)
+
+### Changed
+- **ShyCore:** Quest rewards sit in two columns when picking an item, and tall reward lists scroll cleanly inside the window
+
+### Fixed
+- **Quests:** Truncation and line issues with padding fixed
+
 ## 5.7.11 (12 Dec 2026)
 
 ### Added

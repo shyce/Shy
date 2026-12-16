@@ -2,6 +2,7 @@
 -- read from the talents you have bought, and the one you picked to follow. Every addon asks here.
 --
 --   Shy.Build.Played()     the build your talents are now: { id, name, role, goal, tab }, or nil for a class with none.
+--   Shy.Build.Specs()      your talent groups (dual spec), each with its build: { { group, active, build, spent } }
 --   Shy.Build.Spent()      how many talent points are spent: with none, Played is only the build the class starts with
 --   Shy.Build.Planned(plan)   the build a setup's plan holds, as Played gives one: what the player picked there
 --                          Your pick while your talents still fit it (or none are bought yet), else the build
@@ -44,6 +45,7 @@ B.AHEAD = 3                  -- talents listed after the next one
 local ready = false          -- spell or trait data has loaded
 local stale = true
 local state                  -- the last reading, or nil
+local specs                  -- your talent groups as last read (B.Specs), or nil to read again
 local names = {}             -- node -> { name, icon }
 local tabs                   -- the tree's three tabs
 local counts = {}            -- build -> { [node] = ranks its order puts there }
@@ -258,7 +260,7 @@ function B.Now()
 end
 
 function B.Stale()
-	stale = true
+	stale, specs = true, nil
 end
 
 -- A talent you hold past your build: bought before the build changed, or by hand. Every talent window marks it
@@ -308,6 +310,50 @@ function B.Played()
 	return Plain(now and now.played or B.Followed())
 end
 
+-- Your talent groups (dual spec): { { group, active, build (as Played gives one), spent } } in the game's order,
+-- one until you learn a second. The active group's build is Played; another's is the build its talents fit best.
+-- nil before the game has talents.
+local function SpecRead(spec, group)
+	local config = C_SpecializationInfo.GetCombatConfigIDForSpecGroup(group)
+	local info = config and C_Traits.GetConfigInfo(config)
+	if not info or info.treeIDs[1] ~= spec.tree then return nil end
+	local have, spent = {}, 0
+	for _, node in ipairs(C_Traits.GetTreeNodes(spec.tree) or {}) do
+		local at = C_Traits.GetNodeInfo(config, node)
+		local ranks = at and at.ranksPurchased or 0
+		if issecretvalue(ranks) then return nil end
+		have[node], spent = ranks, spent + ranks
+	end
+	local fits, least
+	for _, one in ipairs(spec.builds) do
+		local most, off = Counts(one), 0
+		for node, ranks in pairs(have) do
+			if ranks > (most[node] or 0) then off = off + ranks - (most[node] or 0) end
+		end
+		if not least or off < least then fits, least = one, off end
+	end
+	return fits, spent
+end
+function B.Specs()
+	if not ready then return nil end
+	if specs then return specs end
+	local spec = B.Class()
+	if not spec then return nil end
+	local active = C_SpecializationInfo.GetActiveSpecGroup()
+	local out = {}
+	for group = 1, math.max(1, GetNumSpecGroups()) do
+		if group == active then
+			out[#out + 1] = { group = group, active = true, build = B.Played(), spent = B.Spent() }
+		else
+			local fits, spent = SpecRead(spec, group)
+			if not fits then return nil end
+			out[#out + 1] = { group = group, active = false, build = Plain(fits), spent = spent }
+		end
+	end
+	specs = out
+	return out
+end
+
 -- How many talent points are spent: 0 for a character with none yet, whose build (B.Played) is then only the one
 -- its class starts with, not anything its talents say.
 function B.Spent()
@@ -333,7 +379,7 @@ end
 
 function B.Choose(id)
 	Picks()[P.Character()] = B.Find(id) and id or nil
-	stale = true
+	stale, specs = true, nil
 	Tell("picked")
 end
 
@@ -344,7 +390,7 @@ local Look = Shy.Clocked("ShyCore build", function()
 	Tell()
 end)
 local function Changed()
-	ready, stale = true, true
+	ready, stale, specs = true, true, nil
 	if looking then return end
 	looking = true
 	C_Timer.After(0.3, Look)
@@ -438,12 +484,16 @@ Shy.core:Settings({
 --                                        opts.picked(build): after a click; opts.asked: a question still open
 --                                        (the welcome), so none is lit until one is picked or a point is spent;
 --                                        opts.at: made a card a turn in a room of the /shy window (UI.InTurns)
+--                                        opts.slim: a flat tile each (the room's): the picture at its left, the name,
+--                                        a line of its role and which spec it is; why it's good in its hover
 -- TILE: a tile's height (a why of two lines and a caution of two); GAP: between tiles; CAPTION: a caption's room.
 -- LEAST: how narrow one may be.
 local TILE, GAP, CAPTION, LEAST = 96, 8, 22, 150
 
 -- A build your talents don't fit: said as a catch on its card.
 local RESET = "Needs a talent reset at your trainer."
+-- With two talent groups (dual spec): the chip on the build of each.
+local SPECS = { active = "Active spec", other = "Other spec", both = "Both specs" }
 -- A build's kind, the game's own role icon for it and its word: what it does in a fight.
 local ROLE = { damage = { "roleicon-tiny-dps", "Damage" }, healer = { "roleicon-tiny-healer", "Healer" },
 	tank = { "roleicon-tiny-tank", "Tank" } }
@@ -485,19 +535,29 @@ function B.Tiles(parent, width, plan, opts)
 			end
 			f:Refresh()
 			if opts.picked then opts.picked(build) end
-		end, TILE, true, true)
-		tile.say:SetText(build.why)
+		end, TILE, true, not opts.slim)
 		local role = ROLE[build.role]
-		if role and tile.SetKind then tile:SetKind(role[1], role[2]) end
+		if opts.slim then
+			-- (Why it's good can't be seen on a slim tile: its hover says it.)
+			tile:HookScript("OnEnter", function(self) UI.Tip(self, build.name, build.why) end)
+			tile:HookScript("OnLeave", function(self) UI.TipHide(self) end)
+		else
+			tile.say:SetText(build.why)
+			if role and tile.SetKind then tile:SetKind(role[1], role[2]) end
+		end
 		f.tiles[index] = tile
 	end
 	-- Cards stand as tall as the tallest one's words, a row of them a line (again as their catches change). A
 	-- short last row stands in the middle. (Laid once every card is made.)
 	local function Lay()
 		if #f.tiles < #builds then return f:GetHeight() end
-		local tall = TILE
+		local tall = opts.slim and 0 or TILE
 		for _, tile in ipairs(f.tiles) do
-			if tile.Fit then tall = math.max(tall, tile:Fit()) end
+			if opts.slim then
+				tall = math.max(tall, tile:Wide(each))
+			elseif tile.Fit then
+				tall = math.max(tall, tile:Fit())
+			end
 		end
 		local last = #f.tiles - (math.ceil(#f.tiles / per) - 1) * per
 		for index, tile in ipairs(f.tiles) do
@@ -513,6 +573,15 @@ function B.Tiles(parent, width, plan, opts)
 	end
 	function f:Refresh()
 		local held = Held()
+		-- Two talent groups (dual spec), outside setup: each one's build says so in its chip, in place of its tag.
+		local active, other
+		local specs = not plan and B.Specs()
+		if specs and #specs > 1 then
+			for _, one in ipairs(specs) do
+				if one.build and one.active then active = one.build.id end
+				if one.build and not one.active then other = one.build.id end
+			end
+		end
 		for index, one in ipairs(B.Builds()) do
 			local tile = self.tiles[index]
 			if tile then
@@ -521,7 +590,24 @@ function B.Tiles(parent, width, plan, opts)
 				local note = one.build.note
 				if one.reset then note = RESET .. (note and ("\n" .. note) or "") end
 				tile.note:SetText(note or "")
-				tile:Paint(one.build.id == held, one.tag, false, index == 1 and C.hot or nil)
+				local id = one.build.id
+				local tag, color = one.tag, index == 1 and C.hot or nil
+				if id == active and id == other then
+					tag, color = SPECS.both, C.hot
+				elseif id == active then
+					tag, color = SPECS.active, C.hot
+				elseif id == other then
+					tag, color = SPECS.other, C.good
+				end
+				if opts.slim then
+					-- (Its role, then which spec it is, in the chip's color: one line under its name.)
+					local role = ROLE[one.build.role]
+					local spec = (id == active or id == other) and UI.Wrap(color, tag) or nil
+					tile.say:SetText((role and role[2] or "") .. (spec and ((role and ", " or "") .. spec) or ""))
+					tile:Paint(id == held, false)
+				else
+					tile:Paint(id == held, tag, false, color)
+				end
 				-- (asked on the welcome: once one is picked, the others step back)
 				if opts.asked and held and one.build.id ~= held then tile:SetAlpha(0.5) end
 			end
@@ -623,13 +709,32 @@ if Shy.Setup and Shy.HubSection then
 	local function Stale() read.stamp = read.stamp + 1 end
 	events:HookScript("OnEvent", Stale)
 	for _, word in ipairs({ "SHY_SPELLS", "SHY_BUILD", "SHY_THEME", "SHY_FONT" }) do Shy:On(word, Stale) end
+	-- Under the core's fold, open the first time: folded, its head names the build you follow, a mark for each build
+	-- at its right, that one lit.
 	Shy.HubSection("play", function(page, top)
-		if #B.Builds() < 2 then return nil end
-		local section = B.Tiles(page, page.width, nil, { caption = "What you play", at = { page = page, gap = top == page.origin and 6 or 24 } })
-		Shy.HubPlace(page, section, top)
-		return section, function()
+		local builds = B.Builds()
+		if #builds < 2 then return nil end
+		local head, holder = Shy.HubFold(page, top, "What you play", { open = true })
+		local section = B.Tiles(holder, page.width, nil,
+			{ slim = true, at = { page = page, gap = (top == page.origin and 2 or 18) + head:GetHeight() + Shy.UI.FOLD_HEAD.under } })
+		head:Hold(section)
+		local function Say()
+			builds = B.Builds()
+			local said
+			for i, entry in ipairs(builds) do
+				local t = head:Mark(i)
+				t:SetTexture(B.Icon(entry.build) or 134400)   -- (none known: the game's question mark)
+				t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+				if entry.on then said = entry.build.name end
+			end
+			head:Lay(head.open, said or "", #builds)
+			for i, entry in ipairs(builds) do head:Light(i, entry.on) end
+		end
+		Say()
+		return holder, function()
 			if section.readAt == read.stamp then return end
 			section.readAt = read.stamp
+			Say()
 			section:Refresh()
 		end
 	end, 5)

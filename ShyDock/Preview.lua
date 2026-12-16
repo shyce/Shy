@@ -1367,7 +1367,7 @@ function P.Gallery(parent, width, height, opts)
 	local top = headed and GAL.SEARCH + GAL.UNDER or 0
 	local across, room = width - (natural and 0 or GAL.BAR), max(1, (height or 0) - top)
 	local columns, cardW, stamp = 0, 0, 0
-	local legendAt   -- the row the legend stands on: the first with cards
+	local legendAt   -- the row the legend stands on: the first, folded or not, so it stays put as categories fold
 
 	-- What each card says. What it is found by is built as something is first typed (Index).
 	for _, own in ipairs(keep) do
@@ -1600,7 +1600,7 @@ function P.Gallery(parent, width, height, opts)
 			local keys = columns * step - GAL.GAP - legend:GetWidth() - GAL.LEGEND_GAP
 			return min(wide, keys - say.col * step)
 		end
-		UI.GalleryCaptions(strip, row, step, short or nil, folds)
+		UI.GalleryCaptions(strip, row, step, short or nil, folds, Tall(cardW))
 		if keyed then
 			legend:SetParent(strip)
 			legend:ClearAllPoints()
@@ -1619,6 +1619,7 @@ function P.Gallery(parent, width, height, opts)
 		end
 		for i = row.n + 1, #strip.cards do strip.cards[i] = nil end
 		strip.n, strip.laid = row.n, row.stamp
+		UI.GalleryFade(folds, row, strip)
 		return strip, made
 	end
 
@@ -1628,6 +1629,7 @@ function P.Gallery(parent, width, height, opts)
 	list = UI.List(f, listW, room, {
 		draw = Strip,
 		onPlace = Pictures,
+		lead = UI.FoldHang(),   -- (each caption's caret hangs left of the cards, as every fold's does)
 	})
 	list.scroll:SetPoint("TOPLEFT", 0, -top)
 	-- (Standing in a page that scrolls: the wheel is the page's.)
@@ -1695,7 +1697,7 @@ function P.Gallery(parent, width, height, opts)
 			all = all + row.h
 			listed[i] = row
 			for j = 1, row.n do where[row.ids[j]] = row end
-			if not legendAt and row.n > 0 then legendAt = i end
+			if not legendAt then legendAt = i end
 		end
 		-- (Shown again as its row is laid: it may stand on another row now.)
 		if legend and captioned then legend:Hide() end
@@ -2877,7 +2879,8 @@ function P.Section(parent, width, height)
 
 	-- (The game's own layouts: a card each before ours, tried as ours are.)
 	local classic, games = P.GameCards()
-	local gallery = P.Gallery(f, width, max(1, tall - top), { head = not (beside or ways.tight), legend = "caption", keep = { classic }, keys = KeysAbout,
+	-- (No legend in the room: the pictures read on their own here.)
+	local gallery = P.Gallery(f, width, max(1, tall - top), { head = not (beside or ways.tight), legend = false, keep = { classic }, keys = KeysAbout,
 		perRow = width < M.SMALL.under and M.SMALL.perRow or nil,
 		pick = function(picked)
 			if games[picked] then return P.TryGame(games[picked]) end

@@ -607,12 +607,20 @@ Shy.Setup.Step({
 
 -- The /shy window's Screen room, under the console.
 Shy.HubSection("screen", function(page, top)
-	local head = Shy.HubHead(page, top, "Cooldown manager")
-	local words = UI.Text(page, "Pick its size, which side the bars go on and what shows. To move it, use Edit Mode.", UI.TYPE.body, false, C.dim)
-	words:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
+	-- (Under the core's fold, open the first time: its words, then the choices, held as one.)
+	local head, holder = Shy.HubFold(page, top, "Cooldown manager", { open = true })
+	local box = CreateFrame("Frame", nil, holder)
+	local words = UI.Text(box, "Pick its size, which side the bars go on and what shows. To move it, use Edit Mode.", UI.TYPE.body, false, C.dim)
+	words:SetPoint("TOPLEFT", 0, -4)
 	words:SetWidth(page.width)
 	words:SetWordWrap(false)
-	local section = V.Section(page, page.width)
+	local section = V.Section(box, page.width)
 	section:SetPoint("TOPLEFT", words, "BOTTOMLEFT", 0, -12)
-	return section, function() section:Refresh() end
+	local function Fit() box:SetSize(page.width, 4 + (words:GetStringHeight() or 14) + 12 + section:GetHeight()) end
+	Fit()
+	head:Hold(box)
+	return holder, function()
+		section:Refresh()
+		Fit()
+	end
 end, 40, "Cooldowns")

@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.9.3 (16 Dec 2026)
+
+### Added
+- **ShyGear:** With dual spec, item tooltips show a row for each spec. An upgrade for your other spec gets two arrows in your bags
+
+### Changed
+- **ShyCore:** Rooms in the /shy window fold under their heads. Alerts, Questing, Screen and camera and the cooldown manager open or shut with a click
+- **ShyPlates:** Enemy nameplates no longer get debuff rows built before they're needed. A plate gets its row when it shows one
+
 ## 5.9.2 (16 Dec 2026)
 
 ### Added

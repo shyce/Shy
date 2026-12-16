@@ -24,11 +24,10 @@ local Theme = Shy.Theme
 
 -- GAP: between the starts; CAPTION: a group's line; BREAK: under an open group; START: a start's tile; OPEN: the room
 -- round what opens under a row; HEAD: its heading. BAND: under the band that names you; ASK: the question's line;
--- STATE: the line under the starts that says where you stand; MARK: a group's mark for a row, GAP_MARK between two;
--- CARET: a group's caret; DIM: a mark of something off; FOOT: the room over and under the page's last line; LINK: a
--- quiet button's height. NARROW: a page under that wide has its starts one under the other, each STACKED tall.
+-- STATE: the line under the starts that says where you stand; FOOT: the room over and under the page's last line;
+-- LINK: a quiet button's height. NARROW: a page under that wide has its starts one under the other, each STACKED tall.
 local PAGE = { NARROW = 600, STACKED = 58, GAP = 8, CAPTION = 30, BREAK = 10, START = 74, OPEN = 12, HEAD = 22, CODE = 22,
-	BAND = 20, ASK = 28, STATE = 34, MARK = 16, GAP_MARK = 5, CARET = 10, DIM = 0.25, FOOT = 18, LINK = 22 }
+	BAND = 20, ASK = 28, STATE = 34, FOOT = 18, LINK = 22 }
 local GONE = "Off after you reload"
 
 -- Where you can start from. pick(part): on or off in it. quests: how the quest window works in it (your quests by
@@ -770,45 +769,20 @@ local folds = {}
 -- opens on its own Home (Shy.Setup.Again) and that page does it as it comes up, so nothing is kept until Save changes.
 local pending
 
--- A group's line: a caret, its name, how many of it are on, and at its right end a mark for each of its rows, lit for
--- one that's on. Open, its rows stand under it and say that themselves: the marks give way to the button that turns
+-- A group's line (UI.FoldHead): a caret, its name, how many of it are on, and at its right end a mark for each of its
+-- rows, lit for one that's on. Open, its rows stand under it and say that themselves: the marks give way to the button that turns
 -- all of it on (ours, where there's ours) or, once it's all on, all off (the game's, where the game has one).
 local function Head(parent, width, group, onFold, onAll)
-	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(width, PAGE.CAPTION)
-	b.light = UI.RowLight(b)
-	b.caret = b:CreateTexture(nil, "ARTWORK")
-	UI.Mipped(b.caret, Shy.MEDIA .. "GlyphCaret")
-	b.caret:SetSize(PAGE.CARET, PAGE.CARET)
-	b.caret:SetPoint("LEFT", UI.ROW_INSET, 0)
-	UI.Tint(b.caret, C.dim)
-	b.words = UI.Text(b, group.title:upper(), UI.TYPE.note, true, C.dim)
-	b.words:SetPoint("LEFT", b.caret, "RIGHT", 8, 0)
-	b.count = UI.Text(b, "", UI.TYPE.note, false, C.dim)
-	b.count:SetPoint("LEFT", b.words, "RIGHT", 10, 0)
-	b.rule = b:CreateTexture(nil, "ARTWORK")
-	Theme.Paint(b.rule, C.border, UI.RULE.faint)
-	b.rule:SetHeight(1)
-	b.rule:SetPoint("LEFT", b.count, "RIGHT", 10, 0)
-	b.marks, b.items = {}, {}
+	-- (Its caret hangs left of the rows, as every fold's does: the name lines up with them.)
+	local b = UI.FoldHead(parent, width + UI.FoldHang(), group.title, function() onFold() end, { tall = PAGE.CAPTION })
+	b.items = {}
 	b.all = Quiet(b, "Turn all on", 104, onAll)
-	b.all:SetPoint("RIGHT", 0, 0)
-	b:SetScript("OnEnter", function(self) self.light:Set(true) end)
-	b:SetScript("OnLeave", function(self) self.light:Set(false) end)
-	b:SetScript("OnClick", function()
-		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		onFold()
-	end)
+	b:SetTool(b.all)
 	-- Its rows, a mark each, the last at its right end.
 	function b:Set(items)
 		self.items = items
 		for i, item in ipairs(items) do
-			local t = self.marks[i]
-			if not t then
-				t = self:CreateTexture(nil, "ARTWORK")
-				t:SetSize(PAGE.MARK, PAGE.MARK)
-				self.marks[i] = t
-			end
+			local t = self:Mark(i)
 			if t.key ~= item.key then
 				t.key, t.lit = item.key, nil
 				if item.game then
@@ -820,47 +794,22 @@ local function Head(parent, width, group, onFold, onAll)
 					Theme.Icon(t, (part.addon and part.addon.mark) or ("Interface\\AddOns\\" .. part.name .. "\\Media\\" .. part.name .. "Mark"))
 				end
 			end
-			t:ClearAllPoints()
-			t:SetPoint("RIGHT", self, "RIGHT", -((#items - i) * (PAGE.MARK + PAGE.GAP_MARK) + 4), 0)
 		end
-		for i = #items + 1, #self.marks do
-			self.marks[i].key = nil
-			self.marks[i]:Hide()
-		end
-		self.laid, self.folded = nil, nil
+		for i = #items + 1, #self.marks do self.marks[i].key = nil end
+		self:Lay(self.open, nil, #items)
 	end
 	-- on(item): whether its mark is lit. open: its rows stand under it. full: all of it is on.
 	function b:Tell(on, open, full)
 		local n = 0
 		for i, item in ipairs(self.items) do
-			local lit = on(item)
+			local lit = on(item) and true or false
 			if lit then n = n + 1 end
-			local t = self.marks[i]
-			if t.lit ~= lit then
-				t.lit = lit
-				t:SetAlpha(lit and 1 or PAGE.DIM)
-			end
+			self:Light(i, lit)
 		end
-		-- (Shown or hidden only as the group opens or shuts, or its rows change: Set.)
-		if self.folded ~= open then
-			self.folded = open
-			for i = 1, #self.items do self.marks[i]:SetShown(not open) end
-			self.all:SetShown(open)
-		end
-		local said = ("%d of %d on"):format(n, #self.items)
-		if self.said ~= said then
-			self.said = said
-			self.count:SetText(said)
-		end
+		self:Lay(open, ("%d of %d on"):format(n, #self.items))
 		if self.full ~= full then
 			self.full = full
 			self.all.text:SetText(full and "Turn all off" or "Turn all on")
-		end
-		local strip = open and 104 or (#self.items * (PAGE.MARK + PAGE.GAP_MARK) + 4)
-		if self.laid ~= strip then
-			self.laid = strip
-			self.caret:SetRotation(open and 0 or math.pi / 2)
-			self.rule:SetPoint("RIGHT", self, "RIGHT", -(strip + 10), 0)
 		end
 		return n
 	end
@@ -1064,7 +1013,9 @@ local function Page(parent, width, plan, bare)
 		if open == nil then open = not folds[key] end
 		folds[key] = open and true or nil
 		read.stamp = read.stamp + 1
+		self.opening = open and key or nil
 		self:Refresh()
+		self.opening = nil
 		if Shy.Setup and Shy.Setup.Grew then Shy.Setup.Grew() end
 		if bare then Shy.Hub.Grew() end
 	end
@@ -1073,6 +1024,7 @@ local function Page(parent, width, plan, bare)
 	-- lay; `y`: where.
 	-- (laying: Lay's own pass, which the page's Refresh follows; a kept row laid in a later turn is read then.)
 	local queue, upto, y, laying = {}, 1, 0, false
+	local spined, spinedAt, spinedKey   -- the open group being laid, where its rows start, its key
 	local function Queue()
 		wipe(queue)
 		for _, group in ipairs(Shy.CATEGORIES) do
@@ -1095,6 +1047,9 @@ local function Page(parent, width, plan, bare)
 	-- One laid. False, laying nothing, where it would make something and `may` is false.
 	local function One(e, may)
 		if e.gap then
+			-- (An open group ends here: its spine runs down beside its rows to this point.)
+			if spined then spined:Spine(y - spinedAt) end
+			spined = nil
 			y = y + PAGE.BREAK
 			return true
 		end
@@ -1108,11 +1063,13 @@ local function Page(parent, width, plan, bare)
 			end
 			line:Set(e.items)
 			line:ClearAllPoints()
-			line:SetPoint("TOPLEFT", 0, -y)
+			line:SetPoint("TOPLEFT", -UI.FoldHang(), -y)
 			line:Show()
 			line.listed = true
 			if not laying then Tell(key, line) end
 			y = y + PAGE.CAPTION
+			line:Spine(0)
+			spined, spinedAt, spinedKey = line, y, key
 			return true
 		end
 		local item = e.item
@@ -1132,6 +1089,8 @@ local function Page(parent, width, plan, bare)
 		row:ClearAllPoints()
 		row:SetPoint("TOPLEFT", 0, -y)
 		row:Show()
+		-- (A group just clicked open: its rows come in gently, as every fold's do.)
+		if f.opening and f.opening == spinedKey then UI.FadeIn(row, UI.FOLD_HEAD.fade) end
 		f.rows[#f.rows + 1] = row
 		y = y + ROW.h
 		if pieces then

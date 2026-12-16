@@ -17,7 +17,7 @@ local function MarkSlot(button, on)
 	local bag = on and button:IsShown() and button:GetBagID()
 	if bag then
 		local link = C_Container.GetContainerItemLink(bag, button:GetID())
-		kind = link and ns.MarkFor(ns.Judge(link))
+		kind = link and ns.MarkFor(ns.Judge(link), link)
 	end
 	local mark = marks[button]
 	if kind and not mark then

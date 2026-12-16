@@ -1,5 +1,6 @@
 -- Upgrades: find gear on the auction house weighed for the talents and leveling build chosen in our UI (Shy.Build and
--- ShyGear). Along the top: a build picker, reach and fair-price filters, how upgrades are ranked, and Find upgrades
+-- ShyGear). Along the top: what gear is weighed for (a build, your other spec or a role, and damage or survival),
+-- reach and fair-price filters, how upgrades are ranked, and Find upgrades
 -- (which walks your empty and furthest-behind slots). Down the left: your equipment slots, what you wear in each, and
 -- the best gain found there. In the middle: every upgrade found on the auction house, ranked by what it adds to your
 -- build. At the right: what it replaces, what each stat is worth to your build, the cheapest listings, and Buy.
@@ -82,21 +83,29 @@ local function SameKey(a, b)
 	return a.itemID == b.itemID and (a.itemLevel or 0) == (b.itemLevel or 0) and (a.itemSuffix or 0) == (b.itemSuffix or 0)
 end
 
+-- What gear is weighed for: its name, role word, icon, ShyGear's TargetInfo and Shy.Build's build. Kept until
+-- ShyGear's stamp or the target moves: a page draw asks several times.
+local active = {}
 local function ActiveBuild()
 	local g = Gear()
+	local stamp = g and g.Stamp and g:Stamp() or nil
+	local target = state.target or false
+	if stamp and active.stamp == stamp and active.target == target then
+		return active.name, active.role, active.icon, active.info, active.build
+	end
 	local info = g and g.TargetInfo and g:TargetInfo(state.target) or nil
 	local buildObj
-	if Shy.Build then
-		if state.target and Shy.Build.Find then
-			buildObj = Shy.Build.Find(state.target)
-		elseif Shy.Build.Played then
-			buildObj = Shy.Build.Played()
-			if buildObj and Shy.Build.Find then buildObj = Shy.Build.Find(buildObj.id) or buildObj end
-		end
+	if Shy.Build and Shy.Build.Find then
+		-- (A role or "spec:N" is no build id: TargetInfo's id is the build it weighs, if any.)
+		local id = info and info.id or (not state.target and Shy.Build.Played and Shy.Build.Played() or nil)
+		if type(id) == "table" then id = id.id end
+		buildObj = id and Shy.Build.Find(id) or nil
 	end
-	local icon = buildObj and Shy.Build and Shy.Build.Icon and Shy.Build.Icon(buildObj) or nil
+	local icon = buildObj and Shy.Build.Icon and Shy.Build.Icon(buildObj) or nil
 	local name = (info and info.name) or (buildObj and buildObj.name) or "Your talents"
 	local role = (buildObj and ROLE_WORD[buildObj.role]) or (info and ROLE_WORD[info.focus]) or nil
+	active.stamp, active.target = stamp, target
+	active.name, active.role, active.icon, active.info, active.build = name, role, icon, info, buildObj
 	return name, role, icon, info, buildObj
 end
 
@@ -110,11 +119,33 @@ local function BudgetCap()
 	return b.cap
 end
 
+-- What the searches were shaped by (TargetInfo's fields that change the slot filters), for the target searched.
+-- A respec or new armor training moves it; the pool is then searched again (SHY_GEAR below).
+local SHAPE = { "shield", "twin", "dual", "hand", "own", "spec" }
+local shape = { target = nil, stamp = nil }
+
+-- (While your stats can't be read, TargetInfo is only the class's guess, without weights: it shapes nothing.)
+local function Remember(info, stamp)
+	if not (info and info.weights) then return end
+	shape.target, shape.stamp = state.target or false, stamp
+	for _, field in ipairs(SHAPE) do shape[field] = info[field] end
+end
+
+-- Whether what gear is weighed for has another shape than the last search had, for the same target.
+local function ShapeMoved(info)
+	if not (info and info.weights) or shape.target ~= (state.target or false) then return false end
+	for _, field in ipairs(SHAPE) do
+		if shape[field] ~= info[field] then return true end
+	end
+	return false
+end
+
 -- Sends a browse query for `slotKey` tailored to the selected talent build.
 local function QuerySlot(slotKey)
 	local gear = Gear()
 	if not (gear and ns.Scan.IsOpen()) then return end
 	local _, _, _, info = ActiveBuild()
+	Remember(info, gear.Stamp and gear:Stamp() or nil)
 	local level = (info and info.level) or (UnitLevel and UnitLevel("player")) or 60
 	if issecretvalue(level) or type(level) ~= "number" or level < 1 then level = 60 end
 	local maxLevel = math.min(60, level + (state.soon and 3 or 0))
@@ -189,13 +220,29 @@ local function AbsorbResults(results)
 			if not entry then
 				entry = { item = key.itemID, key = key }
 				state.pool[tag] = entry
+			elseif entry.fromBook then
+				-- (Listed now: weighed as any listing.)
+				entry.fromBook, entry.judged = nil, nil
 			end
 			entry.unit, entry.quantity = r.minPrice, r.totalQuantity or 1
 		end
 	end
 end
 
+-- Whether an item has random stats ("of the Bear"): its bare tooltip says so. nil while the game has no tooltip yet.
+local function RandomBase(item)
+	if not (C_TooltipInfo and C_TooltipInfo.GetItemByID and ITEM_RANDOM_ENCHANT) then return false end
+	local data = C_TooltipInfo.GetItemByID(item)
+	if not (data and data.lines) then return nil end
+	for _, line in ipairs(data.lines) do
+		local text = line.leftText
+		if type(text) == "string" and not issecretvalue(text) and text:find(ITEM_RANDOM_ENCHANT, 1, true) then return true end
+	end
+	return false
+end
+
 -- Also fold in any equippable items already known in the market's price book when the pool hasn't seen them yet.
+-- Random-suffix items among them are left unweighed as they are judged (RandomBase).
 local function SeedFromBook()
 	local market = ns.Book.Market and ns.Book.Market()
 	if not (market and market.items) then return end
@@ -237,7 +284,21 @@ end
 -- no verdict yet, its item still loading) at each SHY_GEAR. Judging hundreds of items is long work: it is done in
 -- turns (Shy.Turns), and the page drawn again once all of it is.
 local judge = { told = 0, deferred = false, rank = Shy.Turns.RANK.first }
-Shy:On("SHY_GEAR", function() judge.told = judge.told + 1 end)
+Shy:On("SHY_GEAR", function()
+	judge.told = judge.told + 1
+	-- A respec, a shield or dual wield learned, heavier armor trained: the slot filters differ, so search again.
+	-- Only read when ShyGear's stamp moved since the last search.
+	local gear = Gear()
+	if not (gear and gear.Stamp and shape.stamp and ns.Scan.IsOpen() and ns.Window.Page() == "gear") then return end
+	local stamp = gear:Stamp()
+	if stamp == shape.stamp or state.activeQuery then return end
+	local _, _, _, info = ActiveBuild()
+	if not ShapeMoved(info) then
+		shape.stamp = stamp
+		return
+	end
+	if state.slot ~= "all" then QuerySlot(state.slot) else ScanWeakest() end
+end)
 
 local function GearStamp(gear)
 	return gear.Stamp and gear:Stamp() or judge.told
@@ -268,7 +329,10 @@ JudgeRest = Shy.Clocked("auction: gear weighed", function()
 				Shy.Turns.Do(JudgeRest, judge, judge.rank)
 				return
 			end
-			local v, mark = P.Gear(entry.item, entry.key, state.target)
+			-- (The book keeps no roll: a random-suffix item read from its bare key has none of its stats.)
+			if entry.fromBook and entry.random == nil then entry.random = RandomBase(entry.item) end
+			local v, mark
+			if not entry.fromBook or entry.random == false then v, mark = P.Gear(entry.item, entry.key, state.target) end
 			entry.got, entry.gotMark = v or false, mark
 			entry.judged, entry.judgedFor, entry.judgedTold = stamp, target, judge.told
 			any = true
@@ -406,15 +470,42 @@ end
 -- Core UI Kit Dropdown Menus
 ---------------------------------------------------------------------------
 
+-- ShyGear's own setting: changed through the Settings list, which re-weighs every verdict.
 local function SetLean(key)
-	local gear = Gear()
-	if not (gear and gear.db) then return end
-	gear.db.lean = key
-	if Shy.Settings and Shy.Settings.Change then
-		pcall(Shy.Settings.Change, "Gear", "lean", key)
-	end
-	drawn = drawn + 1
+	if Shy.Settings and Shy.Settings.Change then Shy.Settings.Change("Gear", "lean", key) end
 	ns.Window.Stale()
+end
+
+local LEANS = {
+	{ value = "damage", text = "Favor damage" },
+	{ value = "balanced", text = "Balanced" },
+	{ value = "tough", text = "Favor survival" },
+}
+
+-- Weighs gear for `target` (nil: what gear is weighed for now) and searches again.
+local function SetTarget(target)
+	state.target = target
+	drawn = drawn + 1
+	if ns.Scan.IsOpen() then QuerySlot(state.slot) end
+	ns.Window.Stale()
+end
+
+local function OwnWords(n)
+	return n == 1 and "1 weight of yours" or ("%d weights of yours"):format(n)
+end
+
+-- One row of the picker. `now`: the row stands for what gear is weighed for now, so picking it follows your talents.
+local function TargetRow(root, target, name, now, detail, own, icon)
+	local entry = root:CreateRadio(name,
+		function()
+			if state.target == nil then return now end
+			return state.target == target
+		end,
+		function() SetTarget(not now and target or nil) end)
+	if icon then entry:SetIcon(icon) end
+	if detail then entry:SetDetail(detail) end
+	if own and own > 0 then entry:SetSub(OwnWords(own)) end
+	return entry
 end
 
 local function WriteBuildMenu(root)
@@ -426,68 +517,65 @@ local function WriteBuildMenu(root)
 	title:SetSub(spent > 0 and ("%d talent points spent"):format(spent) or "Weighed for your class and level")
 	if role then title:SetDetail(role) end
 
-	local builds = Shy.Build and Shy.Build.Builds and Shy.Build.Builds() or {}
+	-- What ShyGear can weigh: your builds (your other talent group's as "spec:N", which follows a respec), then roles.
+	local gear = Gear()
+	local targets = gear and gear.ScaleTargets and gear:ScaleTargets() or {}
+	local other = gear and gear.OtherSpec and gear:OtherSpec() or nil
 	local live = Shy.Build and Shy.Build.Played and Shy.Build.Played() or nil
-	if #builds > 0 then
-		root:CreateSection("Weigh gear for")
-		local matchedLive = false
-		for _, one in ipairs(builds) do
-			if live and one.build.id == live.id then matchedLive = true; break end
-		end
-		if not matchedLive then
-			local custom = root:CreateRadio("Your spent talents",
-				function() return state.target == nil end,
-				function()
-					state.target = nil
-					drawn = drawn + 1
-					if ns.Scan.IsOpen() then QuerySlot(state.slot) end
-					ns.Window.Stale()
-				end)
-			custom:SetDetail("active")
-			custom:SetTooltip("Follows your spent talent points automatically.")
-		end
-		for _, one in ipairs(builds) do
-			local b = one.build
-			local isLive = live and live.id == b.id or false
-			local entry = root:CreateRadio(b.name,
-				function() return state.target == b.id or (state.target == nil and isLive) end,
-				function()
-					state.target = isLive and nil or b.id
-					drawn = drawn + 1
-					if ns.Scan.IsOpen() then QuerySlot(state.slot) end
-					ns.Window.Stale()
-				end)
-			local bIcon = Shy.Build.Icon and Shy.Build.Icon(b)
-			if bIcon then entry:SetIcon(bIcon) end
-			local detail = isLive and "active" or (one.tag ~= "recommended" and one.tag or ROLE_WORD[b.role] or one.tag)
-			if detail then entry:SetDetail(detail) end
-			if b.why then entry:SetTooltip(b.why) end
-		end
-		if state.target and Shy.Build.Picked and Shy.Build.Picked() ~= state.target then
-			local adopt = root:CreateButton("Follow this build in Talents", function()
-				if Shy.Build.Choose then
-					Shy.Build.Choose(state.target)
-					if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
-				else
-					Shy.Build.Pick(state.target)
-				end
-				state.target = nil
-				drawn = drawn + 1
-				ns.Window.Stale()
-			end)
-			adopt:SetColor(C.good)
+	local otherShown = false
+	root:CreateSection("Weigh gear for")
+	for _, one in ipairs(targets) do
+		if one.kind == "build" then
+			local b = Shy.Build and Shy.Build.Find and Shy.Build.Find(one.target) or nil
+			local bIcon = b and Shy.Build.Icon and Shy.Build.Icon(b) or nil
+			local entry
+			if other and one.spec == other.group then
+				otherShown = true
+				entry = TargetRow(root, other.target, other.name, false, "other spec", one.own, other.icon or bIcon)
+			else
+				local plays = live ~= nil and live.id == one.target
+				entry = TargetRow(root, one.target, one.name, one.now, plays and "you play" or ROLE_WORD[b and b.role], one.own, bIcon)
+			end
+			if b and b.why then entry:SetTooltip(b.why) end
 		end
 	end
+	if other and not otherShown then TargetRow(root, other.target, other.name, false, "other spec", nil, other.icon) end
+	local roles = false
+	for _, one in ipairs(targets) do
+		if one.kind == "role" then
+			if not roles then
+				root:CreateSection("Or a role")
+				roles = true
+			end
+			TargetRow(root, one.target, one.name, one.now, nil, one.own)
+		end
+	end
+	local picked = state.target
+	if picked and Shy.Build and Shy.Build.Find and Shy.Build.Find(picked) and Shy.Build.Picked and Shy.Build.Picked() ~= picked then
+		local adopt = root:CreateButton("Follow this build in Talents", function()
+			if Shy.Build.Choose then
+				Shy.Build.Choose(picked)
+				if Shy.Settings and Shy.Settings.Refresh then Shy.Settings.Refresh() end
+			else
+				Shy.Build.Pick(picked)
+			end
+			SetTarget(nil)
+		end)
+		adopt:SetColor(C.good)
+	end
 
-	local gear = Gear()
 	if gear and gear.db then
 		root:CreateDivider()
-		local choice = root:CreateChoice("Focus", {
-			{ text = "Output", on = function() return gear.db.lean == "damage" end, click = function() SetLean("damage") end },
-			{ text = "Balanced", on = function() return gear.db.lean == "balanced" end, click = function() SetLean("balanced") end },
-			{ text = "Survival", on = function() return gear.db.lean == "tough" end, click = function() SetLean("tough") end },
-		})
-		choice:SetTooltip("How upgrades weigh throughput against health, armor and avoidance.")
+		local options = {}
+		for i, lean in ipairs(LEANS) do
+			options[i] = { text = lean.text, on = function() return gear.db.lean == lean.value end,
+				click = function() SetLean(lean.value) end }
+		end
+		local choice = root:CreateChoice("Damage or survival", options)
+		choice:SetTooltip("How much health and armor count when an item trades damage for them.")
+		if gear.OpenWeights then
+			root:CreateButton("Stat weights", function() gear:OpenWeights() end)
+		end
 	end
 
 	local skin = Shy.addons.Skin
@@ -786,8 +874,10 @@ local function DrawCard(width, cardH)
 			tr:ClearAllPoints()
 			tr:SetPoint("TOPLEFT", 0, -y)
 			tr:SetPoint("RIGHT")
-			local sign = part.n > 0 and "+" or ""
-			local amount = math.abs(part.n - math.floor(part.n)) > 0.05 and ("%.1f"):format(part.n) or ("%d"):format(part.n)
+			-- One rule: to a tenth, a whole number without its ".0".
+			local tenth = math.floor(math.abs(part.n) * 10 + 0.5) / 10
+			local sign = part.n > 0 and "+" or part.n < 0 and "-" or ""
+			local amount = tenth % 1 == 0 and ("%d"):format(tenth) or ("%.1f"):format(tenth)
 			tr.stat:SetText(sign .. amount .. " " .. (part.name or part.key))
 			tr.gain:SetText(part.says or "")
 			local good = (part.worth or 0) > 0.02
@@ -1206,7 +1296,7 @@ local function Draw(_, width, height)
 	for i, entry in ipairs(Evaluate()) do rows[i] = entry end
 
 	-- Top dropdown labels.
-	local buildName, role, buildIcon = ActiveBuild()
+	local buildName, role, buildIcon, info = ActiveBuild()
 	if bar.build then
 		bar.build:SetIcon(buildIcon)
 		bar.build:SetLabel(role and (buildName .. "  ·  " .. role) or buildName, state.target and C.hot or C.text, 248)
@@ -1259,6 +1349,8 @@ local function Draw(_, width, height)
 	end
 	local status = working and "checking the auction house..."
 		or (#rows > 0 and ("%d for %s"):format(#rows, buildName) or ("none found yet for %s"):format(buildName))
+	-- (Weighed with stat weights you set.)
+	if not working and info and (info.weights or 0) > 0 then status = status .. "  \194\183  your weights" end
 	head:Say(slotTitle, status)
 
 	emptyText:SetShown(#rows == 0)
@@ -1335,11 +1427,12 @@ ns.AddPage({
 	Steps = Steps, Build = Build, Draw = Draw, Count = Count,
 })
 
-local function Open(slotOrID, buildID)
+-- target: a build id, a role or "spec:N"; none weighs for what gear is weighed for now (your active talents).
+local function Open(slotOrID, target)
 	if slotOrID then
 		state.slot = type(slotOrID) == "number" and (SLOT_KEY_BY_ID[slotOrID] or "all") or slotOrID
 	end
-	if buildID ~= nil then state.target = buildID ~= "" and buildID or nil end
+	state.target = target ~= "" and target or nil
 	local ok = ns.Window.Open("gear")
 	if ok and ns.Scan.IsOpen() then
 		if state.slot ~= "all" then QuerySlot(state.slot) else ScanWeakest() end

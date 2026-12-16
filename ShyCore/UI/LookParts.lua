@@ -1098,7 +1098,8 @@ end
 -- map) the bar stays at full strength over a fainter pane, so what you clicked reads as the one shown.
 --   light = UI.RowLight(frame [, out [, host]])   out = { left, top, right, bottom }: how far past the frame it
 --                                                 reaches. host: the frame whose regions it is (a frame laid over
---                                                 words that are its parent's: the light under them, not over)
+--                                                 words that are its parent's: the light under them, not over).
+--                                                 out.bare: the pane alone, no bar (a fold's head: its spine is its bar)
 --   light:Set(over, held)
 --   light:Press(on)   held down by its open menu (UI.ContextMenu's opts.row): the pressed fill, the bar at full
 --                     strength. The menu sets and clears it; the row's own Set calls keep it.
@@ -1119,7 +1120,7 @@ function UI.RowLight(frame, out, host)
 	bar:SetPoint("BOTTOMLEFT", back, "BOTTOMLEFT")
 	back:Hide()
 	bar:Hide()
-	local light = { back = back, bar = bar }
+	local light = { back = back, bar = bar, bare = out.bare }
 	-- (On a host, the frame's hiding does not hide them: they go with it.)
 	if host and host ~= frame and not (Shy.IsScriptless and Shy.IsScriptless(frame)) then
 		frame:HookScript("OnHide", function() light:Set(false, false) end)
@@ -1128,7 +1129,7 @@ function UI.RowLight(frame, out, host)
 		self.over, self.held = over and true or false, held and true or false
 		local on = self.over or self.held or self.pressed
 		back:SetShown(on)
-		bar:SetShown(on)
+		bar:SetShown(on and not self.bare)
 		if not on then return end
 		if self.pressed then
 			UI.Tint(back, C.pressed, 1)

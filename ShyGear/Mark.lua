@@ -1,4 +1,5 @@
--- The corner mark on an icon: arrow (upgrade), outlined arrow (upgrade at a later level), coin (sells for most).
+-- The corner mark on an icon: arrow (upgrade), outlined arrow (upgrade at a later level), two arrows (upgrade for
+-- your other spec), coin (sells for most).
 -- Each is one of the slot's pins (Shy.Slot.Pin): a texture on the host, never a frame, as bag slots are protected
 -- buttons and regions are safe on them in combat.
 
@@ -13,9 +14,15 @@ function ns.CreateMark(host, anchor, size, low)
 	return Slot.Pin(host, anchor, low and "BOTTOMLEFT" or "TOPLEFT", size)
 end
 
--- "upgrade", "later" (only when the level is near) or nil.
-function ns.MarkFor(verdict)
-	if not verdict then return end
-	if verdict.kind == "upgrade" then return "upgrade" end
-	if verdict.kind == "later" and verdict.soon then return "later" end
+-- "upgrade", "later" (only when the level is near), "spec" (two arrows: with link given, an upgrade for your other
+-- talent group only, dual spec) or nil. The spec you play comes first: its arrow wins.
+function ns.MarkFor(verdict, link)
+	if verdict then
+		if verdict.kind == "upgrade" then return "upgrade" end
+		if verdict.kind == "later" and verdict.soon then return "later" end
+	end
+	if type(link) ~= "string" then return end
+	local other = ns.OtherSpec()
+	local v = other and ns.Judge(link, other.target)
+	if v and v.kind == "upgrade" then return "spec" end
 end

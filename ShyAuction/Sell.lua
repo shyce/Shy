@@ -49,6 +49,7 @@ local WORDS = { busy = "The auction house is busy. One moment.", reading = "Read
 	least = "This auction house ignores a single item under 1 silver, then stops answering until you log in again. Price it at 1 silver or more.",
 	poor = "Not enough gold for the deposit.", moving = "Put down the stack you're moving first.", vendor = "A vendor pays more for these: %s.",
 	upgrade = "An upgrade for you (%s). Space skips it.",
+	otherSpec = "Upgrade for %s, your other spec. Space skips it.",
 	checking = "Checking the auction house\226\128\166",
 	undercut = "A copper under the cheapest.", under = "Just under the cheapest.", by = "%d%% under the cheapest.",
 	floor = "They're %d%% under market. You'll post at market.",
@@ -58,7 +59,7 @@ local WORDS = { busy = "The auction house is busy. One moment.", reading = "Read
 	none = "No price yet. Type one.",
 	typed = "Your price.",
 	-- What a skipped row says.
-	skipped = { vendor = "vendor pays more", upgrade = "upgrade for you", none = "no price yet", least = "under 1 silver", you = "skipped" } }
+	skipped = { vendor = "vendor pays more", upgrade = "upgrade for you", other = "upgrade for your other spec", none = "no price yet", least = "under 1 silver", you = "skipped" } }
 local STATUS = Enum.ItemCommodityStatus
 
 local page, listWell, scroll, list, cardWell, card
@@ -193,18 +194,25 @@ local function Typed(copper)
 	return table.concat(out, " ")
 end
 
--- Whether an item in your bags is an immediate upgrade for your active talent build (ShyGear).
+-- Whether an item in your bags is an immediate upgrade (ShyGear): for what gear is weighed for now, its words;
+-- else for your other talent group's build (dual spec), nil and that build's name.
 local function UpgradeWords(g)
 	local gear = Shy.addons.Gear
 	if not (gear and gear.Judge and g) then return nil end
 	if C_Item.IsEquippableItem and not C_Item.IsEquippableItem(g.item) then return nil end
-	local link = (g.location and C_Container.GetContainerItemLink and C_Container.GetContainerItemLink(g.location.bag, g.location.slot))
+	local link = (g.location and C_Item.DoesItemExist(g.location) and C_Item.GetItemLink(g.location))
 		or select(2, C_Item.GetItemInfo(g.item))
 	if not link then return nil end
 	local ok, verdict = pcall(gear.Judge, gear, link)
-	if not (ok and verdict and verdict.kind == "upgrade") then return nil end
-	local words = gear.Words and gear:Words(verdict) or ""
-	return words ~= "" and words or "better than what you wear"
+	if ok and verdict and verdict.kind == "upgrade" then
+		local words = gear.Words and gear:Words(verdict) or ""
+		return words ~= "" and words or "better than what you wear"
+	end
+	local other = gear.OtherSpec and gear:OtherSpec()
+	if not other then return nil end
+	local fine, theirs = pcall(gear.Judge, gear, link, other.target)
+	if fine and theirs and theirs.kind == "upgrade" then return nil, other.name end
+	return nil
 end
 
 -- The item picked, still in your bags, and its place.
@@ -711,10 +719,11 @@ local function DrawCard(width, height)
 	-- What a vendor pays, should it be more than the auction house would; or an upgrade for your build.
 	local vendor = g.vendor * count
 	local low = state.price and vendor > 0 and vendor >= net
-	local upgrade = UpgradeWords(g)
+	local upgrade, otherSpec = UpgradeWords(g)
 	-- Better passed by, unless you typed a price: Space skips it. A click on Post still posts it.
 	state.advice = heard and not state.typed and not state.sure and not state.posting
-		and (d.skip or (low and WORDS.skipped.vendor) or (upgrade and WORDS.skipped.upgrade)) or nil
+		and (d.skip or (low and WORDS.skipped.vendor) or (upgrade and WORDS.skipped.upgrade)
+			or (otherSpec and WORDS.skipped.other)) or nil
 	card.post:SetPrimary(not state.advice)
 	card.skip:SetPrimary(state.advice ~= nil)
 	card.post.key:SetShown(T.db.spacePosts == true and not state.posting and not state.advice)
@@ -731,9 +740,10 @@ local function DrawCard(width, height)
 	card.skip:SetUsable(not state.posting and (state.advice ~= nil or Next((at or 0) + 1) ~= nil))
 	card.why:SetText(state.said or (cheap and WORDS.least) or (poor and state.price and WORDS.poor) or (busy and WORDS.busy) or (moving and WORDS.moving)
 		or (low and WORDS.vendor:format(UI.Money(vendor, true, 10, card.why)))
-		or (upgrade and not state.typed and WORDS.upgrade:format(upgrade)) or "")
+		or (upgrade and not state.typed and WORDS.upgrade:format(upgrade))
+		or (otherSpec and not state.typed and WORDS.otherSpec:format(otherSpec)) or "")
 	UI.Ink(card.why, ((busy or moving) and not state.said) and C.dim
-		or ((low or (upgrade and not state.typed)) and not (state.said or cheap or poor)) and C.alert or C.bad)
+		or ((low or ((upgrade or otherSpec) and not state.typed)) and not (state.said or cheap or poor)) and C.alert or C.bad)
 
 	card.kick:Say("On the auction house now", not heard and "" or listings == 0 and "nobody is selling it"
 		or ("%d %s  \194\183  %d %s"):format(listings, listings == 1 and "listing" or "listings", items, items == 1 and "item" or "items"))

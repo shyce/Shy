@@ -1039,6 +1039,177 @@ Shy:On("SHY_THEME", function()
 		end)
 	end)
 end)
+-- Folds in a page: a long part of a room folded down to its head and opened under it, the one way every page does it
+-- (Home's groups, stat weights, alerts). The head is a caption's line: the caret (onward while folded, down while
+-- open), the name in capitals, a short word after it (how many are on, a gist), the rule, and at the right end a mark
+-- for each thing it holds, faint for one that's off. Open, the marks give way to the head's tool (a quiet button),
+-- if it has one. The whole line takes the click; pointing lights it as any row.
+-- The caret stands at the head's left edge: set the head UI.FoldHang() left of what it holds, so its name lines up
+-- with it (a gallery or list keeps that much room left of its cards).
+--   local head = UI.FoldHead(parent, width, title, onFold, opts)   onFold(head); opts.tall: its height
+--   head:Mark(i)              mark i's texture, made the first time (the caller dresses it)
+--   head:Spine(tall)          open: the hairline from the caret down `tall` along what it holds (0: none)
+--   head:Light(i, lit)        mark i lit, or faint
+--   head:SetTool(frame)       stands at the right end while open, the rule stopping short of it
+--   head:SetTitle(text)       another name
+--   head:Lay(open, said, n)   open or folded, the word after the name (nil: as it was), n marks (nil: as many as last)
+-- tall: the line; caret, mark: their sizes; gap: between two marks; dim: a faint mark's alpha; air: round the word
+-- after the name; edge: the last mark in from the right end; words: from the caret to the name. In a room: under,
+-- from the line to what opens under it; after, the air an open section leaves before the next head; fade, how long
+-- what opens takes to come in (seconds). lit: the spine's alpha while its head is pointed at. inset: the caret in
+-- from the head's left edge.
+UI.FOLD_HEAD = { tall = 30, caret = 10, mark = 16, gap = 5, dim = 0.25, air = 10, edge = 4, words = 6, under = 2,
+	after = 12, fade = 0.15, lit = 0.8, inset = 6 }
+-- (A gallery's captions are fold heads too: the same line, the same step to the cards under them.)
+if UI.GALLERY then UI.GALLERY.CAPTION, UI.GALLERY.CAPTION_UNDER = UI.FOLD_HEAD.tall, UI.FOLD_HEAD.under end
+-- How far in a head's name stands: set the head that far left of what it holds to line its name up with it.
+function UI.FoldHang() return UI.FOLD_HEAD.inset + UI.FOLD_HEAD.caret + UI.FOLD_HEAD.words end
+function UI.FoldHead(parent, width, title, onFold, opts)
+	local K = UI.FOLD_HEAD
+	local b = CreateFrame("Button", nil, parent)
+	b:SetSize(width, opts and opts.tall or K.tall)
+	-- (Pointed at: a soft pane, no bar; the caret stands a little in from its edge.)
+	b.light = UI.RowLight(b, { bare = true })
+	b.caret = b:CreateTexture(nil, "ARTWORK")
+	UI.Mipped(b.caret, Shy.Skin.GLYPH.caret)
+	b.caret:SetSize(K.caret, K.caret)
+	b.caret:SetPoint("LEFT", K.inset, 0)
+	UI.Tint(b.caret, C.dim)
+	b.words = UI.Text(b, title:upper(), UI.TYPE.note, true, C.dim)
+	b.words:SetPoint("LEFT", UI.FoldHang(), 0)
+	b.count = UI.Text(b, "", UI.TYPE.note, false, C.dim)
+	b.count:SetPoint("LEFT", b.words, "RIGHT", K.air, 0)
+	b.count:SetWordWrap(false)
+	b.rule = b:CreateTexture(nil, "ARTWORK")
+	Shy.Theme.Paint(b.rule, C.border, UI.RULE.faint)
+	b.rule:SetHeight(1)
+	b.marks, b.n = {}, 0
+	-- What is open hangs from its head: a hairline down from the caret along what it holds, lit while pointed at.
+	b.spine = b:CreateTexture(nil, "ARTWORK")
+	b.spine:SetColorTexture(1, 1, 1, 1)
+	b.spine:SetWidth(1)
+	b.spine:SetPoint("TOP", b.caret, "BOTTOM", 0, -(b:GetHeight() - K.caret) / 2)
+	b.spine:Hide()
+	-- Its hairlines one screen pixel each, on the pixel grid: a unit at most scales is a fraction of a pixel, drawn
+	-- as none, one or two by where the line falls.
+	for _, line in ipairs({ b.rule, b.spine }) do
+		line:SetSnapToPixelGrid(true)
+		line:SetTexelSnappingBias(0)
+	end
+	function b:Crisp()
+		local px = UI.Px(1, Shy.Per(self), 1)
+		if self.px == px then return end
+		self.px = px
+		self.rule:SetHeight(px)
+		self.spine:SetWidth(px)
+	end
+	b:HookScript("OnShow", b.Crisp)
+	local function Over(self, on)
+		self.over = on
+		self.light:Set(on)
+		local ink = on and C.head or (self.open and C.text or C.dim)
+		UI.Ink(self.words, ink)
+		UI.Tint(self.caret, ink)
+		UI.Paint(self.spine, on and Shy.Theme.Accent or C.border, on and K.lit or UI.RULE.faint)
+	end
+	b.Over = Over
+	Over(b, false)
+	b:SetScript("OnEnter", function(self) Over(self, true) end)
+	b:SetScript("OnLeave", function(self) Over(self, false) end)
+	b:SetScript("OnClick", function(self)
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		onFold(self)
+	end)
+	function b:Mark(i)
+		local t = self.marks[i]
+		if not t then
+			t = self:CreateTexture(nil, "ARTWORK")
+			t:SetSize(K.mark, K.mark)
+			t:Hide()
+			self.marks[i] = t
+		end
+		return t
+	end
+	function b:Light(i, lit)
+		local t = self.marks[i]
+		lit = lit and true or false
+		if t and t.lit ~= lit then
+			t.lit = lit
+			t:SetAlpha(lit and 1 or K.dim)
+		end
+	end
+	function b:SetTitle(text)
+		self.words:SetText(text:upper())
+	end
+	function b:Spine(tall)
+		self.spineTall = tall
+		tall = self.open and tall or 0
+		if tall >= 1 then
+			self.spine:SetHeight(tall)
+			self.spine:Show()
+		else
+			self.spine:Hide()
+		end
+	end
+	function b:SetTool(frame)
+		self.tool = frame
+		frame:SetParent(self)
+		frame:ClearAllPoints()
+		frame:SetPoint("RIGHT")
+		frame:SetShown(self.open == true)
+		self.laid = nil
+	end
+	-- (Placed, shown and hidden only as it opens or shuts, or its count of marks changes.)
+	function b:Lay(open, said, n)
+		open = open and true or false
+		n = n or self.n
+		if said ~= nil and self.said ~= said then
+			self.said = said
+			self.count:SetText(said)
+			self.count:SetShown(said ~= "")
+		end
+		self:Crisp()
+		if self.laid == n and self.open == open then
+			self:Rule()
+			return
+		end
+		self.laid, self.open, self.n = n, open, n
+		for i, t in ipairs(self.marks) do
+			if i <= n then
+				t:ClearAllPoints()
+				t:SetPoint("RIGHT", self, "RIGHT", -((n - i) * (K.mark + K.gap) + K.edge), 0)
+			end
+			t:SetShown(i <= n and not open)
+		end
+		if self.tool then self.tool:SetShown(open) end
+		local strip = open and (self.tool and self.tool:GetWidth() or 0) or (n > 0 and n * (K.mark + K.gap) + K.edge or 0)
+		self.caret:SetRotation(open and OPEN or SHUT)
+		-- (Open, its name and caret read as the head of what stands under it; folded, they rest.)
+		self:Over(self.over == true)
+		self:Spine(self.spineTall or 0)
+		self.strip = strip
+		self:Rule()
+	end
+	-- The rule from after the word (or the name, while there is no word) to the strip at the right. Both its ends
+	-- are placed on the head itself: ends hung on the words and on the head stand a fraction of a pixel apart in
+	-- height, and the game draws such a line as nothing or as two pixels.
+	function b:Rule()
+		local _, _, _, x = self.words:GetPoint(1)
+		local wide = self.words:GetWidth()
+		if not wide or wide <= 0 then wide = self.words:GetStringWidth() or 0 end
+		x = (x or 0) + wide
+		if (self.said or "") ~= "" then x = x + K.air + (self.count:GetStringWidth() or 0) end
+		x = math.floor(x + K.air + 0.5)
+		local right = -(self.strip and self.strip > 0 and self.strip + K.air or 0)
+		if self.ruleAt == x and self.ruleEnd == right then return end
+		self.ruleAt, self.ruleEnd = x, right
+		self.rule:ClearAllPoints()
+		self.rule:SetPoint("LEFT", self, "LEFT", x, 0)
+		self.rule:SetPoint("RIGHT", self, "RIGHT", right, 0)
+	end
+	return b
+end
+
 -- A new screen size: room under a header changes with it.
 do
 	local screen = CreateFrame("Frame")

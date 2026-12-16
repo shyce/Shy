@@ -1299,8 +1299,13 @@ local function Refused(title)
 	core:Print("\"" .. title .. "\" can only be changed in the game's Options window.")
 end
 
-function I.Section(parent, width, plan, at)
+-- part: "quests" (how you quest, quest givers, the text's size, voices) or "screen" (the arrow and the screen's
+-- switches) alone, under a head of the room's that names it; nil: all of it, each part under its own caption.
+function I.Section(parent, width, plan, at, part)
 	local f = CreateFrame("Frame", nil, parent)
+	local quests, screen = part ~= "screen", part ~= "quests"
+	-- (A part alone: the room's head names it, so it has no caption of its own over it.)
+	local LEAD = part and 0 or SUB
 	local quest, arrow = Quest(), Arrow()
 	local function Pick() return plan.immersion end
 	local function Touch(key) Pick().touched[key] = true end
@@ -1359,6 +1364,11 @@ function I.Section(parent, width, plan, at)
 		local caption = UI.Text(f, text:upper(), UI.TYPE.note, true, C.dim)
 		caption:SetPoint("TOPLEFT", 0, -y)
 		return SUB
+	end
+	-- A part's first caption: none when the part stands alone.
+	local function Lead(text, y)
+		if part then return 0 end
+		return Caption(text, y)
 	end
 	-- A choice as tiles: across in one row while each has room for its words, else in two rows.
 	local function Per(count)
@@ -1419,11 +1429,11 @@ function I.Section(parent, width, plan, at)
 	local function Painted(tiles, picked, now)
 		for _, tile in ipairs(tiles) do tile:Paint(picked == tile.value, plan ~= nil and now ~= nil and now == tile.value) end
 	end
-	if quest then
+	if quests and quest then
 		local questing, givers
-		Piece(SUB + TilesTall(QUESTING, TILE_H), function(y)
-			questing = Tiles(QUESTING, TILE_H, function(v) set.questing(v) end, y + Caption("Questing", y))
-			return SUB + TilesTall(QUESTING, TILE_H)
+		Piece(LEAD + TilesTall(QUESTING, TILE_H), function(y)
+			questing = Tiles(QUESTING, TILE_H, function(v) set.questing(v) end, y + Lead("Questing", y))
+			return LEAD + TilesTall(QUESTING, TILE_H)
 		end, function()
 			local has = quest:HasGuide()
 			Painted(questing, get.questing())
@@ -1438,28 +1448,32 @@ function I.Section(parent, width, plan, at)
 		end, function()
 			Painted(givers, Met(get.turnIn(), get.text()), Met(I.InstantTurnIn(), I.QuestText()))
 		end)
-	else
+	elseif quests then
 		local texts
-		Piece(SUB + TilesTall(TEXTS, TEXT_H), function(y)
-			texts = Tiles(TEXTS, TEXT_H, function(v) set.text(v) end, y + Caption("Quest text", y))
-			return SUB + TilesTall(TEXTS, TEXT_H)
+		Piece(LEAD + TilesTall(TEXTS, TEXT_H), function(y)
+			texts = Tiles(TEXTS, TEXT_H, function(v) set.text(v) end, y + Lead("Quest text", y))
+			return LEAD + TilesTall(TEXTS, TEXT_H)
 		end, function() Painted(texts, get.text(), I.QuestText()) end)
 	end
 	-- How large the quest text reads, under how it comes. Voices under it, only with the voice addon installed;
 	-- greetings every time beside them, two to a row as the screen's switches are, where that addon's setting can
 	-- be reached.
 	local voiced = I.ReadAloud() ~= nil
-	local under = GAP + SIZE_H + (voiced and 6 or BREAK)
-	Piece(under, function(y)
-		f.size = SizeCard(f, width, function() return get.size() end, function(v)
-			set.size(v)
-			f:Refresh()
-		end)
-		f.size:SetPoint("TOPLEFT", 0, -(y + GAP))
-		return under
-	end, function() f.size:Refresh() end)
-	if voiced then
-		Piece(ROW + BREAK, function(y)
+	-- (Under how you quest, the screen's caption; the quests alone end on their last row.)
+	local TAIL = part == "quests" and 0 or BREAK
+	if quests then
+		local under = GAP + SIZE_H + (voiced and 6 or TAIL)
+		Piece(under, function(y)
+			f.size = SizeCard(f, width, function() return get.size() end, function(v)
+				set.size(v)
+				f:Refresh()
+			end)
+			f.size:SetPoint("TOPLEFT", 0, -(y + GAP))
+			return under
+		end, function() f.size:Refresh() end)
+	end
+	if quests and voiced then
+		Piece(ROW + TAIL, function(y)
 			local both = I.Greetings() ~= nil
 			local wide = both and (width - GAP) / 2 or width
 			f.voice = S.Row(f, wide, VOICE, function() return get.voice() and true or false end, function(v)
@@ -1474,7 +1488,7 @@ function I.Section(parent, width, plan, at)
 				end)
 				f.greeting:SetPoint("TOPLEFT", wide + GAP, -y)
 			end
-			return math.max(f.voice:GetHeight(), f.greeting and f.greeting:GetHeight() or 0) + BREAK
+			return math.max(f.voice:GetHeight(), f.greeting and f.greeting:GetHeight() or 0) + TAIL
 		end, function()
 			f.voice:Refresh()
 			if f.greeting then f.greeting:Refresh() end
@@ -1483,43 +1497,45 @@ function I.Section(parent, width, plan, at)
 
 	-- The waypoint arrow: one card across. The arrow itself, as ShyQuest draws it on screen, leads in a
 	-- well at the left; what it is fills the middle; its switch ends the card. The whole card is the switch.
-	local high = SUB + (arrow and BAND + 6 or 0)
-	Piece(high, function(y)
-		y = y + Caption("Screen and camera", y)
-		if arrow then
-			f.arrow = ArrowCard(f, width, arrow, function() return get.arrow() and true or false end, function(v)
-				set.arrow(v)
-				f:Refresh()
-			end)
-			f.arrow:SetPoint("TOPLEFT", 0, -y)
-		end
-		return high
-	end, function() if f.arrow then f.arrow:Refresh() end end)
-
-	-- The switches two to a line, each line as tall as its taller row (a row whose words take two lines is taller).
-	local half = (width - GAP) / 2
-	local items = {}
-	items[#items + 1] = { item = FADE, get = get.fade, set = set.fade }
-	for _, def in ipairs(Switches()) do
-		items[#items + 1] = { item = def, get = function() return get.game(def) end, set = function(v) set.game(def, v) end }
-	end
-	for i = 1, #items, 2 do
-		local line = {}
-		local after = i + 1 < #items and 6 or 0   -- (none under the last line)
-		Piece(ROW + after, function(y)
-			for k = i, math.min(i + 1, #items) do
-				local entry = items[k]
-				local row = S.Row(f, half, entry.item, function() return entry.get() and true or false end, function(v)
-					entry.set(v)
+	if screen then
+		local high = LEAD + (arrow and BAND + 6 or 0)
+		Piece(high, function(y)
+			y = y + Lead("Screen and camera", y)
+			if arrow then
+				f.arrow = ArrowCard(f, width, arrow, function() return get.arrow() and true or false end, function(v)
+					set.arrow(v)
 					f:Refresh()
 				end)
-				row:SetPoint("TOPLEFT", k == i and 0 or half + GAP, -y)
-				line[#line + 1] = row
+				f.arrow:SetPoint("TOPLEFT", 0, -y)
 			end
-			return math.max(line[1]:GetHeight(), line[2] and line[2]:GetHeight() or 0) + after
-		end, function()
-			for _, row in ipairs(line) do row:Refresh() end
-		end)
+			return high
+		end, function() if f.arrow then f.arrow:Refresh() end end)
+
+		-- The switches two to a line, each line as tall as its taller row (a row whose words take two lines is taller).
+		local half = (width - GAP) / 2
+		local items = {}
+		items[#items + 1] = { item = FADE, get = get.fade, set = set.fade }
+		for _, def in ipairs(Switches()) do
+			items[#items + 1] = { item = def, get = function() return get.game(def) end, set = function(v) set.game(def, v) end }
+		end
+		for i = 1, #items, 2 do
+			local line = {}
+			local after = i + 1 < #items and 6 or 0   -- (none under the last line)
+			Piece(ROW + after, function(y)
+				for k = i, math.min(i + 1, #items) do
+					local entry = items[k]
+					local row = S.Row(f, half, entry.item, function() return entry.get() and true or false end, function(v)
+						entry.set(v)
+						f:Refresh()
+					end)
+					row:SetPoint("TOPLEFT", k == i and 0 or half + GAP, -y)
+					line[#line + 1] = row
+				end
+				return math.max(line[1]:GetHeight(), line[2] and line[2]:GetHeight() or 0) + after
+			end, function()
+				for _, row in ipairs(line) do row:Refresh() end
+			end)
+		end
 	end
 
 	f:SetSize(width, 1)
@@ -1665,25 +1681,49 @@ do
 	events:SetScript("OnEvent", Stale)
 end
 
-Shy.HubSection("play", function(page, top)
-	local section = I.Section(page, page.width, nil, { page = page, gap = top == page.origin and 6 or 24 })
-	Shy.HubPlace(page, section, top)
-	return section, function()
-		local voice, greetings = I.ReadAloud(), I.Greetings()
-		if section.readAt == read.stamp and section.readVoice == voice and section.readGreets == greetings then return end
-		section.readAt, section.readVoice, section.readGreets = read.stamp, voice, greetings
-		section:Refresh()
+-- How you quest, in words: the rail's and the Questing head's.
+local function Says()
+	local text = I.InstantTurnIn() and "instant turn-in" or (WORD[I.QuestText()] .. " text")
+	if Quest() then return (STYLES[I.Questing()] or STYLES.quests) .. ", " .. text end
+	return (text:gsub("^%l", string.upper))
+end
+-- How many of the screen's switches are on, of how many.
+local function Switched()
+	local on, all = 0, 0
+	local function Count(value)
+		all = all + 1
+		if value then on = on + 1 end
 	end
-end, 10)
+	if Arrow() then Count(I.WaypointArrow()) end
+	Count(I.Fade())
+	for _, def in ipairs(Switches()) do Count(S.Is(def)) end
+	return ("%d of %d on"):format(on, all)
+end
+
+-- Two parts, each under the core's fold and open the first time: how you quest, then the screen and camera. Folded,
+-- a head says what stands under it.
+local function Part(part, text, order, Say)
+	Shy.HubSection("play", function(page, top)
+		local head, holder = Shy.HubFold(page, top, text, { open = true })
+		local section = I.Section(holder, page.width, nil,
+			{ page = page, gap = (top == page.origin and 2 or 18) + head:GetHeight() + UI.FOLD_HEAD.under }, part)
+		head:Hold(section)
+		head:Lay(head.open, Say(), 0)
+		return holder, function()
+			local voice, greetings = I.ReadAloud(), I.Greetings()
+			if section.readAt == read.stamp and section.readVoice == voice and section.readGreets == greetings then return end
+			section.readAt, section.readVoice, section.readGreets = read.stamp, voice, greetings
+			head:Lay(head.open, Say())
+			section:Refresh()
+		end
+	end, order)
+end
+Part("quests", "Questing", 10, Says)
+Part("screen", "Screen and camera", 15, Switched)
 -- (The room made while the window is open, a section a turn and each a piece a turn: it comes up at once.)
 if Shy.HubAhead then Shy.HubAhead("play") end
 
-Shy.HubBrief("play", function()
-	local quest = Quest()
-	local text = I.InstantTurnIn() and "instant turn-in" or (WORD[I.QuestText()] .. " text")
-	if quest then return (STYLES[I.Questing()] or STYLES.quests) .. ", " .. text end
-	return (text:gsub("^%l", string.upper))
-end, true)
+Shy.HubBrief("play", Says, true)
 -- (Asked again on what its words read: a choice here, ShyQuest's settings, the game's quest text, ShyQuest coming or
 -- going, a setup taken or put back.)
 do

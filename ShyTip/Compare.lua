@@ -187,7 +187,10 @@ local function Band(worn, rows, partner, with)
 	band.others = { partner and Named(partner) or nil }
 	if #rows == 0 then rows = { { text = "Same stats", quiet = true } } end
 	local paired = with and Named(with)
-	if paired then table.insert(rows, 1, { text = "with " .. UI.Wrap(paired.titleColor or C.text, paired.title), quiet = true }) end
+	if paired then
+		table.insert(rows, 1, { text = "with " .. UI.Wrap(paired.titleColor or C.text, paired.title) .. " from your bags",
+			quiet = true })
+	end
 	band.rows = rows
 	return band
 end
@@ -220,8 +223,14 @@ function Compare.Read(about)
 		bands[1] = Band(found.item, Worth(item, { found.item, other }) or Changes(mine, Sum(worn, Stats(other))), other)
 		on[2] = other
 	elseif (found.method == M.WithBagMainHandItem or found.method == M.WithBagOffHandItem) and other then
-		-- The partner is in the bags, not worn.
-		bands[1] = Band(found.item, Changes(Sum(mine, Stats(other)), worn), nil, other)
+		-- The game pairs a one-hander against your two-hander with something from your bags (a shield a two-hand
+		-- build never wears). With ShyGear it is weighed alone, as its verdict is: no stats of the bag's item in it.
+		local worth = Worth(item, { found.item })
+		if worth then
+			bands[1] = Band(found.item, worth)
+		else
+			bands[1] = Band(found.item, Changes(Sum(mine, Stats(other)), worn), nil, other)
+		end
 	else
 		-- Only what your build would put it in place of (a tank's one-hander leaves the shield be); both
 		-- when that can't be said.

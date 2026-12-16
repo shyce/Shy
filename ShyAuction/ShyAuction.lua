@@ -17,7 +17,8 @@
 --   T:Find(item)            at the auction house, its window on Buy with that item (an item ID) picked and the
 --                           auction house asked what is listed of it: true, or false as T:Show
 --   T:FindGear([slot, id])  at the auction house, its window on Upgrades for that slot ("head", INVSLOT_HEAD, "all")
---                           and talent build id (nil: active talents): true, or false without ShyGear or the window
+--                           and what to weigh gear for (a build id, a role or "spec:N"; nil: your active talents):
+--                           true, or false without ShyGear or the window
 --   T:IsOpen()              true while you stand at the auction house
 --   T:AddPage(def)          a page of another addon's in the window, as Window.lua's own (key, label, order, Build, Draw,
 --                           Count, Foot): at load, before the auction house first opens. T:Redraw([key]) lays it again
@@ -298,7 +299,7 @@ end)
 T:Command("gear", "find gear upgrades for your talent build (with the auction house open)", function(rest)
 	local slot = strtrim(rest or ""):lower()
 	if not T:FindGear(slot ~= "" and slot or nil) then
-		T:Print(not Shy.addons.Gear and "turn on ShyGear first." or "open the auction house first.")
+		T:Print(not Shy.addons.Gear and ("turn on " .. Shy.Brand.Plain("Gear") .. " first.") or "open the auction house first.")
 	end
 end)
 

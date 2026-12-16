@@ -11,6 +11,7 @@
 --       opts.onPlace(offset)            the rows in sight were placed: how far down the list stands
 --       opts.bar                        room kept clear for the scroll bar (LIST.BAR); less lets a row's own
 --                                       mark stand past its right edge
+--       opts.lead                       room shown left of the rows, for a fold's caret hung there (0)
 --   list:SetItems(items, fresh)   items[i] = { h = its height, x = from the left (0), ... }, top down. The tables are
 --                                 the caller's; the list writes item.y. fresh: rows coming into sight fade in
 --                                 item.blank: room with no row (a gap between groups)
@@ -48,14 +49,19 @@
 --                                   ones listed. folds (UI.GalleryFolds) and step (a card and its gap): a folded
 --                                   category is its caption alone, on a line of folded captions as wide as each other
 --   UI.GalleryRowTall(row, tall, next) -> a row's height: its captions, its cards `tall`, the gap to the next
---   UI.GalleryCaptions(strip, row, step, room, folds)   a row's captions laid on its frame (strip.heads); step: a
---                                   card and its gap. room(head, wide) -> how wide a caption may run (optional).
---                                   folds: each caption a button with a caret before its title that folds it
+--   UI.GalleryCaptions(strip, row, step, room, folds, high)   a row's captions laid on its frame (strip.heads); step:
+--                                   a card and its gap. room(head, wide) -> how wide a caption may run (optional).
+--                                   folds: each caption a button with a caret before its title that folds it. Each
+--                                   is the core's fold head (UI.FoldHead), as a room's sections and Home's groups:
+--                                   its caret hangs UI.FoldHang() left of the cards (keep that room), and with
+--                                   `high` (a card's height) an open one's spine runs down its cards
 --   UI.GalleryFolds(key, parent, onChange) -> folds   the categories folded in a gallery, kept for the account under
 --                                   `key` (ShyCoreDB.galleryFolds[key][title]). onChange(): a fold changed, in this
 --                                   gallery or another of the same key: lay it again
 --     folds:Folded(title)   folds:Toggle(title)
 --     folds:Aside(on)       something is typed: every category open, the carets dim and no click
+--   UI.GalleryFade(folds, row, frame)   a card or row of cards laid in `row` fades in if its category was just
+--                                   opened (row.group: the category a row of cards shows)
 --   UI.GalleryQuery(index, typed, q) -> found, changed   what was typed, as Shy.Search.Parse reads it, over a
 --                                   Shy.Search index: plain words (any order) through the index, a|b either one,
 --                                   -word none of it, field:value a tag that begins so (a number field takes ranges:
@@ -78,6 +84,7 @@ function UI.List(parent, width, height, opts)
 	opts = opts or {}
 	local list = { items = {}, n = 0, tall = 0, at = 0, round = 0, shown = {}, was = {}, height = height }
 	local scroll, view
+	local lead = opts.lead or 0
 
 	local function Index(y)
 		local items, lo, hi = list.items, 1, list.n
@@ -117,7 +124,7 @@ function UI.List(parent, width, height, opts)
 					local x, y = item.x or 0, item.y - offset
 					if frame.listX ~= x or frame.listY ~= y then
 						frame.listX, frame.listY = x, y
-						frame:SetPoint("TOPLEFT", view, "TOPLEFT", x, -y)
+						frame:SetPoint("TOPLEFT", view, "TOPLEFT", lead + x, -y)
 					end
 					if not frame:IsShown() then
 						frame:Show()
@@ -197,7 +204,7 @@ function UI.List(parent, width, height, opts)
 	scroll = UI.ScrollArea(parent, width, height, { smooth = true, onScroll = function(_, offset) list:Place(offset) end,
 		range = function() return max(0, list.tall - list.height) end })
 	view = CreateFrame("Frame", nil, parent)
-	view:SetPoint("TOPLEFT", scroll, "TOPLEFT")
+	view:SetPoint("TOPLEFT", scroll, "TOPLEFT", -lead, 0)
 	view:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -(opts.bar or LIST.BAR), 0)
 	view:SetClipsChildren(true)
 	view:SetFrameLevel(scroll:GetFrameLevel() + 2)
@@ -496,13 +503,12 @@ end
 
 -- Galleries
 
--- CARET, CARET_GAP: a caption's caret and the room after it. COUNT_GAP: between a folded caption's title and its
--- count. RULE: before the hairline; RULE_LEAST: the least of it a folded caption keeps. FOLD_GAP: under a line of
--- folded captions. ASIDE: the carets while a search sets folding aside.
-UI.GALLERY = { SEARCH = 26, SEARCH_MOST = 240, SEARCH_LEAST = 150, UNDER = 12, GAP = 12, CAPTION = 14, CAPTION_UNDER = 8,
+-- (A caption is the core's fold head: its caret, words and air are UI.FOLD_HEAD's, and Fold.lua sets CAPTION, its
+-- line, and CAPTION_UNDER, from it to the cards, to the fold head's.) FOLD_GAP: under a folded caption (none: the
+-- next stands right below, as folded heads do everywhere). ASIDE: the carets while a search sets folding aside.
+UI.GALLERY = { SEARCH = 26, SEARCH_MOST = 240, SEARCH_LEAST = 150, UNDER = 12, GAP = 12, CAPTION = 30, CAPTION_UNDER = 2,
 	STRIP = 18, CLEAR = 64, CLEAR_H = 20, NONE = 28, TAB_GAP = 4, SEARCH_FEWEST = 90, SEARCH_PAD = 12,
-	CARET = 10, CARET_GAP = 6, COUNT_GAP = 6, RULE = 10, RULE_LEAST = 16, FOLD_GAP = 10, ASIDE = 0.35,
-	OPEN = 0, SHUT = math.pi / 2 }
+	FOLD_GAP = 0, ASIDE = 0.35 }
 local GALLERY = UI.GALLERY
 
 local function NextRow(out, count, folded)
@@ -512,7 +518,7 @@ local function NextRow(out, count, folded)
 		row = { ids = {}, cols = {}, heads = {}, x = 0 }
 		out[count] = row
 	end
-	row.i, row.n, row.hn, row.folded = count, 0, 0, folded
+	row.i, row.n, row.hn, row.folded, row.group = count, 0, 0, folded, nil
 	return row, count
 end
 
@@ -530,31 +536,15 @@ local function Many(group, all) return all and #group.all or group.n end
 
 function UI.GalleryFlow(groups, n, out, all, folds, step)
 	local count, col, row = 0, n, nil
-	local unit = 1   -- a folded caption's span on its line
-	for g, group in ipairs(groups) do
+	for _, group in ipairs(groups) do
 		local ids = all and group.all or group.now
 		local k = Many(group, all)
 		if k > 0 and folds and folds:Folded(group.title) then
-			-- A run of folded ones: each as wide as the widest needs, as many to a line as fit, the line shared out evenly.
-			if not (row and row.folded) then
-				local most = 1
-				for o = g, #groups do
-					local other = groups[o]
-					local m = Many(other, all)
-					if m > 0 then
-						if not folds:Folded(other.title) then break end
-						most = max(most, folds:Span(other.title, m, step))
-					end
-				end
-				unit = floor(n / floor(n / min(most, n)))
-				col = n
-			end
-			if col + unit > n then
-				row, count = NextRow(out, count, true)
-				col = 0
-			end
-			AddHead(row, group, col, unit, k, true)
-			col = col + unit
+			-- A folded one: its caption alone across the whole row, the next folded one right under it, as every
+			-- fold stands (a room's sections, Home's groups).
+			row, count = NextRow(out, count, true)
+			AddHead(row, group, 0, n, k, true)
+			col = n
 		elseif k > 0 then
 			-- From a row's start, never beside another. One with more cards than a row holds goes on under itself,
 			-- its caption said once.
@@ -563,10 +553,15 @@ function UI.GalleryFlow(groups, n, out, all, folds, step)
 			while i <= k do
 				if col >= n then
 					row, count = NextRow(out, count, false)
+					row.group = group.title
 					col = 0
 				end
 				local take = min(k - i + 1, n - col)
-				if i == 1 then AddHead(row, group, col, take, k, false) end
+				if i == 1 then
+					-- (Its head runs the whole row, however few its cards, as every fold's head does.)
+					AddHead(row, group, col, n, k, false)
+					row.heads[row.hn].rows = math.ceil(k / n)
+				end
 				for j = 0, take - 1 do
 					row.n = row.n + 1
 					row.ids[row.n], row.cols[row.n] = ids[i + j], col + j
@@ -591,41 +586,20 @@ function UI.GalleryCardsAt(row)
 	return row.hn > 0 and GALLERY.CAPTION + GALLERY.CAPTION_UNDER or 0
 end
 
--- A caption: its title, the count while folded, a hairline to its end. With folds, a button with a caret first.
-local function CaptionLit(head, on)
-	local color = on and C.head or C.dim
-	Theme.Ink(head.words, color)
-	Theme.Ink(head.count, color)
-	Theme.Tint(head.caret, color)
-end
+-- A caption: the core's fold head (UI.FoldHead), its caret at the left edge: its title, the count while folded, a
+-- hairline to its end. Without folds, no caret and no click.
 local function Caption(strip)
-	local head = CreateFrame("Button", nil, strip)
-	head:SetHeight(GALLERY.CAPTION)
-	head.caret = head:CreateTexture(nil, "ARTWORK")
-	UI.Mipped(head.caret, Shy.Skin.GLYPH.caret)
-	head.caret:SetSize(GALLERY.CARET, GALLERY.CARET)
-	head.caret:SetPoint("LEFT")
-	head.words = UI.Text(head, "", UI.TYPE.note, true, C.dim)
+	local head = UI.FoldHead(strip, 1, "", function(self)
+		if not self.folds or self.folds.aside then return end
+		self.folds:Toggle(self.title)
+	end, { hang = true, tall = GALLERY.CAPTION })
 	head.words:SetWordWrap(false)
 	head.words:SetJustifyH("LEFT")
-	head.count = UI.Text(head, "", UI.TYPE.note, false, C.dim)
-	head.count:SetPoint("LEFT", head.words, "RIGHT", GALLERY.COUNT_GAP, 0)
-	head.rule = head:CreateTexture(nil, "ARTWORK")
-	Theme.Paint(head.rule, C.border, UI.RULE.faint)
-	head.rule:SetHeight(1)
-	CaptionLit(head, false)
-	head:SetScript("OnEnter", function(self) CaptionLit(self, true) end)
-	head:SetScript("OnLeave", function(self) CaptionLit(self, false) end)
-	head:SetScript("OnClick", function(self)
-		if not self.folds or self.folds.aside then return end
-		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		self.folds:Toggle(self.title)
-	end)
 	head:EnableMouse(false)
 	return head
 end
 
-function UI.GalleryCaptions(strip, row, step, room, folds)
+function UI.GalleryCaptions(strip, row, step, room, folds, high)
 	strip.heads = strip.heads or {}
 	for i = 1, row.hn do
 		local say = row.heads[i]
@@ -637,34 +611,33 @@ function UI.GalleryCaptions(strip, row, step, room, folds)
 		head.title, head.folds = say.title, folds
 		local wide = say.span * step - GALLERY.GAP
 		if room then wide = max(1, room(say, wide)) end
-		local lead = folds and GALLERY.CARET + GALLERY.CARET_GAP or 0
+		local K = UI.FOLD_HEAD
+		-- (With folds the caret hangs left of the cards, as every fold's does: the gallery keeps that room.)
+		local lead = folds and UI.FoldHang() or 0
 		head.caret:SetShown(folds ~= nil)
-		if folds then
-			head.caret:SetRotation(say.folded and GALLERY.SHUT or GALLERY.OPEN)
-			head.caret:SetAlpha(folds.aside and GALLERY.ASIDE or 1)
-		end
+		if folds then head.caret:SetAlpha(folds.aside and GALLERY.ASIDE or 1) end
 		local takes = folds ~= nil and not folds.aside
 		if head.takes ~= takes then
 			head.takes = takes
 			head:EnableMouse(takes)
-			if not takes then CaptionLit(head, false) end
+			if not takes then head:Over(false) end
 		end
 		local folded = say.folded and true or false
-		head.count:SetText(folded and tostring(say.count) or "")
-		head.count:SetShown(folded)
-		local after = folded and GALLERY.COUNT_GAP + (head.count:GetStringWidth() or 0) or 0
 		head.words:ClearAllPoints()
 		head.words:SetPoint("LEFT", lead, 0)
 		head.words:SetWidth(0)
-		head.words:SetText(say.title:upper())
-		local fits = wide - lead - after
+		head:SetTitle(say.title)
+		head:Lay(not folded, folded and tostring(say.count) or "", 0)
+		local after = folded and K.air + (head.count:GetStringWidth() or 0) or 0
+		local fits = wide - after
 		if (head.words:GetStringWidth() or 0) > fits then head.words:SetWidth(max(1, fits)) end
-		head.rule:ClearAllPoints()
-		head.rule:SetPoint("LEFT", folded and head.count or head.words, "RIGHT", GALLERY.RULE, 0)
-		head.rule:SetPoint("RIGHT")
-		head:SetWidth(wide)
+		head:SetWidth(wide + lead)
+		head:Rule()
 		head:ClearAllPoints()
-		head:SetPoint("TOPLEFT", say.col * step, 0)
+		head:SetPoint("TOPLEFT", say.col * step - lead, 0)
+		-- (Open, the spine runs down the left of its cards, every row of them.)
+		local rows = folds and high and not folded and say.rows or 0
+		head:Spine(rows > 0 and GALLERY.CAPTION_UNDER + rows * high + (rows - 1) * GALLERY.GAP or 0)
 		head:Show()
 	end
 	for i = row.hn + 1, #strip.heads do strip.heads[i]:Hide() end
@@ -708,9 +681,15 @@ function Folds:Toggle(title)
 	local kept = FoldsKept(self.key, true)
 	if not kept then return end
 	kept[title] = not kept[title] or nil
+	local opened = not kept[title] and title or nil
 	if next(kept) == nil then ShyCoreDB.galleryFolds[self.key] = nil end
+	-- (While it is laid again, folds.opened names a category just opened: its cards come in gently, UI.GalleryFade.)
 	for other in pairs(folding) do
-		if other.key == self.key and other.onChange then other.onChange() end
+		if other.key == self.key and other.onChange then
+			other.opened = opened
+			other.onChange()
+			other.opened = nil
+		end
 	end
 end
 
@@ -718,24 +697,13 @@ function Folds:Aside(on)
 	self.aside = on and true or false
 end
 
--- How many card columns a folded caption needs: its caret, title, count and a little of its hairline.
-function Folds:Span(title, k, step)
-	if not step or step <= 0 then return 1 end
-	local words, number = self.words, self.number
-	words:SetText(title and title:upper() or "")
-	number:SetText(tostring(k))
-	local need = GALLERY.CARET + GALLERY.CARET_GAP + (words:GetUnboundedStringWidth() or 0) + GALLERY.COUNT_GAP
-		+ (number:GetUnboundedStringWidth() or 0) + GALLERY.RULE + GALLERY.RULE_LEAST
-	return math.ceil((need + GALLERY.GAP) / step)
+-- A card (or a row of them) laid in `row`: faded in when its category was just clicked open, as every fold's opening is.
+function UI.GalleryFade(folds, row, frame)
+	if folds and folds.opened and row and row.group == folds.opened then UI.FadeIn(frame, UI.FOLD_HEAD.fade) end
 end
 
 function UI.GalleryFolds(key, parent, onChange)
 	local folds = setmetatable({ key = key, onChange = onChange, aside = false }, Folds)
-	-- (Measured in the captions' own fonts, as they are now.)
-	folds.words = UI.Text(parent, "", UI.TYPE.note, true)
-	folds.number = UI.Text(parent, "", UI.TYPE.note)
-	folds.words:Hide()
-	folds.number:Hide()
 	folding[folds] = true
 	return folds
 end

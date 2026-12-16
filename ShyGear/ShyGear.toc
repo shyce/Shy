@@ -2,7 +2,7 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffGear|r
 ## Notes: Marks your upgrades and picks the best quest reward |cff888888/shy gear|r
 ## Author: Shyce Cream
-## Version: 5.9.2
+## Version: 5.9.3
 ## X-Date: 2026-12-16
 ## IconTexture: Interface\AddOns\ShyGear\Media\ShyGearMarkColor
 ## Dependencies: ShyCore
@@ -16,6 +16,7 @@
 
 ShyGear.lua
 Data\Talents.lua
+Stats.lua
 Items.lua
 Model.lua
 Mark.lua
@@ -23,3 +24,4 @@ Rewards.lua
 Tooltip.lua
 Bags.lua
 Options.lua
+Weights.lua

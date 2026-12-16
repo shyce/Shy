@@ -18,12 +18,12 @@ function Gear.Init()
 
 	T:RegisterMark({
 		id = "upgrade", channel = "tl", title = "Upgrades",
-		desc = "Gear better than what you wear gets an arrow. It's in outline if you need more levels for it.",
+		desc = "Gear better than what you wear gets an arrow. It's in outline if you need more levels for it. Two arrows mean it's for your other spec.",
 		test = function(item)
 			-- (ShyGear turned off with no reload: no arrows till it's back.)
 			if not item.live or not Shy.addons.Gear then return nil end
 			local link = C_Container.GetContainerItemLink(item.bag, item.slot)
-			return link and gear:MarkFor(gear:Judge(link)) or nil
+			return link and gear:MarkFor(gear:Judge(link), link) or nil
 		end,
 		make = function(tile) return gear:Mark(tile) end,
 		show = function(mark, kind) mark:Set(kind) end,

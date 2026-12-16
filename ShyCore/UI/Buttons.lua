@@ -298,7 +298,7 @@ end
 
 -- Slider: a rounded groove the whole width, the amount in the bars' fill in the accent running to the
 -- knob's middle, and a round steel knob with the accent's dot in it, which lights and glows under the
--- mouse and glows brighter while held. The label at the left, the value at the right. The wheel steps it.
+-- mouse and glows brighter while held. The label at the left, the value at the right.
 -- opts.color: a color (or a function giving one) for the fill, the dot and the glow instead of the accent,
 -- read again on every Refresh (a color being made, shown as it is dragged).
 -- opts.settle(value): called as the knob is let go and after a wheel step. A slider that sizes or lays out a
@@ -307,7 +307,8 @@ end
 -- with it where the slider stands by the piece. A slider that only paints (a color, an opacity) stays live.
 -- opts.bare: for a row that has the label itself. No label, one line tall: the value at the left in a column
 -- opts.says wide (its widest value's: UI.SliderSays, with opts.widest its `also`), the groove the rest of the width.
--- f:SetSays(wide) gives the column another width and keeps the groove's. opts.wheel = false: the wheel is the list's it stands in.
+-- f:SetSays(wide) gives the column another width and keeps the groove's. The wheel scrolls the page the slider
+-- stands in, never the slider: opts.wheel = true for one alone on the screen, where nothing scrolls under it.
 
 local SLIDER = {
 	trackH = 8,
@@ -396,7 +397,6 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, opts)
 	s:SetMinMaxValues(minV, maxV)
 	s:SetValueStep(step)
 	s:SetObeyStepOnDrag(true)
-	s:EnableMouseWheel(opts.wheel ~= false)
 	f.slider = s
 
 	-- The groove: the slider's whole width, under the label and the value, its ends round.
@@ -485,11 +485,16 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, opts)
 			set(v)
 		end
 	end)
-	s:SetScript("OnMouseWheel", function(self, delta)
-		if f.dimmed then return end
-		self:SetValue(min(maxV, max(minV, get() + delta * step)))
-		if opts.settle then opts.settle(Snap(self:GetValue())) end
-	end)
+	-- The wheel scrolls the page a slider stands in: it steps the slider only where that asks for it (opts.wheel),
+	-- and the script is set only then, as setting it takes the wheel from the page.
+	if opts.wheel == true then
+		s:SetScript("OnMouseWheel", function(self, delta)
+			if f.dimmed then return end
+			self:SetValue(min(maxV, max(minV, get() + delta * step)))
+			if opts.settle then opts.settle(Snap(self:GetValue())) end
+		end)
+	end
+	s:EnableMouseWheel(opts.wheel == true)
 	s:SetScript("OnEnter", function() hovered = true; Look() end)
 	s:SetScript("OnLeave", function() hovered = false; Look() end)
 	-- opts.settle(value): the knob let go (or a wheel step), for a value that is taken once it rests: one whose

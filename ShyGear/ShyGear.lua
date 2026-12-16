@@ -5,7 +5,9 @@
 -- build would never put the item in that worn item's place (a tank's shield),
 -- :StatName(key) a GetItemStats key as the game words it ("Nature Resistance"),
 -- :TakeReward() reward index or nil, :PickReward(choices) the pick among { { link =, count = }, ... } (Rewards.lua),
--- :MarkFor(verdict) mark kind or nil, :Mark(host) mark with :Set(kind). Bus: SHY_GEAR when verdicts may
+-- :MarkFor(verdict) mark kind or nil, :Mark(host) mark with :Set(kind), :Overall(verdict) its whole in one figure
+-- ("+6%"), :ScaleTargets() the builds and roles there are weights for (Model.lua), :OwnScale(target) how many weights
+-- of it are yours, :OtherSpec() your other talent group's build { target ("spec:2"), name } or nil, :OpenWeights(). Bus: SHY_GEAR when verdicts may
 -- have changed (ask again then: a verdict is nil while the game is still loading what it needs). :Stamp() a number
 -- that goes up when every verdict may have (your gear, stats, talents, level, settings), not when one item's came in.
 
@@ -20,10 +22,11 @@ local T = Shy:NewAddon(ADDON, {
 	smallIcon = MEDIA .. "ShyGearSmall",
 	savedVariables = "ShyGearDB",
 	-- What a code of your setup carries. `mine` stays yours: a reward is never picked for you by someone's code.
-	share = { settings = "bags lean reward tooltip worse", mine = "take" },
+	share = { settings = "bags lean reward tooltip detail worse", mine = "take" },
 	defaults = {
 		lean = "balanced",   -- damage | balanced | tough
 		tooltip = true,
+		detail = "verdict",  -- the tooltip's: verdict ("+6%") | changes ("+4% damage") | stats (every stat, always)
 		worse = false,       -- tooltip line on items that are no upgrade
 		bags = true,
 		reward = "select",   -- off | mark | select
@@ -46,6 +49,9 @@ ns.FOCUS = {
 	PRIEST = { "caster", "healer" },
 }
 local ANY_CLASS = { "melee", "caster" }
+
+-- Your weights' section in the /shy window's Play room (Weights.lua), by its heading.
+ns.WEIGHTS_HEAD = "Stat weights"
 
 ns.FOCUS_NAME = {
 	melee = "Melee damage",
@@ -182,11 +188,26 @@ function T:Weighs(link, wornLink) return ns.Weighs(link, wornLink) end
 function T:StatName(key) return ns.StatName(key) end
 function T:TakeReward() return ns.TakeReward() end
 function T:PickReward(choices) return ns.PickReward(choices) end
-function T:MarkFor(verdict) return ns.MarkFor(verdict) end
+function T:MarkFor(verdict, link) return ns.MarkFor(verdict, link) end
 function T:Mark(host, anchor, size) return ns.CreateMark(host, anchor, size) end
+function T:Overall(verdict) return ns.Overall(verdict) end
+function T:ScaleTargets() return ns.ScaleTargets() end
+function T:OwnScale(target) return ns.OwnScale(target) end
+function T:OtherSpec() return ns.OtherSpec() end
+function T:OpenWeights(target) ns.OpenWeights(target) end
 
 function T:OnLoad()
 	ShyGearCharDB = ShyGearCharDB or {}
+	-- (A draft kept stat weights for the whole account by class, and survival weights by character: each class's
+	-- go to the first of its characters to log in, the old ones go.)
+	ShyGearCharDB.weights = nil
+	local old = T.db.scales
+	local class = old and select(2, UnitClass("player"))
+	if class and not issecretvalue(class) and old[class] then
+		ShyGearCharDB.scales = ShyGearCharDB.scales or old[class]
+		old[class] = nil
+		if next(old) == nil then T.db.scales = nil end
+	end
 end
 
 function T:OnLogin()
@@ -199,7 +220,8 @@ function T:OnLogin()
 	events:RegisterUnitEvent("UNIT_STATS", "player")   -- stats update a moment after the gear does
 	events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 	-- Talents change what a stat is worth (Model.lua reads them from the tree).
-	local TALENTS = { TRAIT_CONFIG_UPDATED = true, PLAYER_TALENT_UPDATE = true, ACTIVE_COMBAT_CONFIG_CHANGED = true }
+	local TALENTS = { TRAIT_CONFIG_UPDATED = true, PLAYER_TALENT_UPDATE = true, ACTIVE_COMBAT_CONFIG_CHANGED = true,
+		ACTIVE_TALENT_GROUP_CHANGED = true }
 	-- (The spellbook from ShyCore, said only when it really changed: a talent's spell learned.)
 	Shy:On("SHY_SPELLS", function()
 		if ns.ForgetTalents then ns.ForgetTalents() end

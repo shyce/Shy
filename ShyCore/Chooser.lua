@@ -511,13 +511,15 @@ function Chooser.Gallery(parent, width, opts)
 	-- The search at the top right, the cards under it. (opts.head = false: no row of its own, f.search and f.found
 	-- the host's to place, as on its tabs' row.)
 	local top = opts.head == false and 0 or GAL.SEARCH + GAL.UNDER
+	-- (Each caption's caret hangs left of the cards, as every fold's does: the cards' frame starts that far left.)
+	local LEAD = UI.FoldHang()
 	local area, holder
 	local tall, view = 0, opts.height and max(1, opts.height - top)
 	-- (settling: sized again or put back where you were, not scrolled by you: what comes into sight is made in turns)
 	local InSight, Appear, settling
 	if opts.height then
 		-- (How far it scrolls, from its own cards: known at once, so a place kept can be put back as it is made.)
-		area = UI.ScrollArea(f, width, view, { range = function() return max(0, tall - view) end,
+		area = UI.ScrollArea(f, width + LEAD, view, { range = function() return max(0, tall - view) end,
 			onScroll = function()
 				if settling then
 					if Appear then Appear() end
@@ -525,11 +527,11 @@ function Chooser.Gallery(parent, width, opts)
 					InSight()
 				end
 			end })
-		area:SetPoint("TOPLEFT", 0, -top)
+		area:SetPoint("TOPLEFT", -LEAD, -top)
 		holder = area.content
 	else
 		holder = CreateFrame("Frame", nil, f)
-		holder:SetPoint("TOPLEFT", 0, -top)
+		holder:SetPoint("TOPLEFT", -LEAD, -top)
 	end
 	-- (A preset of a look that isn't there can't be put on, so it isn't offered.) By place: false is your own.
 	local offered = { false }
@@ -546,6 +548,7 @@ function Chooser.Gallery(parent, width, opts)
 	local rows, where, strips, count = {}, {}, {}, 0   -- where[i]: { row, col } of a card listed
 	made[1] = OwnCard(holder, each)
 	local high = made[1]:GetHeight()
+	local folds   -- (made with the list, under; a card placed asks it whether its category just opened)
 	-- A card in its place: its row's top, under the row's captions.
 	local function Place(i, card)
 		local at = where[i]
@@ -554,8 +557,9 @@ function Chooser.Gallery(parent, width, opts)
 			card:Hide()
 			return
 		end
-		card:SetPoint("TOPLEFT", at.col * step, -(at.row.y + UI.GalleryCardsAt(at.row)))
+		card:SetPoint("TOPLEFT", LEAD + at.col * step, -(at.row.y + UI.GalleryCardsAt(at.row)))
 		card:Show()
+		UI.GalleryFade(folds, at.row, card)
 	end
 	local function Make(i)
 		local card = made[i]
@@ -596,7 +600,7 @@ function Chooser.Gallery(parent, width, opts)
 	local found
 	local Say = UI.GalleryNone(f, "No preset has all of that.", holder)
 	f.found = UI.Text(f, "", UI.TYPE.note, false, C.dim)
-	local folds = UI.GalleryFolds("themes", f)
+	folds = UI.GalleryFolds("themes", f)
 	local function List()
 		local n = 0
 		for _, group in ipairs(groups) do
@@ -629,8 +633,8 @@ function Chooser.Gallery(parent, width, opts)
 			end
 			strip:SetSize(perRow * step - CARD_GAP, GAL.CAPTION)
 			strip:ClearAllPoints()
-			strip:SetPoint("TOPLEFT", 0, -y + row.h)
-			UI.GalleryCaptions(strip, row, step, nil, folds)
+			strip:SetPoint("TOPLEFT", LEAD, -y + row.h)
+			UI.GalleryCaptions(strip, row, step, nil, folds, high)
 			strip:Show()
 		end
 		for r = count + 1, #strips do strips[r]:Hide() end
@@ -643,7 +647,7 @@ function Chooser.Gallery(parent, width, opts)
 			holder:SetHeight(max(1, tall))
 			area:Update()
 		else
-			holder:SetSize(width, max(1, tall))
+			holder:SetSize(width + LEAD, max(1, tall))
 			f:SetSize(width, top + max(tall, count == 0 and GAL.NONE + 40 or 0))
 		end
 		if InSight then InSight() end

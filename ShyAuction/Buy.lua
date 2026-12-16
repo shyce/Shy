@@ -214,14 +214,26 @@ local function Gear()
 	return g and g.Judge and g or nil
 end
 
+-- What gear is weighed for, by name: a build ("Frost"), or a role while one is weighed ("Tanking").
 local function BuildName()
 	local g = Gear()
-	if g and g.ForName then
-		local n = g:ForName()
-		if n then return n end
-	end
-	local b = Shy.Build and Shy.Build.Played and Shy.Build.Played()
-	return b and b.name or nil
+	local info = g and g.TargetInfo and g:TargetInfo() or nil
+	return info and info.name or nil
+end
+
+-- "Best upgrade": each row's rank, read once before a sort (P.Gear in a comparator is asked n log n times).
+local ranks = {}
+local function UpgradeRank(r)
+	local v = P.Gear(r.item, r.key)
+	if not v then return -1000 end
+	if v.kind == "upgrade" then return 1000 + (v.keep or 0) end
+	if v.kind == "later" then return 500 + (v.keep or 0) end
+	return v.score or -900
+end
+local function ByUpgrade(a, b)
+	local sa, sb = ranks[a], ranks[b]
+	if sa ~= sb then return sa > sb end
+	return (a.unit or 0) < (b.unit or 0)
 end
 
 local function SavedRows()
@@ -271,14 +283,10 @@ local function Rows()
 			return (a.unit or 0) < (b.unit or 0)
 		end)
 	elseif sort == "upgrade" and gear then
-		table.sort(out, function(a, b)
-			local va = P.Gear(a.item, a.key)
-			local vb = P.Gear(b.item, b.key)
-			local sa = va and (va.kind == "upgrade" and 1000 + (va.keep or 0) or va.kind == "later" and 500 + (va.keep or 0) or va.score or -900) or -1000
-			local sb = vb and (vb.kind == "upgrade" and 1000 + (vb.keep or 0) or vb.kind == "later" and 500 + (vb.keep or 0) or vb.score or -900) or -1000
-			if sa ~= sb then return sa > sb end
-			return (a.unit or 0) < (b.unit or 0)
-		end)
+		wipe(ranks)
+		for i = 1, #out do ranks[out[i]] = UpgradeRank(out[i]) end
+		table.sort(out, ByUpgrade)
+		wipe(ranks)
 	elseif not state.browsing or state.savedOnly then
 		if sort == "priceDesc" then
 			table.sort(out, function(a, b) return (a.unit or 0) > (b.unit or 0) end)

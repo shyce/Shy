@@ -7,13 +7,13 @@
 -- let in or keep out. The game matches a spell by its ID only for a debuff on something you can't help: an
 -- enemy's debuffs can be picked, its buffs can't.
 --
--- A plate's row is made the first time it is to show one (Auras.Attach): a friend never has one, so most plates in a
--- town never do. It is the dearest part of a plate: the game makes ten pictures for each group as it is added, so a
--- row has a group only for a kind that is switched on (one switched on later is added then). It is made a group at a
--- time, within the frame's share of time (ns.Plate.Fits): on the spot as much as the frame has room for, the rest on
--- the frames after, your target's first. It shows once it is whole.
--- While rows were wanted lately, the store gives one ahead to each plate it keeps that has none (Auras.Ahead), out
--- of a fight, a group a turn: a pull's plates have theirs before it.
+-- A plate gets its row the first time it needs one (Auras.Attach). Friendly plates never need one, so most plates in
+-- a town have none. A row is the most expensive part of a plate: the game creates ten buttons per group when the
+-- group is added. So a row only gets groups for the kinds that are switched on; a kind switched on later is added
+-- then. Groups are added one at a time within the frame's time budget (ns.Plate.Fits). What doesn't fit waits for
+-- later frames, your target's row first. The row is hidden until all its groups are in.
+-- Rows are never built ahead of time. The game once created the buttons without their private mixin there, and the
+-- row broke.
 -- The game's buttons take no script of ours, and are shut to us while auras are secret (Shy.Scriptless, Shy.Sealed).
 
 local ADDON, ns = ...
@@ -21,9 +21,9 @@ local L = ns.Layout
 local UI, Skin = Shy.UI, Shy.Skin
 
 local Auras = {}
--- Rows are made ahead while one was wanted in the last `lately` seconds. A group added on the spot only while the
--- frame has left what the dearest group lately took (`group`, ms; it forgets slowly: `forget` a group).
-local AHEAD = { lately = 120, group = 0, forget = 0.9 }
+-- How long adding one group takes, in ms: the slowest recent add, decaying by `forget` on each new one. Another group
+-- is only added when the frame has at least this much time left.
+local COST = { group = 0, forget = 0.9 }
 ns.Auras = Auras
 
 -- What every button of one size shares, worked out once a size and number size (db.auraText): its icon's crop, its
@@ -210,8 +210,8 @@ local function Restricted()
 end
 Auras.Restricted = Restricted
 
--- The row's container, with no group yet: hidden until its row is whole (plate.auraMaking meanwhile).
--- `have`: what each group was told last (made: whether it was added).
+-- Creates the row's empty container. It stays hidden in plate.auraMaking until every group is added.
+-- plate.auraSetting records what each group was last set to; `made` marks the groups already added.
 local function Begin(plate)
 	if lists.serial == 0 then Auras.Lists() end
 	plate.auraPieces = {}
@@ -227,7 +227,7 @@ local function Begin(plate)
 	return c
 end
 
--- One group added, as the settings and your lists stand now.
+-- Adds one group with the current settings and spell lists.
 local function Add(plate, c, group)
 	local db, key = ns.T.db, group.key
 	local scale = group.big and L.CONTROL or 1
@@ -243,21 +243,12 @@ local function Add(plate, c, group)
 			layoutIndex = group.index,
 		},
 	})
-	-- (A group starts on.)
+	-- New groups start enabled.
 	local have = plate.auraSetting
 	have.made[key], have[key], have[group.told] = true, true, most
 end
 
--- Added, and the dearest lately learned from it.
-local function Timed(plate, c, group)
-	local from = debugprofilestop()
-	Add(plate, c, group)
-	local now = debugprofilestop()
-	AHEAD.group = math.max(now - from, AHEAD.group * AHEAD.forget)
-	return now
-end
-
--- The next group switched on that the row lacks, or nil.
+-- The next switched-on group the row doesn't have yet, or nil.
 local function Lacks(plate)
 	local made, db = plate.auraSetting.made, ns.T.db
 	for _, group in ipairs(GROUPS) do
@@ -265,37 +256,41 @@ local function Lacks(plate)
 	end
 end
 
--- The row whole: it is the plate's, at the plate's level for it, and laid out.
+-- The row is complete: hand it to the plate, set its frame level and lay it out.
 local function Whole(plate)
 	plate.auras, plate.auraMaking = plate.auraMaking, nil
 	plate:Levels()
 	Auras.Arrange(plate)
 end
 
--- Groups added while the frame has room for the dearest lately (one at least); whole: true.
+-- Adds groups while the frame has time for one more (always at least one) and updates COST as it goes.
+-- Returns true when the row is complete.
 local function Grow(plate)
 	local start, left = debugprofilestop(), ns.Plate.Left()
 	local c = plate.auraMaking or Begin(plate)
 	local group = Lacks(plate)
 	while group do
-		local now = Timed(plate, c, group)
+		local from = debugprofilestop()
+		Add(plate, c, group)
+		local now = debugprofilestop()
+		COST.group = math.max(now - from, COST.group * COST.forget)
 		group = Lacks(plate)
-		if group and left - (now - start) <= AHEAD.group then return false end
+		if group and left - (now - start) <= COST.group then return false end
 	end
 	Whole(plate)
 	return true
 end
 local Build = Shy.Clocked("plates: a debuff row made", Grow)
 
--- A turn of making on the spot. A row the game refuses (in a fight) is said once, and none is tried again until the
--- fight is over (Auras.refused, Auras.CatchUp). Whole: true.
+-- One building step. If the game refuses (in a fight), the error is reported once and no row is tried again until
+-- the fight ends (Auras.refused, Auras.CatchUp). Returns true when the row is complete.
 local function Make(plate)
 	if Auras.refused then return false end
 	local from = debugprofilestop()
 	local ok, whole = pcall(Build, plate)
 	ns.Plate.Spend(from)
 	if ok then return whole end
-	-- (A row half made is let go: the next try makes a whole one. Tried again once the fight is over.)
+	-- Drop the half-built row. The next try after the fight starts a fresh one.
 	local c = plate.auraMaking or plate.auras
 	if c then c:Hide() end
 	plate.auras, plate.auraMaking, plate.auraPieces, plate.auraSetting = nil, nil, nil, nil
@@ -304,42 +299,15 @@ local function Make(plate)
 	return false
 end
 
--- A row wanted now: the time it last was, so the store makes rows ahead while they are (Auras.Ahead). Driver.lua
--- sets Auras.Wanted to hear of the first after a quiet while.
-local wantedAt = -math.huge
-local function Want()
-	local now = GetTime()
-	local quiet = now - wantedAt >= AHEAD.lately
-	wantedAt = now
-	if quiet and Auras.Wanted then Auras.Wanted() end
-end
-
--- Whether the store gives its plates rows ahead now, and gives `plate` one: whole, a group a turn (the store's own
--- turns wait between them, ns.Plate.Pace). Made in the store's own turns (Driver.lua): what the game refuses goes to
--- its handler there.
-function Auras.Lately()
-	return GetTime() - wantedAt < AHEAD.lately
-end
--- Whether any group is switched on: a foe's plate shows a row.
+-- Whether any group is switched on, so enemy plates need a row.
 function Auras.Any()
 	local db = ns.T.db
 	if lists.serial == 0 then Auras.Lists() end
 	return (db.auras or db.control or db.steal or lists.any) and true or false
 end
-function Auras.Ahead(plate)
-	local db = ns.T.db
-	if plate.auras or plate.sample or not (db.auras or db.control or db.steal or lists.any) then return end
-	local c = plate.auraMaking or Begin(plate)
-	local group = Lacks(plate)
-	while group do
-		Timed(plate, c, group)
-		group = Lacks(plate)
-		if group and ns.Plate.Pace then ns.Plate.Pace() end
-	end
-	Whole(plate)
-end
 
--- Plates on screen waiting for their row, in order (`queued`: the plates in it; one taken out is passed over).
+-- Plates on screen waiting for a row, in order. `queued` is the set of plates still waiting; a plate removed from
+-- it is skipped.
 local queue, queued, kept = {}, {}, {}
 local serving = false
 local Serve
@@ -354,7 +322,7 @@ local function Queue(plate)
 end
 local function Unqueue(plate) queued[plate] = nil end
 
--- Whether your target's or focus's row waits: then no other is made before it.
+-- Whether your target's or focus's row is still queued. No other row is built before it.
 local function AimedWaits()
 	local aimed = ns.Plate.aimed
 	for _, plate in ipairs(queue) do
@@ -363,8 +331,8 @@ local function AimedWaits()
 	return false
 end
 
--- A turn: your target's and focus's first, then in order, while the frame has time (one at least). What is left, and
--- what a fight keeps waiting, is served on the frames after.
+-- One frame's work on the queue: target and focus first, then the rest in order, while the frame has time. What is
+-- left runs on the next frames. After a refusal it waits for the fight to end.
 local function Take(plate)
 	queued[plate] = nil
 	Auras.Attach(plate)
@@ -372,19 +340,19 @@ end
 Serve = Shy.Clocked("plates: debuff rows made, a turn", function()
 	serving = false
 	local P = ns.Plate
-	-- (Stops at a refusal: a plate it sends back to the queue is passed over until the next turn.)
+	-- Stops at a refusal. A plate re-queued during this pass waits for the next one.
 	local n = #queue
 	for i = 1, n do
 		local plate = queue[i]
 		if Auras.refused then break end
-		if queued[plate] and P.aimed[plate] and P.Fits(AHEAD.group) then Take(plate) end
+		if queued[plate] and P.aimed[plate] and P.Fits(COST.group) then Take(plate) end
 	end
 	for i = 1, n do
 		local plate = queue[i]
 		if Auras.refused then break end
-		if queued[plate] and P.Fits(AHEAD.group) then Take(plate) end
+		if queued[plate] and P.Fits(COST.group) then Take(plate) end
 	end
-	-- (Kept in place, each once: those served or let go drop out.)
+	-- Compact the queue in order, each plate once. Built or removed plates drop out.
 	local count = 0
 	wipe(kept)
 	for i = 1, #queue do
@@ -396,7 +364,7 @@ Serve = Shy.Clocked("plates: debuff rows made, a turn", function()
 			queue[count] = plate
 		end
 	end
-	-- (A row refused: the rest wait for the fight's end, Auras.CatchUp.)
+	-- After a refusal the rest wait for the fight to end (Auras.CatchUp).
 	if count > 0 and not Auras.refused then
 		serving = true
 		C_Timer.After(0, Serve)
@@ -405,8 +373,7 @@ end)
 
 Auras.pending = setmetatable({}, { __mode = "k" })   -- plates whose groups wait for the fight to end
 
--- The fight is over: each plate that waited has its groups set, the borders their colors, and the rows waiting are
--- made.
+-- After a fight: apply the group settings that waited, repaint borders if needed, and build the queued rows.
 function Auras.CatchUp()
 	Auras.waiting, Auras.refused = false, nil
 	for plate in pairs(Auras.pending) do Auras.Arrange(plate) end
@@ -535,11 +502,10 @@ function Auras.Attach(plate)
 		Auras.Detach(plate)
 		return
 	end
-	Want()
 	local c = plate.auras
 	if not c then
 		local P = ns.Plate
-		if queued[plate] or not P.Fits(AHEAD.group) or (not P.aimed[plate] and AimedWaits()) or not Make(plate) then
+		if queued[plate] or not P.Fits(COST.group) or (not P.aimed[plate] and AimedWaits()) or not Make(plate) then
 			Queue(plate)
 			return
 		end

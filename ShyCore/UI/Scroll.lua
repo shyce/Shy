@@ -103,6 +103,28 @@ end
 
 local SCROLL = { step = 48, ease = 14, shade = 18, least = 1 }
 
+-- UI.PassWheel(frame, delta): the wheel handed to the nearest frame round `frame` that takes it (the page an inner
+-- list or a tab strip stands in), for a part that has nothing to scroll that way.
+function SCROLL.Pass(frame, delta)
+	local up = frame:GetParent()
+	while up do
+		local wheel = up:IsMouseWheelEnabled() and up:GetScript("OnMouseWheel")
+		if wheel then return wheel(up, delta) end
+		up = up:GetParent()
+	end
+end
+UI.PassWheel = SCROLL.Pass
+-- UI.InScroll(frame): whether something round `frame` scrolls by the wheel (a room's page). A strip that runs
+-- sideways in one leaves the wheel to it: up and down is the page's.
+function UI.InScroll(frame)
+	local up = frame:GetParent()
+	while up do
+		if up:IsMouseWheelEnabled() and up:GetScript("OnMouseWheel") then return true end
+		up = up:GetParent()
+	end
+	return false
+end
+
 -- A look's own scroll bar (UI.LookKind's `scroll`): told when an area starts wearing it and when it is put away.
 SCROLL.looks = setmetatable({}, { __mode = "k" })   -- area -> the look it wears its bar in
 function SCROLL.Look(area)
@@ -296,8 +318,13 @@ function UI.ScrollArea(parent, width, height, opts)
 
 	scroll:EnableMouseWheel(not opts.quiet)
 	scroll:SetScript("OnMouseWheel", function(self, delta)
-		if self.rested then return end
-		Go((goal or self:At()) - delta * SCROLL.step)
+		-- Nothing more to scroll that way (or nothing at all): the page it stands in scrolls instead, so a list
+		-- in a page never holds the wheel at its end.
+		local at = goal or self:At()
+		if self.rested or (delta > 0 and at <= 0) or (delta < 0 and at >= self:Range() - 0.5) then
+			return SCROLL.Pass(self, delta)
+		end
+		Go(at - delta * SCROLL.step)
 	end)
 	scroll:SetScript("OnScrollRangeChanged", function(self) self:Update() end)
 	scroll:HookScript("OnHide", Still)

@@ -2516,6 +2516,7 @@ Slot.PINS = {
 	boe = { "Boe", "BOTTOMLEFT" },          -- binds once worn: still to trade or sell
 	upgrade = { "Upgrade", "TOPLEFT" },     -- better than what you wear
 	later = { "Later", "TOPLEFT" },         -- better, at a level to come
+	spec = { "Spec", "TOPLEFT" },           -- better for your other spec: two arrows
 	sell = { "Sell", "BOTTOMLEFT" },        -- worth the most to sell
 	ahead = { "Ahead", "TOPRIGHT" },        -- a quest will want it later: the stone in outline
 }

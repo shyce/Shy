@@ -408,19 +408,20 @@ end, 5, "Layouts")
 if Shy.HubAhead then Shy.HubAhead("screen") end
 
 -- Under the size of everything: the console's size.
+-- (Each under the core's fold, open the first time.)
 Shy.HubSection("screen", function(page, top)
-	local head = Shy.HubHead(page, top, "Layout size")
-	local section = ns.Preview.SizeSection(page, page.width)
-	section:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -12)
-	return section, function() section:Refresh() end
+	local head, holder = Shy.HubFold(page, top, "Layout size", { open = true })
+	local section = ns.Preview.SizeSection(holder, page.width)
+	head:Hold(section)
+	return holder, function() section:Refresh() end
 end, 30, "Size")
 
 -- Under Edit Mode's button: the console as it was laid out.
 Shy.HubSection("screen", function(page, top)
-	local head = Shy.HubHead(page, top, "Start over")
-	local section = ns.Preview.ResetSection(page, page.width)
-	section:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
-	return section, function() section:Refresh() end
+	local head, holder = Shy.HubFold(page, top, "Start over", { open = true })
+	local section = ns.Preview.ResetSection(holder, page.width)
+	head:Hold(section)
+	return holder, function() section:Refresh() end
 end, 70, "Edit Mode")
 
 -- (Asked again once the game's layouts changed or ours was written, Layout.lua's Forget, and once the screen's size

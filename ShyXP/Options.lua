@@ -234,8 +234,9 @@ Shy.Setup.Step({
 
 -- The /shy window's Screen room, after the cooldown manager.
 Shy.HubSection("screen", function(page, top)
-	local head = Shy.HubHead(page, top, HEAD)
-	local tiles = PlaceTiles(page, page.width, ns.Place, Pick)
-	tiles:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -12)
-	return tiles, function() tiles:Refresh() end
+	-- (Under the core's fold, open the first time.)
+	local head, holder = Shy.HubFold(page, top, HEAD, { open = true })
+	local tiles = PlaceTiles(holder, page.width, ns.Place, Pick)
+	head:Hold(tiles)
+	return holder, function() tiles:Refresh() end
 end, 45, "XP bar")

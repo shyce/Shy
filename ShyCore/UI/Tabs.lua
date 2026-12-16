@@ -22,7 +22,8 @@ local Color, MENU_CELL, Sound = P.Color, P.MENU_CELL, P.Sound
 --   tabs:SetCount(i, n)      a quiet dim count after tab i's words (nil: none); SetBadge is the gold one, for attention
 --   tabs:SetMark(i, glyph, color)  a small glyph right after tab i's words (the spec you're in: a tick); nil: none
 --   tabs:SetLocked(i, why)   tab i shut: its words dim, a click does nothing, its hover says `why`. nil: open again
---   tabs:SetRoom(width)      the most they take: past it they scroll (the wheel; the open tab is kept in view),
+--   tabs:SetRoom(width)      the most they take: past it they scroll (the wheel, unless they stand in a page that
+--                            scrolls: UI.InScroll; the open tab is kept in view),
 --                            and an edge they run past is shaded, the strip's face thickening over them, a click
 --                            there scrolling that way. tabs.overflow says whether they do
 --   tabs:ScrollBy(dx)        scrolls them dx along (held within what there is)
@@ -238,7 +239,8 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 			return
 		end
 		f:SetWidth(math.max(1, math.min(total, room)))
-		f:EnableMouseWheel(f.overflow)
+		-- (In a page that scrolls, the wheel is the page's: the shaded edges take a click to slide them.)
+		f:EnableMouseWheel(f.overflow and not UI.InScroll(f))
 		Shade(f.scroll > 0.5, f.overflow and total - gap - f.scroll > room + 0.5)
 	end
 	-- The edges the tabs run past: the strip's own face thickening over them, a click scrolling that way.
@@ -289,7 +291,12 @@ function UI.Tabs(parent, labels, onSelect, width, size, strip, opts)
 		for _, t in ipairs(self.tabs) do t:SetWidth(t.text:GetStringWidth() + sides) end
 		Line()
 	end
-	f:SetScript("OnMouseWheel", function(self, delta) self:ScrollBy(-delta * TAB.WHEEL) end)
+	-- The wheel slides tabs that run past the strip; with none hidden that way it scrolls the page they stand in.
+	f:SetScript("OnMouseWheel", function(self, delta)
+		local was = self.scroll
+		self:ScrollBy(-delta * TAB.WHEEL)
+		if self.scroll == was then UI.PassWheel(self, delta) end
+	end)
 	for i, label in ipairs(labels) do Make(i, label) end
 	if not strip then
 		local rule = f:CreateTexture(nil, "BACKGROUND")

@@ -853,9 +853,11 @@ local function Say(tip, label, open)
 		end
 	end
 
-	-- Bands go after every tooltip line. Without Gear upgrades in tooltips they come only when the game compares
-	-- (Shift, or always compare), as its own tooltip does.
-	if not ns.GearSays() and not Comparing(tip) and not TooltipUtil.ShouldDoItemComparison(tip) then bands, content.worn = nil, nil end
+	-- Bands go after every tooltip line. They come when the game compares (Shift, or always compare), as its own
+	-- tooltip does, or always where Gear's tooltip detail asks for every stat.
+	local gear = ns.GearSays()
+	local always = gear ~= nil and gear.db.detail == "stats"
+	if not always and not Comparing(tip) and not TooltipUtil.ShouldDoItemComparison(tip) then bands, content.worn = nil, nil end
 	for _, band in ipairs(bands or {}) do
 		body[#body + 1] = { band = band }
 		content.banded = true
@@ -1274,7 +1276,10 @@ local function Shows(host)
 	if not host.keptUnit then
 		Put(beyond)
 		Put(ns.Talents ~= nil and ns.Talents.Stamp())
-		Put(ns.GearSays() or false)
+		local gear = ns.GearSays()
+		Put(gear or false)
+		-- (Gear's detail says whether bands come without Shift.)
+		Put(gear ~= nil and gear.db.detail or false)
 		Put(TooltipUtil.ShouldDoItemComparison(tip))
 		local sections = first and Shy.Tips and Shy.Tips.For(tip, first)
 		Put(sections ~= nil and #sections)

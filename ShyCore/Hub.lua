@@ -433,6 +433,94 @@ function Shy.HubHead(page, top, text, sentence, label)
 	return f
 end
 
+-- A section's head that folds what is under it: the core's fold (UI.FoldHead) as Home's groups and the galleries'
+-- captions wear it, its line on the rail as any head's.
+-- Picked there, it opens. Open or folded stays as you left it while the game runs, the room made again included.
+--   local head, holder = Shy.HubFold(page, top, text, opts)
+--     holder: what the section returns, to stand under: as tall as what it holds while open, next to nothing folded
+--     head:Hold(frame): what folds, made in the holder (placed at its top). Its height followed as the room is
+--       measured (Shy.Hub.Grew): shown while open, hidden while folded
+--     opts.open: how it stands the first time (folded unless true). head.open: how it stands now
+--     opts.onFold(open): told after it was clicked open or shut, and the head laid (the gist to say again)
+--     opts.label: other words on the rail
+-- A part alone on show (a paged room, a tab with one section) has no head: its tab names it, and it stays open.
+local folded = {}   -- "room/text" -> true open, false folded
+-- Each fold's holder as tall as what it holds while open, next to nothing while folded.
+local function Holds(page)
+	local K = UI.FOLD_HEAD
+	for _, head in ipairs(page.folds or {}) do
+		local held, holder = head.held, head.holder
+		if held then
+			if held:IsShown() ~= head.open then held:SetShown(head.open) end
+			local tall = head.open and K.under + held:GetHeight() + K.after or 1
+			if math.abs(holder:GetHeight() - tall) >= 0.5 then holder:SetHeight(tall) end
+			-- (The spine runs down beside what it holds, to its foot.)
+			head:Spine(head.open and K.under + held:GetHeight() or 0)
+		end
+	end
+end
+function Shy.HubFold(page, top, text, opts)
+	opts = opts or {}
+	local K = UI.FOLD_HEAD
+	-- (In a tabbed room each tab is a pane of the room's page: the folds are the room's, measured with it.)
+	local home = type(page.room) == "table" and page.room or page
+	local key = tostring(home.room or "") .. "/" .. text
+	if folded[key] == nil then folded[key] = opts.open == true end
+	local f
+	local holder = CreateFrame("Frame", nil, page)
+	holder:SetSize(page.width, 1)
+	-- (What it holds asks it what a pane is asked: how wide, and the room's page.)
+	holder.shyFold, holder.width, holder.room = true, page.width, home
+	local function Turn(open)
+		folded[key] = open
+		f:Lay(open)
+		if opts.onFold then opts.onFold(open) end
+		Holds(home)
+		-- (What opens comes in gently, so you see it came from the head.)
+		if open and f.held then UI.FadeIn(f.held, K.fade) end
+		Hub.Grew()
+	end
+	if page.paged or page.bare then
+		-- A part alone on show: its tab or its page already names it, so it has no head and never folds.
+		f = CreateFrame("Frame", nil, page)
+		f:SetSize(page.width, 1)
+		f:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, top == page.origin and 0 or -24)
+		-- (Nothing to say: a mark asked for is made once and never shown.)
+		local mark
+		f.open = true
+		local function Not() end
+		f.Lay, f.Light, f.Spine, f.SetTool, f.SetTitle = Not, Not, Not, function(_, tool) tool:Hide() end, Not
+		function f.Mark()
+			mark = mark or f:CreateTexture()
+			mark:Hide()
+			return mark
+		end
+		holder:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 0, 0)
+	else
+		-- The caret hangs in the room's margin, so the head's name lines up with what is under it. Under one
+		-- folded, the next head stands right below, as Home's groups do; under anything else, a section's air.
+		local hang = UI.FoldHang()
+		f = UI.FoldHead(page, page.width + hang, text, function(self) Turn(not self.open) end)
+		f.open = folded[key]
+		f:SetPoint("TOPLEFT", top, "BOTTOMLEFT", -hang, top == page.origin and -2 or (top.shyFold and 0 or -18))
+		page.heads = page.heads or {}
+		page.heads[#page.heads + 1] = { key = "head" .. (#page.heads + 1), label = opts.label or text, frame = f,
+			unfold = function() if not f.open then Turn(true) end end }
+		holder:SetPoint("TOPLEFT", f, "BOTTOMLEFT", hang, 0)
+	end
+	f.holder = holder
+	function f:Hold(frame)
+		self.held = frame
+		frame:SetParent(holder)
+		frame:ClearAllPoints()
+		frame:SetPoint("TOPLEFT", 0, -K.under)
+		Holds(home)
+	end
+	home.folds = home.folds or {}
+	home.folds[#home.folds + 1] = f
+	return f, holder
+end
+
 function Shy.HubPlace(page, frame, top)
 	frame:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, top == page.origin and -6 or -24)
 end
@@ -762,6 +850,7 @@ end
 local function Measure(whole)
 	local box, page = win.box, win.pages[win.at]
 	if Theirs() or not page then return end
+	Holds(page)
 	-- One that scrolls by itself fills the room: the window's own scroll has nowhere to go.
 	if page.scrollsItself then
 		local room = Room()
@@ -1097,7 +1186,7 @@ local function OurPage(room, ahead, job)
 	page:SetPoint("TOPLEFT", W.IN, 0)
 	page:SetSize(win.pageW, win.pageH)
 	local idle, padded = Idle(room) ~= nil, Padded(room)
-	page.width, page.refresh = win.pageW, {}
+	page.width, page.refresh, page.room = win.pageW, {}, room.key
 	page.paged = not padded and (room.paged or room.tabbed) or nil
 	page.mold = job.mold
 	page.origin = CreateFrame("Frame", nil, page)
@@ -1401,6 +1490,8 @@ local function Glide(room, key)
 		return
 	end
 	for _, head in ipairs(page and page.heads or {}) do
+		-- (A folded section picked: open, so what it was picked for is there.)
+		if head.key == key and head.unfold then head.unfold() end
 		local at = head.key == key and HeadAt(page, head)
 		if at then
 			local to = max(0, math.min(box.scroll:Range(), at - W.AIR))
@@ -2326,15 +2417,19 @@ end
 -- Screen: where everything stands. Its size and the console are other files' sections.
 
 Shy.HubSection("screen", function(page, top)
-	local head = Shy.HubHead(page, top, "Move anything")
-	local arrange = Shy.HUD.LayoutButton(page, 180)
+	-- (Under the core's fold, open the first time: the button and its words beside it, held as one.)
+	local head, holder = Shy.HubFold(page, top, "Move anything", { open = true })
+	local box = CreateFrame("Frame", nil, holder)
+	local arrange = Shy.HUD.LayoutButton(box, 180)
 	arrange:SetHeight(30)
-	arrange:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
-	local words = UI.Text(page, "Move the game's pieces and the addons' in one editor. Click a piece for its settings. Addon pieces are saved with each Edit Mode layout.", UI.TYPE.body, false, C.dim)
+	arrange:SetPoint("TOPLEFT", 0, -6)
+	local words = UI.Text(box, "Move the game's pieces and the addons' in one editor. Click a piece for its settings. Addon pieces are saved with each Edit Mode layout.", UI.TYPE.body, false, C.dim)
 	words:SetPoint("TOPLEFT", arrange, "TOPRIGHT", 14, 2)
 	words:SetWidth(page.width - 180 - 14)
 	words:SetWordWrap(true)
-	return arrange
+	box:SetSize(page.width, 6 + math.max(30, (words:GetStringHeight() or 14) - 2))
+	head:Hold(box)
+	return holder
 end, 60, "Edit Mode")
 
 -- Profiles (Core.lua, "Profiles")

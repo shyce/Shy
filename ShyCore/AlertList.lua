@@ -11,12 +11,13 @@ local Shy = Shy
 local UI, A = Shy.UI, Shy.Alerts
 local C = UI.colors
 
-local ROW, HEAD, ROWS = 26, 20, 12   -- a spell's row, a group's name, and how many rows the list shows
+-- A spell's row, a group's name, the rows held for the list before it is read, and the least it stands (room for
+-- what it says when nothing is found). The list is whole, as part of the page.
+local ROW, HEAD, ROWS, LEAST = 26, 20, 12, 3
 local ICON, PIP = 18, 5
 local WORDS, SEARCH, GAP = 18, 28, 6
 local FIND = 240                     -- the search box's width
 local CROP = 0.08                    -- a spell picture's own border, cut away
-local UNDER = 8                      -- between the room's caption and the list
 
 local function Sound(key)
 	for _, sound in ipairs(A.SOUNDS) do
@@ -210,6 +211,13 @@ function A.Section(parent, width, at)
 		none:SetText(#entries == 0 and "Your spells with a cooldown show here once you have some." or "No spell of yours by that name.")
 		none:SetShown(at == 0)
 		list:SetItems(items)
+		-- Whole, as part of the page: the page alone scrolls (a list scrolling in a page holds the wheel).
+		local tall = math.max(list.tall, LEAST * ROW)
+		if list.height ~= tall then
+			list:Resize(width, tall)
+			f:SetHeight(WORDS + SEARCH + GAP + tall)
+			if Shy.Hub and Shy.Hub.Grew then Shy.Hub.Grew() end
+		end
 	end
 
 	local function Find(text)
@@ -271,6 +279,8 @@ function A.Section(parent, width, at)
 			none:SetPoint("TOP", list.scroll, "TOP", 0, -24)
 			f.list = list
 			if later and f.readAt then f:Refresh() end
+			-- (Its height as it stands: the turns set the section to it, so the list read whole isn't cut back.)
+			return list.height
 		end },
 	}
 
@@ -282,12 +292,42 @@ function A.Section(parent, width, at)
 	return f
 end
 
+-- In the room, folded under its head (the core's fold): the head says how many alerts are on, with the spells' own
+-- pictures at its right end. Open, the list stands under it.
+local MARKS = 8   -- the most spells the folded head shows
 Shy.HubSection("play", function(page, top)
-	local head = Shy.HubHead(page, top, "Alerts", "What tells you a spell is ready.")
-	-- (Its caption, and the room under it, stand between it and what is above.)
-	local section = A.Section(page, page.width, { page = page, gap = (top == page.origin and 6 or 26) + 14 + UNDER })
-	section:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -UNDER)
-	return section, function() section:Fresh() end
+	local head, holder = Shy.HubFold(page, top, "Alerts")
+	local saidAt
+	-- The head's count and the pictures of what is on, read again only once the rules changed.
+	local function Say()
+		if saidAt == read.stamp then return end
+		saidAt = read.stamp
+		local on, n = 0, 0
+		for _, entry in ipairs(A.List()) do
+			if entry.rule then
+				on = on + 1
+				if n < MARKS then
+					n = n + 1
+					local t = head:Mark(n)
+					t:SetTexture(entry.icon)
+					t:SetTexCoord(CROP, 1 - CROP, CROP, 1 - CROP)
+				end
+			end
+		end
+		head:Lay(head.open, not Switched() and "Off" or on == 1 and "1 alert" or (on .. " alerts"), n)
+		for i = 1, n do head:Light(i, true) end
+	end
+	-- (The head, and the room under it, stand between it and what is above.)
+	local section = A.Section(holder, page.width,
+		{ page = page, gap = (top == page.origin and 2 or 18) + head:GetHeight() + UI.FOLD_HEAD.under })
+	head:Hold(section)
+	-- (A rule changed while the room shows: the head says so at once.)
+	Shy:On("SHY_ALERTS", function() if head:IsVisible() then Say() end end)
+	Say()
+	return holder, function()
+		Say()
+		if head.open then section:Fresh() end
+	end
 end, 20)
 
 Shy.Command("alerts", "Pick what tells you a spell is ready", function()

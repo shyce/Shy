@@ -1,47 +1,19 @@
 -- Reads an item: stats from C_Item.GetItemStats plus tooltip lines, usability from the tooltip's red text.
 --
--- Item: { link, id, name, quality, sell, equipLoc, slots, stats = { str, agi, sta, int, spi, armor,
---   dps, ap, rap, feral, spell, heal, power, health, mana, hp5, mp5, hit, spellHit, crit, spellCrit, haste,
---   expertise, defense, dodge, parry, block }, usable, why (the red line), later (required level, when
---   that is the only bar), extra (has a use, equip or on-hit effect), unread (stat keys not counted),
---   weight (body armor: 1 cloth to 4 plate), kind ("Leather") }. Cached per link; ns.Forget() clears.
+-- Item: { link, id, name, quality, sell, equipLoc, slots, stats = { a key of Stats.lua's each, and dps },
+--   usable, why (the red line), later (required level, when that is the only bar), extra (has a use, equip or
+--   on-hit effect), unread (stat keys not read), weight (body armor: 1 cloth to 4 plate), kind ("Leather") }.
+--   Cached per link; ns.Forget() clears.
 
 local ADDON, ns = ...
 
--- GetItemStats keys are global string names. Ratings stay ratings here; Model.lua asks the client what
--- they come to at the character's level. Spell power is both damage and healing; the other two one each.
-local STAT = {
-	ITEM_MOD_STRENGTH_SHORT = "str",
-	ITEM_MOD_AGILITY_SHORT = "agi",
-	ITEM_MOD_STAMINA_SHORT = "sta",
-	ITEM_MOD_INTELLECT_SHORT = "int",
-	ITEM_MOD_SPIRIT_SHORT = "spi",
-	RESISTANCE0_NAME = "armor",
-	ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "dps",
-	ITEM_MOD_ATTACK_POWER_SHORT = "ap",
-	ITEM_MOD_RANGED_ATTACK_POWER_SHORT = "rap",
-	ITEM_MOD_FERAL_ATTACK_POWER_SHORT = "feral",
-	ITEM_MOD_SPELL_POWER_SHORT = "power",
-	ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = "spell",
-	ITEM_MOD_SPELL_HEALING_DONE_SHORT = "heal",
-	ITEM_MOD_HEALTH_SHORT = "health",
-	ITEM_MOD_MANA_SHORT = "mana",
-	ITEM_MOD_HEALTH_REGEN_SHORT = "hp5",
-	ITEM_MOD_MANA_REGENERATION_SHORT = "mp5",
-	ITEM_MOD_POWER_REGEN0_SHORT = "mp5",
-	ITEM_MOD_HIT_RATING_SHORT = "hit",
-	ITEM_MOD_HIT_MELEE_RATING_SHORT = "hit",
-	ITEM_MOD_HIT_SPELL_RATING_SHORT = "spellHit",
-	ITEM_MOD_CRIT_RATING_SHORT = "crit",
-	ITEM_MOD_CRIT_MELEE_RATING_SHORT = "crit",
-	ITEM_MOD_CRIT_SPELL_RATING_SHORT = "spellCrit",
-	ITEM_MOD_HASTE_RATING_SHORT = "haste",
-	ITEM_MOD_EXPERTISE_RATING_SHORT = "expertise",
-	ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = "defense",
-	ITEM_MOD_DODGE_RATING_SHORT = "dodge",
-	ITEM_MOD_PARRY_RATING_SHORT = "parry",
-	ITEM_MOD_BLOCK_RATING_SHORT = "block",
-}
+-- GetItemStats keys are global string names, each read into the stat it is (Stats.lua). Ratings stay ratings
+-- here; Model.lua asks the client what they come to at the character's level. Spell power is both damage and
+-- healing; the other two one each.
+local STAT = { ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "dps" }
+for _, entry in ipairs(ns.STATS) do
+	for _, game in ipairs(entry.game) do STAT[game] = entry.key end
+end
 
 local EXTRA_STAT_NAMES = {
 	hitPct = "Hit", critPct = "Critical Strike", hastePct = "Haste", expertisePct = "Expertise",
@@ -50,16 +22,15 @@ local EXTRA_STAT_NAMES = {
 	school_frost = "Frost Damage", school_arcane = "Arcane Damage", school_shadow = "Shadow Damage",
 }
 
--- The game's key for each stat, to name it (the first of two keys for one stat).
-ns.STAT_KEY = {}
-for key, to in pairs(STAT) do
-	if not ns.STAT_KEY[to] or key < ns.STAT_KEY[to] then ns.STAT_KEY[to] = key end
-end
+-- The game's key for each stat, to name it (the first of its keys).
+ns.STAT_KEY = { dps = "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" }
+for _, entry in ipairs(ns.STATS) do ns.STAT_KEY[entry.key] = entry.game[1] end
 
--- Bonus armor is already in the tooltip's armor line, which is read below.
-local COVERED = { ITEM_MOD_EXTRA_ARMOR_SHORT = true }
+-- Bonus armor is already in the tooltip's armor line, which is read below. Resistance to every school is read
+-- into each.
+local COVERED = { ITEM_MOD_EXTRA_ARMOR_SHORT = true, [ns.ALL_RESISTANCES] = true }
 
--- Whether a GetItemStats key is weighed.
+-- Whether a GetItemStats key is read.
 function ns.Counted(key)
 	return STAT[key] ~= nil or COVERED[key] == true
 end
@@ -81,6 +52,13 @@ function ns.StatName(key)
 		name = key:gsub("^ITEM_MOD_", ""):gsub("_SHORT$", ""):gsub("_", " "):lower()
 	end
 	return (name:gsub("^%l", string.upper))
+end
+
+-- One of Stats.lua's stats by its key, as you read it ("Hit %", "Axes Skill").
+function ns.StatOf(key)
+	local entry = ns.STAT_BY[key]
+	if entry and entry.name then return entry.name end
+	return ns.StatName((entry and entry.game[1]) or ns.STAT_KEY[key] or key)
 end
 
 -- Tooltip line formats: "%c%s Agility", "%s Armor", "(%s damage per second)", plus equip and school-damage lines.
@@ -286,6 +264,10 @@ local function FillStats(item, link)
 		local to = STAT[key]
 		if to then
 			item.stats[to] = (item.stats[to] or 0) + n
+		elseif key == ns.ALL_RESISTANCES then
+			for _, entry in ipairs(ns.STATS) do
+				if entry.group == "resist" then item.stats[entry.key] = (item.stats[entry.key] or 0) + n end
+			end
 		elseif not COVERED[key] then
 			item.unread = item.unread or {}
 			item.unread[#item.unread + 1] = key

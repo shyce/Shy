@@ -15,14 +15,11 @@ local Secret = ns.Secret
 local D = {}
 ns.Driver = D
 
-local SPARES = 12          -- plates built ahead of need
--- Out of a fight the store follows the crowd: it grows, in its paced turns, until it and the plates up hold the most
--- that were up at once this session and `margin` more (a store's worth), up to `ceiling` (the game gives out 40
--- nameplates at most: no crowd needs more). A plate is never let go: the game never frees a frame, so one let go
--- would be kept all the same. (`most`: the most up at once so far.)
--- Debuff rows are made ahead the same way, up to the most foes up at once so far (`foesMost`; `foes`: up now) and
--- `rowsAhead` more (a store's worth): a row is kept for good, and a crowd of friends shows none.
-local CROWD = { margin = SPARES, ceiling = 40, most = 0, foes = 0, foesMost = 0, rowsAhead = SPARES }
+local SPARES = 12          -- plates built before they're needed
+-- Out of a fight the spare store grows with the crowd. Spares plus plates in use reach the most plates seen at once
+-- this session (`most`) plus `margin`, capped at `ceiling` (the game hands out 40 nameplates at most). Plates are
+-- never freed: the game never frees a frame, so freeing one would save nothing.
+local CROWD = { margin = SPARES, ceiling = 40, most = 0 }
 local HOVER_TICK = 0.1     -- there is an event for mouseover gained, none for lost
 
 local active = {}          -- nameplate -> our plate on it
@@ -51,42 +48,28 @@ local hadTarget   -- whether you had a target at the last change
 
 -- Spares
 
-local building          -- the spare being built between turns
--- Whether the store makes rows ahead now: while rows were wanted lately (Auras.Lately), and the plates hold fewer
--- than the bound (CROWD).
-local function MoreRows()
-	if not ns.Auras.Lately() then return false end
-	local rows = 0
-	for plate in pairs(P.all) do
-		if plate.auras then rows = rows + 1 end
-	end
-	return rows < CROWD.foesMost + CROWD.rowsAhead
-end
--- A spare has its debuff row from the start while rows are made ahead (MoreRows). One built on the spot has none: its
--- row is made in turns when it shows one (Auras.Attach).
+local building          -- coroutine building the next spare across frames
+-- Spares are built without a debuff row. A plate gets its row the first time it shows one (Auras.Attach).
 local function NewPlate()
 	local plate = P.Create(store, U)
 	plate.root:Hide()
-	if building and coroutine.running() == building and MoreRows() then ns.Auras.Ahead(plate) end
 	return plate
 end
 
--- The store is filled a slice at a time: a spare is built over a few frames, BUILD.slice ms of it a frame at most
--- (P.Create waits between its parts: P.Pace), so filling it never costs a frame. A pull that brings more plates than
--- the store holds builds each on the spot. A build the game refuses in a fight waits for its end, as it always did,
--- and is said once. A full store gives its spares their debuff rows the same way, while rows are wanted. A turn
--- takes no more than the frame has left of its share (P.Left): what is built on the spot comes first.
--- A turn ends at a part's end when the next part could take it past its share: `part` is the longest part lately,
--- forgotten slowly (`forget` a part). `whole`: the longest plate built on the spot lately, the same way.
+-- Spares are built a slice at a time: at most BUILD.slice ms per frame, yielding between plate parts (P.Pace), so
+-- filling the store never costs a frame. A pull bigger than the store builds the extra plates immediately. If the
+-- game refuses a build in a fight, the error is reported once and building resumes after the fight. Each step uses
+-- no more than what is left of the frame's budget (P.Left); plates needed right now go first.
+-- A step yields before a part that could run past its budget. `part` is the slowest recent part, `whole` the slowest
+-- recent plate built immediately; both decay by `forget`.
 local BUILD = { slice = 2, part = 0, whole = 0, forget = 0.9 }
 local stocking, refused = false, false
-local soon = false     -- plates wait to be put on the next frame (Soon): the store's turn comes after theirs
-local spare            -- whether what is under way is a plate (not a spare's row)
-local turn             -- when this turn began
-local paced            -- when the part under way began
-local share = BUILD.slice   -- this turn's ms
-local onScreen = 0     -- plates of ours on nameplates now
-local Restock          -- Stock under its clock, for its timers
+local soon = false     -- plates are queued for next frame (Soon); the store waits until they're done
+local turn             -- when this step began
+local paced            -- when the current part began
+local share = BUILD.slice   -- this step's budget, ms
+local onScreen = 0     -- our plates currently on nameplates
+local Restock          -- Stock wrapped in its clock, for the timers
 function P.Pace()
 	if not building or coroutine.running() ~= building then return end
 	local now = debugprofilestop()
@@ -97,16 +80,9 @@ function P.Pace()
 		paced = debugprofilestop()
 	end
 end
--- A spare with no debuff row, where they are wanted: its place in the store.
-local function Rowless()
-	if not MoreRows() then return end
-	for i = #spares, 1, -1 do
-		if not spares[i].auras then return i end
-	end
-end
 local function Stock()
-	-- In a fight the store grows toward what is on screen (a second pull as large as this one), up to twice its size.
-	-- (PLAYER_REGEN_DISABLED comes a moment before the lockdown does: the fight is yours already.)
+	-- In a fight the store grows to match what's on screen (ready for a second pull that size), up to twice its size.
+	-- UnitAffectingCombat counts too: PLAYER_REGEN_DISABLED fires a moment before the lockdown starts.
 	local fighting = InCombatLockdown() or UnitAffectingCombat("player")
 	local want = SPARES
 	if fighting then want = math.min(math.max(SPARES, onScreen), SPARES * 2) end
@@ -115,7 +91,7 @@ local function Stock()
 	if not fighting and not short then
 		short = onScreen + held < math.min(CROWD.most + CROWD.margin, CROWD.ceiling)
 	end
-	if not building and not short and not Rowless() then
+	if not building and not short then
 		stocking = false
 		return
 	end
@@ -128,25 +104,13 @@ local function Stock()
 		C_Timer.After(0, Restock)
 		return
 	end
-	-- (Its turn comes when the frame has room for a part: lowest of all, it waits for a quiet frame if need be.)
+	-- Lowest priority: only runs when the frame has time left for a part, waiting for a quiet frame if needed.
 	share = math.min(BUILD.slice, P.Left())
 	if share <= 0 or not P.Fits(BUILD.part) then
 		C_Timer.After(0, Restock)
 		return
 	end
-	if not building then
-		spare = short
-		if short then
-			building = coroutine.create(NewPlate)
-		else
-			-- (Out of the store while its row is made: back once it is whole.)
-			local plate = table.remove(spares, Rowless())
-			building = coroutine.create(function()
-				ns.Auras.Ahead(plate)
-				return plate
-			end)
-		end
-	end
+	if not building then building = coroutine.create(NewPlate) end
 	turn = debugprofilestop()
 	paced = turn
 	local ok, plate = coroutine.resume(building)
@@ -166,12 +130,12 @@ local function Stock()
 	C_Timer.After(0, Restock)
 end
 Restock = Shy.Clocked("plates: spare plates", Stock)
--- More plates come than the store holds: built whole on the spot, the spare half built first if there is one (a
--- spare's row under way is left to the store). Its time counts against the frame's (P.Room).
+-- The store is empty: build a plate right now, finishing a half-built spare if there is one. The time counts against
+-- the frame's budget (P.Room).
 local function Built()
 	local thread = building
-	if thread and spare then
-		building, turn = nil, math.huge   -- (no waiting now)
+	if thread then
+		building, turn = nil, math.huge   -- no yielding: run to the end
 		paced = debugprofilestop()
 		local ok, plate = coroutine.resume(thread)
 		if ok and coroutine.status(thread) == "dead" then return plate end
@@ -187,7 +151,7 @@ D.Built = Shy.Clocked("plates: one comes, built on the spot", function()
 	return plate
 end)
 
--- A plate let go no longer: off the lists that find one.
+-- Takes a released plate back into use: removes it from the free lists.
 local function Wake(plate)
 	idle[plate] = nil
 	idling = idling - 1
@@ -197,9 +161,9 @@ local function Wake(plate)
 	plate.parked = nil
 end
 
--- A debuff row is the dearest part of a plate (the game makes ten buttons a group up front), and a plate keeps its
--- row for good. So a unit is given a plate that matches it: one with a row for a foe, one without for a friend. A
--- row is then made only when every free plate with one is in use.
+-- A debuff row is the most expensive part of a plate (the game creates ten buttons per group up front), and a plate
+-- keeps its row forever. So enemies get free plates that already have a row and friends get plates without one. A
+-- new row is only built when no free plate with one is left.
 local function Matches(plate, rowed)
 	return ((plate.auras or plate.auraMaking) ~= nil) == rowed
 end
@@ -208,37 +172,39 @@ local function Matching(set, rowed)
 		if Matches(plate, rowed) then return plate end
 	end
 end
+-- Spares never have a row, so only a unit that needs none matches one.
 local function MatchingSpare(rowed)
-	for i = #spares, 1, -1 do
-		if Matches(spares[i], rowed) then return table.remove(spares, i) end
-	end
+	if not rowed then return table.remove(spares) end
 end
--- Whether a unit's plate will show a debuff row (Plate:IsFriend, read before it is dressed).
+-- Whether a unit's plate will show a debuff row. Same rule as Plate:IsFriend, checked before the plate is set up.
 local function Rowed(unit)
 	if not ns.Auras.Any() then return false end
 	return not ((U.Stance(unit) == "friendly" and not U.CanAttack(unit)) or U.Bystander(unit))
 end
 
--- The plate for a unit come on `nameplate`: the one that last showed it, then the one let go there if it matches the
--- unit (Matches), then one that matches: one whose nameplate was taken, a spare, one let go elsewhere. Only then one
--- that doesn't match: the one let go there, one whose nameplate was taken, a spare, any let go, a plate built. The
--- caller moves it onto the nameplate where plate.home says it is elsewhere. (Only a spare taken or a plate built asks
--- the store to fill again.)
+-- Picks a plate for a unit that appeared on `nameplate`, in this order:
+--   1. the plate that last showed this unit
+--   2. if the plate released here doesn't match (Matches): a matching loose, idle or spare plate
+--   3. the plate released here
+--   4. a matching loose, spare or idle plate
+--   5. any loose plate, spare, idle plate, or a newly built one
+-- The caller moves the plate when plate.home is a different nameplate. Only taking a spare or building a plate
+-- restarts the store.
 local function Acquire(nameplate, guid, rowed)
 	local plate = guid and parked[guid]
 	local here, spare = seated[nameplate], nil
 	if not plate and here and not Matches(here, rowed) then
-		-- (The plate let go here suits other units: a free one that matches comes instead, if there is one.)
+		-- The plate released here suits other units. Use a free matching one instead, if any.
 		plate = Matching(loose, rowed) or Matching(idle, rowed)
 		if not plate then spare = MatchingSpare(rowed) end
 	end
 	local taken = plate or spare
 	if taken and here and taken ~= here and taken.home ~= nameplate then
-		-- (It brings itself: the plate let go here has no nameplate of its own now.)
+		-- Another plate takes this nameplate, so the one released here becomes loose.
 		seated[nameplate] = nil
 		loose[here] = true
 	end
-	-- (None let go here: one that matches from anywhere comes before one that doesn't.)
+	-- Nothing chosen yet: a matching plate from anywhere beats one that doesn't match.
 	if not taken then
 		plate = here or Matching(loose, rowed)
 		if not plate then
@@ -255,7 +221,7 @@ local function Acquire(nameplate, guid, rowed)
 		plate = Matching(idle, rowed) or next(idle)
 		if plate then Wake(plate) else plate = D.Built() end
 	end
-	-- Stocked from the next frame: this one is already busy with the plate that came.
+	-- Refill the store from next frame. This frame is busy with the new plate.
 	if not stocking then
 		stocking = true
 		C_Timer.After(0, Restock)
@@ -280,10 +246,6 @@ local function Index(plate)
 end
 local function Unindex(plate)
 	if plate.nameplate then onScreen = math.max(0, onScreen - 1) end
-	if plate.foe then
-		plate.foe = nil
-		CROWD.foes = math.max(0, CROWD.foes - 1)
-	end
 	if plate.guid and byGuid[plate.guid] == plate then byGuid[plate.guid] = nil end
 	blind[plate] = nil
 end
@@ -430,18 +392,6 @@ end
 local function Dress(unit, nameplate)
 	local rowed = Rowed(unit)
 	local plate = Acquire(nameplate, U.Guid(unit), rowed)
-	-- (Foes up at once: the bound of the rows made ahead. A larger crowd than any yet: the store makes more, in turns.)
-	if rowed then
-		plate.foe = true
-		CROWD.foes = CROWD.foes + 1
-		if CROWD.foes > CROWD.foesMost then
-			CROWD.foesMost = CROWD.foes
-			if not stocking then
-				stocking = true
-				C_Timer.After(0, Restock)
-			end
-		end
-	end
 	plate.nameplate = nameplate
 	active[nameplate], byUnit[unit] = plate, plate
 	if plate.home ~= nameplate then
@@ -1165,12 +1115,6 @@ function D.Start()
 	threats:SetScript("OnEvent", Shy.Clocked("plates: your pet's threat", Heard))
 	P.Mine = Mine
 	Mine()
-	-- Debuff rows wanted again after a quiet while: the store gives its spares theirs (Stock).
-	ns.Auras.Wanted = function()
-		if stocking or not Rowless() then return end
-		stocking = true
-		C_Timer.After(0, Restock)
-	end
 
 	-- A new scale for the screen: every plate laid on its new whole pixels (its bar, its look's frame).
 	local rescaled = CreateFrame("Frame")

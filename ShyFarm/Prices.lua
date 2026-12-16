@@ -96,23 +96,23 @@ end
 
 -- What one is worth, and where that comes from: your pick for it, else your own price, else the setting's
 -- (an auction price when you have one, else the vendor's). nil while the game hasn't said.
+-- (The game's facts are read once: what P.Sellable and P.Vendor would each read again.)
 function P.Value(item)
 	local entry = Book(item)
 	local use = entry and entry.use
-	local sellable = P.Sellable(item)
 	if use == "own" and entry.own then return entry.own, "own" end
+	local quality, sell, bound = P.Facts(item)
+	local sellable = quality == nil or (quality > 0 and not bound)
 	local ah = sellable and use ~= "vendor" and Market(item)
 	if use == "auction" and ah then return ah, "auction" end
 	if use ~= "vendor" then
 		if entry and entry.own and use == nil then return entry.own, "own" end
 		-- (Valued at the auction house: whichever pays more, it or the vendor, since that's where you'd sell it.)
 		if T.db.value == "auction" and ah then
-			local sell = P.Vendor(item)
 			if sell and sell > ah then return sell, "vendor" end
 			return ah, "auction"
 		end
 	end
-	local sell = P.Vendor(item)
 	if sell then return sell, "vendor" end
 	return nil
 end

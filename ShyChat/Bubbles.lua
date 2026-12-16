@@ -35,11 +35,13 @@ local db, on
 local made = setmetatable({}, { __mode = "k" })      -- bubble child -> our pieces on it
 local showing = setmetatable({}, { __mode = "k" })   -- bubble child -> the words it was dressed for (true: left to the game)
 local recent = {}                                    -- messages heard lately, oldest first
-local looker, since, lastHeard = nil, 0, 0
+local looker, lastHeard = nil, 0                    -- the frame of the looks (its driver), and when words last came
 local stack, restack = 0, false                      -- the order bubbles were dressed in; the levels want setting again
 -- Counted, so a bubble does again only what has changed since it last did: messages kept (one with no message looks
 -- for it again), and settings or themes worn (its tail is laid again).
 local told = { heard = 0, worn = 0 }
+-- The looks: whether a pass dressed or moved a bubble, and how many passes in a row did neither.
+local looks = { stirred = false, quiet = 0 }
 
 -- Blizzard's pieces on the child, by name: the nine slice's, the tail, the words.
 local PIECES = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
@@ -60,7 +62,9 @@ local TINT = 0.65                -- the words: their kind's color taken this far
 local KEEP = 10                  -- seconds a message is kept to match a bubble
 local LOOK = 0.05                -- seconds between looks while bubbles are up or a message was just heard
 local IDLE = 0.25                -- seconds between checks otherwise (a bubble can come without a message heard)
-local REST = 3                   -- seconds after the last bubble or message before the looks stop
+-- Seconds after the last message or new words before the looks stop. A bubble comes with its message, and new words
+-- are measured again for a few looks after they are dressed.
+local REST = 1
 local WHITE = { 1, 1, 1 }
 local OUTLINES = { OUTLINE = "OUTLINE", THICKOUTLINE = "OUTLINE, THICK" }
 
@@ -407,7 +411,7 @@ local function Fit(p, again)
 	local high = Measured(text:GetStringHeight(), 0)
 	local need = p.headed and Head(p) or 0
 	local fit = p.fit
-	if not again and fit.wide == wide and fit.high == high and fit.need == need then return end
+	if not again and fit.wide == wide and fit.high == high and fit.need == need then return false end
 	fit.wide, fit.high, fit.need = wide, high, need
 	local top = p.headed and PAD.headed or PAD.top
 	local box = p.box
@@ -429,6 +433,7 @@ local function Fit(p, again)
 	p.drop:ClearAllPoints()
 	p.drop:SetPoint("TOPLEFT", l, -HEAD - 1)
 	p.drop:SetPoint("TOPRIGHT", -r, -HEAD - 1)
+	return true
 end
 
 -- The tail in the look the housing wears: its inside and its edge layers, each tinted, faded and blended as the look
@@ -524,11 +529,12 @@ end
 -- The box at the interface's size, standing on the game's bubble's foot with the tail's tip where its tip is.
 local function Place(p, child)
 	local ratio = Ratio(child)
-	if p.ratio == ratio then return end
+	if p.ratio == ratio then return false end
 	p.ratio = ratio
 	p.box:SetScale(ratio)
 	p.box:ClearAllPoints()
 	p.box:SetPoint("BOTTOM", child, "BOTTOM", 0, (p.tailDrop or 0) - TIP / ratio)
+	return true
 end
 
 local function Font()
@@ -618,6 +624,8 @@ local function Dress(child, words, message)
 		restack = true
 	end
 	p.words = words
+	looks.stirred = true
+	if message then message.dressed = true end
 end
 
 -- Blizzard's art and words back, ours put away.
@@ -701,6 +709,7 @@ function B.Pass()
 					if showing[child] ~= true then
 						Undress(child)
 						showing[child] = true
+						looks.stirred = true
 					end
 				elseif showing[child] ~= text then
 					Dress(child, text, Match(text))
@@ -719,8 +728,8 @@ function B.Pass()
 						if message then
 							Dress(child, text, message)
 						else
-							Place(p, child)
-							Fit(p)
+							local moved = Place(p, child)
+							if Fit(p) or moved then looks.stirred = true end
 						end
 					end
 				end
@@ -742,32 +751,50 @@ function B.Pass()
 	return count, forbidden
 end
 
--- Looks a while after a message or new words up, then stops (hidden, it runs nothing). A bubble that stays up needs
--- no more looks: ours hangs on it and goes where it goes. One the game brings up again shows (Watched), and a new one
--- is a new frame of the world's (B.Idle).
-local OnLook = Shy.Clocked("chat: the bubbles looked at", function(self, elapsed)
-	since = since + elapsed
-	if since < LOOK then return end
-	since = 0
-	B.Pass()
-	if GetTime() - lastHeard >= REST then self:Hide() end
-end)
+-- Whether a message heard within REST has no bubble dressed for it yet.
+local function Unshown(now)
+	for i = #recent, 1, -1 do
+		local m = recent[i]
+		if now - m.at >= REST then return false end   -- (oldest first: the rest are older)
+		if not m.dressed then return true end
+	end
+	return false
+end
 
--- Look at the bubbles now (after a message, or when the look is switched on), and for a while after.
+-- Looks every LOOK seconds after a message or new words up: until each message heard has its bubble and QUIET
+-- passes in a row dressed or moved nothing, and never past REST. A bubble that stays up needs no more looks: ours
+-- hangs on it and goes where it goes. One the game brings up again shows (Watched), and a new one is a new frame of
+-- the world's (B.Idle).
+local QUIET = 3
+local function Look()
+	looks.stirred = false
+	B.Pass()
+	looks.quiet = looks.stirred and 0 or looks.quiet + 1
+	local now = GetTime()
+	if not on or now - lastHeard >= REST then return false end
+	return looks.quiet < QUIET or Unshown(now)
+end
+
+-- Look at the bubbles now (after a message, or when the look is switched on), and for a while after. The first look
+-- is on the next frame.
 function B.Look()
 	if not on then return end
+	looks.quiet = 0
 	if not looker then
 		looker = CreateFrame("Frame")
-		looker:SetScript("OnUpdate", OnLook)
+		looker.driver = Shy.Driver(looker, "chat: the bubbles looked at", Look, nil, LOOK)
+		return
 	end
-	since = LOOK
-	looker:Show()
+	looker.driver:Wake()
 end
+
+-- Whether the bubbles are looked at closely now.
+function B.Looking() return looker ~= nil and looker.driver:Awake() end
 
 -- With the looks stopped: has a bubble come with no message heard? A new one is a new frame of the world's, so
 -- their count says (one cheap question); until bubbles are known to be made there, a pass says.
 function B.Idle()
-	if not on or (looker and looker:IsShown()) then return false end
+	if not on or B.Looking() then return false end
 	if worldly then
 		local count = WorldFrame:GetNumChildren()
 		if issecretvalue(count) then
@@ -801,7 +828,7 @@ function B.Apply()
 	elseif not want and on then
 		on = false
 		for event in pairs(KINDS) do B.events:UnregisterEvent(event) end
-		if looker then looker:Hide() end
+		if looker then looker.driver:Rest() end
 		if idle then
 			idle:Cancel()
 			idle = nil

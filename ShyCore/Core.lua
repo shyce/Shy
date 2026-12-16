@@ -661,7 +661,7 @@ do
 	free:SetScript("OnEvent", function() if #queue > 0 then C_Timer.After(0, Freed) end end)
 	local waits = setmetatable({}, { __mode = "k" })    -- fn -> key -> the frame it waits on last
 	local at = setmetatable({}, { __mode = "k" })       -- hidden frame -> { fn, key, fn, key, ... } in order
-	local hooked = setmetatable({}, { __mode = "k" })   -- frames whose OnShow runs them
+	local hooked = setmetatable({}, { __mode = "k" })   -- frames whose OnShow runs them (false: one that can't take it)
 	local function Shown(frame)
 		local list = at[frame]
 		if not list then return end
@@ -677,19 +677,17 @@ do
 		end
 	end
 	-- The nearest of the frame and its parents not shown: it shows before the frame can be seen.
-	-- A window's hundred parts are asked of one after another (a look worn): what was found for a frame is kept
-	-- for the rest of this moment, for it and every frame passed on the way up, and trusted while still hidden.
-	local found = setmetatable({}, { __mode = "kv" })   -- frame -> the hidden frame found above it
-	local foundAt, path = nil, {}
+	-- A look change asks this for a window's hundred parts in a row. The hidden frame found is kept for the asked frame
+	-- and every parent passed on the way up. It is used only in the same frame (foundAt) and while still hidden.
+	-- The tables are never wiped: refilling a wiped table allocates.
+	local found = setmetatable({}, { __mode = "kv" })    -- frame -> the hidden frame found above it
+	local foundAt = setmetatable({}, { __mode = "k" })   -- frame -> GetTime() when it was found
+	local path = {}
 	local function Shut(frame)
 		local now = GetTime()
-		if now ~= foundAt then
-			wipe(found)
-			foundAt = now
-		end
 		local f, n, shut = frame, 0, nil
 		while f do
-			local known = found[f]
+			local known = foundAt[f] == now and found[f]
 			if known then
 				local shown = known:IsShown()
 				if not issecretvalue(shown) and not shown then
@@ -708,7 +706,7 @@ do
 			f = f:GetParent()
 		end
 		for i = 1, n do
-			if shut then found[path[i]] = shut end
+			if shut then found[path[i]], foundAt[path[i]] = shut, now end
 			path[i] = nil
 		end
 		return shut
@@ -747,10 +745,15 @@ do
 		-- (One that takes no script: the nearest hidden frame above it that does.)
 		while shut and scriptless[shut] do shut = Shut(shut:GetParent()) end
 		if not shut then return false end
-		if not hooked[shut] then
+		local can = hooked[shut]
+		-- (One found unable to tell us stays so: the work is done now, as the first time, and nothing is asked again.)
+		if can == false then return false end
+		if not can then
 			-- (A protected frame never takes our OnShow: see the header.)
-			if shut:IsProtected() then return false end
-			if not pcall(shut.HookScript, shut, "OnShow", Shown) then return false end
+			if shut:IsProtected() or not pcall(shut.HookScript, shut, "OnShow", Shown) then
+				hooked[shut] = false
+				return false
+			end
 			hooked[shut] = true
 		end
 		if not waiting then
@@ -1155,12 +1158,15 @@ end
 --   bus SHY_CARRIED (carried)   it took off, or it landed
 --
 -- A driver is a frame's OnUpdate that rests: set while there is something to do, taken off while there isn't.
---   Shy.Driver(frame, name, fn[, follows]) -> driver
+--   Shy.Driver(frame, name, fn[, follows[, every]]) -> driver
 --       fn(elapsed) -> true to run again next frame;  name: its clock;  follows: it also runs while you move
 --       (true: however you move, as what shows the world does; "afoot": not while a flight carries you)
+--       every: run by a timer every `every` seconds instead of each frame. fn gets the seconds since its last run, 0
+--       on the first after a rest. Waking it never runs it sooner than `every` after the last run.
 --   driver:Wake([seconds])   something changed: fn runs from the next frame, for at least `seconds`
 --   driver:Rest()            off now, whatever fn said
 --   driver:Awake() -> whether it runs
+--   driver:Pace(every)       another pace for one made with `every` (the timer already pending keeps its time)
 -- It starts awake, and wakes as its frame shows (hidden, a frame runs no OnUpdate: what changed meanwhile was not
 -- seen). Whoever changes what fn reads wakes it. Nothing else may set the frame's OnUpdate.
 do
@@ -1253,10 +1259,62 @@ do
 	end
 	function Driver:Awake() return self.on end
 
-	function Shy.Driver(frame, name, fn, follows)
-		local driver = setmetatable({ frame = frame, on = false, till = 0, woken = false }, Driver)
+	-- A driver with a pace. One timer is pending at a time (`planned`). It survives Rest, so waking again can't run fn
+	-- sooner than `every` seconds after the last run.
+	local Paced = setmetatable({}, { __index = Driver })
+	Paced.__index = Paced
+	function Paced:Plan()
+		if self.planned then return end
+		self.planned = true
+		C_Timer.After(math.max(0, self.last + self.every - GetTime()), self.ring)
+	end
+	function Paced:Wake(seconds)
+		self.woken = true
+		if seconds then
+			local till = GetTime() + seconds
+			if till > self.till then self.till = till end
+		end
+		if not self.on then
+			self.on, self.from = true, nil
+		end
+		self:Plan()
+	end
+	function Paced:Rest()
+		self.till, self.on = 0, false
+	end
+	function Paced:Pace(every) self.every = every end
+
+	local function Pace(driver, name, fn, follows, every)
+		local frame = driver.frame
+		driver.every, driver.last, driver.planned = every, -math.huge, false
+		local run = Shy.Clocked(name, function(_, elapsed)
+			driver.woken = false
+			if fn(elapsed) or driver.woken or GetTime() < driver.till then return end
+			if follows and motion.on and not (follows == "afoot" and motion.carried) then return end
+			driver.on = false
+		end)
+		driver.ring = function()
+			driver.planned = false
+			if not driver.on then return end
+			-- Hidden, it stops, as an OnUpdate would. OnShow wakes it.
+			if not frame:IsVisible() then
+				driver.on = false
+				return
+			end
+			local now = GetTime()
+			local elapsed = driver.from and now - driver.from or 0
+			driver.last, driver.from = now, now
+			-- The next run is planned first, so an error in fn doesn't stop the driver for good.
+			driver:Plan()
+			run(frame, elapsed)
+		end
+	end
+
+	function Shy.Driver(frame, name, fn, follows, every)
+		local driver = setmetatable({ frame = frame, on = false, till = 0, woken = false }, every and Paced or Driver)
 		Clock(name, Shy.AddonOf(2))   -- (named for the addon asking; Clocked takes the clock as it stands)
-		driver.run = Shy.Clocked(name, function(_, elapsed)
+		if every then Pace(driver, name, fn, follows, every) end
+		driver.run = not every and Shy.Clocked(name, function(_, elapsed)
 			driver.woken = false
 			if fn(elapsed) or driver.woken or GetTime() < driver.till then return end
 			if follows and motion.on and not (follows == "afoot" and motion.carried) then return end
@@ -1871,7 +1929,7 @@ do
 		if not role then return nil end
 		if from == "group" then return NAMED[role] .. ", your role in this group" end
 		if from == "build" then return ("%s, from your %s build"):format(NAMED[role], name) end
-		return NAMED[role] .. ", from your console"
+		return NAMED[role] .. ", from your layout"
 	end
 
 	-- Said when the build or the layout changes the answer.
@@ -2341,6 +2399,44 @@ function Shy.Unhold()
 	ShyCoreDB.held[P.Character()] = nil
 end
 
+-- Game settings that hold several switches
+--
+-- A few game settings hold one switch a kind in a single value (who stacks: enemies, friends). Each switch is
+-- read and written by the game's own calls, so how the value is packed never matters here. What the game holds
+-- afterwards is read back: it keeps some settings from addons without a word.
+--
+--   Shy.Flag(setting, index)          whether that switch is on (index as C_CVar.GetCVarBitfield takes it);
+--                                     nil where the game has no such setting
+--   Shy.SetFlags(setting, switches)   switches = { [index] = true or false }: those set, the rest left as they
+--                                     are. Nothing is written when the game reads them so already. True when
+--                                     each reads back as asked. The game tells of each switch as it changes
+--                                     (CVAR_UPDATE), so a listener may see the setting half written. The caller
+--                                     keeps out of a fight for a setting the game locks in one (the nameplates').
+do
+	function Shy.Flag(setting, index)
+		if C_CVar.GetCVar(setting) == nil then return nil end
+		return C_CVar.GetCVarBitfield(setting, index) == true
+	end
+
+	-- Whether the game reads every one of `switches` as asked.
+	local function Reads(setting, switches)
+		for index, on in pairs(switches) do
+			if (C_CVar.GetCVarBitfield(setting, index) == true) ~= (on == true) then return false end
+		end
+		return true
+	end
+
+	function Shy.SetFlags(setting, switches)
+		if C_CVar.GetCVar(setting) == nil then return false end
+		for index, on in pairs(switches) do
+			if (C_CVar.GetCVarBitfield(setting, index) == true) ~= (on == true) then
+				C_CVar.SetCVarBitfield(setting, index, on == true)
+			end
+		end
+		return Reads(setting, switches)
+	end
+end
+
 -- Whether the game shows nameplates at all
 --
 --   Shy.PlatesShown()          false once enemies' and friendly players' are both off, as the game's key for
@@ -2446,6 +2542,7 @@ end
 --   Shy.Bare()    the family is here and wasn't loaded: this character hasn't started setup
 --   Shy.Begin()   this character starts setup: the family loads from its next login (a reload) on
 --   Shy.Join()    started now, and the family loaded now with no reload (the invitation's "Set it up")
+--   Shy.Unbegin() setup closed before it was ever finished: not started any more, so the next login is bare again
 --   Shy.OnStarted(fn)   the core's own pieces that change the game's look: at login once started, else as it starts
 -- ShyCoreDB.setup.chars[character].started says so. A character set up already (done or settled) counts as started.
 local bare = false
@@ -2518,15 +2615,59 @@ function Carried.Before()
 	end)
 end
 
+-- A part new to a character that has started stays off until you switch it on. The game switches a newly installed
+-- addon on for every character, so the part is switched off for this one, once. Each character keeps the parts it
+-- has met (ShyCoreDB.setup.chars[character].parts): every part installed as it started setup and at each login. One
+-- that has no list yet has met every part that ever loaded on the account (ShyCoreDB.seen). A part with no switch
+-- (X-Shy-Always) always stays, and a carrying login keeps every part. Returns the names that stay.
+function Carried.Met(names, wanted, guid)
+	local mine = Records().chars[P.Character()]
+	if not mine then return names end
+	local known, seen = mine.parts, Store().seen
+	local kept, dropped = {}, false
+	for _, name in ipairs(names) do
+		local met
+		if known then met = known[name] == true else met = seen[name] == true end
+		if met or Carried.on or GetMeta(name, "X-Shy-Always") == "1" then
+			kept[#kept + 1] = name
+		else
+			wanted[name], dropped = nil, true
+			C_AddOns.DisableAddOn(name, guid)
+		end
+	end
+	if dropped then C_AddOns.SaveAddOns() end
+	Carried.Meet(mine)
+	return kept
+end
+
+-- (Every part installed now, met by the character.)
+function Carried.Meet(mine)
+	mine.parts = mine.parts or {}
+	for i = 1, C_AddOns.GetNumAddOns() do
+		local name = C_AddOns.GetAddOnInfo(i)
+		if name and GetMeta(name, "X-Shy-Load") == "setup" then mine.parts[name] = true end
+	end
+end
+
 function Shy.Begin()
 	local chars, me = Records().chars, P.Character()
 	chars[me] = chars[me] or {}
 	chars[me].started = true
 	-- (Set up from here, part by part: there is nothing to carry over. Else the next login would switch every part on.)
 	chars[me].carried = true
+	-- (What setup offers now is the character's to pick; a part installed after is new to it.)
+	Carried.Meet(chars[me])
 end
 
-local function Family()
+-- (What loaded this session stays loaded until the reload. A character set up before keeps its start.)
+function Shy.Unbegin()
+	local mine = Records().chars[P.Character()]
+	if not mine or Carried.SetUp(mine) then return end
+	mine.started = nil
+end
+
+-- (login: as you log in, when a part new to the character is switched off; Carried.Met.)
+local function Family(login)
 	Carried.Carry()
 	local guid = UnitGUID("player")
 	local names, wanted = {}, {}
@@ -2537,10 +2678,17 @@ local function Family()
 			names[#names + 1], wanted[name] = name, true
 		end
 	end
-	if #names == 0 then return end
+	if #names == 0 then
+		if login and Started() then Carried.Met(names, wanted, guid) end
+		return
+	end
 	if not Started() then
 		bare = true
 		return
+	end
+	if login then
+		names = Carried.Met(names, wanted, guid)
+		if #names == 0 then return end
 	end
 	local asked, late = {}, {}
 	local function Load(name)
@@ -2908,7 +3056,7 @@ events:SetScript("OnEvent", function(_, event, ...)
 		local probe = CreateFrame("Frame")
 		probe:RegisterEvent("PLAYER_LOGIN")
 		probe:SetScript("OnEvent", function(self) self.heard = true end)
-		local ok, err = pcall(Family)
+		local ok, err = pcall(Family, true)
 		if not ok then geterrorhandler()(err) end
 		if not bare then
 			ok, err = pcall(Classed)
@@ -2969,12 +3117,14 @@ Shy.core = Shy:NewAddon(CORE, {
 	smallIcon = Shy.SMALL_ICON,
 	internal = true,
 	savedVariables = "ShyCoreDB",
-	-- strength: the Background, how solid the ground behind words is, in percent (Theme.lua). rest: seconds the
-	-- mouse rests on a thing before its hover shows more (Hover.lua). immersion: Immersion.lua.
+	-- strength: the Background, how solid the ground behind words is, in percent (Theme.lua). immersion:
+	-- Immersion.lua.
 	defaults = { splash = true, minimap = true, minimapAngle = 200, hud = {}, theme = { mode = "class", hue = 212 },
-		strength = 55, rest = 1, immersion = { immersive = false, fade = false },
+		strength = 55, immersion = { immersive = false, fade = false },
 		-- edgeArt: a look's art on corners and sides on the screen's edge (Meet.lua). Off: none hangs past it.
 		edgeArt = false,
+		-- groupStyle: docked groups' backgrounds, "preset" (the look's), "joined" or "separate" (Housings.lua).
+		groupStyle = "preset",
 		-- threat: how it is read for you and whether aggro changing hands sounds (Shy.ThreatRole, Shy.ThreatSound).
 		threat = { role = "auto", sound = true },
 		-- grid: the grid under what you move or size (Grid.lua). Off until you ask for it.
@@ -2988,11 +3138,11 @@ Shy.core = Shy:NewAddon(CORE, {
 		-- moments: the layout that comes up by itself in a raid, a party and so on, by moment (Moments.lua).
 		moments = {} },
 	keep = { profiles = true, uses = true, live = true, seen = true, held = true, pendingBy = true, lookTerminal = true, slotSquare = true,
-		oneBackground = true, npcTopLeftSync = true },
+		oneBackground = true, npcTopLeftSync = true, galleryFolds = true },
 	-- (The look, the places and when things show go their own way into a code: Share.lua. How you are read in a
 	-- fight is yours, and so is what you placed for one of the game's layouts.)
 	share = { look = "theme strength bar slotStyle slotGround wellArt health healthHSL", places = "hud minimapAngle",
-		settings = "splash minimap gather rest immersion threat grid shows alerts cost regen editMode edgeArt",
+		settings = "splash minimap gather rest immersion threat grid shows alerts cost regen editMode edgeArt groupStyle",
 		mine = "threat.role layouts layoutKey layoutBar cost.pick moments",
 		range = { minimapAngle = { 0, 360 }, ["alerts.early"] = { 1, 5 } } },
 })

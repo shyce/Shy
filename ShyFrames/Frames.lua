@@ -99,10 +99,12 @@ local function Make(def)
 		ns.Fader.Shown(frame)
 		local plate = frame.plate   -- (built now if it was still waiting its turn)
 		local laid = plate:Seen()
+		local due = plate.due
+		plate.due = nil
 		plate:Wake()
 		plate:Update(true)
-		-- (Laid as it came: an empty seat's test member drawn on it.)
-		if laid and plate.sample then plate:Sample(plate.sample) end
+		-- (Laid or filled as it came: an empty seat's test member drawn on it.)
+		if (laid or due) and plate.sample then plate:Sample(plate.sample) end
 		plate:Shown()
 		Shy:Fire("SHY_PLATE", def.kind, true)
 	end))
@@ -317,11 +319,27 @@ function F.Draw(frame)
 	if frame.kind == "party" and plate.Sample then plate:Sample(sample or nil) end
 end
 
--- Every plate again.
-function F.Redraw()
+-- Draws who one frame holds, its plate kept as it is laid: for a frame whose size, scale and look are the same and
+-- only its unit or its test member may be another. Now if it is on screen, else as it comes (`due`, its OnShow).
+function F.Fill(frame)
+	local plate = F.Built(frame)
+	if not plate then return end
+	local sample = frame.kind == "party" and plate.Sample and (ns.Sampling() and F.SAMPLES[frame.index] or nil)
+	local shown = frame.button:IsVisible()
+	if not issecretvalue(shown) and not shown then
+		if frame.kind == "party" then plate.sample = sample or nil end
+		plate.due = true
+		return
+	end
+	plate:Update()
+	if frame.kind == "party" and plate.Sample then plate:Sample(sample or nil) end
+end
+
+-- Every plate again. `alone`: these frames only, the raid's cells not with them.
+function F.Redraw(alone)
 	rows.plinth, rows.rise, rows.cell = ns.Plinth(), ns.Rise(), ns.CellRise()
 	for _, frame in ipairs(F.list) do F.Draw(frame) end
-	if ns.Raid then ns.Raid.Redraw() end   -- the raid's cells with them
+	if ns.Raid and not alone then ns.Raid.Redraw() end   -- the raid's cells with them
 end
 
 ---------------------------------------------------------------------------

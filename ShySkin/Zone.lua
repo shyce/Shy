@@ -292,6 +292,17 @@ local function Tell(s)
 	Shy.Notices.Headline(t)
 end
 
+-- How long a piece stays as it is, in seconds; nil while it changes. At full it holds until its frame's last OUT
+-- seconds; at nothing it holds while its frame isn't up (or it has nothing to say).
+local function Holds(alpha, left, empty)
+	if empty then return math.huge end
+	if not left then return alpha == 0 and math.huge or nil end
+	if alpha == 1 and left > OUT then return left - OUT end
+	return nil
+end
+
+-- One frame of the words coming and going. Returns how long nothing will change (seconds, or math.huge until the
+-- game shows, hides or rewords a frame), nil while something moves, false once it is all gone.
 local function Tick(_, elapsed)
 	local s = Read()
 	local d = banner.drawing
@@ -307,9 +318,11 @@ local function Tick(_, elapsed)
 		said.words = (said.words or 0) + 1   -- (these words' number: the ribbon is told when it changes)
 	end
 	local area = SubZoneTextFrame
-	now.plate = Empty(s.name) and 0 or Follow(now.plate, Left(s.plate), elapsed)
-	now.under = (s.alone or Empty(s.area)) and 0 or Follow(now.under, Left(area), elapsed)
-	now.word = Empty(s.land) and 0 or Follow(now.word, Left(s.word), elapsed)
+	local plateLeft, areaLeft, wordLeft = Left(s.plate), Left(area), Left(s.word)
+	local noName, noArea, noLand = Empty(s.name), s.alone or Empty(s.area), Empty(s.land)
+	now.plate = noName and 0 or Follow(now.plate, plateLeft, elapsed)
+	now.under = noArea and 0 or Follow(now.under, areaLeft, elapsed)
+	now.word = noLand and 0 or Follow(now.word, wordLeft, elapsed)
 	if now.up < 1 or said.risen ~= true then
 		now.up = math.min(1, now.up + elapsed / IN)
 		local eased = 1 - (1 - now.up) * (1 - now.up)
@@ -331,27 +344,65 @@ local function Tick(_, elapsed)
 	if done then
 		banner:Hide()
 		Forget()
+		return false
 	end
+	if now.up < 1 or said.risen ~= true then return nil end
+	local a = Holds(now.plate, plateLeft, noName)
+	local b = Holds(now.under, areaLeft, noArea)
+	local c = Holds(now.word, wordLeft, noLand)
+	if not (a and b and c) then return nil end
+	return math.min(a, b, c)
 end
 
+-- fn's result, or false when it failed (the banner hidden).
 local function Safe(fn, ...)
 	local ok, err = pcall(fn, ...)
-	if not ok then
-		if banner then banner:Hide() end
-		if Ribbon() then pcall(Shy.Notices.Headline, nil) end
-		if not failed then
-			failed = tostring(err)
-			geterrorhandler()(err)
-		end
+	if ok then return err end
+	if banner then banner:Hide() end
+	if Ribbon() then pcall(Shy.Notices.Headline, nil) end
+	if not failed then
+		failed = tostring(err)
+		geterrorhandler()(err)
 	end
+	return false
+end
+
+-- The banner's OnUpdate is a driver: it runs while something moves, and rests while every piece holds still (the
+-- words up at full, waiting for their frames' fade-out). A timer wakes it as the fade-out begins. The game showing,
+-- hiding or rewording a frame wakes it at once.
+local driver
+local nap = { at = nil }   -- when the planned timer is due to wake it (nil: none planned, or woken since)
+local Rested = Shy.Clocked("skin: the zone's name woken", function()
+	local at = nap.at
+	if not at or GetTime() < at - 0.01 then return end   -- (a timer from an earlier rest)
+	nap.at = nil
+	driver:Wake()
+end)
+local function Step(elapsed)
+	local rest = Safe(Tick, banner, elapsed)
+	if rest == nil then return true end
+	if rest and rest < math.huge then
+		nap.at = GetTime() + rest
+		C_Timer.After(rest, Rested)
+	else
+		nap.at = nil
+	end
+	return false
+end
+-- A frame of the game's shown, hidden or given other words: the banner looks again from the next frame.
+local function Stir()
+	nap.at = nil
+	if driver and banner:IsShown() then driver:Wake() end
 end
 
 local function Wake()
-	if not (Z.on and banner and Box()) or banner:IsShown() then return end
+	if not (Z.on and banner and Box()) then return end
+	if banner:IsShown() then return Stir() end
 	now.plate, now.under, now.word, now.up = 0, 0, 0, 0
 	Forget()
 	-- (Drawn by the ribbon, the banner only keeps time.)
 	banner:SetAlpha(Ribbon() and 0 or 1)
+	nap.at = nil
 	banner:Show()
 end
 
@@ -363,10 +414,16 @@ local function Build()
 	banner:EnableMouse(false)
 	banner:Hide()
 	banner.drawing = Draw(banner)
-	banner:SetScript("OnUpdate", Shy.Clocked("skin: the zone's name coming and going", function(self, elapsed) Safe(Tick, self, elapsed) end))
-	for _, frame in ipairs({ ZoneTextFrame, SubZoneTextFrame }) do
-		frame:HookScript("OnShow", function() Safe(Wake) end)
-	end
+	driver = Shy.Driver(banner, "skin: the zone's name coming and going", Step)
+	-- The game shows its two frames through FadingFrame_Show, which also starts their time again while they are up;
+	-- each hides itself as its time is out, or is hidden early (a toast). Their words change on the zone events.
+	hooksecurefunc("FadingFrame_Show", Shy.Clocked("skin: the zone's name shown", function(frame)
+		if frame == ZoneTextFrame or frame == SubZoneTextFrame then Safe(Wake) end
+	end))
+	for _, frame in ipairs({ ZoneTextFrame, SubZoneTextFrame }) do hooksecurefunc(frame, "Hide", Stir) end
+	local zoned = CreateFrame("Frame")
+	for _, event in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do zoned:RegisterEvent(event) end
+	zoned:SetScript("OnEvent", Stir)
 	-- (One out of sight as it comes into sight: the column's own wait, Top.lua.)
 	Shy:On("SHY_THEME", function()
 		for d in pairs(drawings) do

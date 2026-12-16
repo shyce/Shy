@@ -1,6 +1,7 @@
 -- ShyHots: what your heals over time still have to heal, friend by friend. Registration, defaults, API, commands.
 --
--- API (Shy.addons.Hots):
+-- Other addons ask through ShyCore's Shy.Heals (IsOn, Size, BreakdownOn), filled here as it loads; nil answers while
+-- this addon is off or not here. The addon's own methods:
 --   :IsOn()              true while casts are being followed
 --   :Coming(guid)        healing still to come on that friend (a plain number) and how many of your spells
 --                        make it; nil when none
@@ -71,6 +72,12 @@ end
 function T:Report()
 	return ns.Track.Report()
 end
+
+Shy.Heals.Provide(T, {
+	IsOn = function() return T:IsOn() end,
+	Size = function(spell) return T:HealSize(spell) end,
+	BreakdownOn = function(unit) return T:BreakdownOn(unit) end,
+})
 
 function T:Forget()
 	wipe(self.db.shares)

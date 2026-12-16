@@ -68,11 +68,10 @@ function Window.Tell(fn) told[#told + 1] = fn end
 -- The action bars on the band of the housing (ShyDock's), side by side: the main block and the groups beside it.
 -- A bar standing up the screen's side (taller than wide) is no part of it. Read off the bars' own rects, out of a
 -- fight; a rect that can't be read is left out. Returns left, bottom, right, top in UIParent units, or nil.
-local BARS = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarLeft", "MultiBarRight", "MultiBar5", "MultiBar6", "MultiBar7" }
 local function Bars(left, bottom, right, top)
 	local unit = UIParent:GetEffectiveScale()
-	for _, name in ipairs(BARS) do
-		local bar = rawget(_G, name)
+	for _, listed in ipairs(Shy.Bars.List()) do
+		local bar = listed.kind == "action" and listed.frame
 		if bar and bar:IsVisible() then
 			local ok, l, b, r, t, k = pcall(function() return bar:GetLeft(), bar:GetBottom(), bar:GetRight(), bar:GetTop(), bar:GetEffectiveScale() end)
 			if ok and l and not (issecretvalue(l) or issecretvalue(b) or issecretvalue(r) or issecretvalue(t) or issecretvalue(k)) then
@@ -97,16 +96,14 @@ local function Home()
 	local quest = Shy.addons.Quest
 	local beside = quest and quest.QuestListRoom and quest:QuestListRoom() or 0
 	local wide, tall = UIParent:GetWidth(), UIParent:GetHeight()
-	local dock = Shy.addons.Dock
-	local left, bottom, width, height
-	if dock and dock.HousingRect then left, bottom, width, height = dock:HousingRect() end
+	local left, bottom, width, height = Shy.Console.Housing()
 	if not (left and width and width > 0) then
 		local w = math.min(L.w, wide - 2 * L.gap - beside)
 		local h = math.min(L.h, tall - 2 * L.gap)
 		return math.floor(w), math.floor(h), { "CENTER", "CENTER", -math.floor(beside / 2), 0 }
 	end
 	local _, _, _, t = Bars(left, bottom, left + width, bottom + height)
-	local roof = dock.Roof and dock:Roof() or 0
+	local roof = Shy.Console.Roof() or 0
 	local foot = math.max(t, roof) + L.gap
 	local h = math.max(L.least[2], math.min(L.h, tall - foot - L.gap))
 	local map = h - L.head - L.row - L.pad   -- the map's height in it
@@ -313,6 +310,39 @@ local function Watch()
 	end)
 	Arm()
 end
+
+-- The gamepad's wheel ("Quest & Maps") clicks the menu bar's quest log button itself, past our cover: the game's map
+-- opens. It is closed, and ours opens (or, with ours open, it simply closes). Not in a fight.
+-- The close waits a frame, so the game's map is made see-through in the click itself: it never draws on the screen.
+-- Its alpha is put back once it is closed.
+local wheeled
+local function Wheel()
+	local micro = rawget(_G, "QuestLogMicroButton")
+	if wheeled or not micro then return end
+	wheeled = true
+	local ours
+	micro:HookScript("PreClick", function() ours = Window.Shown() end)
+	micro:HookScript("PostClick", function()
+		-- (Each press said in the gamepad's log, UI.PadNote: what came of it, to tell a fight from a fault.)
+		if InCombatLockdown() then return UI.PadNote("map wheel: in a fight, the game's map kept") end
+		if not T.db.on then return end
+		local map = rawget(_G, "WorldMapFrame")
+		if not map then return end
+		map:SetAlpha(0)
+		C_Timer.After(0, function()
+			local close = map:IsShown() and type(map.BorderFrame) == "table" and map.BorderFrame.CloseButton
+			if close and not InCombatLockdown() then
+				close:Click()
+				if not ours then QuestKey(true) end
+			end
+			map:SetAlpha(1)
+			UI.PadNote(("map wheel: game's map %s, ours %s"):format(map:IsShown() and "still up" or "closed",
+				Window.Shown() and "up" or "shut"))
+		end)
+	end)
+end
+local watch = Watch
+function Watch() watch() Wheel() end
 
 -- Faded while you move, as the game fades its own window (its "mapFade" setting), never while the mouse is on it.
 -- While it is less than solid it is drawn as one picture and that is faded (as the overlay is, View.lua): faded

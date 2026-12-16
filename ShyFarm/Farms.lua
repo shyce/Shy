@@ -296,19 +296,64 @@ local function Beaten(job, one)
 	return #near >= K.ask and not Order(one, near[K.ask])
 end
 
--- One creature weighed into job.one (a table used again: a weighing goes through hundreds and keeps a few), or nil:
--- someone you can't or wouldn't farm, nowhere to stand, nothing to gain, or no match for those kept. (What it could
--- make at most, at your pace with its spawns never short, is weighed first: one that falls short then has its camps
--- never read.)
-local function Weigh(quest, npc, job)
-	local who = Farmer(quest, npc, job.level)
-	if not who then return nil end
+-- Candidates by their bound (what each could make at most), in a max-heap ordered by Order. The weighing pushes every
+-- creature you could farm as its worth is known, then pops the best first and reads camps only for those: once one
+-- can't make the list, none after it can, so the rest are never read. Records are pooled across weighings.
+local heap, pool = {}, {}
+
+local function Push(job, npc, net, items)
+	local n = job.n + 1
+	job.n = n
+	local rec = pool[n]
+	if not rec then
+		rec = {}
+		pool[n] = rec
+	end
+	rec.npc, rec.net, rec.items = npc, net, items
+	local i = n
+	heap[i] = rec
+	while i > 1 do
+		local up = math.floor(i / 2)
+		if not Order(heap[i], heap[up]) then break end
+		heap[i], heap[up] = heap[up], heap[i]
+		i = up
+	end
+end
+
+local function Pop(job)
+	local n = job.n
+	local top = heap[1]
+	heap[1] = heap[n]
+	heap[n] = nil
+	n = n - 1
+	job.n = n
+	local i = 1
+	while true do
+		local l, r, best = i * 2, i * 2 + 1, i
+		if l <= n and Order(heap[l], heap[best]) then best = l end
+		if r <= n and Order(heap[r], heap[best]) then best = r end
+		if best == i then break end
+		heap[i], heap[best] = heap[best], heap[i]
+		i = best
+	end
+	return top
+end
+
+-- What a creature could make at most, at your pace with its spawns never short: net, items; nil when it brings nothing.
+local function Bound(job, npc)
 	local worth = W.Worth(npc)
 	if not worth or worth <= 0 then return nil end
-	local one, chance = job.one, job.droppers and job.droppers[npc]
+	local chance = job.droppers and job.droppers[npc]
 	local most = 3600 / job.pace
-	one.npc, one.net, one.items = npc, most * worth, chance and most * chance or nil
-	if Beaten(job, one) then return nil end
+	return most * worth, chance and most * chance or nil
+end
+
+-- One creature popped from the heap, weighed at its thickest camp on your continent into job.one (a table used again),
+-- or nil: nowhere to stand or nothing to gain. The bound was checked against those kept before.
+local function Weighed(quest, npc, job)
+	local who = Fit(quest, npc)
+	local worth = who and W.Worth(npc)
+	if not worth or worth <= 0 then return nil end
 	local all = quest:CampsOf(npc)
 	if not all[1] then return nil end
 	local first
@@ -319,8 +364,9 @@ local function Weigh(quest, npc, job)
 			first = first or camp
 		end
 	end
-	one.who, one.worth, one.pace, one.chance = who, worth, job.pace, chance
-	one.respawn, one.away, one.trip = W.Creature(npc).respawn, first == nil, nil
+	local one = job.one
+	one.npc, one.who, one.worth, one.pace, one.chance = npc, who, worth, job.pace, job.droppers and job.droppers[npc]
+	one.respawn, one.away, one.trip, one.items = W.Creature(npc).respawn, first == nil, nil, nil
 	F.Camp(one, first or all[1])
 	return one
 end
@@ -432,14 +478,37 @@ driver:SetScript("OnUpdate", Shy.Clocked("farm: farms weighed", function()
 	end
 	local keys = job.keys
 	if not job.ways then
+		-- Every creature you could farm goes on the heap by its bound. (What its worth reads is reckoned first, a thing
+		-- at a time: a creature that drops hundreds of things takes several turns, none of them long.)
 		while job.i <= #keys do
 			local npc = keys[job.i]
-			-- (What its worth reads is reckoned first, a thing at a time: a creature that drops hundreds of things
-			-- takes several turns, none of them long.)
-			if Farmer(quest, npc, job.level) and not W.Ready(npc, Over) then return end
+			local who = Farmer(quest, npc, job.level)
+			if who and not W.Ready(npc, Over) then return end
 			job.i = job.i + 1
-			local one = Weigh(quest, npc, job)
-			if one then Keep(quest, job, one) end
+			if who then
+				local net, items = Bound(job, npc)
+				if net then Push(job, npc, net, items) end
+			end
+			if Over() then return end
+		end
+		-- Then the best bounds first, camps read only for those. A worth that moved since the bounds were taken is
+		-- bounded again as it is popped, and the order no longer proves the rest beaten: they are each looked at.
+		while job.n > 0 do
+			local top = Pop(job)
+			local npc, fresh = top.npc, W.Stamp() == job.stamp
+			local ok = fresh
+			if not fresh then
+				local net, items = Bound(job, npc)
+				if net then top.net, top.items, ok = net, items, true end
+			end
+			if ok then
+				if Beaten(job, top) then
+					if fresh then job.n = 0 end
+				else
+					local one = Weighed(quest, npc, job)
+					if one then Keep(quest, job, one) end
+				end
+			end
 			if Over() then return end
 		end
 		job.ways, job.w = Cut(job), 1
@@ -512,7 +581,8 @@ function F.Rank(want, level)
 		end
 		table.sort(pick)
 	end
-	job = { i = 1, keys = pick, level = level, pace = pace, near = {}, away = {}, one = {}, droppers = droppers, facts = facts }
+	job = { i = 1, n = 0, stamp = W.Stamp(), keys = pick, level = level, pace = pace, near = {}, away = {}, one = {},
+		droppers = droppers, facts = facts }
 	state = "working"
 	driver:Show()
 	ns.Changed("farms")

@@ -820,6 +820,13 @@ end
 -- The lens comes into use or goes out of it (the skin on a square map, where the game allows tracking).
 function L.Stand(on)
 	on = on and not C_GameRules.IsGameRuleActive(Enum.GameRule.IngameTrackingDisabled)
+	-- (Standing already: a paint over the map seats it and inks it again. What it tracks is kept by its events.)
+	if on and standing and stage then
+		L.Seat()
+		stage:Show()
+		Look()
+		return
+	end
 	standing = on
 	if Shy.SetMinimapTracking then Shy.SetMinimapTracking(on) end
 	if on then

@@ -14,7 +14,7 @@ local Put, Theme = ns.Put, ns.Theme
 ---------------------------------------------------------------------------
 
 -- PLAY: a step's row and its key's plate; the columns' gap; the most steps a column shows.
-local PLAY = { row = 32, plate = 22, slot = 22, apart = 24, most = 10, number = 24, pin = 20 }
+local PLAY = { row = 32, plate = 22, slot = 22, apart = 24, most = 10, number = 24, pin = 20, glyph = 16 }
 
 -- A key as its plate says it: "Q", "Shift Q", "Mouse 4", "Shift Mouse 4".
 local function Plate(key)
@@ -61,7 +61,21 @@ local function Step(parent, width)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	function row:Set(i, step)
 		self.number:Set(i, i == 1)
-		self.key:SetText(step.key and Plate(step.key) or "-")   -- (no key yet: still to train)
+		-- (a gamepad's button: its own glyphs in the plate's place, the picture after them)
+		local pad = Keys.IsPad(step.key) and ns.PadPlate ~= nil
+		if pad and not self.pad then
+			self.pad = ns.PadPlate(self, PLAY.glyph)
+			self.pad:SetPoint("LEFT", PLAY.number, 0)
+		end
+		if self.pad then self.pad:SetShown(pad) end
+		self.plate:SetShown(not pad)
+		if pad then self.pad:Set(step.key) end
+		if self.padded ~= pad then
+			self.padded = pad
+			self.well:ClearAllPoints()
+			self.well:SetPoint("LEFT", pad and self.pad or self.plate, "RIGHT", 8, 0)
+		end
+		self.key:SetText(step.key and not pad and Plate(step.key) or "-")   -- (no key yet: still to train)
 		self:SetAlpha(step.untrained and 0.6 or 1)
 		self.plate:SetWidth(math.max(PLAY.plate, math.ceil(self.key:GetStringWidth()) + 12))
 		self.icon:SetTexture(step.icon or ICON)
@@ -149,7 +163,7 @@ function Keys.Guide(parent, width)
 		level = level or math.max(1, math.min(top, UnitLevel("player")))
 		if Drawn(self, level, kept) then return end
 		self.level = level
-		local play = mine and Keys.Play(mine.jobs, mine.opts, level, mine.addon)
+		local play = mine and Keys.Play(mine.jobs, mine.opts, level, mine.addon, Keys.Viewing())
 		if not play then
 			self.title:SetText(mine and "No guide for this class yet" or (Keys.NoneSaid():gsub("%.$", "")))
 			self.tip:SetText("")

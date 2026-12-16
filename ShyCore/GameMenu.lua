@@ -31,10 +31,58 @@ local function Theirs()
 	return skin ~= nil and skin.owns ~= nil and skin.owns.gamemenu == true
 end
 
--- (The panel manager refuses addon code in a fight: the menu stays up then, and Esc closes it.)
-local function Leave()
-	if GameMenuFrame:IsShown() and not InCombatLockdown() then HideUIPanel(GameMenuFrame) end
+-- Leaving the menu for something of ours: the one way, for this button and ShySkin's (Shy.GameMenu).
+--   Shy.GameMenu.Leave()             the menu put away, where our code may: never in a fight (the panel manager
+--                                    refuses it; Esc closes it), never while the pad's A is held in gamepad mode
+--                                    (put away from our code under a press of A, the game's gamepad state would run
+--                                    as ours after: no jumping, no talking to anyone). A mouse click in gamepad mode
+--                                    puts it away as it would anywhere: measured in game, the pad works after.
+--   Shy.GameMenu.Pad(button, open)   a button of ours on the menu. In gamepad mode A on it runs the game's own Toggle
+--                                    Game Menu binding: the game closes its menu its own way, and open() runs the
+--                                    moment it has gone. With the mouse, its click calls Leave() then open().
+local GO = { opens = setmetatable({}, { __mode = "k" }) }
+Shy.GameMenu = GO
+function GO.Leave()
+	if not GameMenuFrame:IsShown() or InCombatLockdown() then return end
+	if Shy.UI.PadOn() and IsKeyDown("PAD1") then return end
+	HideUIPanel(GameMenuFrame)
 end
+-- The game walks the menu's buttons itself, its ends joined (up from the first: the last). Ours stands over them
+-- all, outside that walk: the ends are joined through ours instead, so the pad comes back to it from either end.
+-- Whichever button of ours is up (this one or ShySkin's). Its marks are taken only out of a fight.
+function GO.Wrap()
+	local list = GameMenuFrame.buttons
+	if InCombatLockdown() or not (list and #list > 0 and SmartNavigation_AddBidirectionalJumpNavigationOverride) then return end
+	local ours
+	for each in pairs(GO.opens) do
+		if each:IsVisible() then ours = each end
+	end
+	if not ours then return end
+	local first, last = list[1], list[#list]
+	SmartNavigation_ClearJumpNavigationOverrides(first)
+	SmartNavigation_ClearJumpNavigationOverrides(last)
+	SmartNavigation_AddBidirectionalJumpNavigationOverride(ours, SMART_NAV_INPUT_DIRECTION.UP, last, SMART_NAV_INPUT_DIRECTION.DOWN)
+	SmartNavigation_AddBidirectionalJumpNavigationOverride(first, SMART_NAV_INPUT_DIRECTION.UP, ours, SMART_NAV_INPUT_DIRECTION.DOWN)
+end
+function GO.Pad(button, open)
+	GO.opens[button] = open
+	Shy.UI.PadPress(button, "TOGGLEGAMEMENU")
+	if GO.heard then return end
+	GO.heard = true
+	-- (The menu makes its buttons again on every show: joined again each time, once every button of ours has been
+	-- shown or put away for it.)
+	hooksecurefunc(GameMenuFrame, "InitButtons", function() C_Timer.After(0, GO.Wrap) end)
+	-- (The pad's A is down while the game runs the binding: a B or Esc that closes the menu opens nothing.)
+	GameMenuFrame:HookScript("OnHide", function()
+		for each, fn in pairs(GO.opens) do
+			if Shy.UI.PadPressing(each) and IsKeyDown("PAD1") then
+				C_Timer.After(0, fn)
+				return
+			end
+		end
+	end)
+end
+local Leave = GO.Leave
 
 local function Open()
 	Leave()
@@ -276,6 +324,7 @@ local function Hook()
 		if ui and ui.MenuOwner and ui.MenuOwner() == tail then ui.CloseMenu() end
 	end)
 	button:SetShown(not Theirs())
+	GO.Pad(button, function() Shy.Hub.Open() end)
 	-- Its Edit Mode while that waits for a reload (Shy.HUD.ReloadForEditMode). The menu sets every button's hover
 	-- script again on each fill, which drops a hook made on the last one: each button is hooked on every fill.
 	hooksecurefunc(GameMenuFrame, "InitButtons", function()

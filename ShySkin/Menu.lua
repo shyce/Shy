@@ -292,6 +292,7 @@ ns.Module({
 	desc = "The small menu buttons get steel frames, and their alerts show on a card beside them.",
 	group = "screen",
 	words = "micro buttons",
+	keepsGameArt = true,   -- (under the game's own look the buttons and their frame stay the game's: Silver.lua tints them)
 
 	Hook = function(m)
 		-- Blizzard swaps the icons' art whenever a window opens or closes.

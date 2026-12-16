@@ -185,7 +185,7 @@ end
 -- Applies every setting. Safe at any time.
 function T:Apply()
 	if not started then return end
-	local placed = ns.Place.Apply()      -- waits for combat to end; laid now, it drew every frame
+	local placed = ns.Place.Apply(true)   -- waits for combat to end; laid now, it drew every frame but the raid's
 	if ns.Raid then ns.Raid.Apply() end   -- so does the raid
 	if not placed then
 		ns.Frames.Redraw()
@@ -302,7 +302,8 @@ end
 -- units ({ w, h, foot } by kind: player, target, targettarget, focus, pet), at its box's scale and its own (your
 -- focus smaller, as the game's), with what rises over your frame and your target's (the riser: combo points,
 -- ShyBuffs' icons) counted in their height. `foot` is how far the bars' housing stands up from the frame's foot: a
--- round portrait hangs lower than the bars. Each box is where its border is drawn, in every look.
+-- round portrait hangs lower than the bars. `rise` is the riser's part of the height, over the frame's own top. Each
+-- box is where its border is drawn, in every look.   { w, h, foot, rise }
 function T:Sizes()   -- (and `cell`, below)
 	local out = {}
 	local rise = ns.Rise()
@@ -314,9 +315,9 @@ function T:Sizes()   -- (and `cell`, below)
 		local box = Shy.HUD.Find("shyframes-" .. kind)
 		local scale = box and box:GetScale() or 1
 		local k = self.db.size * ns.Layout.Scale(kind) * scale
-		if kind == "player" or kind == "target" or (kind == "focus" and focusRow) then h = h + rise end
+		local over = (kind == "player" or kind == "target" or (kind == "focus" and focusRow)) and rise or 0
 		local _, _, inset = self:IconStart(kind)
-		out[kind] = { w * k, h * k, inset * k }
+		out[kind] = { w * k, (h + over) * k, inset * k, over * k }
 	end
 	-- One cell of the healing grid too (`cell`): the console draws its screen by it where the party stands so.
 	local make = ns.Layout.LAYOUTS.grid

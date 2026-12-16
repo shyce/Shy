@@ -127,6 +127,7 @@ end
 local SETTLE = 0.2   -- seconds the size stands still before the sure step
 local HOLD = 0.1     -- seconds the sure step is held
 local sizing   -- a handle of the map's is in your hand: the width the grip asks for (now)
+local share    -- a layout's share of the map's own width (ns.T:SizeMap); nil: all of it
 -- The least and most the grip sizes the map to, in the cluster's units (set as it is placed: they go by its scale).
 local MAP_RANGE = { least = { 0, 0 }, most = { 0, 0 } }
 local redraw = false   -- the quick step waits for the next frame
@@ -285,6 +286,9 @@ local function ZoomHalf(top, glyph, click)
 	return half
 end
 
+-- The zoom's rim: the frame's metal, asked at each paint (the frame may be bronze or yours).
+local function RimMetal() return unpack(C.metal) end
+
 local function MakeZoom()
 	if zoom then return end
 	zoom = CreateFrame("Frame", nil, Minimap)
@@ -297,7 +301,7 @@ local function MakeZoom()
 	zoom.rim = zoom:CreateTexture(nil, "BORDER")
 	UI.Mipped(zoom.rim, Shy.MEDIA .. "ZoomRim")
 	zoom.rim:SetAllPoints()
-	UI.Tint(zoom.rim, function() return unpack(C.metal) end)   -- (asked at each paint: the frame may be bronze or yours)
+	UI.Tint(zoom.rim, RimMetal)
 	zoom.zin = ZoomHalf(true, GLYPH.plus, function() Minimap_ZoomIn() end)
 	zoom.zout = ZoomHalf(false, GLYPH.minus, function() Minimap_ZoomOut() end)
 	-- The rim lies over both halves' light.
@@ -505,11 +509,13 @@ local function BaseWidth(scale)
 	return math.max(MAP_MIN, (Shy.HUD.COLUMN - 2 * rim) / (scale * k))
 end
 
--- The width it shows at, in the container's units: the one you gave it (or are giving it), else its own.
+-- The width it shows at, in the container's units: the one you gave it (or are giving it), else the layout's share
+-- of its own.
 local function MapWidth(scale)
 	local own = sizing and sizing.now or OwnWidth()
-	if own then return math.min(MAP_MOST, math.max(MAP_LEAST, own / scale)) end
-	return BaseWidth(scale)
+	if not own and not share then return BaseWidth(scale) end
+	own = own and own / scale or BaseWidth(scale) * share
+	return math.min(MAP_MOST, math.max(MAP_LEAST, own))
 end
 
 local size = {}   -- frame -> Blizzard's size
@@ -592,10 +598,13 @@ local AT = { TOPLEFT = { 0, 1 }, TOP = { 0.5, 1 }, TOPRIGHT = { 1, 1 }, LEFT = {
 -- It stands where the game's rule puts it on the cluster now, but hangs by the point the cluster itself is held by.
 -- The game sizes the cluster round what it holds, and that point stays still as it does. Hung from the cluster's
 -- middle, each new size slid the map sideways by half the change.
+-- It shows only while our layout stands (Place, Unplace). The game sizes the cluster round every child it shows, so
+-- left up, it widens the round map's cluster and the game's header and map slide left.
 local function Header(cluster)
 	if not headerFrame then
 		headerFrame = CreateFrame("Frame", nil, cluster)
 		headerFrame:SetSize(175, 16)
+		headerFrame:Hide()
 	end
 	local point, x, y = "TOP", 15, -4
 	if Underneath(cluster) then point, y = "BOTTOM", 2 end
@@ -1011,9 +1020,28 @@ function FIT.Weigh(wide, inset, hours, lensed, tracking)
 	Shy.MinimapFit(FIT.Room())
 end
 
+-- The header and the map hung on the cluster as it stands now: both go by its size (Header, Inside). Returns that size.
+-- (Placed by you, it stands where you put it, its panel kept on the screen: Inside. In the map's units: / k.)
+local function Hang(cluster, width, yours, k, s)
+	local header, map = Header(cluster), Minimap
+	local w, h = cluster:GetSize()
+	map:ClearAllPoints()
+	local x = MAP_X / s + Inside(cluster, header, width, yours)
+	if Underneath(cluster) then
+		map:SetPoint("BOTTOM", header, "TOP", x / k, MAP_DROP / s / k)
+	elseif sunk then
+		-- (Its strip where it stands with the map under it, the map's rim on the strip: the header never moves.)
+		map:SetPoint("BOTTOM", header, "BOTTOM", x / k, (STRIP + rim) / s / k)
+	else
+		map:SetPoint("TOP", header, "BOTTOM", x / k, -MAP_DROP / s / k)
+	end
+	return w, h
+end
+
 -- Offsets on the map and container are in the container's scale (Edit Mode's minimap size); the rest in UIParent's.
 local function Place(cluster)
 	local container, map, header = cluster.MinimapContainer, Minimap, Header(cluster)
+	header:Show()
 	local s = container:GetScale()
 	local mid = MAP_DROP + STRIP - StripMid()   -- (the strip's middle over the map's top)
 	placing = true
@@ -1041,17 +1069,7 @@ local function Place(cluster)
 	KeepScale(MinimapBackdrop)
 	MinimapBackdrop:SetScale(scales[MinimapBackdrop] / k)
 	Keep(map)
-	map:ClearAllPoints()
-	-- (Placed by you, it stands where you put it, its panel kept on the screen: Inside. In the map's units: / k.)
-	local x = MAP_X / s + Inside(cluster, header, width, yours)
-	if Underneath(cluster) then
-		map:SetPoint("BOTTOM", header, "TOP", x / k, MAP_DROP / s / k)
-	elseif sunk then
-		-- (Its strip where it stands with the map under it, the map's rim on the strip: the header never moves.)
-		map:SetPoint("BOTTOM", header, "BOTTOM", x / k, (STRIP + rim) / s / k)
-	else
-		map:SetPoint("TOP", header, "BOTTOM", x / k, -MAP_DROP / s / k)
-	end
+	local hungW, hungH = Hang(cluster, width, yours, k, s)
 	container:ClearAllPoints()
 	container:SetPoint("TOP", map, "TOP", 0, 0)
 	container:SetSize(width, width)
@@ -1191,8 +1209,15 @@ local function Place(cluster)
 			flag:SetPoint("TOPRIGHT", map, "TOPRIGHT", -ON_MAP, -ON_MAP)
 		end
 	end
-	-- The cluster sizes itself round its children; the right action bars hang from it.
+	-- The cluster sizes itself round its children; the right action bars hang from it. Laid out round a map of a new size
+	-- it is another size, and what hangs on it by its size is hung again, so one pass leaves the map where it belongs.
 	cluster:Layout()
+	for _ = 1, 2 do
+		local w, h = cluster:GetSize()
+		if math.abs(w - hungW) < 0.01 and math.abs(h - hungH) < 0.01 then break end
+		hungW, hungH = Hang(cluster, width, yours, k, s)
+		cluster:Layout()
+	end
 	placing = false
 	placed = true
 	-- What lines up on the map's panel looks again (the quest window). A handle's step is told once the core has held
@@ -1276,6 +1301,7 @@ local function Unplace(cluster)
 	for frame in pairs(kept) do Give(frame) end
 	Shy.MinimapStrip()   -- the strip is Blizzard's again: no row of ours in it
 	if dividerFrame then dividerFrame:Hide() end
+	if headerFrame then headerFrame:Hide() end   -- (before the game sizes the cluster again, below)
 	UnplaceEye()
 	local art = C_Texture.GetAtlasInfo(GetCVarBool("rotateMinimap") and "UI-HUD-Minimap-Frame-Pointer" or "UI-HUD-Minimap-Frame")
 	container:SetSize(art and art.width or 215, art and art.height or 226)
@@ -1289,10 +1315,11 @@ end
 -- Out of combat only.
 function Stand()
 	if want then Place(MinimapCluster) else Unplace(MinimapCluster) end
-	-- (The size it is made at, for the grip: the tracker's width. A reset or "Reset size" puts it back on.)
+	-- (The size it is made at, for the grip: the tracker's width, or the layout's share of it. A reset or "Reset size"
+	-- puts it back on.)
 	if want and carried and Shy.HUD.Made then
 		local s = MinimapCluster.MinimapContainer:GetScale()
-		local base = BaseWidth(s) * s
+		local base = BaseWidth(s) * (share or 1) * s
 		Shy.HUD.Made(carried, base, base)
 	end
 end
@@ -1390,21 +1417,41 @@ local function Followed()
 	ns.AfterCombat(STAND, Stand)
 end
 
+-- For ShyDock: whether the map is folded to its header, and folding or opening it as its button does (a layout tried
+-- shows it open; going back folds it again as it was).
+function ns.T:MapShut()
+	return ns.T.db.mapShut == true
+end
+function ns.T:ShutMap(shut)
+	shut = shut and true or false
+	if (ns.T.db.mapShut == true) == shut then return end
+	ns.T.db.mapShut = shut
+	if head then head:Set(not shut) end
+	ns.AfterCombat(STAND, Stand)
+end
+
+-- For ShyDock: a layout that plans the map smaller gives it this share of its own width (nil: all of it). Only the
+-- map shrinks. Its header, tools and menu stay their size. A size you gave it still wins. True when it changed.
+function ns.T:SizeMap(k)
+	if k == 1 then k = nil end
+	if k == share then return false end
+	share = k
+	if placed then ns.AfterCombat(STAND, Stand) end
+	return true
+end
+
 -- For ShyDock: the panel's left, bottom, right, top in UIParent units, or nil when there is no panel. With `home`:
 -- where it stands at its home, wherever you moved the map (what stands by the map goes by that). Then whether it
 -- stands over its header: its top is the map's then, a map's height over the cluster's.
 function ns.T:MinimapPanel(home)
 	if not (placed and whole and under:IsShown()) then return nil end
-	local left, bottom, width, height = (sunk and whole or under):GetScaledRect()   -- (one panel but low)
-	if left == nil or issecretvalue(left) then return nil end
-	local originX, originY = UIParent:GetScaledRect()
-	local scale = UIParent:GetEffectiveScale()
-	left, bottom = (left - originX) / scale, (bottom - originY) / scale
+	local left, bottom, right, top = UI.ScreenRect(sunk and whole or under, true)   -- (one panel but low)
+	if not left then return nil end
 	if home then
 		local dx, dy = Shy.HUD.HomeShift(Shy.HUD.Adopted(MinimapCluster))
-		left, bottom = left + dx, bottom + dy
+		left, bottom, right, top = left + dx, bottom + dy, right + dx, top + dy
 	end
-	return left, bottom, left + width / scale, bottom + height / scale, sunk and true or false
+	return left, bottom, right, top, sunk and true or false
 end
 
 local function PaintGround(kit, cluster)
@@ -1582,7 +1629,7 @@ local function Dress(m, kit, colors)
 	PaintAddons()
 	if clock then PaintClock(kit) end
 	MakeZoom()
-	UI.Tint(zoom.rim, function() return unpack(C.metal) end)   -- (the frame's metal now)
+	UI.Tint(zoom.rim, RimMetal)
 	SeatZoom()
 	zoom:Show()
 	ZoomState()
@@ -1600,6 +1647,7 @@ ns.Module({
 	desc = "Your minimap gets a steel frame, the zone's name on a strip and flat buttons for the calendar and zoom.",
 	group = "screen",
 	made = true,   -- (square, and laid out anew: yours to pick)
+	paintsOver = true,   -- (Dress sets again all that Clear gives back)
 	words = "tracking clock",
 	-- (Another addon laying the minimap out: it's theirs while they're loaded. Two on one frame clash.)
 	yields = function() return Shy.Others ~= nil and Shy.Others.Drives("minimap") end,

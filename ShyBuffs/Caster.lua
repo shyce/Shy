@@ -104,6 +104,7 @@ end
 -- are filled again at every reading (a row past the last one read has an empty list).
 local COATED = {}   -- inventory slot -> { slot = it }: the same item each time
 local all = {}      -- what a group's filter takes, before ours
+local coatedFor = math.huge   -- (Rows': seconds until the first coating it found runs out)
 local function Row(rows, n, layout, hit)
 	local row = rows[n]
 	if not row then
@@ -117,21 +118,32 @@ end
 local function Rows(plan, rows)
 	local n = 0
 	local coating = plan.coating
+	coatedFor = math.huge
 	if coating.layout then
 		n = n + 1
 		local list = Row(rows, n, coating.layout, coating.hit).list
 		for _, slot in ipairs(coating.order) do
 			local worn = AuraContainerItemEnchantmentToInventorySlot[slot]
-			if coating.on[slot] and worn and C_PaperDollInfo.GetTemporaryEnchantmentInfo(worn) then
+			local info = coating.on[slot] and worn and C_PaperDollInfo.GetTemporaryEnchantmentInfo(worn)
+			if info then
 				COATED[worn] = COATED[worn] or { slot = worn }
 				list[#list + 1] = COATED[worn]
+				local timed, left = info.hasExpirationTime, info.remainingTimeMs
+				if not issecretvalue(timed) and not issecretvalue(left) and timed and left then
+					coatedFor = math.min(coatedFor, left / 1000)
+				end
 			end
 		end
 	end
+	-- (Groups of one filter share one reading: `all` holds `read`'s.)
+	local read
 	for _, group in ipairs(plan.groups) do
 		if group.on then
 			local compare = Sorts()[group.options.sortMethod]
-			if not (compare and Auras(plan.unit, group.filter, all)) then
+			if group.filter ~= read then
+				read = compare and Auras(plan.unit, group.filter, all) and group.filter
+			end
+			if not (compare and read) then
 				wipe(all)
 				return nil
 			end
@@ -140,7 +152,6 @@ local function Rows(plan, rows)
 			for _, aura in ipairs(all) do
 				if Passes(aura, group.filters) then list[#list + 1] = aura end
 			end
-			wipe(all)
 			table.sort(list, compare)
 			local most = group.options.maxFrameCount
 			if most then
@@ -148,6 +159,7 @@ local function Rows(plan, rows)
 			end
 		end
 	end
+	wipe(all)
 	for i = n + 1, #rows do wipe(rows[i].list) end
 	return rows
 end
@@ -208,28 +220,69 @@ local function Corner(plan)
 	return x * eff + at.x * unit, y * eff + at.y * unit, unit, plan.flow.across == "Left" and -1 or 1, plan.flow.up == "Up" and 1 or -1
 end
 
--- A plan's icons as last worked out, kept while nothing that moves them was heard and for a second at most. What was
--- heard is counted by unit (`heard`: one unit's auras) and for all (`everyone`: who they are, a coating, a box let
--- go of), by Stirred. Only for the units whose auras are heard (C.Start): anyone else's are read at each look. The
--- mouse crossing a row reads it once.
-local KEEP = 1
+-- How far across its rows (Find's `v`) an icon of a plan could stand at most: every aura its groups' filters take
+-- counted, each group at its most, every coating there. Read from the slots the game hands out, no aura read. Nil
+-- where that can't be said.
+local FILL = {}                                   -- (an item that stands for one of them)
+local reachRows, reachCells = {}, { n = 0 }       -- (one plan at a time: filled again at every asking)
+local function Counted(token, ...) return token, select("#", ...) end
+local function Reach(plan)
+	local n = 0
+	local coating = plan.coating
+	if coating.layout then
+		n = n + 1
+		local list = Row(reachRows, n, coating.layout, coating.hit).list
+		for i = 1, #coating.order do list[i] = FILL end
+	end
+	for _, group in ipairs(plan.groups) do
+		if group.on then
+			local count, token, got = 0, nil, 0
+			repeat
+				token, got = Counted(C_UnitAuras.GetAuraSlots(plan.unit, group.filter, nil, token))
+				count = count + got
+			until token == nil or issecretvalue(token)
+			if token ~= nil then return nil end
+			local most = group.options.maxFrameCount
+			if most and count > most then count = most end
+			n = n + 1
+			local list = Row(reachRows, n, group.options.layout, group.hit).list
+			for i = 1, count do list[i] = FILL end
+		end
+	end
+	for i = n + 1, #reachRows do wipe(reachRows[i].list) end
+	local cells = Cells(reachRows, plan.flow.line or math.huge, reachCells)
+	local far = 0
+	for i = 1, cells.n do far = math.max(far, cells[i].across + cells[i].h) end
+	return far
+end
+
+-- A plan's icons as last worked out, kept while nothing that moves them was heard: its unit's auras changed
+-- (`heard`, by unit), or who they are, a coating, a box let go of (`everyone`), each counted by Stirred; the plan
+-- itself was told new filters, counts, rows or a unit (`made`, Kit's); or a coating it shows ran out (`ends`). Only
+-- for the units whose auras are heard (C.Start): anyone else's are read at each look.
+-- The mouse past where any icon could stand (Reach) reads nothing.
 local HEARD = { player = true, target = true, focus = true, party1 = true, party2 = true, party3 = true, party4 = true }
 local heard = { everyone = 0 }   -- unit -> times its auras changed; everyone: times anything else did
--- plan -> { heard, everyone, at, rows, cells, readable }
+-- plan -> { heard, everyone, made, ends, rows, cells, readable }
 local worked = setmetatable({}, { __mode = "k" })
-local function PlanCells(plan)
+local function PlanCells(plan, v)
 	local now = GetTime()
 	local unit = plan.unit
 	local kept = worked[plan]
-	if kept and kept.heard == heard[unit] and kept.everyone == heard.everyone and now - kept.at < KEEP and HEARD[unit] then
+	if kept and kept.heard == heard[unit] and kept.everyone == heard.everyone and kept.made == plan.made
+		and now < kept.ends and HEARD[unit] then
 		return kept.readable and kept.cells
 	end
+	local far = v and Reach(plan)
+	if far and v > far then return nil end
 	if not kept then
 		kept = { rows = {}, cells = { n = 0 } }
 		worked[plan] = kept
 	end
-	kept.heard, kept.everyone, kept.at = heard[unit], heard.everyone, now
+	-- (Stamped before reading: a reading that fails is not tried again at every look.)
+	kept.heard, kept.everyone, kept.made, kept.ends, kept.readable = heard[unit], heard.everyone, plan.made, math.huge, false
 	local rows = Rows(plan, kept.rows)
+	kept.ends = now + coatedFor
 	kept.readable = rows ~= nil
 	if rows then Cells(rows, plan.flow.line or math.huge, kept.cells) end
 	return kept.readable and kept.cells
@@ -246,7 +299,7 @@ local function Find()
 			if cx then
 				local u, v = (mx - cx) * dx / unit, (my - cy) * dy / unit
 				local reach = plan.flow.line or REACH
-				local cells = u >= 0 and u <= reach and v >= 0 and v <= REACH and PlanCells(plan)
+				local cells = u >= 0 and u <= reach and v >= 0 and v <= REACH and PlanCells(plan, v)
 				for i = 1, cells and cells.n or 0 do
 					local cell = cells[i]
 					if u >= cell.along and u <= cell.along + cell.w and v >= cell.across and v <= cell.across + cell.h then
@@ -349,6 +402,8 @@ end
 local function Yield()
 	Drop()
 	if not K.Owning() then return end
+	-- (In the theme's colors as it shows: a theme changed while ours stood in is dressed now.)
+	if ns.TipDue then ns.TipDue() end
 	last.kept = K.Tips(false)
 end
 

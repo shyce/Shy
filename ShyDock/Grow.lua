@@ -97,6 +97,8 @@ local function Build()
 		G.Hide()
 	end)
 	card.later:SetPoint("RIGHT", card.add, "LEFT", -G.CARD.between, 0)
+	-- (On a gamepad: the pad on Add bars. B puts the card away for now, as a × would.)
+	UI.PadCard(card, card.add, G.Hide)
 end
 
 local function Busy()

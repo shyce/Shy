@@ -8,6 +8,8 @@
 --   Window.Look(guid)         show a character (nil: yourself); Window.Looked() returns c, guid, isMe
 --   Window.Open(wing)         "mail", "auctions", "gold", "results", "room", "professions" or nil
 --   Window.Point(bag, slot)   light one slot alone while making room (nil: all of them)
+--   Window.Find(text)         search for it; Window.Seek(text): and open the results; Window.Unfind(); Window.Query()
+--   Window.Typing()           typing in the search box, and what; Window.Erase(), Leave(), Submit() (a gamepad's)
 
 local ADDON, ns = ...
 local T = ns.T
@@ -44,7 +46,7 @@ local view = { guid = nil, wing = nil }
 local query, test = "", nil
 local searchOpen = false           -- narrow window: the search box was opened
 local seats, doors = {}, {}
-local wings = {}                   -- name -> { frame, Show(c, guid, isMe), Width(rows), Foot() }
+local wings = {}                   -- name -> { frame, Show(c, guid, isMe), Width(rows), Foot(), PadFirst() }
 
 local function Me() return Store.Guid() end
 
@@ -722,8 +724,58 @@ local function BandOpen()
 	return P.band ~= nil and P.bandGet(P.mine) == true
 end
 
+-- Other addons' buttons, above the bag row's switch: each asked whether it shows, is lit, glimmers, and set in its
+-- place as it is shown (a button made after the window was laid out would stand at the rail's foot). With `only`
+-- (an id), only that button is set again; the others are only counted.
+local function Railed(mine, only)
+	local shown = 0
+	for _, def in ipairs(railed) do
+		local on = mine == true and (def.shown == nil or def.shown() == true)
+		if only ~= nil and def.id ~= only then
+			if on and def.button then shown = shown + 1 end
+		else
+			if on and not def.button and P.RailButton then
+				local b = P.RailButton(nil, 0)
+				b.railBottom = nil
+				if def.glyph then
+					-- (A family glyph fills its cell: a little smaller, it stands as large as the rail's own.)
+					Shy.Hover.Glyph(b.glyph, def.glyph)
+					b.glyph:SetSize(RAIL_GLYPH, RAIL_GLYPH)
+				elseif def.icon then
+					Shy.Theme.Icon(b.glyph, def.icon, 16)
+				end
+				b:SetScript("OnClick", function(self)
+					UI.TipHide(self, true)
+					def.click()
+				end)
+				if def.tip then b:HookScript("OnEnter", function(self) def.tip(self) end) end
+				def.button = b
+			end
+			local b = def.button
+			if b then
+				b:SetShown(on)
+				if on then
+					shown = shown + 1
+					local bottom = 7 + FOOT + 4 + 1 + 4 + (shown + 1) * RAIL_STEP
+					if b.railBottom ~= bottom then
+						b.railBottom = bottom
+						b:ClearAllPoints()
+						b:SetPoint("BOTTOMLEFT", UI.Body(win), "BOTTOMLEFT", (P.inset or 0) + 4, bottom)
+					end
+					b:Lit(def.lit and def.lit() or false)
+					UI.Glimmer(b, def.glimmer and def.glimmer() or false)
+				else
+					UI.Glimmer(b, false)
+				end
+			end
+		end
+	end
+	P.railedShown = shown
+end
+
 -- The rail's buttons, for your own bags. The sort button is lit while a sort is in use, and gold once the bags
--- have changed since they were sorted. The bag row's switch is lit while the row is open.
+-- have changed since they were sorted (Settled lays the whole sort out again: asked only here, with the bags' own
+-- changes). The bag row's switch is lit while the row is open.
 local function Rail(mine)
 	local order = ns.Order
 	P.sortRail:SetShown(mine == true and order ~= nil)
@@ -734,47 +786,7 @@ local function Rail(mine)
 	end
 	P.bandToggle:SetShown(P.band ~= nil and mine == true)
 	if P.band then P.bandToggle:Lit(BandOpen()) end
-	-- Other addons' buttons, above the bag row's switch: each asked whether it shows, is lit, glimmers, and set in
-	-- its place as it is shown (a button made after the window was laid out would stand at the rail's foot).
-	local shown = 0
-	for _, def in ipairs(railed) do
-		local on = mine == true and (def.shown == nil or def.shown() == true)
-		if on and not def.button and P.RailButton then
-			local b = P.RailButton(nil, 0)
-			b.railBottom = nil
-			if def.glyph then
-				-- (A family glyph fills its cell: a little smaller, it stands as large as the rail's own.)
-				Shy.Hover.Glyph(b.glyph, def.glyph)
-				b.glyph:SetSize(RAIL_GLYPH, RAIL_GLYPH)
-			elseif def.icon then
-				Shy.Theme.Icon(b.glyph, def.icon, 16)
-			end
-			b:SetScript("OnClick", function(self)
-				UI.TipHide(self, true)
-				def.click()
-			end)
-			if def.tip then b:HookScript("OnEnter", function(self) def.tip(self) end) end
-			def.button = b
-		end
-		local b = def.button
-		if b then
-			b:SetShown(on)
-			if on then
-				shown = shown + 1
-				local bottom = 7 + FOOT + 4 + 1 + 4 + (shown + 1) * RAIL_STEP
-				if b.railBottom ~= bottom then
-					b.railBottom = bottom
-					b:ClearAllPoints()
-					b:SetPoint("BOTTOMLEFT", UI.Body(win), "BOTTOMLEFT", (P.inset or 0) + 4, bottom)
-				end
-				b:Lit(def.lit and def.lit() or false)
-				UI.Glimmer(b, def.glimmer and def.glimmer() or false)
-			else
-				UI.Glimmer(b, false)
-			end
-		end
-	end
-	P.railedShown = shown
+	Railed(mine)
 end
 
 -- The wing is a window of its own, docked to the bags. Beside them it is as tall as they are, its rows level with
@@ -1250,6 +1262,8 @@ function Window.Open(wing)
 		if ns.Room then ns.Room.Stop() end
 	end
 	Window.Refresh()
+	-- On a gamepad the side window takes the pad as it opens, over a window that opened with it (the quest's reward).
+	if wing and P.wingWin and UI.PadOn() then UI.PadGo(P.wingWin) end
 end
 
 function Window.Wing()
@@ -1276,43 +1290,49 @@ end
 local BAG_FILTERS = { { "ClassEquipment", "BAG_FILTER_EQUIPMENT" }, { "ClassConsumables", "BAG_FILTER_CONSUMABLES" },
 	{ "ClassProfessionGoods", "BAG_FILTER_PROFESSION_GOODS" }, { "ClassJunk", "BAG_FILTER_JUNK" },
 	{ "ClassQuestItems", "BAG_FILTER_QUEST_ITEMS" }, { "ClassReagents", "BAG_FILTER_REAGENTS" } }
-local function BagSettings()
-	local out = {}
+-- One bag's rows (a gamepad's Manage Bag has them too: Pad.lua).
+function Window.BagRows(bag)
 	local F = Enum.BagSlotFlags
 	local function Check(text, get, set)
 		return { text = text, keep = true, on = get, click = function() set(not get()) end }
 	end
+	local backpack = bag == Enum.BagIndex.Backpack
+	local rows = {}
+	if not backpack then
+		rows[#rows + 1] = { heading = BAG_FILTER_ASSIGN_TO }
+		for _, def in ipairs(BAG_FILTERS) do
+			local flag = F[def[1]]
+			if flag then
+				rows[#rows + 1] = Check(_G[def[2]] or def[1], function() return C_Container.GetBagSlotFlag(bag, flag) end,
+					function(on) C_Container.SetBagSlotFlag(bag, flag, on) end)
+			end
+		end
+	end
+	rows[#rows + 1] = { heading = BAG_FILTER_IGNORE }
+	rows[#rows + 1] = Check(BAG_FILTER_CLEANUP, function()
+		if backpack then return C_Container.GetBackpackAutosortDisabled() end
+		return C_Container.GetBagSlotFlag(bag, F.DisableAutoSort)
+	end, function(on)
+		if backpack then C_Container.SetBackpackAutosortDisabled(on) else C_Container.SetBagSlotFlag(bag, F.DisableAutoSort, on) end
+	end)
+	rows[#rows + 1] = Check(SELL_ALL_JUNK_ITEMS_EXCLUDE_FLAG, function()
+		if backpack then return C_Container.GetBackpackSellJunkDisabled() end
+		return C_Container.GetBagSlotFlag(bag, F.ExcludeJunkSell)
+	end, function(on)
+		if backpack then C_Container.SetBackpackSellJunkDisabled(on) else C_Container.SetBagSlotFlag(bag, F.ExcludeJunkSell, on) end
+	end)
+	return rows
+end
+
+local function BagSettings()
+	local out = {}
 	for bag = Enum.BagIndex.Backpack, NUM_BAG_SLOTS do
 		if (C_Container.GetContainerNumSlots(bag) or 0) > 0 then
 			local backpack = bag == Enum.BagIndex.Backpack
-			local rows = {}
-			if not backpack then
-				rows[#rows + 1] = { heading = BAG_FILTER_ASSIGN_TO }
-				for _, def in ipairs(BAG_FILTERS) do
-					local flag = F[def[1]]
-					if flag then
-						rows[#rows + 1] = Check(_G[def[2]] or def[1], function() return C_Container.GetBagSlotFlag(bag, flag) end,
-							function(on) C_Container.SetBagSlotFlag(bag, flag, on) end)
-					end
-				end
-			end
-			rows[#rows + 1] = { heading = BAG_FILTER_IGNORE }
-			rows[#rows + 1] = Check(BAG_FILTER_CLEANUP, function()
-				if backpack then return C_Container.GetBackpackAutosortDisabled() end
-				return C_Container.GetBagSlotFlag(bag, F.DisableAutoSort)
-			end, function(on)
-				if backpack then C_Container.SetBackpackAutosortDisabled(on) else C_Container.SetBagSlotFlag(bag, F.DisableAutoSort, on) end
-			end)
-			rows[#rows + 1] = Check(SELL_ALL_JUNK_ITEMS_EXCLUDE_FLAG, function()
-				if backpack then return C_Container.GetBackpackSellJunkDisabled() end
-				return C_Container.GetBagSlotFlag(bag, F.ExcludeJunkSell)
-			end, function(on)
-				if backpack then C_Container.SetBackpackSellJunkDisabled(on) else C_Container.SetBagSlotFlag(bag, F.ExcludeJunkSell, on) end
-			end)
 			local icon = backpack and "Interface\\Buttons\\Button-Backpack-Up"
 				or GetInventoryItemTexture("player", C_Container.ContainerIDToInventoryID(bag))
 			out[#out + 1] = { text = C_Container.GetBagName(bag) or (backpack and "Backpack" or ("Bag " .. bag)),
-				icon = icon, items = rows }
+				icon = icon, items = Window.BagRows(bag) }
 		end
 	end
 	return out
@@ -1432,6 +1452,7 @@ local function Search(text)
 	ns.Views.query, ns.Views.test = query, test
 	if not test and view.wing == "results" then view.wing = nil end
 	Window.Refresh()
+	if ns.Pad then ns.Pad.Searched() end   -- (on a gamepad, the pad to the first item found)
 end
 
 -- The search box given words, as if you typed them.
@@ -1441,6 +1462,56 @@ function Window.Find(text)
 	searchOpen = true
 	P.edit:SetText(text)
 	Search(text)
+end
+
+-- ... and every character's results beside the bags, as Enter opens them (a gamepad's search: nothing to type).
+function Window.Seek(text)
+	Window.Find(text)
+	if test and wings.results then Window.Open("results") end
+end
+
+-- The search let go: every slot lit again.
+function Window.Unfind()
+	if not P.edit then return end
+	searchOpen = false
+	P.edit:SetText("")
+	P.edit:ClearFocus()
+	Search("")
+end
+
+function Window.Query()
+	return query
+end
+
+-- The search box on a gamepad (Pad.lua): whether you type in it and what is typed; cleared as you type (the game's
+-- Clear); let go of with what you typed still searched for (B, Escape); searched as Enter does (View again).
+function Window.Typing()
+	if not P.edit then return false, "" end
+	return P.edit:HasFocus() == true, P.edit:GetText() or ""
+end
+
+function Window.Erase()
+	if not P.edit then return end
+	P.edit:SetText("")
+	Search("")
+end
+
+function Window.Leave()
+	if not P.edit then return end
+	local text = P.edit:GetText() or ""
+	P.edit:ClearFocus()
+	if strtrim(text) ~= query then Search(text) end
+end
+
+function Window.Submit()
+	local enter = P.edit and P.edit:GetScript("OnEnterPressed")
+	if enter then enter(P.edit) end
+end
+
+-- The grid the window shows: your bags (live) or another character's (stored).
+function Window.Grid()
+	if not P.live then return nil end
+	return P.live:IsShown() and P.live or P.mem
 end
 
 -- Searches you kept (T.db.searches, the words themselves, in the order you kept them), as a menu's rows: a click
@@ -1453,7 +1524,7 @@ function Window.Kept()
 		if text == query then has = index end
 		rows[#rows + 1] = { text = text, on = text == query, click = function() Window.Find(text) end }
 	end
-	if #rows == 0 then rows[1] = { text = "None yet", info = true } end
+	if #rows == 0 then rows[1] = { text = "None yet", disabled = true } end
 	-- (The search typed now goes under the row's words, so a long one never cuts the label.)
 	if has then
 		rows[#rows + 1] = { divider = true }
@@ -1691,6 +1762,7 @@ function Part.Frame()
 		end
 	end)
 	win = CreateFrame("Frame", "ShyBagsWindow", box)
+	if ns.Pad then ns.Pad.Init(win, { grid = Window.Grid }) end   -- (the footer's keys on a slot, on a gamepad)
 	win:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
 	win:SetSize(BOX_W, BOX_H)
 	win:SetToplevel(true)
@@ -1701,7 +1773,10 @@ function Part.Frame()
 	win.shyPortrait, win.shyPortraitTint = "Interface\\AddOns\\ShyBags\\Media\\ShyBagsMark", true
 	-- (... and as the game's own bags stand: its bag's icon in the portrait, on its flat ground, a little see-through.)
 	win.shyPortraitIcon, win.shyFlatGround = "Interface\\Icons\\INV_Misc_Bag_08", true
-	UI.Head(win, { size = "window", close = function() Takeover.Close() end, panel = { glazed = true } })
+	-- (On a gamepad, B with an item held puts it back first, and typing a search leaves the box: Pad.Back.)
+	UI.Head(win, { size = "window", panel = { glazed = true }, close = function()
+		if not (ns.Pad and ns.Pad.Back()) then Takeover.Close() end
+	end })
 
 	Shy.HUD.DragHandle(box, win)
 	-- The corner shapes the bags. Its square is small: the footer's last count ends there. Its menu is the box's:
@@ -1911,6 +1986,8 @@ function Part.Search()
 		self:ClearFocus()
 	end)
 	P.edit:SetScript("OnEscapePressed", function(self)
+		-- (On a gamepad the game's keyboard is let go with Escape: what you typed stays searched for, as B does.)
+		if UI.PadOn() then return Window.Leave() end
 		self:SetText("")
 		self:ClearFocus()
 		Search("")
@@ -1924,9 +2001,14 @@ function Part.Search()
 		UI.Tint(glass, typing and C.hot or ((over or P.edit:GetText() ~= "") and C.head or C.dim))
 	end
 	P.edit:HookScript("OnTextChanged", SearchLook)
-	P.edit:SetScript("OnEditFocusGained", SearchLook)
+	-- (On a gamepad the footer's keys change as the box takes and lets go of the keyboard: Pad.lua.)
+	P.edit:SetScript("OnEditFocusGained", function()
+		SearchLook()
+		if UI.PadOn() then UI.PadFootSoon() end
+	end)
 	P.edit:SetScript("OnEditFocusLost", function(self)
 		SearchLook()
+		if UI.PadOn() then UI.PadFootSoon() end
 		if searchOpen and self:GetText() == "" then
 			searchOpen = false
 			C_Timer.After(0, Window.Refresh)
@@ -2028,6 +2110,11 @@ function Part.Wing()
 	P.wingWin:EnableMouse(true)
 	local head = UI.Head(P.wingWin, { size = "window", title = "", close = CloseWing, panel = { glazed = true } })
 	Shy.HUD.DragHandle(P.wingBox, P.wingWin)
+	-- (On a gamepad, where the wing shown starts the pad: Make room's on Drop. Else its first stop.)
+	UI.PadFirst(P.wingWin, function()
+		local wing = view.wing and wings[view.wing]
+		return wing and wing.PadFirst and wing.PadFirst() or nil
+	end)
 	P.wing = CreateFrame("Frame", nil, P.wingWin)
 	P.wingFoot = Plate(P.wingWin)
 	P.wingTitle = head.title
@@ -2169,8 +2256,8 @@ function Window.Init()
 	Takeover.Set(not ns.T.asleep)
 end
 
--- (Your bags are always the one window: only a gamepad keeps the game's own, and so does ShyBags turned off with no
--- reload, asleep: the game's bags are back. Takeover.lua.)
+-- (Your bags are always the one window, on a gamepad too: only ShyBags turned off with no reload, asleep, has the
+-- game's bags back. Takeover.lua.)
 function Window.Apply()
 	Takeover.Set(not broken and not ns.T.asleep)
 	if win and not ns.T.asleep then Window.Refresh() end   -- the bags' shape, after a reset
@@ -2330,7 +2417,7 @@ end
 --       glimmer = function() return bool end,   -- it has something for you: UI.Glimmer
 --       tip = function(button) end,            -- its hover
 --       hidden = function() end })             -- your bags closed (what it opened may close with them)
--- They are asked again at every change of the bags, and on T:RefreshRail(): keep them cheap.
+-- They are asked again at every change of the bags, and on T:RefreshRail([id]): keep them cheap.
 function T:RegisterRailButton(def)
 	assert(type(def) == "table" and def.id and def.click, "a rail button needs an id and a click")
 	for index, other in ipairs(railed) do
@@ -2347,11 +2434,12 @@ function T:RegisterRailButton(def)
 	if win then Window.Refresh() end
 end
 
--- A rail button's state changed outside the bags (a price, a purchase): asked again while the window is up.
-function T:RefreshRail()
+-- A rail button's state changed outside the bags (a price, a purchase): asked again while the window is up. Only
+-- the other addons' buttons (id: that one alone); the bags' own sort check waits for the bags to change.
+function T:RefreshRail(id)
 	if not (box and box:IsShown()) then return end
 	local was = P.railedShown
-	Rail(P.mine)
+	Railed(P.mine, id)
 	if P.railedShown ~= was then Window.Refresh() end
 end
 

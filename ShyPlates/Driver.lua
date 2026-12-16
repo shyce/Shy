@@ -6,6 +6,7 @@
 -- Left to Blizzard: forbidden nameplates (friends in instances), the player's own, widget-only and object plates.
 -- The hit test uses plate.bounds, set again after each Blizzard UpdateHitTestArea; the stacking bounds are
 -- plate.berth, the whole plate, so the game's stacking keeps one plate's debuffs and cast row off the next.
+-- Who stacks is the game's own setting (STACK below), which the Stacking row reads and writes.
 
 local ADDON, ns = ...
 local T, L, U, P = ns.T, ns.Layout, ns.Units, ns.Plate
@@ -19,7 +20,9 @@ local SPARES = 12          -- plates built ahead of need
 -- that were up at once this session and `margin` more (a store's worth), up to `ceiling` (the game gives out 40
 -- nameplates at most: no crowd needs more). A plate is never let go: the game never frees a frame, so one let go
 -- would be kept all the same. (`most`: the most up at once so far.)
-local CROWD = { margin = SPARES, ceiling = 40, most = 0 }
+-- Debuff rows are made ahead the same way, up to the most foes up at once so far (`foesMost`; `foes`: up now) and
+-- `rowsAhead` more (a store's worth): a row is kept for good, and a crowd of friends shows none.
+local CROWD = { margin = SPARES, ceiling = 40, most = 0, foes = 0, foesMost = 0, rowsAhead = SPARES }
 local HOVER_TICK = 0.1     -- there is an event for mouseover gained, none for lost
 
 local active = {}          -- nameplate -> our plate on it
@@ -49,12 +52,22 @@ local hadTarget   -- whether you had a target at the last change
 -- Spares
 
 local building          -- the spare being built between turns
--- A spare has its debuff row from the start while rows were wanted lately (Auras.Lately). One built on the spot
--- has none: its row is made in turns when it shows one (Auras.Attach).
+-- Whether the store makes rows ahead now: while rows were wanted lately (Auras.Lately), and the plates hold fewer
+-- than the bound (CROWD).
+local function MoreRows()
+	if not ns.Auras.Lately() then return false end
+	local rows = 0
+	for plate in pairs(P.all) do
+		if plate.auras then rows = rows + 1 end
+	end
+	return rows < CROWD.foesMost + CROWD.rowsAhead
+end
+-- A spare has its debuff row from the start while rows are made ahead (MoreRows). One built on the spot has none: its
+-- row is made in turns when it shows one (Auras.Attach).
 local function NewPlate()
 	local plate = P.Create(store, U)
 	plate.root:Hide()
-	if building and coroutine.running() == building and ns.Auras.Lately() then ns.Auras.Ahead(plate) end
+	if building and coroutine.running() == building and MoreRows() then ns.Auras.Ahead(plate) end
 	return plate
 end
 
@@ -86,7 +99,7 @@ function P.Pace()
 end
 -- A spare with no debuff row, where they are wanted: its place in the store.
 local function Rowless()
-	if not ns.Auras.Lately() then return end
+	if not MoreRows() then return end
 	for i = #spares, 1, -1 do
 		if not spares[i].auras then return i end
 	end
@@ -184,27 +197,62 @@ local function Wake(plate)
 	plate.parked = nil
 end
 
--- The plate for a unit come on `nameplate`: the one that last showed it, then the one let go there, then one whose
--- nameplate was taken, then a spare, then any let go elsewhere. The caller moves it onto the nameplate where
--- plate.home says it is elsewhere. (Only a spare taken or a plate built asks the store to fill again.)
-local function Acquire(nameplate, guid)
+-- A debuff row is the dearest part of a plate (the game makes ten buttons a group up front), and a plate keeps its
+-- row for good. So a unit is given a plate that matches it: one with a row for a foe, one without for a friend. A
+-- row is then made only when every free plate with one is in use.
+local function Matches(plate, rowed)
+	return ((plate.auras or plate.auraMaking) ~= nil) == rowed
+end
+local function Matching(set, rowed)
+	for plate in pairs(set) do
+		if Matches(plate, rowed) then return plate end
+	end
+end
+local function MatchingSpare(rowed)
+	for i = #spares, 1, -1 do
+		if Matches(spares[i], rowed) then return table.remove(spares, i) end
+	end
+end
+-- Whether a unit's plate will show a debuff row (Plate:IsFriend, read before it is dressed).
+local function Rowed(unit)
+	if not ns.Auras.Any() then return false end
+	return not ((U.Stance(unit) == "friendly" and not U.CanAttack(unit)) or U.Bystander(unit))
+end
+
+-- The plate for a unit come on `nameplate`: the one that last showed it, then the one let go there if it matches the
+-- unit (Matches), then one that matches: one whose nameplate was taken, a spare, one let go elsewhere. Only then one
+-- that doesn't match: the one let go there, one whose nameplate was taken, a spare, any let go, a plate built. The
+-- caller moves it onto the nameplate where plate.home says it is elsewhere. (Only a spare taken or a plate built asks
+-- the store to fill again.)
+local function Acquire(nameplate, guid, rowed)
 	local plate = guid and parked[guid]
-	if plate and plate.home ~= nameplate then
+	local here, spare = seated[nameplate], nil
+	if not plate and here and not Matches(here, rowed) then
+		-- (The plate let go here suits other units: a free one that matches comes instead, if there is one.)
+		plate = Matching(loose, rowed) or Matching(idle, rowed)
+		if not plate then spare = MatchingSpare(rowed) end
+	end
+	local taken = plate or spare
+	if taken and here and taken ~= here and taken.home ~= nameplate then
 		-- (It brings itself: the plate let go here has no nameplate of its own now.)
-		local here = seated[nameplate]
-		if here then
-			seated[nameplate] = nil
-			loose[here] = true
+		seated[nameplate] = nil
+		loose[here] = true
+	end
+	-- (None let go here: one that matches from anywhere comes before one that doesn't.)
+	if not taken then
+		plate = here or Matching(loose, rowed)
+		if not plate then
+			spare = MatchingSpare(rowed)
+			if not spare then plate = Matching(idle, rowed) or next(loose) end
 		end
 	end
-	plate = plate or seated[nameplate] or next(loose)
 	if plate then
 		Wake(plate)
 		return plate
 	end
-	plate = table.remove(spares)
+	plate = spare or table.remove(spares)
 	if not plate then
-		plate = next(idle)
+		plate = Matching(idle, rowed) or next(idle)
 		if plate then Wake(plate) else plate = D.Built() end
 	end
 	-- Stocked from the next frame: this one is already busy with the plate that came.
@@ -232,6 +280,10 @@ local function Index(plate)
 end
 local function Unindex(plate)
 	if plate.nameplate then onScreen = math.max(0, onScreen - 1) end
+	if plate.foe then
+		plate.foe = nil
+		CROWD.foes = math.max(0, CROWD.foes - 1)
+	end
 	if plate.guid and byGuid[plate.guid] == plate then byGuid[plate.guid] = nil end
 	blind[plate] = nil
 end
@@ -348,6 +400,7 @@ local function Removed(unit)
 	if waited then
 		waiting[unit], waitingOn[waited] = nil, nil
 		STEPS.unworn(waited, false)
+		if not next(waiting) and not next(active) then Watch() end   -- (the last one gone: the look rests)
 		return
 	end
 	local plate = byUnit[unit]
@@ -375,7 +428,20 @@ end
 
 -- The plate put on: found, moved onto the nameplate, dressed for its unit and given its room.
 local function Dress(unit, nameplate)
-	local plate = Acquire(nameplate, U.Guid(unit))
+	local rowed = Rowed(unit)
+	local plate = Acquire(nameplate, U.Guid(unit), rowed)
+	-- (Foes up at once: the bound of the rows made ahead. A larger crowd than any yet: the store makes more, in turns.)
+	if rowed then
+		plate.foe = true
+		CROWD.foes = CROWD.foes + 1
+		if CROWD.foes > CROWD.foesMost then
+			CROWD.foesMost = CROWD.foes
+			if not stocking then
+				stocking = true
+				C_Timer.After(0, Restock)
+			end
+		end
+	end
 	plate.nameplate = nameplate
 	active[nameplate], byUnit[unit] = plate, plate
 	if plate.home ~= nameplate then
@@ -538,8 +604,15 @@ local FRIEND_PLATES = "nameplateShowFriendlyPlayers"
 -- Guild names: the game's own setting, yours. The plates write a player's guild while it's on, as the game does under
 -- the names it writes (with the plates hidden, and past their 40).
 local GUILD_LINE = "UnitNamePlayerGuild"
--- Whether plates push apart or pile up: one switch per kind (enemies, friends) in one setting (db.stack).
+-- Who stacks: the game's own setting (Options > Nameplates > Stack Nameplates), a switch for enemies and one for
+-- friends. The plates' Stacking row reads and writes that setting itself, so the two always agree. Until you
+-- pick, the plates make everyone stack while they are on (db.stack): what the game had is kept, and put back when
+-- they go off. A pick, in the row or in the game's Options, is yours: it stays, plates on or off.
 local STACK = "nameplateStackingTypes"
+-- The row's choices as the two switches: enemies, friends.
+local STACKS = { all = { true, true }, enemies = { true, false }, friends = { false, true }, none = { false, false } }
+-- What was picked in a fight, written at its end: the game locks nameplate settings in one. Setting -> value.
+local wishes = {}
 -- Every setting held; one saved that is not among them is put back as it was.
 -- What turning the plates on makes sure the game shows (D.Reveal), and how chat says it.
 -- (Friendly NPCs too: the game ships with theirs off, and our plates show them as a name.)
@@ -576,22 +649,56 @@ local function Hold(db, name, wanted, value)
 	end
 end
 
--- Stacking as db.stack has it: enemies always, friends with "all". The whole setting is kept as it was before, and
--- put back once the plates are off or the choice is the game's again.
-local function Stacking(db)
+-- Who stacks now, as the game's setting has it, in the row's words. nil where the game has no such setting.
+local function Stacks()
 	local kinds = Enum.NamePlateStackType
-	if db.on and db.stack ~= "game" then
-		local now = GetCVar(STACK)
-		if now == nil or not kinds then return end   -- (no such setting here)
-		if db.cvars[STACK] == nil then db.cvars[STACK] = now end
-		local friends = db.stack == "all"
-		if C_CVar.GetCVarBitfield(STACK, kinds.Enemy) ~= true then C_CVar.SetCVarBitfield(STACK, kinds.Enemy, true) end
-		if (C_CVar.GetCVarBitfield(STACK, kinds.Friendly) == true) ~= friends then
-			C_CVar.SetCVarBitfield(STACK, kinds.Friendly, friends)
+	local enemies, friends = Shy.Flag(STACK, kinds.Enemy), Shy.Flag(STACK, kinds.Friendly)
+	if enemies == nil then return nil end
+	if enemies then return friends and "all" or "enemies" end
+	return friends and "friends" or "none"
+end
+
+-- The game's setting written as `who` names it. True when the game took it. (`writing`: the game tells of the
+-- change while it is being written, perhaps a switch at a time. That is not a change of yours.)
+local writing = false
+local function Stack(who)
+	local kinds, want = Enum.NamePlateStackType, STACKS[who]
+	writing = true
+	local took = Shy.SetFlags(STACK, { [kinds.Enemy] = want[1], [kinds.Friendly] = want[2] })
+	writing = false
+	return took
+end
+
+-- A pick written first. Else, until there is one, everyone stacks while the plates are on, and what the game had
+-- comes back when they go off.
+local function Stacking(db)
+	if Stacks() == nil then return end   -- (no such setting here)
+	local wish = wishes[STACK]
+	if wish then
+		wishes[STACK] = nil
+		db.stack = false
+		db.cvars[STACK] = nil   -- (yours now: nothing to put back)
+		if Stacks() ~= wish and not Stack(wish) then
+			T:Print("the game wouldn't change who stacks. You can set it under Options, Nameplates, Stack Nameplates.")
 		end
+	elseif db.on and db.stack then
+		if Stacks() == "all" then return end
+		local was = GetCVar(STACK)
+		if Stack("all") and db.cvars[STACK] == nil then db.cvars[STACK] = was end
 	elseif db.cvars[STACK] ~= nil then
 		SetCVar(STACK, db.cvars[STACK])
 		db.cvars[STACK] = nil
+	end
+end
+
+-- The game's own numbers for how stacked plates sit (how far apart, how fast they glide, how near the screen's
+-- edges). Its Options window has no rows for them: the plates' settings read and write them as they are.
+local function Numbers()
+	for name, value in pairs(wishes) do
+		if name ~= STACK then
+			wishes[name] = nil
+			SetCVar(name, value)
+		end
 	end
 end
 
@@ -616,9 +723,7 @@ local function Unsimplified(db)
 		local now = GetCVar(SIMPLE)
 		if now == nil or not kinds then return end   -- (no such setting here)
 		if db.cvars[SIMPLE] == nil then db.cvars[SIMPLE] = now end
-		for _, kind in ipairs({ kinds.FriendlyPlayer, kinds.FriendlyNpc }) do
-			if C_CVar.GetCVarBitfield(SIMPLE, kind) == true then C_CVar.SetCVarBitfield(SIMPLE, kind, false) end
-		end
+		Shy.SetFlags(SIMPLE, { [kinds.FriendlyPlayer] = false, [kinds.FriendlyNpc] = false })
 	elseif db.cvars[SIMPLE] ~= nil then
 		SetCVar(SIMPLE, db.cvars[SIMPLE])
 		db.cvars[SIMPLE] = nil
@@ -665,6 +770,7 @@ local function Settings()
 	Hold(db, MIN_SCALE, db.on, "1")
 	for name, value in pairs(L.WALL.cvars) do Hold(db, name, db.on and db.walls ~= "full", value) end
 	Stacking(db)
+	Numbers()
 	Unsimplified(db)
 	AllOff(db)
 	D.Guilds()
@@ -922,6 +1028,20 @@ local HANDLERS = {
 		if name == GUILD_LINE then return D.Guilds() end
 		-- Minions drawn smaller by the game or not: their names take the size that goes with it (Plate:UpdateName).
 		if name == SIMPLE then return Each("UpdateName") end
+		-- Who stacks, changed in the game's Options while the plates had everyone stack: yours now.
+		if name == STACK then
+			local db = T.db
+			if not writing and db.on and db.stack == true and Stacks() ~= "all" then
+				db.stack = false
+				db.cvars[STACK] = nil
+			end
+			return
+		end
+		-- The share of a plate's width the game lets its neighbours overlap changed: every plate's room again.
+		if name == "nameplateOverlapH" then
+			if Sideways() then Each("Berth") end
+			return
+		end
 		if switching or not SWITCHES[name] then return end
 		switching = true
 		C_Timer.After(0, Switched)
@@ -1120,6 +1240,28 @@ function D.Tell(...)
 end
 D.Relay = Rearrange
 D.Game = Settings
+
+--   D.Stacks()          who the game stacks: "all" | "enemies" | "friends" | "none" (a pick waiting for a fight's
+--                       end counts already)
+--   D.Stack(who)        that picked: written to the game's setting, at the fight's end if you're in one
+--   D.Number(name)      one of the game's numbers for stacking, or nil where the game has none by that name
+--   D.SetNumber(name, value)   that set, the same way
+function D.Stacks()
+	return wishes[STACK] or Stacks() or "none"
+end
+function D.Stack(who)
+	if not STACKS[who] then return end
+	wishes[STACK] = who
+	Settings()
+end
+function D.Number(name)
+	return tonumber(wishes[name] or GetCVar(name))
+end
+function D.SetNumber(name, value)
+	if GetCVar(name) == nil then return end
+	wishes[name] = value
+	Settings()
+end
 
 --   D.Guilds()    guild names as the game's setting has them: the names told again when it changed
 function D.Guilds()

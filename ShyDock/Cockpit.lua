@@ -18,24 +18,24 @@
 -- is drawn and after each SetLook, and the original size is restored on release.
 --
 -- The plate and the flap are housings of the family's make (ShyCore's UI.Panel, as the bar housing is),
--- so they wear the theme's look (Theme.Look: forged, steel, clear or eclipse; UI.lua, "The looks") like
+-- so they wear the theme's look (Theme.Look: forged, steel, clear or eclipse; ShyCore's UI\Looks.lua, "The looks") like
 -- every piece on screen, and follow the Background strength unless "See-through" is off (cockpitFollow).
 -- The display is one block whatever the look: one steel frame round its bars (and the hand row), with
 -- nothing drawn in the gaps between them, so the plate shows through. The art eases between plans; the
 -- look's light (in the top edge, or round the slab) brightens in a fight; a row lights gold for a moment
 -- when an essential cooldown ends (the gems').
 --
--- API (for ShySkin and ShyRogue):
---   Shy.addons.Dock:Cockpit() -> left, bottom, right, top   UIParent units; nil while hidden
---   Shy.addons.Dock:CockpitHolds(key)   "display" | "essential" | "utility" | "stances" | "blades" | "cast" | "buffs" | "bars" | "swing"
---   Shy.addons.Dock:CockpitCast() -> side, gap   spell icon size and its gap to the bar; nil unless the cockpit holds the cast bar
---   Shy.addons.Dock:BarsHousing() -> frame   the housing the tracked bars stand in (the flap, or their home of their
---                                       own); nil while they stand loose or no plan gives them one
+-- API (other addons ask through ShyCore's Shy.Console, which ShyDock.lua fills with these):
+--   T:Cockpit() -> left, bottom, right, top   UIParent units; nil while hidden
+--   T:CockpitHolds(key)   "display" | "essential" | "utility" | "stances" | "blades" | "cast" | "buffs" | "bars" | "swing"
+--   T:CockpitCast() -> side, gap   spell icon size and its gap to the bar; nil unless the cockpit holds the cast bar
+--   T:BarsHousing() -> frame   the housing the tracked bars stand in (the flap, or their home of their
+--                              own); nil while they stand loose or no plan gives them one
 --   "SHY_TRACKED_HOUSING" on the bus (frame)   that housing came or went, or the bars' scale in it changed
---   Shy.addons.Dock:StripBays() -> rest, fight   the Shift strip's bay at the plate's end (Layout.lua's Bay), now and as
---                                                a fight will have it: where ShyTip's pings and markers stand
---   Shy.addons.Dock:CockpitWing(out, rider)      the plate grows over the bay (false: back in), sliding like a hover's
---                                                foot; `rider` is a frame faded in as it slides out (ShyTip's pings and markers)
+--   T:StripBays() -> rest, fight   the Shift strip's bay at the plate's end (Layout.lua's Bay), now and as
+--                                  a fight will have it: where ShyTip's pings and markers stand
+--   T:CockpitWing(out, rider)      the plate grows over the bay (false: back in), sliding like a hover's
+--                                  foot; `rider` is a frame faded in as it slides out (ShyTip's pings and markers)
 --   "SHY_COCKPIT" on the bus (up)       the plate showed, hid or moved, the strip's bay changed, the cast bar's numbers
 --                                       changed, or the hand row passed between the swing and a cast (or its hands changed)
 
@@ -128,7 +128,7 @@ local function Held(c)
 	-- display, and the gems wait for a fight). Then whatever is left holds it up, from the first draw on (with
 	-- nothing of it showing, Draw leaves the plate out of sight, or round the hand row alone).
 	local noDisplay = ns.char.loose.display or not present.display
-	local noGems = ns.char.loose.essential or ns.Layout.CombatOnly("essential")
+	local noGems = ns.char.loose.essential or not present.gems or ns.Layout.CombatOnly("essential")
 	if noDisplay and noGems then
 		return (present.tiles or present.buffs or present.swing) and true or false
 	end
@@ -932,8 +932,9 @@ local function Draw(c, quiet)
 	tilesAt = TileSlot(c, "utility", tilesAt)
 	if tilesAt then Seat(tiles, tilesAt, quiet) else Fade(tiles, false, quiet) end
 	-- (The stance bar has no well of its own: protected, it lags the plate round a fight, and a well would show the gap.
-	-- With nothing else showing, the plate stands round it all the same: it never floats alone.)
-	stancesAt = TileSlot(c, "stances", stancesAt)
+	-- With nothing else showing, the plate stands round it all the same: it never floats alone. A bare plan stands it
+	-- on the bars' block instead, no part of the plate: Layout.lua's Bare.)
+	stancesAt = present.stances and TileSlot(c, "stances", stancesAt) or nil
 	-- A row that came (a fight began) or grew (a cooldown or a stance learned) lights for a moment in your color.
 	local grown = { gems = gemsAt and gemsAt[3] - gemsAt[1] or 0, tall = gemsAt and gemsAt[4] - gemsAt[2] or 0,
 		tiles = tilesAt and tilesAt[3] - tilesAt[1] or 0 }
@@ -1123,6 +1124,7 @@ function T:CockpitHolds(key)
 	if key == "buffs" then return plan ~= nil and plan.buffsIn ~= "over" and not ns.char.loose.buffs end
 	if key == "bars" then return plan ~= nil and plan.rects.barsWing ~= nil end
 	if key == "swing" then return plan ~= nil and plan.rects.swing ~= nil end
+	if key == "stances" and plan ~= nil and plan.bare then return false end
 	return not ns.char.loose[key == "essential" and "essential" or key]
 end
 
@@ -1324,6 +1326,14 @@ function K.Start()
 	end
 	for _, viewer in ipairs({ EssentialCooldownViewer, UtilityCooldownViewer }) do
 		if viewer then
+			-- (Above the bars, which are MEDIUM: on a gamepad's wide bars the viewer sat behind them. Not in a fight.)
+			local function Lift()
+				if InCombatLockdown() then return end
+				if viewer:GetFrameStrata() ~= "MEDIUM" then viewer:SetFrameStrata("MEDIUM") end
+				if viewer:GetFrameLevel() < 200 then viewer:SetFrameLevel(200) end
+			end
+			Lift()
+			viewer:HookScript("OnShow", Lift)
 			viewer:HookScript("OnShow", SoonChanged)
 			viewer:HookScript("OnHide", SoonChanged)
 		end

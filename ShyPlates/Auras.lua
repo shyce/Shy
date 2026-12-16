@@ -320,6 +320,12 @@ end
 function Auras.Lately()
 	return GetTime() - wantedAt < AHEAD.lately
 end
+-- Whether any group is switched on: a foe's plate shows a row.
+function Auras.Any()
+	local db = ns.T.db
+	if lists.serial == 0 then Auras.Lists() end
+	return (db.auras or db.control or db.steal or lists.any) and true or false
+end
 function Auras.Ahead(plate)
 	local db = ns.T.db
 	if plate.auras or plate.sample or not (db.auras or db.control or db.steal or lists.any) then return end

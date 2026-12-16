@@ -31,8 +31,7 @@ end
 -- In ShyDock's cockpit the bars get no panel and no frame of their own: the cockpit's box is the panel,
 -- and the display is one block there, framed as one by the cockpit with the gaps as its dividers.
 local function InCockpit()
-	local dock = Shy.addons.Dock
-	return dock ~= nil and dock.CockpitHolds ~= nil and dock:CockpitHolds("display") == true
+	return Shy.Console.CockpitHolds("display")
 end
 
 -- A bar's numbers sized to the bar in the cockpit, where the bars stand at their planned heights (15 and

@@ -259,9 +259,9 @@ local function DrawFavorite(row, fav)
 end
 
 -- Made in steps, a group of widgets each, so the window can make it in turns while another page is up (Window.lua):
--- the views, the words, the list, the finder, then the first screen of rows. Drawn only once whole.
+-- the views, the words, the list, the finder, then a ranking's rows. Drawn only once whole.
 local Steps = {}
-local FIRST = 8   -- rows made ahead: as many as the window shows at its size
+local FIRST = 15  -- rows made ahead: a whole ranking (the farm finder keeps 15), so a first pick makes none
 
 Steps[1] = function(frame)
 	page = frame

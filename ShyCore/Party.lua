@@ -524,16 +524,16 @@ local function Build()
 	box.rows = 0
 	box.toggle = P.toggle
 	tray = Shy.Top.Tray(box, { least = K.LEAST, lay = Lay })
-	-- Its layout panel: an "On" box for each setting the addons gave it (while its `shown`, where it has one, says so).
-	box.panel = function(panel, Put, group)
+	-- Its layout panel: a switch row for each setting the addons gave it (while its `shown`, where it has one, says so).
+	box.panel = function(panel, Put, group, width)
 		for _, key in ipairs(order) do
 			local s = settings[key]
 			if not s.check then
-				s.check = group:Checkbox(panel, s.label, function() return s.get() == true end,
+				s.check = group:SwitchRow(panel, s.label, function() return s.get() == true end,
 					function(on)
 						s.set(on)
 						HUD.Switched(box)
-					end, { desc = s.hint })
+					end, { desc = s.hint, width = width, height = 20, size = UI.TYPE.body })
 			end
 			local shown = not s.shown or s.shown()
 			s.check:SetShown(shown)

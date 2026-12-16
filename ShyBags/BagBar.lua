@@ -13,6 +13,8 @@
 --   BagBar.Apply()      after a setting changes
 --   BagBar.Each(fn)     fn(entry) per slot: { button, kind = "bag" | "keys", inv, bag, filled, lit,
 --                       special (past the rule), color (its kind's) }
+--   BagBar.Of(button)   the column's slot (an entry, as Each's) a button is; BagBar.Pick(e) picks its bag up,
+--                       BagBar.Unload(e) empties it into the others (or stops)
 --   BagBar.Frame()      the band, or nil when the window failed to build
 --   BagBar.NewSlot(parent, color, template)   a slot of the column's make, for the bank's bag slots too:
 --                       { button, icon, slot, light, count }; BagBar.KindColor(bag); BagBar.SIZE, BagBar.GAP
@@ -102,6 +104,13 @@ function BagBar.Each(fn)
 	for _, e in ipairs(entries) do fn(e) end
 end
 
+-- The column's slot a button is, or nil.
+function BagBar.Of(button)
+	for _, e in ipairs(entries) do
+		if e.button == button then return e end
+	end
+end
+
 function BagBar.Frame()
 	return band
 end
@@ -115,13 +124,19 @@ local function Filled(button)
 	return button:HasBagEquipped() and true or false
 end
 
+local tiles = setmetatable({}, { __mode = "k" })   -- button -> what its tile is dressed with, made once
 local function PaintButton(button)
 	kit:Hide(button:GetNormalTexture())
 	kit:Hide(button:GetHighlightTexture())
 	kit:Unmask(button.icon, button.SquareMask)
 	kit:Crop(button.icon, CROP, 1 - CROP, CROP, 1 - CROP)
 	local filled = Filled(button)
-	kit:Tile(button, { icon = button.icon }):Empty(not filled)
+	local tile = tiles[button]
+	if not tile then
+		tile = { icon = button.icon, kin = true }
+		tiles[button] = tile
+	end
+	kit:Tile(button, tile):Empty(not filled)
 	kit:Fade(button.icon, filled and 1 or 0)
 	kit:Lit(button:GetPushedTexture(), button, SC.lit)
 	kit:Lit(button.SlotHighlightTexture, button, SC.on)   -- shown while that bag is open
@@ -313,6 +328,7 @@ local function Pick(e)
 	if not e.filled or BagBar.Fight() then return end
 	PickupBagFromSlot(e.inv)
 end
+BagBar.Pick = Pick   -- (and from a gamepad: Pad.Column)
 
 -- A worn bag emptied into the other bags you carry, an item at a time: the game takes no bag off that still
 -- holds something. Asked again while it runs, it stops.
@@ -327,6 +343,7 @@ local function Unload(e)
 	end
 	ns.Empty.Start(e.bag, into)
 end
+BagBar.Unload = Unload
 
 -- Once the new bag has landed outside the old one, it is put on.
 local function Settle()
@@ -369,14 +386,17 @@ end
 local bar = {}         -- { button, kind = "bag" | "keys" | "pack", inv, bag, filled, color, catch, light }
 local barOf = {}       -- the same, by the game's button
 
+-- (Each light is made hidden and only ever shown here: set only when it turns.)
+local function Light(e)
+	local lit = ((e.kind == "keys" and BagBar.KeysShown()) or e.waiting == true or (e.kind == "bag" and ns.Empty.Bag() == e.bag)) and true or false
+	if lit == (e.lit or false) then return end
+	e.lit = lit
+	e.light:SetShown(lit)
+end
 local function Relight()
-	local function Set(e)
-		e.lit = (e.kind == "keys" and BagBar.KeysShown()) or e.waiting == true or (e.kind == "bag" and ns.Empty.Bag() == e.bag)
-		e.light:SetShown(e.lit)
-	end
-	for _, e in ipairs(entries) do Set(e) end
+	for _, e in ipairs(entries) do Light(e) end
 	for _, e in ipairs(bar) do
-		if e.light then Set(e) end
+		if e.light then Light(e) end
 	end
 end
 
@@ -398,13 +418,18 @@ local function Paint(e)
 		e.count:SetText(n > 0 and n or "")
 	else
 		local icon = Read(e)
-		e.icon:SetTexture(icon)
-		e.icon:SetShown(e.filled)
+		local locked = e.filled and IsInventoryItemLocked(e.inv) == true
+		-- (Its icon set only when it changed: every bag is painted again after any bag changes.)
+		if not e.drawn or e.drawnIcon ~= icon or e.drawnLocked ~= locked then
+			e.drawn, e.drawnIcon, e.drawnLocked = true, icon, locked
+			e.icon:SetTexture(icon)
+			e.icon:SetShown(e.filled)
+			e.icon:SetDesaturated(locked)
+		end
 		slot:Empty(not e.filled)
 		slot:Steel(e.color)
 		-- An ordinary bag shows its quality; a kind's color says enough.
 		slot:Quality((e.filled and not e.special) and GetInventoryItemQuality("player", e.inv) or nil)
-		e.icon:SetDesaturated(e.filled and IsInventoryItemLocked(e.inv) == true)
 	end
 	return was ~= e.special or turned
 end
@@ -692,7 +717,7 @@ function BagBar.NewSlot(parent, color, template)
 	e.light = button:CreateTexture(nil, "OVERLAY", nil, 1)
 	e.light:Hide()
 	e.count = button:CreateFontString(nil, "OVERLAY")
-	e.slot = Slot.New(button, { icon = e.icon, color = color, size = SIZE })
+	e.slot = Slot.New(button, { icon = e.icon, color = color, size = SIZE, kin = true })
 	e.slot:Light(button:GetPushedTexture(), SC.lit)
 	e.slot:Light(e.light, color or SC.on)
 	e.slot:Count(e.count)
@@ -777,6 +802,7 @@ local function Build()
 		band.fade:Play()
 	end
 	band.OnRefresh = Relight
+	if ns.Pad then ns.Pad.Column(band) end   -- (its keys on a gamepad)
 	MakeRule()
 	for _, source in MainMenuBarBagManager:EnumerateBagButtons() do
 		if not (type(source.IsBackpack) == "function" and source:IsBackpack()) then entries[#entries + 1] = Make(source) end
@@ -894,14 +920,20 @@ function BagBar.Init()
 	-- The game's bar painted again in the theme worn, or the game's own in a look that keeps its art. (The column's
 	-- slots follow the theme by themselves, and what they hold is the same: nothing of it is read again. The window
 	-- lays itself out again for a look of its own: Window.lua.)
+	-- (Into or out of a look that keeps the game's art, or the bar not dressed: painted again whole, a job in turns.
+	-- Asked again before its turn, it runs once.)
+	local function Painted()
+		painted = false
+		kit:Repaint(Dress)
+	end
 	Shy:On("SHY_THEME", function()
-		-- (Into or out of a look that keeps the game's art, or the bar not dressed: painted again whole.)
 		if painted and not down and Dressed() and not Shy.UI.LookGameArt() then
 			Recolor()
 			return
 		end
-		painted = false
-		kit:Repaint(Dress)
+		-- (Nothing painted and nothing to paint: no work at all.)
+		if not painted and (down or not Dressed() or Shy.UI.LookGameArt()) then return end
+		Shy.Turns.Do(Painted, kit, Shy.Turns.RANK.piece)
 	end)
 	-- (The action bars dressed or let go of from the restyle's own rows: the bag bar goes with them.)
 	Shy:On("SHY_SETTING", function(addon, key)

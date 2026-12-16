@@ -5,10 +5,10 @@
 --   Alerts.SOUNDS                    { { key, text, kit }, ... }
 --   Alerts.Play(key [, quiet])       quiet: an alert's own, left out when any sound of the set played just before
 --
--- A light on a spell's own icon: its icon in the cooldown manager, or its action button where the cooldown
--- manager doesn't show it. A frame, a wash and a sheen across it in your color, our own textures on the game's
--- button and nothing more. Each thing that lights icons has a lamp, and where two would light one icon the
--- lamp with the lower order does.
+-- A light on a spell's own icon: its icon in the cooldown manager, or its button on our action bars (while the bars
+-- are ours) where the cooldown manager doesn't show it. A frame, a wash and a sheen across it in your color, our own
+-- textures on the button and nothing more. Each thing that lights icons has a lamp, and where two would light one
+-- icon the lamp with the lower order does.
 --   local lamp = Alerts.Lamp({ order, key = function(spellID) return key end, placed = function(shown) end })
 --   lamp.lit[key] = { look = "open" | "stance" | "aggro", note }   or nil: what should light now
 --   Alerts.Paint()                   every icon as the lamps now say. placed(shown): the keys lit on an icon
@@ -62,8 +62,6 @@ local RIM = 3                -- how far a button's frame overlaps its icon
 local SWEEP_TIME, SWEEP_REST = 0.7, 0.5
 local LOST = Shy.Theme.THREAT.lost
 local VIEWERS = { { name = "EssentialCooldownViewer", size = 50 }, { name = "UtilityCooldownViewer", size = 30 } }
-local BARS = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarLeft",
-	"MultiBarRight", "MultiBar5", "MultiBar6", "MultiBar7" }
 
 local arts = setmetatable({}, { __mode = "k" })   -- button -> its art
 local lamps = {}
@@ -76,48 +74,66 @@ local function Piece(button, layer, sublevel, piece, k)
 	return t
 end
 
-local function Art(button, size)
-	local art = arts[button]
-	if art then return art end
+-- Laid for an icon `size` across, again whenever that changes (a bar's buttons resized).
+local function Lay(art, button, size)
+	if art.size == size then return end
+	art.size = size
 	local k = size / BUTTON
-	art = { k = k }
-	art.glow = Piece(button, "ARTWORK", 6, "glow", k)
-	art.glow:SetBlendMode("ADD")
-	art.rim = Piece(button, "OVERLAY", 2, "frame", k * 1.4)
-	local mask = button:CreateMaskTexture()
-	Slot.Follow(mask, "mask", button, RIM * k, RIM * k)
-	art.wash = button:CreateTexture(nil, "ARTWORK", nil, 6)
+	art.k = k
+	art.glow:SetScale(k)
+	art.rim:SetScale(k * 1.4)
+	Slot.Follow(art.mask, "mask", button, RIM * k, RIM * k)
+	art.wash:ClearAllPoints()
 	art.wash:SetPoint("TOPLEFT", button, "TOPLEFT", RIM * k, -RIM * k)
 	art.wash:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -RIM * k, RIM * k)
+	local inner = size - 2 * RIM * k
+	art.sheen:SetSize(inner, inner)
+	art.sheen:ClearAllPoints()
+	art.sheen:SetPoint("CENTER", button, "CENTER", -inner, 0)
+	art.cross:SetOffset(2 * inner, 0)
+	art.fade:ClearAllPoints()
+	art.fade:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", RIM * k, RIM * k)
+	art.fade:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -RIM * k, RIM * k)
+	art.fade:SetHeight(size * 0.42)
+	art.note:SetFontObject(UI.NameFont(math.max(8, math.floor(size * 0.2 + 0.5)), "OUTLINE"))
+	art.note:ClearAllPoints()
+	art.note:SetPoint("BOTTOM", button, "BOTTOM", 0, RIM * k + 1)
+	art.note:SetWidth(size - 2 * RIM * k)
+end
+
+local function Art(button, size)
+	local art = arts[button]
+	if art then
+		Lay(art, button, size)
+		return art
+	end
+	art = {}
+	art.glow = Piece(button, "ARTWORK", 6, "glow", 1)
+	art.glow:SetBlendMode("ADD")
+	art.rim = Piece(button, "OVERLAY", 2, "frame", 1)
+	art.mask = button:CreateMaskTexture()
+	art.wash = button:CreateTexture(nil, "ARTWORK", nil, 6)
 	art.wash:SetColorTexture(1, 1, 1)
 	art.wash:SetBlendMode("ADD")
-	art.wash:AddMaskTexture(mask)
+	art.wash:AddMaskTexture(art.mask)
 	-- A looping, masked animation: no script runs while it sweeps.
-	local inner = size - 2 * RIM * k
 	art.sheen = button:CreateTexture(nil, "ARTWORK", nil, 7)
 	art.sheen:SetTexture(B.SHEEN)
 	art.sheen:SetBlendMode("ADD")
 	art.sheen:SetAlpha(0.55)
-	art.sheen:SetSize(inner, inner)
-	art.sheen:SetPoint("CENTER", button, "CENTER", -inner, 0)
-	art.sheen:AddMaskTexture(mask)
+	art.sheen:AddMaskTexture(art.mask)
 	art.sweep = art.sheen:CreateAnimationGroup()
 	art.sweep:SetLooping("REPEAT")
-	local cross = art.sweep:CreateAnimation("Translation")
-	cross:SetOffset(2 * inner, 0)
-	cross:SetDuration(SWEEP_TIME)
-	cross:SetEndDelay(SWEEP_REST)
+	art.cross = art.sweep:CreateAnimation("Translation")
+	art.cross:SetDuration(SWEEP_TIME)
+	art.cross:SetEndDelay(SWEEP_REST)
 	-- A note (the stance it needs), small, on a fade at the icon's foot.
 	art.fade = button:CreateTexture(nil, "OVERLAY", nil, 3)
-	art.fade:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", RIM * k, RIM * k)
-	art.fade:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -RIM * k, RIM * k)
-	art.fade:SetHeight(size * 0.42)
 	art.fade:SetColorTexture(1, 1, 1)
 	art.fade:SetGradient("VERTICAL", CreateColor(0, 0, 0, UI.UNDER_WORDS), CreateColor(0, 0, 0, 0))
 	art.note = UI.Words(button, UI.NameFont(math.max(8, math.floor(size * 0.2 + 0.5)), "OUTLINE"), nil, { world = true, justify = "CENTER" })
-	art.note:SetPoint("BOTTOM", button, "BOTTOM", 0, RIM * k + 1)
-	art.note:SetWidth(size - 2 * RIM * k)
 	art.note:SetWordWrap(false)
+	Lay(art, button, size)
 	art.parts = { art.glow, art.rim, art.wash, art.sheen, art.fade, art.note }
 	art.lit = { art.glow, art.rim, art.wash }
 	for _, part in ipairs(art.parts) do part:Hide() end
@@ -199,26 +215,34 @@ local function Items()
 	end
 end
 
-local function ButtonSpell(button)
-	local action = button.action
-	if action == nil or issecretvalue(action) then return end
+local function ButtonSpell(cell)
+	local action = Shy.Bars.Slot(cell)
+	if action == nil then return end
 	local kind, id, sub = GetActionInfo(action)
 	if not canaccessvalue(kind, id, sub) then return end
 	if kind == "spell" or (kind == "macro" and sub == "spell") then return id end
 end
 
+-- How wide one of our buttons stands now (never secret: they're ours).
+local function Wide(button)
+	local wide = button:GetWidth()
+	if issecretvalue(wide) or not wide or wide <= 0 then return BUTTON end
+	return wide
+end
+
+-- Action buttons are lit only while the bars are ours (Shy.Bars.Provided): the game's own are left as it draws them.
 function A.Paint()
 	for _, lamp in ipairs(lamps) do wipe(lamp.shown) end
 	Items()
-	for _, name in ipairs(BARS) do
-		local bar = _G[name]
-		local buttons = bar and bar.actionButtons
-		if buttons then
-			for _, button in ipairs(buttons) do
-				local id = ButtonSpell(button)
+	local ours = Shy.Bars.Provided() ~= nil
+	for _, bar in ipairs(Shy.Bars.List()) do
+		if ours and bar.kind == "action" and bar.frame then
+			for _, cell in ipairs(bar.cells) do
+				local button = cell.button
+				local id = ButtonSpell(cell)
 				local light, lamp, key
 				if id ~= nil then light, lamp, key = Pick(id, nil, true) end
-				Paint(button, BUTTON, light)
+				Paint(button, Wide(button), light)
 				if light and button:IsVisible() then lamp.shown[key] = true end
 			end
 		end

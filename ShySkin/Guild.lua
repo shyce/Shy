@@ -398,7 +398,13 @@ local function Extend(_, root, context)
 	local function Note(label, public, now)
 		rows[#rows + 1] = function()
 			root:CreateButton(label, function()
-				StaticPopup_Show("SET_GUILD_COMMUNITIY_NOTE", nil, nil, { guid = guid, currentNote = Plain(now) or "", isPublic = public })
+				-- (In gamepad mode the game's own popup is never shown from here: UI.GamePopupShow. Written in ours.)
+				local data = { guid = guid, currentNote = Plain(now) or "", isPublic = public }
+				if not UI.GamePopupShow("SET_GUILD_COMMUNITIY_NOTE", nil, nil, data) and own.box then
+					UI.WriteField(own.box, data.currentNote, function(text)
+						if text then C_GuildInfo.SetNote(guid, text, public) end
+					end, { hint = public and SET_GUILDPLAYERNOTE_LABEL or SET_GUILDOFFICERNOTE_LABEL })
+				end
 			end)
 		end
 	end
@@ -423,7 +429,9 @@ local function Extend(_, root, context)
 		if CanGuildRemove() and order > my then
 			rows[#rows + 1] = function()
 				root:CreateButton(WORDS.remove, function()
-					StaticPopup_Show("REMOVE_GUILDMEMBER", nil, nil, { name = name, guid = guid })
+					if not UI.GamePopupShow("REMOVE_GUILDMEMBER", nil, nil, { name = name, guid = guid }) and own.box then
+						UI.Confirm(own.box, REMOVE_GUILDMEMBER_LABEL:format(name), YES, function() C_GuildInfo.RemoveFromGuild(guid) end)
+					end
 				end)
 			end
 		end
@@ -1452,8 +1460,12 @@ local function DrawFoot()
 			list[#list + 1] = B.invite
 			first = true
 		end
-		if IsGuildLeader() or C_GuildInfo.IsGuildOfficer() then list[#list + 1] = B.control end
-		list[#list + 1] = B.theirs
+		-- (Each opens a window of the game's from our code: never in gamepad mode, where the game's own state would
+		-- run as ours. The game's key opens its own there: Toggled.)
+		if not UI.PadOn() then
+			if IsGuildLeader() or C_GuildInfo.IsGuildOfficer() then list[#list + 1] = B.control end
+			list[#list + 1] = B.theirs
+		end
 	end
 	own.status:SetText("")
 	local gap = L.between
@@ -1607,6 +1619,8 @@ end
 -- and so does the key that closes it.
 local function Toggled()
 	if not (M and M.on) or not IsInGuild() then return end
+	-- In gamepad mode the game's window stays: put away from our code, its gamepad state would run as ours.
+	if UI.PadOn() then return end
 	local f = Frame()
 	if not (f and f:IsShown()) then return end
 	if InCombatLockdown() and f:IsProtected() then return end

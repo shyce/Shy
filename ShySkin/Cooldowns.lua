@@ -95,9 +95,7 @@ end
 
 -- The housing the tracked bars stand in (ShyDock's flap, or their home of their own); nil while they stand loose.
 local function Housing()
-	local dock = Shy.addons.Dock
-	if not (dock and dock.BarsHousing) then return nil end
-	return dock:BarsHousing()
+	return Shy.Console.BarsHousing()
 end
 
 -- The swipe color Blizzard last set; tracked buffs always use the default.
@@ -468,6 +466,7 @@ local cooldowns = ns.Module({
 	-- (A piece of the console: dressed whenever its layout, or our cooldown manager alone, is in use, the game restyled
 	-- or not. In the game's own look only its tracked bars' words, unless they stand in a housing of ours: PaintItem.)
 	console = true, plate = true,
+	fills = true,
 	words = "tracked buffs",
 	options = {
 		{ key = "gloss", label = "Glossy icons", default = true,

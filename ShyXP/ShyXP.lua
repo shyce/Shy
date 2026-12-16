@@ -141,8 +141,7 @@ end
 function ns.Style()
 	local style = T.db.barStyle
 	if style == "auto" then
-		local dock = Shy.addons.Dock
-		return (dock and dock.ConsoleActive and dock:ConsoleActive()) and "shy" or "blizzard"
+		return Shy.Console.Active() and "shy" or "blizzard"
 	end
 	return style
 end

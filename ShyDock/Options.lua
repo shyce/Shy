@@ -11,9 +11,11 @@ ns.RefreshOptions = function()
 	ns.Preview.Refresh()
 end
 
+-- What your abilities need, as the Rows row says it.
 local STEP_NAMES = { "One bar", "Two bars", "Three bars", "Every bar" }
-local STEPS = {}
-for i, name in ipairs(STEP_NAMES) do STEPS[i] = { value = i, text = name } end
+local ROWS = { { value = 1, text = "One" }, { value = 2, text = "Two" }, { value = 3, text = "Three" } }
+local SIDES = { { value = "none", text = "None" }, { value = "left", text = "Left" }, { value = "right", text = "Right" },
+	{ value = "both", text = "Both" } }
 
 -- A setting that is a piece's On box in Edit Mode: the piece follows it.
 local function Switched(id)
@@ -41,22 +43,51 @@ local function Calm()
 	return L.Report(not InCombatLockdown(), "combat")
 end
 
--- The bars: the game's own switches. They come back from the server a moment after a pick, so the pick is
--- what the row shows meanwhile (HOLD seconds at most).
-local HOLD = 2
-local asked, askedAt
-
-local function Step()
-	local now = L.StepNow()
-	if asked and (asked == now or GetTime() - askedAt > HOLD) then asked = nil end
-	return asked or now
+-- Your bars on the console: worn live as a card's pick is (Preview.lua's P.Bars), the pick held until the game's
+-- switches come back. Closed while your keys stand on every bar. A layout you changed by hand stays open: the pick
+-- is held as a card's is, and Back puts your changes back.
+local function BarsOpen()
+	if not L.IsActive() then return false end
+	local why = ns.Preview.BarsLocked()
+	if why then return false, why end
+	return true
+end
+-- The side bars: closed where the layout sets them by your rows, or has no room for them beside the rows picked.
+local SIDES_WHY = { follows = "This layout sets them by your rows.", room = "No room beside your rows." }
+local function SidesOpen()
+	local open, why = BarsOpen()
+	if not open then return false, why end
+	local P = ns.Preview
+	if not P.BarsSided() then return false, SIDES_WHY.follows end
+	if not P.SideThere("left") and not P.SideThere("right") then return false, SIDES_WHY.room end
+	return true
+end
+local function Sided()
+	local _, left, right = ns.Preview.BarsShown()
+	return left and right and "both" or left and "left" or right and "right" or "none"
+end
+-- Buttons your bars have room for: their rows, and a second side bar (the first is for food and the like).
+local function Room()
+	local rows, left, right = ns.Preview.BarsShown()
+	local sides = (left and 1 or 0) + (right and 1 or 0)
+	return (rows + math.max(sides - 1, 0)) * ns.Console.BUTTONS - L.SPARE
 end
 
 -- The console's choices, as the Screen room's list and chips name them.
+-- (One the screen is too small for can't be picked and says why; one that is tight on it says so.)
 local function Styles()
 	local items = {}
 	for _, row in ipairs(ns.Preview.STYLE_ROWS) do
-		for _, key in ipairs(row[2]) do items[#items + 1] = { value = key, text = ns.Preview.STYLES[key] } end
+		for _, key in ipairs(row[2]) do
+			items[#items + 1] = { value = key, text = ns.Preview.STYLES[key],
+				off = function()
+					local fits, why = T:LayoutFits(key)
+					return not fits and why or nil
+				end,
+				sub = function()
+					return ns.Preview.Tight(ns.Console.Matched(key, L.Style())) and ns.Preview.TIGHT.short or nil
+				end }
+		end
 	end
 	return items
 end
@@ -120,14 +151,6 @@ local function Row(key, label, desc, words)
 		apply = function() ns.Preview.Switch() end }
 end
 
-local function SetStep(step)
-	if not L.Report(L.SetUp(nil, nil, { step = step, words = "Your bars are set. Reload to apply them." })) then return end
-	-- Picked by hand: the bars aren't offered again until the abilities need more than this.
-	ns.char.asked = math.max(ns.char.asked or 0, L.StepFor(L.Abilities()))
-	asked, askedAt = step, GetTime()
-	C_Timer.After(HOLD + 0.1, Shy.Settings.Refresh)
-end
-
 T:Settings({
 	reset = function()
 		-- What the game had before the console took it is given back later: kept through a reset.
@@ -138,9 +161,9 @@ T:Settings({
 		L.CooldownsInCombat()
 	end,
 
-	{ note = "This character isn't set up yet. Pick a console to set it up, with a reload.", alert = true,
+	{ note = "This character isn't set up yet. Pick a layout to set it up, with a reload.", alert = true,
 		shown = function() return not Active() end },
-	{ id = "style", label = "Console", items = Styles, default = function() return ns.Console.STYLE end,
+	{ id = "style", label = "Layout", items = Styles, default = function() return ns.Console.STYLE end,
 		get = function() return ns.Console.Base(L.Style()) end,
 		set = function(v) ns.Preview.Wear("style", ns.Console.Matched(v, L.Style())) end,
 		apply = Picked, words = StyleWords(),
@@ -157,16 +180,10 @@ T:Settings({
 			local base = ns.Console.Base(L.Style())
 			ns.Preview.Wear("style", v == "low" and ns.Console.LOW[base] or base)
 		end,
-		apply = Picked, desc = "Where your minimap stands in this console. Down in the corner, the meter sits on it." },
-	{ id = "styleSides", label = "Side bar style", sub = true, items = Ways(ns.Preview.WAYS.sides), default = "console",
-		enabled = Active, words = "racks shelves block flanks open stack ends",
-		shown = function() return ns.Console.Base(L.Style()) == "console" end,
-		get = function() return L.Style() end,
-		set = function(v) ns.Preview.Wear("style", v) end,
-		apply = Picked, desc = "Where the console's side bars go. Joined at its ends, upright beside the bars, on shelves or in one block." },
+		apply = Picked, desc = "Where your minimap stands in this layout. Down in the corner, the meter sits on it." },
 	{ id = "size", label = "Size", items = Sizes, default = function() return ns.Console.DEFAULT end, get = function() return L.Size() end, set = function(v) ns.Preview.Wear("size", v) end,
 		apply = Picked, enabled = Active, words = "compact roomy grand big small",
-		desc = "How much room the console takes along the bottom of your screen." },
+		desc = "How much room chat, your bars and the meter take." },
 	{ id = "cockpitSize", label = "Cooldown size", items = Vessel(ns.Vessel.SIZES), enabled = Plate, words = "cooldown manager icons bars small medium large",
 		default = function() return ns.Vessel.SizeOf(T.defaults.cockpitScale) end,
 		get = function() return ns.Vessel.SizeOf(L.Scale()) end,
@@ -193,16 +210,20 @@ T:Settings({
 		set = function(v)
 			T.db.gryphons, T.db.gryphonsAsked = v and true or false, true
 			ns.Housing.Apply()
+			-- (The bar ends' pieces in Edit Mode.)
+			Shy:Fire("SHY_SWITCH", ns.Housing.ENDS.left.id)
+			Shy:Fire("SHY_SWITCH", ns.Housing.ENDS.right.id)
 			if L.IsActive() and not InCombatLockdown() then L.Report(L.SetUp(nil, nil, { live = true, pieces = false })) end
 		end,
-		desc = "The game's gryphons sit at each end of your main bar, in any console. A console you pick starts without them until you set this." },
-	{ key = "arrange", label = "Arrange around the console", enabled = Active, words = "boxes pieces spots homes",
-		desc = "Everything else on your screen gets a spot around the console. Anything you moved stays where you put it." },
+		desc = "The game's gryphons sit at each end of your main bar, in any layout. A layout you pick starts without them until you set this." },
+	{ key = "arrange", label = "Arrange around your bars", enabled = Active, words = "boxes pieces spots homes console",
+		desc = "Everything else on your screen gets a spot around your bars. Anything you moved stays where you put it." },
 	-- (Only with a guide or a group status to hold.)
 	{ key = "deck", label = "Guide and group panel", sub = true, enabled = Arranged, words = "deck dock tabs quest status",
 		shown = function() return ns.Arrange.Decks() end, apply = Switched("shydock-deck"),
 		desc = "The guide and group status stack in one panel under the minimap, with a tab each. Right-click it to take one out." },
 	{ key = "menuDrawer", label = "Menu in a drawer", sub = true, enabled = Arranged, words = "micro menu bags tray pull",
+		piece = "shydock-menu",
 		apply = Switched("shydock-menu"),
 		desc = "The micro menu and bags tuck away under the guide. Point at the pull to slide them out, or click it to keep them out." },
 	-- (Only a side the layout has a bar on. Clicking a bar's handle pins it too.)
@@ -235,7 +256,7 @@ T:Settings({
 	-- (A layout by role keeps the bars by your frames: there it is the pings' alone, if there are any.)
 	{ key = "joined", piece = "shydock-bars", label = "Bars and pings attached", enabled = Arranged, words = "tracked bars markers joined flap bay",
 		shown = function() return not ns.Console.ROLE[L.Style()] or ns.Parts.StripSize() ~= nil end,
-		desc = "Your tracked bars and the pings join the cooldown manager. In a console by role, the bars stay by your frames." },
+		desc = "Your tracked bars and the pings join the cooldown manager. In a layout with your frames beside you, the bars stay by your frames." },
 	-- (A rogue's, and only while ShyRogue's combo points are a piece on screen.)
 	{ key = "blades", label = "Combo points on it", needs = "Rogue", enabled = Arranged, words = "blades rogue",
 		shown = function() return UnitClassBase("player") == "ROGUE" and Shy.HUD.Find("shyrogue-combo") ~= nil end,
@@ -254,20 +275,32 @@ T:Settings({
 		desc = "Puts the cooldown manager back under your character." },
 
 	{ section = "Bars" },
-	{ label = "Action bars", items = STEPS, get = Step, set = SetStep, default = Step, enabled = Active,
-		words = "rows side bars one two three every",
+	{ id = "bars.rows", label = "Rows", items = ROWS, enabled = BarsOpen, apply = Picked,
+		words = "action bars rows one two three keys",
+		default = function() return ns.Console.Wears(L.Style()).rows end,
+		get = function() return (ns.Preview.BarsShown()) end,
+		set = function(v) ns.Preview.Bars("rows", v) end,
 		says = function()
 			local known = L.Abilities()
-			local need = L.StepFor(known)
-			if need > Step() then return ("%d abilities need %s"):format(known, STEP_NAMES[need]:lower()) end
+			if known > Room() then return ("%d abilities need %s"):format(known, STEP_NAMES[L.StepFor(known)]:lower()) end
 			return ("room for %d abilities"):format(known)
 		end,
-		desc = "A bar you put away keeps its buttons. You'll be asked to reload." },
+		desc = "How many rows of action bars you show." },
+	{ id = "bars.sides", label = "Side bars shown", items = SIDES, enabled = SidesOpen, apply = Picked,
+		words = "action bars side left right both none keys",
+		default = function()
+			local wears = ns.Console.Wears(L.Style())
+			return wears.left and wears.right and "both" or wears.left and "left" or wears.right and "right" or "none"
+		end,
+		get = Sided,
+		set = function(v) ns.Preview.Bars("sides", v) end,
+		desc = "Which side bars stand beside your other bars." },
+	{ note = "A bar you put away keeps its buttons. Your keys need every bar, so these stay put while they're on." },
 
 	{ section = "Your layout" },
 	Shy.Settings.Layout("Drag the cooldown manager, your bars and anything else into place."),
 	{ label = "Your old layout", button = "Go back", enabled = Active, words = "previous edit mode undo leave",
 		run = function() L.Report(L.GoBack()) end,
-		desc = "Switches to the Edit Mode layout you had before the console. You'll be asked to reload." },
-	{ note = "A damage meter you dragged by its title stays where you put it. Right-click its title to give it back to the console." },
+		desc = "Switches to the layout you had before ours. You'll be asked to reload." },
+	{ note = "A damage meter you dragged by its title stays where you put it. Right-click its title to give it back to your layout." },
 })

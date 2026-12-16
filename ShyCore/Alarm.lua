@@ -559,9 +559,9 @@ local function Build()
 		driver:Show()
 	end))
 	Shy:On("SHY_HUD_LAYOUT", Show)
-	-- (Another look or font: the alert up is laid again, its words measured anew.)
+	-- (Another look or font: the alert up is laid again, its words measured anew. Its plaque is
+	-- dressed by Top's own listener as the card shows, or by card:Set while an alert is up.)
 	local function Again()
-		Shy.Top.Make.Look(card.p)
 		card.laid, revoice = nil, true
 		Show()
 	end

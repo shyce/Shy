@@ -839,7 +839,7 @@ local function Check(index)
 		local saved = core.db.hud[box.id]
 		-- (Moved again since: it is ours to hold, and says nothing of the game.)
 		if left and not (saved and saved.x) and (math.abs(left - at[1]) > CHECK.off or math.abs(bottom - at[2]) > CHECK.off) then
-			wrong[#wrong + 1] = ("%s was saved at %d, %d and stands at %d, %d a moment later"):format(box.title or box.id, at[1], at[2], left, bottom)
+			wrong[#wrong + 1] = ("%s was saved at %.0f, %.0f and stands at %.0f, %.0f a moment later"):format(box.title or box.id, at[1], at[2], left, bottom)
 		end
 	end
 	wipe(stood)
@@ -893,6 +893,12 @@ function T.Write()
 		local saved = core.db.hud[box.id]
 		if saved then saved.top = nil end
 		HUD.Forget(box)
+		-- (It stands free where you put it: no dock plan takes it back from the place the game holds now.)
+		saved = core.db.hud[box.id]
+		if saved then
+			saved.dock = false
+			HUD.Apply(box)
+		end
 	end
 	Refresh(index, info)
 	Stale()

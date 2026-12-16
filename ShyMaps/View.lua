@@ -142,6 +142,13 @@ local drag, vx, vy = nil, 0, 0
 local touched = 0              -- when the player last moved the view
 local astray = false           -- the player moved the view: it stays where they left it until they walk out of sight or ask for themselves
 local stood                    -- { map, x, y }: where you stood when the view was moved by hand (how far you have walked since)
+-- (The tables behind stood and anchor, kept: a zoom notch or a drag makes none.)
+local HELD = { stood = {}, anchor = {} }
+function HELD.Stood(on, x, y)
+	local t = HELD.stood
+	t.map, t.x, t.y = on, x, y
+	return t
+end
 local chasing = false          -- `want` is where you are: the view is following you
 local lastClick = 0
 local pending                  -- a map to open on next time
@@ -650,6 +657,14 @@ end
 
 -- A pin on the canvas: a button (or a plain frame with no `tip`) `size` units square at any zoom, with
 -- an icon; `tip(pin)` writes its hover, `click(pin, button)` answers a click. Stood with View.Stand.
+-- (One set of scripts for every pin: each pin keeps its own tip and click.)
+local PIN = {}
+function PIN.Enter(self) self.pinTip(self) end
+function PIN.Leave(self) Shy.UI.TipHide(self) end
+function PIN.Click(self, button)
+	if self.pinClick then self.pinClick(self, button) end
+end
+
 function View.Pin(level, size, tip, click)
 	local pin = CreateFrame(tip and "Button" or "Frame", nil, focus.crowd)
 	pin:SetSize(size, size)
@@ -657,12 +672,11 @@ function View.Pin(level, size, tip, click)
 	pin.icon = pin:CreateTexture(nil, "ARTWORK")
 	pin.icon:SetAllPoints()
 	if tip then
+		pin.pinTip, pin.pinClick = tip, click
 		pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		pin:SetScript("OnEnter", function(self) tip(self) end)
-		pin:SetScript("OnLeave", function(self) Shy.UI.TipHide(self) end)
-		pin:SetScript("OnClick", function(self, button)
-			if click then click(self, button) end
-		end)
+		pin:SetScript("OnEnter", PIN.Enter)
+		pin:SetScript("OnLeave", PIN.Leave)
+		pin:SetScript("OnClick", PIN.Click)
 	else
 		pin:EnableMouse(false)
 	end
@@ -683,14 +697,19 @@ function View.Stand(pin, x, y)
 end
 
 -- What lies past the edge of everything drawn: { r, g, b } (the terrain look's sea), or nil for the panel's dark.
+-- (Asked at every pan step: set only when the color changed.)
 function View.Ground(color)
 	if not back then return end
+	local r, g, b
 	if color then
-		back:SetColorTexture(color[1], color[2], color[3], 1)
+		r, g, b = color[1], color[2], color[3]
 	else
 		local c = Shy.UI.colors.panel
-		back:SetColorTexture(c[1] * 0.6, c[2] * 0.6, c[3] * 0.6, 1)
+		r, g, b = c[1] * 0.6, c[2] * 0.6, c[3] * 0.6
 	end
+	if back.r == r and back.g == g and back.b == b then return end
+	back.r, back.g, back.b = r, g, b
+	back:SetColorTexture(r, g, b, 1)
 end
 
 -- Where you are on a map (shares of it); nil off it. loose: past its edges too, wherever it lies in the world you
@@ -744,7 +763,7 @@ end
 -- it was moved), then comes back to you. The controls offer to keep it there meanwhile (Controls.lua).
 local function Stray()
 	astray, chasing, stood = true, false, nil
-	if meX then stood = { map = map, x = meX, y = meY } end
+	if meX then stood = HELD.Stood(map, meX, meY) end
 end
 
 function View.Astray() return astray end
@@ -1358,7 +1377,8 @@ function View.ZoomAt(factor)
 	if following then px, py = View.ToPort(meX, meY) else px, py = CursorPort() end
 	local pw, ph = Room()
 	travel, vx, vy, seek, chasing = false, 0, 0, 0, false
-	anchor = { x = cx + (px - pw / 2) / (w * s), y = cy + (py - ph / 2) / (h * s), ox = px - pw / 2, oy = py - ph / 2 }
+	anchor = HELD.anchor
+	anchor.x, anchor.y, anchor.ox, anchor.oy = cx + (px - pw / 2) / (w * s), cy + (py - ph / 2) / (h * s), px - pw / 2, py - ph / 2
 	want.s, want.x, want.y = goal, nil, nil
 	touched = GetTime()
 	if not following then Stray() end
@@ -1439,7 +1459,7 @@ local function Follow()
 	local pw, ph = Room()
 	if astray then
 		if not stood or stood.map ~= map then
-			stood = { map = map, x = meX, y = meY }
+			stood = HELD.Stood(map, meX, meY)
 			return
 		end
 		local px, py = View.ToPort(meX, meY)

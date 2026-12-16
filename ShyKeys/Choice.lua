@@ -16,8 +16,13 @@ local Theme, watched = ns.Theme, ns.watched
 -- How you move: the choice
 ---------------------------------------------------------------------------
 
--- Two choices, each with a little board: the keys you move with lit in your color.
-local MINI = { cap = 15, gap = 2, tall = 76, apart = 12, rows = { { 0, "QWERT" }, { 0.35, "ASDFG" }, { 0.75, "ZXCVB" } } }
+-- Two choices, each with a little board: the keys you move with lit in your color. A third with a little gamepad.
+-- (tallThree: a tile of three across, the gamepad's height; board: a picture's width; inset, words: the picture's from
+-- the edge and the words'; rise: the words' top over the card's middle; room: the least the words need beside the
+-- picture. Under that the cards stand: the picture's middle and the words' top, from the card's top.)
+local MINI = { cap = 15, gap = 2, tall = 76, tallThree = 98, apart = 12, board = 98, inset = 14, words = 16, edge = 12,
+	rise = 30, room = 78, stood = { tall = 156, middle = 50, words = 98, edge = 8 },
+	rows = { { 0, "QWERT" }, { 0.35, "ASDFG" }, { 0.75, "ZXCVB" } } }
 
 -- Its caps are made ahead a few a frame while the /shy window is open (Keys.AheadMini), as the big board's are.
 local minis, aside = {}, CreateFrame("Frame")
@@ -78,20 +83,34 @@ local function MiniBoard(parent, lit)
 	return f
 end
 
-local function Choice(parent, width, scheme, words, onPick)
+-- A choice: its picture (the little board, or the little gamepad) with its words beside it, or under it where the card
+-- is too narrow for both (stood).
+local function Choice(parent, width, tall, scheme, words, onPick, stood)
 	local b = CreateFrame("Button", nil, parent)
-	b:SetSize(width, MINI.tall)
+	b:SetSize(width, tall)
 	UI.KeyPress(b, { fill = C.bg })
-	b.board = MiniBoard(b, function(letter) return Keys.SCHEMES[scheme].move[letter] end)
-	b.board:SetPoint("LEFT", 14, 0)
+	b.board = scheme == "pad" and ns.MiniPad(b) or MiniBoard(b, function(letter) return Keys.SCHEMES[scheme].move[letter] end)
 	b.title = UI.Text(b, Keys.SCHEMES[scheme].name, UI.TYPE.lead, true, C.head)
-	b.title:SetPoint("TOPLEFT", b.board, "TOPRIGHT", 16, 2)
-	b.say = UI.Text(b, words, UI.TYPE.body, false, C.dim)
-	b.say:SetPoint("TOPLEFT", b.title, "BOTTOMLEFT", 0, -5)
-	b.say:SetPoint("RIGHT", -12, 0)
-	b.say:SetJustifyH("LEFT")
+	b.say = UI.Text(b, stood and words:gsub("\n", " ") or words, UI.TYPE.body, false, C.dim)
 	b.say:SetWordWrap(true)
 	b.say:SetMaxLines(2)
+	-- (set up on that hand, or that gamepad: said in mint under its sentence)
+	b.state = UI.Text(b, "", UI.TYPE.note, true, C.good)
+	if stood then
+		b.board:SetPoint("CENTER", b, "TOP", 0, -MINI.stood.middle)
+		b.title:SetPoint("TOP", 0, -MINI.stood.words)
+		b.say:SetPoint("TOP", b.title, "BOTTOM", 0, -4)
+		b.say:SetWidth(width - 2 * MINI.stood.edge)
+		b.say:SetJustifyH("CENTER")
+		b.state:SetPoint("TOP", b.say, "BOTTOM", 0, -4)
+	else
+		b.board:SetPoint("LEFT", MINI.inset, 0)
+		b.title:SetPoint("TOPLEFT", b, "LEFT", MINI.inset + MINI.board + MINI.words, MINI.rise)
+		b.say:SetPoint("TOPLEFT", b.title, "BOTTOMLEFT", 0, -5)
+		b.say:SetWidth(width - MINI.inset - MINI.board - MINI.words - MINI.edge)
+		b.say:SetJustifyH("LEFT")
+		b.state:SetPoint("TOPLEFT", b.say, "BOTTOMLEFT", 0, -4)
+	end
 	b:SetScript("OnClick", function() onPick(scheme) end)
 	return b
 end
@@ -121,7 +140,7 @@ local HOTVIEW = {
 	-- The list of your keys that change: a row (what happens, then the line that picks where it goes) and its
 	-- caption; the key's plate and the text after it; whose key it is, at the right, under the column that
 	-- says what that answers; the numbers beside the caption.
-	row = 52, caption = 16, plate = 22, lead = 96, choice = 132, target = 118, tallyWidth = 230,
+	row = 52, caption = 16, plate = 22, lead = 96, choice = 132, target = 118, tallyWidth = 230, tallyFrom = 660,
 	cols = 22,               -- the line naming the columns, over the first row (and the air under it)
 	band = 16,               -- the heading over each part of the list
 	cell = 32,               -- an ordinary key's row: one line of cells, read straight across
@@ -166,20 +185,17 @@ end
 -- where it has room for one. With no console in use, or no ShyDock, it stands where the game has it.
 local BAR_OFF = {
 	game = "A side bar is off. Your keys turn it on for the number row. It stands where the game has it. Nothing else moves.",
-	console = "A side bar is off. Your keys turn it on for the number row. Your console makes room for it.",
-	gryphons = "A side bar is off. Your keys turn it on for the number row. Your console has no room for it beside the gryphons, "
+	console = "A side bar is off. Your keys turn it on for the number row. Your layout makes room for it.",
+	gryphons = "A side bar is off. Your keys turn it on for the number row. Your layout has no room for it beside the gryphons, "
 		.. "so it stands where the game has it. Turn the gryphons off in Settings to give it a place.",
-	screen = "A side bar is off. Your keys turn it on for the number row. Your console has no room for it on this screen, "
+	screen = "A side bar is off. Your keys turn it on for the number row. Your layout has no room for it on this screen, "
 		.. "so it stands where the game has it. A smaller UI scale or a wider window gives it a place.",
 }
 function BAR_OFF.Says()
-	local dock = Shy.addons.Dock
-	local left, right, how
-	if dock and dock.SideBars then left, right, how = dock:SideBars() end
+	local left, right, how = Shy.Console.SideBars()
 	if left == nil then return BAR_OFF.game end
-	-- (Only a bar that is off needs its place. HOT.toggles: the right bar's switch, then the left's.)
-	local on = { GetActionBarToggles() }
-	if (on[HOT.toggles[1]] or right) and (on[HOT.toggles[2]] or left) then return BAR_OFF.console end
+	-- (Only a bar that is off needs its place. HOT.bar: the right flyout's, HOT.plain: the left one's.)
+	if (Keys.FlyoutOn(HOT.bar) or right) and (Keys.FlyoutOn(HOT.plain) or left) then return BAR_OFF.console end
 	return BAR_OFF[how] or BAR_OFF.screen
 end
 
@@ -308,7 +324,7 @@ local function HotTile(parent, width, pick, onPick)
 	b.say:SetPoint("RIGHT", -HOTVIEW.pad, 0)
 	b.say:SetJustifyH("LEFT")
 	b.say:SetWordWrap(true)
-	b.say:SetMaxLines(3)
+	b.say:SetMaxLines(4)
 	b:SetScript("OnClick", function() onPick(pick) end)
 	return b
 end
@@ -370,7 +386,7 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 			local result = Keys.Run(mine.addon, mine.jobs, mine.opts, true)
 			if result then mine.waiting = result.waiting end
 		elseif pick == "off" then
-			Keys.Back(mine.addon)
+			Keys.Back(mine.addon, "keys")
 		elseif Keys.Has(mine.addon) then
 			Keys.SetMode(pick)
 			mine.addon:Print(pick == "shy" and "your keys are set up now, hotkeys and all." or "your abilities are on your own hotkeys now.")
@@ -460,7 +476,9 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 		f.step2.title:Hide()
 		f.safe:ClearAllPoints()
 		f.safe:SetPoint("TOPLEFT")
-		f.safe:SetWidth(width - HOTVIEW.tallyWidth)
+		-- (a narrow page has no room for the count beside it: the sentence says how many already)
+		f.countless = width < HOTVIEW.tallyFrom
+		f.safe:SetWidth(f.countless and width or width - HOTVIEW.tallyWidth)
 		indent = 0
 	elseif part == "choose" then
 		f.step2:Hide()
@@ -978,7 +996,7 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 				sub = "They press your right side bar's buttons instead." } }
 		end
 		f.caption:SetShown(#entries + #notes > 0)
-		f.tally:SetShown(#entries > 0)
+		f.tally:SetShown(#entries > 0 and not f.countless)
 		f.paging:Hide()
 		f.more:Set((hidden > 0 and ("Show %d more"):format(hidden)) or (f.expanded and #entries > HOTVIEW.rows and "Show fewer") or nil)
 		local rows = {}
@@ -1281,37 +1299,68 @@ function Hot.Panel(parent, width, plan, onPick, part, cut)
 	f:Refresh()
 	return f
 end
--- How you move, picked: WASD or ASDF side by side, and a word when the game still moves you with other keys.
--- f:Refresh() shows the pick.
-function Keys.Movement(parent, width)
+-- How you play, picked: WASD, ASDF or a gamepad side by side, and a word when the game still moves you with other
+-- keys. The keyboard and the gamepad are each set up on their own: picking one here only shows it (and in setup
+-- says which of them Finish sets up, plan.keys.pad). f:Refresh() shows the pick.
+function Keys.Movement(parent, width, plan)
 	local f = CreateFrame("Frame", nil, parent)
-	local half = math.floor((width - MINI.apart) / 2)
+	local pads = ns.MiniPad ~= nil and Keys.PadReady()
+	local count = pads and 3 or 2
+	local each = math.floor((width - (count - 1) * MINI.apart) / count)
+	local stood = each - MINI.inset - MINI.board - MINI.words - MINI.edge < MINI.room
+	local tall = stood and MINI.stood.tall or pads and MINI.tallThree or MINI.tall
 	local choices = {}
 	local function Pick(scheme)
-		if not Keys.SetScheme(scheme) then Shy.core:Print("you can switch how you move once the fight is over.") end
+		if scheme == "pad" then
+			if plan then
+				plan.keys = plan.keys or {}
+				plan.keys.pad = true
+			else
+				Keys.SetView("pad")
+			end
+		else
+			if plan and plan.keys then plan.keys.pad = nil end
+			if not plan then Keys.SetView(nil) end
+			if not Keys.SetScheme(scheme) then Shy.core:Print("you can switch how you move once the fight is over.") end
+		end
+		Keys.look = Keys.look + 1
 		f:Refresh()
+		if plan then Shy:Fire("SHY_KEYS_SCHEME", Keys.Viewing()) end   -- (setup's other pages draw what it picks)
 	end
-	choices.wasd = Choice(f, half, "wasd", "W forward, S back. The game's default.", Pick)
-	choices.asdf = Choice(f, half, "asdf", "S forward, F back. Your hand rests a key to the right.", Pick)
+	-- (two short lines: a tile of three has room for no more across)
+	choices.wasd = Choice(f, each, tall, "wasd", "W forward,\nS back.", Pick, stood)
+	choices.asdf = Choice(f, each, tall, "asdf", "S forward,\nF back.", Pick, stood)
 	choices.wasd:SetPoint("TOPLEFT")
 	choices.asdf:SetPoint("LEFT", choices.wasd, "RIGHT", MINI.apart, 0)
+	if pads then
+		choices.pad = Choice(f, each, tall, "pad", "Triggers pick\na row.", Pick, stood)
+		choices.pad:SetPoint("LEFT", choices.asdf, "RIGHT", MINI.apart, 0)
+	end
+	f.choices = choices
 	f.note = UI.Text(f, "", UI.TYPE.body, false, C.alert)
 	f.note:SetPoint("TOPLEFT", choices.wasd, "BOTTOMLEFT", 0, -10)
 	f.note:SetWidth(width)
 	f.note:SetJustifyH("LEFT")
 	function f:Refresh(kept)
 		if Drawn(self, nil, kept) then return end
-		local now = Keys.Scheme()
-		for scheme, b in pairs(choices) do b:SetOn(scheme == now) end
+		local pad = choices.pad ~= nil and (plan and (plan.keys and plan.keys.pad == true) or (not plan and Keys.Viewing() == "pad"))
+		local now = pad and "pad" or Keys.Scheme()
+		local mine = Keys.Mine()
+		for scheme, b in pairs(choices) do
+			b:SetOn(scheme == now)
+			local set = mine ~= nil and (scheme == "pad" and Keys.Has(mine.addon, "pad") or (scheme == Keys.Scheme() and Keys.Has(mine.addon)))
+			b.state:SetText(set and "Set up" or "")
+		end
+		if choices.pad then choices.pad.board:Draw() end
 		-- (picked, but the game still moves you with other keys: say so)
 		local forward = Scheme().forward
-		local moves = false
+		local moves = pad
 		for _, key in ipairs({ GetBindingKey("MOVEFORWARD") }) do
 			if key == forward then moves = true end
 		end
 		self.note:SetText(moves and "" or (Keys.Mode() == "shy" and "Your %s doesn't move you forward yet. Setting up your keys takes care of it."
 			or "Your %s doesn't move you forward yet. Bind it in the game's key bindings."):format(forward))
-		self:SetSize(width, MINI.tall + (moves and 0 or 26))
+		self:SetSize(width, tall + (moves and 0 or 26))
 	end
 	Shy:On("SHY_KEYS_SCHEME", function()
 		if f:IsVisible() then f:Refresh(true) end

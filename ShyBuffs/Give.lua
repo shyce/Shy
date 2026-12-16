@@ -241,26 +241,43 @@ local function Fill()
 	tray:SetShown(count > 0)
 	if count > 0 then
 		local long = at - shape.gap
-		if shape.down then tray:SetSize(tall, long) else tray:SetSize(long, tall) end
+		if shape.down then
+			tray:SetSize(tall, long)
+		else
+			-- (Folded, as wide as its longest line and as tall as its lines.)
+			local across, _, step, down = ns.Shelf.Fold()
+			local lines = ns.Shelf.Lines(count)
+			if lines > 1 then long = across * step - shape.gap end
+			tray:SetSize(long, tall + (lines - 1) * down)
+		end
 	end
 	tray.count = count
 end
 
--- One row out from the shelf: what you give first, then what you lack, so everything in color stands together and
--- the grey ones you'd ask for come last.
+-- One run out from the shelf: what you give first, then what you lack, so everything in color stands together and
+-- the grey ones you'd ask for come last. Across, the two are one run of slots from the shelf's end, folding as one
+-- (Shelf.Seat): what you lack starts at the slot after your last. Past bars, what you lack hangs under yours.
 function V.Place()
 	local lack = M.Tray()
 	if not (tray and lack) then return end
-	local after = tray:IsShown()
-	if lack.after == after then return end
-	lack.after = after
 	local shape = ns.Shelf.Shape()
-	if after then
+	local after = tray:IsShown()
+	local _, _, step = ns.Shelf.Fold()
+	local start = not shape.down and after and (tray.count or 0) * step or 0
+	if lack.after == after and lack.start == start then return end
+	lack.after = after
+	if shape.down and after then
 		ns.Shelf.After(lack, tray, shape.between)
 	else
 		ns.Shelf.Beyond(lack, (ns.Shelf.End()), shape.out)
 	end
+	M.From(lack, start)
 	if ns.Offer then ns.Offer.Stand() end
+end
+
+-- The slots your row takes in the run past the shelf.
+function V.Slots()
+	return tray and tray:IsShown() and tray.count or 0
 end
 
 -- Who is in reach changes with no word from the game: looked at again while there's anyone to give to, else
@@ -341,9 +358,11 @@ function V.Start()
 	ns.Shelf.Beyond(tray, box, ns.Shelf.Shape().out)
 	tray:Hide()
 	Key()
-	-- The shelf turned to the map's other side: the row and what you lack after it run the other way.
+	-- The shelf turned to the map's other side, or its run folds another way: the row and what you lack after it are
+	-- laid again.
 	ns.Shelf.OnSide(function()
 		ns.Shelf.Beyond(tray, box, ns.Shelf.Shape().out)
+		for _, icon in pairs(tray.icons) do icon.at = nil end
 		local lack = M.Tray()
 		if lack then lack.after = nil end
 		V.Refresh()

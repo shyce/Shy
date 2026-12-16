@@ -648,13 +648,19 @@ function L.Pays(quest)
 	return quest.xp and math.floor(quest.xp * L.Share(quest.level) + 0.5) or nil
 end
 
+-- Whether a quest a chain leads to could be yours: offered, for your side or race, not held, not done.
+function L.Next(after)
+	local id = after.id
+	return not after.flags:find("h", 1, true) and not L.Has(id) and not L.Done(id)
+		and (after.side == "" or after.side == me.side or ("/" .. after.side .. "/"):find("/" .. me.race .. "/", 1, true) ~= nil)
+end
+
 -- The worthwhile quest this one unlocks (directly or up to three links on), if any. Worthwhile means it pays
 -- its full XP: one that pays less is behind you too, its fights worth little or nothing, and no reason to go.
 function L.Opens(quest, depth)
 	for _, id in ipairs(quest.opens or {}) do
 		local after = D.Quest(id)
-		if after and not after.flags:find("h", 1, true) and not L.Has(id) and not L.Done(id)
-			and (after.side == "" or after.side == me.side or ("/" .. after.side .. "/"):find("/" .. me.race .. "/", 1, true) ~= nil)
+		if after and L.Next(after)
 			and (L.Share(after.level) >= 1 or ((depth or 1) < 3 and L.Opens(after, (depth or 1) + 1))) then
 			return after
 		end

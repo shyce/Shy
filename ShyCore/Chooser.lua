@@ -8,7 +8,8 @@
 --                                            a bar of buttons, two buttons and a chat window with its typing row
 --   Chooser.Summary(parent, width)           the theme worn, in words: its preset (or your own) and every part
 --   Chooser.Gallery(parent, width, opts)     the presets as cards, each in its own look, color, bars, frames and
---                                            font, your own mix first; opts.perRow, opts.height (a scroll area)
+--                                            font, your own mix first, in kinds that fold; found by words and by
+--                                            look:, group: and color:; opts.perRow, opts.height (a scroll area)
 --   Chooser.Part(key, parent, width, opts)   one part's controls, keys in Chooser.PARTS; opts.background: the
 --                                            Background slider with the look's options
 --   Chooser.PARTS                            { key, name } in the order they are asked
@@ -27,7 +28,9 @@ Shy.Chooser = Chooser
 local CARD_SCENE, CARD_GAP = 64, 12 -- a preset card's scene, and between cards
 local CARD_WIDE = 190                -- the widest a preset card grows: past it, a row takes another
 local LOOK_SCENE = 56               -- a look card's scene in the Look part
-local COL, COL_GAP = 260, 16        -- a part's controls: two columns
+local COLUMN, COL_GAP = 260, 16     -- a part's controls: two columns (narrower on a page without the room for both)
+local function Column(width) return math.min(COLUMN, floor((width - COL_GAP) / 2)) end
+local NARROW = 600                  -- a page under that wide: the presets three to a row
 local ROW_GAP = 14                  -- between rows of controls
 local HUES = 36                     -- swatches along the hue slider
 local TRACK = UI.colors.track   -- a bar's empty track
@@ -471,8 +474,9 @@ end
 
 -- opts.perRow: the fewest to a row. A wider room (the window maximized) takes more, each no wider than CARD_WIDE:
 -- it shows more presets, never the same ones larger.
--- A card is a look's housing with its art: the ones in sight are made as the gallery is, the row under them a few
--- at a time after (CARD_TURN ms a frame, while it shows), and any that scrolls into sight first is made as it does.
+-- A card is a look's housing with its art: the ones in sight are made as the gallery first shows, CARD_TURN ms of
+-- them in that frame and the rest in the frames after, then the row under them a few at a time (CARD_TURN ms a
+-- frame, while it shows). Any card that scrolls into sight first is made as it does.
 -- Every card is the same size, so where each stands is known before it is made. f.cards[i] makes the one asked for.
 local CARD_TURN = 3
 -- The presets' kinds, in order, each by the looks it holds. Your own card and the house's lead.
@@ -509,11 +513,18 @@ function Chooser.Gallery(parent, width, opts)
 	local top = opts.head == false and 0 or GAL.SEARCH + GAL.UNDER
 	local area, holder
 	local tall, view = 0, opts.height and max(1, opts.height - top)
-	local InSight
+	-- (settling: sized again or put back where you were, not scrolled by you: what comes into sight is made in turns)
+	local InSight, Appear, settling
 	if opts.height then
 		-- (How far it scrolls, from its own cards: known at once, so a place kept can be put back as it is made.)
 		area = UI.ScrollArea(f, width, view, { range = function() return max(0, tall - view) end,
-			onScroll = function() if InSight then InSight() end end })
+			onScroll = function()
+				if settling then
+					if Appear then Appear() end
+				elseif InSight then
+					InSight()
+				end
+			end })
 		area:SetPoint("TOPLEFT", 0, -top)
 		holder = area.content
 	else
@@ -573,10 +584,19 @@ function Chooser.Gallery(parent, width, opts)
 		end
 		return index
 	end
-	-- Everything, or what the words typed find: cards are moved, shown and hidden, never made again.
+	-- What `look:`, `group:` and `color:` find: a preset's look (its name and key), its kind, its color's words.
+	local query = { names = { "look", "group", "color" }, tags = function(i)
+		local preset = offered[i]
+		if not preset then return nil end
+		return { look = (UI.LOOK_NAMES[preset.look] or "") .. " " .. preset.look, group = groups[GroupOf(preset)].title,
+			color = PresetColorWords(preset) }
+	end }
+	-- Everything, or what the words typed find: cards are moved, shown and hidden, never made again. A kind folded
+	-- is its caption alone, kept for the account.
 	local found
 	local Say = UI.GalleryNone(f, "No preset has all of that.", holder)
 	f.found = UI.Text(f, "", UI.TYPE.note, false, C.dim)
+	local folds = UI.GalleryFolds("themes", f)
 	local function List()
 		local n = 0
 		for _, group in ipairs(groups) do
@@ -589,7 +609,7 @@ function Chooser.Gallery(parent, width, opts)
 				end
 			end
 		end
-		count = UI.GalleryFlow(groups, perRow, rows)
+		count = UI.GalleryFlow(groups, perRow, rows, nil, folds, step)
 		wipe(where)
 		local y = 0
 		for r = 1, count do
@@ -610,7 +630,7 @@ function Chooser.Gallery(parent, width, opts)
 			strip:SetSize(perRow * step - CARD_GAP, GAL.CAPTION)
 			strip:ClearAllPoints()
 			strip:SetPoint("TOPLEFT", 0, -y + row.h)
-			UI.GalleryCaptions(strip, row, step)
+			UI.GalleryCaptions(strip, row, step, nil, folds)
 			strip:Show()
 		end
 		for r = count + 1, #strips do strips[r]:Hide() end
@@ -655,26 +675,37 @@ function Chooser.Gallery(parent, width, opts)
 		return true
 	end
 	List()
-	-- (Made ahead, out of sight: as it first shows, if the /shy window's turns haven't made them yet.)
+	folds.onChange = List
+	-- As it first shows, the cards in sight not made yet: as many as CARD_TURN ms allow in that frame, the rest
+	-- by the driver in the frames after, in reading order. Every card's place is known first, so nothing moves.
+	-- Sized again or put back where you were, the same. Scrolled or searched while in sight: made at once.
 	local driver
+	function Appear()
+		if Shy.WhenSeen(f, f, Appear) then return end
+		local first, last = Sight()
+		MakeRows(first, last, debugprofilestop() + CARD_TURN)
+		if driver then driver:Wake() end
+	end
 	function InSight()
-		if Shy.WhenSeen(f, f, InSight) then return end
+		if Shy.WhenSeen(f, f, Appear) then return end
 		MakeRows(Sight())
 		if driver then driver:Wake() end
 	end
-	InSight()
-	-- The row under those in sight, in turns while it shows (from the frame after it shows, which is busy enough):
-	-- there before you scroll to it. The rest wait to be scrolled near.
+	Appear()
+	-- Then the row under those in sight, in turns while it shows (from the frame after it shows, which is busy
+	-- enough): there before you scroll to it. The rest wait to be scrolled near.
 	local fresh = false
 	f:HookScript("OnShow", function() fresh = true end)
 	driver = Shy.Driver(f, "theme: the presets' cards made", function()
+		local first, last = Sight()
+		if not first then return false end
+		local stop = debugprofilestop() + CARD_TURN
+		if not MakeRows(first, last, stop) then return true end
 		if fresh then
 			fresh = false
 			return true
 		end
-		local first, last = Sight()
-		if not first then return false end
-		return not MakeRows(first, math.min(count, last + 1), debugprofilestop() + CARD_TURN)
+		return not MakeRows(first, math.min(count, last + 1), stop)
 	end)
 	-- Those in sight made in the /shy window's turns while it is open: the room comes up with them.
 	if Shy.HubWarm then
@@ -683,19 +714,19 @@ function Chooser.Gallery(parent, width, opts)
 			return MakeRows(first, last, deadline)
 		end, false, "theme")
 	end
-	-- The search, at the top right; how many it finds beside it.
+	-- The search, at the top right; how many it finds beside it. (The same presets found again: nothing laid again.)
 	local typed = ""
-	f.search = UI.SearchBox(f, math.min(GAL.SEARCH_MOST, width), { height = GAL.SEARCH, placeholder = "Search presets",
+	f.search = UI.SearchBox(f, math.min(GAL.SEARCH_MOST, width), { height = GAL.SEARCH,
+		placeholder = { "Search, or look:comic", "Search presets", "Search" },
 		onChange = function(text)
-			local now = strtrim(text):lower()
+			local said = strtrim(text)
+			local now = said:lower()
 			if now == typed then return end
 			typed = now
-			found = nil
-			if now ~= "" then
-				local ids, n = Index():Find(now)
-				found = {}
-				for i = 1, n do found[ids[i]] = true end
-			end
+			local changed
+			found, changed = UI.GalleryQuery(Index(), said, query)
+			folds:Aside(found ~= nil)
+			if not changed then return end
 			List()
 			if area then
 				area:SetVerticalScroll(0)
@@ -705,6 +736,15 @@ function Chooser.Gallery(parent, width, opts)
 		end })
 	f.search:SetPoint("TOPRIGHT")
 	f.found:SetPoint("RIGHT", f.search, "LEFT", -8, 0)
+	-- (A row of its own on a narrow page: the field takes the whole of it, what it found at its end.)
+	if opts.head ~= false and width < NARROW then
+		f.search:ClearAllPoints()
+		f.search:SetPoint("TOPLEFT")
+		f.search:SetWidth(usable)
+		f.found:SetParent(f.search)
+		f.found:ClearAllPoints()
+		f.found:SetPoint("RIGHT", f.search, "RIGHT", -GAL.SEARCH - 2, 0)
+	end
 	f.found:Hide()
 	-- (Read from outside, a card asked for is there: made then if it wasn't yet. f.count is how many: the game's
 	-- Lua counts no table by its __len, so walk it by number.)
@@ -732,10 +772,12 @@ function Chooser.Gallery(parent, width, opts)
 	function f:Fit(height)
 		if not area then return end
 		view = max(1, height - top)
+		settling = true
 		area:SetHeight(view)
 		self:SetHeight(height)
 		area:Update()
-		InSight()
+		settling = false
+		Appear()
 	end
 	function f:Type(text) self.search:SetText(text) end
 	-- Where it stands is kept by the card at its top (opts.keep, a table its room hands every gallery it makes): the
@@ -746,9 +788,11 @@ function Chooser.Gallery(parent, width, opts)
 		local function Stand()
 			local at = keep.card and where[keep.card]
 			if not at then return end
+			settling = true
 			area:SetVerticalScroll(math.min(at.row.y + keep.off, area:Range()))
 			area:Update()
-			InSight()
+			settling = false
+			Appear()
 		end
 		f:HookScript("OnHide", function()
 			local first = Sight()
@@ -843,6 +887,7 @@ end
 -- Your color: one, picked or made on the sliders, or a gradient made in the editor.
 function Parts.color(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
+	local COL = Column(width)
 	local ramped = UI.GradientEditor ~= nil
 	-- One color or a gradient: the choice that decides what stands under it.
 	local one = UI.Button(f, "One color", 130, function()
@@ -952,6 +997,7 @@ end
 -- The font of every title, header, tab and button.
 function Parts.font(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
+	local COL = Column(width)
 	local picker = UI.FontPicker(f, { width = COL })
 	picker:SetPoint("TOPLEFT")
 	local words = UI.Text(f, "Your font is on every title, header, tab and button. Chat and names keep a font made for reading.", UI.TYPE.body, false, C.dim)
@@ -991,6 +1037,7 @@ end
 -- The bars' fill and the icons' frames, each with a sample at true size, and your health's color.
 function Parts.finish(parent, width)
 	local f = CreateFrame("Frame", nil, parent)
+	local COL = Column(width)
 	local fills = { { value = "auto", text = "By look" } }
 	for _, bar in ipairs(Skin.BARS) do fills[#fills + 1] = { value = bar.key, text = bar.name } end
 	local bars = UI.Dropdown(f, "Bar fill", fills, Skin.Bar, Skin.SetBar,
@@ -1052,6 +1099,7 @@ end
 -- The look's own options (none for some looks), and with opts.background the Background strength.
 function Parts.options(parent, width, opts)
 	local f = CreateFrame("Frame", nil, parent)
+	local COL = Column(width)
 	local Lay
 	local options = UI.LookOptions(f, { width = COL, perRow = 2, changed = function() if Lay then Lay() end end })
 	options:SetPoint("TOPLEFT")
@@ -1150,7 +1198,7 @@ function Chooser.Room(parent, width, room, opts)
 	tabs:SetPoint("TOPLEFT")
 	-- The search on the tabs' row, in what they leave of it, as Screens has it; with too little there, over the cards.
 	local beside = UI.GallerySearchBeside(tabs, width)
-	local gallery = Chooser.Gallery(f, width, { perRow = opts.perRow or 4, height = room - body, keep = opts.keep,
+	local gallery = Chooser.Gallery(f, width, { perRow = width < NARROW and 3 or opts.perRow or 4, height = room - body, keep = opts.keep,
 		head = beside == nil })
 	gallery:SetPoint("TOPLEFT", 0, -body)
 	frames[1] = gallery
@@ -1173,7 +1221,7 @@ end
 if Shy.HubSection then
 	local stood = {}   -- where the presets stand in their list, whichever width the room is made for
 	Shy.HubSection("theme", function(page, top)
-		local room = Chooser.Room(page, page.width, page:GetHeight() - UI.LEAD_H - 6, { keep = stood })
+		local room = Chooser.Room(page, page.width, page:GetHeight() - page.leadTall - 6, { keep = stood })
 		Shy.HubPlace(page, room, top)
 		-- The presets scroll in the room: the page takes the window's height, and gives it on.
 		function page:Fit(height) room:Fit(height - 6) end

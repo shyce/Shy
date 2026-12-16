@@ -123,7 +123,9 @@ local function Fill()
 	tray:SetScale(scale)
 	local color = B.Glow()
 	tray.color = color
-	local at, tall = 0, 0
+	-- (Across, it folds where the room past the shelf ends, as the run over it does: by each one's own width.)
+	local _, room, _, down = ns.Shelf.Fold()
+	local at, tall, line, long = 0, 0, 0, 0
 	for n = 1, math.max(count, #tray.icons) do
 		local icon = n <= count and Icon(n) or tray.icons[n]
 		if n <= count then
@@ -152,9 +154,19 @@ local function Fill()
 			end
 			K.Say(icon, icon.name, Short(o.left), true, o.fresh and 1 or QUIET)
 			K.Run(icon, o.left and o.length and math.max(0, o.left / o.length) or 0)
-			ns.Shelf.Seat(icon, tray, at)
-			at = at + (shape.down and icon.height or icon.width) + shape.gap
-			tall = math.max(tall, shape.down and icon.width or icon.height)
+			if shape.down then
+				ns.Shelf.Seat(icon, tray, at)
+				at = at + icon.height + shape.gap
+				tall = math.max(tall, icon.width)
+			else
+				if room and at > 0 and at + icon.width > room then
+					line, at = line + 1, 0
+				end
+				ns.Shelf.Place(icon, tray, at, line * down)
+				at = at + icon.width + shape.gap
+				long = math.max(long, at - shape.gap)
+				tall = math.max(tall, icon.height)
+			end
 			icon:SetAlpha(1)
 			icon:Show()
 		elseif icon then
@@ -164,9 +176,9 @@ local function Fill()
 		end
 	end
 	tray.count = count
+	tray.long = long
 	if count > 0 then
-		local long = at - shape.gap
-		if shape.down then tray:SetSize(tall, long) else tray:SetSize(long, tall) end
+		if shape.down then tray:SetSize(tall, at - shape.gap) else tray:SetSize(long, tall + line * down) end
 		local color = who.class and C_ClassColor.GetClassColor(who.class)
 		local name = who.name or ""
 		if color then
@@ -212,8 +224,18 @@ function O.Apply()
 	O.Refresh()
 end
 
--- Under the row beside the buffs (what you give, then what you lack), its near end on that row's, the words past
--- its far end. Past bars: down the column under them, the words over it.
+-- The words over the row, from its near end: past bars, and where the room past the shelf ends before their end.
+-- Cut to that room, so they never run on into what stands there.
+local function Over(right, room)
+	label:SetPoint(right and "BOTTOMLEFT" or "BOTTOMRIGHT", tray, right and "TOPLEFT" or "TOPRIGHT", 0, 3)
+	label:SetJustifyH(right and "LEFT" or "RIGHT")
+	local wide = label:GetUnboundedStringWidth()
+	label:SetWidth(room and wide > room and room or 0)
+end
+
+-- Under the run beside the buffs (what you give, then what you lack), on as many lines as that folds onto, its near
+-- end on that run's, the words past its far end while they fit there, else over it. Past bars: down the column under
+-- them, the words over it.
 function O.Stand()
 	if not tray then return end
 	local shape = ns.Shelf.Shape()
@@ -226,11 +248,20 @@ function O.Stand()
 		else
 			ns.Shelf.Beyond(tray, box, shape.out, -OVER)
 		end
-		label:SetPoint(right and "BOTTOMLEFT" or "BOTTOMRIGHT", tray, right and "TOPLEFT" or "TOPRIGHT", 0, 3)
+		Over(right)
 		return
 	end
 	local row = shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
-	ns.Shelf.Beyond(tray, box, shape.out, -(row + BELOW))
+	local _, room, _, down = ns.Shelf.Fold()
+	local lines = ns.Shelf.Lines((ns.Give and ns.Give.Slots() or 0) + M.Slots())
+	local y = row + (lines - 1) * down + BELOW
+	label:SetWidth(0)
+	if room and (tray.long or 0) + LABEL + label:GetUnboundedStringWidth() > room then
+		ns.Shelf.Beyond(tray, box, shape.out, -(y + OVER))
+		Over(right, room)
+		return
+	end
+	ns.Shelf.Beyond(tray, box, shape.out, -y)
 	-- (Level with the icons by the middle of the capitals' ink, not of the line's box.)
 	local top, foot = Theme.Capitals(label)
 	local up = top and (top + foot) / 2 - label:GetStringHeight() / 2 or 0
@@ -245,6 +276,7 @@ end
 function O.Shown() return tray and tray:IsShown() and tray.count or 0 end
 function O.Icons() return tray and tray.icons or {} end
 function O.Label() return label and label:GetText() end
+function O.Words() return label end
 
 local pending
 local function Soon()

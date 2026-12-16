@@ -61,6 +61,7 @@ local WORDS = {
 	flights = "%d flights", one = "1 flight", none = "No flights from here",
 	fly = "Fly to %s", pick = "Pick a flight", noGold = "Not enough gold",
 	air = "%s in the air", about = "About %s in the air", stops = "Stops at %s", here = "You are here",
+	choose = "Choose", flyKey = "Fly",   -- (the gamepad's)
 }
 
 local M              -- the module
@@ -230,7 +231,11 @@ local function MakeRow(lead)
 	end
 	row.lead = lead
 	row:SetScript("OnClick", function(self)
-		if self.flight then Pick(self.flight) end
+		if not self.flight then return end
+		Pick(self.flight)
+		-- (On a gamepad, a flight picked: the pad goes on to Fly, the press that takes it; B there comes back here,
+		-- and B here closes.)
+		if picked == self.flight.slot and desk then Shop.Step(own.box, desk.def.frame(), own.fly, self) end
 	end)
 	row:SetScript("OnEnter", function(self)
 		self.hot:Show()
@@ -284,7 +289,10 @@ local function Mark(i)
 		Hover(nil)
 	end)
 	mark:SetScript("OnMouseUp", function(self, button)
-		if button == "LeftButton" and self.flight then Pick(self.flight) end
+		if not (button == "LeftButton" and self.flight) then return end
+		Pick(self.flight)
+		-- (On a gamepad, as a flight's row: on to Fly, B back to the mark.)
+		if picked == self.flight.slot and desk then Shop.Step(own.box, desk.def.frame(), own.fly, self) end
 	end)
 	own.marks[i] = mark
 	return mark
@@ -368,23 +376,47 @@ local function Build()
 
 	-- The opening: the list a line after a line, rising; the map with it; the band's and the foot's with the first.
 	desk.risers = { { own.stock, list.content }, { stage, shell.band, own.stageX, -(WIN.band + L.top) } }
-	desk.Pieces = function()
-		local pieces = { stage }
-		for _, piece in ipairs({ own.kickLead, own.lead, own.kickRest }) do
-			if piece:IsShown() then pieces[#pieces + 1] = piece end
-		end
+	-- (Each fills the desk's emptied list in place: called every frame of the opening.)
+	desk.Pieces = function(out)
+		out[1] = stage
+		local n = 1
+		if own.kickLead:IsShown() then n = n + 1; out[n] = own.kickLead end
+		if own.lead:IsShown() then n = n + 1; out[n] = own.lead end
+		if own.kickRest:IsShown() then n = n + 1; out[n] = own.kickRest end
 		for _, row in ipairs(own.rows) do
-			if row:IsShown() then pieces[#pieces + 1] = row end
+			if row:IsShown() then
+				n = n + 1
+				out[n] = row
+			end
 		end
-		return pieces
+		return out
 	end
-	desk.Firsts = function()
-		local firsts = { own.gold, own.fly }
-		for _, pill in ipairs(shell.pills) do firsts[#firsts + 1] = pill end
-		return firsts
+	desk.Firsts = function(out)
+		out[1], out[2] = own.gold, own.fly
+		local n = 2
+		for _, pill in ipairs(shell.pills) do
+			n = n + 1
+			out[n] = pill
+		end
+		return out
 	end
 	desk.Draw = function() Draw() end
+	-- The gamepad starts on your guide's flight, else the first flight in the list.
+	desk.First = function()
+		if own.lead:IsShown() then return own.lead end
+		for _, row in ipairs(own.rows) do
+			if row:IsShown() then return row end
+		end
+	end
 	stage.line = 2
+	-- The gamepad's words: a flight is chosen, Fly takes it.
+	Shop.Pad(box, {
+		A = { text = function(at)
+			if at == own.fly then return WORDS.flyKey end
+			if at and at.flight then return WORDS.choose end
+			return ACTION_LABEL_SELECT
+		end },
+	})
 end
 
 -- Drawing

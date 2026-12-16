@@ -523,6 +523,7 @@ end
 
 UI.LookKind("comic", {
 	name = "Comic",
+	docks = "ornate",
 	-- A stroke of the brush in black ink, thick, lifting only at its ends.
 	divider = { lines = { { 0, "dark", 0.95 }, { 1, "dark", 0.95 } }, tall = 0.7, fade = 0.2 },
 	strength = 92, wells = 100,

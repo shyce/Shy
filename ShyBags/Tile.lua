@@ -9,6 +9,7 @@
 --   Tile.Paint(tile)                             a live slot from the game; true when filled
 --   Tile.Show(tile, slotString, guid, source)    a stored slot
 --   Tile.Grid(tile)                              the grid it was made for; nil for a button that is not ours
+--   Tile.Item(tile), Tile.Dimmed(tile)           what it shows; whether a search dims it
 
 local ADDON, ns = ...
 local Skin, Slot = Shy.Skin, Shy.Slot
@@ -30,10 +31,14 @@ Tile.GOLD = GOLD
 
 -- The slot as it is worn: its wells as clear as the Background setting makes the window; a stored slot a print of
 -- the hardware, but a gold one is the hardware itself. A special bag's slot has its kind's well (Tile.Well).
+-- (One table for every slot: Set reads it and keeps nothing of it.)
+local dress = { glazed = true, bag = true }
 local function Dress(s)
-	s.slot:Set({ icon = s.icon, flat = not s.live and not s.gold, hover = s.live, glazed = true,
-		style = s.gold and GOLD.finish or nil, color = s.steel or (s.gold and GOLD.frame or nil),
-		fill = s.well or (s.gold and GOLD.well or nil) })
+	dress.icon, dress.flat, dress.hover = s.icon, not s.live and not s.gold, s.live
+	dress.style = s.gold and GOLD.finish or nil
+	dress.color = s.steel or (s.gold and GOLD.frame or nil)
+	dress.fill = s.well or (s.gold and GOLD.well or nil)
+	s.slot:Set(dress)
 end
 
 -- A count given its text in the frame its slot is made in is laid out before the slot has a place, and the game
@@ -119,6 +124,14 @@ function Tile.Plain(parent)
 		GameTooltip:Show()
 	end)
 	tile:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- A click of its own: shift puts its link in the chat you are typing, as a live slot's does. With it the slot is a
+	-- stop for the game's gamepad navigation too, so a remembered bag can be looked over on a pad.
+	tile:SetScript("OnMouseUp", function(self)
+		local item = tiles[self].item
+		if not (item and IsModifiedClick("CHATLINK")) then return end
+		local _, link = C_Item.GetItemInfo(Store.Link(item.item))
+		if link then ChatFrameUtil.InsertLink(link) end
+	end)
 	return tile
 end
 
@@ -330,6 +343,11 @@ end
 
 function Tile.Item(tile)
 	return tiles[tile].item
+end
+
+-- Dimmed: not what a search looks for.
+function Tile.Dimmed(tile)
+	return tiles[tile].dim == true
 end
 
 -- The frame in a color of its own (a focused bag's), or back to steel (gold on a bank's slot).

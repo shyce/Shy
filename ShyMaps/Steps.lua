@@ -69,16 +69,22 @@ Steps.Continent = Continent
 
 -- The zone a world point is in, as the continent's own map has it (where a click on it would go), out of
 -- any cave or building; nil off its zones (the sea).
+-- (The game answers with a new table each time: the last answer is kept for the same point, asked again while
+-- the middle stands still.)
+local last = { continent = nil, x = nil, y = nil, zone = nil }
 local function At(continent, north, west)
 	local _, n0, w0, n1, w1 = View.World(continent)
 	if not n0 then return nil end
 	local x, y = (west - w0) / (w1 - w0), (north - n0) / (n1 - n0)
 	if x < 0 or x > 1 or y < 0 or y > 1 then return nil end
+	if last.continent == continent and last.x == x and last.y == y then return last.zone end
 	local info = C_Map.GetMapInfoAtPosition(continent, x, y)
 	while info and info.mapType > ZONE do
 		info = info.parentMapID and info.parentMapID > 0 and Info(info.parentMapID) or nil
 	end
-	return info and info.mapType == ZONE and info.mapID or nil
+	local zone = info and info.mapType == ZONE and info.mapID or nil
+	last.continent, last.x, last.y, last.zone = continent, x, y, zone
+	return zone
 end
 
 -- The map round one: a city's zone (the one most of the ground round it is in, much larger than it), a
@@ -224,9 +230,11 @@ end
 Steps.Cities = Cities
 
 -- The maps a world point is in, the most detailed first: its zone (or a city of the zone whose ground
--- holds it), then each map round that.
+-- holds it), then each map round that. (One list, filled again at each ask: read it before the next.)
+local CHAIN = {}
 local function Chain(continent, north, west)
-	local chain, id, guard = {}, At(continent, north, west), 0
+	local chain, id, guard = CHAIN, At(continent, north, west), 0
+	wipe(chain)
 	if id then
 		for _, city in ipairs(Cities(id)) do
 			local _, n0, w0, n1, w1 = View.World(city)
@@ -425,7 +433,14 @@ local function IntoContinent(crossing)
 	local x, y = View.Center()
 	local joined = ns.Terrain and ns.Terrain.Joined(map)
 	if joined then
-		local world = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(x, y))
+		-- (The world under the middle: asked of the game only where the middle moved.)
+		local under = last.under
+		if not (under and under.map == map and under.x == x and under.y == y) then
+			under = under or {}
+			last.under = under
+			under.map, under.x, under.y, under.world = map, x, y, C_Map.GetWorldPosFromMapPos(map, CreateVector2D(x, y))
+		end
+		local world = under.world
 		for _, entry in ipairs(joined) do
 			if world and entry.world == world then
 				local k, fit = NowIn(world), FitK(entry.continent)

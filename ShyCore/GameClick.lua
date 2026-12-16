@@ -153,9 +153,11 @@ end
 -- The mouse on a dressed widget it never came onto as the widget saw it (a window shown under a still mouse, its
 -- OnEnter set again since): the cursor's own look lays one there too. Only on the widget the mouse is really on.
 local function Look()
-	if InCombatLockdown() then return end
-	for widget in pairs(dressed) do
-		if widget:IsMouseMotionFocus() then return Enter(widget) end
+	if InCombatLockdown() or (Shy.HUD and Shy.HUD.InHand()) then return end
+	-- (The game is asked once what the mouse is on, not each widget whether it is there.)
+	local foci = GetMouseFoci()
+	for i = 1, #foci do
+		if dressed[foci[i]] then return Enter(foci[i]) end
 	end
 end
 

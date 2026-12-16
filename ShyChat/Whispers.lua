@@ -257,14 +257,17 @@ local function Watch(frame)
 end
 
 -- You go to someone: their window opens where it stands with others, and you are typing to them. (A tab of the
--- chat's own row opens to a click on it alone.)
+-- chat's own row opens to a click on it alone.) On a gamepad chat is never opened from here: the line talks to them
+-- as you next open it (Pad.HoldTell).
 function Wh.Open(key)
 	local talk = talks[key]
 	if not talk then return end
 	local frame = Frame(talk)
 	local Sh = ns.Shells
 	if frame and Sh and Sh.Open then Sh.Open(frame) end
-	if talk.bn then
+	if UI.PadOn() and ns.Pad then
+		ns.Pad.HoldTell(talk.bn and "BN_WHISPER" or "WHISPER", talk.name, talk.shown)
+	elseif talk.bn then
 		ChatFrameUtil.SendBNetTell(talk.name)
 	else
 		ChatFrameUtil.SendTell(talk.name, frame and frame:IsVisible() and frame or nil)

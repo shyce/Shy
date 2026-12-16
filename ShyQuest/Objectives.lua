@@ -10,7 +10,8 @@
 --   a click      shows the quest on the map (a second click lets go). Shift-click links it. Right-click: its
 --                menu, as the quest window has it.
 --
--- Its place: under the minimap, its top level with the side bars' top and a seam off them (ns.QuestHome). In
+-- Its place: under the minimap and the info bars docked there, its top level with the side bars' top and a seam
+-- off them (ns.QuestHome). In
 -- ShyDock's console the column under the deck gives it its place, width and room (box.room).
 -- Item buttons are secure, so they stand in a frame of their own, placed by screen position out of a fight. In a
 -- fight the rows stay where they are while a button is up: counts and colors are written, a new row waits.
@@ -45,7 +46,7 @@ local S = {
 	tick = 1,                               -- seconds between a timer's redraws
 }
 -- What it keeps clear of under it, standing alone: the bottom bars, chat and the meter.
-local UNDER = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight", "MainStatusTrackingBarContainer",
+local UNDER = { bars = { "bar1", "bar2", "bar3" }, "MainStatusTrackingBarContainer",
 	"SecondaryStatusTrackingBarContainer", "ChatFrame1", "DamageMeter", "MicroMenuContainer", "BagsBar" }
 local OTHER = "Other"
 
@@ -92,13 +93,9 @@ end
 -- A frame's left, bottom, right and top in UIParent units, or nil while hidden or unreadable.
 local function Rect(frame)
 	if not (frame and frame.IsVisible) then return nil end
-	local up = frame:IsVisible()
-	if issecretvalue(up) or not up then return nil end
-	local l, b, w, h = frame:GetScaledRect()
-	if not (l and b and w and h) or issecretvalue(l) or issecretvalue(b) or issecretvalue(w) or issecretvalue(h) then return nil end
-	local ox, oy = UIParent:GetScaledRect()
-	local s = UIParent:GetEffectiveScale()
-	return (l - ox) / s, (b - oy) / s, (l + w - ox) / s, (b + h - oy) / s
+	local l, b, r, t = UI.ScreenRect(frame)
+	if not l then return nil end
+	return l, b, r, t
 end
 
 -- How tall it may grow from where it stands, in its own units.
@@ -110,10 +107,15 @@ local function Room()
 	local l, _, r, t = Rect(box)
 	if not l then return UIParent:GetHeight() * 0.5 / scale end
 	local floor = 0
-	for _, name in ipairs(UNDER) do
-		local fl, _, fr, ft = Rect(rawget(_G, name))
+	local function Under(frame)
+		local fl, _, fr, ft = Rect(frame)
 		if fl and fl < r and fr > l and ft < t then floor = math.max(floor, ft + S.seam) end
 	end
+	for _, id in ipairs(UNDER.bars) do
+		local bar = Shy.Bars.Get(id)
+		Under(bar and bar.frame)
+	end
+	for _, name in ipairs(UNDER) do Under(rawget(_G, name)) end
 	return math.max(S.least, (t - floor) / scale)
 end
 
@@ -813,10 +815,16 @@ Shy:On("SHY_LOGIN", function()
 	ns.OnApply(O.Apply)
 	ns.OnRoute(function() if box then O.Refresh() end end, true)
 	L.OnProgress(function() if box then O.Refresh() end end)
-	hooksecurefunc("MultiActionBar_Update", function() if box then RehomeSoon() end end)
+	Shy:On("SHY_BARS", function(what)
+		if box and (what.shown or what.grid or what.list) then RehomeSoon() end
+	end)
 	for _, event in ipairs({ "SHY_HUD_LAYOUT", "SHY_MINIMAP_PLACED", "SHY_CONSOLE" }) do
 		Shy:On(event, function() if box then RehomeSoon() end end)
 	end
+	-- (An info bar docked under the map or gone from there: it starts under them.)
+	Shy:On("SHY_HUD_STACK", function(host)
+		if box and host and MinimapCluster and host == Shy.HUD.Adopted(MinimapCluster) then RehomeSoon() end
+	end)
 	-- (ShyXP's bars came here or went, or show something else now.)
 	for _, event in ipairs({ "SHY_XP_DOCKED", "SHY_XP_SWITCH", "SHY_XP_MODE" }) do
 		Shy:On(event, function() if box then O.Refresh() end end)

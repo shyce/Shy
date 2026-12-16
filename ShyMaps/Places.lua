@@ -506,6 +506,13 @@ local function Services(map)
 	LayServices(map, true)
 end
 
+-- ShyQuest's list for the map, asked a turn ahead of the laying: the first ask of a map gathers it, and that is
+-- a frame's work of its own.
+local function AskServices(map)
+	local quest = Shy.addons.Quest
+	if quest and quest.Services then quest:Services(map) end
+end
+
 -- A pan or a zoom step: a new window once the view nears the edge of the one laid.
 local function Window()
 	if not SVC.map or SVC.map ~= View.Map() or not View.IsOpen() then return end
@@ -518,13 +525,14 @@ Shy.Maps.OnPan(Window)
 local KINDS = {
 	{ key = "directions", fill = Directions },
 	{ key = "flights", fill = Flights },
+	{ key = "services", clock = "services asked", fill = AskServices, on = function() return Shy.addons.Quest ~= nil end },
 	{ key = "services", fill = Services, on = function() return Shy.addons.Quest ~= nil end },
 	{ key = "dungeons", fill = Dungeons },
 	{ key = "places", fill = Points },
 	{ key = "links", fill = Links },
 }
 -- (Each kind laid on a clock of its own: the task manager says which one a slow lay was.)
-for _, kind in ipairs(KINDS) do kind.fill = Shy.Clocked("maps: places laid, " .. kind.key, kind.fill) end
+for _, kind in ipairs(KINDS) do kind.fill = Shy.Clocked("maps: places laid, " .. (kind.clock or kind.key), kind.fill) end
 
 -- What the marks say beyond the map and the settings: your level (a door's light) and the flight points you know.
 local function Sign()

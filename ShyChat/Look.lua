@@ -316,13 +316,9 @@ local function GripAbove(point)
 			local at = tab and tab:IsShown() and tab:GetFrameLevel()
 			if at and (not level or at > level) then highest, level = tab, at end
 		end
-		-- Conversations docked after the game's tabs.
-		local ours = ns.Whispers and ns.Whispers.Tabs and ns.Whispers.Tabs()
-		local at = ours and ours:GetFrameLevel()
-		if at and (not level or at > level) then highest, level = ours, at end
 		-- The row's own tabs, and what takes their clicks.
 		local row = ns.Row and ns.Row.Above()
-		at = row and row:GetFrameLevel()
+		local at = row and row:GetFrameLevel()
 		if at and (not level or at > level) then highest = row end
 		return highest
 	end
@@ -464,11 +460,7 @@ local function Piece(frame)
 		shows = { frames = Rule.Frames, hold = Rule.Typing } })
 	if Shy.HUD.Grip then
 		grip = Shy.HUD.Grip(piece, { size = true, over = GripRegion, above = GripAbove,
-			-- A conversation docked over the chat fades its text out: the page is what is on screen then.
-			seen = function()
-				local page = ns.Whispers and ns.Whispers.Page and ns.Whispers.Page()
-				return page or frame
-			end })
+			seen = function() return frame end })
 	end
 	return piece
 end
@@ -936,8 +928,6 @@ local function Wing(frame)
 	if frame == DEFAULT_CHAT_FRAME or frame.isDocked then House() end
 	Grab(frame, set)
 	WASH.Lay(frame)
-	-- (The chat as a place to dock is this panel.)
-	if frame.isDocked and ns.Whispers and ns.Whispers.Zoned then ns.Whispers.Zoned() end
 	-- (Its ground may stand otherwise: where it lies on another window is looked at again.)
 	if ns.Order and ns.Order.Laid then ns.Order.Laid() end
 end
@@ -1528,6 +1518,7 @@ local function FollowSize(frame)
 	sizedFollowed[frame] = true
 	frame:HookScript("OnSizeChanged", function(self)
 		if on and not self.isDocked then FitTab(self) end
+		if on and ns.Shells then ns.Shells.Follows(self) end
 	end)
 end
 

@@ -28,6 +28,11 @@ end
 -- (Its words are made again only when they change.)
 local briefed = {}
 local function Brief()
+	-- (the gamepad drawn: its own state, whatever the keyboard's)
+	local mine = Keys.Mine()
+	if Keys.Viewing() == "pad" then
+		return Keys.SCHEMES.pad.name .. ", " .. ((mine and Keys.Has(mine.addon, "pad")) and "set up" or "not set up")
+	end
 	if not Laid() then return "Not set up" end
 	local def = HOTVIEW.picks[Keys.Mode()]
 	local name = Scheme().name
@@ -41,7 +46,7 @@ end
 -- The /shy window's Keys room: one page to change your keys on, not setup's walk again. Each part is a line on
 -- the rail to go to, and they come in the order one thing decides the next:
 --   how they work   whether your keys are laid out at all, and on whose hotkeys
---   how you move    the hand everything else is laid out around
+--   how you play    the hand everything else is laid out around, or the gamepad
 --   what changes    the keys that fall out of those two, and where what they did goes
 --   level by level  those keys drawn as a hand meets them
 --   how to play     what to press, once they are yours
@@ -54,8 +59,8 @@ local ROOM_PARTS = {
 	{ label = "How they work", ask = "How your keys work", order = 10,
 		lead = "Set them up for your class, keep your own hotkeys, or leave them alone. Pick one, then press the button under them.",
 		build = function(page, cut) return Keys.Panel(page, page.width, nil, "choose", cut) end },
-	{ label = "How you move", ask = "How do you move?", order = 20,
-		lead = "Your keys are laid out around the hand you move with.",
+	{ label = "How you play", ask = "How do you play?", order = 20,
+		lead = "Your keys are laid out around the hand you move with. A gamepad gets a layout of its own.",
 		build = function(page) return Keys.Movement(page, page.width) end },
 	-- (the room's own heading says Keys and the column over the plates says KEY: this one says what the list
 	-- is for, not the same word a third time)
@@ -106,15 +111,16 @@ local function Yield()
 end
 local function Stands()
 	return ahead.gen == Keys.gen and ahead.bars == Keys.bars and ahead.look == Keys.look
-		and ahead.scheme == Keys.Scheme() and ahead.level == UnitLevel("player")
+		and ahead.scheme == Keys.Viewing() and ahead.level == UnitLevel("player")
 end
 local function Story(deadline)
 	local mine = Keys.Mine()
 	if not mine then return true end
 	if ahead.co and not Stands() then ahead.co = nil end
 	if not ahead.co then
-		ahead.gen, ahead.bars, ahead.look, ahead.scheme, ahead.level = Keys.gen, Keys.bars, Keys.look, Keys.Scheme(), UnitLevel("player")
-		ahead.co = coroutine.create(function() Keys.Story(mine.jobs, mine.opts, mine.addon) end)
+		ahead.gen, ahead.bars, ahead.look, ahead.scheme, ahead.level = Keys.gen, Keys.bars, Keys.look, Keys.Viewing(), UnitLevel("player")
+		local scheme = ahead.scheme
+		ahead.co = coroutine.create(function() Keys.Story(mine.jobs, mine.opts, mine.addon, scheme) end)
 	end
 	ahead.deadline = deadline
 	ns.Pause = Yield
@@ -162,7 +168,7 @@ function Keys.Room(parent, width, plan)
 		pieces[#pieces + 1] = piece
 		return piece
 	end
-	local moving = Under(f, "How you move", Keys.Movement(f, width))
+	local moving = Under(f, "How you play", Keys.Movement(f, width))
 	local panel = Under(moving, "Your keys", Keys.Panel(f, width, plan))
 	-- (setup's tab is for choosing: how to play is the /shy window's, once the keys are yours)
 	local guide = Keys.Guide(f, width)
@@ -199,15 +205,25 @@ local function Restore(was)
 	Unpick(was)
 	if was.move and was.move ~= Keys.Scheme() then Keys.SetScheme(was.move) end
 end
--- The game's action bars 2 to 5 that are off (its switches, GetActionBarToggles), by name: your keys stand on every
--- bar, so turning them on brings these.
-local BAR_NAMES = { "a second row", "a third row", "the right side bar", "the left side bar" }
+-- The game's action bars 2 to 5 that are switched off, by name: your keys stand on every bar, so turning them on
+-- brings these.
+local BAR_NAMES = { { "bar2", "a second row" }, { "bar3", "a third row" }, { "bar4", "the right side bar" },
+	{ "bar5", "the left side bar" } }
 local function MissingBars()
-	local on, off = { GetActionBarToggles() }, {}
-	for i, name in ipairs(BAR_NAMES) do
-		if not on[i] then off[#off + 1] = name end
+	local off = {}
+	for _, bar in ipairs(BAR_NAMES) do
+		if not Shy.Bars.On(bar[1]) then off[#off + 1] = bar[2] end
 	end
 	return off
+end
+-- The same as a number, a bit a bar that is off: nothing made to read it.
+local function BarsOff()
+	local mask, bit = 0, 1
+	for _, bar in ipairs(BAR_NAMES) do
+		if not Shy.Bars.On(bar[1]) then mask = mask + bit end
+		bit = bit * 2
+	end
+	return mask
 end
 -- "a, b and c", every one of them.
 local function Listed(names)
@@ -241,6 +257,7 @@ local ASK = {
 	none = "Your key binds, macros and bars stay exactly as they are.",
 	no = "No, leave my keys alone", yes = "Yes, show me what changes",
 	keep = "Yes, keep my keys", back = "No, put it all back",
+	picks = { skip = 1, shy = 2, own = 3, off = 4 },   -- (an answer as a number, for what the question was drawn with)
 }
 -- (keys set up already: what each answer does)
 ASK.kept = {
@@ -260,6 +277,23 @@ local function Facts(plan)
 	local mine = Keys.Mine()
 	if not mine then return rows, false end
 	local function Row(glyph, head, sub, tone) rows[#rows + 1] = { glyph = glyph, head = head, sub = sub, tone = tone } end
+	-- The gamepad picked: its buttons alone. Nothing of the keyboard's is said, because nothing of it changes.
+	if plan and plan.keys and plan.keys.pad then
+		Row("action", "Your class goes on your gamepad's buttons", "Pages 1 and 2. Your key binds and hotkeys don't change.")
+		local _, rows2 = Keys.Displaces(mine.addon, mine.jobs, mine.opts, "pad")
+		local n = #(rows2 or EMPTY)
+		Row("note", n == 0 and "Nothing of yours is in the way" or n == 1 and "1 button of yours moves" or ("%d buttons of yours move"):format(n),
+			"What a key casts anyway is taken off. The rest moves to page 3.")
+		local space = Keys.Space(mine.addon, mine.jobs, mine.opts, "pad")
+		if space.short > 0 then
+			Row(ASK.ALERT, ("No room for %d of their %d macros"):format(space.short, space.need),
+				("Delete %d you don't use, on this character or the account. Your gamepad can't be set up until then."):format(space.short), C.alert)
+			Row("back", "Your old setup is saved", "One click in /shy keys puts it all back.", C.good)
+			return rows, true
+		end
+		Row("back", "Your old setup is saved", "One click in /shy keys puts it all back.", C.good)
+		return rows, false
+	end
 	local rule = HOTVIEW.picks.shy.say
 	local off = MissingBars()
 	local bars = #off > 0 and ("Turns on %s"):format(Listed(off)) or "Your action bars stay as they are"
@@ -388,7 +422,9 @@ function Keys.Ask(parent, width, plan, room, own)
 			-- (No after a Yes: what its walk changed, its picks and how you move, goes back as it was. With your keys
 			-- set up, No is putting them back the way you had them, done by Save: "off". Else nothing is touched.)
 			if plan.keys.pick ~= "skip" and plan.keys.was then Restore(plan.keys.was) end
-			plan.keys.pick = Laid() and "off" or "skip"
+			local mine = Keys.Mine()
+			local on = plan.keys.pad and mine ~= nil and Keys.Has(mine.addon, "pad") or (not plan.keys.pad and Laid())
+			plan.keys.pick = on and "off" or "skip"
 			f:Refresh()
 			if answered then answered(false)
 			elseif Shy.Setup and Shy.Setup.Walk then Shy.Setup.Walk("keys") end   -- (its pages go from the rail)
@@ -430,11 +466,21 @@ function Keys.Ask(parent, width, plan, room, own)
 		self.answer:SetPoint("TOPLEFT", 0, -y)
 		self:SetSize(width, y + math.ceil(self.answer:GetStringHeight()) + ASK.foot)
 	end
-	function f:Refresh()
+	-- kept: shown again with nothing pressed. It stands as drawn while your keys, bars, level and answer stand.
+	function f:Refresh(kept)
 		local keys = plan.keys or {}
 		local pick = keys.pick
-		local laid = Laid()
 		local mine = Keys.Mine()
+		-- (the gamepad picked: whether it is set up, whatever the keyboard is)
+		local laid = Laid()
+		if keys.pad then laid = mine ~= nil and Keys.Has(mine.addon, "pad") end
+		-- (Drawn for any other reason: drawn whole, and the next look by the room draws once more to know it.)
+		if not kept then
+			self.drawn = nil
+		elseif Drawn(self, (laid and 1 or 0) + (keys.pad and 2 or 0) + (mine and 4 or 0) + (ASK.picks[pick] or 0) * 8
+			+ BarsOff() * 64, true) then
+			return
+		end
 		-- Not set up: No stands until you say Yes (it is what Next and setup's own button do). Set up already: Yes,
 		-- keeping them, stands until you say No (they're put back as you had them, when setup is saved).
 		local no = pick == "off" or (not laid and (pick == "skip" or pick == nil))
@@ -483,7 +529,9 @@ function Keys.Ask(parent, width, plan, room, own)
 		self.shown = #rows
 		-- What the lit answer comes to. Putting everything back is said in red.
 		local answer
-		if laid and no then
+		if laid and no and keys.pad then
+			answer = ("When you press %s, every gamepad button goes back to how you had it."):format(Saves())
+		elseif laid and no then
 			answer = ("When you press %s, every button, hotkey and macro goes back to how you had it before your keys were set up."):format(Saves())
 		elseif laid and (pick == "skip" or pick == nil) then
 			answer = "Your keys are set up (" .. Scheme().name .. "). They stay exactly as they are."
@@ -506,6 +554,8 @@ function Keys.Ask(parent, width, plan, room, own)
 		end
 		self:Fit()
 	end
+	-- (Another font: its words are measured again at the next look.)
+	Shy:On("SHY_FONT", function() f.drawn = nil end)
 	f:Refresh()
 	return f
 end
@@ -533,7 +583,7 @@ local function BarsLine()
 	local off = MissingBars()
 	if #off == 0 then return nil end
 	return { text = "Your keys turn on " .. Listed(off),
-		sub = "they stand on three rows and both side bars. Your console and everything else stay as you picked them" }
+		sub = "they stand on three rows and both side bars. Your layout and everything else stay as you picked them" }
 end
 
 -- (guided: on the walk Next takes, after the other pages: turned on, your keys are asked about in their turn.)
@@ -552,13 +602,15 @@ Keys.STEP = {
 		if pick == "skip" then return Laid() and Brief() or "Not set up" end
 		if pick == "off" then return Laid() and "Put back as you had them" or "Not set up" end
 		if not Keys.Mine() then return "Not set up" end
+		if plan.keys.pad then return Keys.SCHEMES.pad.name .. ", set up" end
 		if not HOTVIEW.picks[pick] then return Brief() end
 		return Scheme().name .. ", " .. HOTVIEW.picks[pick].brief
 	end,
 	-- (No to begin with, whatever brought the part in, Everything too: your hotkeys change only once you say Yes here.
-	-- Finish leaves them as they are until then.)
+	-- Finish leaves them as they are until then. In the game's gamepad mode the gamepad is shown first: picked, not done.)
 	Plan = function(plan)
-		plan.keys = { pick = "skip", was = Held() }
+		local pad = Shy.PadScreen ~= nil and Shy.PadScreen.On() and Keys.PadReady() or nil
+		plan.keys = { pick = "skip", was = Held(), pad = pad }
 	end,
 	-- (the list's picks and how you move are noted as they are made: put back if the window closes without Finish)
 	Worn = Held,
@@ -571,6 +623,16 @@ Keys.STEP = {
 			return { { text = "Your keys stay as they are", sub = "your key binds, macros and bars don't change" } }
 		end
 		if not mine or not pick then return { { text = Brief() } } end
+		-- (the gamepad picked: its buttons alone)
+		if plan.keys.pad then
+			local on = Keys.Has(mine.addon, "pad")
+			if pick == "off" then
+				return { { text = on and "Your gamepad buttons are put back" or "Your gamepad buttons stay as they are",
+					sub = on and "every one as it was before" or "set them up any time from /shy keys" } }
+			end
+			return { { text = on and "Your gamepad stays set up" or "Your gamepad is set up",
+				sub = "your class on its buttons. Anything of yours there moves to page 3" } }
+		end
 		local laid = Keys.Has(mine.addon)
 		local says = Hot.Says(pick, plan)
 		if pick == "off" then
@@ -616,10 +678,21 @@ Keys.STEP = {
 		if pick == "skip" and plan.keys.was then Restore(plan.keys.was) end
 		if pick then Book().asked = true end   -- (answered: the next setup starts at No)
 		if not mine or not pick or pick == "skip" then return false end
+		-- The gamepad picked: its buttons alone are laid or put back. The keyboard, its hotkeys and bars stay as they are.
+		if plan.keys.pad then
+			local on = Keys.Has(mine.addon, "pad")
+			if pick == "off" then
+				if on then Keys.Unlay(mine.addon, "pad") end
+			elseif not on then
+				local result = Keys.Lay(mine.addon, mine.jobs, mine.opts, "pad")
+				if result then mine.waiting = result.waiting end
+			end
+			return false
+		end
 		Settle(plan.keys.was)    -- (what was picked in the list: done now, as Finish promises)
 		local laid = Keys.Has(mine.addon)
 		if pick == "off" then
-			if laid then Keys.Unlay(mine.addon) end
+			if laid then Keys.Unlay(mine.addon, "keys") end
 			return false
 		end
 		Keys.SetMode(pick)       -- (keys laid out already are switched at once)
@@ -647,10 +720,10 @@ local function Picked(plan) return plan and plan.keys and plan.keys.pick end
 -- and every key that changes, its old job beside it (nothing is changed unseen). Yes is the recommended way, set up
 -- for you; keeping your own hotkeys, and your keys level by level, are in /shy keys.
 Keys.WALK = {
-	{ id = "keys.move", order = 23.52, walk = "keys", title = "How you move", glyph = "go",
-		ask = "How do you move?", lead = "Your keys are laid out around the hand you move with.",
-		brief = function() return Scheme().name end,
-		Build = Page(function(parent, width) return Keys.Movement(parent, width) end) },
+	{ id = "keys.move", order = 23.52, walk = "keys", title = "How you play", glyph = "go",
+		ask = "How do you play?", lead = "Your keys are laid out around the hand you move with. A gamepad gets a layout of its own.",
+		brief = function(plan) return plan and plan.keys and plan.keys.pad and Keys.SCHEMES.pad.name or Scheme().name end,
+		Build = Page(function(parent, width, plan) return Keys.Movement(parent, width, plan) end) },
 	{ id = "keys.changes", order = 23.53, walk = "keys", title = "What changes", glyph = "link",
 		ask = function(plan)
 			local pick = Picked(plan)
@@ -764,7 +837,8 @@ local function First(page, cut)
 		f.ask:SetPoint("TOPLEFT")
 	end
 	function f:Refresh(kept)
-		local laid = Laid()
+		-- (the gamepad drawn: its own choice stands here whatever the keyboard is, and no question is asked)
+		local laid = Laid() or Keys.Viewing() == "pad"
 		if laid ~= self.laid then
 			self.laid = laid
 			-- (come back to the question: No again, whatever was answered before)
@@ -781,7 +855,7 @@ local function First(page, cut)
 			tall = self.choose:GetHeight()
 		else
 			Question()
-			self.ask:Refresh()
+			self.ask:Refresh(kept)
 			tall = self.ask:GetHeight()
 			if walking then
 				self.walk:ClearAllPoints()
@@ -796,7 +870,7 @@ local function First(page, cut)
 	end
 	-- Left without pressing the button: nothing was set, and what the walk picked goes back.
 	f:HookScript("OnHide", function()
-		if Laid() or not Yes() then return end
+		if Laid() or Keys.Viewing() == "pad" or not Yes() then return end
 		Restore(plan.keys.was)
 		Fresh()
 		if f.ask then f.ask:Refresh() end
@@ -816,12 +890,14 @@ for i, def in ipairs(ROOM_PARTS) do
 		if i > 1 then
 			local rest = built[page].rest
 			rest[#rest + 1], rest[#rest + 2] = head, piece
-			head:SetShown(Laid())
-			piece:SetShown(Laid())
+			local shown = Laid() or Keys.Viewing() == "pad"
+			head:SetShown(shown)
+			piece:SetShown(shown)
 		end
 		-- (read again as the room shows: kept as drawn while nothing it shows has moved)
 		return piece, function() piece:Refresh(true) end
 	end, def.order)
 end
--- (Laid out or put back from anywhere: the room follows.)
+-- (Laid out or put back from anywhere, or the gamepad drawn or let go: the room follows.)
 Shy:On("SHY_KEYS_MODE", function() C_Timer.After(0, Reshape) end)
+Shy:On("SHY_KEYS_SCHEME", function() C_Timer.After(0, Reshape) end)

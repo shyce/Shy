@@ -62,6 +62,8 @@ local pick = { laid = 0, now = {} }
 local pending
 -- A stand-in in your hand (by), where it was taken from (l, b), and the pieces that hang on it.
 local carry = {}
+-- The last plan seated was bare: the stance bar stands on the bars' block, not with the plate.
+local lipped = false
 
 -- Pieces and seats
 
@@ -145,6 +147,7 @@ local function Seat(c)
 	local apart = ns.Pieces ~= nil and ns.Pieces.Apart()
 	local moved = false   -- returned: some piece was given another home or scale
 	local below           -- the foot of what waits under the group so far
+	lipped = c ~= nil and c.bare == true
 	for _, piece in ipairs(pieces) do
 		local home, loose = nil, ns.char.loose[piece.key]
 		if c and not loose and ns.Layout.WasSeated(piece.key) then
@@ -210,8 +213,9 @@ function Union(c)
 	local l, b, r, t = box[1], box[2], box[3], box[4]
 	for _, def in ipairs(ns.Layout.ROWS) do
 		local key = def.key
-		-- Tracked bars with a home of their own are no part of it: they have their own stand-in (BarsHome).
-		if not ns.char.loose[key] and not (key == "bars" and c.barsApart) then
+		-- Tracked bars with a home of their own are no part of it: they have their own stand-in (BarsHome). Nor is the
+		-- stance bar on the bars' block (a bare plan: Layout.lua's Bare).
+		if not ns.char.loose[key] and not (key == "bars" and c.barsApart) and not (key == "stances" and c.bare) then
 			-- The cast bar and the display are the cockpit's while it holds them, shown or not;
 			-- the rest only while something of theirs is on screen.
 			local held = (key == "cast" or key == "display") and T:CockpitHolds(key) or ns.Layout.RowRect(def) ~= nil
@@ -395,7 +399,9 @@ local function Moving(box)
 	local alone = box == bars
 	for _, piece in ipairs(pieces) do
 		local theirs = piece.key == "bars" and barsHome ~= nil
-		if piece.box.given and theirs == alone then HangOn(piece.box, box) end
+		-- (On the bars' block in a bare plan, the stance bar and the totems stay there.)
+		local onBlock = lipped and (piece.key == "stances" or piece.key == "totems")
+		if piece.box.given and theirs == alone and not onBlock then HangOn(piece.box, box) end
 	end
 	if not alone then
 		for _, id in pairs(OWN) do HangOn(HUD.Find(id), box) end
@@ -407,12 +413,12 @@ end
 -- The tracked bars' stand-in dropped: their home is where it lies (the wheel doesn't size them).
 local function MovedBars()
 	Unhang(bars)
-	local saved = Shy.core.db.hud[BARS_ID]
-	if saved and saved.x and ns.Layout.Plated() then
+	local saved = HUD.Spot(bars)
+	if saved and ns.Layout.Plated() then
 		local scale = saved.scale or 1
 		TakeBars(saved.x * scale, saved.y * scale)
 	end
-	Shy.core.db.hud[BARS_ID] = nil
+	HUD.Forget(bars, true)
 	bars:SetScale(1)
 	M.Sync()
 end
@@ -422,15 +428,15 @@ local function Moved(box)
 	if box == bars then return MovedBars() end
 	if box ~= handle then return end
 	Unhang(handle)
-	local saved = Shy.core.db.hud[ID]
+	local saved = HUD.Spot(handle)
 	local sized = false
-	if saved and saved.x and ns.Layout.Plated() then
+	if saved and ns.Layout.Plated() then
 		local scale = saved.scale or 1
 		sized = math.abs(scale - 1) > 0.001
 		Take(saved.x * scale, saved.y * scale, scale)
 	end
 	-- The stand-in keeps no position of its own: its home is the cockpit.
-	Shy.core.db.hud[ID] = nil
+	HUD.Forget(handle, true)
 	if sized then
 		T:Apply()   -- the size is a setting: every drawing of the vessel follows
 	else
@@ -565,7 +571,7 @@ function M.PutBack()
 	if not L.IsActive() then return false end
 	local now = pick.aim or Worn()
 	local ok, why = Wear({ on = true, style = now.style, size = now.size, laid = pick.laid + 1 }, {}, function()
-		if HUD.IsUnlocked() then Noted("put the console back") else Keep() end
+		if HUD.IsUnlocked() then Noted("put our layout back") else Keep() end
 	end)
 	if not ok then L.Report(ok, why) end
 	Paint()
@@ -596,7 +602,7 @@ local function Put(kept)
 end
 
 if HUD.Undo and HUD.Undo.Keeper then
-	HUD.Undo.Keeper({ id = TAB.KEEPER, title = "the console", take = function() return pick.aim or Worn() end, put = Put })
+	HUD.Undo.Keeper({ id = TAB.KEEPER, title = "our layout", take = function() return pick.aim or Worn() end, put = Put })
 end
 
 -- Saved, or nothing of it waits any longer: what is on the screen is kept.
@@ -643,7 +649,7 @@ function M.ConsoleTab(parent)
 	local back = UI.Button(f, "Put it back", TAB.BACK, function() M.PutBack() end)
 	back:SetHeight(TAB.ROW)
 	back:SetPoint("BOTTOMRIGHT")
-	UI.Help(back, "Put it back", "Every piece goes back to its place and size in this console.")
+	UI.Help(back, "Put it back", "Every piece goes back to its place and size in this layout.")
 	f.name, f.sizes, f.back = name, sizes, back
 
 	local made, gallery, wide, tall = {}, nil, 0, 0
@@ -671,7 +677,7 @@ function M.ConsoleTab(parent)
 		end
 		local across = max(1, math.floor((width - TAB.BAR + TAB.GAP) / (TAB.CARD + TAB.GAP)))
 		g = P.Gallery(f, width, 1, { head = false, legend = false, perRow = across, search = "Search",
-			none = "No console has all of that.", pick = function(id) M.Pick("style", id) end })
+			none = "No layout has all of that.", pick = function(id) M.Pick("style", id) end })
 		g:Hide()
 		g.search:Hide()
 		made[key] = g
@@ -770,8 +776,6 @@ local function Leave()
 end
 
 function M.Start()
-	-- Discard a position left by a logout mid-drag.
-	Shy.core.db.hud[ID] = nil
 	local box = ns.Layout.BOX
 	handle = HUD.Create({
 		id = ID, title = "Cooldown manager", group = "screen",
@@ -783,8 +787,9 @@ function M.Start()
 	})
 	M.handle = handle
 	handle.menu = Menu
+	-- (A place left by a logout mid-drag let go of.)
+	HUD.Forget(handle, true)
 	-- The tracked bars' own stand-in, over their home in a layout by role; dragged, their home moves.
-	Shy.core.db.hud[BARS_ID] = nil
 	bars = HUD.Create({
 		id = BARS_ID, title = "Tracked bars", group = "trackers",
 		width = 240, height = 40,
@@ -793,6 +798,7 @@ function M.Start()
 		away = function() return barsHome == nil or (ns.Pieces ~= nil and ns.Pieces.Apart()) end,
 	})
 	M.bars = bars
+	HUD.Forget(bars, true)
 	bars.ownSize = true
 	-- (Their place as dragged is let go, as the core's reset is: marked and asked twice. Greyed while they stand
 	-- where they belong.)
@@ -826,7 +832,12 @@ function M.Start()
 		end
 	end)
 	Shy:On("SHY_HUD_MOVING", Moving)
-	Shy:On("SHY_HUD_MOVED", Moved)
+	Shy:On("SHY_HUD_MOVED", function(box)
+		-- (Over the game's own layout the tracked bars stand beside your frame: moved, they follow it.)
+		if box and (box.id == "shyframes-player" or box.id == "game.PlayerFrame") and ns.char.plate then M.Touch() end
+		return Moved(box)
+	end)
+	Shy:On("SHY_PAD_HOMES", M.Touch)
 
 	local driver = CreateFrame("Frame")
 	for _, event in ipairs(EVENTS) do driver:RegisterEvent(event) end
@@ -834,5 +845,5 @@ function M.Start()
 	driver:SetScript("OnEvent", M.Touch)
 	EventRegistry:RegisterCallback("EditMode.Exit", M.Touch, M)
 	M.Sync()
-	if Shy.Layouts and Shy.Layouts.Tab then Shy.Layouts.Tab("console", "Console", M.ConsoleTab) end
+	if Shy.Layouts and Shy.Layouts.Tab then Shy.Layouts.Tab("console", "Our layouts", M.ConsoleTab) end
 end

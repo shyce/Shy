@@ -6,8 +6,9 @@
 --   auto    use the place the console layout reserves (ShyDock's PanelPlace). Without ShyDock: "own"
 --   own     both bars docked under the minimap, the second over the first. What else is docked there (the quests)
 --           stands under them
---   split   the second bar docked under chat, the first under the damage meter (under the minimap without ShyDock's
---           console)
+--   split   the second bar docked under chat, the first under the second chat window where the layout has one, else
+--           under the damage meter while the console seats it or it stands as chat's pair (the gamepad's screen),
+--           else under the minimap
 --   under   one bar, rendered as the last row of ShyXP's piece under the action bars. Falls back to "own" when
 --           ShyXP is missing or the game's own bars use that row
 --   top     one bar docked to the top of the screen, as wide as the screen
@@ -151,8 +152,7 @@ B.Data, B.Mine = Db, Mine
 function B.Wanted()
 	local place = T.db.place
 	if place ~= "auto" then return place end
-	local dock = Shy.addons.Dock
-	return dock and dock.PanelPlace and dock:PanelPlace() or "own"
+	return Shy.Console.PanelPlace() or "own"
 end
 
 -- Whether the bar is rendered in ShyXP's row under the action bars. True only while ShyXP has that row free.
@@ -180,22 +180,29 @@ local function Second() return Db().second ~= false end
 -- Whether the second bar ("left") is shown: the setting is on and the layout has room for two bars.
 local function Left() return PAIR[B.Place()] == true and Second() end
 
--- The room ShyDock's console keeps under chat and under the damage meter: the height of the taller of the two bar
--- stacks docked there, seams included. nil when no bar is docked under either.
+-- The room ShyDock's console keeps under chat, the second chat and the damage meter: the height of the tallest of the
+-- bar stacks docked there, seams included. nil when no bar is docked under any. Second, the room under the meter
+-- alone: it may stand on another window's roof, where only its own bars ask for room.
 -- Counted by the piece each bar is docked to, not by where it landed: a bar with no room under chat yet stands over
 -- it, and comes down once the console has made the room.
 function B.Room()
 	if T.asleep then return nil end
 	local hud = Shy.HUD
-	local chat, meter = 0, 0
+	local chat, second, meter = 0, 0, 0
 	for _, box in pairs(boxes) do
 		if hud.TakesRoom(box) then
-			local to = B.DockedTo(box)
-			if to == "chat" then chat = chat + K.tall + K.seam elseif to == "meter" then meter = meter + K.tall + K.seam end
+			local to, tall = B.DockedTo(box), K.tall + K.seam
+			if to == "chat" then
+				chat = chat + tall
+			elseif to == "second" then
+				second = second + tall
+			elseif to == "meter" then
+				meter = meter + tall
+			end
 		end
 	end
-	local room = math.max(chat, meter)
-	return room > 0 and room or nil
+	local room = math.max(chat, second, meter)
+	return room > 0 and room or nil, meter > 0 and meter or nil
 end
 
 function B.Live(key) return live[key] ~= nil end
@@ -453,9 +460,8 @@ B.Claim, B.ClaimFor = Claim, ClaimFor
 function B.Layout()
 	local place = B.Place() or "own"
 	if T.db.place == "auto" then
-		local dock = Shy.addons.Dock
-		local now = dock and dock.Layout and dock:Layout()
-		if now and now.style and dock.PanelPlace and dock:PanelPlace() == place then return now.style end
+		local now = Shy.Console.Layout()
+		if now and now.style and Shy.Console.PanelPlace() == place then return now.style end
 	end
 	return place
 end
@@ -2497,9 +2503,10 @@ local function Adopted(frame)
 	return frame and Shy.HUD.Adopted(frame) or nil
 end
 
+-- The damage meter, while the console seats it or it stands as chat's pair (the gamepad's screen too).
 local function Meter()
-	local dock, meter = Shy.addons.Dock, _G.DamageMeter
-	if not (meter and dock and dock.ConsoleActive and dock:ConsoleActive()) then return nil end
+	local meter = _G.DamageMeter
+	if not (meter and (Shy.Console.Active() or Shy.Console.MeterHomed())) then return nil end
 	local shown = meter:IsShown()
 	if issecretvalue(shown) or not shown then return nil end
 	return Adopted(meter)
@@ -2507,7 +2514,12 @@ end
 
 local function Map() return Adopted(MinimapCluster) end
 local function Chat() return Adopted(ChatFrame1) end
-local function Stats() return Meter() or Map() end
+-- The second chat window, while the layout has a home for one and it is up (ShyChat).
+local function SecondChat()
+	local box = Shy.Console.Active() and Shy.HUD.Find("shychat.second") or nil
+	return box and box:IsShown() and box or nil
+end
+local function Stats() return SecondChat() or Meter() or Map() end
 
 local function Top() return Shy.HUD.ScreenEdge and Shy.HUD.ScreenEdge("top") or nil end
 local function Foot() return Shy.HUD.ScreenEdge and Shy.HUD.ScreenEdge("foot") or nil end
@@ -2519,6 +2531,7 @@ B.DOCKS = {
 	{ key = "foot", text = "Bottom of the screen", short = "Bottom", host = Foot },
 	{ key = "map", text = "Under the map", short = "Map", host = Map },
 	{ key = "chat", text = "Under chat", short = "Chat", host = Chat },
+	{ key = "second", text = "Under your second chat", short = "Second chat", host = SecondChat },
 	{ key = "meter", text = "Under the damage meter", short = "Meter", host = Meter },
 }
 -- The piece of a B.DOCKS key, nil while it is not on the screen.
@@ -2712,7 +2725,7 @@ function B.NewRows(root, line)
 	line = line or B.Lead()
 	if not line then return end
 	if not B.Slot() then
-		root:CreateInfo(B.FULL)
+		root:CreateButton(B.FULL):SetEnabled(false)
 		return
 	end
 	root:CreateSection("Start it with")
@@ -3044,8 +3057,9 @@ local function EditPanel(box)
 				UI.DropMenu(self, function(root) B.BarRows(root, line) end)
 			end)
 			if box.shyPanel == "right" then
-				own.second = group:Checkbox(panel, "Second bar", Second, function(on) Put("second", on) end,
-					{ desc = "A second bar for your friends, gold and bags. Off, they join this one." })
+				own.second = group:SwitchRow(panel, "Second bar", Second, function(on) Put("second", on) end,
+					{ desc = "A second bar for your friends, gold and bags. Off, they join this one.", width = width,
+						height = 20, size = UI.TYPE.body })
 			end
 			panel.shyPanel[box] = own
 		end
@@ -3055,8 +3069,8 @@ local function EditPanel(box)
 			if Panel.Fits(plugin) then
 				local tick = own.ticks[plugin.id]
 				if not tick then
-					tick = group:Checkbox(panel, plugin.label or plugin.id, function() return Shows(line, plugin) end,
-						function(on) B.Pick(line, plugin, on) end, { desc = plugin.desc })
+					tick = group:SwitchRow(panel, plugin.label or plugin.id, function() return Shows(line, plugin) end,
+						function(on) B.Pick(line, plugin, on) end, { desc = plugin.desc, width = width, height = 20, size = UI.TYPE.body })
 					own.ticks[plugin.id] = tick
 				end
 				place(tick, 20)
@@ -3105,7 +3119,7 @@ function B.Extra(key)
 		shown = Up, away = function() return T.asleep or live[key] == nil end,
 		empty = function() return not Up() end,
 		grip = { flow = true, wide = true, min = { K.small, K.tall }, max = { K.most, K.tall }, points = { "LEFT", "RIGHT" } },
-		grab = true, stack = true,
+		grab = true, stack = true, apart = true,
 		-- (While another bar has a gap open for it, a drop joins that bar: the core shows and takes no seat meanwhile.)
 		claims = function() return hand.target ~= nil and hand.box ~= nil and hand.box == boxes[key] end,
 	}))
@@ -3156,7 +3170,8 @@ end
 -- since it was last fired. In the "under" layout the bar is a row of ShyXP's piece: the event makes ShyXP lay that
 -- row out again. ShyDock refits its console for the room.
 function B.Told()
-	local now = (B.Place() or "off") .. " " .. B.Wanted() .. " " .. (B.Room() or 0)
+	local room, meter = B.Room()
+	local now = (B.Place() or "off") .. " " .. B.Wanted() .. " " .. (room or 0) .. " " .. (meter or 0)
 	if now ~= placed then
 		placed = now
 		Shy:Fire("SHY_PANEL_PLACE")
@@ -3167,7 +3182,9 @@ end
 -- that names none for the second bar shows one bar.
 local HOME = {
 	own = { right = Map, left = Map, says = "Under the map" },
-	split = { right = Stats, left = Chat, says = function() return Meter() and "Under the damage meter" or "Under the map" end,
+	split = { right = Stats, left = Chat, says = function()
+		return SecondChat() and "Under your second chat" or Meter() and "Under the damage meter" or "Under the map"
+	end,
 		left_says = "Under chat" },
 	top = { right = Top, says = "Top of the screen" },
 	foot = { right = Foot, says = "Bottom of the screen" },
@@ -3199,7 +3216,7 @@ function B.Start()
 		shown = Main, away = function() return not Main() end,
 		dock = { to = Home("right"), side = "BOTTOM", wide = true, label = HomeSays("right") },
 		grip = { flow = true, min = { K.fewest, K.tall }, max = { K.most, K.tall }, points = { "LEFT", "RIGHT" } },
-		grab = true, stack = true,
+		grab = true, stack = true, apart = true,
 	}))
 	Make("left", Shy.HUD.Create({
 		id = "shypanel.left", group = "screen", addon = ADDON, title = "Second info bar", shows = true,
@@ -3208,12 +3225,17 @@ function B.Start()
 		switch = { get = Second, set = function(on) Put("second", on) end },
 		dock = { to = Home("left"), side = "BOTTOM", wide = true, label = HomeSays("left") },
 		grip = { flow = true, min = { K.fewest, K.tall }, max = { K.most, K.tall }, points = { "LEFT", "RIGHT" } },
-		grab = true, stack = true,
+		grab = true, stack = true, apart = true,
 	}))
 	B.Apply()
-	-- (A bar docked or freed under chat or the meter changes the room the console keeps there.)
+	-- (A bar docked or freed under chat, the second chat or the meter changes the room the console keeps there.)
 	Shy:On("SHY_HUD_STACK", function(host)
-		if host == Chat() or host == Meter() then B.Told() end
+		if host == Chat() or host == Meter() or host == SecondChat() then B.Told() end
+	end)
+	-- (The second chat came or went: the bar made to stand under it goes there, or back under the meter.)
+	Shy:On("SHY_SECOND_CHAT", function()
+		for _, which in ipairs(MAIN) do Shy.HUD.Apply(boxes[which]) end
+		B.Told()
 	end)
 
 	-- Dragging a whole extra bar: from Edit Mode, from the bar's background, or from its only plugin. While the core
@@ -3329,12 +3351,24 @@ function B.Start()
 	-- ShyXP's bars moved, or ShyDock's console was shown or hidden. The row under the action bars may now be free
 	-- or taken, and the piece each main bar is made to dock to may have changed (the meter or the minimap).
 	Shy:On("SHY_XP_PLACE", B.Apply)
-	Shy:On("SHY_CONSOLE", function()
+	-- (Also the meter come to chat's side or gone from it.)
+	local function Rehome()
 		B.Apply()
 		for _, which in ipairs(MAIN) do
 			if boxes[which] then Shy.HUD.Apply(boxes[which]) end
 		end
-	end)
+	end
+	for _, event in ipairs({ "SHY_CONSOLE", "SHY_METER_HOMED" }) do Shy:On(event, Rehome) end
+	-- (Our cooldown manager put on the gamepad's screen or taken off: the place it wants turned, so the bars follow.
+	-- Only then: the plate tells of every cast.)
+	local wanted = B.Wanted()
+	local function Turned()
+		local now = B.Wanted()
+		if now == wanted then return end
+		wanted = now
+		Rehome()
+	end
+	for _, event in ipairs({ "SHY_COCKPIT", "SHY_HUD_LAYOUT" }) do Shy:On(event, Turned) end
 	-- (A main bar's "Reset place and size": this layout's bars go back on its set as well.)
 	-- (Reset place and size on a main bar: the layout's bars as they start too. Its place alone, or its size, not.)
 	Shy:On("SHY_HUD_RESET", function(box, what)

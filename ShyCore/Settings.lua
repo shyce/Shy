@@ -1,6 +1,7 @@
 -- Shy.Settings: every setting of every addon in one list, the /shy window's Settings room. An addon column down
--- its left, the list beside it. The window's one field, over its rail, looks through this list from any room: a
--- setting, an addon's command, a page of the window (a door) and a part to turn on (its own row of Home's list).
+-- its left, the list beside it (a narrow window: the list alone, a button over it goes to an addon). The window's
+-- one field, over its rail, looks through this list from any room: a setting, an addon's command, a page of the
+-- window (a door) and a part to turn on (its own row of Home's list).
 --
 -- An addon tells its settings as a list, top down, in its own Options.lua:
 --
@@ -87,11 +88,11 @@ local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, ma
 -- FEW: a choice of this many at most stands side by side, where every word fits; SEG, SEG_LETTER: a side's
 -- width, and what each letter of its longest word adds. CONTROL: the widest a choice side by side is; GROOVE: a slider's
 -- groove (its value stands before it, as wide as it needs); ROOM: between a row's words and its control; BACK: the
--- scroll bar's own track, all of its room the list keeps clear (a row's way back stands between its control and it). EASE: how fast the column's mark glides, per second. LETTER: about how wide a letter of a sentence is, to cut one to its line. READ: ms a
--- frame spent reading words into the search. SURE: a sentence this many times shorter or longer than its line,
+-- scroll bar's own track, all of its room the list keeps clear (a row's way back stands between its control and it). EASE: how fast the column's mark glides, per second. LETTER: about how wide a letter of a sentence is, to cut one to its line. READ: ms of
+-- reading words into the search between looks at the turn's time. SURE: a sentence this many times shorter or longer than its line,
 -- by its letters, is one line or two without being measured. STEP: ms a frame a piece of your own of many parts
--- is made in.
-local S = { TOP = 40, NAV = 164, GAP = 20, BAR = 14, LINE = 22, CAP = 24, HEAD = 50, SECTION = 30, ROW = 28, SAYS = 13,
+-- is made in. NARROW: in a room under that wide the column goes, and a button JUMP wide stands over the list instead.
+local S = { TOP = 40, NARROW = 620, JUMP = 180, NAV = 164, GAP = 20, BAR = 14, LINE = 22, CAP = 24, HEAD = 50, SECTION = 30, ROW = 28, SAYS = 13,
 	TAIL = 18, PAD = 14, CONTROL = 220, GROOVE = 168, ROOM = 18, BACK = 4, FIELD = 28, COUNT = 96, EASE = 14, MARK = 2, LETTER = 5.6, READ = 1, SURE = 1.3,
 	SWITCH = 36, SWATCH = 38, PICK = 180, BUTTON = 96, NOTE = 8, SUB = 16, FEW = 3, SEG = 22, SEG_LETTER = 8, STEP = 2 }
 local KEPT = { toggle = true, slider = true, choice = true, color = true, text = true }
@@ -504,8 +505,9 @@ local function Model()
 	return model
 end
 
--- The words of every setting read into the search, as far as `ms` allows (all of them unless told). Done a
--- little a frame once the room is open, and finished at the first letter typed if it isn't yet. True when done.
+-- The words of every setting read into the search, as far as `ms` allows (all of them unless told). Read ahead in
+-- turns once the window's field takes the keys (Settings.ReadAhead), and finished at the first letter typed if it
+-- isn't yet. True when done.
 local READ = { { "", 1 }, { "", 0.7 }, { "", 0.5 }, { "", 0.4 } }
 local function Index(ms)
 	local docs, index = model.docs, model.index
@@ -521,6 +523,22 @@ local function Index(ms)
 		if ms and debugprofilestop() - from >= ms then break end
 	end
 	return model.indexed >= #docs
+end
+
+-- The words read ahead in the family's turns: READ ms at a time while this frame's turn has room, the rest asked
+-- for again. Nothing is read while nobody looks for anything.
+local ReadAhead
+ReadAhead = Shy.Clocked("settings: words read for the search", function()
+	Model()
+	while not Index(S.READ) do
+		if not Shy.Turns.Room() then
+			Shy.Turns.Do(ReadAhead, model, Shy.Turns.RANK.first)
+			return
+		end
+	end
+end)
+function Settings.ReadAhead()
+	Shy.Turns.Do(ReadAhead, model, Shy.Turns.RANK.first)
 end
 
 function Settings.Groups() return Model().groups end
@@ -1607,6 +1625,7 @@ local function Spy(offset)
 	if at == room.at then return end
 	local was = room.at
 	room.at = at
+	if at then room.jump:SetLabel(at.title) end
 	if was and was.line then was.line:Paint() end
 	local mark = room.mark
 	if not (at and at.line) then
@@ -1632,6 +1651,11 @@ local function Write(words, text)
 	if words.wrote == text then return end
 	words.wrote = text
 	words:SetText(text)
+end
+
+-- What the list shows, over it. (Narrow, nothing: the button there names the addon in sight, the field what you look for.)
+local function Said()
+	Write(room.said, room.tight and "" or Searching() and "Looking for \"" .. room.query .. "\"" or "Every setting, addon by addon")
 end
 
 -- Whether the list holds what it last laid, row for row at the same heights (kept in `flowed`).
@@ -1663,15 +1687,14 @@ local function Fill(fresh, cut)
 	local searching = Searching()
 	if searching then
 		items, total = Results()
-		Write(room.said, "Looking for \"" .. room.query .. "\"")
 		Write(room.count, total == 0 and "" or total == 1 and "1 found" or (total .. " found"))
 		if total == 0 then Write(room.empty, "Nothing found for \"" .. room.query .. "\". Try another word.") end
 	else
 		items = Browse(cut)
 		if not items then return false end   -- (read again whole while this one waited its turn)
-		Write(room.said, "Every setting, addon by addon")
 		Write(room.count, Settings.Count() .. " settings")   -- (counted again if the list was told anew)
 	end
+	Said()
 	local empty = searching and total == 0 or false
 	if room.emptied ~= empty then
 		room.emptied = empty
@@ -1698,8 +1721,40 @@ local function Fill(fresh, cut)
 	for i = 1, room.navN or 0 do room.lines[i]:Paint() end
 end
 
+-- A narrow room: the addon column gives its width to the list, and a button over it goes to an addon instead.
+local function Tight(on)
+	if room.tight == on then return end
+	room.tight = on
+	room.nav:SetShown(not on)
+	room.rule:SetShown(not on)
+	room.jump:SetShown(on)
+	room.said:SetPoint("LEFT", room.host, "TOPLEFT", on and S.JUMP + 12 or 2, -S.FIELD / 2)
+	room.list.scroll:SetPoint("TOPLEFT", on and 0 or S.NAV + S.GAP / 2 + 2, -S.TOP)
+	Said()
+end
+
+-- The button's menu: the column's captions and lines, the addon in sight ticked.
+local function Jumps()
+	local list, category = {}, false
+	for _, group in ipairs(model.groups) do
+		if not group.door then
+			if group.category ~= category and group.category then
+				list[#list + 1] = { heading = group.category, section = true }
+			end
+			category = group.category
+			local found = Searching() and group.found or 0
+			list[#list + 1] = { text = group.title, on = room.at == group, disabled = not group.shown,
+				detail = found > 0 and tostring(found) or nil,
+				click = function() room.list:Go(group.head.y or 0) end }
+		end
+	end
+	return list
+end
+
 local function Lay(wide, tall)
-	local left = S.NAV + S.GAP / 2 + 2
+	local tight = wide < S.NARROW
+	Tight(tight)
+	local left = tight and 0 or S.NAV + S.GAP / 2 + 2
 	local listW = wide - left - S.BAR
 	local under = tall - S.TOP
 	if room.wide == wide and room.tall == tall then return end
@@ -1758,26 +1813,25 @@ local function Create()
 	rule:SetWidth(1)
 	rule:SetPoint("TOPLEFT", S.NAV + S.GAP / 2, -S.TOP)
 	rule:SetPoint("BOTTOM", host, "BOTTOM", 0, 0)
+	room.rule = rule
+	room.jump = UI.MenuButton(host, { plate = true, width = S.JUMP, height = S.FIELD - 2, items = Jumps })
+	room.jump:SetPoint("LEFT", host, "TOPLEFT", 0, -S.FIELD / 2)
+	room.jump:Hide()
 
 	room.listW = 400
 	room.list = UI.List(host, 400, 300, { draw = Draw, over = Over, onPlace = Spy, bar = S.BACK })
 	room.list.scroll:SetPoint("TOPLEFT", S.NAV + S.GAP / 2 + 2, -S.TOP)
+	-- (On a gamepad the pad starts on the list's first row, not on the addon column.)
+	UI.PadFirst(host, function() return UI.PadStart(room.list.scroll) end)
 	room.empty = UI.Text(host, "", UI.TYPE.label, false, C.dim)
 	room.empty:SetPoint("TOP", room.list.scroll, "TOP", 0, -60)
 	room.empty:Hide()
 	room.measure = UI.Text(host, "", UI.TYPE.note)
 	room.measure:Hide()
-	-- The search's words, read a millisecond a frame while the room is open and there are some left.
-	room.reader = CreateFrame("Frame", nil, host)
-	room.reader:Hide()
-	room.reader:SetScript("OnUpdate", Shy.Clocked("settings: words read for the search", function(self)
-		if Index(S.READ) then self:Hide() end
-	end))
-	-- (Let go when asked: read again a little a frame while the room is open, or whole at the next letter typed.)
+	-- (Let go when asked: read again once the window's field takes the keys, or whole at the next letter typed.)
 	if Shy.Memory then Shy.Memory.Cache("settings: the search's words", function()
 		if not model.index then return end
 		model.index, model.indexed = Search.New(), 0
-		if room.host:IsVisible() then room.reader:Show() end
 	end, function() return model.index and model.index:Size() or 0 end) end
 	host:SetScript("OnShow", function() Hears(true) end)
 	host:SetScript("OnHide", function() Hears(false) end)
@@ -1838,7 +1892,6 @@ Shy.HubSection("settings", function(page)
 		Nav()
 		-- (The first reading may be cut into the window's turns. An addon asked for meanwhile is gone to after it.)
 		Fill(nil, first)
-		if not Index(0) then room.reader:Show() end
 		local asked = room.asked
 		room.asked = nil
 		if asked then Settings.Show(asked) end

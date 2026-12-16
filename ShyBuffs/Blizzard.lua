@@ -67,6 +67,17 @@ events:SetScript("OnEvent", function()
 	end
 end)
 
+-- The gamepad's shortcut to your buffs (both shoulders held, Y): with the game's rows stood down it would hand over
+-- one out of sight, so the shelf is handed over in its place (the core's UI.PadShortcut): its buffs, else its debuffs.
+-- With the game's buffs up, the shortcut is the game's own.
+Shy.UI.PadShortcut("BUFFS", function()
+	if not B.IsDown("BuffFrame") then return nil end
+	local shelf = Shy.HUD.Find("shybuffs-shelf")
+	if shelf and shelf:IsVisible() then return shelf end
+	local debuffs = B.IsDown("DebuffFrame") and Shy.HUD.Find("shybuffs-debuffs")
+	if debuffs and debuffs:IsVisible() then return debuffs end
+end, { BuffFrame, DebuffFrame })
+
 function B.Apply()
 	if InCombatLockdown() then
 		waiting = true

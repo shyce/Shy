@@ -476,6 +476,7 @@ for i = 1, 4 do EDGE[#EDGE + 1] = "leatherCorner" .. i end
 
 UI.LookKind("stitched", {
 	name = "Stitched",
+	docks = "ornate",
 	-- A saddle stitch in your color.
 	divider = { lines = { { 0, "accent", 0.85 } }, dash = { 2, 2 }, tall = 0.7, fade = 0.3 },
 	strength = 85,

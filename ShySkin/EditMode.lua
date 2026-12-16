@@ -44,8 +44,7 @@ local function Look(selection)
 	local box = HUD.Adopted(frame)
 	local seated = box ~= nil and box.still == true and box.given ~= nil
 	-- The main bar's gryphons, hidden by the console's layout: Edit Mode shows them anyway, so they are faded.
-	local dock = Shy.addons.Dock
-	local gone = frame.system == END_CAP and frame.isVisible == false and dock ~= nil and dock.ConsoleActive ~= nil and dock:ConsoleActive()
+	local gone = frame.system == END_CAP and frame.isVisible == false and Shy.Console.Active()
 	if on and gone then module.kit:Fade(frame, 0) end
 	o:SetShown(on and not faded and not seated and not gone)
 	if on then

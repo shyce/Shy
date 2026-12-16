@@ -10,6 +10,9 @@
 -- The slim piece: round the pet bar wherever else it stands (until the console's layout is in use, or in one
 -- written before the deck), and round the stance bar until then (in use, the cooldown manager holds your stances).
 --
+-- On bars of ours (ShyBars) neither is drawn: the pet and stance bars stand in the core's group housings
+-- (Shy.Housings.Groups), their own hung from the bar, or the group's they are docked in.
+--
 -- Like the racks, each follows its bar by reading its rectangle: never anchored to it (the bar is protected) and
 -- never drawn on it (a bar measures its regions to lay out). The deck stands where the layout in use wrote the
 -- pet bar, never where a newer plan would: a layout waiting for its update keeps what it has.
@@ -46,7 +49,7 @@ local function Measure(def)
 	local piece = def.piece
 	local left = Console.Rect(_G[def.bar])
 	if left == false then return end   -- secret rect: keep the last place
-	if not left or not ns.Housed() or not def.wears(ns.Layout.IsActive()) then
+	if not left or not ns.Housed() or ns.Housing.Grouped() or not def.wears(ns.Layout.IsActive()) then
 		piece:Hide()
 		return
 	end
@@ -73,7 +76,9 @@ end
 -- Read out of a fight only (a fight keeps what there was).
 local function Written()
 	local L = ns.Layout
-	if not (ns.Housed() and L.IsActive() and (ns.char.shape or 0) >= ns.Layout.SINCE.pet) then return nil end
+	if not (ns.Housed() and L.IsActive() and (ns.char.shape or 0) >= ns.Layout.SINCE.pet) or ns.Housing.Grouped() then
+		return nil
+	end
 	local point, x, y = L.PlacedAt(Enum.EditModeSystem.ActionBar, Enum.EditModeActionBarSystemIndices.PetActionBar)
 	local wide = Console.PET.row.width
 	if point == "BOTTOM" then return { x - wide / 2 - Console.PAD, x + wide / 2 + Console.PAD, y, home = x - wide / 2 } end
@@ -230,5 +235,9 @@ function B.Start()
 		B.Touch()
 	end, B)
 	Shy:On("SHY_CONSOLE", B.Touch)
+	-- (Bars of ours came or went: the core's housings take over, or give back. A page turned alone changes nothing here.)
+	Shy:On("SHY_BARS", function(what)
+		if not ns.Paged(what) then B.Touch() end
+	end)
 	B.Apply()
 end

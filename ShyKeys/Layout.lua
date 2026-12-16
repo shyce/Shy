@@ -240,6 +240,13 @@ end
 -- character, and on every forced run: each thing of yours known by one first button (the lowest), and one copy of
 -- it on the bars. Forced, the layout's own bars are swept too: any other copy of it there goes.
 --   -> how many copies went
+-- The gamepad's buttons stand past every bar of the keyboard: a slot there is the gamepad's.
+local function OnPad(slot)
+	return slot > MULTIBAR_7_ACTIONBAR_PAGE * NUM_ACTIONBAR_BUTTONS
+end
+
+-- (Each surface is mended on its own: the same thing of yours on a key's button and on a gamepad button is two.
+-- forced sweeps the keyboard's bars: only while the keyboard is laid out.)
 local MENDED = 1
 local function Mend(before, forced)
 	if not forced and (before.mended or 0) >= MENDED then return 0 end
@@ -254,15 +261,16 @@ local function Mend(before, forced)
 		table.sort(bars)
 	end
 	local jobs = {}              -- the buttons a job stands on: the item it stands as there is the job's, not a copy
-	for _, slots in ipairs({ before.placed, before.pinned }) do
+	local pad = before.pad or EMPTY
+	for _, slots in ipairs({ before.placed, before.pinned, pad.placed or EMPTY, pad.pinned or EMPTY }) do
 		for _, at in pairs(slots) do
 			for _, slot in ipairs(at) do jobs[slot] = true end
 		end
 	end
-	local firsts = {}            -- "kind:id" -> the buttons written down as its first, lowest first
+	local firsts = {}            -- "surface:kind:id" -> the buttons written down as its first, lowest first
 	for slot, held in pairs(before.slots) do
 		if held then
-			local id = held[1] .. ":" .. tostring(held[2])
+			local id = (OnPad(slot) and "pad:" or "") .. held[1] .. ":" .. tostring(held[2])
 			firsts[id] = firsts[id] or {}
 			table.insert(firsts[id], slot)
 		end
@@ -286,7 +294,9 @@ local function Mend(before, forced)
 				Look(home)
 			end
 		end
-		for _, slot in ipairs(bars) do Look(slot) end
+		if not OnPad(first) then
+			for _, slot in ipairs(bars) do Look(slot) end
+		end
 		for n = 2, #slots do before.slots[slots[n]] = false end
 		table.sort(copies)
 		local kept = copies[1]
@@ -317,23 +327,37 @@ end
 -- Q's comes to Q), else the next in order; that job goes home when the key's own arrives. A job from the bags stays where it is (and keeps its
 -- key while its macro still names what it last held: the button shows what to buy).
 local KeyOf                  -- (the key that presses a button: below)
-local function Seat(jobs, opts, made, best, learns, known, pinned, last)
+local function Seat(jobs, opts, made, best, learns, known, pinned, last, surface)
 	pinned = pinned or {}    -- (a job you moved stays where you put it: it takes no other key)
+	-- (surface: the gamepad's, or nil for the keyboard: which keys are easy, what presses a button, the key beside one)
+	local Can, Beside, KeyAtSlots = Pressable, nil, KeyOf
+	if surface then Can, Beside, KeyAtSlots = surface.Pressable, surface.Sibling, surface.KeyOf end
 	local seats, waits, abilities, stays = {}, {}, {}, {}
-	for _, job in ipairs(jobs) do
-		local ready, does = Ready(job, best, learns, known, opts.shifts)
-		if ready and does and not job.supply and job.shared ~= true then
-			local taken = job.shared == "stays" and stays or abilities
-			local own = false
-			for _, name in ipairs(does) do
-				if not taken[name] then own = true end
-			end
-			if own then
-				for _, name in ipairs(does) do taken[name] = true end
-			else
-				ready = false
+	-- (Jobs that stand as the spell itself claim their abilities after every macro job, so a macro that still falls
+	-- back to that spell keeps it, whatever the order of the list: the spell's job waits until the macro moves on.)
+	local readies = {}
+	for pass = 1, 2 do
+		for _, job in ipairs(jobs) do
+			if (job.spell ~= nil) == (pass == 2) then
+				local ready, does = Ready(job, best, learns, known, opts.shifts)
+				if ready and does and not job.supply and job.shared ~= true then
+					local taken = job.shared == "stays" and stays or abilities
+					local own = false
+					for _, name in ipairs(does) do
+						if not taken[name] then own = true end
+					end
+					if own then
+						for _, name in ipairs(does) do taken[name] = true end
+					else
+						ready = false
+					end
+				end
+				readies[job] = ready or false
 			end
 		end
+	end
+	for _, job in ipairs(jobs) do
+		local ready = readies[job]
 		if not ready and job.supply and made[job.name] then
 			if job.item then
 				ready = last ~= nil and last[job.name] ~= nil   -- (the item it last held is still on its button)
@@ -352,7 +376,7 @@ local function Seat(jobs, opts, made, best, learns, known, pinned, last)
 		end
 	end
 	local prime, home = {}, {}
-	local PRIME = Scheme().prime
+	local PRIME = (surface and surface.scheme() or Scheme()).prime
 	for _, key in ipairs(PRIME) do prime[key] = true end
 	for _, job in ipairs(jobs) do
 		if job.key then home[job.key] = job end
@@ -362,12 +386,15 @@ local function Seat(jobs, opts, made, best, learns, known, pinned, last)
 	-- are placed for the fingers and the rotation, never filled for their own sake.)
 	local free = {}
 	for _, key in ipairs(PRIME) do
-		if home[key] and not seats[home[key]] and Pressable(key, opts) then free[#free + 1] = key end
+		if home[key] and not seats[home[key]] and Can(key, opts) then free[#free + 1] = key end
 	end
 	local function Take(job, at)
 		seats[job] = table.remove(free, at)
 	end
 	-- A job that made way for another on an easy key (job.early: the key) stands there until that one arrives.
+	-- An early key that isn't one of the easy ones (the gamepad's d-pad left, the mount's until you own one) is free
+	-- the same way while its own job doesn't stand, for that job alone.
+	local early = {}
 	for _, job in ipairs(jobs) do
 		if job.early and seats[job] == job.key and not job.supply and not pinned[job.name] then
 			for at, key in ipairs(free) do
@@ -376,13 +403,20 @@ local function Seat(jobs, opts, made, best, learns, known, pinned, last)
 					break
 				end
 			end
+			local key = job.early
+			local owner = home[key]
+			if seats[job] == job.key and not prime[key] and not early[key] and owner and owner ~= job and not seats[owner]
+				and Can(key, opts) then
+				seats[job], early[key] = key, true
+			end
 		end
 	end
 	for pass = 1, 2 do
 		for _, job in ipairs(jobs) do
 			-- (a job with `stay` never stands in: one a slip on an easy key would do harm with, a summon over your pet)
 			if #free > 0 and job.key and seats[job] == job.key and not prime[job.key] and not job.supply and not job.stay and not pinned[job.name] then
-				local letter = job.key:match("^SHIFT%-(.+)$")
+				local letter
+				if Beside then letter = Beside(job.key) else letter = job.key:match("^SHIFT%-(.+)$") end
 				for at, key in ipairs(free) do
 					if pass == 2 or key == letter then
 						Take(job, at)
@@ -396,7 +430,7 @@ local function Seat(jobs, opts, made, best, learns, known, pinned, last)
 	-- learned (never left with no key because you moved another).
 	for _, job in ipairs(jobs) do
 		local at = pinned[job.name]
-		local key = at and #at > 0 and seats[job] and KeyOf(at, opts)
+		local key = at and #at > 0 and seats[job] and KeyAtSlots(at, opts)
 		if key and key ~= seats[job] then
 			local left, free = seats[job], true
 			for other, seat in pairs(seats) do
@@ -466,7 +500,8 @@ end
 
 -- Where the jobs laid out here stand now, on every bar: name -> { slot, ... }. A job is known by its macro's
 -- name, or by the item it stands as (a spell at any rank).
-local function Standing(made, before)
+-- (range: the gamepad's buttons, { slot, ... }; nil for every bar of the keyboard)
+local function Standing(made, before, range)
 	local at, items = {}, nil
 	for name, item in pairs(before and before.last or EMPTY) do
 		if made[name] then
@@ -474,7 +509,9 @@ local function Standing(made, before)
 			items[Ident(Sort(name, before), item)] = name
 		end
 	end
-	for slot = 1, MULTIBAR_7_ACTIONBAR_PAGE * NUM_ACTIONBAR_BUTTONS do
+	local count = range and #range or MULTIBAR_7_ACTIONBAR_PAGE * NUM_ACTIONBAR_BUTTONS
+	for n = 1, count do
+		local slot = range and range[n] or n
 		local text = C_ActionBar.GetActionText(slot)
 		local name = text and made[text] and text or nil
 		if not name and items and not text then
@@ -578,8 +615,9 @@ local SAID = {
 	HOME = "Home", END = "End", SPACE = "Space", TAB = "Tab", ENTER = "Enter",
 }
 
--- A key as it is said: "Shift + Mouse 4", "Ctrl + C", "Left Arrow".
+-- A key as it is said: "Shift + Mouse 4", "Ctrl + C", "Left Arrow". A gamepad spot as Keys.PadSaid says it.
 function Keys.Key(key)
+	if Keys.IsPad(key) and Keys.PadSaid then return Keys.PadSaid(key) end
 	local said = (key:gsub("ALT%-", "Alt + "):gsub("CTRL%-", "Ctrl + "):gsub("SHIFT%-", "Shift + "):gsub("BUTTON(%d)", "Mouse %1"))
 	-- (the key itself is what is left at the end, once what is held with it is said)
 	local tail = said:match("([%u%d]+)$")
@@ -607,11 +645,48 @@ end
 -- The jobs as a build lays them out, on the keys of the way you move: on each key the job's own for that build
 -- (job.by[build]), else the job; its key the one it has for ASDF (job.asdf) when you move that way, else its key.
 -- A job with no key for ASDF whose key you move with there has no key (it is left, said so). A build that has
--- nothing for a key leaves it out (job.by[build] = false); a build's own job may name keys of its own (key, asdf,
+-- nothing for a key leaves it out (job.by[build] = false), and a job for some builds alone (job.builds) is out of
+-- every other and of no build; a build's own job may name keys of its own (key, asdf,
 -- early, asdfEarly), where that build presses it more or less than the others do.
 -- The same jobs, build and way of moving give the same tables every time (what is worked out for a job is kept by
 -- it), so the jobs are laid out once a build and a way.
 local laidOut = setmetatable({}, { __mode = "k" })   -- jobs -> "build|scheme" -> the jobs laid out
+
+-- Upkeep's page-2 spot is the spot of another key there too (Shift + C's is Shift + 8's): a job moved there keeps it
+-- while no other job has it, else it takes page 2's first free spot (the easy ones, then their d-pads, then the
+-- plain d-pad). In list order, so the same jobs always land the same way.
+local PAGE2 = {}
+do
+	local PAD = Keys.PAD
+	for _, spot in ipairs(Keys.SCHEMES.pad.prime) do PAGE2[#PAGE2 + 1] = PAD.Paged(spot, 2) end
+	for _, spot in ipairs(Keys.SCHEMES.pad.prime) do
+		local _, layer, button = PAD.Parse(spot)
+		PAGE2[#PAGE2 + 1] = PAD.Spot(2, layer, button - PAD.FACE + 1)
+	end
+	for button = 1, PAD.FACE - 1 do PAGE2[#PAGE2 + 1] = PAD.Spot(2, 1, button) end
+end
+local function Unpaged(out, paged)
+	local moved = {}
+	for _, at in ipairs(paged) do moved[at] = true end
+	local used = {}
+	for at, job in ipairs(out) do
+		if job.key and not moved[at] then used[job.key] = true end
+	end
+	for _, at in ipairs(paged) do
+		local job = out[at]
+		if job.key and used[job.key] then
+			job.key = nil
+			for _, spot in ipairs(PAGE2) do
+				if not used[spot] then
+					job.key = spot
+					break
+				end
+			end
+		end
+		if job.key then used[job.key] = true end
+	end
+end
+
 local function Base(jobs, build, scheme)
 	scheme = scheme or Keys.Scheme()
 	local race = Race()
@@ -624,11 +699,14 @@ local function Base(jobs, build, scheme)
 	if mine[id] then return mine[id] end
 	local out = {}
 	mine[id] = out
+	local paged              -- (on the gamepad: the places in `out` of jobs whose spot upkeep moved to page 2)
 	for _, job in ipairs(jobs) do
 		-- What the key does: the build's own job, and of that your people's own.
 		-- (a build with nothing for the key says so, `by = { build = false }`: no job)
 		local own = job
 		if build and job.by and job.by[build] ~= nil then own = job.by[build] end
+		-- (a job only some builds have: none with no build, or another)
+		if job.builds and not (build and job.builds[build]) then own = nil end
 		local yours = own and own.race and own.race[race]
 		local does = yours or own
 		-- (a key only some peoples have something for, and yours isn't one of them: no job)
@@ -647,6 +725,29 @@ local function Base(jobs, build, scheme)
 			-- (the key it made way on, the way you move; and a job that never stands in doesn't for any build)
 			local early = nil
 			if scheme == "asdf" then early = Own("asdfEarly") else early = Own("early") end
+			if scheme == "pad" then
+				-- The gamepad: its own spot (false: none), else its keyboard key's; upkeep puts that on page 2.
+				local function Raw(field)
+					local value
+					if own ~= job then value = own[field] end
+					if value == nil then value = job[field] end
+					return value
+				end
+				local pad = Raw("pad")
+				if pad == nil then
+					local from = Own("key")
+					pad = from and Keys.PadOf(from) or Keys.PadOf(asdf, "asdf")
+					if pad and Raw("upkeep") and Keys.PAD.Parse(pad) == 1 then
+						pad = Keys.PAD.Paged(pad, 2)
+						paged = paged or {}
+						paged[#paged + 1] = #out + 1   -- (its place in the list: settled once every spot is known, below)
+					end
+				end
+				key = Keys.IsPad(pad) and pad or nil
+				local padEarly = Raw("padEarly")
+				if padEarly == nil then padEarly = early and Keys.PadOf(early) end
+				early = Keys.IsPad(padEarly) and padEarly or nil
+			end
 			if does ~= job or key ~= job.key or early ~= job.early then
 				local copy = {}
 				for field, value in pairs(does) do copy[field] = value end
@@ -660,12 +761,13 @@ local function Base(jobs, build, scheme)
 			if does.spot then out.spot = true end
 		end
 	end
+	if paged then Unpaged(out, paged) end
 	return out
 end
 
 -- What the files after this one use.
 ns.Action, ns.Base, ns.Empty, ns.Holds = Action, Base, Empty, Holds
-ns.Housed, ns.Mend = Housed, Mend
+ns.Housed, ns.Mend, ns.OnPad, ns.Same = Housed, Mend, OnPad, Same
 ns.JobButton, ns.Keep, ns.KeyAt, ns.Moved = JobButton, Keep, KeyAt, Moved
 ns.Press, ns.Pressable, ns.Put, ns.Restore = Press, Pressable, Put, Restore
 ns.Seat, ns.Standing, ns.KeyOf = Seat, Standing, KeyOf

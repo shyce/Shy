@@ -20,6 +20,9 @@
 -- the console is set up again (ns.char.loose). The slot is a frame of ours placed by coordinates: Edit
 -- Mode's sheet and layout mode's mover lie over it, not over the game's wide frame, and a light blooms
 -- round it as an ability arrives.
+--
+-- A leave button stands in the same slot (Shy.Console.Exit, E.Exit): getting out of a vehicle or landing a flight
+-- early. The two never show together.
 -- Registers itself with Arrange.lua (A.Also), which never calls this file directly.
 
 local ADDON, ns = ...
@@ -63,8 +66,31 @@ local function Dress(on)
 	if on then kit:Hide(ExtraActionButton1.style) else kit:Restore() end
 end
 
+-- The slot as the family reads it (Shy.Console.Exit): from the screen's bottom left. Said on the bus as it changes.
+local function Exit(button)
+	local was = E.exit
+	if button == nil then
+		if was == nil then return end
+		E.exit = nil
+	else
+		local l, b = button[1] + UIParent:GetWidth() / 2, button[2]
+		local r, t = l + button[3] - button[1], button[4]
+		if was and math.abs(was[1] - l) < 0.05 and math.abs(was[2] - b) < 0.05 and math.abs(was[3] - r) < 0.05
+			and math.abs(was[4] - t) < 0.05 then return end
+		E.exit = { l, b, r, t }
+	end
+	Shy:Fire("SHY_EXIT")
+end
+
+-- l, b, r, t of the slot while the console is in use; nil otherwise.
+function E.Exit()
+	local r = E.exit
+	if not r then return nil end
+	return r[1], r[2], r[3], r[4]
+end
+
+-- (The slot is planned whether or not the game's extra frame is here: a leave button stands in it too.)
 local function Stand()
-	if not extra then return end
 	local on = ns.Arrange.On()
 	local over
 	if on then
@@ -72,6 +98,8 @@ local function Stand()
 		-- (Clear of the column down from the top's middle, however far it can reach.)
 		over = ns.Layout.Over(ns.Layout.Cockpit(now), nil, ns.Layout.TopFloor(now), E.over)
 	end
+	Exit(over and over.button)
+	if not extra then return end
 	local seated = on and not ns.char.loose.extra
 	if seated then
 		Give(extra, "BOTTOM", over.x, over.extra, over.scale)
@@ -160,11 +188,11 @@ function E.Start()
 		seat.arrive:Stop()
 		seat.arrive:Play()
 	end)
-	ns.Arrange.Also(E.Soon)
 	-- The column at the top arranged again (a piece made, sized or dragged; the game's widgets up there):
 	-- the bar under it follows.
 	hooksecurefunc(Shy.Top, "Apply", E.Soon)
 	E.Soon()
 end
 
+ns.Arrange.Also(E.Soon)
 Shy:On("SHY_LOGIN", E.Start)

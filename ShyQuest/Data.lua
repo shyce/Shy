@@ -516,6 +516,19 @@ function D.Story(id)
 	return story and D.Says(story) or nil
 end
 
+-- An NPC's lists (places, gives, takes, shares) are parsed as each is first read: a farm weighs hundreds of creatures
+-- and reads few of their lists. Its row's fields wait in npcLists.rows; a list read is set on the record, so each is
+-- parsed once.
+local npcLists = { rows = setmetatable({}, { __mode = "k" }),
+	at = { places = { 6, Places }, gives = { 8, Numbers }, takes = { 9, Numbers }, shares = { 12, Numbers } } }
+npcLists.meta = { __index = function(npc, key)
+	local list = npcLists.at[key]
+	local f = list and npcLists.rows[npc]
+	if not f then return nil end
+	local value = list[2](f[list[1]])
+	rawset(npc, key, value)
+	return value
+end }
 function D.Npc(id)
 	local npc = cache.npcs[id]
 	if npc == nil then
@@ -525,21 +538,18 @@ function D.Npc(id)
 			return nil
 		end
 		local f = Fields(text)
-		npc = {
+		npc = setmetatable({
 			id = id,
 			name = f[1],
 			minLevel = Number(f[2]) or 0,
 			maxLevel = Number(f[3]) or 0,
 			rank = Number(f[4]) or 0,
 			side = f[5] or "",
-			places = Places(f[6]),
 			title = f[7] ~= "" and f[7] or nil,
-			gives = Numbers(f[8]),
-			takes = Numbers(f[9]),
 			spread = f[10] ~= "" and f[10] or nil,
 			walk = f[11] ~= "" and f[11] or nil,
-			shares = Numbers(f[12]),
-		}
+		}, npcLists.meta)
+		npcLists.rows[npc] = f
 		cache.npcs[id] = npc
 	end
 	return npc or nil

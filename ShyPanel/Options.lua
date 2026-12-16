@@ -93,7 +93,7 @@ if Shy.Pieces and Shy.Pieces.Add then
 			Tile("auto", "Wherever fits", "They go where your screen has room.", "window"),
 			Tile("own", "Under the map", "Two bars under your minimap.", "pin"),
 			Tile("split", "Chat and meter", "Yours under chat, your stats under the meter.", "talk"),
-			Tile("under", "Under your action bars", "One bar, the bottom row of your console.", "use"),
+			Tile("under", "Under your action bars", "One bar under your action bars.", "use"),
 			Tile("top", "Top of the screen", "One bar across the top.", "up"),
 			Tile("foot", "Bottom of the screen", "One bar across the bottom.", "gauge"),
 		},

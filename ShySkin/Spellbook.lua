@@ -14,7 +14,7 @@
 --   * The book is read and written into the holder's store out of a fight (each spell's action by tab and
 --     index). The tabs, the arrows and the wheel turn pages in the holder's own secure code, so a page can be
 --     turned and cast from in a fight; what is drawn follows the page the holder says it shows.
---   * Nothing is written on a Blizzard frame or table. With a gamepad, the game's own book stays.
+--   * Nothing is written on a Blizzard frame or table. With a gamepad the book is ours too.
 
 local ADDON, ns = ...
 
@@ -96,9 +96,9 @@ end
 local function Frame() return PlayerSpellsFrame end
 local function Book() return PlayerSpellsFrame and PlayerSpellsFrame.SpellBookFrame end
 
--- Whether the book is ours: not with a gamepad, whose controls drive the game's book.
+-- Whether the book is ours: always, with a gamepad too (the wheel's Spellbook opens this window).
 local function Ours()
-	return not (InputUtil and InputUtil.IsGamepadUIEnabled())
+	return true
 end
 
 local function OnBook()
@@ -180,7 +180,7 @@ local function Item(slot, bank)
 			elseif not asked[item.spell] then
 				-- The rank is loaded on demand; the book is read again a frame after it comes.
 				asked[item.spell] = true
-				Spell:CreateFromSpellID(item.spell):ContinueOnSpellLoad(function()
+				Shy.Load.Spell(item.spell, function()
 					if M and M.on then Stale() end
 				end)
 			end
@@ -1095,6 +1095,7 @@ local function Tab(holder, i)
 	tab:SetID(i)
 	tab:SetPoint("TOPLEFT", Frame(), "TOPRIGHT", 0, -(TAB.top + (i - 1) * TAB_PITCH))
 	tab:RegisterForClicks("AnyUp", "AnyDown")
+	tab:SetAttribute("useOnKeyDown", false)   -- (on the release, a mouse's and a pad's press alike)
 	tab:SetAttribute("type1", "tab")
 	tab:SetAttribute("_tab", PICK_TAB)
 	-- The character window's side tab: a slot, a wash of your color and a line of light when open.
@@ -1156,6 +1157,7 @@ local function Arrow(holder, step)
 		arrow:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -PAD, PAD)
 	end
 	arrow:RegisterForClicks("AnyUp", "AnyDown")
+	arrow:SetAttribute("useOnKeyDown", false)
 	arrow:SetAttribute("type1", "turn")
 	arrow:SetAttribute("_turn", PICK_TURN)
 	arrow:SetAttribute("step", step)
@@ -1249,6 +1251,88 @@ local function Settings(body)
 	return gear
 end
 
+-- With a gamepad. The game's own footer for this window holds A for its own spell buttons, put away here, so A would
+-- do nothing on ours. Our footer speaks for the book instead (UI.PadHost, quiet: the game's legend faded, none of its
+-- words read). A presses what the pad is on: a spell, a tab or an arrow through a secure click, the same press a mouse
+-- makes; the rest by a plain click (the search takes focus). X binds the spell to the gamepad button you press next.
+-- LB and RB open the tab before and after. Out of a fight: the footer stands down in one.
+local BOOKPAD = { host = { game = true, quiet = true, back = "Close" } }
+local function Among(list, at)
+	for _, b in ipairs(list or {}) do
+		if b == at then return true end
+	end
+	return false
+end
+function BOOKPAD.Cell(at) return Among(own.cells, at) end
+function BOOKPAD.Secure(at)
+	return BOOKPAD.Cell(at) or Among(own.tabs, at) or at == own.prev or at == own.next
+end
+-- What a press on it does: casts, opens a flyout, runs a pet command. A passive or a spell to come does nothing.
+function BOOKPAD.Castable(item)
+	local kind = item and item.kind
+	return kind == "spell" or kind == "flyout" or kind == "pet" or kind == "command"
+end
+-- The tab `step` from the open one, round the ends: the secure button that opens it.
+function BOOKPAD.Tab(step)
+	local count = #book.tabs
+	if count == 0 then return nil end
+	local at = Shown()
+	local i = ((math.max(1, at) - 1 + step) % count) + 1
+	return own.tabs[i]
+end
+-- X puts the spell on a gamepad button, as the game's own book does on X: the button you press next takes it, the
+-- triggers held picking the bar (UI.PadBind). What it can bind is what a press casts (no passive, no spell to come).
+-- Out of a fight only, as the game's.
+function BOOKPAD.Bind(item)
+	if InCombatLockdown() or not BOOKPAD.Castable(item) then return end
+	UI.PadBind(Frame(), item.name, C_SpellBook.PickupSpellBookItem, item.slot, item.bank)
+end
+BOOKPAD.A = {
+	text = function(at)
+		if BOOKPAD.Cell(at) then return (at.item and at.item.kind == "flyout") and "Open" or "Cast" end
+		if Among(own.tabs, at) or at == own.clicks then return "Open" end
+		if own.page and at == own.page.pad then return false end   -- (a press there would bind a left click)
+		return "Select"
+	end,
+	off = function(at) return BOOKPAD.Cell(at) and not BOOKPAD.Castable(at.item) end,
+	secure = function(at)
+		if BOOKPAD.Secure(at) then return { type = "click", clickbutton = at } end
+	end,
+	run = function(at)
+		if not at or BOOKPAD.Secure(at) or (own.page and at == own.page.pad) then return end
+		if at == own.search then
+			at:SetFocus()
+		elseif at.Click then
+			at:Click("LeftButton")
+		end
+	end,
+}
+BOOKPAD.X = {
+	text = function() return _G.GamepadMainActionBarFrame and CONTEXT_ACTION_LABEL_BIND_TO_GAMEPAD_ACTION_BAR or nil end,
+	off = function(at) return InCombatLockdown() or not (BOOKPAD.Cell(at) and BOOKPAD.Castable(at.item)) end,
+	run = function(at) if BOOKPAD.Cell(at) then BOOKPAD.Bind(at.item) end end,
+}
+BOOKPAD.LB = { text = "Tabs", pair = "Tabs", secure = function()
+	local tab = BOOKPAD.Tab(-1)
+	return tab and { type = "click", clickbutton = tab } or nil
+end }
+BOOKPAD.RB = { text = "Tabs", pair = "Tabs", secure = function()
+	local tab = BOOKPAD.Tab(1)
+	return tab and { type = "click", clickbutton = tab } or nil
+end }
+function BOOKPAD.Act(...)
+	for i = 1, select("#", ...) do
+		local frame = select(i, ...)
+		for _, key in ipairs({ "A", "X", "LB", "RB" }) do UI.PadAction(frame, key, BOOKPAD[key]) end
+	end
+end
+-- While click casting's page covers the spells, the pad passes over them and the arrows.
+function BOOKPAD.Cover(on)
+	for _, cell in ipairs(own.cells) do UI.PadSkip(cell, on) end
+	UI.PadSkip(own.prev, on)
+	UI.PadSkip(own.next, on)
+end
+
 local function Build()
 	local frame, spells = Frame(), Book()
 	local body = CreateFrame("Frame", nil, spells)
@@ -1318,6 +1402,7 @@ local function Build()
 	end)
 	own.clicks = ClickTab(body, holder:GetFrameLevel() + 1)
 	own.clicks:Hide()
+	BOOKPAD.Act(holder, body)
 	-- The results' message over the empty page, above the holder's buttons.
 	local over = CreateFrame("Frame", nil, spells)
 	over:SetAllPoints(frame)
@@ -1584,6 +1669,7 @@ Draw = function()
 	if own.page then
 		local was = own.page:IsShown()
 		own.page:SetShown(frames and true or false)
+		BOOKPAD.Cover(frames and true or false)
 		if frames then
 			DrawPage()
 			if not was then
@@ -1911,6 +1997,7 @@ local function PaintBook(kit, head)
 		end)
 	end
 	own.spine = ns.Spine(kit, Frame(), "bookSpine")
+	UI.PadHost(Frame(), BOOKPAD.host)
 	Bake()
 	Draw()
 	-- The size you left it at, and its handles.
@@ -1943,6 +2030,7 @@ local function Clear(m)
 	if m.on then return end   -- a repaint: the layout stays
 	local f = Frame()
 	if own.body then own.body:Hide() end
+	UI.PadHost(f, false)
 	if own.spine then own.spine:Fit(nil) end
 	if own.holder then
 		ns.AfterCombat("spells:holder", function()

@@ -18,7 +18,7 @@ local watched = ns.watched
 -- against several, each as your key and the ability, its when at the right. Opened and closed at any time
 -- (ShyKeysDB.keysGuide): from the Keys room, `/shy guide` or its own ×. It stands at the top left until you drag it
 -- elsewhere, and follows your level, your build and how you move as they change.
-local CARD = { width = 280, least = 230, row = 22, slot = 18, plate = 18, pad = 10, gap = 6, caption = 16, most = 7 }
+local CARD = { width = 280, least = 230, row = 22, slot = 18, plate = 18, pad = 10, gap = 6, caption = 16, most = 7, glyph = 14 }
 
 
 function Keys.GuideShown() return DB().keysGuide == true end
@@ -57,7 +57,21 @@ local function CardRow(parent)
 	row.name:SetJustifyH("LEFT")
 	row.name:SetWordWrap(false)
 	function row:Set(step)
-		self.key:SetText(step.key and Plate(step.key) or "-")   -- (no key yet: still to train)
+		-- (a gamepad's button: its own glyphs in the plate's place, the picture after them)
+		local pad = Keys.IsPad(step.key) and ns.PadPlate ~= nil
+		if pad and not self.pad then
+			self.pad = ns.PadPlate(self, CARD.glyph)
+			self.pad:SetPoint("LEFT")
+		end
+		if self.pad then self.pad:SetShown(pad) end
+		self.plate:SetShown(not pad)
+		if pad then self.pad:Set(step.key) end
+		if self.padded ~= pad then
+			self.padded = pad
+			self.well:ClearAllPoints()
+			self.well:SetPoint("LEFT", pad and self.pad or self.plate, "RIGHT", 6, 0)
+		end
+		self.key:SetText(step.key and not pad and Plate(step.key) or "-")   -- (no key yet: still to train)
 		self:SetAlpha(step.untrained and 0.6 or 1)
 		self.plate:SetWidth(math.max(CARD.plate, math.ceil(self.key:GetStringWidth()) + 10))
 		self.icon:SetTexture(step.icon or ICON)
@@ -116,7 +130,7 @@ local function MakeCard()
 		if not self:IsShown() then return end
 		local mine = Keys.Mine()
 		local level = math.max(1, math.min(GetMaxLevelForPlayerExpansion(), UnitLevel("player")))
-		local play = mine and Keys.Play(mine.jobs, mine.opts, level, mine.addon)
+		local play = mine and Keys.Play(mine.jobs, mine.opts, level, mine.addon, Keys.Viewing())
 		local inside = UI.Body(self)
 		local width = UI.BodySize(self) - 2 * CARD.pad
 		local y = UI.HEAD.piece.line + UI.LINE + CARD.pad
@@ -202,7 +216,7 @@ function Hot.Follow()
 	local result = Hot.Take(mine and mine.opts, true)
 	-- (a key that presses another button now, a flyout's bar laid another way: the job on it follows)
 	if result and result.bound > 0 and mine and Keys.Has(mine.addon) and not Keys.Old(mine.addon) and not Keys.Paused(mine.addon) then
-		local laid = Keys.Apply(mine.addon, mine.jobs, mine.opts)
+		local laid = Keys.Apply(mine.addon, mine.jobs, mine.opts, "keys")   -- (the keyboard's keys changed: the gamepad stays)
 		if laid then mine.waiting = laid.waiting end
 	end
 end

@@ -784,6 +784,9 @@ end
 -- How many steps are listed.
 function GL.Count() return count end
 
+-- Where the list's n-th step ends in the body, as last laid out.
+function GL.RowFoot(n) return listTop + n * K.ROW end
+
 -- Adds the guide picker to any menu.
 function GL.Menu(root)
 	root:CreateTitle("Guides for this character")
@@ -829,7 +832,7 @@ local function CreateProgress()
 	progress:EnableMouse(true)
 	progress:SetScript("OnEnter", function(self)
 		UI.Tip(self, self.at and ("Step %d of %d"):format(self.at, self.total) or ("All %d steps done"):format(self.total or 0),
-			"Only counts the steps for your character. The arrows beside the count go back or skip a step.", { side = "TOP" })
+			"Only counts the steps for your character.", { side = "TOP" })
 	end)
 	progress:SetScript("OnLeave", function(self) UI.TipHide(self) end)
 	card.manage(progress, nil, false)

@@ -5,7 +5,13 @@
 -- Never call those functions from addon code: CloseAllBags would taint FRAME_THAT_OPENED_BAGS, the bank reads it,
 -- and item clicks then get blocked. Our controls Show/Hide the reparented frames directly.
 -- Frames are only reparented while none is shown; moving a shown one would run its scripts tainted.
--- On a gamepad the default bags are kept (they carry the gamepad bag bar).
+-- On a gamepad too: the game hands its bags to its gamepad navigation from their own OnShow and OnHide, which never
+-- run up in the attic, so only ours is ever handed over (as a window of the core's, UI.Window), and the bag column
+-- stands in for the gamepad's bag bar.
+-- A fight on a gamepad is the exception. Addon code can't hand a window to the game's navigation in a fight, so a
+-- window of ours opened then would take neither A nor B. So as a fight starts with ours shut, the game's bag frames
+-- go home for it (lent): the bag key opens the game's own, which the pad drives. They go back to the attic once the
+-- fight is over and they are shut. A window of ours already up as the fight starts was handed over and stays.
 --   Takeover.Visible() returns window up, key ring up; OnChange(fn(visible, keys)); OnSwitch(fn(on));
 --   Takeover.Gamepad() whether you play on one
 
@@ -29,6 +35,7 @@ local held = false     -- kept up while the game has its bags closed over such a
 local listeners = {}
 local switches = {}
 local pending = false  -- Settle is due next frame
+local lent = false     -- on a gamepad, in a fight: the frames are home and the game's bags are the bags
 
 local function OnGamepad()
 	return C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Gamepad
@@ -63,7 +70,7 @@ local function Tell(nowVisible, nowKeys)
 end
 
 local function Apply()
-	local should = want and not OnGamepad()
+	local should = want
 	-- Claimed before the frames move and released after they return, so other addons leave them alone.
 	if should then ns.Own("window", true) end
 	if should == on then return end
@@ -77,7 +84,7 @@ local function Apply()
 			FrameUtil.SetParentMaintainRenderLayering(frame, home[frame])
 		end
 	end
-	on = should
+	on, lent = should, false
 	if not on then
 		soft, held = false, false
 		Tell(false, false)
@@ -86,12 +93,34 @@ local function Apply()
 	for _, fn in ipairs(switches) do ns.Guard(fn, on) end
 end
 
+-- Lent for a fight on a gamepad: only with every bag shut and no window of ours up. Called just before the lockdown.
+local function Lend()
+	if not on or lent or visible or keys or not OnGamepad() then return end
+	local bags, ring = Shown()
+	if bags or ring then return end
+	for _, frame in ipairs(frames) do FrameUtil.SetParentMaintainRenderLayering(frame, home[frame]) end
+	lent = true
+end
+
+-- Back to the attic after the fight, once the game's bags are shut (a close settles again).
+local function Reclaim()
+	if not lent or InCombatLockdown() then return end
+	local bags, ring = Shown()
+	if bags or ring then return end
+	for _, frame in ipairs(frames) do frame:SetParent(attic) end
+	lent = false
+end
+
 local function Settle()
 	pending = false
 	local call = last
 	last = nil
 	if not on then
 		Apply()
+		return
+	end
+	if lent then
+		Reclaim()
 		return
 	end
 	-- One window for every bag: any toggle while it is up closes it.
@@ -109,7 +138,7 @@ local function Settle()
 	local bags, ring = Shown()
 	if held and bags then soft, held = false, false end   -- (the game has its bags up again)
 	Tell(bags or soft, ring)
-	if want ~= on or OnGamepad() then Apply() end
+	if want ~= on then Apply() end
 end
 
 local function Called(kind)
@@ -204,7 +233,12 @@ function Takeover.Init()
 	events:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")   -- mouse to gamepad and back
 	events:RegisterEvent("BAG_CLOSED")                          -- a bag left its slot
 	events:RegisterEvent("BAG_CONTAINER_UPDATE")                -- the bags in the slots changed
+	events:RegisterEvent("PLAYER_REGEN_DISABLED")               -- just before a fight's lockdown
+	events:RegisterEvent("PLAYER_REGEN_ENABLED")
 	events:SetScript("OnEvent", function(_, event)
-		if event == "INPUT_DEVICE_INTERFACE_TRANSITION" then Called("sync") else changed = GetTime() end
+		if event == "INPUT_DEVICE_INTERFACE_TRANSITION" then Called("sync")
+		elseif event == "PLAYER_REGEN_DISABLED" then Lend()
+		elseif event == "PLAYER_REGEN_ENABLED" then Reclaim()
+		else changed = GetTime() end
 	end)
 end

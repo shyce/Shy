@@ -15,13 +15,16 @@
 --   Shy.Stage.Talk(box, ui, m)   Talk.lua, once its dialog is built: its pieces (ui) and measures (m: line, nameX,
 --                                the plaque's end)
 --   Shy.Stage.Floor(board, p)    Away.lua, once its floor is built: p = { floor, lit, line, ground, frost, shade,
---                                glow, light }
+--                                glow, light, dressed }; dressed() is called each time the floor is dressed
+--   Shy.Stage.FloorTop()         how far down from the board's line the look's floor keeps its frame (0 with none):
+--                                the footer stands below it
 --   Shy.Stage.Dressed()          the look the stage is worn in now ("forged": the family's own make), for tests
 --   Shy.Stage.talk / .away       the pieces made, once made: floor, plaque, caption, line, rule / floor
 -- (The speaker stands in no frame in any look: head and chest rise out of the line, Talk.lua's.)
 local Shy = Shy
 local UI, Theme = Shy.UI, Shy.Theme
 local C = UI.colors
+local max = math.max
 
 local Stage = {}
 Shy.Stage = Stage
@@ -154,6 +157,14 @@ local function DressAway()
 	a.floor:SetShown(not plain)
 	Own({ a.p.ground, a.p.shade, a.p.glow, a.p.light }, plain)
 	Own({ a.p.frost }, plain or Frosted(Worn()))
+	if a.p.dressed then a.p.dressed() end
+end
+
+function Stage.FloorTop()
+	local f = away and away.floor
+	if not (f and f:IsShown() and f.shyLook) then return 0 end
+	local _, top = UI.LookReach(f.shyLook)
+	return max(0, top or 0)
 end
 
 local function Dress()

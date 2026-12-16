@@ -486,7 +486,7 @@ local function Whole(stop, lead, way)
 	end
 	if stop.kind == "guide" then
 		local view = stop.view
-		content.strip = stop.catch and "Catching up" or stop.here and "Right here" or stop.side and "Along the way" or "Guide step"
+		content.strip = stop.watched and "Watching for" or stop.catch == "leaving" and "Before you leave" or stop.catch and "Catching up" or stop.here and "Right here" or stop.side and "Along the way" or "Guide step"
 		StepHead(content, view)
 		local rows, handIns = StepRows(view, nil, content.title)
 		sections[#sections + 1] = { title = "To do", rows = rows }

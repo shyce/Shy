@@ -220,11 +220,16 @@ local function Back(from, kept)
 	elseif picked and HUD.Panel and HUD.Panel.Refresh then
 		HUD.Panel.Refresh()
 	end
-	if HUD.Undo then HUD.Undo.Restart() end   -- (a step from before would undo the putting back)
 end
 
 function E.Revert()
-	Back(snaps, keeps)
+	-- (One step for the layout you're on, which Undo takes back. Another layout put back is not in it.)
+	local undo = HUD.Undo
+	if undo and undo.Whole then
+		undo.Whole(undo.WORDS.reverted, function() Back(snaps, keeps) end)
+	else
+		Back(snaps, keeps)
+	end
 	carry = nil
 	if E.Light then E.Light() end
 end

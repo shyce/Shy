@@ -138,24 +138,40 @@ local function InspectUnit(unit, source)
 	end
 end
 
+-- One record per nameplate token, filled in place. A plate the sweep macro can't use (neither rare nor quest)
+-- stays out of activePlates, so plates of players and town creatures never rebuild the macro.
+local plateRecords = {}
+
 local function PlateAdded(unit)
 	if not unit or issecretvalue(unit) or type(unit) ~= "string" or not unit:match("^nameplate%d+$") then return end
 	local guid = UnitGUID and UnitGUID(unit)
 	local id = CreatureIdFromGuid(guid)
-	local name = UnitName and UnitName(unit)
-	if issecretvalue(name) then name = nil end
-	local dead = UnitIsDead and UnitIsDead(unit)
-	local isDead = not issecretvalue(dead) and dead == true
-	if id and not isDead then
+	local had = activePlates[unit] ~= nil
+	local listed = false
+	if id then
+		local dead = UnitIsDead and UnitIsDead(unit)
+		local isDead = not issecretvalue(dead) and dead == true
 		local watched = ns.watchedById[id]
 		local rare = D.Creature(id)
-		local marker = ns.WantedMarker(id, name) or (watched and DefaultMarker(watched)) or (rare and D.HostileToPlayer(rare) and 8) or nil
-		activePlates[unit] = { id = id, name = name, rare = rare ~= nil, quest = watched ~= nil or ns.WantedMarker(id, name) ~= nil, marker = marker }
-	else
-		activePlates[unit] = nil
+		local name = UnitName and UnitName(unit)
+		if issecretvalue(name) then name = nil end
+		local wanted = ns.WantedMarker(id, name)
+		local quest = watched ~= nil or wanted ~= nil
+		if not isDead and (quest or rare) then
+			local rec = plateRecords[unit]
+			if not rec then
+				rec = {}
+				plateRecords[unit] = rec
+			end
+			rec.id, rec.name, rec.rare, rec.quest = id, name, rare ~= nil, quest
+			rec.marker = wanted or (watched and DefaultMarker(watched)) or (rare and D.HostileToPlayer(rare) and 8) or nil
+			activePlates[unit] = rec
+			listed = true
+		end
 	end
+	if not listed then activePlates[unit] = nil end
 	if ns.PaintPlate then ns.PaintPlate(unit) end
-	if ns.ArmDirty then ns.ArmDirty() end
+	if (listed or had) and ns.ArmDirty then ns.ArmDirty() end
 	InspectUnit(unit, "nameplate")
 end
 
@@ -256,7 +272,8 @@ frame:SetScript("OnEvent", Shy.Clocked("scanner: detect", function(_, event, arg
 		InspectUnit("mouseover", "mouseover")
 	elseif event == "PLAYER_TARGET_CHANGED" then
 		InspectUnit("target", "target")
-		if ns.ArmDirty then ns.ArmDirty() end
+		-- (The target only changes the sweep macro's mark line, which needs a pocket.)
+		if ns.ArmDirty and ns.Grid and #ns.Grid.Pocket() > 0 then ns.ArmDirty() end
 	elseif event == "UNIT_TARGET" then
 		if arg1 and not issecretvalue(arg1) and arg1 ~= "player" then
 			if arg1 == "target" or arg1 == "pet" or arg1:match("^party%d+$") or arg1:match("^raid%d+$") then

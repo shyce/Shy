@@ -1,7 +1,8 @@
 -- Shy.UI.Meet: pieces that stand against each other wear one outline.
 --
--- A look's corner accents (its kind's `corners`; the forged make's brackets) stand at the corners of the whole shape
--- alone, its outside ones: a narrower piece under a wider one gives up the corners where the outline steps in. A corner of a piece that lies along the side of another piece, edge on edge or a seam apart, wears none: the
+-- A look's corner accents (its kind's `corners`; the forged make's brackets) stand at the four corners of the box round
+-- the whole shape alone (Outer): every step where the outline turns, in or out, keeps its border and no accent. A
+-- corner of a piece that lies along the side of another piece, edge on edge or a seam apart, wears none either: the
 -- action bars' three housings in a row keep four corners between them, and a wing put away gives its neighbour's back.
 --
 -- Only a piece that wears the frame carries the outline on. One that wears none of it (a bar too slim for the look,
@@ -25,6 +26,9 @@
 -- A corner on the screen's edge (Meet.EDGE near it) wears no accent either: it would hang past the screen or over
 -- what runs along the edge, the info bar at the foot. Its border stays. "Art on the edge" (core.db.edgeArt) gives
 -- the accent back.
+--
+-- A housing whose look record says `alone` joins nothing: it keeps its whole outline wherever it stands (a docked
+-- group whose pieces wear housings of their own). Whoever sets it calls Meet.Again().
 --
 -- Looked at only when told something may have moved: a housing fitted or dressed, shown or put away, a piece let go
 -- of, the console laid again, a fight begun or ended, the screen sized. A piece in hand is followed every frame. What
@@ -64,6 +68,7 @@ local Meet = {
 	SETTLE = 1.5,   -- ... for this long after the last word
 	FITS = 8,       -- pieces laid again for their run in one frame at most; the rest in the next
 	SEEN = 0.05,    -- a piece fainter than this isn't there
+	REST = 6,       -- while a piece is in hand, one standing still is read every this many frames
 	SAME = 0.05,    -- a side that moved less than this hasn't moved
 	GREW = 0.02,    -- a shape's run that changed less than this share hasn't changed
 	-- A cut's mask: art clear all over, laid on the stretch cut and REACH units out and in across the side, past what
@@ -99,8 +104,8 @@ local list = {}
 -- frame; W.settle: looks after a word go on till then; W.fitting: our own fits, which tell nothing. W.pass: which
 -- reading this is; W.clipAt: where each clipping frame stood in it.
 local W = { row = {}, col = {}, left = {}, right = {}, foot = {}, top = {}, refit = {}, owed = {}, spans = {},
-	shape = {}, shapeSide = {}, screen = {}, again = false, moved = {}, near = {}, hit = {}, want = {}, laid = {},
-	asked = false, more = false, settle = 0, waiting = false, fitting = false, pass = 0,
+	shape = {}, shapeSide = {}, sl = {}, sb = {}, sr = {}, st = {}, keep = {}, screen = {}, again = false, moved = {}, near = {}, hit = {}, want = {}, laid = {},
+	asked = false, more = false, settle = 0, waiting = false, fitting = false, pass = 0, hx = 0, hy = 0, going = false,
 	clipAt = setmetatable({}, { __mode = "k" }), unclipped = {} }
 for _, key in ipairs(Meet.SIDES) do W.spans[Meet.SIDE[key]] = {} end
 local Look, Refit, Watch
@@ -113,10 +118,18 @@ local Asked = Shy.Clocked("look: joined corners", function()
 	W.asked = false
 	Look()
 end)
--- A piece in hand is followed every frame.
+-- A piece in hand is followed every frame. W.hx, W.hy: where the mouse was at the last look; W.going: it had moved
+-- since the one before. What hangs from the piece in hand stood still while the hand did: as the hand sets off again,
+-- every piece is read, so none of them is skipped as still.
 local driver = Shy.Driver(CreateFrame("Frame"), "look: joined corners", function()
-	Look()
-	return Held()
+	local x, y = GetCursorPosition()
+	local going = x ~= W.hx or y ~= W.hy
+	local off = going and not W.going
+	W.hx, W.hy, W.going = x, y, going
+	Look(not off)
+	local held = Held()
+	if not held then W.going = false end
+	return held
 end)
 driver:Rest()
 
@@ -503,7 +516,7 @@ local function Sides(i, n, tol, near)
 	end
 	for j = 1, n do
 		local b = list[j]
-		if b.on and j ~= i and b.win == a.win then
+		if b.on and j ~= i and b.win == a.win and not (a.h.alone or b.h.alone) then
 			local x1, x2, x3, x4, how, flush, side = Against(a, b, tol)
 			if how then
 				if b.framed then
@@ -570,6 +583,26 @@ local function Sides(i, n, tol, near)
 	a.nover = a.nlift > 0 and over or 0
 end
 
+-- A corner of a piece that is no corner of the box round its whole shape wears no accent: a step where the outline
+-- turns in, or a corner between two pieces, keeps its border alone. A piece alone is its own shape: it keeps all four.
+local function Outer(a, tol)
+	local s = a.shape
+	local L, B, R, T = W.sl[s], W.sb[s], W.sr[s], W.st[s]
+	if not L then return end
+	local left, right, foot, top = a.l - L <= tol, R - a.r <= tol, a.b - B <= tol, T - a.t <= tol
+	local bit = Meet.BIT
+	local keep = W.keep
+	keep.TL, keep.TR, keep.BL, keep.BR = left and top, right and top, left and foot, right and foot
+	for _, key in ipairs(Meet.ORDER) do
+		local k = bit[key]
+		if not keep[key] then
+			if not Has(a.nmask, k) then a.nmask = a.nmask + k end
+			if Has(a.nlift, k) then a.nlift = a.nlift - k end
+		end
+	end
+	if a.nlift == 0 then a.nover = 0 end
+end
+
 -- Where a look's sides are left off or cut for a join, its face reaches over the gap to the middle of it, and the
 -- piece beside reaches back: joined pieces stand on one ground, with no strip of the world between. (Off the
 -- screen's edge alone, or in a look whose border is one piece, it keeps to its own edge.)
@@ -614,13 +647,16 @@ local function Touches(a, b, tol)
 end
 
 -- Where each piece stands now, and which moved (into W.moved, their count returned). all: every piece counts as moved.
-local function Moved(n, all)
+-- follows: a piece in hand is followed. One that stood still at its last reading is read again every REST looks.
+local function Moved(n, all, follows)
 	local scale, same = UIParent:GetEffectiveScale(), Meet.SAME
 	local moved, m = W.moved, 0
 	W.pass = W.pass + 1
 	for i = 1, n do
 		local s = list[i]
-		local on = Read(s, scale)
+		local skip = follows and not all and s.still and (i + W.pass) % Meet.REST ~= 0
+		local on
+		if not skip then on = Read(s, scale) end
 		local now, l, b, r, t = s.on, s.l, s.b, s.r, s.t
 		if on ~= nil then
 			now = on
@@ -630,7 +666,9 @@ local function Moved(n, all)
 		end
 		-- (Whether it wears the frame: its look has corners to give, and gives this piece some.)
 		local framed = now and s.h.noCorners ~= true and UI.LookCorners(s.h) ~= nil
-		if all or now ~= s.on or framed ~= s.framed or l ~= s.l or b ~= s.b or r ~= s.r or t ~= s.t then
+		local moves = now ~= s.on or framed ~= s.framed or l ~= s.l or b ~= s.b or r ~= s.r or t ~= s.t
+		if not skip then s.still = not moves end
+		if all or moves then
 			local was = s.was
 			was.on, was.l, was.b, was.r, was.t = s.on, s.l, s.b, s.r, s.t
 			s.on, s.framed, s.l, s.b, s.r, s.t = now, framed, l, b, r, t
@@ -695,7 +733,7 @@ function Refit()
 	end
 end
 
-function Look()
+function Look(follows)
 	local n = #list
 	if n == 0 then return end
 	local same = Meet.SAME
@@ -703,7 +741,7 @@ function Look()
 	local all = W.again or (W.edge ~= nil) == Meet.Edge()
 		or (W.edge ~= nil and (abs(UIParent:GetWidth() - W.screen[1]) > same or abs(UIParent:GetHeight() - W.screen[2]) > same))
 	W.again = false
-	local m = Moved(n, all)
+	local m = Moved(n, all, follows)
 	if m == 0 then return end
 	Near(n, m, all)
 	local near = W.near
@@ -744,10 +782,18 @@ function Look()
 			W.foot[col], W.top[col] = min(W.foot[col] or a.b, a.b), max(W.top[col] or a.t, a.t)
 		end
 	end
-	-- The run a shape's full pieces size their corners by, the longest (by its first piece).
+	-- The run a shape's full pieces size their corners by, the longest (by its first piece). And the box round the
+	-- whole shape: its corner accents stand at that box's corners alone (Outer).
+	local sl, sb, sr, st = W.sl, W.sb, W.sr, W.st
+	for i = 1, n do
+		if near[i] then sl[i], sb[i], sr[i], st[i] = nil, nil, nil, nil end
+	end
 	for i = 1, n do
 		local a = list[i]
 		if near[i] and a.framed then
+			local first = First(W.shape, i)
+			sl[first], sb[first] = min(sl[first] or a.l, a.l), min(sb[first] or a.b, a.b)
+			sr[first], st[first] = max(sr[first] or a.r, a.r), max(st[first] or a.t, a.t)
 			a.ngrow = Grown(a, i)
 			if not a.h.mini then
 				local first = First(W.shape, i)
@@ -768,6 +814,7 @@ function Look()
 				local full = side[a.shape]
 				grand = a.h.mini == true and full ~= nil
 				if full then grow = max(grow, full / max(1, min(a.r - a.l, a.t - a.b))) end
+				Outer(a, tol)
 			end
 			if abs(grow - a.grow) > Meet.GREW or grand ~= a.grand then
 				a.grow, a.grand = grow, grand
@@ -816,7 +863,7 @@ function Meet.Fitted(h)
 		if Takes(h) then
 			s = { h = h, win = h.owner.shyWindow == true, on = false, framed = false, mask = 0, lift = 0, drop = 0, over = 0, grow = 1, grand = false,
 				l = 0, b = 0, r = 0, t = 0, cut = { T = {}, B = {}, L = {}, R = {} }, ncut = { T = {}, B = {}, L = {}, R = {} }, ngap = {},
-				shape = #list + 1, was = { on = false, l = 0, b = 0, r = 0, t = 0 } }
+				still = false, shape = #list + 1, was = { on = false, l = 0, b = 0, r = 0, t = 0 } }
 			list[#list + 1] = s
 			Hooked(h.owner)
 		end

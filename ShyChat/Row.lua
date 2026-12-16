@@ -20,8 +20,9 @@
 -- what takes the clicks is left as it stood until the window lands.
 --
 -- Taint: a press on a tab is the game's own: a secure button stands over each tab in view, and over the tab of
--- each window out of the dock, and clicks the window's game tab (left opens it, right its menu, with the chat's
--- rows in it, middle as the game has it). No chat function is called, but for one exception to the chat's rule
+-- each window out of the dock, and clicks the window's game tab (left opens it, middle as the game has it). A right
+-- click opens the chat's own menu (ours, UI.Menu), whose rows press the game's where only the game may act. No chat
+-- function is called, but for one exception to the chat's rule
 -- (Look.lua): a window taken out of the dock or put back by a drag. Only the game can do that, so its own steps
 -- are made at the moments its own tab makes them (the tab's OnDragStart, FCF_StopDragging): FCF_UnDockFrame,
 -- FCF_SetLocked, FCF_SetTabPosition, FCF_UpdateButtonSide, FCF_DockFrame, FCF_SavePositionAndDimensions. Only from
@@ -65,7 +66,7 @@ local K = {
 	SLOP = 6, PULL = 18, NEAR = 10, OVERTAB = 2, GIVE = 5, STIFF = 0.2, CORNER = 64,
 	ROW = 15, STRIP = 20, LIFTED = 25, SHADES = 26, OVER = 28,
 	tall = UI.HEAD_STRIP + UI.LINE,
-	CLICKS = { "LeftButton", "RightButton", "MiddleButton" },
+	CLICKS = { [1] = "LeftButton", [3] = "MiddleButton" },   -- (by the button's number: *type1, *type3)
 	CLICK = "/click %sTab %s",
 	BEAT = { 0.25, 0.5, 0.25, 0.5 },   -- an alert's light: up, held, down, away (the game's own beat)
 	fight = "Tabs stay put in a fight. Move them when it's over.",
@@ -224,10 +225,17 @@ local function Over(i, pool)
 		if self.frame then Lift(self.frame) end
 	end)
 	b:SetScript("OnDragStop", function() Drop() end)
-	-- After the game's own click: a row whose windows are its own to show hears of it.
-	b:HookScript("OnClick", function(self, button)
+	-- After the game's own click: a row whose windows are its own to show hears of it. A right click is no click of
+	-- the game's: it opens the chat's menu for that window (K.Menu), as it is let go.
+	b:HookScript("OnClick", function(self, button, down)
+		local frame = self.frame
+		if not frame then return end
+		if button == "RightButton" then
+			if not down then K.Menu(frame, self.slot and self.slot.tab) end
+			return
+		end
 		local owner = self.owner
-		if owner and self.frame then owner.Clicked(self.frame, button) end
+		if owner then owner.Clicked(frame, button) end
 	end)
 	-- What covers it once it no longer stands on its tab, in a fight.
 	local block = CreateFrame("Frame", nil, UIParent)
@@ -240,12 +248,12 @@ local function Over(i, pool)
 	return b
 end
 
--- Its left, right and middle click are the game's own on that window's tab.
+-- Its left and middle click are the game's own on that window's tab (its right click opens ours: Over).
 local function Clicks(b, frame)
 	if b.frame == frame then return end
 	b.frame = frame
 	local name = frame:GetName()
-	for i, button in ipairs(K.CLICKS) do
+	for i, button in pairs(K.CLICKS) do
 		b:SetAttribute("*type" .. i, "macro")
 		b:SetAttribute("*macrotext" .. i, K.CLICK:format(name, button))
 	end
@@ -510,11 +518,15 @@ local function Pressed(slot)
 	R.Check()
 end
 
--- A right click that reached a tab itself: the chat's own menu for that window (Window.lua).
-local function Asked(slot)
-	local frame = slot.frame
+-- The chat's menu for a window (Window.lua), hung from the tab of ours clicked (`at`), else the window's own.
+function K.Menu(frame, at)
 	local W = ns.Window
-	if frame and W and W.TabMenu then W.TabMenu(TabOf(frame), frame) end
+	if W and W.TabMenu then W.TabMenu(TabOf(frame), frame, at) end
+end
+
+-- A right click that reached a tab itself, with nothing over it: the same menu.
+local function Asked(slot)
+	if slot.frame then K.Menu(slot.frame, slot.tab) end
 end
 
 local function Slot()
@@ -1651,8 +1663,26 @@ function G.Landing(frame, x, y, free)
 	return to
 end
 
+-- A window let go of near the layout's home for a second chat window (Shy.Console.ChatHome) settles there: its
+-- middle within the home, G.HOME_REACH round it. It takes the home's place and size.
+G.HOME_REACH = 60
+function G.Home(frame)
+	local l, b, w, h = Shy.Console.ChatHome()
+	if not l then return end
+	local left, bottom, width, height = frame:GetRect()
+	if not left or issecretvalue(left) or issecretvalue(bottom) or issecretvalue(width) or issecretvalue(height) then
+		return
+	end
+	local k = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	local x, y, R = (left + width / 2) * k, (bottom + height / 2) * k, G.HOME_REACH
+	if x < l - R or x > l + w + R or y < b - R or y > b + h + R then return end
+	frame:ClearAllPoints()
+	frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l / k, b / k)
+	frame:SetSize(w / k, h / k)
+end
+
 -- A carried window let go of. On a row that showed it its room it lands there (Fill); anywhere else it stays where
--- it is. The game's own steps for it (FCF_StopDragging), at the same moment. `fight`: a fight began under it: it is
+-- it is, or settles in the layout's home for a second window (G.Home). The game's own steps for it (FCF_StopDragging), at the same moment. `fight`: a fight began under it: it is
 -- put down where it is, and nothing of the dock is touched.
 -- It stops following the mouse first, whatever comes after.
 Land = function(fight)
@@ -1661,8 +1691,6 @@ Land = function(fight)
 	Unhold(frame)
 	local tab = TabOf(frame)
 	if tab then tab:UnlockHighlight() end
-	local Wh = ns.Whispers
-	if Wh and Wh.GameLanded then Wh.GameLanded() end
 	local free = not fight and not InCombatLockdown()
 	local x, y = GetCursorPosition()
 	local to = G.Landing(frame, x, y, free)
@@ -1681,6 +1709,7 @@ Land = function(fight)
 	elseif free and onto and Sh.Join(frame, onto) then
 		for _, other in ipairs(with) do Sh.Join(other, frame, nil, true) end
 	elseif free then
+		G.Home(frame)
 		FCF_SetTabPosition(frame, 0)
 		FCF_UpdateButtonSide(frame)
 	end
@@ -1721,6 +1750,7 @@ local function Held()
 	if x == G.heldX and y == G.heldY then return true end
 	G.heldX, G.heldY = x, y
 	G.Keep(frame, x, y)
+	if ns.Shells then ns.Shells.Follows(frame) end
 	G.Aimed(frame, x, y)
 	return true
 end
@@ -1750,8 +1780,6 @@ Taken = function(frame, tab)
 	tab:LockHighlight()
 	-- (In hand, it is over every other chat window.)
 	if ns.Order then ns.Order.Press(frame) end
-	local Wh = ns.Whispers
-	if Wh and Wh.GameCarried then Wh.GameCarried(frame) end
 end
 
 -- A window out of the dock taken up by its tab: it follows the mouse, as the game's own tab has it follow.
@@ -1910,14 +1938,6 @@ function G.ByTab(frame, tab, x, y, wide, tall)
 	G.Keep(frame, cx, cy)
 end
 
-local function Whispers(word)
-	return function(...)
-		local Wh = ns.Whispers
-		local fn = Wh and Wh[word]
-		if fn then return fn(...) end
-	end
-end
-
 local R = New({
 	dock = true,
 	stays = K.stays,
@@ -1960,11 +1980,6 @@ local R = New({
 		local primary = GeneralDockManager.primary or DEFAULT_CHAT_FRAME
 		return primary and ns.Window and ns.Window.RowEnd and ns.Window.RowEnd(primary)
 	end,
-	-- The conversations docked after the windows (Whispers.lua).
-	reach = Whispers("StripRight"),
-	openTab = Whispers("OpenTab"),
-	over = Whispers("Over"),
-	rowed = Whispers("Rowed"),
 })
 ns.Row = R
 -- One mouse for every row: what takes a tab up or lets it go asks here.
@@ -1978,6 +1993,8 @@ function R.SeenBy(frame)
 	if r then r.Seen() end
 end
 R.Aimed, R.Landing, R.Press, R.Id, R.FrameOf = G.Aimed, G.Landing, G.Press, G.Id, G.Frame
+-- Whether a tab or a window is in hand.
+function R.InHand() return G.lifted ~= nil or G.float ~= nil end
 
 -- The dock's row in a given order (by the windows' numbers): it is the one kept. A row planned by setup comes so.
 function R.Order(ids)

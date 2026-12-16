@@ -131,10 +131,11 @@ local function Long(tray, length)
 	if tray.down then tray:SetHeight(length) else tray:SetWidth(length) end
 end
 
--- An icon `x` from the tray's near end (x is 0 or less: outward), `foot` up.
+-- An icon `x` from the tray's near end (x is 0 or less: outward), `foot` up. Yours by the shelf stand in its run,
+-- after what you give (tray.start), folding as it folds.
 local function Seat(tray, icon, x, foot)
 	if tray.shelf then
-		if tray.down then ns.Shelf.Seat(icon, tray, -x) else ns.Shelf.Along(icon, tray, -x, foot) end
+		ns.Shelf.Seat(icon, tray, (not tray.down and tray.start or 0) - x)
 		return
 	end
 	icon:ClearAllPoints()
@@ -278,7 +279,8 @@ local function Ways()
 	local items = { { heading = "Ask for buffs", sub = #wanted > 0 and A.Says(wanted) or nil } }
 	Chat(items, wanted, A.Nearby(wanted))
 	if items[2] and items[2].divider then table.remove(items, 2) end
-	if #items == 1 then items[2] = { text = A.ButtonTip(), info = true } end
+	-- (Nothing to ask: what the button would do, or whom it waits on, in the title's line. A menu holds no help rows.)
+	if #items == 1 then items[1].sub = A.ButtonTip() end
 	return items
 end
 
@@ -331,23 +333,26 @@ local function Choices(icon)
 			click = function() if A.Person(unit, buff, name) then Asked() end end,
 		}
 	end
+	-- (What isn't a person to click goes in the title's line: a menu holds no rows that only say something.)
+	local facts = {}
 	if #waiting > 0 or gone then
 		items[#items + 1] = { heading = "Waiting on", section = true }
-		-- (Whom you asked walked off: still waited on, though there's nobody to click.)
+		-- (Whom you asked walked off: still waited on, and a click whispers them again by name.)
 		if gone then
-			items[#items + 1] = { info = true, text = last.who or "", sub = "Not near you now", detail = Says(last.at),
+			local name = last.name
+			items[#items + 1] = { text = last.who or "", sub = "Not near you now", detail = Says(last.at),
 				detailColor = gold, color = ColorOf(last.class),
-				icon = last.class and { atlas = GetClassAtlas(last.class:lower()) } or nil }
+				icon = last.class and { atlas = GetClassAtlas(last.class:lower()) } or nil,
+				click = function() if A.Person(nil, buff, name) then Asked() end end }
 		end
 		for _, g in ipairs(waiting) do Giver(g) end
 		if #free > 0 then items[#items + 1] = { heading = buff.item and "Can make it" or "Can cast it", section = true } end
 	end
 	for _, g in ipairs(free) do Giver(g) end
-	if #givers == 0 then
-		items[#items + 1] = { text = last and "Nobody else near can cast it." or "Nobody near can cast it now.", info = true }
-	end
-	-- (A note under the people, quiet: their whisper asks for more than this.)
-	if shared then items[#items + 1] = { info = true, text = "Whispers ask for " .. shared .. " too", color = UI.colors.dim } end
+	if #givers == 0 then facts[#facts + 1] = last and "Nobody else near can cast it" or "Nobody near can cast it now" end
+	-- (Their whisper asks for more than this.)
+	if shared then facts[#facts + 1] = "Whispers ask for " .. shared .. " too" end
+	if #facts > 0 then items[1].sub = table.concat(facts, ". ") end
 	-- (Said aloud, it asks for this one alone: the ask button asks for them all.)
 	Chat(items, { buff }, nearby)
 	-- (A blessing: the one you'd like, a row whose value is the one picked and whose flyout picks another. Paladins
@@ -447,21 +452,27 @@ local function AskButton(tray)
 	return b
 end
 
--- The ask button past the far end of your icons, the way they run: under them past bars.
+-- The ask button in the slot after your last icon, the way they run (it rides the tray's end as that glides), folding
+-- with them: under them past bars.
 function M.PlaceAsk(tray)
 	local b = tray.ask
 	if not b then return end
-	K.Shape(b, (ShapeOf(tray)))
+	local shape = ShapeOf(tray)
+	K.Shape(b, shape)
 	if tray.down then
-		ns.Shelf.After(b, tray, ns.Shelf.Shape().gap)
+		ns.Shelf.After(b, tray, shape.gap)
 		return
 	end
-	b:ClearAllPoints()
-	if tray.shelf and ns.Shelf.Side() == "RIGHT" then
-		b:SetPoint("BOTTOMLEFT", tray, "BOTTOMRIGHT", GAP, 0)
-	else
-		b:SetPoint("BOTTOMRIGHT", tray, "BOTTOMLEFT", -GAP, 0)
+	Seat(tray, b, -((tray.width or tray.wide or 0) + shape.gap), 0)
+end
+
+-- Yours start `start` along the shelf's run, past what you give: laid there again.
+function M.From(tray, start)
+	tray.start = start
+	for _, icon in ipairs(tray.all) do
+		if icon.x then Seat(tray, icon, icon.x, icon.foot or 0) end
 	end
+	M.PlaceAsk(tray)
 end
 
 -- Lit while there's someone to ask; else dim, its frame running out till the next ask is ready.
@@ -515,7 +526,7 @@ end
 
 -- The row's motion, one thing after another so no frame slides over another: what goes fades where it stands
 -- (tray.hold: till then nothing moves), then the rest glide to their places, the tray's width with them (the ask
--- button rides its left edge), then what came fades in. Nothing runs once all stand still.
+-- button rides its far end), then what came fades in. Nothing runs once all stand still.
 local function Glide(tray, elapsed)
 	if tray.hold then
 		if GetTime() < tray.hold then return end
@@ -536,6 +547,7 @@ local function Glide(tray, elapsed)
 		if math.abs(tray.wide - w) < 0.5 then w = tray.wide else moving = true end
 		tray.width = w
 		Long(tray, w)
+		if tray.ask and not tray.down then M.PlaceAsk(tray) end
 	end
 	if not moving then
 		tray:SetScript("OnUpdate", nil)
@@ -687,7 +699,7 @@ local function Fill(tray, list, most, unit, low, leaving, frozen)
 		if not going then tray:Hide() end
 	end
 	tray.count = count
-	if turned then M.PlaceAsk(tray) end
+	if turned or (tray.ask and not tray.down) then M.PlaceAsk(tray) end
 	-- Yours: the ask button while any of the buffs that matter stands grey.
 	if unit == "player" and ns.Ask and not frozen then
 		local any = false
@@ -708,6 +720,8 @@ local function Fill(tray, list, most, unit, low, leaving, frozen)
 			end
 		end
 	end
+	-- (The run by the shelf may fold onto another line: what you'd offer stands under all of it.)
+	if tray.shelf and ns.Offer then ns.Offer.Stand() end
 end
 
 
@@ -938,6 +952,15 @@ function M.Tray()
 	return trays.player and trays.player.tray
 end
 
+-- The slots yours take in the run past the shelf, the ask button's with them.
+function M.Slots()
+	local t = trays.player
+	local tray = t and t.tray
+	if not (tray and tray:IsShown()) then return 0 end
+	local b = tray.ask
+	return (tray.count or 0) + ((b and b:IsShown() and not UI.Going(b)) and 1 or 0)
+end
+
 -- For tests: the icons on `unit`'s tray, in order.
 function M.Icons(unit)
 	local t = trays[unit]
@@ -953,10 +976,7 @@ function M.Start()
 	trays.player = { tray = mine, memory = {}, list = {}, low = {} }
 	ns.Shelf.OnSide(function()
 		ns.Shelf.Beyond(mine, box, ns.Shelf.Shape().out)
-		for _, icon in ipairs(mine.all) do
-			if icon.x then Seat(mine, icon, icon.x, icon.foot or 0) end
-		end
-		M.PlaceAsk(mine)
+		M.From(mine, mine.start or 0)
 	end)
 	-- A party member's: on their cell's top right, bare.
 	local frames = Shy.addons.Frames

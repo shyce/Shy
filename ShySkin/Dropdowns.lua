@@ -35,7 +35,7 @@ local R = UI.MENU_ROW
 local abs, min, max = math.abs, math.min, math.max
 
 local FONT, TITLE = UI.TYPE.note, UI.TYPE.small   -- a row's words and a title's, as UI.Menu's rows and headings
-local WASH = 0.2             -- the accent's wash on the row under the mouse, as UI.Menu's
+local WASH = R.over          -- the accent's wash on the row under the mouse, as UI.Menu's
 local CARET = 10             -- a submenu's caret
 local INSET = { left = 16, top = 10, right = 16, bottom = 10 }   -- a menu style's, if it has none to give
 local TICK = "common-dropdown-icon-"   -- the game's art for a chosen mark starts so (its empty box's doesn't)
@@ -299,6 +299,8 @@ end
 -- pieces), or the mouse is over it (an options row). A disabled row and a title stay unlit.
 local function Lit(row)
 	if not row:IsObjectType("Button") or Known(row:IsEnabled()) == false then return false end
+	-- (The row the game's gamepad navigation is on, an options row's too: those show the game nothing to read.)
+	if UI.PadAt() == row then return true end
 	local highlight = row.highlight
 	if highlight and Known(highlight:GetParent()) == row then return Known(highlight:IsShown()) == true end
 	return Known(row:IsMouseOver()) == true
@@ -431,7 +433,9 @@ local function Walk(house)
 end
 
 -- Whether the mouse may be on the housing: off it, no row is looked at. Where its place can't be read, it may be.
+-- In the game's gamepad mode its navigation lights a row wherever the mouse is: always.
 local function Inside(house)
+	if UI.PadOn() then return true end
 	local left, bottom, width, height = house:GetRect()
 	left, bottom, width, height = Known(left), Known(bottom), Known(width), Known(height)
 	local scale = Known(house:GetEffectiveScale())
@@ -522,7 +526,7 @@ end
 local function Light(house)
 	local wash = house.lit.wash
 	local r, g, b = Theme.Accent()
-	wash:SetGradient("HORIZONTAL", CreateColor(r, g, b, WASH), CreateColor(r, g, b, 0))
+	Shy.Gradient(wash, "HORIZONTAL", r, g, b, WASH, r, g, b, 0)
 end
 
 -- The housing, fitted round the rows: R.pad and the edge over the first and under the last, the rows' tail past
@@ -636,6 +640,10 @@ M = ns.Module({
 			if house then Shut(house) end
 		end, M)
 		Shy.Hover.OnCursor(Moved)
+		-- The game's gamepad navigation moving onto a row lights it as the mouse does (its highlight shows there).
+		if SmartNavigation and SmartNavigation.RegisterCallback then
+			SmartNavigation:RegisterCallback("SelectedButtonUpdated", Moved, M)
+		end
 	end,
 
 	-- A menu open as the module is painted (again) is housed at once; the rest as they open.

@@ -13,7 +13,7 @@
 --
 --   Shop.PutAway(window, ...)       -- Blizzard frames into the attic (nil and repeats are skipped)
 --   Shop.AtticOf(window)            -- the attic frame, once made
---   Shop.BringBack(window)
+--   Shop.BringBack(window[, only])  -- only: a set of pieces to bring back, the rest left where they are
 --   Shop.Empty(kit, window, ours) / Shop.Refill(window)   -- a game window emptied for ours, and given back
 --   Shop.Veil(kit, window, ours) / Shop.Unveil(window)    -- the same for a window whose pieces need their parent (the
 --                                   -- auction house's): hidden where they stand, never moved
@@ -64,11 +64,23 @@ local function Attic(window)
 	return attic
 end
 
+-- The window's own close button is never moved: the game's close closes its parent, and ours (a desk's ×, the
+-- gamepad's B) is a press of that very button; in the attic it would close the attic. It stays in its window, out
+-- of sight and out of the mouse's way, and is given back as the rest is.
+local function Fade(attic, close)
+	if attic.close then return end
+	attic.close = { button = close, alpha = close:GetAlpha(), mouse = close:IsMouseEnabled() }
+	close:SetAlpha(0)
+	close:EnableMouse(false)
+end
 function Shop.PutAway(window, ...)
 	local attic = Attic(window)
+	local close = rawget(window, "CloseButton")
 	for i = 1, select("#", ...) do
 		local piece = select(i, ...)
-		if piece and not attic.away[piece] then
+		if piece and piece == close then
+			Fade(attic, close)
+		elseif piece and not attic.away[piece] then
 			local parent = piece:GetParent()
 			-- Level relative to the parent's: the window and its children are raised on click.
 			attic.away[piece] = { parent = parent, level = piece:GetFrameLevel() - parent:GetFrameLevel(), strata = piece:GetFrameStrata() }
@@ -77,19 +89,29 @@ function Shop.PutAway(window, ...)
 	end
 end
 
-function Shop.BringBack(window)
+-- only: a set of pieces, the rest left in the attic (two of ours dressing one window each bring back their own).
+function Shop.BringBack(window, only)
 	local attic = attics[window]
 	if not attic then return end
 	for piece, was in pairs(attic.away) do
-		piece:SetParent(was.parent)
-		piece:SetFrameLevel(math.max(0, was.parent:GetFrameLevel() + was.level))
-		if piece:GetFrameStrata() ~= was.strata then piece:SetFrameStrata(was.strata) end
-		for i = 1, piece:GetNumPoints() do
-			local point, to, toPoint, x, y = piece:GetPoint(i)
-			if to == attic.frame then piece:SetPoint(point, was.parent, toPoint, x, y) end
+		if not only or only[piece] then
+			piece:SetParent(was.parent)
+			piece:SetFrameLevel(math.max(0, was.parent:GetFrameLevel() + was.level))
+			if piece:GetFrameStrata() ~= was.strata then piece:SetFrameStrata(was.strata) end
+			for i = 1, piece:GetNumPoints() do
+				local point, to, toPoint, x, y = piece:GetPoint(i)
+				if to == attic.frame then piece:SetPoint(point, was.parent, toPoint, x, y) end
+			end
+			attic.away[piece] = nil
 		end
 	end
-	wipe(attic.away)
+	if only then return end
+	local close = attic.close
+	if close then
+		attic.close = nil
+		close.button:SetAlpha(close.alpha)
+		close.button:EnableMouse(close.mouse)
+	end
 end
 
 -- The attic itself (a child of the window): what a caller putting every child away must leave where it is.
@@ -371,7 +393,7 @@ function Shop.Button(parent, look, onClick)
 		if self.tip then UI.Tip(self, self.tip[1], self.tip[2], { side = "TOP" }) end
 	end)
 	b:SetScript("OnLeave", function(self) UI.TipHide(self) end)
-	UI.KeyPress(b, { tone = look == "go" and C.alert or nil, words = b.label, sink = { b.label } })
+	UI.KeyPress(b, { tone = look == "go" and C.alert or nil, words = b.label, sink = { b.label }, plain = true })
 	if look == "accent" then UI.SetBorder(b, Theme.Accent) end
 
 	-- Sets the text and sizes the button to it.
@@ -400,7 +422,7 @@ function Shop.Chip(parent, label, onClick)
 		self:SetWidth(math.ceil(self.text:GetStringWidth()) + 18)
 	end
 	b:Say(label or "")
-	UI.KeyPress(b, { words = b.text, sink = { b.text } })
+	UI.KeyPress(b, { words = b.text, sink = { b.text }, plain = true })
 	b:SetScript("OnClick", function(self)
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		onClick(self)
@@ -735,7 +757,7 @@ end
 
 -- A game window emptied for a window of ours to stand in: every child of it but `ours` in the attic, the art drawn
 -- on it hidden through the kit (which puts it back), no mouse. Shop.Refill gives it all back.
-local mice = setmetatable({}, weak)   -- window -> { mouse, wheel } as it was
+local mice = setmetatable({}, weak)    -- window -> { mouse, wheel } as it was
 
 function Shop.Empty(kit, window, ours)
 	local attic = Shop.AtticOf(window)
@@ -831,11 +853,15 @@ end
 --                                           -- once the game's tooltip knows) or where you are; each draw
 --
 -- The opening. The owner says what moves:
---   desk.Pieces = function() return { region, ... } end   -- what comes a line after a line: each a .line (0 first)
---   desk.Firsts = function() return { region, ... } end   -- what comes with the first line (one that .dims or is
---                                                         -- .off stands at 0.4 while it can't be pressed)
+--   desk.Pieces = function(list) return list end          -- what comes a line after a line: each a .line (0 first).
+--                                                         -- list: the desk's own, empty, to fill (nothing made a frame)
+--   desk.Firsts = function(list) return list end          -- what comes with the first line (one that .dims or is
+--                                                         -- .off stands at 0.4 while it can't be pressed); list the same
 --   desk.risers = { { frame, parent, x, y }, ... }        -- what rises into place: frame's TOPLEFT on parent's
 --   desk.Draw = function() end                            -- lays the window out again (at each size of a glide)
+--   desk.First = function() return control end            -- where the gamepad starts as a visit begins: what you
+--                                                         -- came for (your guide's flight); else the first thing in
+--                                                         -- its body in reading order
 --   desk:Begin(unit)   -- a visit begins (the game's window shows). After a talk in a window (Shy.Talk.Yield) this
 --                      -- one stands at once where that stood and glides to its own place and size where they
 --                      -- differ, only its body and foot arriving; after none it fades in
@@ -847,24 +873,6 @@ Desk.__index = Desk
 -- waits, how far the risers rise, and the glide from where a talk stood.
 Shop.MOVE = { fade = UI.MOTION.fade, cascade = 0.2, stagger = 0.025, most = 0.3, rise = 8, glide = 0.24 }
 local MOVE = Shop.MOVE
-
-local gossiping, continuedAt, backedAt
-local gossipWatch = CreateFrame("Frame")
-gossipWatch:RegisterEvent("GOSSIP_SHOW")
-gossipWatch:RegisterEvent("GOSSIP_CLOSED")
-gossipWatch:SetScript("OnEvent", function(_, event, continuing)
-	if event == "GOSSIP_SHOW" then
-		gossiping = true
-		continuedAt = nil
-	elseif event == "GOSSIP_CLOSED" then
-		if gossiping and continuing then continuedAt = GetTime() end
-		gossiping = false
-	end
-end)
-
-function Shop.Backed()
-	return backedAt ~= nil and (GetTime() - backedAt) < 1
-end
 
 local function Ease(k)
 	k = math.max(0, math.min(1, k))
@@ -880,23 +888,12 @@ function Shop.Desk(def)
 		id = def.id, title = def.title, width = def.width or WIN.w, height = def.height or WIN.h, portrait = def.portrait,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return def.on() == true end,
-		head = {
-			size = "window",
-			title = " ",
-			buttons = {
-				{
-					glyph = Shy.MEDIA .. "GlyphPageBack",
-					hidden = true,
-					tip = { "Back", "Return to the previous dialog." },
-					click = function()
-						backedAt = GetTime()
-						if C_PlayerInteractionManager and C_PlayerInteractionManager.ReopenInteraction then
-							C_PlayerInteractionManager.ReopenInteraction()
-						end
-					end,
-				},
-			},
-		},
+		-- (No way back to the talk before it: the game keeps that to itself, ReopenInteraction being refused to addons.)
+		-- Its ×: the game's own close of the window it stands in, pressed securely, so the game closes its window its
+		-- own way, at a click or the gamepad's B alike. Closed from our code instead, the game's closing (its gamepad
+		-- state among it) would run as ours, and the gamepad's keys could stay with the window gone.
+		head = { size = "window", title = " ",
+			close = { press = frame.CloseButton, name = "ShyDeskClose" .. (tostring(def.id or ""):gsub("%W", "")) } },
 		hang = true,
 		grip = { flow = function() if def.flow then def.flow() end end, min = { least[1], least[2] } },
 		-- Closed by its ×: they are left, as the game's window leaves them.
@@ -904,9 +901,10 @@ function Shop.Desk(def)
 			if def.on() and frame:IsShown() then def.close() end
 		end,
 	})
-	box:SetParent(frame)
+	UI.WindowIn(box, frame)
 	desk.box = box
-	desk.back = box.head and box.head.buttons and box.head.buttons[1] or nil
+	-- (Where the pad goes as the game's window comes back to the focus, a window over it closed: the desk's first.)
+	UI.PadFirst(box, function() return desk.First and desk.First() or nil end)
 	desk.driver = CreateFrame("Frame", nil, box)
 	desk.shell = Shy.Talk.Shell(box)
 	desk.shell:Sign(nil, nil, def.glyph)
@@ -949,9 +947,22 @@ local function Dim(piece)
 end
 local NONE = {}
 
+-- A desk's list of pieces (its Pieces or Firsts): the owner is handed a list of the desk's own, emptied, to fill and
+-- return, so a frame of the opening makes nothing. (One that returns a list of its own works as well.)
+local function Listed(desk, fn, key)
+	if not fn then return NONE end
+	local list = desk[key]
+	if not list then
+		list = {}
+		desk[key] = list
+	end
+	for i = #list, 1, -1 do list[i] = nil end
+	return fn(list) or NONE
+end
+
 function Desk:Motion()
 	local t = self.motion and self.motion.t
-	for _, piece in ipairs(self.Pieces and self.Pieces() or NONE) do
+	for _, piece in ipairs(Listed(self, self.Pieces, "piecesList")) do
 		piece:SetAlpha(Dim(piece) * (t and Ease((t - math.min((piece.line or 0) * MOVE.stagger, MOVE.most)) / MOVE.cascade) or 1))
 	end
 	local lift = t and -MOVE.rise * (1 - Ease(t / (MOVE.most + MOVE.cascade))) or 0
@@ -960,7 +971,7 @@ function Desk:Motion()
 		riser[1]:SetPoint("TOPLEFT", riser[2], "TOPLEFT", riser[3] or 0, (riser[4] or 0) + lift)
 	end
 	local first = t and Ease(t / MOVE.cascade) or 1
-	for _, piece in ipairs(self.Firsts and self.Firsts() or NONE) do piece:SetAlpha(Dim(piece) * first) end
+	for _, piece in ipairs(Listed(self, self.Firsts, "firstsList")) do piece:SetAlpha(Dim(piece) * first) end
 end
 
 function Desk:Rest()
@@ -984,13 +995,6 @@ end
 function Desk:Begin(unit)
 	local box = self.box
 	if self.motion then self:Rest() end
-	local canBack = continuedAt ~= nil and (GetTime() - continuedAt) < 1
-		and C_PlayerInteractionManager ~= nil and C_PlayerInteractionManager.ReopenInteraction ~= nil
-	continuedAt = nil
-	if self.back then
-		self.back:SetShown(canBack)
-		if box.head and box.head.Place then box.head:Place() end
-	end
 	local left, top, wide, tall = Shy.Talk.Yield()
 	local m = { t = 0, fresh = left == nil }
 	self.motion = m
@@ -1013,4 +1017,9 @@ function Desk:Begin(unit)
 	box:SetAlpha(m.fresh and 0 or 1)
 	self.shell:Head(unit)
 	self.driver:SetScript("OnUpdate", self.Tick)
+	-- In gamepad mode the navigation has the game's window this one stands in: it starts where the desk says
+	-- (desk.First: what you came for), else on the first thing in its body in reading order, never the head's ×.
+	local x = box.head and box.head.close
+	if type(x) == "table" and x.GetObjectType then UI.PadSkip(x, true) end
+	UI.PadAim(self.def.frame(), function() return (self.First and self.First()) or UI.PadStart(box) end)
 end

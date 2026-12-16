@@ -5,14 +5,15 @@
 -- Layout.SetUp only ever runs from a player's click. Every pick goes on the screen as it is made, the
 -- picks standing when the page comes up too (O.Wear); closing without Finish puts back what stood.
 --
--- The page fills the room the window gives it (700 to 1600 across, and as tall as the window flows), laid out as
+-- The page fills the room the window gives it (500 to 1600 across, and as tall as the window flows), laid out as
 -- the theme's page is: tabs, and right under them what the tab open holds.
 --   Layouts: the cards. Every layout a picture of the whole screen, a category a caption with its hairline, found
 --   as you type (Preview.lua's P.Gallery, its search at the tabs' right end, what the pictures' colors mean on
 --   the first caption's line); before them Yours (your screen as it stands) and the game's own layouts. The card
 --   picked is lit, the one in use badged. A layout's picture wears that layout's own bars; picked, they are yours
---   to change. A line over the cards only while there is something to say: a game layout looked at and the button
---   that takes it, or in gold what a pick costs a layout you made your own (Layout.Custom)
+--   to change. Over the cards a row that always stands (P.WaysBar): where the layout's map goes, Keep keys, and your
+--   bars on it, the same choices as the bars tab. What the pick has no use for is dimmed, so the cards never move.
+--   What a pick costs a layout you made your own (O.Costs) is said in gold as the page's sentence
 --   Size: a card a size, the layout picked drawn at each (P.Sizes)
 --   Bars and menu: the choices that go with the layout picked, a group under a caption each, a row a choice,
 --   what a group comes to in words under it;  Extras: the console's extras
@@ -31,10 +32,51 @@ ns.Offer = O
 -- manager and personal resource display are the game step's settings: that step runs first.
 local MADE_OF = "action bars 2 to 5"
 
--- Keys laid out, or about to be (ShyCore's keys, its pick in this window): a layout of keys stands on every
--- bar, the flyout's with them, so the bars don't grow with the character; they are all there.
-local function Keyed()
-	return Shy.Keys ~= nil and Shy.Keys.Wanted and Shy.Keys.Wanted() or false
+-- Your keys (ShyKeys) after Finish, by the keys' pick in this window (plan.keys.pick): "shy" or "own" lays them out,
+-- "off" puts them back, "skip" leaves them as they are. A layout of keys stands on every bar, the flyout's with them.
+-- A layout picked here with fewer bars sets the pick to "off" (its bars as designed), keeping the pick it had in
+-- plan.screen.keysWas: Keep keys over the cards, or a layout that holds them, brings it back.
+-- `planned`: the plan the step works on now (the page's, or the one Lines, Wear and Run are given).
+local planned
+function O.KeysOn(plan)
+	local K = Shy.Keys
+	if not K then return false end
+	local pick = plan and plan.keys and plan.keys.pick
+	if pick == "off" then return false end
+	if pick == "shy" or pick == "own" then return true end
+	if ns.Preview.Keys.Laid() then return true end
+	return K.Wanted ~= nil and K.Wanted() or false
+end
+local function Keyed() return O.KeysOn(planned) end
+-- Your keys about: on, laid out, or set to go for a layout picked here. Only then is anything of them shown.
+function O.KeysAbout(plan)
+	if not Shy.Keys then return false end
+	return O.KeysOn(plan) or ns.Preview.Keys.Laid() or (plan ~= nil and plan.screen ~= nil and plan.screen.keysWas ~= nil)
+end
+-- Your keys' pick set aside here put back (Yours or the game's layout picked: no layout of ours to fit them to).
+function O.KeysBack(plan)
+	local pick = plan.screen
+	if not (pick and pick.keysWas ~= nil and plan.keys) then return false end
+	plan.keys.pick, pick.keysWas = pick.keysWas, nil
+	return true
+end
+-- Your keys as the layout picked has them: a layout of ours with fewer bars sets them to go (As designed), one that
+-- holds them brings back what a pick here set aside. keep: true for Keep keys, false for As designed, nil for the
+-- layout's own answer.
+function O.KeysFor(plan, keep)
+	local pick = plan.screen
+	if not (pick and pick.on and Shy.Keys and plan.keys) then return end
+	local style = pick.style or ns.Layout.Style()
+	if keep == nil then keep = ns.Preview.HoldsKeys(style) and pick.keysWas ~= nil or nil end
+	if keep then
+		if not O.KeysBack(plan) and not O.KeysOn(plan) then
+			-- (Put back on the keys' page: Keep keys lays them out as they are, or as the keys' page would.)
+			plan.keys.pick = ns.Preview.Keys.Laid() and "skip" or "shy"
+		end
+	elseif not ns.Preview.HoldsKeys(style) and O.KeysOn(plan) then
+		pick.keysWas = plan.keys.pick or "skip"
+		plan.keys.pick = "off"
+	end
 end
 
 -- Whether the picks give bars that grow.
@@ -56,14 +98,21 @@ end
 -- The bars the picks give, as the layout takes them (Layout.StepOf): the rows and the side bars picked; `sides`
 -- every side bar there whatever was picked (to know which sides the layout has). nil while bars grow.
 -- (One table a combination, the previews' own: a drawing knows what it shows by it, Preview.lua's P.Steps.)
+-- (Your keys stand on every bar. Else the side bars as the layout has room for them beside the rows: P.SidesFit.)
 local function Bars(pick, sides)
 	if Grow(pick) then return nil end
-	return ns.Preview.Steps(Rows(pick), sides or not SideOff(pick, "right"), sides or not SideOff(pick, "left"))
+	local P, rows = ns.Preview, Rows(pick)
+	local right, left = sides or not SideOff(pick, "right"), sides or not SideOff(pick, "left")
+	if not Keyed() then
+		local look = planned and planned.theme and planned.theme.look
+		right, left = P.SidesFit(pick.size, pick.style or ns.Layout.Style(), rows, P.From(look), right, left)
+	end
+	return P.Steps(rows, right, left)
 end
 
 -- Your bars as they stand, once your layout is in use: how many rows, and a side bar switched off as "off".
 local function BarsNow(sides)
-	local on = { GetActionBarToggles() }
+	local on = ns.Layout.Toggles()
 	local rows = on[1] and (on[2] and 3 or 2) or 1
 	if not on[3] then sides.right = "off" end
 	if not on[4] then sides.left = "off" end
@@ -73,7 +122,7 @@ end
 -- Yours: your own layout's bars, as the game switches them (its options' Action Bars: bars 2 and 3 over the main
 -- bar, 4 and 5 at the right). Set here live; put back if setup closes without Finish.
 local function OwnNow()
-	local on = { GetActionBarToggles() }
+	local on = ns.Layout.Toggles()
 	return { bar2 = on[1] and true or false, bar3 = on[2] and true or false, right = on[3] and true or false,
 		left = on[4] and true or false }
 end
@@ -83,21 +132,18 @@ local function OwnBars(own)
 	if not own or InCombatLockdown() then return false end
 	-- (Your keys stand on every bar: while they are wanted none is switched off here, whatever was noted before.)
 	if Keyed() then own = { bar2 = true, bar3 = true, right = true, left = true } end
-	local on = { GetActionBarToggles() }
-	local want = { own.bar2, own.bar3, own.right, own.left }
+	local Bars = Shy.Bars
+	local want = { bar2 = own.bar2 and true or false, bar3 = own.bar3 and true or false, bar4 = own.right and true or false,
+		bar5 = own.left and true or false }
 	local differ = false
-	for i = 1, 4 do
-		if (on[i] and true or false) ~= (want[i] and true or false) then differ = true end
+	for id, on in pairs(want) do
+		if Bars.On(id) ~= on then differ = true end
 	end
 	if not differ then return false end
-	SetActionBarToggles(want[1] or false, want[2] or false, want[3] or false, want[4] or false, on[5] or false, on[6] or false,
-		on[7] or false)
-	-- (The game shows them once its switches come back from the server: what stands round them laid again then.)
-	C_Timer.After(0.3, function()
-		if InCombatLockdown() then return end
-		MultiActionBar_Update()
-		ns.T:Apply()
-	end)
+	-- (Shown once the game has its switches back: what stands round them laid again then.)
+	Bars.Want(want, { by = "console", done = function()
+		if not InCombatLockdown() then ns.T:Apply() end
+	end })
 	return true
 end
 
@@ -105,7 +151,7 @@ end
 local function BarsStand(pick)
 	local want = Bars(pick)
 	if not want then return true end
-	local on = { GetActionBarToggles() }
+	local on = ns.Layout.Toggles()
 	return (on[1] and true or false) == want.bar2 and (on[2] and true or false) == want.bar3
 		and (on[3] and true or false) == want.right and (on[4] and true or false) == want.left
 end
@@ -119,6 +165,7 @@ end
 
 function O.Lines(plan)
 	local L = ns.Layout
+	planned = plan
 	local pick = plan.screen
 	local game = not pick.on and Game(pick)
 	if game then return { { text = game.title, sub = game.line } } end
@@ -140,18 +187,23 @@ function O.Lines(plan)
 		return { { text = "Your own layout", sub = table.concat(parts, " ") } }
 	end
 	local name = ns.Preview.NAMES[pick.size]
-	local style = pick.style or L.Style()
+	-- (A plan that names a layout since folded into another: said as that one.)
+	local style = ns.Console.Known(pick.style or L.Style())
 	local sub
 	if L.IsActive() then
-		sub = L.Size() == pick.size and L.Style() == style and "Your console is redone so everything fits."
-			or "Your console is redone at this size. Chat text changes size too."
+		sub = L.Size() == pick.size and L.Style() == style and "Your layout is redone so everything fits."
+			or "Your layout is redone at this size. Chat text changes size too."
 	elseif ns.char.furnished or Grow(pick) then
 		sub = "It's saved as a new Edit Mode layout. You keep yours."
 	else
 		sub = "It's saved as a new Edit Mode layout. It turns on " .. MADE_OF .. "."
 	end
 	if Grow(pick) then sub = sub .. " Bars grow as you level." end
-	if Keyed() then sub = sub .. " Your keys add any bar it's missing." end
+	if Keyed() and not ns.Preview.HoldsKeys(style) then
+		sub = sub .. " Your keys add the bars it's missing."
+	elseif pick.keysWas ~= nil then
+		sub = sub .. " Your old keys come back, so it keeps its own bars."
+	end
 	local rows = Rows(pick)
 	if rows < #ROWS then sub = sub .. (rows == 1 and " One row of bars." or " Two rows of bars.") end
 	local off = {}
@@ -182,11 +234,11 @@ function O.BandWords(pick)
 	if not pick.on then
 		if pick.custom == "own" then
 			return "Your own layout" .. (pick.named and (", " .. pick.named) or ""),
-				"Change your bars below, or pick one of our consoles.", false
+				"Change your bars below, or pick one of our layouts.", false
 		elseif pick.custom then
-			return "Your own layout, with your changes", "Change your bars below, or pick one of our consoles.", false
+			return "Your own layout, with your changes", "Change your bars below, or pick one of our layouts.", false
 		end
-		return "Your own layout", "Change your bars below, or pick one of our consoles.", false
+		return "Your own layout", "Change your bars below, or pick one of our layouts.", false
 	end
 	local title = P.STYLES[pick.style or L.Style()] .. ", " .. P.NAMES[pick.size]:lower()
 	local ok, why = L.CanSetUp()
@@ -197,13 +249,19 @@ function O.BandWords(pick)
 	return title, "It's added as a new Edit Mode layout. You keep your own.", false
 end
 
+-- What the pick costs a layout you made your own, or why none can be set up now; nil: nothing.
+function O.Costs(pick)
+	local _, line, gold = O.BandWords(pick)
+	return gold and line or nil
+end
+
 -- The page's measures. ROOM: the page's height where none is told, ROOM_LEAST its least. BODY: from the page's top
--- to under its tabs. NOTICE: the line over the cards while it shows, GAP under it; USE: its button. STRIPS: the
--- rows of cards the page shows at the least. A tab of choices: CAPTION a group's caption and the room under it,
+-- to under its tabs. GAP: under the row over the cards. STRIPS: the rows of cards the page shows at the least; SMALL:
+-- fewer to a row on a page under that wide. A tab of choices: CAPTION a group's caption and the room under it,
 -- GROUP before the next group, NAMES the choices' names' column, CHOICE a choice's width (PAIR: one of two), SEG
 -- its height, BETWEEN two rows, NOTE before a group's words, EACH a line of them, DRAWING from a choice to its
 -- small drawing. SNAP: seconds after your own bars are switched until your screen is read again.
-local M = { ROOM = 480, ROOM_LEAST = 400, BODY = 48, NOTICE = 24, GAP = 12, USE = 96, STRIPS = 2, CAPTION = 26,
+local M = { ROOM = 480, ROOM_LEAST = 240, BODY = 48, GAP = 12, STRIPS = 1, SMALL = { under = 600, perRow = 3 }, CAPTION = 26,
 	GROUP = 22, NAMES = 96, CHOICE = 320, PAIR = 214, SEG = 26, BETWEEN = 8, NOTE = 6, EACH = 15, DRAWING = 28, SNAP = 0.5 }
 
 -- (drawers, tries: what the menu's and the bags' choices try while pointed at.)
@@ -242,35 +300,22 @@ function OUT.At(key)
 end
 O.SIDE_CHOICES = OUT   -- (for a test: which of a side bar's choices stands where)
 
--- Which side bars a layout gives at a size with those rows: none in the stack, the left one only once bar 5 is
--- on. Planned once for each, and again when what the screen is planned from changes (`from`, Preview.lua's P.From).
-local sided, asked = {}, {}
-local function SidesThere(size, style, grow, rows, from)
-	if sided.from ~= from then
-		wipe(sided)
-		sided.from = from
-	end
-	asked.size, asked.style, asked.grow, asked.rows = size, style, grow, rows
-	local bars = Bars(asked, true) or (grow and true or "all")
-	-- (The game's gryphons take room beside the bars: with them a narrow screen may have none for a side bar.)
-	local key = tostring(size) .. "|" .. tostring(style) .. "|" .. tostring(bars) .. "|" .. tostring(ns.Gryphons())
-	local there = sided[key]
-	if not there then
-		local g = ns.Layout.Plan(size, true, style, bars)
-		-- (A bar with a place beside the bars, in a rack of its own or the two bars' one block. Not a row of the housing.)
-		local rack = g.rack and g.rack.kind ~= "row" and g.rack or {}
-		there = { left = rack.left == true, right = rack.right == true }
-		sided[key] = there
-	end
-	return there
+-- Which side bars a layout gives at a size with those rows (Preview.lua's P.SidesThere, the Settings room's too).
+local function SidesThere(size, style, rows, from)
+	return ns.Preview.SidesThere(size, style, rows, from)
 end
 
 local function SideWords(out, there)
-	if not (there.left or there.right) then return "No side bars in this console." end
-	if (there.left and not out.left) or (there.right and not out.right) then
-		return "Tucked away, it slides out when you point at its handle."
+	if not (there.left or there.right) then return "This layout has no side bars." end
+	local both = there.left and there.right
+	local tucked = (there.left and not out.left) or (there.right and not out.right)
+	-- (Rows over the bars have no drawer: a side bar picked tucked stays out there.)
+	if there.rows then
+		local words = both and "Your side bars are rows over your bars." or "Your side bar is a row over your bars."
+		return tucked and (words .. " Rows have no drawer, so it stays out.") or words
 	end
-	return (there.left and there.right) and "Both side bars stay out." or "The side bar stays out."
+	if tucked then return "Tucked away, it slides out when you point at its handle." end
+	return both and "Both side bars stand beside your bars." or "The side bar stands beside your bars."
 end
 
 -- A choice of a few (UI.Segmented) whose choices show on the page while pointed at: look(i) as one is, look(nil)
@@ -295,33 +340,28 @@ end
 local KEEP = { title = "Keep", yours = "Keep the layout you have now.", asIs = "As it is now", changed = "With your changes" }
 
 -- A layout picked: its own rows and side bars come with it (Console.Wears), so you get what its picture shows.
--- What you set by hand stands through every layout picked after it: the rows (pick.rowsSet), each side bar
--- (pick.sidesSet). Your keys set them all (Keyed): nothing to dress then.
+-- What you set by hand (pick.set) stands through every layout picked after it (Console.Carry). Your keys stand on
+-- every bar over these (Keyed): what you see with As designed is these.
 function O.Dress(pick)
-	if Keyed() then return end
-	local wears = ns.Console.Wears(pick.style or ns.Layout.Style())
-	if not pick.rowsSet then pick.rows = wears.rows end
 	pick.sides = pick.sides or {}
-	for _, side in ipairs(SIDES) do
-		if not (pick.sidesSet and pick.sidesSet[side.key]) then
-			-- (The layout's: out, or tucked away where you had it tucked. Not the layout's: off.)
-			if not wears[side.key] then
-				pick.sides[side.key] = "off"
-			elseif pick.sides[side.key] ~= false then
-				pick.sides[side.key] = true
-			end
+	local sides = pick.sides
+	local rows, left, right = ns.Console.Carry(pick.style or ns.Layout.Style(), pick.rows, sides.left ~= nil and sides.left ~= "off",
+		sides.right ~= nil and sides.right ~= "off", pick.set)
+	pick.rows = rows
+	-- (There: out, or tucked away where you had it tucked. Not there: off.)
+	for key, there in pairs({ left = left, right = right }) do
+		if not there then
+			sides[key] = "off"
+		elseif sides[key] ~= false then
+			sides[key] = true
 		end
 	end
 end
 
 -- Bars that stand otherwise than the layout in use has them were set by hand before: yours, they stand (O.Dress).
 local function Yours(pick)
-	local wears = ns.Console.Wears(pick.style or ns.Layout.Style())
-	pick.rowsSet = pick.rows ~= nil and pick.rows ~= wears.rows or nil
-	pick.sidesSet = {}
-	for _, side in ipairs(SIDES) do
-		if (pick.sides[side.key] ~= "off") ~= (wears[side.key] and true or false) then pick.sidesSet[side.key] = true end
-	end
+	local sides = pick.sides
+	pick.set = ns.Console.SetByHand(pick.style or ns.Layout.Style(), pick.rows, sides.left ~= "off", sides.right ~= "off")
 end
 
 -- Your screen as it stands, in blocks: kept across pages (a page built while a layout of ours is tried on has no
@@ -332,6 +372,7 @@ local LIVE = { pages = setmetatable({}, { __mode = "k" }) }
 function O.Build(parent, width, plan, room)
 	local L, P = ns.Layout, ns.Preview
 	local f = CreateFrame("Frame", nil, parent)
+	planned = plan
 	room = max(M.ROOM_LEAST, room or M.ROOM)
 	local pointing, pointed                    -- the choices under the mouse ("size", "bars", "menu"), and which of them
 	local st = {}                              -- what the last Refresh read: pointing reads it, plans nothing
@@ -352,8 +393,13 @@ function O.Build(parent, width, plan, room)
 		local fresh = field == "style" or not pick.on
 		pick.on, pick[field] = true, value
 		if field == "style" then pick.chosen = true end   -- (the player's own: a build picked later leaves it)
-		if field == "rows" then pick.rowsSet = true end
+		if field == "rows" then
+			pick.set = pick.set or {}
+			pick.set.rows = true
+		end
 		if fresh then O.Dress(pick) end
+		-- (A layout picked: your keys as it has them, set to go with one that has fewer bars.)
+		if field == "style" then O.KeysFor(plan) end
 		O.Wear(plan)
 		f:Refresh()
 	end
@@ -386,6 +432,7 @@ function O.Build(parent, width, plan, room)
 	local function TryGame(game)
 		if InCombatLockdown() or game.off() then return end
 		plan.screen.on, plan.screen.chosen, plan.screen.game = false, nil, game.id
+		O.KeysBack(plan)
 		O.Wear(plan)
 		f:Refresh()
 	end
@@ -396,7 +443,7 @@ function O.Build(parent, width, plan, room)
 	}
 
 	-- The tabs' pages: the layouts, the sizes, the choices that go with a layout, the extras.
-	local TABS = { "Consoles", "Size", "Bars and menu" }
+	local TABS = { "Layouts", "Size", "Bars and menu" }
 	local own = Shy.Pieces and Shy.Pieces.Of("Dock") or {}
 	if #own > 0 then TABS[#TABS + 1] = "Extras" end
 	local pages, open = {}, 1
@@ -412,36 +459,76 @@ function O.Build(parent, width, plan, room)
 	local menuPage = CreateFrame("Frame", nil, barsPage)
 	menuPage:SetSize(width, 1)
 
-	-- The line over the cards, only while there is something to say: in gold what a pick costs a layout you made
-	-- your own. Else the cards stand right under the tabs.
-	local notice = CreateFrame("Frame", nil, layoutsPage)
-	notice:SetSize(width, M.NOTICE)
-	notice:SetPoint("TOPLEFT")
-	notice:Hide()
-	notice.text = UI.Text(notice, "", UI.TYPE.body, false, C.text)
-	notice.text:SetPoint("LEFT")
-	notice.text:SetPoint("RIGHT")
-	notice.text:SetJustifyH("LEFT")
-	-- The layout's ways under it (its map, the console's side bars), while the layout picked has some.
+	-- A layout of ours with fewer bars than your keys need: as designed (your keys set to go at Finish), or your keys
+	-- kept on it (the bars they add in gold on its picture). One switch.
+	local keepKeys = P.KeepKeys(layoutsPage, function(keep)
+		O.KeysFor(plan, keep)
+		O.Wear(plan)
+		f:Refresh()
+	end)
+	-- A side bar set by hand: out (or tucked, as it was), or off. It stands through the layouts picked after it.
+	local function SetSide(key, out)
+		local pick = plan.screen
+		pick.sides = pick.sides or { left = true, right = true }
+		pick.sides[key] = out
+		pick.set = pick.set or {}
+		pick.set[key] = true
+		Pick("sides", pick.sides)
+	end
+	-- Which side bars the layout picked has a place for, as the bars tab dims them.
+	local function SidesHere()
+		local pick = plan.screen
+		local style = pick.style or L.Style()
+		local role = ns.Console.ROLE[style]
+		if role ~= nil and role.reveal == true then return nil end
+		local rows, from = Rows(pick), P.From(Look())
+		local there = SidesThere(pick.size, style, rows, from)
+		-- (Beside rows with no room for them, or in a deck that follows the rows: as the rows give them.)
+		local right, left = P.SidesFit(pick.size, style, rows, from, true, true)
+		if right and left and P.Sided(style) then return there end
+		return { left = left and there.left, right = right and there.right, rows = there.rows }
+	end
+	-- Your bars on the layout picked, at the ways' right end: the rows and each side bar, as the bars tab sets them.
+	local strip = P.BarsStrip(layoutsPage, function()
+		local pick = plan.screen
+		local there = SidesHere() or {}
+		return Rows(pick), there.left and not SideOff(pick, "left"), there.right and not SideOff(pick, "right")
+	end, function(field, value)
+		if Keyed() then return f:Refresh() end
+		if field == "rows" then return Pick("rows", value) end
+		local was = plan.screen.sides and plan.screen.sides[field]
+		SetSide(field, value and (was == false and false or true) or "off")
+	end, function(side)
+		local there = SidesHere()
+		return there ~= nil and there[side] == true
+	end, function()
+		if not plan.screen.on or plan.screen.game then return P.KEYS_LINE.pick, true end
+		return Keyed() and P.KEYS_LINE.locked or nil
+	end, function()
+		return P.Sided(plan.screen.style or L.Style())
+	end)
+	-- The row over the cards: the layout's map, that switch and your bars. It always stands, dimmed where it has no
+	-- use, so the cards under it never move.
 	local ways = P.WaysBar(layoutsPage, width, function() return plan.screen.style or L.Style() end,
-		function(way) Pick("style", way) end)
-	notice.text:SetWordWrap(false)
+		function(way) Pick("style", way) end, strip, keepKeys)
+	ways:SetPoint("TOPLEFT")
+	local cardsAt = ways:GetHeight() + M.GAP
 
 	-- The layouts: a card each, yours and the game's own before them. Its search stands at the tabs' right end.
 	-- A card under the mouse says its line in a hover: nothing else changes.
-	gallery = P.Gallery(layoutsPage, width, max(1, room - M.BODY), { keep = keep, look = Look, head = false, legend = "caption",
+	gallery = P.Gallery(layoutsPage, width, max(1, room - M.BODY - cardsAt), { keep = keep, look = Look, head = false, legend = "caption",
+		perRow = width < M.SMALL.under and M.SMALL.perRow or nil,
+		keys = function() return O.KeysAbout(plan) end,
 		pick = function(id)
 			if games[id] then return TryGame(games[id]) end
 			if id ~= "yours" then return Pick("style", id) end
 			plan.screen.on, plan.screen.game = false, nil
+			O.KeysBack(plan)
 			O.Wear(plan)
 			f:Refresh()
 		end })
-	gallery:SetPoint("TOPLEFT")
+	gallery:SetPoint("TOPLEFT", 0, -cardsAt)
 	if LIVE.list then gallery:Live(LIVE.list, LIVE.wide, LIVE.tall) end
-	gallery.search:SetParent(f)
-	gallery.search:ClearAllPoints()
-	gallery.search:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
 
 	-- The console's extras, a tab of their own: the swing timer (setup's pieces of ShyDock's, Pieces.lua). Picked
 	-- here, with the layout they go with.
@@ -545,14 +632,7 @@ function O.Build(parent, width, plan, room)
 				plan.screen.own[side.key] = OUT[i].key ~= "off"
 				return OwnWear()
 			end
-			-- (No pick yet: the side bars as the layout in use has them, out. Set here, a side bar is yours: it stands
-			-- through the layouts picked after.)
-			local pick = plan.screen
-			pick.sides = pick.sides or { left = true, right = true }
-			pick.sides[side.key] = OUT[i].key
-			pick.sidesSet = pick.sidesSet or {}
-			pick.sidesSet[side.key] = true
-			Pick("sides", pick.sides)
+			SetSide(side.key, OUT[i].key)
 		end, function(i) Point("bars", i and tries[i]) end)
 		-- (A choice locked for now says why under the mouse: Off while your keys need the bar, Toggle on your own layout.)
 		local off, tuck = sides[side.key].buttons[OUT.At("off")], sides[side.key].buttons[OUT.At(false)]
@@ -560,7 +640,7 @@ function O.Build(parent, width, plan, room)
 			if Keyed() then UI.Tip(b, "Off", "Your keys use this bar, so it stays on.") end
 		end)
 		tuck:HookScript("OnEnter", function(b)
-			if Own() then UI.Tip(b, "Toggle", "Only our consoles have a drawer to tuck it into.") end
+			if Own() then UI.Tip(b, "Toggle", "Only our layouts have a drawer to tuck it into.") end
 		end)
 	end
 	local sideDrawing = P.SidesDrawing(barsPage)
@@ -606,18 +686,12 @@ function O.Build(parent, width, plan, room)
 	menuPage:SetHeight(-(y + M.BETWEEN - M.NOTE) + M.EACH)
 	barsPage:SetHeight(-sidesTop + menuPage:GetHeight())
 
-	-- Down the page: the tabs, then the tab open. The layouts take the room there is (two rows of cards at the
-	-- least), under the line over them while it shows; another tab is as tall as it comes to.
+	-- Down the page: the tabs, then the tab open. The layouts take the room there is (a row of cards at the least);
+	-- another tab is as tall as it comes to.
 	local function Lay()
-		local top = notice:IsShown() and (M.NOTICE + M.GAP) or 0
-		ways:ClearAllPoints()
-		ways:SetPoint("TOPLEFT", 0, -top)
-		if ways:IsShown() then top = top + ways:GetHeight() + M.GAP end
-		local tall = max(gallery:Needs(M.STRIPS), room - M.BODY - top)
-		gallery:ClearAllPoints()
-		gallery:SetPoint("TOPLEFT", 0, -top)
+		local tall = max(gallery:Needs(M.STRIPS), room - M.BODY - cardsAt)
 		gallery:Fit(tall)
-		layoutsPage:SetHeight(top + tall)
+		layoutsPage:SetHeight(cardsAt + tall)
 		f:SetSize(width, max(room, M.BODY + pages[open]:GetHeight()))
 	end
 	-- (The sizes' pictures: laid while their tab is open, for what the last Refresh read.)
@@ -632,9 +706,11 @@ function O.Build(parent, width, plan, room)
 		Lay()
 	end, width, 15)
 	tabs:SetPoint("TOPLEFT")
-	gallery.search:SetFrameLevel(tabs:GetFrameLevel() + 10)
+	-- (The layouts' search at the tabs' right end, as wide as they leave it; on a narrow page, in the row over the cards.)
+	if ways.tight then ways:Find(gallery.search) else UI.GallerySearchOnTabs(gallery, f, tabs, width, 0) end
 
-	f.gallery, f.notice, f.ways, f.tabs, f.pages, f.notes = gallery, notice, ways, tabs, pages, notes
+	f.gallery, f.ways, f.tabs, f.pages, f.notes = gallery, ways, tabs, pages, notes
+	f.keys, f.strip = keepKeys, strip
 	f.sizes, f.sides, f.menu, f.bags, f.rows, f.gryphons, f.options = sizes, sides, menu, bagChoice, rows, gryphons, barsPage
 	f.sideNames, f.sideDrawing, f.bagDrawing, f.extras = sideNames, sideDrawing, bagDrawing, extras
 
@@ -651,7 +727,7 @@ function O.Build(parent, width, plan, room)
 		local pick = plan.screen
 		local at = pointing == group and pointed or nil
 		if group == "size" then
-			return st.mine and "Only our consoles have sizes." or ""
+			return st.mine and "Only our layouts have sizes." or ""
 		elseif group == "bars" then
 			if st.sided and type(at) == "table" then
 				tried.left, tried.right = st.out.left, st.out.right
@@ -666,24 +742,22 @@ function O.Build(parent, width, plan, room)
 			where = at.bags or where
 		end
 		if st.mine then
-			return (bagChoice and (BagWords(keeper, where, false) .. " ") or "") .. "Only our consoles have the menu drawer."
+			return (bagChoice and (BagWords(keeper, where, false) .. " ") or "") .. "Only our layouts have the menu drawer."
 		end
 		return MenuWords(drawer) .. (bagChoice and (" " .. BagWords(keeper, where, drawer)) or "")
 	end
 	f.Note = Note
 
-	-- The line over the cards, the groups' words and the small drawings, with the choice under the mouse tried.
+	-- The groups' words and the small drawings, with the choice under the mouse tried.
 	-- Words and a few textures only: no layout is planned and no picture laid for a mouse passing over.
 	function f:Tell()
 		local pick = plan.screen
 		if not st.style then return end   -- (nothing read yet)
-		local _, line, gold = O.BandWords(pick)
-		local text = gold and line or nil
-		notice.text:SetText(text or "")
-		UI.Ink(notice.text, C.alert)
-		if notice:IsShown() ~= (text ~= nil) then
-			notice:SetShown(text ~= nil)
-			Lay()
+		-- (What a pick costs a layout you made your own is the page's sentence: told again as it changes.)
+		local costs = O.Costs(pick)
+		if st.costs ~= costs then
+			st.costs = costs
+			S.Relabel()
 		end
 		for group, note in pairs(notes) do note:SetText(Note(group)) end
 		-- The small drawings, with the choice under the mouse.
@@ -712,9 +786,16 @@ function O.Build(parent, width, plan, room)
 		gallery:Again("yours")
 		gallery:Check()
 		gallery:Set(pick.game or mine and "yours" or style, active and inUse or "yours", active and pick.custom and true or false)
-		if ways:IsShown() ~= ways:Refresh(not (mine or game)) then Lay() end
+		gallery:Keys()
+		local keyed, ours = Keyed(), not (mine or game)
+		ways:Refresh(ours)
+		keepKeys:Tell(O.KeysAbout(plan), ours and style or nil, keyed)
 		st.wears, st.from = Bars(pick) or (grow and true or "all"), from
-		gallery:Draw(pick.size, st.wears, from)
+		-- (Your keys kept on a layout with fewer bars: the bars they add drawn in gold.)
+		local added = ours and keyed and not grow and not P.HoldsKeys(style)
+			and P.Gained(P.Steps(pick.rows or #ROWS, not (pick.sides and pick.sides.right == "off"),
+				not (pick.sides and pick.sides.left == "off"))) or nil
+		gallery:Draw(pick.size, st.wears, from, added)
 		sizes:Set(pick.size, active and L.Size() or nil, mine)
 		DrawSizes()
 		-- (A game layout tried: nothing of ours to choose for it.)
@@ -733,13 +814,12 @@ function O.Build(parent, width, plan, room)
 		local out = pick.sides or { left = true, right = true }
 		st.out = st.out or {}
 		st.out.left, st.out.right = out.left ~= false, out.right ~= false
-		local there = SidesThere(pick.size, style, grow, pick.rows, from)
+		local there = SidesHere() or SidesThere(pick.size, style, Rows(pick), from)
 		local role = ns.Console.ROLE[style]
 		local revealed = role ~= nil and role.reveal == true
 		rows:Refresh()
 		-- (Your keys stand on every bar: the rows and each side's Off are set for them, dimmed and closed to the mouse;
 		-- On or Toggle stays yours. A dimmed Off still hears the mouse, to say why; a click on it does nothing.)
-		local keyed = Keyed()
 		rows:SetAlpha(keyed and LOCKED or 1)
 		for _, b in ipairs(rows.buttons) do b:EnableMouse(not keyed) end
 		-- (A side bar the layout doesn't have: its row dimmed and closed to the mouse, still in its place.)
@@ -758,6 +838,7 @@ function O.Build(parent, width, plan, room)
 		-- (A side bar turned off has nothing to draw: shown as not there.)
 		st.drawn = st.drawn or {}
 		st.drawn.left, st.drawn.right = there.left and not SideOff(pick, "left"), there.right and not SideOff(pick, "right")
+		st.drawn.rows = there.rows
 		if mine then
 			st.out.left, st.out.right = true, true
 			st.drawn.left, st.drawn.right = pick.own.left, pick.own.right
@@ -771,11 +852,11 @@ function O.Build(parent, width, plan, room)
 			words = keyed and "Your keys need every bar, so these stay on." or ""
 		elseif keyed then
 			words = "Your keys need every bar: three rows, and both side bars for the number row. Only the bars your "
-				.. "console is missing are added. Everything else stays as you picked it."
+				.. "layout is missing are added. Everything else stays as you picked it."
 		elseif revealed then
 			words = "Side bars show with your other bars while you point at them."
 		elseif not (drawn.left or drawn.right) then
-			words = (there.left or there.right) and "No side bars." or "No side bars in this console."
+			words = (there.left or there.right) and "No side bars." or "This layout has no side bars."
 		else
 			words, st.sided = SideWords(st.out, drawn), true
 		end
@@ -879,6 +960,7 @@ local function Claim(plan)
 end
 
 function O.Wear(plan)
+	planned = plan
 	local L, pick = ns.Layout, plan.screen
 	Claim(plan)
 	if not worn or InCombatLockdown() then return end
@@ -966,6 +1048,7 @@ S.Step({
 		local f = stage.holder
 		f:SetPoint("CENTER")
 		function f:Refresh(plan)
+			planned = plan
 			local pick = plan.screen
 			-- (yours, laid out by hand: the console layout it is based on, what Reset brings back)
 			look = plan.theme and plan.theme.look
@@ -980,26 +1063,30 @@ S.Step({
 				return "based on " .. ns.Preview.STYLES[pick.style or ns.Layout.Style()] .. ", " .. ns.Preview.NAMES[pick.size]:lower()
 			end
 			-- (Yours stays: said with what else there is.)
-			return ("%d consoles to try when you want one"):format(#ns.Console.OFFERED)
+			return ("%d layouts to try when you want one"):format(#ns.Console.OFFERED)
 		end
 		return pick.suited and pick.style == pick.suited and ("because " .. WHY[pick.suited]) or nil
 	end,
 	ask = "How do you want your screen laid out?",
 	lead = function(plan)
-		local words = "Pick a console and a size for your bars and chat. The pictures show how your screen will look."
+		local costs = plan.screen and O.Costs(plan.screen)
+		if costs then return UI.Wrap(C.alert, costs), true end   -- (true: said in a short window too)
+		local words = "Pick a layout and a size for your bars and chat. The pictures show how your screen will look."
 		local suited = plan.screen and plan.screen.suited
 		if suited and plan.screen.style == suited then
-			words = words .. " The " .. ns.Preview.STYLES[suited] .. " console is picked because " .. WHY[suited] .. "."
+			words = words .. " The " .. ns.Preview.STYLES[suited] .. " layout is picked because " .. WHY[suited] .. "."
 		end
 		return words
 	end,
 	-- The build picked changed: a character the console was never set up for takes its role's layout, unless the
 	-- player picked a layout here already.
 	Follow = function(plan)
+		planned = plan
 		local pick = plan.screen
 		if not pick or pick.chosen or ns.char.style ~= nil then return end
 		local suited = Suited(plan)
 		pick.suited, pick.style = suited, suited or pick.base
+		-- (Not your pick: your keys stay as they are, kept on every bar.)
 		if pick.on then O.Dress(pick) end
 	end,
 	brief = function(plan)
@@ -1013,7 +1100,7 @@ S.Step({
 		local pick, had = plan.screen, plan.screen.had
 		if not pick.on or not had then return nil end
 		if not had.active then return "the game's layout" end
-		if had.stale then return "a console for another screen" end
+		if had.stale then return "a layout for another screen" end
 		if had.style ~= pick.style or had.size ~= pick.size then return Named(had.style, had.size) end
 		return nil
 	end,
@@ -1047,6 +1134,8 @@ S.Step({
 		pick.on, pick.chosen = true, true
 		pick.style = pick.suited or pick.base
 		O.Dress(pick)
+		planned = plan
+		O.KeysFor(plan)
 		Claim(plan)
 	end,
 	last = true,   -- writing the layout ends in a reload, so every other step runs first
@@ -1056,6 +1145,7 @@ S.Step({
 	-- your own (Layout.Custom: laid out again, every change would be undone). Only a console in use, as it was set
 	-- up, is set up again.
 	Plan = function(plan)
+		planned = plan
 		local keeper = Keeper()
 		local custom, named = ns.Layout.Custom()
 		-- A character the console was never set up for gets the layout its build's role has (Suited). base: the
@@ -1084,6 +1174,7 @@ S.Step({
 	end,
 	Lines = O.Lines,
 	Run = function(plan)
+		planned = plan
 		local pick = plan.screen
 		Claim(plan)
 		-- Yours: your bars are the game's own switches, on already. The gryphons and the bag buttons are this profile's

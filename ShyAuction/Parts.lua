@@ -1041,6 +1041,7 @@ end
 P.ShowItemTip = ShowItemTip
 
 local function Enter(self)
+	if self.follow then self.follow(self) end   -- (a list's: the gamepad brings the next row into sight)
 	local tip = Placed(self)
 	if not tip then
 		if UI.Tip and (P.Truncated(self.name) or P.Truncated(self.sub)) then
@@ -1142,7 +1143,35 @@ function P.List(scroll, opts)
 	local tall = opts.height or 34
 	local holder = scroll.content
 	local list = { rows = {}, n = 0 }
-	local function Fill()
+	local Fill
+	-- On a gamepad the pad moves from row to row, and only the rows in sight are there: a row it lands on at the
+	-- edge of what shows brings the next one into sight, and the pad stays on its entry (now a row further in).
+	local function Follow(row)
+		if not (UI.PadOn() and UI.PadAt() == row and AuctionHouseFrame) then return end
+		local i = row.index
+		local view = list.view or scroll:GetHeight()
+		if issecretvalue(view) or not view or view <= 0 then return end
+		local at = scroll:At() or 0
+		local to
+		if i < list.n and i * tall > at + view - tall then
+			to = (i + 1) * tall - view
+		elseif i > 1 and (i - 1) * tall < at + tall then
+			to = (i - 2) * tall
+		end
+		if not to then return end
+		to = math.max(0, math.min(list.n * tall - view, to))
+		if math.abs(to - at) < 0.5 then return end
+		scroll:SetVerticalScroll(to)
+		scroll:Update()
+		Fill()
+		for _, other in ipairs(list.rows) do
+			if other:IsShown() and other.index == i then
+				UI.PadAim(AuctionHouseFrame, other)
+				return
+			end
+		end
+	end
+	Fill = function()
 		local fill = list.fill
 		if not fill then return end
 		local view = list.view or scroll:GetHeight()
@@ -1157,6 +1186,7 @@ function P.List(scroll, opts)
 				if not row then
 					row = P.Row(holder, opts)
 					row:SetPoint("RIGHT")
+					row.follow = Follow
 					list.rows[k] = row
 				end
 				row:ClearAllPoints()

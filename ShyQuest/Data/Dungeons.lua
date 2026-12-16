@@ -1,5 +1,5 @@
 -- Generated file. Do not edit by hand.
--- 46 dungeons.
+-- 47 dungeons.
 local _, ns = ...
 ns.data = ns.data or {}
 ns.data.dungeons = {
@@ -46,6 +46,7 @@ ns.data.dungeons = {
 [16554]="Blackmaw Hold",
 [16611]="Ruins of Lordaeron",
 [16620]="Alcaz Prison",
+[16667]="The Shaper's Terrace",
 [16732]="Excavation Site: Wetlands",
 [16842]="Krol'dok Stronghold",
 [16919]="The Hall of Thanes",

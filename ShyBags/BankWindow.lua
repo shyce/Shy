@@ -13,6 +13,7 @@
 -- do, its pin before its words, a click doing it and its hover saying what it would move.
 --   BankWindow.Toggle()        open or close the remembered bank (away from a banker)
 --   BankWindow.IsShown()       BankWindow.Owns(button)   BankWindow.BuyButtons()   BankWindow.Refresh()
+--   BankWindow.Grid()          the grid it shows
 --   BankWindow.Paint(only)     paint the live slots again (only: those keys, bag * 1000 + slot)
 
 local ADDON, ns = ...
@@ -75,6 +76,11 @@ end
 
 function BankWindow.Owns(button)
 	return P.live ~= nil and type(button) == "table" and Tile.Grid(button) == P.live
+end
+
+-- The grid it shows: the bank at a banker (live), or remembered.
+function BankWindow.Grid()
+	return P.shown and P.shown.grid or nil
 end
 
 function BankWindow.BuyButtons()
@@ -426,6 +432,8 @@ end
 
 -- The ×: at a banker it ends the visit, as walking away does; elsewhere it puts the remembered bank away.
 local function Close()
+	-- (On a gamepad, B with an item held puts it back first, and typing a search leaves the box.)
+	if ns.Pad and ns.Pad.Back() then return end
 	if Bank.IsLive() then
 		Bank.Close()
 		return
@@ -487,6 +495,7 @@ local function Build()
 	win:SetToplevel(true)
 	win:EnableMouse(true)
 	P.head = UI.Head(win, { size = "window", title = "Bank", close = Close, panel = { glazed = true } })
+	if ns.Pad then ns.Pad.Init(win, { grid = BankWindow.Grid, bank = true }) end
 	Shy.HUD.DragHandle(box, win)
 	if Shy.HUD.Grip then
 		Shy.HUD.Grip(box, {

@@ -78,19 +78,23 @@ end
 -- The keys as they stand at a level, laid out as Apply would lay them (a key you moved stays where you put
 -- it).  -> job -> { key, spell, name, icon } for every job on a key
 -- With `real` ({ learns }: whether macros can ask what is known), only what you really know counts.
-function Keys.At(jobs, opts, level, addon, real)
+-- scheme "pad": the gamepad's spots (the jobs laid out for it, Keys.Jobs(..., "pad")), and what you moved there.
+function Keys.At(jobs, opts, level, addon, real, scheme)
 	opts = opts or {}
+	local surface = scheme == "pad" and ns.SURFACE.pad or nil
 	local before = addon and addon.db.keysBefore and addon.db.keysBefore[UnitGUID("player")]
-	local pinned = before and before.pinned or {}
+	local book = before and (surface and before.pad or before)
+	local pinned = book and book.pinned or {}
 	local known = KnownAt(level, opts.build and (opts.build()), real)
-	local seats = Seat(jobs, opts, {}, CARRIED, true, known, pinned)
+	local seats = Seat(jobs, opts, {}, CARRIED, true, known, pinned, nil, surface)
+	local Where = surface and surface.KeyOf or KeyOf
 	local at = {}
 	for _, job in ipairs(jobs) do
 		local seat = seats[job]
 		if seat then
 			local does, ids, whens = Does(job, known, opts.shifts)
 			local spell = ids and ids[1]
-			if pinned[job.name] then seat = KeyOf(pinned[job.name], opts) end   -- (nil: on no key you have)
+			if pinned[job.name] then seat = Where(pinned[job.name], opts) end   -- (nil: on no key you have)
 			at[job] = { key = seat, spell = spell, name = does and does[1], does = does or {}, ids = ids or {}, whens = whens or {},
 				icon = spell and C_Spell.GetSpellTexture(spell) or (job.make and select(2, job.make())) or SupplyIcon(job) }
 		end
@@ -132,28 +136,32 @@ local function Bump() Keys.gen = Keys.gen + 1 end
 -- What a story was last asked with, cheap to compare: while all of it stands, the last story is the answer, without
 -- laying the jobs out again to stamp them.
 local asked = {}
-local function Asked(jobs, opts, addon, build)
+local function Asked(jobs, opts, addon, build, scheme)
 	return asked.jobs == jobs and asked.opts == opts and asked.addon == addon and asked.build == build
-		and asked.gen == Keys.gen and asked.bars == Keys.bars and asked.look == Keys.look and asked.scheme == Keys.Scheme()
+		and asked.gen == Keys.gen and asked.bars == Keys.bars and asked.look == Keys.look and asked.scheme == scheme
 		and asked.level == UnitLevel("player") and asked.told == told and asked.live == ns.live
 end
-local function Ask(jobs, opts, addon, build)
+local function Ask(jobs, opts, addon, build, scheme)
 	asked.jobs, asked.opts, asked.addon, asked.build = jobs, opts, addon, build
-	asked.gen, asked.bars, asked.look, asked.scheme = Keys.gen, Keys.bars, Keys.look, Keys.Scheme()
+	asked.gen, asked.bars, asked.look, asked.scheme = Keys.gen, Keys.bars, Keys.look, scheme
 	asked.level, asked.told, asked.live = UnitLevel("player"), told, ns.live
 end
-local function Stamp(jobs, build, addon)
+local function Stamp(jobs, build, addon, scheme)
 	-- The jobs by what they are, never by the table holding them: Keys.Jobs lays them out afresh on every call
 	-- (what you seldom press takes its key as the bars stand), so that table is a new one each time and a stamp
 	-- made from it would never match. Two lists of the same jobs on the same keys are the same story.
-	-- (the keys a story reads the bindings of, as they are bound now: a binding changed means another story)
-	local parts = { tostring(build), Keys.Scheme(), Keys.gen, tostring(addon), UnitLevel("player") }
+	-- (the keys a story reads the bindings of, as they are bound now: a binding changed means another story; the
+	-- gamepad's spots are bound to nothing, so only whether its bars can be written counts)
+	local pad = scheme == "pad"
+	local parts = { tostring(build), scheme, Keys.gen, tostring(addon), UnitLevel("player"), tostring(pad and Keys.PadReady()) }
 	for _, job in ipairs(jobs) do
 		parts[#parts + 1] = tostring(job.name)
 		parts[#parts + 1] = tostring(job.key)
-		if job.key then parts[#parts + 1] = Action(job.key) end
+		if job.key and not pad then parts[#parts + 1] = Action(job.key) end
 	end
-	for _, key in ipairs(Scheme().prime) do parts[#parts + 1] = Action(key) end
+	if not pad then
+		for _, key in ipairs(Scheme().prime) do parts[#parts + 1] = Action(key) end
+	end
 	return table.concat(parts, "|")
 end
 
@@ -163,22 +171,25 @@ end
 --   -> { [level] = at }, { [level] = { { job, kind, key, name, icon }, ... } }, { [job] = { { level, name, icon }, ... } },
 --      and the jobs as laid out
 local NONE = {}
-function Keys.Story(jobs, opts, addon)
+-- scheme: "pad" for the gamepad's spots; nil, "wasd" or "asdf" for the keyboard, the way you move.
+function Keys.Story(jobs, opts, addon, scheme)
 	opts = opts or {}
+	scheme = scheme == "pad" and "pad" or Keys.Scheme()
+	local pad = scheme == "pad" and scheme or nil
 	local build = opts.build and (opts.build())
-	if told.stamp and Asked(jobs, opts, addon, build) then return told.levels, told.changes, told.story, told.jobs end
+	if told.stamp and Asked(jobs, opts, addon, build, scheme) then return told.levels, told.changes, told.story, told.jobs end
 	local given = jobs
-	jobs = Keys.Jobs(jobs, build)
-	local stamp = Stamp(jobs, build, addon)
+	jobs = Keys.Jobs(jobs, build, pad)
+	local stamp = Stamp(jobs, build, addon, scheme)
 	if told.stamp == stamp then
-		Ask(given, opts, addon, build)
+		Ask(given, opts, addon, build, scheme)
 		return told.levels, told.changes, told.story, told.jobs
 	end
 	-- (one of the last few: your own hotkeys and the board's, looked at in turn)
 	local kept = HOT.stories[stamp]
 	if kept then
 		told = kept
-		Ask(given, opts, addon, build)
+		Ask(given, opts, addon, build, scheme)
 		return told.levels, told.changes, told.story, told.jobs
 	end
 	local top = GetMaxLevelForPlayerExpansion()
@@ -194,7 +205,7 @@ function Keys.Story(jobs, opts, addon)
 			levels[level], changes[level] = was, NONE
 		else
 			if ns.Pause then ns.Pause() end   -- (worked out ahead in turns: a level at a time)
-			local at = Keys.At(jobs, opts, level, addon, level <= current and real or nil)
+			local at = Keys.At(jobs, opts, level, addon, level <= current and real or nil, pad)
 			local here = {}
 			for _, job in ipairs(jobs) do
 				local now, before = at[job], was[job]
@@ -229,10 +240,10 @@ function Keys.Story(jobs, opts, addon)
 	end
 	-- (and at your level, what a trainer would have taught you: the guide says what is still to train)
 	told = { stamp = stamp, levels = levels, changes = changes, story = story, jobs = jobs, current = current,
-		could = Keys.At(jobs, opts, current, addon) }
+		could = Keys.At(jobs, opts, current, addon, nil, pad), scheme = scheme }
 	if HOT.told >= HOT.tells then HOT.stories, HOT.told = {}, 0 end
 	HOT.stories[stamp], HOT.told = told, HOT.told + 1
-	Ask(given, opts, addon, build)
+	Ask(given, opts, addon, build, scheme)
 	return levels, changes, story, jobs
 end
 
@@ -294,7 +305,9 @@ local function StayKey(opts, spell, laid)
 	end
 end
 
-function Keys.Keep(opts, level, laid)
+-- scheme "pad": the gamepad's spots. A class whose stances are on the game's wheel there picks it on the wheel.
+function Keys.Keep(opts, level, laid, scheme)
+	local pad = scheme == "pad"
 	local lists = opts and opts.keep
 	if not lists then return nil end
 	local build = opts.build and (opts.build())
@@ -313,13 +326,14 @@ function Keys.Keep(opts, level, laid)
 	if not spell then return nil end
 	local step = { name = name, spell = spell, job = true, icon = C_Spell.GetSpellTexture(spell), word = opts.keeps or "stance" }
 	step.key = StayKey(opts, spell, laid)   -- (its key of 1 2 3, where it stands as the spell itself)
+	local wheel = pad and not step.key and Keys.WHEEL[select(2, UnitClass("player"))]
 	for i = 1, GetNumShapeshiftForms() do
 		local _, active, _, id = GetShapeshiftFormInfo(i)
 		local found = id ~= nil and not issecretvalue(id) and C_Spell.GetSpellName(id)
 		if found == name then
 			step.index = i
-			-- (the key that presses it: as the keys are drawn, else as you have it bound)
-			step.key = step.key or GetBindingKey("SHAPESHIFTBUTTON" .. i)   -- (else as you have the bar bound)
+			-- (the key that presses it: as the keys are drawn, else as you have it bound; the gamepad has no binding)
+			if not pad then step.key = step.key or GetBindingKey("SHAPESHIFTBUTTON" .. i) end
 			if level == current and not issecretvalue(active) then step.on = active and true or false end
 			break
 		end
@@ -328,19 +342,21 @@ function Keys.Keep(opts, level, laid)
 		step.when = "it's on"
 	elseif step.on == false then
 		step.alert = true
-		step.when = step.key and ("it's off: press " .. Keys.Key(step.key)) or "it's off: click it under you"
+		step.when = step.key and ("it's off: press " .. Keys.Key(step.key))
+			or wheel and "it's off: pick it on the class wheel" or "it's off: click it under you"
 	else
 		step.when = "keep it on"
 	end
 	return step
 end
 
-function Keys.Play(jobs, opts, level, addon)
+-- scheme "pad": each step's key is its gamepad spot.
+function Keys.Play(jobs, opts, level, addon, scheme)
 	opts = opts or {}
 	local build = opts.build and (opts.build())
 	local bracket = Bracket(opts.play, build, level)
 	if not bracket then return nil end
-	local levels, _, _, laid = Keys.Story(jobs, opts, addon)
+	local levels, _, _, laid = Keys.Story(jobs, opts, addon, scheme)
 	-- (kept with its story: the same level of the same story is the same guide)
 	local plays = told.plays
 	if not plays then
@@ -372,7 +388,7 @@ function Keys.Play(jobs, opts, level, addon)
 		return out
 	end
 	local play = { tip = bracket.tip, from = bracket.from, build = bracket.build, single = Steps(bracket.single), cleave = Steps(bracket.cleave),
-		keep = Keys.Keep(opts, level, laid) }
+		keep = Keys.Keep(opts, level, laid, told.scheme) }
 	plays[level] = { bracket = bracket, play = play }
 	return play
 end
@@ -519,10 +535,10 @@ function Keys.Rescheme()
 	if not laid and not Hot.On() then return true end
 	if laid and Keys.Paused(mine.addon) then return true end   -- (waiting for your keys: nothing moved)
 	if InCombatLockdown() then return false end
-	if laid then Keys.Revert(mine.addon) end
+	if laid then Keys.Revert(mine.addon, "keys") end   -- (the keyboard alone: the gamepad stays as it is)
 	-- (the hotkeys, where they are set: the keys you move with now move you, the ones you moved with press buttons)
 	if Hot.On() then Hot.Take(mine and mine.opts) end
-	local result = laid and Keys.Apply(mine.addon, mine.jobs, mine.opts)
+	local result = laid and ns.Relay(mine.addon, mine.jobs, mine.opts)
 	if result then
 		mine.waiting = result.waiting
 		mine.addon:Print(("your keys are set up for %s now."):format(Scheme().name))
@@ -532,6 +548,7 @@ end
 
 -- Picks how you move ("wasd", "asdf"), and lays your keys out for it when they are laid out.
 function Keys.SetScheme(scheme)
+	if Keys.SCHEMES[scheme] and Keys.SCHEMES[scheme].pad then return false end   -- (the gamepad is no way to move)
 	if not Keys.SCHEMES[scheme] or scheme == Keys.Scheme() then
 		DB().keysMove = Keys.SCHEMES[scheme] and scheme or nil
 		return true

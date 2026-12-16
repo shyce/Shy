@@ -38,9 +38,10 @@ local function Inset(frame)
 	}
 end
 
--- The panel manager refuses addon code in a fight: the menu stays up then (Esc closes it).
-local function Leave()
-	if GameMenuFrame:IsShown() and not InCombatLockdown() then HideUIPanel(GameMenuFrame) end
+-- (The core's one way out of the menu: Shy.GameMenu.)
+local function Leave() Shy.GameMenu.Leave() end
+local function Go()
+	if Shy.Setup then Shy.Setup.Start() else Shy.Hub.Open("settings") end
 end
 
 -- The tail's plate as it is now: lit at rest and held lit while its menu hangs, its caret turned up then.
@@ -104,8 +105,9 @@ local function Build(owner)
 		end
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION)
 		Leave()
-		if Shy.Setup then Shy.Setup.Start() else Shy.Hub.Open("settings") end
+		Go()
 	end)
+	Shy.GameMenu.Pad(b, Go)
 	tail:SetScript("OnClick", function()
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		OpenList(tail)

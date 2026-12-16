@@ -127,11 +127,12 @@ local function Place()
 	end
 end
 
-local function Dress(plate, unit, sample)
+-- fresh: the plate was built just now, and laid out as it was built.
+local function Dress(plate, unit, sample, fresh)
 	samples[unit] = sample
 	plate.sample = sample
 	plate.alone = true   -- (never dimmed beside your target: there to be looked at)
-	plate:Arrange()
+	if not fresh then plate:Arrange() end
 	plate:SetUnit(unit)
 	plate:SetTag(sample.tag)
 	plate:Fade()
@@ -146,13 +147,13 @@ local function Show()
 	local list = Samples()
 	wipe(plates)
 	for i, sample in ipairs(list) do
-		local plate = made[i]
+		local plate, fresh = made[i], false
 		if not plate then
-			plate = P.Create(stage, R)
+			plate, fresh = P.Create(stage, R), true
 			made[i] = plate
 		end
 		plates[i] = plate
-		Dress(plate, "shysample" .. i, sample)
+		Dress(plate, "shysample" .. i, sample, fresh)
 	end
 	for i = #list + 1, #made do
 		if made[i].unit then made[i]:Clear() end

@@ -404,17 +404,26 @@ local function Looted(map, boss, item)
 	return record ~= nil and (record.k or 0) > 0 and record.i ~= nil and record.i[item] ~= nil
 end
 
+-- (A dungeon's book is read only where its tables name the item or you have notes from it: reading every book
+-- for an item's first hover was hundreds of KB.)
 local function Lookup(item)
 	local needle, found = item .. ":", nil
-	local seen, ours = data.dungeonSeen or NONE, data.dungeonLoot or NONE
+	local seen, ours, records = data.dungeonSeen or NONE, data.dungeonLoot or NONE, data.dungeons or NONE
+	local notes = T.db and T.db.seen
 	for _, one in ipairs(J.List()) do
 		local map = one.map
-		local bosses = J.Book(map).bosses
+		local count = #(records[map] or NONE)
 		local theirs, mine = seen[map], ours[map]
-		for index = 1, #bosses + 1 do
-			local boss = bosses[index]
-			local key = boss and index or "trash"
-			if Names(theirs and theirs[key], needle) or Names(mine and mine[key], needle) or Looted(map, boss, item) then
+		local noted = notes ~= nil and notes[map] ~= nil
+		for index = 1, count + 1 do
+			local key = index <= count and index or "trash"
+			local hit = Names(theirs and theirs[key], needle) or Names(mine and mine[key], needle)
+			local boss
+			if (hit or noted) and index <= count then
+				local book = J.Book(map)
+				boss = book and book.bosses[index]
+			end
+			if hit or (noted and Looted(map, boss, item)) then
 				for _, row in ipairs(J.Loot(map, key)) do
 					if row.item == item then
 						found = found or {}

@@ -145,8 +145,8 @@ local function Count(n, one, many)
 end
 
 -- A dungeon's way in: ShyQuest's word for it, else the entrance the game's own map has of that name. Each answer
--- is kept (the map's places ask it of every dungeon at each lay) until ShyQuest comes or goes, or a loading screen
--- (a door noted going in). Read only: callers share it.
+-- is kept (the map's places ask it of every dungeon at each lay) until ShyQuest comes or goes. A loading screen into
+-- a dungeon may note its door: only that dungeon's is asked again. Read only: callers share it.
 local doors = { kept = {}, count = 0, quest = nil }
 function doors.Forget()
 	wipe(doors.kept)
@@ -172,7 +172,13 @@ function Journal.Door(map)
 end
 doors.events = CreateFrame("Frame")
 doors.events:RegisterEvent("PLAYER_ENTERING_WORLD")
-doors.events:SetScript("OnEvent", doors.Forget)
+doors.events:SetScript("OnEvent", function()
+	local _, kind, _, _, _, _, _, map = GetInstanceInfo()
+	if (kind == "party" or kind == "raid") and map and doors.kept[map] ~= nil then
+		doors.kept[map] = nil
+		doors.count = doors.count - 1
+	end
+end)
 if Shy.Memory then Shy.Memory.Cache("dungeons: ways in", doors.Forget, function() return doors.count end) end
 
 -- What a list of drops has for you: the drops to show as pictures (those you starred, then your upgrades, the

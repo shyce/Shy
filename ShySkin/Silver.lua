@@ -1,18 +1,17 @@
--- The game's own look in your color (UI.NativeMetal): the game's own action bar art (the main bar's frame, its
--- gryphons and dividers, the menu's and the bag bar's frames, the XP bar's frame), the minimap's ring and the frames of
--- the game menu, its pop-ups and Edit Mode greyed and lit in it, as the look does its window frames; the grounds under
--- them (a button's slot, the menu's) lit halfway. Only what the skin isn't dressing
--- already: the bars' art while the game isn't restyled or wears its art (UI.LookGameArt: the bars part leaves it the
--- game's then), the ring while the minimap isn't. Another look: all of it as the game has it.
+-- The game's own look in your color (UI.NativeMetal): the stance and pet bars' buttons, the menu's and the bag bar's
+-- frames, the XP bar's frame, the minimap's ring and the frames of the game menu, its pop-ups and Edit Mode greyed and
+-- lit in it, as the look does its window frames; the grounds under them (a button's slot, the menu's) lit halfway.
+-- Only what the skin isn't dressing already: the stance and pet buttons while the bars part is off, the ring while the
+-- minimap isn't. Another look: all of
+-- it as the game has it. The action bars are ShyBars', or the game's as it ships.
 -- A part of the skin switched (the game restyled, the minimap) lets go of what this holds first and looks again after
 -- (ns.Silver), so the two never take each other's colors for the game's.
 
 local ADDON, ns = ...
 local T = ns.T
 
--- The bars whose art turns silver, as the game names them.
-local BARS = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight", "MultiBarLeft", "MultiBarRight",
-	"MultiBar5", "MultiBar6", "MultiBar7", "StanceBar", "PetActionBar" }
+-- The bars whose buttons turn silver, as the game names them.
+local BARS = { "StanceBar", "PetActionBar" }
 
 -- The dialogs' frames: the game menu's, Edit Mode's and its dialogs' (the pieces of their dialog border), and each
 -- pop-up's diamond border. Their red buttons stay red, as on every window the look wears.
@@ -44,19 +43,12 @@ local function Dividers(frame, color)
 	end
 end
 
--- The bars' art: the main bar's frame, gryphons and dividers, and each button's frame and slot.
+-- The stance and pet buttons' frames and slots, while the bars part doesn't dress them (it does in this look too: the
+-- game's art in its metal, through the slot).
 local function Bars(color, ground)
-	local main = MainActionBar
-	if main then
-		kit:Tint(main.BorderArt, color)
-		local caps = main.EndCaps
-		if caps then
-			kit:Tint(caps.LeftEndCap and caps.LeftEndCap.Texture, color)
-			kit:Tint(caps.RightEndCap and caps.RightEndCap.Texture, color)
-		end
-		Dividers(main, color)
-	end
-	for _, name in ipairs(BARS) do
+	local part = ns.Get("bars")
+	local buttons = not (part and part:IsOn())
+	for _, name in ipairs(buttons and BARS or {}) do
 		local bar = _G[name]
 		for _, button in ipairs(bar and bar.actionButtons or {}) do
 			kit:Tint(button:GetNormalTexture(), color)
@@ -152,12 +144,15 @@ local function WearDialogs()
 	end
 end
 
+-- The metal the bars and the bag bar wear now, nil while they keep the game's (another look).
+local function BarsMetal() return Metal() end
+
 local function Dress()
 	local color = Metal()
 	if not color then return end
 	local UI = Shy.UI
-	local bars, map = ns.Get("bars"), ns.Get("minimap")
-	if not (bars and bars:IsOn()) or ns.GameArt() then Bars(color, UI.NativeMetal(UI.NATIVE_GROUND_LIT)) end
+	local map = ns.Get("minimap")
+	if BarsMetal() then Bars(color, UI.NativeMetal(UI.NATIVE_GROUND_LIT)) end
 	if not (map and map:IsOn()) and MinimapCompassTexture then kit:Tint(MinimapCompassTexture, color) end
 	-- (Those parts keep the game's art in this look: they never dress it here.)
 end
@@ -179,27 +174,28 @@ function ns.Silver(release, over)
 	end
 end
 
--- At login, and whenever the theme (its look, its metal) changes (ShySkin.lua dresses it then, after the parts). The bars lay their dividers anew as they change
--- (UpdateDividers), and a bag button its art as its bag does (UpdateTextures): they wear the metal again, next frame,
--- once however many changed.
-local again = false
-local function Again()
-	if again then return end
-	again = true
-	C_Timer.After(0, function()
-		again = false
-		ns.Silver(false, true)
-	end)
+-- At login, and whenever the theme (its look, its metal) changes (ShySkin.lua dresses it then, after the parts). The
+-- bag bar and the XP bars lay their dividers anew as they change (UpdateDividers), and a bag button its art as its bag
+-- does (UpdateTextures, at every bag update): only what was laid again wears the metal again.
+local function Relaid(frame)
+	local color = kit and BarsMetal()
+	if color then Dividers(frame, color) end
+end
+local function Retextured(button)
+	local color = kit and BarsMetal()
+	if not color then return end
+	kit:Tint(button:GetNormalTexture(), color)
+	kit:Tint(button:GetPushedTexture(), color)
 end
 Shy:On("SHY_LOGIN", function()
 	ns.Silver()
-	for _, name in ipairs({ "MainActionBar", "BagsBar", TRACKS[1], TRACKS[2] }) do
+	for _, name in ipairs({ "BagsBar", TRACKS[1], TRACKS[2] }) do
 		local frame = rawget(_G, name)
-		if frame and frame.UpdateDividers then hooksecurefunc(frame, "UpdateDividers", Again) end
+		if frame and frame.UpdateDividers then hooksecurefunc(frame, "UpdateDividers", Relaid) end
 	end
 	local manager = rawget(_G, "MainMenuBarBagManager")
 	if not manager then return end
 	for _, button in manager:EnumerateBagButtons() do
-		if button.UpdateTextures then hooksecurefunc(button, "UpdateTextures", Again) end
+		if button.UpdateTextures then hooksecurefunc(button, "UpdateTextures", Retextured) end
 	end
 end)

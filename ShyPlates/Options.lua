@@ -126,22 +126,6 @@ local rows = {
 			{ value = "shy", text = "ShyUI" },
 		},
 		desc = "A few names change only at your next login." },
-	{ key = "stack", label = "Stacking", words = "stack overlap pile motion spread", enabled = On,
-		apply = function() D.Game() end,
-		items = {
-			{ value = "all", text = "Enemies and friends" },
-			{ value = "enemies", text = "Enemies" },
-			{ value = "game", text = "Game's setting" },
-		},
-		desc = "Plates push apart instead of piling up, so none hides behind another." },
-	{ key = "room", label = "Room when stacked", words = "stack overlap spacing",
-		enabled = With(Stacked, "The game isn't stacking nameplates."),
-		apply = function() D.Tell("Berth") end,
-		items = {
-			{ value = "all", text = "Whole plate" },
-			{ value = "bar", text = "Name and bar" },
-		},
-		desc = "Whole plate keeps debuffs and cast bars off the next plate. Name and bar stacks them tighter." },
 	{ key = "walls", label = "Behind walls", words = "occluded line of sight through walls hidden hide see fade towns crowded",
 		enabled = On,
 		apply = function()
@@ -161,6 +145,63 @@ local rows = {
 }
 
 local function Add(row) rows[#rows + 1] = row end
+
+-- Stacking. Who stacks and the numbers under it are the game's own settings, read and written as they are
+-- (Driver.lua): a change here shows in the game's Options, and one made there shows here. They tell the plates
+-- nothing, so none is laid out again for them.
+local NOT_STACKED = "The game isn't stacking nameplates."
+local function Nothing() end
+local function Tenths(v) return ("%.1f%%"):format(v * 100) end
+
+-- One of the game's numbers for stacking, as a slider. Left out where the game has none by that name; its default
+-- is the game's own.
+local function Number(name, row)
+	row.id = name
+	row.default = function() return tonumber(C_CVar.GetCVarDefault(name)) end
+	row.shown = function() return D.Number(name) ~= nil end
+	row.get = function() return D.Number(name) end
+	row.set = function(v) D.SetNumber(name, v) end
+	row.apply, row.settle = Nothing, true
+	Add(row)
+end
+
+Add({ section = "Stacking" })
+Add({ id = "stack", label = "Stacking", words = "stack overlap pile motion spread push apart", default = "all",
+	enabled = On, apply = Nothing,
+	get = function() return D.Stacks() end,
+	set = function(v) D.Stack(v) end,
+	items = {
+		{ value = "all", text = "Enemies and friends" },
+		{ value = "enemies", text = "Enemies" },
+		{ value = "friends", text = "Friends" },
+		{ value = "none", text = "Off" },
+	},
+	desc = "Plates push apart instead of piling up, so none hides behind another. It's the game's own Stack Nameplates setting." })
+Add({ key = "room", label = "Room when stacked", words = "stack overlap spacing",
+	enabled = With(Stacked, NOT_STACKED),
+	apply = function() D.Tell("Berth") end,
+	items = {
+		{ value = "all", text = "Whole plate" },
+		{ value = "bar", text = "Name and bar" },
+	},
+	desc = "Whole plate keeps debuffs and cast bars off the next plate. Name and bar stacks them tighter." })
+Add({ key = "stackTall", label = "Stack height", min = 1, max = 2.5, step = 0.1, format = Percent, settle = true,
+	words = "stack overlap spacing taller region camera angle pile apart", enabled = With(Stacked, NOT_STACKED),
+	apply = function() D.Tell("Berth") end,
+	desc = "How much room a plate claims in the stack. Raise it if plates still pile up, like when you look down from above." })
+Number("nameplateOverlapV", { label = "Spacing", min = 0.5, max = 1.6, step = 0.05, format = Percent,
+	words = "gap distance apart vertical overlap tight loose", enabled = With(Stacked, NOT_STACKED),
+	desc = "How far apart stacked plates stand, one over the other. Lower packs them tighter." })
+Number("nameplateMotionSpeed", { label = "Glide speed", min = 0.005, max = 0.25, step = 0.005, format = Tenths,
+	words = "motion slide move animate fast slow snap", enabled = With(Stacked, NOT_STACKED),
+	desc = "How fast a plate slides to its place when the stack shifts." })
+Number("nameplateTopInset", { label = "Top of the screen", min = 0, max = 0.3, step = 0.01, format = Percent,
+	words = "edge inset clamp margin high", enabled = On,
+	desc = "How far below the top of your screen plates stop. Raise it to keep a tall stack off what's up there." })
+Number("nameplateBottomInset", { label = "Bottom of the screen", min = 0, max = 0.3, step = 0.01, format = Percent,
+	words = "edge inset clamp margin low", enabled = On,
+	desc = "How far above the bottom of your screen plates stop." })
+Add({ note = "All but Room when stacked and Stack height are the game's own settings. They stay as you set them with the plates off." })
 
 Add({ section = "Enemies" })
 Sizes(rows, nil, "an enemy's")

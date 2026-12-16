@@ -151,7 +151,7 @@ local SMALL = 8                 -- the top right corner's square: short of the b
 local MIN_SIDE = 6              -- a side shorter than this between its corners is left out
 local GLOW = 30
 local FADE, FLASH = 0.12, 0.4   -- seconds: the light coming up, and the gleam as a lock turns
-local REST = 0.3                -- share of the hover rest (Shy.Hover.Rest) on the corner before it says what it does
+local REST = 0.3                -- seconds the mouse rests on the corner before it says what it does
 local TELL = 0.9                -- seconds the padlock shows when a locked piece is pressed to drag it
 local LOCKED = "Your screen is locked. Click the padlock by your minimap to unlock it."
 local RISE = 40                 -- frame levels over the piece
@@ -638,7 +638,7 @@ local function Enter(h)
 	if h.hold or not Mode(h) then return end
 	local rest = {}
 	h.rest = rest
-	C_Timer.After(Shy.Hover.Rest(REST), function()
+	C_Timer.After(REST, function()
 		if h.rest == rest and over == h and not drag and not pressed then Say(h) end
 	end)
 end
@@ -659,12 +659,25 @@ end
 -- Where a moving edge at `edge` lands, as a move's do: on a line of `lines` within reach (HUD.EdgeLines: the screen's
 -- edges and middle, other pieces' edges, on them or a seam off), else a grid line near it (grid: step and origin),
 -- else its nearest pixel. Shift (free): its nearest pixel. `whole`: a size kept in whole units (a game frame's), left
--- where it is when nothing is near. `firm`: only the edges of real things, no grid or screen's middle. Returns where,
--- and the guide lit for it (nil: none).
-local function Land(edge, lines, step, origin, free, whole, firm)
-	if not free then
-		local at, guide = HUD.EdgeSnap(lines, edge, firm)
-		if at then return at, guide end
+-- where it is when nothing is near. `firm`: only the edges of real things, no grid or screen's middle. `side`: which
+-- edge of the piece it is. The line it landed on is kept for the next step (drag.onX, onY), and where it began counts
+-- until it is pulled clear of it (drag.leftX, leftY). Returns where, the guide lit for it (nil: none), and the border
+-- it meets (HUD.EdgeSnap).
+local ON = { LEFT = "onX", RIGHT = "onX", TOP = "onY", BOTTOM = "onY" }
+local BEGAN = { LEFT = "leftX", RIGHT = "leftX", TOP = "leftY", BOTTOM = "leftY" }
+local function Land(edge, lines, step, origin, free, whole, firm, side)
+	local on, began = ON[side], BEGAN[side]
+	if free then
+		drag[on] = nil
+	else
+		local left = drag[began]
+		if left and abs(edge - left) >= HUD.FEEL.rejoin then
+			left = nil
+			drag[began] = nil
+		end
+		local at, guide, meets = HUD.EdgeSnap(lines, edge, firm, drag[on], left, side)
+		drag[on] = at
+		if at then return at, guide, meets end
 		if step and not firm then
 			local line = origin + floor((edge - origin) / step + 0.5) * step
 			if abs(line - edge) < SHEET.REACH then return line, line end
@@ -687,6 +700,7 @@ local function Start(h, mode, x, y)
 	drag = { grip = h, box = h.box, mode = mode, point = point, x = x, y = y,
 		byLeft = point:find("LEFT", 1, true) ~= nil, byRight = point:find("RIGHT", 1, true) ~= nil,
 		byTop = point:find("TOP", 1, true) ~= nil, byBottom = point:find("BOTTOM", 1, true) ~= nil }
+	Act.Hand.Fresh()   -- (its pull goes by the hand's speed, as a carry's does)
 	return drag
 end
 
@@ -705,11 +719,11 @@ local function Lands(free)
 	return lines, drag.step, drag.gridX, drag.gridY
 end
 
--- The guides for the lines the edges landed on: told only as they change.
-local function Guide(x, y)
-	if drag.litX == x and drag.litY == y then return end
-	drag.litX, drag.litY = x, y
-	HUD.ShowGuides(x, y)
+-- The guides for the lines the edges landed on, and the border one meets: told only as they change.
+local function Guide(x, y, meets)
+	if drag.litX == x and drag.litY == y and drag.litAt == meets then return end
+	drag.litX, drag.litY, drag.litAt = x, y, meets
+	HUD.ShowGuides(x, y, meets)
 end
 
 -- A game frame sized by its handle: where its edges stand with the mouse at x, y. The edges the handle moves go as
@@ -726,38 +740,38 @@ local function SizeAt(x, y, free)
 	local inL, inB, inR, inT = fl - al, fb - ab, (al + aw) - (fl + fw), (ab + ah) - (fb + fh)
 	local l, b, r, t = fl, fb, fl + fw, fb + fh
 	local least, most = drag.least, drag.most
-	local lineX, lineY
+	local lineX, lineY, meetX, meetY
 	if drag.byLeft then
 		local at
-		at, lineX = Land(al + dx, lines.x, step, gx, free)
+		at, lineX, meetX = Land(al + dx, lines.x, step, gx, free, false, false, "LEFT")
 		l = math.min(max(at + inL, r - most[1] * k), r - least[1] * k)
 		if l ~= at + inL then lineX = nil end
 	elseif drag.byRight then
 		local at
-		at, lineX = Land(al + aw + dx, lines.x, step, gx, free)
+		at, lineX, meetX = Land(al + aw + dx, lines.x, step, gx, free, false, false, "RIGHT")
 		r = max(math.min(at - inR, l + most[1] * k), l + least[1] * k)
 		if r ~= at - inR then lineX = nil end
 	end
 	if drag.byBottom then
 		local at
-		at, lineY = Land(ab + dy, lines.y, step, gy, free)
+		at, lineY, meetY = Land(ab + dy, lines.y, step, gy, free, false, false, "BOTTOM")
 		b = math.min(max(at + inB, t - most[2] * k), t - least[2] * k)
 		if b ~= at + inB then lineY = nil end
 	elseif drag.byTop then
 		local at
-		at, lineY = Land(ab + ah + dy, lines.y, step, gy, free)
+		at, lineY, meetY = Land(ab + ah + dy, lines.y, step, gy, free, false, false, "TOP")
 		t = max(math.min(at - inT, b + most[2] * k), b + least[2] * k)
 		if t ~= at - inT then lineY = nil end
 	end
-	return l, b, r - l, t - b, lineX, lineY
+	return l, b, r - l, t - b, lineX, lineY, lineX and meetX or lineY and meetY or nil
 end
 
 -- The mouse moved: the frame takes that size at once, what the handle doesn't move held where it was, its guides lit.
 -- (Nothing is done while the size is the same as the last frame's.)
 local function StepSize(x, y)
 	SayFree(IsShiftKeyDown())
-	local l, b, w, h, lineX, lineY = SizeAt(x, y, HUD.Free())
-	Guide(lineX, lineY)
+	local l, b, w, h, lineX, lineY, meets = SizeAt(x, y, HUD.Free())
+	Guide(lineX, lineY, meets)
 	drag.landedX, drag.landedY = lineX ~= nil, lineY ~= nil
 	local at = drag.at
 	if at[1] and abs(at[1] - l) < 0.001 and abs(at[2] - b) < 0.001 and abs(at[3] - w) < 0.001 and abs(at[4] - h) < 0.001 then return end
@@ -785,6 +799,7 @@ local function BeginSize(h, x, y)
 	local wide, tall = UIParent:GetWidth(), UIParent:GetHeight()
 	Start(h, "size", x, y)
 	drag.frame, drag.face, drag.at = { fl, fb, fw, fh }, { al, ab, aw, ah }, {}
+	drag.leftX, drag.leftY = drag.byLeft and al or al + aw, drag.byBottom and ab or ab + ah
 	drag.ui = UIParent:GetEffectiveScale()
 	drag.k = frame:GetEffectiveScale() / drag.ui
 	drag.least = { max(1, minW or 0), max(1, minH or 0) }
@@ -886,6 +901,7 @@ local function BeginScale(h, x, y)
 	drag.ui, drag.ax, drag.ay, drag.ux, drag.uy = ui, ax, ay, ux, uy
 	drag.reach, drag.from, drag.base, drag.wide, drag.tall = reach, box:GetScale(), Act.Base(box), width, height
 	drag.across, drag.up = ux ~= 0 and px - fx or 0, uy ~= 0 and py - fy or 0
+	drag.leftX, drag.leftY = ax + drag.across * width, ay + drag.up * height
 	if box.loose then
 		-- Its owner puts it back whenever it is anchored: told to let it be, and its anchors kept to go back to.
 		drag.points = {}
@@ -903,27 +919,27 @@ end
 
 -- One way of a scaled box (across or up): the scale that lands its moving edge on a line near it, how far off that
 -- is, and the line's guide. The edge stands `span` from `from` at the scale the drag began at. Nil: nothing near.
-local function ScaleTry(scale, from, span, list, step, origin)
+local function ScaleTry(scale, from, span, list, step, origin, side)
 	if span == 0 then return nil end
 	local edge = from + span * scale / drag.from
-	local at, guide = Land(edge, list, step, origin, false, true)
+	local at, guide, meets = Land(edge, list, step, origin, false, true, false, side)
 	if not guide then return nil end
-	return drag.from * (at - from) / span, abs(at - edge), guide
+	return drag.from * (at - from) / span, abs(at - edge), guide, meets
 end
 
 -- The scale that lands the edges a handle moves as a move's do (Land): the nearer of the two ways onto its line, lit
--- as a move's is. Returns the scale and the guides (nil: none near).
+-- as a move's is. Returns the scale, the guides (nil: none near) and the border it meets.
 local function ScaleLand(scale)
 	local lines, step, gx, gy = Lands(false)
-	local best, off, lineX = ScaleTry(scale, drag.ax, drag.across * drag.wide, lines.x, step, gx)
-	local up, offUp, lineY = ScaleTry(scale, drag.ay, drag.up * drag.tall, lines.y, step, gy)
+	local best, off, lineX, meets = ScaleTry(scale, drag.ax, drag.across * drag.wide, lines.x, step, gx, drag.across < 0 and "LEFT" or "RIGHT")
+	local up, offUp, lineY, meetY = ScaleTry(scale, drag.ay, drag.up * drag.tall, lines.y, step, gy, drag.up < 0 and "BOTTOM" or "TOP")
 	if up and (not best or offUp < off) then
-		best, lineX = up, nil
+		best, lineX, meets = up, nil, meetY
 	else
 		lineY = nil
 	end
 	if not best or best <= 0 then return scale, nil, nil end
-	return floor(best * 1e6 + 0.5) / 1e6, lineX, lineY   -- (on the line to a hair: no float dust)
+	return floor(best * 1e6 + 0.5) / 1e6, lineX, lineY, meets   -- (on the line to a hair: no float dust)
 end
 
 -- In thousandths: a window follows the mouse by less than a pixel. Near its own size it holds there; else its moving
@@ -933,13 +949,13 @@ local function StepScale(x, y)
 	local scale, base = drag.from * max(along, 0) / drag.reach, drag.base
 	local free = HUD.Free()
 	SayFree(free)
-	local lineX, lineY
+	local lineX, lineY, meets
 	if not free and abs(scale / base - 1) < SHEET.SNAP then
 		scale = base
 	elseif not free then
-		scale, lineX, lineY = ScaleLand(scale)
+		scale, lineX, lineY, meets = ScaleLand(scale)
 	end
-	Guide(lineX, lineY)
+	Guide(lineX, lineY, meets)
 	if not (lineX or lineY) then scale = floor(scale * 1000 + 0.5) / 1000 end
 	if scale ~= drag.asked then
 		drag.asked = scale
@@ -1082,9 +1098,10 @@ local function Stayed(box, x, y)
 end
 
 -- The edges of a box that a handle at `point` doesn't move, held where they are now while the box is
--- resized: hold() after each new size, hold(true) after the last, which keeps the box's place. Second, the corner it
--- holds ("TOPRIGHT"): a host at its home holds its home's, whichever handle. Third, true where it is held by its
--- middle across (HUD.HeldBy with no side: HUD.lua): both its sides move, each half as far as it grows.
+-- resized: hold() after each new size, hold(true) after the last, which keeps the box's place. Second, the point it
+-- holds ("TOPRIGHT"): a host at its home holds its home's, whichever handle; one held by its middle across, that
+-- edge's middle ("BOTTOM"). Third, true where it is held by its middle across (HUD.HeldBy with no side: HUD.lua): both
+-- its sides move, each half as far as it grows.
 function HUD.Hold(box, point, region)
 	-- A host at its home (pieces dock to it: the map's panel) grows away from the corner its home holds it by,
 	-- whichever handle, as a docked window grows away from its host: it stays at home, what docks to it with it. (Docked
@@ -1103,8 +1120,9 @@ function HUD.Hold(box, point, region)
 	if at and (at:find("LEFT", 1, true) or at:find("RIGHT", 1, true)) then byLeft = at:find("RIGHT", 1, true) ~= nil end
 	if at and (at:find("TOP", 1, true) or at:find("BOTTOM", 1, true)) then byTop = at:find("BOTTOM", 1, true) ~= nil end
 	-- (Moved, it stands by the corner the handle doesn't move: a game frame sizing itself round its children grows
-	-- toward the mouse, never back against what is held.)
-	local holds = (byTop and "BOTTOM" or "TOP") .. (byLeft and "RIGHT" or "LEFT")
+	-- toward the mouse, never back against what is held. Held by its middle, by that edge's middle: the point its home
+	-- hangs it by, so let go it is already there.)
+	local holds = (byTop and "BOTTOM" or "TOP") .. (mid and "" or byLeft and "RIGHT" or "LEFT")
 	-- Docked, a handle on the edge facing its host pulls it off the host: it stands free from there.
 	local facing = not box.docked and Act.Facing(box)
 	if facing and point:find(facing, 1, true) then
@@ -1163,7 +1181,9 @@ function HUD.Hold(box, point, region)
 		end
 		if not done then return end
 		if by then
-			HUD.Apply(box)   -- still in its place, which its giver seats again at this size
+			-- (Its home moved to where it stands: let go, it stays put, at any size.)
+			HUD.KeepHeld(box)
+			HUD.Apply(box)
 		elseif box.hang and not byLeft and not byTop then
 			HUD.Apply(box)   -- its top left corner never moved: back on its own anchor
 		elseif home or (homeX and not HUD.IsPlaced(box) and Stayed(box, homeX, homeY)) then
@@ -1320,6 +1340,7 @@ local function BeginFlow(h, x, y)
 	local left, bottom, width, height = Act.Rect(held or box)
 	if left and width > 0 and height > 0 then
 		drag.rect = { l = left, b = bottom, w = width, h = height, s = box:GetEffectiveScale() / UIParent:GetEffectiveScale() }
+		drag.leftX, drag.leftY = drag.growRight and left + width or left, drag.growUp and bottom + height or bottom
 	end
 	ShowSheet(h, false)
 	SaySize(drag.w - drag.cw, drag.h - drag.ch)
@@ -1327,37 +1348,37 @@ local function BeginFlow(h, x, y)
 end
 
 -- The edges a handle moves snap as a dragged box's do (Land), each lit as a move's is. Shift (`free`): none of it,
--- each edge on its nearest pixel. Not while docked: a docked window's edges are its host's to place. The edges that
--- move are the ones the hold lets go (HUD.Hold): a host at its home grows away from its home's corner, whichever
--- handle. `lead` ("x" or "y"): only that edge lands on the grid and the screen's middle, the other on real edges
+-- each edge on its nearest pixel. Docked, a size its host gives it (HUD.DockWide, HUD.DockTall) lands nowhere. The
+-- edges that move are the ones the hold lets go (HUD.Hold): a host at its home grows away from its home's corner,
+-- whichever handle. `lead` ("x" or "y"): only that edge lands on the grid and the screen's middle, the other on real edges
 -- alone, and whoever asks lights the guide. Returns the sizes, then the lines each edge landed on.
 local function FlowSnap(wider, taller, free, lead)
 	local r = drag.rect
-	if not r or Act.Docked(drag.box) then
+	if not r then
 		Guide(nil, nil)
 		drag.landedX, drag.landedY = false, false
 		return wider, taller
 	end
 	local lines, step, gx, gy = Lands(free)
 	local s = r.s
-	local lineX, lineY
+	local lineX, lineY, meetX, meetY
 	-- (The edge that moves: where it stood, and as far again as the box is asked to grow. Held by its middle, both
 	-- sides move and neither lands on a line.)
-	if wider and not drag.mid then
+	if wider and not drag.mid and not drag.across then
 		local right = drag.growRight
 		local edge = right and r.l + r.w + wider * s or r.l - wider * s
 		local x
-		x, lineX = Land(edge, lines.x, step, gx, free, false, lead == "y")
+		x, lineX, meetX = Land(edge, lines.x, step, gx, free, false, lead == "y", right and "RIGHT" or "LEFT")
 		wider = (right and x - (r.l + r.w) or r.l - x) / s
 	end
-	if taller then
+	if taller and not drag.tall then
 		local top = drag.growUp
 		local edge = top and r.b + r.h + taller * s or r.b - taller * s
 		local y
-		y, lineY = Land(edge, lines.y, step, gy, free, false, lead == "x")
+		y, lineY, meetY = Land(edge, lines.y, step, gy, free, false, lead == "x", top and "TOP" or "BOTTOM")
 		taller = (top and y - (r.b + r.h) or r.b - y) / s
 	end
-	if not lead then Guide(lineX, lineY) end
+	if not lead then Guide(lineX, lineY, meetX or meetY) end
 	drag.landedX, drag.landedY = lineX ~= nil, lineY ~= nil
 	return wider, taller, lineX, lineY
 end
@@ -1455,10 +1476,11 @@ local function Release()
 	if Act.IsLocked(h.box) then HUD.OnLocked(h.box) end
 end
 
-local Watch = Shy.Clocked("grip: a handle pressed", function()
+local Watch = Shy.Clocked("grip: a handle pressed", function(_, elapsed)
 	if drag then
-		-- One step a frame, and none while the mouse stands still and Shift is as it was.
+		-- One step a frame, and none while the mouse stands still and Shift is as it was. (Its speed is read all the same.)
 		local x, y = GetCursorPosition()
+		Act.Hand.Pace(x, y, elapsed, HUD.Free())
 		local shift = IsShiftKeyDown()
 		if x == drag.mx and y == drag.my and shift == drag.shift then return end
 		drag.mx, drag.my, drag.shift = x, y, shift
@@ -1814,9 +1836,10 @@ local function Unhover(h)
 	end)
 end
 
--- Every part of a handle takes the mouse for it.
+-- Every part of a handle takes the mouse for it. (Not the gamepad's navigation: nothing of a handle is a stop.)
 local function Mouse(h, parts)
 	h.parts = parts
+	Shy.UI.PadSkip(h, true, true)
 	for _, part in ipairs(parts) do
 		part:EnableMouse(true)
 		part:SetScript("OnEnter", function() Hover(h) end)
@@ -2421,8 +2444,10 @@ function HUD.Grip(box, opts)
 		-- body's: the one it was made with, whatever look it has been in since).
 		if opts.flow then
 			local made, cw, ch = box.shyMade, Clear(box)
+			-- (Docked `wide`, its width now is its host's: the width it was created with is its own.)
+			local width = HUD.DockWide(box) and box.madeWidth or box:GetWidth() - cw
 			g.made = g.made or (made and { made[1], made[2] }) or (box.foreign and opts.measure and { opts.measure() })
-				or { box:GetWidth() - cw, box:GetHeight() - ch }
+				or { width, box:GetHeight() - ch }
 			Wear(g)
 		else
 			g.made = nil
@@ -3254,7 +3279,8 @@ Shy:On("SHY_THEME", function()
 			if Lit(h) then
 				Dress(h)
 				Refresh(h)
-			else
+			elseif h.level ~= 0 or h.target ~= 0 or (h.flash or 0) > 0 then
+				-- (Only one still lit or fading: a dark one is at rest, its art at nothing, no driver on it.)
 				h.target, h.level = 0, 0
 				h.art:SetAlpha(0)
 				h:SetScript("OnUpdate", nil)

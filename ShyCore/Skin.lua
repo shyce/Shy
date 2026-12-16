@@ -61,7 +61,7 @@
 --                                       -- hud = true (a piece) or window = true: the fill follows the
 --                                       -- Background (C.hud); strip and edge stay solid (C.hudStrip, C.hudMetal)
 --                                       -- read = true: no clearer than UI.GROUND.read (UI.Panel's `read`)
---                                       -- A panel plate with hud or cap wears the theme's look (UI.lua, "The
+--                                       -- A panel plate with hud or cap wears the theme's look (UI\Looks.lua, "The
 --                                       -- looks") and is dressed again when the look changes.
 --   kit:Head(owner, opts)               -- a Plate with the header of one of UI.HEAD's sizes, Blizzard's
 --                                       -- title font string dressed and stood in its strip (see Kit:Head)
@@ -1086,11 +1086,45 @@ local GAME = { frame = "forever", full = "foreverWell", empty = "foreverEmpty",
 	-- bag's icon over it, as in every look: slot:BagIcon), a filled one its slot under the item, and round it the white
 	-- frame the game colors by the item's quality.
 	bagFull = "bags-item-slot64", bagEmpty = "bags-item-slot-blank", bagFrame = "Interface\\Common\\WhiteIconFrame" }
+-- The game's own button art itself (ActionButtonTemplate.xml's atlases), worn by the native looks on what stands over
+-- the world (a button of ours), as Forever draws every action button (it keeps the template's art on every bar): the
+-- slot's background and its slot art over it, both under the icon and over the button whole (full, slot); the frame
+-- (NormalTexture), pushed, mouseover (highlight and checked), flash and equipped border, each 46 by 45 at the
+-- button's top left (wide: that width over the button's); the icon's mask, 64 square on its middle (mask). A slot of
+-- your bags keeps the bags' own.
+GAME.atlas = { kind = "action", frame = "UI-HUD-ActionBar-IconFrame", full = "UI-HUD-ActionBar-IconFrame-Background",
+	empty = "UI-HUD-ActionBar-IconFrame-Background", slot = "UI-HUD-ActionBar-IconFrame-Slot",
+	pushed = "UI-HUD-ActionBar-IconFrame-Down", lit = "UI-HUD-ActionBar-IconFrame-Mouseover",
+	flash = "UI-HUD-ActionBar-IconFrame-Flash", border = "UI-HUD-ActionBar-IconFrame-Border",
+	mask = "UI-HUD-ActionBar-IconFrame-Mask", wide = 46 / 45, maskSize = 64 / 45 }
+-- A button on a bar with no bar art (opts.row: the bars over the main bar, the side bars), as the game's retail
+-- template lays it (ActionButtonOverrides.lua, UpdateButtonArt): its slot background alone under the icon, and the
+-- add-row frame and its pushed art, each 51 square at the top left (square: of the button's 45). The rest is the same.
+GAME.row = setmetatable({ row = true, frame = "UI-HUD-ActionBar-IconFrame-AddRow",
+	pushed = "UI-HUD-ActionBar-IconFrame-AddRow-Down", square = { frame = 51 / 45, pushed = 51 / 45 } },
+	{ __index = GAME.atlas })
+-- The game's item button (ItemButtonTemplate.xml), worn by every other slot in the same finish: its frame a file 64
+-- square for its 37-unit button on its middle, a unit low (frameK, frameY: of the slot's size); pushed, and its light
+-- added; the white frame round the icon tinted by the item's quality (border); under the icon the bags' slot, or the
+-- blank one where an empty slot shows its bag's picture (ContainerFrame.lua's GetItemButtonBackgroundTexture).
+GAME.item = { kind = "item", frame = "Interface\\Buttons\\UI-Quickslot2", frameK = 64 / 37, frameY = 1 / 37,
+	pushed = "Interface\\Buttons\\UI-Quickslot-Depress", lit = "Interface\\Buttons\\ButtonHilight-Square",
+	border = "Interface\\Common\\WhiteIconFrame", full = "bags-item-slot64", empty = "bags-item-slot-blank" }
+-- The game's main bar behind buttons wearing that art (MainActionBar.xml): its frame (a nine-slice atlas) past the
+-- buttons by `out` (left, top, right, bottom) at the game's 45-unit button, and a divider between two buttons in one
+-- row standing close (no further apart than `gap`): `width` wide, its right edge `over` into the next button, its
+-- caps and middle (the game's ThreeSliceVertical layout of its divider kit).
+GAME.bar = { frame = "UI-HUD-ActionBar-Frame", out = { 6, 6, 4, 5 }, button = 45, divider = {
+	top = "UI-HUD-ActionBar-Frame-Divider-ThreeSlice-EdgeTop", bottom = "UI-HUD-ActionBar-Frame-Divider-ThreeSlice-EdgeBottom",
+	center = "!UI-HUD-ActionBar-Frame-Divider-ThreeSlice-Center", width = 12, over = 5, gap = 2 } }
 local BAG_ICON = { 0.5, 0.5, 0.5, 0.6 }
 local WHITE = { 1, 1, 1 }
 -- The game's well, in the theme's metal (Slot.GameMetal).
 WELL.game = WELL.Wash(function() return (Slot.GameMetal("well")) end, 1)
 local GROUNDS = {
+	-- the game's own art itself: an action button's background and slot art, an item's bag slot (GAME.atlas, GAME.item)
+	-- (Untouched: as the client draws it, in no color of a look's.)
+	native = { name = "The game's", hands = 0, body = 1, game = true, native = true },
 	game = { name = "Forever", hands = 0, body = 1, game = true },                  -- the game's own slot, as its buttons have it
 	forged = { file = "WellForged", hands = 1, body = 0.5, color = Lifted(2.0) },      -- a knurled steel floor
 	glass = { file = "WellGlass", hands = 1, body = 0.45, color = Lifted(2.2) },       -- dark glass, a sheen across it
@@ -1118,7 +1152,7 @@ local GROUND_NAMES = { forged = "Knurled steel", glass = "Dark glass", frost = "
 	hide = "Padded leather", brushed = "Brushed steel", bronze = "Hammered bronze", rust = "Scrap steel", char = "Char",
 	ink = "Brushed ink", scales = "Reptile hide", bound = "Polished leather", rain = "Rain", moss = "Moss", lichen = "Lichen",
 	galaxy = "Deep space", road = "Glass pane" }
-Slot.GROUND_ORDER = { "game", "forged", "glass", "frost", "obsidian", "hide", "brushed", "bronze", "rust", "char", "ink", "scales",
+Slot.GROUND_ORDER = { "native", "game", "forged", "glass", "frost", "obsidian", "hide", "brushed", "bronze", "rust", "char", "ink", "scales",
 	"bound", "rain", "moss", "lichen", "galaxy", "road" }
 for key, name in pairs(GROUND_NAMES) do GROUNDS[key].name = name end
 -- Every look says its own (its `ground`).
@@ -1145,12 +1179,19 @@ Slot.STYLES = {
 	{ key = "trail", name = "Glass bevel", piece = "trail", color = TRAIL.glass, empty = TRAIL.idle, well = SLAB_WELL, halo = "hover",
 		frameTone = WELL.key, added = true },
 	{ key = "game", name = "Forever", piece = "forever", game = true, own = true },
+	-- (The game's own art itself, as the client draws it in any look, in no color of a look's: an action button's on a
+	-- button of ours, an item button's on every other slot.)
+	{ key = "native", name = "The game's", piece = "forever", game = true, own = true, atlas = GAME.atlas, item = GAME.item },
 	{ key = "none", name = "No frame", piece = false, color = "metal", empty = "idle" },
 }
 local STYLE_BY_KEY = {}
 for _, style in ipairs(Slot.STYLES) do STYLE_BY_KEY[style.key] = style end
--- Every look says its own (its `slot`).
+-- Every look says its own (its `slot`), and may say another for an action button of ours (its `buttonSlot`), each
+-- worn by look.
 local STYLE_BY_LOOK = setmetatable({}, { __index = function(_, look) return LookPick(look, "slot", STYLE_BY_KEY) end })
+local BUTTON_BY_LOOK = setmetatable({}, { __index = function(_, look) return LookPick(look, "buttonSlot", STYLE_BY_KEY) end })
+-- And another for a slot of your bags (its `bagSlot`).
+GAME.BAG_BY_LOOK = setmetatable({}, { __index = function(_, look) return LookPick(look, "bagSlot", STYLE_BY_KEY) end })
 
 local MEDIA = Shy.MEDIA
 local SOLID = "Interface\\Buttons\\WHITE8X8"
@@ -1210,6 +1251,7 @@ local slots = setmetatable({}, { __mode = "k" })       -- every slot, dressed ag
 -- collects a texture, so the slot is kept by its well (weak keys; the slot itself is held).
 local heldBy = setmetatable({}, { __mode = "k" })
 local following = setmetatable({}, { __mode = "k" })   -- texture -> { piece, to, x, y, size }
+local followingOn = setmetatable({}, { __mode = "k" }) -- region -> { texture -> its entry in following }
 local shaded = setmetatable({}, { __mode = "k" })      -- cooldown -> its swipe settings
 
 -- The finish picked: a key of Slot.STYLES, or "auto" (the look's own).
@@ -1261,7 +1303,14 @@ end
 
 -- The game's well for a slot, as it stands: a bag's (the game's atlas) or a button's (our piece), empty or holding
 -- something.
+-- The game's own (the native well): an action button's background, or an item's bag slot, blank under a bag's
+-- picture.
 local function GameWell(slot)
+	local ground = slot.ground and GROUNDS[slot.ground]
+	if ground and ground.native then
+		if slot.button then return slot.empty and GAME.atlas.empty or GAME.atlas.full end
+		return slot.empty and slot.bagFile ~= nil and GAME.item.empty or GAME.item.full
+	end
 	if slot.bag then return slot.empty and GAME.bagEmpty or GAME.bagFull end
 	return slot.empty and GAME.empty or GAME.full
 end
@@ -1275,6 +1324,36 @@ local function GameLay(texture, atlas, to, x, y)
 	texture:ClearAllPoints()
 	texture:SetPoint("TOPLEFT", to, "TOPLEFT", x, -y)
 	texture:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -x, y)
+end
+
+-- The game's button art as its template lays it: at the slot's top left (inset x, y), `wide` times the slot's width
+-- and its height (`size` units square).
+function GAME.Top(texture, atlas, to, x, y, size, wide)
+	Slot.Unlaid(texture)
+	texture:ClearTextureSlice()
+	texture:SetAtlas(atlas)
+	if not to then return end
+	texture:ClearAllPoints()
+	texture:SetPoint("TOPLEFT", to, "TOPLEFT", x, -y)
+	texture:SetSize(size * (wide or 1), size)
+end
+-- One piece of the game's button art (`name`, a key of `art`) laid as its template lays it: square where the art says
+-- (GAME.row's frame), else `wide` by one.
+function GAME.Piece(texture, art, name, to, x, y, size)
+	local square = art.square and art.square[name]
+	if square then return GAME.Top(texture, art[name], to, x, y, size * square) end
+	GAME.Top(texture, art[name], to, x, y, size, art.wide)
+end
+-- A slot wearing the game's button art, by the region it covers (its followers wear it too); and the art a follower
+-- piece wears there, else on any other slot.
+GAME.on = setmetatable({}, { __mode = "k" })
+GAME.follow = { pushed = "pushed", checked = "lit", flash = "flash", border = "border" }
+GAME.plain = { pushed = "glow", checked = "glow", flash = "glow", border = "frame" }
+-- A slot's own piece's blend mode, set only when it changes (only the slot's dress sets it).
+function GAME.Blend(texture, mode)
+	if texture.shyBlend == mode then return end
+	texture.shyBlend = mode
+	texture:SetBlendMode(mode)
 end
 
 -- Where a stack count stands in a slot: in from its right edge, up from its foot (slot:Count seats its own there; a
@@ -1360,9 +1439,10 @@ local function Lay(texture, piece, to, x, y, theirs)
 	if was.file ~= file then
 		was.file = file
 		Mip(texture, file)
-		if was.clean then
-			was.clean = nil
-		else
+		-- (Slices and coordinates are cleared once, the first time Lay lays the piece. Only Lay writes them after that,
+		-- and whatever else lays the piece calls Slot.Unlaid, which clears the record.)
+		if not was.clean then
+			was.clean = true
 			texture:ClearTextureSlice()
 			texture:SetTexCoord(0, 1, 0, 1)
 		end
@@ -1374,7 +1454,8 @@ end
 local function LayGameWell(slot, to, x, y)
 	local art = GameWell(slot)
 	slot.wellArt = art
-	if slot.bag then return GameLay(slot.well, art, to, x, y) end
+	local ground = slot.ground and GROUNDS[slot.ground]
+	if slot.bag or (ground and ground.native) then return GameLay(slot.well, art, to, x, y) end
 	Lay(slot.well, art, to, x, y)
 end
 
@@ -1386,15 +1467,31 @@ local function LayMask(mask, to, x, y)
 end
 
 local function LayFollower(texture, f)
-	if f.piece == "mask" then
+	local game = GAME.on[f.to]
+	local name = game and GAME.follow[f.piece]
+	local art = name and game.gameArt[name]
+	if art and game.gameArt.kind == "item" then
+		GAME.Over(texture, art, f.to, f.x, f.y)
+	elseif art then
+		GAME.Piece(texture, game.gameArt, name, f.to, f.x, f.y, game.size)
+	elseif f.piece == "iconMask" then
+		-- (The game's mask on a slot wearing its button art; elsewhere the icon is shown whole, so it is never put on.)
+		if not (game and game.gameArt.mask) then return end
+		texture:SetAtlas(game.gameArt.mask)
+		texture:ClearAllPoints()
+		texture:SetPoint("CENTER", f.to, "CENTER", 0, 0)
+		local side = game.size * game.gameArt.maskSize
+		texture:SetSize(side, side)
+	elseif f.piece == "mask" then
 		LayMask(texture, f.to, f.x, f.y)
 	else
-		Lay(texture, f.piece, f.to, f.x, f.y, true)   -- (most are the game's own: a button's light, a dispel border)
+		Lay(texture, GAME.plain[f.piece] or f.piece, f.to, f.x, f.y, true)   -- (most are the game's own: a button's light)
 	end
 end
 
 -- piece: "glow", "frame", "well", "mark" (whichever piece takes a color: the frame, a lip, an inked slot's tone) or
--- "mask".
+-- "mask"; on a button, "pushed", "checked", "flash" (lights: the glow), "border" (the frame) and "iconMask": on a slot
+-- wearing the game's button art (slot:GameArt) each is the game's own for it.
 -- to: region to cover, inset by x, y; nil keeps the texture's anchors.
 function Slot.Follow(texture, piece, to, x, y)
 	local f = following[texture]
@@ -1402,11 +1499,26 @@ function Slot.Follow(texture, piece, to, x, y)
 		f = {}
 		following[texture] = f
 	end
+	if f.to ~= to then
+		local was = f.to and followingOn[f.to]
+		if was then was[texture] = nil end
+		if to then
+			local set = followingOn[to]
+			if not set then
+				set = setmetatable({}, { __mode = "k" })
+				followingOn[to] = set
+			end
+			set[texture] = f
+		end
+	end
 	f.piece, f.to, f.x, f.y = piece, to, x or 0, y or 0
 	LayFollower(texture, f)
 end
 
 function Slot.Unfollow(texture)
+	local f = following[texture]
+	local set = f and f.to and followingOn[f.to]
+	if set then set[texture] = nil end
 	following[texture] = nil
 end
 
@@ -1518,12 +1630,20 @@ local function FrameFor(slot, style)
 	return style.piece
 end
 
--- A finish's color: a name in the theme's colors, your accent, or a color of its own.
-local function Hue(c)
-	if c == "accent" then return { Shy.Theme.Accent() } end
-	if type(c) == "function" then return c() end
-	if type(c) == "string" then return C[c] end
-	return c
+-- A finish's color: a name in the theme's colors, your accent, or a color of its own. The accent comes in one shared
+-- table filled in place, as Calm's: every user reads its numbers at once (Tinted, QUALITY.Frame) and keeps none.
+local Hue
+do
+	local accentNow = {}
+	function Hue(c)
+		if c == "accent" then
+			accentNow[1], accentNow[2], accentNow[3] = Shy.Theme.Accent()
+			return accentNow
+		end
+		if type(c) == "function" then return c() end
+		if type(c) == "string" then return C[c] end
+		return c
+	end
 end
 
 -- A glazed slot's well (opts.glazed) is as clear as the Background setting makes the pieces round it, never
@@ -1544,10 +1664,11 @@ local function Calm(c)
 	return calm
 end
 
--- An item's quality (slot:Quality). The picture is the star, so a quality is said at the slot's rim and outside it:
--- from uncommon up a line of the color round the outer edge (the `quality` piece) with the light it catches (`glint`,
--- added, in a lighter tint), the frame inside it leaning to the quality's color a shade deeper (tone, depth), and a
--- soft light round the slot (the halo, in the color), stronger the rarer (bloom, from uncommon). A white item's
+-- An item's quality (slot:Quality). The picture is the star, so a quality is said at the slot's rim. From uncommon up
+-- a finish that takes a color wears its own frame in the quality's color, and nothing is drawn over it (QUALITY.Way).
+-- A finish in its own colors says it with a line of the color round the outer edge (the `quality` piece) with the
+-- light it catches (`glint`, added, in a lighter tint), the frame inside it leaning to the quality's color a shade
+-- deeper (tone, depth), and a soft light round the slot (the halo, in the color), stronger the rarer (bloom). A white item's
 -- frame is the theme's steel a little under its full light (white: the share it keeps, so the frame stands back
 -- from the picture); a grey one's that steel gone dull and dark (dull: the color it keeps; worn: how far it goes
 -- to pewter). So a border says white, grey, green, blue in every look alike: an item's frame wears its
@@ -1602,6 +1723,14 @@ function QUALITY.Frame(slot, base, line, white)
 	return out
 end
 
+-- How a finish says an item's quality (its `quality` field): "frame", its own frame worn in the quality's color and
+-- nothing over it; "edge", the line of the color at its edge with its light, the frame leaning to it. A finish drawn in
+-- its own colors (`own`) or with no frame (`piece = false`) says it on the edge unless it says otherwise.
+function QUALITY.Way(style)
+	return style.quality or ((style.own or style.piece == false) and "edge" or "frame")
+end
+Slot.QualityWay = QUALITY.Way
+
 -- The line and its glint, made when a slot first has a quality to show, and laid again with the slot.
 function QUALITY.Lay(slot)
 	if not slot.gem then
@@ -1609,6 +1738,12 @@ function QUALITY.Lay(slot)
 		slot.glint = slot.owner:CreateTexture(nil, "OVERLAY", nil, -7)
 		slot.glint:SetBlendMode("ADD")
 		slot[#slot + 1], slot[#slot + 2] = slot.gem, slot.glint
+	end
+	-- (On the game's item art: its white frame round the icon, as its IconBorder is.)
+	local art = slot.gameArt
+	if art and art.kind == "item" then
+		GAME.Over(slot.gem, art.border, slot.to, slot.x, slot.y)
+		return
 	end
 	Lay(slot.gem, "quality", slot.to, slot.x, slot.y)
 	Lay(slot.glint, "glint", slot.to, slot.x, slot.y)
@@ -1680,7 +1815,8 @@ local function KeyFollows(well, shown, alpha)
 	local key = slot and slot.wellKey
 	if not key then return end
 	if shown ~= nil then slot.wellShown = shown end
-	key:SetShown(slot.keyed == true and slot.wellShown ~= false)
+	-- (Its showing is set only when it changes: only this shows and hides it.)
+	Shown(key, slot.keyed == true and slot.wellShown ~= false)
 	if alpha ~= nil then key:SetAlpha(alpha) end   -- (a secret alpha may be handed on)
 end
 local FOLLOWS = {
@@ -1725,7 +1861,20 @@ local function Colors(slot, tones)
 	-- A mark speaks first; a quality only on a slot that shows its frame.
 	local quality = not mark and not slot.bare and not off and slot.quality or nil
 	local jewel = quality and quality > Enum.ItemQuality.Common and QUALITY.Jewel(quality) or nil
-	local lined = jewel ~= nil and not slot.flat
+	-- (A finish that takes a color wears the quality on its frame alone; one in its own colors on a line at its edge.)
+	local edged = QUALITY.Way(style) == "edge"
+	local lined = jewel ~= nil and not slot.flat and edged
+	-- (The game's item art: its quality is the white frame round the icon in the game's color for it, nothing else.)
+	local itemArt = slot.gameArt ~= nil and slot.gameArt.kind == "item"
+	if itemArt then
+		local c = quality and not slot.empty and GAME.QualityColor(quality) or nil
+		if c then
+			local rgb = slot.gameQuality or {}
+			slot.gameQuality = rgb
+			rgb[1], rgb[2], rgb[3] = c.r, c.g, c.b
+		end
+		jewel, lined = nil, c ~= nil
+	end
 	local lipped = mark ~= nil and slot.markPiece ~= nil
 	-- The look's well in its own color; a color the caller asked for lifted as the art's body asks (the body where
 	-- that color would be); with no well of the look's, the finish's or the theme's.
@@ -1738,7 +1887,13 @@ local function Colors(slot, tones)
 	-- makes it: the alpha rides on the tint.
 	local alpha = (slot.glazed and GLAZE + (1 - GLAZE) * UI.GroundAlpha(not slot.lookFixed and slot.look or nil) or 1) * Slot.WellArt()
 	local well, keyFill = slot.fill, nil
-	if well then
+	-- (The game's own art as the client draws it, when "The game's" is picked by name: whole, in no color of ours. Worn
+	-- by look it wears the look's metal.)
+	-- (A slot of your bags wears it as the game's bags do in their own look: untinted.)
+	local untouched = gameWell and ground.native and (slot.untouched or slot.bag or Slot.Ground() == "native")
+	if untouched then
+		well, alpha = WHITE, 1
+	elseif well then
 		if type(well) == "function" then well = well() end
 		if ground and ground.fillKey then
 			-- (A well whose color is its light: the color asked for lights it, raised to WELL.fillLight at its
@@ -1763,12 +1918,20 @@ local function Colors(slot, tones)
 		well = style.well or WELL.plain
 	end
 	Toned(slot.well, well, alpha)
-	Grey(slot.well, gameWell and (wellGrey or slot.fill ~= nil))
+	Grey(slot.well, gameWell and not untouched and (wellGrey or slot.fill ~= nil))
 	-- A well of two materials: its second layer in its own color over the first, unless the well wears one asked for
 	-- (a well whose color is its light wears it there). (It is shown with the well: WellKey; faded with it here.)
 	if slot.wellKey then
-		slot.keyed = ground ~= nil and ground.key ~= nil and (not slot.fill or keyFill ~= nil)
-		if slot.keyed then Toned(slot.wellKey, keyFill or ground.key, alpha) end
+		if gameWell and ground.native and slot.button and not slot.row then
+			-- (The game's slot art over its background, in the same color.)
+			slot.keyed = true
+			Toned(slot.wellKey, well, alpha)
+			Grey(slot.wellKey, not untouched and (wellGrey or slot.fill ~= nil))
+		else
+			slot.keyed = ground ~= nil and ground.key ~= nil and (not slot.fill or keyFill ~= nil)
+			if slot.keyed then Toned(slot.wellKey, keyFill or ground.key, alpha) end
+			Grey(slot.wellKey, false)
+		end
 	end
 	-- An empty slot of your bags, in any look: its bag's icon greyed over the well, as the game's combined bags show it,
 	-- and lit in your accent, as faint as the game has it (EMPTY_BAG_SLOT_EFFECT_COLOR's alpha; BAG_ICON's while that
@@ -1780,25 +1943,29 @@ local function Colors(slot, tones)
 			local c = rawget(_G, "EMPTY_BAG_SLOT_EFFECT_COLOR")
 			local alpha = c and c.GetRGBA and select(4, c:GetRGBA()) or BAG_ICON[4]
 			local r, g, b = Shy.Theme.Accent()
+			-- (The game's own item art: its own color for it.)
+			if itemArt and c and c.GetRGBA then r, g, b, alpha = c:GetRGBA() end
 			bagIcon:SetVertexColor(r, g, b, alpha)
 		end
 		Shown(bagIcon, show)
 	end
 	local frame =(mark and not lipped and mark) or slot.steel
+	-- (The game's own art picked by name, as the client draws it: in no color of ours, a mark's alone.)
+	if slot.untouched and not (mark and not lipped) then frame = WHITE end
 	-- (A bag slot's steel is the game's metal, never your color: in it a plain item would read as another quality.)
 	local bagSteel = slot.bag and Shy.UI.NativeGameMetal and Shy.UI.NativeGameMetal() or nil
 	if not frame then
 		local worn = (bagSteel and style.color == "metal") and bagSteel or Hue(style.color)
 		frame = style.game and metal or Calm((slot.empty and Hue(style.empty)) or worn)
-		if quality ~= nil and not slot.empty then
+		if quality ~= nil and not slot.empty and not itemArt then
 			-- A slot holding an item says its quality on its frame, in every finish alike: the frame wears the theme's
 			-- steel (a white item's: a little under its light), that steel dull and dark (a grey one's) or leaning to the quality's color,
 			-- whatever color the finish wears empty (the ink's black, a look's own color). A finish drawn in several
 			-- colors keeps them, dulled for a grey item.
 			local steel = style.own and frame or bagSteel or C.metal
-			if jewel and slot.flat then
+			if jewel and (slot.flat or not edged) then
 				frame = jewel.line
-			elseif lined and not style.own then
+			elseif jewel and not style.own then
 				frame = QUALITY.Frame(slot, steel, jewel.line)
 			elseif quality == Enum.ItemQuality.Poor then
 				frame = QUALITY.Frame(slot, steel)
@@ -1811,7 +1978,7 @@ local function Colors(slot, tones)
 	end
 	Tinted(slot.frame, frame)
 	-- (The game's frame greyed for silver or steel, and for any color it wears: a mark's, a quality's.)
-	Grey(slot.frame, style.game and (grey or frame ~= metal))
+	Grey(slot.frame, style.game and frame ~= WHITE and (grey or frame ~= metal))
 	-- A frame of two layers: its second in its own color (dimmer round an empty slot), unless the frame wears one asked
 	-- for.
 	local frameKey = slot.frameKey
@@ -1830,7 +1997,8 @@ local function Colors(slot, tones)
 		end
 		Shown(frameKey, keyed)
 	end
-	Tinted(slot.hover, C.hover)
+	-- (The game's mouseover is its own art, untinted.)
+	Tinted(slot.hover, slot.gameArt and WHITE or C.hover)
 	-- (The lip and the new line are made the first time a slot shows them.)
 	local lip, new = not off and lipped and not slot.bare, not off and slot.fresh == true
 	local hasLip, hasNew = rawget(slot, "lip"), rawget(slot, "new")
@@ -1852,17 +2020,20 @@ local function Colors(slot, tones)
 		QUALITY.Lay(slot)
 	end
 	if slot.gem then
-		if lit then
+		if lit and itemArt then
+			Tinted(slot.gem, slot.gameQuality)
+			slot.gem:SetAlpha(slot.dim and QUALITY.faint or 1)
+		elseif lit then
 			Tinted(slot.gem, jewel.line)
 			Tinted(slot.glint, jewel.light)
 			slot.gem:SetAlpha(slot.dim and QUALITY.faint or 1)
 			slot.glint:SetAlpha(slot.dim and 0 or QUALITY.glint)
 		end
 		Shown(slot.gem, lined)
-		Shown(slot.glint, lit)
+		Shown(slot.glint, lit and not itemArt)
 	end
 	-- The halo: the finish's, in your color; a quality's light round the slot comes before it, in the quality's.
-	local bloom = lit and not slot.dim and QUALITY.bloom[math.min(quality - Enum.ItemQuality.Common, #QUALITY.bloom)] or nil
+	local bloom = lit and not itemArt and not slot.dim and QUALITY.bloom[math.min(quality - Enum.ItemQuality.Common, #QUALITY.bloom)] or nil
 	local halo = style.halo
 	-- (Your color worn through the theme, so it follows a gradient where the slot stands. A quality's is its own, and so
 	-- is a color asked for the slot: a herb bag's slot glows green.)
@@ -1932,15 +2103,79 @@ local function Recount(fs)
 	PlaceCount(slot)
 end
 
+-- The finish a slot wears in a look: its own; for a button of ours the look's button finish where it has one (its
+-- buttonSlot: the look's own art for its buttons, whatever finish the rest wear), for a slot of your bags its bag
+-- finish (bagSlot) the same way, else the buttons'; a bag's button (`kin`) the buttons' too; else the one picked or the
+-- look's. So every button on the screen and every slot of your bags wear one finish.
+-- "The game's" picked by name wins over a look's button finish. Returns the style, the game's art when that finish is
+-- the game's own (an action button's on a button of ours, an item button's on any other slot; nil for a print), and
+-- whether that art is shown untouched (picked by name: in no color of the look's).
+function GAME.StyleOf(slot, look)
+	local key = slot.styleKey
+	local picked = key == "native" or (not key and Slot.Style() == "native")
+	if not key and not picked then
+		if slot.bag then key = GAME.BAG_BY_LOOK[look] end
+		if not key and (slot.button or slot.bag or slot.kin) then key = BUTTON_BY_LOOK[look] end
+	end
+	local style = Slot.StyleFor(look, key)
+	local art = not slot.flat and (slot.button and style.atlas or style.item) or nil
+	-- (A button on a bar with no bar art wears the game's add-row frame.)
+	if art == GAME.atlas and slot.row then art = GAME.row end
+	return style, art, art ~= nil and picked
+end
+
+-- The game's item frame as its template lays it: on the slot's middle, frameK times its size, frameY of it low.
+function GAME.Item(texture, file, to, size, art)
+	Slot.Unlaid(texture)
+	texture:ClearTextureSlice()
+	texture:SetTexture(file)
+	texture:SetTexCoord(0, 1, 0, 1)
+	if not to then return end
+	texture:ClearAllPoints()
+	texture:SetPoint("CENTER", to, "CENTER", 0, -size * art.frameY)
+	texture:SetSize(size * art.frameK, size * art.frameK)
+end
+-- A file of the game's over the slot whole (inset x, y): an item button's pushed art, its light, its quality frame.
+function GAME.Over(texture, file, to, x, y)
+	Slot.Unlaid(texture)
+	texture:ClearTextureSlice()
+	texture:SetTexture(file)
+	texture:SetTexCoord(0, 1, 0, 1)
+	if not to then return end
+	texture:ClearAllPoints()
+	texture:SetPoint("TOPLEFT", to, "TOPLEFT", x, -y)
+	texture:SetPoint("BOTTOMRIGHT", to, "BOTTOMRIGHT", -x, y)
+end
+-- The game's color for an item's quality round its button (its bag colors; none for a poor item's).
+function GAME.QualityColor(quality)
+	local manager = rawget(_G, "ColorManager")
+	local color = manager and manager.GetColorDataForBagItemQuality and manager.GetColorDataForBagItemQuality(quality)
+	if not color then
+		local colors = rawget(_G, "BAG_ITEM_QUALITY_COLORS")
+		color = colors and colors[quality]
+	end
+	return color
+end
+
 -- `look`: the one it wears, when the caller has it.
 local function Dress(slot, look)
 	slot.owesDress = nil
 	local to, x, y, size = slot.to, slot.x, slot.y, slot.size
 	look = look or slot.lookFixed or Look()
-	local style = Slot.StyleFor(look, slot.styleKey)
+	local style, gameArt, untouched = GAME.StyleOf(slot, look)
 	slot.look, slot.style = look, style
+	-- The game's own button art (a finish with an atlas): its frame and lights laid as its template lays them.
+	slot.gameArt, slot.untouched = gameArt, untouched or nil
+	local wasGame = GAME.on[to]
+	GAME.on[to] = gameArt and slot or nil
 	-- The well: the one picked or the look's own, in the slot's hand, else the plain one; the game's for what it holds.
-	slot.ground = Slot.GroundFor(look)
+	-- (The game's action button art is a frame and a slot together: its own well under it. The game's item art takes
+	-- its own well unless another is picked.)
+	if gameArt and (gameArt.kind == "action" or Slot.Ground() == "auto") then
+		slot.ground = "native"
+	else
+		slot.ground = Slot.GroundFor(look)
+	end
 	local ground = slot.ground and GROUNDS[slot.ground]
 	-- (Its wells belong to the bar it stands in: watched with it in a gradient, and along it.)
 	local bar = slot.owner:GetParent()
@@ -1948,18 +2183,28 @@ local function Dress(slot, look)
 	Shy.Theme.Along(slot.well, bar)
 	if ground and ground.game then
 		LayGameWell(slot, to, x, y)
+		-- (The game's action button: its slot art over its background, both under the icon; on a bar with no bar art,
+		-- its background alone.)
+		if ground.native and slot.button and not slot.row then
+			GameLay(WellKey(slot), GAME.atlas.slot, to, x, y)
+			GAME.Blend(slot.wellKey, "BLEND")
+		end
 	else
 		slot.wellArt = nil
 		local hand = ground and (slot.hand - 1) % ground.hands + 1
 		Lay(slot.well, ground and GroundPiece(slot.ground, hand) or "well", to, x, y)
 		if ground and ground.key then
 			Lay(WellKey(slot), GroundPiece(slot.ground, hand, true), to, x, y)
-			slot.wellKey:SetBlendMode(ground.added and "ADD" or "BLEND")
+			GAME.Blend(slot.wellKey, ground.added and "ADD" or "BLEND")
 		end
 	end
 	if slot.wellKey then Shy.Theme.Along(slot.wellKey, bar) end
 	local piece = FrameFor(slot, style)
-	if piece == GAME.frame and slot.bag then
+	if piece and gameArt and gameArt.kind == "item" then
+		GAME.Item(slot.frame, gameArt.frame, to, size, gameArt)
+	elseif piece and gameArt then
+		GAME.Piece(slot.frame, gameArt, "frame", to, x, y, size)
+	elseif piece == GAME.frame and slot.bag then
 		-- (A bag's: the white frame the game colors by quality, a file and not an atlas, over the slot whole.)
 		laid[slot.frame] = nil
 		slot.frame:ClearTextureSlice()
@@ -1973,12 +2218,24 @@ local function Dress(slot, look)
 	if slot.frameKeyed then
 		Lay(FrameKey(slot), piece .. "Key", to, x, y)
 		-- (Light in your color, as its well's is: added, and watched with the bar in a gradient.)
-		slot.frameKey:SetBlendMode(style.added and "ADD" or "BLEND")
+		GAME.Blend(slot.frameKey, style.added and "ADD" or "BLEND")
 		Shy.Theme.Along(slot.frameKey, bar)
 	end
 	local new, lip = rawget(slot, "new"), rawget(slot, "lip")
 	if new then Lay(new, "new", to, x, y) end
-	Lay(slot.hover, "glow", to, x, y)
+	-- (An item button's light is added, as its template has it.)
+	if gameArt and gameArt.kind == "item" then
+		GAME.Over(slot.hover, gameArt.lit, to, x, y)
+	elseif gameArt then
+		GAME.Top(slot.hover, gameArt.lit, to, x, y, size, gameArt.wide)
+	else
+		Lay(slot.hover, "glow", to, x, y)
+	end
+	GAME.Blend(slot.hover, gameArt and gameArt.kind == "item" and "ADD" or "BLEND")
+	-- (What follows it over the region wears the game's lights while the slot wears the game's art, ours else.)
+	if (gameArt or wasGame) and followingOn[to] then
+		for texture, f in pairs(followingOn[to]) do LayFollower(texture, f) end
+	end
 	if slot.haloLaid then LayHalo(slot) end
 	-- The piece a mark goes on, when not the frame: the finish's own (under Blizzard's overlays).
 	slot.markPiece = MarkPiece(style, slot.flat)
@@ -1999,7 +2256,11 @@ end
 --   color        frame color override
 --   fill         well color
 --   style        a finish of its own (a key of Slot.STYLES) whatever the look's
---   glazed       the well as clear as the Background setting makes the pieces round it (a slot on a piece that
+--   button       an action button of ours: the look's button finish where it has one (its buttonSlot)
+--   row          (with button) on a bar with no bar art: where it wears the game's button art, the game's add-row
+--                frame over its slot background alone, as the game's template has it on such a bar
+--   kin          not an action button, but wears the buttons' finish (a bag's button)
+--   glazed     the well as clear as the Background setting makes the pieces round it (a slot on a piece that
 --                follows that setting: the bags), never clearer than GLAZE
 --   slim         its frame Slot.SLIM times thinner, for buttons standing close (the game's own bar layouts); art
 --                following it (Slot.Follow on the same region) wears the slim set too
@@ -2027,7 +2288,7 @@ local function Made(owner)
 		t.shyShown = true   -- (made shown)
 		if p[4] then laid[t] = { clean = true } end
 	end
-	slot.hover:SetBlendMode("BLEND")
+	GAME.Blend(slot.hover, "BLEND")
 	local halo = slot.halo
 	halo:SetBlendMode("ADD")
 	halo:Hide()
@@ -2056,29 +2317,49 @@ function SlotMixin:Set(opts)
 	local glazed = opts.glazed and true or false
 	local bag = opts.bag and true or false
 	local slim = opts.slim and true or nil
-	local same = self.dressed and not self.off and self.look == look and self.to == to and self.x == x and self.y == y
+	local button = opts.button and true or nil
+	local row = button and opts.row and true or nil
+	local kin = opts.kin and true or nil
+	local same =self.dressed and not self.off and self.look == look and self.to == to and self.x == x and self.y == y
 		and self.flat == flat and self.size == size and self.showWell == showWell and self.showHover == showHover
 		and self.steel == opts.color and self.fill == opts.fill
 		and self.lookFixed == opts.look and self.styleKey == opts.style and self.glazed == glazed and (self.bag or false) == bag
-		and self.slim == slim
+		and self.slim == slim and self.button == button and self.row == row and self.kin == kin
 	if same then return end
 	-- (Slim or not, the art following it over the region goes with it.)
 	local thinned = SLIM.on[to] ~= slim
 	if self.to and self.to ~= to and SLIM.on[self.to] then SLIM.on[self.to] = nil end
 	SLIM.on[to], self.slim = slim, slim
-	if thinned then
-		for texture, f in pairs(following) do
-			if f.to == to then pcall(LayFollower, texture, f) end
-		end
+	if thinned and followingOn[to] then
+		for texture, f in pairs(followingOn[to]) do pcall(LayFollower, texture, f) end
 	end
 	self.to, self.x, self.y, self.flat, self.size, self.glazed = to, x, y, flat, size, glazed
 	self.bag = bag or nil   -- (a slot of your bags: the game's bags' own art in Forever's well and frame)
+	self.button = button   -- (an action button of ours: the look's button finish, its `buttonSlot`)
+	self.row = row         -- (on a bar with no bar art: the game's add-row art, GAME.row)
+	self.kin = kin         -- (not a button, but wears the buttons' finish: a bag's button)
 	self.showWell, self.showHover = showWell, showHover
 	self.steel, self.fill = opts.color, opts.fill
 	self.lookFixed, self.styleKey = opts.look, opts.style
 	self.off = false
 	Dress(self, look)
 	self.dressed = true
+end
+
+-- The game's button art the slot wears in the look worn now (GAME.atlas: its pieces by name), nil while it wears
+-- another finish. (Asked of the look, so it holds while a slot out of sight still owes its dress.) Its owner colors
+-- its own lights by it: the game's are its own art, untinted.
+function SlotMixin:GameArt()
+	local _, art = GAME.StyleOf(self, self.lookFixed or Look())
+	return art
+end
+
+-- The game's main bar art (GAME.bar) where a look's action buttons wear the game's own (`look`: the one worn now);
+-- nil else.
+GAME.button = { button = true }
+function Slot.GameBar(look)
+	local _, art = GAME.StyleOf(GAME.button, look or Look())
+	return art and GAME.bar or nil
 end
 
 -- The bag a slot of your bags is in, by its icon (a file id or path; nil for none): an empty one shows it greyed and lit
@@ -2340,16 +2621,16 @@ Shy:On("SHY_ADDON_LOADED", function(addon)
 	Redress()
 end)
 -- The accent: colors again. The look, its options, the finish or the well: every slot dressed again (its frame or its
--- well another piece). One out of sight is done as it shows (Shy.WhenSeen); a dress it still owes outlasts a later
--- accent's colors.
+-- well another piece). One out of sight is done as it shows; one in sight in turns (Shy.Turns); a dress it still owes
+-- outlasts a later accent's colors.
 Shy:On("SHY_THEME", function()
 	local look, stamp, style, ground = Look(), Shy.Theme.LookStamp(), Slot.Style(), Slot.Ground()
 	local again = look ~= wore[1] or stamp ~= wore[2] or style ~= wore[3] or ground ~= wore[4]
 	wore[1], wore[2], wore[3], wore[4] = look, stamp, style, ground
-	local job = again and Owed or Recolor
+	local job, rank = again and Owed or Recolor, Shy.Turns.RANK.piece
 	for slot in pairs(slots) do
 		if again then slot.owesDress = true end
-		if not Shy.WhenSeen(slot.owner, slot, job) then job(slot) end
+		Shy.Turns.Seen(slot.owner, job, slot, rank)
 	end
 	if again then
 		for texture, f in pairs(following) do pcall(LayFollower, texture, f) end
@@ -2450,7 +2731,8 @@ Shy:After("SHY_THEME", function()
 	end
 end)
 
--- born: the set's pieces are made shown and dressed after (a slot): nothing to show the first time.
+-- born: the set's pieces are made shown and dressed after (a slot): nothing to show the first time. build(owner) makes
+-- the set. A set marked `shows` shows and hides its own pieces (a button's words): Own leaves them as they are.
 local function Own(kit, owner, key, build, born)
 	local sets = made[owner]
 	if not sets then
@@ -2460,7 +2742,7 @@ local function Own(kit, owner, key, build, born)
 	local set = sets[key]
 	local fresh = not set
 	if fresh then
-		set = build()
+		set = build(owner)
 		sets[key] = set
 		homes = homes + 1
 		for _, region in ipairs(set) do owned[region] = true end
@@ -2468,7 +2750,7 @@ local function Own(kit, owner, key, build, born)
 	kit.own[set] = true
 	-- (A plate its look dressed shows as its look left it while the kit holds it and its owner leaves it out: Kit:Plate.)
 	if set.kept and not set.fill:IsShown() then set.kept = nil end
-	if not set.kept and not (fresh and born) then
+	if not set.kept and not set.shows and not (fresh and born) then
 		for _, region in ipairs(set) do
 			region.shyShown = nil   -- (a slot's pieces: shown again by the slot as it is dressed)
 			region:Show()
@@ -2596,90 +2878,256 @@ local function WordsOn(owner)
 	return type(over) == "table" and over or owner
 end
 
--- A key's label on a game button, at its top right: a font string of the kit's, in the family's name face at `size`
--- (Skin.KeyCaption says the key). One per button, put away with the kit's other art. text nil: hidden. Returns the
--- font string.
+-- How big the words on a button are, for every button in the family: a share of its width, but never fewer than
+-- `px` pixels on the screen where it stands (a small UI scale or a small button shrinks a unit), within `least` and
+-- `most` units. A macro name shrinks to `fit` pixels (never under `smallest` units) before it is shortened: a
+-- whole word a little smaller reads better than a cut one. `inset`: the least a word stands off
+-- the button's edge; `gap`: between a name and the count; `foot`, `footAlpha`: the shade under a name and count,
+-- its share of the button's height and its darkness at the foot.
+Skin.WORDS = {
+	key = { share = 0.3, px = 12, least = UI.TYPE.small, most = UI.TYPE.title, inset = 3 },
+	name = { share = 0.26, px = 11, least = UI.TYPE.small, most = UI.TYPE.label, fit = 8, smallest = UI.TYPE.micro,
+		inset = 2, gap = 2,
+		foot = 0.42, footAlpha = 0.6 },
+	numbers = { share = 0.42, px = 13, least = UI.TYPE.small, most = UI.TYPE.page },
+}
+
+-- The size in units for `word` (a Skin.WORDS entry) on `owner`. least: the smallest it may shrink to (a name's `fit`).
+function Skin.WordSize(word, owner, least)
+	local width = owner:GetWidth()
+	if issecretvalue(width) then width = nil end
+	return Skin.WordUnits(word, width, Shy.Per(owner), least)
+end
+-- The same from a width and pixels a unit already read (nil: not known).
+function Skin.WordUnits(word, width, per, least)
+	local units
+	if least then
+		units = math.max(word.smallest or word.least, per and word.fit / per or word.least)
+		return math.floor(math.min(word.most, units) + 0.5)
+	else
+		if not width or width <= 0 then width = Slot.SIZES.button end
+		units = width * word.share
+		if per then units = math.max(units, word.px / per) end
+	end
+	return math.floor(math.max(word.least, math.min(word.most, units)) + 0.5)
+end
+
+-- The labels' own helpers. stamp: goes up when any button's words must be sized again (a button resized, the UI
+-- scale or the game's layout changed), so a paint in between measures nothing.
+local Words = { stamp = 0 }
+
+-- Every button's words sized again at its next paint: call it when a button is resized.
+function Skin.Reword()
+	Words.stamp = Words.stamp + 1
+end
+Words.events = CreateFrame("Frame")
+Words.events:RegisterEvent("UI_SCALE_CHANGED")
+Words.events:RegisterEvent("DISPLAY_SIZE_CHANGED")
+Words.events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
+Words.events:SetScript("OnEvent", Skin.Reword)
+Shy:On("SHY_HUD_SCALED", Skin.Reword)   -- (a piece drawn at another scale: its buttons' words keep their pixels)
+
+-- A label's size (and a name's least), worked out again only after Skin.Reword. Its button's width, nil while
+-- secret.
+function Words.Size(label, word, owner)
+	if label.shyStamp ~= Words.stamp or label.shyWord ~= word then
+		local wide, per = owner:GetWidth(), Shy.Per(owner)
+		if issecretvalue(wide) then wide = nil end
+		label.shyStamp, label.shyWord, label.shyWide = Words.stamp, word, wide
+		label.shyWant = Skin.WordUnits(word, wide, per)
+		label.shyLeast = word.fit and math.min(label.shyWant, Skin.WordUnits(word, wide, per, true)) or label.shyWant
+	end
+	return label.shyWant, label.shyLeast, label.shyWide
+end
+
+-- A key's label on a button, at its top right: a font string of the kit's, in the number face sized by
+-- Skin.WORDS.key (Skin.KeyCaption says the key). One per button, put away with the kit's other art. text nil: hidden.
+-- Returns the font string.
 -- (A label is made with its font, the game taking no words before one; it is laid out the first time it has words
 -- to show: a button with no key or no macro pays for no more.)
-function Kit:KeyLabel(owner, text, size)
-	local set = Own(self, owner, "keylabel", function()
-		local s = {}
-		local label = Add(s, "label", WordsOn(owner):CreateFontString(nil, "OVERLAY"))
-		label:SetFontObject(UI.NumberFont(size or UI.TYPE.body, "OUTLINE"))
-		label.shySize = size or 12
-		return s
-	end, true)   -- (shown or hidden below)
+function Words.KeySet(owner)
+	local s = { shows = true }   -- (shown or hidden by KeyLabel)
+	local label = Add(s, "label", WordsOn(owner):CreateFontString(nil, "OVERLAY"))
+	label:SetFontObject(UI.NumberFont(UI.TYPE.body, "OUTLINE"))
+	label.shySize = UI.TYPE.body
+	return s
+end
+function Kit:KeyLabel(owner, text)
+	local set = Own(self, owner, "keylabel", Words.KeySet, true)
 	local label = set.label
 	if text == nil or text == "" then
-		if label.shyLaid then label:SetText("") end
-		label:SetShown(false)
+		if label.shyText then
+			label.shyText = nil
+			label:SetText("")
+		end
+		Words.Hide(label)
 		return label
 	end
 	if not label.shyLaid then
 		label.shyLaid = true
 		label:SetJustifyH("RIGHT")
 		label:SetWordWrap(false)
-		label:SetPoint("TOPRIGHT", owner, "TOPRIGHT", -3, -3)
 	end
-	size = size or 12
+	local size, _, wide = Words.Size(label, Skin.WORDS.key, owner)
+	if label.shyAt ~= (wide or false) then
+		-- (Inside the picture: never on the slot's frame.)
+		label.shyAt = wide or false
+		local least = Skin.WORDS.key.inset
+		local inset = wide and math.max(least, Slot.Face(wide)) or least
+		label:SetPoint("TOPRIGHT", owner, "TOPRIGHT", -inset, -inset)
+	end
 	if label.shySize ~= size then
 		label.shySize = size
 		label:SetFontObject(UI.NumberFont(size, "OUTLINE"))
 	end
-	label:SetText(text)
-	label:SetShown(true)
+	if label.shyText ~= text then
+		label.shyText = text
+		label:SetText(text)
+	end
+	Words.Show(label)
 	return label
 end
 
--- A macro's name along a game button's foot, on one line: whole at `size` if it fits the button's width; a name of
--- several words then short as a nameplate has it (UI.ShortName: "S. Kick"), smaller down to `least` until it fits; a
--- single word smaller; and only then cut. In the text face (player-made: any alphabet). text nil: hidden. Returns
--- the font string.
-local NAME_IN = 2
+-- A macro's name along a button's foot, on one line: whole at its size (Skin.WORDS.name) if it fits; a name of
+-- several words then short as a nameplate has it (UI.ShortName: "S. Kick"), smaller down to its `fit` until it fits;
+-- a single word smaller; and only then cut. In the keys' condensed face, so whole words fit (UI.NumberFont: any
+-- alphabet a player types). text nil: hidden.
+-- `count`: the button's count, which shares the foot. With a count up, the name stands left of it and never under
+-- it; without one, the name is centred. A soft shade rises from the foot under whichever words are there, so they
+-- read on any picture and the rest of the picture stays clear. Call it again when the count changes. `said`: what
+-- the count says, where the caller knows it ("" for nothing), so it isn't read back. Returns the font string.
+-- (Nothing is measured between Skin.Reword calls unless the words change; nothing hidden is hidden again.)
 local function Fits(label, text, size, room)
-	label:SetFontObject(UI.TextFont(size, "OUTLINE"))
+	label:SetFontObject(UI.NumberFont(size, "OUTLINE"))
 	label:SetText(text)
 	local width = label:GetUnboundedStringWidth()
 	return issecretvalue(width) or width <= room
 end
-function Kit:NameLabel(owner, text, size, least)
-	local set = Own(self, owner, "namelabel", function()
-		local s = {}
-		local label = Add(s, "label", WordsOn(owner):CreateFontString(nil, "OVERLAY"))
-		label:SetFontObject(UI.TextFont(size, "OUTLINE"))
-		return s
-	end, true)   -- (shown or hidden below)
+-- Can an action show a count at all: an item, or something used up or stacked (reagents). A spell can't, so its
+-- name keeps the whole foot even while the game hides its count behind a secret. These answers are never secret.
+function Skin.Counted(action)
+	if not action then return false end
+	return C_ActionBar.IsItemAction(action) or C_ActionBar.IsConsumableAction(action)
+		or C_ActionBar.IsStackableAction(action)
+end
+
+-- How wide a count stands: nil with no count up. Measured again only when its words or its button's width change
+-- (the slot sizes the count by the button). A secret count takes the widest a stack says (Slot.WIDEST.stack).
+function Words.CountWidth(count, said, wide)
+	if not count then return nil end
+	local text = said
+	if not issecretvalue(text) and text == nil then
+		if not count:IsShown() then return nil end
+		text = count:GetText()
+	end
+	if issecretvalue(text) then
+		local _, tall = count:GetFont()
+		return not issecretvalue(tall) and tall and tall * #Slot.WIDEST.stack * NUMBER.EM or nil
+	end
+	if text == nil or text == "" then return nil end
+	if count.shyMeasured ~= text or count.shyMeasuredOn ~= wide then
+		local width = count:GetUnboundedStringWidth()
+		count.shyMeasured, count.shyMeasuredOn = text, wide
+		count.shyMeasure = not issecretvalue(width) and width or nil
+	end
+	return count.shyMeasure
+end
+-- (Shown or hidden only when that changes. The kit's Own shows its pieces again and forgets shyShown, so the mark
+-- is never stale.)
+function Words.Hide(region)
+	if region.shyShown == false then return end
+	region.shyShown = false
+	region:Hide()
+end
+function Words.Show(region)
+	if region.shyShown == true then return end
+	region.shyShown = true
+	region:Show()
+end
+
+-- The soft shade under a button's foot words, made the first time there are words to put it under.
+function Words.Shade(set, owner)
+	local shade = set.shade
+	if shade then return shade end
+	shade = Add(set, "shade", WordsOn(owner):CreateTexture(nil, "BACKGROUND"))
+	owned[shade] = true
+	shade:SetColorTexture(1, 1, 1, 1)
+	Shy.Gradient(shade, "VERTICAL", 0, 0, 0, Skin.WORDS.name.footAlpha, 0, 0, 0, 0)
+	return shade
+end
+function Words.NameSet(owner)
+	local s = { shows = true }   -- (shown or hidden by NameLabel, its shade too)
+	local label = Add(s, "label", WordsOn(owner):CreateFontString(nil, "OVERLAY"))
+	label:SetFontObject(UI.NumberFont(UI.TYPE.body, "OUTLINE"))
+	return s
+end
+function Kit:NameLabel(owner, text, count, said)
+	local set = Own(self, owner, "namelabel", Words.NameSet, true)
 	local label = set.label
 	local words = issecretvalue(text) or (type(text) == "string" and text ~= "")
+	-- (Nothing on the foot: nothing measured.)
+	if not words and not issecretvalue(said) and said == "" then
+		if set.shade then Words.Hide(set.shade) end
+		if label.shyFit then
+			label.shyFit = nil
+			label:SetText("")
+		end
+		Words.Hide(label)
+		return label
+	end
+	local word = Skin.WORDS.name
+	local size, least, wide = Words.Size(label, word, owner)
+	local beside = Words.CountWidth(count, said, wide)
+	local shade = (words or beside ~= nil) and Words.Shade(set, owner) or set.shade
+	if shade and wide and shade.shyWide ~= wide then
+		-- (Inside the picture, off the slot's frame.)
+		shade.shyWide = wide
+		local inset = Slot.Face(wide)
+		shade:ClearAllPoints()
+		shade:SetPoint("BOTTOMLEFT", owner, "BOTTOMLEFT", inset, inset)
+		shade:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", -inset, inset)
+		shade:SetHeight(wide * Skin.WORDS.name.foot)   -- (buttons are square)
+	end
+	if shade then
+		if words or beside ~= nil then Words.Show(shade) else Words.Hide(shade) end
+	end
 	if not words then
-		label.shyFit = nil
-		if label.shyLaid then label:SetText("") end
-		label:SetShown(false)
+		if label.shyFit then
+			label.shyFit = nil
+			label:SetText("")
+		end
+		Words.Hide(label)
 		return label
 	end
 	if not label.shyLaid then
 		label.shyLaid = true
-		label:SetJustifyH("CENTER")
 		label:SetJustifyV("BOTTOM")
 		label:SetWordWrap(false)
-		label:SetPoint("BOTTOMLEFT", owner, "BOTTOMLEFT", NAME_IN, NAME_IN)
-		label:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", -NAME_IN, NAME_IN)
+		label:SetPoint("BOTTOMLEFT", owner, "BOTTOMLEFT", word.inset, word.inset)
+	end
+	Words.Show(label)
+	if not wide then return label end
+	-- (Laid again only when the room changes: a count comes, goes or widens, or the button is resized. Inside the
+	-- picture, as the count is: never on the slot's frame.)
+	local inset = math.max(word.inset, Slot.Face(wide))
+	local room = math.floor(wide - 2 * inset - (beside and beside + word.gap or 0))
+	if label.shyRoom ~= room or label.shyBeside ~= (beside ~= nil) then
+		label.shyRoom, label.shyBeside = room, beside ~= nil
+		label:SetJustifyH(beside and "LEFT" or "CENTER")
+		label:SetPoint("BOTTOMLEFT", owner, "BOTTOMLEFT", inset, inset)
+		label:SetPoint("BOTTOMRIGHT", owner, "BOTTOMLEFT", inset + room, inset)
+		label.shyFit = nil
 	end
 	if issecretvalue(text) then
-		-- (Unmeasured: the game's own words, as they are.)
-		label.shyFit = nil
-		label:SetFontObject(UI.TextFont(size, "OUTLINE"))
+		-- (Unmeasured: the game's own words, as they are, cut at the room's edge.)
+		label.shyFit = true
+		label:SetFontObject(UI.NumberFont(size, "OUTLINE"))
 		label:SetText(text)
-		label:Show()
 		return label
 	end
-	label:Show()
-	local width = owner:GetWidth()
-	if issecretvalue(width) then return label end
-	local room = width - 2 * NAME_IN
-	local key = ("%s|%d|%d|%d"):format(text, size, least, room)
-	if label.shyFit == key then return label end
-	label.shyFit = key
+	-- (Fitted again only when the words, their size or the room change.)
+	if label.shyFit == text and label.shyFitSize == size and label.shyFitLeast == least then return label end
+	label.shyFit, label.shyFitSize, label.shyFitLeast = text, size, least
 	if Fits(label, text, size, room) then return label end
 	local words = text:match("%S%s+%S") and text:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
 	local short = words and UI.ShortName(words, UI.Letters(words) - 1) or text
@@ -2690,6 +3138,307 @@ function Kit:NameLabel(owner, text, size, least)
 	local letters = UI.Letters(short)
 	while letters > 1 and not Fits(label, UI.Cut(short, 1, letters), least, room) do letters = letters - 1 end
 	return label
+end
+
+---------------------------------------------------------------------------
+-- Action buttons: how each state of an ability's button looks, one way for every button of the family (ShyBars'
+-- buttons, the cooldown manager's icons). Each is our own textures on the button; nothing of the game's is touched.
+--
+--   Skin.BUTTON                  the numbers and colors of a button's states (below)
+--   Skin.Armed(frame, size)      the gold an ability wears while it is queued, casting or on repeat: a glow, a
+--                                heavy frame, a wash with a sheen crossing it, and a flash as it lights.
+--                                art:Lit(on), art:Size(size)
+--   Skin.Afford(frame, size)     an ability you can't afford yet, filling as your power comes in.
+--                                a:Dress(style, color, power): "fill" (the picture fills, dark where you're short)
+--                                or "bar" (a slim bar under it), in "theme" (your color) or "power" (the power's).
+--                                a:Show(on), a:Most(cost), a:Value(power, smooth), a:Size(size)
+--   Skin.Cost(spell)             amount, power type: what one cast costs, your main power first; nil when free
+---------------------------------------------------------------------------
+
+-- size: the button the art is drawn for; a button of another size scales it. rim, slim: how far its frame covers the
+-- picture, full and slim. crop: the picture's own dark rim. gloss: its alpha. keyEmpty: an empty button's key, dim.
+-- lost: loss of control's sweep (ActionButtonTemplate.xml). unusable, lacking: the game's tints of a picture you
+-- can't use and one you lack the power for (ActionButton.lua, UpdateUsable). far: out of range, multiplied into
+-- the picture. equipped: the game's green round an item you wear. blink: the game's auto-attack blink, lit then dark
+-- (ATTACK_BUTTON_FLASH_TIME). proc: the proc light over the button, and its first burst (ActionButtonSpellAlerts).
+-- armed and afford: below.
+Skin.BUTTON = {
+	size = 45, rim = 3, slim = 2, crop = 0.08, gloss = 0.8, keyEmpty = 0.6,
+	lost = { 0.17, 0, 0, 0.64 },
+	unusable = { 0.4, 0.4, 0.4 },
+	lacking = { 0.5, 0.5, 1.0 },
+	far = { 1.00, 0.33, 0.30 },
+	equipped = { 0, 1, 0, 0.5 },
+	blink = 0.4,
+	proc = 1.4, procStart = 150,
+	-- glow, wash, sheen: alphas. heavy: the gold frame over the slot's. bracket: a corner's stroke. sweep, rest: the
+	-- sheen's crossing and its pause. flash, flashTime: the light as it comes on, and its fade.
+	armed = { glow = 0.75, wash = 0.12, sheen = 0.5, heavy = 1.4, bracketInk = { 1.00, 0.98, 0.90 },
+		sweep = 0.7, rest = 0.4, flash = 0.75, flashTime = 0.28 },
+	-- shade: over the part not yet filled. line: the fill's leading edge. foot: the bar's height. track: under the bar.
+	-- floor: a status bar hides its fill at its minimum, and the shade anchors to that fill: just under nought is never
+	-- reached.
+	afford = { shade = { 0.024, 0.024, 0.031, 0.74 }, line = 2, foot = 5, track = 0.82, floor = -0.001 },
+}
+
+do   -- (its own scope: the file's top is near the game's limit of locals)
+local BTN = { masks = setmetatable({}, { __mode = "k" }) }
+
+-- One mask a button over its picture, inside its frame, shared by every state that clips to it.
+function BTN.Mask(frame, k)
+	local mask = BTN.masks[frame]
+	if not mask then
+		mask = frame:CreateMaskTexture()
+		BTN.masks[frame] = mask
+	end
+	local rim = Skin.BUTTON.rim * k
+	if mask.shyRim ~= rim then
+		mask.shyRim = rim
+		Slot.Follow(mask, "mask", frame, rim, rim)
+	end
+	return mask
+end
+
+function BTN.Inside(region, frame, inset)
+	region:ClearAllPoints()
+	region:SetPoint("TOPLEFT", frame, "TOPLEFT", inset, -inset)
+	region:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -inset, inset)
+end
+
+-- A slot piece ("glow", "frame") over the whole button, following the slot's finish.
+function BTN.Piece(frame, layer, sublevel, piece)
+	local t = frame:CreateTexture(nil, layer, nil, sublevel)
+	Slot.Follow(t, piece, frame)
+	return t
+end
+
+local Armed = {}
+Armed.__index = Armed
+
+local CORNERS = { { "TOPLEFT", 1, -1 }, { "TOPRIGHT", -1, -1 }, { "BOTTOMLEFT", 1, 1 }, { "BOTTOMRIGHT", -1, 1 } }
+
+-- Gold (UI.colors.alert), not the accent: an accent near steel would hide the state.
+function Skin.Armed(frame, size)
+	local A = Skin.BUTTON.armed
+	local gold = UI.colors.alert
+	local art = setmetatable({ frame = frame, parts = {}, brackets = {} }, Armed)
+	local function Part(region)
+		art.parts[#art.parts + 1] = region
+		return region
+	end
+	art.glow = Part(BTN.Piece(frame, "ARTWORK", 6, "glow"))
+	art.glow:SetBlendMode("ADD")
+	UI.Tint(art.glow, gold, A.glow)
+	art.wash = Part(frame:CreateTexture(nil, "ARTWORK", nil, 6))
+	art.wash:SetBlendMode("ADD")
+	UI.Paint(art.wash, gold, A.wash)
+	-- A looping, masked animation: no script runs while it sweeps.
+	art.sheen = Part(frame:CreateTexture(nil, "ARTWORK", nil, 6))
+	art.sheen:SetTexture(B.SHEEN)
+	art.sheen:SetBlendMode("ADD")
+	art.sheen:SetAlpha(A.sheen)
+	art.sweep = art.sheen:CreateAnimationGroup()
+	art.sweep:SetLooping("REPEAT")
+	art.cross = art.sweep:CreateAnimation("Translation")
+	art.cross:SetDuration(A.sweep)
+	art.cross:SetEndDelay(A.rest)
+	art.lit = Part(BTN.Piece(frame, "OVERLAY", 2, "frame"))
+	UI.Tint(art.lit, gold)
+	for _ = 1, #CORNERS * 2 do
+		local t = Part(frame:CreateTexture(nil, "OVERLAY", nil, 3))
+		t:SetColorTexture(A.bracketInk[1], A.bracketInk[2], A.bracketInk[3])
+		art.brackets[#art.brackets + 1] = t
+	end
+	art.flash = Part(frame:CreateTexture(nil, "OVERLAY", nil, 4))
+	art.flash:SetColorTexture(1, 1, 1)
+	art.flash:SetBlendMode("ADD")
+	art.flash:SetAlpha(0)
+	art.anim = art.flash:CreateAnimationGroup()
+	local fade = art.anim:CreateAnimation("Alpha")
+	fade:SetFromAlpha(A.flash)
+	fade:SetToAlpha(0)
+	fade:SetDuration(A.flashTime)
+	fade:SetSmoothing("OUT")
+	art:Size(size)
+	for _, region in ipairs(art.parts) do region:Hide() end
+	return art
+end
+
+-- Laid for a button `size` across: the art is drawn for Skin.BUTTON.size and scales with it.
+function Armed:Size(size)
+	if self.size == size then return end
+	self.size = size
+	local A, frame = Skin.BUTTON.armed, self.frame
+	local k = size / Skin.BUTTON.size
+	local mask = BTN.Mask(frame, k)
+	local rim = Skin.BUTTON.rim * k
+	self.glow:SetScale(k)
+	self.lit:SetScale(k * A.heavy)
+	BTN.Inside(self.wash, frame, rim)
+	local inner = size - 2 * rim
+	self.sheen:SetSize(inner, inner)
+	self.sheen:ClearAllPoints()
+	self.sheen:SetPoint("CENTER", frame, "CENTER", -inner, 0)
+	self.cross:SetOffset(2 * inner, 0)
+	local long, thick = UI.BRACKET_SIZE * k, math.max(1.5, 2 * k)
+	for i, corner in ipairs(CORNERS) do
+		for stroke = 1, 2 do
+			local t = self.brackets[(i - 1) * 2 + stroke]
+			t:ClearAllPoints()
+			t:SetPoint(corner[1], frame, corner[1], corner[2] * k, corner[3] * k)
+			if stroke == 1 then t:SetSize(long, thick) else t:SetSize(thick, long) end
+		end
+	end
+	BTN.Inside(self.flash, frame, 2 * k)
+	if not self.masked then
+		self.masked = true
+		self.wash:AddMaskTexture(mask)
+		self.sheen:AddMaskTexture(mask)
+		self.flash:AddMaskTexture(mask)
+	end
+end
+
+function Armed:Lit(on)
+	on = on and true or false
+	if self.on == on then return end
+	self.on = on
+	for _, region in ipairs(self.parts) do region:SetShown(on) end
+	self.anim:Stop()
+	self.sweep:Stop()
+	if on then
+		self.anim:Play()
+		self.sweep:Play()
+	end
+end
+
+local Afford = {}
+Afford.__index = Afford
+
+function Skin.Afford(frame, size)
+	local F = Skin.BUTTON.afford
+	local a = setmetatable({ frame = frame }, Afford)
+	local gauge = CreateFrame("StatusBar", nil, frame)
+	gauge:SetStatusBarTexture(Skin.BAR)
+	gauge:Hide()
+	a.gauge, a.fill = gauge, gauge:GetStatusBarTexture()
+	a.track = gauge:CreateTexture(nil, "BACKGROUND")
+	a.track:SetAllPoints(gauge)
+	a.track:SetColorTexture(0, 0, 0, F.track)
+	-- (On the button, not the gauge: they stay under its frame, its cooldown and its key.)
+	a.lack = frame:CreateTexture(nil, "ARTWORK", nil, 2)
+	a.lack:SetColorTexture(F.shade[1], F.shade[2], F.shade[3], F.shade[4])
+	a.lack:SetPoint("TOPLEFT", a.fill, "TOPRIGHT")
+	a.lack:SetPoint("BOTTOMRIGHT", gauge, "BOTTOMRIGHT")
+	-- The leading line, with a dark edge either side so it reads over a bright picture.
+	a.edge = frame:CreateTexture(nil, "ARTWORK", nil, 3)
+	a.edge:SetColorTexture(0, 0, 0, UI.SEAM_DARK)
+	a.line = frame:CreateTexture(nil, "ARTWORK", nil, 4)
+	a.line:SetColorTexture(1, 1, 1)
+	for _, t in ipairs({ a.edge, a.line }) do
+		t:SetPoint("TOP", a.fill, "TOPRIGHT")
+		t:SetPoint("BOTTOM", a.fill, "BOTTOMRIGHT")
+		t:Hide()
+	end
+	a.lack:Hide()
+	a.style = "fill"
+	a:Size(size)
+	return a
+end
+
+function Afford:Size(size)
+	if self.size == size then return end
+	self.size = size
+	local k = size / Skin.BUTTON.size
+	self.k = k
+	local width = math.max(1.5, Skin.BUTTON.afford.line * k)
+	self.edge:SetWidth(width + 2)
+	self.line:SetWidth(width)
+	if not self.masked then
+		self.masked = true
+		self.lack:AddMaskTexture(BTN.Mask(self.frame, k))
+	else
+		BTN.Mask(self.frame, k)
+	end
+	self.laid = nil
+	if self.style then self:Lay() end
+end
+
+function Afford:Lay()
+	local gauge, frame = self.gauge, self.frame
+	local rim = Skin.BUTTON.rim * self.k
+	local bar = self.style == "bar"
+	if self.laid == self.style then return end
+	self.laid = self.style
+	gauge:ClearAllPoints()
+	gauge:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", rim, rim)
+	if bar then
+		gauge:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", -rim, rim + Skin.BUTTON.afford.foot * self.k)
+	else
+		gauge:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -rim, -rim)
+	end
+	self.track:SetShown(bar)
+end
+
+-- In the fill style the gauge is clear and only places the shade and the line. (The gradient reads the colors as it
+-- is set: one pair for every button.)
+local lineFrom, lineTo = CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 1)
+function Afford:Dress(style, color, power)
+	self.style = style == "bar" and "bar" or "fill"
+	self:Lay()
+	local alpha = self.style == "bar" and 1 or 0
+	if color == "power" then
+		local r, g, b = Shy.Theme.Power(power)
+		self.gauge:SetStatusBarColor(r, g, b, alpha)
+		lineFrom.r, lineFrom.g, lineFrom.b = r, g, b
+		self.line:SetGradient("VERTICAL", lineFrom, lineFrom)
+	else
+		local r, g, b = Shy.Theme.Accent()
+		self.gauge:SetStatusBarColor(r, g, b, alpha)
+		lineFrom.r, lineFrom.g, lineFrom.b = B.Ramp(0)
+		lineTo.r, lineTo.g, lineTo.b = B.Ramp(1)
+		self.line:SetGradient("VERTICAL", lineFrom, lineTo)
+	end
+end
+
+function Afford:Most(cost)
+	if self.most == cost then return end
+	self.most = cost
+	self.gauge:SetMinMaxValues(Skin.BUTTON.afford.floor, cost)
+end
+
+-- power may be secret: handed to the bar, never compared.
+function Afford:Value(power, smooth)
+	self.gauge:SetValue(power, smooth)
+end
+
+function Afford:Show(on)
+	on = on and true or false
+	local picture = on and self.style ~= "bar"
+	if self.on == on and self.picture == picture then return end
+	self.on, self.picture = on, picture
+	self.gauge:SetShown(on)
+	self.lack:SetShown(picture)
+	self.edge:SetShown(picture)
+	self.line:SetShown(picture)
+end
+
+-- With two costs (energy and combo points) your main power wins.
+function Skin.Cost(spell)
+	if spell == nil or issecretvalue(spell) or not spell then return nil end
+	local costs = C_Spell.GetSpellPowerCost(spell)
+	if costs == nil or issecretvalue(costs) then return nil end
+	local main = UnitPowerType("player")
+	local need, kind
+	for _, c in ipairs(costs) do
+		if not canaccessvalue(c.minCost, c.cost, c.type, c.requiredAuraID, c.hasRequiredAura) then return nil end
+		local amount = c.minCost > 0 and c.minCost or c.cost
+		if amount > 0 and (c.requiredAuraID == 0 or c.hasRequiredAura) then
+			if not issecretvalue(main) and c.type == main then return amount, c.type end
+			if not need then need, kind = amount, c.type end
+		end
+	end
+	return need, kind
+end
 end
 
 function Kit:Frame(owner, opts)
@@ -2902,7 +3651,7 @@ function Plating.Redress(set)
 end
 
 -- A panel plate on screen during play, or a window's (window = true), wears the theme's look: its fill, strip
--- and gloss stand a few sublevels up, leaving the look's shade and halo room under them (UI.lua, "The
+-- and gloss stand a few sublevels up, leaving the look's shade and halo room under them (UI\Looks.lua, "The
 -- looks"). looks = false: an inner piece of a housing, none; looks = { to, inset, fill, head }: fitted to that rect (a
 -- plate whose housing is the whole window; `fill` the fill's own inset when it stops short of the edge's). A
 -- window's fill and a piece's follow the Background; strip, edge and head stay solid.
@@ -3139,6 +3888,8 @@ end
 -- (Its stack is our own button's, a few sublevels down: the face at FACE, what lies under it at UNDER.)
 local KEY_LIGHT, KEY_ON, KEY_WASH = 0.9, 0.3, 0.08   -- light along its top: the primary's, on; the hover's wash
 local KEY_SUB = { UNDER = -8, FACE = -7, TEXTURE = -6, SHEEN = -5, GLOSS = -4 }
+-- (Theme.Letter's two asks for a key's words, by whether the look lifts them: read at once, never kept.)
+KEY_SUB.LETTER = { [true] = { least = "shadow" }, [false] = { least = false } }
 -- A look's own art (UI.KEY_ART): where each of its pieces is drawn.
 KEY_SUB.ART = { face = { "BACKGROUND", KEY_SUB.FACE }, form = { "BACKGROUND", KEY_SUB.GLOSS }, prime = { "BACKGROUND", -3 }, on = { "BACKGROUND", -2 },
 	key = { "BORDER", 1 }, run = { "BORDER", 2 }, off = { "BORDER", 4 }, over = { "ARTWORK", 2 } }
@@ -3156,10 +3907,12 @@ end
 local function KeyFace(s)
 	local make = s.shyKeyMake or UI.KeyMake(Shy.Theme.Look())
 	local fill = s.primary and UI.colors.fill or UI.colors.bgHot
-	-- The face in the look's make (leaning, clear, the primary its own way), held darker.
-	Shy.Theme.Tint(s.fill, UI.KeyFace(make, fill, s.primary, s.held))
+	-- The face in the look's make (leaning, clear, the primary its own way), held darker. (Kept on the set: a hover or
+	-- a press makes nothing.)
+	local face = UI.KeyFaceOf(s, make, fill, s.primary, s.held)
+	Shy.Theme.Tint(s.fill, face)
 	-- (In a look's own art the face is the art's: the plate under it stays where it is, unseen.)
-	if s.artFace and s.shyArt then Shy.Theme.Tint(s.artFace, UI.KeyFace(make, fill, s.primary, s.held)) end
+	if s.artFace and s.shyArt then Shy.Theme.Tint(s.artFace, face) end
 	s.fill:SetAlpha(s.shyArt and 0 or 1)
 	-- (The gloss's strength in its tint: the region's own alpha is what fades it.)
 	local gloss = type(make.gloss) == "number" and make.gloss or 0.18
@@ -3287,25 +4040,26 @@ end
 local function KeyInks(set)
 	local Theme, M = Shy.Theme, UI.KEY_MEASURES
 	local make = set.shyKeyMake or UI.KeyMake(Theme.Look())
-	local face = UI.KeyFace(make, set.primary and UI.colors.fill or UI.colors.bgHot, set.primary, false)
-	local rest = UI.KeySeen(set.owner, face, 0)
-	local hot = UI.KeySeen(set.owner, face, KEY_WASH + (UI.KeyHover(make).lift or 0))
+	-- (Each color function kept on the set: a look worn again makes nothing.)
+	local face = UI.KeyFaceOf(set, make, set.primary and UI.colors.fill or UI.colors.bgHot, set.primary, false)
+	local rest = UI.KeySeenOf(set, set.owner, face, 0)
+	local hot = UI.KeySeenOf(set, set.owner, face, KEY_WASH + (UI.KeyHover(make).lift or 0))
 	-- (The ink keeps the side, light or dark, its face wants at rest: under the mouse it never flips.)
 	local polar = UI.KeyPolar(rest)
 	if set.icon then
-		Theme.Tint(set.icon, UI.KeyFloor(UI.colors.dim, rest, M.GLYPH_LC, polar))
-		Theme.Tint(set.iconHot, UI.KeyFloor(UI.colors.head, hot, M.GLYPH_LC, polar))
+		Theme.Tint(set.icon, UI.KeyFloorOf(set, UI.colors.dim, rest, M.GLYPH_LC, polar))
+		Theme.Tint(set.iconHot, UI.KeyFloorOf(set, UI.colors.head, hot, M.GLYPH_LC, polar))
 		local lift = UI.KeyLift(make)
 		set.iconShade:SetVertexColor(0, 0, 0, lift)
 		set.iconShade:SetShown(lift > 0 and set.icon:GetTexture() ~= nil)
 	end
 	if set.label then
-		Theme.Ink(set.label, UI.KeyFloor(UI.colors.dim, rest, Theme.LC_LABEL, polar))
-		Theme.Ink(set.labelHot, UI.KeyFloor(UI.colors.head, hot, Theme.LC_LABEL, polar))
+		Theme.Ink(set.label, UI.KeyFloorOf(set, UI.colors.dim, rest, Theme.LC_LABEL, polar))
+		Theme.Ink(set.labelHot, UI.KeyFloorOf(set, UI.colors.head, hot, Theme.LC_LABEL, polar))
 		-- Its words in the theme's text effect, at least a shadow where the look lifts what stands on its buttons.
-		local least = UI.KeyLift(make) > 0 and "shadow" or false
-		Theme.Letter(set.label, { least = least })
-		Theme.Letter(set.labelHot, { least = least })
+		local least = KEY_SUB.LETTER[UI.KeyLift(make) > 0]
+		Theme.Letter(set.label, least)
+		Theme.Letter(set.labelHot, least)
 	end
 end
 
@@ -3401,10 +4155,16 @@ local function KeyMake(set)
 	UI.KeyArtSlice(set, "inset", art, "Held", UI.KEY_INSET, UI.KEY_SLICE)
 	UI.KeyArtSlice(set, "lift", art, "Face", UI.KEY_FACE, UI.KEY_SLICE)
 	UI.KeyArtSlice(set, "wash", art, "Face", UI.KEY_FACE, UI.KEY_SLICE)
-	UI.KeyArtWear(set, art, art and function(key, kind)
-		local at = KEY_SUB.ART[kind]
-		return KeyPiece(set, key, at[1], at[2])
-	end)
+	-- (Its maker of art pieces made once and kept on it.)
+	local new = set.shyKeyArtNew
+	if art and not new then
+		new = function(key, kind)
+			local at = KEY_SUB.ART[kind]
+			return KeyPiece(set, key, at[1], at[2])
+		end
+		set.shyKeyArtNew = new
+	end
+	UI.KeyArtWear(set, art, art and new)
 	local lit = set.primary or set.on
 	Theme.Tint(set.edge, UI.KeyRim(make, lit, Theme.skin.metal, art))
 	local hot = make.hot == true
@@ -3461,20 +4221,20 @@ local function KeyMake(set)
 	KeyMarks(set)
 end
 -- A key made for another look, that no listener made again (its kit's paint does), once they all have had their turn:
--- at once when in sight, else as it comes into sight.
+-- in turns when in sight (Shy.Turns), else as it comes into sight.
 local function Unmade(set)
 	local kit = keys[set]
 	if kit and kit.own[set] and (set.keyLook ~= Shy.Theme.Look() or set.keyStamp ~= Shy.Theme.LookStamp()) then KeyMake(set) end
 end
 Shy:After("SHY_THEME", function()
-	local look, stamp = Shy.Theme.Look(), Shy.Theme.LookStamp()
+	local look, stamp, rank = Shy.Theme.Look(), Shy.Theme.LookStamp(), Shy.Turns.RANK.piece
 	for set, kit in pairs(keys) do
 		if (set.keyLook ~= look or set.keyStamp ~= stamp) and kit.own[set] then
 			-- (On an aura's button shut to us now: made again once auras are told, nothing asked of it meanwhile.)
 			if set.scriptless and Shy.Sealed(set.owner) then
 				Shy.WhenSeen(set.owner, set, Unmade)
-			elseif not Shy.WhenSeen(set.fill, set, Unmade) then
-				KeyMake(set)
+			else
+				Shy.Turns.Seen(set.fill, Unmade, set, rank)
 			end
 		end
 	end
@@ -3518,8 +4278,19 @@ function Kit:Key(owner, opts)
 		-- (A frame the game shows with a secret takes no script of ours: the game would refuse to show it.)
 		s.scriptless = Shy.IsScriptless and Shy.IsScriptless(owner) or nil
 		if not s.scriptless then
-			owner:HookScript("OnSizeChanged", function()
+			-- Laid again a frame later too: a game menu lays its buttons after they show, and the plate's size
+			-- read inside this script can still be the old one.
+			local function Relay()
+				s.relayOwed = nil
 				if kit.own[s] then UI.KeyLay(s) end
+			end
+			owner:HookScript("OnSizeChanged", function()
+				if not kit.own[s] then return end
+				UI.KeyLay(s)
+				if not s.relayOwed then
+					s.relayOwed = true
+					C_Timer.After(0, Relay)
+				end
 			end)
 		end
 		if opts.icon then
@@ -3605,13 +4376,15 @@ function Kit:Key(owner, opts)
 				OwnLook()
 			end
 		end)
-		-- Out of use and back: a look's own art draws that state.
+		-- Out of use and back: a look's own art draws that state. Followed through the button's own methods, not its
+		-- OnEnable and OnDisable scripts. A game button often has none, and a hook into an empty script becomes the
+		-- script itself. The game reads those scripts back (its gamepad icons on a pop-up's buttons), and from then
+		-- on its gamepad code runs as ours and its bars are refused.
 		local function Usable()
 			if kit.own[s] and s.shyArt then OwnLook() end
 		end
-		if owner:HasScript("OnEnable") then
-			owner:HookScript("OnEnable", Usable)
-			owner:HookScript("OnDisable", Usable)
+		for _, method in ipairs({ "Enable", "Disable", "SetEnabled" }) do
+			if type(owner[method]) == "function" then hooksecurefunc(owner, method, Usable) end
 		end
 		return s
 	end)

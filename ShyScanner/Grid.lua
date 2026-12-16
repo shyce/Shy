@@ -1,5 +1,6 @@
--- Spatial proximity lookup on the player's current UI map. Runs only while moving (and on zone/watch changes),
--- resting completely while standing still, with zero per-frame allocations.
+-- Spatial proximity lookup on the player's current UI map. A paced driver looks every STEP_SECONDS while you move
+-- on foot, once as you stop, and never during a flight. A look makes no tables: pocket records are reused and the
+-- pocket's ids are compared against the last ones kept in an array.
 
 local _, ns = ...
 local T, D = ns.T, ns.Data
@@ -9,8 +10,10 @@ ns.Grid = Grid
 
 local STEP_SECONDS = 0.45
 local MIN_MOVE_SQ = 0.000004      -- ~2-4 yards on a zone map before re-evaluating
+local EMPTY = {}
 local pocket = {}                 -- ordered nearby creatures: { { creature = c, yards = d, x = px, y = py }, ... }
-local pocketSig = ""
+local pool = {}                   -- pocket records, reused in place
+local lastIds, lastCount = {}, 0  -- creature ids of the last pocket told, in order
 local lastMap, lastX, lastY
 local mapSizes = {}               -- uiMapID -> { w, h }
 
@@ -25,59 +28,89 @@ local function MapWorldSize(map)
 	return 3500, 2333
 end
 
+-- The nearest of a flat x, y list to (x, y), against the best so far.
+local function ScanFlat(pts, x, y, wide, tall, bestSq, bx, by)
+	if not pts then return bestSq, bx, by end
+	-- Watched entries from ShyQuest may pass 0..9999 integers or 0..1 shares.
+	local scale = (pts[1] and pts[1] > 1.5) and 0.0001 or 1
+	for i = 1, #pts - 1, 2 do
+		local px, py = pts[i] * scale, pts[i + 1] * scale
+		local dx, dy = (px - x) * wide, (py - y) * tall
+		local dSq = dx * dx + dy * dy
+		if dSq < bestSq then
+			bestSq, bx, by = dSq, px, py
+		end
+	end
+	return bestSq, bx, by
+end
+
 -- Nearest spawn or patrol point of `c` on `map` to `(x, y)` (0..1 shares), returning yards, px, py.
 local function NearestPoint(c, map, x, y, wide, tall)
 	local bestSq, bx, by = math.huge, nil, nil
-	local function ScanFlat(pts)
-		if not pts then return end
-		-- Watched entries from ShyQuest may pass 0..9999 integers or 0..1 shares.
-		local scale = (pts[1] and pts[1] > 1.5) and 0.0001 or 1
-		for i = 1, #pts - 1, 2 do
-			local px, py = pts[i] * scale, pts[i + 1] * scale
-			local dx, dy = (px - x) * wide, (py - y) * tall
-			local dSq = dx * dx + dy * dy
-			if dSq < bestSq then
-				bestSq, bx, by = dSq, px, py
-			end
-		end
-	end
 	if c.points and (not c.map or c.map == map) then
-		ScanFlat(c.points)
+		bestSq, bx, by = ScanFlat(c.points, x, y, wide, tall, bestSq, bx, by)
 	end
-	if c.places and c.places[map] then
-		ScanFlat(c.places[map])
+	local places, paths = c.places, c.paths
+	if places and places[map] then
+		bestSq, bx, by = ScanFlat(places[map], x, y, wide, tall, bestSq, bx, by)
 	end
-	if c.paths and c.paths[map] then
-		ScanFlat(c.paths[map])
+	if paths and paths[map] then
+		bestSq, bx, by = ScanFlat(paths[map], x, y, wide, tall, bestSq, bx, by)
 	end
 	if not bx then return nil end
 	return math.sqrt(bestSq), bx, by
 end
 Grid.NearestPoint = NearestPoint
 
-local scratch = {}
 local function ByDistance(a, b)
 	if a.quest ~= b.quest then return a.quest end
 	return a.yards < b.yards
 end
 
+-- Adds one record to the pocket, reusing the pool's.
+local function Put(c, d, px, py, map, quest)
+	local n = #pocket + 1
+	local r = pool[n]
+	if not r then
+		r = {}
+		pool[n] = r
+	end
+	r.creature, r.yards, r.x, r.y, r.map, r.quest = c, d, px, py, map, quest
+	pocket[n] = r
+end
+
+-- Whether the pocket's ids differ from the last told; keeps the new ones.
+local function Changed()
+	local n = #pocket
+	local changed = n ~= lastCount
+	for i = 1, n do
+		local id = pocket[i].creature.id
+		if lastIds[i] ~= id then
+			changed = true
+			lastIds[i] = id
+		end
+	end
+	for i = n + 1, lastCount do lastIds[i] = nil end
+	lastCount = n
+	return changed
+end
+
+local function Empty(arm)
+	if #pocket == 0 then return end
+	wipe(pocket)
+	Changed()
+	if arm and ns.ArmDirty then ns.ArmDirty() end
+	Shy:Fire("SHY_SCANNER_POCKET", pocket)
+end
+
 local function Evaluate(force)
 	if T.asleep then
-		if #pocket > 0 then
-			wipe(pocket)
-			pocketSig = ""
-			Shy:Fire("SHY_SCANNER_POCKET", pocket)
-		end
+		Empty(false)
 		return
 	end
 	local map, x, y = Shy.HereOn()
 	if not (map and x and y) then
-		if #pocket > 0 then
-			wipe(pocket)
-			pocketSig = ""
-			if ns.ArmDirty then ns.ArmDirty() end
-			Shy:Fire("SHY_SCANNER_POCKET", pocket)
-		end
+		Empty(true)
 		return
 	end
 	if not force and map == lastMap and lastX and lastY then
@@ -88,40 +121,32 @@ local function Evaluate(force)
 
 	local wide, tall = MapWorldSize(map)
 	local reach = (T.db and T.db.range) or 110
-	wipe(scratch)
+	wipe(pocket)
 
 	if T.db.quests then
-		for _, w in ipairs(ns.watchedByMap[map] or {}) do
+		local watched = ns.watchedByMap[map] or EMPTY
+		for i = 1, #watched do
+			local w = watched[i]
 			if not T:Muted(w.id) then
 				local d, px, py = NearestPoint(w, map, x, y, wide, tall)
-				if d and d <= reach then
-					scratch[#scratch + 1] = { creature = w, yards = d, x = px, y = py, map = map, quest = true }
-				end
+				if d and d <= reach then Put(w, d, px, py, map, true) end
 			end
 		end
 	end
 
 	if T.db.rares then
-		for _, c in ipairs(D.ByMap(map)) do
+		local rares = D.ByMap(map)
+		for i = 1, #rares do
+			local c = rares[i]
 			if not ns.watchedById[c.id] and not T:Muted(c.id) and D.HostileToPlayer(c) then
 				local d, px, py = NearestPoint(c, map, x, y, wide, tall)
-				if d and d <= reach then
-					scratch[#scratch + 1] = { creature = c, yards = d, x = px, y = py, map = map, quest = false }
-				end
+				if d and d <= reach then Put(c, d, px, py, map, false) end
 			end
 		end
 	end
 
-	table.sort(scratch, ByDistance)
-	local parts = {}
-	wipe(pocket)
-	for i = 1, #scratch do
-		pocket[i] = scratch[i]
-		parts[i] = tostring(scratch[i].creature.id)
-	end
-	local sig = table.concat(parts, ",")
-	if sig ~= pocketSig then
-		pocketSig = sig
+	if #pocket > 1 then table.sort(pocket, ByDistance) end
+	if Changed() then
 		if ns.ArmDirty then ns.ArmDirty() end
 		if ns.PocketUpdated then ns.PocketUpdated() end
 		Shy:Fire("SHY_SCANNER_POCKET", pocket)
@@ -140,20 +165,14 @@ end
 ns.GridChanged = Grid.Refresh
 
 local frame = CreateFrame("Frame")
-local since = 0
-local driver = Shy.Driver(frame, "scanner: proximity", function(_, dt)
-	if T.asleep then return false end
-	since = since + (dt or 0)
-	if since >= STEP_SECONDS then
-		since = 0
-		Evaluate(false)
-	end
-	return Shy.Moving and Shy.Moving() or false
-end, "afoot")
+local driver = Shy.Driver(frame, "scanner: proximity", function()
+	if T.asleep or Shy.Carried() then return false end
+	Evaluate(false)
+	return false
+end, "afoot", STEP_SECONDS)
 
 local function Wake()
-	if T.asleep then return end
-	since = STEP_SECONDS
+	if T.asleep or Shy.Carried() then return end
 	driver:Wake()
 end
 
@@ -175,7 +194,7 @@ end)
 ns.OnApply(function() Evaluate(true) end)
 ns.OnSleep(function()
 	wipe(pocket)
-	pocketSig = ""
+	Changed()
 	lastMap = nil
 	Shy:Fire("SHY_SCANNER_POCKET", pocket)
 end)

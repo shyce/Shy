@@ -4,10 +4,10 @@
 -- state driver. A Shy.HUD box sets the position; the holder is placed at the box's coordinates out of
 -- combat, never anchored to it (anchoring would make the box protected).
 -- With ShyDock's cockpit up the box is docked in the bay at the plate's end (ShyDock's Arrange.lua). The
--- cockpit plans the bay with the plate's own padding (Shy.addons.Dock:StripBays): as tall as the plate,
+-- cockpit plans the bay with the plate's own padding (Shy.Console.StripBays): as tall as the plate,
 -- the buttons in three rows, two or one, whichever the plate's height gives the biggest buttons. The block
 -- then has no panel of its own: the plate grows over the bay while it is up
--- (Shy.addons.Dock:CockpitWing). A fight can change the plate (the cooldowns that wait for one show), so
+-- (Shy.Console.CockpitWing). A fight can change the plate (the cooldowns that wait for one show), so
 -- the bay is given as it stands and as a fight will have it; both layouts are worked out beforehand and
 -- the state driver picks one, since a fight can start while Shift is held.
 
@@ -114,9 +114,8 @@ end
 
 -- The cockpit's bay as it stands and as a fight will have it; nil when the block stands alone.
 local function Bays()
-	local dock = Shy.addons.Dock
-	if not (docked and dock and dock.StripBays and dock.CockpitWing) then return nil end
-	return dock:StripBays()
+	if not docked then return nil end
+	return Shy.Console.StripBays()
 end
 
 -- The block's measures alone: { cell, width, height }, and x(column) and y(row) for a button's top left corner.
@@ -197,9 +196,8 @@ end
 
 -- Tells the cockpit the block is up, so its plate grows over the bay under it; out false: back in.
 local function Wing(out)
-	local dock = Shy.addons.Dock
-	if not (inBay and dock and dock.CockpitWing) then return end
-	dock:CockpitWing(out, strip)
+	if not inBay then return end
+	Shy.Console.CockpitWing(out, strip)
 end
 
 -- Lays the block out for where it stands: in the cockpit's bay (as it is, and as a fight will have it) or

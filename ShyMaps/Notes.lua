@@ -314,6 +314,61 @@ local function Flat(stroke, map, world, w, h)
 end
 local HEAD = { SHAPE.spread, -SHAPE.spread }   -- an arrow's head: its two strokes' turns
 
+-- What a lay draws on: the map, its world and size, and the zoom (set by Lay before each stroke is drawn).
+local LAY = {}
+
+local function Segment(ax, ay, bx, by, color)
+	Maps.Segment(pen.lay, ax, ay, bx, by, K.THICK, K.ALPHA, color)
+end
+
+-- One stroke of a drawing, laid.
+local function One(stroke)
+	local s = LAY.s
+	local flat = Flat(stroke, LAY.map, LAY.world, LAY.w, LAY.h)
+	if not flat or #flat < 2 then return end
+	local color, kind = Theme.Note(stroke[2]), stroke.kind
+	if kind == "mark" then
+		pen.marked = pen.marked + 1
+		local t = pen.marks[pen.marked]
+		if not t then
+			t = pen.sheet:CreateTexture(nil, "OVERLAY")
+			pen.marks[pen.marked] = t
+		end
+		t:SetTexture(MARK .. (stroke.mark or 1))
+		t:SetSize(SHAPE.mark / s, SHAPE.mark / s)
+		t:ClearAllPoints()
+		t:SetPoint("CENTER", pen.sheet, "TOPLEFT", flat[1], -flat[2])
+		t:Show()
+		return
+	end
+	if kind == "ring" and #flat >= 4 then
+		local cx, cy = flat[1], flat[2]
+		local r = math.sqrt((flat[3] - cx) ^ 2 + (flat[4] - cy) ^ 2)
+		local px, py = cx + r, cy
+		for i = 1, SHAPE.ring do
+			local a = i / SHAPE.ring * 2 * math.pi
+			local nx, ny = cx + r * math.cos(a), cy + r * math.sin(a)
+			Segment(px, py, nx, ny, color)
+			px, py = nx, ny
+		end
+		return
+	end
+	if #flat == 2 then flat[3], flat[4] = flat[1] + 0.01, flat[2] end
+	for i = 1, #flat - 3, 2 do Segment(flat[i], flat[i + 1], flat[i + 2], flat[i + 3], color) end
+	if kind == "arrow" then
+		local n = #flat
+		local dx, dy = flat[n - 1] - flat[n - 3], flat[n] - flat[n - 2]
+		local len = math.sqrt(dx * dx + dy * dy)
+		if len > 0 then
+			local head = SHAPE.head / s
+			local back = math.atan2(-dy, -dx)
+			for _, turn in ipairs(HEAD) do
+				Segment(flat[n - 1], flat[n], flat[n - 1] + head * math.cos(back + turn), flat[n] + head * math.sin(back + turn), color)
+			end
+		end
+	end
+end
+
 local function Lay()
 	if not (pen and pen.lay) then return end
 	local map, s = View.Map(), View.Scale()
@@ -322,54 +377,7 @@ local function Lay()
 	pen.marked = 0
 	Maps.Begin(pen.lay, 1 / s)
 	if world and w and View.IsOpen() and T.db.notesOn and not ns.Inside() then
-		local function Segment(ax, ay, bx, by, color)
-			Maps.Segment(pen.lay, ax, ay, bx, by, K.THICK, K.ALPHA, color)
-		end
-		local function One(stroke)
-			local flat = Flat(stroke, map, world, w, h)
-			if not flat or #flat < 2 then return end
-			local color, kind = Theme.Note(stroke[2]), stroke.kind
-			if kind == "mark" then
-				pen.marked = pen.marked + 1
-				local t = pen.marks[pen.marked]
-				if not t then
-					t = pen.sheet:CreateTexture(nil, "OVERLAY")
-					pen.marks[pen.marked] = t
-				end
-				t:SetTexture(MARK .. (stroke.mark or 1))
-				t:SetSize(SHAPE.mark / s, SHAPE.mark / s)
-				t:ClearAllPoints()
-				t:SetPoint("CENTER", pen.sheet, "TOPLEFT", flat[1], -flat[2])
-				t:Show()
-				return
-			end
-			if kind == "ring" and #flat >= 4 then
-				local cx, cy = flat[1], flat[2]
-				local r = math.sqrt((flat[3] - cx) ^ 2 + (flat[4] - cy) ^ 2)
-				local px, py = cx + r, cy
-				for i = 1, SHAPE.ring do
-					local a = i / SHAPE.ring * 2 * math.pi
-					local nx, ny = cx + r * math.cos(a), cy + r * math.sin(a)
-					Segment(px, py, nx, ny, color)
-					px, py = nx, ny
-				end
-				return
-			end
-			if #flat == 2 then flat[3], flat[4] = flat[1] + 0.01, flat[2] end
-			for i = 1, #flat - 3, 2 do Segment(flat[i], flat[i + 1], flat[i + 2], flat[i + 3], color) end
-			if kind == "arrow" then
-				local n = #flat
-				local dx, dy = flat[n - 1] - flat[n - 3], flat[n] - flat[n - 2]
-				local len = math.sqrt(dx * dx + dy * dy)
-				if len > 0 then
-					local head = SHAPE.head / s
-					local back = math.atan2(-dy, -dx)
-					for _, turn in ipairs(HEAD) do
-						Segment(flat[n - 1], flat[n], flat[n - 1] + head * math.cos(back + turn), flat[n] + head * math.sin(back + turn), color)
-					end
-				end
-			end
-		end
+		LAY.map, LAY.world, LAY.w, LAY.h, LAY.s = map, world, w, h, s
 		for _, stroke in ipairs(Strokes()) do One(stroke) end
 		if pen.stroke then One(pen.stroke) end
 	end

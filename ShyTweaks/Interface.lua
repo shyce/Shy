@@ -41,47 +41,6 @@ ns.Feature({
 	Disable = function() UIErrorsFrame:RegisterEvent("UI_ERROR_MESSAGE") end,
 })
 
-local BAR_PREFIXES = {
-	"ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton", "MultiBarRightButton",
-	"MultiBarLeftButton", "MultiBar5Button", "MultiBar6Button", "MultiBar7Button",
-}
-
-local function BarText(feature)
-	ns.OutOfCombat("barText", function()
-		local on = feature.running
-		for _, prefix in ipairs(BAR_PREFIXES) do
-			for i = 1, 12 do
-				local button = _G[prefix .. i]
-				if button then
-					if button.HotKey then button.HotKey:SetAlpha((on and feature.opt.keybinds) and 0 or 1) end
-					if button.Name then button.Name:SetAlpha((on and feature.opt.macros) and 0 or 1) end
-				end
-			end
-		end
-	end)
-end
-
--- (Left out while ShySkin's action bars are on: they have the same two switches.)
-ns.Feature({
-	id = "barText",
-	category = "Combat",
-	title = "Hide action bar text",
-	desc = "Your action buttons lose their keybinds and macro names.",
-	keywords = "action bar bars button keybind hotkey macro text name clean hide",
-	default = false,
-	yields = function()
-		local skin = Shy.addons.Skin
-		return skin ~= nil and skin.owns ~= nil and skin.owns.barText == true
-	end,
-	options = {
-		{ key = "keybinds", kind = "checkbox", label = "Keybinds", default = true },
-		{ key = "macros", kind = "checkbox", label = "Macro names", default = true },
-	},
-	Enable = BarText,
-	Disable = BarText,
-	OnOptionChanged = BarText,
-})
-
 -- Player names
 
 -- Overhead names are engine-drawn and can't be recolored, so name-only

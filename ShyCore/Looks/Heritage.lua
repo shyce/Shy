@@ -183,6 +183,7 @@ end
 
 UI.LookKind("heritage", {
 	name = "Heritage",
+	docks = "ornate",
 	-- Its frame's double line, tinted as the frame is.
 	divider = { lines = { { -1, RING.tint, 0.55 }, { 1, RING.tint, 0.55 } }, fade = 0.35 },
 	strength = 95,

@@ -48,7 +48,7 @@ end
 -- The lowest channel number gets the shortest free name; a custom name wins.
 
 local auto = {}          -- channel number -> automatic short name
-F.channels = {}          -- { { num = 1, name = "General" }, ... } currently joined
+F.channels = {}          -- { { num = 1, name = "General", off = false }, ... } currently joined (off: not where you are)
 
 local function BaseName(text)
 	text = gsub(text, "^%d+%.%s*", "")
@@ -103,7 +103,8 @@ function F.RebuildChannels()
 		choice = choice or (Candidates(base)[1] .. num)
 		taken[lower(choice)] = true
 		auto[num] = choice
-		F.channels[#F.channels + 1] = { num = num, name = base }
+		-- (off: the game lists it but you can't talk in it where you are: Trade outside a city.)
+		F.channels[#F.channels + 1] = { num = num, name = base, off = list[i + 2] == true }
 	end
 end
 

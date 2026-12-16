@@ -203,13 +203,14 @@ end
 -- Its home while no layout of ours docks it: over the game's bottom bars, in their middle, `seam` over the highest of
 -- them, as the game or your layout stands them (any look, the game's own too). A place you gave it wins (Shy.HUD).
 -- (settle: seconds for the game to have laid its bars out after what moved them; least: a move any smaller isn't made)
-local HOME = { seam = 6, bars = { "MainActionBar", "MultiBarBottomLeft", "MultiBarBottomRight" }, least = 0.5, settle = 0.3 }
+local HOME = { seam = 6, bars = { "bar1", "bar2", "bar3" }, least = 0.5, settle = 0.3 }
 local function BarsTop()
 	local top
 	local originY = select(2, UIParent:GetScaledRect())
 	local scale = UIParent:GetEffectiveScale()
-	for _, name in ipairs(HOME.bars) do
-		local bar = _G[name]
+	for _, id in ipairs(HOME.bars) do
+		local listed = Shy.Bars.Get(id)
+		local bar = listed and listed.frame
 		local shown = bar and bar:IsVisible()
 		if shown and not issecretvalue(shown) then
 			local _, bottom, _, height = bar:GetScaledRect()

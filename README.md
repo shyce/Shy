@@ -1,9 +1,9 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.7.14" src="https://img.shields.io/badge/version-5.7.14-29b3ff"></a>
-  <img alt="released 13 Dec 2026" src="https://img.shields.io/badge/released-13_Dec_2026-4a5568">
-  <img alt="tests 65,477 passed" src="https://img.shields.io/badge/tests-65%2C477_passed-4ade80">
+  <a href="CHANGELOG.md"><img alt="version 5.9.2" src="https://img.shields.io/badge/version-5.9.2-29b3ff"></a>
+  <img alt="released 16 Dec 2026" src="https://img.shields.io/badge/released-16_Dec_2026-4a5568">
+  <img alt="tests 69,962 passed" src="https://img.shields.io/badge/tests-69%2C962_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
   <a href="https://www.curseforge.com/wow/addons/shy"><img alt="CurseForge get it" src="https://img.shields.io/badge/CurseForge-get_it-f16436?logo=curseforge&logoColor=white"></a>
   <a href="https://discord.gg/tuJ8EbDdSU"><img alt="Discord join us" src="https://img.shields.io/badge/Discord-join_us-5865F2?logo=discord&logoColor=white"></a>
@@ -94,43 +94,52 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.7.14
+## What's new in 5.9.2
 
 ### Added
-- **ShyCore:** Valentine's and New Year looks
-- **ShyCore:** Presets come in groups with a search at the top right, like Screens. Type rainbow and you get the rainbows
-- **ShyCore:** Fireworks go off inside your windows now. Rockets climb, burst, hang and drift down while your words sit on top
-- **ShyCore:** A New Year look brings fireworks, champagne or a party to your windows. Nobody has to sweep up the confetti
-- **ShyCore:** A Valentine's look dresses your windows in roses, glass hearts or lace. Petals drift down behind them
+- **Layouts:** Tavern gets a second chat in its bottom right corner. Your combat log and other tabs move there, with an info bar under it
+- **ShyBags:** On a gamepad the d-pad walks your bag rows and scrolls the list. The side window starts on Drop, and the pad crosses to docked windows
+- **ShyBars:** Page arrows stand at the two ends of your main bar. The page menus name each bar. Hold Shift to resize a bar's edge
 
 ### Changed
-- **ShyCore:** The presets search grows with your font. It stays as tall as the tabs at most
-- **ShyCore:** Winter Veil, Deck the Halls, Sweetheart, Countdown and Bubbly borders slim down. They leave more room between pieces
-- **ShyCore:** The fireworks show goes off more often, with one more firework in big windows
-- **ShyCore:** Fireworks wears a gold deco frame now. A thin gold rule with small stars, and a sunburst on each corner in your color
-- **ShyCore:** The Fireworks border stands real fireworks on its wire. Rockets, fountains, cakes and candles, with firecrackers hanging off the bottom
-- **ShyCore:** Presets sit in groups by style, like Metal and leather or Space. The search shares the tabs' row
-- **ShyCore:** Fireworks look like the real thing now. Thin trails burst and fall, with a gold willow on each corner
-- **ShyCore:** The Valentine's and New Year looks take on your color now. The backdrops lean your way, and the fireworks start in your color
-- **ShyCore:** Big hearts and mirror balls sit half on your window's corner now. Grove's gems tuck in a little too
+- **ShyAuction:** Auction pages fill in a few rows at a time. Opening a tab no longer freezes the game for a beat
+- **ShyBags:** The bag bar and the bag window's side buttons redraw only what changed
+- **ShyBars:** Your action buttons ask the game less. Only the button that changed is drawn again
+- **ShyBars:** The leave button shows on a flight and lands you at the next flight master. It stays clear of bars that come and go
+- **ShyBuffs:** Moving your mouse past your buffs costs next to nothing. They're read again only when one changes
+- **ShyChat:** Chat bubbles are watched only until they're drawn
+- **ShyCore:** Work for windows you've shut waits until you open them. Busy screens and shops ask less of the game
+- **ShyCore:** Dragging your action bars in Edit Mode asks less of the game. It stops rechecking every piece that's just sitting there
+- **ShyCore:** Tooltips show everything at once. No wait, no slide for the lower part. The Hover delay setting is gone since nothing waits
+- **ShyCore:** Back out of setup and the reload card knows it. It says one reload puts your game back how it was
+- **ShyCore:** Setup and Settings fit a small window. Starts stack, long rows wrap and builds drop to fewer per row. Credits wrap too
+- **ShyCore:** Shy's offers stopped queueing up at login. Newer settings, layout updates and the gamepad switch share one card, with at most one reload
+- **ShyCore:** The trip line on your minimap redraws only as fast as it visibly moves. Standing still costs almost nothing
+- **ShyCore:** Changing your look or color stutters less. The galaxy look rests its animation when none of it is on screen
+- **ShyCore:** The /shy window opens lighter. It makes rooms ahead only for the row you point at, and reads search words once you click the search box
+- **ShyDock:** On a gamepad your damage meter sits in the bottom right across from chat. The experience bars hang under the class buttons
+- **ShyDock:** Dragging a piece to your action bars snaps to them more reliably. Layouts and Edit Mode ask less of the game while you drag
+- **ShyDock:** On a gamepad the hidden bars and bar ends take no room. Your buffs and the plate sit clear of each other
+- **ShyDock:** Your info bars come along to the gamepad screen. One sits under chat, the other under the damage meter across from it
+- **ShyFrames:** A layout or color change moves only the unit frames that changed. Someone joining your group redraws only theirs
+- **ShyKeys:** Your gamepad is drawn as a real pad now, with shading and thumbsticks. The choice cards fit it beside their words
+- **ShyMaps:** The world map makes far less garbage while you walk, pan or zoom. A busy guild no longer makes it read your friends over and over
+- **ShyMaps:** A zone's name on the world map sits under a note or status at the map's top. It used to hide behind it
+- **ShyPlates:** Debuffs on enemy nameplates are set up ahead of time. A big pull hitches less
+- **ShyQuest:** Skipping a guide step sticks, and /shy quest unskip undoes it. A lost quest item sends you to get it again. Map pins stay put as you pan
+- **ShyQuest:** Casting spells or using potions no longer makes your quest route work itself out again. Only your hearthstone's cooldown counts, and only its line is redone
+- **ShyQuest:** A new route hitches less. Long builds pause and pick up on the next frame. The quest card rewrites only the row that changed
+- **ShyScanner:** Rare and quest creatures near you are found on a steady beat while you walk. Standing still or flying costs nothing
+- **ShySkin:** The game's own windows are dressed a few at a time when you change your look. The shop, trainer and flight lists make less garbage
+- **ShyTip:** A gear verdict that arrives late shows up on the card you already have open
 
 ### Fixed
-- **ShyCore:** In a wide font the presets search covered the last tab. Tabs read a touch smaller and the search makes room
-- **ShyCore:** With a gamepad on, dropdowns keep the game's own menu
-- **ShyCore:** The Fireworks preset still talked about a gold willow. It says sunbursts at the corners, like you see
-- **ShyCore:** In looks with a color sweep, the sides of search boxes could vanish. They show all the way round now
-- **ShyCore:** With a gamepad on, dropdowns keep the game's own menu, and closing windows no longer blocks the interact button
-- **ShyCore:** The fireworks show kept going after you picked another look. It stops the moment you switch
-- **ShyCore:** The presets search sat tight on the line under the tabs. It gets the same breathing room as on Screens
-- **ShyCore:** Going from Aurora to Dusk or Rainbow Road could leave the title bar white. Every color gets drawn fresh when you switch presets
-- **ShyCore:** Countdown and the other holiday looks dropped their side garlands after you tried another look. They come back with the corners now
-- **ShyCore:** Holiday and Grove borders sometimes lost a few sides on your chat. The whole frame shows up every time now
-- **ShyCore:** Heartstrings crowded your words with dangling hearts and a busy backdrop. The hearts sit on a slim ribbon now, over a faint damask
-- **ShyQuest:** On a gamepad the game's quest tracker stays hidden behind ours, as it does with mouse and keys
-- **ShyQuest:** On a gamepad the game's quest tracker stays hidden
-
-### Removed
-- **ShyCore:** Love Letters is gone. Its lace never looked like more than a doily, so the Valentine's look keeps roses and hearts
+- **ShyBars:** Switching from another bar addon could leave backgrounds behind everything and the gryphons adrift. Your bars land where the game has them now
+- **ShyCore:** Chat, the meter and your quests lined up with the icons on an action bar, not the border around them. They meet the border now
+- **ShyCore:** Long game warnings were cut off in the error list. You see the whole message now
+- **ShyKeys:** The mount key could pick another class's mount, like a paladin's warhorse. It skips those now and takes one you can ride
+- **ShyQuest:** Info bars docked under your map sat on top of the quest list. The list starts under them now
+- **ShyWay:** The walk's time could hang for most of a minute. It comes in seconds now
 
 [Every release](CHANGELOG.md)
 

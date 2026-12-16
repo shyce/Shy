@@ -867,6 +867,7 @@ end
 local function OwnKey(owner)
 	local k = Key(owner, "")
 	k.owned = true
+	UI.PadSkip(k, true)   -- (the gamepad stops on the row itself, not its key)
 	k:SetScript("OnEnter", function() Over(owner, true) end)
 	k:SetScript("OnLeave", function() Over(owner, false) end)
 	k:SetScript("OnMouseUp", function(self, button)
@@ -1621,6 +1622,9 @@ local function Choose(n)
 	end
 	PlaySound(SOUNDKIT.IG_QUEST_LIST_SELECT)
 	Talk.Refresh()
+	-- (On a gamepad, a reward chosen: the pad goes on to the page's answer, Complete; B there comes back to it.)
+	local go = ui.space or ui.buttons[1]
+	if s.make == "window" and W.win and go and go:IsShown() and ui.tiles[n] then UI.PadStep(W.win, go, ui.tiles[n]) end
 end
 
 -- The slot's own light over its frame: the hot shade under the mouse, the accent chosen.
@@ -2403,7 +2407,12 @@ function Ask.Noted(quest)
 	if quest == nil or issecretvalue(quest) then return nil end
 	for _, fn in pairs(Ask.notes) do
 		local ok, words = pcall(fn, quest)
-		if not ok then geterrorhandler()(words) elseif type(words) == "string" and words ~= "" then return words end
+		if not ok then
+			geterrorhandler()(words)
+		elseif type(words) == "string" and words ~= "" then
+			s.steered = true
+			return words
+		end
 	end
 	return nil
 end
@@ -2419,7 +2428,12 @@ function Ask.Passed(quest, note)
 	if note ~= nil then return true end
 	for _, fn in pairs(Ask.passes) do
 		local ok, yes = pcall(fn, quest)
-		if not ok then geterrorhandler()(yes) elseif yes == true then return true end
+		if not ok then
+			geterrorhandler()(yes)
+		elseif yes == true then
+			s.steered = true
+			return true
+		end
 	end
 	return false
 end
@@ -2469,6 +2483,7 @@ function Ask.Line()
 		if not ok then
 			geterrorhandler()(line)
 		elseif line then
+			s.steered = true
 			return line, why
 		end
 	end
@@ -2677,7 +2692,10 @@ function Answer.detail()
 		say = auto and "You already have this quest." or "Accepts the quest.", act = function()
 		PlaySound(SOUNDKIT.IG_QUEST_LIST_SELECT)
 		if QuestFlagsPVP() then
-			StaticPopup_Show("CONFIRM_ACCEPT_PVP_QUEST")
+			-- (In gamepad mode the game's own question is never shown from here: UI.GamePopupShow. Asked on Accept.)
+			if not UI.GamePopupShow("CONFIRM_ACCEPT_PVP_QUEST") then
+				UI.Confirm(ui.buttons[1], CONFIRM_ACCEPT_PVP_QUEST, ACCEPT, function() Mine(AcceptQuest) end)
+			end
 		elseif auto then
 			Mine(AcknowledgeAutoAcceptQuest)
 		else
@@ -3040,7 +3058,7 @@ local function Clear()
 	ui.xp:Hide()
 	if ui.sign then ui.sign:Hide() end
 	s.rows, s.tiles, s.chips, s.lines, s.caps, s.goals, s.choices = 0, 0, 0, 0, 0, 0, 0
-	s.lead, s.service, ui.space = nil, nil, nil
+	s.lead, s.service, ui.space, s.steered = nil, nil, nil, false
 	ui.y = 0
 	wipe(ui.arrivals)
 end
@@ -3173,6 +3191,23 @@ local function Render()
 	if ui.box:IsVisible() then Face() end
 	-- The voice: none of this page's yet, its key down until one begins; or none to come.
 	ui.Missing()
+	-- A new page: the gamepad starts again where it should on it (W.PadStart). Not as its answers change (a reward
+	-- picked): the pad stays where you took it.
+	if s.make == "window" and W.win then UI.PadFirst(W.win, W.PadStart) end
+end
+
+-- Where the gamepad starts on a page: where Space goes, when Space leads a row (a quest to hand in or take, or the
+-- line an addon asked for) or an addon steered the page (its guide passed the offers by: Space says Goodbye, and so
+-- does the pad). Else, nothing chosen for you, the first answer, then the page's own button (Accept, Complete).
+function W.PadStart()
+	local lead = s.lead and ui.rows[s.lead]
+	if lead and not lead.off and lead:IsVisible() then return lead end
+	if s.steered and ui.space and ui.space:IsVisible() then return ui.space end
+	for i = 1, s.rows do
+		local row = ui.rows[i]
+		if row and not row.off and row:IsVisible() then return row end
+	end
+	return ui.space or (ui.buttons[1] and ui.buttons[1]:IsVisible() and ui.buttons[1]) or nil
 end
 
 -- The entrance: the stage comes up with a gleam running once along its line, the seal out of the dark,
@@ -3532,6 +3567,7 @@ local function BuildSpeech(box)
 	ui.next:SetScript("OnClick", function() Advance(false) end)
 	-- Space's key, lit as Space's always is: a click on it is Space.
 	ui.hint = Key(reader, "Space")
+	UI.PadSkip(ui.hint, true)   -- (a pad's A goes where Space goes already: W.PadStart)
 	ui.hint:Fit()
 	ui.hint:Look("lit")
 	ui.hint:EnableMouse(true)

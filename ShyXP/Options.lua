@@ -80,11 +80,11 @@ local list = {
 	{ note = "Shift-click your XP bar to put your progress in the chat box." },
 
 	{ section = "Under the action bars", shown = Under },
-	{ key = "barStyle", label = "Bar style",
+	{ key = "barStyle", piece = "shyxp-under", label = "Bar style",
 		get = function() return T.db.barStyle end,
 		set = function(v) T.db.barStyle = v end,
 		items = { { value = "auto", text = "Automatic" }, { value = "shy", text = "Restyled" }, { value = "blizzard", text = "Default" } },
-		desc = "Restyled wears your theme and Default keeps the game's bar. Automatic restyles it when you use the console." },
+		desc = "Restyled wears your theme and Default keeps the game's bar. Automatic restyles it on one of our layouts." },
 	{ key = "blizzText", label = "Default XP text", sub = true, shown = GameBars,
 		desc = "Keeps the game's own XP numbers on its bar." },
 	{ key = "barText", label = "Progress text",

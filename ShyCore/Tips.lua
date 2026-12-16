@@ -13,7 +13,8 @@
 --             you can: without it what was built is asked again every `fresh` seconds, the one way left to see it
 --             change. Asked at every look: cheap, and of the thing alone where it can (an item's own count, its price)
 --     fresh   seconds what it built is kept without a stamp (default 0.5)
---     per     function(about) -> a key, where what it builds depends on more than the thing (a bag slot's stack);
+--     per     function(about) -> a key, where what it builds depends on more than the thing (a bag slot's stack; the
+--             item's link, for a build that reads its stats: sections are kept by item id, and two rolls share one);
 --             its `about` has a link only where the tooltip's data gives one
 --   Built again and the same (a stamp moved, or `fresh` ran out, with nothing new to say), a section keeps what it was:
 --   its blocks and its sig, so a card that holds it stands as it is.

@@ -26,7 +26,9 @@
 -- row and go with it (S.End).
 -- The buffs dock beside the map's panel and go with it: left of it while the screen has room there, else right of
 -- it. Where another piece stands nearer than their rows run (the head at the screen's top, by a map made wide), the
--- rows are cut shorter and wrap down: they stay by the map, clear of it (Line, HUD.DockRoom).
+-- rows are cut shorter and wrap down: they stay by the map, clear of it (Line, HUD.DockRoom). What stands past their
+-- end gets the room that is left: past it, it folds down onto another line, a slot to an icon, so it stays clear of
+-- that piece too (BEYOND, S.Fold).
 -- Dragged near any side of the map they dock there (an outline shows where). Let go anywhere else, they stay
 -- where you put them. Each row's handle stands on the side it rests against, the map or another piece or the edge
 -- of the screen, and the row runs away from it; with nothing beside it, from the nearer edge of the screen. As you
@@ -65,9 +67,13 @@ local BAR_GAP = 1                -- between two bars: a hairline, so they read a
 -- The slide. edge: how far past a row's start it is still drawn (an icon's glow), and where it goes under as it
 -- slides; deep: the depth bar's reach, in a row's units; spill: how far down and outward a veil reaches past its
 -- window (every row, and what you'd ask for and give beside them); follow: frames the depth is told after anything
--- stirs it; beyond: icons of room past the rows wanted on a side of the map (what you'd ask for and give). A row
--- slides as a drawer does (Shy.Drawer's Ease, OUT and BACK).
-local PULL = { edge = 3, deep = 2000, spill = 1600, follow = 6, beyond = 3 }
+-- stirs it. A row slides as a drawer does (Shy.Drawer's Ease, OUT and BACK).
+local PULL = { edge = 3, deep = 2000, spill = 1600, follow = 6 }
+
+-- The run past the rows' far end: what you give, what you lack and the ask button, one slot each, and under them
+-- what you'd offer your target. keep: the slots the rows always leave it beside the map, so the rows don't jump
+-- about as it comes and goes. Where more come than fit before the next piece, it folds down onto more lines.
+local BEYOND = { keep = 3 }
 
 -- The handles. width: a handle's width (a drawer's is 10); gap: between it and its row; least: its least height;
 -- ends, sides: texels the art's round ends and sides take (two texels a unit); caret: the chevron's size; shade: its
@@ -131,6 +137,17 @@ local LOOKS = {
 		row = K.BAR + BAR_GAP, rows = 10, harms = 4, body = K.BAR,
 		bars = true,
 	},
+}
+
+-- What stands past the buffs wears the look (Kit.Entry): an icon of the row's size, an icon in a pill's plate, a bar.
+-- Past bars they stand down a column of shorter bars, beside the buffs' own, one list from the first to the last.
+-- gap: between two of them; out: past the buffs' end; between: what you give and what you lack.
+local SIDE = 180   -- a bar past the bars: room for a buff's whole name and its time
+local SHAPES = {
+	run = { kind = "icon", size = ICON, gap = GAP, out = 8, between = 4 },
+	watch = { kind = "icon", size = WATCH, gap = GAP, out = 8, between = 4 },
+	pills = { kind = "pill", size = ICON, pill = PILL, gap = GAP, out = 8, between = 4 },
+	bars = { kind = "bar", size = K.BAR, width = SIDE, gap = BAR_GAP, out = 3, between = BAR_GAP, down = true },
 }
 
 S.LOOKS, S.WIDTH, S.GAP, S.APART, S.PULL, S.SPINE, S.SIDES, S.GHOST = LOOKS, WIDTH, GAP, APART, PULL, SPINE, SIDES, GHOST
@@ -225,8 +242,7 @@ local Plan, Keep, Flowed, Sided   -- (the windows' sizes and sides: over S.Start
 -- What the buffs dock to: the map's piece. None while ShyDock's layout stands the map low (a bottom corner, the
 -- floor's middle): the buffs keep the top right, where ShyDock homes them, and don't go down onto the bars.
 local function MapBox()
-	local dock = Shy.addons.Dock
-	if dock and dock.MapLow and dock:MapLow() then return nil end
+	if Shy.Console.MapLow() then return nil end
 	return MinimapCluster and HUD.Adopted(MinimapCluster) or nil
 end
 
@@ -988,18 +1004,37 @@ local function Lay(part)
 	Settle(part)
 end
 
+-- A slot of the run past the rows, and the step from one to the next, in the look's units.
+local function Slot(shape)
+	return shape.size + (shape.kind == "pill" and 2 * K.PILL_PAD or 0)
+end
+
+-- How the run past the rows folds (BEYOND): across, the slots a line holds (nil: one line, as long as it likes);
+-- room, the width it has (nil: no end).
+local fold = { across = nil, room = nil }
+
 -- How long a row runs, in its own units: its look's line, cut short where the room beside the map ends sooner
 -- (another piece stands there: the head at the screen's top, by a map made wide). Cut in whole icons, room kept past
 -- it for what you'd ask for and give, never under the look's fewest. Bars are one to a line and keep theirs.
+-- What is left past the rows is the run's: it folds to fit it (fold).
 local function Line()
 	local L = LOOKS[Look()]
 	local full = Fitted()
 	local room = L.step and HUD.DockRoom(box, nil, hbox)
-	if not room then return full end
+	if not room then
+		fold.across, fold.room = nil, nil
+		return full
+	end
+	local shape = SHAPES[Look()]
+	local step = Slot(shape) + shape.gap
 	local k = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
-	local beyond = (T.db.missing or T.db.give or T.db.offer) and PULL.beyond * (ICON + GAP) or 0
-	local free = (room / k - Room()) / Scale() - beyond
-	return math.min(full, math.max(L.fewest, math.floor((free + GAP) / L.step)) * L.step - GAP)
+	local keep = (T.db.missing or T.db.give or T.db.offer) and BEYOND.keep * step + shape.out or 0
+	local free = (room / k - Room()) / Scale()
+	local line = math.min(full, math.max(L.fewest, math.floor((free - keep + GAP) / L.step)) * L.step - GAP)
+	local left = math.max(0, free - line - shape.out)
+	fold.room = left
+	fold.across = math.max(1, math.floor((left + shape.gap) / step))
+	return line
 end
 
 -- The rows as long as there is room for (Line): the windows, the lays and every look's containers. The windows keep
@@ -1015,7 +1050,12 @@ end
 
 local function Refit()
 	local scale = Scale()
+	local across, room = fold.across, fold.room
 	local line = Line()
+	-- (The run past the rows folds another way now: it is laid again, as when the rows turn.)
+	if fold.across ~= across or fold.room ~= room then
+		for _, fn in ipairs(sided) do fn(parts.buffs.side) end
+	end
 	local _, _, _, own = Fitted()
 	local harm = Loose() and own or line
 	Width(box, line * scale + Room())
@@ -1149,7 +1189,8 @@ end
 -- which way what stands past them runs.
 function S.Side() return parts.buffs.side end
 
--- Told the buffs' side each time it changes: fn(side).
+-- Told each time what stands past the buffs is to be laid again: their side changed, or how the run folds (S.Fold).
+-- fn(side).
 function S.OnSide(fn) sided[#sided + 1] = fn end
 
 -- `frame` past `to`'s far end: its near top corner on `to`'s far one, `gap` out and `y` down.
@@ -1159,32 +1200,44 @@ function S.Beyond(frame, to, gap, y)
 	frame:SetPoint(way.near, to, way.far, -way.toward * gap, y or 0)
 end
 
--- An icon `x` in from a tray's near end (the end toward the buffs), `y` up from its foot.
-function S.Along(icon, tray, x, y)
-	local right = parts.buffs.side == "RIGHT"
-	local foot = right and "BOTTOMLEFT" or "BOTTOMRIGHT"
-	icon:ClearAllPoints()
-	icon:SetPoint(foot, tray, foot, right and x or -x, y or 0)
+-- An entry `x` in from a tray's near end (the end toward the buffs) and `y` down from its top.
+function S.Place(entry, tray, x, y)
+	local way = Way(parts.buffs)
+	entry:ClearAllPoints()
+	entry:SetPoint(way.near, tray, way.near, -way.toward * x, -(y or 0))
 end
 
--- What stands past the buffs wears the look (Kit.Entry): an icon of the row's size, an icon in a pill's plate, a bar.
--- Past bars they stand down a column of shorter bars, beside the buffs' own, one list from the first to the last.
--- gap: between two of them; out: past the buffs' end; between: what you give and what you lack.
-local SIDE = 180   -- a bar past the bars: room for a buff's whole name and its time
-local SHAPES = {
-	run = { kind = "icon", size = ICON, gap = GAP, out = 8, between = 4 },
-	watch = { kind = "icon", size = WATCH, gap = GAP, out = 8, between = 4 },
-	pills = { kind = "pill", size = ICON, pill = PILL, gap = GAP, out = 8, between = 4 },
-	bars = { kind = "bar", size = K.BAR, width = SIDE, gap = BAR_GAP, out = 3, between = BAR_GAP, down = true },
-}
+-- How the run past the rows folds: the slots a line holds and the width it has (each nil: no end), and a slot's
+-- step along a line and down to the next, in the look's units.
+function S.Fold()
+	local shape = SHAPES[Look()]
+	local slot = Slot(shape)
+	return fold.across, fold.room, slot + shape.gap, slot + shape.gap
+end
+
+-- The lines `slots` slots of the run take.
+function S.Lines(slots)
+	local across = fold.across
+	if not across or slots <= across then return 1 end
+	return math.ceil(slots / across)
+end
 
 -- The shape, and the scale it stands at (the Size setting's).
 function S.Shape() return SHAPES[Look()], Scale() end
 
--- An entry `at` out from a tray's near end along the way it runs: across past icons, down past bars.
+-- An entry `at` out from a tray's near end along the way it runs: across past icons, down past bars. Across, a run
+-- that reaches the end of its line goes on at the start of the next one down (S.Fold): an entry gliding along it
+-- steps down to the next line half a slot past the end of its own.
 function S.Seat(entry, tray, at)
 	if not SHAPES[Look()].down then
-		S.Along(entry, tray, at, 0)
+		local across, _, step, down = S.Fold()
+		local line = 0
+		if across then
+			local long = across * step
+			line = math.max(0, math.floor((at + step / 2) / long))
+			at = at - line * long
+		end
+		S.Place(entry, tray, at, line * down)
 		return
 	end
 	local top = parts.buffs.side == "RIGHT" and "TOPLEFT" or "TOPRIGHT"

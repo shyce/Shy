@@ -15,6 +15,7 @@
 --   Shy.Immersion.board.HasMap()                      the minimap is hidden by the board, not by you
 --   Shy.Immersion.board.frame / .chat / .whispers     the board, its chat and its whispers, once built
 --   Shy.Immersion.board.vitals                        the header's line on how things stand
+--   Shy.Immersion.board.name                          the footer's name, under the line (and a look's floor's frame)
 --   Shy.Immersion.board.story                         the story's column: heads (the figures), entries (the roll), rows
 --
 -- Chat is the tab you are on: as the board comes up, the selected window's last lines are copied into
@@ -45,6 +46,8 @@ local max, min, sin, pi = math.max, math.min, math.sin, math.pi
 local EDGE = 48            -- margin from the screen's edges
 local FOOT = 92            -- the floor's height: the footer stands on it
 local FLOOR_RISE = 40      -- how far the floor rises into place
+local FOOT_IN = 14         -- the footer's words under the line, or under the frame of a look's floor
+local WORDS_UP = 500       -- the words' level over the board's: over a look's floor (the native look frames it 400 up)
 local CHAT_W = 0.44        -- the chat column's share of the screen's width
 local CHAT_LIFT = 22       -- the column's foot above the line
 local HEAD_H = 92          -- the header's room over the column
@@ -250,6 +253,15 @@ end
 
 -- The pieces
 
+-- The footer under the line, clear of the frame a look's floor draws along it (Stage.lua).
+local function Foot()
+	if not ui.name then return end
+	local top = Shy.Stage and Shy.Stage.FloorTop() or 0
+	ui.name:SetPoint("TOPLEFT", ui.line, "TOPLEFT", EDGE, -(top + FOOT_IN))
+	ui.gold:SetPoint("TOPRIGHT", ui.line, "TOPRIGHT", -EDGE, -(top + FOOT_IN))
+	ui.clock:SetPoint("CENTER", ui.line, "TOP", 0, -(top + (FOOT - top) / 2))
+end
+
 local function BuildFloor()
 	local line = CreateFrame("Frame", nil, board)
 	ui.line = line
@@ -303,7 +315,8 @@ local function BuildFloor()
 	ui.gleam:SetAlpha(0)
 	-- In a look that dresses the stage its own way, the floor is a housing of that look (Stage.lua).
 	if Shy.Stage then
-		Shy.Stage.Floor(board, { floor = floor, lit = lit, line = line, ground = ground, frost = frost, shade = shade, glow = glow, light = light })
+		Shy.Stage.Floor(board, { floor = floor, lit = lit, line = line, ground = ground, frost = frost, shade = shade, glow = glow, light = light,
+			dressed = Foot })
 	end
 end
 
@@ -345,6 +358,7 @@ end
 local function BuildWords()
 	local words = CreateFrame("Frame", nil, board)
 	ui.words = words
+	words:SetFrameLevel(board:GetFrameLevel() + WORDS_UP)
 	words:SetAllPoints()
 	words:SetAlpha(0)
 	-- The tells section: a title in gold with a hairline running out to the right, the lines under it.
@@ -390,18 +404,17 @@ local function BuildWords()
 	ui.vitals:SetPoint("TOPLEFT", ui.came, "BOTTOMLEFT", 0, -4)
 	-- The footer, on the floor.
 	ui.name = Words(words, UI.TYPE.page, C.text, UI.NameFont(UI.TYPE.page))
-	ui.name:SetPoint("TOPLEFT", ui.line, "TOPLEFT", EDGE, -14)
+	Board.name = ui.name
 	ui.where = Words(words, UI.TYPE.title, C.dim)
 	ui.where:SetPoint("TOPLEFT", ui.name, "BOTTOMLEFT", 0, -6)
 	ui.clock = UI.Text(words, "", UI.TYPE.hero, true)
-	ui.clock:SetPoint("CENTER", ui.line, "TOP", 0, -FOOT / 2)
 	ui.clock:SetJustifyH("CENTER")
 	ui.gold = Words(words, UI.TYPE.heading, C.text, UI.NameFont(UI.TYPE.heading))
-	ui.gold:SetPoint("TOPRIGHT", ui.line, "TOPRIGHT", -EDGE, -14)
 	ui.gold:SetJustifyH("RIGHT")
 	ui.friends = Words(words, UI.TYPE.title, C.dim)
 	ui.friends:SetPoint("TOPRIGHT", ui.gold, "BOTTOMRIGHT", 0, -6)
 	ui.friends:SetJustifyH("RIGHT")
+	Foot()
 end
 
 local BuildStory   -- (the story's column: below, with the rest of it)
@@ -1005,6 +1018,7 @@ local function Rise(now)
 	local name, surname = UnitName("player")
 	name, surname = Plain(name), Plain(surname)
 	ui.name:SetText((name or "") .. ((surname and surname ~= "") and (" " .. surname) or ""))
+	Foot()
 	Mirror()
 	local id = S.TellsWindow and S.TellsWindow()
 	own = id and Window(id) or nil

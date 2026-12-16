@@ -233,18 +233,77 @@ local function IsOverpriced(item, unit)
 	return market and market >= 500 and unit > market * 2.5 or false
 end
 
--- Evaluates everything in `state.pool` against the selected talent build and filters to `state.rows`.
+-- A pool entry's verdict, kept on it: judged again when ShyGear's stamp or the build weighed for moves, and (one with
+-- no verdict yet, its item still loading) at each SHY_GEAR. Judging hundreds of items is long work: it is done in
+-- turns (Shy.Turns), and the page drawn again once all of it is.
+local judge = { told = 0, deferred = false, rank = Shy.Turns.RANK.first }
+Shy:On("SHY_GEAR", function() judge.told = judge.told + 1 end)
+
+local function GearStamp(gear)
+	return gear.Stamp and gear:Stamp() or judge.told
+end
+
+local function Judged(entry, stamp, target)
+	return entry.judged == stamp and entry.judgedFor == target and (entry.got or entry.judgedTold == judge.told)
+end
+
+local function Wanted(entry, cap)
+	return (not cap or (entry.unit and entry.unit <= cap)) and not IsOverpriced(entry.item, entry.unit)
+end
+
+-- Judges what isn't judged yet while the turn has time (one at least), then asks to go on next frame.
+local JudgeRest
+JudgeRest = Shy.Clocked("auction: gear weighed", function()
+	local gear = Gear()
+	if not gear then
+		judge.deferred = false
+		return
+	end
+	local stamp, target, cap = GearStamp(gear), state.target or false, BudgetCap()
+	local any = false
+	for _, entry in pairs(state.pool) do
+		if Wanted(entry, cap) and not Judged(entry, stamp, target) then
+			if any and not Shy.Turns.Room() then
+				judge.deferred = true
+				Shy.Turns.Do(JudgeRest, judge, judge.rank)
+				return
+			end
+			local v, mark = P.Gear(entry.item, entry.key, state.target)
+			entry.got, entry.gotMark = v or false, mark
+			entry.judged, entry.judgedFor, entry.judgedTold = stamp, target, judge.told
+			any = true
+		end
+	end
+	if judge.deferred then
+		judge.deferred = false
+		ns.Window.Stale()
+	end
+end)
+
+-- Evaluates everything in `state.pool` against the selected talent build and filters to `state.rows`. What isn't
+-- judged yet for this build is left out until it is (state.judging while any is).
 local function Evaluate()
 	wipe(state.rows)
 	wipe(state.bestBySlot)
 	wipe(state.countBySlot)
+	state.judging = false
 	local gear = Gear()
 	if not gear then return state.rows end
 	if not next(state.pool) then SeedFromBook() end
 	local cap = BudgetCap()
+	local stamp, target = GearStamp(gear), state.target or false
 	for _, entry in pairs(state.pool) do
-		if (not cap or (entry.unit and entry.unit <= cap)) and not IsOverpriced(entry.item, entry.unit) then
-			local v, mark = P.Gear(entry.item, entry.key, state.target)
+		if Wanted(entry, cap) and not Judged(entry, stamp, target) then
+			if Shy.Turns.Do(JudgeRest, judge, judge.rank) then judge.deferred = true end
+			break
+		end
+	end
+	for _, entry in pairs(state.pool) do
+		if Wanted(entry, cap) then
+			if not Judged(entry, stamp, target) then state.judging = true end
+			-- (A verdict from an older stamp stands until its turn: the list holds still meanwhile.)
+			local v, mark
+			if entry.judgedFor == target then v, mark = entry.got or nil, entry.gotMark end
 			if v and v.slot then
 				local wanted = false
 				if v.kind == "upgrade" then
@@ -1163,7 +1222,7 @@ local function Draw(_, width, height)
 		local s = SORT_BY[state.sort] or SORTS[1]
 		bar.sort:SetLabel(s.short, C.text, 152)
 	end
-	local working = state.activeQuery and (ns.Waiting("browse") or #state.queue > 0)
+	local working = (state.activeQuery and (ns.Waiting("browse") or #state.queue > 0)) or state.judging
 	bar.scan:SetLabel(working and "Finding..." or (state.slot == "all" and "Find upgrades" or "Refresh slot"))
 	bar.scan:SetUsable(ns.Scan.IsOpen() and not working, "Open the auction house to search live listings.")
 	bar.scan:SetPrimary(not next(state.pool) and ns.Scan.IsOpen())

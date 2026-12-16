@@ -101,9 +101,9 @@ local function UpdateMend(self)
 	-- (A raid's cell nobody holds has no unit at all: its sample wears them all the same.)
 	if s and not (unit and UnitExists(unit)) then return Draw(self, on and SampleList(s) or nil, s.max) end
 	if not unit then return end
-	local hots = Shy.addons.Hots
+	local heals = Shy.Heals
 	local list
-	if on and hots and hots:IsOn() and not UnitCanAttack("player", unit) then list = hots:BreakdownOn(unit) end
+	if on and heals.IsOn() and not UnitCanAttack("player", unit) then list = heals.BreakdownOn(unit) end
 	if not list and not (self.mend and self.mend.used > 0) then return end
 	Draw(self, list, UnitHealthMax(unit))
 end

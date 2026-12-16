@@ -228,17 +228,17 @@ end
 
 -- Mouse 3, 4 and 5 over a frame go to the frame, never to the key they're bound to. One with no click of its own
 -- here presses that key's button on your bars instead, so a key's heal lands on whoever is in the frame.
-local BARS = { MULTIACTIONBAR1 = "MultiBarBottomLeft", MULTIACTIONBAR2 = "MultiBarBottomRight", MULTIACTIONBAR3 = "MultiBarRight",
-	MULTIACTIONBAR4 = "MultiBarLeft", MULTIACTIONBAR5 = "MultiBar5", MULTIACTIONBAR6 = "MultiBar6", MULTIACTIONBAR7 = "MultiBar7" }
 local HELD = { "", "alt-", "ctrl-", "shift-", "alt-ctrl-", "alt-shift-", "ctrl-shift-", "alt-ctrl-shift-" }
 
 -- The button a binding presses, by name, and the mouse button it presses it with; nil for a binding that
 -- presses no button.
 local function Pressed(command)
-	local n = command:match("^ACTIONBUTTON(%d+)$")
-	if n then return "ActionButton" .. n, "LeftButton" end
-	local bar, i = command:match("^(MULTIACTIONBAR%d)BUTTON(%d+)$")
-	if bar and BARS[bar] then return BARS[bar] .. "Button" .. i, "LeftButton" end
+	local bar, _, cell = Shy.Bars.ByCommand(command)
+	if bar and bar.kind == "action" then
+		local name = cell and cell.button and cell.button:GetName()
+		if name then return name, "LeftButton" end
+		return nil
+	end
 	return command:match("^CLICK ([^:]+):(.+)$")
 end
 

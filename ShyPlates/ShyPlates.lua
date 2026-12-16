@@ -21,23 +21,26 @@ local T = Shy:NewAddon(ADDON, {
 	icon = "Interface\\AddOns\\ShyPlates\\Media\\ShyPlates",
 	smallIcon = "Interface\\AddOns\\ShyPlates\\Media\\ShyPlatesSmall",
 	savedVariables = "ShyPlatesDB",
+	-- (Asked of whoever set up before, while the game isn't stacking everyone's nameplates.)
+	recommend = function() return { { round = 2, key = "stack", value = "all" } } end,
 	-- What a code of your setup carries. `mine` stays yours.
 	share = { settings = "always auraMost auraSize auraText auras bar border calm castTarget castTime casts classColors combo control controlMost "
-		.. "dim doom execute font friendNames friendPlayers health level nameSize never npc on ownPet pet pets player room scale stack "
+		.. "dim doom execute font friendNames friendPlayers health level nameSize never npc on ownPet pet pets player room scale stack stackTall "
 		.. "steal stealMost stops target threat threatText threatWarn titles wallFoes walls width",
 		mine = "revealed" },
 	-- (The game's settings are the account's: what they were before is too, whatever profile is in use.)
-	keep = { cvars = true },
+	keep = { cvars = true, stackGame = true },
 	defaults = {
 		on = true,
 		-- An enemy's plate (anything you can fight). Each other kind has its own, in a table: player (a friendly
 		-- player), npc (a friendly NPC, pet or totem) and pet (your own pet's plate).
 		scale = 1,              -- the whole plate
 		width = 124,            -- the housing
-		stack = "all",          -- who the game stacks while the plates are on: "all" (enemies and friends) | "enemies" |
-		                        -- "game" (as the game's own setting has it)
+		stack = true,           -- the plates make everyone stack while they are on, until you pick who stacks: then
+		                        -- false, and the game's own setting (the Stacking row reads and writes it) is yours
 		room = "all",           -- what a plate keeps clear of other plates when the game stacks them: "all" (its
 		                        -- debuffs and cast row too) | "bar" (its name and bar)
+		stackTall = 1,          -- that room made taller: 1 (as it is) to 2.5 times its height
 		-- The plate's parts: "look" (the game's while the look wears the game's art, ours otherwise) or one picked.
 		border = "look",        -- "look" | "game" | "theme" | "none"
 		bar = "look",           -- the bars' fill: "look" | "game" | "theme"
@@ -112,6 +115,13 @@ function T:OnLoad()
 	self:Once("partsByLook", function(db) if db.font == "shy" then db.font = "look" end end)
 	-- (Only enemies stacked before: friends and your pet piled up. Everyone stacks now, unless the game's is picked.)
 	self:Once("stackAll", function(db) if db.stack == "enemies" then db.stack = "all" end end)
+	-- (Who stacks was a word of ours, held over the game's setting. It is the game's own setting now: everyone stacks
+	-- until you pick. Only enemies was a pick, so it stays as the game has it. Left to the game stays so.)
+	self:Once("stackGame", function(db)
+		local had = db.stack
+		db.stack = had ~= "game" and had ~= "enemies"
+		if had == "enemies" and type(db.cvars) == "table" then db.cvars.nameplateStackingTypes = nil end
+	end)
 	-- (Your pet's plate was turned off for a while, unasked: on again.)
 	self:Once("ownPetBack", function(db) db.ownPet = true end)
 	-- (Behind walls was on or off. Fading was the default, so a plate behind a wall hides now; off stays in full.)

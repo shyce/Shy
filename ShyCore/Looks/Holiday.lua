@@ -1059,6 +1059,7 @@ end
 local OPTIONS = def.options(PIECE_CHOICES)
 UI.LookKind(K, {
 	name = def.name,
+	docks = "ornate",
 	divider = def.divider,
 	strength = 72, wells = 100,
 	words = def.words,

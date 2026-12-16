@@ -222,11 +222,7 @@ end
 
 -- Whether both flyouts' bars are on (the game's switches of its side bars).
 local function Flyouts()
-	local on = { GetActionBarToggles() }
-	for _, toggle in ipairs(HOT.toggles) do
-		if not on[toggle] then return false end
-	end
-	return true
+	return Keys.FlyoutOn(HOT.plain) and Keys.FlyoutOn(HOT.bar)
 end
 
 -- What the core keeps of the hotkeys, account-wide.
@@ -535,10 +531,13 @@ end
 -- off, kept: a place in the row -> the button its key presses.  -> whether a shape has every one of `off`, with
 -- `most` keys on it counting those of `kept` it has too
 local function Fits(off, kept, most)
-	for _, across in ipairs({ false, true }) do
+	-- (The ways bars are laid unless you turn them: to the right, a column downward; rows across stack up as the
+	-- game's do, or down as ours do. A row read any other way is yours.)
+	for way = 1, 3 do
+		local across, right, up = way > 1, true, way == 3
 		for lines = 1, HOT.lines do
 			for shown = HOT.least, NUM_ACTIONBAR_BUTTONS do
-				local shape, n = Laid(across, lines, shown), 0
+				local shape, n = Laid(across, lines, shown, right, up), 0
 				for place, button in pairs(off) do
 					if shape[place] ~= button then
 						n = nil
@@ -799,7 +798,7 @@ function Hot.Keep(key, on, defer)
 	if not on then book.standIn[key] = nil end   -- (the board's again: its ability on it, no other key for it; Take lets that one go)
 	local mine = watched[1]
 	local laid = set and mine ~= nil and Keys.Has(mine.addon)
-	if laid then Keys.Revert(mine.addon) end
+	if laid then Keys.Revert(mine.addon, "keys") end   -- (the keyboard alone: the gamepad stays as it is)
 	if not on and TheirKey(state, key) then
 		state.was[key], state.set[key] = nil, nil   -- (bound since: what it does now is what goes back)
 	end
@@ -823,7 +822,7 @@ function Hot.Keep(key, on, defer)
 	end
 	Keys.gen = Keys.gen + 1
 	if laid then
-		local result = Keys.Apply(mine.addon, mine.jobs, mine.opts)
+		local result = ns.Relay(mine.addon, mine.jobs, mine.opts)
 		if result then mine.waiting = result.waiting end
 	end
 	Shy:Fire("SHY_KEYS_MODE", Keys.Mode())
@@ -893,7 +892,7 @@ function Hot.SetStandIn(key, at, defer)
 	local book = Hot.Choices()
 	local mine = watched[1]
 	local laid = set and mine ~= nil and Keys.Has(mine.addon)
-	if laid then Keys.Revert(mine.addon) end
+	if laid then Keys.Revert(mine.addon, "keys") end   -- (the keyboard alone: the gamepad stays as it is)
 	local old = book.standIn[key]
 	if old and old ~= at then book.over[old] = nil end   -- (a key you let go of is asked about again)
 	book.standIn[key] = at
@@ -901,7 +900,7 @@ function Hot.SetStandIn(key, at, defer)
 	Keys.gen = Keys.gen + 1
 	if set then Hot.Take(mine and mine.opts) end
 	if laid then
-		local result = Keys.Apply(mine.addon, mine.jobs, mine.opts)
+		local result = ns.Relay(mine.addon, mine.jobs, mine.opts)
 		if result then mine.waiting = result.waiting end
 	end
 	Shy:Fire("SHY_KEYS_MODE", Keys.Mode())

@@ -645,8 +645,7 @@ ns.Module({
 			id = "shyskin.meter", title = "Damage meter", editMode = true,
 			shows = { shown = function() return m.on == true end },
 			active = function()
-				local dock = Shy.addons.Dock
-				return m.on or (dock ~= nil and dock.MeterHomed ~= nil and dock:MeterHomed() == true)
+				return m.on or Shy.Console.MeterHomed()
 			end,
 		})
 		DamageMeter:ForEachSessionWindow(function(window) HookWindow(m, window) end)

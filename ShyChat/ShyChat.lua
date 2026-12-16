@@ -174,6 +174,13 @@ function T:Dress(frame)
 	if self.db then ns.Window.Dress(frame) end
 end
 
+-- Another addon's "share in chat": a link for the chat line, put in at once while you type in chat, else kept and put
+-- in as you next open chat yourself (never opened from code: Pad.lua). Said on the head while it waits. One at a
+-- time. Hold is true when the link was taken; Held is the one waiting, or nil; Drop lets it go.
+function T:Hold(link) return ns.Pad ~= nil and ns.Pad.Hold(link) end
+function T:Held() return ns.Pad and ns.Pad.Held() or nil end
+function T:Drop() if ns.Pad then ns.Pad.Drop() end end
+
 function T:Apply()
 	local db = self.db
 	SyncTimestamps(db)
@@ -279,6 +286,7 @@ function T:OnLoad()
 	end
 	if ns.Tells then ns.Tells.Init() end
 	if ns.Bubbles then ns.Bubbles.Init(self.db) end
+	if ns.Pad then ns.Pad.Init() end
 
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("CHANNEL_UI_UPDATE")

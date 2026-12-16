@@ -138,7 +138,7 @@ local HELD = 400000            -- nodes kept in all the searches together at the
 local SEARCHES = 240           -- searches kept
 local IDLE = 60                -- seconds a search is unasked before it may make room for another
 local NOW = 1                  -- milliseconds a frame spent on answering at once what is asked in it
-local BUDGET = 1.5             -- milliseconds a frame spent on what is left
+local BUDGET = 1.5             -- milliseconds a frame spent on what is left, at 60 frames a second (Tier.Shares)
 local NEAR = 3                 -- nodes round a place with nowhere to stand in which one that has is looked for
 local SLACK = 1.42             -- nodes: how much nearer two nodes' places can be than the nodes themselves (Guess)
 -- The eight ways out of a node, north first and on round by east: rows grow southward, columns eastward.
@@ -1110,8 +1110,8 @@ local function SetCost(search, node, value)
 end
 -- The chunks are lent from a pool and given back the frame after their search is let go (whatever still holds
 -- it reads it till then; then it keeps nothing). So are the tables that hold them, and the heaps. The pool keeps
--- MOST chunks; past that they are let go.
-Tier.pool = { n = 0, kits = {}, cooling = {}, MOST = 8192, made = 0 }
+-- MOST chunks; past that they are let go. (4096 chunks is about 1.3 MB.)
+Tier.pool = { n = 0, kits = {}, cooling = {}, MOST = 4096, made = 0 }
 Tier.KITS = 16
 Tier.EMPTY = {}
 for slot = 1, NODES do Tier.EMPTY[slot] = false end
@@ -2261,6 +2261,8 @@ local function Answer(search, north, west, wait, key)
 			end
 			search.waited = true
 			stats.waited = stats.waited + 1
+			-- (What a waiter on this answer waits on: Tier.WaitsOn.)
+			Tier.waitOn, Tier.waitOnKey = search, node
 			return nil, "working"
 		end
 	end
@@ -2388,7 +2390,10 @@ function Tier.Focus()
 end
 -- Whether someone waits to be told of a search (Shy.Way.Ask's `done`; a journey's walk is asked so): it has the
 -- frame's whole share, as the way led along has, for as long as they wait (Tier.WAIT). Marked as it is asked.
-Tier.held = {}
+-- ASKS: the part of a frame's share the asks queued for the way led along may take while such a search is still going
+-- (T.Work). They took all of it for as long as a way's beginning was found floor by floor, and the search stood still.
+-- Tier.waited: whether one was still going at the last frame's work (Close.Now).
+Tier.held, Tier.ASKS, Tier.waited = {}, 0.5, false
 function Tier.Wanted(search, now)
 	return search.wanted ~= nil and now - search.wanted <= Tier.WAIT
 end
@@ -2403,7 +2408,8 @@ end
 -- What is left, for up to `ms` milliseconds for the way led along now (Tier.Focus) and `spare` for the rest (ms
 -- where not told). Returns the share it kept to, and the milliseconds its own work took (what it tells after
 -- is the listeners').
-function T.Work(ms, spare)
+-- most: the share the way led along has instead while no line shows (Tier.Alone); ms where not told.
+function T.Work(ms, spare, most)
 	spare = spare and spare < ms and spare or ms
 	local began = debugprofilestop()
 	local now, n, queue, Sooner = GetTime(), 0, Tier.queue, Tier.Sooner
@@ -2411,8 +2417,19 @@ function T.Work(ms, spare)
 	Tier.wanting = nil
 	-- (A tile's bends that a way waits on: one read first, Tier.ReadBends.)
 	if next(Tier.bendsWanted) ~= nil then Tier.ReadBends(0) end
+	-- (Whether a search still going has someone waiting to be told of it: the asks leave it a part of the frame. One
+	-- whose goals are still going in, a turn of Tier.Run's below, isn't asked toward anywhere yet, and counts. So does
+	-- a journey still planning, Tier.GoOn.)
+	local waited = next(Tier.goOn) ~= nil or (next(Tier.turns) ~= nil and next(Tier.waiting) ~= nil)
+	for search in pairs(pending) do
+		if Tier.Wanted(search, now) and Wanted(search) then
+			waited = true
+			break
+		end
+	end
+	Tier.waited = waited
 	-- The ways asked for since: each begun, as far as it is known at once (the way led along first).
-	if Tier.asks.queued > 0 then Tier.AsksWork(ms, spare, began) end
+	if Tier.asks.queued > 0 then Tier.AsksWork(waited and ms * Tier.ASKS or ms, spare, began) end
 	-- (What searches let go hold, given back in the frame's spare share.)
 	if Tier.pool.cooling[1] then Tier.Cool(max(0, began + spare - debugprofilestop())) end
 	-- What goes on in turns (a search's goals going in, Tier.Run): on with it. (Listed first: a task's turn may
@@ -2459,7 +2476,7 @@ function T.Work(ms, spare)
 	end
 	-- (The way led along with no line yet: the frame is its alone. Tier.Alone.)
 	local alone = Tier.Alone(focus, now)
-	if alone then spare, wanted = 0, false end
+	if alone then spare, wanted, ms = 0, false, most and most > ms and most or ms end
 	local share = (focus or wanted) and ms or spare
 	-- (Where the rest have a share of their own, they are served first in each round and the way led along last. One
 	-- slice of the way led along can run past the rest's share, which would leave them nothing while it lasts.)
@@ -2485,9 +2502,16 @@ function T.Work(ms, spare)
 				queue[at] = search
 			end
 		end
-		for index = 1, #held do
-			queue[at + index] = held[index]
-			held[index] = nil
+		-- (A different one first each frame. One slice can take a short frame's whole share: in the same order every
+		-- frame, only the first was ever served.)
+		local count = #held
+		Tier.turn = (Tier.turn or 0) + 1
+		for index = 1, count do queue[at + index] = held[(index + Tier.turn) % count + 1] end
+		for index = 1, count do held[index] = nil end
+		-- (The way led along has its turn at the front of them too.)
+		if count > 0 and queue[n] == focus and Tier.turn % (count + 1) == 0 then
+			table.remove(queue, n)
+			table.insert(queue, at + 1, focus)
 		end
 	end
 	-- (A short share is served a few nodes at a time: a slice may not run far past it.)
@@ -2564,11 +2588,17 @@ function T.Work(ms, spare)
 	end
 	-- What else goes on in the frame's share (Tier.GoOn).
 	if next(Tier.goOn) ~= nil then
+		-- (GO_ON of the share each, at the least, however much the rest took: a journey planning its way stood still
+		-- for as long as a trail's way was worked out. What that runs past the share is paid back, Tier.debt.)
 		for fn in pairs(Tier.goOn) do
-			local left = share - (debugprofilestop() - began)
-			if left <= 0 then break end
-			if not fn(left) then Tier.goOn[fn] = nil end
+			if not fn(max(share - (debugprofilestop() - began), share * Tier.GO_ON)) then Tier.goOn[fn] = nil end
 		end
+	end
+	-- (More tiles of bends that ways wait on, in what is left of the share: one a frame kept a way's waiter waiting
+	-- a frame a tile.)
+	if next(Tier.bendsWanted) ~= nil then
+		local left = share - (debugprofilestop() - began)
+		if left > 0 then Tier.ReadBends(left) end
 	end
 	local worked = debugprofilestop() - began
 	stats.ms = stats.ms + worked
@@ -2616,7 +2646,7 @@ function T.Work(ms, spare)
 end
 -- Work of another file's that goes on in turns in the frame's share, after the ground's own (a journey that paused
 -- on its own time): fn(ms) goes on for about that long, and returns true while it has more.
-Tier.goOn = {}
+Tier.goOn, Tier.GO_ON = {}, 0.2
 function Tier.GoOn(fn)
 	Tier.goOn[fn] = true
 	driver:Show()
@@ -2664,7 +2694,32 @@ function Tier.Wait(done, way, world, north, west, a, b, level, up, from, reach, 
 	end
 	entry.way, entry.world, entry.north, entry.west, entry.a, entry.b = way, world, north, west, a, b
 	entry.level, entry.up, entry.from, entry.reach, entry.lead = level, up, from, reach, lead
+	Tier.WaitsOn(entry)
 	driver:Show()
+end
+-- What an entry waits on, as its last asking left it (Tier.Tell skips it while that can't have changed): the search
+-- still working toward the tier it was asked from (Answer sets Tier.waitOn; only Ask's entries); or the tiles of
+-- bends its way was made without (entry.bends).
+function Tier.WaitsOn(entry)
+	if entry.way then
+		entry.on, entry.onKey = nil, nil
+	else
+		entry.on, entry.onKey = Tier.waitOn, Tier.waitOnKey
+	end
+end
+-- Whether asking an entry again now would give what it gave last: its search still being worked and its tier not
+-- sure yet, or the tiles of bends its way waits on not read yet. (Past WAIT it is asked, and told whatever it gets.)
+-- A search steered at another waiter's tier is left to finish that first: asking each in turn steered it back and
+-- forth every settle. It settles once it is no longer worked (Tier.Told), and the rest are asked then.
+function Tier.Unchanged(entry, now)
+	if now - entry.since > Tier.WAIT then return false end
+	if entry.bends then
+		if next(Tier.bendsWanted) ~= nil then return true end
+		entry.bends = nil
+		return false
+	end
+	local search = entry.on
+	return search ~= nil and pending[search] == true and not search.dropped and not Sure(search, entry.onKey)
 end
 -- An entry's call made again.
 function Tier.Asks(entry)
@@ -2680,27 +2735,42 @@ do
 	function Tier.Tell(stop)
 		if Tier.settling then return end
 		Tier.settling, Tier.settled = true, nil
-		local now = GetTime()
+		local now, asked, hadTill = GetTime(), 0, Tier.workTill
 		for _, entry in pairs(Tier.waiting) do told[#told + 1] = entry end
 		if #told > 1 then table.sort(told, Tier.ByOrder) end
 		for index = 1, #told do
 			local entry = told[index]
 			local done = entry.done
-			if stop and index > 1 and debugprofilestop() > stop then
+			if Tier.waiting[done] ~= entry or Tier.Unchanged(entry, now) then
+				-- (Gone, or nothing it waits on has moved: not asked. It is asked once that search is done or let go,
+				-- or the bends are read; each of those settles.)
+			elseif stop and debugprofilestop() > stop and asked > 0 then
 				-- (Not reached this frame: still waiting, asked at the next. Settled again so it is.)
 				Tier.settled = true
-			elseif Tier.waiting[done] == entry then
-				-- (Someone still waits on what is asked again: Tier.Wanted.)
-				Tier.wanting = true
+			else
+				asked = asked + 1
+				-- (Someone still waits on what is asked again: Tier.Wanted. The frame's share bounds what the asking
+				-- reads: bends and floors past it wait for the frame's work, Bend.At and Close.Left.)
+				Tier.wanting, Tier.waitOn, Tier.workTill = true, nil, stop or Tier.workTill
+				local shorts = Tier.Bend.shorts
 				local ok, a, b, c, d = pcall(Tier.Asks, entry)
-				Tier.wanting = nil
+				Tier.wanting, Tier.workTill = nil, hadTill
+				local short = Tier.Bend.shorts ~= shorts
 				if not ok then
 					Tier.waiting[done] = nil
 					geterrorhandler()(a)
-				elseif b ~= "working" or now - entry.since > Tier.WAIT then
+				elseif now - entry.since > Tier.WAIT or (b ~= "working" and not short) then
 					Tier.waiting[done] = nil
 					local fine, err = pcall(done, a, b, c, d)
 					if not fine then geterrorhandler()(err) end
+				else
+					-- (A way made with a link left straight, its tile's bends not read yet: told once they are.)
+					entry.bends = short or nil
+					Tier.WaitsOn(entry)
+					-- (To the back of the line. Asked in the same order every frame, the first could take all the time
+					-- there is, and the ones behind it were never told.)
+					Tier.waitSeq = Tier.waitSeq + 1
+					entry._seq = Tier.waitSeq
 				end
 			end
 			told[index] = nil
@@ -2730,13 +2800,43 @@ end
 -- led along now and SPARE to the rest: nobody waits on those, and they finish a little later. A frame's
 -- work that ran past its share (one long step) is paid back by the frames after it, DEBT at the most.
 Tier.SPARE, Tier.SHORT, Tier.DEBT, Tier.debt = 0.4, 1, 8, 0
-driver:SetScript("OnUpdate", Shy.Clocked("ground: a frame's work", function()
+-- On a flight nobody walks till it lands, and what is asked is asked from where it lands. A frame's share then is MS
+-- while more than SOON seconds of the flight are left, and SPARE in its last SOON seconds or where its time isn't
+-- known, so a short hop is still ready as it lands.
+Tier.ALOFT = { MS = 0.15, SOON = 20 }
+-- The share a frame on a flight; nil on the ground.
+function Tier.Aloft()
+	if not (Shy.Carried and Shy.Carried()) then return nil end
+	local flight = T.Flight and T.Flight.Now and T.Flight.Now()
+	local seconds = flight and not flight.early and flight.seconds
+	if seconds and seconds - (GetTime() - flight.started) > Tier.ALOFT.SOON then return Tier.ALOFT.MS end
+	return Tier.SPARE
+end
+-- The shares are for a frame of FRAME seconds. A shorter frame gets less in proportion, LEAST of it at the least, so
+-- the ground takes the same part of each second at any frame rate and a way is known as soon. A longer frame gets no
+-- more: it is slow already.
+Tier.FRAME, Tier.LEAST = 1 / 60, 0.25
+-- The shares of a frame that took `elapsed` seconds, `used` milliseconds of it spent already:
+--   ms     what is left for the way led along now, and for what someone waits to be told of
+--   spare  what the rest may take of it
+--   most   what the way led along may take while no line shows (Tier.Alone): all that is left of NOW + BUDGET
+function Tier.Shares(elapsed, used)
+	local part = elapsed and math.max(Tier.LEAST, math.min(1, elapsed / Tier.FRAME)) or 1
+	-- (In a fight, half: the way can wait for the fight, the frame can't.)
+	local fight = InCombatLockdown()
+	if fight then part = part * 0.5 end
+	-- (On a flight, the way led along, the first stop after landing, has the share; the rest half of it.)
+	local aloft = Tier.Aloft()
+	local budget = (aloft or BUDGET) * part
+	local ms = math.min(budget, NOW + budget - used)
+	local most = ms
+	if not fight and not aloft then most = math.max(ms, (NOW + BUDGET) * part - used) end
+	return ms, (aloft and aloft / 2 or Tier.SPARE) * part, most
+end
+driver:SetScript("OnUpdate", Shy.Clocked("ground: a frame's work", function(_, elapsed)
 	local now = GetTime()
 	if now ~= frame then frame, spent = now, 0 end
-	-- (In a fight, half: the way can wait for the fight, the frame can't.)
-	local fight = InCombatLockdown() and 0.5 or 1
-	local budget = BUDGET * fight
-	local ms = math.min(budget, NOW + budget - spent)
+	local ms, spare, most = Tier.Shares(elapsed, spent)
 	local paid = math.min(Tier.debt, math.max(ms, 0))
 	Tier.debt = Tier.debt - paid
 	ms = ms - paid
@@ -2745,7 +2845,7 @@ driver:SetScript("OnUpdate", Shy.Clocked("ground: a frame's work", function()
 	-- (The frame's share held while it works: those asked again in it read what is known, with no search of
 	-- their own on top.)
 	spent = spent + ms
-	local share, worked = T.Work(ms, Tier.SPARE * fight)
+	local share, worked = T.Work(ms, spare, most - paid)
 	-- (Nothing left to do: nothing to pay back, the next way asked starts afresh.)
 	if not driver:IsShown() then
 		Tier.debt = 0
@@ -2773,7 +2873,7 @@ end
 function T.Ask(world, north, west, a, b, level, up, done, from)
 	if level == T.NOWHERE then return nil end
 	if type(a) == "table" then level, up = nil, nil else level = Tier.Asked(world, a, b, level, up) end
-	Tier.refused = false
+	Tier.refused, Tier.waitOn = false, nil
 	local search = SearchFor(world, a, b, nil, level, up)
 	if not search then
 		-- (Refused for want of room is no answer yet, not "no way": a journey took that for none and went round
@@ -2860,6 +2960,7 @@ local Bend = {
 	LINK = 65536,              -- records a tile has at the most (some 6,000)
 	wanted = setmetatable({}, { __mode = "k" }),   -- the tiles to read in the frame's work, by the ground they are of
 	rate = 0,                  -- milliseconds a byte of a tile's text takes to read (Bend.Open)
+	shorts = 0,                -- counts the links left straight for a tile not read yet (Bend.short)
 }
 Tier.Bend = Bend
 -- A tile's bends, read: open[1 + node], the node's last record (0 for none); open[HEADS + record], where it begins *
@@ -2880,7 +2981,16 @@ function Bend.Open(data, index)
 	if text and not data.plain then text = Unpacked(text) end
 	if text then
 		local HEADS, LINK = Bend.HEADS, Bend.LINK
-		open = table.create(HEADS)
+		-- (Its records counted first, and the array made that size at once: grown a record at a time, it threw away
+		-- as much again as it kept.)
+		local records, scan = 0, 1
+		while scan < #text do
+			records = records + 1
+			if tiered then scan = scan + 4 + byte(text, scan + 3) * 3 else scan = scan + 2 + byte(text, scan + 1) % 32 * 3 end
+		end
+		-- (And room for its one field, .text: a field put in a table with none makes it count its array again, and
+		-- shrink it to the part filled so far.)
+		open = table.create(HEADS + records, 1)
 		for node = 1, HEADS do open[node] = 0 end
 		open.text = text
 		local at, record = 1, 0
@@ -2916,6 +3026,8 @@ Tier.ReadBends = Shy.Clocked("ground: bends read", function(ms)
 		end
 		Bend.wanted[data] = nil
 	end
+	-- (All read: whoever waits on a way made without them is asked again, Tier.Unchanged.)
+	if read then Tier.settled = true end
 	return false
 end)
 function Bend.At(data, from, to, step)
@@ -2938,7 +3050,7 @@ function Bend.At(data, from, to, step)
 		-- read a dozen tiles at once.)
 		local till, text = Tier.workTill, bends[index]
 		if till and text and debugprofilestop() + #text * Bend.rate >= till then
-			Bend.short = true
+			Bend.short, Bend.shorts = true, Bend.shorts + 1
 			Bend.wanted[data] = Bend.wanted[data] or {}
 			Bend.wanted[data][index] = true
 			driver:Show()
@@ -3270,7 +3382,10 @@ end
 
 -- The nodes within ROAD_FREE of any of a search's goals ({ north, west, ... }), as free[node] = true.
 function Tier.Free(data, goals)
-	local free, reach = {}, ceil(Tier.ROAD_FREE / SIZE)
+	local reach = ceil(Tier.ROAD_FREE / SIZE)
+	-- (Made the size of one goal's nodes at once, some 200: grown an entry at a time, it threw away as much again.
+	-- Not more: the goals of one search mostly lie close, and their nodes are the same ones.)
+	local free = table.create(0, floor(3.15 * reach * reach + 4 * reach + 1))
 	for index = 1, #goals - 1, 2 do
 		local row, col = NodeAt(data, goals[index], goals[index + 1])
 		for dr = -reach, reach do
@@ -3618,10 +3733,16 @@ end
 -- Then where to go on from and that cell; nil once it is all read. It stops only where a cell begins: a cell
 -- read is never left half counted.)
 Close.LOOK = 256               -- entries read between looks at the clock
--- The milliseconds a search up close asked now may take: what is left of the frame's NOW for them, and of the
--- frame work's share where it is asked in that (Tier.workTill, Tier.AsksWork's).
+-- The milliseconds a frame spends at once on the searches up close asked in it: Close.NOW; NOW, as for anything else
+-- asked, while a search someone waits on is still going. (At Close.NOW a way asked every frame left the frame's
+-- work no time at all.)
+function Close.Now()
+	return Tier.waited and NOW or Close.NOW
+end
+-- The milliseconds a search up close asked now may take: what is left of the frame's Close.Now, and of the frame
+-- work's share where it is asked in that (Tier.workTill, Tier.AsksWork's).
 function Close.Left()
-	local left, till = Close.NOW - spent, Tier.workTill
+	local left, till = Close.Now() - spent, Tier.workTill
 	if till then left = math.min(left, till - debugprofilestop()) end
 	return left
 end
@@ -6013,9 +6134,10 @@ function Pocket.Exit(data, ground, world, north, west, row, col, wait)
 		else
 			local now = GetTime()
 			if now ~= frame then frame, spent = now, 0 end
-			if spent < Close.NOW then
+			local most = Close.Now()
+			if spent < most then
 				local began = debugprofilestop()
-				CloseStep(job, Close.NOW - spent)
+				CloseStep(job, most - spent)
 				spent = spent + debugprofilestop() - began
 			end
 		end
@@ -7382,27 +7504,29 @@ function Tier.AsksWork(ms, spare, began)
 				served = served + 1
 				-- (A search up close begun or gone on with in it keeps to the share too: Close.Left.)
 				Tier.workTill = began + (pass == 1 and ms or spare)
+				local shorts = Bend.shorts
 				local ok, way, state = pcall(Tier.AskWayNow, ask.world, ask.north, ask.west, ask.a, ask.b, ask.reach, ask.level, ask.lead, ask.up)
 				Tier.workTill = nil
 				if not ok then
 					geterrorhandler()(way)
 					way, state = nil, nil
 				end
-				Tier.Answered(ask, way, state)
+				Tier.Answered(ask, way, state, Bend.shorts ~= shorts)
 				if state ~= "working" then Tier.settled = true end
 			end
 		end
 	end
 end
 -- What an ask was told. A way found whole is kept as its answer; anything else is asked again when next asked.
-function Tier.Answered(ask, way, state)
+-- short: a link of it was left straight for a tile of bends not read yet (Bend.short): not kept either.
+function Tier.Answered(ask, way, state, short)
 	if way or state ~= "working" then ask.way = way end
 	if state == "working" then return end
 	if ask.queued then
 		ask.queued = nil
 		Tier.asks.queued = Tier.asks.queued - 1
 	end
-	if way and state == nil then ask.state, ask.answered = nil, true end
+	if way and state == nil and not short then ask.state, ask.answered = nil, true end
 end
 -- (Whatever the ground learns may answer an ask otherwise: each is asked again when next asked. Searches done
 -- elsewhere change no answer. Heard before those who listen after: the ground's file loads first.)
@@ -7424,9 +7548,10 @@ function T.AskWay(world, north, west, a, b, reach, level, lead, up, done)
 	if not InCombatLockdown() and (spent < NOW or held) then
 		local look, had = spent >= NOW, spent
 		if look then spent, Tier.looking = math.huge, now end
+		local shorts = Bend.shorts
 		local way, state = Tier.AskWayNow(world, north, west, a, b, reach, level, lead, up)
 		if look then spent, Tier.looking = had, nil else ask.tried = now end
-		Tier.Answered(ask, way, state)
+		Tier.Answered(ask, way, state, Bend.shorts ~= shorts)
 		if state ~= "working" then return way, state end
 	end
 	if not ask.queued then

@@ -14,6 +14,7 @@ L.NAME_FONT = MEDIA .. "BigNoodleTitling-Oblique.ttf"
 
 L.SPACING = 1          -- between bars
 L.TEXT_INSET = 4       -- a text from the end of its bar
+L.BAND_INSET = 2       -- a name from the ends of the band the game's art draws for it, in the game's units
 L.TEXT_SPACING = 3     -- between a left text and the right text
 L.MARK = 15            -- a mark's base size, before its own multiplier
 L.MARK_SPACING = 3     -- between marks in a row
@@ -302,10 +303,13 @@ L.GAME_NAME = 10   -- the game's name size on both (GameFontNormalSmall)
 -- in the game's units: the whole frame (its art is laid on its middle); `box`, where its art's border is drawn in it
 -- ({ left, top, width, height }: its outer edge, read off the art where it is solid, the faint shadow past it aside),
 -- which is our frame's box; each bar's { left, width, y = top, h = height } in it, with the mask the game cuts its fill
--- to its window with ({ atlas, x, y from the bar's top left, w or h where the game sizes it }); its name's box (x, w,
--- y, h, and how it stands in it, v); and its portrait ({ left, top, across, mask, inset: the mask's corners in from
--- the picture's }). As this client sets them: its frame files with its own game's Lua over them (Blizzard_UnitFrame's
--- Camelot files, which this client loads over the Mainline ones and which move the bars, the masks and the names).
+-- to its window with ({ atlas, x, y from the bar's top left, w or h where the game sizes it }) and `show`, how far in
+-- from the bar's own edges the window its art leaves of it stands ({ left, top, right, bottom }, read off the art:
+-- the bar's words keep to it); its name's box (x, w, y, h, and how it stands in it, v) and `plaque`, the band its art
+-- draws for the name (read off the art: the name stands on its middle); and its portrait ({ left, top, across, mask,
+-- inset: the mask's corners in from the picture's }). As this client sets them: its frame files with its own game's
+-- Lua over them (Blizzard_UnitFrame's Camelot files, which this client loads over the Mainline ones and which move
+-- the bars, the masks and the names).
 -- (Your pet's masks are the party's, as the game's.)
 -- (By kind, its measures' name; `atlas`: the art's own name where two share it: your pet's and your target's target's.)
 L.GAME_FRAMES = { player = "Player", target = "Target", pet = "TargetofTarget", focus = "Target", targettarget = "ToT" }
@@ -346,9 +350,11 @@ L.GAME_ART = {
 	-- (round: the frame stands on whole pixels, its art drawn unsnapped, as its frame file has it; your pet's frame
 	-- hangs between pixels, each of its textures snapping itself.)
 	Player = { frame = { 232, 100 }, box = { 22, 17.5, 189, 64 }, round = true, level = "left",
-		health = { 87, 124, y = 43, h = 20, mask = { "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Mask", -2, 6, h = 32 } },
-		power = { 87, 124, y = 61, h = 10, mask = { "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana-Mask", -2, 2, w = 128 } },
-		name = { x = 91, w = 116, y = 31, h = 12, v = "MIDDLE" },
+		health = { 87, 124, y = 43, h = 20, show = { 2, 3.5, 2, 4 },
+			mask = { "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Mask", -2, 6, h = 32 } },
+		power = { 87, 124, y = 61, h = 10, show = { 2, 2, 2, 0.5 },
+			mask = { "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana-Mask", -2, 2, w = 128 } },
+		name = { x = 91, w = 116, y = 31, h = 12, v = "MIDDLE" }, plaque = { x = 89, w = 120, y = 29.5, h = 14 },
 		portrait = { 24, 19, 60, "UI-HUD-UnitFrame-Player-Portrait-Mask" },
 		-- Its glows (Glow.lua): the whole frame's flash on its middle, the portrait's and name's from (17, -14).
 		flash = { "UI-HUD-UnitFrame-Player-PortraitOn-InCombat", center = { 0, 0 } },
@@ -357,31 +363,35 @@ L.GAME_ART = {
 	-- the mask 9 over the container (6 over the bar); mana 134 wide, its top right 4 past the container's foot right
 	-- and 1 under; the name 117 wide, 126 left of and 4 under the colored strip's top right at (-82, -26).
 	Target = { frame = { 232, 100 }, box = { 21, 18.5, 186, 60 }, round = true, level = "right", band = true,
-		health = { 21, 126, y = 41, h = 20, mask = { "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health-Mask", -1, 6 } },
-		power = { 17, 134, y = 60, h = 10, mask = { "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Mana-Mask", -61, 3 } },
-		name = { x = 24, w = 117, y = 30, h = 12, v = "MIDDLE" },
+		health = { 21, 126, y = 41, h = 20, show = { 3, 4, 3, 3 },
+			mask = { "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health-Mask", -1, 6 } },
+		power = { 17, 134, y = 60, h = 10, show = { 7, 1, 7, 1 },
+			mask = { "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Mana-Mask", -61, 3 } },
+		name = { x = 24, w = 117, y = 30, h = 12, v = "MIDDLE" }, plaque = { x = 24, w = 120, y = 28, h = 14 },
 		portrait = { 148, 19, 58, "CircleMask", inset = { 0, 1, 1, 0 } },
 		flash = { "UI-HUD-UnitFrame-Target-PortraitOn-InCombat", center = { -1, 1 } } },
 	-- Your pet's: health 11 tall, its foot left 3 past the portrait's right middle and 5 under; mana 77 wide, 3 left of
 	-- and 1 under the health's foot left; the name 2 past the portrait's top right and 1 under, set to its box's foot.
 	TargetofTarget = { frame = { 120, 49 }, box = { 4, 3, 112, 41 },
-		health = { 45, 70, y = 17.5, h = 11, mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health-Mask", -28, 3 } },
-		power = { 42, 77, y = 29.5, h = 7, mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana-Mask", -27, 4 } },
-		name = { x = 44, w = 68, y = 6, h = 10, v = "BOTTOM" },
+		health = { 45, 70, y = 17.5, h = 11, show = { 1, 1.5, 1, 1 },
+			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health-Mask", -28, 3 } },
+		power = { 42, 77, y = 29.5, h = 7, show = { 4, 1.5, 5, 0.5 },
+			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana-Mask", -27, 4 } },
+		name = { x = 44, w = 68, y = 6, h = 10, v = "BOTTOM" }, plaque = { x = 46, w = 68, y = 7, h = 9 },
 		portrait = { 5, 5, 37, "CircleMask" },
 		flash = { "UI-HUD-UnitFrame-TargetofTarget-PortraitOn-InCombat", 0, 0 },
 		status = { "UI-HUD-UnitFrame-TargetofTarget-PortraitOn-Status", 0, 0, add = true } },
 	-- Your target's target (Camelot's TargetOfTargetMixin over its 120 by 49 frame): its pet's art and masks, health 70
 	-- wide and 11 tall, its foot right 5 in from the frame's right middle and 4 under; mana 78 wide, 3 left of and 1 under
 	-- the health's foot left; the name 68 by 10, 2 past the portrait's top right and 1 under, on its box's middle. No glows.
-	-- (Turned left for right, its bars' masks stay as they are: Plate:MaskBar. `window`: where each mask is solid
-	-- across its file, read off its art; the health's sits 5 left of the file's middle.)
+	-- (Turned left for right, its bars are cut by plain rectangles: Plate:MaskBar. `window`: where each mask is solid
+	-- in its file, read off its art ({ left, right, top, bottom }); the health's sits 5 left of the file's middle.)
 	ToT = { atlas = "TargetofTarget", frame = { 120, 49 }, box = { 4, 3, 112, 41 },
-		health = { 45, 70, y = 17.5, h = 11,
-			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health-Mask", -28, 3, window = { 26, 97 } } },
-		power = { 42, 78, y = 29.5, h = 7,
-			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana-Mask", -27, 4, window = { 29, 99 } } },
-		name = { x = 44, w = 68, y = 6, h = 10, v = "MIDDLE" },
+		health = { 45, 70, y = 17.5, h = 11, show = { 1, 1.5, 1, 1 },
+			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health-Mask", -28, 3, window = { 26, 97, 4, 13 } } },
+		power = { 42, 78, y = 29.5, h = 7, show = { 4, 1.5, 6, 0.5 },
+			mask = { "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana-Mask", -27, 4, window = { 29, 99, 4, 11 } } },
+		name = { x = 44, w = 68, y = 6, h = 10, v = "MIDDLE" }, plaque = { x = 46, w = 68, y = 7, h = 9 },
 		portrait = { 5, 5, 37, "CircleMask" } },
 }
 -- The game's level circle (PlayerLevelBackgroundCircleTemplate): the face our level badge wears on a frame in the
@@ -438,14 +448,16 @@ function L.GameArt(unitKind)
 	if turned[unitKind] then return turned[unitKind] end
 	local W, box = art.frame[1], art.box
 	local function Bar(b)
-		return b and { W - b[1] - b[2], b[2], y = b.y, h = b.h, mask = b.mask }
+		local s = b and b.show
+		return b and { W - b[1] - b[2], b[2], y = b.y, h = b.h, mask = b.mask, show = s and { s[3], s[2], s[1], s[4] } }
 	end
-	local n, inset = art.name, p.inset
+	local n, inset, q = art.name, p.inset, art.plaque
 	local out = { atlas = art.atlas, frame = art.frame, round = art.round, band = art.band, flip = true,
 		box = { W - box[1] - box[3], box[2], box[3], box[4] }, at = { W - box[1] - box[3], box[2] },
 		level = art.level == "left" and "right" or art.level == "right" and "left" or nil,
 		health = Bar(art.health), power = Bar(art.power),
 		name = { x = W - n.x - n.w, w = n.w, y = n.y, h = n.h, v = n.v },
+		plaque = q and { x = W - q.x - q.w, w = q.w, y = q.y, h = q.h },
 		portrait = { W - p[1] - p[3], p[2], p[3], p[4], inset = inset and { inset[3], inset[2], inset[1], inset[4] } },
 		flash = art.flash, status = art.status }
 	turned[unitKind] = out
@@ -602,7 +614,9 @@ function L.Bars(layout, width, present, trim, give, mirrored, inset, ring, pad, 
 	local k = rows and layout.height / rows.art
 	local band = rows and (rects.band or {}) or nil
 	rects.band = band
-	if band then band.y, band.h, band.font, band.v = rows.band[1] * k, rows.band[2] * k, L.GAME_NAME * k, nil end
+	if band then
+		band.y, band.h, band.font, band.v, band.inset = rows.band[1] * k, rows.band[2] * k, L.GAME_NAME * k, nil, nil
+	end
 	for _, bar in ipairs(layout.bars) do
 		local id = bar.id
 		if present[id] then
@@ -611,6 +625,7 @@ function L.Bars(layout, width, present, trim, give, mirrored, inset, ring, pad, 
 			local height = row and row[2] * k or bar.size * perPoint
 			local rect = rects[id] or {}
 			rects[id] = rect
+			rect.show = nil   -- (only the game's art leaves less of a bar than its rect: Plate:Arrange)
 			if ring and ring > 0 then
 				local left, clear = L.OnCurve(ring, y, y + height, pad.side)
 				rect[1], rect[2], rect[3], rect[4], rect.clear = mirrored and pad.side or left, y, width - pad.side - left, height, clear

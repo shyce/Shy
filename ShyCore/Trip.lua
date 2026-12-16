@@ -91,6 +91,9 @@ local TAPER = 150            -- yards over which the player's offset from the li
 local TURN = 0.5             -- minimap units a point at its rim may stand off as it turns, before the path is laid again
 local STEP = 1               -- minimap units the rider moves before the path is cut to them again (Start keeps a few pixels' lag itself)
 local TOLD = 1               -- seconds between tellings of the time left, and of a hover kept up
+-- The minimap's driver runs as often as the path slides a third of a pixel on the screen: a step that small is not
+-- seen, even where the timer comes a frame late. Seconds between runs, at least and at most.
+local PACE = { step = 0.35, least = 0.001, most = 0.1 }
 
 local trips = setmetatable({}, { __mode = "k" })   -- every trip made, for what wakes them all
 
@@ -409,7 +412,7 @@ function Trip:LayMini()
 	local v = Maps.Mini(self.view)
 	local line, first, last
 	if v then line, first, last = self.spec.Line(v.continent, v.north, v.west) end
-	-- (Asked here at every frame the trip shows, so the point ahead is the one ahead now.)
+	-- (Asked here at every run while the trip shows, so the point ahead is the one ahead now.)
 	self:Lead(line, first, last)
 	if not line then
 		Drop(mini)
@@ -468,7 +471,7 @@ function Trip:LayMini()
 		Use(mini, mini.win)
 		Draw(self, mini.win)
 	end
-	-- The plate slides with every frame's step.
+	-- The plate slides with every run's step.
 	if riderX ~= mini.plateX or riderY ~= mini.plateY then
 		mini.plateX, mini.plateY = riderX, riderY
 		plate:SetPoint("CENTER", Minimap, "CENTER", -riderX, -riderY)
@@ -736,6 +739,20 @@ function Trip:SetupMap()
 	end)
 end
 
+-- Seconds until the minimap's next run: as long as the path takes to slide PACE.step pixels at the pace it slid
+-- since the last run. Counted are the rider's move and the minimap's turn, at its rim.
+local function Beat(mini, v, elapsed)
+	local north, west, facing = v.north, v.west, v.facing or 0
+	if not north then return PACE.least end
+	local dn, dw, turn = north - (mini.atN or north), west - (mini.atW or west), math.abs(facing - (mini.atF or facing))
+	mini.atN, mini.atW, mini.atF = north, west, facing
+	if not (elapsed > 0 and v.reach and v.reach > 0) then return PACE.least end
+	if turn > math.pi then turn = 2 * math.pi - turn end
+	local px = (math.sqrt(dn * dn + dw * dw) / v.reach + turn) * v.radius * (Shy.Per(Minimap) or 1)
+	if px <= 0 then return PACE.most end
+	return math.max(PACE.least, math.min(PACE.most, PACE.step * elapsed / px))
+end
+
 function Trip:SetupMini()
 	local mini = { frame = CreateFrame("Frame", nil, Minimap), up = false, startX = 0, startY = 0, done = false }
 	self.mini = mini
@@ -749,13 +766,17 @@ function Trip:SetupMini()
 	mini.mark = self:NewMark(mini.frame, MINI_SIZE, "LEFT")
 	mini.mark.mark:Set(self.sign, self.color, false)
 	-- (Shown while there is a line: hidden, it no longer runs, and Update shows it again. While it shows it runs
-	-- as you move, and as the minimap zooms, turns or changes size: Wake, below.)
-	mini.driver = Shy.Driver(mini.frame, "trip: " .. tostring(self.strip) .. " on the minimap", function()
+	-- as you move, at the pace the path slides (Beat), and is laid at once as the minimap zooms, turns or changes
+	-- size: Wake, below.)
+	mini.driver = Shy.Driver(mini.frame, "trip: " .. tostring(self.strip) .. " on the minimap", function(elapsed)
 		self:Safe(self.LayMini)
 		-- (Strayed off the path just now: laid again next frame, moving or not. The next window still being made
 		-- ready: a piece more next frame.)
-		return (mini.up and mini.line == nil or mini.job ~= nil) and not self.broken
-	end, true)
+		local busy = (mini.up and mini.line == nil or mini.job ~= nil) and not self.broken
+		local beat = Beat(mini, self.view, elapsed)
+		mini.driver:Pace(busy and PACE.least or beat)
+		return busy
+	end, true, PACE.least)
 	mini.frame:HookScript("OnShow", function() self:Count() end)
 end
 
@@ -848,11 +869,15 @@ end
 
 -- What else changes what a trip's maps show while you stand: the minimap's zoom, size, shape or turning, the
 -- screen's pixels; and you setting off, for the world map's line (the minimap's follows you of itself).
-local function Wake()
+-- (Laid at once: the driver's next beat may be a few frames off.)
+local Wake = Shy.Clocked("trip: the minimap's view changed", function()
 	for trip in pairs(trips) do
-		if trip.mini.up then trip.mini.driver:Wake() end
+		if trip.mini.up then
+			trip:Safe(trip.LayMini)
+			trip.mini.driver:Wake()
+		end
 	end
-end
+end)
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "MINIMAP_UPDATE_ZOOM", "CVAR_UPDATE", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do events:RegisterEvent(event) end
 events:SetScript("OnEvent", Wake)

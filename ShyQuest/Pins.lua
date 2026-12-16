@@ -1034,7 +1034,10 @@ ns.LEGS = { reach = 6, near = 0.92, far = 0.62, wide = 3.6, fine = 2.4, later = 
 	-- (afar: on a continent's map a zone's ground is lit only while the zone is at least this share of the
 	-- window across: Near, Shade.)
 	afar = 0.45,
-	ways = { n = 0 }, x = {}, y = {}, depth = {}, keep = {}, stack = {}, line = { x = {}, y = {}, depth = {} },
+	-- (ways: far legs' journeys; walks: ways over the ground, a leg's or a piece's of one that rides. most: records
+	-- each holds. LEGS.Record.)
+	ways = { n = 0 }, walks = { n = 0 }, most = 80,
+	x = {}, y = {}, depth = {}, keep = {}, stack = {}, line = { x = {}, y = {}, depth = {} },
 	pens = {}, heard = {}, asks = {} }
 
 -- A leg's color: that of what the place it leads to is for (ns.StopColor), so the route reads as the kinds
@@ -1241,7 +1244,9 @@ end
 -- round the hill, over the bridge. A route's places stand still, so each leg's way is asked of the
 -- ground once and kept (smoothed as the trail's is, and where it lies on the shown map); only the trail
 -- moves with the player. Until the ground knows the way (or where it knows none) the leg is a bow.
--- ns.LEGS.ways: by leg, { path (Smoothed), map, x = {}, y = {} (fractions of it) }, or false: none known.
+-- ns.LEGS.walks: a walk's record, { kept = { path (Smoothed), map, x = {}, y = {} (fractions of it) } or false (none
+-- known), retry = when one not found within reach is asked again }. ns.LEGS.ways: a far leg's record, { rides = its
+-- journey's pieces, ready } or { walked = true } (the journey walks it: its walk is one of LEGS.walks).
 
 -- The legs as last laid, in route order, for the map's status (Ways.lua): { n, [i] = { stop, number,
 -- state } }, state "working" (its way being worked out: a bow meanwhile), "ground" (along it), "far" (too
@@ -1275,25 +1280,137 @@ function ns.LEGS.Path(a, b)
 	if not (a.north and b.north and a.continent and a.continent == b.continent) then return nil end
 	local straight = W.Between(a.north, a.west, b.north, b.west)
 	if straight < LEGS.close then return nil end
-	local ways = LEGS.ways
-	local floor = math.floor
-	local key = ("%d:%d:%d>%d:%d"):format(a.continent, floor(a.north), floor(a.west), floor(b.north), floor(b.west))
-	local kept = ways[key]
 	-- (A walk of a leg that rides tells the leg only that it is still worked out: the leg's state is the ride's.)
 	local leg, piece = LEGS.leg, LEGS.riding
 	local own = not piece and leg or nil
-	if type(kept) == "number" then
-		if GetTime() < kept then
+	-- A walk of a leg that rides, or a near leg: a walk. (A walk is only ever read from LEGS.walks: one with the
+	-- ends of the leg it belongs to, or of another leg, never reads that leg's journey.)
+	if piece or straight < LEGS.ride or not (terrain.Journey and terrain.Place) then return LEGS.Walk(a, b, own, leg) end
+	local rec = LEGS.Record(LEGS.ways, a, b)
+	if rec.walked then
+		-- (Its walk was out of the ground's reach, and is due to be asked again: so is the journey, which may ride now.)
+		local retry = LEGS.Record(LEGS.walks, a, b).retry
+		if not retry or GetTime() < retry then return LEGS.Walk(a, b, own, leg) end
+		rec.walked = nil
+	end
+	if not rec.rides then
+		if LEGS.hold and LEGS.hold ~= rec then
+			-- Another is being worked out: this one isn't begun.
+			if own then own.state = "held" end
+			return nil, nil, "held"
+		end
+		-- (Asked already in this laying, and still being worked out: not asked twice.)
+		local going
+		if LEGS.hold ~= rec then
+			-- (Told the moment a walk it waits on is known, LEGS.Heard: the ground's news comes a second apart,
+			-- and a journey of three walks took three seconds of waiting to a few frames of work.)
+			LEGS.asks.done = LEGS.Heard(rec)
+			local journey
+			journey, going = terrain.Journey(terrain.Place(a.continent, a.north, a.west, { up = a.up }),
+				terrain.Place(b.continent, b.north, b.west), LEGS.asks)
+			if going ~= "working" then
+				LEGS.heard[rec] = nil
+				-- (A ride on it, or a long walk by stops: drawn piece by piece, each a walk the ground finds quickly.)
+				for i = 1, journey and journey.n or 0 do
+					if journey[i].by ~= "walk" or journey[i].via or journey.n > 1 then
+						rec.rides = LEGS.Pieces(journey)
+						break
+					end
+				end
+				-- (The journey walks it, or knows no way: its walk is the leg.)
+				if not rec.rides then
+					rec.walked = true
+					return LEGS.Walk(a, b, own, leg)
+				end
+			end
+		end
+		if not rec.rides then
+			LEGS.ways.waiting, LEGS.hold = true, LEGS.laying and rec or nil
+			if leg then leg.state = "working" end
+			return nil, nil, "working"
+		end
+	end
+	-- (Whole once each of its walks is known: asked in their turn, one at a time.)
+	if not rec.ready then
+		local ready = true
+		LEGS.riding = true
+		for i = 1, rec.rides.n do
+			local part = rec.rides[i]
+			if part.by == "walk" then
+				local _, _, how = LEGS.Path(part.a, part.b)
+				if how == "working" or how == "held" then
+					ready = false
+					break
+				end
+			end
+		end
+		LEGS.riding = piece
+		if not ready then
+			if own then own.state = "working" end
+			return nil, nil, "working"
+		end
+		rec.ready = true
+	end
+	if own then own.state = "ride" end
+	return nil, rec.rides, "ride"
+end
+
+-- The record of the way from place a to place b in `store` (LEGS.ways or LEGS.walks), made empty where there is
+-- none. Found by both ends' whole yards as numbers (both on one continent: Path), so finding one builds nothing.
+-- A store holds LEGS.most records; one full is let go whole.
+function ns.LEGS.Record(store, a, b)
+	local floor = math.floor
+	-- (Yards from -32768 to 32767 each, a continent under 2^20: exact as a number.)
+	local from = (a.continent * 65536 + floor(a.north) + 32768) * 65536 + floor(a.west) + 32768
+	local to = (floor(b.north) + 32768) * 65536 + floor(b.west) + 32768
+	local row = store[from]
+	local rec = row and row[to]
+	if rec then return rec end
+	if store.n >= ns.LEGS.most then
+		local waiting = store.waiting
+		wipe(store)
+		store.n, store.waiting, row = 0, waiting, nil
+	end
+	if not row then
+		row = {}
+		store[from] = row
+	end
+	rec = {}
+	row[to], store.n = rec, store.n + 1
+	return rec
+end
+
+-- Every leg's journey and walk forgotten: each is asked again as it is next drawn.
+function ns.LEGS.Forget()
+	local LEGS = ns.LEGS
+	wipe(LEGS.ways)
+	wipe(LEGS.walks)
+	LEGS.ways.n, LEGS.walks.n = 0, 0
+end
+if Shy.Memory then
+	Shy.Memory.Cache("Quest pins: the legs' ways and journeys", ns.LEGS.Forget, function()
+		return ns.LEGS.ways.n + ns.LEGS.walks.n
+	end)
+end
+
+-- A walk over the ground from a to b, as Path answers: its kept way, nil, how it stands. own: the leg whose state
+-- this is (none for a walk of a leg that rides); leg: the one being laid, told while it is worked out.
+function ns.LEGS.Walk(a, b, own, leg)
+	local LEGS, terrain = ns.LEGS, Shy.Way
+	local rec = LEGS.Record(LEGS.walks, a, b)
+	if rec.retry then
+		if GetTime() < rec.retry then
 			if own then own.state = "far" end
 			return nil, nil, "far"
 		end
-		ways[key], kept = nil, nil
+		rec.retry = nil
 	end
+	local kept = rec.kept
 	-- (Kept over the nodes alone, and the map shows more now: asked again, and it stands meanwhile.)
 	local stands
 	if kept and kept.coarse and LEGS.floors then stands, kept = kept, nil end
 	local waits
-	if kept == nil and LEGS.hold and LEGS.hold ~= key then
+	if kept == nil and LEGS.hold and LEGS.hold ~= rec then
 		-- Another is being worked out: this one isn't begun.
 		if not stands then
 			if own then own.state = "held" end
@@ -1301,40 +1418,18 @@ function ns.LEGS.Path(a, b)
 		end
 		kept = stands
 	elseif kept == nil then
-		local rides
-		if LEGS.hold == key then
+		if LEGS.hold == rec then
 			-- (Asked already in this laying, and still being worked out: not asked twice.)
 			waits = true
-		elseif not piece and straight >= LEGS.ride and terrain.Journey and terrain.Place then
-			-- (Told the moment a walk it waits on is known, LEGS.Heard: the ground's news comes a second apart,
-			-- and a journey of three walks took three seconds of waiting to a few frames of work.)
-			LEGS.asks.done = LEGS.Heard(key)
-			local journey, going = terrain.Journey(terrain.Place(a.continent, a.north, a.west, { up = a.up }),
-				terrain.Place(b.continent, b.north, b.west), LEGS.asks)
-			if going == "working" then
-				waits = true
-			else
-				LEGS.heard[key] = nil
-				-- (A ride on it, or a long walk by stops: drawn piece by piece, each a walk the ground finds quickly.)
-				for i = 1, journey and journey.n or 0 do
-					if journey[i].by ~= "walk" or journey[i].via or journey.n > 1 then
-						rides = journey
-						break
-					end
-				end
-			end
-		end
-		if rides then
-			kept = { rides = LEGS.Pieces(rides) }
-		elseif not waits then
+		else
 			local fine = LEGS.floors == true
-			local way, state = terrain.AskWay(a.continent, a.north, a.west, b.north, b.west, nil, nil, fine or "nodes", nil, LEGS.Heard(key))
+			local way, state = terrain.AskWay(a.continent, a.north, a.west, b.north, b.west, nil, nil, fine or "nodes", nil, LEGS.Heard(rec))
 			if state == "working" then
 				waits = true
 			else
-				LEGS.heard[key] = nil
+				LEGS.heard[rec] = nil
 				if not way and state == "far" then
-					ways[key] = GetTime() + LEGS.again
+					rec.retry = GetTime() + LEGS.again
 					-- (Not being worked out: the map's plate doesn't wait on it, or it would turn for as long as the leg
 					-- stays out of the ground's reach.)
 					if own then own.state = "far" end
@@ -1351,42 +1446,13 @@ function ns.LEGS.Path(a, b)
 			end
 		end
 		if waits then
-			ways.waiting, LEGS.hold = true, LEGS.laying and key or nil
+			LEGS.ways.waiting, LEGS.hold = true, LEGS.laying and rec or nil
 			if leg then leg.state = "working" end
 			if not stands then return nil, nil, "working" end
 			kept = stands
 		else
-			if ways.n >= 80 then
-				wipe(ways)
-				ways.n = 0
-			end
-			ways[key], ways.n = kept, ways.n + 1
+			rec.kept = kept
 		end
-	end
-	if kept and kept.rides then
-		-- (Whole once each of its walks is known: asked in their turn, one at a time.)
-		if not kept.ready then
-			local ready = true
-			LEGS.riding = true
-			for i = 1, kept.rides.n do
-				local part = kept.rides[i]
-				if part.by == "walk" then
-					local _, _, how = LEGS.Path(part.a, part.b)
-					if how == "working" or how == "held" then
-						ready = false
-						break
-					end
-				end
-			end
-			LEGS.riding = piece
-			if not ready then
-				if own then own.state = "working" end
-				return nil, nil, "working"
-			end
-			kept.ready = true
-		end
-		if own then own.state = "ride" end
-		return nil, kept.rides, "ride"
 	end
 	local state = waits and "working" or kept and "ground" or "none"
 	if own then own.state = state end
@@ -1405,19 +1471,21 @@ function ns.LEGS.Steps()
 	ns.LEGS.ahead = math.max(1, (T.db.mapSteps or 3) - 1)
 end
 
--- What the ground calls once a leg's way is known (Shy.Way.AskWay's `done`): the legs are laid again in the
--- map's next frame, once however many came in. One a leg: the ground keeps a function waiting for one way only.
-function ns.LEGS.Heard(key)
+-- What the ground calls once the way a record (LEGS.Record) waits on is known (Shy.Way.AskWay's `done`): the legs
+-- are laid again in the map's next frame, once however many came in. One a record, made once: the ground keeps a
+-- function waiting for one way only. LEGS.heard holds those still waited on.
+function ns.LEGS.Heard(rec)
 	local LEGS = ns.LEGS
-	local heard = LEGS.heard[key]
+	local heard = rec.heard
 	if not heard then
 		heard = function()
-			LEGS.heard[key] = nil
+			LEGS.heard[rec] = nil
 			LEGS.more = LEGS.more or GetTime()
 			look.Wake()
 		end
-		LEGS.heard[key] = heard
+		rec.heard = heard
 	end
+	LEGS.heard[rec] = heard
 	return heard
 end
 
@@ -2483,6 +2551,7 @@ local function Note(text)
 		note:SetFrameStrata("HIGH")
 		note:SetHeight(24)
 		Maps.Over(note, "TOP", 0, -10)
+		Maps.Top(note)
 		-- (The ways' status stands under it while it shows: Ways.lua.)
 		ns.MapNote = note
 		UI.Panel(note, { brackets = false })
@@ -4219,6 +4288,14 @@ local function LayMap(zooming)
 	if not draw.stage or draw.stage > look.LAY then draw.stage = look.LAY end
 	look.Turn()
 end
+-- Whether a zoom came to rest where the map was laid: the same map, size and zoom, so the pins' size and every line's
+-- width are as laid. Nothing is laid again then (a wheel turned in and back out). Not while a laying is under way.
+function look.Unzoomed()
+	if look.draw.stage or not (layer and shownMap and laid.map == shownMap and laid.unit and laid.width) then return false end
+	local canvas = Maps.Canvas():GetCanvasScale()
+	if canvas <= 0 or not laid.Sized(layer:GetWidth(), layer:GetHeight()) then return false end
+	return Grown(Maps.Canvas():GetCanvasZoomPercent(), PIN.grow) / canvas == laid.unit
+end
 
 -- What the maps' gathers chose, good until the route is built again (ns.ApplyPins): by the map shown,
 -- { map, bests = R.Best's choice by its key (one for every map), grounds = the maps each objective's ground is on
@@ -4295,6 +4372,9 @@ end
 
 -- The objectives no map shown asks about (Chosen): asked all the same, a few a frame once the maps are drawn, so
 -- the camp each holds (R.Best's key) moves as it would had every map asked. True once none are left.
+-- (While you are carried nothing is asked: R.Best would weigh from where you are in the air, a new place each
+-- frame, and the route is built again where you land, which drops what was asked. Held says so, and the drivers
+-- are woken as you land: ns.OTHERS.Landed.)
 ns.OTHERS.later = { at = 1, key = {}, id = {}, index = {}, has = {} }
 function ns.OTHERS.Hold(from)
 	local later = ns.OTHERS.later
@@ -4313,7 +4393,10 @@ function ns.OTHERS.Hold(from)
 end
 function ns.OTHERS.Held()
 	local later = ns.OTHERS.later
-	return later.key[later.at] == nil
+	return later.key[later.at] == nil or ns.Carried()
+end
+function ns.OTHERS.Landed()
+	if not ns.OTHERS.Held() then ns.OTHERS.Due() end
 end
 
 -- A continent's zones' own marks, where they lie on it: every giver, turn-in and objective of some twenty
@@ -4870,7 +4953,10 @@ local function SetupMap()
 		-- (A zoom on its way lays nothing, not even the map's next turn: all of it once it rests. Then the map's drawing
 		-- in turns comes first: what follows waits for it.)
 		if LEGS.relay then
-			if GetTime() >= LEGS.relay then LayMap() end
+			if GetTime() >= LEGS.relay then
+				-- (A zoom that came back to the zoom laid: everything stands as laid. look.Unzoomed.)
+				if look.Unzoomed() then LEGS.relay = nil else LayMap() end
+			end
 		elseif look.draw.stage then
 			look.Turn()
 		elseif look.late then
@@ -5038,6 +5124,11 @@ miniAt.WAY_WAITS = 20
 -- SLACK: the share of the room a pin has before it shows otherwise that the player may walk and no pin be looked
 -- at again (PlaceMiniPins).
 miniAt.SLACK = 0.98
+-- STILL: a move shorter than this on screen (screen pixels, squared) moves nothing on the minimap. A walk at 60
+-- frames a second moves a few hundredths of a pixel a frame, so the plate, the pins and the trail's start are set
+-- again once you have walked half a pixel, not at every frame (PlaceMiniPins). per: screen pixels a minimap unit,
+-- read at the beat.
+miniAt.STILL, miniAt.per = 0.25, false
 -- The player's arrow, for the trail that starts on it (Shy.Maps.ARROW): the direction it points on the minimap
 -- (x, y, from the `facing` last read: miniAt.Face) and the game's Icon Scale (read at the beat). The trail's pen
 -- holds this table (SetupMini).
@@ -5543,6 +5634,7 @@ end
 function miniAt.Beat(now, carried)
 	miniAt.turns = C_CVar.GetCVarBool("rotateMinimap") and true or false
 	miniAt.square = Shy.MinimapShape() == "SQUARE"
+	miniAt.per = UI.Per(Minimap) or false
 	-- The Icon Scale sizes the player's arrow. A new one: the arrow's direction is forgotten, so miniAt.Face
 	-- reports a change and the trail's start is placed again.
 	local arrow, icons = miniAt.arrow, miniAt.Icons()
@@ -5646,6 +5738,13 @@ local function PlaceMiniPins()
 	end
 	local now = GetTime()
 	local moved = north ~= miniAt.north or west ~= miniAt.west
+	-- (Under half a screen pixel since the last placing: nothing on the minimap would move. miniAt.STILL. Whatever is
+	-- placed this frame for another reason, a turn or a beat, is placed from where the rest was, so the plate, the pins
+	-- and the trail's start stay together.)
+	if moved and miniAt.north and miniAt.per and continent == miniAt.view.continent then
+		local dn, dw, k = north - miniAt.north, west - miniAt.west, radius * miniAt.per / reach
+		if (dn * dn + dw * dw) * k * k < miniAt.STILL then moved, north, west = false, miniAt.north, miniAt.west end
+	end
 	-- (Another way, seen at the last frame's beat.)
 	if miniAt.late then miniAt.late, miniAt.stale = nil, true end
 	-- (Chosen anew, carried or set down: read at once. Else at the beat.)
@@ -5864,9 +5963,10 @@ local function DrawMini(how)
 	miniView = C_Minimap.GetViewRadius()
 	local levels = Minimap:GetZoomLevels() or 0
 	miniGrow = Grown(levels > 1 and Minimap:GetZoom() / (levels - 1), PIN.miniGrow)
-	-- A map made larger is scaled up (the skin's handles): its pins keep their size all the same.
+	-- A map made larger is scaled up (the skin's handles): its pins grow with it, as the game's own blips do.
+	-- (Its scale is kept to notice a resize: the pins are laid again then.)
 	miniAt.grown = Minimap:GetScale()
-	miniScale = T.db.pinSize * miniGrow / miniAt.grown
+	miniScale = T.db.pinSize * miniGrow
 	miniAt.picked = false
 	if T.db.minimapPins then
 		local Pin, walkers = miniAt.Pin, miniAt.walkers
@@ -6121,6 +6221,9 @@ local function SetupMini()
 	-- You on your way, or done: from now on, and once more where you stopped.
 	Shy:On("SHY_MOVING", function() miniAt.Wake() end)
 	ns.OnFlight(miniAt.Show)
+	-- (Camps no map shows wait while you are carried: asked again as you land.)
+	ns.OnFlight(ns.OTHERS.Landed)
+	Shy:On("SHY_RIDE", ns.OTHERS.Landed)
 	-- What else moves a pin: a zoom, the minimap turning with you or not, its shape.
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("MINIMAP_UPDATE_ZOOM")
@@ -6304,8 +6407,7 @@ function ns.SetupPins()
 		look.Wake(LEG.youEvery * 2)
 		-- (A flight point learned: a leg's journey may fly now. Each is asked again.)
 		if why == "flights" or why == "way" then
-			wipe(LEGS.ways)
-			LEGS.ways.n = 0
+			LEGS.Forget()
 			LEGS.more = LEGS.more or GetTime()
 		end
 		-- (The legs alone, in the map's next frame: nothing else on the map reads a leg's way. The whole map was

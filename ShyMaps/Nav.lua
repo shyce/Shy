@@ -24,6 +24,7 @@ local CRUMB_CARET = 1
 local SLASH = 10            -- room for the slash between two crumbs
 local SLASH_X = 0.5         -- nudged right: a crumb's words begin CRUMB_INSET in from its edge but end 6 short of it
 local LABEL_Y = -14         -- the hovered place's name, under the map's top edge
+local LABEL_GAP = 6         -- and under what stands at the map's top (Shy.Maps.Top)
 
 local highlight, hl         -- the lit zone's frame and texture
 local label                 -- the name over the map
@@ -290,6 +291,19 @@ function Say(name, levels, color, fish, fishColor)
 	label.shade:ClearAllPoints()
 	label.shade:SetPoint("CENTER", label.name, "BOTTOM", 0, -4 * under)
 	label.shade:SetSize(wide + 120, 50 + 20 * under)
+end
+
+-- The name stands under the map's top edge, or under a note or status shown there.
+local function Seat()
+	local port, y = View.Port(), LABEL_Y
+	local foot, top = Shy.Maps.TopFoot(), port:GetTop()
+	if foot and top then
+		local under = (foot - top * port:GetEffectiveScale()) / label:GetEffectiveScale() - LABEL_GAP
+		y = math.floor(math.min(LABEL_Y, under) + 0.5)
+	end
+	if label.y == y then return end
+	label.y = y
+	label:SetPoint("TOP", port, "TOP", 0, y)
 end
 
 -- A zone's name over the map, with its levels and its waters for you.
@@ -757,6 +771,9 @@ end
 local astray = false
 
 -- (A setting or the theme changed: the crumbs are laid anew the next time.)
+-- (A note or status coming or going at the map's top: the name steps under it.)
+Shy:On("SHY_MAP_TOP", function() View.Wake() end)
+
 local function Stale() laidFor.map = false end
 ns.OnApply(Stale)
 Shy:On("SHY_THEME", Stale)
@@ -819,7 +836,11 @@ ns.Layer({
 			labelAlpha = Ease(labelAlpha, labelWant, dt)
 			label:SetAlpha(labelAlpha)
 		end
+		-- (Up under a note or status, it follows that one as it moves.)
+		local up = labelWant > 0 or labelAlpha > 0
+		if up then Seat() end
 		-- (A map gone to holds its name until the mouse moves or its time is up.)
 		return watch.stirred or litAlpha ~= litWant or labelAlpha ~= labelWant or holdUntil > GetTime()
+			or (up and Shy.Maps.TopFoot() ~= nil)
 	end,
 })

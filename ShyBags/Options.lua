@@ -47,8 +47,6 @@ local list = {
 	{ key = "keys", label = "Keys in your bags", words = "key ring keyring",
 		apply = function() ns.Window.Refresh() end,
 		desc = "Your keys get a run of slots under your bags. The key ring's slot in the bag column switches it too." },
-	{ note = "On a gamepad you keep the default bags.", alert = true,
-		shown = function() return ns.Takeover.Gamepad() end },
 	{ note = "Your slots wear the icon frame you pick under Theme." },
 
 	{ section = "Bag bar" },
@@ -98,5 +96,5 @@ function ns.TellMark(def)
 	if def.title then T:Settings({ Mark(def) }) end
 end
 
--- The default bags come and go with a gamepad: the note above follows.
+-- (The window taken on or off: the settings follow.)
 ns.Takeover.OnSwitch(function() Shy.Settings.Refresh() end)

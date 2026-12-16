@@ -225,7 +225,7 @@ function Boss.Lay(parent, y, width, spells, x)
 		local tall, said = Lay(row, width)
 		if not said then
 			-- (The game hasn't the spell's words in yet: the page is laid again once it has, the row grown for them.)
-			Spell:CreateFromSpellID(data.spell):ContinueOnSpellLoad(function()
+			Shy.Load.Spell(data.spell, function()
 				if row.data == data and J.Says(data.spell) ~= "" and Boss.late then Boss.late() end
 			end)
 		end

@@ -3,8 +3,8 @@
 ## Notes: The look, layout and setup every ShyUI addon shares |cff888888/shy|r
 ## Author: Shyce Cream
 ## Category: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffUI|r
-## Version: 5.7.14
-## X-Date: 2026-12-13
+## Version: 5.9.2
+## X-Date: 2026-12-16
 ## IconTexture: Interface\AddOns\ShyCore\Media\ShyCoreMarkColor
 ## SavedVariables: ShyCoreDB
 ## SavedVariablesPerCharacter: ShyCoreCharDB
@@ -17,11 +17,35 @@ Layers.lua
 Facts.lua
 Panel.lua
 Errors.lua
+Load.lua
+Turns.lua
+ActionBars.lua
+Console.lua
+Heals.lua
 Waypoint.lua
 Data\Faces.lua
 Theme.lua
 Brand.lua
 UI.lua
+UI\Looks.lua
+UI\LookParts.lua
+UI\Panels.lua
+UI\Text.lua
+UI\Keys.lua
+UI\Buttons.lua
+UI\Gamepad.lua
+UI\Footer.lua
+UI\PadLegend.lua
+UI\Menu.lua
+UI\GameMenus.lua
+UI\Dropdowns.lua
+UI\Tabs.lua
+UI\Rail.lua
+UI\Inputs.lua
+UI\Scroll.lua
+UI\Dialogs.lua
+UI\Windows.lua
+UI\Reload.lua
 Lane.lua
 Landing.lua
 GameClick.lua
@@ -74,9 +98,13 @@ Match.lua
 LayoutBar.lua
 PiecePanel.lua
 Layouts.lua
+Changes.lua
+Docks.lua
 LayoutPicker.lua
+Housings.lua
 Drawer.lua
 Visible.lua
+PadScreen.lua
 Minimap.lua
 Maps.lua
 Lock.lua

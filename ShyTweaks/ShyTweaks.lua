@@ -244,7 +244,8 @@ function T:OnLoad()
 end
 
 -- Tweaks that are gone. Each hands back the game settings it took, and its switch is forgotten.
-local RETIRED = { "combatPlates", "declineGuild" }
+-- (The action buttons' numbers, red and words are ShyBars' switches now.)
+local RETIRED = { "combatPlates", "declineGuild", "cooldownNumbers", "outOfRange", "barText" }
 
 -- A tweak that isn't at work holds no game setting: one that is gone, or one switched off in a fight you
 -- logged out of.

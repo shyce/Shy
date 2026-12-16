@@ -2,12 +2,16 @@
 -- given: a last row that only partly fits shows cut off at the foot, so there is no gap and more is seen to follow.
 --   Rows.New(parent, rowHeight, make, fill): make(row) once per row, fill(row, thing, index) on each show
 --   list:SetShownRows(n) (n may be a fraction: the height in rows), list:SetThings(things), list:Refresh()
+-- On a gamepad every row is a stop, but the cut-off last one and a row fill() marks `heading` (a caption). Pushed past
+-- the first or last row, the list scrolls a row and the pad stays where it is, on the next thing.
 
 local ADDON, ns = ...
 local UI = Shy.UI
 
 local Rows = {}
 ns.Rows = Rows
+
+local lists = setmetatable({}, { __mode = "k" })   -- every list made
 
 local Methods = {}
 
@@ -22,6 +26,7 @@ function Methods:SetShownRows(n)
 		row:SetPoint("TOPLEFT", self, "TOPLEFT", 0, -(index - 1) * self.rowHeight)
 		row:SetPoint("RIGHT", self, "RIGHT", -6, 0)   -- room for the thumb
 		self.make(row)
+		UI.PadStop(row)
 		self.rows[index] = row
 	end
 	self:Refresh()
@@ -48,6 +53,7 @@ function Methods:Refresh()
 		local thing = index <= self.shown and things[self.offset + index] or nil
 		row:SetShown(thing ~= nil)
 		if thing then self.fill(row, thing, self.offset + index) end
+		UI.PadSkip(row, index > self.whole or row.heading == true)
 	end
 	local thumb = self.thumb
 	thumb:SetShown(most > 0)
@@ -80,5 +86,20 @@ function Rows.New(parent, rowHeight, make, fill)
 	list.grip:Hide()
 	list:EnableMouseWheel(true)
 	list:SetScript("OnMouseWheel", function(self, delta) self:Scroll(-delta) end)
+	lists[list] = true
 	return list
 end
+
+UI.PadEdge(function(direction)
+	if direction ~= "UP" and direction ~= "DOWN" then return end
+	local at = UI.PadAt()
+	local list = at and at:GetParent()
+	if not (list and lists[list]) then return end
+	local was = list.offset
+	list:Scroll(direction == "DOWN" and 1 or -1)
+	if list.offset == was then return end
+	-- (Its hover again: the row holds another thing now.)
+	local enter = at:GetScript("OnEnter")
+	if enter then enter(at) end
+	return true
+end)

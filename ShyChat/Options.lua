@@ -178,7 +178,7 @@ Add({
 
 	{ section = "Windows" },
 	{ key = "windowSkin", label = "Restyle windows", words = "tabs skin panel",
-		desc = "Chat windows get the console's panel, with tab names in the title bar." },
+		desc = "Chat windows get the same panel as your bars, with tab names in the title bar." },
 	{ key = "editSkin", label = "Restyle the typing row", words = "edit box",
 		desc = "While you type, chat moves up for a typing row in the channel's color." },
 	{ key = "move", label = "Move and resize", enabled = Restyled,

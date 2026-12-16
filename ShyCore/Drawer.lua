@@ -18,7 +18,12 @@
 -- The pin is kept per Edit Mode layout, beside Shy's pieces (ShyCoreDB.hud, the active layout's
 -- table: Editor.lua switches it, Edit Mode's Revert puts it back).
 --
---   Shy.Drawer.Create{ id, title, side = "top" | "bottom" | "left" | "right", default = "open" | "tucked",
+--   Shy.Drawer.Create{ id, title, side = "top" | "bottom" | "left" | "right" | function() return side end,
+--                      -- (a function: the side follows what it says, its pull turned to it as it is measured)
+--                      default = "open" | "tucked",
+--                      by = function() return frame end,   -- what the drawer hangs from (its pull, catcher and
+--                                                          -- panel go where that goes, in the same frame), when it
+--                                                          -- is carried by no box of its own
 --                      frames = { frame, ... } | function() return { ... } end,
 --                      rect = function() return left, bottom, right, top end,   -- the bay, UIParent units; nil:
 --                                                                                -- nothing to show; false: secret, keep
@@ -28,6 +33,10 @@
 --                                                           -- is on the pull or the drawer); without one, always
 --                      housing = frame | nil,   -- a panel of the caller's over the bay, kept out of sight
 --                                               -- while the drawer draws its own, sliding one
+--                      wrap = housing | nil,    -- a housing of the caller's (Shy.Housings): the drawer draws no
+--                                               -- panel of its own and slides that one (h:Out), so there is one
+--                                               -- frame behind what it holds and never a second one to go stale;
+--                                               -- the bay is that housing's whole rect (h:Rect)
 --                      over = true,             -- the drawer slides out over other pieces: its panel stands over
 --                                               -- them, solid while it does (pinned or held out it has room
 --                                               -- of its own, and the opacity setting's fill)
@@ -207,6 +216,11 @@ end
 
 -- The panel slid out `p` of the way from the pull's edge across the bay.
 local function Slide(d, p)
+	-- (A housing of the caller's slides itself: tucked all the way it is hidden, never left at alpha 0.)
+	if d.wrap then
+		if d.paneled == nil or d.paneled() == true then d.wrap:Out(d.side, Ease(p)) else d.wrap:Out(d.side, 0) end
+		return
+	end
 	local panel, l, b, r, t = d.panel, d.bay[1], d.bay[2], d.bay[3], d.bay[4]
 	local side, k = d.side, Ease(p)
 	local W, H = UIParent:GetWidth(), UIParent:GetHeight()
@@ -489,7 +503,7 @@ end
 -- good (pinned, or held out), or a header tucked in, it stands in room of its own, as see-through as
 -- every other panel.
 local function Ground(d)
-	if not d.over then return end
+	if not d.over or d.wrap then return end
 	local roomy = Pinned(d) or Held(d) or (d.headed ~= nil and d.level <= 0)
 	if roomy == d.roomy then return end
 	d.roomy = roomy
@@ -585,23 +599,13 @@ end
 -- Where the bay is now, and the handle over it.
 -- Where the drawer's frames stand, all together: { left, bottom, right, top } in UIParent units, or nil (none on
 -- screen, or a rect the game keeps to itself).
-local function Known(a, b, c, d)
-	return not (a == nil or issecretvalue(a) or b == nil or issecretvalue(b) or c == nil or issecretvalue(c)
-		or d == nil or issecretvalue(d))
-end
-
 -- (One table a drawer, written over at each look: a drawer in hand is measured every frame.)
 local function Holds(d)
-	local originX, originY = UIParent:GetScaledRect()
-	local scale = UIParent:GetEffectiveScale()
-	if not Known(originX, originY, scale, scale) then return nil end
 	local out
 	for _, frame in ipairs(d.list) do
 		if Shown(frame) then
-			local left, bottom, width, height = frame:GetScaledRect()
-			if not Known(left, bottom, width, height) then return nil end
-			local l, b = (left - originX) / scale, (bottom - originY) / scale
-			local r, t = l + width / scale, b + height / scale
+			local l, b, r, t = UI.ScreenRect(frame, true)
+			if not l then return nil end
 			if out then
 				out[1], out[2], out[3], out[4] = min(out[1], l), min(out[2], b), max(out[3], r), max(out[4], t)
 			else
@@ -614,9 +618,11 @@ local function Holds(d)
 	return out
 end
 
+local Turn   -- (below, with the pulls it makes)
 local function Measure(d)
 	Stir()
 	if not d.on then return end
+	if d.sideOf then Turn(d) end
 	local frames = type(d.frames) == "function" and d.frames() or d.frames
 	frames = frames or EMPTY
 	local keep = scratch
@@ -663,7 +669,7 @@ local function Measure(d)
 	if l == nil or #d.list == 0 or r - l < 1 or t - b < 1 then
 		d.bay, d.gripRect = nil, nil
 		d.handle:Hide()
-		d.panel:Hide()
+		if not d.wrap then d.panel:Hide() end   -- (a housing of the caller's stays the caller's)
 		return
 	end
 	local bay = d.bayAt
@@ -672,7 +678,7 @@ local function Measure(d)
 	d.holds = Holds(d)
 	-- Where the box that carries it stands now: everything of the drawer hangs from it (Put).
 	d.by = nil
-	local carry = d.carry
+	local carry = d.carry or (d.hangFrom and d.hangFrom())
 	if carry and carry:IsShown() then
 		local cl, cb = carry:GetLeft(), carry:GetBottom()
 		if cl and cb and not issecretvalue(cl) and not issecretvalue(cb) then
@@ -843,7 +849,7 @@ function Drawer:SetShown(on)
 	end
 	self.bay, self.gripRect = nil, nil
 	self.handle:Hide()
-	self.panel:Hide()
+	if self.wrap then self.wrap:Out(self.side, 1) else self.panel:Hide() end   -- (the caller's housing: all of it, theirs again)
 	self.want, self.level = true, 1   -- no drawer: its frames are simply there
 	Tell(self)
 end
@@ -913,29 +919,12 @@ local function Start()
 	hooksecurefunc(Shy.HUD, "ResetAll", D.ApplyAll)
 end
 
-function D.Create(def)
-	assert(def and def.id and not drawers[def.id], "a drawer needs an id of its own")
-	Start()
-	local d = setmetatable({
-		id = def.id, title = def.title or "", side = def.side or "top", default = def.default or "tucked",
-		frames = def.frames, rect = def.rect, grip = def.grip, near = def.near, housing = def.housing, shownFn = def.shown,
-		pad = def.pad or PAD, held = def.held, paneled = def.paneled, catch = def.catch, onOut = def.onOut, onTucked = def.onTucked,
-		carry = def.carry, list = {}, at = {}, bayAt = {}, gripAt = {}, level = 0, reveal = 0, want = false, on = false, over = def.over == true,
-	}, Drawer)
-	local handle = CreateFrame("Frame", "ShyDrawer" .. def.id:gsub("%W", ""), UIParent)
-	handle:SetFrameStrata("HIGH")
-	handle:EnableMouse(false)
-	handle:Hide()
-	d.handle = handle
-	-- Over the bay while its frames are out of sight: nothing nobody can see takes a click.
-	local catcher = CreateFrame("Frame", nil, handle)
-	catcher:SetAllPoints()
-	catcher:EnableMouse(true)
-	catcher:Hide()
-	d.catcher = catcher
-	local pull = CreateFrame("Button", nil, handle)
-	pull:SetFrameLevel(handle:GetFrameLevel() + 2)
+-- The pull for the drawer's side as it is now: an upright one (a handle) or a level one (a strip). A drawer whose
+-- side follows its dock makes the other kind the first time it turns, and keeps both (d.pulls).
+local function MakePull(d, def, heads)
 	local upright = d.side == "left" or d.side == "right"
+	local pull = CreateFrame("Button", nil, d.handle)
+	pull:SetFrameLevel(d.handle:GetFrameLevel() + 2)
 	-- A level pull's housing is a frame of its own (it gives way to the panel's, Paint), its words and
 	-- chevron on a face over it.
 	if upright then
@@ -957,8 +946,6 @@ function D.Create(def)
 		UI.Paint(pull.light, Theme.Accent)
 		pull.light:Hide()
 	end
-	-- At a grip of its own a level pull may head the panel, folding it as every piece folds.
-	local heads = def.grip ~= nil and not upright
 	Look(pull, false)
 	pull:SetScript("OnClick", function()
 		if def.carry and Shy.HUD.WasDragged(def.carry) then return end
@@ -969,11 +956,69 @@ function D.Create(def)
 	pull:SetScript("OnLeave", function(self) Look(self, false) end)
 	if def.help and not heads then UI.Help(pull, d.title, def.help) end
 	if def.carry then Shy.HUD.Carry(def.carry, pull) end
+	d.pulls[upright and "upright" or "level"] = pull
 	d.pull = pull
 	Light(d)
+	return pull
+end
+
+-- A drawer whose side follows its dock (def.side a function): turned to the side it says, its pull of that kind
+-- shown and the other put away. Laid again from scratch (Dress places it).
+function Turn(d)
+	local side = d.sideOf()
+	if not side or side == d.side then return end
+	d.side = side
+	local was = d.pull
+	local kind = (side == "left" or side == "right") and "upright" or "level"
+	local pull = d.pulls[kind] or MakePull(d, d.def, false)
+	if was ~= pull then
+		was:Hide()
+		was.shyStood = nil
+		pull:Show()
+		pull:SetAlpha(d.reveal)
+		pull:EnableMouse(d.reveal > 0 and not d.yields)
+	end
+	d.pull = pull
+	pull.shyStood, pull.turned = nil, nil
+	Light(d)
+end
+
+function D.Create(def)
+	assert(def and def.id and not drawers[def.id], "a drawer needs an id of its own")
+	Start()
+	local sideOf = type(def.side) == "function" and def.side or nil
+	local d = setmetatable({
+		id = def.id, title = def.title or "", side = sideOf and (sideOf() or "left") or def.side or "top",
+		default = def.default or "tucked", sideOf = sideOf, by = nil, hangFrom = def.by, def = def, pulls = {},
+		frames = def.frames, rect = def.rect, grip = def.grip, near = def.near, housing = def.housing, wrap = def.wrap, shownFn = def.shown,
+		pad = def.pad or PAD, held = def.held, paneled = def.paneled, catch = def.catch, onOut = def.onOut, onTucked = def.onTucked,
+		carry = def.carry, list = {}, at = {}, bayAt = {}, gripAt = {}, level = 0, reveal = 0, want = false, on = false, over = def.over == true,
+	}, Drawer)
+	local handle = CreateFrame("Frame", "ShyDrawer" .. def.id:gsub("%W", ""), UIParent)
+	handle:SetFrameStrata("HIGH")
+	handle:EnableMouse(false)
+	handle:Hide()
+	d.handle = handle
+	-- Over the bay while its frames are out of sight: nothing nobody can see takes a click.
+	local catcher = CreateFrame("Frame", nil, handle)
+	catcher:SetAllPoints()
+	catcher:EnableMouse(true)
+	catcher:Hide()
+	d.catcher = catcher
+	local upright = d.side == "left" or d.side == "right"
+	-- At a grip of its own a level pull may head the panel, folding it as every piece folds. (Not a housing of the
+	-- caller's, nor a drawer that turns: that one is its own piece, with no header.)
+	local heads = def.grip ~= nil and not upright and not def.wrap and not sideOf
+	local pull = MakePull(d, def, heads)
 	-- The sliding panel: the console's make, under the frames it carries. One that slides out over
 	-- other pieces is solid and stands over them (the game's buttons are a level above still). One a
 	-- level pull may head is a console piece with a header (d.headed: top edge to its line's foot).
+	if def.wrap then
+		d.panel = def.wrap.frame
+		drawers[def.id] = d
+		order[#order + 1] = d
+		return d
+	end
 	local panel = CreateFrame("Frame", nil, UIParent)
 	panel:SetFrameStrata(def.over and "MEDIUM" or "LOW")
 	panel:SetFrameLevel(def.over and 1 or 30)

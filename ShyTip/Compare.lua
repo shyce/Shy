@@ -30,21 +30,56 @@ local function Name(stat)
 	return (name:gsub("^%l", string.upper))
 end
 
+-- An item's stats by name, kept by link: what you wear is held against every item you point at. Read only.
+-- Kept only once the game gives the item's stats. The names depend on whether ShyGear is there to word them.
+local statsOf = { by = {}, n = 0, MOST = 32 }
+local NONE = {}              -- (never written)
+
 -- An item's stats by name. The game can give one stat under two keys (a resistance as
 -- ITEM_MOD_NATURE_RESISTANCE_SHORT and as RESISTANCE3_NAME): under one name it counts once, the larger.
 local function Stats(item)
 	local link = Link(item)
-	local out = {}
-	for stat, amount in pairs(link and C_Item.GetItemStats(link) or {}) do
+	if issecretvalue(link) or type(link) ~= "string" then return NONE end
+	local gear = Shy.addons.Gear or false
+	if statsOf.gear ~= gear then
+		wipe(statsOf.by)
+		statsOf.n, statsOf.gear = 0, gear
+	end
+	local out = statsOf.by[link]
+	if out then return out end
+	local stats = C_Item.GetItemStats(link)
+	if type(stats) ~= "table" or next(stats) == nil then return NONE end
+	out = {}
+	for stat, amount in pairs(stats) do
 		local name = Name(stat)
 		if not out[name] or math.abs(amount) > math.abs(out[name]) then out[name] = amount end
 	end
+	if statsOf.n >= statsOf.MOST then
+		wipe(statsOf.by)
+		statsOf.n = 0
+	end
+	statsOf.by[link], statsOf.n = out, statsOf.n + 1
 	return out
+end
+if Shy.Memory and Shy.Memory.Cache then
+	Shy.Memory.Cache("tip: item stats, by link", function()
+		wipe(statsOf.by)
+		statsOf.n = 0
+	end, function() return statsOf.n end)
+end
+
+-- DPS and armor lead the changes: their names, set for each sort.
+local leading = {}
+local function ByLead(a, b)
+	local fa, fb = leading[a] or 9, leading[b] or 9
+	if fa ~= fb then return fa < fb end
+	return a < b
 end
 
 -- The stat differences as rows, DPS and armor first.
 local function Changes(new, old)
-	local first = { [Name("ITEM_MOD_DAMAGE_PER_SECOND_SHORT")] = 1, [Name("RESISTANCE0_NAME")] = 2 }
+	wipe(leading)
+	leading[Name("ITEM_MOD_DAMAGE_PER_SECOND_SHORT")], leading[Name("RESISTANCE0_NAME")] = 1, 2
 	local by, order, rows = {}, {}, {}
 	local stats = {}
 	for name in pairs(new) do stats[name] = true end
@@ -56,11 +91,7 @@ local function Changes(new, old)
 			order[#order + 1] = name
 		end
 	end
-	table.sort(order, function(a, b)
-		local fa, fb = first[a] or 9, first[b] or 9
-		if fa ~= fb then return fa < fb end
-		return a < b
-	end)
+	table.sort(order, ByLead)
 	for _, name in ipairs(order) do
 		rows[#rows + 1] = { text = name, right = Signed(by[name]), rightColor = by[name] > 0 and C.good or C.bad }
 	end
@@ -80,6 +111,9 @@ local function Uncounted(item, gear)
 	return out
 end
 
+-- Set while a comparison is read when ShyGear is on but had nothing to say: it may still be loading the item.
+local quiet = false
+
 -- ShyGear's worth of each change as rows, then the stats it doesn't weigh; nil without ShyGear's say.
 local function Worth(mine, worn)
 	local gear = ns.GearSays()
@@ -89,7 +123,10 @@ local function Worth(mine, worn)
 	for i, item in ipairs(worn) do wornLinks[i] = Link(item) end
 	if not link or #wornLinks ~= #worn then return nil end
 	local ok, parts = pcall(gear.Trade, gear, link, wornLinks)
-	if not ok or type(parts) ~= "table" then return nil end
+	if not ok or type(parts) ~= "table" then
+		quiet = true
+		return nil
+	end
 	local rows = {}
 	for _, part in ipairs(parts) do
 		local color = part.worth > 0.005 and C.good or part.worth < -0.005 and C.bad or C.dim
@@ -112,6 +149,7 @@ local function Weighed(mine, worn)
 	local link, wornLink = Link(mine), Link(worn)
 	if not (link and wornLink) then return true end
 	local ok, weighs = pcall(gear.Weighs, gear, link, wornLink)
+	if not ok or weighs == nil then quiet = true end
 	return not ok or weighs ~= false
 end
 
@@ -156,7 +194,8 @@ end
 
 -- about = { info, data, side } from Wing.lua: the tooltip's first info and its data, and true for a
 -- comparison tooltip. Returns the bands and the worn items, or nil: nothing for an equipped item, for a
--- comparison tooltip, or for anything but an item.
+-- comparison tooltip, or for anything but an item. A third value is true when ShyGear is on but said nothing:
+-- ask again as its verdicts come in.
 -- Two rings, trinkets or weapons get a band each (but a weapon never against a shield your build keeps); a
 -- two-hander is compared to both hands summed; one of a pair is compared, with its partner, to an equipped
 -- two-hander.
@@ -173,6 +212,7 @@ function Compare.Read(about)
 	local found = C_TooltipComparison.GetItemComparisonInfo(item)
 	if not found or not found.item then return nil end
 	local M = Enum.TooltipComparisonMethod
+	quiet = false
 	local mine, worn = Stats(item), Stats(found.item)
 	local other = found.additionalItems and found.additionalItems[1]
 	local bands, on = {}, { found.item }
@@ -196,5 +236,5 @@ function Compare.Read(about)
 		on = places
 	end
 	if not bands[1] then return nil end
-	return bands, on
+	return bands, on, quiet
 end

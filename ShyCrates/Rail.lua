@@ -13,9 +13,10 @@ local function Bags()
 	return bags and bags.RegisterRailButton and bags or nil
 end
 
+-- (Only this button: the bags' own rail is theirs to check.)
 function Rail.Refresh()
 	local bags = Bags()
-	if bags then bags:RefreshRail() end
+	if bags then bags:RefreshRail("crates") end
 end
 
 local function Tip(button)

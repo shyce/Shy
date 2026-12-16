@@ -314,10 +314,9 @@ local asked = {}            -- talent spell -> its words have been asked for, on
 local function Ask(spell)
 	if asked[spell] then return end
 	asked[spell] = true
-	local s = Spell:CreateFromSpellID(spell)
 	-- Its data is here and the words are still empty: the talent has none at that rank, nothing to wait for.
-	if s:IsSpellDataCached() then return end
-	s:ContinueOnSpellLoad(function()
+	if C_Spell.IsSpellDataCached(spell) then return end
+	Shy.Load.Spell(spell, function()
 		local b = open and Shy.Hover.Owner()
 		if b and b.node and buttons[b.node.id] == b then Tip(b) end
 	end)
@@ -832,7 +831,11 @@ local function Build()
 		width = 729, height = 507,
 		point = { "CENTER", "CENTER", 0, 30 },
 		shown = function() return open end,
-		onClose = function() open = false end,
+		-- (Closed while in the game's window's place, not by the game: StandDown gives that window back.)
+		onClose = function()
+			open = false
+			if TW.Inside and TW.Inside() then TW.StandDown() end
+		end,
 		-- Dual spec: Primary and Secondary as the window's own tabs on its strip, after the title (UI.Head lays
 		-- them, in its title's type and on the look's own middle).
 		head = { size = "window", title = TALENTS,
@@ -853,6 +856,23 @@ local function Build()
 			end } },
 	})
 	box.specs = box.head.tabs
+	-- The gamepad: A puts a point in, Y takes one back (as a right click does), the shoulders are the tabs (UI.Tabs).
+	-- The pad starts on the first talent that can take a point, in reading order.
+	UI.PadAction(box, "A", { text = function(at) return at and at.node and CanLearn(at.node) and "Add Point" or false end })
+	UI.PadAction(box, "Y", {
+		text = function(at) return at and at.node and CanTakeBack(at.node) and "Remove Point" or nil end,
+		run = function(at) Click(at, "RightButton") end,
+	})
+	UI.PadFirst(box, function()
+		local best, top, left
+		for _, b in pairs(buttons) do
+			if b:IsVisible() and b.node and CanLearn(b.node) then
+				local t, l = b:GetTop(), b:GetLeft()
+				if t and l and (not best or t > top + 1 or (math.abs(t - top) <= 1 and l < left)) then best, top, left = b, t, l end
+			end
+		end
+		return best
+	end)
 
 	-- The foot, on the body: clear of the look's work round the edge (UI.Body), as the cards are.
 	local body = UI.Body(box)
@@ -1404,6 +1424,8 @@ function TW.Open()
 end
 
 function TW.Close()
+	-- (Standing in the game's window: on its own again first, the game's window as it was.)
+	if TW.Inside and TW.Inside() then return TW.StandDown() end
 	if not open then return end
 	open = false
 	if box then Shy.HUD.Update(box) end
@@ -1441,10 +1463,82 @@ local function Close(f)
 	if f:IsShown() and not InCombatLockdown() then HideUIPanel(f) end
 	f:SetAlpha(1)
 end
+-- In gamepad mode the game's window stays open as the game's (closed from our code, its gamepad state would run as
+-- ours). Ours takes its place, and closing either closes both. The game's pieces keep their parent: its tabs call
+-- their parent's methods (the talents' OnShow asks it IsInspecting right after the event that brings us here).
+-- The pad: the game's window keeps controls of its own (its shoulders, its tree jumps, its cursor reset) that pick
+-- its own buttons whatever is marked. So the game lets go of its window and ours gets the pad as a window of its own
+-- (UI.PadInstead). B and our × press the game's own close securely (the footer's B; a secure cover over the ×,
+-- Shy.GameClick), so the game closes its window its own way.
+-- What is seen: the game's whole window is see-through (its talents, its spellbook, the frame and glow the skin gave
+-- it). Ours stands on a holder of its own in it, and the holder ignores that fade. (Not ours' own flag: the HUD's
+-- quiet mode writes that on windows and can put an old value back.) The holder covers the game's window a layer up
+-- and takes the mouse there, so the unseen game buttons can't be clicked.
+local inside = { f = nil, heard = false, dressed = false, strata = nil, alpha = nil, holder = nil }
+local STAND = { strata = "HIGH", over = { HIGH = true, DIALOG = true, FULLSCREEN = true, FULLSCREEN_DIALOG = true, TOOLTIP = true } }
+local function Holder(f)
+	local holder = inside.holder
+	if holder and holder:GetParent() == f then return holder end
+	holder = CreateFrame("Frame", nil, f)
+	holder:SetIgnoreParentAlpha(true)
+	holder:SetAllPoints(f)
+	holder:EnableMouse(true)
+	holder:Hide()
+	inside.holder = holder
+	return holder
+end
+local function StandDown()
+	local f = inside.f
+	if not f then return end
+	inside.f = nil
+	f:SetAlpha(inside.alpha or 1)
+	inside.alpha = nil
+	if inside.strata then box:SetFrameStrata(inside.strata) end
+	inside.strata = nil
+	box:SetParent(UIParent)
+	inside.holder:Hide()
+	-- (The game's window still up: ours was closed some other way. It is the game's again, pad and all.)
+	UI.PadInstead(nil, box)
+	TW.Close()
+end
+local function StandIn(f)
+	if InCombatLockdown() then return end
+	if not box then Build() end
+	if not inside.heard then
+		inside.heard = true
+		f:HookScript("OnHide", StandDown)
+	end
+	if not inside.dressed then
+		inside.dressed = true
+		Shy.GameClick.Dress(box.head.close, function() return inside.f and rawget(inside.f, "CloseButton") or nil end)
+	end
+	if inside.f ~= f then
+		inside.f = f
+		local holder = Holder(f)
+		inside.alpha = f:GetAlpha()
+		local strata = box:GetFrameStrata()
+		if not STAND.over[strata] then
+			inside.strata = strata
+			strata = STAND.strata
+		end
+		-- (The holder's layer first, just under ours: then ours goes onto it.)
+		holder:SetFrameStrata(strata)
+		holder:SetFrameLevel(math.max(0, box:GetFrameLevel() - 1))
+		holder:Show()
+		box:SetParent(holder)
+		box:SetFrameStrata(strata)
+		f:SetAlpha(0)
+	end
+	TW.Open()
+	UI.PadInstead(f, box)
+end
+TW.StandIn, TW.StandDown, TW.Inside = StandIn, StandDown, function() return inside.f end
+
 local function GiveWay()
 	local f = PlayerSpellsFrame
 	if not (on and f and f:IsShown()) or InCombatLockdown() then return end
 	if f:IsInspecting() or not f:IsFrameTabActive(PlayerSpellsUtil.FrameTabs.ClassTalents) then return end
+	if UI.PadOn() then return StandIn(f) end
 	f:SetAlpha(0)
 	TW.Open()
 	C_Timer.After(0, function() Close(f) end)

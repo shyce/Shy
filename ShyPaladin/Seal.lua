@@ -227,7 +227,6 @@ end
 function S.Start()
 	events = CreateFrame("Frame")
 	events:SetScript("OnEvent", OnEvent)
-	local dock = Shy.addons.Dock
-	if dock and dock.AddSwingModule then swing = dock:AddSwingModule(module) end
+	swing = Shy.Console.AddSwingModule(module)
 	Ready()
 end

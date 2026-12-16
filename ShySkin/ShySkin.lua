@@ -25,6 +25,9 @@
 --   Recolor(m, kit) -- optional: what a new theme asks of it while it stays on, in place of a whole paint. Slots,
 --                   -- their pieces and the kit's plates and keys follow the theme on their own
 --   Clear(m)        -- optional: restore what the kit doesn't track (m.on is already the new state)
+--   paintsOver      -- optional: true when its Paint sets again all that Clear undoes; painting over itself skips Clear
+--   fills           -- optional: true when its paint lays the bars' fill (Skin.HATCH) as kit art: a fill picked alone
+--                   -- (SHY_BAR) dresses it again. Regions given to Skin.Hatch take a new fill by themselves
 -- m.opt.<key> reads an option; m.on is true while the module is painting.
 --
 -- On SHY_THEME a part on paints again over what it wears (kit:Repaint): only what its paint leaves alone goes back. A
@@ -77,7 +80,6 @@ ns.T = T
 -- piece and the other addon should not (SHY_SKIN_OWNS fires on change).
 --   trainAll   the trainer window has its own "Train all"; ShyTweaks hides its button
 --   gamemenu   the game menu is dressed, with a button of its own; the core's button over the menu stands down
---   barText    the action bars show or hide each button's key and macro name by their own switches
 --   flights    the flight master's window offers the guide's flight; ShyQuest doesn't take it the moment the map opens
 T.owns = {}
 
@@ -220,7 +222,8 @@ function ModuleMixin:IsOn()
 	if ns.KeepsGameArt(self) then return false end
 	-- (A part of the console (`console`: the damage meter, a wing of it as chat is) is dressed while a console layout
 	-- is in use, the game restyled or not, as chat beside it always is; unless you turned it off yourself.)
-	if self.console and (ns.ConsoleUp() or (self.plate and ns.PlateUp())) then
+	-- (A part of the plate's, `plate`: the cast bar, the cooldown rows, is dressed with our cooldown manager alone too.)
+	if self.console and (Shy.Console.Active() or (self.plate and Shy.Console.Plated())) then
 		if T.db.on == true then return T.db.modules[self.id] ~= false end
 		return T.db.alone[self.id] ~= false
 	end
@@ -231,17 +234,6 @@ function ModuleMixin:IsOn()
 	return T.db.alone[self.id] == true
 end
 
--- Whether ShyDock's console layout is the one in use.
-function ns.ConsoleUp()
-	local dock = Shy.addons.Dock
-	return dock ~= nil and dock.ConsoleActive ~= nil and dock:ConsoleActive() == true
-end
--- Whether ShyDock's cooldown manager is ours under your character: the console's plate, or the plate alone. A part of
--- the plate's (`plate`: the cast bar, the cooldown rows) is dressed with it as with the console.
-function ns.PlateUp()
-	local dock = Shy.addons.Dock
-	return dock ~= nil and dock.Plated ~= nil and dock:Plated() == true
-end
 -- (The console or the plate came or went: its parts dressed or let go, and those keeping the game's art only off it.)
 local function Console()
 	for _, m in ipairs(ns.modules) do
@@ -265,8 +257,9 @@ function ModuleMixin:SetRestyled(on)
 end
 
 local function Paint(m)
-	if m.Clear then m:Clear() end
+	if m.Clear and not m.paintsOver then m:Clear() end
 	m:Paint(m.kit)
+	ns.PadDress(m, true)
 end
 -- (Its own pieces held too: what this paint doesn't show again is hidden at its end.)
 local function PaintOver(m)
@@ -364,6 +357,33 @@ local function Resized(m)
 	return false
 end
 
+-- A dressed window in gamepad mode: the game's focus border round it faded (its glow's textures, the kit's own fade,
+-- given back with the rest of the art), and our footer under it in place of the game's (UI.PadGame). A window made new
+-- stands ours over the game's and has our footer already. The pointer is the game's and stays.
+local function Glows(kit, ...)
+	for i = 1, select("#", ...) do
+		local frame = select(i, ...)
+		if frame then
+			local key = rawget(frame, "FocusFrameParent")
+			local root = key and rawget(frame, key) or frame
+			local glow = type(root) == "table" and rawget(root, "FrameGlow") or nil
+			for _, t in ipairs(type(glow) == "table" and rawget(glow, "glowTextures") or {}) do kit:Hide(t) end
+		end
+	end
+end
+local function Footed(on, ...)
+	for i = 1, select("#", ...) do
+		local frame = select(i, ...)
+		if frame then Shy.UI.PadGame(frame, on) end
+	end
+end
+local function PadDress(m, on)
+	if not m.opens then return end
+	if on then Glows(m.kit, m.opens()) end
+	if m.group ~= "rebuilt" then Footed(on, m.opens()) end
+end
+ns.PadDress = PadDress
+
 -- Restores Blizzard's art, then paints again if the module is on. over: a part that stays on paints over what it
 -- wears instead (kit:Repaint), and only what this paint left alone goes back.
 local function Sync(m, over)
@@ -405,6 +425,7 @@ local function Sync(m, over)
 		m:Paint(m.kit)
 		Mark(m)
 	end
+	PadDress(m, on)
 	return true
 end
 
@@ -609,13 +630,11 @@ end
 -- The theme changed: every part paints again over itself, one out of sight as it comes into sight; and the windows
 -- made new in a look of their own wear it again (in the theme's look, the theme dresses them itself). The silver lets
 -- go first only into or out of a look keeping the game's art: the bars part may dress what it held then, so all of it
--- goes at once. Otherwise the parts are served in turns, in the order they stand: the first now, and more while the
--- frame's share (TURN ms) lasts; the rest on the next frames.
+-- goes at once. Otherwise each part is a job of its own in the family's turns (Shy.Turns), in the order they stand,
+-- shared with every other listener's work on the change.
 -- A part with a Recolor of its own that stays on takes the new colors through it instead of a whole paint.
 local gameArt
-local TURN = 4
-local later = false   -- a turn waits for the next frame
-local Later           -- it (below)
+local TURN = 4   -- ms of the login's dressing a frame
 local function Recolor(m, fn)
 	local from, heap = debugprofilestop(), Heap()
 	local ok, err = pcall(fn or m.Recolor, m, m.kit)
@@ -630,32 +649,25 @@ local function Dress(m, hands)
 		m:Refresh(true)
 	end
 end
-local function Serve()
-	local from = debugprofilestop()
-	for _, m in ipairs(ns.modules) do
-		if themeDue[m] then
-			themeDue[m] = nil
-			Dress(m)
-			if debugprofilestop() - from >= TURN then
-				if next(themeDue) and not later then
-					later = true
-					C_Timer.After(0, Later)
-				end
-				return
-			end
-		end
-	end
+-- (A part painted whole since it was asked has nothing left to do: Refresh let its due go.)
+local function Served(m)
+	if not themeDue[m] then return end
+	themeDue[m] = nil
+	Dress(m)
 end
-Later = Shy.Clocked("skin: the theme served", function()
-	later = false
-	Serve()
-end)
+local function Due(m)
+	themeDue[m] = true
+	Shy.Turns.Do(Served, m, Shy.Turns.RANK.piece)
+end
 local function Themed()
 	local art = ns.GameArt()
 	local hands = art ~= gameArt
 	gameArt = art
 	if hands then
-		wipe(themeDue)
+		for _, m in ipairs(ns.modules) do
+			themeDue[m] = nil
+			Shy.Turns.Drop(Served, m)
+		end
 		if ns.Silver then ns.Silver(true) end
 		for _, m in ipairs(ns.modules) do Dress(m, true) end
 		if ns.Silver then ns.Silver(false) end
@@ -664,8 +676,15 @@ local function Themed()
 	end
 	if ns.Silver then ns.Silver(false, true) end
 	if ns.WearAll then ns.WearAll(true) end
-	for _, m in ipairs(ns.modules) do themeDue[m] = true end
-	Serve()
+	for _, m in ipairs(ns.modules) do Due(m) end
+end
+
+-- A bar fill picked alone: the regions the kit tiles take it by themselves (Skin.Hatch). Only a part that lays the
+-- fill as its own art (`fills`) paints again.
+local function Refilled()
+	for _, m in ipairs(ns.modules) do
+		if m.fills and m.on then Due(m) end
+	end
 end
 
 -- A new finish for the slots: they dress themselves, and so do the pieces the kit laid as slot pieces. Only a part
@@ -944,7 +963,7 @@ end
 
 -- Kits hold the colors they painted with.
 Shy:On("SHY_THEME", Themed)
-Shy:On("SHY_BAR", Themed)   -- (a bar fill picked alone: the fills it laid take it)
+Shy:On("SHY_BAR", Refilled)
 -- Slots follow a finish themselves; a part that dresses by it (where a debuff's color shows) paints again.
 Shy:On("SHY_SLOT_STYLE", Finished)
 

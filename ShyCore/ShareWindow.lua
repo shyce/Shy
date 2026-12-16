@@ -58,7 +58,7 @@ local function Sends()
 	local picks = {}
 	for _, subject in ipairs(S.SUBJECTS) do picks[subject.key] = not state.copy.off[subject.key] end
 	-- (No console, no layout of it to send.)
-	if not Shy.addons.Dock then picks.console = false end
+	if not Shy.Console.Present() then picks.console = false end
 	if not S.LayoutSent() then picks.layout = false end
 	return picks
 end
@@ -161,7 +161,7 @@ local function CopyItems()
 	for _, subject in ipairs(S.SUBJECTS) do
 		local key = subject.key
 		-- (No console, no layout of it to send. With it in use the game's layout is the console's, and isn't sent.)
-		if (key ~= "console" or Shy.addons.Dock) and (key ~= "layout" or holds.layout) then
+		if (key ~= "console" or Shy.Console.Present()) and (key ~= "layout" or holds.layout) then
 			items[#items + 1] = { kind = "subject", title = subject.title, words = words[key],
 				on = function() return not st.off[key] end,
 				put = function(v) W.Tick(key, v) end }

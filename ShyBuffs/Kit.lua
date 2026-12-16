@@ -442,7 +442,7 @@ function K.Maker(spec)
 		if spec.through then
 			-- (Asked for, not relied on: where the game refuses, the mark keeps its own tooltip and its few units
 			-- of the frame.)
-			pcall(button.EnableMouse, button, false)
+			if not pcall(button.EnableMouse, button, false) then K.leaky = true end
 		else
 			K.Tip(button, "ANCHOR_BOTTOMLEFT")
 		end
@@ -457,6 +457,7 @@ K.Kind = Kind
 -- own is given no place (an unanchored tooltip never draws). In a fight it has its place back (K.Tips).
 local tips = {}        -- button -> where its own tooltip stands when it has a place
 local owning = false   -- ours is the tooltip: the icons' own have no place
+local whole = true     -- every icon took that when last told (none refused)
 
 function K.Tip(button, anchor)
 	tips[button] = anchor
@@ -473,11 +474,18 @@ function K.Tips(own)
 			refused = refused + 1
 		end
 	end
+	whole = refused == 0
 	return refused
 end
 
 function K.Owning()
 	return owning
+end
+
+-- Whether no icon's own tooltip can show now: ours stands in for every one (none refused to give its place up, and no
+-- icon the mouse should pass through kept the mouse).
+function K.Hidden()
+	return owning and whole and not K.leaky
 end
 
 local hits = setmetatable({}, { __mode = "k" })   -- a group's options -> { width, height } of the part the mouse can be on
@@ -862,8 +870,13 @@ end
 -- places them by rules that can be followed (Caster.lua), given what is kept here:
 --   plan = { parent, flow, at = { frame, corner, x, y }, scale, unit, on,
 --            groups = { { key, filter, options, filters, hit, on }, ... },
---            coating = { order = { slot, ... }, on = { [slot] = bool }, hit, layout } }
+--            coating = { order = { slot, ... }, on = { [slot] = bool }, hit, layout }, made }
+-- `made` counts the changes to what a plan's icons are and how they run, so a reading of it can be kept until then.
 local plans = {}
+local function Remade(c)
+	local plan = plans[c]
+	plan.made = plan.made + 1
+end
 
 function K.Plans()
 	return plans
@@ -895,7 +908,7 @@ function K.Container(parent, flow)
 	if flow.line then c:SetFlowLayoutMaximumLineSize(flow.line) end
 	c:SetEnabled(false)
 	c:Hide()
-	plans[c] = { parent = parent, flow = flow, scale = 1, groups = {}, coating = { order = {}, on = {} } }
+	plans[c] = { parent = parent, flow = flow, scale = 1, groups = {}, coating = { order = {}, on = {} }, made = 0 }
 	return c
 end
 
@@ -911,6 +924,7 @@ function K.Flow(c, point, across)
 	local flow = plans[c].flow
 	if flow.point == point and flow.across == across then return end
 	flow.point, flow.across = point, across
+	Remade(c)
 	c:SetFlowLayoutAnchorPoint(point)
 	c:SetFlowLayoutGrowthDirection(AnchorUtil.FlowDirection[across], AnchorUtil.FlowDirection[flow.up])
 end
@@ -921,6 +935,7 @@ function K.Line(c, line)
 	if flow.line == line then return end
 	c:SetFlowLayoutMaximumLineSize(line)
 	flow.line = line
+	Remade(c)
 end
 
 function K.Scale(c, scale)
@@ -941,6 +956,7 @@ function K.AddGroup(c, key, filter, options)
 	c:AddAuraGroup(key, filter, options)
 	table.insert(plans[c].groups, { key = key, filter = filter, options = options, filters = options.candidateFilters,
 		hit = hits[options], on = true })
+	Remade(c)
 end
 
 -- (A container never watched yet shows nothing to keep as it is: it is told without a hush. A row made after the
@@ -949,6 +965,7 @@ function K.Filters(c, key, filters)
 	if plans[c].on ~= nil then K.Hush() end   -- new filters rebuild the container: what shows stays as it is
 	c:SetAuraGroupCandidateFilters(key, filters)
 	GroupOf(c, key).filters = filters
+	Remade(c)
 end
 
 -- How many icons a group shows at most, told again. The game hands its icons out afresh: hushed, as for filters.
@@ -958,6 +975,7 @@ function K.Most(c, key, most)
 	if plans[c].on ~= nil then K.Hush() end
 	c:SetAuraGroupMaxFrameCount(key, most)
 	group.options.maxFrameCount = most
+	Remade(c)
 end
 
 -- A slot: one aura in one place of its own (the first the filter and `filters` let through), where a group is a
@@ -979,6 +997,7 @@ function K.Enable(c, key, on)
 	if group.on == on then return end
 	c:SetAuraGroupEnabled(key, on)
 	group.on = on
+	Remade(c)
 end
 
 -- A weapon's coating. `maker`: Kit.Maker's or Kit.BarMaker's function; `hit`: { width, height } of its button.
@@ -987,11 +1006,13 @@ function K.AddCoating(c, slot, maker, hit)
 	local coating = plans[c].coating
 	table.insert(coating.order, slot)
 	coating.on[slot], coating.hit = true, hit
+	Remade(c)
 end
 
 function K.CoatingLayout(c, layout)
 	c:SetItemEnchantmentLayout(layout)
 	plans[c].coating.layout = layout
+	Remade(c)
 end
 
 function K.EnableCoating(c, slot, on)
@@ -999,11 +1020,13 @@ function K.EnableCoating(c, slot, on)
 	if coating.on[slot] == on then return end
 	c:SetItemEnchantmentEnabled(slot, on)
 	coating.on[slot] = on
+	Remade(c)
 end
 
 -- Starts or stops a container watching `unit`.
 function K.Watch(c, unit, on)
 	plans[c].unit, plans[c].on = unit, on and true or false
+	Remade(c)
 	if on then
 		c:SetUnit(unit)
 		c:SetEnabled(true)

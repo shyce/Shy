@@ -1,11 +1,10 @@
 -- Shy.Recommend: settings Shy starts recommending after you set it up. Recommendations come in rounds. Set up before
--- a round, you're offered the ones you don't have, on a card, at every login until you pick. Each has a box, ticked.
--- "Update" sets the ticked ones and skips the rest, and reloads in the same click when one of them needs it.
--- "Keep mine" skips them all. Skipped ones aren't asked again until a newer round.
--- × asks again next login. What you have already is never offered, so asking twice changes nothing. After an
--- update a notice says so (after its reload too), and a click puts it all back. New settings are current from the
--- start: their defaults are the recommendations. So is a setup just saved. Never in a fight, in Edit Mode, while
--- setup is open or before you've set up.
+-- a round, you're offered the ones you don't have on the family's change card (Shy.Changes), at every login until you
+-- pick. Each has a box, ticked. "Update" sets the ticked ones and skips the rest; the card reloads in the same click
+-- when one of them needs it. "Keep mine" skips them all. Skipped ones aren't asked again until a newer round.
+-- What you have already is never offered, so asking twice changes nothing. After an update the card's notice says
+-- so (after its reload too), and a click puts it all back. New settings are current from the start: their defaults
+-- are the recommendations. So is a setup just saved.
 --
 -- Where they come from:
 --   an addon's `recommend` (Shy:NewAddon): a function returning its list. Its round seen is kept in its settings
@@ -25,23 +24,17 @@
 --   Shy.Recommend.Update(skip) takes those but the skipped ({ [Recommend.Id(w)] = true }), current after; the way
 --                             back goes in a notice, kept past a reload
 --   Shy.Recommend.Seen()      every source current
---   Shy.Recommend.Check()     the card up or down, as things stand
+--   Shy.Recommend.Check()     the change card up or down, as things stand
 --
 -- The way back is kept per character (ShyCoreDB.recommend[character]) until the notice goes.
 
-local UI = Shy.UI
-local C = UI.colors
 local max = math.max
 
 local R = {}
 Shy.Recommend = R
 
-local LOOK = { W = 360, AFTER = 10, SETTLE = 2, TOP = 32, FOOT = 44, IN = 12, BOX = 16, GAP = 6 }
-local NOTICE = "shy-recommend"
-local HOLD = "shy-recommend"
+local LOOK = { SETTLE = 2 }   -- seconds after what a recommendation hangs on turned, before it asks
 local GAME = "game"   -- the game settings' source
-
-local card, editing, waited
 
 -- Every source: { name, list, Seen(), Mark(round), suffix (an addon's) }.
 local function Sources()
@@ -147,28 +140,16 @@ local function Back(undo)
 	end
 end
 
--- The notice: the update is done, and a click puts it all back.
-local function Told()
+-- The notice's one press: it all put back.
+local function Undo()
 	local undo = Book()[Me()]
-	local notices = Shy.Notices
-	if not (undo and notices and notices.Post) then return end
-	local function Again()
-		if InCombatLockdown() then return end
-		Book()[Me()] = nil
+	Book()[Me()] = nil
+	if undo then
 		Shy.Settings.Batch(function()
 			for i = #undo, 1, -1 do Back(undo[i]) end
 		end)
-		notices.Clear(NOTICE)
 	end
-	notices.Post(NOTICE, {
-		order = 70, glyph = "note", color = C.hot,
-		title = "Settings updated",
-		says = "Click to put them back or dismiss this.",
-		hold = 60,
-		rows = { { glyph = "left", tint = C.hot, text = "Put them back", click = Again } },
-		menu = function(root) root:CreateButton("Put them back", Again):SetPrimary() end,
-		gone = function() Book()[Me()] = nil end,
-	})
+	return true
 end
 
 -- One offer's name on the card: unticked ones are found by it.
@@ -185,202 +166,58 @@ function R.Update(skip)
 		end
 	end)
 	R.Seen()
-	if #undo > 0 then
-		Book()[Me()] = undo
-		Told()
-	end
+	if #undo > 0 then Book()[Me()] = undo end
 	return true
 end
 
--- The card
-
-local function Hold(on)
-	local I = Shy.Immersion
-	if I and I.Hold then I.Hold(HOLD, on) end
-end
-
-local function Hide()
-	if card and card:IsShown() then
-		card:Hide()
-		Hold(false)
-	end
-end
+-- On the family's change card (Shy.Changes)
 
 -- A row's words: what Update does with it.
 local function Label(w)
 	return w.off and ("Turn off: " .. w.label) or w.label
 end
 
-local function Words(reload)
-	return "Shy recommends these now. Untick any you'd rather skip. Everything else stays as you have it."
-		.. (reload and " Update reloads to finish." or "")
-end
-
--- A ticked one needs a reload: the card says so, and Update reloads.
-local function Reloads()
-	for _, w in ipairs(card.list or {}) do
-		if w.reload and not card.skip[R.Id(w)] then return true end
-	end
-	return false
-end
-
-local function Fit()
-	card.reload = Reloads()
-	card.words:SetText(Words(card.reload))
-	local y = LOOK.TOP + card.words:GetStringHeight() + LOOK.GAP
-	for i, box in ipairs(card.boxes) do
-		box:ClearAllPoints()
-		box:SetPoint("TOPLEFT", card.body, "TOPLEFT", LOOK.IN, -y)
-		box:SetShown(i <= #card.list)
-		if i <= #card.list then y = y + LOOK.BOX + LOOK.GAP end
-	end
-	UI.BodyFit(card, LOOK.W, y + LOOK.FOOT)
-end
-
--- A box a waiting offer, ticked unless you unticked it while the card is up (a new card starts all ticked).
-local function Rows(list)
-	local ids = {}
-	for i, w in ipairs(list) do ids[i] = R.Id(w) end
-	local sign = table.concat(ids, "|")
-	if sign ~= card.sign or not card:IsShown() then
-		card.sign, card.skip = sign, {}
-	end
-	card.list = list
-	for i, w in ipairs(list) do
-		local box = card.boxes[i]
-		if not box then
-			box = UI.Checkbox(card.body, "", function() return not card.skip[box.id] end, function(on)
-				card.skip[box.id] = not on or nil
-				Fit()
-			end, { box = LOOK.BOX })
-			card.boxes[i] = box
+Shy.Changes.Add({
+	id = "settings", order = 30, title = "Recommended settings",
+	words = function() return "Shy recommends these now. Untick any you'd rather skip. Everything else stays as you have it." end,
+	rows = function()
+		local rows = {}
+		for _, w in ipairs(R.Waiting()) do rows[#rows + 1] = { id = R.Id(w), label = Label(w), reload = w.reload } end
+		return rows
+	end,
+	apply = function(chosen)
+		local skip = {}
+		for _, w in ipairs(R.Waiting()) do
+			if not chosen[R.Id(w)] then skip[R.Id(w)] = true end
 		end
-		box.id = ids[i]
-		box.text:SetText(Label(w))
-		box:Refresh()
-	end
-	Fit()
-end
+		return R.Update(skip)
+	end,
+	skip = function() R.Seen() end,
+	told = function() return Book()[Me()] ~= nil end,
+	notice = { title = "Settings updated", says = "Click to put them back or dismiss this.", back = "Put them back",
+		gone = function() Book()[Me()] = nil end },
+	undo = Undo,
+})
 
-local function Build()
-	card = CreateFrame("Frame", "ShyRecommend", UIParent)
-	card:SetPoint("CENTER", UIParent, "CENTER", 0, 160)
-	card:SetFrameStrata("HIGH")
-	card:EnableMouse(true)   -- so clicks don't fall through to the world
-	card:Hide()
-	UI.Head(card, { title = "Recommended settings", close = Hide })
-	local body = UI.Body(card)
-	card.body, card.boxes, card.skip = body, {}, {}
-	card.words = UI.Text(body, "", UI.TYPE.body)
-	card.words:SetPoint("TOPLEFT", LOOK.IN, -LOOK.TOP)
-	card.words:SetWidth(LOOK.W - 2 * LOOK.IN)
-	card.words:SetWordWrap(true)
-	local function Go()
-		Hide()
-		R.Update(card.skip)
-	end
-	card.update = UI.Button(body, "Update", 86, function()
-		if InCombatLockdown() then return end
-		Go()
-	end)
-	card.update:SetPoint("BOTTOMRIGHT", -8, 8)
-	UI.SetFill(card.update, C.fill)
-	-- (One that shows after a reload: the click reloads too, the update done first.)
-	Shy.HUD.ReloadKey(card.update, function() return card.reload == true end, Go)
-	card.keep = UI.Button(body, "Keep mine", 86, function()
-		R.Seen()
-		Hide()
-	end)
-	card.keep:SetPoint("RIGHT", card.update, "LEFT", -6, 0)
-end
+function R.Check() Shy.Changes.Check() end
 
--- A console update's card stands in the same spot: this one asks once it is gone.
-local function Waiting()
-	local other = _G.ShyDockUpdate
-	if not (other and other:IsShown()) then return false end
-	if not waited then
-		waited = true
-		other:HookScript("OnHide", function() C_Timer.After(1, R.Check) end)
-	end
-	return true
-end
-
-local function Busy()
-	local setup = Shy.Setup
-	return InCombatLockdown() or editing or Shy.HUD.IsUnlocked()
-		or (setup and (setup.IsOpen() or not setup.Done()))
-		or Waiting()
-end
-
-function R.Check()
-	if Busy() then
-		if InCombatLockdown() or editing then Hide() end
-		return
-	end
-	local waiting = R.Waiting()
-	if #waiting == 0 then
-		Hide()
-		return
-	end
-	if not card then Build() end
-	Rows(waiting)
-	if not card:IsShown() then
-		card:Show()
-		Hold(true)
-	end
-end
-
+-- What a recommendation hangs on turning (joining a guild): asked again, once things settle.
 local started
-
-local function Start()
+Shy:On("SHY_LOGIN", function()
 	if started then return end
 	started = true
-	local events = CreateFrame("Frame")
-	events:RegisterEvent("PLAYER_REGEN_DISABLED")
-	events:RegisterEvent("PLAYER_REGEN_ENABLED")
-	local owed
-	events:SetScript("OnEvent", function(_, event)
-		if event == "PLAYER_REGEN_DISABLED" then
-			owed = card ~= nil and card:IsShown()
-			Hide()
-		elseif owed then
-			owed = nil
-			R.Check()
-		end
-	end)
-	EventRegistry:RegisterCallback("EditMode.Enter", function()
-		editing = true
-		Hide()
-	end, R)
-	EventRegistry:RegisterCallback("EditMode.Exit", function()
-		editing = nil
-		R.Check()
-	end, R)
-	Shy:On("SHY_HUD_LAYOUT", function(on)
-		if on then Hide() else R.Check() end
-	end)
-	-- (After setup's own login work and a console update's card: ShyDock asks at eight seconds. An update that
-	-- reloaded says it is done then.)
-	local ready, due
-	C_Timer.After(LOOK.AFTER, function()
-		ready = true
-		Told()
-		R.Check()
-	end)
-	-- What a recommendation hangs on turning (joining a guild): asked again, once things settle.
+	local events, due = CreateFrame("Frame"), nil
 	for _, source in ipairs(Sources()) do
 		for _, event in ipairs(source.events or {}) do events:RegisterEvent(event) end
 	end
-	events:HookScript("OnEvent", function(_, event)
-		if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" or not ready or due then return end
+	events:SetScript("OnEvent", function()
+		if due then return end
 		due = true
 		C_Timer.After(LOOK.SETTLE, function()
 			due = nil
 			R.Check()
 		end)
 	end)
-end
-
-Shy:On("SHY_LOGIN", Start)
+end)
 -- A setup just saved: everything on its pages was there to pick.
 Shy:On("SHY_SETUP_SAVED", R.Seen)

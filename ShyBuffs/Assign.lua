@@ -157,7 +157,7 @@ local function Items(owner, only, unit)
 			for _, class in ipairs(Classes()) do items[#items + 1] = ClassRow(buff, class, reopen) end
 		end
 	end
-	if not any then items[#items + 1] = { text = "You have no buffs to give yet", info = true } end
+	if not any then items[#items + 1] = { text = "You have no buffs to give yet", disabled = true } end
 	return items
 end
 

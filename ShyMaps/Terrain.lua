@@ -430,30 +430,48 @@ local function Gone(p)
 end
 
 -- Holds a painter to its share of the world's map, carried onto the map shown; or lets it run free.
+-- (Asked at every pan step: what was set is kept on the painter, and only a change is set again.)
 local function Hold(p, id, many)
-	local box, land = p.box, View.Land()
-	local a = many and p.clip and split and { View.Corners(split, p.home) }
-	local b = a and a[1] and { View.Corners(id, p.home) }
-	if not (b and b[1]) then
-		box:SetClipsChildren(false)
-		box:ClearAllPoints()
-		box:SetAllPoints(land)
+	local box = p.box
+	local a1, a2, a3, a4, b1, b2, b3, b4
+	if many and p.clip and split then
+		a1, a2, a3, a4 = View.Corners(split, p.home)
+		if a1 then b1, b2, b3, b4 = View.Corners(id, p.home) end
+	end
+	if not b1 then
+		if p.held ~= false then
+			p.held = false
+			box:SetClipsChildren(false)
+			box:ClearAllPoints()
+			box:SetAllPoints(View.Land())
+		end
 		return
 	end
 	local w, h = View.Size()
-	local function X(x) return (a[2] + x * (a[4] - a[2]) - b[2]) / (b[4] - b[2]) * w end
-	local function Y(y) return (a[1] + y * (a[3] - a[1]) - b[1]) / (b[3] - b[1]) * h end
 	local clip = p.clip
-	local x1, x2, y1, y2 = X(clip[1]), X(clip[2]), Y(clip[3]), Y(clip[4])
+	local x1 = (a2 + clip[1] * (a4 - a2) - b2) / (b4 - b2) * w
+	local x2 = (a2 + clip[2] * (a4 - a2) - b2) / (b4 - b2) * w
+	local y1 = (a1 + clip[3] * (a3 - a1) - b1) / (b3 - b1) * h
+	local y2 = (a1 + clip[4] * (a3 - a1) - b1) / (b3 - b1) * h
+	local left, top, width, height = math.min(x1, x2), math.min(y1, y2), math.abs(x2 - x1), math.abs(y2 - y1)
+	if p.held and p.left == left and p.top == top and p.width == width and p.height == height then return end
+	p.held, p.left, p.top, p.width, p.height = true, left, top, width, height
 	box:ClearAllPoints()
-	box:SetPoint("TOPLEFT", land, "TOPLEFT", math.min(x1, x2), -math.min(y1, y2))
-	box:SetSize(math.abs(x2 - x1), math.abs(y2 - y1))
+	box:SetPoint("TOPLEFT", View.Land(), "TOPLEFT", left, -top)
+	box:SetSize(width, height)
 	box:SetClipsChildren(true)
 end
 
+-- The one world a map that is no world's map stands in (Lay reads it at once: one list, filled again each time).
+local ALONE = { {} }
+
 local function Lay()
 	local id = View.Map()
-	local list = id and (Terrain.Joined(id) or (Terrain.Covers(id) and { { world = View.World(id) } }))
+	local list = id and Terrain.Joined(id)
+	if not list and id and Terrain.Covers(id) then
+		ALONE[1].world = View.World(id)
+		list = ALONE
+	end
 	if not list then
 		for _, p in pairs(painters) do Gone(p) end
 		-- (The drawn look on a zone: blank paper where no map's art lies, Art.lua.)

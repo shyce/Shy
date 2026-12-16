@@ -352,6 +352,6 @@ function ns.LootRail()
 			end,
 		})
 	end
-	bags:RefreshRail()
+	bags:RefreshRail("loot")
 end
 Shy:On("SHY_JOINED", function() if Loot.On() then ns.LootRail() end end)

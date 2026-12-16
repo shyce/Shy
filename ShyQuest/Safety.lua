@@ -364,15 +364,14 @@ function Safety.Apply()
 	Health()
 end
 
--- The count down is looked at while a timer runs, WATCH seconds apart.
+-- The count down is looked at while a timer runs, WATCH seconds apart: a driver with that pace (made at login),
+-- resting while no timer runs.
 local WATCH = 0.1
-local since = 0
-local Watch = Shy.Clocked("safety: air counting down", function(_, elapsed)
-	since = since + elapsed
-	if since < WATCH then return end
-	since = 0
+local watch
+local function Watch()
 	Air()
-end)
+	return timer ~= nil
+end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
@@ -380,6 +379,7 @@ Shy.Entered(events)
 events:SetScript("OnEvent", Shy.Clocked("safety: an event", function(self, event, name, value, maxValue, scale, _, label)
 	if event == "PLAYER_LOGIN" then
 		Build()
+		watch = watch or Shy.Driver(self, "safety: air counting down", Watch, nil, WATCH)
 		for _, each in ipairs({ "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
 			"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "MIRROR_TIMER_START", "MIRROR_TIMER_STOP", "MIRROR_TIMER_PAUSE" }) do
 			self:RegisterEvent(each)
@@ -402,9 +402,8 @@ events:SetScript("OnEvent", Shy.Clocked("safety: an event", function(self, event
 	elseif event == "MIRROR_TIMER_PAUSE" then
 		if timer and timer.name == name then timer.scale = value and value > 0 and 0 or -1 end
 	end
-	if event:find("^MIRROR_TIMER") then
-		since = 0
-		self:SetScript("OnUpdate", timer and Watch or nil)
+	if watch and event:find("^MIRROR_TIMER") then
+		if timer then watch:Wake() else watch:Rest() end
 	end
 	Air()
 	if timer then timer.first = nil end

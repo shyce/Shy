@@ -128,6 +128,7 @@ function K.Settle()
 	local W = ns.Window
 	if W and W.Wake then W.Wake() end
 	if ns.Order then ns.Order.Settle() end
+	K.Berth()
 end
 
 -- A shell's window is one of the game's shown windows, whatever the game last saved of it: hidden (put away here,
@@ -238,6 +239,10 @@ K.watch:SetScript("OnEvent", Shy.Clocked("chat: a shell's place kept", function(
 		if how == 3 then Sh.Gather(frame) else Sh.Return(frame, how == 2) end
 	end
 	if K.homing and not on then K.Docked() end
+	if K.secondOwed then
+		K.secondOwed = nil
+		K.Look()
+	end
 end))
 
 -- The game kept a window's place (it was moved or sized): the windows put away under it stand there too, so
@@ -245,6 +250,7 @@ end))
 local function Kept(frame)
 	if not on then return end
 	K.Note(frame)
+	Sh.Follows(frame)
 	local sh = shellOf[frame]
 	if not (sh and sh.open == frame) then return end
 	for _, other in ipairs(sh.list) do Lay(other, frame) end
@@ -286,6 +292,8 @@ local function Show(sh, frame)
 	Up(frame)
 	Seat(sh)
 	if was ~= frame then Save(frame) end
+	-- (The second chat's other tab opened: the info bar under it goes by that window's panel.)
+	if was and was ~= frame and K.berthOf == was then K.Berth() end
 end
 
 -- Something showed or hid a window of a shell's: looked at once, after whatever is happening now.
@@ -835,6 +843,7 @@ function Sh.Over() return K.over end
 -- A carried window was put down: every shell is as the game's windows now are.
 function Sh.Settled(frame)
 	if frame then Sh.Docked(frame) end
+	if frame then K.Carried(frame) end
 	Sync()
 end
 
@@ -1000,6 +1009,377 @@ Shy:On("SHY_HUD_MOVING", function(box)
 	K.carry:Wake()
 end)
 
+-- The layout's second chat
+
+-- A layout can have a home for a second chat window (Shy.Console.ChatHome: Tavern's bottom right corner). When it
+-- comes on, the chat's tabs come out of the dock and stand there together. General and your whispers stay in the
+-- chat. With tabs of your own, or a window you took out of the dock yourself, only the combat log goes: the rest is
+-- as you arranged it. Each tab is taken there once: one you put back in the chat stays in it. Another layout docks
+-- them back, wherever they stand, but not a window you carried away from the home.
+-- Kept for the character: ShyChatHistory.second = { known = { [id] = true }, out = { [id] = true }, rect = { left,
+-- foot, wide, tall } }: the tabs already looked at, those taken out that are to dock back, and the home they were
+-- stood at (UIParent's units). As the layout goes off, what you had made of it is kept for its next time:
+-- ShyChatHistory.lastSecond = { stay = the tabs you had put back in the chat, ids = the row's order, open = the one
+-- open }.
+K.SECOND = { SOON = 0.05, HAND = 0.3, LOGIN = 2 }
+
+-- What stays in the chat: General, the Whispers tab, and a whisper's own window.
+function K.StaysHome(frame)
+	if frame == DEFAULT_CHAT_FRAME or frame == GeneralDockManager.primary or frame.isTemporary then return true end
+	local setup = Shy.Setup
+	return setup ~= nil and setup.TellsWindow ~= nil and setup.TellsWindow() == frame:GetID()
+end
+
+-- Whether the chat's tabs are arranged by you: tabs of your own, or one out of the dock that the home didn't take.
+function K.Apart(frame)
+	if not frame.isTemporary and not frame.isDocked and Loose(Id(frame)) and not K.knownIds[Id(frame)] then K.apart = true end
+end
+function K.Yours(known)
+	local setup = Shy.Setup
+	if setup and setup.OwnTabs and setup.OwnTabs() then return true end
+	K.apart, K.knownIds = false, known
+	ChatFrameUtil.ForEachChatFrame(K.Apart)
+	return K.apart
+end
+
+-- The window showing at a home: out of the dock, its middle on it.
+function K.AtHome(frame)
+	if K.found or frame == DEFAULT_CHAT_FRAME or frame.isDocked or not frame:IsShown() or not Loose(Id(frame)) then return end
+	local at, home = K.atHome, K.homeRect
+	if not Rect(frame, at) then return end
+	local x, y = at[1] + at[3] / 2, at[2] + at[4] / 2
+	if x > home[1] and x < home[1] + home[3] and y > home[2] and y < home[2] + home[4] then K.found = frame end
+end
+K.atHome = {}
+function K.Standing(rect)
+	if type(rect) ~= "table" or not rect[4] then return nil end
+	K.found, K.homeRect = nil, rect
+	ChatFrameUtil.ForEachChatFrame(K.AtHome)
+	return K.found
+end
+
+-- The tabs taken out to the home, by what each is kept by: one docked again is not out. A save from before they were
+-- kept: those looked at that stand at the home.
+function K.OutIds(second)
+	local out = second.out
+	if type(out) ~= "table" then
+		out = {}
+		second.out = out
+		local there = K.Standing(second.rect)
+		for _, frame in ipairs(there and Sh.Company(there, {}) or K.none) do
+			if second.known[Id(frame)] then out[Id(frame)] = true end
+		end
+	end
+	for id in pairs(out) do
+		if not Loose(id) then out[id] = nil end
+	end
+	return out
+end
+-- The window showing of those taken out, or of what you put with them, wherever it stands; else the one standing at
+-- the home.
+function K.Showing(frame)
+	for _, other in ipairs(Sh.Company(frame, {})) do
+		if other:IsShown() then return other end
+	end
+	return nil
+end
+function K.There(second, rect)
+	for id in pairs(K.OutIds(second)) do
+		local open = K.Showing(FrameOf(id))
+		if open then return open end
+	end
+	return K.Standing(second.rect) or (rect and K.Standing(rect)) or nil
+end
+
+-- A window you carried was let go of. Away from the home it is yours, with what stands with it: no other layout docks
+-- it back. Put down at the home it is the home's again.
+function K.Carried(frame)
+	local second = ShyChatHistory.second
+	if type(second) ~= "table" or type(second.known) ~= "table" or frame.isDocked then return end
+	local out, at, rect = K.OutIds(second), K.atHome, second.rect
+	local home = false
+	if type(rect) == "table" and rect[4] and Rect(frame, at) then
+		local x, y = at[1] + at[3] / 2, at[2] + at[4] / 2
+		home = x > rect[1] and x < rect[1] + rect[3] and y > rect[2] and y < rect[2] + rect[4]
+	end
+	for _, other in ipairs(Sh.Company(frame, {})) do
+		local id = Id(other)
+		if out[id] and not home then second.mine = id end
+		if second.known[id] then out[id] = home or nil end
+		if K.trial then K.trial.hand[other] = not home or nil end
+	end
+end
+
+-- Where the second chat stands, as a piece of the screen: an unseen frame as big as its panel, so an info bar docks
+-- under it as under the chat (Shy.HUD.Find("shychat.second")). It follows whichever window of it is open, wherever
+-- you carry or size it. Away, it is hidden. Bus: SHY_SECOND_CHAT (up) as it comes or goes.
+K.berthAt, K.berthWas = {}, {}
+function K.Berthed()
+	local second = on and ShyChatHistory.second
+	if type(second) ~= "table" or type(second.known) ~= "table" then return nil end
+	local frame = K.There(second)
+	-- (Else the one you carried away from the home.)
+	if frame or not (second.mine and Loose(second.mine)) then return frame end
+	return K.Showing(FrameOf(second.mine))
+end
+function K.Berth()
+	local frame, at, was = K.Berthed(), K.berthAt, K.berthWas
+	local up = frame ~= nil and Rect(Shy.HUD.HousingOf(frame) or frame.Background or frame, at)
+	-- (Between two places, it has none to follow.)
+	if frame and not up then return end
+	K.berthOf = up and frame or nil
+	local stand = K.berth
+	if not stand then
+		if not up then return end
+		stand = CreateFrame("Frame", nil, UIParent)
+		stand:Hide()
+		K.berth = stand
+		K.berthBox = Shy.HUD.Adopt(stand, { id = "shychat.second", title = "Second chat", group = "screen", mover = false,
+			host = true, active = function() return K.berthOf ~= nil end })
+	end
+	if up and not (was[1] == at[1] and was[2] == at[2] and was[3] == at[3] and was[4] == at[4]) then
+		for i = 1, 4 do was[i] = at[i] end
+		stand:ClearAllPoints()
+		stand:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", at[1], at[2])
+		stand:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", at[1] + at[3], at[2] + at[4])
+	end
+	if stand:IsShown() ~= up then
+		stand:SetShown(up)
+		Shy.HUD.Apply(K.berthBox)
+		Shy:Fire("SHY_SECOND_CHAT", up)
+	end
+end
+-- The window it stands on was sized, or is in your hand.
+function Sh.Follows(frame)
+	if K.berthOf == frame then K.Berth() end
+end
+
+-- A window stood at the home, its header where the chat's is: the combat log's background stands higher over it.
+function K.StandAt(frame, rect)
+	local over = (Rise(frame) - Rise(DEFAULT_CHAT_FRAME)) * frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	Stand(frame, { rect[1], rect[2], rect[3], rect[4] - over })
+end
+
+-- The layout has a home: what stands there follows it, and each tab not looked at yet comes out to it.
+function K.FillHome(rect)
+	local second = ShyChatHistory.second
+	local last = type(ShyChatHistory.lastSecond) == "table" and ShyChatHistory.lastSecond or K.none
+	if type(second) ~= "table" or type(second.known) ~= "table" then
+		second = { known = {} }
+		ShyChatHistory.second = second
+		for _, id in ipairs(last.stay or K.none) do second.known[id] = true end
+	end
+	local known, was = second.known, second.rect
+	local there = K.There(second, rect)
+	local moved = type(was) ~= "table"
+	for i = 1, 4 do moved = moved or abs((was[i] or 0) - rect[i]) > 0.5 end
+	-- (Off the home and not carried there by you: the game put it back elsewhere.)
+	if there and not moved then moved = second.out[Id(there)] == true and K.Standing(rect) ~= there end
+	second.rect = rect
+	if there and moved then
+		for _, frame in ipairs(Sh.Company(there, {})) do K.Touch(frame) end
+		K.StandAt(there, rect)
+		Save(there)
+	end
+	-- (A closed window's number is used again for a new one: that one is looked at.)
+	for id in pairs(known) do
+		local frame = FrameOf(id)
+		if not (frame and (frame.isDocked or Loose(id))) then known[id] = nil end
+	end
+	local out, yours = {}, K.Yours(known)
+	for _, frame in ipairs(Row.Frames()) do
+		local id = Id(frame)
+		if frame.isDocked and not known[id] and not K.StaysHome(frame) then
+			known[id] = true
+			if not yours or IsCombatLog(frame) then out[#out + 1] = frame end
+		end
+	end
+	if #out == 0 then return end
+	-- (In the order they had there last, any new one after.)
+	local rank, n = {}, #out
+	for i, frame in ipairs(out) do rank[frame] = n + i end
+	for i, id in ipairs(last.ids or K.none) do
+		local frame = FrameOf(id)
+		if frame and rank[frame] then rank[frame] = i - n end
+	end
+	table.sort(out, function(a, b) return rank[a] < rank[b] end)
+	-- (The one you were reading is the one open, else the one open there last, else the first that isn't the combat
+	-- log.)
+	local selected, open = GeneralDockManager.selected, nil
+	for _, frame in ipairs(out) do
+		if frame == selected or (not open and Id(frame) == last.open) then open = frame end
+	end
+	for _, frame in ipairs(out) do open = open or (not IsCombatLog(frame) and frame) or nil end
+	open = there or open or out[1]
+	-- The game's own steps for a window taken out of its dock.
+	local ids, held = {}, ns.Look.Locked()
+	for _, frame in ipairs(out) do
+		K.Touch(frame)
+		FCF_UnDockFrame(frame)
+		if not frame.isDocked then
+			FCF_SetLocked(frame, false)
+			K.StandAt(frame, rect)
+			Back(frame)
+			second.out[Id(frame)] = true
+			ids[#ids + 1] = Id(frame)
+			if held then K.HeldIds()[Id(frame)] = true end
+		end
+	end
+	local kept = Saved()
+	local entry = there and EntryOf(kept, Id(there))
+	if not entry and #ids + (there and 1 or 0) >= 2 then
+		entry = { ids = there and { Id(there) } or {}, open = Id(open) }
+		kept[#kept + 1] = entry
+	end
+	for _, id in ipairs(entry and ids or K.none) do entry.ids[#entry.ids + 1] = id end
+	Sync()
+	for _, frame in ipairs(out) do
+		if not frame.isDocked then Save(frame) end
+	end
+end
+
+-- The layout has none: what was taken to the last one's home docks back, where the chat's row keeps it, and the
+-- whispers put with it. One you carried away stays, and so does a window of yours that stood at the home before.
+function K.EmptyHome()
+	local second = ShyChatHistory.second
+	if type(second.known) ~= "table" then second.known = {} end
+	local outs, there = K.OutIds(second), K.There(second)
+	ShyChatHistory.second = nil
+	local entry, list = there and EntryOf(Saved(), Id(there)), {}
+	local last = { stay = {}, ids = entry and Shy.CopyTable(entry.ids) or {}, open = there and Id(there) or nil }
+	for id in pairs(second.known) do
+		local frame = FrameOf(id)
+		if frame and frame.isDocked then last.stay[#last.stay + 1] = id end
+	end
+	ShyChatHistory.lastSecond = last
+	-- (In their row's order, and any that stands in another row or alone after.)
+	local back = {}
+	for _, frame in ipairs(there and next(outs) and Sh.Company(there, {}) or K.none) do
+		if frame.isTemporary or outs[Id(frame)] then back[Id(frame)], list[#list + 1] = true, frame end
+	end
+	for id in pairs(outs) do
+		if not back[id] then back[id], list[#list + 1] = true, FrameOf(id) end
+	end
+	if #list == 0 then return end
+	for _, kept in ipairs(Saved()) do
+		for i = #kept.ids, 1, -1 do
+			if back[kept.ids[i]] then table.remove(kept.ids, i) end
+		end
+	end
+	Sync()
+	for _, frame in ipairs(list) do
+		K.Touch(frame)
+		FCF_DockFrame(frame, nil, false)
+	end
+	Sync()
+end
+
+-- A layout tried (the Screen room, setup): the chat follows each one you try. Cancelled, it stands as it did before
+-- the first: every tab the homes took or docked back, its place, its row and the one open. A window you moved by hand
+-- meanwhile is yours and stays.
+function K.Touch(frame)
+	if K.trial then K.trial.touched[frame] = true end
+end
+function K.Stood(frame)
+	local at = K.trial.at
+	if frame.isDocked then
+		at[frame] = true
+	elseif Loose(Id(frame)) then
+		local rect = {}
+		if Rect(frame, rect) then at[frame] = rect end
+	end
+end
+function K.Try()
+	if K.trial or not on then return end
+	local H = ShyChatHistory
+	K.trial = { touched = {}, hand = {}, at = {}, selected = GeneralDockManager.selected, shells = Shy.CopyTable(Saved()),
+		held = Shy.CopyTable(K.HeldIds()), second = H.second and Shy.CopyTable(H.second), last = H.lastSecond and Shy.CopyTable(H.lastSecond) }
+	ChatFrameUtil.ForEachChatFrame(K.Stood)
+end
+function K.Cancel()
+	local trial, H = K.trial, ShyChatHistory
+	K.trial = nil
+	if not (trial and on) then return end
+	H.lastSecond = trial.last
+	if not next(trial.touched) then
+		H.second = trial.second
+		K.Berth()
+		return
+	end
+	-- (What was taken out then is docked for now: kept again once everything stands.)
+	H.second = nil
+	local dock, out = {}, {}
+	for frame in pairs(trial.touched) do
+		local at = trial.at[frame]
+		if at == nil or (trial.hand[frame] and Loose(Id(frame))) then
+			-- (Carried by you meanwhile. Out of every row kept: it stands alone where you put it.)
+			local entry, i = EntryOf(trial.shells, Id(frame))
+			if entry then table.remove(entry.ids, i) end
+		elseif at == true then
+			if not frame.isDocked then dock[#dock + 1] = frame end
+		else
+			out[#out + 1] = frame
+		end
+	end
+	-- In no row while they go back, then in the rows they had.
+	wipe(Saved())
+	Sync()
+	for _, frame in ipairs(dock) do FCF_DockFrame(frame, nil, frame == trial.selected) end
+	for _, frame in ipairs(out) do
+		if frame.isDocked then
+			FCF_UnDockFrame(frame)
+			FCF_SetLocked(frame, false)
+		end
+		if not frame.isDocked then
+			Stand(frame, trial.at[frame])
+			Back(frame)
+		end
+	end
+	H.shells, H.held, H.second = trial.shells, trial.held, trial.second
+	Sync()
+	for _, frame in ipairs(out) do
+		if not frame.isDocked then Save(frame) end
+	end
+end
+-- (Kept, what stands is the answer.)
+Shy:On("SHY_TRYING", function(trying, cancelled)
+	if trying then
+		K.Try()
+	elseif cancelled then
+		K.Cancel()
+	else
+		K.trial = nil
+	end
+end)
+
+-- Looked at a moment after the layout says something, once it is done. Not in a fight, nor with a tab or a window in
+-- your hand: once that is over.
+K.second = Shy.Clocked("chat: the layout's second chat", function()
+	K.looking = false
+	if not on then return end
+	if InCombatLockdown() then
+		K.secondOwed = true
+		K.watch:RegisterEvent("PLAYER_REGEN_ENABLED")
+		return
+	end
+	if Row.InHand() or Shy.HUD.InHand() then return K.Look(K.SECOND.HAND) end
+	local l, b, w, h = Shy.Console.ChatHome()
+	if l then
+		K.FillHome({ l, b, w, h })
+	elseif ShyChatHistory.second then
+		K.EmptyHome()
+	end
+	K.Berth()
+end)
+function K.Look(wait)
+	if not on or K.looking then return end
+	K.looking = true
+	C_Timer.After(type(wait) == "number" and wait or K.SECOND.SOON, K.second)
+end
+for _, word in ipairs({ "SHY_CONSOLE", "SHY_WINGS", "SHY_LAYOUTS" }) do
+	Shy:On(word, function() K.Look() end)
+end
+
 -- Without the chat's look there are no rows to stand windows together under: every window of a shell docks back
 -- into the game's chat, in its row's order, and none is kept. Not in a fight: owed until it ends, the windows
 -- showing meanwhile.
@@ -1010,6 +1390,17 @@ function K.Docked()
 		return
 	end
 	K.homing = nil
+	-- (A tab alone at the layout's second home goes with them. With the look back they are taken there again.)
+	local second = ShyChatHistory.second
+	if type(second) == "table" then
+		if type(second.known) ~= "table" then second.known = {} end
+		local alone = {}
+		for id in pairs(K.OutIds(second)) do
+			if not EntryOf(Saved(), id) then alone[#alone + 1] = FrameOf(id) end
+		end
+		ShyChatHistory.second = nil
+		for _, frame in ipairs(alone) do FCF_DockFrame(frame, nil, false) end
+	end
 	local kept = Saved()
 	for i = #kept, 1, -1 do
 		local entry = table.remove(kept, i)
@@ -1036,6 +1427,9 @@ function Sh.Stand(up)
 	if on and ShyChatHistory.held == nil and ns.Look.Locked() then Sh.Hold() end
 	Sync()
 	if was and not on then K.Docked() end
+	K.Berth()
+	-- (At login the layout has yet to be read: looked at once it has.)
+	if on and not was then K.Look(K.SECOND.LOGIN) end
 end
 
 -- For whoever looks at how the shells stand (their tests): every shell made, and the window -> shell list.

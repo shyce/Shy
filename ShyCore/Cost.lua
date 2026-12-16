@@ -497,7 +497,7 @@ end
 
 -- Only where a bar of ours can wear it.
 local function Drawn()
-	return (Shy.addons.Dock or Shy.addons.Frames) ~= nil
+	return Shy.Console.Present() or Shy.addons.Frames ~= nil
 end
 
 Shy.core:Settings({

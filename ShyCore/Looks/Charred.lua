@@ -420,6 +420,7 @@ UI.KEY_MAKES.charred = { edge = { ART.edge, SLICE }, rim = "dark", hot = true, p
 
 UI.LookKind("charred", {
 	name = "Charred",
+	docks = "ornate",
 	-- A crack in the char, the fire alive deep in it.
 	divider = { lines = { { -1, "dark", 0.75 }, { 0, "accent", 0.55 }, { 1, "dark", 0.75 } }, fade = 0.45 },
 	strength = 82,

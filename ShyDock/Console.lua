@@ -1,37 +1,52 @@
 -- Console geometry, pure: no frames touched. Housing.lua uses Wrap, Layout.lua uses Build.
 -- UI units; x from the screen's middle, y up from its bottom edge.
 --
--- Ten layouts are offered (C.OFFERED), some in more than one way: the console with its side bars four ways (the
--- classic ones, the bars on the floor), and every layout that has it with the map low (C.LOW). Five by role (the
--- bars and your frames round your character) and four more laid the same way (C.ROLE has what each is). The
--- console: chat, bars and meter joined along the bottom, the side bars upright in racks at the wings' outer ends.
+-- The layouts offered (C.OFFERED), some in more than one way: every layout that has it with the map low (C.LOW).
+-- Five classic ones with the bars on the floor, and the rest laid round your character (C.ROLE has what each is).
+-- The console (Bridge): chat, bars and meter joined along the bottom in one band.
 --
---   roof   ______ ___________ ____plate____|____plate____ ___________ ______
---         | rack |  chat     |  [][][][][][][][][][][]   |  meter    | rack |
---         |______|___________|__[][][][][][][][][][][]___|___________|______|  <- floor
---          ====================== experience bar ======================
+--   roof    ___________ ______ ____plate____|____plate____ ______ ___________
+--          |  chat     | rack |  [][][][][][][][][][][]   | rack |  meter    |
+--          |___________|______|__[][][][][][][][][][][]___|______|___________|  <- floor
+--                      ============ experience bar ============
 --
--- Its other three ways give the middle to the world: the bars stand alone, chat in
--- the bottom left corner and the meter in the bottom right, mirrors of each
--- other: the same width, both feet on the corner's inset, both tops on the
--- roof. They differ in where the side bars go:
---   flanks   upright racks a seam off the housing's sides, no taller than the bars and plates
---   open     a shelf of six at either end of the bars, at the bars' own size
---   stack    rows in the one housing, under the bottom bars
+-- The bookends (Bookends) are the same band with the side bars at its two ends, each a tall rack two across and six
+-- down, past chat and past the meter (C.OUTER).
 --
--- The ones by role (one table each in C.ROLE, from the design board "WoW UI Layouts") lift the
--- bars off the floor to just under your character's feet, with the side bars as racks beside them, the
+--   roof    ______ ___________ ____plate____|____plate____ ___________ ______
+--          | rack |  chat     |  [][][][][][][][][][][]   |  meter    | rack |
+--          |______|___________|__[][][][][][][][][][][]___|___________|______|  <- floor
+--                             ====== experience bar ======
+--
+-- The flanks (Side Racks) give the middle to the world: the bars stand alone with your frames on them and a tall rack
+-- at each side, three across and four down (C.TALL), chat in the bottom left corner and the meter in the bottom
+-- right, mirrors of each other: the same width, both feet on the corner's inset, both tops on the roof. Two more
+-- stand in the same corners:
+--   open   (Open Floor)  a shelf six across at either end of the bars, on the floor at the bars' own size, two rows
+--                        tall (C.SHELVES, laid by Flanks). No room is kept over the bars for your frames.
+--   stack  (Bar Stack)   the side bars as rows in the one housing, over the bars (Stacked).
+--
+--    ________                    __________________________                    ________
+--   |  chat  |                  |  [][][][][][][][][][][]  |                  |  meter |
+--   |        |  ______________  |  [][][][][][][][][][][]  |  ______________  |        |
+--   |        | | [][][][][][] | |  [][][][][][][][][][][]  | | [][][][][][] | |        |
+--   |________| |_[][][][][][]_| |__[][][][][][][][][][][]__| |_[][][][][][]_| |________|   (Open Floor)
+--
+-- The side bars follow the rows in every other layout (C.SideShape), so your bars are one block in the middle: racks
+-- level with the rows beside both ends (shelves on the floor in the open one), or rows over the bars. Never a rack
+-- on one side only.
+--
+-- A few layouts by role stand them away from the rows (role.side, C.STANDS): along the roofs of chat and the meter
+-- (Porch), hung under your frame and your target's (Duel), two columns at the right (Throwback), a column at each
+-- side (Wings), or past your frames at the bars' two ends (Zen). Where a screen has no room for that at every size
+-- they are racks beside the rows there.
+--
+-- The ones by role (one table each in C.ROLE) lift the bars off the floor to just under your character's feet, the
 -- pet bar and the experience bar under them, the cooldown manager over them (health and power only when switched
--- on: your frame has them), your frame and your target's either side of your character, and chat and the meter
--- in the bottom corners at a fixed height:
---   center    DPS and levelling: your frame and your target's at about 290 either side, three bars
---   healer    your party in a row under your character and a raid in a band there, your frames out at its ends
---   healerside  your party and a raid left of your character, your frames close under them
---   tank      the threat meter a tall panel beside your target, your target's target over it
---   minimal   everything pulled in round your character and smaller; the main bar alone on the floor, bars 2 and 3
---             over it and the side bars beside them showing while you point there (Drawers.lua), the meter in a fight
--- Where each of their pieces stands is Parts.lua's (P.Role): one plan the game's layout, the live homes
--- (Arrange.lua, ShyFrames through Dock:UnitHomes) and every drawing read.
+-- on: your frame has them), your frame and your target's either side of your character, and chat and the meter in
+-- the bottom corners at a fixed height. Others keep the bars on the floor with your frames on them, in the top left,
+-- or round the map in the middle. Where each of their pieces stands is Parts.lua's (P.Role): one plan the game's
+-- layout, the live homes (Arrange.lua, ShyFrames through Dock:UnitHomes) and every drawing read.
 --
 --    ________                ____plate____|____plate____               ________
 --   |  chat  |       ______ |  [][][][][][][][][][][]   | ______       |  meter |
@@ -39,30 +54,20 @@
 --   |________|      |______||__[][][][][][][][][][][]___||______|      |________|
 --                    ========== experience bar ==========
 --
--- The bottom corners hold nothing else. The bag bar and the micro menu are two
--- short rows under the minimap, with the objectives under them: the system
--- column at the screen's top right (Column). The raid frames hang from the top
--- left corner with the deck (the guide, the group status) under them, or from
--- the corner itself out of a raid: the group column (Raid, Arrange.lua); in the
--- layouts by role the group stands where its role wants it. Neither column is
--- part of the bottom band Build lays out.
+-- The bottom corners hold nothing else. The bag bar and the micro menu are two short rows under the minimap, with
+-- the objectives under them: the system column at the screen's top right (Column). The raid frames hang from the
+-- top left corner with the deck (the guide, the group status) under them, or from the corner itself out of a raid:
+-- the group column (Raid, Arrange.lua); in the layouts by role the group stands where its role wants it. Neither
+-- column is part of the bottom band Build lays out.
 --
--- With ShyFrames' plates on the housing, their top edge is the wings' roof (a
--- size's rise over it); without, the wings end STEP under the housing's top.
--- In the console the wings then stand as tall as the racks' buttons and a lip over
--- and under them (the buttons' size moves in steps), so a rack's rim is the bars'.
--- Its racks are two across and six down at every size (C.RACK_SHAPE).
--- A wing can't be lower than its window's smallest height and art: a console
--- of one or two rows then has open world over its plates up to the roof.
--- The XP bar goes under the floor: this client won't make it narrower than 596.
--- Wings respect the game's minimum chat and meter sizes. The meter's height only
--- moves in slider steps, so the roof is set from the meter and chat matches it.
--- On a narrow screen the wings shrink first, never the bars. Then the side bars
--- take a tighter shape, the next of their console's ladder (C.LADDER), so each
--- has a rack. Only a rack with no room in any shape beside a minimum-width wing
--- is left out, and its bar stays where it stood. In the corner layouts the wings also
--- keep clear of ShyFrames' small frames beside the plates, which go up on the
--- wings' roofs (g.roofed) where even the least wing wouldn't fit beside them.
+-- With ShyFrames' plates on the housing, their top edge is the wings' roof (a size's rise over it); without, the
+-- wings end STEP under the housing's top. A wing can't be lower than its window's smallest height and art: a
+-- layout of one or two rows then has open world over its plates up to the roof. The XP bar goes under the floor:
+-- this client won't make it narrower than 596. Wings respect the game's minimum chat and meter sizes. The meter's
+-- height only moves in slider steps, so the roof is set from the meter and chat matches it. On a narrow screen the
+-- wings shrink first, never the bars; then the racks' buttons, a step at a time; then the side bars become rows
+-- over them. In the corner layouts the wings also keep clear of ShyFrames' small frames beside the plates, which go up
+-- on the wings' roofs (g.roofed) where even the least wing wouldn't fit beside them.
 
 local ADDON, ns = ...
 local UI = Shy.UI
@@ -71,13 +76,12 @@ local floor, max, min = math.floor, math.max, math.min
 local C = {}
 ns.Console = C
 
--- Housing reach past the bars at each side, and above the top row / below the bottom one: room for a row of
--- rivets clear of the buttons (UI.LookArt.RIVETED's sew), the same in every look.
-C.PAD = 8
-C.LIP = 8
-C.RIM = C.LIP
+-- Housing reach past the bars at each side (PAD), above the top row (LIP) and below the bottom one (RIM): the look's
+-- border and a seam (Shy.Housings.Pads), so no button stands on the frame in any look. Read again by C.Refit as the
+-- look changes, before anything is planned.
+C.PAD, C.LIP, C.RIM = 8, 8, 8
 C.STEP = 16                  -- wing top below the housing top when no plates stand on it
--- The one gap between any two pieces, the same in every look (a look never moves a thing).
+-- The one gap between any two pieces, the same in every look.
 C.SEAM = Shy.HUD.SEAM
 C.CORNER = C.SEAM            -- inset of a corner piece from the screen's edges
 -- Sizes: wing width (art included) and how far the roof rises over the plates' top edge.
@@ -90,31 +94,35 @@ C.SIZES = {
 }
 C.SIZE_ORDER = { "compact", "roomy", "grand" }
 C.DEFAULT = "roomy"
--- Layouts (see the header). CORNERS: the ones with chat and the meter in the corners; RACKED: the ones with
--- upright racks a seam off the housing's sides; ROLES: the four by role. CLASSIC_ORDER and ROLE_ORDER are the
--- two rows they are offered in.
-C.STYLES = { console = true, flanks = true, open = true, stack = true }
-C.CLASSIC_ORDER = { "console", "flanks", "open", "stack" }
-C.ROLE_ORDER = { "center", "healer", "healerside", "tank", "minimal" }
--- More, laid as the ones by role are (a table each in C.ROLE). FAMED: screens players know from years of well-loved
--- interfaces, each rebuilt from our own pieces. MID: the minimap on the floor's middle, the bars a block either side
--- of it. WILD: the map low, a way of each layout that has one (C.LOW).
-C.FAMED_ORDER = { "throwback", "fineline", "wings" }
-C.MID_ORDER = { "hearth" }
+-- Layouts (see the header). Each is a picture of its own: where your bars, your frames, your group, chat, the meter
+-- and the map stand. How big chat is, how many bars you have and how far your frames stand are the Size tab's and the
+-- Bars tab's, never a layout of their own. CORNERS: the ones with chat and the meter in the corners; ROLES: the ones
+-- laid by a table in C.ROLE. The orders are the rows they are offered in.
+C.STYLES = { console = true, bookends = true, flanks = true, open = true, stack = true }
+C.CLASSIC_ORDER = { "console", "bookends", "flanks", "open", "stack" }
+C.ROLE_ORDER = { "center", "duel", "spine", "healer", "healerside", "tank", "zen", "minimal" }
+-- FAMED: screens players know from years of well-loved interfaces, each rebuilt from our own pieces. MID: something
+-- on the floor's middle (the minimap, the cooldown manager), the bars a block either side of it. WILD: the map low, a
+-- way of each layout that has one.
+C.FAMED_ORDER = { "throwback", "horizon", "fineline", "wings", "lifeline", "tavern", "porch", "compass" }
+C.MID_ORDER = { "hearth", "twin" }
+C.MORE_ORDER = {}
 -- A layout's ways: one layout offered, worn as one of these. BASE: a way's layout. LOW: a layout's way with the map
--- low in the bottom right corner (the meter on its roof), its own table made from the layout's (below). SIDES: the
--- console's ways with its side bars.
+-- low in the bottom right corner (the meter on its roof), its own table made from the layout's (below).
 C.LOW = { center = "centerlow", healer = "healerlow", healerside = "healersidelow", tank = "tanklow",
-	minimal = "minimallow", fineline = "finelinelow", wings = "wingslow" }
-C.SIDES = { "console", "flanks", "open", "stack" }
-C.BASE = { flanks = "console", open = "console", stack = "console" }
+	zen = "zenlow", minimal = "minimallow", horizon = "horizonlow", fineline = "finelinelow", wings = "wingslow",
+	duel = "duellow", spine = "spinelow" }
+C.BASE = {}
 C.WILD_ORDER = {}
-for _, style in ipairs({ "center", "healer", "healerside", "tank", "minimal", "fineline", "wings" }) do
+for _, style in ipairs({ "center", "duel", "spine", "healer", "healerside", "tank", "zen", "minimal", "horizon", "fineline",
+	"wings" }) do
 	C.WILD_ORDER[#C.WILD_ORDER + 1] = C.LOW[style]
 	C.BASE[C.LOW[style]] = style
 end
 -- The layouts offered, in their order: one a card, each worn as one of its ways.
-C.OFFERED = { "center", "healer", "healerside", "tank", "console", "hearth", "throwback", "wings", "fineline", "minimal" }
+C.OFFERED = { "console", "bookends", "flanks", "open", "stack", "horizon", "fineline", "porch", "hearth", "throwback",
+	"compass", "center", "duel", "spine", "wings", "zen", "minimal", "twin", "tavern", "healer", "healerside", "lifeline",
+	"tank" }
 function C.Base(style)
 	return C.BASE[style] or style
 end
@@ -124,32 +132,39 @@ function C.Matched(base, now)
 	local low = C.LOW[C.Base(now)] == now
 	return low and C.LOW[base] or base
 end
--- Layouts folded into another: a character or a shared setup that still names one wears the other.
-C.MERGED = { triage = "healer", spine = "center", duel = "center", dashboard = "center", compass = "center",
-	lookout = "centerlow", corners = "centerlow", band = "console", porch = "console", strip = "fineline",
-	totem = "wingslow", cinema = "minimallow" }
+-- Layouts folded into another: a character or a shared setup that still names one wears the other. (Those that told
+-- one from another by a number only: frames closer, chat bigger, a row fewer.)
+C.MERGED = { triage = "healer", dashboard = "center",
+	lookout = "centerlow", corners = "centerlow", band = "console", strip = "fineline",
+	totem = "wingslow", cinema = "minimallow",
+	parlor = "flanks",
+	blade = "center", longshot = "center", solo = "center", duet = "center", stage = "center", huddle = "center",
+	broad = "center", slim = "center", panorama = "center", vista = "center",
+	medic = "healer", raidgrid = "healerside", bulwark = "tank", warden = "tank",
+	oldguard = "throwback", nook = "throwback", trail = "hearth", wayfarer = "wingslow",
+	sprout = "horizon", laptop = "horizon", pocket = "zen" }
 function C.Known(style)
 	return C.MERGED[style] or style
 end
 -- Where ShyPanel's info bars stand in each layout as it comes: two, yours under chat and your stats under the meter
 -- (the corners keep room for them: Corners' `facts`). One row under your action bars where chat and the meter are
--- the bars' own wings (the console), and where the screen is kept quiet.
-C.PANEL = { console = "under", minimal = "under", minimallow = "under", fineline = "under", finelinelow = "under" }
+-- the bars' own wings (the console, the bookends), and where the screen is kept quiet or low.
+C.PANEL = { console = "under", bookends = "under", zen = "under", zenlow = "under", minimal = "under", minimallow = "under",
+	horizon = "under", horizonlow = "under", fineline = "under", finelinelow = "under" }
 function C.Panel(style)
 	return C.PANEL[style] or "split"
 end
 -- Every row, in the order they are offered: { key, its order }. BOARD_ORDER: every layout with a table in C.ROLE.
 C.STYLE_GROUPS = { { "classic", C.CLASSIC_ORDER }, { "role", C.ROLE_ORDER }, { "famed", C.FAMED_ORDER },
-	{ "mid", C.MID_ORDER }, { "wild", C.WILD_ORDER } }
+	{ "mid", C.MID_ORDER }, { "more", C.MORE_ORDER }, { "wild", C.WILD_ORDER } }
 C.STYLE_ORDER, C.BOARD_ORDER = {}, {}
 C.CORNERS = { flanks = true, open = true, stack = true }
-C.RACKED = { flanks = true }
 C.ROLES = {}
 for _, group in ipairs(C.STYLE_GROUPS) do
 	for _, style in ipairs(group[2]) do
 		C.STYLE_ORDER[#C.STYLE_ORDER + 1] = style
 		if group[1] ~= "classic" then
-			C.STYLES[style], C.CORNERS[style], C.RACKED[style], C.ROLES[style] = true, true, true, true
+			C.STYLES[style], C.CORNERS[style], C.ROLES[style] = true, true, true
 			C.BOARD_ORDER[#C.BOARD_ORDER + 1] = style
 		end
 	end
@@ -158,11 +173,16 @@ C.STYLE = "console"
 -- A layout that needs room: the least screen it fits, in the interface's units (wide: across, tall: up). C.Fits:
 -- whether a layout fits a screen that size (its height unread when not given), and why not in the player's words.
 -- A way needs what its layout does. (The healer's band under you leaves room at its ends for your frames and your
--- tracked bars, and under your feet for forty, only on a screen this large: Healer side then. Wings needs room
--- beside its edges.)
-C.FITS = { hearth = { wide = 1800 }, healer = { wide = 1500, tall = 1050 }, wings = { wide = 1500 } }
+-- tracked bars, and under your feet for forty, only on a screen this large: Sideline then. Wings needs room beside
+-- its edges. Tavern needs room for two chat windows and the quests over the second.)
+C.FITS = { hearth = { wide = 1800 }, twin = { wide = 1800 }, healer = { wide = 1500, tall = 1050 }, wings = { wide = 1500 }, tavern = { wide = 1300 },
+	compass = { tall = 800 }, porch = { tall = 800 } }
+-- (C.Needs: the least screen a layout needs, nil for any. Asked first, the screen is read only for one that has one.)
+function C.Needs(style)
+	return C.FITS[style] or C.FITS[C.Base(style)]
+end
 function C.Fits(style, width, height)
-	local least = C.FITS[style] or C.FITS[C.Base(style)]
+	local least = C.Needs(style)
 	if least and least.wide and width < least.wide then return false, "Needs a wider screen" end
 	if least and least.tall and height and height < least.tall then return false, "Needs a taller screen" end
 	return true
@@ -170,7 +190,7 @@ end
 -- The layouts by role, as the design board has them on a screen 1080 tall (offsets from the screen's middle, y up;
 -- the board's offsets anchored to the middle grow with the screen, by its height over 1080, never under ROLE_LEAST):
 --   bars      the housing's top edge (the bars hang under it, the pet bar and the experience bar under them)
---   unitX, unitY   your frame's and your target's centres (mirrors). Your target's target hangs under your target
+--   unitX, unitY   your frame's and your target's centres (mirrors); unitX = "rack": over the racks' middles (C.RackWidth). Your target's target hangs under your target
 --             at its inner end, your pet under you at yours, your focus under your pet (Parts.lua, P.Role).
 --   threat    the threat meter: under = the frame it hangs under ("targettarget" or "target"), its left edge on that
 --             frame's border; or beside = "target" (a seam outside it, its top on your target's); w its width;
@@ -184,68 +204,133 @@ end
 --             party is one row under your character on the cooldown manager, one cell tall, while the group's
 --             place is the raid's (five rows of raid cells can't stand under your character)
 --   chat      the corners' height (chat and the meter alike: mirrors)
---   combat    the meter shows only in a fight (the minimal layout)
+--   combat    the meter shows only in a fight (Zen)
 --   order     the bars from the floor up, when it is to be another than C.ORDER
 --   reveal    every bar but the main one shows only while you point at the bars (Drawers.lua): faded, never
 --             hidden, so their keys work all the while
+--   edge      a row of the stack ("bar3") stood as a column of twelve at the screen's right edge, as the game's own
+--             layouts stand their right bar
+--   mapScale  the minimap's land at this share of its width (a map in the middle, as tall as reads with the bars beside it)
 -- The famed and the wild ones have more to say:
 --   bars      none: the bars stay on the floor
 --   unitY     none: your frames as low as the bars let them
 --   frames    where your frames stand when not either side of your character with the small ones hung under them:
 --             "low": on the bars' shoulders, the small ones over them; "corner": the top left's, your target right
---             of you
+--             of you; "ends": at the bars' two ends past their racks, tops level with the bars' top (C.EndsReach;
+--             where the rows over the floor come and go by the reveal, level with the floor's row); "roofs": you on
+--             chat's roof and your target on the meter's, at their inner ends, the small ones over them
+--   cockpit   the cooldown manager's foot, lifted off the bars to there (an offset from the screen's middle)
 --   mapHead   which side of a low map its header stands: "foot" (the map over it, opening upward) or "top" (the map
 --             hung under it). Unsaid: at its foot in the screen's lower half.
 --   plays     "healer" or "tank": the role it is made for (the game is told; ShyFrames' party is the healing grid)
 --   map       where the minimap stands when not at the top right: "low" the bottom right corner (the meter on its
---             roof), "mid" on the floor in the middle with the bars a block either side (C.FITS: the screen it needs).
---             The minimap's column keeps the top right in each (Layout.lua's now.low, Arrange.lua)
+--             roof), "mid" on the floor in the middle with the bars a block either side (C.FITS: the screen it needs),
+--             "west" the top left corner (your group under it where the group has the corner). The minimap's column
+--             keeps the top right in each (Layout.lua's now.low, Arrange.lua)
+--   middle    the cooldown manager on the floor in the middle, the bars a block either side of it as round a map in
+--             the middle: the room it keeps there, across (Layout.lua seats the plate on the blocks' foot)
 --   meter     "chat": the meter stands on chat's roof at its width, the bottom right corner left to the map or to
---             nothing. What stands "over chat" stands over the two.
+--             nothing. What stands "over chat" stands over the two. "second": the bottom right corner is a home for a
+--             second chat window, chat's mirror (g.second: ShyChat stands the party and combat tabs there), and the
+--             meter stands on its roof at its width. What stands "over the meter" stands over the two.
 --   wing      chat's and the meter's width, as a share of the size's (1 when not said)
+--   side      where the two side bars stand when that isn't beside the rows (C.STANDS)
 --   threat    over = "meter" | "chat": standing on that roof at its width; over = "target": over your target's
 --             frames
 --   group     over = "chat" | "meter": on that roof at its width; corner = true: the top left's, under your frames
 --             when they have it
 C.ROLE = {
-	-- By role. Damage: your frames and your target's close either side of your character, the bars under your feet.
-	center = { bars = -249, unitX = 290, unitY = -150, chat = 190,
-		threat = { beside = "target", w = 200, rows = 4 },
-		group = { left = true, y = -40, w = 300, h = 280, near = 165, party = "column", raid = "SeparateGroupsHorizontal" } },
-	-- Healing, the group in the middle: your party a row right under your character, a raid a band of its groups
-	-- there, as tall as your character's room leaves it (Parts.lua). Your frames out at the band's ends.
+	-- Heads Up: your frames either side of your character, the bars under your feet, your group on chat. The threat
+	-- meter beside your target, your frame's width, mirrors the tracked bars beside you.
+	center = { bars = -249, unitX = "rack", unitY = -150, chat = 190,
+		threat = { beside = "target", w = 178, rows = 4 },
+		group = { over = "chat", h = 260, party = "column", raid = "SeparateGroupsHorizontal" } },
+	-- Duel: your frames over your character's shoulders, face to face, a side bar hung under each. The fight is between
+	-- them.
+	duel = { bars = -249, unitX = "rack", unitY = 90, chat = 190, side = "hung",
+		threat = { under = "targettarget", w = 175, rows = 3 },
+		group = { over = "chat", h = 260, party = "column", raid = "SeparateGroupsHorizontal" } },
+	-- Spine: the cooldown manager lifted to your character's feet, your frames at its ends. One row of bars on the floor;
+	-- the rest shows while you point at it, over the main bar and beside it.
+	spine = { cockpit = -215, unitX = 250, unitY = -180, chat = 170,
+		threat = { under = "targettarget", w = 175, rows = 3 },
+		group = { left = true, y = -20, w = 300, h = 280, near = 165, party = "column", raid = "SeparateGroupsHorizontal" },
+		order = { "main", "bar2", "bar3" }, reveal = true },
+	-- Huddle: your party a row right under your character and a raid a band of its groups there, as tall as your
+	-- character's room leaves it (Parts.lua). Your frames out at the band's ends.
 	healer = { plays = "healer", bars = -345, unitX = 460, unitY = -150, chat = 190,
-		threat = { under = "targettarget", w = 220, rows = 3 },
+		threat = { under = "targettarget", w = 175, rows = 3 },
 		group = { under = true, w = 760, h = 200, low = true, near = 165, party = "row", raid = "SeparateGroupsVertical" } },
-	-- Healing from the side: your party and a raid left of your character, where many healers keep them, your frames
-	-- under the group's inner end and its mirror.
+	-- Sideline: your party and a raid left of your character, where many healers keep them, your frames close under
+	-- the group's inner end and its mirror.
 	healerside = { plays = "healer", bars = -345, unitX = 280, unitY = -190, chat = 190,
-		threat = { under = "targettarget", w = 220, rows = 3 },
+		threat = { under = "targettarget", w = 175, rows = 3 },
 		group = { x = -440, y = 40, w = 380, h = 340, near = 165, party = "column", raid = "SeparateGroupsHorizontal" } },
-	tank = { plays = "tank", bars = -264, unitX = 280, unitY = -140, chat = 190,
-		threat = { beside = "target", w = 220, rows = 8 },
+	-- Bulwark: your party beside your frame, the threat list beside your target's, the same width.
+	tank = { plays = "tank", bars = -264, unitX = "rack", unitY = -140, chat = 190,
+		threat = { beside = "target", w = 165, rows = 8 },
 		group = { left = true, y = -60, w = 300, h = 280, near = 165, party = "column", raid = "SeparateGroupsHorizontal" } },
-	minimal = { bars = -244, unitX = 230, unitY = -170, chat = 150,
-		threat = { under = "targettarget", w = 190, rows = 2 },
+	-- Zen: your main bar under your feet, you and your target at its two ends, level with it. The rest shows while you
+	-- point at the bars, bars 2 and 3 over the main bar and a side bar past each of your frames: one long line. The
+	-- meter in a fight.
+	zen = { bars = -244, frames = "ends", chat = 120, wing = 0.75, side = "past",
+		threat = { over = "meter", w = 220, rows = 2 },
+		group = { over = "chat", h = 260, party = "column", raid = "SeparateGroupsHorizontal" },
+		combat = true, order = { "main", "bar2", "bar3" }, reveal = true },
+	-- Minimal: your main bar under your feet, your frames close beside your character and your group outside you. The
+	-- rest shows while you point at the bars, bars 2 and 3 over the main bar and a side bar out at each side, the meter
+	-- in a fight.
+	minimal = { bars = -244, unitX = 230, unitY = -170, chat = 150, wing = 0.85,
+		threat = { under = "targettarget", w = 175, rows = 2 },
 		group = { x = -520, y = -90, w = 300, h = 260, near = 165, party = "column", raid = "SeparateGroupsHorizontal" },
 		combat = true, order = { "main", "bar2", "bar3" }, reveal = true },
-	-- Famed. As the game began: you and your target in the top left corner, your party down the edge under you.
-	throwback = { frames = "corner", chat = 190,
+	-- Throwback: as the game began. You and your target in the top left corner, your party down the edge under you, the
+	-- side bars two columns up the right.
+	throwback = { frames = "corner", chat = 190, side = "right",
 		threat = { over = "meter", w = 220, rows = 4 },
 		group = { corner = true, w = 300, h = 240, party = "column", raid = "SeparateGroupsHorizontal" } },
-	-- For a small screen: two rows along the floor, small narrow chat, your party between you and your target.
-	fineline = { frames = "low", unitX = 260, chat = 130, wing = 0.85,
-		threat = { over = "target", w = 190, rows = 3 },
-		group = { x = -470, y = 40, w = 400, h = 300, low = true, party = "row", raid = "SeparateGroupsVertical" } },
-	-- For a wide screen: the fight in the middle, chat with the meter on it and your group up the left edge, the
-	-- map and the quests down the right. The floor between them is the world's.
-	wings = { bars = -249, meter = "chat", unitX = 290, unitY = -150, chat = 160,
-		threat = { over = "meter", w = 220, rows = 4 },
+	-- Horizon: everything in one low line along the floor, you and your target at the bars' two ends, slim chat and meter.
+	horizon = { frames = "ends", chat = 120, wing = 0.85,
+		threat = { over = "meter", w = 220, rows = 3 },
 		group = { over = "chat", h = 260, party = "column", raid = "SeparateGroupsHorizontal" } },
-	-- The map in the middle. On the floor between the bars' two blocks, you over yours, your target over the other.
-	hearth = { frames = "low", map = "mid", mapHead = "foot", unitX = 300, chat = 190,
+	-- Fine Line: two rows along the floor, slim chat and meter, your party between you and your target.
+	fineline = { frames = "low", unitX = 260, chat = 130, wing = 0.85,
+		threat = { over = "target", w = 175, rows = 3 },
+		group = { x = -490, y = 60, w = 400, h = 300, low = true, party = "row", raid = "SeparateGroupsVertical" } },
+	-- Wings: the fight in the middle, chat with the meter on it and your group up the left edge, the map and the quests
+	-- down the right, a side bar upright inside each. The floor between them is the world's.
+	wings = { bars = -249, meter = "chat", unitX = "rack", unitY = -150, chat = 160, side = "edges",
+		threat = { over = "meter", w = 220, rows = 4 },
+		group = { over = "chat", h = 260, party = "row", raid = "SeparateGroupsHorizontal" } },
+	-- Hearth: the map in the middle. On the floor between the bars' two blocks, you over yours, your target over the
+	-- other. Two rows of bars either side of the map, mirrored, and the third row a column at the screen's right edge.
+	hearth = { frames = "low", map = "mid", mapHead = "foot", unitX = 300, chat = 190, edge = "bar3", mapScale = 0.75,
 		threat = { over = "meter", w = 220, rows = 4 },
 		group = { over = "chat", h = 280, party = "column", raid = "SeparateGroupsHorizontal" } },
+	-- Twin Decks: the cooldown manager on the floor between two blocks of bars, your bars left of it and your side bars
+	-- right of it, mirrored. You over your block, your target over the other. The third row a column at the right edge.
+	twin = { frames = "low", middle = 300, unitX = 300, chat = 190, edge = "bar3",
+		threat = { over = "meter", w = 220, rows = 4 },
+		group = { over = "chat", h = 280, party = "column", raid = "SeparateGroupsHorizontal" } },
+	-- Tavern: chat and a second chat window mirrored in the bottom corners, the meter on the second's roof in a fight.
+	-- Your frames on the bars' shoulders, your group on chat. (The corners a little slim: the meter's roof stands tall,
+	-- and your frames stay clear of it.)
+	tavern = { frames = "low", unitX = 280, meter = "second", combat = true, chat = 170, wing = 0.7,
+		threat = { over = "meter", w = 220, rows = 3 },
+		group = { over = "chat", h = 280, party = "column", raid = "SeparateGroupsHorizontal" } },
+	-- Porch: the lower third holds everything. Tall wide chat and meter, a side bar along each roof, you on chat's and
+	-- your target on the meter's.
+	porch = { frames = "roofs", chat = 240, wing = 1.1, side = "roofs",
+		threat = { over = "target", w = 175, rows = 3 },
+		group = { corner = true, w = 300, h = 240, party = "column", raid = "SeparateGroupsHorizontal" } },
+	-- Compass: the map in the top left with your group under it, a tower each side of the sky: the quests the other.
+	compass = { frames = "low", map = "west", mapHead = "top", unitX = 280, chat = 190,
+		threat = { over = "meter", w = 220, rows = 4 },
+		group = { corner = true, w = 300, h = 240, party = "column", raid = "SeparateGroupsHorizontal" } },
+	-- Lifeline: healing from the corner. Your group on chat's roof, your frames on the bars.
+	lifeline = { plays = "healer", frames = "low", unitX = 280, chat = 170,
+		threat = { over = "meter", w = 220, rows = 3 },
+		group = { over = "chat", h = 300, party = "row", raid = "SeparateGroupsHorizontal" } },
 }
 -- The ways with the map low: the layout's own table, the map in the bottom right corner.
 for base, low in pairs(C.LOW) do
@@ -256,10 +341,34 @@ for base, low in pairs(C.LOW) do
 end
 -- The bars a layout is drawn for: its rows and its side bars as it is first shown and first worn, yours to change
 -- after. Only what isn't every bar is said here.
-C.WEARS = { fineline = { rows = 2 }, finelinelow = { rows = 2 } }
+C.WEARS = { horizon = { rows = 2, left = false, right = false }, horizonlow = { rows = 2, left = false, right = false },
+	twin = { rows = 2 }, fineline = { rows = 2 }, finelinelow = { rows = 2 } }
 function C.Wears(style)
 	local w = C.WEARS[style]
 	return { rows = w and w.rows or #C.ORDER, left = not (w and w.left == false), right = not (w and w.right == false) }
+end
+-- Which of your bars were set by hand on `style`: the ones that stand otherwise than it is drawn with.
+--   C.SetByHand(style, rows, left, right) -> { rows =, left =, right = } (true for each set by hand)
+function C.SetByHand(style, rows, left, right)
+	local was = C.Wears(style)
+	return { rows = rows ~= nil and rows ~= was.rows or nil, left = (left and true or false) ~= was.left or nil,
+		right = (right and true or false) ~= was.right or nil }
+end
+-- The bars a layout picked comes with: its own, but for what you set by hand (`set`, as C.SetByHand gives it), which
+-- stands through every layout picked after.   C.Carry(to, rows, left, right, set) -> rows, left, right
+function C.Carry(to, rows, left, right, set)
+	local wears = C.Wears(to)
+	set = set or {}
+	if set.rows then wears.rows = rows end
+	if set.left then wears.left = left and true or false end
+	if set.right then wears.right = right and true or false end
+	return wears.rows, wears.left, wears.right
+end
+-- A layout with the map or the cooldown manager in the middle (twin, hearth): the side bars are rows of a deck right
+-- of it, as many as the bars' rows left of it (one beside one row, both beside two).
+function C.Mid(style)
+	local role = C.ROLE[style]
+	return role ~= nil and (role.map == "mid" or role.middle ~= nil)
 end
 -- The role a layout is made for: "healer", "tank" or nil.
 function C.Plays(style)
@@ -316,37 +425,44 @@ C.SAME = 0.01 -- closer than this, a frame read back stands where it was put
 C.HOUSING_LEVEL, C.BRACKETS, C.PLACEHOLDER = 30, 10, 300
 C.SHELF = C.SEAM             -- between the floor and what lies under it
 C.DECK = Shy.HUD.COLUMN     -- deck width: the column's (the map's panel, the quests)
-C.RACK_COLUMNS, C.RACK_ROWS = 2, 6
--- The flanks' racks are sized as beside two rows of bars and the plates on them, however many rows are on: the shape
--- they had while bars grew with you. Beside three they'd stretch tall, with small buttons.
-C.FLANK_ROWS = 2
--- The rack shapes (columns, rows) the console once chose among, the one filling its wing best (Shape). Kept to
--- tell a console set up with another shape than it has now (rack.reshaped).
-C.RACK_SHAPES = { { 2, 6 }, { 3, 4 }, { 4, 3 }, { 6, 2 } }
-C.SHELF_COLUMNS = 6          -- buttons across a shelf (the open console's side bars)
--- The one shape each console's side bars keep, whatever is on, at every size, with your frames or without: the
--- number row reads across it, so a shape that moved would move your keys. Only the buttons' size fits the room.
--- The console's stand at its wings' ends, two across: the one shape with room for both on every screen. The open
--- one's are shelves at the bars' size (`shelf`).
-C.RACK_SHAPE = { console = { 2, 6 }, flanks = { 3, 4 }, open = { C.SHELF_COLUMNS, 2, shelf = true } }
-for _, style in ipairs(C.BOARD_ORDER) do C.RACK_SHAPE[style] = { 4, 3 } end
--- A screen too narrow for that shape beside chat and the meter: the tighter ones tried after it, in this order, so
--- a side bar that is on always has a rack. One shape a screen, for both bars; each reads 1 at the top left, across,
--- then down. C.LADDER: each console's rungs.
-C.RACK_TIGHTER = { { 4, 3 }, { 3, 4 }, { 2, 6 } }
-C.LADDER = {}
-for style, shape in pairs(C.RACK_SHAPE) do
-	local rungs = { shape }
-	for _, tighter in ipairs(C.RACK_TIGHTER) do
-		if tighter[1] < shape[1] then rungs[#rungs + 1] = tighter end
-	end
-	C.LADDER[style] = rungs
+-- The side bars follow the rows they stand with, so your bars are always one block in the middle. Both on beside two
+-- rows or three: a rack each side, level with the rows, six across and two down or four across and three down (the
+-- number row reads across it). One alone, or beside one row: rows of the housing, over the bars. A rack never stands
+-- on one side only. Racks with no room beside chat and the meter at their least become rows too.
+-- Open Floor's are shelves: six across and two down beside two rows or three, on the floor, at the bars' own size
+-- (C.OWN_SIZE: never smaller; with no room for that they become rows).
+-- Side Racks' are tall: three across and four down, on the floor, no taller than the bars with your frames on them
+-- (C.TALL). Bookends' are taller still and stand past chat and the meter, whatever rows are on (C.OUTER).
+--   C.SideShape(rows, sides, style) -> { columns, rows }, or nil for rows under the bars
+C.SIDE_SHAPE = { [2] = { 6, 2 }, [3] = { 4, 3 } }
+C.SHELVES = { [2] = { 6, 2 }, [3] = { 6, 2 } }
+C.TALL = { [2] = { 3, 4 }, [3] = { 3, 4 } }
+C.SIDE_SHAPES = { open = C.SHELVES, flanks = C.TALL }
+C.OUTER = { bookends = { 2, 6 } }
+C.OWN_SIZE = { open = true }
+-- Where a layout's two side bars stand when that isn't beside the rows (its role.side): the shape each has there, across
+-- and down. With one bar on they are rows as anywhere, and with no room there (Stands.Fit) racks beside the rows.
+--   roofs   one along the top of chat and one along the meter's, the window's width. Each follows its window (Rack.lua)
+--   hung    one under your frame and one under your target's, docked there (Bars.lua)
+--   right   two columns side by side at the screen's right, left of the map's column
+--   edges   a column inside each side of the screen, mirrors: past chat at the left, as far in at the right
+--   past    past your frames at the bars' two ends, level with the rows and in the shape racks beside them have
+--           (C.SideShape): one long line. Always at the bars' own size
+C.STANDS = { roofs = { 12, 1 }, hung = { 4, 3 }, right = { 1, 12 }, edges = { 1, 12 } }
+C.ROOF_LEAST = 60    -- the least size of a bar's buttons on a window's roof: the window is as wide as that at Compact
+C.LONE = { right = true, edges = true, past = true }   -- beside nothing they could slide to: no drawer
+C.AURAS = 120        -- the buffs' room under the screen's top, for a plan made without the map's size
+C.THREAT_ROOM = 150  -- the room the threat meter takes on the meter's roof, under the columns at the right
+function C.SideShape(rows, sides, style)
+	if sides < 2 then return nil end
+	return (C.SIDE_SHAPES[style] or C.SIDE_SHAPE)[rows]
 end
 C.BUTTONS = 12               -- across a bar
 -- Bottom bars from the floor up: the main bar is the top row (the reverse of Blizzard's default stack).
 C.ORDER = { "bar3", "bar2", "main" }
--- The stack: the side bars are rows too, under the bottom bars (the first side bar, for food and potions, lowest).
-C.STACK_ORDER = { "right", "left", "bar3", "bar2", "main" }
+-- The side bars as rows (C.SideShape gives them no racks): over the bottom bars, as the game stacks its bars over
+-- the main one. The left on top: your keys' number row stands over Shift's, and both over the hand's bars.
+C.STACK_ORDER = { "bar3", "bar2", "main", "right", "left" }
 -- Unscaled action button slot (ActionBarButtonContainerTemplate, Blizzard_ActionBar/Shared/ActionBarTemplate.xml).
 C.BUTTON = 45
 -- The game's gryphons at the main bar's ends (Camelot's MainMenuBarEndCaps): each 154 x 95, as big as the game draws
@@ -410,6 +526,18 @@ end
 C.HEAD = Shy.UI.HEAD_STRIP + Shy.UI.LINE
 C.PULL = Shy.UI.FOLDED
 C.GRIP = 2 * C.PAD + C.SEAM
+
+-- The housing's reach (the sides one width, so the console stays symmetric): the look's pads (Shy.Housings.Pads:
+-- where its art ends and the margin past it). Returns the three as words: whoever plans keeps them, so a new look
+-- plans again.
+function C.Refit()
+	if not Shy.Housings then return C.PAD .. ":" .. C.LIP .. ":" .. C.RIM end
+	local l, t, r, b = Shy.Housings.Pads()
+	C.PAD, C.LIP, C.RIM = max(l, r), t, b
+	C.GRIP = 2 * C.PAD + C.SEAM
+	return C.PAD .. ":" .. C.LIP .. ":" .. C.RIM
+end
+C.Refit()
 
 -- The system column's rows, from `now`: the screen (screen, height), the minimap (map.width, map.height,
 -- a seam in from the top right corner) and the rows (column.menu, column.bags: RowFit's, or nil for none).
@@ -509,7 +637,7 @@ function C.Host(g, side)
 		local by = side < 0 and g.meter and g.meter.art or g.low
 		return { by[1], row[2], by[3], row[4] }
 	end
-	if not C.CORNERS[g.style] then
+	if g.rack.kind == "rack" then
 		if side > 0 and g.meter then return g.meter.art end
 		if side < 0 and g.chat then return g.chat.art end
 	end
@@ -522,9 +650,14 @@ end
 -- (Drawers.lua). nil with no rack there.
 function C.Grip(g, side)
 	local r = g.rack and g.rack.rects and g.rack.rects[side]
-	if not r then return nil end
-	local centre = (side > 0 and r[1] or r[3]) - side * C.SEAM / 2
+	if not r or C.LONE[g.stand] then return nil end
 	local host = C.Host(g, side)
+	-- (On a window's roof, or under your frame: the seam lies along it.)
+	if g.stand then
+		local line = g.stand == "roofs" and r[2] - C.SEAM / 2 or r[4]
+		return { r[1], line - C.GRIP / 2, r[3], line + C.GRIP / 2 }, g.stand == "roofs" and "bottom" or "top"
+	end
+	local centre = (side > 0 and r[1] or r[3]) - side * C.SEAM / 2
 	return { centre - C.GRIP / 2, host[2], centre + C.GRIP / 2, host[4] }
 end
 
@@ -541,16 +674,7 @@ end
 -- Frame rectangle in UIParent units as left, bottom, right, top. nil when off
 -- screen, false when the rect is secret (it can be, when the anchoring is).
 function C.Rect(frame)
-	local visible = frame:IsVisible()
-	if issecretvalue(visible) then return false end
-	if not visible then return nil end
-	local left, bottom, width, height = frame:GetScaledRect()
-	if left == nil then return nil end
-	if issecretvalue(left) or issecretvalue(bottom) or issecretvalue(width) or issecretvalue(height) then return false end
-	local originX, originY = UIParent:GetScaledRect()
-	local scale = UIParent:GetEffectiveScale()
-	left, bottom = (left - originX) / scale, (bottom - originY) / scale
-	return left, bottom, left + width / scale, bottom + height / scale
+	return UI.ScreenRect(frame)
 end
 
 -- Housing rect around a block of bars. `head` overrides the top lip (see Build).
@@ -587,7 +711,7 @@ local function Fit(room, rows, limits, cap)
 	return max(limits.iconSize[1], min(limits.iconSize[2], cap or limits.iconSize[2], percent))
 end
 
--- The shape of a rack for `room` of height: of `shapes` (C.RACK_SHAPES unless said), one that fits
+-- The shape of a rack for `room` of height: of `shapes`, one that fits
 -- before any that overflows; of those, the one whose rows fill the most of it
 -- (a wing's worth of tiny buttons with bands of housing above and below is no
 -- rack), fills within a twentieth counting as equal; then the bigger buttons,
@@ -597,7 +721,7 @@ end
 local NEAR = 0.05
 local function Shape(room, limits, cap, least, shapes)
 	local best
-	for _, shape in ipairs(shapes or C.RACK_SHAPES) do
+	for _, shape in ipairs(shapes) do
 		local percent = Fit(room, shape[2], limits, cap)
 		if least then percent = max(percent, min(least, cap or limits.iconSize[2])) end
 		local block, width = Upright(percent, shape[1], shape[2])
@@ -613,52 +737,175 @@ local function Shape(room, limits, cap, least, shapes)
 	return best.percent, best.columns, best.rows, best.block, best.width, best.fits
 end
 
--- The room a rack fills beside the housing, floor to the plates' top, less its two rims, whatever is on: the
--- flanks' as beside their rows (g.topFlank), the layouts by role's as beside every row (g.topAll).
--- (The open one's, where its shelves have no room: as tall as the bars alone, with your frames on them or not, so
--- the same shape and size stand either way.)
+-- The room a rack fills beside the housing: the rows' own height, so it stands level with them. A tall one (C.TALL)
+-- has the height of your frames on the bars too.
 function C.RackRoom(g)
-	local top = g.style == "flanks" and g.topFlank or g.topAll
-	return top + (g.style == "open" and 0 or g.plates) - g.floor - 2 * C.RIM
+	return g.block + (C.SIDE_SHAPES[g.style] == C.TALL and g.plates or 0) + C.EPS
 end
--- A racked layout's racks: its shape on this screen (g.rackShape, the rung picked; else its own, C.RACK_SHAPE) at
--- the buttons' size that fills their room.
+-- The side bars' racks: their shape (g.rackShape, C.SideShape's) at the buttons' size that fills their room, no bigger
+-- than a narrow screen leaves room for (g.rackPercent).
 -- -> percent, columns, rows, block height, housing width, whether it fits their room
 function C.Racks(g, limits)
-	return Shape(C.RackRoom(g), limits, C.ICON, nil, { g.rackShape or C.RACK_SHAPE[g.style] })
+	if g.outer or g.stand then   -- (not beside the rows: the size was fitted already, OuterFit and Stands.Fit)
+		local percent, columns, rows = g.rackPercent, g.rackShape[1], g.rackShape[2]
+		local block, width = Upright(percent, columns, rows)
+		return percent, columns, rows, block, width, true
+	end
+	return Shape(C.RackRoom(g), limits, g.rackPercent or C.ICON, nil, { g.rackShape })
 end
 
--- How wide a console's side bars are beside the housing as `shape` (a rack's or a shelf's housing, without the seam
--- to it), and whether that shape fits the height they have.
-local function Across(g, limits, shape)
-	if shape.shelf then return C.SHELF_COLUMNS * g.button + (C.SHELF_COLUMNS - 1) * g.gap + 2 * C.PAD, true end
-	local was = g.rackShape
-	g.rackShape = shape
-	local _, _, _, _, width, fits = C.Racks(g, limits)
-	g.rackShape = was
-	return width, fits
+-- How wide the side bars beside the housing are (a rack's housing, without the seam to it); 0 with none.
+local function Beside(want, g)
+	if not g.rackShape or g.stand then return 0 end
+	local _, _, _, _, width = C.Racks(g, want.limits)
+	return width
 end
 
--- The shape a corner console's side bars take on this screen: the first rung of its ladder (C.LADDER) that fits
--- their height and that `fits` beside (its width given). None does: its own, and the bars go without a rack.
--- Kept as g.rackShape, its place on the ladder as g.rung (nil: none fits).
-local function Rung(want, g, fits)
-	local ladder = C.LADDER[g.style]
-	g.rackShape, g.rung = C.RACK_SHAPE[g.style], nil
-	for i, shape in ipairs(ladder) do
-		local width, tall = Across(g, want.limits, shape)
-		if tall and fits(width) then
-			g.rackShape, g.rung = shape, i
-			break
+-- The buttons' size racks of `shape` take beside the housing on this screen, with chat and the meter at their least
+-- past them (and a low map's width in its corner): the bars' own, or a step smaller at a time on a narrow screen, so
+-- the shape and your keys on it stay. nil: none fits. core: the housing's half width with the gryphons' room.
+-- How far past the bars and their racks your frames reach in a layout that stands them at the bars' ends
+-- (role.frames = "ends"): the wider of your frame and your target's, a gap off. 0 in any other.
+C.ENDS_GAP = 8
+function C.EndsReach(want, role)
+	if not (role and role.frames == "ends") then return 0 end
+	local units = want.units or (ns.Parts and ns.Parts.UNITS) or {}
+	local p, t = units.player or { 0 }, units.target or { 0 }
+	return C.ENDS_GAP + max(p[1], t[1])
+end
+
+-- The least width chat and the meter take, with their art.
+local function LeastWing(want)
+	local limits = want.limits
+	local cl, _, cr = Reach(want.chat)
+	local ml, _, mr = Reach(want.meter)
+	return max(limits.chatWidth[1] + cl + cr, want.meter and limits.meterWidth[1] + ml + mr or 0)
+end
+
+-- own: only at the bars' own size (C.OWN_SIZE), never a step smaller. shouldered: your frames aren't at the bars' ends.
+local function RacksFit(want, role, shape, core, corners, own, shouldered)
+	local limits = want.limits
+	local least = LeastWing(want)
+	if role and role.map == "low" and want.low then least = max(least, want.low.width) end
+	if not shouldered then core = core + C.EndsReach(want, role) end
+	local room = floor(want.screen / 2 - (corners and C.CORNER or 0) - core - 2 * C.SEAM) - least + C.EPS
+	local step = limits.iconSize[3] or 1
+	for percent = C.ICON, own and C.ICON or limits.iconSize[1], -step do
+		local _, across = Upright(percent, shape[1], shape[2])
+		if across <= room then return percent end
+	end
+	return nil
+end
+
+-- A wing `tall` high as the windows can stand: never under their smallest; a whole number, rounded up so the
+-- housing never drops onto its top row; the meter's a slider step, rounded up to one so both wings share the roof.
+local function Stand(want, tall)
+	local limits = want.limits
+	local _, ct, _, cb = Reach(want.chat)
+	local _, mt, _, mb = Reach(want.meter)
+	tall = max(tall, limits.chatHeight[1] + ct + cb)
+	if want.meter then tall = max(tall, limits.meterHeight[1] + mt + mb) end
+	tall = math.ceil(tall - C.EPS)
+	if want.meter then
+		local step = limits.meterHeight[3] or 1
+		local height = math.ceil((tall - mt - mb) / step - C.EPS) * step
+		tall = min(height, limits.meterHeight[2]) + mt + mb
+	end
+	return tall
+end
+
+-- The housing's top with every row of bars on (C.ORDER's), and the roof over it: level with your frames' top, or a
+-- step under the housing's.
+local function EveryRow(g)
+	local rows = #C.ORDER
+	return g.floor + C.RIM + g.under + rows * g.button + (rows - 1) * g.between + C.LIP
+end
+local function Roof(g) return g.plates > 0 and g.plates or -C.STEP end
+
+-- The racks past chat and the meter (C.OUTER), sized to the height the wings stand with every row of bars on, so rows
+-- coming and going never move them. -> the buttons' size; nil where no least wing fits between them and the bars.
+-- core: the housing's half width with the gryphons' room.
+local function OuterFit(want, g, size, core)
+	local shape = C.OUTER[g.style]
+	local tall = Stand(want, EveryRow(g) + Roof(g) + size.rise - g.floor)
+	local percent, _, _, _, across = Shape(tall - C.RIM - C.LIP + C.EPS, want.limits, C.ICON, nil, { shape })
+	if core + C.SEAM + LeastWing(want) + C.SEAM + across > want.screen / 2 + C.EPS then return nil end
+	return percent
+end
+
+-- A rack of three rows (four across) at the bars' own size: its housing's width. The line your frames stand on in a
+-- layout that centres them over the racks (role.unitX = "rack"), racks or not.
+function C.RackWidth()
+	local _, width = Upright(C.ICON, C.SIDE_SHAPE[3][1], C.SIDE_SHAPE[3][2])
+	return width
+end
+
+-- The side bars away from the rows (C.STANDS).
+local Stands = {}
+
+-- The top of chat and the meter in a layout by role: the role's own height at Roomy, risen or lowered by the size
+-- picked as the classic layouts are.
+function Stands.WingTop(want, role, size)
+	local base = C.SIZES[C.DEFAULT].rise
+	local k = C.RoleScale(want.height)
+	return C.CORNER + (want.footStack or 0) + Stand(want, Round((role.chat + size.rise - base) * k))
+end
+
+-- The room a column at the screen's side has, its foot and its top. At the right it stands over the meter and the
+-- threat meter on its roof; both sides end under the buffs.
+function Stands.Span(want, role, size, kind)
+	local low = C.CORNER + (want.footStack or 0)
+	if kind == "right" then low = Stands.WingTop(want, role, size) + 2 * C.SEAM + C.THREAT_ROOM end
+	local P, auras = ns.Parts, C.AURAS
+	if want.map and P and P.AuraRows then auras = select(3, P.AuraRows(want)) * P.CELL end
+	return low, (want.height or C.ROLE_BASE) - C.CORNER - (want.topStack or 0) - auras - C.SEAM
+end
+
+-- Your frames' line in a layout that centres them over the racks' line, and half the wider one's width.
+function Stands.Frames(want, core)
+	local units, plain = want.units or {}, ns.Parts and ns.Parts.UNITS or {}
+	local p, t = units.player or plain.player or { 178, 60 }, units.target or plain.target or { 175, 56 }
+	return core + C.SEAM + C.RackWidth() / 2, max(p[1], t[1]) / 2, p[2]
+end
+
+-- The buttons' size the side bars take at their stand: the largest step there is room for, nil with none.
+-- shape: the side bars' there. core: the housing's half width with the gryphons' room.
+function Stands.Fit(want, role, size, core, shape)
+	local kind, limits = role.side, want.limits
+	local half = want.screen / 2
+	local Fits
+	if kind == "roofs" then
+		local _, narrow = Upright(C.ROOF_LEAST, shape[1], shape[2])
+		local wing = min(max(Round(size.wing * (role.wing or 1)), math.ceil(narrow)), floor(half - C.CORNER - core - C.SEAM))
+		local least = LeastWing(want)
+		Fits = function(_, width) return width <= wing and width >= least end
+	elseif kind == "hung" then
+		-- (Only clear of the column under the map: there your frames come down for the quests' room.)
+		local x, wide = Stands.Frames(want, core)
+		if x + max(wide, C.RackWidth() / 2) > half - C.CORNER - C.DECK - C.SEAM then return nil end
+		return C.ICON
+	elseif kind == "past" then
+		-- (Chat and the meter give way first, to their least, or to the low map's width.)
+		local least = max(LeastWing(want), role.map == "low" and want.low and want.low.width or 0)
+		local room = half - C.CORNER - least - C.SEAM - core - C.EndsReach(want, role) - C.ENDS_GAP
+		return select(2, Upright(C.ICON, shape[1], shape[2])) <= room + C.EPS and C.ICON or nil
+	else
+		local low, high = Stands.Span(want, role, size, kind)
+		local x, wide = Stands.Frames(want, core)
+		local inner = half - C.CORNER - C.DECK - C.SEAM
+		if kind == "edges" then
+			inner = half - C.CORNER - max(Round(size.wing * (role.wing or 1)), C.DECK, want.low and want.low.width or 0) - C.SEAM
+		end
+		Fits = function(block, width)
+			local across = kind == "right" and 2 * width + C.SEAM or width
+			local clear = kind == "edges" and x + wide + C.SEAM or core + C.SEAM
+			return inner - across >= clear and C.RIM + block + C.LIP <= high - low
 		end
 	end
-end
-
--- How wide the side bars beside the housing are in a corner layout (a flank's or a shelf's housing, without
--- the seam to it); 0 where the layout has none beside it (the stack) or none is on.
-local function Beside(want, g)
-	if not (want.rackLeft or want.rackRight) or not g.rackShape then return 0 end
-	return (Across(g, want.limits, g.rackShape))
+	for percent = C.ICON, limits.iconSize[1], -(limits.iconSize[3] or 1) do
+		if Fits(Upright(percent, shape[1], shape[2])) then return percent end
+	end
+	return nil
 end
 
 -- The corner layouts' chat and meter: mirrors of each other in the screen's bottom corners, each a seam
@@ -680,30 +927,36 @@ local function Corners(want, g, size)
 	-- (The map in the middle, the bars a block either side of it: the middle reaches as far as the left block does.)
 	local core = (g.x and -g.housing.left or g.housing.right) + g.cap
 	local function Room(inner) return floor(half - C.CORNER - inner - C.SEAM) end
-	-- The side bars' shape: the widest of the console's ladder a least wing fits beside (and a map in the corner,
-	-- which keeps its width).
-	if not g.x and C.LADDER[g.style] and (want.rackLeft or want.rackRight) then
-		local corner = g.role and g.role.map == "low" and want.low and want.low.width or 0
-		local need = max(least, corner)
-		Rung(want, g, function(across) return Room(core + C.SEAM + across) >= need end)
-	end
 	local bars = g.x and 0 or Beside(want, g)
-	local racks = bars > 0 and core + C.SEAM + bars or core
+	-- (Your frames over the racks' line (role.unitX = "rack"): with no racks the wings still keep clear of it, so your
+	-- frames stand where they would with racks. A narrow screen gives it to the wings, as below.)
+	if bars == 0 and not g.x and g.role and g.role.unitX == "rack" then bars = C.RackWidth() end
+	-- (Your frames at the bars' ends stand past them: the wings keep clear of them too, and of a side bar past them.)
+	local ends = g.shouldered and 0 or C.EndsReach(want, g.role)
+	if g.stand == "past" then ends = ends + C.ENDS_GAP + select(5, C.Racks(g, limits)) end
+	local racks = (bars > 0 and core + C.SEAM + bars or core) + ends
 	local small = g.plates > 0 and want.beside and max(want.beside.left or 0, want.beside.right or 0) or 0
 	local room = Room(max(racks, small > 0 and core + C.SEAM + small or core))
 	if small > 0 and room < least then
 		g.roofed = true
 		room = Room(racks)
 	end
-	if room < least then room = Room(core) end
+	if room < least then room = Room(core + ends) end
 	-- (A layout's own share of the size's width: role.wing.)
 	local wing = min(Round(size.wing * (g.role and g.role.wing or 1)), room)
+	-- (A side bar along each roof: the window is as wide as the bar, whose buttons move in steps.)
+	if g.stand == "roofs" then wing = floor(select(5, C.Racks(g, limits))) end
 	-- The map away from the top right (want.low, the layout's map). "low": the bottom right corner is the map's, and
 	-- the meter stands on its roof at its width, as tall as it would stand in the corner. "mid": on the floor in
-	-- the middle, between the bars' two blocks.
+	-- the middle, between the bars' two blocks. "west": the top left corner, under the bars stacked on the screen's
+	-- top edge (want.topStack). In a group (want.grouped) the raid manager's tab is at the screen's edge there: the
+	-- map stands past it, in line with the group's column.
 	local low, where = want.low, g.role and g.role.map
 	if low and where == "mid" then
 		g.low = { -low.width / 2, g.housing.bottom, low.width / 2, g.housing.bottom + low.height }
+	elseif low and where == "west" then
+		local l, top = -half + C.CORNER + (want.grouped and C.RAID_TAB + C.SEAM or 0), (want.height or C.ROLE_BASE) - C.CORNER - (want.topStack or 0)
+		g.low = { l, top - low.height, l + low.width, top }
 	elseif low then
 		g.low = { half - C.CORNER - low.width, C.CORNER + g.lift, half - C.CORNER, C.CORNER + g.lift + low.height }
 	end
@@ -719,25 +972,39 @@ local function Corners(want, g, size)
 		bottom = C.CORNER + lift + cb + fa,
 	}
 	g.chat.art = Art(g.chat.right - width, g.chat.bottom, width, g.chat.height, want.chat)
-	-- The meter: the bottom right corner's (on the low map's roof), or on chat's roof at its width (role.meter).
+	-- A second chat window's home (role.meter = "second"): chat's mirror in the bottom right corner, the window's own
+	-- rect { left, bottom, width, height } from the screen's middle and its art's.
+	g.second = nil
+	if g.role and g.role.meter == "second" then
+		local l = half - C.CORNER - (g.chat.art[3] - g.chat.art[1])
+		g.second = { left = l + cl, bottom = g.chat.bottom, width = width, height = g.chat.height,
+			art = { l, g.chat.art[2], half - C.CORNER, g.chat.art[4] } }
+	end
+	-- The meter: the bottom right corner's (on the low map's roof), or on chat's roof at its width (role.meter), or on
+	-- the second chat's.
 	local stacked = g.role and g.role.meter == "chat"
+	local on = stacked and g.chat.art or g.second and g.second.art
+	-- (On a window's roof, only the bars docked under the meter itself ask for room there: want.roofFacts.)
+	local fm = on and (want.roofFacts or 0) or fa
 	if want.meter then
 		local step = limits.meterHeight[3] or 1
-		local height = math.ceil((line - C.CORNER - lift - mt - mb - (stacked and 2 or 1) * fa) / step - C.EPS) * step
-		local across = stacked and g.chat.art[3] - g.chat.art[1] or (low and low.width or wing)
+		local height = math.ceil((line - C.CORNER - lift - mt - mb - (on and fa or 0) - fm) / step - C.EPS) * step
+		local across = on and on[3] - on[1] or (low and low.width or wing)
 		local meterWidth = Clamp(across - ml - mr, limits.meterWidth)
 		g.meter = {
 			width = meterWidth,
 			height = min(max(height, limits.meterHeight[1]), limits.meterHeight[2]),
-			left = stacked and g.chat.art[1] + ml or half - C.CORNER - mr - meterWidth,
-			bottom = (stacked and g.chat.art[4] + C.SEAM or low and g.low[4] + C.SEAM or C.CORNER + lift) + mb + fa,
+			left = on and on[1] + ml or half - C.CORNER - mr - meterWidth,
+			bottom = (on and on[4] + C.SEAM or low and g.low[4] + C.SEAM or C.CORNER + lift) + mb + fm,
 		}
 		g.meter.art = Art(g.meter.left, g.meter.bottom, g.meter.width, g.meter.height, want.meter)
 		-- (The top of what stands in the bottom left corner, where chat isn't the last of it.)
 		if stacked then g.leftTop = g.meter.art[4] end
 	end
-	-- What stands in the bottom right corner, highest: the meter, the low map, or nothing (nil).
-	g.corner = g.meter and not stacked and g.meter.art or (low and g.low) or nil
+	-- What stands in the bottom right corner, highest: the meter, the low map, or nothing (nil). (The second chat
+	-- with the meter on it: the two as one.)
+	g.corner = g.second and { g.second.art[1], g.second.art[2], g.second.art[3], g.meter and g.meter.art[4] or g.second.art[4] }
+		or g.meter and not stacked and g.meter.art or (low and g.low) or nil
 	g.wings = { left = g.chat.art[1], right = g.corner and g.corner[3] or g.housing.right + g.cap }
 	-- It begins here: or the screen's edge.
 	g.cornerLeft = g.corner and min(g.corner[1], low and g.low[1] or g.corner[1]) or half - C.CORNER
@@ -754,7 +1021,7 @@ local function Decked(want, g)
 	local l, r = -h.right, -h.left
 	local both = want.rackLeft and want.rackRight
 	local lower = h.bottom + C.RIM
-	local upper = both and lower + g.pitch or lower
+	local upper = both and lower + g.lane or lower
 	local top = upper + g.button + C.LIP
 	local block = { l, h.bottom, r, top }
 	g.rack = {
@@ -780,39 +1047,6 @@ local function Capped(g)
 	return { left = h.left - g.cap, right = h.right + g.cap, bottom = h.bottom, top = h.top }
 end
 
--- Open: a shelf of six at either end of the housing, one row beside a single bar, two beside more.
-local function Shelves(want, g)
-	local half = want.screen / 2
-	local h = Capped(g)
-	local lines = g.shown > 1 and 2 or 1
-	local shelf = C.SHELF_COLUMNS * g.button + (C.SHELF_COLUMNS - 1) * g.gap
-	local rackWidth = shelf + 2 * C.PAD
-	local bottom = g.floor + C.RIM + g.under
-	local top = bottom + lines * g.button + (lines - 1) * g.gap + C.LIP
-	-- A shelf needs room between the housing and what stands in the corner on its side.
-	local leftOuter = h.left - C.SEAM - rackWidth
-	local rightOuter = h.right + C.SEAM + rackWidth
-	local rightLimit = g.meter and g.meter.art[1] or half - C.CORNER
-	local left = want.rackLeft and leftOuter - C.SEAM >= g.chat.art[3] - C.EPS or false
-	local right = want.rackRight and rightOuter + C.SEAM <= rightLimit + C.EPS or false
-	g.rack = {
-		kind = "shelf", flat = true, columns = C.SHELF_COLUMNS, rows = lines,
-		percent = C.ICON, width = rackWidth, bottom = bottom,
-		lines = lines, icons = C.SHELF_COLUMNS * lines,
-		foot = h.bottom, top = top,
-		left = left and true or false, right = right and true or false,
-		-- Where each shelf's bar stands: its inner edge and its bottom.
-		slots = { [1] = { h.right + C.SEAM + C.PAD, bottom }, [-1] = { h.left - C.SEAM - C.PAD, bottom } },
-	}
-	g.rack.rects = {
-		[1] = right and { h.right + C.SEAM, h.bottom, rightOuter, top } or nil,
-		[-1] = left and { leftOuter, h.bottom, h.left - C.SEAM, top } or nil,
-	}
-	g.left = left and leftOuter or h.left
-	g.right = right and rightOuter or h.right
-	g.deck = { left = g.chat.art[1], beside = false }
-end
-
 -- Stack: the side bars are rows of the housing (Build gave them rows), with no housing of their own.
 local function Stacked(want, g)
 	local h = g.housing
@@ -822,26 +1056,33 @@ local function Stacked(want, g)
 		lines = 1, icons = C.BUTTONS,
 		foot = h.bottom, top = h.top,
 		left = want.rackLeft and true or false, right = want.rackRight and true or false,
-		slots = { [1] = { -g.width / 2, g.rows.right }, [-1] = { g.width / 2, g.rows.left } },
+		-- (A side bar with no row has no slot: it isn't on, and nothing keeps a row for it.)
+		slots = { [1] = g.rows.right and { -g.width / 2, g.rows.right } or nil,
+			[-1] = g.rows.left and { g.width / 2, g.rows.left } or nil },
 		rects = {},
 	}
 	g.left, g.right = h.left - g.cap, h.right + g.cap
 	g.deck = { left = g.chat.art[1], beside = false }
 end
 
--- Flanks (and the racks of the layouts by role, and the open one's where its shelves have no room): racks a seam
+-- Flanks (and the racks of every layout but the map in the middle's): racks a seam
 -- off the housing's sides, in the shape the screen has room for (g.rackShape), standing on the
 -- floor like it (by role, the bars' raised floor), no taller than the bars and the plates on them, at most the
--- bars' size. A flank needs room between the housing and what stands in the corner on its side.
+-- bars' size. A flank needs room between the housing and what stands in the corner on its side. Open Floor's shelves
+-- are racks too (C.SHELVES), on the floor at the bars' own size.
 local function Flanks(want, g)
 	local half = want.screen / 2
 	local h = Capped(g)
 	local percent, columns, rows, block, width = C.Racks(g, want.limits)
-	-- By role the bars hang from the housing's top, so fewer rows lift the floor. The racks stay where every row
-	-- has them, so nothing beside the bars moves as rows come on.
-	-- (Bars on the floor grow up from it: the racks stand on it too.)
-	local foot = (g.role and g.role.bars) and g.floor - (g.topAll - g.housing.top) or g.floor
-	local top = foot + block + 2 * C.RIM
+	-- (Level with the rows: the housing's foot and top, the buttons in its middle when a narrow screen made them smaller.)
+	local foot, top = g.floor, g.housing.top
+	local inner = foot + C.RIM + max(0, (top - foot - C.RIM - C.LIP - block) / 2)
+	-- (Open Floor's shelves and Side Racks' tall racks stand on the floor's row, as tall as their own rows: lower or
+	-- higher than the bars. B.Docked docks them beside the floor's row.)
+	if C.SIDE_SHAPES[g.style] then
+		inner = foot + C.RIM
+		top = inner + block + C.LIP
+	end
 	local leftOuter = h.left - C.SEAM - width
 	local rightOuter = h.right + C.SEAM + width
 	local rightLimit = g.cornerLeft
@@ -849,11 +1090,11 @@ local function Flanks(want, g)
 	local right = want.rackRight and rightOuter + C.SEAM <= rightLimit + C.EPS or false
 	g.rack = {
 		kind = "flank", flat = rows < columns, columns = columns, rows = rows,
-		percent = percent, width = width, bottom = foot + C.RIM,
+		percent = percent, width = width, bottom = inner,
 		lines = rows < columns and rows or columns, icons = columns * rows,
 		foot = foot, top = top,
 		left = left and true or false, right = right and true or false,
-		slots = { [1] = { h.right + C.SEAM + C.PAD, foot + C.RIM }, [-1] = { h.left - C.SEAM - C.PAD, foot + C.RIM } },
+		slots = { [1] = { h.right + C.SEAM + C.PAD, inner }, [-1] = { h.left - C.SEAM - C.PAD, inner } },
 	}
 	g.rack.rects = {
 		[1] = right and { h.right + C.SEAM, foot, rightOuter, top } or nil,
@@ -864,22 +1105,106 @@ local function Flanks(want, g)
 	g.deck = { left = g.chat.art[1], beside = false }
 end
 
--- The room round the tracked bars inside their housing: the plate's padding (c.m.pad), or more where the look's frame
--- round the housing is thicker than that (the native look's metal line round a small console), so the bars keep
--- BARS_CLEAR off its inner face (UI.LookBorder). In the plan's measure: pixels while `pixels`, else screen units, at
--- `ppu` pixels a unit. Kept as c.barsPad. Every bars' home is sized by it (Parts.lua) and laid in it (Layout.lua).
-C.BARS_CLEAR = 2
+-- Bookends: a tall rack a seam past chat's outer end and one past the meter's (past the housing with no meter), as
+-- tall as the wings, its buttons in the middle of that height. (Rack.lua keeps each by its wing as the wing stands.)
+local function Outer(want, g, tall)
+	local percent, columns, rows, block, width = C.Racks(g, want.limits)
+	local l, r = g.wings.left - C.SEAM, g.wings.right + C.SEAM
+	local inner = g.floor + C.RIM + max(0, (tall - C.RIM - C.LIP - block) / 2)
+	g.rack = {
+		kind = "rack", flat = false, columns = columns, rows = rows,
+		percent = percent, width = width, bottom = inner, block = block,   -- block: the buttons' height
+		lines = columns, icons = columns * rows,   -- upright: Edit Mode's "rows" are its columns
+		foot = g.floor, top = g.wingTop,
+		left = true, right = true,
+		slots = { [1] = { r + C.PAD, inner }, [-1] = { l - C.PAD, inner } },
+		rects = { [1] = { r, g.floor, r + width, g.wingTop }, [-1] = { l - width, g.floor, l, g.wingTop } },
+	}
+	g.left, g.right = l - width, r + width
+end
+
+-- The side bars at their stand (C.STANDS): a housing each, mirrors but for the two columns at the right.
+--   rack.by     the stand. rack.kind is "rack" on the roofs, where each follows its window as Bookends' do, else "stand"
+function Stands.Lay(want, g, size)
+	local kind, half, h = g.stand, want.screen / 2, g.housing
+	local percent, columns, rows, block, width = C.Racks(g, want.limits)
+	local tall = C.RIM + block + C.LIP
+	local left, right
+	if kind == "roofs" then
+		local function On(art)
+			local x, foot = (art[1] + art[3]) / 2, art[4] + C.SEAM
+			return { x - width / 2, foot, x + width / 2, foot + tall }
+		end
+		left = On(g.chat.art)
+		right = g.meter and On(g.meter.art) or { -left[3], C.CORNER + g.lift, -left[1], C.CORNER + g.lift + tall }
+		-- (What stands on the roofs stands on the bars now.)
+		g.leftTop = left[4]
+		local under = g.meter and g.meter.art or right
+		g.corner = { under[1], under[2], under[3], right[4] }
+	elseif kind == "hung" then
+		local x, _, high = Stands.Frames(want, h.right + g.cap)
+		local top = (want.height or C.ROLE_BASE) / 2 + g.role.unitY * g.k - high / 2 - C.SEAM
+		-- (Docked as the core docks any bar under a frame: the buttons a seam under it, the housing cut at the seam's
+		-- middle.)
+		local foot, head = top - block - C.RIM, top + C.SEAM / 2
+		left, right = { -x - width / 2, foot, -x + width / 2, head }, { x - width / 2, foot, x + width / 2, head }
+	elseif kind == "past" then
+		-- (Level with the rows: the block in the middle of their height.)
+		local x = h.right + g.cap + C.EndsReach(want, g.role) + C.ENDS_GAP
+		local foot = h.bottom + max(0, (h.top - h.bottom - tall) / 2)
+		left, right = { -x - width, foot, -x, foot + tall }, { x, foot, x + width, foot + tall }
+	else
+		-- (A column: its middle at the screen's, moved only as its room asks.)
+		local low, high = Stands.Span(want, g.role, size, kind)
+		local foot = max(low, min((want.height or C.ROLE_BASE) / 2 - tall / 2, high - tall))
+		local outer = half - C.CORNER - C.DECK - C.SEAM
+		if kind == "edges" then
+			outer = half - C.CORNER - max(g.chat.art[3] - g.chat.art[1], C.DECK, g.low and g.low[3] - g.low[1] or 0) - C.SEAM
+		end
+		right = { outer - width, foot, outer, foot + tall }
+		-- (The two columns at the right are docked: they share an edge.)
+		left = kind == "edges" and { -outer, foot, -outer + width, foot + tall }
+			or { outer - 2 * width, foot, outer - width, foot + tall }
+	end
+	local flat = rows < columns
+	g.rack = {
+		kind = kind == "roofs" and "rack" or "stand", by = kind, flat = flat, columns = columns, rows = rows,
+		percent = percent, width = width, bottom = right[2] + C.RIM, block = block,
+		lines = flat and rows or columns, icons = columns * rows,
+		foot = h.bottom, top = h.top,   -- (nothing stands beside the rows: what is over them starts at the housing)
+		left = true, right = true,
+		slots = { [1] = { right[1] + C.PAD, right[2] + C.RIM }, [-1] = { left[3] - C.PAD, left[2] + C.RIM } },
+		rects = { [1] = right, [-1] = left },
+	}
+	g.left, g.right = h.left - g.cap, h.right + g.cap
+	g.deck = { left = g.chat.art[1], beside = false }
+end
+
+-- The room round the tracked bars inside their housing: the one rule every housing keeps (Shy.Housings.Pads), where
+-- the look's art ends and the look's margin past it, as round the action bars. In the plan's measure: pixels while
+-- `pixels`, else screen units, at `ppu` pixels a unit, a whole pixel at least. Kept as c.barsPad. Every bars' home is
+-- sized by it (Parts.lua) and laid in it (Layout.lua).
 function C.BarsPad(c, ppu, pixels)
+	-- (Asked of the bars' own housing once it is made: a look's art may reach in by the kind of piece it dresses.)
 	local flap = ns.Cockpit and ns.Cockpit.flap
-	local l, t, r, b = UI.LookBorder(flap and flap.shyLook)
-	local want = Round((max(l, t, r, b) + C.BARS_CLEAR) * ppu)
-	c.barsPad = max(c.m.pad, pixels and want or want / ppu)
+	local look = flap and flap.shyLook or nil
+	local l, t, r, b
+	if Shy.Housings then
+		l, t, r, b = Shy.Housings.Pads(look)
+	else
+		l, t, r, b = UI.LookReach(look)
+		local m = max(UI.LOOK_MARGIN, tonumber(UI.LookDocks(look).margin) or UI.LOOK_MARGIN)
+		l, t, r, b = l + m, t + m, r + m, b + m
+	end
+	local want = max(1, Round(max(l, t, r, b) * ppu))
+	c.barsPad = pixels and want or want / ppu
 	return c.barsPad
 end
 
 -- The whole console from `want`:
 --   bar2, bar3        whether those bars are on
 --   rackLeft/Right    whether the side bars are on
+--   ours              the bars are ours (docked a seam apart), not the game's
 --   order             bars from the floor up, when it is to be another than the layout's
 --   under             height of what lies under the floor (XP bar)
 --   plates            ShyFrames plate height on the housing; 0 for none
@@ -891,10 +1216,11 @@ end
 --   limits            chatWidth, chatHeight, meterWidth, meterHeight, iconSize = { min, max, step }
 -- What the plan says of the side bars (g.rack), by side (1 right, -1 left):
 --   left, right       whether that side's bar has a place: slots[side] = { its inner edge, its foot }
---   rects[side]       the frame round it, its rack: { left, bottom, right, top }. None in the stack (rows of the housing)
+--   rects[side]       the frame round it, its rack: { left, bottom, right, top }. None for rows of the housing
 --   joined            the two bars stand in one block, the first rack's: rects[1] is round both, and there is no rects[-1]
---   rung              the shape's place on the console's ladder (C.LADDER); nil with no side bar on, or no room for any
---   reshaped          a console set up before the ladder, or the console's one shape, had another shape or none here
+--   sideRows          (on g) the side bars are rows of the housing, over the bars (C.SideShape, C.STACK_ORDER)
+--   capsOff           (on g) the gryphons are put away: their room is the racks' on a narrow screen
+--   sideRows (want)   every layout's side bars as rows of the housing, never racks
 -- One pass over one set of inputs (Arrange.lua's): each plan made from them is made once (this one, and
 -- Layout.lua's cockpit and its fight). The inputs stay as they are while it lasts, and a plan handed out is only read.
 --   C.Pass(now, g)   the pass begins, its plan given;  C.Pass(nil)   it ends
@@ -910,6 +1236,9 @@ C.kept = {}
 function C.Build(want)
 	if C.pass.g and want == C.pass.now then return C.pass.g end
 	if C.kept.g and want == C.kept.now then return C.kept.g end
+	-- (A fight's view of a plan's inputs changes only rows of the cockpit: its console is the plan's.)
+	local over = ns.Layout and ns.Layout.ShownOf and ns.Layout.ShownOf(want)
+	if over then return C.Build(over) end
 	local limits = want.limits
 	local size = C.SIZES[want.size] or C.SIZES[C.DEFAULT]
 	local style = C.STYLES[want.style] and want.style or C.STYLE
@@ -923,6 +1252,10 @@ function C.Build(want)
 	g.gap = C.SPACING * g.scale
 	g.width = (C.BUTTONS * C.BUTTON + (C.BUTTONS - 1) * C.SPACING) * g.scale
 	g.pitch = g.button + g.gap
+	-- The gap between two rows: the bars' own spacing, ours too (a row docked on another in one housing stands its
+	-- buttons' gap off, Shy.Housings), so the racks' rows beside them stand level.
+	g.between = g.gap
+	g.lane = g.button + g.between
 
 	-- Bars that are on fill rows from the floor up; off bars get the rows above, where they land if turned on later.
 	-- Under the main housing, from it down: the experience bar (want.under, its seam with it), then the pet deck
@@ -939,10 +1272,81 @@ function C.Build(want)
 	g.floor = g.xp + below + C.SHELF
 	g.under = 0
 	local on = { main = true, bar2 = want.bar2, bar3 = want.bar3 }
+	-- (A layout that stands a row as a column at the screen's right edge (role.edge): out of the stack, there. Bars of
+	-- ours alone: the game's bottom bars are rows.)
+	g.edge = nil
+	if want.ours and role and role.edge and on[role.edge] then
+		on[role.edge] = false
+		g.edge = role.edge
+	end
 	local sequence = want.order or (role and role.order) or C.ORDER
-	if style == "stack" then
+	-- The side bars follow the rows (C.SideShape): racks level with them, or rows over them. (The map in the middle
+	-- has its own block for them: Decked.)
+	local sides = (want.rackLeft and 1 or 0) + (want.rackRight and 1 or 0)
+	local mid = role and ((role.map == "mid" and want.low) or role.middle)
+	g.rackShape, g.rackPercent, g.stand, g.capsOff = nil, nil, nil, nil
+	g.shouldered = nil   -- your frames over the bars' shoulders: no room for them and the side bars at the bars' ends
+	if not mid and style ~= "stack" and not want.sideRows then
+		local outer = C.OUTER[style]
+		local shape = outer and sides == 2 and outer
+			or not outer and C.SideShape(1 + (on.bar2 and 1 or 0) + (on.bar3 and 1 or 0), sides, style) or nil
+		local plain = g.width / 2 + C.PAD
+		local reach = want.gryphons and max(0, C.GryphonReach(g.scale) - C.PAD) or 0
+		-- (A layout that stands them away from the rows, role.side: there, where the screen has the room.)
+		-- (Past your frames they have the shape racks beside the rows have: with one row of bars none, and they are rows.)
+		local stand = role and sides == 2 and role.side or nil
+		local there = stand and (C.STANDS[stand] or shape) or nil
+		local function Fits(core)
+			-- (Only where they fit at every size: a size picked never moves your keys.)
+			if stand then
+				return Stands.Fit(want, role, C.SIZES.grand, core, there) and Stands.Fit(want, role, size, core, there)
+			end
+			if outer then return OuterFit(want, g, size, core) end
+			return RacksFit(want, role, shape, core, C.CORNERS[style], C.OWN_SIZE[style], g.shouldered)
+		end
+		local percent
+		if there then
+			percent = Fits(plain + reach)
+			if not percent and reach > 0 then
+				percent = Fits(plain)
+				g.capsOff = percent and true or nil
+			end
+			if percent then
+				g.rackShape, g.rackPercent, g.stand = there, percent, stand
+				shape = nil
+			end
+		end
+		g.shouldered = stand == "past" or nil
+		stand = nil
+		-- (A narrow screen: the gryphons give their room to the racks, rather than send the side bars under. Then your
+		-- frames at the bars' ends go up over the bars' shoulders: the block stays three rows tall, never five.)
+		local ends = role ~= nil and role.frames == "ends"
+		for _ = 1, shape and 2 or 0 do
+			percent = Fits(plain + reach)
+			if not percent and reach > 0 then
+				percent = Fits(plain)
+				g.capsOff = percent and true or nil
+			end
+			if percent or not ends or g.shouldered then break end
+			g.shouldered = true
+		end
+		if shape and percent then g.rackShape, g.rackPercent, g.outer = shape, percent, outer and true or nil end
+		if not g.rackShape or g.stand then g.shouldered = nil end
+	end
+	-- (The cooldown manager between two decks, role.middle: no gryphons, whose ends would face it.)
+	if role and role.middle and want.gryphons then g.capsOff = true end
+	g.sideRows = not mid and not g.rackShape and (sides > 0 or style == "stack") or nil
+	if g.sideRows then
 		on.right, on.left = want.rackRight, want.rackLeft
-		sequence = want.order or C.STACK_ORDER
+		if want.order or (role and role.order) then
+			-- (Bars that show from the floor up, the main bar lowest: the side bars over the rest.)
+			local over = {}
+			for i, bar in ipairs(sequence) do over[i] = bar end
+			over[#over + 1], over[#over + 2] = "right", "left"
+			sequence = over
+		else
+			sequence = C.STACK_ORDER
+		end
 	end
 	local order = {}
 	for _, bar in ipairs(sequence) do
@@ -954,6 +1358,7 @@ function C.Build(want)
 	for _, bar in ipairs(sequence) do
 		if not on[bar] then order[#order + 1] = bar end
 	end
+	g.order = order   -- every row, floor up: the bars that are on, then the rows kept for those that are off
 	-- By role the bars hang from their top edge just under your character's feet (role.bars, from the screen's
 	-- middle), with the same under them for every class: the experience bar a seam under the housing, the pet
 	-- deck a seam under that. The floor is where that leaves the bottom row. Never so low the lowest of them
@@ -961,7 +1366,7 @@ function C.Build(want)
 	if role then
 		local height = want.height or C.ROLE_BASE
 		g.k = C.RoleScale(height)
-		local blockTall = g.shown * g.button + max(0, g.shown - 1) * g.gap
+		local blockTall = g.shown * g.button + max(0, g.shown - 1) * g.between
 		local function Foot() return g.floor - C.SEAM - below - deck end
 		-- (A layout that keeps its bars on the floor: as low as what lies under them lets them.)
 		g.floor = role.bars and height / 2 + role.bars * g.k - C.LIP - blockTall - C.RIM or 0
@@ -970,54 +1375,41 @@ function C.Build(want)
 		deckFoot = Foot()
 	end
 	g.rows = {}
-	for i, bar in ipairs(order) do g.rows[bar] = g.floor + C.RIM + g.under + (i - 1) * g.pitch end
+	for i, bar in ipairs(order) do g.rows[bar] = g.floor + C.RIM + g.under + (i - 1) * g.lane end
 
-	local blockTop = g.floor + C.RIM + g.under + g.shown * g.button + (g.shown - 1) * g.gap
+	local blockTop = g.floor + C.RIM + g.under + g.shown * g.button + (g.shown - 1) * g.between
+	g.block = blockTop - (g.floor + C.RIM + g.under)   -- the rows' own height: a rack beside them is as tall
 	local left, bottom, right, top = C.Wrap(-g.width / 2, g.floor + C.RIM, g.width / 2, blockTop)
-	-- The housing's top with every row of bars on (C.ORDER's): the side bars are sized for it (C.RackRoom), so
-	-- fewer rows never shrink them.
-	local rowsAll = #C.ORDER
-	local _, _, _, topAll = C.Wrap(-g.width / 2, g.floor + C.RIM, g.width / 2,
-		g.floor + C.RIM + g.under + rowsAll * g.button + (rowsAll - 1) * g.gap)
+	-- The housing's top with every row of bars on (C.ORDER's): chat and the meter stand as tall as it asks, so fewer
+	-- rows never shrink them.
+	local topAll = EveryRow(g)
 	g.topAll = max(top, topAll)
-	-- The housing's top with the flanks' rows (C.FLANK_ROWS): their racks are sized for it, however many rows are on.
-	local _, _, _, topFlank = C.Wrap(-g.width / 2, g.floor + C.RIM, g.width / 2,
-		g.floor + C.RIM + g.under + C.FLANK_ROWS * g.button + (C.FLANK_ROWS - 1) * g.gap)
-	g.topFlank = topFlank
 
 	local cl, ct, cr, cb = Reach(want.chat)
 	local ml, mt, mr, mb = Reach(want.meter)
-	-- Roof: level with the plates' top edge, or a step under the housing's top.
-	-- A wing `tall` high as the windows can stand: never under their smallest; a whole number, rounded up so the
-	-- housing never drops onto its top row; the meter's a slider step, rounded up to one so both wings share the roof.
-	local function Stand(tall)
-		tall = max(tall, limits.chatHeight[1] + ct + cb)
-		if want.meter then tall = max(tall, limits.meterHeight[1] + mt + mb) end
-		tall = math.ceil(tall - C.EPS)
-		if want.meter then
-			local step = limits.meterHeight[3] or 1
-			local height = math.ceil((tall - mt - mb) / step - C.EPS) * step
-			tall = min(height, limits.meterHeight[2]) + mt + mb
-		end
-		return tall
+	-- (As tall as with every row of bars on, however many you keep: the rows never resize chat and the meter. The
+	-- side bars as rows under them take the size's rise: the wings stand no higher for them while it lasts.)
+	local roof = Roof(g)
+	local tall = Stand(want, max(g.topAll + roof, topAll + roof + size.rise) - g.floor)
+	-- (Racks past the wings: chat and the meter as tall as the racks, so the rim round the racks' buttons is the one
+	-- round the bars. The buttons' size moves in steps.)
+	if g.outer then
+		local _, _, _, block = C.Racks(g, limits)
+		tall = Stand(want, block + C.RIM + C.LIP)
 	end
-	-- (As tall as with every row of bars on, however many you keep: the rows never resize chat and the meter.)
-	local tall = Stand((plates > 0 and g.topAll + plates or g.topAll - C.STEP) + size.rise - g.floor)
 	g.wingTop = g.floor + tall
 	-- By role the bars stand off the floor: chat and the meter keep the corners at the role's height.
-	-- (By role, the role's own height at Roomy, risen or lowered by the size picked as the classic layouts are.)
-	if role then
-		local base = C.SIZES[C.DEFAULT].rise
-		g.wingTop = C.CORNER + g.lift + Stand(Round((role.chat + size.rise - base) * g.k))
-	end
+	if role then g.wingTop = Stands.WingTop(want, role, size) end
 	-- The housing is always snug: wings that must stand taller than the bars and plates (the windows'
 	-- smallest heights, with their art) leave open world over the plates, never a blank housing under them.
 	-- The map in the middle (the layout's map = "mid", the map's size given): the bars stand left of it, a seam off
 	-- its side. g.x: their middle, from the screen's.
 	-- The gryphons' room past the housing on each side (want.gryphons): what stands beside it keeps clear.
-	g.cap = want.gryphons and max(0, C.GryphonReach(g.scale) - C.PAD) or 0
-	if role and role.map == "mid" and want.low then
-		g.x = -(want.low.width / 2 + C.SEAM + g.cap + (right - left) / 2)
+	g.cap = (want.gryphons and not g.capsOff) and max(0, C.GryphonReach(g.scale) - C.PAD) or 0
+	-- (The cooldown manager in the middle, role.middle: the same, round the room it keeps.)
+	local middle = role and (role.map == "mid" and want.low and want.low.width or role.middle)
+	if middle then
+		g.x = -(middle / 2 + C.SEAM + g.cap + (right - left) / 2)
 		left, right = left + g.x, right + g.x
 	end
 	g.housing = { left = left, bottom = bottom, right = right, top = top }
@@ -1030,97 +1422,55 @@ function C.Build(want)
 		Corners(want, g, size)
 		if g.x then
 			Decked(want, g)
-		elseif C.LADDER[style] and not (g.rackShape or C.RACK_SHAPE[style]).shelf then
+		elseif g.stand then
+			Stands.Lay(want, g, size)
+		elseif g.rackShape then
 			Flanks(want, g)
-		elseif style == "open" then
-			Shelves(want, g)
 		else
 			Stacked(want, g)
 		end
-		-- The rung the side bars stand on (nil: none on, or no room for any). One past the shapes a console had
-		-- before the ladder says so: a console set up then stands again (rack.reshaped).
-		g.rack.rung = g.rung
-		g.rack.reshaped = g.rung ~= nil and g.rung > 1 or nil
 		-- What lies under the floor is as wide as the main housing: never under the side bars or the corners.
 		-- (The map in the middle: under the whole deck, the bars' block and its mirror. The pet deck is under the map.)
 		g.span = { left = g.housing.left, right = g.x and -g.housing.left or g.housing.right }
 		return g
 	end
 
-	-- Racks: the console's one shape (C.RACK_SHAPE) at the button size that best fills the wing's height less two
-	-- lips (Shape), at most the bars' size.
-	-- (At least the size they'd have with every row on: the roof every row would ask for.)
-	local one = C.LADDER.console
-	local tallAll = Stand((plates > 0 and g.topAll + plates or g.topAll - C.STEP) + size.rise - g.floor)
-	local least = Shape(tallAll - 2 * C.RIM, limits, C.ICON, nil, one)
-	-- (The shape the wing once chose for itself, where it was another: a console set up with it stands again.)
-	local _, once = Shape(tall - 2 * C.RIM, limits, C.ICON, (Shape(tallAll - 2 * C.RIM, limits, C.ICON)))
-	local percent, columns, rows, block, rackWidth = Shape(tall - 2 * C.RIM, limits, C.ICON, least, one)
-	-- The wings come down to the racks: the buttons with a lip over and under them, as round the bars, so the
-	-- console is one make (the buttons' size moves in steps; the band it left over a rack's rows read as a
-	-- thicker rim). Never taller than the roof asked for, nor under a window's smallest. Racks kept at their
-	-- size over fewer rows lift the wings to them.
-	-- (Side bars on or off, the same: chat and the meter don't change height with them, as they don't with the rows.)
-	tall = min(tall, Stand(block + 2 * C.RIM))
-	if block + 2 * C.RIM > tall then tall = Stand(block + 2 * C.RIM) end
-	g.wingTop = g.floor + tall
-
-	-- Fit the screen: a rack's room (a seam plus its width) comes off both wings
-	-- equally, so the console stays symmetric. A rack with no room beside a
-	-- minimum-width wing isn't built.
+	-- The side bars (C.SideShape): racks a seam off the housing's sides, level with the rows, chat and the meter a seam
+	-- past them; or rows of the housing. Either way the band stays one block, symmetric.
 	local half = want.screen / 2
-	local past = C.SEAM + rackWidth
 	-- (The housing's sides with the gryphons' room: g.cap.)
 	left, right = left - g.cap, right + g.cap
-	local rackLeft = want.rackLeft and right + C.SEAM + limits.chatWidth[1] + cl + cr + past <= half + C.EPS
-	local rackRight = want.rackRight
-		and right + (want.meter and C.SEAM + limits.meterWidth[1] + ml + mr or 0) + past <= half + C.EPS
-	local room = half - right - C.SEAM
-	if rackLeft or (rackRight and want.meter) then room = room - past end
-	local wing = min(size.wing, floor(room))
+	-- (Bookends' racks stand past the wings: their room comes off the wings' outer ends, not the inner.)
+	local across = g.rackShape and C.SEAM + Beside(want, g) or 0
+	local past = g.outer and 0 or across
+	local wing = min(size.wing, floor(half - right - across - C.SEAM))
 
 	g.chat = {
 		width = Clamp(wing - cl - cr, limits.chatWidth),
 		height = Clamp(tall - ct - cb, limits.chatHeight),
-		right = left - C.SEAM - cr,   -- the frame's own corner, art excluded
+		right = left - past - C.SEAM - cr,   -- the frame's own corner, art excluded
 		bottom = g.floor + cb,
 	}
 	g.chat.art = Art(g.chat.right - g.chat.width, g.chat.bottom, g.chat.width, g.chat.height, want.chat)
-	g.left = g.chat.right + cr - (g.chat.width + cl + cr)
-	g.right = right
+	local outLeft, outRight = g.chat.art[1], right + past
 	if want.meter then
 		g.meter = {
 			width = Clamp(wing - ml - mr, limits.meterWidth),
 			height = Clamp(tall - mt - mb, limits.meterHeight),
-			left = right + C.SEAM + ml,   -- the frame's own corner, art excluded
+			left = right + past + C.SEAM + ml,   -- the frame's own corner, art excluded
 			bottom = g.floor + mb,
 		}
 		g.meter.art = Art(g.meter.left, g.meter.bottom, g.meter.width, g.meter.height, want.meter)
-		g.right = g.meter.left - ml + (g.meter.width + ml + mr)
+		outRight = g.meter.art[3]
 	end
-
-	g.rack = {
-		kind = "rack", flat = false, columns = columns, rows = rows,
-		percent = percent,
-		width = rackWidth,
-		bottom = g.floor + (tall - block) / 2,                                      -- bar centred in the wing's height
-		left = rackLeft and true or false, right = rackRight and true or false,
-		lines = columns, icons = columns * rows,   -- upright: Edit Mode's "rows" are its columns
-		foot = g.floor, top = g.wingTop,
-		rung = (rackLeft or rackRight) and 1 or nil,
-		reshaped = once ~= columns or nil,
-	}
-	g.wings = { left = g.left, right = g.right }   -- wings' outer ends; racks are a seam beyond
-	g.rack.slots = {
-		[1] = { g.wings.right + C.SEAM + C.PAD, g.rack.bottom },
-		[-1] = { g.wings.left - C.SEAM - C.PAD, g.rack.bottom },
-	}
-	g.rack.rects = {
-		[1] = g.rack.right and { g.wings.right + C.SEAM, g.floor, g.wings.right + C.SEAM + rackWidth, g.wingTop } or nil,
-		[-1] = g.rack.left and { g.wings.left - C.SEAM - rackWidth, g.floor, g.wings.left - C.SEAM, g.wingTop } or nil,
-	}
-	if g.rack.left then g.left = g.left - C.SEAM - g.rack.width end
-	if g.rack.right then g.right = g.right + C.SEAM + g.rack.width end
+	g.cornerLeft = g.meter and g.meter.art[1] or half - C.CORNER
+	g.wings = { left = outLeft, right = outRight }   -- the band's outer ends, Bookends' racks a seam past them
+	if g.outer then
+		Outer(want, g, tall)
+	else
+		if g.rackShape then Flanks(want, g) else Stacked(want, g) end
+		g.left, g.right = outLeft, outRight
+	end
 
 	-- Deck beside the console's left end when the screen is wide enough; else on the chat roof (Arrange.lua).
 	g.deck = { left = g.left - C.SEAM - C.DECK, beside = g.left - C.SEAM - C.DECK >= -want.screen / 2 }

@@ -197,18 +197,19 @@ Shy.KeyConjured = {
 	[268912] = true,   -- Expiring Crab Cake
 	[268913] = true,   -- Expiring Crocolisk Steak
 }
--- What your people alone can do: the one for Shift + 1, then the one for Shift + 2, each { spell, its name on a key }.
+-- What your people alone can do: the first and the second, each { spell, its name on a key, kind = answer,
+-- burst or utility, and a class's own spell where it has one: CLASS = spell }.
 Shy.KeyRacials = {
-	[1] = { { 1259718, "Will to Survive" }, { 20600, "Perception" } },   -- Human
-	[2] = { { 20572, "Blood Fury" }, { 1299026, "Shatter Curse" } },   -- Orc
-	[3] = { { 20594, "Stoneform" }, { 2481, "Find Treasure" } },   -- Dwarf
-	[4] = { { 1259799, "Elune's Light" }, { 20580, "Shadowmeld" } },   -- Night Elf
-	[5] = { { 7744, "Forsaken Will" }, { 20577, "Cannibalize" } },   -- Undead
-	[6] = { { 20549, "War Stomp" }, { 20552, "Cultivation" } },   -- Tauren
-	[7] = { { 20589, "Escape Artist" }, { 1259812, "Eureka!" } },   -- Gnome
-	[8] = { { 20554, "Berserking" }, { 1260270, "Regeneration" } },   -- Troll
-	[95] = { { 1259416, "Walk on Air" }, { 1259705, "Read Leyline" } },   -- High Order Skyborne
-	[96] = { { 1259416, "Walk on Air" }, { 1259686, "Skysight" } },   -- Windshaper Skyborne
+	[1] = { { 1259718, "Will to Survive", kind = "answer" }, { 20600, "Perception", kind = "utility" } },   -- Human
+	[2] = { { 20572, "Blood Fury", kind = "burst" }, { 1299026, "Shatter Curse", kind = "answer" } },   -- Orc
+	[3] = { { 20594, "Stoneform", kind = "answer" }, { 2481, "Find Treasure", kind = "utility" } },   -- Dwarf
+	[4] = { { 1259799, "Elune's Light", kind = "burst" }, { 20580, "Shadowmeld", kind = "utility" } },   -- Night Elf
+	[5] = { { 7744, "Forsaken Will", kind = "answer" }, { 20577, "Cannibalize", kind = "utility" } },   -- Undead
+	[6] = { { 20549, "War Stomp", kind = "answer" }, { 20552, "Cultivation", kind = "utility" } },   -- Tauren
+	[7] = { { 20589, "Escape Artist", kind = "answer" }, { 1259812, "Eureka!", kind = "burst", MAGE = 1259817, PRIEST = 1259823, WARLOCK = 1259821, WARRIOR = 1259813 } },   -- Gnome
+	[8] = { { 20554, "Berserking", kind = "burst" }, { 1260270, "Regeneration", kind = "utility" } },   -- Troll
+	[95] = { { 1259416, "Walk on Air", kind = "utility" }, { 1259705, "Read Leyline", kind = "utility" } },   -- High Order Skyborne
+	[96] = { { 1259416, "Walk on Air", kind = "utility" }, { 1259686, "Skysight", kind = "utility" } },   -- Windshaper Skyborne
 }
 -- What a class teaches one people alone, by class and race: the one that guards you first; each { spell, its name on a key, on a friend }.
 Shy.KeyGifts = {

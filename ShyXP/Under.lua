@@ -29,6 +29,10 @@ local K = {
 	thin = 7.5,              -- a bar inside a look's border keeps this much, in units: its words' room
 	seam = Shy.HUD.SEAM,     -- the gap under it, the console's seam
 	width = 1024,            -- without the console
+	id = "shyxp-under",      -- its piece of the screen (Shy.HUD), and the game's bars it stands in for
+	title = "Experience bar",
+	game = { "game.MainStatusTrackingBarContainer", "game.SecondaryStatusTrackingBarContainer" },
+	made = 20, min = { 120, 4 }, max = { 4096, 200 },   -- its made size and the sizes it may flow to, in units
 	level = 40,              -- over the console's housings (LOW, 30): what a look grows out of their edges goes behind the bars
 	hints = { { "left", "Shift: share" }, { "right", "Track" } },
 }
@@ -38,9 +42,7 @@ local piece, rows
 -- Whether the game's own bar fits under the console's bars: Edit Mode keeps it wider than most (ShyDock's
 -- UnderFitsGame). Where it doesn't, ours stands there in its stead, as wide as the bars.
 function ns.GameFits()
-	local dock = Shy.addons.Dock
-	if dock and dock.UnderFitsGame then return dock:UnderFitsGame() end
-	return true
+	return Shy.Console.UnderFitsGame()
 end
 
 -- The bars stand here, ours.
@@ -90,8 +92,7 @@ local function Sizes()
 end
 
 local function Seam()
-	local dock = Shy.addons.Dock
-	return dock and dock.Seam and dock:Seam() or K.seam
+	return Shy.Console.Seam() or K.seam
 end
 
 -- What stands there, in a word or two, and whether a bar is part of it: for whoever draws the room.
@@ -161,8 +162,22 @@ local function Row()
 	return bar
 end
 
+-- The piece is one of the screen's (Shy.HUD): its outline in Edit Mode is the strip itself. Docked under the bars it
+-- flows with them, as wide as they are, and the housing behind them goes round it. Else it stands where Place says.
 local function Build()
-	piece = CreateFrame("Frame", "ShyXPUnder", UIParent)
+	piece = Shy.HUD.Create({
+		id = K.id, addon = ADDON, group = "screen", title = K.title, name = "ShyXPUnder",
+		width = K.width, height = K.made, point = { "BOTTOM", "BOTTOM", 0, K.seam },
+		shown = function() return U.standing == true end,
+		grip = { flow = true, wide = true, min = K.min, max = K.max, points = { "LEFT", "RIGHT" } },
+		stack = true,
+		-- (Housed as the action bars are: its own housing alone, theirs under them.)
+		housed = true,
+	})
+	-- The game's own bar is away while this stands in for it: no outline of it in Edit Mode.
+	if Shy.HUD.StandIn then
+		for _, id in ipairs(K.game) do Shy.HUD.StandIn(id, U.Seen) end
+	end
 	-- (On the floor, under the game's bars.)
 	if Shy.Layers then
 		Shy.Layers.Put(piece, "floor", K.level)
@@ -172,6 +187,7 @@ local function Build()
 	end
 	local level = piece:GetFrameLevel()
 	rows = { Row(), Row() }
+	U.rows = rows
 	-- Its own frame, put away while it nestles in the housing's foot.
 	local art = CreateFrame("Frame", nil, piece)
 	art:SetAllPoints()
@@ -193,16 +209,23 @@ end
 
 -- The housing lets the strip go (it is put away, or stands elsewhere).
 local function Unnest()
-	local dock = Shy.addons.Dock
-	if dock and dock.UnderNest then dock:UnderNest(nil) end
+	Shy.Console.UnderNest(nil)
 end
 
 -- Stands it where it goes, every edge on a pixel, and lays the rows out for what they show.
 local function Snap(v, px) return math.floor(v / px + 0.5) * px end
 
+-- Shown or put away through the screen's pieces (Shy.HUD), so its outline comes and goes with it.
+local function Stand(on)
+	U.standing = on
+	if not piece then return end
+	Shy.HUD.Update(piece)
+	Shy.HUD.Apply(piece)
+end
+
 function U.Place()
 	if not U.On() then
-		if piece then piece:Hide() end
+		Stand(false)
 		Unnest()
 		return
 	end
@@ -210,36 +233,54 @@ function U.Place()
 	local first, second
 	if bars then first, second = Sources() end
 	if not first and not facts then
-		if piece then piece:Hide() end
+		Stand(false)
 		Unnest()
 		return
 	end
 	if not piece then Build() end
+	U.standing = true
 	-- (ShyPanel's line, made once: the one it lent before stays while that part is on.)
 	if facts and not (piece.glance and piece.glanceBy == Panel()) then
 		if piece.glance then piece.glance:Hide() end
 		piece.glance, piece.glanceBy = Panel():Line(piece), Panel()
 	end
 	local px, bar, tall = Sizes()
-	local dock = Shy.addons.Dock
-	-- In the housing's foot where it takes it in, else in the room under the floor.
-	local left, right, top, gap
-	if dock and dock.UnderNest then left, right, top, gap = dock:UnderNest(tall * px) end
-	local nested = left ~= nil
-	if not nested and dock and dock.UnderSpan then left, right, top = dock:UnderSpan() end
-	if not left then
-		local half = UIParent:GetWidth() / 2
-		left, right, top = half - K.width / 2, half + K.width / 2, K.seam + tall * px
+	local h = tall * px
+	local HUD = Shy.HUD
+	local nested, gap
+	-- In a group that wears a housing it is part of it, its frame the housing's: docked under the bars, or with a bar
+	-- docked to it.
+	local joined = Shy.Housings and Shy.Housings.Groups and Shy.Housings.Groups.Of(piece) ~= nil
+	U.host = HUD.HostOf(piece)
+	if U.host then
+		-- Docked (under the bars): the screen's pieces seat it and give it its width, its height its own.
+		Unnest()
+		-- (Its own width is the one it stands at free, kept for when it is taken off: the dock gives it its host's.)
+		local wide = Shy.Console.UnderWidth()
+		HUD.Made(piece, wide and Snap(wide, px) or K.width, h)
+		Stand(true)
+	else
+		-- In the housing's foot where it takes it in, else in the room under the floor.
+		local left, right, top
+		left, right, top, gap = Shy.Console.UnderNest(h)
+		nested = left ~= nil
+		if not nested then left, right, top = Shy.Console.UnderSpan() end
+		if not left then
+			local half = UIParent:GetWidth() / 2
+			left, right, top = half - K.width / 2, half + K.width / 2, K.seam + h
+		end
+		left, right, top = Snap(left, px), Snap(right, px), Snap(top, px)
+		-- (The width it is made at: one you gave it with a handle stays yours.)
+		HUD.Made(piece, right - left, h)
+		HUD.SetHome(piece, { "TOPLEFT", "BOTTOMLEFT", left, top })
+		Stand(true)
 	end
-	left, right, top = Snap(left, px), Snap(right, px), Snap(top, px)
-	local w, h = right - left, tall * px
-	piece:ClearAllPoints()
-	piece:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-	piece:SetSize(w, h)
-	piece.art:SetShown(not nested)
+	U.joined = joined == true
+	piece.art:SetShown(not (nested or joined))
 	-- Nestled: the seam half way down the rim between the bars and it, as wide as the bars.
-	piece.seam:SetShown(nested)
-	if nested then
+	piece.seam:SetShown(nested == true)
+	nested = nested or joined
+	if gap then
 		local up = math.max(1, math.floor(gap / 2 / px + 0.5)) * px
 		piece.seam:ClearAllPoints()
 		piece.seam:SetPoint("BOTTOMLEFT", piece, "TOPLEFT", 0, up)
@@ -365,6 +406,15 @@ function U.Start()
 		U.Place()
 	end)
 	Shy:On("SHY_XP_MODE", U.Place)
+	-- (It takes or drops its own frame as the housing behind its group comes or goes.)
+	-- (Its dock let go, as a layout without one comes: placed again, never left at the home it had before.)
+	Shy:On("SHY_HOUSINGS", function()
+		if not (piece and U.standing) then return end
+		local host = Shy.HUD.HostOf(piece)
+		if host ~= U.host then return U.Place() end
+		if (Shy.Housings.Groups.Of(piece) ~= nil) ~= U.joined then U.Place() end
+	end)
+	Shy:On("SHY_HUD_MOVED", function(box) if box == piece then U.Place() end end)
 	-- Another look, or its frame's weight: the bars stand inside its border. (Put away, the place that brings it back
 	-- lays it in the look then; out of sight with the UI, as it next shows.)
 	Shy:On("SHY_THEME", function()

@@ -34,6 +34,7 @@ Shy.Errors = E
 
 local MAX = 40            -- entries kept
 local MESSAGE = 800       -- characters of a message
+local WARNING = 3200      -- characters of a warning: the game writes its stack into the message
 local STACK_LINES = 14    -- lines of a stack
 local STACK = 2400        -- characters of a stack
 local LOCALS = 1200       -- characters of the locals
@@ -222,7 +223,7 @@ local function Put(kind, message, stack, locals, from, site)
 	local addon = from or Owner(message, stack)
 	entry = {
 		key = key, kind = kind, count = 1, first = now, last = now, session = bag.session, lastSession = bag.session,
-		message = Cut(message, MESSAGE), stack = stack, locals = locals and Cut(Plain(locals), LOCALS) or nil,
+		message = Cut(message, kind == "warning" and WARNING or MESSAGE), stack = stack, locals = locals and Cut(Plain(locals), LOCALS) or nil,
 		addon = addon, version = Version(addon), where = Where(), fresh = true,
 	}
 	bag.list[#bag.list + 1] = entry
@@ -319,7 +320,7 @@ local function Record(event, a, b, raw, at, line)
 	if event == "LUA_WARNING" then
 		local stack = TrimStack(raw)
 		local site = stack:match("[^\n]*AddOns[/\\][^\n]*")
-		key = select(2, Put("warning", Cut(Text(a) or "", MESSAGE), site and stack or "", nil, nil, site))
+		key = select(2, Put("warning", Cut(Text(a) or "", WARNING), site and stack or "", nil, nil, site))
 	else
 		local addon, what = Text(a) or "?", Text(b) or "?"
 		local forbidden = event == "ADDON_ACTION_FORBIDDEN"

@@ -6,8 +6,13 @@
 --     somewhere else. Steps that only travel there are looked past, and done with it when it is set aside.
 --   Only a far trip is weighed (WEIGHTS.far), and only on travel that is known for sure. A journey still being
 --     worked out decides nothing: it is weighed when it is known.
---   Never set aside: a timed quest, an escort you are walking, a class quest, a must-do, a quest that opens
---     another, a dungeon's steps, anything you took, pinned or asked for, the last thing the guide has.
+--   Never set aside: a timed quest, an escort you are walking, a class quest, a must-do, a dungeon's steps,
+--     anything you took, pinned or asked for, the last thing the guide has.
+--   A quest that opens others is weighed with the rest of its chain, at your level now: what the quests it opens
+--     pay and what they take, the way from each hand-in to the next giver among it (Chain). One counts while it
+--     could be yours, pays its full XP and is no more than WEIGHTS.chain_ahead levels above you; one above your
+--     reach is reckoned as you will do it then. So a first quest that pays little is worth its trip for what
+--     comes after it, and a chain you have outgrown (after a dungeon run, say) is set aside like any other trip.
 --   It comes back when you are near it, when the guide leads near it, when it is worth the trip after all,
 --     when the log is nearly full and it is a hand-in, or when the guide has nothing else left. At a level to
 --     reach first, the best of them comes back at the ordinary bar. It is let go when its quest is lost,
@@ -79,6 +84,7 @@ local K = {
 	handle = 20,     -- seconds to take a quest or hand it in
 	cell = 60,       -- yards: a kept journey is found again from this near
 	most = 60,       -- journeys kept
+	chains = 60,     -- places whose chains are kept
 	rounds = 4,      -- hubs set aside in one go, at most
 	turns = 2,       -- times one quest is set aside in a session, at most
 	room = 2,        -- free places in the quest log, or fewer: a hand-in set aside comes back
@@ -145,6 +151,12 @@ function Choice.Travel(continent, north, west, toContinent, toNorth, toWest)
 		toContinent, math.floor(toNorth / K.cell), math.floor(toWest / K.cell))
 	local kept = legs[key]
 	if kept then return kept, true, false end
+	-- (Nor a new one once the turn is spent, after one asked in it: K.asked, the turn it was asked in.)
+	if K.over and K.asked == K.over and K.over() then
+		K.stopped = true
+		return nil, false, true
+	end
+	K.asked = K.over
 	if budget then
 		if budget <= 0 then return nil, false, false end
 		budget = budget - 1
@@ -152,11 +164,21 @@ function Choice.Travel(continent, north, west, toContinent, toNorth, toWest)
 	local from, to = Way.Place(continent, north, west), Way.Place(toContinent, toNorth, toWest)
 	local journey, state, paused = Way.Journey(from, to, K.opts)
 	-- (Stopped on its own time, it goes on when asked again. One that waits on the ground is told of: Known.)
-	local again = 0
+	-- (In a build in turns, not past the turn: K.stopped, and the choosing asks it again in the next one. Choose. The
+	-- asks it took count over the turns: legs.tries.)
+	local again = legs.tries and legs.tries[key] or 0
 	while state == "working" and paused and again < R.JOURNEY_PAUSES do
+		if K.over and K.over() then
+			K.stopped = true
+			legs.tries = legs.tries or {}
+			legs.tries[key] = again + 1
+			if budget then budget = budget + 1 end
+			return nil, false, true
+		end
 		again = again + 1
 		journey, state, paused = Way.Journey(from, to, K.opts)
 	end
+	if legs.tries then legs.tries[key] = nil end
 	if state == "working" then K.waiting = true end
 	if journey and state == nil then
 		legs[key], legs.n = journey.seconds, legs.n + 1
@@ -457,6 +479,8 @@ local function Ahead(guide, lead, count, span)
 		end
 	end
 	for index = from, math.min(#guide.raw, from + span) do
+		-- (In a build in turns it stops here when the turn is spent: Choose.)
+		if index > from then ns.Pause("ahead") end
 		local kind, at, work = Read(guide, index)
 		if kind == "way" then
 			ways[#ways + 1] = index
@@ -528,8 +552,9 @@ local function Left(guide, quest, from)
 	return count
 end
 
-local function KillXP(level, elite)
-	local mine = L.Level()
+-- XP for a kill. mine: your level then (now if left out).
+local function KillXP(level, elite, mine)
+	mine = mine or L.Level()
 	if not level or level <= 0 then return 0 end
 	local kill = K.kill
 	local xp = kill.base + kill.level * mine
@@ -564,6 +589,87 @@ local function Foe(quest, objective, data)
 	return data.level, false
 end
 
+-- The nearest place of a quest's givers or takers (data.starts, data.ends) to a place on its continent, and how
+-- far it is in yards. nil where none of them stands there.
+local function Nearest(tokens, near)
+	local best, least
+	for _, token in ipairs(tokens or NONE) do
+		local thing = (token.kind == "n" or token.kind == "o") and D.Thing(token.kind, token.id)
+		for _, place in ipairs(thing and thing.places or NONE) do
+			for i = 1, place.dungeon and 0 or #place.points, 2 do
+				local continent, north, west = W.ToWorld(place.map, place.points[i], place.points[i + 1])
+				local yards = continent == near.continent and W.Between(near.north, near.west, north, west)
+				if yards and (not least or yards < least) then
+					least, best = yards, { continent = continent, north = north, west = west }
+				end
+			end
+		end
+	end
+	return best, least
+end
+
+-- What the quests a quest opens will pay, and what they take: XP and seconds. from: where the quest before is
+-- handed in. seen: quests counted already, the hub's own among them. Only one that could be yours counts (L.Next),
+-- that pays its full XP, and no more than WEIGHTS.chain_ahead levels above you. One above your reach is reckoned
+-- as you will do it, at its level less WEIGHTS.chain_above. Its work is reckoned as a part's, with the straight
+-- line from the hand-in before it to its giver at your pace. A giver with no place on that continent: not counted.
+local function Chain(data, from, depth, seen)
+	local weights = Weights()
+	local mine = L.Level()
+	local xp, seconds = 0, 0
+	for _, id in ipairs(data.opens or NONE) do
+		local after = not seen[id] and D.Quest(id)
+		if after and L.Next(after) and after.level <= mine + weights.chain_ahead and L.Share(after.level) >= 1 then
+			seen[id] = true
+			local pays = after.xp or D.Reckoned(id)
+			local giver, yards = Nearest(after.starts, from)
+			if pays and giver then
+				local at = math.max(mine, after.level - weights.chain_above)
+				local work, kills = 2 * K.handle, 0
+				for index = 1, #after.goals do
+					work = work + (R.Effort(id, index) or 0)
+					local level, elite = Foe(id, index, after)
+					kills = kills + (R.Fights(id, index) or 0) * KillXP(level, elite, at)
+				end
+				xp = xp + pays + kills
+				seconds = seconds + work + yards / Shy.Way.Pace()
+				if depth < weights.chain_depth then
+					local more, longer = Chain(after, Nearest(after.ends, giver) or giver, depth + 1, seen)
+					xp, seconds = xp + more, seconds + longer
+				end
+			end
+		end
+	end
+	return xp, seconds
+end
+
+-- The rest of each chain a hub's quests begin, by quest: { xp, seconds }. Kept while the log, your level, your
+-- pace and the drops are the same.
+local chains = { n = 0 }
+local function Chains(hub)
+	local pace = Shy.Way.Pace()
+	if chains.stamp ~= L.stamp or chains.level ~= L.Level() or chains.pace ~= pace or chains.drops ~= D.dropsVersion
+		or chains.n > K.chains then
+		chains = { n = 0, stamp = L.stamp, level = L.Level(), pace = pace, drops = D.dropsVersion }
+	end
+	local key = G.KeyOf(hub.guide) .. ":" .. hub.index .. ":" .. table.concat(hub.list, ",")
+	local kept = chains[key]
+	if kept then return kept end
+	kept = {}
+	local seen = {}
+	for _, quest in ipairs(hub.list) do seen[quest] = true end
+	for _, quest in ipairs(hub.list) do
+		local data = D.Quest(quest)
+		if data and data.opens then
+			local from = Nearest(data.ends, hub) or hub
+			local xp, seconds = Chain(data, from, 1, seen)
+			if xp > 0 then kept[quest] = { xp, seconds } end
+		end
+	end
+	chains[key], chains.n = kept, chains.n + 1
+	return kept
+end
+
 -- A quest's part of a hub, as Weigh reads it. nil: what it pays isn't known.
 local function Part(hub, quest)
 	local data = D.Quest(quest)
@@ -589,7 +695,11 @@ local function Part(hub, quest)
 		end
 	end
 	local left = math.max(mine.steps, Left(hub.guide, quest, hub.index))
-	return { quest = quest, pays = pays * mine.steps / left, kills = kills, work = work }
+	local share = mine.steps / left
+	-- (The rest of its chain, by the same share: this place is that much of the way to it.)
+	local chain = Chains(hub)[quest]
+	return { quest = quest, pays = pays * share, kills = kills, work = work,
+		later = chain and chain[1] * share or 0, later_work = chain and chain[2] * share or 0 }
 end
 
 local function Pinned(hub)
@@ -673,7 +783,6 @@ function Choice.Fixed(hub)
 		if ns.Escort and ns.Escort.Walking() == quest then return "escort" end
 		if data and data.classes then return "class" end
 		if Must(quest) then return "must" end
-		if data and L.Opens(data) then return "opens" end
 		if (turns[quest] or 0) >= K.turns or was[quest] == "near" then return "back" end
 	end
 	if Pinned(hub) then return "pinned" end
@@ -1205,8 +1314,12 @@ local function Choose(guide, me, later, whole, c, over)
 		local lead = c.lead
 		if lead then
 			if Near(Crow(c.here, lead)) then return false, true end
-			pending = false
+			pending, K.stopped = false, false
 			c.first = Choice.Of(lead, true)
+			if K.stopped then
+				pending = c.asked
+				return nil
+			end
 			local working = pending
 			pending = working or c.asked
 			if not c.first then return false, not working end
@@ -1224,23 +1337,36 @@ local function Choose(guide, me, later, whole, c, over)
 		if over and over() then return nil end
 	end
 	if c.at == "ahead" then
-		c.ahead = Ahead(guide, c.lead, whole and math.huge or weights.ahead, whole and K.whole or K.span)
-		c.at = "could"
+		-- (Read a few steps a turn: ns.Turned.)
+		c.tag, c.every = "ahead", 3
+		local done, ahead = ns.Turned(c, over, Ahead, guide, c.lead, whole and math.huge or weights.ahead, whole and K.whole or K.span)
+		if not done then return nil end
+		c.ahead, c.at, c.ci, c.could = ahead, "could", 0, {}
 		if over and over() then return nil end
 	end
 	local first, share, lead = c.first, c.share, c.lead
 	if c.at == "could" then
-		-- By the straight line first: what could win.
-		local could = {}
-		for _, hub in ipairs(c.ahead) do
-			local line = hub.free and not barred[Key(hub)] and Straight(hub, true)
+		-- By the straight line first: what could win. (A hub at a time while the turn lasts: c.ci, then the places
+		-- that wait for later, c.near.)
+		-- (No lead: nothing was read ahead, c.ahead is empty.)
+		c.ci, c.could = c.ci or 0, c.could or {}
+		local could, ahead = c.could, c.ahead
+		while c.ci < #ahead + (c.near and #c.near or 0) or not c.near do
+			if c.ci == #ahead and not c.near then
+				c.near = Nearest(guide, later, c.here)
+				if c.ci == #ahead + #c.near then break end
+			end
+			c.ci = c.ci + 1
+			local hub, line = ahead[c.ci], nil
+			if hub then
+				line = hub.free and not barred[Key(hub)] and Straight(hub, true)
+			else
+				hub = c.near[c.ci - #ahead]
+				line = Straight(hub, true)
+			end
 			local by = line and Weigh.Share(line, me)
 			if by and by >= K.slack * share then could[#could + 1] = { hub = hub, by = by, at = #could } end
-		end
-		for _, hub in ipairs(Nearest(guide, later, c.here)) do
-			local line = Straight(hub, true)
-			local by = line and Weigh.Share(line, me)
-			if by and by >= K.slack * share then could[#could + 1] = { hub = hub, by = by, at = #could } end
+			if over and (not c.near or c.ci < #ahead + #c.near) and over() then return nil end
 		end
 		if not could[1] then return false, true end
 		table.sort(could, function(a, b)
@@ -1252,12 +1378,16 @@ local function Choose(guide, me, later, whole, c, over)
 		if over and over() then return nil end
 	end
 	while c.i < math.min(#c.could, K.finals) do
-		c.i = c.i + 1
 		local outer = pending
-		pending, budget = c.pending, c.budget
-		local choice = Choice.Of(c.could[c.i].hub, true)
-		c.pending, c.budget = pending, budget
+		pending, budget, K.stopped = c.pending, c.budget, false
+		local choice = Choice.Of(c.could[c.i + 1].hub, true)
+		local stopped = K.stopped
+		if not stopped then c.pending = pending end
+		c.budget = budget
 		pending, budget = outer, nil
+		-- (A journey stopped as the turn ran out: this place is asked again in the next one.)
+		if stopped then return nil end
+		c.i = c.i + 1
 		if choice then c.list[#c.list + 1] = choice else c.known = false end
 		if over and c.i < math.min(#c.could, K.finals) and over() then return nil end
 	end
@@ -1326,7 +1456,11 @@ function Choice.Decide(held, over, d)
 		if over and over() then return nil end
 	end
 	local guide = d.guide
-	local chose, settled = Choose(guide, d.me, d.later, ns.char.joining == G.KeyOf(guide), d.choosing, over)
+	-- (K.over: a journey asked while choosing stops when the turn is spent. Travel.)
+	K.over = over
+	local ok, chose, settled = pcall(Choose, guide, d.me, d.later, ns.char.joining == G.KeyOf(guide), d.choosing, over)
+	K.over = nil
+	if not ok then error(chose, 0) end
 	if chose == nil then return nil end
 	if settled then ns.char.joining = nil end
 	return chose or d.changed

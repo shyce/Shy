@@ -127,7 +127,23 @@ local function DressTip()
 	local ok = ns.Try(AuraContainerInbound.SetTooltipNineSlice, tipLook)
 	if ok then d[1], d[2], d[3], d[4], d[5], d[6], d[7] = fill[1], fill[2], fill[3], fill[4] or 1, edge[1], edge[2], edge[3] end
 end
-Shy:On("SHY_THEME", function() if started then DressTip() end end)
+-- The game makes its tooltip's frame up anew at every dressing: dressed while the icons' own tooltip can show, else
+-- once it may again (a fight about to begin: ns.TipDue, from Caster.lua). Out of a fight ours stands in for it.
+local tipDue = false
+function ns.TipDue()
+	if not tipDue then return end
+	tipDue = false
+	DressTip()
+end
+Shy:On("SHY_THEME", function()
+	if not started then return end
+	local kit = ns.Kit
+	if kit and kit.Hidden and kit.Hidden() then
+		tipDue = true
+	else
+		DressTip()
+	end
+end)
 
 -- Applies every setting. Safe at any time.
 function T:Apply()

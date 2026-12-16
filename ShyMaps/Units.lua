@@ -282,6 +282,36 @@ local function Clear(mx, my)
 	end
 end
 
+-- Your corpse and your pin on the map shown. The game answers each with a new place, and neither moves while you
+-- walk: read for each map, when the game says one changed (Forget), and STILL.EVERY seconds apart besides.
+local STILL = { EVERY = 0.5, map = nil, wide = nil, at = 0 }
+function STILL.Forget() STILL.map = nil end
+function STILL.Read(map, wide)
+	local now = GetTime()
+	if STILL.map == map and STILL.wide == wide and now - STILL.at < STILL.EVERY then return end
+	STILL.map, STILL.wide, STILL.at = map, wide, now
+	local body = C_DeathInfo.GetCorpseMapPosition(map)
+	local bx, by
+	if body then
+		bx, by = body:GetXY()
+	elseif wide then
+		bx, by = Carry(map, wide, XY(C_DeathInfo.GetCorpseMapPosition(wide)))
+	end
+	STILL.bx, STILL.by = bx, by
+	-- (No pin set: nothing to ask after.)
+	local mark = C_Map.HasUserWaypoint() and C_Map.GetUserWaypointPositionForMap(map)
+	local px, py
+	if mark then
+		px, py = mark:GetXY()
+	elseif wide and Shy.Waypoint.Has() then
+		-- (Your pin says its own map.)
+		local point = Shy.Waypoint.Get()
+		local at = point and point.position
+		if at and point.uiMapID then px, py = Carry(map, point.uiMapID, at.x, at.y) end
+	end
+	STILL.px, STILL.py = px, py
+end
+
 -- alone: the others left where they are. While you move they are read a beat apart (GROUP.BEAT), not at every
 -- look: each of them asked of the game is a new place, and in a raid that was most of a frame's cost.
 local function Read(cut, alone)
@@ -338,27 +368,13 @@ local function Read(cut, alone)
 
 	local quest = Shy.addons.Quest
 	local marked = quest and quest.MarksBody and quest:MarksBody()
-	local body = not marked and C_DeathInfo.GetCorpseMapPosition(map)
+	STILL.Read(map, wide)
 	local bx, by
-	if body then
-		bx, by = body:GetXY()
-	elseif wide and not marked then
-		bx, by = Carry(map, wide, XY(C_DeathInfo.GetCorpseMapPosition(wide)))
-	end
+	if not marked then bx, by = STILL.bx, STILL.by end
 	View.Stand(corpse, bx, by)
 	if bx then Clear(mx, my) end
 
-	-- (No pin set: nothing to ask after.)
-	local mark = C_Map.HasUserWaypoint() and C_Map.GetUserWaypointPositionForMap(map)
-	local px, py
-	if mark then
-		px, py = mark:GetXY()
-	elseif wide and Shy.Waypoint.Has() then
-		-- (Your pin says its own map.)
-		local point = Shy.Waypoint.Get()
-		local at = point and point.position
-		if at and point.uiMapID then px, py = Carry(map, point.uiMapID, at.x, at.y) end
-	end
+	local px, py = STILL.px, STILL.py
 	if px then
 		local atlas = C_SuperTrack.IsSuperTrackingUserWaypoint() and "Waypoint-MapPin-Tracked" or "Waypoint-MapPin-Untracked"
 		if pin.atlas ~= atlas then
@@ -405,6 +421,7 @@ ns.Layer({
 	id = "units",
 	Use = function(on) if on and not me then Build() end end,
 	Map = function()
+		STILL.Forget()
 		Read(true)
 		Ping()
 	end,
@@ -437,6 +454,8 @@ for _, event in ipairs({ "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "USER_
 	events:RegisterEvent(event)
 end
 local function Again()
+	-- (Your corpse or your pin may have moved: read again at the next look.)
+	STILL.Forget()
 	if not View.IsOpen() then return end
 	lookAt, groupAt = 0, 0
 	View.Wake()

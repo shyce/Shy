@@ -59,7 +59,6 @@ end
 local falling = setmetatable({}, { __mode = "k" })   -- housing -> true, while its rain falls
 local clock = CreateFrame("Frame")
 local hooked = setmetatable({}, { __mode = "k" })    -- owner -> true once its showing wakes the clock
-local since = 0
 
 -- Where each layer has fallen to: its offset kept within one tile (the rain repeats, so it looks the same), as the
 -- game refuses a texture coordinate far out of range.
@@ -96,10 +95,8 @@ end
 
 -- The clock runs while rain or a scan is shown, and rests while none is: a housing or a line shown, dressed or worn
 -- again wakes it.
-local driver = Shy.Driver(clock, "look: the terminal's rain and scans", function(elapsed)
-	since = since + elapsed
-	if since < 1 / M.FPS then return true end
-	since = 0
+-- (Run by a timer FPS times a second: no frame in between runs anything.)
+local driver = Shy.Driver(clock, "look: the terminal's rain and scans", function()
 	local t, shown = GetTime(), false
 	for h in pairs(falling) do
 		-- (h.terminalFalls: what its dress read of the Rain option; a change of it dresses the housing again.)
@@ -118,7 +115,7 @@ local driver = Shy.Driver(clock, "look: the terminal's rain and scans", function
 		end
 	end
 	return shown
-end)
+end, nil, 1 / M.FPS)
 local function Wake()
 	if next(falling) or next(scans) then driver:Wake() end
 end
@@ -229,6 +226,7 @@ local RING = { grey = true, key = true, light = true, glow = 0.5, fine = true, t
 
 UI.LookKind("terminal", {
 	name = "Terminal",
+	docks = "thin",
 	-- A line of phosphor with its glow.
 	divider = { lines = { { -1, "accent", 0.15 }, { 0, "accent", 0.6 }, { 1, "accent", 0.15 } }, fade = 0.45 },
 	strength = 80, wells = 100,

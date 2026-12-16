@@ -18,10 +18,11 @@ local function Each(fn) for frame in pairs(frames) do fn(frame) end end
 -- The windows are looked at (W.Tick) only when something may have changed: the mouse moved, a toolbar is fading,
 -- something stirred (W.Wake), a time came due, and once a beat for what moves without a word. W.Watch decides.
 W.STEP = 0.05   -- seconds between looks while there is something to look at
+W.SEEK = 1 / 15 -- seconds between looks while only the mouse moves
 W.BEAT = 1      -- seconds between the looks made anyway
 local rest = { stirred = 3, moving = false, over = false, due = 0, x = nil, y = nil }
 -- What runs the looks (W.Init): it rests while nothing can change, and is woken by what can.
-local watch = { driver = nil, at = -math.huge, alarm = nil }
+local watch = { driver = nil, alarm = nil }
 
 -- Something the windows' look reads has changed: looked at over the next few steps (the game lays out a step late).
 function W.Wake()
@@ -328,7 +329,6 @@ local function ShowCopy(note, text)
 	copyTitle = CopyTitle()
 	UI.ShowCopyBox(copyTitle, text)
 end
-W.ShowCopy = ShowCopy   -- a conversation's lines too (Whispers.lua)
 
 Shy:On("SHY_THEME", function()
 	local box = UI.copyBox
@@ -629,9 +629,6 @@ local function DockRight()
 			if right and (not most or right > most) then most = right end
 		end
 	end
-	-- Conversations docked after the game's tabs reach further.
-	local docked = ns.Whispers and ns.Whispers.StripRight and ns.Whispers.StripRight()
-	if docked and (not most or docked > most) then most = docked end
 	return most or false
 end
 
@@ -1205,10 +1202,11 @@ local function Ring()
 end
 local function Step()
 	local now = GetTime()
-	if now - watch.at < W.STEP then return true end
-	watch.at = now
 	W.Watch()
-	if rest.stirred > 0 or rest.moving then return true end
+	local busy = rest.stirred > 0 or rest.moving
+	-- (The pace of the next look: a step while something stirs or fades, a little longer while only the mouse moves.)
+	watch.driver:Pace(busy and W.STEP or W.SEEK)
+	if busy then return true end
 	local due = rest.due
 	if not watch.alarm or due < watch.alarm then
 		watch.alarm = due
@@ -1218,7 +1216,7 @@ local function Step()
 end
 function W.Watching()
 	local frame = CreateFrame("Frame")
-	watch.driver = Shy.Driver(frame, "chat: the windows watched", Step)
+	watch.driver = Shy.Driver(frame, "chat: the windows watched", Step, nil, W.STEP)
 	Shy.Hover.OnCursor(function() watch.driver:Wake() end)
 end
 
@@ -1444,10 +1442,11 @@ local function PruneSpam()
 	end
 end
 
--- A tab's right-click menu is the game's own, whole, with the chat's rows after its last (Menu.ModifyMenu, the
--- game's way for an addon to add to its menus: nothing of the game's is called or closed). Locking, undocking,
--- renaming, opening and closing windows change the dock, which only the game may touch (Look.lua): they are its
--- rows. The gear's menu is ours, with rows that press the game's for you (W.TheirRows).
+-- A tab's right-click menu and the gear's are ours (UI.Menu): one menu system, the same rows, the gamepad's
+-- navigation in both. Renaming, opening and closing windows change the dock, which only the game may touch
+-- (Look.lua): those rows press the game's own for you (W.TheirRows). The game's own tab menu gets nothing of ours:
+-- the rows it is opened for are pressed in it (W.TheirRows), and anything of ours built into it would make its
+-- gamepad bookkeeping ours, after which the game blocks its gamepad bars (SetPreferredGamepadInteractTarget).
 
 local function SetTextSize(frame, height)
 	local file, _, flags = frame:GetFont()
@@ -1488,46 +1487,32 @@ end
 local function TabRows(root)
 	local dock = GeneralDockManager
 	local list = type(dock) == "table" and (Look.RowFrames and Look.RowFrames() or dock.DOCKED_CHAT_FRAMES)
-	if type(list) ~= "table" then return false end
-	local Wh = ns.Whispers
-	local docked = Wh and Wh.InChat and Wh.InChat() or 0
-	if #list + docked < 2 then return false end
-	local covering = Wh and Wh.Covering and Wh.Covering()
+	if type(list) ~= "table" or #list < 2 then return false end
 	root:CreateSection("Tabs")
 	for _, other in ipairs(list) do
 		local tab = _G[other:GetName() .. "Tab"]
 		local row = root:CreateButton(WindowName(tab))
 		row:SetSecure({ type = "macro", macrotext = SELECT_TAB:format(other:GetName()) })
-		if other == dock.selected and not covering then
+		if other == dock.selected then
 			row:SetDetail("open")
 		elseif tab and (Look.Unread(other) or ChatFrameUtil.IsTabAlerting(tab)) then
 			row:SetDetail(Gold("new"))
 		end
 	end
-	if docked > 0 then Wh.MenuRows(root) end
 	root:CreateDivider()
 	return true
 end
 
 -- The rows every chat menu shares: this window's tools, then the game's own.
--- (A conversation docked over the window's text: copying and clearing are the conversation's, and its words wear the
--- window's size, so the window's size is set as ever.)
--- `ours`: a menu of ours. Copy chat is its main row, the text sizes follow, and Clear window comes last, marked, and
--- asks first: what it clears can't be brought back. In the game's own menu the rows are plain (its rows have none of
--- our builder's methods).
-local function ToolRows(root, frame, ours)
-	local Wh = ns.Whispers
-	local over = Wh and Wh.Over and Wh.Over(frame)
-	local copy = root:CreateButton("Copy chat", function() if over then Wh.CopyOpen() else W.CopyFrame(frame) end end)
-	if ours then
-		copy:SetPrimary()
-		W.SizeRows(root, frame)
-	end
-	local clear = root:CreateButton("Clear window", function() if over then Wh.ClearOpen() else W.Clear(frame) end end)
-	if ours then
-		clear:SetDanger()
-		clear:SetConfirm("Clear it?")
-	end
+-- Copy chat is the main row, the text sizes follow, and Clear window comes last, marked, and asks first: what it
+-- clears can't be brought back.
+local function ToolRows(root, frame)
+	local copy = root:CreateButton("Copy chat", function() W.CopyFrame(frame) end)
+	copy:SetPrimary()
+	W.SizeRows(root, frame)
+	local clear = root:CreateButton("Clear window", function() W.Clear(frame) end)
+	clear:SetDanger()
+	clear:SetConfirm("Clear it?")
 end
 
 -- What the game keeps on the menu of its own tab and nowhere else: a window's name, a new window, its background and
@@ -1564,10 +1549,19 @@ function THEIRS.Button(key, text)
 	b:RegisterForClicks("AnyUp", "AnyDown")
 	b:SetAttribute("type", "click")
 	b:SetAttribute("useOnKeyDown", false)
-	b:SetScript("PreClick", function(self)
+	b:SetScript("PreClick", function(self, _, down)
 		if InCombatLockdown() then return end
+		-- (Pressed by a macro's /click, which says down or up by the game's "cast on key down" (the gamepad's mode
+		-- turns it on): it acts on the one it is told, whichever.)
+		self:SetAttribute("useOnKeyDown", down and true or false)
 		local menu = Menu.GetManager():GetOpenMenu()
-		self:SetAttribute("clickbutton", menu and THEIRS.Row(menu, text, THEIRS.DEPTH) or nil)
+		local row = menu and THEIRS.Row(menu, text, THEIRS.DEPTH) or nil
+		self:SetAttribute("clickbutton", row)
+		if UI.PadOn() then
+			local kept = row ~= nil and (row:HasAccessConstraints() or row:HasAnyForbiddenAspects(Enum.ForbiddenAspect.ScriptedInput))
+			UI.PadNote(("chat's %s row: down %s, menu %s, row %s, kept from a press %s"):format(key, tostring(down),
+				tostring(menu ~= nil), tostring(row ~= nil), tostring(kept)))
+		end
 	end)
 	b:SetScript("PostClick", function(self)
 		if not InCombatLockdown() then self:SetAttribute("clickbutton", nil) end
@@ -1627,12 +1621,24 @@ end
 -- `between(root)`: rows of a section of their own after the window's tools (the gear's tabs). It ends with its own
 -- divider and returns true when it wrote any.
 local function MenuRows(root, frame, between)
-	ToolRows(root, frame, true)
+	ToolRows(root, frame)
 	if not (between and between(root)) then root:CreateDivider() end
 	-- (Settings is a tool in the menu's foot, as in every piece's menu.)
 	root:CreateButton("Settings", function() ns.T:OpenOptions() end):SetTool("options")
-	root:CreateButton("Channels", function() ToggleChannelFrame() end)
-	root:CreateButton("Friends", function() ToggleFriendsFrame() end):SetDetail(FriendsOnline())
+	-- (On a gamepad no game window is opened from our code: the channel list's own button is pressed for you, and
+	-- your friends are the game's own key's.)
+	if not UI.PadOn() then
+		root:CreateButton("Channels", function() ToggleChannelFrame() end)
+		root:CreateButton("Friends", function() ToggleFriendsFrame() end):SetDetail(FriendsOnline())
+	elseif ns.Pad then
+		local channels = root:CreateButton("Channels")
+		if InCombatLockdown() then
+			channels:SetEnabled(false)
+			channels:SetTooltip(THEIRS.FIGHT)
+		else
+			channels:SetSecure({ type = "macro", macrotext = ns.Pad.CHANNELS })
+		end
+	end
 	root:CreateDivider()
 	W.TheirRows(root, frame)
 	W.LockRow(root, frame)
@@ -1655,30 +1661,17 @@ local function PersonRows(root, frame)
 	return Wh ~= nil and Wh.PersonRows ~= nil and Wh.PersonRows(root, frame) == true
 end
 
--- The chat's rows in the game's own menu for a tab: who it is for, where the tab stands, this window's tools, the
--- settings.
-local function Extend(tab, root)
-	local frame = tabs[tab]
-	if not frame then return end
-	root:CreateDivider()
-	root:CreateTitle(ns.T.name)
-	PersonRows(root, frame)
-	PlaceRows(root, frame)
-	ToolRows(root, frame)
-	-- (The game's own menu: its rows have none of our builder's methods.)
-	root:CreateButton("Settings", function() ns.T:OpenOptions() end)
-	W.LockRow(root, frame)
-end
-
--- A tab's menu of ours, for a press nothing could hand to the game (the row, in a fight): where it stands, this
--- window's tools, then the game's own. It hangs from the tab.
-function W.TabMenu(tab, frame)
-	UI.ContextMenu(tab, function(root)
+-- A tab's menu, the one a right click on any chat tab opens: where it stands, this window's tools, then the game's
+-- own (pressed for you: W.TheirRows). It hangs from the tab clicked (`at`, the row's; else the game's own `tab`).
+-- `padBack`: the chat window it was opened from on a gamepad (Pad.lua).
+function W.TabMenu(tab, frame, at, opts)
+	at = at or tab
+	UI.ContextMenu(at, function(root)
 		root:CreateTitle(WindowName(tab))
 		if PersonRows(root, frame) then root:CreateDivider() end
 		if PlaceRows(root, frame) then root:CreateDivider() end
 		MenuRows(root, frame)
-	end, { row = tab })
+	end, { row = at, padBack = opts and opts.padBack or nil })
 end
 
 -- The gear's menu: headed by its window's name, its tools, every tab, then the rest of the window's rows. Open
@@ -1699,7 +1692,6 @@ function W.Init(settings)
 	W.SetupEach()
 	hooksecurefunc("FCF_OpenTemporaryWindow", W.SetupAll)
 	hooksecurefunc("FCF_OpenNewWindow", W.SetupAll)
-	Menu.ModifyMenu("MENU_FCF_TAB", Extend)
 
 	EventRegistry:RegisterCallback("SetItemRef", OnLinkClick, W)
 	EventRegistry:RegisterCallback("ChatFrame.OnHyperlinkEnter", OnLinkEnter, W)

@@ -66,7 +66,8 @@ UI.HolidayLook({
 	keyEdge = "YuleKey", keyFace = "NewYearFace",
 	keys = function(Lifted)
 		return {
-			fireworks = { name = "YuleLights", run = { period = 10, thick = 5, sides = "TB", lift = 0.35, rest = 0.9 }, over = KEY_OVER },
+			-- (The lights come on under the mouse: at rest the face reads plain.)
+			fireworks = { name = "YuleLights", run = { period = 10, thick = 5, sides = "TB", lift = 0.35, rest = 0 }, over = KEY_OVER },
 			champagne = { name = "YuleTrim", rim = KEY_GILT, key = { color = KEY_GILT }, over = KEY_OVER },
 			party = { name = "YuleCanes", key = {}, run = { period = 4, thick = 4, sides = "TRBL" }, over = KEY_OVER },
 		}

@@ -29,7 +29,9 @@
 -- start when it drops one. With many looking, each hears in turn, and is told how long the place holds.
 --
 -- The lists are read when they change and something wants them (Needed), at most once a second, the guild's at
--- most every few seconds (a large guild is many members to read). Each read keeps the entries it had. Who stands where is worked out when something changed (Plan), never while the map only moves: a pan or
+-- most every few seconds (a large guild is many members to read). Each of the three lists (friends, Battle.net
+-- friends, the guild) is read only when it changed itself; what each read found is kept and joined again
+-- (Join). Each read keeps the entries it had. Who stands where is worked out when something changed (Plan), never while the map only moves: a pan or
 -- a zoom lays what is planned (Lay). A friend gone offline is asked afresh when back.
 --
 -- Every friend online is a pin, as everyone on the map is (ns.Person, Units.lua: your group wears the same, with this
@@ -121,8 +123,12 @@ local cast = {              -- your place said to the guild
 }
 local ask = { every = ASK } -- seconds between asks now (longer with many friends to ask)
 local roster = {            -- the lists
-	dirty = false,          -- the friends list changed: read when something wants it (Needed), READ after the last
+	dirty = true,           -- the friends lists changed: read when something wants it (Needed), READ after the last
+	wowDirty = true,        -- ... the friends list (FRIENDLIST_UPDATE)
+	bnDirty = true,         -- ... the Battle.net friends list
 	guildDirty = true,      -- the guild's members changed: read at the next beat GUILD_READ after the last
+	wow = {}, nw = 0,       -- what the last read of each found, kept from read to read: { name, ...fields }
+	bnet = {}, nb = 0,
 	guildAt = -math.huge,
 	at = -math.huge,        -- when the lists were last read
 	read = 0,               -- how many reads so far (Entry)
@@ -297,30 +303,40 @@ local function GameAccount(i, account)
 	return nil
 end
 
--- Reads the lists. The guild's members only when they changed, and no sooner than GUILD_READ after the last
--- read: a large guild is a thousand members asked one by one (force: now, whatever the last read).
-local function Roster(force)
-	local now = GetTime()
-	roster.dirty, roster.at, roster.read = false, now, roster.read + 1
-	if force or (roster.guildDirty and now - roster.guildAt >= GUILD_READ) then
-		roster.guildDirty, roster.guildAt = false, now
-		ReadGuild()
+-- The n-th record of a list's last read (kept from read to read).
+local function Record(list, n)
+	local r = list[n]
+	if not r then
+		r = {}
+		list[n] = r
 	end
-	wipe(byAccount)
-	wipe(roster.bn)
-	wipe(roster.byIndex)
+	return r
+end
+
+-- The friends list, as the game has it now: who is online.
+local function ReadWow()
+	local n = 0
 	for i = 1, C_FriendList.GetNumFriends() or 0 do
 		local info = C_FriendList.GetFriendInfoByIndex(i)
 		local name = info and info.connected and Short(info.name)
 		if name then
-			local e = Entry(name)
-			e.friend = true
-			e.tell, e.guid, e.level = info.name, Plain(info.guid), Plain(info.level)
-			e.className, e.area, e.note = Plain(info.className), Plain(info.area), Plain(info.notes)
-			e.afk, e.dnd = Plain(info.afk) == true, Plain(info.dnd) == true
-			e.class = e.className and CLASSES[e.className]
+			n = n + 1
+			local r = Record(roster.wow, n)
+			r.name, r.tell, r.guid, r.level = name, info.name, Plain(info.guid), Plain(info.level)
+			r.className, r.area, r.note = Plain(info.className), Plain(info.area), Plain(info.notes)
+			r.afk, r.dnd = Plain(info.afk) == true, Plain(info.dnd) == true
+			r.class = r.className and CLASSES[r.className]
 		end
 	end
+	roster.nw = n
+end
+
+-- The Battle.net friends list: who is in this game, and through which game account.
+local function ReadBN()
+	wipe(byAccount)
+	wipe(roster.bn)
+	wipe(roster.byIndex)
+	local n = 0
 	if C_BattleNet.IsBattleNetFriendsListEnabled() and BNConnected() then
 		for i = 1, BNGetNumFriends() or 0 do
 			local account = C_BattleNet.GetFriendAccountInfo(i)
@@ -328,23 +344,69 @@ local function Roster(force)
 			local name = game and Short(game.characterName)
 			roster.byIndex[i] = name or false
 			if name then
-				local e = Entry(name)
-				e.friend = true
-				e.bnet, e.account = game.gameAccountID, Plain(account.accountName)
-				e.bnetAccount = Plain(account.bnetAccountID)
-				e.guid = e.guid or Plain(game.playerGuid)
-				e.level = e.level or Plain(game.characterLevel)
-				e.className = e.className or Plain(game.className)
-				e.class = e.class or Plain(game.classFilename)
-				e.area = e.area or Plain(game.areaName)
-				e.note = e.note or Plain(account.note)
-				e.afk = e.afk or Plain(account.isAFK) == true or Plain(game.isGameAFK) == true
-				e.dnd = e.dnd or Plain(account.isDND) == true or Plain(game.isGameBusy) == true
+				n = n + 1
+				local r = Record(roster.bnet, n)
+				r.name, r.bnet, r.account = name, game.gameAccountID, Plain(account.accountName)
+				r.bnetAccount = Plain(account.bnetAccountID)
+				r.guid, r.level = Plain(game.playerGuid), Plain(game.characterLevel)
+				r.className, r.class, r.area = Plain(game.className), Plain(game.classFilename), Plain(game.areaName)
+				r.note = Plain(account.note)
+				r.afk = Plain(account.isAFK) == true or Plain(game.isGameAFK) == true
+				r.dnd = Plain(account.isDND) == true or Plain(game.isGameBusy) == true
 				byAccount[game.gameAccountID] = name
 			end
 		end
 	end
+	roster.nb = n
+end
+
+-- Every list's last read joined into the entries: the friends list first, the Battle.net list filling what it
+-- left out, then the guild. (No game call: a change to one list never reads the others again.)
+local function Join()
+	roster.read = roster.read + 1
+	for i = 1, roster.nw do
+		local r = roster.wow[i]
+		local e = Entry(r.name)
+		e.friend = true
+		e.tell, e.guid, e.level = r.tell, r.guid, r.level
+		e.className, e.area, e.note = r.className, r.area, r.note
+		e.afk, e.dnd, e.class = r.afk, r.dnd, r.class
+	end
+	for i = 1, roster.nb do
+		local r = roster.bnet[i]
+		local e = Entry(r.name)
+		e.friend = true
+		e.bnet, e.account, e.bnetAccount = r.bnet, r.account, r.bnetAccount
+		e.guid = e.guid or r.guid
+		e.level = e.level or r.level
+		e.className = e.className or r.className
+		e.class = e.class or r.class
+		e.area = e.area or r.area
+		e.note = e.note or r.note
+		e.afk = e.afk or r.afk
+		e.dnd = e.dnd or r.dnd
+	end
 	Guild()
+end
+
+-- Reads the lists that changed: the guild's members no sooner than GUILD_READ after the last read, a large guild
+-- being a thousand members asked one by one (force: every list, now, whatever the last read).
+local function Roster(force)
+	local now = GetTime()
+	roster.dirty, roster.at = false, now
+	if force or roster.wowDirty then
+		roster.wowDirty = false
+		ReadWow()
+	end
+	if force or roster.bnDirty then
+		roster.bnDirty = false
+		ReadBN()
+	end
+	if force or (roster.guildDirty and now - roster.guildAt >= GUILD_READ) then
+		roster.guildDirty, roster.guildAt = false, now
+		ReadGuild()
+	end
+	Join()
 	-- (No longer on the lists or online: let go.)
 	for name, e in pairs(online) do
 		if e.read ~= roster.read then online[name] = nil end
@@ -360,25 +422,34 @@ local function Roster(force)
 	Pending()
 end
 
--- A Battle.net friend the game says changed: the lists are read again only if they are, or were, in this game.
+-- A list of the friends changed: read at the next read.
+local function Owe(which)
+	roster[which] = true
+	roster.dirty = true
+end
+
+-- A Battle.net friend the game says changed: their list is read again only if they are, or were, in this game.
 -- (Most such changes are friends in other games, and a whole read for each was most of what the beat made.)
+-- One who was in this game at the last read, or who is new, is owed a read without asking the game.
 local function Changed(i)
+	if roster.byIndex[i] ~= false then return Owe("bnDirty") end
 	local account = C_BattleNet.GetFriendAccountInfo(i)
 	local game = account and GameAccount(i, account)
-	local name = game and Short(game.characterName)
-	if name or roster.byIndex[i] ~= false then roster.dirty = true end
+	if game and Short(game.characterName) then Owe("bnDirty") end
 end
 
 -- The lists read again if they changed since, no sooner than READ after the last read.
 local function Current()
-	if not roster.dirty and next(roster.bn) and BNConnected() then
+	if not roster.bnDirty and next(roster.bn) and BNConnected() then
 		for i in pairs(roster.bn) do
 			Changed(i)
-			if roster.dirty then break end
+			if roster.bnDirty then break end
 		end
 		wipe(roster.bn)
 	end
-	if roster.dirty and GetTime() - roster.at >= roster.READ then Roster() end
+	local now = GetTime()
+	local due = roster.dirty or (roster.guildDirty and now - roster.guildAt >= GUILD_READ)
+	if due and now - roster.at >= roster.READ then Roster() end
 end
 
 -- Asks the server for the list (the game fills it only when its own window asks).
@@ -1555,8 +1626,8 @@ local CLUB = { CLUB_MEMBER_PRESENCE_UPDATED = true, CLUB_MEMBER_ADDED = true, CL
 for event in pairs(CLUB) do events:RegisterEvent(event) end
 events:SetScript("OnEvent", function(_, event, index, member, presence)
 	if event == "BN_FRIEND_INFO_CHANGED" and not issecretvalue(index) and type(index) == "number" then
-		-- (One friend: looked at alone, unless the whole lists are owed a read already.)
-		if not roster.dirty then roster.bn[index] = true end
+		-- (One friend: looked at alone, unless their list is owed a read already.)
+		if not roster.bnDirty then roster.bn[index] = true end
 		if Needed() then Wake() end
 	elseif CLUB[event] then
 		-- (index: the club. Only your guild's, and only once it is known.)
@@ -1568,7 +1639,7 @@ events:SetScript("OnEvent", function(_, event, index, member, presence)
 		else
 			guild.ids = nil
 		end
-		roster.dirty, roster.guildDirty = true, true
+		roster.guildDirty = true
 		if Needed() then Wake() end
 	elseif event == "PLAYER_LOGIN" then
 		Fresh()
@@ -1578,8 +1649,14 @@ events:SetScript("OnEvent", function(_, event, index, member, presence)
 		-- (Someone of your group stands as your group does: Units.lua.)
 		plan.dirty = true
 	else
-		roster.dirty = true
-		if event == "GUILD_ROSTER_UPDATE" then roster.guildDirty = true end
+		-- (Each list owed its own read: a guild that changes all the time never reads the friends lists again.)
+		if event == "GUILD_ROSTER_UPDATE" then
+			roster.guildDirty = true
+		elseif event == "FRIENDLIST_UPDATE" then
+			Owe("wowDirty")
+		else
+			Owe("bnDirty")
+		end
 		if Needed() then Wake() end
 	end
 end)

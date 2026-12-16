@@ -83,9 +83,18 @@ local function StoodDown(frame)
 	return down
 end
 
+-- A piece of ours that stands in for a game frame (ShyXP's strip for the game's XP bar) says so: while fn() is true
+-- the game frame shows no outline of its own. By the game piece's id ("game.<name>").
+GHOST.standIns = {}
+function HUD.StandIn(id, fn)
+	GHOST.standIns[id] = fn
+end
+
 function F.Ghost(box)
 	local frame = box.foreign
 	if HUD.Seated(box) then return false end
+	local standIn = GHOST.standIns[box.id]
+	if standIn and standIn() then return false end
 	if frame.system == Enum.EditModeSystem.ActionBar and not GHOST.bars[frame.systemIndex or 0] then return false end
 	-- (The gamepad's bar is a piece of the screen only while a gamepad is in use.)
 	if frame.system == Enum.EditModeSystem.GamepadMainActionBar and not C_GamePad.IsEnabled() then return false end

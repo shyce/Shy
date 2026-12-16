@@ -16,7 +16,7 @@
 --
 -- Where it stands is ShyDock's to plan (Arrange.lua): in a classic layout a meter window standing on the damage
 -- meter at its width, the mirror of the stack over chat; in a layout by role by your target, as the role has it.
--- It is planned at T.db.rows rows, fewer where its slot has room for fewer (Dock:MeterRows).
+-- It is planned at T.db.rows rows, fewer where its slot has room for fewer (Shy.Console.MeterRows).
 --
 -- A bar is how close that player is to pulling the mob (the holder's is full); its color is the class's, as the damage
 -- meter's are. The number says the same in the family's threat colors (Theme.Threat, as ShyPlates' bars): a damage
@@ -352,11 +352,10 @@ function ns.CreateCard(parent, box)
 		self.mob:SetPoint("LEFT", self.view, "RIGHT", 6, 0)
 	end
 
-	-- The rows it is planned at: T.db.rows, no more than its slot has room for (ShyDock: Dock:MeterRows).
+	-- The rows it is planned at: T.db.rows, no more than its slot has room for (Shy.Console.MeterRows).
 	function card:Most()
 		local most = T.db.rows
-		local dock = self.box and Shy.addons.Dock
-		local room = dock and dock.MeterRows and dock:MeterRows()
+		local room = self.box and Shy.Console.MeterRows()
 		if room then most = math.max(LEAST, math.min(most, room)) end
 		return most
 	end
@@ -825,8 +824,8 @@ function M.Start()
 		local own = panel.threat
 		if not own then
 			own = {}
-			-- (Unticked, it goes back to what it was: in combat, or in group fights.)
-			own.out = group:Checkbox(panel, "Show out of combat", function() return T.db.when == "always" end, function(on)
+			-- (Off, it goes back to what it was: in combat, or in group fights.)
+			own.out = group:SwitchRow(panel, "Show out of combat", function() return T.db.when == "always" end, function(on)
 				if on then
 					if T.db.when ~= "always" then inFights = T.db.when end
 					T.db.when = "always"
@@ -834,7 +833,8 @@ function M.Start()
 					T.db.when = inFights or "combat"
 				end
 				ns.Apply()
-			end, { desc = "Keeps the meter up between fights, with the last fight's table. When off, it shows in combat only." })
+			end, { desc = "Keeps the meter up between fights, with the last fight's table. When off, it shows in combat only.",
+				width = width, height = 20, size = UI.TYPE.body })
 			own.options = UI.Button(panel, "Threat meter options", width, function() T:OpenOptions() end)
 			panel.threat = own
 		end

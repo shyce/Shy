@@ -911,8 +911,8 @@ local function Counted(text)
 end
 
 -- A quest's right-click menu in the list beside the map: the same menu as the quest's row in the quest window.
--- The header is the quest: its level, its zone and how far it is. Then being taken there (the main action), or a
--- line saying you are headed there already. Then the quest's rows (ns.QuestActions, Card.lua). "Quest details" is
+-- The header is the quest: its level, its zone and how far it is (and that you are headed there already). Then
+-- being taken there, the main action. Then the quest's rows (ns.QuestActions, Card.lua). "Quest details" is
 -- left out: a click on the row opens them. "Show on the map" turns the map beside the list instead of opening one.
 local function ListMenu(row)
 	local id = row.id
@@ -921,11 +921,11 @@ local function ListMenu(row)
 	UI.ContextMenu(row, function(root)
 		local SAY = ns.SAY
 		local stop = RouteStop(id)
-		if ns.QuestHead then ns.QuestHead(root, id, entry.title, stop) else root:CreateTitle(entry.title) end
+		local title = ns.QuestHead and ns.QuestHead(root, id, entry.title, stop) or root:CreateTitle(entry.title)
 		if not Plain() then
 			local going = R.Going(stop)
 			if going == "heading" then
-				root:CreateInfo(SAY.heading):SetIcon(UI.MenuGlyph("route", Shy.Theme.Accent))
+				if ns.HeadFact then ns.HeadFact(title, SAY.heading) end
 			else
 				local words = HeadWords(id, stop)
 				local go = root:CreateButton(words, Safe(function() Head(id) end))
@@ -1525,7 +1525,16 @@ end
 -- what it asks, in its own sentence. Returns the y under it.
 local function PageAhead(body, y, wide, id, stop)
 	local zone = stop.map and W.MapName(stop.map)
-	local where = (stop.kind == "turnin" and "Hand in to " or "Pick up from ") .. (stop.who or "")
+	-- (A guide's stop says by its action for this quest whether it takes the quest or hands it in.)
+	local handIn = stop.kind == "turnin"
+	for _, action in ipairs(stop.view and stop.view.actions or stop.actions or {}) do
+		if action.id == id then handIn = action.kind == "turnin" end
+	end
+	-- A quest that starts from an item is picked up from that item, not from whoever the stop is at.
+	local start = not handIn and ns.Why and D.Quest(id) and ns.Why.Starts(D.Quest(id))
+	local where = handIn and ("Hand in to " .. (stop.who or ""))
+		or (start and start.item and ("From " .. start.name))
+		or ("Pick up from " .. (stop.who or ""))
 	if zone then where = where .. "  \194\183  " .. zone end
 	y = PageWords(body, y, 0, wide, where, PAGE.text, C.dim) + PAGE.gap
 	y = PageHeading(body, y, wide, "Objectives")

@@ -587,6 +587,7 @@ local RING = { grey = true, key = true, fine = true, tint = Kin().ringPaint, key
 
 UI.LookKind("salvage", {
 	name = "Salvage",
+	docks = "ornate",
 	-- A weld seam between the plates.
 	divider = { lines = { { 0, "dark", 0.75 }, { 1, "metal", 0.22 } } },
 	strength = 88,

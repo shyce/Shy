@@ -15,12 +15,14 @@ ns.Route = R
 
 R.stops = {}
 R.offered = {}               -- catch-up steps that are off the way: stops, but not on the route (GuideStops)
+R.watched = {}               -- quests whose creature ShyScanner watches for: on the card, not on the route (stop.watched)
 -- Why an earlier guide step is offered again (Guide.lua, Catchup), for the card and tooltips.
 ns.CATCH_WHY = {
 	carried = "Optional: you passed this one earlier.",
 	ahead = "Optional: a later step needs it.",
 	easy = "Optional: close by and worth it.",
 	dungeon = "For a dungeon you can run now.",
+	leaving = "Your guide won't be back in this zone, so this is your last chance.",
 }
 local UNITS = 10000
 -- What goes before the guide's own step, and when the order holds (yards, unless said).
@@ -1346,6 +1348,8 @@ local function NearestGoal(id, quest)
 				sold[whose[i]] = yards
 			end
 		end
+		-- (A goal worked out in a build's turns stops here when the turn is spent: R.Prepare.)
+		ns.Pause("goal")
 	end
 	local best, was
 	for _, each in ipairs(found) do
@@ -1943,10 +1947,26 @@ end
 -- Every camp of a creature on every continent, weighed from nowhere in particular (ShyFarm's farm finder ranks the
 -- world's farms, then asks the way to the best): { map, x, y (shares of the map), continent, north, west, supply (its
 -- spawns there), spawns (all of the creature's on that continent) } each, thickest first. Kept by creature.
-FARM.camps = {}
+-- (Kept for FARM.CAMPS creatures at most, then let go all at once: the finder asks a hundred or so.)
+FARM.camps, FARM.campsKept, FARM.CAMPS = {}, 0, 400
+if Shy.Memory then
+	Shy.Memory.Cache("route: every camp of a creature", function()
+		wipe(FARM.camps)
+		FARM.campsKept = 0
+	end, function() return FARM.campsKept end)
+end
+function FARM.Thicker(a, b)
+	if a.supply ~= b.supply then return a.supply > b.supply end
+	return a.spawns > b.spawns
+end
 function R.CampsOf(npc)
 	local kept = FARM.camps[npc]
 	if kept then return kept end
+	local from = debugprofilestop()
+	if FARM.campsKept >= FARM.CAMPS then
+		wipe(FARM.camps)
+		FARM.campsKept = 0
+	end
 	kept = {}
 	local thing = D.Npc(npc)
 	local ground = thing and D.Ground(thing)
@@ -1962,11 +1982,10 @@ function R.CampsOf(npc)
 			end
 		end
 	end
-	table.sort(kept, function(a, b)
-		if a.supply ~= b.supply then return a.supply > b.supply end
-		return a.spawns > b.spawns
-	end)
+	table.sort(kept, FARM.Thicker)
 	FARM.camps[npc] = kept
+	FARM.campsKept = FARM.campsKept + 1
+	Shy.Clock("route: a creature's camps"):Lap(debugprofilestop() - from)
 	return kept
 end
 
@@ -2262,7 +2281,7 @@ local SAME = { bags = 0, applies = 0, next = {}, was = {}, sure = false, pending
 	KEY = { "stamp", "version", "level", "guide", "current", "continent", "map", "north", "west", "known", "aloft", "carried",
 		"fight", "dead", "money", "bags", "singled", "following", "drops", "said", "fresh", "applies", "built", "held",
 		"reuse", "party", "group", "area" } }
-local PREP = { at = 0, goals = {}, made = {}, held = {}, n = 0, MOST = 200, worked = 0 }
+local PREP = { at = 0, goals = {}, made = {}, held = {}, n = 0, MOST = 200, worked = 0, tag = "goal", every = 2 }
 function R.Making()
 	return R.making or R.built or 0
 end
@@ -2299,14 +2318,23 @@ function PREP.Hold(id, goal, sure)
 	k.continent, k.map, k.north, k.west, k.level, k.known = W.continent, W.map, W.north, W.west, L.Level(), W.Known()
 	k.game = GameArea(id) or false
 end
--- The goal, as kept or worked out now.
-function PREP.Goal(id, quest)
-	local k = PREP.Held(id)
-	if k then return k.goal or nil end
+-- The goal, as kept or worked out now. With over (R.Prepare), it may stop partway when the turn is spent: then
+-- nothing and true, and the next call for the same quest goes on with it (ns.Turned).
+function PREP.Goal(id, quest, over)
+	-- (One left waiting by R.Prepare is for its own quest: a call without over works out its own.)
+	if not over then PREP.co = nil end
+	if not PREP.co then
+		local k = PREP.Held(id)
+		if k then return k.goal or nil end
+		PREP.unsure = 0
+		PREP.worked = PREP.worked + 1
+	end
+	-- (Only the unsure ways of its own count: between turns others ask the ground too.)
 	local unsure = W.unsure
-	PREP.worked = PREP.worked + 1
-	local goal = NearestGoal(id, quest)
-	PREP.Hold(id, goal, unsure == W.unsure)
+	local done, goal = ns.Turned(PREP, over, NearestGoal, id, quest)
+	PREP.unsure = PREP.unsure + W.unsure - unsure
+	if not done then return nil, true end
+	PREP.Hold(id, goal, PREP.unsure == 0)
 	return goal
 end
 if Shy.Memory then
@@ -2317,7 +2345,7 @@ if Shy.Memory then
 end
 function R.Prepare(over)
 	if not over then
-		PREP.list = nil
+		PREP.list, PREP.co = nil, nil
 		wipe(PREP.goals)
 		wipe(PREP.made)
 		SAME.pending = false
@@ -2336,9 +2364,10 @@ function R.Prepare(over)
 		end
 	end
 	while PREP.at < #list do
+		local id = list[PREP.at + 1]
+		local ok, goal, paused = pcall(PREP.Goal, id, D.Quest(id), over)
+		if ok and paused then return false end
 		PREP.at = PREP.at + 1
-		local id = list[PREP.at]
-		local ok, goal = pcall(PREP.Goal, id, D.Quest(id))
 		if ok then
 			PREP.goals[id], PREP.made[id] = goal or false, SOURCES.goals[id]
 		else
@@ -2529,12 +2558,20 @@ local function Build(b, over)
 				Add(giver.kind .. giver.thing.id, action, function()
 					return Place({ who = giver.thing.name, thing = giver.thing }, giver.map, giver.x, giver.y, giver.yards, giver.dungeon)
 				end)
-			elseif not giver and not gray and not (ns.elusiveActive and ns.ElusivePickup(quest)) and (own or R.Worth(quest)) then
+			elseif not giver and not gray and (own or R.Worth(quest)) then
 				-- Starts from an item: go to its nearest source. (Held to the same level as a giver's quest.)
+				-- One ShyScanner watches for is no stop of the route: the card lists it apart (keep.Collect).
 				local source = NearestSource(quest)
-				if source and source.yards then
-					local action = { kind = "pickup", id = quest.id, title = quest.name, level = quest.level,
-						item = source.item, from = source.from, chance = source.chance }
+				local watched = ns.elusiveActive and ns.ElusivePickup(quest)
+				local action = source and { kind = "pickup", id = quest.id, title = quest.name, level = quest.level,
+					item = source.item, from = source.from, chance = source.chance }
+				if watched then
+					if source then
+						b.watched = b.watched or {}
+						b.watched[#b.watched + 1] = Place({ kind = "pickup", who = source.thing.name, thing = source.thing,
+							ident = "at d" .. source.from .. source.thing.id, actions = { action }, watched = watched }, source.map, source.x, source.y, source.yards, source.dungeon)
+					end
+				elseif source and source.yards then
 					Add("d" .. source.from .. source.thing.id, action, function()
 						return Place({ who = source.thing.name, thing = source.thing }, source.map, source.x, source.y, source.yards, source.dungeon)
 					end)
@@ -2543,13 +2580,18 @@ local function Build(b, over)
 		end
 		if over and over() then return nil end
 	end
-	-- A quest-starting item already in the bags: a stop with no position.
+	-- A quest-starting item already in the bags: a stop with no position. The head says to use it (deed), as a
+	-- guide's step does.
 	if ns.Pickups() then
 		for _, held in ipairs(L.Carried()) do
 			local quest = held.quest
-			local name = C_Item.GetItemNameByID(held.item) or (D.Item(held.item) or {}).name or "An item you carry"
+			local known = C_Item.GetItemNameByID(held.item) or (D.Item(held.item) or {}).name
+			local name = known or "In your bags"
 			Add("h" .. held.item, { kind = "pickup", id = quest.id, title = quest.name, level = quest.level, item = held.item, held = true },
-				function() return { who = name } end)
+				function()
+					return { who = name, title = "Accept " .. quest.name, deed = { picture = "!",
+						text = known and ("Use %s from your bags"):format(known) or "Use it from your bags" } }
+				end)
 		end
 	end
 	return stops
@@ -2635,11 +2677,17 @@ local function Order(stops, led)
 		north, west = stop.north, stop.west
 	end
 	local head = #route
+	-- (Where each stop's ground begins, read once: the yards are W.Between's, worked out in place.)
+	local sqrt, en, ew = math.sqrt, {}, {}
+	for i, stop in ipairs(near) do
+		local at = Entered(stop)
+		en[i], ew[i] = at.north, at.west
+	end
 	while #near > 0 do
 		local pick, least
-		for i, stop in ipairs(near) do
-			local at = Entered(stop)
-			local yards = W.Between(north, west, at.north, at.west)
+		for i = 1, #near do
+			local dn, dw = north - en[i], west - ew[i]
+			local yards = sqrt(dn * dn + dw * dw)
 			if not least or yards < least then pick, least = i, yards end
 		end
 		-- The stop that led keeps the lead while the player is on the way to it. It is let go only for a
@@ -2693,26 +2741,35 @@ local function Order(stops, led)
 		end
 		-- (Whatever else leads, no objective is being worked on.)
 		if #route == 0 then working = near[pick].kind == "goal" and near[pick].actions[1].id or nil end
+		table.remove(en, pick)
+		table.remove(ew, pick)
 		local stop = table.remove(near, pick)
 		route[#route + 1] = stop
 		north, west = stop.north, stop.west
 	end
 
 	-- 2-opt pass over the head of the route; the first stop stays first.
+	-- (The stops' places in two lists, reversed with them: the yards are W.Between's, worked out in place.)
 	local last = math.min(#route, head + RULES.untangle)
-	local function Apart(a, b) return W.Between(a.north, a.west, b.north, b.west) end
+	local rn, rw = {}, {}
+	for k = head + 1, math.min(#route, last + 1) do rn[k], rw[k] = route[k].north, route[k].west end
+	local function Apart(a, b)
+		local dn, dw = rn[a] - rn[b], rw[a] - rw[b]
+		return sqrt(dn * dn + dw * dw)
+	end
 	local turned, passes = true, 0
 	while turned and passes < 4 do
 		turned, passes = false, passes + 1
 		for i = head + 2, last - 1 do
 			for j = i + 1, last do
-				local after = route[j + 1]
-				local was = Apart(route[i - 1], route[i]) + (after and Apart(route[j], after) or 0)
-				local now = Apart(route[i - 1], route[j]) + (after and Apart(route[i], after) or 0)
+				local after = route[j + 1] ~= nil
+				local was = Apart(i - 1, i) + (after and Apart(j, j + 1) or 0)
+				local now = Apart(i - 1, j) + (after and Apart(i, j + 1) or 0)
 				if now + 1 < was then
 					local a, b = i, j
 					while a < b do
 						route[a], route[b] = route[b], route[a]
+						rn[a], rn[b], rw[a], rw[b] = rn[b], rn[a], rw[b], rw[a]
 						a, b = a + 1, b - 1
 					end
 					turned = true
@@ -2990,8 +3047,10 @@ local aim                    -- { step, number }: the step task the player asked
 
 -- `taken`: the steps you took (R.StepsTaken). Each one the guide isn't on, behind or ahead, joins its live steps
 -- first, in the order you took them.
+-- Returns the stops, and those held off the route because ShyScanner watches for their creature (stop.watched:
+-- Scanner.lua). The card lists these apart (R.watched); one you took is a stop like any other.
 local function GuideStops(offered, taken)
-	local stops = {}
+	local stops, held, mine = {}, {}, {}
 	local kept = false       -- the aimed task is still to do
 	local near = {}          -- steps redirected this time (NearerPlace)
 	local entries = offered and G.offered or G.active
@@ -3000,7 +3059,7 @@ local function GuideStops(offered, taken)
 		for _, took in ipairs(taken) do
 			local live = false
 			for _, entry in ipairs(entries) do
-				if entry.step.index == took.index and (entry.guide or G.current) == took.guide then live = true end
+				if entry.step.index == took.index and (entry.guide or G.current) == took.guide then live, mine[entry] = true, true end
 			end
 			local extra = not live and took.guide == G.current and G.Entry(took.index)
 			if extra then
@@ -3015,7 +3074,7 @@ local function GuideStops(offered, taken)
 	end
 	for _, entry in ipairs(entries) do
 		local view = G.Describe(entry.guide or G.current, entry.step, entry.parts, nil, entry.ghosts)
-		if not (ns.elusiveActive and not offered and entry.side and not entry.taken and ns.ElusiveDeferStop(view)) then
+		local watched = ns.elusiveActive and not offered and entry.side and not (entry.taken or mine[entry]) and ns.ElusiveDeferStop(view)
 		local stop = { kind = "guide", view = view, who = view.who, side = entry.side, manual = entry.manual, first = entry.first,
 			needed = entry.needed, catch = entry.catch, offered = offered or nil, taken = entry.taken, actions = {} }
 		for _, action in ipairs(view.actions) do
@@ -3023,6 +3082,12 @@ local function GuideStops(offered, taken)
 		end
 		stop.map, stop.x, stop.y = view.map, view.x, view.y
 		stop.continent, stop.north, stop.west, stop.up = view.continent, view.north, view.west, view.up
+		-- (Done where you stand, a quest to accept from your bags: the head's name and line for it.)
+		if view.deed then stop.deed, stop.title = view.deed, view.deed.title end
+		if watched then
+			stop.watched = watched
+			held[#held + 1] = stop
+		else
 		local task = not offered and aim and aim.step == entry.step.index and aim.number
 		for _, line in ipairs(task and view.lines or {}) do
 			if line.number == task and line.at and line.can and not line.done then
@@ -3063,7 +3128,7 @@ local function GuideStops(offered, taken)
 	end
 	if not offered then aimedNear = near end
 	if not offered and not kept then aim = nil end
-	return stops
+	return stops, held
 end
 
 -- Points the route at one task of a multi-task step until it is done; again to clear.
@@ -4615,7 +4680,7 @@ local function Errands(lead, route, E, over)
 		if over then E.answers, E.continent, E.north, E.west = {}, W.continent, W.north, W.west end
 	end
 	while E.warm <= #keep.warmers do
-		if not keep.warmers[E.warm](over) then return nil end
+		if not keep.warmers[E.warm](over, lead) then return nil end
 		E.warm = E.warm + 1
 	end
 	local first, rest, now, urgent = E.first, E.rest, E.now, E.urgent
@@ -4753,8 +4818,9 @@ end
 -- ident): the NPC or quest a quest stop is for, the guide's step, the errand, the ride, the zone, your
 -- route's place. What it shows is a print of what the build wrote into it and of the log's word on its
 -- quests: its version counts up exactly when one of those changes. R.changes says what came, went, changed
--- and whether the order moved: { built, added, removed, changed, moved, same }. `recolored`: only the theme
--- changed (R.Recolor), so the stops in `changed` show new colors and nothing was chosen again.
+-- and whether the order moved: { built, added, removed, changed, moved, same }; offeredSame: the catch-up steps
+-- are as they were. `recolored`: only the theme changed (R.Recolor), so the stops in `changed` show new colors
+-- and nothing was chosen again. `whole`: what shows changed though the stops didn't (a setting, a landing).
 -- (Each print is the values themselves, one after another, held by the stop's ident and written over in
 -- place as the next build's is walked: a stop the same as last time makes nothing.)
 keep.stops, keep.offered, keep.MOST, keep.prints, keep.n = {}, {}, 600, { stops = {}, offered = {} }, 0
@@ -4919,9 +4985,21 @@ end
 
 -- Walks `stop` over `print` (the last build's for its ident): written over with what it says now. Whether it
 -- says anything otherwise, and the first field that does.
+-- (print.put: how much of it is the stop's own fields, before the log's word.)
 function keep.Print(stop, print)
 	keep.print, keep.n, keep.differs, keep.at, keep.field = print, 0, false, nil, nil
 	keep.Put(stop, 0)
+	print.put = keep.n
+	return keep.Logged(stop, print)
+end
+-- A stop that is the very table its print was made from, and that nothing has built into since (a fitting of the
+-- errands leaves the other stops as they stand): its fields print as they did, so only the log's word is walked.
+function keep.Reprint(stop, print)
+	keep.print, keep.n, keep.differs, keep.at, keep.field = print, print.put, false, nil, nil
+	return keep.Logged(stop, print)
+end
+-- The log's word on the stop's quests, after its fields, and the print cut to its length.
+function keep.Logged(stop, print)
 	for _, action in ipairs(stop.actions or NONE) do keep.Log(action.id) end
 	for _, line in ipairs(stop.view and stop.view.lines or NONE) do keep.Log(line.id) end
 	local n, was = keep.n, print.n or 0
@@ -5014,9 +5092,10 @@ function keep.Printed(list, prints, made, over)
 	return true
 end
 
--- `made`: each stop's ident and print worked out before (keep.Printed), in the list's order.
+-- `made`: each stop's ident and print worked out before (keep.Printed), in the list's order. `stood`: the stops that
+-- are the tables kept last time were not built into since (R.RefitErrands): keep.Reprint.
 keep.now, keep.seen, keep.order = {}, {}, {}
-local function Keep(list, was, prints, made)
+local function Keep(list, was, prints, made, stood)
 	local now, seen, order = keep.now, keep.seen, keep.order
 	wipe(now)
 	wipe(seen)
@@ -5038,7 +5117,11 @@ local function Keep(list, was, prints, made)
 				print = {}
 				prints[ident] = print
 			end
-			differs, field = keep.Print(stop, print)
+			if stood and was[ident] == stop and print.put then
+				differs, field = keep.Reprint(stop, print)
+			else
+				differs, field = keep.Print(stop, print)
+			end
 		end
 		local old = was[ident]
 		local version = 1
@@ -5271,11 +5354,21 @@ function keep.Collect(A, over)
 	local tick = debugprofilestop()
 	if not A.guided then
 		local took = R.StepsTaken()
-		A.guided = keep.OwnAll(GuideStops(false, took))
+		local live, held = GuideStops(false, took)
+		A.guided, A.held = keep.OwnAll(live), held
 		TakenFirst(A.guided, took)
 		Shy.Clock("route: guide stops"):Lap(debugprofilestop() - tick)
 		A.sub = "quests"
 		if over and over() then return false end
+		tick = debugprofilestop()
+	end
+	-- (What the finders work out over turns is worked out before the nearby quests too: these ask some of it, the
+	-- class quests' row. A warmer that needs the lead says it is done without one: Errands asks it again.)
+	A.warm = A.warm or (over and 1 or #keep.warmers + 1)
+	while A.warm <= #keep.warmers do
+		if not keep.warmers[A.warm](over) then return false end
+		A.warm = A.warm + 1
+		if over() then return false end
 		tick = debugprofilestop()
 	end
 	local guided = A.guided
@@ -5324,6 +5417,29 @@ function keep.Collect(A, over)
 		end
 		nearby = WithoutExtras(nearby)
 	end
+	-- The quests held off the route while ShyScanner watches for their creature: the guide's, then this zone's where
+	-- quests outside the guide are offered at all. None during a dungeon run.
+	A.watched = run and {} or A.held
+	if not run and not R.offGuide then
+		local listed = {}
+		for _, stop in ipairs(A.watched) do listed[stop.watched.quest] = true end
+		for _, stop in ipairs(A.building and A.building.watched or NONE) do
+			local quest = stop.watched.quest
+			if not listed[quest] and not led[quest] and R.Unskipped(stop) then A.watched[#A.watched + 1] = stop end
+		end
+		-- With no guide and nothing else to do in this zone, you would be sent on to another: they are gone for first.
+		local busy = guided[1] ~= nil or next(picks) ~= nil
+		for _, stop in ipairs(nearby) do busy = busy or stop.map == W.map end
+		if not busy then
+			for i = #A.watched, 1, -1 do
+				local stop = A.watched[i]
+				if stop.yards then
+					stop.watched = nil
+					nearby[#nearby + 1] = table.remove(A.watched, i)
+				end
+			end
+		end
+	end
 	Shy.Clock("route: nearby stops"):Lap((A.nearbyMs or 0) + debugprofilestop() - tick)
 	A.led, A.run, A.nearby, A.picks, A.sub = led, run, nearby, picks, nil
 	return true
@@ -5357,9 +5473,12 @@ function keep.Walked(A, over)
 	if not over or ahead or not (lead and not lead.side and not lead.taken) then return true end
 	A.walked = A.walked or 0
 	while A.walked < FORWARD.steps do
+		-- (A place can be many steps on: the walk to it stops on the turn's time too.)
+		local places = G.Upcoming(A.walked + 1, false, over)
+		if not places then return false end
 		A.walked = A.walked + 1
 		-- (The guide has no more places: the walk is done.)
-		if #G.Upcoming(A.walked, false) < A.walked then A.walked = FORWARD.steps end
+		if #places < A.walked then A.walked = FORWARD.steps end
 		if over() then return false end
 	end
 	-- (Then what each of those steps asks for, a step a turn.)
@@ -5558,6 +5677,8 @@ function keep.Publish(A)
 	if A.wiped ~= keep.wiped then wipe(R.journeyKept) end
 	keep.TakeAnswers(A.errands)
 	R.stops, R.offered = A.stops, A.offered
+	-- (Only the rides worked out again, R.Rejourney: what is watched for is as it was.)
+	R.watched = A.watched or R.watched
 	-- (Last: every stop kept is the table it was, holding what this build made of it.)
 	local tick = debugprofilestop()
 	local added, removed, changed, moved, why = Keep(R.stops, keep.stops, keep.prints.stops, fresh and A.made or nil)
@@ -5574,7 +5695,7 @@ function keep.Publish(A)
 	end
 	Shy.Clock("route: keeping stops"):Lap((A.keepMs or 0) + debugprofilestop() - tick)
 	R.changes = { built = R.built, added = added, removed = removed, changed = changed, moved = moved, why = why,
-		same = #added == 0 and #removed == 0 and #changed == 0 and not moved and offeredSame }
+		same = #added == 0 and #removed == 0 and #changed == 0 and not moved and offeredSame, offeredSame = offeredSame }
 	tick = debugprofilestop()
 	if not R.changes.same then keep.Ahead() end
 	Shy.Clock("route: ahead"):Lap(debugprofilestop() - tick)
@@ -5608,10 +5729,16 @@ function SAME.Read(k, J)
 		if entry.ends then k.timed = true end
 	end
 end
--- The first of SAME.KEY that differs, or nil.
+-- The first of SAME.KEY that differs, or nil. (a: now, b: the last build's.)
+-- SAME.LEAN: a flag that only tells the build to keep what the last build chose (held: what leads; reuse: each quest's
+-- stop). On the same inputs that build's choice is what a free one makes, so the flag turned on changes nothing.
+-- Turned off, the last build may have kept something a free choice would not: that differs.
+SAME.LEAN = { held = true, reuse = true }
 function SAME.Moved(a, b)
+	local lean = SAME.LEAN
 	for _, name in ipairs(SAME.KEY) do
-		if a[name] ~= b[name] then return name end
+		local now, was = a[name], b[name]
+		if now ~= was and not (lean[name] and now == true and was == false) then return name end
 	end
 end
 -- Whether nothing the build in turns J reads has moved since the last build put in place. Read for it either way.
@@ -5881,7 +6008,7 @@ function R.RefitErrands()
 		if (ridden or far) and ns.RefreshRoute then ns.RefreshRoute() end
 	end
 	R.stops = route
-	local added, removed, changed, moved = Keep(R.stops, keep.stops, keep.prints.stops)
+	local added, removed, changed, moved = Keep(R.stops, keep.stops, keep.prints.stops, nil, true)
 	-- (The same stops, in the same order, each showing what it did: the route as it was told. Nothing is told
 	-- again, and R.built stands, so what is kept by it stays.)
 	if #added > 0 or #removed > 0 or #changed > 0 or moved then

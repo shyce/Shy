@@ -264,6 +264,8 @@ function D.Start()
 		width = Console.DECK, height = 1,
 		point = { "BOTTOMLEFT", "BOTTOM", -Console.DECK / 2, Console.PLACEHOLDER },   -- placeholder until Arrange.lua gives it a home
 		shown = function() return up end,
+		-- (The gamepad's screen has no deck: nothing is seated in it there, so Edit Mode leaves it out.)
+		away = function() return not up and ns.Layout.Pad() end,
 		-- Its setting, "Guide and group panel".
 		switch = {
 			get = function() return T.db.deck == true end,

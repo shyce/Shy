@@ -152,7 +152,8 @@ function V.DrawOn(S, c, now)
 		local rib = not ns.Console.ROLES[now.style] and c.rects.rib
 		if rib and flap then t.Art(flap, UI.RIB, Theme.skin.metal, 1, 2, rib[1], rib[2], rib[3], rib[4], nil, true) end
 	end
-	local body = Housing("box", box)
+	-- (A bare plan has nothing of the plate's own: it is drawn only round what still stands in it. Layout.lua's Bare.)
+	if not c.bare or buffsUp or c.rects.blades or flapUp then Housing("box", box) end
 
 	-- The display's block: one frame round its bars (and the hand row while it is open), the gaps its dividers.
 	local d = c.rects.display
@@ -227,6 +228,15 @@ function V.DrawOn(S, c, now)
 			local pictures = Pictures("utility", n)
 			for i = 1, n do Icon(foot, pictures, i, utility[1] + (i - 1) * step, c.row, size) end
 		end
+	end
+	-- A bare plan's stance bar on the bars' block (Layout.lua's Bare.Lip): no part of the vessel's group.
+	local onBlock = c.bare and c.rects.stances
+	if onBlock then
+		local f = t.Piece("stances", 5)
+		t.Put(f, onBlock[1], onBlock[2], onBlock[3], onBlock[4])
+		local size, step = m.tile, m.tile + m.tileGap
+		local pictures = Pictures("stances", now.forms or 0)
+		for i = 1, now.forms or 0 do Icon(f, pictures, i, onBlock[1] + (i - 1) * step, onBlock[2], size) end
 	end
 
 	-- The gems: as many as there are, the first row on top, the last maybe not full.
@@ -399,14 +409,17 @@ function V.Section(parent, width, plan)
 		f:SetSize(width, COLUMN_H)
 	else
 		-- Narrower: the drawing, then the size's chips after their label and the bars' side's after theirs on one row.
+		-- Narrower still: a row each, their chips starting on the same line.
 		stage = V.Stage(f, width, STAGE_H, nil, look)
 		stage.holder:SetPoint("TOPLEFT")
 		local y = -STAGE_H - GAP - 16
+		local sideX, sideLabel = ROW_X + 3 * (SIZE_W + GAP) + 18, 92
+		local one = sideX + sideLabel + #V.SIDES * (SIDE_W + 6) - 6 <= width
 		Label("Size", 0, y - 16)
-		Sizes(ROW_X, y)
-		local sideX = ROW_X + 3 * (SIZE_W + GAP) + 18
+		Sizes(one and ROW_X or sideLabel, y)
+		if not one then sideX, y = 0, y - SIZE_H - GAP end
 		Label("Bars side", sideX, y - 16)
-		Sides(sideX + 92, y)
+		Sides(sideX + sideLabel, y)
 		f:SetSize(width, -(y - SIZE_H))
 	end
 	f.stage, f.sizes, f.sides = stage, sizes, sides

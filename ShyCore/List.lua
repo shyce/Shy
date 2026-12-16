@@ -23,12 +23,13 @@
 -- UI.SearchBox: a lens, what you type, a cross to empty it. A line of your color grows under it while it has
 -- the keys. Esc empties it first and lets go of the keys second.
 --   local box = UI.SearchBox(parent, width, opts)
---       opts.placeholder   the quiet words while it is empty
+--       opts.placeholder   the quiet words while it is empty. A list: the first that fits the box, else the last
 --       opts.onChange(text)  once your keys rest (opts.settle seconds, 0.2; 0: at every key). At once: Enter, the
 --                          box emptied, the focus lost, the box put away, a click anywhere. Never the same text twice.
 --       opts.onEnter(text)      opts.height (28)
---   box:SetText(text)   box:GetText()   box:Focus()   box.edit
---   (The waiting is UI.Settle's, in UI.lua: UI.Input's live fields wait the same.)
+--       opts.onFocus()     as it takes the keys: before the first letter (what it searches read ahead)
+--   box:SetText(text)   box:GetText()   box:Focus()   box:FitHint() (its width set again)   box.edit
+--   (The waiting is UI.Settle's, in UI\Inputs.lua: UI.Input's live fields wait the same.)
 --
 -- UI.Marks: found words in a line of text, each on a badge: a plate of your color under the whole word, the word
 -- in the ink that reads on it. For a line that doesn't wrap. While it carries badges the line has no shadow: one
@@ -37,16 +38,31 @@
 --   marks:Set(text, ranges)   text: plain. ranges: from, to byte pairs, a word each (none: the text alone)
 --
 -- A gallery: cards in categories, a search at the top right. Screens and the theme's presets are laid out by these,
--- so the two never drift apart. A category is never cut in two: it stands whole in a row, beside another where both
--- fit, its caption and a hairline over its cards; only one with more cards than a row holds goes on in the next.
+-- so the two never drift apart. Each category starts a row of its own, its caption and a hairline over its cards;
+-- one with more cards than a row holds goes on in the next.
 --   UI.GALLERY                      its measures: the search's height and width, the gaps, a caption's
---   UI.GalleryFlow(groups, n, out, all) -> rows   groups[i] = { title = , all = every id, now = the ids listed,
---                                   n = how many }, poured into rows of `n` cards, into `out` (its tables used
---                                   again): row = { n = cards, ids = , cols = , hn = captions,
---                                   heads = { { title, col, span } } }. all: every card, else the ones listed
+--   UI.GalleryFlow(groups, n, out, all, folds, step) -> rows   groups[i] = { title = , all = every id, now = the
+--                                   ids listed, n = how many }, poured into rows of `n` cards, into `out` (its tables
+--                                   used again): row = { n = cards, ids = , cols = , hn = captions, folded = captions
+--                                   only, heads = { { title, col, span, count, folded } } }. all: every card, else the
+--                                   ones listed. folds (UI.GalleryFolds) and step (a card and its gap): a folded
+--                                   category is its caption alone, on a line of folded captions as wide as each other
 --   UI.GalleryRowTall(row, tall, next) -> a row's height: its captions, its cards `tall`, the gap to the next
---   UI.GalleryCaptions(strip, row, step, room)   a row's captions laid on its frame (strip.heads); step: a card and
---                                   its gap. room(head, wide) -> how wide a caption may run (optional)
+--   UI.GalleryCaptions(strip, row, step, room, folds)   a row's captions laid on its frame (strip.heads); step: a
+--                                   card and its gap. room(head, wide) -> how wide a caption may run (optional).
+--                                   folds: each caption a button with a caret before its title that folds it
+--   UI.GalleryFolds(key, parent, onChange) -> folds   the categories folded in a gallery, kept for the account under
+--                                   `key` (ShyCoreDB.galleryFolds[key][title]). onChange(): a fold changed, in this
+--                                   gallery or another of the same key: lay it again
+--     folds:Folded(title)   folds:Toggle(title)
+--     folds:Aside(on)       something is typed: every category open, the carets dim and no click
+--   UI.GalleryQuery(index, typed, q) -> found, changed   what was typed, as Shy.Search.Parse reads it, over a
+--                                   Shy.Search index: plain words (any order) through the index, a|b either one,
+--                                   -word none of it, field:value a tag that begins so (a number field takes ranges:
+--                                   bars:2+, bars:1-2, bars:<3), -field:value none of those. q: the gallery's own,
+--                                   kept between calls: q.names = { field, ... }, q.tags(id) -> { [field] = "words" }
+--                                   or nil (no tags: no filter keeps it). found: { [id] = true }, nil when nothing
+--                                   filters. changed: false when it finds what the last call did
 --   UI.GalleryNone(f, words, under) -> say(count)   what it says when nothing is found, and a Clear under it that
 --                                   empties f.search: say(count) shows them while count is 0
 local Shy = Shy
@@ -254,12 +270,25 @@ function UI.SearchBox(parent, width, opts)
 	edit:SetFontObject(GameFontHighlight)
 	edit:SetMaxLetters(opts.maxLetters or 60)
 	f.edit = edit
-	local hint = UI.Text(f, opts.placeholder or "", nil, false, C.dim)
+	local hints = type(opts.placeholder) == "table" and opts.placeholder or nil
+	local hint = UI.Text(f, hints and hints[1] or opts.placeholder or "", nil, false, C.dim)
 	hint:SetPoint("LEFT", SEARCH.IN, 0)
 	hint:SetPoint("RIGHT", -SEARCH.IN, 0)
 	hint:SetJustifyH("LEFT")
 	hint:SetWordWrap(false)
 	f.hint = hint
+	-- (A list of hints: the longest that is never cut.)
+	function f:FitHint()
+		if not hints then return end
+		local room = self:GetWidth() - 2 * SEARCH.IN
+		for i = 1, #hints do
+			hint:SetText(hints[i])
+			local wide = hint:GetUnboundedStringWidth()
+			if i == #hints or (wide and not issecretvalue(wide) and wide <= room) then return end
+		end
+	end
+	f:FitHint()
+	f:SetScript("OnSizeChanged", function(self) self:FitHint() end)
 
 	local cross = CreateFrame("Button", nil, f)
 	cross:SetSize(opts.height or SEARCH.H, opts.height or SEARCH.H)
@@ -314,7 +343,10 @@ function UI.SearchBox(parent, width, opts)
 		Shown()
 		if typed then Typed() end
 	end)
-	edit:SetScript("OnEditFocusGained", function() Lit(true) end)
+	edit:SetScript("OnEditFocusGained", function()
+		Lit(true)
+		if opts.onFocus then opts.onFocus() end
+	end)
 	edit:SetScript("OnEditFocusLost", function()
 		Lit(false)
 		if Waits() then Now() end
@@ -464,40 +496,77 @@ end
 
 -- Galleries
 
+-- CARET, CARET_GAP: a caption's caret and the room after it. COUNT_GAP: between a folded caption's title and its
+-- count. RULE: before the hairline; RULE_LEAST: the least of it a folded caption keeps. FOLD_GAP: under a line of
+-- folded captions. ASIDE: the carets while a search sets folding aside.
 UI.GALLERY = { SEARCH = 26, SEARCH_MOST = 240, SEARCH_LEAST = 150, UNDER = 12, GAP = 12, CAPTION = 14, CAPTION_UNDER = 8,
-	STRIP = 18, CLEAR = 64, CLEAR_H = 20, NONE = 28, TAB_GAP = 4, SEARCH_FEWEST = 90, SEARCH_PAD = 12 }
+	STRIP = 18, CLEAR = 64, CLEAR_H = 20, NONE = 28, TAB_GAP = 4, SEARCH_FEWEST = 90, SEARCH_PAD = 12,
+	CARET = 10, CARET_GAP = 6, COUNT_GAP = 6, RULE = 10, RULE_LEAST = 16, FOLD_GAP = 10, ASIDE = 0.35,
+	OPEN = 0, SHUT = math.pi / 2 }
 local GALLERY = UI.GALLERY
 
-function UI.GalleryFlow(groups, n, out, all)
+local function NextRow(out, count, folded)
+	count = count + 1
+	local row = out[count]
+	if not row then
+		row = { ids = {}, cols = {}, heads = {}, x = 0 }
+		out[count] = row
+	end
+	row.i, row.n, row.hn, row.folded = count, 0, 0, folded
+	return row, count
+end
+
+local function AddHead(row, group, col, span, k, folded)
+	row.hn = row.hn + 1
+	local head = row.heads[row.hn]
+	if not head then
+		head = {}
+		row.heads[row.hn] = head
+	end
+	head.title, head.col, head.span, head.count, head.folded = group.title, col, span, k, folded
+end
+
+local function Many(group, all) return all and #group.all or group.n end
+
+function UI.GalleryFlow(groups, n, out, all, folds, step)
 	local count, col, row = 0, n, nil
-	for _, group in ipairs(groups) do
+	local unit = 1   -- a folded caption's span on its line
+	for g, group in ipairs(groups) do
 		local ids = all and group.all or group.now
-		local k = all and #ids or group.n
-		if k > 0 then
-			-- Whole in what is left of the row, else from the next row's start. One with more cards than a row
-			-- holds goes on under itself, its caption said once.
-			if k > n - col then col = n end
+		local k = Many(group, all)
+		if k > 0 and folds and folds:Folded(group.title) then
+			-- A run of folded ones: each as wide as the widest needs, as many to a line as fit, the line shared out evenly.
+			if not (row and row.folded) then
+				local most = 1
+				for o = g, #groups do
+					local other = groups[o]
+					local m = Many(other, all)
+					if m > 0 then
+						if not folds:Folded(other.title) then break end
+						most = max(most, folds:Span(other.title, m, step))
+					end
+				end
+				unit = floor(n / floor(n / min(most, n)))
+				col = n
+			end
+			if col + unit > n then
+				row, count = NextRow(out, count, true)
+				col = 0
+			end
+			AddHead(row, group, col, unit, k, true)
+			col = col + unit
+		elseif k > 0 then
+			-- From a row's start, never beside another. One with more cards than a row holds goes on under itself,
+			-- its caption said once.
+			col = n
 			local i = 1
 			while i <= k do
 				if col >= n then
-					count = count + 1
-					row = out[count]
-					if not row then
-						row = { ids = {}, cols = {}, heads = {}, x = 0 }
-						out[count] = row
-					end
-					row.i, row.n, row.hn, col = count, 0, 0, 0
+					row, count = NextRow(out, count, false)
+					col = 0
 				end
-				local take = math.min(k - i + 1, n - col)
-				if i == 1 then
-					row.hn = row.hn + 1
-					local head = row.heads[row.hn]
-					if not head then
-						head = {}
-						row.heads[row.hn] = head
-					end
-					head.title, head.col, head.span = group.title, col, take
-				end
+				local take = min(k - i + 1, n - col)
+				if i == 1 then AddHead(row, group, col, take, k, false) end
 				for j = 0, take - 1 do
 					row.n = row.n + 1
 					row.ids[row.n], row.cols[row.n] = ids[i + j], col + j
@@ -509,8 +578,10 @@ function UI.GalleryFlow(groups, n, out, all)
 	return count
 end
 
--- (A row a category goes on in stands close under it: no caption, a card's gap over it.)
+-- (A row a category goes on in stands close under it: no caption, a card's gap over it. A line of folded captions
+-- has no cards.)
 function UI.GalleryRowTall(row, tall, next)
+	if row.folded then return GALLERY.CAPTION + (next and GALLERY.FOLD_GAP or 0) end
 	local gap = next and (next.hn > 0 and GALLERY.STRIP or GALLERY.GAP) or 0
 	return (row.hn > 0 and GALLERY.CAPTION + GALLERY.CAPTION_UNDER or 0) + tall + gap
 end
@@ -520,27 +591,350 @@ function UI.GalleryCardsAt(row)
 	return row.hn > 0 and GALLERY.CAPTION + GALLERY.CAPTION_UNDER or 0
 end
 
-function UI.GalleryCaptions(strip, row, step, room)
+-- A caption: its title, the count while folded, a hairline to its end. With folds, a button with a caret first.
+local function CaptionLit(head, on)
+	local color = on and C.head or C.dim
+	Theme.Ink(head.words, color)
+	Theme.Ink(head.count, color)
+	Theme.Tint(head.caret, color)
+end
+local function Caption(strip)
+	local head = CreateFrame("Button", nil, strip)
+	head:SetHeight(GALLERY.CAPTION)
+	head.caret = head:CreateTexture(nil, "ARTWORK")
+	UI.Mipped(head.caret, Shy.Skin.GLYPH.caret)
+	head.caret:SetSize(GALLERY.CARET, GALLERY.CARET)
+	head.caret:SetPoint("LEFT")
+	head.words = UI.Text(head, "", UI.TYPE.note, true, C.dim)
+	head.words:SetWordWrap(false)
+	head.words:SetJustifyH("LEFT")
+	head.count = UI.Text(head, "", UI.TYPE.note, false, C.dim)
+	head.count:SetPoint("LEFT", head.words, "RIGHT", GALLERY.COUNT_GAP, 0)
+	head.rule = head:CreateTexture(nil, "ARTWORK")
+	Theme.Paint(head.rule, C.border, UI.RULE.faint)
+	head.rule:SetHeight(1)
+	CaptionLit(head, false)
+	head:SetScript("OnEnter", function(self) CaptionLit(self, true) end)
+	head:SetScript("OnLeave", function(self) CaptionLit(self, false) end)
+	head:SetScript("OnClick", function(self)
+		if not self.folds or self.folds.aside then return end
+		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+		self.folds:Toggle(self.title)
+	end)
+	head:EnableMouse(false)
+	return head
+end
+
+function UI.GalleryCaptions(strip, row, step, room, folds)
 	strip.heads = strip.heads or {}
 	for i = 1, row.hn do
 		local say = row.heads[i]
 		local head = strip.heads[i]
 		if not head then
-			head = Shy.Hub.Caption(strip, 1, say.title)
-			head.words:SetWordWrap(false)
+			head = Caption(strip)
 			strip.heads[i] = head
 		end
+		head.title, head.folds = say.title, folds
 		local wide = say.span * step - GALLERY.GAP
-		if room then wide = math.max(1, room(say, wide)) end
+		if room then wide = max(1, room(say, wide)) end
+		local lead = folds and GALLERY.CARET + GALLERY.CARET_GAP or 0
+		head.caret:SetShown(folds ~= nil)
+		if folds then
+			head.caret:SetRotation(say.folded and GALLERY.SHUT or GALLERY.OPEN)
+			head.caret:SetAlpha(folds.aside and GALLERY.ASIDE or 1)
+		end
+		local takes = folds ~= nil and not folds.aside
+		if head.takes ~= takes then
+			head.takes = takes
+			head:EnableMouse(takes)
+			if not takes then CaptionLit(head, false) end
+		end
+		local folded = say.folded and true or false
+		head.count:SetText(folded and tostring(say.count) or "")
+		head.count:SetShown(folded)
+		local after = folded and GALLERY.COUNT_GAP + (head.count:GetStringWidth() or 0) or 0
+		head.words:ClearAllPoints()
+		head.words:SetPoint("LEFT", lead, 0)
 		head.words:SetWidth(0)
 		head.words:SetText(say.title:upper())
-		if (head.words:GetStringWidth() or 0) > wide then head.words:SetWidth(wide) end
+		local fits = wide - lead - after
+		if (head.words:GetStringWidth() or 0) > fits then head.words:SetWidth(max(1, fits)) end
+		head.rule:ClearAllPoints()
+		head.rule:SetPoint("LEFT", folded and head.count or head.words, "RIGHT", GALLERY.RULE, 0)
+		head.rule:SetPoint("RIGHT")
 		head:SetWidth(wide)
 		head:ClearAllPoints()
 		head:SetPoint("TOPLEFT", say.col * step, 0)
 		head:Show()
 	end
 	for i = row.hn + 1, #strip.heads do strip.heads[i]:Hide() end
+end
+
+-- Folds
+
+-- Every gallery's folds, by key: a fold changed in one is laid in each of its key.
+local folding = setmetatable({}, { __mode = "k" })
+
+-- The account's folded titles for a key (made when `make`), or nil.
+local function FoldsKept(key, make)
+	local db = ShyCoreDB
+	if type(db) ~= "table" then return nil end
+	local all = db.galleryFolds
+	if type(all) ~= "table" then
+		if not make then return nil end
+		all = {}
+		db.galleryFolds = all
+	end
+	local mine = all[key]
+	if type(mine) ~= "table" then
+		if not make then return nil end
+		mine = {}
+		all[key] = mine
+	end
+	return mine
+end
+
+local Folds = {}
+Folds.__index = Folds
+
+function Folds:Folded(title)
+	if self.aside or title == nil then return false end
+	local kept = FoldsKept(self.key)
+	return kept ~= nil and kept[title] == true
+end
+
+function Folds:Toggle(title)
+	if title == nil then return end
+	local kept = FoldsKept(self.key, true)
+	if not kept then return end
+	kept[title] = not kept[title] or nil
+	if next(kept) == nil then ShyCoreDB.galleryFolds[self.key] = nil end
+	for other in pairs(folding) do
+		if other.key == self.key and other.onChange then other.onChange() end
+	end
+end
+
+function Folds:Aside(on)
+	self.aside = on and true or false
+end
+
+-- How many card columns a folded caption needs: its caret, title, count and a little of its hairline.
+function Folds:Span(title, k, step)
+	if not step or step <= 0 then return 1 end
+	local words, number = self.words, self.number
+	words:SetText(title and title:upper() or "")
+	number:SetText(tostring(k))
+	local need = GALLERY.CARET + GALLERY.CARET_GAP + (words:GetUnboundedStringWidth() or 0) + GALLERY.COUNT_GAP
+		+ (number:GetUnboundedStringWidth() or 0) + GALLERY.RULE + GALLERY.RULE_LEAST
+	return math.ceil((need + GALLERY.GAP) / step)
+end
+
+function UI.GalleryFolds(key, parent, onChange)
+	local folds = setmetatable({ key = key, onChange = onChange, aside = false }, Folds)
+	-- (Measured in the captions' own fonts, as they are now.)
+	folds.words = UI.Text(parent, "", UI.TYPE.note, true)
+	folds.number = UI.Text(parent, "", UI.TYPE.note)
+	folds.words:Hide()
+	folds.number:Hide()
+	folding[folds] = true
+	return folds
+end
+
+-- Queries
+
+-- MEMO: values read into filters kept before they are let go.
+local QUERY = { MEMO = 64, LOW = -math.huge, HIGH = math.huge }
+
+-- Each card's tags, by field, as lists of lower-case words: read once, as something is first typed.
+local function Tagged(q, index)
+	if q.tagged then return q.tagged end
+	local tagged = {}
+	for _, field in ipairs(q.names) do tagged[field] = {} end
+	if q.tags then
+		local ids = index:Ids()
+		for d = 1, #ids do
+			local id = ids[d]
+			local tags = q.tags(id)
+			if tags then
+				for field, by in pairs(tagged) do
+					local text = tags[field]
+					if text ~= nil and text ~= "" then
+						local words = {}
+						for word in tostring(text):lower():gmatch("%S+") do words[#words + 1] = word end
+						by[id] = words
+					end
+				end
+			end
+		end
+	end
+	q.tagged = tagged
+	return tagged
+end
+
+-- A field's value as typed (a|b), read into what each choice takes: a range of numbers, or words that each begin a tag.
+local function Filter(q, value)
+	local memo = q.memo
+	local filter = memo[value]
+	if filter then return filter end
+	if q.memoed >= QUERY.MEMO then
+		wipe(memo)
+		q.memoed = 0
+	end
+	filter = {}
+	for piece in value:gmatch("[^|]+") do
+		local low, high = Shy.Search.Range(piece)
+		if low or high then
+			filter[#filter + 1] = { low = low or QUERY.LOW, high = high or QUERY.HIGH }
+		else
+			local words = {}
+			for word in piece:gmatch("[%w\128-\255]+") do words[#words + 1] = word end
+			if words[1] then filter[#filter + 1] = { words = words } end
+		end
+	end
+	memo[value], q.memoed = filter, q.memoed + 1
+	return filter
+end
+
+-- Whether a card's tags in a field (words) take one of the filter's choices.
+local function Takes(words, filter)
+	for c = 1, #filter do
+		local choice = filter[c]
+		local want = choice.words
+		if want then
+			local all = true
+			for w = 1, #want do
+				local hit = false
+				for j = 1, #words do
+					if words[j]:find(want[w], 1, true) == 1 then
+						hit = true
+						break
+					end
+				end
+				if not hit then
+					all = false
+					break
+				end
+			end
+			if all then return true end
+		else
+			for j = 1, #words do
+				local v = tonumber(words[j])
+				if v and v >= choice.low and v <= choice.high then return true end
+			end
+		end
+	end
+	return false
+end
+
+-- What the index finds for `words`: put in `set` (mode "fill"), or taken out of it ("drop").
+local function Through(q, index, words, set, mode)
+	local ids, n = index:Find(words)
+	q.asked = words
+	if mode == "fill" then
+		for i = 1, n do set[ids[i]] = true end
+	else
+		for i = 1, n do set[ids[i]] = nil end
+	end
+end
+
+function UI.GalleryQuery(index, typed, q)
+	if not q.named then
+		q.named, q.memo, q.memoed, q.words, q.lit = {}, {}, 0, {}, {}
+		for _, field in ipairs(q.names) do q.named[field:lower()] = field end
+	end
+	local terms = Shy.Search.Parse(typed, q.named).terms
+	local words, lit = q.words, q.lit
+	local nw, nl, any = 0, 0, false
+	for t = 1, #terms do
+		local term = terms[t]
+		if term.field then
+			if term.value ~= "" then any = true end
+		elseif term.alts[1] then
+			any = true
+			if not term.neg then
+				for a = 1, #term.alts do
+					nl = nl + 1
+					lit[nl] = term.alts[a]
+				end
+				if not term.alts[2] then
+					nw = nw + 1
+					words[nw] = term.alts[1]
+				end
+			end
+		end
+	end
+	if not any then
+		local changed = q.had == true
+		q.had = false
+		-- (Nothing lit: the index's last words may have been ones left out.)
+		if q.asked and q.asked ~= "" then
+			index:Find("")
+			q.asked = ""
+		end
+		return nil, changed
+	end
+	local cur = q.cur or {}
+	q.cur = cur
+	wipe(cur)
+	-- Plain words: what the index finds for all of them. None: every card.
+	if nw > 0 then
+		Through(q, index, table.concat(words, " ", 1, nw), cur, "fill")
+	else
+		local ids = index:Ids()
+		for d = 1, #ids do cur[ids[d]] = true end
+	end
+	local scratch = q.scratch or {}
+	q.scratch = scratch
+	local tagged
+	for t = 1, #terms do
+		local term = terms[t]
+		if term.field then
+			if term.value ~= "" then
+				tagged = tagged or Tagged(q, index)
+				local filter, by = Filter(q, term.value), tagged[term.field]
+				if filter[1] then
+					for id in pairs(cur) do
+						local tags = by and by[id]
+						local takes = tags ~= nil and Takes(tags, filter)
+						if takes == term.neg then cur[id] = nil end
+					end
+				end
+			end
+		elseif term.neg then
+			for a = 1, #term.alts do Through(q, index, term.alts[a], cur, "drop") end
+		elseif term.alts[2] then
+			-- Either one: what any of them finds.
+			wipe(scratch)
+			for a = 1, #term.alts do Through(q, index, term.alts[a], scratch, "fill") end
+			for id in pairs(cur) do
+				if not scratch[id] then cur[id] = nil end
+			end
+		end
+	end
+	-- (The index's last words are the ones a card's name lights: every word looked for, none left out.)
+	local shown = nl > 0 and table.concat(lit, " ", 1, nl) or ""
+	if q.asked ~= shown then
+		index:Find(shown)
+		q.asked = shown
+	end
+	for i = nw + 1, #words do words[i] = nil end
+	for i = nl + 1, #lit do lit[i] = nil end
+	-- The same cards as last time: said so, the last answer kept.
+	local count = 0
+	for _ in pairs(cur) do count = count + 1 end
+	local last = q.found
+	if q.had and last and q.count == count then
+		local same = true
+		for id in pairs(cur) do
+			if not last[id] then
+				same = false
+				break
+			end
+		end
+		if same then return last, false end
+	end
+	q.found, q.cur, q.count, q.had = cur, last, count, true
+	return cur, true
 end
 
 function UI.GalleryNone(f, words, under)
@@ -577,6 +971,7 @@ local function Beside(search)
 	search:SetWidth(math.floor(math.max(GALLERY.SEARCH_FEWEST, math.min(GALLERY.SEARCH_MOST, left))))
 	local tall = (search.hint:GetStringHeight() or 0) + GALLERY.SEARCH_PAD
 	search:SetHeight(math.floor(math.min(at.tabs:GetHeight() - 2, math.max(GALLERY.SEARCH, tall)) + 0.5))
+	if search.FitHint then search:FitHint() end
 end
 function UI.GallerySearchOnTabs(gallery, host, tabs, width, top, count)
 	local search = gallery.search

@@ -104,6 +104,89 @@ local function NewText(parent, def, cap)
 	return fs
 end
 
+-- Words are placed by their ink, not by their string's box. The box also holds the outline's room and the room under
+-- the line, so a string centred by its box shows its letters off the middle. A number goes by its figures and a
+-- name by its capitals (Theme.InkIn).
+--   LEAST: the smallest size a word is lettered at. EDGE: an outline's width in screen pixels, by its flags.
+local Ink = { LEAST = 6, EDGE = { OUTLINE = 1, THICKOUTLINE = 2 } }
+
+-- The file a kind of word is lettered in (as Font picks it).
+function Ink.File(kind)
+	if kind == "name" or kind == "band" then
+		local letters = UI.LookLetters()
+		if letters and letters.file then return letters.file end
+		return kind == "band" and Shy.FONT_ROUNDED or L.NAME_FONT
+	end
+	return Shy.FONT_ROUNDED
+end
+
+-- Theme.InkIn's answers, kept by file, flags, scale and size (capitals under the size's negative): a frame laid again
+-- as it stands asks for nothing and makes nothing.
+Ink.kept = {}
+function Ink.Of(file, size, flags, scale, capitals)
+	if type(scale) ~= "number" or Secret(scale) then return Theme.InkIn(file, size, flags, nil, capitals) end
+	scale = math.floor(scale * 1000 + 0.5) / 1000
+	local by = Ink.kept
+	for i = 1, 3 do
+		local key = i == 1 and file or i == 2 and flags or scale
+		local nextBy = by[key]
+		if not nextBy then
+			nextBy = {}
+			by[key] = nextBy
+		end
+		by = nextBy
+	end
+	local slot = capitals and -size or size
+	local m = by[slot]
+	if not m then
+		m = { Theme.InkIn(file, size, flags, scale, capitals) }
+		by[slot] = m
+	end
+	return m[1], m[2], m[3], m[4]
+end
+
+-- The largest size up to `want` whose ink and outline are no taller than `room`. `tall` is the ink's height at
+-- `want`. Counted in whole screen pixels where `per` is known. Never under Ink.LEAST.
+-- -> the size, and whether it fits (false: the smallest size, which is still too tall with its outline).
+function Ink.Fit(want, tall, flags, room, per)
+	if tall <= 0 then return want, true end
+	local edge, each = Ink.EDGE[flags] or 0, tall / want
+	for size = want, Ink.LEAST, -1 do
+		if per then
+			if UI.Pixels(each * size, per) + 2 * edge <= UI.Pixels(room, per) then return size, true end
+		elseif each * size + 2 * edge <= room then
+			return size, true
+		end
+	end
+	return math.min(want, Ink.LEAST), false
+end
+
+-- The middle of a line's ink, `middle` under the frame's top, moved so the ink's top is on a whole pixel. An odd
+-- pixel of room goes under the ink. `from`: how far under the pixel grid's origin the frame's top is.
+function Ink.Snap(middle, from, tall, per)
+	if not per or tall <= 0 then return middle end
+	local ink = UI.Pixels(tall, per, 1)
+	local top = math.ceil((from + middle) * per - ink / 2 - 0.5 - 1e-4)
+	return (top + ink / 2) / per - from
+end
+
+-- How far over a bar's middle a line is pinned so its ink is on the middle of the bar's window, `lift` over it.
+-- `rect`: the bar's, with `show` where the game's art leaves less of it. under, tall: Theme.InkIn's.
+function Ink.Rise(rect, from, lift, under, tall, per)
+	local show = rect.show
+	local top, foot = show and show[2] or 0, show and show[4] or 0
+	local middle = Ink.Snap(rect[2] + top + (rect[4] - top - foot) / 2 - lift, from, tall, per)
+	return rect[2] + rect[4] / 2 - middle + under
+end
+
+-- How far in from a bar's left and right ends a line is pinned so its ink stops L.TEXT_INSET inside the bar's window,
+-- and `clearL`, `clearR` more at an end a ring covers. lead, trail: Theme.InkIn's.
+function Ink.Ends(rect, clearL, clearR, lead, trail, per)
+	local show = rect.show
+	local inset = UI.Px(L.TEXT_INSET, per)
+	return inset + (show and show[1] or 0) + clearL - lead, inset + (show and show[3] or 0) + clearR - trail
+end
+
 -- Bars
 
 local function NewBar(owner)
@@ -732,19 +815,10 @@ function Plate:Arrange()
 		if layout ~= self.layout then self.rects = nil end   -- (another make's bars: worked out afresh)
 		self.layout, self.lettered, self.boost, self.stamp = layout, lettered, boost, layout.stamp
 		self.numBoost, self.numFlags = nBoost, nFlags
+		-- (A bar's numbers are lettered where they are hung, at the size the bar has room for: Plate:Lettered.)
 		for id, def in pairs(layout.texts) do
-			if id == "health" then
-				local font = Font(def.font, def.size, nil, numCap)
-				for _, seg in ipairs(self.healthSegs) do seg:SetFontObject(font) end
-				if self.healthSplit then self.healthSplit:SetFontObject(font) end
-			elseif id == "power" and self.powerSegs then
-				local font = Font(def.font, def.size, nil, numCap)
-				for _, seg in ipairs(self.powerSegs) do seg:SetFontObject(font) end
-				if self.powerSplit then self.powerSplit:SetFontObject(font) end
-			elseif texts[id] then
-				local font = Font(def.font, def.size, nil, id ~= "name" and numCap or nil)
-				texts[id]:SetFontObject(font)
-				if id == "power" and self.powerSplit then self.powerSplit:SetFontObject(font) end
+			if id ~= "health" and id ~= "power" and texts[id] then
+				texts[id]:SetFontObject(Font(def.font, def.size, nil, id ~= "name" and numCap or nil))
 			end
 		end
 		if texts.name then texts.name.shyBand = nil end
@@ -764,6 +838,11 @@ function Plate:Arrange()
 	if ns.Portrait then on, give, mirrored, inset, ring = ns.Portrait.Room(self) end
 	local rects = L.Bars(layout, self.width, self:Present(), trim, give, mirrored, inset, ring, self.pad, self.rects)
 	self.rects = rects
+	-- (In a look's own frame the bars stand on whole pixels. In the game's art they stand where its art has them.)
+	-- (The pixels a unit are read here and kept for Plate:Flow, which asks the game nothing.)
+	local border, game = self:Worn("border")
+	self.per = UI.Per(owner)
+	if border ~= "game" then self:SnapBars(rects, self.per) end
 	-- The combo row over the plate, clear of a portrait standing at an end (Plate:ComboSpan): its housing seated again
 	-- and its blades laid only as that changes.
 	if self.combo then
@@ -776,7 +855,6 @@ function Plate:Arrange()
 		self:LayCombo()   -- (the row's width or the look's border changed: laid again; else nothing)
 	end
 	-- (In the game's frame, its bars where its own stand, in its art's windows: from its frame file.)
-	local border, game = self:Worn("border")
 	self:Origin(nil)
 	if border == "game" then
 		local art, k = self:GameScale()
@@ -785,13 +863,20 @@ function Plate:Arrange()
 			local rect, at = rects[id], art[id]
 			if rect and at then
 				rect[1], rect[2], rect[3], rect[4], rect.clear = (at[1] - art.at[1]) * k, (at.y - art.at[2]) * k, at[2] * k, at.h * k, 0
+				-- (The window the art leaves of the bar: its words keep to it.)
+				local s, show = at.show, rect.window or {}
+				rect.window = show
+				if s then
+					show[1], show[2], show[3], show[4] = s[1] * k, s[2] * k, s[3] * k, s[4] * k
+					rect.show = show
+				end
 			end
 		end
-		-- (Its name in the game's own box for it, standing in it as the game's.)
-		local n, band = art.name, self.artBand or {}
+		-- (Its name on the band the art draws for it, else in the game's own box for it.)
+		local n, band = art.plaque or art.name, self.artBand or {}
 		self.artBand = band
-		band.x, band.w, band.y, band.h, band.v = (n.x - art.at[1]) * k, n.w * k, (n.y - art.at[2]) * k, n.h * k, n.v
-		band.font = L.GAME_NAME * k
+		band.x, band.w, band.y, band.h, band.v = (n.x - art.at[1]) * k, n.w * k, (n.y - art.at[2]) * k, n.h * k, nil
+		band.font, band.inset = L.GAME_NAME * k, art.plaque and L.BAND_INSET * k or 0
 		rects.band = band
 	end
 	self:LayBars()
@@ -802,6 +887,73 @@ function Plate:Arrange()
 	self:LaySignals()
 	self.markBits = nil   -- laid out again whatever shows
 	self:ArrangeMarks()
+end
+
+-- The bars moved to whole screen pixels, in a look's own frame: each edge on a pixel, and the same count of pixels
+-- between two bars all the way down. What that adds past the last bar's foot is taken off the health bar. Left as
+-- worked out where the screen's pixels can't be read (`per` nil). `per`: screen pixels a unit where the frame is.
+function Plate:SnapBars(rects, per)
+	if not per then return end
+	local order = self.layout.bars
+	local foot, was, limit
+	for _, bar in ipairs(order) do
+		local rect = rects[bar.id]
+		if rect then
+			local top = UI.Pixels(rect[2], per)
+			if foot then top = foot + UI.Pixels(rect[2] - was, per, 1) end
+			local tall = UI.Pixels(rect[4], per, 1)
+			local left, right = UI.Pixels(rect[1], per), UI.Pixels(rect[1] + rect[3], per)
+			was, limit, foot = rect[2] + rect[4], UI.Pixels(rect[2] + rect[4], per), top + tall
+			rect[1], rect[2], rect[3], rect[4] = left / per, top / per, math.max(1, right - left) / per, tall / per
+		end
+	end
+	local health = rects.health
+	local over = foot and foot - limit or 0
+	if over > 0 and health and health[4] * per - over >= 1 then
+		health[4] = health[4] - over / per
+		for _, bar in ipairs(order) do
+			local rect = rects[bar.id]
+			if rect and rect ~= health then rect[2] = rect[2] - over / per end
+		end
+	end
+	-- (The name's band stays as wide as the health bar under it.)
+	if rects.band and health then rects.band.x, rects.band.w = health[1], health[3] end
+end
+
+-- A bar's numbers lettered at the largest size its window has room for, up to the size its layout asks (Ink.Fit).
+-- Their font is set only when it is another. -> where their ink lies in their strings (Theme.InkIn).
+function Plate:Lettered(id, rect)
+	local layout = self.layout
+	local want = math.max(Ink.LEAST, layout.texts[id].size + P.NumberBoost())
+	local cap = layout.cell and (layout.texts.name.size + 1) or nil
+	if cap and want > cap then want = cap end
+	local file, flags = Ink.File("value"), P.NumberFlags()
+	-- (The scale the frame stands at, from the pixels a unit read when it was laid: the game is asked nothing here.)
+	local per = self.per
+	local scale = per and per * PixelUtil.GetPixelToUIUnitFactor()
+	local show = rect.show
+	local room = rect[4] - (show and show[2] + show[4] or 0)
+	local lead, trail, under, tall = Ink.Of(file, want, flags, scale)
+	local size, fits = Ink.Fit(want, tall, flags, room, per)
+	-- (A window too low for an outline at any size: the smallest letters without one, so nothing lies on its border.)
+	if not fits then flags = "" end
+	if size ~= want or not fits then lead, trail, under, tall = Ink.Of(file, size, flags, scale) end
+	-- (The font worn is kept by the bar's id: self.healthFont, self.powerFont.)
+	local health = id == "health"
+	local kept = health and "healthFont" or "powerFont"
+	local font = UI.NameFont(size, flags)
+	if self[kept] ~= font then
+		self[kept] = font
+		local segs, split = self.healthSegs, self.healthSplit
+		if not health then segs, split = self.powerSegs, self.powerSplit end
+		if segs then
+			for _, seg in ipairs(segs) do seg:SetFontObject(font) end
+		elseif self.texts[id] then
+			self.texts[id]:SetFontObject(font)
+		end
+		if split then split:SetFontObject(font) end
+	end
+	return lead, trail, under, tall
 end
 
 -- The bars where their rects say (self.rects), and what is measured by the health bar: healing to come and a shield,
@@ -899,15 +1051,29 @@ function Plate:EnsurePowerSegs()
 	if not (def and self.texts.power and self.bars.power) then return nil end
 	local segs = { self.texts.power }
 	local numCap = self.layout.cell and (self.layout.texts.name.size + 1) or nil
-	for i = 2, Texts.SEGMENTS do segs[i] = NewText(self.overlay, def, numCap) end
+	local font = self.powerFont   -- (the size the bar has room for: Plate:Lettered)
+	for i = 2, Texts.SEGMENTS do
+		segs[i] = NewText(self.overlay, def, numCap)
+		if font then segs[i]:SetFontObject(font) end
+	end
 	self.powerSegs = segs
-	local clear = self.hungPower or 0
-	local mirrored = L.Mirrored(self.kind)
-	local leftInset = L.TEXT_INSET + (mirrored and 0 or clear)
-	local rightInset = L.TEXT_INSET + (mirrored and clear or 0)
 	segs.way = self.texts.power.shyWay
-	AnchorSegs(segs, self.bars.power, self.powerSide or "right", leftInset, rightInset, 0)
+	AnchorSegs(segs, self.bars.power, self.powerSide or "right", self:Seated("power", L.Mirrored(self.kind)))
 	return segs
+end
+
+-- Where a bar's numbers hang, lettered at the size the bar has room for (Plate:Lettered): how far in from the bar's
+-- left and right ends, and how far over its middle (Ink.Ends, Ink.Rise). `ringRight`: a ring over the bar's end is
+-- at its right. A bar not laid, or with no numbers in this layout: L.TEXT_INSET in, on its middle.
+function Plate:Seated(id, ringRight)
+	local rect = self.rects and self.rects[id]
+	local clear = rect and rect.clear or 0
+	local clearL, clearR = ringRight and 0 or clear, ringRight and clear or 0
+	if not (rect and self.layout.texts[id]) then return L.TEXT_INSET + clearL, L.TEXT_INSET + clearR, 0 end
+	local per, from = self.per, self.useOrigin and self.originY or 0
+	local lead, trail, under, tall = self:Lettered(id, rect)
+	local left, right = Ink.Ends(rect, clearL, clearR, lead, trail, per)
+	return left, right, Ink.Rise(rect, from, id == "health" and (self.layout.lift or 0) or 0, under, tall, per)
 end
 
 function Plate:EnsureSplit(which, mirrored)
@@ -919,13 +1085,13 @@ function Plate:EnsureSplit(which, mirrored)
 		if not def then return nil end
 		fs = NewText(isHealth and self.said or self.overlay, def)
 		self[field] = fs
+		local font = self.powerFont   -- (the size the bar has room for: Plate:Lettered)
+		if isHealth then font = self.healthFont end
+		if font then fs:SetFontObject(font) end
 	end
 	local bar = self.bars[which]
-	local clear = isHealth and (self.hungClear or 0) or (self.hungPower or 0)
 	local side = (isHealth and self.healthSide or self.powerSide) == "left" and "right" or "left"
-	local leftInset = L.TEXT_INSET + (mirrored and 0 or clear)
-	local rightInset = L.TEXT_INSET + (mirrored and clear or 0)
-	AnchorSingle(fs, bar, side, leftInset, rightInset, isHealth and (self.hungLift or 0) or 0)
+	AnchorSingle(fs, bar, side, self:Seated(which, mirrored))
 	fs:Show()
 	return fs
 end
@@ -933,10 +1099,14 @@ end
 -- The words hung from the bars, so they go where the bars go: what is missing at the health's end, the name from
 -- its start to that, power's on its own bar. Each keeps clear of a ring lying over a bar's end (its rect's `clear`,
 -- at the end the ring is), and stands `lift` over the health bar's middle.
+-- A bar's numbers are placed by their ink in the bar's window (Ink.Ends, Ink.Rise): the same room from the window's
+-- end in every look, and on its middle in whole pixels (Plate:Seated, which the strings made later ask too:
+-- Plate:EnsureSplit, Plate:EnsurePowerSegs).
 function Plate:HangWords(mirrored)
 	local layout, rects, bars, texts = self.layout, self.rects, self.bars, self.texts
 	local segs = self.healthSegs
-	local healthClear, powerClear = rects.health.clear, rects.power and rects.power.clear or 0
+	local health, power = rects.health, rects.power
+	local healthClear, powerClear = health.clear, power and power.clear or 0
 	local lift = layout.lift or 0
 	local frameMirrored = L.Mirrored(self.kind)
 	self.clearL = mirrored and 0 or healthClear
@@ -944,9 +1114,7 @@ function Plate:HangWords(mirrored)
 	local side, split = ResolveAlign(layout, frameMirrored)
 	self.healthSide, self.powerSide, self.splitOn = side, side, split
 
-	local hLeft = L.TEXT_INSET + (mirrored and 0 or healthClear)
-	local hRight = L.TEXT_INSET + (mirrored and healthClear or 0)
-	AnchorSegs(segs, bars.health, side, hLeft, hRight, lift)
+	AnchorSegs(segs, bars.health, side, self:Seated("health", mirrored))
 	if split then
 		self:EnsureSplit("health", mirrored)
 	elseif self.healthSplit then
@@ -963,13 +1131,13 @@ function Plate:HangWords(mirrored)
 			text:SetAlpha(seen and 1 or 0)
 		end
 	end
-	local pLeft = L.TEXT_INSET + (mirrored and 0 or powerClear)
-	local pRight = L.TEXT_INSET + (mirrored and powerClear or 0)
+	local pLeft, pRight, pRise = L.TEXT_INSET + (mirrored and 0 or powerClear), L.TEXT_INSET + (mirrored and powerClear or 0), 0
+	if power and texts.power then pLeft, pRight, pRise = self:Seated("power", mirrored) end
 	if texts.power and bars.power then
 		if self.powerSegs then
-			AnchorSegs(self.powerSegs, bars.power, side, pLeft, pRight, 0)
+			AnchorSegs(self.powerSegs, bars.power, side, pLeft, pRight, pRise)
 		else
-			AnchorSingle(texts.power, bars.power, side, pLeft, pRight, 0)
+			AnchorSingle(texts.power, bars.power, side, pLeft, pRight, pRise)
 		end
 		if split and not layout.powerLine then
 			self:EnsureSplit("power", mirrored)
@@ -1002,7 +1170,7 @@ function Plate:HangWords(mirrored)
 		elseif side == "left" and not split then
 			druidSide = "right"
 		end
-		AnchorSingle(texts.druid, bars.power, druidSide, pLeft, pRight, 0)
+		AnchorSingle(texts.druid, bars.power, druidSide, pLeft, pRight, pRise)
 	end
 end
 
@@ -1028,7 +1196,10 @@ function Plate:Flow()
 	local on, give, mirrored, inset, ring = false, 0, false, 0, 0
 	if ns.Portrait then on, give, mirrored, inset, ring = ns.Portrait.Room(self) end
 	local rects = L.Bars(layout, self.width, self.present, self.trim, give, mirrored, inset, ring, self.pad, self.rects)
+	self:SnapBars(rects, self.per)
 	self:LayBars()
+	-- (The words follow the bars as they hang. Their seat to the pixel is found again once the size is kept:
+	-- Plate:Arrange.)
 	if (layout.lift or 0) ~= self.hungLift or rects.health.clear ~= self.hungClear
 		or (rects.power and rects.power.clear or 0) ~= self.hungPower then
 		self:HangWords(mirrored)
@@ -1151,8 +1322,9 @@ end
 -- A bar's fill and track cut by the game's mask, or let go of it (nil). `at` is the bar's measures in the game's art,
 -- its mask { atlas, x, y } from the bar's top left, in the game's units; k of ours a unit.
 -- On art turned left for right (`flip`: L.GameArt) the mask isn't turned: a mirrored mask on a bar cut the bar away
--- whole in game. It stands so its solid window (`window`, else its whole width) lies where the turned one's would: as
--- far in from the bar's right end as it stands from its left unturned. So it cuts the mirror of what it cuts unturned.
+-- whole in game. Where its solid part is a plain rectangle (`window`), a plain rectangle of ours stands for it, as
+-- far in from the bar's right end as the window is from its left unturned: it cuts the mirror of what the game's
+-- cuts. Else the game's mask stands that far in, whole.
 function Plate:MaskBar(bar, at, k, flip)
 	local def = at and at.mask
 	local width, height, file
@@ -1163,16 +1335,23 @@ function Plate:MaskBar(bar, at, k, flip)
 			mask = bar:CreateMaskTexture()
 			bar.gameMask = mask
 		end
-		-- (As the game makes its masks: past the mask's edge everything is cut, CLAMPTOBLACKADDITIVE, set with its file;
-		-- then its atlas, which cuts its own part of the file. Sized as the game sizes it where it does.)
-		mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-		mask:SetAtlas(def[1])
-		local w = def.w or width
-		mask:SetSize(w * k, (def.h or height) * k)
+		local w, window = def.w or width, def.window
 		mask:ClearAllPoints()
-		local window = def.window
-		local span = window and window[1] + window[2] or w
-		mask:SetPoint("TOPLEFT", bar, "TOPLEFT", (flip and at[2] - def[2] - span or def[2]) * k, def[3] * k)
+		if flip and window then
+			-- (Turned, a mask whose window is a plain rectangle: a plain rectangle of ours, the mirror of that window.
+			-- The game's own file, stood for the mirror, cut the health bar short of its window's start in game.)
+			mask:SetTexture(SOLID, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+			mask:SetTexCoord(0, 1, 0, 1)
+			mask:SetSize((window[2] - window[1]) * k, (window[4] - window[3]) * k)
+			mask:SetPoint("TOPLEFT", bar, "TOPLEFT", (at[2] - def[2] - window[2]) * k, (def[3] - window[3]) * k)
+		else
+			-- (As the game makes its masks: past the mask's edge everything is cut, CLAMPTOBLACKADDITIVE, set with its
+			-- file; then its atlas, which cuts its own part of the file. Sized as the game sizes it where it does.)
+			mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+			mask:SetAtlas(def[1])
+			mask:SetSize(w * k, (def.h or height) * k)
+			mask:SetPoint("TOPLEFT", bar, "TOPLEFT", (flip and at[2] - def[2] - w or def[2]) * k, def[3] * k)
+		end
 		if not bar.masked then
 			bar.masked = true
 			bar.fill:AddMaskTexture(mask)
@@ -2589,20 +2768,31 @@ function Plate:ArrangeName()
 	local band = self.rects and self.rects.band
 	Hung(name, band and "band" or "line")
 	if band then
-		-- (At the game's size: its name, scaled as the frame is to the game's.)
-		local size = math.max(6, math.floor(band.font + 0.5))
+		-- (At the game's size: its name, scaled as the frame is to the game's. Smaller where a larger name's capitals
+		-- and outline would not fit the band: Ink.Fit.)
 		local boost = P.NameBoost()
-		if name.shyBand ~= size or name.shyBandLettered ~= self.lettered or name.shyBandBoost ~= boost then
-			name.shyBand, name.shyBandLettered, name.shyBandBoost = size, self.lettered, boost
-			name:SetFontObject(Font("band", size, true))
+		local per, file = self.per, Ink.File("band")
+		local scale = per and per * PixelUtil.GetPixelToUIUnitFactor()
+		local want = math.max(Ink.LEAST, math.floor(band.font + 0.5) + boost)
+		local inkLead, trail, under, tall = Ink.Of(file, want, "OUTLINE", scale, true)
+		local size = Ink.Fit(want, tall, "OUTLINE", band.h, per)
+		if size ~= want then inkLead, trail, under, tall = Ink.Of(file, size, "OUTLINE", scale, true) end
+		if name.shyBand ~= size or name.shyBandLettered ~= self.lettered then
+			name.shyBand, name.shyBandLettered = size, self.lettered
+			name:SetFontObject(Font("band", size - boost, true))
 		end
-		-- (The whole box, as the game gives its name one: the words stand in it as its own do, MIDDLE or BOTTOM.)
-		local inset = band.v and 0 or L.TEXT_INSET   -- (the game's own box is its name's whole room)
-		self:At(name, "TOPLEFT", band.x + inset, -band.y)
-		self:At(name, "BOTTOMRIGHT", band.x + band.w - inset, -(band.y + band.h))
-		name.shyJustify = "CENTER"
-		name:SetJustifyH("CENTER")
-		name:SetJustifyV(band.v or "MIDDLE")
+		-- (Its capitals on the band's middle in whole pixels, its letters on the band's middle across: a string's box
+		-- keeps more room after its letters than before them.)
+		local from = self.useOrigin and self.originY or 0
+		local y = under - Ink.Snap(band.y + band.h / 2, from, tall, per)
+		local inset, across = band.inset or L.TEXT_INSET, (trail - inkLead) / 2
+		self:At(name, "LEFT", band.x + inset + across, y)
+		self:At(name, "RIGHT", band.x + band.w - inset + across, y)
+		if name.shyJustify ~= "CENTER" then
+			name.shyJustify = "CENTER"
+			name:SetJustifyH("CENTER")
+			name:SetJustifyV("MIDDLE")
+		end
 		return
 	end
 	if name.shyBand then

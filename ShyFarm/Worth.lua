@@ -7,7 +7,8 @@
 --   K.Table(id)        a shared table's drops, each given it is rolled once: { { item, chance, count } }
 --   K.Item(id)         { sell, quality, bound } from the data, or nil
 --   K.Worth(id)        copper a kill brings on average (coin, then loot at your prices), or nil for no creature we know
---   K.Best(id, n)      what brings most of it: { { item, per (how many a kill), copper (a kill's share) } }, best first
+--   K.Best(id, n)      what brings most of it: { { item, per (how many a kill), copper (a kill's share) } }, best first;
+--                      kept while its worth holds and shared: read only
 --   K.Ready(id, over)  every value a creature's worth reads, reckoned until over() says the time is up: true once all are
 --   K.Priced(item)     a thing's price may have moved: what holds it is reckoned again if its value did
 --   K.Recheck()        every price may have moved (a scan, a setting): each value looked at again, the same way
@@ -169,11 +170,20 @@ function K.Ready(id, over)
 	return true
 end
 
+-- Each creature's best drops (K.Best), by how many were asked for: kept while its worth is kept, since both read the
+-- same values. Shared with every caller: read only.
+local bests, bestsKept = {}, 0
+local BESTS = 300            -- creatures whose best drops are kept at most
+
 -- A creature's worth let go: the answers weighed by it are old.
 local function Forget(id)
 	if worths[id] then
 		worths[id] = nil
 		stamp = stamp + 1
+	end
+	if bests[id] then
+		bests[id] = nil
+		bestsKept = bestsKept - 1
 	end
 end
 
@@ -209,19 +219,49 @@ function K.Stale()
 	wipe(values)
 	wipe(rolls)
 	wipe(worths)
-	kept = 0
+	wipe(bests)
+	kept, bestsKept = 0, 0
 	stamp = stamp + 1
 end
 
 function K.Stamp() return stamp end
 
 if Shy.Memory and Shy.Memory.Cache then
-	Shy.Memory.Cache("farm: what things are worth", K.Stale, function() return kept end)
+	Shy.Memory.Cache("farm: what things are worth", K.Stale, function() return kept + bestsKept end)
 end
 
+local function ByCopper(a, b)
+	if a.copper ~= b.copper then return a.copper > b.copper end
+	return a.item < b.item
+end
+
+-- (Reckoned once while the creature's worth holds: a list redrawn row by row asks again and again.)
 function K.Best(id, most)
+	most = most or 5
 	local c = K.Creature(id)
 	if not c then return {} end
+	-- (Its worth reckoned first notes which things it reads, so a price that moves lets this go too.)
+	if not worths[id] then K.Worth(id) end
+	local byMost = bests[id]
+	local list = byMost and byMost[most]
+	if list then return list end
+	local out = K.BestOf(c, most)
+	if worths[id] then
+		if not byMost then
+			if bestsKept >= BESTS then
+				wipe(bests)
+				bestsKept = 0
+			end
+			byMost = {}
+			bests[id] = byMost
+			bestsKept = bestsKept + 1
+		end
+		byMost[most] = out
+	end
+	return out
+end
+
+function K.BestOf(c, most)
 	local per = {}
 	for _, drop in ipairs(c.drops) do per[drop.item] = (per[drop.item] or 0) + drop.chance * drop.count end
 	for _, roll in ipairs(c.tables) do
@@ -234,10 +274,7 @@ function K.Best(id, most)
 		local copper = n * Value(item)
 		if copper > 0 then out[#out + 1] = { item = item, per = n, copper = copper } end
 	end
-	table.sort(out, function(a, b)
-		if a.copper ~= b.copper then return a.copper > b.copper end
-		return a.item < b.item
-	end)
+	table.sort(out, ByCopper)
 	for i = #out, (most or 5) + 1, -1 do out[i] = nil end
 	return out
 end

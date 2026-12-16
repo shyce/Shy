@@ -37,9 +37,10 @@ end
 
 -- What a key's button holds, as a job that would stand there sees it: "none" (the key presses no button and
 -- can't be given one), "empty", "own" (the job's own macro or spell), "ours" (another job's) or "yours".
-local function Holder(key, job, opts, made)
-	local command = Pressable(key, opts)
-	local slots = command and Slots(command, opts)
+-- (surface: the gamepad's, or nil for the keyboard)
+local function Holder(key, job, opts, made, surface)
+	local command = (surface and surface.Pressable or Pressable)(key, opts)
+	local slots = command and (surface and surface.Slots or Slots)(command, opts)
 	if not slots then return "none" end
 	local state = "empty"
 	for _, slot in ipairs(slots) do
@@ -68,8 +69,12 @@ end
 
 -- The jobs with what you seldom press given their keys.  record: the layout's own (Apply), which keeps what it
 -- chose in `before` and takes a key you put one on as its own; otherwise nothing is changed.
-local function Spots(jobs, build, opts, made, before, record)
+-- On the gamepad (surface) the same, on those keys' page 2 spots, kept in the gamepad's own book.
+local function Spots(jobs, build, opts, made, before, record, surface)
 	if not jobs.spot then return jobs end
+	if before and surface then before = surface.Book(before) end
+	local list = surface and surface.spots or HOT.spots
+	local Press, Held = surface and surface.Pressable or Pressable, surface and surface.Slots or Slots
 	local kept = before and before.spots or {}
 	local pinned = before and before.pinned or EMPTY
 	local used, want = {}, {}
@@ -82,9 +87,9 @@ local function Spots(jobs, build, opts, made, before, record)
 		for _, job in ipairs(want) do
 			local at = pinned[job.name]
 			if at and #at == 1 then
-				for _, key in ipairs(HOT.spots) do
-					local command = not used[key] and Pressable(key, opts)
-					local slots = command and Slots(command, opts)
+				for _, key in ipairs(list) do
+					local command = not used[key] and Press(key, opts)
+					local slots = command and Held(command, opts)
 					if slots and #slots == 1 and slots[1] == at[1] then
 						kept[job.name], before.placed[job.name], pinned[job.name] = key, at, nil
 						break
@@ -97,7 +102,7 @@ local function Spots(jobs, build, opts, made, before, record)
 	for _, job in ipairs(want) do
 		local key = kept[job.name]
 		if key and not used[key] then
-			local holds = Holder(key, job, opts, made)
+			local holds = Holder(key, job, opts, made, surface)
 			if holds == "yours" then
 				filled[job] = true
 			elseif holds ~= "none" then
@@ -109,8 +114,8 @@ local function Spots(jobs, build, opts, made, before, record)
 	for _, wanted in ipairs({ "own", "empty" }) do
 		for _, job in ipairs(want) do
 			if not chosen[job] then
-				for _, key in ipairs(HOT.spots) do
-					if not used[key] and Holder(key, job, opts, made) == wanted then
+				for _, key in ipairs(list) do
+					if not used[key] and Holder(key, job, opts, made, surface) == wanted then
 						chosen[job], used[key] = key, true
 						break
 					end
@@ -146,15 +151,17 @@ end
 function Keys.Jobs(jobs, build, scheme)
 	local out = Base(jobs, build, scheme)
 	if not out.spot then return out end
+	local surface = scheme == "pad" and ns.SURFACE.pad or nil
 	local who = UnitGUID("player")
 	for _, entry in ipairs(watched) do
 		if entry.jobs == jobs then
 			local db = entry.addon.db
-			return Spots(out, build, entry.opts or EMPTY, db.keysMade and db.keysMade[who] or EMPTY,
-				db.keysBefore and db.keysBefore[who], false)
+			local before = db.keysBefore and db.keysBefore[who]
+			if surface and before and not before.pad then before = nil end   -- (no gamepad book yet: nothing kept)
+			return Spots(out, build, entry.opts or EMPTY, db.keysMade and db.keysMade[who] or EMPTY, before, false, surface)
 		end
 	end
-	return Spots(out, build, EMPTY, EMPTY, nil, false)
+	return Spots(out, build, EMPTY, EMPTY, nil, false, surface)
 end
 
 -- The free buttons something of yours can move to when a job takes its button, the best first: a button of the

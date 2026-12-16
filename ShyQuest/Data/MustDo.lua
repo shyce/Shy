@@ -1,5 +1,5 @@
 -- Generated file. Do not edit by hand.
--- 80 goals worth doing whatever your route: what each is, why, the quests that end it, and every quest
+-- 73 goals worth doing whatever your route: what each is, why, the quests that end it, and every quest
 -- that leads there, earliest first.
 local _, ns = ...
 ns.data = ns.data or {}
@@ -11,15 +11,13 @@ ns.data.mustDo = {
 	{ words = "Searing Gorge gate key", why = "Opens the gate into Searing Gorge from Loch Modan", sign = "key", ends = "3201", chain = "3181,3182,3201" },
 	{ words = "Key to Scholomance", why = "Opens Scholomance", sign = "key", ends = "5505,5511", chain = "5092,5097,5533,5537,5538,5801,5803,5505,5096,5098,838,964,5514,5802,5804,5511" },
 	{ words = "Seal of Ascension", why = "Opens Upper Blackrock Spire for your group", sign = "key", ends = "4743", chain = "4742,4743" },
-	{ words = "Molten Core attunement", why = "Lets you port straight into Molten Core", sign = "dungeon", ends = "7848", chain = "7848" },
-	{ words = "Onyxia attunement", why = "The Drakefire Amulet, which every raider needs in their bags", sign = "dungeon", ends = "6502,6602", chain = "4182,4183,4184,4185,4186,4223,4224,4241,4242,4264,4282,4322,6402,6403,6501,6502,4903,4941,4974,6566,6567,6568,6569,6570,6582,6583,6584,6585,6601,6602" },
-	{ words = "Blackwing Lair attunement", why = "Blackhand's Command, from the Scarshield Quartermaster", sign = "dungeon", ends = "7761", chain = "7761" },
+	{ words = "Onyxia attunement", why = "The Drakefire Amulet, which every raider needs in their bags", sign = "dungeon", ends = "6502,6602", chain = "4182,4183,4184,4185,4186,4223,4224,4241,4242,4264,4282,4322,6402,6403,99435,6501,6502,4903,4941,4974,6566,6567,6568,6569,6570,6582,6583,6584,6585,6601,6602" },
 	{ words = "Weekly: In Demand", why = "Pix Xizzix in Booty Bay. An Undermine Satchel each week", sign = "clock", ends = "96075,96076,96088", chain = "96075,96076,96088", weekly = true },
-	{ words = "Weekly: Field of Honor", why = "Wizzik Dustfizz in Gadgetzan. Honor, rank and Legacy Points each week", sign = "clock", ends = "96912,96913,96914,96915", chain = "96912,96913,96914,96915", weekly = true },
+	{ words = "Weekly: Field of Honor", why = "Wizzik Dustfizz in Gadgetzan. Honor, rank and Legacy Points each week", sign = "clock", ends = "96912,96913,96914,96915,96916,96917", chain = "96912,96913,96914,96915,96916,96917", weekly = true },
 	{ words = "Teaches Holy Light", why = "", sign = "book", ends = "90902", chain = "364,91282,90902" },
 	{ words = "Teaches Summon Imp", why = "", sign = "book", ends = "1470,1485", chain = "1470,1485" },
 	{ words = "Teaches Summon Imp", why = "", sign = "book", ends = "1598,1599", chain = "1598,1599" },
-	{ words = "Teaches Stoneskin Totem", why = "", sign = "book", ends = "94375", chain = "96243,94373,94374,94375" },
+	{ words = "Teaches Stoneskin Totem", why = "", sign = "book", ends = "94375", chain = "1516,1519,92466,96243,94373,1517,1520,92467,94374,94375" },
 	{ words = "Teaches Stoneskin Totem", why = "", sign = "book", ends = "1518,1521,92468", chain = "1516,1519,92466,96243,94373,1517,1520,92467,94374,1518,1521,92468" },
 	{ words = "Teaches Defensive Stance", why = "", sign = "book", ends = "94003", chain = "94003" },
 	{ words = "Teaches Defensive Stance", why = "", sign = "book", ends = "1665,1678,1683", chain = "1638,1639,1684,1683,1678,1640,1665" },
@@ -46,13 +44,8 @@ ns.data.mustDo = {
 	{ words = "Teaches Desperate Prayer", why = "", sign = "book", ends = "5634,5635,5636,5637,5638,5639,5640", chain = "5634,5635,5636,5637,5638,5639,5640" },
 	{ words = "Teaches Taming Lesson", why = "", sign = "book", ends = "94864", chain = "94792,94863,94864" },
 	{ words = "Teaches Training Lesson", why = "", sign = "book", ends = "94793", chain = "94792,94863,94864,94793" },
-	{ words = "Teaches Divine Grace", why = "", sign = "book", ends = "94774", chain = "94774" },
-	{ words = "Teaches Divine Grace", why = "", sign = "book", ends = "94773", chain = "94773" },
-	{ words = "Teaches Divine Grace", why = "", sign = "book", ends = "94775,94776,94777,94778", chain = "94775,94776,94777,94778" },
-	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94821", chain = "94821" },
-	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94817,94822", chain = "94817,94822" },
-	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94824", chain = "94824" },
-	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94823", chain = "94823" },
+	{ words = "Teaches Divine Grace", why = "", sign = "book", ends = "94773,94774,94775,94776,94777,94778", chain = "94773,94774,94775,94776,94777,94778" },
+	{ words = "Teaches Confounding Flash", why = "", sign = "book", ends = "94817,94821,94822,94823,94824", chain = "94817,94821,94822,94823,94824" },
 	{ words = "Teaches Summon Voidwalker", why = "", sign = "book", ends = "1504", chain = "1501,1504" },
 	{ words = "Teaches Redemption", why = "", sign = "book", ends = "94441", chain = "94427,94434,94435,94436,94438,94440,94441" },
 	{ words = "Teaches Searing Totem", why = "", sign = "book", ends = "1527", chain = "1524,1525,1526,1527" },
@@ -75,8 +68,7 @@ ns.data.mustDo = {
 	{ words = "Teaches Shadowguard", why = "", sign = "book", ends = "5642,5643,5680", chain = "5642,5643,5680" },
 	{ words = "Teaches Dark Sacrifice", why = "", sign = "book", ends = "5644,5646,5679", chain = "5644,5646,5679" },
 	{ words = "Teaches Chastise", why = "", sign = "book", ends = "5641,5645,5647", chain = "5641,5645,5647" },
-	{ words = "Teaches Contingency Plan", why = "", sign = "book", ends = "94820", chain = "94820" },
-	{ words = "Teaches Contingency Plan", why = "", sign = "book", ends = "94818,94819", chain = "94818,94819" },
+	{ words = "Teaches Contingency Plan", why = "", sign = "book", ends = "94818,94819,94820", chain = "94818,94819,94820" },
 	{ words = "Teaches Study", why = "", sign = "book", ends = "97286", chain = "78124,78127,78142,78143,78145,78146,78147,78148,78149,79091,79092,79093,79094,79095,79096,79097,79535,79947,79948,79949,79950,79951,79952,79953,81947,81949,81951,81952,81953,81954,81955,81956,84395,84396,84397,84398,84399,84400,84401,84402,97286" },
 	{ words = "Teaches Healing Stream Totem", why = "", sign = "book", ends = "94505", chain = "94494,94495,94497,94499,94500,94501,94502,94503,94505" },
 	{ words = "Teaches Healing Stream Totem", why = "", sign = "book", ends = "96", chain = "94494,1530,1535,1536,1534,220,63,100,96" },
@@ -84,4 +76,5 @@ ns.data.mustDo = {
 	{ words = "Teaches Sense Undead", why = "", sign = "book", ends = "1652", chain = "1649,1650,1651,1652" },
 	{ words = "Teaches Summon Felhunter", why = "", sign = "book", ends = "1795", chain = "1758,1802,1804,1801,1803,1805,1795" },
 	{ words = "Teaches Berserker Stance", why = "", sign = "book", ends = "1719", chain = "1718,1719" },
+	{ words = "Teaches Summon Dreadsteed", why = "", sign = "book", ends = "7631", chain = "7623,7624,7625,7629,7563,7564,7626,7627,7628,7630,7631" },
 }

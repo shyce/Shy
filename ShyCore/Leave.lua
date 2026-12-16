@@ -184,6 +184,7 @@ Leave.Part({ id = "addons", order = 90, title = "Your other addons, back on",
 	back = function() Shy.Others.BringBack() end })
 
 Leave.OPTIONS = OPTIONS
+Leave.PLACES = "Your bars, chat and frames, where they were"
 
 -- The window
 --
@@ -273,11 +274,22 @@ local function Create()
 			Close()
 		end
 	end
+	-- (Start over and Turn it off end in a reload: it comes in the same press, Shy.ReloadButton. False from the work
+	-- and nothing reloads.)
+	local function Reloads(fn)
+		return function()
+			if not fn() then
+				core:Print("you can do this once the fight is over.")
+				return false
+			end
+			Close()
+		end
+	end
 	-- Three ways back, the gentlest first: the game's look, the game as it was before setup, every addon off.
-	win.go = UI.Button(win.band, "Turn it off", K.GO, Do(Leave.Go))
+	win.go = Shy.ReloadButton(win.band, "Turn it off", K.GO, Reloads(Leave.Go))
+	win.go:SetPrimary(false)
 	win.go:SetPoint("RIGHT", -K.PAD, 0)
-	win.over = UI.Button(win.band, "Start over", K.GO, Do(Leave.StartOver))
-	win.over:SetPrimary(true)
+	win.over = Shy.ReloadButton(win.band, "Start over", K.GO, Reloads(Leave.StartOver))
 	win.over:SetPoint("RIGHT", win.go, "LEFT", -K.GAP, 0)
 	win.look = UI.Button(win.band, "Game's look", K.GO, Do(Leave.Natural))
 	win.look:SetPoint("RIGHT", win.over, "LEFT", -K.GAP, 0)

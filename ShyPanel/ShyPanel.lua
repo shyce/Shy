@@ -5,8 +5,8 @@
 -- Public (Shy.addons.Panel), API.lua:
 --   T:Under()          whether the bar is rendered as the last row of ShyXP's piece under the action bars
 --   T:Line(parent)     creates the line for that row, parented to `parent`. Hidden until the caller shows it
---   T:Room()           the height the bars docked under chat or the meter need there (the taller stack, seams
---                      included). nil when none is docked under either
+--   T:Room()           the height the bars docked under chat, the second chat window or the meter need there (the
+--                      taller stack, seams included). nil when none is docked under any. Then the meter's alone
 --   T:Refresh()        re-renders every plugin on every bar
 -- Bus: "SHY_PANEL_PLACE" fires when the main layout or that room changes (ShyXP lays its row out again, ShyDock
 -- refits).

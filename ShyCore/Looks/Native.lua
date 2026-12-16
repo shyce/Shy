@@ -78,8 +78,10 @@ local function Barred(h) return h.bars == true and not Window(h) end
 -- A hover of ours (h.tip) stands on the game's own tooltip ground (TooltipDefaultLayout's Center, in
 -- TOOLTIP_DEFAULT_BACKGROUND_COLOR) inside our line. The accent stays ours: the light in its top edge and its title's
 -- band. IN: how far in what stands on any lined piece starts; GROUND: the color while the game's can't be read. (Its
--- ground starts at METAL.GROUND.)
-local TIP = { CENTER = "Tooltip-NineSlice-Center", IN = 4, GROUND = { 0.09, 0.09, 0.19 } }
+-- ground starts at METAL.GROUND.) ART: how dense the game's ground art is. It lets the rest of the world through, so
+-- the piece's own fill lies under it (UNDER: its sublevel), as dense as brings the two to the ground a hover keeps
+-- (UI.GROUND.tip).
+local TIP = { CENTER = "Tooltip-NineSlice-Center", IN = 4, GROUND = { 0.09, 0.09, 0.19 }, ART = 0.765, UNDER = -6 }
 local function Tipped(h) return h ~= nil and h.tip == true and not Window(h) end
 -- Every piece on screen but a window (the bars, chat, the meter, quests, the XP bar, a hover) wears our metal line
 -- (Media\NativeFrame), as the game's action bars wear theirs: two texels of lit metal in a black keyline, a soft
@@ -376,13 +378,18 @@ local function LineColor(h) return UI.LookAccent(h) end
 local function LineWear(t, spec, name, color)
 	local p = spec.PIECES[name]
 	UI.LookWear(t, spec.FILE, "CLAMP", "CLAMP")
-	t:SetTexCoord(p[1], p[2], p[3], p[4])
-	t:SetHorizTile(false)
-	t:SetVertTile(false)
-	if p.w then t:SetWidth(p.w) end
-	if p.h then t:SetHeight(p.h) end
+	-- (How the piece is cut from the picture and sized is set as it first wears it: worn again, only its color is
+	-- new. Wear lets it go as it lays the game's frame there.)
+	if t.shyLineCut ~= p then
+		t.shyLineCut = p
+		t:SetTexCoord(p[1], p[2], p[3], p[4])
+		t:SetHorizTile(false)
+		t:SetVertTile(false)
+		if p.w then t:SetWidth(p.w) end
+		if p.h then t:SetHeight(p.h) end
+		t:SetTexelSnappingBias(0)
+	end
 	t:SetSnapToPixelGrid(false)
-	t:SetTexelSnappingBias(0)
 	t:SetDesaturated(false)
 	Shy.Theme.Tint(t, color)
 end
@@ -400,6 +407,7 @@ local function Wear(t, def, h)
 	local layout, whole = Piece(def.piece, h)
 	local info = layout and C_Texture.GetAtlasInfo(layout.atlas)
 	if not info then return false end
+	t.shyLineCut = nil
 	UI.LookWear(t, { atlas = layout.atlas })
 	local l, r, top, bottom = 0, 1, 0, 1
 	-- (A lid wears its foot piece, flipped as the foot wears it, then turned over.)
@@ -635,7 +643,7 @@ local function Face(h, framed)
 	end
 end
 
--- Its head placed again (UI.lua's PlaceHead): the × seated as this look seats it, one come since it was dressed too.
+-- Its head placed again (UI\Windows.lua's PlaceHead): the × seated as this look seats it, one come since it was dressed too.
 function UI.OnHeadPlaced(h)
 	if h.look == "native" then Close(h) end
 end
@@ -779,8 +787,11 @@ local function Build(h, kit)
 		for _, key in ipairs({ "nativeVeilTop", "nativeVeil" }) do
 			Shy.Theme.Paint(kit.Reg(key, owner:CreateTexture(nil, "BACKGROUND", nil, -5)), function()
 				local paint = h.fillPaint
-				if paint then return paint() end
-				return 0, 0, 0, 0
+				if not paint then return 0, 0, 0, 0 end
+				if not Tipped(h) then return paint() end
+				-- (Under a hover's ground: only what the game's art lets through is filled in.)
+				local r, g, b, a = paint()
+				return r, g, b, max(0, 1 - (1 - a) / (1 - TIP.ART))
 			end)
 		end
 		Notched(h.nativeVeilTop, h.nativeVeil)
@@ -795,7 +806,14 @@ end
 -- The parts of the kind the piece is, made as it first wears them (Build): a window's, or the ground it stands on.
 local function Made(h)
 	if Framed(h) then return UI.LookMade(h, "nativeWindow") end
-	if Tipped(h) then return UI.LookMade(h, "nativeTip") end
+	if Tipped(h) then
+		-- (Its own fill too, a sublevel under the game's ground.)
+		if UI.LookMade(h, "nativeVeil") then
+			h.nativeVeilTop:SetDrawLayer("BACKGROUND", TIP.UNDER)
+			h.nativeVeil:SetDrawLayer("BACKGROUND", TIP.UNDER)
+		end
+		return UI.LookMade(h, "nativeTip")
+	end
 	if Grounded(h) then return UI.LookMade(h, "nativeGround") end
 	if Lined(h) then return UI.LookMade(h, "nativeVeil") end
 	return false
@@ -831,9 +849,9 @@ local function Dress(h)
 		h.nativeTipBg:SetVertexColor(r, g, b, 1)
 		h.nativeTipTop:SetVertexColor(r, g, b, 1)
 	end
-	Shown(h.nativeVeilTop, veiled)
-	Shown(h.nativeVeil, veiled)
-	if veiled then h.refill() end
+	Shown(h.nativeVeilTop, veiled or tipped)
+	Shown(h.nativeVeil, veiled or tipped)
+	if veiled or tipped then h.refill() end
 	local dark = grounded and h.nativeHudArt
 	Shown(h.nativeRockTop, grounded)
 	Shown(h.nativeRock, grounded)
@@ -963,7 +981,10 @@ local function LayGround(h, g)
 		m:SetSize(cut, cut)
 	end
 	local tall = g.tall - 2 * G
-	if Tipped(h) then return LayPair(h.nativeTipTop, h.nativeTipBg, to, l, t, r, b, cut) end
+	if Tipped(h) then
+		LayPair(h.nativeVeilTop, h.nativeVeil, to, l, t, r, b, cut)
+		return LayPair(h.nativeTipTop, h.nativeTipBg, to, l, t, r, b, cut)
+	end
 	if not Grounded(h) then return LayPair(h.nativeVeilTop, h.nativeVeil, to, l, t, r, b, cut) end
 	LayPair(h.nativeRockTop, h.nativeRock, to, l, t, r, b, cut)
 	local head = g.head or 0
@@ -1076,6 +1097,7 @@ end
 
 UI.LookKind("native", {
 	name = "Native",
+	docks = "ornate",
 	-- A groove in the game's own chrome.
 	divider = { lines = { { 0, "dark", 0.6 }, { 1, "metal", 0.35 } } },
 	strength = 95,
@@ -1190,6 +1212,10 @@ UI.LookKind("native", {
 	-- (Its icons wear the game's own frame and slot lit in your color; a bag slot's frame as the game ships it:
 	-- Slot.GameMetal.)
 	slot = "game",
+	-- (An action button of ours wears the game's own button art itself, as the game's bars do, in its metal.)
+	buttonSlot = "native",
+	-- (A slot of your bags wears the game's item button, as the game's bags have it.)
+	bagSlot = "native",
 	ground = "game",
 	build = Build,
 	dress = Dress,

@@ -503,6 +503,20 @@ function W.Nearest(places, key)
 	return bestMap, bestX, bestY, bestYards, bestDungeon
 end
 
+-- The least straight yards from you to a record's places on this continent, or nil where none lie on it. What
+-- W.Nearest says of them is never less: a record farther by the line than another is by the ground can't be nearer.
+function W.Straight(places)
+	local all = W.continent and Goals(places)
+	if not all then return nil end
+	local goals, north, west, least = all.goals, W.north, W.west, nil
+	for at = 1, #all.places do
+		local dn, dw = goals[at * 2 - 1] - north, goals[at * 2] - west
+		local apart = dn * dn + dw * dw
+		if not least or apart < least then least = apart end
+	end
+	return least and math.sqrt(least)
+end
+
 -- Rotation (radians, CCW, as Texture:SetRotation takes) for an up-pointing arrow to aim at a world position.
 function W.Turn(north, west)
 	local facing = GetPlayerFacing()

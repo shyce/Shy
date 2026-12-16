@@ -104,7 +104,7 @@
 --   Theme.TipStrength()          -> Theme.OVER to 1: tooltips and hovers carry text over text, so stay darker
 --   ui.tip                       -- panel color at that opacity
 --
--- The look: the make every housing on screen wears (UI.Panel and kit:Plate dress it; UI.lua's "The looks").
+-- The look: the make every housing on screen wears (UI.Panel and kit:Plate dress it; UI\Looks.lua, "The looks").
 --   Theme.LOOKS                  -- "forged", "steel", "clear", "eclipse", "stitched", "riveted", in the order offered
 --   Theme.Look()                 -> the look in use (Theme.LOOK_DEFAULT, "forged", unless another is saved)
 --   Theme.GAME_LOOK              -- the game's own look ("native"): its windows, buttons and frames as it ships them
@@ -178,6 +178,7 @@
 --   Theme.Centre(fs, to, x, y, point)  -- UI.Centre: a number or a letter with its ink's middle on to's middle (a ring, a
 --                                -- mark), in any face, kept there as it changes ("Words on a point")
 --   Theme.Lead(fs), Theme.Run(fs)  -- where a string's letters begin and how long they run ("Where letters stand")
+--   Theme.InkIn(file, size, flags, scale, capitals) -> lead, trail, under, tall  -- where a face's ink lies in a string
 -- A preset's `text` is a Theme.TEXTS key (none: the look's own) and `textStrength` 0 to 1 (none: 0).
 --
 -- "SHY_THEME" fires on every change of accent, opacity, look, gradient or font; "SHY_FONT" (key) after the words
@@ -1330,6 +1331,7 @@ local TONE = { of = setmetatable({}, { __mode = "k" }), along = setmetatable({},
 
 -- region -> { kind, color, alpha, r, g, b, scope }; r, g, b are the values last applied.
 local worn = setmetatable({}, { __mode = "k" })
+local unframed = setmetatable({}, { __mode = "k" })   -- region -> it stands on no frame (a font object), asked once
 -- texture -> how UI.Mipped laid it: { file, wrapH, wrapV, filter }, kept current there. Kept here, never on the
 -- texture: a game texture dressed in place takes no field of ours.
 local mipped = setmetatable({}, { __mode = "k" })
@@ -2403,9 +2405,18 @@ local function LayRamp(region, w)
 	Mirror(region, w)
 end
 
+local function Near(a, b)
+	return type(a) == "number" and not issecretvalue(a) and abs(a - b) < 0.006
+end
+-- The same color, not only one close to it: a step too small to see is still set.
+local function Same(a, b)
+	return type(a) == "number" and not issecretvalue(a) and abs(a - b) < 1e-5
+end
+
 -- A region in its color: in the ramp when it is painted in the accent and a ramp is worn, else as it always was.
--- `a`: the alpha it has now, kept when its color carries none (Repaint's).
-local function Lay(region, w, a)
+-- `a`: the alpha it has now, kept when its color carries none (Repaint's). r0, g0, b0: the color it has now, read
+-- back (Again's): one that has the color already is not set again.
+local function Lay(region, w, a, r0, g0, b0)
 	w.due = nil
 	local scope = w.scope
 	if grad and not scope then
@@ -2416,8 +2427,10 @@ local function Lay(region, w, a)
 		if w.accent or tone then return LayRamp(region, w) end
 	end
 	local r, g, b, na, own = Resolve(scope and scope.map[w.color] or w.color, w.alpha)
+	w.ownA = own and na or nil   -- (the alpha a color of its own carries, for Repaint's compare)
 	if not own and type(a) == "number" and not issecretvalue(a) then na = a end
 	w.r, w.g, w.b = r, g, b
+	if r0 and not w.ramped and Same(r0, r) and Same(g0, g) and Same(b0, b) and Same(a, na) then return end
 	painting = true
 	if w.ramped then
 		w.ramped, w.used, w.u0, w.u1, w.cut = nil, 0, nil, nil, nil
@@ -2509,10 +2522,6 @@ function Theme.Rewear(region, from, to)
 	Lay(region, w)
 end
 
-local function Near(a, b)
-	return type(a) == "number" and not issecretvalue(a) and abs(a - b) < 0.006
-end
-
 -- One region in the theme's colors again.
 local function Again(region, w)
 	local reader = not w.ramped and READ[w.kind]
@@ -2525,7 +2534,7 @@ local function Again(region, w)
 	else
 		-- A texture's tint and its alpha are one value: a new color keeps the alpha it has now (a button's
 		-- wash faded out stays out), unless the color carries its own.
-		Lay(region, w, a)
+		Lay(region, w, a, r, g, b)
 	end
 end
 
@@ -2547,39 +2556,66 @@ end
 -- colors as it is woken (Theme.Wake).
 local asleep = setmetatable({}, { __mode = "k" })
 local inSight = {}   -- frame -> in sight, asked once a repaint
+-- One region as the theme changes: painted now, or once its frame is in sight.
+local function RepaintOne(region, w)
+	-- (A font object has no frame: every text wearing it may be in sight, so it is painted now. One shut to us now
+	-- waits for auras to be told.)
+	local frame = not asleep[region] and not (w.sealed and Held.Shut(region, w))
+	if frame then
+		-- (Only words can wear a font object: art is always on a frame.)
+		local none = w.kind == "ink" and unframed[region]
+		if none == nil then
+			none = not region.GetParent
+			unframed[region] = none
+		end
+		if none then frame = nil else frame = region:GetParent() end
+	end
+	if issecretvalue(frame) then frame = nil end
+	local shown = frame and inSight[frame]
+	if frame and shown == nil then
+		-- (A frame the game refuses us is passed by: its regions keep their colors.)
+		local ok, visible = pcall(frame.IsVisible, frame)
+		if not ok then
+			shown = 0
+		elseif issecretvalue(visible) then
+			shown = true
+		else
+			shown = visible and true or false
+		end
+		inSight[frame] = shown
+	end
+	if frame == false or shown == 0 then
+		w.due = true
+	elseif shown == false then
+		w.due = true
+		local list = waiting[frame]
+		if not list then
+			list = { n = 0 }
+			waiting[frame] = list
+		end
+		local n = list.n + 1
+		list.n, list[n] = n, region
+	else
+		Again(region, w)
+	end
+end
 local function Repaint()
 	for _, list in pairs(waiting) do list.n = 0 end
+	local ramp = grad
 	for region, w in pairs(worn) do
-		-- (A font object has no frame: every text wearing it may be in sight, so it is painted now. One shut to us
-		-- now waits for auras to be told.)
-		local frame = not asleep[region] and not (w.sealed and Held.Shut(region, w)) and region.GetParent and region:GetParent()
-		if issecretvalue(frame) then frame = nil end
-		local shown = frame and inSight[frame]
-		if frame and shown == nil then
-			-- (A frame the game refuses us is passed by: its regions keep their colors.)
-			local ok, visible = pcall(frame.IsVisible, frame)
-			if not ok then
-				shown = 0
-			elseif issecretvalue(visible) then
-				shown = true
-			else
-				shown = visible and true or false
+		-- (A region in plain numbers keeps them whatever the theme: nothing to paint, nothing to ask.)
+		if w.color ~= w.numbers then
+			-- A region whose color resolves to what it was last given is skipped: nothing would be written, so its
+			-- frame and its color are not read. A region its owner recolored is dropped later, at the first repaint
+			-- that changes its color. (A region waiting to be painted, or in the ramp, is never skipped.)
+			local kept = false
+			if not (w.due or w.ramped or w.r == nil or (ramp and not w.scope)) then
+				local scope = w.scope
+				local r, g, b, na, own = Resolve(scope and scope.map[w.color] or w.color, w.alpha)
+				-- (The theme's colors are never secret, and the same color gives the same numbers: compared exactly.)
+				kept = r == w.r and g == w.g and b == w.b and (not own or na == w.ownA)
 			end
-			inSight[frame] = shown
-		end
-		if frame == false or shown == 0 then
-			w.due = true
-		elseif shown == false then
-			w.due = true
-			local list = waiting[frame]
-			if not list then
-				list = { n = 0 }
-				waiting[frame] = list
-			end
-			local n = list.n + 1
-			list.n, list[n] = n, region
-		else
-			Again(region, w)
+			if not kept then RepaintOne(region, w) end
 		end
 	end
 	wipe(inSight)
@@ -3306,8 +3342,13 @@ local function Refresh()
 	return true
 end
 
+-- SHY_THEME is fired inside Shy.Turns.Gather: the jobs its listeners queue are served by rank, as much as fits this
+-- frame's turn at once and the rest in the next frames.
+local function FireTheme() Shy:Fire("SHY_THEME") end
+local function TellTheme() Shy.Turns.Gather(FireTheme) end
+
 function Theme.Apply()
-	if Refresh() then Shy:Fire("SHY_THEME") end
+	if Refresh() then TellTheme() end
 end
 
 -- Several changes made as one (a preset worn): Theme.Batch(fn) runs fn, and what its changes would each have told
@@ -3345,7 +3386,7 @@ local function Changed()
 		telling = false
 		if not owed then return end
 		owed = false
-		Shy:Fire("SHY_THEME")
+		TellTheme()
 	end)
 end
 
@@ -3368,7 +3409,7 @@ function Theme.Batch(fn, ...)
 	if b.font then Reface() end
 	if refreshed or b.touched or b.font then
 		owed = false   -- (a wait begun before the batch has nothing left to tell)
-		Shy:Fire("SHY_THEME")
+		TellTheme()
 	end
 	for _, event in ipairs(b.order) do
 		local args = b.later[event]
@@ -3967,7 +4008,7 @@ function Theme.SetFont(key)
 		return
 	end
 	Refont()
-	Shy:Fire("SHY_THEME")
+	TellTheme()
 end
 
 -- Everything on screen in `key` for now, nothing saved (a font hovered in a list); nil: the one worn again.
@@ -4195,19 +4236,75 @@ end
 function Effect.Apply(fs)
 	local l = Effect.lettered[fs]
 	if not l or (l.sealed and Effect.Shut(fs, l)) then return end
+	-- (A string whose calls are wrapped reports every later change itself: a lettering already asked for is done here.)
+	if l.hooked then Effect.dirty[fs] = nil end
 	Effect.busy = true
 	local ok, err = pcall(Letter, fs, l)
 	Effect.busy = false
 	if not ok then geterrorhandler()(err) end
 end
 
--- (Words out of sight are lettered as they come into sight.)
+-- Words out of sight wait for their frame, all together: one wait a frame (Shy.WhenSeen), not one a string, so a
+-- page of hidden rows costs a list rather than a wait for every word on it. Effect.Unseen(fs, l) -> true while it
+-- waits; false: its frame is in sight.
+Effect.unseen = setmetatable({}, { __mode = "k" })   -- frame -> the strings on it that wait for it to show
+Effect.lists = {}       -- emptied lists, used again
+Effect.LISTS = 64       -- emptied lists kept at the most
+function Effect.SeenOn(frame)
+	local list = Effect.unseen[frame]
+	if not list then return end
+	Effect.unseen[frame] = nil
+	local lettered = Effect.lettered
+	for i = 1, #list do
+		local fs = list[i]
+		list[i] = nil
+		local l = lettered[fs]
+		if l and l.waits then
+			l.waits = false
+			Effect.Apply(fs)
+		end
+	end
+	if #Effect.lists < Effect.LISTS then Effect.lists[#Effect.lists + 1] = list end
+end
+function Effect.Unseen(fs, l)
+	-- (A string of a frame the game shuts to us may refuse even this: it waits on its own, as Shy.WhenSeen says.)
+	local ok, frame = pcall(fs.GetParent, fs)
+	if not (ok and frame) then return Shy.WhenSeen(fs, fs, Effect.Apply) end
+	if not Shy.WhenSeen(frame, frame, Effect.SeenOn) then
+		-- (In sight: any of its strings still listed are lettered now too. This one is lettered by the caller.)
+		l.waits = false
+		if Effect.unseen[frame] then Effect.SeenOn(frame) end
+		return false
+	end
+	if l.waits then return true end
+	local list = Effect.unseen[frame]
+	if not list then
+		local n = #Effect.lists
+		list = Effect.lists[n] or {}
+		Effect.lists[n] = nil
+		Effect.unseen[frame] = list
+	end
+	list[#list + 1] = fs
+	l.waits = true
+	return true
+end
+
+-- (Words out of sight are lettered as they come into sight. Words in sight are lettered in turns, in the first
+-- rank: the effect decides whether they read on the new ground, which changed at once. A title at once: its owner
+-- may measure its outlined font.)
 Effect.wore = {}   -- the effect, strength, look and font every string was last lettered for
 function Effect.All()
 	local w = Effect.wore
 	w.effect, w.strength, w.look, w.font = Theme.TextEffect(), Theme.TextStrength(), Theme.Look(), Theme.FontShown()
+	local first = Shy.Turns.RANK.first
 	for fs, l in pairs(Effect.lettered) do
-		if not (l.sealed and Effect.Shut(fs, l)) and not Shy.WhenSeen(fs, fs, Effect.Apply) then Effect.Apply(fs) end
+		if not (l.sealed and Effect.Shut(fs, l)) then
+			if not faced[fs] then
+				if not Effect.Unseen(fs, l) then Shy.Turns.Do(Effect.Apply, fs, first) end
+			elseif not Shy.WhenSeen(fs, fs, Effect.Apply) then
+				Effect.Apply(fs)
+			end
+		end
 	end
 end
 
@@ -4225,7 +4322,7 @@ Effect.Late = Shy.Clocked("theme: words lettered", function()
 		local l = lettered[fs]
 		-- (Shut to us now: lettered as auras are told.)
 		local shut = l and l.sealed and Effect.Shut(fs, l)
-		if not shut and (faced[fs] or not Shy.WhenSeen(fs, fs, Effect.Apply)) then Effect.Apply(fs) end
+		if l and not shut and (faced[fs] or not Effect.Unseen(fs, l)) then Effect.Apply(fs) end
 	end
 end)
 function Effect.Soon(fs)
@@ -4354,7 +4451,7 @@ function Theme.SetTextEffect(key)
 	Effect.preview = nil
 	if batch then return Theme.Touch() end   -- (lettered by SHY_THEME at its end)
 	Effect.All()
-	Shy:Fire("SHY_THEME")
+	TellTheme()
 end
 
 -- Every string in `key` for now, nothing saved (an effect hovered in a list); nil: the one worn again.
@@ -4372,7 +4469,7 @@ function Theme.SetTextStrength(v)
 	Effect.asked = (Effect.asked or 0) + 1
 	local mine = Effect.asked
 	C_Timer.After(REST, function()
-		if mine == Effect.asked then Shy:Fire("SHY_THEME") end
+		if mine == Effect.asked then TellTheme() end
 	end)
 end
 
@@ -4389,10 +4486,10 @@ Shy:On("SHY_THEME", function()
 	if w.effect ~= Theme.TextEffect() or w.strength ~= Theme.TextStrength() or w.look ~= Theme.Look() or w.font ~= Theme.FontShown() then
 		return Effect.All()
 	end
-	local shades = Effect.shades
+	local shades, first = Effect.shades, Shy.Turns.RANK.first
 	for fs, l in pairs(Effect.lettered) do
-		if (shades[fs] or not l.hooked) and not (l.sealed and Effect.Shut(fs, l)) and not Shy.WhenSeen(fs, fs, Effect.Again) then
-			Effect.Again(fs)
+		if (shades[fs] or not l.hooked) and not (l.sealed and Effect.Shut(fs, l)) then
+			Shy.Turns.Seen(fs, Effect.Again, fs, first)
 		end
 	end
 end)
@@ -4610,6 +4707,33 @@ function Theme.Capitals(fs)
 	local _, under = Seat.Ink(file, size, "H")
 	local middle, half = tall / 2 + under, face.cap * size / 2000
 	return middle - half, middle + half
+end
+
+-- Where a line's ink lies in its string, without reading its words: for words laid by their ink against an edge or
+-- on a middle (a number at a bar's end, a name on its band).
+--   Theme.InkIn(file, size, flags, scale, capitals) -> lead, trail, under, tall
+-- lead: how far in from the string's left its letters begin. trail: how far short of its right they end. under: how
+-- far under the line's middle the middle of its figures lies (`capitals`: of its capitals). tall: how tall they
+-- stand. Measured once a face, size, flags and scale, with a figure standing in. 0 where a face isn't measured.
+function Theme.InkIn(file, size, flags, scale, capitals)
+	if type(file) ~= "string" or issecretvalue(file) or not Seat.Number(size) or size <= 0 then return 0, 0, 0, 0 end
+	flags = type(flags) == "string" and flags or ""
+	if not Seat.Number(scale) or scale <= 0 then scale = UIParent:GetEffectiveScale() end
+	scale = (Seat.Number(scale) and scale > 0) and floor(scale * 1000 + 0.5) / 1000 or 1
+	local lead, trail, under, tall = 0, 0, 0, 0
+	local m = Seat.Measure(file, size, flags, Seat.STAND, scale)
+	if m then lead, trail, under = m.left, max(0, m.wide - m.left - m.run), -m.mid end
+	local face = Seat.Face(file)
+	if face then
+		local ink = capitals and face.cap or face.fig
+		under, tall = under + ((face.up - face.down) / 2 - ink / 2) * size / 1000, ink * size / 1000
+		-- (A figure's own empty room inside its advance. Letters differ too much to count one for all.)
+		if not capitals then
+			local at = Seat.STAND:byte(1) - 32
+			lead, trail = lead + (face.l[at] or 0) * size / 1000, trail + (face.r[at] or 0) * size / 1000
+		end
+	end
+	return lead, trail, under, tall
 end
 
 function Seat.Place(fs, s)

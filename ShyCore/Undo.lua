@@ -1,10 +1,12 @@
 -- Shy.HUD.Undo: what you did while arranging the screen, taken back a step at a time.
 --
--- A step is one thing you did to a piece: a move, a size, a dock, a pull off its host, a match, a typed
--- number, a lock, a reset, and Reset all. Each piece's place and size is its entry in ShyCoreDB.hud, so a step
--- is those entries as they stood before and after, for the pieces it touched. Taking one back puts the entries
--- back and places the pieces again. Nothing is read while nothing changes: a piece says it changed (the bus's
--- SHY_HUD_MOVED, or Undo.Note), and the step is made on the next frame, once whoever tidies up after a move has.
+-- A step is one thing you did to a piece: a move, a size, a dock, a pull off its host, a dock's kind, a group's
+-- housing or backgrounds, a match, a typed number, a lock, a reset, its On; and Reset and Revert, each one step for the whole
+-- screen. Each piece's place, size and dock record (host, side, level, kind, housing, backgrounds) is its entry in
+-- ShyCoreDB.hud, so a step is those entries as they stood before and after, for the pieces it touched: the one
+-- snapshot every step, Reset and Revert go through. Taking one back puts the entries back and places the pieces
+-- again; the housings are laid again from them. Nothing is read while nothing changes: a piece says it changed (the
+-- bus's SHY_HUD_MOVED, or Undo.Note), and the step is made on the next frame, once whoever tidies up after a move has.
 --
 -- The history is the session's alone. It starts as the movers open (layout mode, or Edit Mode with our pieces
 -- beside it), holds the last LIMIT steps and is gone as they close. Another layout's table, or every place
@@ -13,13 +15,16 @@
 --
 --   Undo.Back() / Undo.Again()     one step back, one step forward again. False with none to take
 --   Undo.Says() -> back, again     what each would do, in a few words ("moved Buffs"); nil with none
---   Undo.PutBack()                 everything as it stood when the movers opened: one step, taken back like any
---   Undo.Changed() -> n            how many pieces stand otherwise than they did then
+--   Undo.Reset() -> ok             the layout you're on as its plan starts it: every piece's entry dropped (a window
+--                                  keeps where it stands), the plan's docks written again (Shy.HUD.Docks.Reset), each
+--                                  keeper with a `home` put there. One step. False in a fight
 --   Undo.Note(box, what, run)      a piece changed (nil: any of them may have). what: the words for it ("matched"),
 --                                  else read from what changed. run: it carries on from the last step of the same
 --                                  kind on the same piece (a key held down: one step, not forty)
---   Undo.Keeper{ id, title, take, put }   a piece whose place or size is kept somewhere else joins in: take() ->
---                                  what it keeps now (a value or a table), put(kept) puts that back and lays it out
+--   Undo.Whole(words, fn)          fn changes the whole screen at once (Revert): one step by these words
+--   Undo.Keeper{ id, title, take, put, home }   a piece whose place or size is kept somewhere else joins in: take()
+--                                  -> what it keeps now (a value or a table), put(kept) puts that back and lays it
+--                                  out; home() (optional) puts it where it starts, for Reset
 --   Undo.Restart()                 the history begins again from the screen as it stands
 -- Bus: "SHY_HUD_UNDO" whenever what Says() would answer may have changed.
 
@@ -30,6 +35,12 @@ local Act = HUD.Act
 
 local U = { LIMIT = 50, RUN = 1.2, steps = {}, at = 0, keepers = {}, noted = {} }
 HUD.Undo = U
+-- A step's words for a change of what a dock or its group wears, by the value it took (false: the plan's again).
+U.KIND = { attached = "attached", flyout = "made a flyout of", [false] = "put back the dock of" }
+U.HOUSED = { [true] = "housed", [false] = "took the housing off", plan = "put back the housing of" }
+U.GROUPS = { joined = "joined the backgrounds of", separate = "split the backgrounds of",
+	[false] = "put back the backgrounds of" }
+U.WORDS = { reset = "reset the layout", reverted = "reverted" }
 
 -- A piece's entry with nothing in it is no entry.
 local function Entry(saved)
@@ -57,9 +68,13 @@ local function Arranged(id)
 	return not (box and box.window)
 end
 
--- The screen as it stands: every piece's entry, and what each keeper keeps.
+-- What a step holds of the screen: the pieces' entries, what each keeper keeps, and each switch (a piece's On, kept
+-- by its own addon).
+U.KINDS = { "hud", "kept", "switched" }
+
+-- The screen as it stands: every piece's entry, what each keeper keeps, and whether each piece with a switch is on.
 local function Screen()
-	local now = { hud = {}, kept = {} }
+	local now = { hud = {}, kept = {}, switched = {} }
 	for id, saved in pairs(core.db.hud) do
 		if Arranged(id) then now.hud[id] = Entry(saved) end
 	end
@@ -68,6 +83,9 @@ local function Screen()
 		if type(kept) == "table" then kept = Shy.CopyTable(kept) end
 		now.kept[id] = kept
 	end
+	HUD.Each(function(box)
+		if box.switch and box.id and Arranged(box.id) then now.switched[box.id] = box.switch.get() == true end
+	end)
 	return now
 end
 
@@ -77,15 +95,17 @@ local function Differs(from, to, only)
 	local step
 	local function Look(kind, id)
 		if only and not only[id] then return end
+		-- (A switch is a step only for the piece switched by hand: a whole layout's step leaves the switches to it.)
+		if kind == "switched" and not only then return end
 		local a, b = from[kind][id], to[kind][id]
 		if Same(a, b) then return end
-		step = step or { before = { hud = {}, kept = {} }, after = { hud = {}, kept = {} }, n = 0 }
+		step = step or { before = { hud = {}, kept = {}, switched = {} }, after = { hud = {}, kept = {}, switched = {} }, n = 0 }
 		if step.before[kind][id] == nil then step.n = step.n + 1 end
 		if a == nil then a = false end
 		if b == nil then b = false end
 		step.before[kind][id], step.after[kind][id] = a, b
 	end
-	for _, kind in ipairs({ "hud", "kept" }) do
+	for _, kind in ipairs(U.KINDS) do
 		for id in pairs(from[kind]) do Look(kind, id) end
 		for id in pairs(to[kind]) do
 			if from[kind][id] == nil then Look(kind, id) end
@@ -107,8 +127,13 @@ local function Read(id, a, b)
 	local docked = function(e) return e.dock ~= false and (made or e.dockTo ~= nil or e.dock ~= nil) end
 	if docked(b) and not (docked(a) and a.dockTo == b.dockTo and a.dock == b.dock) then return "docked" end
 	if docked(a) and not docked(b) then return "freed" end
-	-- (A piece's first move keeps the scale it already has: no size of yours.)
-	local base = box and Act.Base(box) or 1
+	-- (What its dock and its group wear: Housings.lua's kind, housed and groups.)
+	if a.kind ~= b.kind then return U.KIND[b.kind or false] or "changed" end
+	if a.housed ~= b.housed then return U.HOUSED[b.housed == nil and "plan" or b.housed] or "changed" end
+	if a.groups ~= b.groups then return U.GROUPS[b.groups or false] or "changed" end
+	-- (A piece's first move keeps the scale it already has: no size of yours. Ours stand at the scale their addon
+	-- gave them, the game's at their home's.)
+	local base = box and (box.foreign and Act.Base(box) or box.givenScale) or 1
 	if not Same(a.w, b.w) or not Same(a.h, b.h) or not Same(a.scale or base, b.scale or base) then return "sized" end
 	if a.x ~= nil and b.x == nil then return "reset" end
 	if not Same(a.x, b.x) or not Same(a.y, b.y) or not Same(a.top, b.top) then return "moved" end
@@ -125,12 +150,15 @@ end
 local function Words(step, note)
 	if note.what and (note.all or not note.box) then return note.what end
 	local id = note.box and note.box.id
-	if not (id and (step.before.hud[id] ~= nil or step.before.kept[id] ~= nil)) then
-		id = next(step.before.hud) or next(step.before.kept)
+	local before = step.before
+	if not (id and (before.hud[id] ~= nil or before.kept[id] ~= nil or before.switched[id] ~= nil)) then
+		id = next(before.hud) or next(before.kept) or next(before.switched)
 	end
 	local what = note.what
 	if not what then
-		if step.before.hud[id] ~= nil then
+		if before.switched[id] ~= nil then
+			what = step.after.switched[id] and "switched on" or "switched off"
+		elseif step.before.hud[id] ~= nil then
 			what = Read(id, step.before.hud[id] or nil, step.after.hud[id] or nil)
 		else
 			what = "moved"
@@ -163,7 +191,7 @@ function U.Take()
 	-- (A key held down, nudge after nudge: the step it began carries on.)
 	if note.run and last and last.run and last.what == what and last.id == id and U.at == #U.steps
 		and GetTime() - last.time < U.RUN then
-		for _, kind in ipairs({ "hud", "kept" }) do
+		for _, kind in ipairs(U.KINDS) do
 			for key, value in pairs(step.after[kind]) do
 				if last.before[kind][key] == nil then
 					last.before[kind][key] = step.before[kind][key]
@@ -220,6 +248,13 @@ local function Put(side)
 			keeper.put(kept or nil)
 		end
 	end
+	for id, on in pairs(side.switched or {}) do
+		local box = HUD.Find(id)
+		if box and box.switch and (box.switch.get() == true) ~= on then
+			box.switch.set(on)
+			HUD.Switched(box)
+		end
+	end
 	U.putting = false
 	U.noted, U.note = {}, nil
 	U.waiter:Hide()
@@ -257,34 +292,46 @@ function U.Says()
 	return back and back.words or nil, again and again.words or nil
 end
 
-function U.Changed()
-	if not U.open or not U.first then return 0 end
-	local step = Differs(U.first, U.base)
-	return step and step.n or 0
+-- fn changes the whole screen at once, and that is one step by these words. Every place put back at once starts the
+-- history again (Act.ApplyAll); on the same layout's table the history is kept and the change joins it.
+function U.Whole(words, fn)
+	if not U.open then
+		fn()
+		return
+	end
+	-- (A step noted before it stays a step of its own.)
+	U.Take()
+	local steps, at, base, kept = U.steps, U.at, U.base, U.table
+	fn()
+	if core.db.hud ~= kept then return end
+	U.steps, U.at, U.base, U.table = steps, at, base, kept
+	U.noted, U.note = {}, nil
+	U.Note(nil, words)
 end
 
-function U.PutBack()
-	if not Ready() or not U.first then return false end
-	local step = Differs(U.base, U.first)
-	if not step then return false end
-	for i = #U.steps, U.at + 1, -1 do U.steps[i] = nil end
-	step.words, step.what, step.time = "put it all back", "put back", GetTime()
-	U.steps[#U.steps + 1] = step
-	if #U.steps > U.LIMIT then table.remove(U.steps, 1) end
-	U.at = #U.steps
-	Put(step.after)
+function U.Reset()
+	if InCombatLockdown() then return false end
+	U.Whole(U.WORDS.reset, function()
+		HUD.ResetAll()
+		local docks = HUD.Docks
+		if docks and docks.Reset then docks.Reset() end
+		for _, keeper in pairs(U.keepers) do
+			if keeper.home then keeper.home() end
+		end
+	end)
 	return true
 end
 
 function U.Restart()
+	-- (A step put back that lays every piece again, a console's keeper, keeps the history: Put reads the screen after.)
+	if U.putting and U.open and core.db.hud == U.table then return end
 	U.steps, U.at, U.noted, U.note = {}, 0, {}, nil
 	U.waiter:Hide()
 	if U.open then
 		U.table = core.db.hud
 		U.base = Screen()
-		U.first = U.base
 	else
-		U.table, U.base, U.first = nil, nil, nil
+		U.table, U.base = nil, nil
 	end
 	Told()
 end
@@ -303,6 +350,8 @@ end)
 Shy:On("SHY_HUD_MOVED", function(box)
 	if type(box) == "table" and box.id then U.Note(box) end
 end)
+-- (A piece switched on or off by its panel's On is noted there: a layout that switches pieces as it goes on is no
+-- step of yours.)
 
 -- Ctrl+Z takes a step back; Ctrl+Shift+Z or Ctrl+Y takes it again.
 local Keys = HUD.KeyDown

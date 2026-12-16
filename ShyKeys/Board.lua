@@ -24,7 +24,7 @@ local Turn, waiting = ns.Turn, ns.waiting
 local touched = 0
 local function Drawn(piece, what, kept)
 	if not kept then touched = touched + 1 end
-	local at, gen, look, scheme, bars, level = GetTime(), Keys.gen, Keys.look, Keys.Scheme(), Keys.bars, UnitLevel("player")
+	local at, gen, look, scheme, bars, level = GetTime(), Keys.gen, Keys.look, Keys.Viewing(), Keys.bars, UnitLevel("player")
 	local drawn = piece.drawn
 	if drawn and drawn.gen == gen and drawn.look == look and drawn.scheme == scheme and drawn.bars == bars
 		and drawn.level == level and drawn.what == what and (drawn.at == at or (kept and drawn.touched == touched)) then
@@ -386,11 +386,34 @@ function Keys.Panel(parent, width, plan, part, cut)
 		local function Fit(self)
 			self:SetSize(width, self.hot:GetHeight() + ((plan == nil and part == "choose") and HOT.buttons or 0))
 		end
+		-- (the gamepad looked at, or picked in setup: its own choice or list in the keyboard's place, made as first needed)
+		local function PadShown()
+			if not ns.PadChoose then return false end
+			if plan then return plan.keys ~= nil and plan.keys.pad == true end
+			return Keys.Viewing() == "pad"
+		end
+		local keyboard = { f.hot, f.lay, f.hint, f.follow, f.followSay }
 		function f:Refresh(kept)
 			if Drawn(self, nil, kept) then return end
+			local pad = PadShown()
+			if pad and not self.pad then
+				self.pad = part == "choose" and ns.PadChoose(self, width, plan) or ns.PadChanges(self, width, plan)
+				self.pad:SetPoint("TOPLEFT")
+			end
+			if self.pad then self.pad:SetShown(pad) end
+			if pad then
+				for _, piece in ipairs(keyboard) do piece:Hide() end
+				self.pad.foot = self.hot.foot   -- (the window's foot holds its one button, as it holds the keyboard's Save)
+				self.pad:Refresh()
+				self:SetSize(width, self.pad:GetHeight())
+				return
+			end
+			self.hot:Show()
+			for i = 2, #keyboard do keyboard[i]:SetShown(plan == nil and part == "choose") end
 			Said(self)
 			Fit(self)
 		end
+		if ns.PadWatch then ns.PadWatch(f) end
 		Fit(f)
 		f:SetScript("OnShow", function(self) self:Refresh(true) end)
 		Shy:On("SHY_KEYS_SCHEME", function()
@@ -473,8 +496,9 @@ function Keys.Panel(parent, width, plan, part, cut)
 	f.turnsRule = f:CreateTexture(nil, "ARTWORK")
 	Theme.Paint(f.turnsRule, C.border, Shy.UI.RULE.faint)
 	f.turnsRule:SetHeight(1)
+	-- (both ends on the caption's line: an end on the panel's own right would take the panel's middle height)
 	f.turnsRule:SetPoint("LEFT", f.turnsHead, "RIGHT", 10, 0)
-	f.turnsRule:SetPoint("RIGHT", f, "RIGHT")
+	f.turnsRule:SetPoint("RIGHT", f.turnsHead, "LEFT", width, 0)
 	f.turns = {}
 	local column = math.floor((width - GAP) / 2)
 	function f:Turn(i)
@@ -574,7 +598,7 @@ function Keys.Panel(parent, width, plan, part, cut)
 	local function Read(level)
 		local mine = Keys.Mine()
 		at.mine, at.level, at.current, at.scheme = mine, level, math.max(1, math.min(top, UnitLevel("player"))), Scheme()
-		at.keep = mine and Keys.Keep(mine.opts, level, view.jobs)   -- (the aura, stance or form your build stays in then)
+		at.keep = mine and Keys.Keep(mine.opts, level, view.jobs, view.pad and "pad" or nil)   -- (the aura, stance or form your build stays in then)
 		at.jobs = view.levels and view.levels[level] or EMPTY
 		wipe(at.on)
 		wipe(at.home)
@@ -684,8 +708,14 @@ function Keys.Panel(parent, width, plan, part, cut)
 	end
 
 	-- Every cap at a level.
+	-- (the gamepad: its board in the hands' place, the slider and what changes under it as they are)
 	local function Paint(level)
 		Read(level)
+		if view.pad then
+			f.pad:Paint(at, view)
+			board:SetHeight(f.pad:GetHeight())
+			return
+		end
 		for _, cap in ipairs(f.caps) do PaintCap(cap) end
 	end
 
@@ -752,8 +782,22 @@ function Keys.Panel(parent, width, plan, part, cut)
 				local c, r = math.floor((i - 1) / down), (i - 1) % down
 				row:ClearAllPoints()
 				row:SetPoint("TOPLEFT", f.turnsHead, "BOTTOMLEFT", c * (column + GAP), -8 - r * VIEW.turnRow)
-				row.plate:SetShown(turn.key ~= nil)
-				row.key:SetText(turn.key and Hot.Plate(turn.key) or "")
+				-- (a gamepad's button: its glyphs, as wide as they are, the picture after them)
+				local pad = turn.key ~= nil and Keys.IsPad(turn.key)
+				row.plate:SetShown(turn.key ~= nil and not pad)
+				if pad and not row.pad then
+					row.pad = ns.PadPlate(row, ns.PADVIEW.inline)
+					row.pad:SetPoint("LEFT")
+				end
+				if row.pad then row.pad:SetShown(pad) end
+				local lead = pad and math.max(TURN.plate, row.pad:Set(turn.key)) or TURN.plate
+				if row.lead ~= lead then
+					row.lead = lead
+					row.well:ClearAllPoints()
+					row.well:SetPoint("LEFT", lead + 8, 0)
+					for _, text in ipairs({ row.title, row.sub }) do text:SetWidth(column - lead - 8 - Shy.Slot.SIZES.small - 8) end
+				end
+				row.key:SetText(turn.key and not pad and Hot.Plate(turn.key) or "")
 				row.plate:SetWidth(math.max(22, math.ceil(row.key:GetStringWidth()) + 12))
 				row.icon:SetTexture(turn.icon or ICON)
 				row.title:SetText(turn.job.name)
@@ -843,8 +887,31 @@ function Keys.Panel(parent, width, plan, part, cut)
 		self.whose:SetText(view.now and "What you have now" or old and "Preview: the new layout"
 			or (standing and "In use: %s" or "Preview: %s"):format(self.hot:Title(shown)))
 		Theme.Ink(self.whose, (view.now or (standing and not old)) and C.head or C.alert)
+		-- The gamepad drawn: its board stands where the hands do (made as first needed); everything of yours on
+		-- its buttons as you have them while How I had it is looked at.
+		view.pad = Keys.Viewing() == "pad" and ns.PadBoard ~= nil
+		if view.pad then
+			if not self.pad then
+				self.pad = ns.PadBoard(self, width)
+				self.pad:SetPoint("TOPLEFT", board, "TOPLEFT", -math.floor((width - hands) / 2), 0)
+				self.pad.paged = function()
+					board:SetHeight(self.pad:GetHeight())
+					if self.Turns then self.Turns(view.level) end
+					if self.resized then self.resized() end
+				end
+			end
+			local lit, state = ns.PadLit(), ns.PadState()
+			view.bare = lit == "off"
+			view.marks = mine and not view.bare and ns.PadMovesAt(mine) or nil
+			local say = ns.PAD_SAY
+			self.pad.whose:SetText(lit == "off" and say.had or state == "shy" and say.inUse or say.preview)
+			Theme.Ink(self.pad.whose, (lit == "off" or state == "shy") and C.head or C.alert)
+		else
+			board:SetHeight(VIEW.caption + #BOARD * (high + VIEW.inner))
+		end
+		if self.pad then self.pad:SetShown(view.pad and mine ~= nil) end
 		if mine then
-			view.levels, view.changes, view.story, view.jobs = Keys.Story(mine.jobs, mine.opts, mine.addon)
+			view.levels, view.changes, view.story, view.jobs = Keys.Story(mine.jobs, mine.opts, mine.addon, view.pad and "pad" or nil)
 			view.plays = Keys.PlayLevels(mine.opts)
 			Notches()
 			self:At(view.level or Mine())
@@ -853,10 +920,13 @@ function Keys.Panel(parent, width, plan, part, cut)
 		for _, piece in ipairs({ board, self.level, self.before, self.after, self.turnsHead, self.turnsRule }) do
 			piece:SetShown(mine ~= nil)
 		end
+		-- (the hands stand aside for the gamepad's board: the slider still hangs under the room they keep)
+		if view.pad then board:Hide() end
 		for _, row in ipairs(self.turns) do
 			if not mine then row:Hide() end
 		end
 	end
+	if ns.PadWatch then ns.PadWatch(f) end
 	f:SetScript("OnShow", function(self) self:Refresh(true) end)
 	Shy:On("SHY_KEYS_SCHEME", function()
 		if f:IsVisible() then f:Refresh(true) end

@@ -140,10 +140,16 @@ end
 
 -- The road ahead: where you stand, then the guide's next places on this continent, in order. A place you fly or
 -- hearth on from is `carried`: what is fitted after it is walked to and back.
-local function Road()
+-- With over (a build in turns): nil until the guide's places are laid (G.Places).
+local function Road(over)
 	local road = { { north = W.north, west = W.west } }
 	local G = ns.Guide
-	for _, place in ipairs(G and G.Places and G.Places(ROAD) or {}) do
+	local places = {}
+	if G and G.Places then
+		places = G.Places(ROAD, over)
+		if not places then return nil end
+	end
+	for _, place in ipairs(places) do
 		if place.continent ~= W.continent then break end
 		road[#road + 1] = place
 	end
@@ -260,7 +266,8 @@ local function Work(road, key, over)
 			end
 			if best then working.open[#working.open + 1] = best end
 		end
-		if over and working.at < #list and over() then return nil end
+		-- (Most are no more than a look: the clock is asked every few.)
+		if over and working.at < #list and working.at % 6 == 0 and over() then return nil end
 	end
 	stale, open, working = false, working.open, nil
 	-- Of a quest's versions (one from each town), the one that adds least alone.
@@ -448,7 +455,8 @@ R.AddErrand("classquest", Find, "Class quests", { bags = false })
 -- A build in turns works them out before its errands. True once they are.
 R.AddWarm(function(over)
 	if not T.db.classQuests.on or Busy() or R.Hushed("classquest") or not ns.Levelling() or #Candidates() == 0 then return true end
-	local road = Road()
+	local road = Road(over)
+	if not road then return false end
 	local key = RoadKey(road)
 	return not Due(key) or Opened(road, key, over)
 end)

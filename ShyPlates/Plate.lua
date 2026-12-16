@@ -319,6 +319,8 @@ local function Pace()
 	if P.Pace then P.Pace() end
 end
 
+P.NONE = {}   -- an empty list shared by every plate: never written to
+
 -- A plate's parts, each under its own clock: the monitor splits what a plate costs to build.
 P.PARTS = {
 	housing = Shy.Clocked("plates: a plate built, its housing", function(self, shell)
@@ -328,7 +330,7 @@ P.PARTS = {
 	tag = Shy.Clocked("plates: a plate built, its tag", function(self) self:BuildTag() end),
 	seal = Shy.Clocked("plates: a plate built, its seal", function(self)
 		self:BuildSeal()
-		self:BuildTarget()
+		self.pieces = P.NONE   -- (the target mark's pieces: made the first time one shows, Plate:SetTargetMark)
 	end),
 	keel = Shy.Clocked("plates: a plate built, its keel", function(self) self:BuildKeel() end),
 	cast = Shy.Clocked("plates: a cast row made", function(self) ns.Cast.Build(self) end),
@@ -779,7 +781,8 @@ local function Dragon(t, rank, size)
 	t:SetSize(art.span, art.span)
 end
 
--- Target mark pieces: four corner brackets and the three parts of the top line (db.target picks which).
+-- Target mark pieces: four corner brackets and the three parts of the top line (db.target picks which). Made the
+-- first time a mark in either style shows on the plate.
 function Plate:BuildTarget()
 	local corner, line, over = L.CORNER, L.LINE, self.marks
 	self.corners, self.line, self.pieces = {}, {}, {}
@@ -803,6 +806,24 @@ function Plate:BuildTarget()
 	end
 	self.line.mid:SetPoint("TOPLEFT", self.line.left, "TOPRIGHT")
 	self.line.mid:SetPoint("BOTTOMRIGHT", self.line.right, "BOTTOMLEFT")
+	self:LayTarget()
+end
+
+-- The mark's pieces round the housing and its run past the bar (self.reach). Laid with the plate (Arrange).
+function Plate:LayTarget()
+	local corners = self.corners
+	if not corners then return end
+	local root, right, corner, line = self.root, self.reach or 0, L.CORNER, L.LINE
+	local out = corner.gap + corner.t   -- a bracket's outer edge, measured from the plate
+	for _, t in ipairs(corners) do t:ClearAllPoints() end
+	corners[1]:SetPoint("TOPLEFT", root, "TOPLEFT", -out, out)
+	corners[2]:SetPoint("TOPRIGHT", root, "TOPRIGHT", right + out, out)
+	corners[3]:SetPoint("BOTTOMLEFT", root, "BOTTOMLEFT", -out, -out)
+	corners[4]:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", right + out, -out)
+	self.line.left:ClearAllPoints()
+	self.line.right:ClearAllPoints()
+	self.line.left:SetPoint("BOTTOMLEFT", root, "TOPLEFT", line.inset, -1)
+	self.line.right:SetPoint("BOTTOMRIGHT", root, "TOPRIGHT", right - line.inset, -1)
 end
 
 -- The mark (db.target): the same in every look.
@@ -1025,11 +1046,16 @@ function Plate:Berth()
 		kept = {}
 		self.berthAt = kept
 	end
+	-- (db.stackTall: the room made taller by that share, half over and half under. The game's stacking lets plates
+	-- pile up from steep camera angles; a taller room holds them further apart.)
+	local tall = db.stackTall or 1
 	if self.mode ~= "full" then
-		if kept.full == false then return end
-		kept.full = false
+		local more = (self.nameSize + 2 * pad.air) * (tall - 1) / 2
+		if kept.full == false and kept[1] == more then return end
+		kept.full, kept[1] = false, more
 		berth:ClearAllPoints()
-		berth:SetAllPoints(self.bounds)
+		berth:SetPoint("TOPLEFT", self.bounds, "TOPLEFT", 0, more)
+		berth:SetPoint("BOTTOMRIGHT", self.bounds, "BOTTOMRIGHT", 0, -more)
 		return
 	end
 	local top, foot = self:NameGap() + self.nameSize + pad.air, pad.foot
@@ -1040,6 +1066,8 @@ function Plate:Berth()
 		end
 		if db.casts then foot = L.CAST + L.KEEL.foot - 1 + pad.air end
 	end
+	local grow = (top + L.HEALTH + foot) * (tall - 1) / 2
+	top, foot = top + grow, foot + grow
 	local right = self.reach or 0
 	local more = (self.width + 2 * pad.side + right) * (pad.wide - 1) / 2
 	local left = pad.side + more
@@ -1180,16 +1208,7 @@ function Plate:ArrangeMode()
 		self.shade:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", right + reach, -reach - 1)
 	end
 
-	local corners = self.corners
-	for _, t in ipairs(corners) do t:ClearAllPoints() end
-	corners[1]:SetPoint("TOPLEFT", root, "TOPLEFT", -out, out)
-	corners[2]:SetPoint("TOPRIGHT", root, "TOPRIGHT", right + out, out)
-	corners[3]:SetPoint("BOTTOMLEFT", root, "BOTTOMLEFT", -out, -out)
-	corners[4]:SetPoint("BOTTOMRIGHT", root, "BOTTOMRIGHT", right + out, -out)
-	self.line.left:ClearAllPoints()
-	self.line.right:ClearAllPoints()
-	self.line.left:SetPoint("BOTTOMLEFT", root, "TOPLEFT", line.inset, -1)
-	self.line.right:SetPoint("BOTTOMRIGHT", root, "TOPRIGHT", right - line.inset, -1)
+	self:LayTarget()
 
 	self:Berth()
 	self:Stack()
@@ -2773,8 +2792,11 @@ function Plate:SetTargetMark(shown, r, g, b)
 	end
 	self.markShown, self.markStyle, self.markR, self.markG, self.markB = shown, style, r, g, b
 	local corners, line = shown and style == "corners", shown and style == "line"
-	for _, t in ipairs(self.corners) do t:SetShown(corners) end
-	for _, t in pairs(self.line) do t:SetShown(line) end
+	if (corners or line) and not self.corners then self:BuildTarget() end
+	if self.corners then
+		for _, t in ipairs(self.corners) do t:SetShown(corners) end
+		for _, t in pairs(self.line) do t:SetShown(line) end
+	end
 	if shown then
 		for _, t in ipairs(self.pieces) do
 			t:SetVertexColor(r, g, b)

@@ -116,6 +116,8 @@ local WORDS = {
 		misc = "Everything else in your bags. Nothing here is ticked until you tick it." },
 	vendorPays = "Vendor", housePays = "Auction", noPrice = "not known",
 	sellTip = "Untick what you want to keep. You won't be asked about it again for ten levels.",
+	sure = "Buy %s for %s?", final = "You can't sell it back for what you paid.",
+	choose = "Choose", buyBack = "Buy back", fewer = "Fewer", more = "More",   -- (the gamepad's)
 }
 local SELL = "sell"   -- the sheet as what to sell
 
@@ -405,7 +407,10 @@ local function RowClick(self, button)
 	elseif GetCursorInfo() then
 		Drop()
 	elseif self.good then
-		Pick(self.good)
+		-- (On a gamepad, a good picked: the pad goes on to Buy, and B there comes back here. Picked again, it stays.)
+		if not (UI.PadOn() and visit.pick == self.good.index) then Pick(self.good) end
+		local buy = own.b.buy
+		if visit.pick == self.good.index and buy:IsVisible() then Shop.Step(own.box, MerchantFrame, buy, self) end
 	end
 end
 
@@ -439,7 +444,8 @@ end
 local Lit = Shy.Clocked("skin: a vendor's row pointed at", function(self)
 	self.hot:Show()
 	-- A good is dragged off its row by the game's own code: a secure button under the mouse takes the drag, and
-	-- hands the click back.
+	-- hands the click back. (Not for the gamepad's highlight: it drags nothing, and the button would stay.)
+	if UI.PadOn() then return end
 	self.over = own.carry:Under(self, own.area)
 end)
 local function Pointed(self)
@@ -453,6 +459,34 @@ local function Left(self)
 	RowLeave()
 end
 
+-- What n of a good cost, in words: its gold and what else it takes.
+local function Cost(g, n)
+	local info = g.info
+	local stack = math.max(1, info.stackCount or 1)
+	local parts = {}
+	if (info.price or 0) > 0 then parts[1] = Shop.Money(math.floor(info.price * n / stack + 0.5)) end
+	if info.hasExtendedCost then
+		for i = 1, MAX_ITEM_COST do
+			local texture, value = GetMerchantItemCostItem(g.index, i)
+			if texture and value and value > 0 then
+				parts[#parts + 1] = ("%d|T%s:10:10:2:0|t"):format(math.floor(value * n / stack + 0.5), texture)
+			end
+		end
+	end
+	return table.concat(parts, " ")
+end
+
+-- A purchase the game asks about first, in gamepad mode: the game's own question is never shown from here
+-- (UI.GamePopupShow), so it is asked in ours, and its yes buys as the game's does. True when asked.
+local function Sure(owner, g, n)
+	if not UI.PadOn() then return false end
+	local index = g.index
+	local text = WORDS.sure:format(WORDS.times:format(n, g.info.name or ""), Cost(g, n))
+	if not C_MerchantFrame.IsMerchantItemRefundable(index) then text = text .. " " .. WORDS.final end
+	UI.Confirm(owner, text, WORDS.buyIt, function() BuyMerchantItem(index, n) end)
+	return true
+end
+
 -- Buys what the order on this button still needs. A purchase the game confirms first (alternate
 -- currency, non-refundable, high price) goes through Blizzard's own popup.
 local function BuyOrder(self)
@@ -463,6 +497,7 @@ local function BuyOrder(self)
 	if self.n then return SWAP.Buy(g, self.n) end
 	local qty = Plan(g, order.missing)
 	if qty <= 0 then return end
+	if not Direct(g) and Sure(self, g, qty) then return end
 	if self.extendedCost or self.showNonrefundablePrompt then
 		MerchantFrame_ConfirmExtendedItemCost(self, qty)
 	elseif self.price and self.price >= MERCHANT_HIGH_PRICE_COST then
@@ -506,6 +541,7 @@ local function BuyPicked(self)
 	local n = math.min(visit.count or stack, most)
 	if n <= 0 then return end
 	if not Direct(g) then
+		if Sure(self, g, n) then return end
 		Fields(self, g)
 		if self.extendedCost or self.showNonrefundablePrompt then
 			MerchantFrame_ConfirmExtendedItemCost(self, n)
@@ -902,6 +938,59 @@ local function Row(i)
 	return row
 end
 
+-- Gamepad: a good picked goes on to Buy (B back to it); the chores are a key each wherever the pad is.
+--   X        Sell junk (on the sell page: Sell, the ticked)
+--   Y        Repair all
+--   LB, RB   All, For you and Buyback; on the foot, one purchase fewer or more
+local function Usable(b)
+	return b ~= nil and b:IsVisible() and not b.off and (not b.SetUsable or b:IsEnabled()) and b or nil
+end
+
+-- The strip's choice that way that is offered, or nil.
+local function Mode(dir)
+	local s = own.filter
+	if visit.page == SELL or not s:IsVisible() then return nil end
+	local j = (visit.mode or ALL) + dir
+	while s.buttons[j] do
+		if not s.buttons[j].out then return j end
+		j = j + dir
+	end
+end
+
+local function PadKeys(box)
+	local function Side(dir)
+		return {
+			text = function() local j = Mode(dir) return j and WORDS.modes[j] or nil end,
+			run = function()
+				local j = Mode(dir)
+				if not j then return end
+				own.filter:Select(j)
+				SetMode(j)
+				-- (The goods laid again: the pad onto the first of them, never left on one gone.)
+				UI.PadAim(MerchantFrame, desk.First)
+			end,
+		}
+	end
+	local function Sell() return visit.page == SELL and Usable(own.b.sell) or nil end
+	Shop.Pad(box, {
+		A = { text = function(at)
+			if at and at.kind == "back" then return WORDS.buyBack end
+			if at and at.good and at:GetParent() == own.stock then return WORDS.choose end
+			if at == own.b.buy or (at and at.order) then return WORDS.buyIt end
+			return ACTION_LABEL_SELECT
+		end },
+		X = { text = function() return (Sell() and WORDS.sellIt) or (Usable(own.junk) and WORDS.sell) or nil end,
+			run = function() local b = Sell() or Usable(own.junk) if b then b:Click() end end },
+		Y = { text = function() return Usable(own.repair) and WORDS.repair or nil end,
+			run = function() local b = Usable(own.repair) if b then b:Click() end end },
+		LB = Side(-1), RB = Side(1),
+	})
+	-- On the foot: how many, a purchase at a time.
+	local function Step(key) return function() local b = Usable(own.count[key]) if b then b:Click() end end end
+	UI.PadAction(own.foot, "LB", { text = function() return Picked() and Usable(own.count.less) and WORDS.fewer or nil end, run = Step("less") })
+	UI.PadAction(own.foot, "RB", { text = function() return Picked() and Usable(own.count.more) and WORDS.more or nil end, run = Step("more") })
+end
+
 local function Build()
 	desk = Shop.Desk({
 		id = "shyskin.merchant", title = WORDS.title, portrait = "Interface\\Icons\\INV_Misc_Coin_01", glyph = "vendor",
@@ -1023,21 +1112,45 @@ local function Build()
 
 	-- The opening: the sheet's pieces a line after a line, the sheet rising; the band's and the foot's with the first.
 	desk.risers = { { own.stock, own.sheet } }
-	desk.Pieces = function()
-		local list = { own.buyCap, own.all, own.listCap, own.none }
-		for _, pool in ipairs({ own.cards, own.rows }) do
-			for _, piece in ipairs(pool) do
-				if piece:IsShown() then list[#list + 1] = piece end
+	-- (Each fills the desk's emptied list in place: called every frame of the opening.)
+	desk.Pieces = function(out)
+		out[1], out[2], out[3], out[4] = own.buyCap, own.all, own.listCap, own.none
+		local n = 4
+		for _, piece in ipairs(own.cards) do
+			if piece:IsShown() then
+				n = n + 1
+				out[n] = piece
 			end
 		end
-		return list
+		for _, piece in ipairs(own.rows) do
+			if piece:IsShown() then
+				n = n + 1
+				out[n] = piece
+			end
+		end
+		return out
 	end
-	desk.Firsts = function()
-		local list = { own.repair, own.junk, own.sellKey, own.strip, own.gold, own.hint, own.hintOne, own.count, own.b.buy }
-		for _, pill in ipairs(shell.pills) do list[#list + 1] = pill end
-		return list
+	desk.Firsts = function(out)
+		out[1], out[2], out[3], out[4], out[5] = own.repair, own.junk, own.sellKey, own.strip, own.gold
+		out[6], out[7], out[8], out[9] = own.hint, own.hintOne, own.count, own.b.buy
+		local n = 9
+		for _, pill in ipairs(shell.pills) do
+			n = n + 1
+			out[n] = pill
+		end
+		return out
 	end
 	desk.Draw = function() Draw() end
+	-- The gamepad starts on what your quests or supplies ask you to buy, else the first good.
+	desk.First = function()
+		for _, card in ipairs(own.cards) do
+			if card:IsVisible() and card.buy:IsVisible() and not card.buy.off then return card.buy end
+		end
+		for _, row in ipairs(own.rows) do
+			if row:IsVisible() then return row end
+		end
+	end
+	PadKeys(box)
 end
 
 -- What to buy

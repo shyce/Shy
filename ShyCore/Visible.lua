@@ -15,6 +15,7 @@
 --       takes = "why",              -- optional, with rule: its frames are its alone while it is in use. A piece
 --                                   -- kept for one of them stands down, and its setting says why
 --       firm = true,                -- optional: an alpha another gives one of its frames is laid over at once
+--       stays = true,               -- optional: Edit Mode doesn't bring it up (a piece the gamepad's screen puts away)
 --       shown = function() return true end,      -- optional: whether it is in use at all
 --       hold = function() return false end,      -- optional: true keeps it up (looked at as things change)
 --       onLevel = function(level, piece) end,    -- optional: each step of its fade
@@ -46,7 +47,7 @@
 -- A piece all the way gone gives the mouse away, so a click there reaches the world: a box of ours is hidden, a
 -- bar's buttons stop taking the mouse. A protected frame's mouse can't be changed in a fight, so every one has it
 -- back as the fight starts, and one that is gone in a fight comes up under the mouse: nothing unseen is clicked.
--- Layout mode and Edit Mode show every piece. Nothing runs while nothing changes: the conditions are heard from
+-- Edit Mode shows every piece but one that `stays` away. Nothing runs while nothing changes: the conditions are heard from
 -- the game, and the mouse is looked at only while a piece waits to be pointed at. A piece with no rule is never
 -- touched: no alpha set, nothing hooked, no mouse given away.
 
@@ -408,7 +409,7 @@ end
 local function Judge(p, forced)
 	local rule = p.rule
 	p.solid = p.mouse == nil or (p.secure and state.fight) or false
-	local up = forced or (p.carry and state.carry) or (p.holdFn ~= nil and p.holdFn() == true)
+	local up = (forced and not p.stays) or (p.carry and state.carry) or (p.holdFn ~= nil and p.holdFn() == true)
 	p.stand = up and 1 or Target(p, rule, false)
 	p.watch = p.stand < 1 and (rule.when.point == true or (p.solid and rule.rest <= 0))
 	if not p.watch then
@@ -459,14 +460,22 @@ local function Look(ticked, afresh)
 	cursor.known = known
 	if known then cursor.x, cursor.y = x, y end
 	local carrying = GetCursorInfo() ~= nil
+	-- (A piece in hand has the mouse until it is let go, as with the drawers: what was coming or going goes on, and
+	-- nothing comes up for a mouse that only passes over it. Where the mouse is gets looked up again after.)
+	local held = Shy.HUD.InHand()
 	for i = 1, #active do
 		local p = active[i]
-		if p.watch then
+		if p.watch and held then
+			p.over = nil
+		elseif p.watch then
 			if moved or p.over == nil then p.over = known and Over(p, x, y) end
 			if p.over then
 				p.linger = V.LINGER
 			elseif ticked and p.linger > 0 then
+				-- (Counted down in steps that don't sum exactly: what is left under half a step is none, never a crumb
+				-- that keeps it shown.)
 				p.linger = p.linger - V.LOOK
+				if p.linger < V.LOOK / 2 then p.linger = 0 end
 			end
 			local want = (p.carry and carrying) and 1 or Target(p, p.rule, p.over or p.linger > 0)
 			Want(p, want)
@@ -594,7 +603,11 @@ end
 
 local Piece = {}
 Piece.__index = Piece
-function Piece:Touch() V.Refresh() end
+-- (What it is pointed at by may have moved: where the mouse is, looked at afresh, not only once it moves.)
+function Piece:Touch()
+	self.over = nil
+	V.Refresh()
+end
 function Piece:Level() return self.use and self.level or 1 end
 
 function V.Wear(id, def)
@@ -606,7 +619,7 @@ function V.Wear(id, def)
 	end
 	p.title, p.frames, p.mouse, p.overFn, p.reach = def.title, def.frames, def.mouse, def.over, def.reach
 	p.carry, p.ruleFn, p.takes, p.firm, p.said = def.carry, def.rule, def.takes, def.firm, def.secure == true
-	p.shownFn, p.holdFn, p.onLevel = def.shown, def.hold, def.onLevel
+	p.shownFn, p.holdFn, p.onLevel, p.stays = def.shown, def.hold, def.onLevel, def.stays == true
 	V.Refresh()
 	return p
 end
@@ -824,16 +837,19 @@ end
 ---------------------------------------------------------------------------
 
 -- Each bar wears a rule of its own, kept by the id layout mode knows it by. Nothing is kept for a bar until you
--- pick something, and until then nothing of it is touched.
-local BARS = {
-	{ "MainActionBar", "Main bar" }, { "MultiBarBottomLeft", "Bar 2" }, { "MultiBarBottomRight", "Bar 3" },
-	{ "MultiBarRight", "Bar 4" }, { "MultiBarLeft", "Bar 5" }, { "MultiBar5", "Bar 6" },
-	{ "MultiBar6", "Bar 7" }, { "MultiBar7", "Bar 8" },
-	{ "StanceBar", "Stance bar", words = "form aura stealth" }, { "PetActionBar", "Pet bar", pet = true },
-}
-V.BARS = BARS
+-- pick something, and until then nothing of it is touched. (The possess bar comes and goes with what you possess:
+-- it has no rule. WORDS: what a search finds a bar by past its name.)
+local WORDS = { stance = "form aura stealth" }
 local PETS = { HUNTER = true, WARLOCK = true }
 local REACH = 6
+
+-- Each bar that wears a rule, in Shy.Bars' order.
+local function Ruled(fn)
+	for _, bar in ipairs(Shy.Bars.List()) do
+		if bar.kind ~= "possess" then fn(bar) end
+	end
+end
+V.Ruled = Ruled
 
 -- A bar's buttons stop taking the mouse while it is gone, and take it again: only the ones that did.
 local function BarMouse(bar)
@@ -852,19 +868,14 @@ local function BarMouse(bar)
 				off[button] = true
 			end
 		end
-		for _, button in ipairs(bar.actionButtons or EMPTY) do Take(button) end
-		local page = bar.ActionBarPageNumber
-		if type(page) == "table" then
-			Take(page.UpButton)
-			Take(page.DownButton)
-		end
+		for _, cell in ipairs(bar.cells) do Take(cell.button) end
+		for _, button in ipairs(bar:Extras()) do Take(button) end
 	end
 end
 
 -- (Edit Mode's own Bar Visible hides a bar for good: ours has nothing to fade then, and says so.)
 local function Theirs(bar)
-	local visibility = bar.visibility
-	if visibility ~= nil and visibility ~= "Always" then
+	if bar:Hides() then
 		return false, "Edit Mode hides this bar itself. Set its Bar Visible to Always Visible first."
 	end
 	return true
@@ -873,33 +884,45 @@ end
 local function BarId(name) return "game." .. name end
 V.BarId = BarId
 
+-- (These rules are the game's bars'. A bar addon of ours that fills Shy.Bars puts the game's bars it replaces away,
+-- and its own wear their own rules: these stand down for those. Replaced: the list names another bar for its id.)
+local function GameBars(fn)
+	for _, bar in ipairs(Shy.Bars.Game()) do
+		if bar.kind ~= "possess" then fn(bar) end
+	end
+end
+local function Replaced(def) return Shy.Bars.Get(def.id) ~= def end
+
 local list = {
 	{ section = "Action bars" },
 	{ note = "A bar can stay up or come in when you need it. Away, its keys still work and a click there goes through it." },
 }
-for _, def in ipairs(BARS) do
-	local name = def[1]
-	local id = BarId(name)
-	Shy.Settings.Shows(list, id, def[2], {
-		words = "action bar buttons " .. (def.words or ""),
+GameBars(function(def)
+	local id = BarId(def.name)
+	Shy.Settings.Shows(list, id, def.title, {
+		words = "action bar buttons " .. (WORDS[def.id] or ""),
 		shown = function()
-			local bar = _G[name]
-			if not bar then return false end
+			if Replaced(def) then return false end
+			local bar = def
+			if not bar.frame then return false end
 			if V.Choice(id) ~= "always" then return true end
-			if def.pet and PETS[UnitClassBase("player")] then return true end
-			return bar:IsShown() == true
+			if bar.kind == "pet" and PETS[UnitClassBase("player")] then return true end
+			return bar:Shown() == true
 		end,
-		enabled = function() return Theirs(_G[name]) end,
+		enabled = function() return Theirs(def) end,
 	})
-end
+end)
 core:Settings(list)
 
 Shy:On("SHY_LOGIN", function()
-	for _, def in ipairs(BARS) do
-		local bar = _G[def[1]]
-		if bar then
-			V.Wear(BarId(def[1]), { title = def[2], frames = bar, mouse = BarMouse(bar), carry = true, reach = REACH,
-				secure = true })
+	GameBars(function(bar)
+		if bar.frame then
+			V.Wear(BarId(bar.name), { title = bar.title, frames = bar.frame, mouse = BarMouse(bar), carry = true, reach = REACH,
+				secure = true, shown = function() return not Replaced(bar) end })
 		end
-	end
+	end)
+end)
+-- (A bar addon came or went: the game's bars that wear a rule are in use again, or not.)
+Shy:On("SHY_BARS", function(what)
+	if what.list then V.Refresh() end
 end)

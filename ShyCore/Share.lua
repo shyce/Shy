@@ -54,7 +54,7 @@ S.SUBJECTS = {
 	{ key = "look", title = "Look and colors", none = "The look is the same" },
 	{ key = "places", title = "Where things stand", none = "Everything stands where it does now" },
 	{ key = "layout", title = "Edit Mode layout", none = "The layout is the same" },
-	{ key = "console", title = "Console", none = "The console is the same" },
+	{ key = "console", title = "Our layout", none = "Our layout is the same" },
 	{ key = "parts", title = "Which features are on", none = "The same features are on" },
 	{ key = "settings", title = "Feature settings", none = "Every setting is the same" },
 }
@@ -1074,8 +1074,7 @@ local function Differing(a, db, picks)
 end
 
 local function Layout()
-	local dock = Shy.addons.Dock
-	return dock and dock.Layout and dock:Layout() or nil
+	return Shy.Console.Layout()
 end
 
 -- The game's layout you're on, as a code holds it: one of the game's own by its place, one of yours as the game's
@@ -1117,7 +1116,7 @@ function S.Pack(picks)
 	if pack.has.places then pack.places = Places.Read(Shy.HUD.Places()) end
 	if pack.has.settings and Shy.Visible and Wanted(picks, "settings", core.name) then pack.shows = Shows.Of(core.db) end
 	-- (No console here, no layout of it to send.)
-	if not Shy.addons.Dock then pack.has.console = nil end
+	if not Shy.Console.Present() then pack.has.console = nil end
 	if pack.has.console then pack.console = Layout() end
 	if pack.has.layout then
 		pack.layout = LayoutOut()
@@ -1153,8 +1152,7 @@ function S.Holds(pack)
 		out.layout = (pack.layout.name or "The one you're on") .. (when and (", " .. when) or "")
 	end
 	if pack.has.console then
-		local dock = Shy.addons.Dock
-		local name = pack.console and dock and dock.LayoutName and dock:LayoutName(pack.console.style)
+		local name = pack.console and Shy.Console.LayoutName(pack.console.style)
 		out.console = name and (name:gsub("^%l", string.upper)) or "The game's own layout"
 	end
 	if pack.parts then
@@ -1306,21 +1304,21 @@ function S.Plan(pack)
 	end
 
 	if by.console then
-		local dock = Shy.addons.Dock
+		local console = Shy.Console
 		local now = Layout()
 		local want = pack.console
-		if want and not (dock and dock.db and not dock.asleep) then
-			plan.problems[#plan.problems + 1] = "It brings a console, and yours is off here."
-		elseif want and dock.SetLayout and dock.LayoutFits and dock.LayoutName then
-			local fits, why = dock:LayoutFits(want.style)
+		if want and not console.Present() then
+			plan.problems[#plan.problems + 1] = "It brings a layout, and layouts are off here."
+		elseif want then
+			local fits, why = console.LayoutFits(want.style)
 			if not fits then
-				plan.problems[#plan.problems + 1] = why == "unknown" and "Its console isn't in your version."
-					or ("Its console doesn't fit your screen: %s."):format((why or "it needs more room"):lower())
+				plan.problems[#plan.problems + 1] = why == "unknown" and "Its layout isn't in your version."
+					or ("Its layout doesn't fit your screen: %s."):format((why or "it needs more room"):lower())
 			elseif not now or now.style ~= want.style or now.size ~= want.size then
 				todo.console = want
 				by.console.n = by.console.n + 1
-				local name = dock:LayoutName(want.style) or want.style
-				Say("console", now and ("Console: %s to %s"):format(dock:LayoutName(now.style) or now.style, name) or ("Console: yours to %s"):format(name))
+				local name = console.LayoutName(want.style) or want.style
+				Say("console", now and ("Layout: %s to %s"):format(console.LayoutName(now.style) or now.style, name) or ("Layout: yours to %s"):format(name))
 			end
 		end
 	end
@@ -1330,7 +1328,7 @@ function S.Plan(pack)
 	if by.layout and pack.layout then
 		local lay, want = Shy.Layouts, pack.layout
 		if lay and Layout() ~= nil then
-			Say("layout", "Your console keeps its own layout, so this one stays out")
+			Say("layout", "You're on one of our layouts, so the Edit Mode layout in this code stays out")
 		elseif lay then
 			local on, made, same = lay.Active(), nil, false
 			if want.preset then
@@ -1717,10 +1715,9 @@ function S.Take(plan, picks, name, rest)
 	end
 	local words = "Your new setup is on. Reload to finish."
 	if todo.console and Picked(picks, "console") then
-		local dock = Shy.addons.Dock
 		local now = Layout()
 		-- (It asks for the reload itself, in the same words.)
-		if dock:SetLayout(todo.console.style, todo.console.size, todo.console.grow, words) then
+		if Shy.Console.SetLayout(todo.console.style, todo.console.size, todo.console.grow, words) then
 			back.console = now or false
 			reload = true
 		end
@@ -1811,12 +1808,12 @@ function S.Back()
 	local words = "Your setup is back. Reload to finish."
 	local reload = raw.n > 0 or back.reload == true
 	if back.console ~= nil then
-		local dock = Shy.addons.Dock
+		local console = Shy.Console
 		local done
-		if dock and back.console and dock.SetLayout then
-			done = dock:SetLayout(back.console.style, back.console.size, back.console.grow, words)
-		elseif dock and dock.LayoutBack then
-			done = dock:LayoutBack()
+		if back.console then
+			done = console.SetLayout(back.console.style, back.console.size, back.console.grow, words)
+		else
+			done = console.LayoutBack()
 		end
 		reload = reload or done == true
 	end

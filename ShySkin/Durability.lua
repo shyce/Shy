@@ -254,8 +254,7 @@ end
 local function Home()
 	local left, bottom = Shy.MinimapRect(true)
 	if not left then return nil end
-	local dock = Shy.addons.Dock
-	local seam = dock and dock.Seam and dock:Seam() or SEAM
+	local seam = Shy.Console.Seam() or SEAM
 	local top = bottom + Height() * (box and box:GetScale() or 1)
 	local shelf = ShelfFoot()
 	if shelf and shelf < top + seam then top = bottom - seam end

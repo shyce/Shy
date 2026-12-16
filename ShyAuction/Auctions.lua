@@ -136,9 +136,29 @@ local Steps = {
 		scroll:SetPoint("TOPLEFT", 8, -8)
 		scroll:SetPoint("BOTTOMRIGHT", -8, 8)
 		list = P.List(scroll, { height = L.row, spark = false, click = function(row)
-			if row.id then T:Find(row.id) end
+			if not row.id then return end
+			T:Find(row.id)
+			ns.Window.Aim()   -- (on a gamepad: onto the item on Buy, the row gone with its page)
 		end })
 		page:SetScript("OnShow", function() ns.Owned() end)
+		-- The gamepad's keys on the page: A finds the item on Buy, X cancels the auction the pad is on, Y the next
+		-- one undercut.
+		local function Cancel(at)
+			local b = at and (at.cancel or (at:GetParent() and at:GetParent().cancel == at and at))
+			return b and b:IsVisible() and not b.off and b or nil
+		end
+		local function Next()
+			local b = figures[2].cancel
+			return b:IsVisible() and not b.off and b or nil
+		end
+		UI.PadAction(page, "A", { text = function(at)
+			if at and at.id and at:GetParent() == scroll.content then return "Find" end
+			return ACTION_LABEL_SELECT
+		end })
+		UI.PadAction(page, "X", { text = function(at) return Cancel(at) and "Cancel" or nil end,
+			run = function(at) local b = Cancel(at) if b then b:Click() end end })
+		UI.PadAction(page, "Y", { text = function() return Next() and "Cancel next" or nil end,
+			run = function() local b = Next() if b then b:Click() end end })
 	end,
 }
 local function Build(frame)

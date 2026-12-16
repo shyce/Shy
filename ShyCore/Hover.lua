@@ -2,14 +2,12 @@
 --
 -- A hover is a cut-corner housing with a soft shadow and the accent as light in its top edge. Docked
 -- (opts.dock) it opens from that frame's edge, level with the row it is about, so nothing in the frame
--- is covered; otherwise it is placed beside its owner. Its height follows its content. The foot (lines not needed at a
--- glance) slides down after the mouse has rested (the Hover delay setting in the /shy window, a second by
--- default; everything that waits for a rest waits a share of it). A click on a hover that asks for it
+-- is covered; otherwise it is placed beside its owner. Its height follows its content. All of it shows at once, the
+-- foot (the extra lines) with it: nothing waits for the mouse to rest. A click on a hover that asks for it
 -- (opts.keep = true) keeps it up, while Hover.pinning is on (it is off); another closes it. What the mouse does is never said: clicking, pinning and the menus are plain to anyone using
 -- the UI, so `hints` are taken and not shown, and a hover with nothing more to say has no foot.
 --
 --   Shy.Hover.Show(owner, content, opts)   -- returns the frame
---   Shy.Hover.Rest(share)          -- seconds of rest before a hover shows more, or that share of it
 --   Shy.Hover.Hide(owner)          -- after a short grace, and not while the mouse is on the hover
 --   Shy.Hover.Owner()              -- current owner, or nil
 --   Shy.Hover.Away()               -- the hover was closed because the mouse left the game's window, and hasn't moved since
@@ -132,10 +130,6 @@ local WAY_WIDEST = "88.8K YD" -- the widest a card's distance gets: its room, as
 local PICTURE = 224          -- the width a card with a picture asks for
 local BAR = 9                -- bar height: a rim around five units of hatch
 local FOOT_IN = 10           -- left inset of the foot's content
-local SLIDE = 0.16           -- seconds the foot's slide takes
--- Seconds of rest before the foot slides down (and the blocks marked more with it): the Hover delay setting,
--- read as it is needed so a change applies at once. With `share`, that part of it.
-function Hover.Rest(share) return Shy.core.db.rest * (share or 1) end
 local LIGHT = 12             -- height of the top light; its second row sits on the rim
 local GAP = 5                -- default distance from the owner when not docked
 local FADE = UI.MOTION.quick  -- fade-in seconds
@@ -445,7 +439,6 @@ end
 -- The hover frame
 
 local Keep                   -- defined below
-local CardTick               -- defined below
 local AtCursor               -- defined below
 
 -- A press on a hover became a drag (UI.Pull): the hover is kept, and follows the mouse until it is let go.
@@ -457,12 +450,12 @@ UI.Pull.On(function(f)
 	f:StartMoving()
 end)
 
--- Height: content (f.tall) plus the part of the foot that has slid down (f.footNow of f.footTall).
+-- Height: content (f.tall) plus the foot (f.footTall, 0 with nothing in it).
 local function Stand(f)
-	local down = math.min(f.footNow or 0, f.footTall or 0)
-	f.foot:SetShown(down > 0)
-	f.foot:SetHeight(math.max(1, down))
-	f:SetHeight((f.tall or 1) + down)
+	local foot = f.footTall or 0
+	f.foot:SetShown(foot > 0)
+	f.foot:SetHeight(math.max(1, foot))
+	f:SetHeight((f.tall or 1) + foot)
 end
 
 local PLATE   -- (a unit's plate's measures and the housing's: set where the plate is made, below)
@@ -498,7 +491,8 @@ local function Build()
 	-- The housing, a meaning's wash over its face and the accent as light in its top edge. The foot is part of the
 	-- housing, not a separate piece.
 	Housed(f)
-	f.wash = f:CreateTexture(nil, "BACKGROUND", nil, -3)
+	-- (Over the housing's calm, which would dull it: UI.LookArt.CALM.)
+	f.wash = f:CreateTexture(nil, "BACKGROUND", nil, UI.LookArt.CALM + 1)
 	f.wash:SetPoint("TOPLEFT", 2, -2)
 	f.wash:SetPoint("BOTTOMRIGHT", -2, 2)
 	f.wash:Hide()
@@ -508,9 +502,7 @@ local function Build()
 	f.light:SetPoint("TOPRIGHT", -4, 0)
 	f.light:SetHeight(LIGHT)
 
-	-- The foot holds the extra lines. It is hidden at first and slides down after REST seconds, the
-	-- housing growing by it. `foot` is a clipping window as tall as has slid down so far; `foot.all`
-	-- is the full content, anchored to the window's bottom so it emerges from under the body.
+	-- The foot holds the extra lines, the housing taller by it. `foot.all` is what is in it.
 	local foot = CreateFrame("Frame", nil, f)
 	foot:SetPoint("BOTTOMLEFT", 2, 2)     -- (inside the housing's frame as it is filled: Foot)
 	foot:SetPoint("BOTTOMRIGHT", -2, 2)
@@ -570,7 +562,6 @@ local function Build()
 		if self.side == "CURSOR" and not (self.kept or self.placed) then AtCursor(self) end
 		local beat = self.content and self.content.pulse
 		if beat then self.light:SetAlpha(0.6 + 0.4 * math.cos(GetTime() % beat / beat * 2 * math.pi)) end
-		if self.said and (self.opened or 1) < 1 then CardTick(self, elapsed) end
 		-- The owner was left with the mouse on the hover: close once the mouse leaves the hover too.
 		if self.lingering and not self.kept then
 			local held = self:IsMouseOver() or (self.owner and self.owner:IsVisible() and self.owner:IsMouseOver())
@@ -579,17 +570,6 @@ local function Build()
 				Hover.Close(self)
 				return
 			end
-		end
-		-- The foot slides down after the rest; a kept hover shows it at once.
-		local want = self.footTall or 0
-		if not self.kept then
-			self.rest = (self.rest or 0) + elapsed
-			if self.rest < Hover.Rest() then want = 0 end
-		end
-		local down = self.footNow or 0
-		if down < want then
-			self.footNow = math.min(want, down + want * elapsed / SLIDE)
-			Stand(self)
 		end
 		-- A card's way: the arrow every frame, the distance five times a second.
 		local way = self.said and self.said.title and self.said.way
@@ -621,8 +601,8 @@ end
 local Card                  -- defined below (content.card)
 local PlateOff               -- defined below (content.plate)
 
--- The foot: extra lines (content.extras, a string or { text =, color = } each). Laid out in full here; Stand
--- decides how much of it shows. (No mouse hints and no pin hint: what the mouse does is plain.)
+-- The foot: extra lines (content.extras, a string or { text =, color = } each). Laid out here, sized by Stand.
+-- (No mouse hints and no pin hint: what the mouse does is plain.)
 local function Foot(f, content, width)
 	local foot = f.foot
 	local extras = content.extras or {}
@@ -659,8 +639,6 @@ local function Foot(f, content, width)
 	if tall > 0 then tall = tall + 9 end
 	foot.all:SetHeight(math.max(1, tall))
 	f.footTall = tall
-	-- Already down (carried over from the previous owner) or kept: show all of it.
-	if (f.footNow or 0) > 0 or f.kept then f.footNow = tall end
 end
 
 -- The housing as content asks for it: no plate under it, the top light (the accent, content.light, or
@@ -668,23 +646,18 @@ end
 
 -- The card (content.card): the form every hover is drawn in.
 --
--- A chip shows at once (icon in a slot, title, one key line, as wide as its text). With open = "rest"
--- the body opens out of the chip after the mouse has rested on the same thing, or while Shift is held;
--- moving along a bar of buttons never opens anything.
--- Without open = "rest" the whole body shows at once, except blocks marked more = true: they drop down
--- under it with the foot after a rest, or at once while Shift is held, and stay down for the next thing.
+-- A head (icon in a slot, title, one key line) over its body, all of it at once.
 --
 --   content = {
 --     card = true,
---     about = anything,                 -- identity: a different `about` starts as a chip again
+--     about = anything,                 -- what it is about: kept on the frame, for its caller
 --     title =, titleColor =, seat =,
---     kind = "Spell",                   -- dim word at the head's right (shown once open)
+--     kind = "Spell",                   -- dim word at the head's right
 --     tab = "Equipped",                 -- a word on a tab over the card's top edge: what the card is, before anything on it
 --     way = { arrow = file, turn = function() return radians end, says = function() return "240 yd" end },
 --                                       -- the way to it: that arrow turning at the head's right, the
 --                                       -- distance (the kind word) before it, said again five times a second
 --     key = "words" | { { text =, color =, arrow = "up" | "down" }, ... },   -- the line under the title
---     open = "rest",                    -- chip first; without it the body shows at once
 --     least = 170,                      -- the narrowest the card may be, so a short one doesn't squeeze its rows
 --     fixed = true,                     -- never changed once made: shown again on the frame that laid it last,
 --                                       -- it stands as it was laid
@@ -709,14 +682,13 @@ end
 --                                       -- buttons side by side across the card (a kept hover's: one that isn't
 --                                       -- takes no click); tone: a meaning's color (taking a thing away); close:
 --                                       -- the hover goes once it is pressed
---       any block: more = true          -- not needed at a glance: drops down after a rest (the last blocks)
 --     A row may stand for an item or a spell (item = id, spell = id, or link = an item link): the mouse on it
 --     shows the game's own tooltip beside it, and a held key links it in chat or tries it on (a kept hover's).
---     extras = { "words", { text =, color = }, ... },   -- lines not needed at a glance: in the sliding foot
+--     extras = { "words", { text =, color = }, ... },   -- quiet lines in the foot
 --     hints = { ... },                                  -- what the mouse does: taken, never shown (it is plain)
 --     light =, pulse =, wash =,
 --   }
--- The whole card is laid out on a clipping frame; the housing starts chip-sized and grows to full size.
+-- The whole card is laid out on a clipping frame.
 
 local CARD = {
 	side = 7, top = 5,             -- padding
@@ -726,7 +698,6 @@ local CARD = {
 	line = 13.5,                   -- body line pitch
 	lead = 12,                     -- size of a line's leading tick, glyph or icon
 	most = 240,                    -- maximum width
-	rest = 0.35, open = 0.16,      -- share of the rest (Hover.Rest) before a chip opens, and seconds the opening takes
 	story = 150,                   -- tallest a block of words stands before it scrolls (block.story)
 	page = 6,                      -- how far a story's page reaches past its words
 	-- A story's page: the hover's own color, solid (a function, so it follows the theme as it changes).
@@ -749,8 +720,9 @@ local ACTIONS = { tall = 22, above = 7, gap = 6, pad = 24, words = 13 }   -- wor
 -- content.tab: a word on a tab standing on the card's top edge ("Equipped" over what you wear), so what the card
 -- is reads before anything on it. The tab wears the card's housing and light and stands behind the card, so the
 -- card's edge runs across its foot and the two read as one piece. It is kept on screen with the card.
--- Its height, the room at either end, its word's size, the tick before the word and the gap after it.
-local TAB = { tall = 20, pad = 9, size = UI.TYPE.tiny, tick = 9, gap = 4 }
+-- Its height (the word stands clear of the light's line over it and of the card's edge under it), the room at either
+-- end, its word's size, the tick before the word and the gap after it.
+local TAB = { tall = 22, pad = 9, size = UI.TYPE.tiny, tick = 9, gap = 4 }
 local function Tab(f, words, light)
 	local tab = f.tab
 	if not words then
@@ -1378,8 +1350,7 @@ local function Stage(stage, at)
 	end
 end
 
--- Lays the body out from y down. Returns the y it ends at, and the y where the blocks marked more
--- begin (nil with none), padded as the end of the body is.
+-- Lays the body out from y down. Returns the y it ends at.
 local function Blocks(card, blocks, y, wide)
 	local x, room = CARD.side, wide - CARD.side * 2
 	-- A row's line, as its words stand in it (Theme.Capitals): its height and its baseline. nil where the face
@@ -1395,12 +1366,11 @@ local function Blocks(card, blocks, y, wide)
 		card.ink = false
 	end
 	card.base = nil
-	local last, split
+	local last
 	local staged, pictured, storied = false, false, false
 	local was = card.sampled
 	card.sampled = nil
 	for _, block in ipairs(blocks) do
-		if block.more and not split then split = last and (y + (last.band and 0 or 7)) or y end
 		if block.sample then
 			-- The thing drawn by its owner's own code, as it stands where it is used: one per card, a frame per key.
 			if not card.sampled then
@@ -1656,7 +1626,7 @@ local function Blocks(card, blocks, y, wide)
 			y = y + 7
 		end
 	end
-	return y, split
+	return y
 end
 
 local function NewCard(f)
@@ -1744,14 +1714,13 @@ local function Band(f, head, color)
 	return BAND.after
 end
 
--- The plate (content.plate): a unit, with no housing until it opens.
+-- The plate (content.plate): a unit, with no housing but its card's.
 --
--- Shown at once: the level in a ring and the name on a plaque. The plaque is the health bar (the theme's own bar
--- in the unit's color, a shade over it under the name), and a narrow card (a card body, as above) hangs from under it. With
--- open = "rest" the card waits for a rest or Shift and one line of text sits under the plate until then.
--- extras are in the card's foot, as for any card.
+-- The level in a ring and the name on a plaque. The plaque is the health bar (the theme's own bar in the unit's
+-- color, a shade over it under the name), and a narrow card (a card body, as above) hangs from under it. With no body,
+-- one line of text sits under the plate instead. extras are in the card's foot, as for any card.
 --
---   content = { card = true, about =, open = "rest", body = { ... },
+--   content = { card = true, about =, body = { ... },
 --     plate = {
 --       title = "Deep Juices",  level = "6",  levelColor =,   -- the level's tab in that color (an enemy player's class)
 --       titleColor = { r, g, b },                       -- the name's ink (white when none: an enemy player's is red),
@@ -1796,7 +1765,7 @@ PLATE = {
 	                               -- its housing (PLATE.house past it) flush with the plate's frame on both sides
 	hang = 13,                     -- the card's top is this far below the plate's (behind the plaque)
 	body = 13.5,                   -- the highest the card's content starts (the plate and its frame cover what is above)
-	shut = 6,                      -- card height before it drops, hidden behind the plaque
+	shut = 6,                      -- card height with no body, hidden behind the plaque
 	rim = 1,                       -- the frame's body reaches this far in over its edge: the bar starts there
 	house = 3,                     -- the hover's housing stands this far past its content all round
 	least = 110, most = 264,
@@ -1807,7 +1776,7 @@ local DEAD_INK = Theme.SIGN.dead          -- a dead unit's name and level (the p
 local LINE_INK = { 0.78, 0.78, 0.82 }     -- the caption under the plate
 local CAPTION_CLEAR = 6                   -- the caption's end stays this far short of the plate's point
 
--- The housing's share of itself: none while a plate's card hasn't dropped, all of it once it has. Each region keeps
+-- The housing's share of itself: none under a plate with no card, all of it under any other. Each region keeps
 -- its own alpha under that share (a look's fainter parts: the frosted pane's band of light, a halo at rest, a shade;
 -- a texture's tint and its alpha are one value), so none of them comes back at full. Whoever writes a region's alpha
 -- meanwhile (a theme change, a look dressed) is followed, as a drawer's frames are; a write of the alpha it stands at
@@ -2138,7 +2107,7 @@ local function NewPlate(f)
 	plate.tab:SetPoint("BOTTOMRIGHT", plate.tabText, "BOTTOMRIGHT", 2.5, -1)
 	plate.tabEdge:SetPoint("TOPLEFT", plate.tab, "TOPLEFT", -1, 1)
 	plate.tabEdge:SetPoint("BOTTOMRIGHT", plate.tab, "BOTTOMRIGHT", 1, -1)
-	-- The line under the plate; it fades out as the card drops.
+	-- The line under the plate, where no card hangs.
 	plate.under = CreateFrame("Frame", nil, plate)
 	plate.under:SetAllPoints()
 	plate.under.pools, plate.under.rulers = {}, {}
@@ -2354,81 +2323,35 @@ local function Plate(f, about, wide)
 	return card - 4
 end
 
--- Sizes the housing between chip and full size by f.opened (0 to 1, eased).
-local function CardStand(f)
-	local shut = 1 - (f.opened or 1)
-	local open = 1 - shut * shut * shut
-	f.tall = f.chipTall + (f.fullTall - f.chipTall) * open + 4
-	f:SetWidth(f.chipWide + (f.fullWide - f.chipWide) * open + 4)
-	-- The band's shadow stays inside a card still opening (the card clips the rest of it).
+-- What the hover stands at once a card is laid (or stands as it was laid): its size and its foot.
+local BARE = {}   -- (nothing for a foot)
+local function CardState(f, content, asked, blocks, plate, wide, tall)
+	f.width = wide + 4
+	-- (Content said as a card has no `about` and leaves the frame's alone: a caller may keep its own there.)
+	if not asked then f.about = content.about end
+	-- A plate with no body has no card: a sliver behind the plaque, with no foot.
+	local card = not plate or #blocks > 0
+	f.tall = (card and tall or PLATE.shut) + 4
+	f:SetWidth(wide + 4)
+	-- The band's shadow stays inside the card (the card clips the rest of it).
 	local head = f.bandHead
 	if head then
 		local room = f.tall - 2 * CARD.inset - head - 1
 		f.card.drop:SetShown(room >= 1)
 		if room >= 1 then f.card.drop:SetHeight(math.min(BAND.fall, room)) end
 	end
-	Stand(f)   -- the height, with as much of the foot as has slid down
-	-- Under a plate the housing fades in as the card drops, and the line under the plate fades out.
-	local plate = f.plateOn and f.plate
-	if plate then
-		local out = f.dropped and math.min(1, (f.opened or 1) * 4) or 0
-		House(f, out)
-		plate.under:SetAlpha(1 - out)
+	Foot(f, card and content or BARE, wide + 4)
+	Stand(f)
+	-- Under a plate: the housing of its card, or with none the line under the plate.
+	if f.plateOn and f.plate then
+		House(f, card and 1 or 0)
+		f.plate.under:SetAlpha(card and 0 or 1)
 	end
-end
-
-function CardTick(f, elapsed)
-	f.rested = (f.rested or 0) + elapsed
-	-- Blocks marked more drop with the foot: on the foot's rest, or at once on a kept hover.
-	local ready = f.drops and (f.kept or (f.rest or 0) >= Hover.Rest()) or (not f.drops and f.rested >= Hover.Rest(CARD.rest))
-	if not (f.opening or ready or IsShiftKeyDown()) then return end
-	f.opening = true
-	f.opened = math.min(1, f.opened + elapsed / CARD.open)
-	CardStand(f)
-end
-
--- What the hover stands at once a card is laid (or stands as it was laid): how open it is, its foot, its size.
-local function CardState(f, content, asked, fresh, blocks, plate, head, wide, tall, split)
-	f.fullWide, f.fullTall = wide, tall
-	f.width = wide + 4
-	-- Refilling for the same `about` (a cooldown counting down) keeps the open state. Blocks marked more
-	-- that were down for the thing before stay down, as the foot does. Content said as a card has no
-	-- `about` and leaves the frame's alone (a caller may keep its own there).
-	local same = not fresh and (asked ~= nil or f.about == content.about)
-	local down = not fresh and f.drops and (f.opened or 0) >= 1
-	if not asked then f.about = content.about end
-	f.drops = false
-	if plate then
-		-- Shut, the card is a sliver behind the plaque; with no body it stays one.
-		f.dropped = #blocks > 0
-		f.chipWide, f.chipTall = wide, PLATE.shut
-		if not f.dropped then
-			f.opened, f.fullTall = 1, PLATE.shut
-		elseif content.open ~= "rest" then
-			f.opened = 1
-		elseif not same then
-			f.opened, f.opening, f.rested = IsShiftKeyDown() and 1 or 0, false, 0
-		end
-	elseif split and content.open ~= "rest" then
-		-- All of it at once, as wide as it will be, but what is marked more.
-		f.drops, f.chipWide, f.chipTall = true, wide, split
-		if not same then f.opened, f.opening = (down or IsShiftKeyDown()) and 1 or 0, false end
-	elseif content.open ~= "rest" or #blocks == 0 or not content.title then
-		f.opened, f.chipWide, f.chipTall = 1, wide, tall
-	else
-		f.chipTall = head
-		if not same then f.opened, f.opening, f.rested = IsShiftKeyDown() and 1 or 0, false, 0 end
-	end
-	-- The foot: the extra lines, sliding down after a rest on this thing. A plate with no card has none.
-	Foot(f, (plate and not f.dropped) and {} or content, wide + 4)
-	if not same and (f.footNow or 0) == 0 then f.rest = 0 end
-	CardStand(f)
 end
 
 -- asked: the content as the caller gave it, when `content` is it said as a card (Said); f.content is what
 -- was asked, f.said what is drawn.
 function Card(f, content, width, asked)
-	local fresh = not f:IsShown()
 	local card = f.card or NewCard(f)
 	Dress(f, content)
 	f.content, f.said = asked or content, content
@@ -2439,8 +2362,7 @@ function Card(f, content, width, asked)
 	local laid = f.laid
 	if content.fixed and not plate and not content.way and laid and laid.content == content and laid.width == width
 		and laid.stamp == laidStamp then
-		f.chipWide = laid.chipWide
-		CardState(f, content, asked, fresh, blocks, nil, laid.head, laid.wide, laid.tall, laid.split)
+		CardState(f, content, asked, blocks, nil, laid.wide, laid.tall)
 		return f.tall
 	end
 	local most = content.most or CARD.most
@@ -2480,11 +2402,8 @@ function Card(f, content, width, asked)
 		card.name:SetPoint("TOPLEFT", card, "TOPLEFT", x, -nameTop)
 		local key = keyed and Phrase(card, content.key, CARD.key, x, 18.5, room) or 0
 		wide = x + math.max(name, key) + CARD.right
-		f.chipWide = wide
 		wide = math.max(wide, x + name + kindWide + CARD.right)
 		card.word:SetText(kind)
-	else
-		f.chipWide = 0
 	end
 
 	for _, block in ipairs(blocks) do wide = math.max(wide, Natural(card, block)) end
@@ -2500,7 +2419,6 @@ function Card(f, content, width, asked)
 		local under = CARD.side + CARD.inset + PLATE.house - inner
 		head = math.max(PLATE.body, PLATE.high - PLATE.hang - CARD.inset + under - CAPTION.above)
 	end
-	f.chipWide = math.min(f.chipWide, wide)
 	local right = wide - CARD.side - (f.stays and 13 or 0)
 	if way and way.arrow then
 		UI.Mipped(card.way, way.arrow)
@@ -2517,12 +2435,12 @@ function Card(f, content, width, asked)
 	local tint = banded and (content.light or Theme.Accent) or nil
 	-- Always laid out, even with no blocks: that is what puts away the stage, the story and the
 	-- picture the previous content left on the card, which would otherwise show through the foot.
-	local tall, split = Blocks(card, blocks, head + Band(f, head, tint), wide)
+	local tall = Blocks(card, blocks, head + Band(f, head, tint), wide)
 	laid = laid or {}
 	f.laid = laid
 	laid.content, laid.width, laid.stamp = content, width, laidStamp
-	laid.head, laid.wide, laid.tall, laid.split, laid.chipWide = head, wide, tall, split, f.chipWide
-	CardState(f, content, asked, fresh, blocks, plate, head, wide, tall, split)
+	laid.wide, laid.tall = wide, tall
+	CardState(f, content, asked, blocks, plate, wide, tall)
 	return f.tall
 end
 
@@ -2796,9 +2714,6 @@ function Hover.Show(by, content, opts)
 	if wing == spare then spare = nil end
 	generation = generation + 1
 	local fresh = not wing:IsShown()
-	-- A foot that is already down stays down across owners; the rest timer restarts.
-	if fresh then wing.footNow = 0 end
-	if fresh or owner ~= by then wing.rest = 0 end
 	if owner ~= by then Alone(wing) end
 	owner = by
 	local width = opts.width or (content.title and WIDTH or TIP_WIDTH)
@@ -2922,7 +2837,7 @@ end
 local function Picture(f, content, opts)
 	local width = opts.width or (content.title and WIDTH or TIP_WIDTH)
 	f.owner, f.dock, f.opts, f.key = nil, nil, opts, nil
-	f.keeps, f.pins, f.kept, f.lingering, f.footNow = false, false, false, false, 0
+	f.keeps, f.pins, f.kept, f.lingering = false, false, false, false
 	f:EnableMouse(false)
 	f:SetWidth(width)
 	Fill(f, content, width)

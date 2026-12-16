@@ -9,6 +9,7 @@
 --                                              whole: each found word from its first letter to its last, never a
 --                                              part of one, and never two as one
 --   index:Size()                               how many things it holds
+--   index:Ids()                                every id, in the order added. The list is the index's own: only read it
 --   Shy.Search.Mark(text, ranges, open, close) the text with each range between `open` and `close`
 --   Shy.Search.Cut(text, ranges, most, out)    -> text, out: about `most` letters round the first range
 --
@@ -141,6 +142,7 @@ function Search.New()
 end
 
 function Index:Size() return #self.ids end
+function Index:Ids() return self.ids end
 
 -- (texts is only read: a caller may hand the same table in every time.)
 function Index:Add(id, texts)

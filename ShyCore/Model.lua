@@ -232,6 +232,8 @@ local function Update(view, elapsed)
 end
 
 local View = {}
+-- (Every view's frame under one clock, so the task manager sees what a model shown costs.)
+View.Frame = Shy.Clocked("model: a model shown", Update)
 
 function View:Set(what)
 	local display, creature, file = what and what.display, what and what.creature, what and what.file
@@ -272,7 +274,7 @@ function Model.New(parent)
 	Veil(view, 0)
 	-- (Another size: placed again at the next look.)
 	scene:SetScript("OnSizeChanged", function() view.placed = false end)
-	view:SetScript("OnUpdate", Update)
+	view:SetScript("OnUpdate", View.Frame)
 	view:Hide()
 	return view
 end

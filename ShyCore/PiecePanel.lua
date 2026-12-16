@@ -234,7 +234,28 @@ function Panel.Rows(box)
 		end
 	end
 	for _, row in ipairs(OursRows(box)) do rows[#rows + 1] = row end
+	local backgrounds = Panel.Backgrounds(box)
+	if backgrounds then rows[#rows + 1] = backgrounds end
 	return rows
+end
+
+-- A docked group's backgrounds, joined or each its own, kept for the group in this layout (Housings.SetStyle). The
+-- same choice the group's menu offers.
+P.STYLES = { { value = "preset", text = "Preset's" }, { value = "joined", text = "Joined" }, { value = "separate", text = "Separate" } }
+function Panel.Backgrounds(box)
+	local H = Shy.Housings
+	if not (H and H.Styled and H.Styled(box)) then return nil end
+	local row = { key = "groups", label = "Backgrounds", kind = "choice", items = P.STYLES }
+	function row.get() return H.StyleSet(box) or "preset" end
+	function row.set(value)
+		H.SetStyle(box, value ~= "preset" and value or nil)
+		Panel.Refresh()
+	end
+	function row.changed() return H.StyleSet(box) ~= nil end
+	function row.reset() row.set("preset") end
+	function row.unsaved() return false end
+	function row.enabled() return true end
+	return row
 end
 
 -- What ours decides of a game piece: its place (an addon of ours seats it), its size (ours gives it one).
@@ -301,8 +322,8 @@ local function Control(row, spec, width)
 	local function Get() return row.spec.get() end
 	local function Can() return (Usable(row)) end
 	if spec.kind == "toggle" then
-		-- (A box with its words, as the panel's own On: it is as wide as they are.)
-		return UI.Checkbox(row, spec.label or "", function() return Get() == true end, function(on) row.spec.set(on) end, { enabled = Can })
+		-- (The kit's switch at the row's right end, as the panel's own On has it: the row's name is its words.)
+		return UI.Switch(row, spec.label or "", function() return Get() == true end, function(on) row.spec.set(on) end, { enabled = Can })
 	elseif spec.kind == "slider" then
 		-- (It takes its value as the knob is let go: nothing is laid out under a knob in the hand.)
 		local says = UI.SliderSays(spec.min, spec.max, spec.step, spec.format)
@@ -324,7 +345,7 @@ local function Control(row, spec, width)
 end
 
 -- A row: its name at the left, as wide as its words (never cut), the arrow that puts it back after them, and its
--- control at the right. A box with its words is the whole of a switch's row.
+-- control at the right (a switch's too).
 local function Make(parent, spec)
 	local row = CreateFrame("Frame", nil, parent)
 	row.spec = spec
@@ -359,17 +380,17 @@ local function Make(parent, spec)
 	return row
 end
 
--- What a field's name takes of its row: its words, the arrow after them and the gap to its control. nil for a
--- switch, whose box carries its words.
+-- What a field's name takes of its row: its words, the arrow after them and the gap to its control.
 local function Need(row)
 	local spec = row.spec
-	if spec.kind == "toggle" and not spec.instead then return nil end
 	row.label:SetText(spec.label or "")
 	return math.ceil(row.label:GetStringWidth() or 0) + P.BACK_GAP + P.BACK + P.GAP
 end
 
--- The least a row's field takes: P.LEAST, or what a choice's longest choice needs (the row's width at the most).
+-- The least a row's field takes: P.LEAST, a switch's width, or what a choice's longest choice needs (the row's
+-- width at the most).
 local function Room(row, width)
+	if row.spec.kind == "toggle" then return UI.SWITCH.W end
 	if row.spec.kind ~= "choice" then return P.LEAST end
 	return max(P.LEAST, math.min(Longest(row.spec), width))
 end
@@ -406,28 +427,26 @@ local function Look(row, width, column)
 		row.says:SetShown(instead ~= nil)
 	end
 	local room = instead and math.ceil(row.says:GetUnboundedStringWidth() or 0) or row.room or P.LEAST
-	-- (A choice too wide for the column goes under its name, so the column's edge stays straight.)
-	local under = not toggle and (width - need < room or (not instead and room > column))
+	-- (A choice too wide for the column goes under its name, so the column's edge stays straight. A switch keeps
+	-- to the right end: under its name only where the name leaves it no room.)
+	local under = width - need < room or (not toggle and not instead and room > column)
 	local wide = under and width or instead and max(column, room) or column
-	local key = toggle and (spec.label or "") or wide
+	-- (A switch is one width: made once.)
+	local key = toggle and "switch" or wide
 	for _, other in pairs(row.controls) do other:Hide() end
 	local control = row.controls[key]
 	if not control and not instead then
 		control = Control(row, spec, wide)
 		row.controls[key] = control
 	end
-	row.control, row.under, row.wide = control, under, toggle and (control and control:GetWidth()) or wide
+	row.control, row.under, row.wide = control, under, toggle and UI.SWITCH.W or wide
 	local tall = under and (P.OVER + P.ROW) or P.ROW
 	row:SetSize(width, tall)
 	local right = row.says and instead and row.says or control
-	row.label:SetShown(not toggle)
 	row.label:ClearAllPoints()
 	row.back:ClearAllPoints()
 	if right then right:ClearAllPoints() end
-	if toggle then
-		control:SetPoint("LEFT")
-		row.back:SetPoint("LEFT", control, "RIGHT", P.BACK_GAP, 0)
-	elseif under then
+	if under then
 		row.label:SetPoint("LEFT", row, "TOPLEFT", 0, -P.OVER / 2)
 		right:SetPoint("BOTTOMRIGHT", 0, (P.ROW - right:GetHeight()) / 2)
 		row.back:SetPoint("LEFT", row.label, "RIGHT", P.BACK_GAP, 0)
@@ -443,7 +462,6 @@ local function Look(row, width, column)
 		if spec.kind == "choice" and control.SetItems then control:SetItems(spec.items or {}) end
 		row.asked = nil
 		if control.Refresh then control:Refresh() end
-		if toggle then UI.Ink(control.text, ink) end
 	end
 	UI.Ink(row.label, not usable and C.dim or ink)
 	row.back:SetShown(usable and spec.changed ~= nil and spec.changed() == true)
@@ -455,7 +473,6 @@ end
 -- Whether a row laid out so shows its whole name: its words within what its row leaves them. (What a check asks.)
 function Panel.Whole(row, width)
 	local spec = row.spec
-	if spec.kind == "toggle" and not spec.instead then return row.control ~= nil and row.control:GetWidth() + P.BACK_GAP + P.BACK <= width end
 	local words = math.ceil(row.label:GetStringWidth() or 0) + P.BACK_GAP + P.BACK
 	if row.under then return words <= width end
 	local right = spec.instead and math.ceil(row.says:GetStringWidth() or 0) or row.wide
@@ -640,6 +657,9 @@ function Panel.Reset(box, what)
 			theirs.ResetPlace(box)
 		elseif not (box.editMode and box.generic) then
 			Act.ResetPosition(box)
+			-- (A piece the layout docks goes back to that dock.)
+			local docks = HUD.Docks
+			if docks and docks.ResetPiece then docks.ResetPiece(box) end
 		end
 	end
 	if what ~= "place" then Act.ResetScale(box) end
@@ -783,14 +803,15 @@ local function Build()
 	Panel.match = match.ways
 
 	-- A piece that can be switched off (its box's `switch`): on or off.
-	panel.on = group:Checkbox(panel, "On",
+	panel.on = group:SwitchRow(panel, "On",
 		function() return piece ~= nil and piece.switch ~= nil and piece.switch.get() == true end,
 		function(on)
 			if not (piece and piece.switch) then return end
 			piece.switch.set(on)
 			HUD.Switched(piece)
+			if HUD.Undo then HUD.Undo.Note(piece) end
 		end,
-		{ desc = "When off, it's hidden in play and shows grey here." })
+		{ desc = "When off, it's hidden in play and shows grey here.", width = wide, height = P.CHECK, size = UI.TYPE.body })
 	-- Center and Reset: a word and its ways, each way a button.
 	local function Ways(label, ways, act)
 		local row = CreateFrame("Frame", nil, panel)
@@ -892,7 +913,8 @@ local function Lay(box, parent, put, width, before)
 		row.spec = spec
 		row.need = Need(row)
 		row.room = Room(row, width)
-		if row.need and not spec.instead then needs[#needs + 1] = row end
+		-- (A switch stands at the right end whatever the column: it sets no field's width.)
+		if not spec.instead and spec.kind ~= "toggle" then needs[#needs + 1] = row end
 		shown[i] = row
 	end
 	local column = Column(needs, width)
@@ -1059,7 +1081,8 @@ local function Fill()
 
 	-- Where it stands, and how big it is.
 	-- (One that only scales has no width of its own to type: its Size says it whole.)
-	local placed = Stands(box) ~= nil
+	-- (A piece that places itself off another, its `place`, has no number of its own to type or centre.)
+	local placed = Stands(box) ~= nil and not box.placeFn
 	local how = placed and HUD.SizeHow ~= nil and HUD.SizeHow(box) or nil
 	local sized = how ~= nil
 	local typed = sized and how ~= "scale"
@@ -1097,13 +1120,14 @@ local function Fill()
 		if part.leader ~= box or not part.switch then return end
 		local check = panel.parts[part]
 		if not check then
-			check = group:Checkbox(panel, part.title,
+			check = group:SwitchRow(panel, part.title,
 				function() return part.switch.get() == true end,
 				function(on)
 					part.switch.set(on)
 					HUD.Switched(part)
+					if HUD.Undo then HUD.Undo.Note(part) end
 				end,
-				{ desc = part.switch.hint })
+				{ desc = part.switch.hint, width = wide, height = P.CHECK, size = UI.TYPE.body })
 			panel.parts[part] = check
 		end
 		Put(check, P.CHECK)

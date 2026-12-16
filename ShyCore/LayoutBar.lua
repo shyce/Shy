@@ -1,21 +1,26 @@
 -- The rail you arrange the screen with: Edit Mode's one row.
 --
---   Layout: <name>   Find a piece   Show 2   undo redo   More            Revert   Done 2
+--   Layout: <name>   Find a piece   Show 2   More            Undo  Redo  Reset  Revert  Done 2
 --
 -- It wears the look. It stands at the top's middle, or right under the piece that stands there (Bar.Spot). Drag it
 -- by any bare part and it stays where you put it.
 --
--- Edit Mode is ours (HUD.Ours): Done keeps what you changed and closes, and counts what waits. Revert stands beside
--- it only while something waits, and puts it back as it was last kept. Esc, your key or a door out with something
--- waiting asks once: Keep, or Throw away. Done never asks.
+-- Edit Mode is ours (HUD.Ours): Done keeps what you changed and closes, and counts what waits. Undo and Redo take a
+-- step back and again; each names its step in its hover. Reset puts the layout you're on back to its defaults (every
+-- piece's place, size and dock as the layout's plan has them), after one short question. Revert puts everything back
+-- as it was when Edit Mode opened (as it was last kept). Both are one step Undo takes back. Revert is dim while
+-- nothing waits. Esc, your key or a door out with something waiting asks once: Keep, or Throw away. Done never asks.
 --
--- Show lists the groups that come up only when asked for. More holds what you set once: the grid, your key, the
--- mouse and the keys, and the two that take everything back. With the game's Edit Mode chosen nothing waits, there
--- is no grid, and More opens the game's.
+-- Show lists the groups that come up only when asked for. More holds what you set once: the grid and your key. Both
+-- open the kit's menu (UI.Menu). With the game's Edit Mode chosen nothing waits, there is no grid, and More opens the
+-- game's.
 --
--- A few words stand under the rail when there is something to say: how to begin, until your first pick, and what
--- an action just did, for a few seconds. While a piece is in your hand the rail steps back to a quarter strength.
--- Too wide for the screen, Find narrows first, then undo and redo go into More. It is never two rows.
+-- Under the rail the keys' legend (UI.KeyLegend) says what no click shows, for what you're doing: a piece in your
+-- hand, the key that lets go of the snap; a piece picked, the nudge; else the mode's own keys (Bar.LEGEND). Under
+-- it a few words when there is something to say: how to begin, until your first pick, and what an action just did,
+-- for a few seconds. While a piece is in your hand the rail steps back to a quarter strength.
+-- Too wide for the screen, Find narrows, then goes into More, then Undo and Redo do, then Reset. Revert and Done
+-- never move. It is never two rows.
 --
 --   Shy.HUD.Key.Text()        the key that lets you arrange the screen, as the game writes it; nil with none
 --   Shy.HUD.Key.Listen(done)  the next key pressed becomes it (Esc: none taken; Delete: no key). done() after
@@ -32,15 +37,13 @@ local bar = Bar.frame
 local C = UI.colors
 local floor, ceil, max = math.floor, math.ceil, math.max
 
--- PAD, ROW: the row and the room round it. GAP: between two controls. RULE: each side of the rule before the arrows.
--- MID: the least between More and what stands at the right. IN: the room at each end of a button, before its words
--- and after its last part. AFTER: between a button's words, its count and its caret. CARET: the caret's size, and
--- its place against the middle of the words' line. GLYPH, LIFT: an arrow's glyph, and how far it is raised to stand
--- on its button's middle (its drawing sits low in its cell), of its size. DIM: a glyph out of use.
--- TOP, EDGE: off the screen's top and sides. OFF: under a piece it stands below. SAID: seconds a line stays.
+-- PAD, ROW: the row and the room round it. GAP: between two controls. MID: the least between More and what stands
+-- at the right. IN: the room at each end of a button, before its words and after its last part. AFTER: between a
+-- button's words, its count and its caret. CARET: the caret's size, and its place against the middle of the words'
+-- line. TOP, EDGE: off the screen's top and sides. OFF: under a piece it stands below. SAID: seconds a line stays.
 -- TOLD: seconds the head says what closing saved. BACK: its strength while a piece is in your hand.
-local L = { PAD = 8, ROW = 24, GAP = 6, RULE = 8, MID = 28, IN = 10, AFTER = 6, FIND = 190, FIND_LEAST = 96,
-	CARET = { size = UI.MENU_BUTTON.caret, y = UI.MENU_BUTTON.caretY }, GLYPH = 16, LIFT = 0.107, DIM = 0.4,
+local L = { PAD = 8, ROW = 24, GAP = 6, MID = 28, IN = 10, AFTER = 6, FIND = 190, FIND_LEAST = 96,
+	CARET = { size = UI.MENU_BUTTON.caret, y = UI.MENU_BUTTON.caretY },
 	TOP = 40, EDGE = 8, OFF = 6, TRIES = 4, SAID = 4, BACK = 0.25, COUNT = 99,
 	NOTE = { PAD = 10, TALL = 24, OFF = 4 },
 	TAUGHT = "Click a piece to pick it. Drag it to move it.",
@@ -48,7 +51,9 @@ local L = { PAD = 8, ROW = 24, GAP = 6, RULE = 8, MID = 28, IN = 10, AFTER = 6, 
 	SAVED = "Saved", TOLD = 5,
 	PRESS = "Press the key you want. Esc keeps what you have.",
 	MATCH = "Click the piece to match. Esc lets go.",
-	RESET = { "Every piece goes back to where it starts.", "The game's go back to their Edit Mode place and size." } }
+	REVERTED = "Back to how it was.",
+	RESET = { ASK = "Reset this layout to its defaults?", YES = "Reset", NO = "Cancel",
+		SAID = "Back to the layout's defaults." } }
 
 local function Whole(v) return floor(v + 0.5) end
 
@@ -197,9 +202,11 @@ function Bar.CaretInk(b)
 end
 
 -- A button with a caret, the kit's: its words L.IN from its left, its caret L.AFTER after them and in their ink.
-local function Caret()
+-- items, menu: the kit's menu it opens (UI.MenuButton's); none: its `act` says what a click does.
+local function Caret(items, menu)
 	return Bar.CaretInk(UI.MenuButton(body,
-		{ plate = true, height = L.ROW, font = FONT, inset = L.IN, caretGap = L.AFTER, caretY = L.CARET.y }))
+		{ plate = true, height = L.ROW, font = FONT, inset = L.IN, caretGap = L.AFTER, caretY = L.CARET.y,
+			items = items, menu = menu }))
 end
 
 ---------------------------------------------------------------------------
@@ -287,283 +294,38 @@ end
 ---------------------------------------------------------------------------
 -- The rail's lists
 ---------------------------------------------------------------------------
--- Show and More open a list hung from the rail, in its dress: a switch a row with a count after its name, a row
--- that does a thing, a row that opens a page of its own, a line of words. One is up at a time, and never with the
--- layouts. A click anywhere else, or Esc, closes it.
---   an item: { text, detail, click, disabled }      a row that does a thing, then the list closes
---            { ..., on = fn, keep = true }           a switch: the list stays
---            { text, value = fn, step = fn(by) }     a number with a step down and a step up
---            { text, items = { ... } }               a page of its own, with a way back
---            { text, info = true }                   a line of words
---            { text, secure = attributes }           a row the game runs (a secure button over it)
---            { heading = text }, { divider = true }
-local List = { WIDE = 250, ROW = 24, PAD = 6, IN = 10, RULE = 9, HEAD = 24, LINE = 16, OFF = 4, MARK = 10, STEP = 18, rows = {} }
+-- Show and More open the kit's menu (UI.Menu) under their buttons, its items as UI.Menu has them. One is up at a
+-- time, and never with the layouts. The words under the rail wait while one is up.
+local List = { OFF = 4 }
 Bar.List = List
 
 local function Picker() return Shy.Layouts and Shy.Layouts.Picker end
 
-local function ListMark(parent)
-	local mark = parent:CreateTexture(nil, "ARTWORK")
-	UI.Mipped(mark, Shy.MEDIA .. "GlyphCaret")
-	mark:SetSize(List.MARK, List.MARK)
-	UI.Tint(mark, C.dim)
-	return mark
-end
-
--- One step of a number's row: a caret turned to point down or up the numbers.
-local function ListStep(row, by)
-	local b = CreateFrame("Button", nil, row)
-	b:SetSize(List.STEP, List.STEP)
-	b.mark = ListMark(b)
-	b.mark:SetPoint("CENTER")
-	b.mark:SetRotation(by < 0 and -math.pi / 2 or math.pi / 2)
-	b:SetScript("OnEnter", function(self) UI.Tint(self.mark, C.text) end)
-	b:SetScript("OnLeave", function(self) UI.Tint(self.mark, C.dim) end)
-	b:SetScript("OnClick", function()
-		local item = row.item
-		if not (item and item.step) then return end
-		item.step(by)
-		List.Fill()
-	end)
-	return b
-end
-
-local function ListRow(index)
-	local row = List.rows[index]
-	if row then return row end
-	row = CreateFrame("Button", nil, List.body)
-	row.wash = row:CreateTexture(nil, "BACKGROUND")
-	row.wash:SetAllPoints()
-	row.wash:SetColorTexture(1, 1, 1, 1)
-	UI.Paint(row.wash, C.bgHot)
-	row.wash:Hide()
-	row.label = UI.Text(row, "", UI.TYPE.body, false, C.text)
-	row.label:SetJustifyH("LEFT")
-	row.head = UI.Text(row, "", UI.TYPE.note, true, C.dim)
-	row.head:SetPoint("BOTTOMLEFT", List.IN, 5)
-	row.detail = UI.Text(row, "", UI.TYPE.note, false, C.dim)
-	row.rule = row:CreateTexture(nil, "ARTWORK")
-	row.rule:SetColorTexture(1, 1, 1, 1)
-	row.rule:SetHeight(1)
-	row.rule:SetPoint("LEFT", List.IN, 0)
-	row.rule:SetPoint("RIGHT", -List.IN, 0)
-	UI.Paint(row.rule, C.border)
-	row.mark = ListMark(row)
-	row.switch = UI.Switch(row, nil,
-		function() return row.item ~= nil and type(row.item.on) == "function" and row.item.on() == true end,
-		function() List.Take(row.item) end,
-		{ enabled = function() return not (row.item and row.item.disabled) end })
-	row.switch:SetPoint("RIGHT", -List.IN, 0)
-	row.less, row.more = ListStep(row, -1), ListStep(row, 1)
-	row.more:SetPoint("RIGHT", -List.IN + 4, 0)
-	row.less:SetPoint("RIGHT", row.more, "LEFT", -34, 0)
-	row:SetScript("OnEnter", function(self) self.wash:SetShown(self.acts == true) end)
-	row:SetScript("OnLeave", function(self) self.wash:Hide() end)
-	row:SetScript("OnClick", function(self)
-		if self.acts then List.Take(self.item) end
-	end)
-	List.rows[index] = row
-	return row
-end
-
--- A row as its item stands now, `wide` across. Returns its height.
-function List.Lay(row, item, wide)
-	row.item = item
-	local plain = not (item.divider or item.heading or item.info)
-	local switch = plain and item.keep == true and item.on ~= nil
-	local number = plain and item.step ~= nil
-	local page = plain and item.items ~= nil
-	row.acts = plain and not item.disabled and not number
-		and (item.click ~= nil or page or item.back == true or item.secure ~= nil)
-	row.wash:Hide()
-	row.rule:SetShown(item.divider == true)
-	row.head:SetShown(item.heading ~= nil)
-	row.head:SetText(item.heading or "")
-	row.label:SetShown(plain or item.info == true)
-	row.detail:SetShown(plain and item.detail ~= nil)
-	row.switch:SetShown(switch)
-	row.less:SetShown(number)
-	row.more:SetShown(number)
-	row.mark:SetShown(page or item.back == true)
-	local tall = item.divider and List.RULE or item.heading and List.HEAD or List.ROW
-	row.label:ClearAllPoints()
-	row.detail:ClearAllPoints()
-	row.mark:ClearAllPoints()
-	if item.info then
-		row.label:SetWidth(wide - 2 * List.IN)
-		row.label:SetWordWrap(true)
-		row.label:SetText(item.text or "")
-		row.label:SetPoint("TOPLEFT", List.IN, -2)
-		UI.Ink(row.label, C.dim)
-		tall = max(List.LINE, ceil(row.label:GetStringHeight() or 0)) + 4
-	elseif plain then
-		row.label:SetWidth(0)
-		row.label:SetWordWrap(false)
-		row.label:SetText(item.text or "")
-		UI.Ink(row.label, item.disabled and C.dim or C.text)
-		row.detail:SetText(number and item.value() or item.detail or "")
-		if item.back then
-			row.mark:SetRotation(-math.pi / 2)
-			row.mark:SetPoint("LEFT", List.IN - 2, 0)
-			row.label:SetPoint("LEFT", row.mark, "RIGHT", 6, 0)
-		else
-			row.label:SetPoint("LEFT", List.IN, 0)
-		end
-		if page then
-			row.mark:SetRotation(math.pi / 2)
-			row.mark:SetPoint("RIGHT", -List.IN + 2, 0)
-			row.detail:SetPoint("RIGHT", row.mark, "LEFT", -6, 0)
-		elseif number then
-			row.detail:SetShown(true)
-			row.detail:SetPoint("CENTER", row.more, "LEFT", -17, 0)
-		elseif switch then
-			-- (What it brings, after its name.)
-			row.detail:SetPoint("LEFT", row.label, "RIGHT", 7, 0)
-			row.switch:Refresh()
-		else
-			row.detail:SetPoint("RIGHT", -List.IN, 0)
-		end
-	end
-	row:EnableMouse(row.acts)
-	row:SetSize(wide, tall)
-	return tall
-end
-
--- How wide a row's words need the list.
-local function ListNeed(row, item)
-	if item.divider or item.heading or item.info then return 0 end
-	row.label:SetWidth(0)
-	row.label:SetText(item.text or "")
-	row.detail:SetText(item.step and item.value() or item.detail or "")
-	local right = (item.keep and item.on ~= nil) and 44 or item.step and 80 or item.items and 18 or 0
-	return ceil((row.label:GetStringWidth() or 0) + (row.detail:GetStringWidth() or 0)) + right + 2 * List.IN + 14
-end
-
-function List.Take(item)
-	if not item or item.disabled then return end
-	if item.back then
-		List.page = nil
-		return List.Fill()
-	end
-	if item.items then
-		List.page = item.text
-		return List.Fill()
-	end
-	if not item.click then return end
-	if item.keep then
-		item.click()
-		if List.owner then List.Fill() end
-	else
-		List.Close()
-		item.click()
-	end
-end
-
--- The list written again from what its owner tells now: the page you're on, or all of it.
-function List.Fill()
-	local items = List.source()
-	if List.page then
-		local found
-		for _, item in ipairs(items) do
-			if item.items and item.text == List.page then found = item end
-		end
-		if found then
-			items = { { text = found.text, back = true } }
-			for _, item in ipairs(found.items) do items[#items + 1] = item end
-		else
-			List.page = nil
-		end
-	end
-	local wide = List.WIDE
-	for index, item in ipairs(items) do wide = max(wide, ListNeed(ListRow(index), item)) end
-	local y = List.PAD
-	for index, item in ipairs(items) do
-		local row = ListRow(index)
-		local tall = List.Lay(row, item, wide)
-		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", List.body, "TOPLEFT", 0, -y)
-		row:Show()
-		y = y + tall
-	end
-	for index = #items + 1, #List.rows do
-		List.rows[index].item = nil
-		List.rows[index]:Hide()
-	end
-	List.shown = #items
-	UI.BodyFit(List.frame, wide, y + List.PAD)
-	List.Stand()
-	-- The rows the game runs: a secure button over each, out of a fight.
-	local over = List.over
-	for index = 1, #items do
-		local row = List.rows[index]
-		if row.item.secure and not row.item.disabled then over:Lay(row, row.item.secure) end
-	end
-	over:Done()
-end
-
--- Under the rail, from its owner's left; over it where the screen ends.
-function List.Stand()
-	local f, owner = List.frame, List.owner
-	if not owner then return end
-	local left = max(0, (owner:GetLeft() or 0) - (bar:GetLeft() or 0))
-	local under = (bar:GetBottom() or 0) - List.OFF - f:GetHeight() >= 0
-	f:ClearAllPoints()
-	if under then
-		f:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", left, -List.OFF)
-	else
-		f:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", left, List.OFF)
-	end
+-- Whether Show's or More's menu is up.
+function List.Shown()
+	local owner = UI.MenuOwner()
+	return owner ~= nil and (owner == Bar.show or owner == Bar.more)
 end
 
 function List.Close()
-	local owner = List.owner
-	if not owner then return end
-	List.owner, List.page = nil, nil
-	owner:SetOpen(false)
-	List.frame:Hide()
-	List.over:Clear()
-	Bar.Note()
+	if List.Shown() then UI.CloseMenu() end
 end
 
--- `owner`: the rail's button it hangs from. `source()` -> its items. Asked of the one that is up, it closes.
-function List.Open(owner, source)
-	local was = List.owner
-	List.Close()
-	if was == owner then return end
-	local picker = Picker()
-	if picker and picker.Close then picker.Close() end
-	UI.CloseMenu()
-	if not List.frame then
-		local f = CreateFrame("Frame", nil, bar)
-		f:SetFrameLevel(bar:GetFrameLevel() + 20)
-		f:EnableMouse(true)   -- a click between two rows doesn't fall through
-		f:SetClampedToScreen(true)
-		f:Hide()
-		UI.Panel(f, CARD)
-		List.frame, List.body = f, UI.Body(f)
-		List.over = UI.SecureOver("ShyRailRow", { strata = "FULLSCREEN_DIALOG", level = 400, click = function() List.Close() end })
-		f:SetScript("OnShow", function(self) self:RegisterEvent("GLOBAL_MOUSE_DOWN") end)
-		f:SetScript("OnHide", function(self) self:UnregisterEvent("GLOBAL_MOUSE_DOWN") end)
-		f:SetScript("OnEvent", function(self)
-			local from = List.owner
-			if self:IsMouseOver() or (from and from:IsMouseOver()) then return end
-			List.Close()
-		end)
+-- A rail button's menu, as it opens and closes: the words under the rail wait while it is up.
+List.MENU = {
+	onShow = function() Bar.Note() end,
+	onHide = function() Bar.Note() end,
+}
+
+-- Show and More: the layouts' window goes before the menu opens (closing, it puts away any menu up).
+function List.Own(b)
+	local open = b.Open
+	function b:Open()
+		local picker = Picker()
+		if picker and picker.Shown and picker.Shown() and picker.Close then picker.Close() end
+		open(self)
 	end
-	List.owner, List.source, List.page = owner, source, nil
-	owner:SetOpen(true)
-	List.frame:Show()
-	List.Fill()
-	Bar.Note()
-end
-
-function List.Shown() return List.owner ~= nil end
-
--- The rows up now, for whoever looks: each its item.
-function List.Rows()
-	local rows = {}
-	for index = 1, List.owner and List.shown or 0 do rows[index] = List.rows[index] end
-	return rows
+	return b
 end
 
 ---------------------------------------------------------------------------
@@ -640,6 +402,19 @@ Bar.find.box:HookScript("OnEnterPressed", function(self)
 	end
 end)
 
+-- Find where the rail has no room for it: in More, every piece you can pick, by name. A click brings it up and
+-- picks it, as Enter does.
+function Bar.FindItems()
+	local items = {}
+	HUD.Each(function(box)
+		if box.mover and box.id and box.title then
+			items[#items + 1] = { text = box.title, click = function() HUD.OpenAt(box) end }
+		end
+	end)
+	table.sort(items, function(a, b) return a.text < b.text end)
+	return items
+end
+
 ---------------------------------------------------------------------------
 -- Show
 ---------------------------------------------------------------------------
@@ -675,8 +450,7 @@ local function ShowWords()
 	return "Show", on > 0 and tostring(on) or nil
 end
 
-Bar.show = Caret()
-Bar.show.act = function(self) List.Open(self, Bar.ShowItems) end
+Bar.show = List.Own(Caret(function() return Bar.ShowItems() end, List.MENU))
 -- (Its count stands between its word and its caret.)
 function Bar.show:Says(text, count)
 	self.counted = count
@@ -688,49 +462,44 @@ end
 ---------------------------------------------------------------------------
 
 local function Undo() return HUD.Undo end
+local function StepBack() if Undo() then Undo().Back() end end
+local function StepAgain() if Undo() then Undo().Again() end end
 
--- An arrow: its hover names the step it takes, which can't be seen.
-local function Arrow(again, fn)
-	local b = UI.GlyphButton(body, Shy.MEDIA .. "MenuGlyphs", L.ROW, fn, { glyph = L.GLYPH })
-	local c = UI.MenuGlyph("back")[1].coords
-	if again then b.glyph:SetTexCoord(c[2], c[1], c[3], c[4]) else b.glyph:SetTexCoord(c[1], c[2], c[3], c[4]) end
-	-- (On the button's middle, and in the ink the row's words wear: one strength along the row.)
-	b.glyph:ClearAllPoints()
-	b.glyph:SetPoint("CENTER", 0, L.GLYPH * L.LIFT)
-	b:SetRest(C.text)
-	b:SetMotionScriptsWhileDisabled(true)
+-- Undo or Redo: its hover names the step it takes, which can't be seen. Dim with no step to take.
+local function Step(text, fn)
+	local b = Button(text, fn)
 	b:HookScript("OnEnter", function(self)
-		if self.step then UI.Tip(self, self.step) end
+		if self.step and self:IsEnabled() then UI.Tip(self, self.step) end
 	end)
 	b:HookScript("OnLeave", function(self) UI.TipHide(self) end)
-	-- (With no step to take its glyph is dim. The button stays a button.)
-	function b:SetStep(step)
-		self.step = step
-		local on = step ~= nil
-		if self:IsEnabled() ~= on then self:SetEnabled(on) end
-		self.glyph:SetAlpha(on and 1 or L.DIM)
+	-- step: the hover's words ("Undo: moved Buffs"); says: the step alone ("moved Buffs").
+	function b:SetStep(step, says)
+		self.step, self.says = step, says
+		self:SetUsable(step ~= nil)
 	end
+	b:SetStep(nil)
 	return b
 end
 
-Bar.undo = Arrow(false, function()
-	if Undo() then Undo().Back() end
-end)
-Bar.redo = Arrow(true, function()
-	if Undo() then Undo().Again() end
-end)
-Bar.rule = body:CreateTexture(nil, "ARTWORK")
-Bar.rule:SetColorTexture(1, 1, 1, 1)
-Bar.rule:SetSize(1, L.ROW - 8)
-UI.Paint(Bar.rule, C.border)
+Bar.undo = Step("Undo", StepBack)
+Bar.redo = Step("Redo", StepAgain)
 
 function Bar.History()
 	local undo = Undo()
 	local back, again
 	if undo then back, again = undo.Says() end
-	Bar.undo:SetStep(back and ("Undo: " .. back) or nil)
-	Bar.redo:SetStep(again and ("Redo: " .. again) or nil)
+	Bar.undo:SetStep(back and ("Undo: " .. back) or nil, back)
+	Bar.redo:SetStep(again and ("Redo: " .. again) or nil, again)
 end
+
+-- Reset: the layout you're on as its plan starts it, one step Undo takes back. It asks first (Bar.AskReset).
+function Bar.Reset()
+	local undo = Undo()
+	if not (undo and undo.Reset and undo.Reset()) then return false end
+	Bar.Say(L.RESET.SAID)
+	return true
+end
+Bar.reset = Button(L.RESET.YES, function() Bar.AskReset() end)
 
 ---------------------------------------------------------------------------
 -- More
@@ -740,40 +509,29 @@ end
 local function Grid(key) return core.db and core.db.grid and core.db.grid[key] end
 local function Change(key, value) Shy.Settings.Change("Core", key, value) end
 
--- Every control of the mode in one place, where you ask for it.
-Bar.KEYS = {
-	"Click a piece to pick it. Drag it to move it.",
-	"Drag a corner or a side to size it.",
-	"Drop it against another piece and the two stay together.",
-	"Click again in the same spot for the piece under it.",
-	"Arrow keys move the picked piece by one. With Shift, by half a grid step.",
-	"Hold Shift while you drag and nothing snaps.",
-	"Ctrl-Z takes a step back. Ctrl-Y takes it again.",
-	HUD.BARE.says .. " to see your screen without the outlines.",
-	"Esc or your key when you're done.",
-}
-Bar.CONTROLS = table.concat(Bar.KEYS, "\n")
-
 -- The game's Edit Mode opens right only from the game's own code: the row is a secure one, typing its command.
--- Written from addon code since the last reload it opens broken, so the row reloads first.
+-- Written from addon code since the last reload it opens broken, so the row reloads first, and its tip says why.
 function Bar.GameRow()
 	local written = HUD.EditModeWritten()
 	return { text = written and HUD.RELOAD_FIRST[1] or "The game's Edit Mode",
-		secure = { type = "macro", macrotext = written and SLASH_RELOAD1 or SLASH_EDITMODE1 } },
-		written and { text = HUD.RELOAD_FIRST[2], info = true } or nil
+		tip = written and HUD.RELOAD_FIRST[2] or nil,
+		secure = { type = "macro", macrotext = written and SLASH_RELOAD1 or SLASH_EDITMODE1 } }
 end
 
+-- More's items, in the kit's menu. Nothing here repeats what the rail shows: Find, Undo, Redo and Reset come in only
+-- while the rail has no room for them, in the order they left it.
 function Bar.MoreItems()
 	local ours = HUD.Ours()
-	local undo = Undo()
+	local narrow = Bar.narrow or {}
 	local items = {}
 	local function Add(item) items[#items + 1] = item end
-	-- (The arrows, where the rail had no room for them.)
-	if Bar.narrow and not Bar.narrow.arrows then
-		Add({ text = Bar.undo.step or "Undo", disabled = Bar.undo.step == nil, click = function() if Undo() then Undo().Back() end end })
-		Add({ text = Bar.redo.step or "Redo", disabled = Bar.redo.step == nil, click = function() if Undo() then Undo().Again() end end })
-		Add({ divider = true })
+	if narrow.find == 0 then Add({ text = "Find a piece", items = Bar.FindItems() }) end
+	if narrow.arrows == false then
+		Add({ text = "Undo", detail = Bar.undo.says, disabled = Bar.undo.step == nil, click = StepBack })
+		Add({ text = "Redo", detail = Bar.redo.says, disabled = Bar.redo.step == nil, click = StepAgain })
 	end
+	if narrow.reset == false then Add({ text = L.RESET.YES, click = function() Bar.AskReset() end }) end
+	Add({ divider = true })
 	if ours then
 		-- (The grid shows while a piece is in your hand.)
 		local grid = Grid("shown") ~= false
@@ -784,43 +542,27 @@ function Bar.MoreItems()
 		local entry = grid and Shy.Settings.Entry and Shy.Settings.Entry("Core", "grid.step")
 		local e = entry and entry.e
 		if e and e.min and e.max and Shy.Grid then
-			local function Spacing() return Whole((Shy.Grid.Lines())) end
-			Add({ text = "Grid spacing", value = function() return tostring(Spacing()) end,
-				step = function(by)
-					local to = max(e.min, math.min(e.max, Spacing() + by * (e.step or 1)))
-					if to ~= Spacing() then Change("grid.step", to) end
-				end })
+			Add({ text = "Grid spacing", keep = true, info = true, slider = { min = e.min, max = e.max, step = e.step or 1,
+				get = function() return Whole((Shy.Grid.Lines())) end,
+				set = function(to)
+					if to ~= Whole((Shy.Grid.Lines())) then Change("grid.step", to) end
+				end } })
 		end
 		if grid then
 			Add({ text = "Snap to the grid", keep = true, on = function() return Grid("snap") ~= false end,
 				click = function() Change("grid.snap", Grid("snap") == false) end })
 		end
+		Add({ divider = true })
 	end
-	Add({ divider = true })
 	Add({ text = "Set a key", detail = Key.Text(), click = function() Key.Listen() end })
-	local keys = {}
-	for i, line in ipairs(Bar.KEYS) do keys[i] = { text = line, info = true } end
-	Add({ text = "Mouse and keys", items = keys })
-	Add({ divider = true })
-	Add({ text = "Undo this whole visit", disabled = not (undo and (undo.Changed() or 0) > 0),
-		click = function() if Undo() then Undo().PutBack() end end })
-	-- (It asks first: the row opens what it does, and the one that does it.)
-	Add({ text = "Reset every piece", items = {
-		{ text = L.RESET[1], info = true },
-		{ text = L.RESET[2], info = true },
-		{ text = "Reset them all", click = function() HUD.ResetAll() end },
-	} })
 	if not ours then
 		Add({ divider = true })
-		local row, why = Bar.GameRow()
-		Add(row)
-		if why then Add(why) end
+		Add(Bar.GameRow())
 	end
 	return items
 end
 
-Bar.more = Caret()
-Bar.more.act = function(self) List.Open(self, Bar.MoreItems) end
+Bar.more = List.Own(Caret(function() return Bar.MoreItems() end, List.MENU))
 Fit(Bar.more, "More")
 
 ---------------------------------------------------------------------------
@@ -872,26 +614,34 @@ function Bar.Done()
 	return true
 end
 
--- Leaving any other way (Esc, your key, a door out): with something waiting it asks once, in a small card of the
--- look under the rail's right end. Keep is Done, and Enter. Throw away puts it back and closes. Let go of (Esc, a
--- click anywhere else, a fight), the question leaves you arranging. after(): once Edit Mode has closed.
--- Bar.Leave returns whether it closed now.
+-- A question in a small card of the look under the rail's right end: its words and two buttons, the first lit and
+-- taken by Enter. Let go of (Esc, a click anywhere else, a fight), it does nothing and leaves you arranging.
+-- Two are asked. Leaving any other way than Done (Esc, your key, a door out) with something waiting: Keep is Done,
+-- Throw away puts it back and closes; after(): once Edit Mode has closed. Bar.Leave returns whether it closed now.
+-- And Reset: Reset does it, Cancel doesn't.
 local Ask = { PAD = 12, GAP = 10, SIZE = UI.TYPE.label }
 Bar.Ask = Ask
-
-function Ask.Close()
-	if Ask.card then Ask.card:Hide() end
-end
-
-local function AskTake(keep)
-	local after = Ask.after
-	Ask.Close()
+-- Each question: its words, its two buttons' words, and take(yes) for a click on either.
+Ask.LEAVE = { text = L.ASK, yes = L.KEEP, no = L.THROW, take = function(keep)
 	if keep then
 		Bar.Done()
 	else
 		HUD.Editor.Revert()
 		HUD.SetUnlocked(false)
 	end
+end }
+Ask.RESET = { text = L.RESET.ASK, yes = L.RESET.YES, no = L.RESET.NO, take = function(yes)
+	if yes then Bar.Reset() end
+end }
+
+function Ask.Close()
+	if Ask.card then Ask.card:Hide() end
+end
+
+local function AskTake(yes)
+	local spec, after = Ask.spec, Ask.after
+	Ask.Close()
+	if spec then spec.take(yes) end
 	if after then after() end
 end
 
@@ -945,7 +695,7 @@ local function AskCard()
 		self:EnableKeyboard(true)
 	end)
 	card:SetScript("OnHide", function(self)
-		Ask.up, Ask.after = nil, nil
+		Ask.up, Ask.after, Ask.spec = nil, nil, nil
 		self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
 		self:UnregisterEvent("PLAYER_REGEN_DISABLED")
 		self:EnableKeyboard(false)
@@ -960,6 +710,20 @@ local function AskCard()
 	return card
 end
 
+-- The question up, its words and buttons as `spec` has them.
+local function AskOpen(spec, after)
+	List.Close()
+	local card = AskCard()
+	Ask.spec, Ask.up, Ask.after, Ask.at = spec, true, after, GetTime()
+	card.text:SetText(spec.text)
+	Fit(card.yes, spec.yes)
+	Fit(card.no, spec.no)
+	card:Show()
+	Ask.Lay()
+	card:Raise()
+	Bar.Note()
+end
+
 function Bar.Leave(after)
 	-- (Asked again while it asks: the question is let go.)
 	if Ask.up then
@@ -971,14 +735,17 @@ function Bar.Leave(after)
 		if after then after() end
 		return true
 	end
-	List.Close()
-	local card = AskCard()
-	Ask.up, Ask.after, Ask.at = true, after, GetTime()
-	card:Show()
-	Ask.Lay()
-	card:Raise()
-	Bar.Note()
+	AskOpen(Ask.LEAVE, after)
 	return false
+end
+
+-- Reset asks first. Asked again while it asks, the question is let go.
+function Bar.AskReset()
+	if Ask.up and Ask.spec == Ask.RESET then
+		Ask.Close()
+		return
+	end
+	AskOpen(Ask.RESET)
 end
 
 Bar.done = Button("Done", function() Bar.Done() end)
@@ -990,11 +757,11 @@ function Bar.done:Says(count)
 	Fit(self, "Done", count)
 end
 
+-- Revert: everything as it was when Edit Mode opened, one step Undo takes back. Dim while nothing waits.
 Bar.revert = Button("Revert", function()
 	HUD.Editor.Revert()
-	Bar.Say("Back to how it was.")
+	Bar.Say(L.REVERTED)
 end)
-Bar.revert:SetPoint("RIGHT", Bar.done, "LEFT", -L.GAP, 0)
 
 ---------------------------------------------------------------------------
 -- A few words under the rail
@@ -1010,10 +777,10 @@ Bar.says:SetPoint("LEFT", L.NOTE.PAD, 0)
 Bar.says:SetWordWrap(false)
 
 -- What you have done once (ShyCoreDB.layoutTaught): picked a piece.
-local Teach = {}
+local Teach = { none = {} }   -- (none: read when nothing is learned yet, never written)
 Bar.Teach = Teach
 local function Taught()
-	return core.db.layoutTaught or {}
+	return core.db.layoutTaught or Teach.none
 end
 function Teach.Learned(what)
 	if Taught()[what] then return end
@@ -1021,8 +788,71 @@ function Teach.Learned(what)
 	core.db.layoutTaught[what] = true
 end
 
--- The words, the first there are: what was just said, a key waited for, how to begin. Under the rail, or over it
--- where the screen ends.
+-- The keys' legend under the rail (UI.KeyLegend): what no click shows, for what you are doing now. A piece in your
+-- hand: the key that lets go of the snap. A piece picked: the nudge, the piece under, Undo and Redo. Else: the
+-- mode's own keys. Hidden while a list or the layouts hang there.
+local CAP = { SHIFT = "Shift", CTRL = "Ctrl", ESC = "Esc", ARROWS = "Arrows", CLICK = "Click",
+	BARE = HUD.BARE.key:sub(1, 1) .. HUD.BARE.key:sub(2):lower() }
+Bar.LEGEND = {
+	hand = { { keys = { CAP.SHIFT }, text = "No snap" } },
+	picked = {
+		{ keys = { CAP.ARROWS }, text = "Nudge" },
+		{ keys = { CAP.SHIFT, CAP.ARROWS }, text = "Half a grid step" },
+		{ keys = { CAP.CLICK }, text = "Again for the one under" },
+		{ keys = { CAP.CTRL, "Z" }, text = "Undo" },
+		{ keys = { CAP.CTRL, "Y" }, text = "Redo" },
+	},
+	rest = {
+		{ keys = { CAP.BARE }, text = "No outlines" },
+		{ keys = { CAP.CTRL, "Z" }, text = "Undo" },
+		{ keys = { CAP.CTRL, "Y" }, text = "Redo" },
+		{ keys = { CAP.ESC }, text = "Done" },
+	},
+}
+local legend = UI.KeyLegend("editMode")
+Bar.legend = legend
+-- (Hidden with the rail, its caps kept as laid: the same keys next time only show again.)
+bar:HookScript("OnHide", function() legend:Hide() end)
+-- What the legend says now: "hand", "picked", "rest", or nil while it waits.
+function Bar.LegendNow()
+	if not bar:IsShown() then return nil end
+	local picker = Picker()
+	if List.Shown() or Bar.Ask.up or (picker and picker.Shown and picker.Shown()) then return nil end
+	if Bar.stepped or (HUD.InHand and HUD.InHand()) then return "hand" end
+	if Act.Selected() then return "picked" end
+	return "rest"
+end
+-- Under the rail, or over it where the screen ends: `under` as the words have it.
+function Bar.Legend(under)
+	-- (Its caps are made a moment after Edit Mode first opens, in a frame of their own: the opening and the names
+	-- laid the frame after are work enough.)
+	if not Bar.legendReady then
+		if not Bar.legendWait and Bar.LegendNow() then
+			Bar.legendWait = true
+			C_Timer.After(UI.MOTION.quick, function()
+				Bar.legendReady = true
+				Bar.Note()
+			end)
+		end
+		return
+	end
+	local now = Bar.LegendNow()
+	legend:Say(now and Bar.LEGEND[now] or nil)
+	if not legend:IsShown() then return end
+	if under == nil then under = not Bar.at or Bar.at[2] - (Bar.tall or 0) - L.NOTE.OFF - L.NOTE.TALL >= 0 end
+	if legend.under ~= under then
+		legend.under = under
+		legend:ClearAllPoints()
+		if under then
+			legend:SetPoint("TOP", bar, "BOTTOM", 0, -L.NOTE.OFF)
+		else
+			legend:SetPoint("BOTTOM", bar, "TOP", 0, L.NOTE.OFF)
+		end
+	end
+end
+
+-- The words, the first there are: what was just said, a key waited for, how to begin. Under the rail (past the
+-- legend), or over it where the screen ends.
 function Bar.Note()
 	local words, alert = Bar.said, Bar.alert
 	if not words and Key.Listening() then words = L.PRESS end
@@ -1030,19 +860,26 @@ function Bar.Note()
 	-- (A list or the layouts hang where the words stand: they wait.)
 	local picker = Picker()
 	if List.Shown() or Bar.Ask.up or (picker and picker.Shown and picker.Shown()) then words = nil end
+	local under = not Bar.at or Bar.at[2] - (Bar.tall or 0) - L.NOTE.OFF - L.NOTE.TALL >= 0
+	Bar.Legend(under)
 	Bar.says:SetText(words or "")
-	UI.Ink(Bar.says, words and alert and C.alert or C.text)
+	-- (Inked once a color: the theme keeps it in that color from then on.)
+	local ink = words and alert and C.alert or C.text
+	if Bar.saysInk ~= ink then
+		Bar.saysInk = ink
+		UI.Ink(Bar.says, ink)
+	end
 	note:SetShown(words ~= nil)
 	if not words then return end
 	note:SetWidth(ceil(Bar.says:GetStringWidth() or 0) + 2 * L.NOTE.PAD)
-	local under = not Bar.at or Bar.at[2] - (Bar.tall or 0) - L.NOTE.OFF - L.NOTE.TALL >= 0
-	if note.under ~= under then
-		note.under = under
+	local after = legend:IsShown() and legend or bar
+	if note.under ~= under or note.after ~= after then
+		note.under, note.after = under, after
 		note:ClearAllPoints()
 		if under then
-			note:SetPoint("TOP", bar, "BOTTOM", 0, -L.NOTE.OFF)
+			note:SetPoint("TOP", after, "BOTTOM", 0, -L.NOTE.OFF)
 		else
-			note:SetPoint("BOTTOM", bar, "TOP", 0, L.NOTE.OFF)
+			note:SetPoint("BOTTOM", after, "TOP", 0, L.NOTE.OFF)
 		end
 	end
 end
@@ -1074,9 +911,10 @@ end)
 -- The row
 ---------------------------------------------------------------------------
 
--- The row laid from the left with Find `find` wide, with the arrows or without: `place` stands each control.
--- Returns how wide the row is with what stands at its right.
-local laying = { x = 0, place = false }   -- (the row being laid: where the next control stands, and whether to stand it)
+-- The row as `n` has it: { find = Find's width (0: in More), arrows = Undo and Redo on the rail, reset = Reset on
+-- it }. The left end from the left (the layout, Find, Show, More), the right end from Done in (Done, Revert, then
+-- Reset, Redo, Undo). `place` stands each control. Returns how wide the row is.
+local laying = { x = 0, place = false }   -- (the row being laid: how far it has come from its end, and whether to stand each)
 local function Put(widget, wide, gap)
 	if laying.place then
 		widget:ClearAllPoints()
@@ -1084,25 +922,37 @@ local function Put(widget, wide, gap)
 	end
 	laying.x = laying.x + wide + (gap or L.GAP)
 end
+local function PutRight(widget)
+	if laying.place then
+		widget:ClearAllPoints()
+		widget:SetPoint("RIGHT", body, "RIGHT", -laying.x, 0)
+	end
+	laying.x = laying.x + widget:GetWidth() + L.GAP
+end
 
-local function Row(find, arrows, right, place)
+local function Row(n, place)
 	laying.x, laying.place = L.PAD, place == true
 	local lead = Bar.Hold("layout")
 	if lead:IsShown() then Put(lead, lead:GetWidth()) end
-	Put(Bar.find, find)
-	Put(Bar.show, Bar.show:GetWidth(), arrows and L.RULE or L.GAP)
-	if arrows then
-		Put(Bar.rule, 1, L.RULE)
-		Put(Bar.undo, L.ROW, 2)
-		Put(Bar.redo, L.ROW)
-	end
+	if n.find > 0 then Put(Bar.find, n.find) end
+	Put(Bar.show, Bar.show:GetWidth())
 	Put(Bar.more, Bar.more:GetWidth(), L.MID)
-	return laying.x + right + L.PAD
+	local left = laying.x
+	laying.x = L.PAD
+	PutRight(Bar.done)
+	PutRight(Bar.revert)
+	if n.reset then PutRight(Bar.reset) end
+	if n.arrows then
+		PutRight(Bar.redo)
+		PutRight(Bar.undo)
+	end
+	return left + laying.x - L.GAP
 end
 
 -- The rail as things stand: its words, what is on it, and each control's place. Every button is measured again
--- each time, in the font it wears now. Too wide for the screen, Find narrows first, then undo and redo go into
--- More. No label is ever cut.
+-- each time, in the font it wears now. Too wide for the screen, what gives way does so in this order: Find narrows,
+-- then goes into More, then Undo and Redo do, then Reset. Revert and Done never move. No label is ever cut.
+local GIVES = { "find", "arrows", "reset" }
 function Bar.Lay()
 	local pending, count = Waits()
 	Bar.layout:SetShown(Picker() ~= nil and not Bar.held)
@@ -1111,29 +961,39 @@ function Bar.Lay()
 	Fit(Bar.more)
 	Bar.done:Says(count > 0 and tostring(count) or nil)
 	Fit(Bar.revert)
-	Bar.revert:SetShown(pending)
-	local right = Bar.done:GetWidth()
-	if pending then right = right + L.GAP + Bar.revert:GetWidth() end
+	Fit(Bar.reset)
+	Fit(Bar.undo)
+	Fit(Bar.redo)
+	Bar.revert:SetUsable(pending)
 
 	local il, it, ir, ib = UI.BodyIn(rail)
 	local room = UIParent:GetWidth() - 2 * L.EDGE - il - ir
-	local find, arrows = L.FIND, true
-	local need = Row(find, arrows, right)
+	local n = Bar.narrow or {}
+	n.find, n.arrows, n.reset = L.FIND, true, true
+	local need = Row(n)
 	if need > room then
-		find = max(L.FIND_LEAST, find - (need - room))
-		need = Row(find, arrows, right)
+		n.find = max(L.FIND_LEAST, L.FIND - (need - room))
+		need = Row(n)
 	end
-	if need > room then
-		arrows = false
-		need = Row(find, arrows, right)
+	for _, gives in ipairs(GIVES) do
+		if need <= room then break end
+		if gives == "find" then n.find = 0 else n[gives] = false end
+		need = Row(n)
 	end
-	Bar.narrow = Bar.narrow or {}
-	Bar.narrow.find, Bar.narrow.arrows = find, arrows
-	Bar.find:SetWidth(find)
-	Bar.undo:SetShown(arrows)
-	Bar.redo:SetShown(arrows)
-	Bar.rule:SetShown(arrows)
-	Row(find, arrows, right, true)
+	Bar.narrow = n
+	Bar.find:SetShown(n.find > 0)
+	if n.find > 0 then
+		Bar.find:SetWidth(n.find)
+	elseif find.text ~= "" then
+		-- (Put away with words in it: every piece shows again.)
+		Bar.find.box:SetText("")
+		Bar.find.box:ClearFocus()
+		Sift("")
+	end
+	Bar.undo:SetShown(n.arrows)
+	Bar.redo:SetShown(n.arrows)
+	Bar.reset:SetShown(n.reset)
+	Row(n, true)
 	Bar.wide, Bar.tall = need + il + ir, L.ROW + 2 * L.PAD + it + ib
 end
 
@@ -1182,6 +1042,8 @@ function Bar.Place()
 	bar:SetClampRectInsets(0, 0, 0, 0)
 	bar:ClearAllPoints()
 	bar:SetPoint("TOP", UIParent, "BOTTOMLEFT", x, top)
+	-- (The rail and its buttons moved with no event: a ramp's colors are measured again where they stand now.)
+	Shy.Theme.Stir(bar)
 	Bar.Note()
 end
 
@@ -1214,6 +1076,7 @@ end)
 -- the UI's scale. Every button is measured again, the panel's too, and the rail is laid. Shut, the rail is measured
 -- again as it next shows (the panel, up beside the game's Edit Mode without it, is written now: it is up).
 function Bar.Fresh()
+	legend.said = nil   -- (its words measured again as it next shows)
 	Bar.Refit()
 	Bar.Pending()
 	if Ask.up then Ask.Lay() end
@@ -1272,6 +1135,7 @@ local function Back(on)
 	if Bar.stepped == on then return end
 	Bar.stepped = on
 	bar:SetAlpha(on and L.BACK or 1)
+	Bar.Note()
 	if on then hand:RegisterEvent("GLOBAL_MOUSE_UP") else hand:UnregisterEvent("GLOBAL_MOUSE_UP") end
 end
 hand:SetScript("OnEvent", function() Back(false) end)

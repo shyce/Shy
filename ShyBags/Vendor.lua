@@ -34,6 +34,8 @@ local function SellJunk()
 	if T.db.sellReport then T:Print("sold junk for " .. UI.Money(value)) end
 	Shy:Fire("SHY_BAGS_SOLD", value)   -- copper
 end
+-- (Asked for at a vendor too: a gamepad's menu, Pad.lua.)
+Vendor.Junk, Vendor.SellJunk = JunkValue, SellJunk
 
 local function Repair()
 	if not CanMerchantRepair() then return end

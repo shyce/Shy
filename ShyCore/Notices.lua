@@ -714,7 +714,12 @@ local function Settle()
 	strip:SetWidth(glide.w)
 end
 
+-- Laid at the width it already has or is gliding to: the glide is not restarted, so the frame stays at rest.
 local function Aim(width)
+	if width == glide.to then
+		if glide.w ~= width and (Quiet() or not box:IsShown()) then Settle() end
+		return
+	end
 	glide.from, glide.to, glide.at = glide.w, width, GetTime()
 	beat.Stir()
 	if Quiet() or not box:IsShown() or glide.w <= 1 then Settle() end

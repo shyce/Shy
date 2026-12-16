@@ -19,7 +19,5 @@ ns.POISON_COLORS = {
 }
 
 function ns.SetupSwing()
-	local dock = Shy.addons.Dock
-	if not (dock and dock.AddSwingModule) then return end
-	dock:AddSwingModule({ Coat = function(kind) return ns.POISON_COLORS[kind] end })
+	Shy.Console.AddSwingModule({ Coat = function(kind) return ns.POISON_COLORS[kind] end })
 end

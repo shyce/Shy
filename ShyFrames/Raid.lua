@@ -52,14 +52,13 @@ local groups, flow, pets = {}, nil, nil
 local cellOf = {}                 -- a button -> its cell
 local testing = 0                 -- the test raid's size asked for; 0: none
 local sampling = 0                -- the size it stands at now, as the frames were last laid
-local seated                      -- who stood where when they were (Seating)
 local worn                        -- the cells' own size the box was last laid with ("w h"), or false
 local held                        -- a handle's drag (Reshape)
 local housed = false              -- the raid stands in its box (House)
 local gone = false                -- away by its "when it shows" rule: hidden outright
 local driven = false              -- the holder follows the game's rule (the raid is ours and laid)
 local fitting, scaled = false, 1  -- we are placing the box ourselves; its scale when last laid
-local homed                       -- the home the box was last given
+local homed = {}                  -- the home the box was last given: its four parts
 local owed = false                -- the cells wait for the UI to be in sight
 
 function R.On()
@@ -247,8 +246,11 @@ end
 
 -- The game's raid frames as its layout in use has them: a frame's size, whether each group is a row, and where
 -- they hang from (`anchor`: nil where the layout can't be read).
+-- (One table, filled again at every asking: read it before the next.)
+local gamePlan = {}
 local function GamePlan()
-	local plan = { w = RAID.cell[1] + RAID.seam, h = RAID.cell[2] + RAID.seam, rows = true }
+	local plan = gamePlan
+	plan.w, plan.h, plan.rows, plan.anchor = RAID.cell[1] + RAID.seam, RAID.cell[2] + RAID.seam, true, nil
 	local layout = P.GameLayout()
 	local index = Enum.EditModeUnitFrameSystemIndices and Enum.EditModeUnitFrameSystemIndices.Raid
 	if not (layout and index) then return plan end
@@ -334,8 +336,7 @@ end
 -- once you moved the box: the game's layout has its place then, and its frames' size.
 local function Room()
 	if box and HUD.IsPlaced(box) then return nil end
-	local dock = Shy.addons.Dock
-	local room = dock and dock.GroupRoom and dock:GroupRoom()
+	local room = Shy.Console.GroupRoom()
 	if room and room[3] - room[1] > 0 and room[4] - room[2] > 0 then return room end
 	return nil
 end
@@ -368,11 +369,21 @@ local function Count(size)
 	return counts, all
 end
 
--- What the frames were laid by that a roster can change: the test raid's size, and how many stand in each group.
-local function Seating()
+-- What the frames were laid by that a roster can change: whether you're in a raid, the test raid's size, and how
+-- many stand in each group and in all. -> whether they stand as Fit last laid them (`seats`); `keep`: kept now as it
+-- lays them. (The roster asks at every change: compared in place, nothing made.)
+local seats = {}
+local function Seating(keep)
 	local size = R.SampleWanted()
 	local each, all = Count(size)
-	return (IsInRaid() and "raid " or "none ") .. size .. " " .. all .. " " .. table.concat(each, ",", 1, RAID.groups)
+	local raid = IsInRaid() and true or false
+	local same = seats.raid == raid and seats.size == size and seats.all == all
+	for g = 1, RAID.groups do
+		if seats[g] ~= each[g] then same = false end
+		if keep then seats[g] = each[g] end
+	end
+	if keep then seats.raid, seats.size, seats.all = raid, size, all end
+	return same
 end
 
 -- How many cells stand across and down: by group each one that holds someone is a line of its own; by role or
@@ -447,9 +458,8 @@ end
 -- Out of a console's room (where the game's layout has it, or our own corner), a raid that would reach into your
 -- character's room (ShyDock's Dock:Character) is made narrower, its cells never under their least.
 local function OutOfYou(r)
-	local dock = Shy.addons.Dock
-	if not (dock and dock.Character) then return end
-	local zl, zb, zr, zt = dock:Character()
+	local zl, zb, zr, zt = Shy.Console.Character()
+	if not zl then return end
 	local half = UIParent:GetWidth() / 2
 	zl, zr = zl - half, zr - half
 	local l, b, rr, t = Extent(r)
@@ -671,14 +681,15 @@ local function Build()
 	local faded = { holder }
 	local plan = GamePlan()
 	local width, height = R.Cell()
-	homed = table.concat(Home(plan), " ")
+	local home = Home(plan)
+	homed[1], homed[2], homed[3], homed[4] = home[1], home[2], home[3], home[4]
 	box = HUD.Create({
 		id = BOX, title = "Raid frames", secure = true, hang = true,
 		group = "raid",
 		-- (A click on a cell is a target taken: the raid rises only when carried.)
 		layer = { raiseOnPress = false },
 		width = RAID.group * width, height = height,
-		point = Home(plan),
+		point = home,
 		shown = function() return R.On() and (IsInRaid() or sampling > 0) end,
 		away = function() return not R.On() end,
 		-- (Its own setting, under Raid: the game's raid frames, or these.)
@@ -729,12 +740,47 @@ local block = { across = RAID.group, down = 1 }
 -- The headers that hold someone, as Fit laid them: a step that only sizes the cells goes by them (Flow).
 local standing = {}
 
+-- How many pets stand under the raid as it is now (`size`: the test raid's), or nil with no pets shown.
+local function Pets(size)
+	if not T.db.raid.pets then return nil end
+	local petCount = 0
+	if size > 0 then
+		petCount = #R.Roster(size, T.db.raid.order).pets
+	elseif IsInRaid() then
+		for i = 1, GetNumGroupMembers() do
+			if UnitExists("raidpet" .. i) then petCount = petCount + 1 end
+		end
+	end
+	return petCount
+end
+
+-- What Fit last laid the raid by, of what the console can change (Reckon): the cells' size, how they stand, the
+-- box's home and scale. A raid reckoned the same as that stands as it is (R.Replan).
+local fitted = {}
+local function Fitted(r)
+	local f, home = fitted, r.home
+	f.width, f.height, f.rows, f.across, f.down, f.lines = r.width, r.height, r.rows, r.across, r.down, r.lines
+	f[1], f[2], f[3], f[4], f.scale, f.kept = home[1], home[2], home[3], home[4], box:GetScale(), true
+end
+local function StandsAsFitted(r)
+	local f, home = fitted, r.home
+	return f.kept == true and f.width == r.width and f.height == r.height and f.rows == r.rows and f.across == r.across
+		and f.down == r.down and f.lines == r.lines and f[1] == home[1] and f[2] == home[2] and f[3] == home[3]
+		and f[4] == home[4] and f.scale == box:GetScale()
+end
+
+-- (Fit's own tables, filled again each time: how a header lays its cells, where each group stands, the pets' line.)
+local along, slot, petsAlong = {}, {}, {}
+local PREFIX = {}
+for g = 1, RAID.groups do PREFIX[g] = "g" .. g .. "-" end
+
 -- Everything laid out: which headers stand, where, their cells' size, the box round them. Out of a fight only.
 local function Fit()
 	if not holder then
 		if not R.On() then return end
 		Build()
 	end
+	fitted.kept = false
 	House()
 	driven = false
 	UnregisterStateDriver(holder, "visibility")
@@ -746,7 +792,8 @@ local function Fit()
 		end
 		if flow then flow:Hide() end
 		if pets then pets:Hide() end
-		sampling, seated = 0, Seating()
+		sampling = 0
+		Seating(true)
 		Samples()
 		HUD.Update(box)
 		Shy:Fire("SHY_FRAMES_FIT")
@@ -758,17 +805,7 @@ local function Fit()
 		return
 	end
 	sampling = R.SampleWanted()
-	local petCount
-	if T.db.raid.pets then
-		petCount = 0
-		if sampling > 0 then
-			petCount = #R.Roster(sampling, T.db.raid.order).pets
-		elseif IsInRaid() then
-			for i = 1, GetNumGroupMembers() do
-				if UnitExists("raidpet" .. i) then petCount = petCount + 1 end
-			end
-		end
-	end
+	local petCount = Pets(sampling)
 	local r = Reckon(sampling, petCount)
 	local width, height, rows, each = r.width, r.height, r.rows, r.each
 	local across, down = r.across, r.down
@@ -779,10 +816,10 @@ local function Fit()
 	local seam, order = RAID.seam, T.db.raid.order
 	-- Its home first: standing by its foot, it fills from its foot.
 	fitting = true
-	local key = table.concat(r.home, " ")
-	if key ~= homed then
-		homed = key
-		HUD.SetHome(box, r.home, nil)
+	local home = r.home
+	if home[1] ~= homed[1] or home[2] ~= homed[2] or home[3] ~= homed[3] or home[4] ~= homed[4] then
+		homed[1], homed[2], homed[3], homed[4] = home[1], home[2], home[3], home[4]
+		HUD.SetHome(box, home, nil)
 	end
 	fitting = false
 	local up = HUD.OpensUp(box)
@@ -790,12 +827,13 @@ local function Fit()
 	local corner = V .. "LEFT"
 	laid.rows, laid.sign, laid.corner, laid.petLines = rows, sign, corner, nil
 	wipe(standing)
-	seated = Seating()
-	local along = { point = rows and "LEFT" or V, xOffset = rows and seam or 0, yOffset = rows and 0 or sign * seam }
+	Seating(true)
+	wipe(along)
+	along.point, along.xOffset, along.yOffset = rows and "LEFT" or V, rows and seam or 0, rows and 0 or sign * seam
 	if order == "group" then
 		if flow then flow:Hide() end
 		-- The groups with someone in them first, in their order; the empty ones on past the end.
-		local slot, filled = {}, 0
+		local filled = 0
 		for g = 1, RAID.groups do
 			if each[g] > 0 then
 				filled = filled + 1
@@ -817,7 +855,7 @@ local function Fit()
 				header:SetAttribute("groupFilter", tostring(g))
 				groups[g] = header
 			end
-			Make(header, RAID.group, "g" .. g .. "-")
+			Make(header, RAID.group, PREFIX[g])
 			Size(header, width, height, stamp)
 			along.unitsPerColumn, along.maxColumns = RAID.group, 1
 			along.startingIndex = sampling > 0 and 1 - each[g] or 1
@@ -856,9 +894,10 @@ local function Fit()
 		Size(pets, width, tall, stamp)
 		local count = petCount
 		-- (In lines as wide as the raid, under it: over it where it stands by its foot.)
-		Lay(pets, { point = "LEFT", xOffset = seam, yOffset = 0, unitsPerColumn = across, maxColumns = max(1, floor(PETS / across)),
-			columnAnchorPoint = V, columnSpacing = seam, startingIndex = sampling > 0 and 1 - count or 1 },
-			corner, 0, sign * (H + seam))
+		local a = petsAlong
+		a.point, a.xOffset, a.yOffset, a.unitsPerColumn, a.maxColumns = "LEFT", seam, 0, across, max(1, floor(PETS / across))
+		a.columnAnchorPoint, a.columnSpacing, a.startingIndex = V, seam, sampling > 0 and 1 - count or 1
+		Lay(pets, a, corner, 0, sign * (H + seam))
 		pets.pets = true
 		standing[#standing + 1] = pets
 		laid.petLines = max(1, ceil(count / across))
@@ -882,6 +921,7 @@ local function Fit()
 		made = false
 		if ns.Clicks then ns.Clicks.Apply() end   -- the new cells wear your clicks
 	end
+	Fitted(r)
 	-- ShyBuffs marks the cells that stand now.
 	Shy:Fire("SHY_FRAMES_FIT", "raid")
 end
@@ -911,7 +951,7 @@ end
 -- Someone came or went, or the test raid was asked for: laid out again if who stands where changed.
 function R.Reseat()
 	if not started or not R.On() then return end
-	if not holder or Seating() ~= seated then R.Apply() end
+	if not holder or not Seating() then R.Apply() end
 end
 
 -- Every cell that stands drawn again: now where it is in sight, else as it shows (forty cells laid for nobody to see
@@ -1330,7 +1370,16 @@ function R.Start()
 	local function Replan()
 		if holder and R.On() then R.Apply() end
 	end
-	Shy:On("SHY_CONSOLE", Replan)
+	-- (The console says so at every change of its own: a raid it would stand the same is left as it is. In a fight
+	-- the change waits for its end, as before.)
+	Shy:On("SHY_CONSOLE", function()
+		if not (holder and R.On()) then return end
+		if not InCombatLockdown() and not owed and fitted.kept then
+			local size = R.SampleWanted()
+			if size == sampling and StandsAsFitted(Reckon(size, Pets(size))) then return end
+		end
+		R.Apply()
+	end)
 	events:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
 	events:RegisterEvent("UI_SCALE_CHANGED")
 	events:RegisterEvent("DISPLAY_SIZE_CHANGED")

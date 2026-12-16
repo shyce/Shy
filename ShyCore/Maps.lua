@@ -1478,6 +1478,10 @@ end
 --   Shy.Maps.Over(frame, point, x, y)       a frame of one's own over the map's window (a note, a key), at Maps.OVER scale, placed
 --                                           at `point` of the canvas's frame in use, and kept there; it stays with the
 --                                           window when ShyMaps lays its view over the whole screen (its overlay)
+--   Shy.Maps.Top(frame)                     a frame that stands at the map's top middle (a note, a status). The name
+--                                           over the map stands under it while it shows. Bus: SHY_MAP_TOP as one
+--                                           shows or hides
+--   Shy.Maps.TopFoot() -> the lowest bottom of those showing, in screen pixels; nil when none shows
 
 local GROW = 0.4             -- extra size at the closest zoom, linear from the widest (ShyQuest's pins)
 
@@ -1693,6 +1697,28 @@ function Maps.Over(frame, point, x, y)
 	local entry = { frame = frame, point = point, x = x or 0, y = y or 0 }
 	overs[#overs + 1] = entry
 	Place(entry)
+end
+
+local tops = {}
+local function TopMoved() Shy:Fire("SHY_MAP_TOP") end
+
+function Maps.Top(frame)
+	tops[#tops + 1] = frame
+	frame:HookScript("OnShow", TopMoved)
+	frame:HookScript("OnHide", TopMoved)
+end
+
+function Maps.TopFoot()
+	local foot
+	for i = 1, #tops do
+		local frame = tops[i]
+		local bottom = frame:IsVisible() and frame:GetBottom()
+		if bottom then
+			bottom = bottom * frame:GetEffectiveScale()
+			if not foot or bottom < foot then foot = bottom end
+		end
+	end
+	return foot
 end
 
 function Maps.MapScale()

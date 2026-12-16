@@ -17,6 +17,7 @@
 --   Shy.Hub.Find(words)      the window looking for some words, the field ready for more
 --   Shy.Hub.Keeps(text, loud)   the header's line saying when a change is kept (nil: our own)
 --   Shy.HubAsk(page, ask)       a question the room waits on, on a bar at the window's foot (further down)
+--   Shy.HubBar(room, fn)        that bar standing under a room always, saying how it stands while nothing is asked
 --   Shy.Hub.Close()          Shy.Hub.IsOpen()
 --   Bus: SHY_HUB_CLOSED      the window was closed (not lent to a guest: the guest tells its own)
 --   Shy.HubSection(room, build, order, tab)   a section of a room, under those before it (lower orders first; 50
@@ -34,9 +35,11 @@
 --                            room whose words no owner keeps up)
 --   Shy.HubWarm(fn, first, room)   work a room does as it is made, done a few ms a frame while the window is open:
 --                            fn(deadline) -> true once done. first: what the room in sight lacks. Else it is work
---                            ahead, done once that room is whole and the window has rested, the room under the
---                            mouse on the rail first
---   Shy.HubAhead(room)       a room made ahead the same way, so it shows at once
+--                            ahead for `room` (by default the room being made as it is asked for), done only while
+--                            that room is the one in sight or its row is under the mouse or the pad on the rail,
+--                            once the room in sight is whole and the window has rested. Work ahead with no room is
+--                            done then too. A room nobody points at is never made ahead
+--   Shy.HubAhead(room)       a room made ahead the same way, so it shows at once when its row is clicked
 --   Shy.HubTurn()            in a section's build, between two rows: the turn may end there, the rest built in the
 --                            next. From the build's own loop only (never a handler, nor under a pcall)
 --   Shy.Command(word, help, fn)     /shy <word>: fn(rest), the words after it as typed. `word` may be several
@@ -63,7 +66,8 @@
 --                            box.content (a page at Shy.Hub.IN across), box.foot. Shy.Hub.Lent(): the guest, or nil
 --   Shy.Hub.Theirs()         the guest's own page is on show again (after a room of ours stood over its foot)
 --   Shy.Hub.Return(shut)     the window back to its own rooms, open (shut: closed)
---   Shy.Hub.Size()           the page's width and the room's height under the header, now
+--   Shy.Hub.Size()           the page's width (500 to 1600) and the room's height under the header, now
+--   Shy.Hub.Short()          the window is short: what a page can do without gives its height to the rest
 --   Shy.Hub.Band(parent, width)      the band that names your character: band:Tell(setup) (the edge gold while
 --                            setting up: nothing is kept yet); band.who, band.what
 --   Shy.Hub.Tile(parent, width)      a tile: b.icon, b.name, b.line (cut where the tile ends); Shy.Hub.HOME its sizes
@@ -109,12 +113,16 @@ end)
 local W = { EDGE = 2, RAIL = 220, PAD = 28, IN = 24, PAGE = 700, SCROLL = 14, RIGHT = 6, TOP = 16, FOOT = 14, PAGE_H = 580,
 	FADE = UI.MOTION.fade, SOON = 0.05, SETTLED = 0.5, GLIDE = 0.28, AIR = 10, MOST = 1600,
 	WALK = 46, UNDER = 12, STEP = 10, STICK = 12, MODE = 6, FIND = 26, FIND_IN = 10, FIND_UNDER = 8, KEEPS = 16,
-	TABS = 30, TABS_UNDER = 18, TABS_TEXT = UI.ROOM_TABS, WARM = 3, START = 0.5, REST = 0.5 }
+	TABS = 30, TABS_UNDER = 18, TABS_TEXT = UI.ROOM_TABS, WARM = 3, START = 0.5, REST = 0.5,
+	SLIM = 152, NARROW = 500, SHORT = 440, BRIEF = 520, CREDIT = 44, CREDIT_SLIM = 58 }
+-- The window is made at PAGE by PAGE_H. Made smaller, its rail goes SLIM first (names alone), then the page narrows
+-- to NARROW at the least and shortens to SHORT. Under BRIEF tall, a room's heading goes (Hub.Short). CREDIT: what
+-- the credit takes of the rail's foot (CREDIT_SLIM: on the slim one, where its words take two lines).
 -- FIND: the field over the rail, FIND_IN from the rail's sides, FIND_UNDER over its first row. KEEPS: the header's
 -- line, that far left of its buttons. WARM: ms a frame of work done ahead (Shy.HubWarm), and of a room shown as it
 -- fills. START: ms into a turn a section made ahead may still begin. REST: seconds the window stands with its room
--- whole before other rooms are made ahead. A quick look (a
--- room opened and the window shut) pays for that room alone; half a second is about the time to read its top.
+-- whole before the room under the mouse on the rail is made ahead. A quick look (a room opened and the window shut)
+-- pays for that room alone; half a second is about the time to read its top.
 -- WALK: the foot a guest walks its pages on, up from the window's bottom to its rule; UNDER: room over that rule.
 -- MODE: between the window's name and what it is doing, a word space.
 -- MOST: the widest a room flows to (maximized), the width the setup window's pages are laid out at, so every
@@ -125,7 +133,8 @@ W.OVER = W.FIND_IN + W.FIND + W.FIND_UNDER   -- what stands over the rail's rows
 W.WIDTH =W.EDGE + W.RAIL + W.PAD + W.PAGE + W.SCROLL + W.RIGHT
 W.HEIGHT = W.HEADER + W.TOP + W.PAGE_H + W.FOOT
 -- The least and the most the window flows between: wider by a look's frame past EDGE (PlaceEdge).
-W.LEAST, W.MOST_W = { W.WIDTH, W.HEIGHT }, { W.WIDTH - W.PAGE + W.MOST }
+W.LESS = W.RAIL - W.SLIM + W.PAGE - W.NARROW   -- how much narrower than made it may be
+W.LEAST, W.MOST_W = { W.WIDTH - W.LESS, W.HEIGHT - W.PAGE_H + W.SHORT }, { W.WIDTH - W.PAGE + W.MOST }
 
 -- The rooms, a subject each, in the rail's order: the same whoever opened the window, set up or not.
 --   says: what it is, for the search and Home's line; words: what else finds it
@@ -136,8 +145,13 @@ local ROOMS = {
 		lead = "Pick a ready-made theme, or change the parts you want. You'll see it on your screen right away.",
 		says = "How everything looks.", words = "look color font style skin" },
 	{ key = "screen", label = "Screen", glyph = "window", ask = "Your screen",
-		lead = "Pick a console. You'll see it on your screen right away, and one press takes you back.", tabbed = true,
-		says = "How big things are, and where they stand.", words = "console layout size scale move position bars" },
+		lead = "Pick a layout. You'll see it on your screen right away, and one press takes you back.", tabbed = true,
+		says = "How big things are, and where they stand.", words = "console layout size scale move position bars",
+		-- (pad: the page it shows instead while the game is in gamepad mode, with nothing on it to pick. Its sub on the
+		-- rail is `sub` then.)
+		pad = { lead = "You're on a gamepad screen. The game lays it out for you.", sub = "Gamepad",
+			lines = { "Layouts and sizes are for keys and mouse, so there's nothing to pick here right now.",
+				"Come back once your gamepad is unplugged." } } },
 	{ key = "play", label = "Play", glyph = "book", ask = "How you play",
 		lead = "Pick how you take and hand in quests, and how much of the UI you see while you play.",
 		says = "Your build, your quests, and how much UI you see.", words = "talents build quests immersion" },
@@ -183,10 +197,16 @@ local ALIAS = { profile = "profiles", options = "settings", help = "tools", feat
 -- by what it was made for (Mold: its width, and whether its addon was off). A page built is never let go: the game
 -- keeps every frame, and its sections keep what they registered.
 local win = { open = false, at = "home", pages = {}, kept = {}, parts = {}, pageH = W.PAGE_H, pageW = W.PAGE }
--- What a room's page is made for: the window's width, and whether it is the page of an addon that is off.
--- (win.pageW is a number: an idle page's mold is a string, so the two are never taken for each other.)
+-- A room with a page of its own in gamepad mode (`pad`), and the game is in it now.
+local function Padded(room)
+	return room ~= nil and room.pad ~= nil and Shy.PadScreen ~= nil and Shy.PadScreen.On()
+end
+-- What a room's page is made for: the window's width, and whether it is the page of an addon that is off or the
+-- gamepad's. (win.pageW is a number: those pages' molds are strings, so they are never taken for each other.)
 local function Mold(key)
-	return Idle(ROOM[key]) and (win.pageW .. " idle") or win.pageW
+	if Idle(ROOM[key]) then return win.pageW .. " idle" end
+	if Padded(ROOM[key]) then return win.pageW .. " pad" end
+	return win.pageW
 end
 -- Lent, and the guest's own page is the one on show. (ours: a room of ours stands over the guest's foot instead.)
 local function Theirs() return win.guest ~= nil and not win.ours end
@@ -202,6 +222,8 @@ local function EdgeRight()
 	local _, right = UI.BodyFlush(win.box)
 	return right
 end
+-- How wide the rail stands: slim in a window too narrow for it and a page of W.PAGE.
+local function RailW() return win.slim and W.SLIM or W.RAIL end
 -- (parts: the part on show in each paged room, by its key: kept through the room built again for another width)
 
 -- A hover on a control: hooked on enter rather than UI.Help, which needs Shy.Hover as it is called.
@@ -237,15 +259,35 @@ end
 -- Work a room would do as it is first made, done ahead in the window's spare frames instead: fn(deadline) works
 -- until debugprofilestop() passes the deadline and returns true once it is all done (it is then let go).
 -- first: what the room in sight still lacks, done before anything else. Without: work ahead, which waits until the
--- room in sight is whole and the window has rested. room: the room it is for (the one under the mouse on the rail
--- goes first).
+-- room in sight is whole and the window has rested. room: the room it is for; asked for while a room is made, that
+-- room (win.making). Work ahead for a room runs only while that room is in sight or its row is under the mouse.
 function Shy.HubWarm(fn, first, room)
 	if first then
 		table.insert(warmers, 1, fn)
 	else
-		aheads[#aheads + 1] = { fn = fn, room = room }
+		aheads[#aheads + 1] = { fn = fn, room = room or win.making }
 	end
 	if Hub.IsOpen and Hub.IsOpen() and win.driver then win.driver:Wake() end
+end
+
+-- The work ahead to do next: the room under the mouse (or the pad) on the rail first, then the room in sight's,
+-- then work for no room. nil: nothing anyone points at.
+local function Wanted()
+	local rail = win.box and win.box.rail
+	local over = rail and rail.over
+	local sight, free
+	for i = 1, #aheads do
+		local job = aheads[i]
+		local room = job.room
+		if room == nil then
+			free = free or job
+		elseif room == over then
+			return job
+		elseif room == win.at then
+			sight = sight or job
+		end
+	end
+	return sight or free
 end
 
 -- A section's build, or its first reading, in a coroutine of its own: an error is told and the rest of the room
@@ -380,7 +422,7 @@ function Shy.HubHead(page, top, text, sentence, label)
 	elseif page.paged then
 		f = UI.Lead(page, page.width)
 		f:Set(text, sentence or "")
-		f:SetHeight(UI.LEAD_H - 12)
+		f:SetHeight(UI.LeadTall(page.width) - 12)
 		f:SetPoint("TOPLEFT", page.origin, "BOTTOMLEFT", 0, 0)
 	else
 		f = Hub.Caption(page, page.width, text)
@@ -402,12 +444,13 @@ end
 function Shy.HubFoot(page, frame)
 	-- (placed again when the window is made wider or narrower: the room is laid out at another width then,
 	-- and the bar stands across that width, not the window's)
-	if page.stick == frame and page.stickW == (frame and win.pageW or nil) then return end
+	local stands = frame and win.pageW .. (win.slim and " slim" or "") or nil
+	if page.stick == frame and page.stickW == stands then return end
 	if page.stick and page.stick ~= frame then
 		page.stick:ClearAllPoints()
 		page.stick:Hide()
 	end
-	page.stick, page.stickW = frame, frame and win.pageW or nil
+	page.stick, page.stickW = frame, stands
 	if frame then
 		frame:SetParent(win.box)
 		frame:ClearAllPoints()
@@ -417,7 +460,7 @@ function Shy.HubFoot(page, frame)
 		-- (Inside the look's frame on the right and at the foot: UI.BodyFlush. The third inset is how far its fill
 		-- carries on under it, down to that frame.)
 		local _, right, bottom = UI.BodyFlush(win.box)
-		frame:SetPoint("BOTTOMLEFT", win.body, "BOTTOMLEFT", Edge() + W.RAIL, W.FOOT)
+		frame:SetPoint("BOTTOMLEFT", win.body, "BOTTOMLEFT", Edge() + RailW(), W.FOOT)
 		frame:SetPoint("BOTTOMRIGHT", win.body, "BOTTOMRIGHT", -right, W.FOOT)
 		if frame.Inset then frame:Inset(W.PAD, W.RIGHT + W.SCROLL, max(0, W.FOOT - bottom)) end
 		frame:SetFrameLevel(win.box:GetFrameLevel() + 20)   -- (over the room it covers the foot of)
@@ -432,8 +475,18 @@ end
 --   hold    until it is answered the other rooms and the search are out of reach: a click there lights the answer.
 --           Closing the window is always yours.
 --   noOff   the other answer can't be given now (a fight), and why
---   Shy.Hub.Asking() -> the bar while it is up (its words, sub, yes, no), else nil
-local asking = { TALL = 50, YES = 128, NO = 108, GAP = 8, SHADE = 14, LINES = 9, NUDGE = 0.22, WASH = 0.6, OVER = 30 }
+--   reload  function() -> true: the answer that keeps is a reload too, in the same press (Shy.HUD.ReloadKey). The
+--           window comes back where it stood after the reload. onYes returning false stops the reload.
+--   rest    nothing is asked: the bar says how the room stands. yes and no are there only where they are told.
+--   color   the words' color (the heading's);  yesOff: yes is dimmed, its place kept for the question to come
+--   Shy.Hub.Asking() -> the bar while it asks (its words, sub, yes, no), else nil (at rest too)
+-- A room whose bar always stands, so nothing over it moves as a question comes and goes:
+--   Shy.HubBar(room, fn)    fn() -> ask (one at rest while nothing is asked), or nil for no bar now. Read as the
+--                           room shows, before it is laid out
+--   Shy.HubBarAgain(room)   read again: what it says changed
+local asking = { TALL = 50, YES = 128, NO = 108, GAP = 8, SHADE = 14, LINES = 9, NUDGE = 0.22, WASH = 0.6, OVER = 30,
+	AIR = 28, TIGHT = { under = 600, YES = 92, NO = 84 }, told = {} }
+-- (AIR: a button's room round its words. TIGHT: on a page under that wide, the buttons' least. told: room -> its fn.)
 
 local function Held()
 	return asking.ask ~= nil and asking.ask.hold == true and asking.bar:IsShown() and asking.page:IsVisible() and win.open == true
@@ -471,7 +524,7 @@ local function Veil()
 	end
 	veil:ClearAllPoints()
 	veil:SetPoint("TOPLEFT", win.body, "TOPLEFT", 0, -W.HEADER)
-	veil:SetPoint("BOTTOMRIGHT", win.body, "BOTTOMLEFT", Edge() + W.RAIL, 0)
+	veil:SetPoint("BOTTOMRIGHT", win.body, "BOTTOMLEFT", Edge() + RailW(), 0)
 	veil:SetFrameLevel(win.box:GetFrameLevel() + asking.OVER)
 	win.box.find.edit:ClearFocus()
 	veil:Show()
@@ -502,6 +555,16 @@ local function AskBar()
 		if ask and ask.onYes then ask.onYes() end
 	end)
 	bar.yes:SetPrimary(true)
+	-- (While ask.reload says so, the same answer reloads in the one press: the screen's key laid over it.)
+	Shy.HUD.ReloadKey(bar.yes, function()
+		local ask = asking.ask
+		return ask ~= nil and ask.reload ~= nil and ask.reload() == true
+	end, function()
+		local ask = asking.ask
+		if not ask then return false end
+		if ask.onYes and ask.onYes() == false then return false end
+		Hub.BackAfterReload()
+	end)
 	bar.no = UI.Button(bar, "", asking.NO, function()
 		local ask = asking.ask
 		if ask and ask.onNo then ask.onNo() end
@@ -509,16 +572,29 @@ local function AskBar()
 	bar.no:SetPoint("RIGHT", bar.yes, "LEFT", -asking.GAP, 0)
 	-- (What it holds stands in by the room's margins; its fill carries on under it to the window's frame: Shy.HubFoot.)
 	function bar:Inset(left, right, under)
+		self.left, self.right = left, right
 		self.base:SetPoint("BOTTOMRIGHT", 0, -under)
 		self.floor:SetPoint("BOTTOMRIGHT", 0, -under)
+		self:Seat()
+	end
+	-- The buttons it has at its right end, each as wide as its words need, and its two lines up to them.
+	function bar:Seat()
+		local tight = win.pageW < asking.TIGHT.under and asking.TIGHT or asking
+		for b, least in pairs({ [self.yes] = tight.YES, [self.no] = tight.NO }) do
+			b:SetWidth(max(least, math.ceil(b.text:GetUnboundedStringWidth() or 0) + asking.AIR))
+		end
 		self.yes:ClearAllPoints()
-		self.yes:SetPoint("RIGHT", -right, 0)
-		self.words:ClearAllPoints()
-		self.words:SetPoint("LEFT", left, asking.LINES)
-		self.words:SetPoint("RIGHT", self.no, "LEFT", -2 * asking.GAP, asking.LINES)
-		self.sub:ClearAllPoints()
-		self.sub:SetPoint("LEFT", left, -asking.LINES)
-		self.sub:SetPoint("RIGHT", self.no, "LEFT", -2 * asking.GAP, -asking.LINES)
+		self.yes:SetPoint("RIGHT", -self.right, 0)
+		local first = self.no:IsShown() and self.no or self.yes:IsShown() and self.yes or nil
+		for line, up in pairs({ [self.words] = asking.LINES, [self.sub] = -asking.LINES }) do
+			line:ClearAllPoints()
+			line:SetPoint("LEFT", self.left, up)
+			if first then
+				line:SetPoint("RIGHT", first, "LEFT", -2 * asking.GAP, up)
+			else
+				line:SetPoint("RIGHT", -self.right, up)
+			end
+		end
 	end
 	bar:Inset(0, 0, 0)
 	bar:Hide()
@@ -541,9 +617,14 @@ function Shy.HubAsk(page, ask)
 	asking.ask, asking.page = ask, page
 	bar.words:SetText(ask.words)
 	bar.sub:SetText(ask.sub or "")
-	bar.yes:SetLabel(ask.yes)
-	bar.no:SetLabel(ask.no)
+	bar.yes:SetShown(ask.yes ~= nil)
+	bar.no:SetShown(ask.no ~= nil)
+	if ask.yes then bar.yes:SetLabel(ask.yes) end
+	if ask.no then bar.no:SetLabel(ask.no) end
 	bar.no:SetUsable(not ask.noOff, ask.noOff or nil)
+	bar.yes:SetUsable(not ask.yesOff)
+	UI.Ink(bar.words, ask.color or C.head)
+	bar:Seat()
 	if not page.askHeld then
 		page.askHeld = true
 		page:HookScript("OnHide", function() C_Timer.After(0, Veil) end)
@@ -554,7 +635,30 @@ end
 
 function Hub.Asking()
 	local bar = asking.bar
-	return asking.ask ~= nil and bar ~= nil and bar:IsShown() and bar or nil
+	return asking.ask ~= nil and not asking.ask.rest and bar ~= nil and bar:IsShown() and bar or nil
+end
+
+-- The bar of the room in sight, as its owner tells it (Shy.HubBar). None: a room without one, its page while its
+-- addon is off or on a gamepad, the window lent to a guest (its own foot stands there), or the window closed.
+function asking.Tell()
+	local key = win.at
+	local page = win.open and not win.guest and win.pages[key] or nil
+	local fn = page and not Idle(ROOM[key]) and not Padded(ROOM[key]) and asking.told[key] or nil
+	local ask = fn and fn() or nil
+	if not ask then
+		if asking.page and asking.own then Shy.HubAsk(asking.page, nil) end
+		asking.own = nil
+		return
+	end
+	asking.own = true   -- (told here, so let go of here: a question of a page's own is the page's)
+	Shy.HubAsk(page, ask)
+end
+function Shy.HubBar(room, fn)
+	asking.told[room] = fn
+	Shy.HubBarAgain(room)
+end
+function Shy.HubBarAgain(room)
+	if win.box and (win.at == room or asking.own) then asking.Tell() end
 end
 
 -- A page as tall as what it holds. Lowest() skips regions stretched to the page's own bottom edge (the page
@@ -709,8 +813,8 @@ local briefed, saying = {}, {}
 -- A room's words asked: whether they changed.
 local function Brief(key, list)
 	local n = 0
-	-- (Its addon off: the room says so, whatever that addon's own words would be.)
-	local idle = Idle(ROOM[key]) and ROOM[key].idle.sub
+	-- (Its addon off, or its gamepad page up: the room says so, whatever its own words would be.)
+	local idle = Idle(ROOM[key]) and ROOM[key].idle.sub or Padded(ROOM[key]) and ROOM[key].pad.sub
 	if idle then
 		if briefed[key] == idle then return false end
 		briefed[key] = idle
@@ -940,6 +1044,50 @@ local function IdlePage(page, top, room)
 	return f, Fit
 end
 
+-- A room's page in gamepad mode (its `pad`): the room's glyph and why there's nothing to pick, no control on it.
+-- Laid as the idle page is.
+local function PadPage(page, top, room)
+	local f = CreateFrame("Frame", nil, page)
+	f:SetPoint("TOPLEFT", top, "BOTTOMLEFT", 0, -6)
+	f.mark = f:CreateTexture(nil, "ARTWORK")
+	UI.GlyphArt(f.mark, room.glyph)
+	f.mark:SetSize(IDLE.MARK, IDLE.MARK)
+	f.mark:SetPoint("TOPLEFT")
+	UI.Tint(f.mark, C.dim)
+	local x, wide = IDLE.MARK + IDLE.GAP, page.width - IDLE.MARK - IDLE.GAP
+	local last
+	f.lines = {}
+	for i, line in ipairs(room.pad.lines) do
+		local text = UI.Text(f, line, UI.TYPE.body, false, C.text)
+		text:SetJustifyH("LEFT")
+		text:SetWordWrap(true)
+		text:SetWidth(wide)
+		if last then text:SetPoint("TOPLEFT", last, "BOTTOMLEFT", 0, -IDLE.LINES) else text:SetPoint("TOPLEFT", x, 0) end
+		f.lines[i], last = text, text
+	end
+	f:SetSize(page.width, IDLE.MARK)
+	local function Fit()
+		local high = 0
+		for _, text in ipairs(f.lines) do high = high + text:GetStringHeight() end
+		f:SetHeight(math.max(IDLE.MARK, high + IDLE.LINES * (#f.lines - 1)))
+	end
+	Fit()
+	page.pad = f
+	return f, Fit
+end
+
+-- Is the window short (W.BRIEF)? What a page can do without gives its height to the rest.
+function Hub.Short() return win.pageH < W.BRIEF end
+
+-- A room's heading over its page (page.leadTall: what it takes). In a short window it goes: the rail names the room.
+local function Heading(page)
+	local tall = page.lead and not Hub.Short() and UI.LeadTall(page.width) or 0
+	if page.leadTall == tall then return end
+	page.leadTall = tall
+	if page.lead then page.lead:SetShown(tall > 0) end
+	page.origin:SetPoint("BOTTOMLEFT", page, "TOPLEFT", 0, -tall)
+end
+
 -- One of ours: its heading, then what the core builds for it and every section registered for it, top down.
 -- Always made in a job's turns (Begin): job.page is the page from the first turn on.
 local function OurPage(room, ahead, job)
@@ -948,23 +1096,30 @@ local function OurPage(room, ahead, job)
 	if ahead then page:Hide() end   -- (made ahead: out of sight until its turn to show)
 	page:SetPoint("TOPLEFT", W.IN, 0)
 	page:SetSize(win.pageW, win.pageH)
-	page.width, page.refresh, page.paged = win.pageW, {}, room.paged or room.tabbed
+	local idle, padded = Idle(room) ~= nil, Padded(room)
+	page.width, page.refresh = win.pageW, {}
+	page.paged = not padded and (room.paged or room.tabbed) or nil
 	page.mold = job.mold
 	page.origin = CreateFrame("Frame", nil, page)
 	page.origin:SetSize(win.pageW, 1)
-	page.origin:SetPoint("BOTTOMLEFT", page, "TOPLEFT", 0, room.ask and -UI.LEAD_H or 0)
-	local idle = Idle(room) ~= nil
 	if room.ask then
 		page.lead = UI.Lead(page, win.pageW)
 		page.lead:SetPoint("TOPLEFT")
-		page.lead:Set(room.ask, idle and room.idle.lead or room.lead)
+		page.lead:Set(room.ask, idle and room.idle.lead or padded and room.pad.lead or room.lead)
 	end
+	Heading(page)
 	-- (Each part of a room on the clock as it is made, and as it reads its settings again at every showing.)
 	page.read = {}
 	-- (Its addon off: that page alone. What the addon registered waits for it to be on.)
 	if idle then
 		local _, fit = IdlePage(page, page.origin, room)
 		page.refresh[1], page.read[1] = fit, ("hub: %s, its page while off measured"):format(room.key)
+		return page
+	end
+	-- (In gamepad mode a room with a `pad` page shows that alone. Its sections wait for keys and mouse.)
+	if padded then
+		local _, fit = PadPage(page, page.origin, room)
+		page.refresh[1], page.read[1] = fit, ("hub: %s, its gamepad page measured"):format(room.key)
 		return page
 	end
 	local top = page.origin
@@ -1030,6 +1185,8 @@ local function Kept(key, job)
 	if not win.pages[key] then win.pages[key] = page end
 	if win.open and win.at == key and win.pages[key] == page and page:IsShown() then
 		Hub.Grew()   -- (on show as it came whole: measured again, its heads on the rail)
+		-- (The pad waited on the room's row as it was made: on into the room now.)
+		if win.padRow and UI.PadAt() == win.padRow then UI.PadAim(win.box, win.PadStart) end
 	else
 		page:Hide()
 	end
@@ -1054,7 +1211,11 @@ end
 local function Finish(key, due)
 	local job = building[key]
 	win.due = due
+	-- (Work ahead asked for while it is made is that room's: Shy.HubWarm.)
+	local was = win.making
+	win.making = key
 	local ok, err = coroutine.resume(job.co)
+	win.making = was
 	win.due = nil
 	if not ok then geterrorhandler()(err) end
 	if not ok or coroutine.status(job.co) == "dead" then
@@ -1081,7 +1242,7 @@ end
 -- anew, the same one too.)
 local function Place(down, room)
 	local scroll = win.box.scroll
-	local left, right = Edge() + W.RAIL + W.PAD - W.IN, EdgeRight() + W.RIGHT
+	local left, right = Edge() + RailW() + W.PAD - W.IN, EdgeRight() + W.RIGHT
 	if scroll.shyDown == down and scroll.shyRoom == room and scroll.shyLeft == left and scroll.shyRight == right then return end
 	scroll.shyDown, scroll.shyRoom, scroll.shyLeft, scroll.shyRight = down, room, left, right
 	scroll:ClearAllPoints()
@@ -1099,7 +1260,8 @@ local function Fit(walk)
 	-- (a bar at the window's foot takes its height off the bottom, so the room ends above it rather than
 	-- sliding down under it)
 	Place(-(W.HEADER + W.TOP), room)
-	if page.Fit then page:Fit(room - (page.lead and UI.LEAD_H or 0)) end
+	Heading(page)
+	if page.Fit then page:Fit(room - page.leadTall) end
 	if walk or page.scrollsItself then return Measure("walk") end
 	if not page.held then return end
 	local tall = max(page.held, room)
@@ -1168,9 +1330,12 @@ local function Show()
 	for at, other in pairs(win.pages) do
 		if other ~= page then other:Hide() end
 	end
+	-- (The room's bar first: the room is laid out once, over it.)
+	asking.Tell()
 	local room = Room()
-	Place(-(W.HEADER + W.TOP + win.pageH - room), room)
-	if page.Fit then page:Fit(room - (page.lead and UI.LEAD_H or 0)) end
+	Place(-(W.HEADER + W.TOP), room)
+	Heading(page)
+	if page.Fit then page:Fit(room - page.leadTall) end
 	lap = Lap("hub: the room fitted, the others put away", lap)
 	-- (Hidden first: a page builds and refreshes itself as it shows.)
 	page:Hide()
@@ -1290,17 +1455,29 @@ local function Lay(_, width, height)
 	win.pageH = height - (W.HEADER + W.TOP + W.FOOT)
 	-- (While a corner is dragged the page keeps its width: a room is built for another, and that waits for the
 	-- corner to be let go.)
+	local room = (width or W.WIDTH) - (Edge() + W.RAIL + W.PAD + W.SCROLL + W.RIGHT + EdgeRight())
+	-- (The rail goes slim before the page gives anything up. Less than a step short of the page it is made at, as a
+	-- thicker look's frame leaves it, is that page: the gutter takes the difference.)
+	win.slim = room <= W.PAGE - W.STEP
+	room = win.slim and room + W.RAIL - W.SLIM or max(room, W.PAGE)
 	if not win.sizing then
-		local room = (width or W.WIDTH) - (Edge() + W.RAIL + W.PAD + W.SCROLL + W.RIGHT + EdgeRight())
-		win.pageW = max(W.PAGE, math.min(W.MOST, math.floor(room / W.STEP) * W.STEP))
+		win.pageW = max(W.NARROW, math.min(W.MOST, math.floor((room + 0.5) / W.STEP) * W.STEP))
 	end
 	local box = win.box
 	if not (box and box.scroll) then return end
 	box.content:SetWidth(W.IN + win.pageW)
-	-- (lent: the rail and its rule end at the foot's)
+	-- (lent: the rail and its rule end at the foot's; else the rail ends over the credit)
 	local rail = win.guest and W.TOP + Room() + W.UNDER or W.TOP + win.pageH + W.FOOT
-	box.rail:SetHeight(max(1, rail - W.OVER))
 	box.rule:SetHeight(rail)
+	local slim = win.slim
+	if box.slim ~= slim then
+		box.slim = slim
+		box.PlaceRail()
+		local page = win.pages[win.at]
+		if page and page.stick and page.stick:IsShown() then Shy.HubFoot(page, page.stick) end
+		Veil()
+	end
+	box.rail:Fit(max(1, rail - W.OVER - (win.guest and 0 or slim and W.CREDIT_SLIM or W.CREDIT)))
 	if Theirs() then
 		Place(-(W.HEADER + W.TOP), Room())
 		win.guest.Lay(win.sizing)
@@ -1344,6 +1521,11 @@ function Hub.Rooms()
 	return items
 end
 
+-- A row of the rail came under the mouse: its room's work ahead may run now.
+local function Pointed()
+	if win.open and win.driver and aheads[1] and Wanted() then win.driver:Wake() end
+end
+
 -- The rail's rows as they stand, told again only when a room came or went (an addon's, with it). True when told:
 -- the lines under each row went with it, and whoever hangs them does so again.
 local function Rows()
@@ -1360,6 +1542,13 @@ local function Rows()
 	end
 	rail:SetItems(rooms)
 	for _, page in pairs(win.pages) do page.lined = nil end
+	-- (A row under the mouse or the pad: its room's work ahead may begin, so the window's frame wakes.)
+	for _, row in ipairs(rail.rows) do
+		if not row.shyAhead then
+			row.shyAhead = true
+			row:HookScript("OnEnter", Pointed)
+		end
+	end
 	return true
 end
 
@@ -1403,9 +1592,28 @@ local function Create()
 		if Theirs() and win.guest.Kid then win.guest.Kid(room, kid) else Glide(room, kid) end
 	end })
 	Rows()
+	-- Gamepad: the pad starts in the room, on its first control (a page's own pick where it names one), never on the
+	-- title bar's buttons. While the room is still being made, on its row on the rail; once it is whole, the pad
+	-- moves on into it if it is still on that row (Kept).
+	local function InHead(f)
+		while f and f ~= box do
+			if f == box.head then return true end
+			f = f:GetParent()
+		end
+		return false
+	end
+	function win.PadStart()
+		local first = UI.PadStart(box)
+		win.padRow = nil
+		if first and not InHead(first) then return first end
+		win.padRow = box.rail.byKey[win.at]
+		return win.padRow
+	end
+	UI.PadFirst(box, win.PadStart)
 	-- The field over the rail: one search for everything, from any room.
-	box.find = UI.SearchBox(box, W.RAIL - 2 * W.FIND_IN, { height = W.FIND, placeholder = "Find anything",
-		onChange = function(text) Hub.Seek(text) end })
+	box.find = UI.SearchBox(box, W.RAIL - 2 * W.FIND_IN, { height = W.FIND, placeholder = { "Find anything", "Find" },
+		onChange = function(text) Hub.Seek(text) end,
+		onFocus = function() if Settings.ReadAhead then Settings.ReadAhead() end end })
 	-- When a change is kept, at the header's right end, before its buttons.
 	box.keeps = UI.Text(box.head, "", UI.TYPE.note, false, C.dim)
 	local before = box.head.buttons and box.head.buttons[1] or box.head.close
@@ -1452,9 +1660,10 @@ local function Create()
 	local version = UI.Text(box, core.version and ("v" .. core.version) or "", UI.TYPE.note, false, C.dim)
 	local credit = UI.Text(box, "", UI.TYPE.body, true)
 	credit:SetPoint("BOTTOMLEFT", version, "TOPLEFT", 0, 4)
+	credit:SetJustifyH("LEFT")
 	local function Credit(lit)
 		local words = lit and C.text or C.dim
-		return UI.Wrap(words, "Made by ") .. UI.Wrap({ Theme.PresetColor("class:PALADIN") }, "Shyce Cream") .. UI.Wrap(words, " (PvP)")
+		return UI.Wrap(words, win.slim and "Made by\n" or "Made by ") .. UI.Wrap({ Theme.PresetColor("class:PALADIN") }, "Shyce Cream") .. UI.Wrap(words, " (PvP)")
 	end
 	UI.Themed(credit, function() return Credit(false) end)
 	local door = CreateFrame("Button", nil, box)
@@ -1470,22 +1679,31 @@ local function Create()
 	box.credits = { version, credit, door }   -- (put away while lent: the foot stands there)
 	-- The rail, its rule and the credit stand by Edge: inside the look's frame, again as the look or the body's
 	-- clearance changes, the room laid along with them.
+	-- The rail at the width it stands at, with what goes by that: the field over it, the rule beside it, the credit.
+	function box.PlaceRail()
+		local wide = RailW()
+		box.rail:SetSlim(win.slim == true, wide)
+		box.find:SetWidth(wide - 2 * W.FIND_IN)
+		if box.find.FitHint then box.find:FitHint() end
+		box.rule:ClearAllPoints()
+		box.rule:SetPoint("TOPLEFT", body, "TOPLEFT", Edge() + wide, -W.HEADER)
+		credit:SetText(Credit(false))
+	end
 	local function PlaceEdge()
 		local edge = Edge()
 		box.find:ClearAllPoints()
 		box.find:SetPoint("TOPLEFT", body, "TOPLEFT", edge + W.FIND_IN, -(W.HEADER + W.FIND_IN))
 		box.rail:ClearAllPoints()
 		box.rail:SetPoint("TOPLEFT", body, "TOPLEFT", edge, -(W.HEADER + W.OVER))
-		box.rule:ClearAllPoints()
-		box.rule:SetPoint("TOPLEFT", body, "TOPLEFT", edge + W.RAIL, -W.HEADER)
+		box.PlaceRail()
 		version:ClearAllPoints()
 		version:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", edge + 14, 12)
 		-- (A thick frame takes from the page: the window is wider by it on both sides, so the page keeps its width
 		-- and the bar its gutter.)
-		local least = W.WIDTH + edge - W.EDGE + EdgeRight()
-		if W.LEAST[1] ~= least then
-			W.LEAST[1], W.MOST_W[1] = least, least - W.PAGE + W.MOST
-			if Shy.HUD.Made and not box.maxed then Shy.HUD.Made(box, least, W.HEIGHT) end
+		local made = W.WIDTH + edge - W.EDGE + EdgeRight()
+		if W.LEAST[1] ~= made - W.LESS then
+			W.LEAST[1], W.MOST_W[1] = made - W.LESS, made - W.PAGE + W.MOST
+			if Shy.HUD.Made and not box.maxed then Shy.HUD.Made(box, made, W.HEIGHT) end
 		end
 		if box.scroll then Lay(box, UI.BodySize(box)) end
 		-- (A bar at the room's foot stands inside the new frame too.)
@@ -1574,22 +1792,15 @@ local function Create()
 					end
 				end
 			end
-			-- Then other rooms, once the room in sight is whole and the window has rested: one at a time, the one
-			-- under the mouse on the rail first.
+			-- Then work ahead, once the room in sight is whole and the window has rested: one job at a time, for
+			-- the room under the mouse on the rail first (Wanted). Rooms nobody points at wait.
 			if warmers[1] then
 				win.restAt = nil
 			elseif aheads[1] then
 				local now = GetTime()
 				win.restAt = win.restAt or now
-				while aheads[1] and now - win.restAt >= W.REST and debugprofilestop() < deadline do
-					local over = win.box.rail.over
-					for i = 2, over and #aheads or 0 do
-						if aheads[i].room == over and aheads[1].room ~= over then
-							table.insert(aheads, 1, table.remove(aheads, i))
-							break
-						end
-					end
-					local job = aheads[1]
+				local job = Wanted()
+				while job and now - win.restAt >= W.REST and debugprofilestop() < deadline do
 					if not job.fn(deadline) then break end
 					for i = 1, #aheads do
 						if aheads[i] == job then
@@ -1597,10 +1808,13 @@ local function Create()
 							break
 						end
 					end
+					job = Wanted()
 				end
 			end
 		end
-		return warmers[1] ~= nil or aheads[1] ~= nil or win.glide ~= nil
+		-- (Rests while no work ahead is wanted: a row of the rail coming under the mouse wakes it. The frame a room
+		-- shows runs on once, so the rest is timed from it.)
+		return fresh or warmers[1] ~= nil or win.glide ~= nil or (aheads[1] ~= nil and Wanted() ~= nil)
 	end)
 	-- (A kept height may have been put on before the room was here to take it.)
 	Lay(box, UI.BodySize(box))
@@ -1821,6 +2035,7 @@ function Hub.Lend(guest)
 		end
 		win.rooms = nil
 		Rows()
+		asking.Tell()   -- (the guest's own foot asks)
 		for _, part in ipairs(box.credits) do part:Hide() end
 		box.foot:Show()
 		box.mode:SetText(Hub.Said(guest))
@@ -1890,6 +2105,31 @@ function Hub.Stand(spot)
 	Hub.Open(spot.room, not win.guest and win.here or nil)
 	Hub.Scroll(spot.scroll)
 end
+
+-- The window back where it stood after a reload you pressed in it (Shy.HubAsk's ask.reload): kept for this
+-- character, and only if the reload comes within FRESH seconds.
+local BACK = { FRESH = 120 }
+function Hub.BackAfterReload()
+	local spot = Hub.Spot()
+	if not spot then return end
+	spot.at = time()
+	ShyCoreCharDB = ShyCoreCharDB or {}
+	ShyCoreCharDB.hubBack = spot
+end
+local back = CreateFrame("Frame")
+back:RegisterEvent("PLAYER_ENTERING_WORLD")
+back:SetScript("OnEvent", function(self)
+	self:UnregisterEvent("PLAYER_ENTERING_WORLD")
+	local spot = ShyCoreCharDB and ShyCoreCharDB.hubBack
+	if not spot then return end
+	ShyCoreCharDB.hubBack = nil
+	if type(spot.at) ~= "number" or time() - spot.at > BACK.FRESH then return end
+	-- (A frame on: the family's rooms are told by then.)
+	C_Timer.After(0, function()
+		if not InCombatLockdown() then Hub.Stand(spot) end
+	end)
+end)
+Shy.Entered(back)
 
 -- shut: closed as it goes back (nothing laid out for a window going away). spot: where it stood when the guest was
 -- asked for (Hub.Spot): it comes back there, not at Home's top.
@@ -2013,6 +2253,8 @@ local function Again()
 end
 Shy:On("SHY_JOINED", Again)
 Shy:On("SHY_SLEPT", Again)
+-- (Into or out of gamepad mode: a room with a gamepad page shows the other one.)
+Shy:On("SHY_PAD_SCREEN", Again)
 
 -- A part turned on or off: live where it can be, else the reload panel says what waits.
 function Hub.Switch(part, on)
@@ -2233,18 +2475,22 @@ function Build.tools(page, top)
 	for _, command in ipairs(listed) do
 		if not command.addon then lines[#lines + 1] = "|cffffd200/shy " .. command.word .. "|r  " .. command.help end
 	end
-	-- Two columns: the list is long and each line short.
-	local half = math.ceil(#lines / 2)
+	-- Two columns: the list is long and each line short. One on a page narrower than it is made at: none is cut.
+	local columns = page.width < W.PAGE and 1 or 2
+	local half = math.ceil(#lines / columns)
+	local wide = columns == 1 and page.width or page.width / 2 - 10
 	local left = UI.Text(page, table.concat(lines, "\n", 1, half), UI.TYPE.body)
 	left:SetSpacing(4)
 	left:SetPoint("TOPLEFT", cmds, "BOTTOMLEFT", 0, -10)
-	left:SetWidth(page.width / 2 - 10)
+	left:SetWidth(wide)
 	left:SetWordWrap(false)
-	local right = UI.Text(page, table.concat(lines, "\n", half + 1), UI.TYPE.body)
-	right:SetSpacing(4)
-	right:SetPoint("TOPLEFT", cmds, "BOTTOMLEFT", page.width / 2 + 10, -10)
-	right:SetWidth(page.width / 2 - 10)
-	right:SetWordWrap(false)
+	if columns == 2 then
+		local right = UI.Text(page, table.concat(lines, "\n", half + 1), UI.TYPE.body)
+		right:SetSpacing(4)
+		right:SetPoint("TOPLEFT", cmds, "BOTTOMLEFT", page.width / 2 + 10, -10)
+		right:SetWidth(wide)
+		right:SetWordWrap(false)
+	end
 	local more = UI.Text(page, ("The pages: %s. Each addon's own commands are listed with its settings."):format(table.concat(pages, ", ")),
 		12, false, C.dim)
 	more:SetPoint("TOPLEFT", left, "BOTTOMLEFT", 0, -14)
@@ -2265,11 +2511,6 @@ core:Settings({
 		get = function() return core.db.gather ~= false end,
 		enabled = function() return core.db.minimap end,
 		desc = "Tucks other addons' minimap buttons into this button's right-click menu." },
-	{ key = "rest", label = "Hover delay", min = 0, max = 3, step = 0.1, words = "tooltip wait",
-		get = function() return math.floor(core.db.rest * 10 + 0.5) / 10 end,
-		set = function(v) core.db.rest = math.floor(v * 10 + 0.5) / 10 end,
-		format = function(v) return v == 0 and "At once" or string.format("%.1f s", v) end,
-		desc = "How long you hover before a tooltip shows more. Hold Shift to see it all at once." },
 	{ label = "Game's error window", default = false, words = "lua errors popup bug",
 		shown = function() return Shy.Errors ~= nil end,
 		get = function() return Shy.Errors.Popup() end, set = function(v) Shy.Errors.SetPopup(v) end,
@@ -2279,6 +2520,11 @@ core:Settings({
 		shown = function() return UI.Meet ~= nil end,
 		apply = function() if UI.Meet then UI.Meet.Again() end end,
 		desc = "A piece on your screen's edge keeps its corner accents there. Off, they go, so nothing hangs past the edge." },
+	{ key = "groupStyle", label = "Docked backgrounds", words = "join joined separate housing frame border pet bar group gap",
+		items = { { value = "preset", text = "Preset's" }, { value = "joined", text = "Joined" }, { value = "separate", text = "Separate" } },
+		shown = function() return Shy.Housings ~= nil end,
+		apply = function() if Shy.Housings then Shy.Housings.Groups.Soon() end end,
+		desc = "Bars docked beside each other share one frame, or each keeps its own." },
 
 	-- How threat is read for you: one pick for the meter, the nameplates and a class's own warnings. Told here,
 	-- once, and only while something of yours shows threat.
@@ -2322,7 +2568,7 @@ do
 	Door("theme", "Background", "How see-through the ground behind your windows and panels is.",
 		"opacity transparency alpha strength window content")
 	Door("screen", "Size", "How big everything is.", "ui scale zoom bigger smaller")
-	Door("screen", "Layout", "Move anything on your screen.", "edit mode layout position unlock drag arrange", "Edit Mode")
+	Door("screen", "Edit Mode", "Move anything on your screen.", "edit mode layout position unlock drag arrange", "Edit Mode")
 	Door("keys", "Your keys", "Your class's abilities on your keys.", "keybinds hotkeys bindings action bars")
 	Door("profiles", "Profile", "Which settings this character uses, and copies of them.", "profile character global copy delete create")
 	Door("tools", "Task manager", "What each addon costs your game.", "performance fps memory cpu monitor")

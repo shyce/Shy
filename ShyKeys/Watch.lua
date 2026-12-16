@@ -51,6 +51,25 @@ local function Kept(entry)
 	return entry.keptOpts
 end
 
+-- Whether a character's keys are kept up, and which: true for every surface laid out, "pad" for the gamepad alone
+-- (the keyboard waits for your hotkeys: Keys.Paused), false for none (none laid out, or an older layout's).
+local function Laid(addon)
+	if not Keys.Has(addon, "any") or Keys.Old(addon) then return false end
+	if Keys.Has(addon) and Keys.Paused(addon) then return Keys.Has(addon, "pad") and "pad" end
+	return true
+end
+
+-- What came to a key or moved, said (the gamepad's said as its own).
+local function SayMoves(entry, result, pad)
+	local where = pad and " on your gamepad" or ""
+	for _, job in ipairs(result.new) do
+		entry.addon:Print(("%s is on %s%s now."):format(job.name, Keys.Key(result.at[job.name]), where))
+	end
+	for _, job in ipairs(result.moved) do
+		entry.addon:Print(("%s moved to %s%s."):format(job.name, Keys.Key(result.at[job.name]), where))
+	end
+end
+
 -- Jobs that had nothing to do may have now (a spell trained, food bought): they come to their keys, each said.
 -- One whose spells you've lost (a talent dropped) leaves its key, said once for all of them.
 local function Grow()
@@ -62,23 +81,19 @@ local function Grow()
 	end
 	growing = false
 	for _, entry in ipairs(watched) do
-		if Keys.Has(entry.addon) and not Keys.Old(entry.addon) and not Keys.Paused(entry.addon) and (entry.waiting ~= 0 or entry.stale) then
+		local laid = Laid(entry.addon)
+		if laid and (entry.waiting ~= 0 or entry.stale) then
 			entry.stale = nil
-			local result = Keys.Apply(entry.addon, entry.jobs, Kept(entry))
+			local result = Keys.Apply(entry.addon, entry.jobs, Kept(entry), laid ~= true and laid or nil)
 			if result then
-				entry.waiting = result.waiting
 				if #result.gone > 0 then
 					local names = {}
 					for i, job in ipairs(result.gone) do names[i] = Spoken(job) end
 					entry.addon:Print(("you don't have %s now, so %s off your keys."):format(Several(names, HOT.named),
 						#names == 1 and "it's" or "they're"))
 				end
-				for _, job in ipairs(result.new) do
-					entry.addon:Print(("%s is on %s now."):format(job.name, Keys.Key(result.at[job.name])))
-				end
-				for _, job in ipairs(result.moved) do
-					entry.addon:Print(("%s moved to %s."):format(job.name, Keys.Key(result.at[job.name])))
-				end
+				SayMoves(entry, result, result.surface == "pad")
+				if result.pad then SayMoves(entry, result.pad, true) end
 			end
 		end
 	end
@@ -153,13 +168,13 @@ local function Turn()
 	local who = UnitGUID("player")
 	for _, entry in ipairs(watched) do
 		local opts, db = entry.opts, entry.addon.db
-		if opts and opts.build and Keys.Has(entry.addon) and not Keys.Old(entry.addon) and not Keys.Paused(entry.addon) then
+		local laid = opts and opts.build and Laid(entry.addon)
+		if laid then
 			local build, name = opts.build()
 			if (db.keysBuild and db.keysBuild[who]) ~= (build or "") then
 				if db.keysFollow == true then
-					local result = Keys.Apply(entry.addon, entry.jobs, opts)
+					local result = Keys.Apply(entry.addon, entry.jobs, opts, laid ~= true and laid or nil)
 					if result then
-						entry.waiting = result.waiting
 						entry.addon:Print(("your keys are set up for %s now."):format(name or "your talents"))
 					end
 				elseif entry.told ~= (build or "") then

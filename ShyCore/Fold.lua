@@ -467,7 +467,7 @@ function UI.HeadTool(parent, glyph, opts)
 	for name, fn in pairs(opts.scripts or {}) do b:SetScript(name, fn) end
 	b.OnLook = ToolLook
 	b.Fit, b.Able, b.Lit, b.Want = ToolFit, ToolAble, ToolLit, ToolWant
-	UI.KeyPress(b, { fill = opts.fill or C.bg, glyphs = { b.glyph }, sink = sink })
+	UI.KeyPress(b, { fill = opts.fill or C.bg, glyphs = { b.glyph }, sink = sink, plain = true })
 	b:SetBare(true)
 	b:Able(true)
 	if b.text then

@@ -95,7 +95,7 @@ end
 local rows = {
 	{ key = "size", label = "Size", min = 0.6, max = 1.4, step = 0.02, settle = true, format = Percent, words = "scale big small",
 		desc = "How big every frame is." },
-	{ note = "At 94% your frame and your target's are as wide as the console.", needs = "Dock" },
+	{ note = "At 94% your frame and your target's are as wide as your action bars.", shown = function() return Shy.Console.Present() end },
 	-- (Until you pick, the theme picks a size that suits its letters, and that size shows. Any other is yours, kept
 	-- whatever the theme.)
 	{ key = "nameSize", piece = { "shyframes-player", "shyframes-target", "shyframes-targettarget", "shyframes-pet", "shyframes-focus", "shyframes-party" }, label = "Name size", words = "names text font big bigger larger readable see read pet small",
@@ -121,14 +121,14 @@ local rows = {
 		desc = "Out of a fight your frame fades away once you have no target and you're back to full. Point at it and it comes back." },
 	{ key = "height", label = "Frame height", words = "tall taller stock default size portrait",
 		items = { { value = "compact", text = "Compact" }, { value = "game", text = "Like the game's" } },
-		desc = "How tall your frame and your target's are. The console makes room either way." },
+		desc = "How tall your frame and your target's are. Your layout makes room either way." },
 	-- (Whether the marks are tracked is the other addon's switch. These two say where they show.)
 	{ key = "doom", label = "DoT marks", needs = "Dots", words = "dots damage over time kill dead",
 		shown = function() return Counting("Dots") end,
 		apply = function() if ns.Doom then ns.Doom() end end,
 		desc = "Your DoT marks show on an enemy's health bar on these frames too. You turn tracking them on or off under Dots." },
-	{ key = "mend", label = "HoT marks", needs = "Hots", words = "hots heal over time healing to come",
-		shown = function() return Counting("Hots") end,
+	{ key = "mend", label = "HoT marks", words = "hots heal over time healing to come",
+		shown = function() return Shy.Heals.IsOn() end,
 		apply = function() if ns.Mend then ns.Mend() end end,
 		desc = "Your HoT marks show on a friend's health bar on these frames too. You turn tracking them on or off under Hots." },
 	Shy.Settings.Layout("Move and size your frames."),
@@ -312,7 +312,7 @@ local rows = {
 
 	{ section = "Party" },
 	{ key = "units.party", label = "Party frames", words = "group range aggro",
-		desc = "Your party, where your console has room for it. Someone out of range fades, and aggro turns their edge red." },
+		desc = "Your party, where your layout has room for it. Someone out of range fades, and aggro turns their edge red." },
 	-- (First of the party's panel: what the handles and the panel's Width and Height don't change.)
 	{ key = "partyShape", piece = "shyframes-party", label = "Shape", enabled = Partied,
 		words = "row column grid horizontal vertical layout direction stack square",
@@ -339,7 +339,7 @@ local rows = {
 			{ value = "on", text = "Always" },
 			{ value = "off", text = "Never" },
 		},
-		desc = "Your party in tight cells, tanks first. You count as the healer by your group role or your healer console." },
+		desc = "Your party in tight cells, tanks first. You count as the healer by your group role or a healing layout." },
 	{ note = "In the grid your own heals show along the bottom of each frame, and a debuff you can remove lights the whole frame.",
 		needs = "Buffs" },
 	{ label = "Test party", button = "Show / hide", enabled = Partied, words = "sample preview",

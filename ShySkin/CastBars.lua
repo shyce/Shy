@@ -35,9 +35,8 @@ local ICON_GAP = 2   -- the spell's picture off a bar's left end, out of the coc
 -- Returns the icon size and its gap from the bar while ShyDock's cockpit holds the bar, else nil.
 local function Docked(bar)
 	if bar ~= PlayerCastingBarFrame then return nil end
-	local dock = Shy.addons.Dock
-	if dock == nil or dock.CockpitHolds == nil or dock.CockpitCast == nil or dock:CockpitHolds("cast") ~= true then return nil end
-	return dock:CockpitCast()
+	if not Shy.Console.CockpitHolds("cast") then return nil end
+	return Shy.Console.CockpitCast()
 end
 
 local function Bars()

@@ -66,6 +66,8 @@ local WORDS = {
 	noGold = "Not enough gold", noPoints = "Not enough training points", confirm = "You'll be asked to confirm a new profession.",
 	cantAny = "You can't afford any of it.", reach = "Can't pick this one yet",
 	choose = "Pick a lesson to learn it",
+	newProfession = "Learn %s? It takes one of your two professions.",
+	pick = "Choose", trainKey = "Train all",   -- (the gamepad's)
 }
 
 local M              -- the module
@@ -247,10 +249,17 @@ end
 
 local function Learn(s)
 	if Asks(s) then
+		-- In gamepad mode the game's own popup, and its list's pick (which moves its gamepad navigation), are never
+		-- touched from here (UI.GamePopupShow): asked on Learn, and bought from your press.
+		if UI.PadOn() then
+			local index = s.index
+			UI.Confirm(own.learn, WORDS.newProfession:format(s.name or ""), WORDS.learn, function() BuyTrainerService(index) end)
+			return
+		end
 		-- Blizzard's popup reads the skill from its own window, so select it there first.
 		local shown = ClassTrainerFrame.skillIndexToDisplayIndex
 		ClassTrainer_SetSelection(shown and shown[s.index] or s.index)
-		StaticPopup_Show("CONFIRM_PROFESSION")
+		UI.GamePopupShow("CONFIRM_PROFESSION")
 	else
 		BuyTrainerService(s.index)
 	end
@@ -334,7 +343,10 @@ local function Row(i)
 	row.name = Text(row, UI.NameFont(UI.TYPE.body), C.text)
 	row.name:SetPoint("LEFT", 36, 0)
 	row:SetScript("OnClick", function(self)
-		if self.service then Pick(self.service) end
+		if not self.service then return end
+		Pick(self.service)
+		-- (On a gamepad, a lesson you can learn picked: the pad goes on to Learn; B there comes back here.)
+		if desk and not pet and own.learn:IsShown() and not own.learn.off then Shop.Step(own.box, desk.def.frame(), own.learn, self) end
 	end)
 	row:SetScript("OnEnter", function(self)
 		self.hot:Show()
@@ -515,22 +527,54 @@ local function Build()
 
 	-- The opening: the plan a line after a line, rising; the lesson with it; the band's and the foot's with the first.
 	desk.risers = { { own.stock, list.content }, { stage, shell.band, own.stageX, -(WIN.band + L.top) } }
-	desk.Pieces = function()
-		local pieces = { stage }
-		for _, pool in ipairs({ own.heads, own.rows }) do
-			for _, piece in ipairs(pool) do
-				if piece:IsShown() then pieces[#pieces + 1] = piece end
+	-- (Each fills the desk's emptied list in place: called every frame of the opening.)
+	desk.Pieces = function(out)
+		out[1] = stage
+		local n = 1
+		for _, piece in ipairs(own.heads) do
+			if piece:IsShown() then
+				n = n + 1
+				out[n] = piece
 			end
 		end
-		return pieces
+		for _, piece in ipairs(own.rows) do
+			if piece:IsShown() then
+				n = n + 1
+				out[n] = piece
+			end
+		end
+		return out
 	end
-	desk.Firsts = function()
-		local firsts = { own.gold, own.train }
-		for _, pill in ipairs(shell.pills) do firsts[#firsts + 1] = pill end
-		return firsts
+	desk.Firsts = function(out)
+		out[1], out[2] = own.gold, own.train
+		local n = 2
+		for _, pill in ipairs(shell.pills) do
+			n = n + 1
+			out[n] = pill
+		end
+		return out
 	end
 	desk.Draw = function() Draw() end
+	-- The gamepad starts on Learn, the lesson ready and picked as the window opens; else the first lesson.
+	desk.First = function()
+		if own.learn:IsShown() and not own.learn.off then return own.learn end
+		for _, row in ipairs(own.rows) do
+			if row:IsShown() then return row end
+		end
+	end
 	stage.line = 2
+	-- The gamepad's keys: X trains everything you can afford; Y is the game's own (your spellbook), said here.
+	local function Train() return own.train:IsVisible() and own.train:IsEnabled() and not run and own.train or nil end
+	Shop.Pad(box, {
+		A = { text = function(at)
+			if at == own.learn then return WORDS.learn end
+			if at and at.service and at:GetParent() == own.stock then return WORDS.pick end
+			return ACTION_LABEL_SELECT
+		end },
+		X = { text = function() return Train() and WORDS.trainKey or nil end,
+			run = function() local b = Train() if b then b:Click() end end },
+		Y = { text = function() return RADIAL_LABEL_SPELLBOOK end, shows = true },
+	})
 end
 
 -- Drawing

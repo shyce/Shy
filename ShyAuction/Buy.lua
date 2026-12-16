@@ -1175,7 +1175,13 @@ local function Build(frame)
 	scroll = UI.ScrollArea(mid, 300, 300, { quiet = true, smooth = true })
 	scroll:SetPoint("TOPLEFT", 0, -22)
 	scroll:SetPoint("BOTTOMRIGHT")
-	list = P.List(scroll, { height = L.row, click = function(row) Pick(row.id, row.key) end })
+	list = P.List(scroll, { height = L.row, click = function(row)
+		Pick(row.id, row.key)
+		-- (On a gamepad, an item picked: the pad goes on to Buy, its card drawn now; B there comes back here.)
+		if not UI.PadOn() then return end
+		ns.Window.Draw()
+		if card.buy:IsVisible() then ns.Window.Step(card.buy, row) end
+	end })
 	-- Ask the auction house for more browse results as you scroll near the foot of a partial batch.
 	scroll:HookScript("OnVerticalScroll", function()
 		if not (state.browsing and not state.more and C_AuctionHouse.RequestMoreBrowseResults) then return end
@@ -1306,6 +1312,42 @@ local function Build(frame)
 	card.farm:SetPoint("RIGHT")
 	card:Hide()
 	cardWell:Hide()
+
+	-- The gamepad's keys on the page: X saves the item picked to your list (or takes it off), Y finds where to farm
+	-- it; on the dock, LB and RB buy one fewer or one more.
+	local function Picked() return state.pick ~= nil and card:IsVisible() end
+	UI.PadAction(page, "A", { text = function(at)
+		if at == card.buy then return at.text:GetText() end
+		if at and at.id and at:GetParent() == scroll.content then return "Choose" end
+		if at and at:GetParent() and at:GetParent().rung then return "Buy" end
+		return ACTION_LABEL_SELECT
+	end })
+	UI.PadAction(page, "X", { text = function()
+		if not Picked() then return nil end
+		return Favorites()[state.pick] and "Unsave" or "Save"
+	end, run = function() if Picked() then card.star:Click() end end })
+	UI.PadAction(page, "Y", { text = function() return Picked() and card.farm:IsVisible() and "Farm" or nil end,
+		run = function() if Picked() and card.farm:IsVisible() then card.farm:Click() end end })
+	local function Count(key)
+		return {
+			text = function() local b = card.stepper[key] return card.stepper:IsVisible() and not b.off and (key == "less" and "Fewer" or "More") or nil end,
+			run = function() local b = card.stepper[key] if card.stepper:IsVisible() and not b.off then b:Click() end end,
+		}
+	end
+	UI.PadAction(card, "LB", Count("less"))
+	UI.PadAction(card, "RB", Count("more"))
+end
+
+-- Where the gamepad starts: the item picked, else the first in the list, else the search.
+local function First()
+	local first
+	for _, row in ipairs(list.rows) do
+		if row:IsVisible() then
+			if row.picked then return row end
+			first = first or row
+		end
+	end
+	return first or search
 end
 
 local function Draw(_, width, height)
@@ -1416,7 +1458,7 @@ local function Draw(_, width, height)
 	DrawCard(L.card - L.cardPad * 2, height - 10 - L.cardPad * 2)
 end
 
-ns.AddPage({ key = "buy", label = "Buy", order = 1, Build = Build, Draw = Draw })
+ns.AddPage({ key = "buy", label = "Buy", order = 1, Build = Build, Draw = Draw, First = First })
 -- (Exposed for inspection.)
 ns.BuyPage = { state = state, Parts = function() return list, card, search, filters, sortBtn, gearChip, savedChip end,
 	Browse = function() Browse() end, Pick = function(item, key) Pick(item, key) end }

@@ -528,6 +528,7 @@ ns.Module({
 	group = "screen",
 	made = true,   -- (it reshapes the game's frames: yours to pick)
 	keepsGameArt = true,   -- (under the game's own look its frames stay the game's)
+	fills = true,
 	words = "player target focus pet party",
 	shown = function() return ns.Theirs(PlayerFrame, PetFrame, TargetFrame, FocusFrame, PartyFrame) end,
 	options = {

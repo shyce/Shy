@@ -68,7 +68,7 @@ end
 local function HidePopup(...)
 	local names = { ... }
 	C_Timer.After(0, function()
-		for _, name in ipairs(names) do StaticPopup_Hide(name) end
+		for _, name in ipairs(names) do Shy.UI.GamePopupHide(name) end
 	end)
 end
 
@@ -135,7 +135,7 @@ ns.Feature({
 			if not canaccessvalue(kind) or kind ~= LE_INVITE_CONFIRMATION_REQUEST then return end
 			if guid == nil or not canaccessvalue(guid) or Known(guid) then return end
 			RespondToInviteConfirmation(invite, false)
-			C_Timer.After(0, function() StaticPopup_Hide("GROUP_INVITE_CONFIRMATION", invite) end)
+			C_Timer.After(0, function() Shy.UI.GamePopupHide("GROUP_INVITE_CONFIRMATION", invite) end)
 		end,
 		QUEST_DETAIL = function(f, _, fromItem)
 			if f.opt.quests and SharedByStranger(fromItem) then DeclineQuest() end
@@ -212,7 +212,7 @@ ns.Feature({
 			C_Timer.After(0.5, function()
 				if C_SummonInfo.GetSummonConfirmTimeLeft() > 0 and not UnitAffectingCombat("player") then
 					C_SummonInfo.ConfirmSummon()
-					StaticPopup_Hide("CONFIRM_SUMMON")
+					Shy.UI.GamePopupHide("CONFIRM_SUMMON")
 				end
 			end)
 		end,

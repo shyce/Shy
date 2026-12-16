@@ -91,6 +91,7 @@ local DIFFICULTY = {
 local BAND = { DIFF.Optimal, DIFF.Medium, DIFF.Easy, DIFF.Trivial }   -- the ribbon's colors, left to right
 local MODES = { "all", "make", "ups", "learn", "profit" }
 local WORDS = {
+	unlearnSure = "Unlearn %s? You lose every recipe you know for it.",
 	modes = { "All", "Can make", "Skill-ups", "To learn" },
 	favorites = "Favorites", ahead = "All %d should take you to |cffffffff%d|r", learnAhead = "Orange for you until |cffffffff%d|r",
 	aheadMore = "%d more should take you to |cffffffff%d|r",
@@ -117,6 +118,7 @@ local WORDS = {
 	afterCut = "after the auction house's %d%% cut", lack = "You're missing %s of them",
 	lackPoor = "You're missing %s of them, more than you have", recipeCost = "The recipe costs %s", payback = ", paid back in %d",
 	showAll = "Show all", noneHidden = "Nothing is hidden.",
+	choose = "Choose", fewer = "Fewer", more = "More",   -- (the gamepad's)
 }
 -- The secondary professions' cards: the game's painting and words for each.
 local SECONDARY = {
@@ -586,7 +588,7 @@ local function WriteTargets(root)
 			shown = shown + 1
 		end
 	end
-	if shown == 0 then root:CreateInfo(WORDS.noTargets) end
+	if shown == 0 then root:CreateButton(WORDS.noTargets):SetEnabled(false) end
 end
 
 -- A secure button: mouse only, acting on the release (a press can start nothing here).
@@ -769,7 +771,12 @@ local function Card(key, w, h, primary)
 	end
 	if primary then
 		card.unlearn = Shop.Button(card, nil, function(self)
-			if self.skillLine then StaticPopup_Show("UNLEARN_SKILL", self.skillName, nil, self.skillLine) end
+			if not self.skillLine then return end
+			-- (In gamepad mode the game's own popup is never shown from here: UI.GamePopupShow. Asked on the button.)
+			if not UI.GamePopupShow("UNLEARN_SKILL", self.skillName, nil, self.skillLine) then
+				local line = self.skillLine
+				UI.Confirm(self, WORDS.unlearnSure:format(self.skillName or ""), Global("UNLEARN"), function() AbandonSkill(line) end)
+			end
 		end)
 		card.unlearn:SetHeight(L.unlearn)
 		card.unlearn:Say(Global("UNLEARN"))
@@ -977,6 +984,9 @@ local function Row(i)
 			return
 		end
 		Pick(r)
+		-- (On a gamepad, a recipe you can make picked: the pad goes on to Create; B there comes back here.)
+		local create = own.create
+		if create:IsVisible() and not create.off then Shop.Step(own.box, Frame(), create, self) end
 	end)
 	-- Its hover: what it makes, as the game's tooltip for the item; one that makes none (an enchant), its spell's.
 	row:SetScript("OnEnter", function(self)
@@ -1637,24 +1647,17 @@ local function Build()
 		point = { "CENTER", "CENTER", -120, 40 },
 		shown = function() return M ~= nil and M.on == true end,
 		secure = true, inCombat = true,
-		head = { size = "window", title = TRADE_SKILLS, close = false },
+		-- The ×: the game's own close, pressed securely, so a trade skill open closes as the game closes it (the
+		-- gamepad's B too, from the first: the window's CloseButton).
+		head = { size = "window", title = TRADE_SKILLS, close = { press = f.CloseButton, name = "ShySkinProfessionsClose" } },
 		-- It flows: everything hangs from its edges, and what is measured is laid again at the size it's given.
 		grip = { flow = function() if Stale then Stale() end end, min = { L.w, L.h } },
 	})
 	ns.Worn("professions", box)   -- (in your theme, or the game's own look: its Standard switch)
 	own.box = box
 	-- Opens and closes with the game's window.
-	box:SetParent(f)
-	-- The ×: the game's own close, so a trade skill open closes as the game closes it.
-	-- (The head's own ×, so every look dresses and seats it as any window's.)
-	local close = UI.Close(box.head, HEAD.close, HEAD.glyph, nil, "ShySkinProfessionsClose")
-	close:SetAttribute("useOnKeyDown", false)
-	close:SetAttribute("type1", "click")
-	close:SetAttribute("clickbutton", f.CloseButton)
-	close:SetFrameLevel(box.head:GetFrameLevel() + 10)
-	box.head.close = close
-	box.head:Place()
-	own.close = close
+	UI.WindowIn(box, f)
+	own.close = box.head.close
 
 	-- On the window's body, as the craft is: clear of the look's work round the edge (UI.Body).
 	own.book = CreateFrame("Frame", nil, box)
@@ -2490,6 +2493,73 @@ end
 
 Stale = Shop.Later(function() Refresh() end)
 
+-- Gamepad
+--
+-- The pad starts on the recipe shown (else the first), or on your professions' first card. A recipe picked: on to
+-- Create, B back to it.
+--   X        Create all (how many it makes says so), else Create
+--   Y        on a recipe you know: its options (favorite, tracking), as a right click
+--   LB, RB   the list's filters; on the foot, one fewer or one more to make
+
+local function Shows(b) return b ~= nil and b:IsVisible() and not b.off and b or nil end
+
+-- The row showing the recipe picked, else the first row.
+local function PadFirst()
+	if page ~= "craft" or not own.craft:IsVisible() then return UI.PadStart(own.box) end
+	local first
+	for _, row in ipairs(own.rows) do
+		if row:IsVisible() and row.recipe then
+			if picked and row.recipe.recipeID == picked.recipeID then return row end
+			first = first or row
+		end
+	end
+	return first or UI.PadStart(own.box)
+end
+
+-- X's words: Create all where it makes any, else Create. Said on the whole recipes page, so X is never left to the
+-- game's own page under ours (its X makes the recipe it has picked there).
+local function Making()
+	if page ~= "craft" or not own.craft:IsVisible() then return nil end
+	if allOf >= 1 and Shows(own.createAll) then return own.createAll.text:GetText() end
+	return own.create.text:GetText() or CREATE_PROFESSION
+end
+
+local function Options(at)
+	local r = at and at.recipe
+	return r and r.learned and Local() and at:GetParent() == own.list.content and at or nil
+end
+
+local function Keys(box)
+	-- (Where the pad lands as the game comes back to its window with it on nothing of ours: the bags closed.)
+	UI.PadFirst(box, PadFirst)
+	-- (A filter picked lays the list again: the pad onto the recipe shown, or the first.)
+	local less, more = Shop.Tabs(own.filter, function() UI.PadAim(Frame(), PadFirst) end)
+	Shop.Pad(box, {
+		A = { text = function(at)
+			if at and at.recipe and at:GetParent() == own.list.content then return WORDS.choose end
+			if at == own.create or at == own.createAll then return at.text:GetText() end
+			return ACTION_LABEL_SELECT
+		end },
+		X = { text = Making, run = function()
+			local b = (allOf >= 1 and Shows(own.createAll)) or Shows(own.create)
+			if b then b:Click() end
+		end },
+		Y = { text = function(at) return Options(at) and CONTEXT_ACTION_LABEL_OPTIONS or nil end,
+			run = function(at)
+				local row = Options(at)
+				local click = row and row:GetScript("OnClick")
+				if click then click(row, "RightButton") end
+			end },
+		LB = less, RB = more,
+	})
+	-- On the foot: the count.
+	local function Step(key)
+		return function() local b = Shows(own.qty[key]) if b then b:Click() end end
+	end
+	UI.PadAction(own.foot, "LB", { text = function() return Shows(own.qty.less) and WORDS.fewer or nil end, run = Step("less") })
+	UI.PadAction(own.foot, "RB", { text = function() return Shows(own.qty.more) and WORDS.more or nil end, run = Step("more") })
+end
+
 -- The module
 
 local EVENTS = { "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_SHOW", "TRADE_SKILL_NAME_UPDATE", "SKILL_LINES_CHANGED", "BAG_UPDATE_DELAYED",
@@ -2503,6 +2573,8 @@ local function Hook()
 		if not M.on then return end
 		page = (f.BookPage and f.BookPage:IsShown()) and "book" or (Open() and "craft" or "book")
 		Refresh()
+		-- (The game puts its own cursor on its pages, away under ours: the pad starts on ours.)
+		UI.PadAim(f, PadFirst)
 	end)
 	f:HookScript("OnHide", function()
 		making, wanted = nil, nil
@@ -2564,7 +2636,10 @@ local function Paint(m, kit)
 	-- Secure frames are made, parented and armed out of a fight.
 	if not own.box and InCombatLockdown() then return end
 	Shop.Try(m, function()
-		if not own.box then Build() end
+		if not own.box then
+			Build()
+			Keys(own.box)
+		end
 		Shy.HUD.Update(own.box)
 		own.spine = ns.Spine(kit, own.box, "profSpine")
 		Empty(kit)

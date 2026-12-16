@@ -456,8 +456,9 @@ do
 
 	local GOLD = 360                       -- the wing's width
 	local HAND, SOLD, MAIL = 86, 80, 70    -- column widths, from the right
-	local HEAD, FOOT = 40, 24              -- height above the rows (total, headings) and below (AH income)
 	local CUR, CURHEAD = 16, 20            -- a currency's line, and its heading's room (with the rule over it)
+	local HEAD = 40                        -- height above the rows (total, headings)
+	local FOOT = 4 + CUR + CURHEAD         -- below them: the auctions made, one line under its heading
 
 	local function Column(parent, size, color, right, width)
 		local fs = Rounded(parent, size, color)
@@ -478,6 +479,7 @@ do
 		row.sold = Column(row, 10.5, C.alert, 2 + HAND, SOLD)
 		row.mail = Column(row, 10.5, C.alert, 2 + HAND + SOLD, MAIL)
 		row.note = Column(row, 10, C.dim, 2 + HAND, SOLD + MAIL)
+		row.note:SetJustifyH("CENTER")   -- it stands for both columns
 		row.name = Name(row, 12)
 		row.name:SetPoint("LEFT", 2, 0)
 		row.name:SetPoint("RIGHT", row.mail, "LEFT", -6, 0)
@@ -542,9 +544,25 @@ do
 		Column(heads, 8.5, C.dim, 2 + HAND, SOLD):SetText("SOLD, UNPAID")
 		Column(heads, 8.5, C.dim, 2 + HAND + SOLD, MAIL):SetText("IN MAIL")
 
-		Line(plate, "BOTTOM", 20)
-		plate.sums = Rounded(plate, 10)
-		plate.sums:SetPoint("BOTTOMLEFT", 8, 6)
+		-- Auctions made: a heading with its own column labels, the sums under them in the list's money columns.
+		Line(plate, "BOTTOM", FOOT - 2)
+		local sumHeads = CreateFrame("Frame", nil, plate)
+		sumHeads:SetPoint("BOTTOMLEFT", 6, 4 + CUR + 1)
+		sumHeads:SetPoint("BOTTOMRIGHT", -9, 4 + CUR + 1)
+		sumHeads:SetHeight(12)
+		local sumTitle = Rounded(sumHeads, 9, C.dim)
+		sumTitle:SetPoint("LEFT", 2, 0)
+		sumTitle:SetText("AUCTIONS MADE")
+		Column(sumHeads, 8.5, C.dim, 2, HAND):SetText("ALL TIME")
+		Column(sumHeads, 8.5, C.dim, 2 + HAND, SOLD):SetText("7 DAYS")
+		Column(sumHeads, 8.5, C.dim, 2 + HAND + SOLD, MAIL):SetText("TODAY")
+		local sums = CreateFrame("Frame", nil, plate)
+		sums:SetPoint("BOTTOMLEFT", 6, 4)
+		sums:SetPoint("BOTTOMRIGHT", -9, 4)
+		sums:SetHeight(CUR)
+		plate.ever = Column(sums, 10.5, C.text, 2, HAND)
+		plate.week = Column(sums, 10.5, C.text, 2 + HAND, SOLD)
+		plate.today = Column(sums, 10.5, C.text, 2 + HAND + SOLD, MAIL)
 
 		-- Currencies (Merchant's Favor) over the auction sums: each, all your characters' together; a hover says who.
 		plate.curRule = plate:CreateTexture(nil, "ARTWORK")
@@ -570,6 +588,7 @@ do
 		line.icon:SetPoint("LEFT", 2, 0)
 		line.total = Column(line, 10.5, C.text, 2, HAND)
 		line.name = Rounded(line, 10.5)
+		line.name:SetJustifyH("LEFT")
 		line.name:SetPoint("LEFT", line.icon, "RIGHT", 6, 0)
 		line.name:SetPoint("RIGHT", line.total, "LEFT", -6, 0)
 		line:SetScript("OnEnter", function(self)
@@ -586,6 +605,7 @@ do
 			self.fill:Hide()
 			UI.TipHide(self)
 		end)
+		UI.PadStop(line)   -- (its hover says who holds it)
 		plate.curLines[i] = line
 		return line
 	end
@@ -626,8 +646,9 @@ do
 		local waiting = gold.mail + gold.sold
 		plate.total:SetText(Coins(gold.hand))
 		plate.waiting:SetText(waiting > 0 and ("+ " .. Coins(waiting) .. " waiting") or "")
-		local dim = function(text) return Shy.Theme.Wrap(C.dim, text) end
-		plate.sums:SetText(dim("AUCTIONS MADE   today ") .. Coins(gold.today) .. dim("    7 days ") .. Coins(gold.week) .. dim("    all time ") .. Coins(gold.ever))
+		plate.today:SetText(Coins(gold.today))
+		plate.week:SetText(Coins(gold.week))
+		plate.ever:SetText(Coins(gold.ever))
 		local currencies = DrawCurrencies(Views.Currencies())
 		plate:List(gold.rows, "No characters on this realm yet.", rows, HEAD + FOOT + currencies - 3)
 		return GOLD, "Gold", Count(#gold.rows, "character"), ""
@@ -805,6 +826,7 @@ do
 	local function Fill(row, thing)
 		local caption = thing.caption ~= nil
 		row.entry = not caption and thing or nil
+		row.heading = caption
 		row:EnableMouse(not caption)
 		row.caption:SetShown(caption)
 		row.total:SetShown(caption)
@@ -897,6 +919,9 @@ do
 			if ns.Window.Point then ns.Window.Point(nil) end
 		end)
 	end
+
+	-- On a gamepad the pad starts on Drop: the cheapest is picked already, so a press makes room.
+	function wing.PadFirst() return plate and plate.key end
 
 	-- The head says what the key will do to the row picked. Drop waits out a fight.
 	function wing.Head()

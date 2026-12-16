@@ -593,14 +593,16 @@ local marks = { {}, {} }   -- what the ground had cost when a build began and wh
 local MEASURE_YARDS = 40    -- yards walked before every stop is measured again (each one asks the ground)
 local MEASURE_EACH = 3      -- stops measured a pulse: a walk's new distances come over a few pulses, not in one
 -- (measured.next: where the pass under way goes on; the card is told once it is done.)
+-- (Keyed by the route that stands, R.built: one built over several frames is measured once it stands, not
+-- credited with the pass made on the one before it meanwhile.)
 local function Remeasure(W, R)
-	if measured.next and measured.built ~= builtAt then measured.next = nil end
+	if measured.next and measured.built ~= R.built then measured.next = nil end
 	if not measured.next then
-		if not ns.Carried() and W.north and measured.north and measured.built == builtAt
+		if not ns.Carried() and W.north and measured.north and measured.built == R.built
 			and W.Between(W.north, W.west, measured.north, measured.west) < MEASURE_YARDS then
 			return false
 		end
-		measured.north, measured.west, measured.built, measured.next = W.north, W.west, builtAt, 1
+		measured.north, measured.west, measured.built, measured.next = W.north, W.west, R.built, 1
 	end
 	measured.R = R
 	W.FromLanding(measured.slice)
@@ -666,6 +668,55 @@ local function Refit(W, R, bagsOnly)
 	if R.built ~= was then Tell(true) end
 end
 
+-- A long piece of a build that can stop partway and go on in the next turn.
+-- ns.Turned(state, over, fn, ...) runs fn(...) in a coroutine of its own. Inside it, ns.Pause(state.tag) hands the
+-- turn back once over() says it is spent. Returns true and fn's results once fn is done; false while it waits, its
+-- coroutine kept in state.co. The next call with the same state goes on where it stopped: fn and its arguments are
+-- those of the first call. Without over, a call runs fn at once, or finishes the one that waits without stopping.
+-- ns.Pause(tag) does nothing outside a job of that tag, and nothing in one run without over. state.every: the job
+-- stops only at every so many of its pauses (its pieces are small; a test cuts at each one it takes).
+-- (The game refuses a yield across a pcall, a sort or a gsub: ns.Pause is only called in plain loops, and a
+-- job's coroutine is made under every pcall of the build.)
+do
+	local turned = { over = false, co = false, tag = false, every = 1, count = 0, idle = {}, DONE = {} }
+	function turned.Body(fn, a, b, c, d)
+		while true do fn, a, b, c, d = coroutine.yield(turned.DONE, fn(a, b, c, d)) end
+	end
+	function ns.Pause(tag)
+		local over = turned.over
+		if not over or turned.tag ~= tag then return end
+		local count = turned.count + 1
+		if count < turned.every or not over() or coroutine.running() ~= turned.co then
+			turned.count = count
+			return
+		end
+		turned.count = 0
+		coroutine.yield()
+	end
+	function ns.Turned(state, over, fn, a, b, c, d)
+		local co = state.co
+		if not co then
+			if not over then return true, fn(a, b, c, d) end
+			co = table.remove(turned.idle) or coroutine.create(turned.Body)
+			state.co = co
+		else
+			fn = nil
+		end
+		local wasOver, wasCo, wasTag, wasEvery, wasCount = turned.over, turned.co, turned.tag, turned.every, turned.count
+		turned.over, turned.co, turned.tag, turned.every, turned.count = over or false, co, state.tag, state.every or 1, 0
+		local ok, mark, r1, r2, r3, r4 = coroutine.resume(co, fn, a, b, c, d)
+		turned.over, turned.co, turned.tag, turned.every, turned.count = wasOver, wasCo, wasTag, wasEvery, wasCount
+		if not ok then
+			state.co = nil
+			error(mark, 0)
+		end
+		if mark ~= turned.DONE then return false end
+		state.co = nil
+		if #turned.idle < 4 then turned.idle[#turned.idle + 1] = co end
+		return true, r1, r2, r3, r4
+	end
+end
+
 -- Building in turns
 -- A route is worked out over a few frames, about TURN.ms of each: the guide read again, then what it puts off
 -- (Choice.lua), then each quest's goal (Route.lua, R.Prepare), then the route itself, put in place whole and told.
@@ -722,8 +773,13 @@ local function Built(J)
 	-- (A setting changed, ns.Apply: what shows changes though the stops are the same ones.)
 	if ns.applied then
 		ns.applied = nil
-		if R.changes then R.changes.same = false end
+		if R.changes then R.changes.same, R.changes.whole = false, true end
 	end
+	-- (Set down after a flight or a boat: the route may be the one built for where it lands, but the pins around
+	-- you were chosen where you were carried from. They are chosen again.)
+	local carried = ns.Carried() and true or false
+	if aloft.carried and not carried and R.changes then R.changes.same, R.changes.whole = false, true end
+	aloft.carried = carried
 	-- (Kept as it stands: there is nothing new to tell.)
 	if not J.kept then Tell(true) end
 	-- (Built on where the flight lands: it stands till it does.)
@@ -934,12 +990,15 @@ local function Pulse()
 	if fighting and builtFighting and not carried then
 		ReadLog()
 		if Shy.Memory then
+			-- (Timed apart from the rest of the pulse: the cleaning's step is the game's own work.)
+			local from = debugprofilestop()
 			if not tidied then
 				tidied = true
 				Shy.Memory.Tidy()
 			end
 			-- (A small step of the game's cleaning a pulse: a fight's garbage is not left for one long one after.)
 			Shy.Memory.Step()
+			Shy.Clock("pulse: tidied in a fight"):Lap(debugprofilestop() - from)
 		end
 		return
 	end
@@ -2018,18 +2077,18 @@ T:Command("guide", "open or fold the whole guide", function() ns.ToggleGuideWind
 T:Command("skip", "skip your guide's current step", function()
 	local at, total = ns.Guide.Progress()
 	if at and ns.Guide.Skip() then
-		T:Print(("skipped step %d of %d. |cff888888/shy quest back|r undoes it."):format(at, total))
+		T:Print(("skipped step %d of %d. |cff888888/shy quest unskip|r undoes it."):format(at, total))
 	else
 		T:Print("no guide step to skip.")
 	end
 end)
 
-T:Command("back", "go back a guide step", function()
-	if ns.Guide.Back() then
+T:Command("unskip", "undo your last skip", function()
+	if ns.Guide.Unskip() then
 		local at, total = ns.Guide.Progress()
 		T:Print(("back on step %d of %d."):format(at, total))
 	else
-		T:Print("no earlier guide step to go back to.")
+		T:Print("no skip to undo.")
 	end
 end)
 

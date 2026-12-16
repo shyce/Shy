@@ -819,8 +819,7 @@ function W.Start()
 		if alone ~= framed then Paint() end
 		-- Seated again: the row is the plate's, and a size you gave the timer while it was out is let go.
 		if not alone then
-			local kept = Shy.core.db.hud[ID]
-			if kept then kept.w, kept.h = nil, nil end
+			Shy.HUD.ForgetSize(box)
 			if math.abs(box:GetWidth() - U.DISPLAY_W) > 0.01 or math.abs(box:GetHeight() - U.HEALTH) > 0.01 then
 				box:SetSize(U.DISPLAY_W, U.HEALTH)
 			end

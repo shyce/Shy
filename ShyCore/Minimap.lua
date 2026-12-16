@@ -478,17 +478,13 @@ function Shy.MinimapRect(home)
 	local cluster = MinimapCluster
 	if not cluster then return nil end
 	local frame = Shy.HUD.HousingOf(cluster) or cluster
-	local l, b, w, h = frame:GetScaledRect()
-	if not (l and b and w and h) or issecretvalue(l) or issecretvalue(b) or issecretvalue(w) or issecretvalue(h) then return nil end
-	local originX, originY = UIParent:GetScaledRect()
-	if not (originX and originY) then return nil end
-	local scale = UIParent:GetEffectiveScale()
-	l, b = (l - originX) / scale, (b - originY) / scale
+	local l, b, r, t = UI.ScreenRect(frame, true)
+	if not l then return nil end
 	if home then
 		local dx, dy = Shy.HUD.HomeShift(Shy.HUD.Adopted(cluster))
-		l, b = l + dx, b + dy
+		l, b, r, t = l + dx, b + dy, r + dx, t + dy
 	end
-	return l, b, l + w / scale, b + h / scale
+	return l, b, r, t
 end
 
 -- Called by whoever lays out the square map's title strip, each time it does: the row of buttons

@@ -56,6 +56,22 @@ end
 local beyond = 0
 local function Beyond() beyond = beyond + 1 end
 
+-- SHY_GEAR also fires when ShyGear's verdicts for other items come in. Where ShyGear has a stamp for what its weights
+-- are, only a change of it moves `beyond`; without one, every SHY_GEAR does. With the stamp unchanged, only what was
+-- kept while ShyGear had nothing to say is asked again (Unsaid).
+local gearAt
+local Unsaid   -- (below, with the cards)
+local function GearChanged()
+	local gear = Shy.addons.Gear
+	local stamp = gear and gear.Stamp and gear:Stamp()
+	if stamp ~= nil and stamp == gearAt then
+		if Unsaid then Unsaid() end
+		return
+	end
+	gearAt = stamp
+	Beyond()
+end
+
 -- The items a card was said without, the game not having them yet (an item's quality, what is worn's name): the
 -- one arrival a card waits on. Items come in all the while (an auction house's list, a bank, the loot data's
 -- prices), and the rest are no news to a card.
@@ -139,6 +155,8 @@ end
 -- A line's text without the line breaks the game writes at its ends (a recipe's made item and reagents
 -- start with one); true when it started with one, the game's own gap before it.
 local function Unbroken(text)
+	-- (Most lines hold no break: nothing to strip, no strings made.)
+	if not text:find("\n", 1, true) then return text, false end
 	local gap = text:find("^%s*\n") ~= nil
 	return (text:gsub("^%s*\n", ""):gsub("\n%s*$", "")), gap
 end
@@ -582,40 +600,82 @@ end
 
 -- An item's price line split into its label and its coins ("" for a range's heading), so the coins stand
 -- at the row's right and never wrap away from their numbers. A range's lowest and highest follow its heading.
+-- (The labels with their colons, made once: every row of an item's card is held against them.)
+local priced
 local function Price(words, range)
-	local sold = SELL_PRICE .. ":"
-	if words:sub(1, #sold) == sold then return SELL_PRICE, strtrim(words:sub(#sold + 1)) end
+	if not priced then
+		priced = { SELL_PRICE .. ":" }
+		for _, label in ipairs({ MINIMUM, MAXIMUM }) do priced[#priced + 1], priced[#priced + 2] = label, label .. ":" end
+	end
+	-- (A plain find at the first letter: no piece of the row is cut out to compare.)
+	local sold = priced[1]
+	if words:find(sold, 1, true) == 1 then return SELL_PRICE, strtrim(words:sub(#sold + 1)) end
 	if not range then return nil end
-	for _, label in ipairs({ MINIMUM, MAXIMUM }) do
-		if words:sub(1, #label + 1) == label .. ":" then return label, strtrim(words:sub(#label + 2)) end
+	for i = 2, #priced, 2 do
+		local label, colon = priced[i], priced[i + 1]
+		if words:find(colon, 1, true) == 1 then return label, strtrim(words:sub(#colon + 1)) end
 	end
 end
 
 -- What an item stands against, kept by its GUID or link while `beyond` holds (what you wear, your build, ShyGear's
 -- say, a name coming in) and ShyGear is the same: the game writes an item's tooltip again five times a second.
---   Compared(key)               the bands and worn items kept, or nil
---   Compared(key, bands, worn)  keeps them
-local compared = { by = {}, n = 0, at = -1, MOST = 16 }
-local function Compared(key, bands, worn)
+--   Compared(key)                      { bands, worn, quiet } kept, or nil
+--   Compared(key, bands, worn, quiet)  keeps them. quiet: ShyGear was on but said nothing (Unsaid asks again)
+local compared = { by = {}, n = 0, at = -1, MOST = 16, quiet = false }
+local function Compared(key, bands, worn, quiet)
 	if type(key) ~= "string" or key == "" then return nil end
 	local gear = ns.GearSays() or false
 	if compared.at ~= beyond or compared.gear ~= gear then
 		wipe(compared.by)
-		compared.n, compared.at, compared.gear = 0, beyond, gear
+		compared.n, compared.at, compared.gear, compared.quiet = 0, beyond, gear, false
 	end
 	if not bands then return compared.by[key] end
 	if compared.n >= compared.MOST then
 		wipe(compared.by)
-		compared.n = 0
+		compared.n, compared.quiet = 0, false
 	end
 	if not compared.by[key] then compared.n = compared.n + 1 end
-	compared.by[key] = { bands, worn }
+	compared.by[key] = { bands, worn, quiet and true or false }
+	if quiet then compared.quiet = true end
 end
 if Shy.Memory and Shy.Memory.Cache then
 	Shy.Memory.Cache("tip: what an item stands against", function()
 		wipe(compared.by)
-		compared.n = 0
+		compared.n, compared.quiet = 0, false
 	end, function() return compared.n end)
+end
+-- Cards said with a comparison ShyGear said nothing in (weak: a card lives as long as it is kept).
+local quietCards = setmetatable({}, { __mode = "k" })
+
+-- What an item would replace, for a card being said: its bands, the worn items on content.worn. Kept by `key`.
+local function Against(content, key, info, data, side)
+	local kept = Compared(key)
+	local bands, quiet
+	if kept then
+		bands, content.worn, quiet = kept[1], kept[2], kept[3]
+	else
+		local ok, read, worn, unsaid = pcall(ns.Compare.Read, { info = info, data = data, side = side })
+		if ok then
+			bands, content.worn, quiet = read, worn, read ~= nil and unsaid
+			if read then Compared(key, read, worn, unsaid) end
+		else
+			Tell(read)
+		end
+	end
+	if quiet then quietCards[content] = true end
+	return bands
+end
+
+-- An owner as words, for a card's identity: a frame's made once and kept while the frame lives.
+local ownerWords = setmetatable({}, { __mode = "k" })
+local function OwnerWord(owner)
+	if type(owner) ~= "table" then return tostring(owner) end
+	local words = ownerWords[owner]
+	if not words then
+		words = tostring(owner)
+		ownerWords[owner] = words
+	end
+	return words
 end
 
 -- Builds a tooltip's card content; nil when it can't be shown faithfully.
@@ -680,18 +740,7 @@ local function Say(tip, label, open)
 	local bands
 	if item and ns.Compare then
 		local key = label == nil and (Open(data.guid) or Open(data.hyperlink)) or nil
-		local kept = Compared(key)
-		if kept then
-			bands, content.worn = kept[1], kept[2]
-		else
-			local ok, read, worn = pcall(ns.Compare.Read, { info = info, data = data, side = label ~= nil })
-			if ok then
-				bands, content.worn = read, worn
-				if read then Compared(key, read, worn) end
-			else
-				Tell(read)
-			end
-		end
+		bands = Against(content, key, info, data, label ~= nil)
 	end
 
 	local L = Enum.TooltipDataLineType
@@ -703,7 +752,7 @@ local function Say(tip, label, open)
 		local text = line.text
 		if line.gap then rows = nil end
 		if Reporter(text) then
-			-- Not needed at a glance: in the foot, which slides down after a rest.
+			-- Not needed at a glance: quiet, in the foot.
 			content.extras = content.extras or {}
 			content.extras[#content.extras + 1] = { text = text }
 		elseif (what ~= nil and what == L.Separator) or ((text == "" or text == " ") and not line.right) then
@@ -804,27 +853,25 @@ local function Say(tip, label, open)
 		end
 	end
 
-	-- Bands go after every tooltip line. Under the mouse they drop down after a rest or with Shift, unless
-	-- the game is comparing already (Shift, or always compare). Without Gear upgrades in tooltips they come only
-	-- when the game compares, as its own tooltip does.
-	local later = not open and not Comparing(tip)
+	-- Bands go after every tooltip line. Without Gear upgrades in tooltips they come only when the game compares
+	-- (Shift, or always compare), as its own tooltip does.
 	if not ns.GearSays() and not Comparing(tip) and not TooltipUtil.ShouldDoItemComparison(tip) then bands, content.worn = nil, nil end
 	for _, band in ipairs(bands or {}) do
-		body[#body + 1] = { band = band, more = later or nil }
+		body[#body + 1] = { band = band }
 		content.banded = true
 	end
-	-- A spell or an effect: the talents of yours that change it, dropping down the same way.
+	-- A spell or an effect: the talents of yours that change it.
 	if word and not item and not unit and ns.Talents then
 		local ok, changed = pcall(ns.Talents.For, Open(data.id))
 		if not ok then
 			Tell(changed)
 		elseif changed then
-			body[#body + 1] = { title = "Modified by", rows = changed, more = later or nil }
+			body[#body + 1] = { title = "Modified by", rows = changed }
 		end
 	end
 
-	-- Identity: a refresh of the same thing (a cooldown ticking) keeps the card as open as it was.
-	content.about = (word or "") .. ":" .. tostring(Open(data and data.id) or first.text) .. ":" .. tostring(Open(tip:GetOwner()))
+	-- Identity: how a card said again (a cooldown ticking) is told from one about something new (host.again).
+	content.about = (word or "") .. ":" .. tostring(Open(data and data.id) or first.text) .. ":" .. OwnerWord(Open(tip:GetOwner()))
 	return content
 end
 
@@ -1250,6 +1297,27 @@ local function Forget()
 	for _, kept in pairs(sides) do kept.entry.content = nil end
 end
 
+-- A verdict came in with ShyGear's stamp unchanged: the comparisons kept while it said nothing are let go, and so are
+-- the cards said with one, the one on screen too, so the next write of their tooltip says them again. Everything else
+-- stays.
+Unsaid = function()
+	if compared.quiet then
+		for key, kept in pairs(compared.by) do
+			if kept[3] then compared.by[key], compared.n = nil, compared.n - 1 end
+		end
+		compared.quiet = false
+	end
+	if next(quietCards) == nil then return end
+	for _, entry in ipairs(cards.ring) do
+		if entry.content and quietCards[entry.content] then entry.content = nil end
+	end
+	-- (Its tooltip reads the same as when the card went up: without this, Fresh would keep the card.)
+	for _, host in ipairs(hosts) do
+		if host.content and quietCards[host.content] then host.keptAt = nil end
+	end
+	wipe(quietCards)
+end
+
 local function Card(key, mode, tip)
 	for _, entry in ipairs(cards.ring) do
 		if entry.key == key and entry.mode == mode and entry.tip == tip then return entry end
@@ -1574,7 +1642,8 @@ function Wing.Start()
 	local come = CreateFrame("Frame")
 	come:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 	come:SetScript("OnEvent", Arrived)
-	for _, word in ipairs({ "SHY_KEYS_MODE", "SHY_GEAR", "SHY_BUILD", "SHY_SPELLS", "SHY_THEME" }) do Shy:On(word, Beyond) end
+	for _, word in ipairs({ "SHY_KEYS_MODE", "SHY_BUILD", "SHY_SPELLS", "SHY_THEME" }) do Shy:On(word, Beyond) end
+	Shy:On("SHY_GEAR", GearChanged)
 	for _, name in ipairs(HOVERS) do
 		if _G[name] then Host(_G[name]) end
 	end

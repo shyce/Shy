@@ -6,7 +6,8 @@
 -- :StatName(key) a GetItemStats key as the game words it ("Nature Resistance"),
 -- :TakeReward() reward index or nil, :PickReward(choices) the pick among { { link =, count = }, ... } (Rewards.lua),
 -- :MarkFor(verdict) mark kind or nil, :Mark(host) mark with :Set(kind). Bus: SHY_GEAR when verdicts may
--- have changed (ask again then: a verdict is nil while the game is still loading what it needs).
+-- have changed (ask again then: a verdict is nil while the game is still loading what it needs). :Stamp() a number
+-- that goes up when every verdict may have (your gear, stats, talents, level, settings), not when one item's came in.
 
 local ADDON, ns = ...
 local MEDIA = "Interface\\AddOns\\ShyGear\\Media\\"
@@ -107,6 +108,7 @@ local pending
 local RETRY = 1     -- seconds before asking again for verdicts that waited on the game
 local TRIES = 30    -- times a verdict is asked again before it is left for the next look
 local retrying, blind
+local stamp = 0     -- goes up as what every verdict goes by changes (T:Stamp)
 local waiting, round = {}, {}   -- link -> times asked: verdicts that waited, and the ones asked again now
 
 local function RunRefreshers()
@@ -125,6 +127,7 @@ end
 
 -- What a verdict goes by has changed.
 function ns.Refresh()
+	stamp = stamp + 1
 	if ns.Stale then ns.Stale() end
 	ns.Tell()
 	if ns.RefreshOptions then ns.RefreshOptions() end
@@ -136,6 +139,8 @@ local function Retry()
 	retrying = false
 	waiting, round = round, waiting
 	local given = blind
+	-- (What you wear or your stats couldn't be read: every verdict may be another now.)
+	if blind then stamp = stamp + 1 end
 	blind = nil
 	for link, tries in pairs(round) do
 		if type(link) == "table" and ns.JudgeKey then ns.JudgeKey(link) else ns.Judge(link) end
@@ -162,6 +167,7 @@ function ns.Later(link)
 	C_Timer.After(RETRY, Retry)
 end
 
+function T:Stamp() return stamp end
 function T:Judge(link, target) return ns.Judge(link, target) end
 function T:JudgeKey(key, target) return ns.JudgeKey(key, target) end
 function T:TargetInfo(target) return ns.TargetInfo(target) end

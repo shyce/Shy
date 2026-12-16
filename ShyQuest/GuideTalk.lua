@@ -241,7 +241,7 @@ local function OnBinder()
 		answered = GetTime()
 		manager.ConfirmationInteraction(binder)
 		manager.ClearInteraction(binder)
-		StaticPopup_Hide("CONFIRM_BINDER")
+		Shy.UI.GamePopupHide("CONFIRM_BINDER")
 	end)
 end
 
@@ -779,7 +779,7 @@ end
 local function AtConfirm()
 	if not Giving() or Paused() or not T.db.giver.accept then return end
 	ConfirmAcceptQuest()
-	StaticPopup_Hide("QUEST_ACCEPT")
+	Shy.UI.GamePopupHide("QUEST_ACCEPT")
 end
 
 local function AtProgress()

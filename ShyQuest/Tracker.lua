@@ -505,6 +505,17 @@ function ns.ApplyTracker()
 	if attic then Park() end
 end
 
+-- The gamepad's shortcut to the quest tracker (both shoulders held, the d-pad's up): parked, the game's is out of
+-- sight, so ours is handed over in its place (the core's UI.PadShortcut): the quest window, else the simple tracker.
+local PAD_BOXES = { "shyquest", "shyquest-objectives" }
+local function PadTracker()
+	if not (Active() and parked) then return nil end   -- (the game's own tracker in sight: its shortcut is its own)
+	for _, id in ipairs(PAD_BOXES) do
+		local box = Shy.HUD.Find(id)
+		if box and box:IsVisible() then return box end
+	end
+end
+
 function ns.SetupTracker()
 	ns.char.watch = ns.char.watch or {}
 	says = ns.char.watch
@@ -519,6 +530,8 @@ function ns.SetupTracker()
 	hooksecurefunc(CampaignQuestObjectiveTracker, "OnBlockHeaderLeave", OnHeaderLeave)
 	-- Blocks are reused on each layout.
 	hooksecurefunc(QuestObjectiveTracker, "Update", Mark)
+
+	Shy.UI.PadShortcut("QUESTS", PadTracker, { ObjectiveTrackerFrame })
 
 	local events = CreateFrame("Frame")
 	events:RegisterEvent("QUEST_WATCH_LIST_CHANGED")

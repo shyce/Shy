@@ -57,9 +57,12 @@ local WORDS = {
 	unread = "%d unread", item = "%d item", items = "%d items", more = "%d more waiting", room = "Bags: %d free", full = "Bags full",
 	cod = "C.O.D.", returned = "Returned", empty = "No mail", takeAll = "Take all", taking = "%d left to take",
 	stop = "Stop", pay = "Pay %s", take = "Take", delete = "Delete", ret = "Return", back = "Back", makeRoom = "Make room",
+	open = "Open",
 	short = "You don't have that much gold", nothing = "Nothing to take", spam = "Report as spam",
 	to = "To", subject = "Subject", words = "Write your letter", attach = "Drop items here, or right-click them in your bags.",
-	gold = "Send gold", ask = "C.O.D.", postage = "Postage %s", needs = "Needs a name and a subject", sending = "Sending",
+	gold = "Send gold", ask = "C.O.D.", postage = "Postage %s", needs = "Needs a name", sending = "Sending",
+	needsSubject = "Needs a subject, an item or gold", bags = "Bags", remove = "Remove", put = "Attach",
+	attachPad = "Your bags open with Y; there X attaches an item. A here takes one off.",
 	sold = "Sold: %s", bought = "Bought: %s", by = "To %s", from = "From %s", price = "Sale price", deposit = "Deposit",
 	cut = "Auction house cut", got = "You got", paid = "You paid", pending = "Gold on its way", attached = "Attached",
 	often = "You send to", yours = "Your characters", known = "Friends and guild", times = "%d sent",
@@ -80,6 +83,7 @@ local taking         -- take all under way: { index, slot, failed, wait, count, 
 local stopped        -- why take all stopped short ("full")
 local mouse          -- the game's window took the mouse before we emptied it
 local plain          -- the game's own stationery (its file), so a letter on it reads on our page
+local pad = {}       -- the gamepad's ways in the window (below)
 local Refresh, Stale
 
 local function Frame() return MailFrame end
@@ -268,12 +272,15 @@ local function Open(i)
 	PlaySound(SOUNDKIT.IG_SPELLBOOK_OPEN)
 	if own.letterArea then own.letterArea:SetVerticalScroll(0) end
 	Refresh()
+	pad.Opened(i)
 end
 
 local function Back()
+	local i = letter
 	Leave()
 	PlaySound(SOUNDKIT.IG_SPELLBOOK_CLOSE)
 	Refresh()
+	pad.Aim(i)
 end
 
 local function Delete()
@@ -282,6 +289,7 @@ local function Delete()
 	if InboxItemCanDelete(i) then DeleteInboxItem(i) else ReturnInboxItem(i) end
 	letter = nil
 	Refresh()
+	pad.Aim(i)
 end
 
 local function Reply()
@@ -295,6 +303,7 @@ local function Reply()
 	page = "send"
 	Refresh()
 	own.bodyBox:SetFocus()
+	pad.Aim()
 end
 
 -- Takes what the open letter holds: everything, or paying first for one asking for gold.
@@ -332,8 +341,21 @@ local function Attached()
 	return false
 end
 
+-- A subject, or something sent (the subject then comes from it: Subject).
 local function CanSend()
-	return strtrim(draft.to) ~= "" and strtrim(draft.subject) ~= "" and not draft.busy
+	if strtrim(draft.to) == "" or draft.busy then return false end
+	return strtrim(draft.subject) ~= "" or Attached() or Copper() > 0
+end
+
+local function Subject()
+	if strtrim(draft.subject) ~= "" then return draft.subject end
+	for i = 1, ATTACHMENTS_MAX_SEND do
+		if HasSendMailItem(i) then
+			local name, _, _, count = GetSendMailItem(i)
+			if name then return (count and count > 1) and (name .. " (" .. count .. ")") or name end
+		end
+	end
+	return GetCoinText(Copper(), " ")
 end
 
 local function Fresh()
@@ -492,7 +514,7 @@ local function Send()
 	end
 	draft.busy = true
 	draft.sent = Address(draft.to)
-	SendMail(draft.sent, draft.subject, draft.body, draft.reply)
+	SendMail(draft.sent, Subject(), draft.body, draft.reply)
 	Stale()
 end
 
@@ -630,7 +652,15 @@ local function BuildSend(box)
 	local sheet = area.content
 
 	-- To: the names you might mean, as you type.
-	local function Next() own.subject.box:SetFocus() end
+	-- (On a gamepad the name taken, the pad on: the subject when it is still wanted, else Send.)
+	local function Next()
+		if UI.PadOn() then
+			own.to.box:ClearFocus()
+			pad.Aim()
+			return
+		end
+		own.subject.box:SetFocus()
+	end
 	own.to = UI.Typeahead(sheet, function() return draft.to end, function(text)
 		draft.to = text
 		Stale()
@@ -683,8 +713,12 @@ local function BuildSend(box)
 		local b = SlotButton(sheet, L.slot)
 		-- It draws the slot. The game's own button stands on it and takes the click, the drop and the hover (Theirs).
 		-- Should that one ever not be over it, the slot does the same by itself: it is never dead.
+		-- On a gamepad it is the stop itself: A takes an item off (back to your bags), or attaches the one held.
 		b.index = i
-		b:SetScript("OnClick", function(self, button) ClickSendMailItemButton(self.index, button == "RightButton") end)
+		b:SetScript("OnClick", function(self, button)
+			local off = button == "RightButton" or (UI.PadOn() and HasSendMailItem(self.index) and not CursorHasItem())
+			ClickSendMailItemButton(self.index, off)
+		end)
 		b:SetScript("OnReceiveDrag", function(self) ClickSendMailItemButton(self.index) end)
 		b:SetScript("OnEnter", function(self)
 			if not HasSendMailItem(self.index) then return end
@@ -801,14 +835,15 @@ local function Build()
 		id = "shyskin.mail", portrait = "Interface\\Icons\\INV_Letter_02", title = WORDS.title, width = L.w, height = L.h,
 		point = { "TOPLEFT", "TOPLEFT", 16, -116 },
 		shown = function() return M ~= nil and M.on == true end,
-		head = { size = "window", title = WORDS.title },
+		-- The ×: the game's own close, pressed securely, so the mailbox closes as the game closes it (the gamepad's B
+		-- too). Closed from our code instead, the game's closing would run as ours.
+		head = { size = "window", title = WORDS.title, close = { press = f.CloseButton, name = "ShySkinMailClose" } },
 		grip = { flow = function() if Stale then Stale() end end, min = { L.least[1], L.least[2] } },
-		-- Closed by its ×: the mailbox closes, as the game's window closes it.
-		onClose = function() CloseMail() end,
 	})
 	ns.Worn("mail", box)   -- (in your theme, or the game's own look: its Standard switch)
 	own.box = box
-	box:SetParent(f)
+	UI.WindowIn(box, f)
+	own.close = box.head.close
 	own.driver = CreateFrame("Frame", nil, box)
 	own.probe = box:CreateTexture(nil, "BACKGROUND")
 	own.probe:SetSize(1, 1)
@@ -897,6 +932,7 @@ local function Build()
 
 	BuildLetter(box)
 	BuildSend(box)
+	pad.Keys(box)
 end
 
 -- Drawing
@@ -1131,6 +1167,7 @@ local function DrawSend(width, height)
 	local per = math.max(1, math.floor((column + L.slotGap) / (L.slot + L.slotGap)))
 	local rows = math.ceil(ATTACHMENTS_MAX_SEND / per)
 	per = math.ceil(ATTACHMENTS_MAX_SEND / rows)   -- (the rows even: six and six, never eleven and one)
+	own.attachHint:SetText(UI.PadOn() and WORDS.attachPad or WORDS.attach)
 	own.attachHint:SetWidth(column)
 	local below = L.fieldGap + rows * (L.slot + L.slotGap) + math.ceil(own.attachHint:GetStringHeight()) + 8 + L.field + L.inset
 	own.bodyBox.measure:SetWidth(column - 2 * L.inset)
@@ -1199,7 +1236,7 @@ local function DrawFoot()
 	if page == "send" then
 		list[1] = B.send
 		local poor = Cost() > GetMoney()
-		B.send:SetUsable(CanSend() and not poor, poor and WORDS.poor or WORDS.needs)
+		B.send:SetUsable(CanSend() and not poor, poor and WORDS.poor or (strtrim(draft.to) == "" and WORDS.needs or WORDS.needsSubject))
 		B.send:SetLabel(draft.busy and WORDS.sending or WORDS.send)
 		status = WORDS.postage:format(Coins(GetSendMailPrice()))
 		if poor then status = UI.Wrap(C.bad, status) end
@@ -1237,6 +1274,7 @@ local function DrawFoot()
 		if m then table.insert(list, 2, b) else table.insert(list, 1, b) end
 	end
 	own.status:SetText(status)
+	own.answer = list[1]   -- (the gamepad's X)
 
 	-- Laid from the right: the first filled, the rest quiet; short of room each takes its words' width.
 	local gap = L.between
@@ -1269,6 +1307,16 @@ local function DrawFoot()
 		if not staying[b] then b:Hide() end
 	end
 	own.status:SetPoint("RIGHT", own.foot, "RIGHT", right, 0)
+end
+
+-- What you attach is picked up and let go by the game's own slots, each unseen on one of ours. On a gamepad ours are
+-- the stops, the game's put back in its page: its slot's press would only pick the item up onto a cursor you can't
+-- see where to put down; ours takes it off.
+local function Theirs()
+	local padded = UI.PadOn()
+	for i, b in ipairs(own.sends) do
+		if padded then Shop.Ours(b) else Shop.Theirs(b, SendMailFrame.SendMailAttachments[i]) end
+	end
 end
 
 -- The body: the list, the letter or the new letter, side by side where the window is wide enough.
@@ -1315,6 +1363,7 @@ local function Draw()
 
 	-- The game's send page is up while ours is: an item right-clicked in your bags is attached.
 	SetSendMailShowing(send)
+	Theirs()
 	DrawBand()
 	if showList then DrawList(listW - 18) end
 	if showLetter then
@@ -1349,9 +1398,108 @@ local function Empty(kit)
 	f:EnableMouseWheel(false)
 end
 
--- What you attach is picked up and let go by the game's own slots, each unseen on one of ours.
-local function Theirs()
-	for i, b in ipairs(own.sends) do Shop.Theirs(b, SendMailFrame.SendMailAttachments[i]) end
+-- Gamepad
+--
+-- The pad starts on the letter worth opening first (unread, then one holding something), or the inbox's answer; on a
+-- new letter, on To while it has no name (A opens the names to pick; one picked, the pad goes on), then on Send once
+-- it can go (else the subject). A letter opened: on to its answer (Take, Pay), B back to its row (or, where the
+-- letter stands in the list's place, to Back). Every key does what the window's own buttons do:
+--   A   on a slot of the new letter: Remove what it holds (back to your bags), or Attach the item held
+--   X   the page's answer: Take all (Stop, Make room), Take or Pay on a letter, Send
+--   Y   on a letter: Reply, else Delete (Return); on a new letter: Bags, ShyBags' window, where X attaches an item
+--       (the game's send page is up for it: SetSendMailShowing, and ShyBags asks T:Writing). B there comes back.
+--   LB, RB   the inbox and a new letter
+-- A letter sent: a clean one, the pad on To.
+
+local function Shown(b) return b ~= nil and b:IsVisible() and b or nil end
+
+-- Where the pad starts on the page shown, or comes back to the letter `i` was.
+function pad.First(i)
+	if page == "send" then
+		if strtrim(draft.to) == "" then return Shown(own.to and own.to.box) end
+		if CanSend() then return Shown(own.answer) or Shown(own.bodyBox) end
+		return Shown(own.subject and own.subject.box)
+	end
+	if letter then return Shown(own.answer) or Shown(own.slots[1]) end
+	local row = i and own.rows[i]
+	if row and row:IsVisible() then return row end
+	local held
+	for n, m in ipairs(mail) do
+		if not m.read then return Shown(own.rows[n]) end
+		if not held and (m.money > 0 or m.items > 0) then held = n end
+	end
+	return Shown(own.rows[held or 1]) or Shown(own.answer)
+end
+
+-- The pad onto what stands now, after what it was on went (a letter left, the page switched).
+function pad.Aim(i)
+	if not UI.PadOn() then return end
+	UI.PadAim(Frame(), function() return pad.First(i) end)
+end
+
+-- A letter opened: on to its answer; B comes back to its row, or to Back where the list went.
+function pad.Opened(i)
+	local to = Shown(own.answer) or Shown(own.slots[1])
+	local back = own.split and Shown(own.rows[i]) or Shown(own.b.back)
+	if to and back then Shop.Step(own.box, Frame(), to, back) else pad.Aim(i) end
+end
+
+local function Switch(to)
+	if page == to then return end
+	PlaySound(SOUNDKIT.IG_CHARACTER_INFO_TAB)
+	page = to
+	if page == "send" then draft.reply = nil end
+	Refresh()
+	pad.Aim()
+end
+
+-- Y on a letter: Reply, else Delete (or Return), whichever isn't X already.
+local function Second()
+	if page == "send" or not letter then return nil end
+	local B = own.b
+	for _, b in ipairs({ B.reply, B.delete, B.deleteSure }) do
+		if b:IsShown() and b ~= own.answer then return b end
+	end
+end
+
+local function Words(b) return b and b.text and b.text:GetText() or nil end
+local function Press(b) if b and b:IsVisible() and b:IsEnabled() then b:Click() end end
+
+-- Y on a new letter: your bags, ShyBags' window (ours, never the game's bags opened from here).
+local function Bags()
+	local bags = Shy.addons.Bags
+	return page == "send" and bags and bags.OpenWindow and bags or nil
+end
+
+-- A on a slot of the new letter: take its item off, attach the one held; nothing said where it does nothing.
+local function Attachment(at)
+	if not (at and rawget(at, "index") and own.sends[at.index] == at) then return nil end
+	if CursorHasItem() then return WORDS.put end
+	return HasSendMailItem(at.index) and WORDS.remove or false
+end
+
+function pad.Keys(box)
+	-- (Where the pad lands as the game comes back to the mailbox with it on nothing of ours: the bags closed.)
+	UI.PadFirst(box, function() return pad.First() end)
+	Shop.Pad(box, {
+		A = { text = function(at)
+			if at and at.index and mail[at.index] and at:GetParent() == own.listArea.content then
+				return letter == at.index and WORDS.back or WORDS.open
+			end
+			local slot = Attachment(at)
+			if slot ~= nil then return slot end
+			if at and at.kind then return WORDS.take end
+			if at and at:GetParent() == own.foot then return Words(at) end
+			return ACTION_LABEL_SELECT
+		end },
+		X = { text = function() return Words(Shown(own.answer)) end, run = function() Press(own.answer) end },
+		Y = { text = function() return Bags() and WORDS.bags or Words(Second()) end, run = function()
+			local bags = Bags()
+			if bags then bags:OpenWindow() else Press(Second()) end
+		end },
+		LB = { text = function() return page == "send" and WORDS.inbox or nil end, run = function() Switch("inbox") end },
+		RB = { text = function() return page ~= "send" and WORDS.new or nil end, run = function() Switch("send") end },
+	})
 end
 
 -- The module
@@ -1366,6 +1514,8 @@ local function Hook()
 		page, letter, stopped = "inbox", nil, nil
 		if own.box then Shy.HUD.Update(own.box) end
 		Refresh()
+		-- (The game puts its own cursor in its inbox, away under ours: the pad starts on ours.)
+		pad.Aim()
 	end)
 	f:HookScript("OnHide", function()
 		Stop()
@@ -1401,6 +1551,8 @@ local function Hook()
 			Fresh()
 			if replied then page = "inbox" end
 			PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN)
+			Refresh()
+			pad.Aim()
 		elseif event == "MAIL_SUCCESS" then
 			draft.busy = nil
 		elseif event == "CLOSE_INBOX_ITEM" then
@@ -1435,6 +1587,12 @@ local function Clear(m)
 		f:EnableMouseWheel(mouse[2])
 	end
 	if own.box then Shy.HUD.Update(own.box) end
+end
+
+-- For ShyBags, through Shy.addons.Skin: a letter is being written in ours (the game's send page, put away, isn't shown).
+function ns.T:Writing()
+	local f = Frame()
+	return M ~= nil and M.on == true and page == "send" and f ~= nil and f:IsShown() == true
 end
 
 M = ns.Module({

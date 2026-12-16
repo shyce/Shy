@@ -62,6 +62,11 @@ local function Row(page, work)
 	end
 	local license = UI.Text(row, work.license, L.words, false, C.dim)
 	license:SetPoint("RIGHT", right, 0)
+	-- (What it gives stops short of the license, on as many lines as it needs: the row as tall as they are.)
+	gives:SetWidth(page.width + right - L.pad - math.ceil(license:GetStringWidth() or 0) - L.lead)
+	gives:SetJustifyH("LEFT")
+	gives:SetWordWrap(true)
+	row:SetHeight(math.max(L.row, L.name + 10 + math.ceil(gives:GetStringHeight() or 0) + 4))
 	UI.Press(row, { bare = true, sink = sink })
 	row.name, row.gives, row.license = name, gives, license
 	return row

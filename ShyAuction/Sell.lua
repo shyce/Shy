@@ -851,6 +851,10 @@ Steps[1] = function(frame)
 		if not g or g.gone then return end
 		state.up = nil
 		Pick(row.id)
+		-- (On a gamepad, an item picked: the pad goes on to Post, its card drawn now; B there comes back here.)
+		if not UI.PadOn() then return end
+		ns.Window.Draw()
+		if card and card.post:IsVisible() then ns.Window.Step(card.post, row) end
 	end })
 end
 
@@ -1040,6 +1044,24 @@ Steps[#Steps + 1] = function()
 	card.kick.tail:SetPoint("TOPRIGHT")
 	card.kick.tail:SetJustifyH("RIGHT")
 	card.rungs = {}
+
+	-- The gamepad's keys on the page: A posts (or skips) from the card, X skips to the next.
+	UI.PadAction(page, "A", { text = function(at)
+		if at == card.post or at == card.skip then return at.text:GetText() end
+		if at and at.id and at:GetParent() == scroll.content then return "Choose" end
+		return ACTION_LABEL_SELECT
+	end })
+	local function Skips() return card.skip:IsVisible() and card.skip:IsEnabled() and card.skip or nil end
+	UI.PadAction(page, "X", { text = function() return Skips() and "Skip" or nil end,
+		run = function() local b = Skips() if b then b:Click() end end })
+end
+
+-- Where the gamepad starts: Post, the item picked by the queue waiting on it; else the first in your bags.
+local function First()
+	if card and card.post:IsVisible() then return card.post end
+	for _, row in ipairs(list.rows) do
+		if row:IsVisible() then return row end
+	end
 end
 
 -- The auction house's rows, a few a step.
@@ -1180,7 +1202,7 @@ end
 local function Build(frame)
 	for _, step in ipairs(Steps) do step(frame) end
 end
-ns.AddPage({ key = "sell", label = "Sell", order = 2, Steps = Steps, Build = Build, Draw = Draw, Count = Count })
+ns.AddPage({ key = "sell", label = "Sell", order = 2, Steps = Steps, Build = Build, Draw = Draw, Count = Count, First = First })
 -- (Exposed for inspection.)
 ns.SellPage = { state = state, Parts = function() return list, card end, Post = Post, Skip = Skip }
 -- A whole scan read the prices afresh: the list is ranked by them again. A price seen: the rows show it.
@@ -1228,7 +1250,7 @@ events:SetScript("OnEvent", Shy.Clocked("auction: sell", function(_, event, arg)
 	elseif event == "AUCTION_HOUSE_POST_WARNING" then
 		-- Ours to answer: the game's dialog can only confirm its own frames' posts.
 		if state.kept then
-			StaticPopup_Hide("AUCTION_HOUSE_POST_WARNING")
+			Shy.UI.GamePopupHide("AUCTION_HOUSE_POST_WARNING")
 			state.sure, state.kept, state.posting = state.kept, nil, nil
 			state.said = Words(CONFIRM_AUCTION_POSTING_TEXT)
 		end

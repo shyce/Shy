@@ -9,7 +9,6 @@ ns.ASKED = {
 	-- tweak                suggested   line
 	{ "cameraDistance",     true,       "Zoom the camera out further" },
 	{ "hideErrors",         true,       "No red \"Not enough energy\" spam" },
-	{ "barText",            false,      "No keybinds or macro names on buttons" },
 	{ "skipGossip",         true,       "Straight to the vendor or flight map" },
 	{ "lootConfirm",        false,      "No \"this will bind to you\" popups" },
 	{ "autoRepair",         true,       "Repair at any vendor who can" },

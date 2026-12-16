@@ -21,7 +21,6 @@ ns.Feature({
 	events = {
 		GOSSIP_SHOW = function()
 			if ns.Paused() then return end
-			if Shy.Shop and Shy.Shop.Backed and Shy.Shop.Backed() then return end
 			if C_GossipInfo.GetNumActiveQuests() > 0 or C_GossipInfo.GetNumAvailableQuests() > 0 then return end
 			local options = C_GossipInfo.GetOptions()
 			if #options == 1 then C_GossipInfo.SelectOption(options[1].gossipOptionID) end
@@ -225,11 +224,11 @@ ns.Feature({
 	events = {
 		LOOT_BIND_CONFIRM = function(_, _, slot)
 			ConfirmLootSlot(slot)
-			StaticPopup_Hide("LOOT_BIND")
+			Shy.UI.GamePopupHide("LOOT_BIND")
 		end,
 		CONFIRM_LOOT_ROLL = function(_, _, rollID, rollType)
 			ConfirmLootRoll(rollID, rollType)
-			StaticPopup_Hide("CONFIRM_LOOT_ROLL")
+			Shy.UI.GamePopupHide("CONFIRM_LOOT_ROLL")
 		end,
 	},
 })

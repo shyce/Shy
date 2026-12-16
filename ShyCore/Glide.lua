@@ -51,10 +51,11 @@ local function Entry(box)
 end
 
 -- Where it stands on the screen now, its glide and all: left and bottom, UIParent units. Nil when it can't be read.
-local function Spot(box)
+-- (ui: the screen's scale, when the caller has read it once for many.)
+local function Spot(box, ui)
 	local l, b = box:GetLeft(), box:GetBottom()
 	if l == nil or b == nil or issecretvalue(l) or issecretvalue(b) then return nil end
-	local s = box:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	local s = box:GetEffectiveScale() / (ui or UIParent:GetEffectiveScale())
 	return l * s, b * s
 end
 
@@ -157,11 +158,12 @@ function HUD.Glide(fn, seconds, moved)
 	if G.laying then return fn() end
 	local all = G.all
 	-- Where each stands now, on its way or not.
+	local ui = UIParent:GetEffectiveScale()
 	for i = 1, #all do
 		local e = all[i]
 		e.l0, e.b0 = false, false
 		if Moves(e.box) then
-			local l, b = Spot(e.box)
+			local l, b = Spot(e.box, ui)
 			if l then e.l0, e.b0 = l, b end
 		end
 	end
@@ -171,10 +173,11 @@ function HUD.Glide(fn, seconds, moved)
 	G.laying = false
 	if not ok then geterrorhandler()(r1) end
 	local list, n, near = G.list, 0, G.NEAR
+	ui = UIParent:GetEffectiveScale()
 	for i = 1, #all do
 		local e = all[i]
 		if e.l0 and Moves(e.box) and e.box:GetNumPoints() == 1 then
-			local l, b = Spot(e.box)
+			local l, b = Spot(e.box, ui)
 			if l and (abs(e.l0 - l) > near or abs(e.b0 - b) > near) then
 				n = n + 1
 				list[n] = e
@@ -212,7 +215,6 @@ function HUD.Glide(fn, seconds, moved)
 			e.face = false
 		end
 	end
-	local ui = UIParent:GetEffectiveScale()
 	for i = 1, n do
 		local e = list[i]
 		local box = e.box
@@ -244,6 +246,8 @@ function HUD.Glide(fn, seconds, moved)
 	-- (This frame, each where it was: the glide starts from there.)
 	Lay(1)
 	G.driver:Wake()
+	-- (The joined outlines read every piece again: one that stood still is followed from its first step.)
+	if UI.Meet then UI.Meet.Soon() end
 	return r1, r2, r3
 end
 

@@ -36,7 +36,7 @@ T:Settings({
 
 	{ section = "Combo points", shown = Mine },
 	{ key = "combo.shown", label = "Big combo points", words = "pips blades",
-		desc = "Large pips that fill from gold to red and glow when full. On the console they're blades." },
+		desc = "Large pips that fill from gold to red and glow when full. On the cooldown manager they're blades." },
 	{ key = "combo.when", piece = "shyrogue-combo", label = "When to show", sub = true, enabled = function() return T.db.combo.shown end,
 		items = {
 			{ value = "target", text = "With an enemy targeted" },

@@ -1,0 +1,28 @@
+## Interface: 16001
+## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffBars|r
+## Notes: Your action bars, laid out and sized your way |cff888888/shy bars|r
+## Author: Shyce Cream
+## Version: 5.9.2
+## X-Date: 2026-12-16
+## IconTexture: Interface\AddOns\ShyBars\Media\ShyBarsMarkColor
+## Dependencies: ShyCore
+## LoadOnDemand: 1
+## X-Shy-Load: setup
+## X-Shy-Feature: Action bars
+## X-Shy-Group: screen
+## X-Shy-Default: 1
+## Group: ShyCore
+## SavedVariables: ShyBarsDB
+
+ShyBars.lua
+Slots.lua
+Events.lua
+Button.lua
+Bar.lua
+Paging.lua
+Override.lua
+Pager.lua
+Retire.lua
+Keys.lua
+Import.lua
+Options.lua

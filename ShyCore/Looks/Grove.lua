@@ -742,6 +742,7 @@ end
 
 UI.LookKind("grove", {
 	name = "Grove",
+	docks = "ornate",
 	-- A soft line of your color, as the light falls through leaves.
 	divider = { lines = { { 0, "accent", 0.35 } }, fade = 0.5 },
 	strength = 72, wells = 100,

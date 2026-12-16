@@ -187,7 +187,7 @@ local function Listed(list, ranked, empty, window, open, secure)
 	else
 		for _, who in ipairs(list) do Add(who) end
 	end
-	if #list == 0 then items[#items + 1] = { text = empty, info = true } end
+	if #list == 0 then items[#items + 1] = { text = empty, disabled = true } end
 	items[#items + 1] = { divider = true }
 	items[#items + 1] = { text = window, click = Game(open), secure = secure and Shy.GameClick and Shy.GameClick.Attrs(secure) or nil }
 	if #list > 0 then items.foot = { "Click to whisper", "Right-click to invite" } end

@@ -33,11 +33,11 @@ ns.Sets = S
 
 -- The sets, by layout: a console layout's name (ShyDock's), else the place. bars[1] is the first bar, bars[2] the
 -- second. at: where the bar is docked, and as wide as that: "meter" (the damage meter, the map without one),
--- "chat", "map", "row" (the bottom row under your action bars), "edge" (across the screen's top or foot). shows:
--- its plugins, in order. A bar too narrow for all of them shows the most it can, by priority (Bars.lua's Fit).
--- says: the offer's words. Left out everywhere: the zone and your coordinates (the minimap shows them), mail (the
--- minimap's letter), the pet (its frame), and the session. The clock is named, and shows only while the minimap's
--- doesn't (its `repeats`).
+-- "chat", "second" (the second chat window, the meter without one), "map", "row" (the bottom row under your action
+-- bars), "edge" (across the screen's top or foot). shows: its plugins, in order. A bar too narrow for all of
+-- them shows the most it can, by priority (Bars.lua's Fit). says: the offer's words. Left out everywhere: the zone
+-- and your coordinates (the minimap shows them), mail (the minimap's letter), the pet (its frame), and the session.
+-- The clock is named, and shows only while the minimap's doesn't (its `repeats`).
 -- A change to a set is a new revision: add it to the end of its list.
 local SPLIT = { {
 	says = "Info bars sorted for chat and the meter",
@@ -54,14 +54,23 @@ local ROW = { {
 			"latency", "clock" } },
 	},
 } }
--- (Minimal keeps the screen quiet: what asks something of you, and nothing else.)
+-- (Tavern's corners are slim: its chat bar leaves out your talents. Its first bar stands under the second chat.)
+local TAVERN = { {
+	says = "Info bars sorted for both chat windows",
+	bars = {
+		{ at = "second", shows = { "stats", "pvp", "fps", "latency", "clock" } },
+		{ at = "chat", shows = { "friends", "guild", "whispers", "gold", "bags", "ammo", "shards", "durability", "auctions",
+			"crates" } },
+	},
+} }
+-- (Zen keeps the screen quiet: what asks something of you, and nothing else.)
 local QUIET = { {
 	says = "A quieter info bar",
 	bars = {
 		{ at = "row", shows = { "whispers", "gold", "bags", "ammo", "shards", "durability", "talents" } },
 	},
 } }
--- (Fineline is a thin line of facts: what you carry and how the game runs.)
+-- (Horizon is a thin line of facts: what you carry and how the game runs.)
 local TRIM = { {
 	says = "A trimmer info bar",
 	bars = {
@@ -85,15 +94,17 @@ local WIDE = { {
 S.SETS = {
 	-- The places.
 	own = MAP, split = SPLIT, under = ROW, top = WIDE, foot = WIDE,
-	-- The console's layouts (a low way wears its layout's, S.SAME).
-	console = ROW, minimal = QUIET, fineline = TRIM,
+	-- Our layouts (a low way wears its layout's, S.SAME).
+	console = ROW, bookends = ROW, zen = QUIET, minimal = QUIET, horizon = TRIM, fineline = TRIM,
 	flanks = SPLIT, open = SPLIT, stack = SPLIT, center = SPLIT, healer = SPLIT, healerside = SPLIT, tank = SPLIT,
-	throwback = SPLIT, wings = SPLIT, hearth = SPLIT,
+	throwback = SPLIT, wings = SPLIT, hearth = SPLIT, twin = SPLIT, lifeline = SPLIT, tavern = TAVERN,
+	porch = SPLIT, compass = SPLIT, duel = SPLIT, spine = SPLIT,
 }
 
--- A layout that wears another's bars: a console layout's low way is the same layout.
+-- A layout that wears another's bars: a layout's low way is the same layout.
 S.SAME = { centerlow = "center", healerlow = "healer", healersidelow = "healerside", tanklow = "tank",
-	minimallow = "minimal", finelinelow = "fineline", wingslow = "wings" }
+	zenlow = "zen", minimallow = "minimal", horizonlow = "horizon", finelinelow = "fineline",
+	wingslow = "wings", duellow = "duel", spinelow = "spine" }
 
 -- An old save's keys, from before the bars were kept by layout.
 S.LEGACY = { "plugins", "bars", "spots", "tones", "tone", "glass", "second" }

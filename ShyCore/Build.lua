@@ -439,7 +439,8 @@ Shy.core:Settings({
 --                                        (the welcome), so none is lit until one is picked or a point is spent;
 --                                        opts.at: made a card a turn in a room of the /shy window (UI.InTurns)
 -- TILE: a tile's height (a why of two lines and a caution of two); GAP: between tiles; CAPTION: a caption's room.
-local TILE, GAP, CAPTION = 96, 8, 22
+-- LEAST: how narrow one may be.
+local TILE, GAP, CAPTION, LEAST = 96, 8, 22, 150
 
 -- A build your talents don't fit: said as a catch on its card.
 local RESET = "Needs a talent reset at your trainer."
@@ -451,8 +452,10 @@ function B.Tiles(parent, width, plan, opts)
 	opts = opts or {}
 	local spec = B.Class()
 	local builds = spec and spec.builds or {}
-	-- Rows as even as they go, four at most: five stand three over two, never four over one.
-	local per = opts.per or math.max(1, math.ceil(#builds / math.ceil(#builds / 4)))
+	-- Rows as even as they go, four at most (fewer where each would be narrower than LEAST): five stand three over
+	-- two, never four over one.
+	local most = math.max(1, math.min(4, math.floor((width + GAP) / (LEAST + GAP))))
+	local per = opts.per or math.max(1, math.ceil(#builds / math.ceil(#builds / most)))
 	local each = (width - (per - 1) * GAP) / per
 	local top = opts.caption and CAPTION or 0
 	local f = CreateFrame("Frame", nil, parent)
@@ -572,8 +575,8 @@ B.Step = {
 	lead = function()
 		local quest = Shy.addons.Quest
 		local from = quest and quest.TalentsFrom and quest:TalentsFrom() or 10
-		if UnitLevel("player") >= from then return "Your console, keys and gear advice go by it. You can change it any time in /shy." end
-		return ("Your console, keys and gear advice go by it. Talent points start at level %d."):format(from)
+		if UnitLevel("player") >= from then return "Your layout, keys and gear advice go by it. You can change it any time in /shy." end
+		return ("Your layout, keys and gear advice go by it. Talent points start at level %d."):format(from)
 	end,
 	-- (picked: the player chose it in this setup, so it counts whatever the talents say yet. A plan filled again
 	-- keeps such a pick.)

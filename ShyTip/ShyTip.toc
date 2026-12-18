@@ -2,7 +2,7 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffTip|r
 ## Notes: Tooltips as compact cards by your cursor, colored by class |cff888888/shy tip|r
 ## Author: Shyce Cream
-## Version: 5.9.5
+## Version: 6.0.0
 ## X-Date: 2026-12-17
 ## IconTexture: Interface\AddOns\ShyTip\Media\ShyTipMarkColor
 ## Dependencies: ShyCore
@@ -10,6 +10,7 @@
 ## X-Shy-Load: setup
 ## X-Shy-Feature: Tooltips
 ## X-Shy-Group: screen
+## X-Shy-Default: 1
 ## Group: ShyCore
 ## SavedVariables: ShyTipDB
 

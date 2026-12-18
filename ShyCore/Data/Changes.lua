@@ -2,6 +2,9 @@
 -- What each release changed, newest first: its version, its date and its groups (Added, Changed, Fixed),
 -- each line the addon it is about and what you'll notice. Read by What's new.
 Shy.CHANGES = {
+	{ version = "6.0.0", date = "2026-12-17", groups = {
+		{ title = "Changed", { "Defaults", "ShyPanel and ShyTip defaults as well as ShyGround required" } },
+	} },
 	{ version = "5.9.5", date = "2026-12-17", groups = {
 		{ title = "Fixed", { "Missing Buffs", "Buff question icon was missing when nameplates were off" } },
 	} },
@@ -51,10 +54,5 @@ Shy.CHANGES = {
 		{ title = "Added", { "ShyMaps", "Rare pins show when a creature was last spotted and let you mute or unmute its alerts" }, { "ShyQuest", "Scattered quest mobs watch for themselves while you level instead of dragging you across the zone, and mark their quests" }, { "ShyScanner", "Alerts you when rare creatures or elusive quest spawns appear nearby, with a 3D target button and nameplate marks" } },
 		{ title = "Changed", { "ShyCore", "Moving your quest, vendor, trainer or flight window lines up the rest by their top-left corner" }, { "ShyMaps", "Rare creature markers wear a chiseled silver dragon crest" }, { "ShyPlates", "Nameplate buff and debuff icons are square with the same frame, swipe and number sizing as unit frames" } },
 		{ title = "Fixed", { "Range Indicator", "New font did not support old range indicator icon" }, { "ShyBuffs", "Buff and portrait cooldown child frames could cause taint in combat, and frame timer numbers default to 11 now" }, { "ShyBuffs", "New buffs slid across their timers and replayed their flash after combat. They fade in place now" }, { "ShyChat", "Recalling a slash command or clicking out of chat left Up mid-list. Pressing Up starts at your latest line now" }, { "ShyQuest", "The quest log could stop scrolling to the bottom after quests changed. It updates its scroll range now" } },
-	} },
-	{ version = "5.7.10", date = "2026-12-12", groups = {
-		{ title = "Added", { "ShyCore", "Quest and gossip windows show campaign, dungeon and reputation tags, learned spells and recipes, and side-docked reward tooltips" }, { "ShyXP", "Pick where your XP bar sits right from Home" } },
-		{ title = "Changed", { "ShyBuffs", "Buff and debuff icons on unit frames are larger with a darker timer backdrop and a Number size slider" }, { "ShyCore", "The spoken word in quest and gossip text wears an underline and tint so you can follow along on any paper" }, { "ShyCore", "Cooldown sweeps on icons are darker so you can tell what's on cooldown at a glance" }, { "ShyCore", "Counts, key labels and timers on your icons use a sharper condensed number font so small digits stay readable" }, { "ShyCore", "Changed settings keep their reset button in sight at the end of the row" }, { "ShyMaps", "Terrain maps stay sharp as you zoom without shimmering" }, { "ShyPlates", "Nameplate icons are larger with a darker timer sweep and a Number size slider" }, { "ShySkin", "Your friends and social window keeps the game's own layout and data, styled in your theme" } },
-		{ title = "Fixed", { "Quest Window", "Small adjustments" }, { "ShyCore", "Settings marked your Home preset choices as changed. Resetting them goes back to your preset now" } },
 	} },
 }

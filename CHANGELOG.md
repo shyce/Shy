@@ -1,5 +1,10 @@
 # Changelog
 
+## 6.0.0 (17 Dec 2026)
+
+### Changed
+- **Defaults:** ShyPanel and ShyTip defaults as well as ShyGround required
+
 ## 5.9.5 (17 Dec 2026)
 
 ### Fixed

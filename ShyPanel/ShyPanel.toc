@@ -2,7 +2,7 @@
 ## Title: |cff3373ffS|r|cff29b3ffh|r|cff73f2ffy|r|cffffffffPanel|r
 ## Notes: Your gold, friends, mail and the clock on one bar or two |cff888888/shy panel|r
 ## Author: Shyce Cream
-## Version: 5.9.5
+## Version: 6.0.0
 ## X-Date: 2026-12-17
 ## IconTexture: Interface\AddOns\ShyPanel\Media\ShyPanelMarkColor
 ## Dependencies: ShyCore
@@ -10,6 +10,7 @@
 ## X-Shy-Load: setup
 ## X-Shy-Feature: Info bars
 ## X-Shy-Group: screen
+## X-Shy-Default: 1
 ## OptionalDeps: ShyXP, ShyDock
 ## Group: ShyCore
 ## SavedVariables: ShyPanelDB

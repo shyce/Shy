@@ -36,7 +36,7 @@ local STARTS = {
 	{ key = "game", glyph = "options", title = "Choose your own", say = "Open the list and turn on only what you want.",
 		own = true, pick = function() return false end },
 	-- (Quests is yours to turn on: its guide comes with it, Quests.)
-	{ key = "default", glyph = "star", title = "Recommended", say = "The game's look, with our frames, bars, nameplates, buffs, bags, chat, square map, objectives and XP.",
+	{ key = "default", glyph = "star", title = "Recommended", say = "The game's look, with our frames, bars, tooltips, plates, buffs, bags, chat, info bars, maps and XP.",
 		pick = function(part) return part.default or part.name == "ShyQuest" end, native = true, game = true,
 		objectives = true, square = true, look = 2 },
 	{ key = "all", glyph = "up", title = "Everything", say = "Everything on, with the leveling guide.",

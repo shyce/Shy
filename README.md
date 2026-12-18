@@ -1,7 +1,7 @@
 # Shy
 
 <p align="center">
-  <a href="CHANGELOG.md"><img alt="version 5.9.5" src="https://img.shields.io/badge/version-5.9.5-29b3ff"></a>
+  <a href="CHANGELOG.md"><img alt="version 6.0.0" src="https://img.shields.io/badge/version-6.0.0-29b3ff"></a>
   <img alt="released 17 Dec 2026" src="https://img.shields.io/badge/released-17_Dec_2026-4a5568">
   <img alt="tests 69,980 passed" src="https://img.shields.io/badge/tests-69%2C980_passed-4ade80">
   <img alt="WoW Forever 1.60.1" src="https://img.shields.io/badge/WoW_Forever-1.60.1-f4a623">
@@ -94,10 +94,10 @@ Which recipes make money, which lose it, and how likely each one is to give you 
 
 <p align="center"><img src="media/cooking.jpg" alt="Cooking, with the profit on every recipe" width="60%"></p>
 
-## What's new in 5.9.5
+## What's new in 6.0.0
 
-### Fixed
-- **Missing Buffs:** Buff question icon was missing when nameplates were off
+### Changed
+- **Defaults:** ShyPanel and ShyTip defaults as well as ShyGround required
 
 [Every release](CHANGELOG.md)
 
